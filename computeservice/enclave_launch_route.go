@@ -177,6 +177,15 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 			req.Refuse(&ComputeRefusal{Code: ComputeRefusalPaused, RetryAfter: req.engine.settings.PausedRetryAfter})
 			return
 		}
+		if errors.Is(err, ErrEnclaveKeeperLimit) {
+			// the one answer of this code here: a person has to start it
+			req.RefuseCode(ComputeRefusalRateLimited)
+			return
+		}
+		if devices := (*EnclaveDeviceLimitError)(nil); errors.As(err, &devices) {
+			req.Refuse(&ComputeRefusal{Code: ComputeRefusalDeviceLimit, Devices: devices})
+			return
+		}
 		req.Unavailable()
 		return
 	}

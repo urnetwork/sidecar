@@ -136,6 +136,7 @@ func (engine *ComputeEngine) installedEnclaveBroker(installation *ComputeEnclave
 	}
 	rooms, err := NewEnclaveOrchestrator(&EnclaveOrchestratorArgs{
 		Env: env, Redis: engine.host.Redis, Provider: provider, FirstHold: first, MonthReserve: month, Clock: engine.clock,
+		DeviceRoom: engine.deps.DeviceRoom,
 	})
 	if err != nil {
 		return nil

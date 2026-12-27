@@ -12,6 +12,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -332,6 +333,10 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 				return ErrEnclaveNotFound
 			}
 			if err := enclaveCheckStart(requested, latest, limits.tryMaxCount); err != nil {
+				if errors.Is(err, ErrEnclaveLimit) && limits.keeperRestart && requested.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+					// the approval's tries are used up, which ends the keeper's part as its own limit does
+					return ErrEnclaveKeeperLimit
+				}
 				return err
 			}
 			// The device checked placement and standing authority before dispatch.
@@ -340,9 +345,22 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 				if err := self.checkKeeperCause(ctx, tx, latest); err != nil {
 					return err
 				}
+				if requested.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+					if err := enclaveCheckIndexerKeeper(ctx, tx, ref, requested.CreatedTime, limits); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if requested.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+			if err := enclaveCheckOneIndexer(ctx, tx, ref); err != nil {
+				return err
 			}
 		}
 		if err := enclaveCheckLimits(ctx, tx, requested, limits); err != nil {
+			return err
+		}
+		if err := enclaveCheckDevices(ctx, tx, requested, limits); err != nil {
 			return err
 		}
 		provider, _ := ComputeProviderCodeOf(requested.Provider)
@@ -355,13 +373,13 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 		inserted, err := tx.Exec(ctx, `
 			INSERT INTO compute_enclave (enclave_id, incarnation, network_id, sponsor_sidecar_id, shape, provider,
 				role, label, egress_mode, price_per_hour_nano_usd, bootstrap_sha256, approval_id, approval_use,
-				effect_key, state, state_time, create_time, try_count)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17)
+				effect_key, state, state_time, create_time, try_count, keeper_start)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17, $18)
 			ON CONFLICT DO NOTHING
 		`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId, requested.SponsorSidecarId, requested.ShapeId,
 			int16(provider), int16(requested.Role), string(sidecar.ComputeLabelNone), string(requested.Egress),
 			requested.PricePerHourNanoUsd, requested.BootstrapSha256[:], approvalId, approvalUse, effectKey,
-			int16(enclaveRequested), requested.CreatedTime, requested.tryCount)
+			int16(enclaveRequested), requested.CreatedTime, requested.tryCount, limits.keeperRestart)
 		if err != nil {
 			return err
 		}
@@ -370,6 +388,16 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 		}
 		if err := enclaveInsertTerms(ctx, tx, requested); err != nil {
 			return err
+		}
+		if limits.keeperRestart && requested.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+			// with the row, so a start that nobody could be told of isn't made
+			err := controller.ComputeIndexerRestartedInTx(self.env, ctx, tx, &controller.ComputeIndexerRestart{
+				NetworkId: ref.NetworkId, EnclaveId: ref.EnclaveId, Incarnation: int64(ref.Incarnation),
+				SidecarId: requested.SponsorSidecarId, Time: requested.CreatedTime,
+			})
+			if err != nil {
+				return err
+			}
 		}
 		if err := enclaveInsertEvent(ctx, tx, requested); err != nil {
 			return err

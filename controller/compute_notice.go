@@ -163,6 +163,33 @@ func computeNoticeInTx(env operator.Env, ctx context.Context, tx operator.DbTx, 
 	return notifier.NoticeInTx(env, ctx, tx, notice)
 }
 
+// A start of the network's indexer enclave that no person asked for: its keeper's (computeservice/enclave_indexer.go).
+type ComputeIndexerRestart struct {
+	NetworkId   operator.Id
+	EnclaveId   operator.Id
+	Incarnation int64
+	// The device that started it.
+	SidecarId operator.Id
+	Time      time.Time
+}
+
+// What a host's notifier also is where it tells a network's Owners and Admins of such a start. That is no billing
+// notice: it goes to other people, and no server can tell the chosen keeper from another device of theirs, so an error
+// ends the start with its transaction.
+type ComputeIndexerRestartNotifier interface {
+	IndexerRestartedInTx(env operator.Env, ctx context.Context, tx operator.DbTx, restart *ComputeIndexerRestart) error
+}
+
+// Tells of restart in tx through the registered notifier; with none that does, the unowed alarm counts it.
+func ComputeIndexerRestartedInTx(env operator.Env, ctx context.Context, tx operator.DbTx, restart *ComputeIndexerRestart) error {
+	notifier, ok := ComputeRegisteredNotifier().(ComputeIndexerRestartNotifier)
+	if !ok {
+		computeAlarm(env)(ComputeAlarmNoticeUnowed)
+		return nil
+	}
+	return notifier.IndexerRestartedInTx(env, ctx, tx, restart)
+}
+
 // Hints networkId's devices through the registered notifier after a state change committed; lossy, so a failure or no
 // notifier is no error.
 func computeHintDevices(env operator.Env, ctx context.Context, networkId operator.Id) {
