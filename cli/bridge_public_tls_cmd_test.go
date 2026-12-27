@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -467,6 +468,10 @@ func TestUrBridgePublicTlsRulesAlone(t *testing.T) {
 		daemon.method(sidecar.DaemonMethodTlsSetInvites, true, func(callCount int) (any, error) {
 			return &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesSaved}, nil
 		}),
+		// another device publishes the name
+		daemon.method(sidecar.DaemonMethodTlsStatus, false, func(callCount int) (any, error) {
+			return &sidecar.DaemonTlsStatusReply{}, nil
+		}),
 	)
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
 	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog", "--port=8443", "--route=/docs=optional",
@@ -477,7 +482,7 @@ func TestUrBridgePublicTlsRulesAlone(t *testing.T) {
 		t.Errorf("printed %s", out.String())
 	}
 	calls, confirmed := daemon.calls()
-	if len(calls) != 2 || !confirmed[0] || !confirmed[1] {
+	if len(calls) != 3 || !confirmed[0] || !confirmed[1] || confirmed[2] {
 		t.Fatalf("%d calls, confirmed %v", len(calls), confirmed)
 	}
 	routes := &sidecar.DaemonTlsSetRoutesParams{}
@@ -524,7 +529,7 @@ func TestUrBridgePublicTlsStatusShowsTheSignIn(t *testing.T) {
 	printed := out.String()
 	for _, want := range []string{
 		"routes     /=required /api=public", "invites    2", "open routes  no", "visitors pay  required",
-		"note: the grant carries no open routes, so every route requires sign-in until the publish asks for them again",
+		"note: the grant carries no open routes, so every route requires sign-in. This opens them: ur bridge public-tls --rules blog --route=/=required --route=/api=public\n",
 	} {
 		if !strings.Contains(printed, want) {
 			t.Fatalf("no %q in: %s", want, printed)
@@ -532,5 +537,243 @@ func TestUrBridgePublicTlsStatusShowsTheSignIn(t *testing.T) {
 	}
 	if strings.Count(printed, "open routes  ") != 1 || strings.Count(printed, "visitors pay  ") != 1 {
 		t.Errorf("the link publish printed sign-in lines: %s", printed)
+	}
+}
+
+// One name that this device's daemon publishes, or doesn't, and what --rules asks of it.
+type testUrNameDaemon struct {
+	stateLock sync.Mutex
+	// what the daemon answers
+	publish     *sidecar.DaemonTlsPublishStatus
+	rules       *sidecar.TlsSignInRulesResult
+	setSignIn   func(callCount int) (any, error)
+	signInCount int
+	// the methods called, in order, each confirmed one with a !
+	names   []string
+	signIns []*sidecar.DaemonTlsSetSignInParams
+	invites []json.RawMessage
+}
+
+func (self *testUrNameDaemon) methods() []*sidecar.DaemonMethod {
+	method := func(name string, confirm bool, answer func(call *sidecar.DaemonCall) (any, error)) *sidecar.DaemonMethod {
+		return &sidecar.DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			called := name
+			if call.Confirmed {
+				called += "!"
+			}
+			self.names = append(self.names, called)
+			return answer(call)
+		}}
+	}
+	return []*sidecar.DaemonMethod{
+		method(sidecar.DaemonMethodTlsSetRoutes, true, func(call *sidecar.DaemonCall) (any, error) { return self.rules, nil }),
+		method(sidecar.DaemonMethodTlsSetInvites, true, func(call *sidecar.DaemonCall) (any, error) {
+			self.invites = append(self.invites, append(json.RawMessage{}, call.Params...))
+			return self.rules, nil
+		}),
+		method(sidecar.DaemonMethodTlsStatus, false, func(call *sidecar.DaemonCall) (any, error) {
+			reply := &sidecar.DaemonTlsStatusReply{}
+			if self.publish != nil {
+				reply.Publishes = append(reply.Publishes, self.publish)
+			}
+			return reply, nil
+		}),
+		method(sidecar.DaemonMethodTlsSetSignIn, true, func(call *sidecar.DaemonCall) (any, error) {
+			params := &sidecar.DaemonTlsSetSignInParams{}
+			if err := json.Unmarshal(call.Params, params); err != nil {
+				return nil, err
+			}
+			self.signIns = append(self.signIns, params)
+			self.signInCount += 1
+			return self.setSignIn(self.signInCount)
+		}),
+	}
+}
+
+func testUrNameUp(audience string, routes ...sidecar.TlsSignInRoute) *sidecar.DaemonTlsPublishStatus {
+	return &sidecar.DaemonTlsPublishStatus{
+		Name: "tls/443/blog", Url: "https://blog.abcdefghij.sidecar.example", GrantId: "0a0b", Audience: audience, AppMode: "http",
+		VisitorPays: "ask", Routes: routes, Passthrough: sidecar.TlsPublishPassthrough, Serving: true,
+	}
+}
+
+// --rules on the device that publishes the name opens a route while the name stays up (BR5; owner decision 1528): the
+// table is saved first, then the grant is asked anew with open routes and the publish's own audience and visitors pay,
+// after its own approval. Nothing is published or ended.
+func TestUrBridgePublicTlsRulesOpenARouteWhileTheNameIsUp(t *testing.T) {
+	waits := setTestUrBridgeWait(t, &urBridgeSettings{ApprovalPollInterval: time.Second, ApprovalWaitTimeout: time.Minute})
+	approvalId := sidecar.NewId()
+	opened := testUrNameUp("invited")
+	opened.OpenRoutes = true
+	daemon := &testUrNameDaemon{
+		publish: testUrNameUp("invited"),
+		rules:   &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesSaved, GrantNeeded: true},
+		setSignIn: func(callCount int) (any, error) {
+			if callCount < 3 {
+				return &sidecar.DaemonTlsSetSignInReply{ApprovalId: &approvalId}, nil
+			}
+			return &sidecar.DaemonTlsSetSignInReply{Publish: opened}, nil
+		},
+	}
+	cli, out, stderr := startTestUrSocketCli(t, daemon.methods()...)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog", "--route=/=required", "--route=/docs=public",
+		"--network=acme"}); code != urExitOk {
+		t.Fatalf("exit %d: %s%s", code, out.String(), stderr.String())
+	}
+	if want := []string{"tls.set_routes!", "tls.status", "tls.set_sign_in!", "tls.set_sign_in!", "tls.set_sign_in!"}; !reflect.DeepEqual(daemon.names, want) {
+		t.Fatalf("called %v", daemon.names)
+	}
+	for _, params := range daemon.signIns {
+		if want := (sidecar.DaemonTlsSetSignInParams{Network: "acme", Name: "tls/443/blog", Audience: "invited", VisitorPays: "ask", OpenRoutes: true}); *params != want {
+			t.Errorf("asked %+v", params)
+		}
+	}
+	printed := out.String()
+	for _, want := range []string{
+		"let visitors in without signing in", "  /docs  public\n", "rules      saved in the network's config",
+		"open routes  yes; https://blog.abcdefghij.sidecar.example stayed up",
+	} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("no %q in: %s", want, printed)
+		}
+	}
+	if *waits != 2 || strings.Count(printed, approvalId.String()) != 1 || strings.Contains(printed, "note:") {
+		t.Errorf("%d waits, printed %s", *waits, printed)
+	}
+}
+
+// Where the approval doesn't land or the daemon refuses, the command fails and says that nothing is open.
+func TestUrBridgePublicTlsRulesThatDontOpenSaySo(t *testing.T) {
+	approvalId := sidecar.NewId()
+	for name, setSignIn := range map[string]func(callCount int) (any, error){
+		"still pending": func(callCount int) (any, error) {
+			return &sidecar.DaemonTlsSetSignInReply{ApprovalId: &approvalId}, nil
+		},
+		"refused": func(callCount int) (any, error) { return nil, sidecar.ErrTlsRefileRefused },
+		"no open routes back": func(callCount int) (any, error) {
+			return &sidecar.DaemonTlsSetSignInReply{Publish: testUrNameUp("accounts")}, nil
+		},
+		"nothing back": func(callCount int) (any, error) { return &sidecar.DaemonTlsSetSignInReply{}, nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			setTestUrBridgeWait(t, &urBridgeSettings{ApprovalPollInterval: time.Second, ApprovalWaitTimeout: 2 * time.Second})
+			daemon := &testUrNameDaemon{
+				publish:   testUrNameUp("accounts"),
+				rules:     &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesUnchanged, GrantNeeded: true},
+				setSignIn: setSignIn,
+			}
+			cli, out, _ := startTestUrSocketCli(t, daemon.methods()...)
+			cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+			if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog", "--route=/docs=public"}); code == urExitOk {
+				t.Fatalf("exit %d: %s", code, out.String())
+			}
+			if !strings.Contains(out.String(), "nothing is open yet, so every route requires sign-in") || strings.Contains(out.String(), "open routes  yes") {
+				t.Errorf("printed %s", out.String())
+			}
+		})
+	}
+}
+
+// Nothing but the table is written where this device has no publish that a change of sign-in can open: another device's
+// name, a standing grant, a raw one, or an audience that signs nobody in. Nor where the table opens nothing.
+func TestUrBridgePublicTlsRulesAskNoGrantWhereNoneCanOpen(t *testing.T) {
+	standing, raw, other := testUrNameUp("accounts"), testUrNameUp("accounts"), testUrNameUp("accounts")
+	standing.GrantId, raw.AppMode, other.Name = "", "raw", "tls/8443/blog"
+	for name, test := range map[string]struct {
+		publish     *sidecar.DaemonTlsPublishStatus
+		route       string
+		grantNeeded bool
+		names       []string
+	}{
+		"not here":      {route: "/docs=public", grantNeeded: true, names: []string{"tls.set_routes!", "tls.status"}},
+		"standing":      {publish: standing, route: "/docs=public", grantNeeded: true, names: []string{"tls.set_routes!", "tls.status"}},
+		"raw":           {publish: raw, route: "/docs=public", grantNeeded: true, names: []string{"tls.set_routes!", "tls.status"}},
+		"another port":  {publish: other, route: "/docs=public", grantNeeded: true, names: []string{"tls.set_routes!", "tls.status"}},
+		"public":        {publish: testUrNameUp("public"), route: "/docs=public", grantNeeded: true, names: []string{"tls.set_routes!", "tls.status"}},
+		"open already":  {publish: testUrNameUp("accounts"), route: "/docs=public", names: []string{"tls.set_routes!"}},
+		"opens nothing": {publish: testUrNameUp("accounts"), route: "/docs=required", names: []string{"tls.set_routes!"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			daemon := &testUrNameDaemon{
+				publish:   test.publish,
+				rules:     &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesSaved, GrantNeeded: test.grantNeeded},
+				setSignIn: func(callCount int) (any, error) { return nil, errors.New("no grant is asked") },
+			}
+			cli, out, stderr := startTestUrSocketCli(t, daemon.methods()...)
+			cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+			if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog", "--route=" + test.route}); code != urExitOk {
+				t.Fatalf("exit %d: %s%s", code, out.String(), stderr.String())
+			}
+			if !reflect.DeepEqual(daemon.names, test.names) || strings.Contains(out.String(), "note: the name's grant carries no open routes") != test.grantNeeded {
+				t.Errorf("called %v, printed %s", daemon.names, out.String())
+			}
+			here := test.publish != nil && test.publish.Name == "tls/443/blog"
+			if test.grantNeeded && strings.Contains(out.String(), "stop the name and publish it again") != here {
+				t.Errorf("printed %s", out.String())
+			}
+		})
+	}
+}
+
+// The device that publishes the name may be no config writer: once an admin's device has saved the table it opens the
+// routes here, and any other table is refused as before, whoever publishes the name.
+func TestUrBridgePublicTlsRulesOpenHereWhatAnAdminSaved(t *testing.T) {
+	opened := testUrNameUp("accounts")
+	opened.OpenRoutes = true
+	table := []sidecar.TlsSignInRoute{{Prefix: "/docs", Mode: "public"}, {Prefix: "/", Mode: "required"}}
+	for name, test := range map[string]struct {
+		publish *sidecar.DaemonTlsPublishStatus
+		flags   []string
+		opens   bool
+	}{
+		"the same table":       {publish: testUrNameUp("accounts", table...), flags: []string{"--route=/docs=public"}, opens: true},
+		"another table":        {publish: testUrNameUp("accounts", table...), flags: []string{"--route=/docs=public", "--route=/api=public"}},
+		"not here":             {flags: []string{"--route=/docs=public"}},
+		"with the invitations": {publish: testUrNameUp("invited", table...), flags: []string{"--route=/docs=public", "--no-invites"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			daemon := &testUrNameDaemon{
+				publish:   test.publish,
+				rules:     &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesNotConfigWriter, RoleRefused: true},
+				setSignIn: func(callCount int) (any, error) { return &sidecar.DaemonTlsSetSignInReply{Publish: opened}, nil },
+			}
+			cli, out, stderr := startTestUrSocketCli(t, daemon.methods()...)
+			cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+			code := cli.main(context.Background(), append([]string{"ur", "bridge", "public-tls", "--rules", "blog"}, test.flags...))
+			if (code == urExitOk) != test.opens || (len(daemon.signIns) == 1) != test.opens || strings.Contains(out.String(), "open routes  yes") != test.opens {
+				t.Errorf("exit %d, called %v: %s%s", code, daemon.names, out.String(), stderr.String())
+			}
+			if !test.opens && !strings.Contains(stderr.String(), urAclPolicyRoleText+" Nothing was saved") {
+				t.Errorf("said %s", stderr.String())
+			}
+		})
+	}
+}
+
+// --no-invites sends an empty list, the last invitation with it, on the person's yes alone, and takes no --invite.
+func TestUrBridgePublicTlsNoInvitesEmptiesTheList(t *testing.T) {
+	daemon := &testUrNameDaemon{rules: &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesSaved}}
+	cli, out, stderr := startTestUrSocketCli(t, daemon.methods()...)
+	answer := "n"
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{answer}}, nil }
+	args := []string{"ur", "bridge", "public-tls", "--rules", "blog", "--no-invites"}
+	if code := cli.main(context.Background(), args); code != urExitFailed || len(daemon.names) != 0 {
+		t.Fatalf("a no: exit %d, called %v", code, daemon.names)
+	}
+	if code := cli.main(context.Background(), append(args, "--invite=ada@example.com")); code != urExitUsage || len(daemon.names) != 0 {
+		t.Fatalf("with an invitation: exit %d, called %v", code, daemon.names)
+	}
+	answer = "y"
+	if code := cli.main(context.Background(), args); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(out.String(), "the invite list of tls/443/blog in the network's config becomes empty: under --audience invited nobody gets in then\n") {
+		t.Errorf("printed %s", out.String())
+	}
+	if !reflect.DeepEqual(daemon.names, []string{"tls.set_invites!"}) || len(daemon.invites) != 1 || !strings.Contains(string(daemon.invites[0]), `"invites":[]`) {
+		t.Errorf("called %v with %s", daemon.names, daemon.invites)
 	}
 }
