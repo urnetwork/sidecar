@@ -435,7 +435,7 @@ func urAgentsTakeBack(ctx context.Context, cli *urCli, options docopt.Opts, list
 	return nil
 }
 
-// ur agents answer <request>: what a yes gives, then ur approve's own decision with its own question.
+// ur agents answer <request>: ur approve's own decision, which says what a yes gives, for a teammate's request alone.
 func runUrAgentsAnswer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	approvalId, err := urDirectoryIdArgument(options, "<request>")
 	if err != nil {
@@ -448,16 +448,10 @@ func runUrAgentsAnswer(ctx context.Context, cli *urCli, options docopt.Opts) err
 	if err != nil {
 		return err
 	}
-	index := slices.IndexFunc(waiting, func(item *sidecar.DaemonApprovalsAppItem) bool { return *item.ApprovalId == approvalId })
-	if index < 0 {
+	if !slices.ContainsFunc(waiting, func(item *sidecar.DaemonApprovalsAppItem) bool { return *item.ApprovalId == approvalId }) {
 		return errors.New("no teammate's request with this id waits on this device")
 	}
-	facts, no := waiting[index].TeamAgent, urOptionBool(options, "--no")
-	cli.printf("%s\n", strings.Join(urAgentsTeamAsks(facts), "\n"))
-	if !no && facts.Level == sidecar.TeamAgentLevelPrompt {
-		cli.printf("%s\n", urAgentsCantYours)
-	}
-	return runUrApproveRequest(ctx, cli, approvalId, docopt.Opts{"--deny": no, "--network": options["--network"]})
+	return runUrApproveRequest(ctx, cli, approvalId, docopt.Opts{"--deny": urOptionBool(options, "--no"), "--network": options["--network"]})
 }
 
 // ur agents use <agent> [<text>].

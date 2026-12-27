@@ -93,6 +93,8 @@ const (
 	HarnessSaveEnclaveDelete HarnessSave = "enclave_delete"
 	// A repository that the Team sees from then on, by its name (confirmRepoShown).
 	HarnessSaveTeamRepository HarnessSave = "team_repository"
+	// Whether the Team's members may use provider keys of their own (SetMemberProviderKeys).
+	HarnessSaveTeamOwnKeys HarnessSave = "team_own_keys"
 	// The deletion of the whole Team (ConfirmTeamDeletion).
 	HarnessSaveTeamDelete HarnessSave = "team_delete"
 	// A Team's own roles, turned on for good.

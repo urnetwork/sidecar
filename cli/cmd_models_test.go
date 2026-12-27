@@ -449,6 +449,36 @@ func TestUrModelsSetSearchEngine(t *testing.T) {
 	}
 }
 
+// A search engine whose privacy tier is off is said with every choice and can't be chosen alone (decision 1557).
+func TestUrModelsSearchEngineTierOff(t *testing.T) {
+	brave, parallel := sidecar.WebSearchEngineBrave, sidecar.WebSearchEngineParallel
+	for _, c := range []struct {
+		engine string
+		off    []string
+		want   string
+	}{
+		{engine: "auto", off: []string{parallel}, want: "auto (Brave only: the other's privacy tier is off)"},
+		{engine: "auto", off: []string{brave}, want: "auto (Parallel only: the other's privacy tier is off)"},
+		{engine: "auto", off: []string{brave, parallel}, want: "auto (no web search: the privacy tiers of its engines are off)"},
+		{engine: parallel, off: []string{parallel}, want: "parallel (no web search: Parallel's privacy tier is off)"},
+		{engine: brave, off: []string{parallel}, want: "brave (Brave only)"},
+	} {
+		if lines := urModelsSettingsLines(&sidecar.InferModelsSettings{SearchEngine: c.engine, SearchEnginesOff: c.off}); !slices.Contains(lines, "search_engine: "+c.want) {
+			t.Errorf("%s with %v off is printed as %q", c.engine, c.off, lines)
+		}
+	}
+	stand := &testUrModelsStand{replies: map[string][]any{
+		sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{SearchEngine: "auto", SearchEnginesOff: []string{parallel}}},
+	}}
+	cli, output, _ := testUrModelsCli(t, stand, "yes")
+	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--search-engine=parallel"}); code == urExitOk || !strings.Contains(output.stderr.String(), "ur models tiers") {
+		t.Errorf("an engine whose tier is off: %d %s", code, output.stderr)
+	}
+	if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodModelsSet) {
+		t.Error("it was set")
+	}
+}
+
 // Under a harness the daemon refuses the set, confirmed or not, and the key's writer is never reached.
 func TestUrModelsSetRefusedUnderHarness(t *testing.T) {
 	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{}}}}

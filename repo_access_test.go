@@ -120,8 +120,9 @@ func TestRepoAccessIsThePersonsOwnElsewhere(t *testing.T) {
 // Taking access back signs one RepoRevoke, of that person's alone. It works while asking and deciding are off.
 func TestEndRepoAccessSignsOneRevoke(t *testing.T) {
 	test := newTestRepoAccess(t)
-	if DefaultSidecarSettings().Directory.AccessRequests || test.sidecar.Directory() != nil {
-		t.Fatal("asking is on")
+	test.sidecar.settings.Directory.AccessRequests = false
+	if test.sidecar.Directory() != nil {
+		t.Fatal("a directory stands")
 	}
 	if err := test.sidecar.EndRepoAccess(t.Context(), &RepoAccessEndArgs{RepoId: test.repoId, Subject: test.writer, Confirmed: true}); err != nil {
 		t.Fatal(err)

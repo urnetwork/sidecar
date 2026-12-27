@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -90,20 +91,76 @@ func (self *Sidecar) MemberProviderKeys() (*MemberProviderKeys, error) {
 }
 
 // Lets the members use provider keys of their own, or doesn't: a confirmed act of the person's, saved into the
-// network's signed rules at the newest head. Nothing is written where the rules say so already.
+// network's signed rules at the newest head. Nothing is written where the rules say so already. In a browser, where a page
+// could say that they confirmed it, their presence key confirms it for the Team that the key origin's sheet names, right
+// before the save (owner decision 1554).
 func (self *Sidecar) SetMemberProviderKeys(ctx context.Context, allowed bool, origin SidecarActOrigin) error {
-	if origin != SidecarActConfirmed || !self.mayAnswerOverrun() {
+	if origin != SidecarActConfirmed {
 		return ErrMemberProviderKeysRefused
 	}
-	writer, state, tip, err := self.aclSaveContext(ctx, false)
-	if errors.Is(err, ErrConfigWriterNotWriter) {
-		return ErrMemberProviderKeysRefused
-	}
+	actor, err := self.memberProviderKeysActor(ctx)
 	if err != nil {
 		return err
 	}
-	actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: self.clock.Now(), repoKeyAt: self.aclRepoKeyAt()}
+	if self.asksInBrowser() {
+		if stands, err := actor.memberProviderKeysStand(allowed); err != nil || stands {
+			return err
+		}
+	}
+	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveTeamOwnKeys, facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+		if allowed {
+			facts.part(HarnessSaveWordOwnKeysOn, "the members may use provider keys of their own")
+		} else {
+			facts.part(HarnessSaveWordOwnKeysOff, "the members use no provider keys of their own")
+		}
+		self.networkFact(facts)
+	}), content: fmt.Appendf(nil, "%t %d %x", allowed, actor.tip.Version, actor.tip.Chain)})
+	if err != nil {
+		return err
+	}
+	if gate.waits(nil) {
+		if err := gate.confirm(ctx, actor.state.NetworkId()); err != nil {
+			return err
+		}
+		// the person took their time: they confirmed one change to the rules as they were, and may hold another role now
+		confirmed := actor.tip
+		if actor, err = self.memberProviderKeysActor(ctx); err != nil {
+			return err
+		}
+		if actor.tip.Version != confirmed.Version || actor.tip.Chain != confirmed.Chain {
+			return ErrAclSaveUnconfirmed
+		}
+	}
 	return actor.setMemberProviderKeys(ctx, allowed)
+}
+
+// The writer of the switch at the newest head. ErrMemberProviderKeysRefused where this person or device can't change it.
+func (self *Sidecar) memberProviderKeysActor(ctx context.Context) (*computeNetworkDisclosureActor, error) {
+	if !self.mayAnswerOverrun() {
+		return nil, ErrMemberProviderKeysRefused
+	}
+	writer, state, tip, err := self.aclSaveContext(ctx, false)
+	if errors.Is(err, ErrConfigWriterNotWriter) {
+		return nil, ErrMemberProviderKeysRefused
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: self.clock.Now(), repoKeyAt: self.aclRepoKeyAt()}, nil
+}
+
+// Whether the rules at the actor's head say so already, so that nobody is asked for nothing. They are where saveChecked
+// edits them: in the document, else in the record of a network that wrote none.
+func (self *computeNetworkDisclosureActor) memberProviderKeysStand(allowed bool) (bool, error) {
+	source, err := self.tip.Head.ReadFile(ConfigHeadPolicyPath)
+	if err == nil && source == nil {
+		source, err = self.tip.Head.ReadFile(ConfigHeadComputePath)
+	}
+	if err != nil {
+		return false, err
+	}
+	edited, err := editMemberProviderKeys(source, allowed)
+	return err == nil && bytes.Equal(edited, source), err
 }
 
 // The save holds every other row of the policy to what it was.

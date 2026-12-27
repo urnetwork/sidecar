@@ -9,12 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 )
 
 // A shape the policy places, at a price the seller's read gives, opens sales alone for a network one of whose devices may
-// create it, and the Compute plans also for one whose devices may not.
+// create it, and the Compute plans also for one whose devices may not, but never while no enclave may be given the
+// network's mail.
 func TestComputeSalesEnclaves(t *testing.T) {
 	fixture := newTestEnclaveAuthority(t)
 	engine := fixture.engine.engine
@@ -43,6 +45,11 @@ func TestComputeSalesEnclaves(t *testing.T) {
 	rooms.installation.testPermission = func(caller *ComputeCaller, check EnclaveBrokerCheck) bool {
 		return permitted && caller.NetworkId == fixture.engine.networkId && check.Route == ComputeRouteEnclaveCreate
 	}
+	engine.settings.Sales = DefaultComputeSalesSettings()
+	if built := engine.settings.Sales.EnclaveMail; built != sidecar.DefaultEnclaveSettings().IndexerMail {
+		t.Fatalf("the plans find the enclaves' mail %t, and the build has it %t", built, !built)
+	}
+	engine.settings.Sales.EnclaveMail = true
 	sales := newTestSales(t, fixture.engine)
 	plans := func(label string, want bool) {
 		t.Helper()
@@ -60,6 +67,10 @@ func TestComputeSalesEnclaves(t *testing.T) {
 	}
 	sales.require("a room the network may make", ComputeSalesEnclaves)
 	plans("a room the network may make", true)
+	engine.settings.Sales.EnclaveMail = false
+	sales.require("a room that gets no mail", ComputeSalesEnclaves)
+	plans("a room that gets no mail", false)
+	engine.settings.Sales.EnclaveMail = true
 	permitted = false
 	sales.require("no device that may make one")
 	plans("no device that may make one", true)

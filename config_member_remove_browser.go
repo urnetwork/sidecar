@@ -13,6 +13,8 @@
 //	owed     what was asked of the server is kept first. A browser that closes between the denial and the signature finds
 //	         it at its next start (MemberRemovalsOwed), and so does one that never heard the answer. It is asked and signed
 //	         as any removal is, with another yes: the server then says that the person is gone already
+//	left     so is one that somebody else began, or the company's directory: the page passes on whom the server lists
+//	         (MemberRemovalsLeft)
 //
 // A person whom the log doesn't hold yet, who joined and whom nobody let in, has nothing to sign: the key's yes stands
 // before the denial alone.
@@ -297,6 +299,25 @@ func (self *ConfigState) removalProposed(memberId Id) bool {
 		}
 	}
 	return false
+}
+
+// Whose removal still has to be signed though this device didn't begin it: another device did, or the company's directory
+// turned them off. The log holds them, and serverMemberIds, the Team's whole list as the server answers it, doesn't. In id
+// order, without this person and without one whose removal somebody proposed. The list comes by the page, so it only says
+// whom to ask about: PlanMemberRemoval reads from the log who they are, and the person confirms each.
+func (self *Sidecar) MemberRemovalsLeft(serverMemberIds []Id) ([]Id, error) {
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return nil, err
+	}
+	if len(serverMemberIds) == 0 {
+		// no Team has nobody in it, so this is no list
+		return []Id{}, nil
+	}
+	own, _ := self.OwnMemberId()
+	return slices.DeleteFunc(state.UnsignedMemberRemovals(serverMemberIds), func(memberId Id) bool {
+		return memberId == own || state.removalProposed(memberId)
+	}), nil
 }
 
 // The removals this device asked the server for and nobody signed, oldest first. One whose person the log no longer

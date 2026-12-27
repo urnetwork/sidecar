@@ -25,9 +25,10 @@
 // does
 //
 //	ur approve device <sidecar_id>   a phone, or another computer, of this member that was set up and waits to be let
-//	                                 in: opens its item, then asks as ur approve <approval_id> does. Nothing tells a
-//	                                 browser from a computer here, so it says what a yes gives, and that a browser
-//	                                 takes ur approve browser, which names the page's access
+//	                                 in: opens its item, then asks as ur approve <approval_id> does, which names a
+//	                                 browser that says it is one. One that doesn't can't be told from a computer, so
+//	                                 it always says what a yes gives, and that a browser takes ur approve browser,
+//	                                 which names the page's access
 //
 // Every decision here runs under the daemon's presence prompt where the log covers what it signs (§5.6's presence
 // countersignature): a host with no authenticator, or a refused check, signs nothing.
@@ -203,6 +204,8 @@ type urApprovalItem struct {
 	// an admission's: the signatures that count so far, and how many it needs
 	SignatureCount   int `json:"signature_count,omitempty"`
 	SignaturesNeeded int `json:"signatures_needed,omitempty"`
+	// an admission's and its alarm's: the device is a browser (sidecar.SidecarApprovalItem)
+	Browser bool `json:"browser,omitempty"`
 	// a recovery_window's: who may stop it, owner or admin, and whether nobody else has to sign it
 	StopBy string `json:"stop_by,omitempty"`
 	Alone  bool   `json:"alone,omitempty"`
@@ -343,6 +346,7 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 						SignatureCount:   item.SignatureCount,
 						SignaturesNeeded: item.SignaturesNeeded,
+						Browser:          item.Browser,
 
 						StopBy:           item.StopBy,
 						Alone:            item.Alone,
@@ -656,6 +660,9 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 		fmt.Fprintf(tty, "The device says its name is %s.\n", sidecar.ApprovalPrintable(item.ClaimedDeviceName))
 	} else if item.ClaimedDeviceName != "" {
 		fmt.Fprintf(tty, "It says its name is %s. Only the safety number shows which device it is.\n", sidecar.ApprovalPrintable(item.ClaimedDeviceName))
+	}
+	if item.Browser && decision == sidecar.SidecarDecisionApprove {
+		fmt.Fprintln(tty, sidecar.ApprovalBrowserMeaning().Text)
 	}
 	if item.SafetyNumber != "" && decision == sidecar.SidecarDecisionApprove {
 		fmt.Fprintf(tty, "Compare this safety number with the one the device shows. Approve only if every digit matches:\n%s\n", sidecar.FormatSafetyNumber(item.SafetyNumber))

@@ -10,6 +10,7 @@
 //	tls.name_stop     ends a name, or takes its request back
 //	tls.name_link     makes the link of a name anew, for whoever has it; the one before ends
 //	tls.name_forget   takes an ended name off the list
+//	tls.name_check    looks now whether the records of a name's own address are there
 //
 // None of them is an agent's or a program's to call. Over a link a person's device may also call the three methods for
 // who may open a name that is already there (tls_names_sign_in.go). It sets no routes and no invites: those are the
@@ -72,7 +73,7 @@ func newTlsNamesMethod[P any](name string, answer func(ctx context.Context, name
 	}}
 }
 
-// The six methods of the file's comment, alike for whoever asks.
+// The methods of the file's comment, alike for whoever asks.
 func tlsNamesMethods() []*tlsNamesMethod {
 	return []*tlsNamesMethod{
 		newTlsNamesMethod(TlsMethodNames, func(ctx context.Context, names *tlsNames, params *TlsNamesParams) (any, error) {
@@ -89,6 +90,9 @@ func tlsNamesMethods() []*tlsNamesMethod {
 		}),
 		newTlsNamesMethod(TlsMethodNameLink, func(ctx context.Context, names *tlsNames, params *TlsNameKeyParams) (any, error) {
 			return names.newLink(params.Key)
+		}),
+		newTlsNamesMethod(TlsMethodNameCheck, func(ctx context.Context, names *tlsNames, params *TlsNameKeyParams) (any, error) {
+			return names.check(ctx, params.Key)
 		}),
 		newTlsNamesMethod(TlsMethodNameForget, func(ctx context.Context, names *tlsNames, params *TlsNameKeyParams) (any, error) {
 			return names.forget(params.Key)

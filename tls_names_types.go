@@ -2,6 +2,8 @@
 
 package sidecar
 
+import "time"
+
 // The methods for the public names a person gives to ports of a computer of theirs from an app (tls_names.go): the
 // daemon's on that computer, and HarnessRemoteNames's from another device of the person's.
 const (
@@ -25,8 +27,8 @@ const (
 const (
 	// The name itself isn't open: it asks, waits for its certificate or has ended.
 	TlsNameOwnWaiting = "waiting"
-	// The network's zone doesn't have the host. A person who may change the zone adds it there, from any app or with ur
-	// (NetworkDnsCustomHostAddPath); this computer can't.
+	// The network's zone doesn't have the host, and nothing else is missing. A person who may change the zone adds it there,
+	// from any app or with ur (NetworkDnsCustomHostAddPath); this computer can't.
 	TlsNameOwnUnallowed = "unallowed"
 	// The server looks whether anyone but the domain's owner could get certificates for the host, which takes about ten
 	// minutes. Only in the strong mode.
@@ -36,8 +38,8 @@ const (
 	// Its certificate is on the way.
 	TlsNameOwnCertificate = "certificate"
 	TlsNameOwnOpen        = "open"
-	// The server took the host out: in the strong mode its records lead into URnetwork's zone, or the domain isn't the
-	// network's any more, or a person removed it.
+	// It was in the network's zone and is no more: in the strong mode the server's look failed, or the domain isn't the
+	// network's any more, or a person removed it. It can be added again.
 	TlsNameOwnRefused = "refused"
 )
 
@@ -50,14 +52,19 @@ const (
 	TlsNameOwnProblemAccount = "account"
 	// Only an Owner's or Admin's computer can make the domain's account at the certificate authority.
 	TlsNameOwnProblemAdmin = "admin"
+	// CAA records of the domain keep the certificate authority from issuing for the host.
+	TlsNameOwnProblemCaa = "caa"
 )
 
 // What a record of an own address is for (TlsNameRecord.Use).
 const (
 	// Leads visitors to the page.
 	TlsNameRecordAddress = "address"
-	// Lets only the domain's own account get certificates for the host. Not needed for the page to open.
+	// Lets only the domain's own account get certificates for the host. In the strong mode the server adds no host
+	// without it.
 	TlsNameRecordCaa = "caa"
+	// The same at the domain itself, where it holds for every host under it that has none of its own.
+	TlsNameRecordCaaDomain = "caa_domain"
 )
 
 // Where a name stands.
@@ -134,8 +141,12 @@ type TlsNameChoicesParams struct {
 	Name string `json:"name,omitempty"`
 	// An own address for the port: a host at or under a domain that the network has proved. The name of ours that it leads
 	// to is this computer's to choose then, and Name is empty.
-	OwnHost string `json:"own_host,omitempty"`
+	OwnHost   string `json:"own_host,omitempty"`
+	OwnDomain string `json:"own_domain,omitempty"`
 }
+
+// What TlsNameChoices.LongestMs and an asked or shown ExpiresMs are for a name that stays until the person ends it.
+const TlsNameNoEndMs = int64(AclMaxExpiryNone / time.Millisecond)
 
 // What a port can be given.
 type TlsNameChoices struct {
@@ -149,7 +160,8 @@ type TlsNameChoices struct {
 	Host string `json:"host,omitempty"`
 	// What follows a name's first label: .<network>.<root>.
 	HostSuffix string `json:"host_suffix,omitempty"`
-	// Who may be let in by the network's rules, the nearest first, and the longest any of them holds.
+	// Who may be let in by the network's rules, the nearest first, and the longest any of them holds: TlsNameNoEndMs where
+	// a name may stay until the person ends it.
 	Audiences []string `json:"audiences,omitempty"`
 	LongestMs int64    `json:"longest_ms,omitempty"`
 	// This computer holds no certificate yet, so its first one puts the network's name, NetworkHost, into the public
@@ -159,7 +171,7 @@ type TlsNameChoices struct {
 	// TlsNameChoicesParams.OwnHost as it will be. Name and Host are the name of ours then, which opens the page too.
 	OwnHost string `json:"own_host,omitempty"`
 	// With an own host: the address of the certificate authority's terms, to which the person agrees as they publish.
-	// Empty where the domain has its account already.
+	// Empty where this computer knows the domain's account already.
 	Terms string `json:"terms,omitempty"`
 }
 
@@ -168,15 +180,17 @@ type TlsNamePublishParams struct {
 	Network string `json:"network,omitempty"`
 	Port    int    `json:"port"`
 	// TlsNameChoices.Service as the person saw it.
-	Service   string `json:"service,omitempty"`
-	Name      string `json:"name"`
-	Audience  string `json:"audience"`
-	ExpiresMs int64  `json:"expires_ms"`
+	Service  string `json:"service,omitempty"`
+	Name     string `json:"name"`
+	Audience string `json:"audience"`
+	// How long it is to last, TlsNameNoEndMs for until the person ends it.
+	ExpiresMs int64 `json:"expires_ms"`
 	// TlsNameChoices.OwnHost and its Terms as the person saw them, and how the host is led here: DnsCustomHostModeStrong,
 	// by addresses, or DnsCustomHostModeWeak, by a CNAME.
-	OwnHost string `json:"own_host,omitempty"`
-	OwnMode string `json:"own_mode,omitempty"`
-	Terms   string `json:"terms,omitempty"`
+	OwnHost   string `json:"own_host,omitempty"`
+	OwnDomain string `json:"own_domain,omitempty"`
+	OwnMode   string `json:"own_mode,omitempty"`
+	Terms     string `json:"terms,omitempty"`
 }
 
 // tls.name_stop's, tls.name_link's and tls.name_forget's params.
@@ -210,7 +224,7 @@ type TlsName struct {
 	// As TlsNameChoices.Service.
 	Service  string `json:"service,omitempty"`
 	Audience string `json:"audience"`
-	// When it ends, ms since the epoch; 0 for a standing name.
+	// When it ends, ms since the epoch; 0 for a standing name, and for one that stays until the person ends it.
 	UntilMs int64 `json:"until_ms,omitempty"`
 	// How long was asked for, which the same sheet offers again.
 	ExpiresMs int64 `json:"expires_ms,omitempty"`
@@ -228,6 +242,8 @@ type TlsName struct {
 // A host on a domain of the network's own that opens a name as well.
 type TlsNameOwn struct {
 	Host string `json:"host"`
+	// The proved domain that it is at or under.
+	Domain string `json:"domain"`
 	// As TlsNamePublishParams.OwnMode.
 	Mode string `json:"mode"`
 	// A TlsNameOwn* id, and a TlsNameOwnProblem* one or empty.
@@ -240,6 +256,9 @@ type TlsNameOwn struct {
 	Records []*TlsNameRecord `json:"records,omitempty"`
 	// When the records were last looked for, ms since the epoch; 0 for not yet.
 	CheckedMs int64 `json:"checked_ms,omitempty"`
+	// Of an ended name: the host, where the zone has it, leads to a page of another name or device, so whoever takes this
+	// name off the list leaves the host in the zone.
+	LeadsElsewhere bool `json:"leads_elsewhere,omitempty"`
 }
 
 // A DNS record that a person sets for an own address.

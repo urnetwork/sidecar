@@ -24,8 +24,8 @@
 //	compare   with Compare nothing is written: this device's own file is missing where the destination holds none
 //	same id   a diverged same-id repo takes the same union. A proven extension updates the mover's own path only
 //	          when it changed after the fork and the destination has not since changed it. An identical retry is
-//	          kept. A file is versionless (§26.6), so older versions are no list, and replay would put this device's
-//	          signature on other devices' files
+//	          kept. Only a file's newest version is a list (§26.6), and replay would put this device's signature on
+//	          other devices' files
 //
 // The format's bound is the default settings', as the agents merge's card bound is
 // (DefaultSkillSettings): a merge is given the storage settings alone, and a format's limits are alike on every device.
@@ -58,7 +58,7 @@ func storageMergeListeners(ctx context.Context, args *StorageMergeArgs) (*Storag
 	result := &StorageMergeResult{}
 	var own []byte
 	var source *EvsFileInfo
-	err := storageMergeWalkBy(ctx, args.Source.listenersMergeList, EvsMainRefName, func(filePath string) error {
+	err := storageMergeWalkBy(ctx, args.Source.listListenersFiles, EvsMainRefName, func(filePath string) error {
 		sidecarId, ok := listenersFilePathSidecar(filePath)
 		if !ok && args.LeaveBehind {
 			result.leaveBehind(filePath)
@@ -156,7 +156,7 @@ func listenersMergeExtension(ctx context.Context, args *StorageMergeArgs, source
 	case errors.Is(err, ErrEvsPathAbsent):
 		// An absent path may have been removed after detection. Never recreate over such a removal.
 		read.NewestLife = true
-		history, err := args.Destination.listenersMergeHistory(ctx, read)
+		history, err := args.Destination.listenersFileHistory(ctx, read)
 		if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
 			return storageMergeOther, err
 		}
@@ -190,21 +190,21 @@ func listenersMergeExtension(ctx context.Context, args *StorageMergeArgs, source
 	return storageMergeCreated, nil
 }
 
-// The merge's walk of a listeners repo, which judges every listed path by its name and reads each file it carries by its
-// named slot (ReadHead): List past the kind's refusal of a generic view (EvsRepo.checkListenersGenericView), which
-// guards a caller that would take a listed entry as a verified slot, and still waiting for signed config to name the
-// repo's kind.
-func (self *EvsRepo) listenersMergeList(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+// The names a listeners repo's directory lists, for the merge's walk and the viewer (listeners_view.go), which judge
+// every listed path by its name and read each file they take by its named slot (ReadHead): List past the kind's refusal
+// of a generic view (EvsRepo.checkListenersGenericView), which guards a caller that would take a listed entry as a
+// verified slot, and still waiting for signed config to name the repo's kind.
+func (self *EvsRepo) listListenersFiles(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	if _, err := self.listenersRepoState(); err != nil {
 		return nil, err
 	}
 	return self.list(ctx, args)
 }
 
-// The history of one named slot on main, which a same-id extension reads for a removal since the fork: History past
-// the kind's refusal of a generic view, for a canonical slot on main alone in a listeners repo, as ReadHead reads one
+// The history of one named slot on main, which a same-id extension reads for a removal since the fork and the viewer for
+// a file no longer listed: History past the kind's refusal of a generic view, for a canonical slot on main alone in a listeners repo, as ReadHead reads one
 // (EvsRepo.checkListenersRepoRead).
-func (self *EvsRepo) listenersMergeHistory(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+func (self *EvsRepo) listenersFileHistory(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	view, err := self.listenersRepoState()
 	if err != nil {
 		return nil, err

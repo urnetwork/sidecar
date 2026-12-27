@@ -399,7 +399,7 @@ func (self *DaemonListeners) list(ctx context.Context, call *DaemonCall) (any, e
 			reply.UnansweredCount = daemonListenersJoinedCount(err)
 		}
 	}
-	view, err := viewer.List(ctx)
+	view, err := viewer.ListSeen(ctx)
 	if err != nil {
 		return nil, err
 	}

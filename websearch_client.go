@@ -97,6 +97,12 @@ type WebSearchQuery struct {
 	Mode string
 	// The engines the search may ask, each one its caller has a cover for, in any order; nil for every one.
 	Engines []string
+	// The engines that would take over but for their privacy tier, which is off: never asked, and named where nobody
+	// answered.
+	TierOff []string
+	// Nil where an engine of tier may read the search, asked right before each engine gets anything, since the switches
+	// may have changed while the search waited (§59.5); else the refusal. Nil itself allows every one.
+	AllowsTier func(ctx context.Context, tier ModelTier) error
 	// The agent the search is charged to (§21.9), nil for none: a terminal search naming no agent.
 	AgentId *Id
 	// Called once before each paid retry leaves, with the payment the search is about to make; an error stops the
@@ -127,8 +133,10 @@ type WebSearchAnswer struct {
 	// The engine that read the question and answered it, and those passed over before it, which may have read it too.
 	Engine     string
 	PassedOver []*WebSearchPassedOver
-	Results    []*WebSearchResult
-	Warnings   []string
+	// That engine's pill, under the policy the search was made by; empty is Not private.
+	Tier     ModelTier
+	Results  []*WebSearchResult
+	Warnings []string
 	// SHA-256 of the gateway's answer as received.
 	AnswerSha256 [sha256.Size]byte
 	// The payment that bought it: its nonce, its minute, its request id and attempt, and its transaction where the
@@ -412,11 +420,14 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 	entries, passed, unasked, err := self.candidates(line, query.Engines)
 	if err != nil {
 		call.giveBack()
-		return nil, err
+		return nil, webSearchTierOff(err, query.TierOff)
 	}
 	accepted, left := false, false
 	for i, entry := range entries {
-		run, err := self.prepare(ctx, query, mode, line, entry, &accepted)
+		run, err := (*webSearchRun)(nil), query.tierRefusal(ctx, entry)
+		if err == nil {
+			run, err = self.prepare(ctx, query, mode, line, entry, &accepted)
+		}
 		if err == nil {
 			left = true
 			run.more = i+1 < len(entries)
@@ -427,7 +438,7 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 			}
 		}
 		reason, over := webSearchPassedReason(err)
-		if over {
+		if over && reason != WebSearchPassedTier {
 			self.passedOver(entry.Engine, reason)
 		}
 		if !over || len(entries) <= i+1 {
@@ -435,12 +446,27 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 				// refused before anything left
 				call.giveBack()
 			}
-			return nil, webSearchEnded(err, entry.Engine, append(passed, unasked...))
+			err = webSearchEnded(err, entry.Engine, append(passed, unasked...))
+			if over {
+				err = webSearchTierOff(err, query.TierOff)
+			}
+			return nil, err
 		}
 		passed = slices.DeleteFunc(passed, func(one *WebSearchPassedOver) bool { return one.Engine == entry.Engine })
 		passed = append(passed, &WebSearchPassedOver{Engine: entry.Engine, Reason: reason})
 	}
 	return nil, webSearchRefusal(WebSearchCodeSearchOff, nil, "no search engine")
+}
+
+// Why entry may not read the search now, by its privacy tier, so that the next engine may take over; nil where it may.
+func (self *WebSearchQuery) tierRefusal(ctx context.Context, entry *WebSearchPolicyEngine) error {
+	if self.AllowsTier == nil {
+		return nil
+	}
+	if err := self.AllowsTier(ctx, entry.tier()); err != nil {
+		return webSearchRefusal(WebSearchCodeSearchOff, err, "%s is %s, and that privacy tier is off", WebSearchEngineName(entry.Engine), entry.tier().Words()).over(WebSearchPassedTier)
+	}
+	return nil
 }
 
 // query for entry under the policy and the network's terms, which accepted notes once held, at the catalog's price and
@@ -871,6 +897,7 @@ func (self *webSearchRun) attempt(ctx context.Context, requestId []byte, attempt
 	}
 	client.outcome(self.entry.Engine, WebSearchOutcomeOk)
 	client.reached(self.entry)
+	answer.Tier = self.entry.tier()
 	answer.Engine, answer.Warnings = self.entry.Engine, append(answer.Warnings, self.request.warnings...)
 	answer.AnswerSha256 = sha256.Sum256(reply.body)
 	answer.Nonce, answer.MinuteS, answer.RequestId, answer.Attempt = nonce, minuteS, requestId, attempt

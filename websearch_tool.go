@@ -11,7 +11,10 @@
 //  2. network    the compute block's search object (§21.9): search off answers search_off, a mode outside its modes
 //     mode_refused; this device's compute:search query, refused answering search_off, naming the fix; and the engines the
 //     search may ask, in the signed line's order: those the network's engines leave and the person chose (search_engine in
-//     their models key; decision 1498), none left answering engine_refused
+//     their models key; decision 1498), none left answering engine_refused; and of those only the ones whose own privacy
+//     tier is on for the person and the network (§59.5, decision 1557), none left answering search_off. So with Not private
+//     off Brave alone answers, and nothing goes to Parallel where Brave can't. The tiers are read again right before an
+//     engine gets anything
 //  3. disclosure search:<engine> of the first of them at its current version, by CTRUST's check (the person's
 //     acknowledgment, a tagged or cloud sidecar's network's, through a new version's grace); another engine takes over
 //     only where its own disclosure is covered too, and is never asked about here. In a run the person is attached to, a ui_request of
@@ -323,7 +326,7 @@ func (self *WebSearchTool) arguments(args []byte) (*webSearchToolArguments, erro
 
 // The network's search switch, its modes and this device's compute:search, and the engines a search may ask, of line's
 // and in its order, asked for one alone where asked is not empty (see the file header's network row).
-func (self *WebSearchTool) checkNetwork(ctx context.Context, line *WebSearchPolicyLine, mode string, asked string) ([]string, error) {
+func (self *WebSearchTool) checkNetwork(ctx context.Context, line *WebSearchPolicyLine, mode string, asked string) (*webSearchMayAsk, error) {
 	search, err := self.network.Search(ctx)
 	if err != nil {
 		return nil, webSearchRefusal(WebSearchCodeSearchOff, err, "the network's compute policy has not been read on this device yet")
@@ -333,7 +336,7 @@ func (self *WebSearchTool) checkNetwork(ctx context.Context, line *WebSearchPoli
 	}
 	if search.refused != nil {
 		return nil, webSearchRefusal(WebSearchCodeSearchOff, search.refused,
-			"web search is off: its provider reads every question, and the person or their network has the tier Not private off. Don't try again; work without a search, or tell the person")
+			"web search is off: whoever answers a search reads it, and the settings that say who may read the person's work can't be read now")
 	}
 	if search.Modes != nil {
 		allowed := false
@@ -351,9 +354,30 @@ func (self *WebSearchTool) checkNetwork(ctx context.Context, line *WebSearchPoli
 	return webSearchEngines(line, search, asked)
 }
 
+// Who a search may ask.
+type webSearchMayAsk struct {
+	// In the signed line's order, at least one.
+	engines []string
+	// Those left out for their privacy tier alone.
+	tierOff []string
+}
+
+// See WebSearchQuery.AllowsTier: the switches of the person and the network as they stand now.
+func (self *WebSearchTool) allowsTier(ctx context.Context, tier ModelTier) error {
+	search, err := self.network.Search(ctx)
+	if err != nil {
+		return err
+	}
+	if search.refused != nil {
+		return search.refused
+	}
+	return search.tierRefusal(tier)
+}
+
 // The engines of line that search, the network's and the person's rule, leaves a search, in line's order, and asked alone
-// where it isn't empty: a narrower ask, which never goes past either rule.
-func webSearchEngines(line *WebSearchPolicyLine, search *ComputeSearchPolicy, asked string) ([]string, error) {
+// where it isn't empty: a narrower ask, which never goes past either rule. A choice of one engine whose tier is off
+// leaves none: no other takes its place.
+func webSearchEngines(line *WebSearchPolicyLine, search *ComputeSearchPolicy, asked string) (*webSearchMayAsk, error) {
 	if asked != "" && webSearchAdapterOf(asked) == nil {
 		return nil, webSearchRefusal(WebSearchCodeInvalid, nil, "the engine is one of %s", strings.Join(WebSearchEngines, ", "))
 	}
@@ -368,19 +392,44 @@ func webSearchEngines(line *WebSearchPolicyLine, search *ComputeSearchPolicy, as
 		return nil, webSearchRefusal(WebSearchCodeEngineRefused, nil, "the network's compute policy doesn't allow %s; an Owner or Admin can change that",
 			WebSearchEngineName(asked))
 	}
-	engines := []string{}
+	may, refusal, why := &webSearchMayAsk{}, error(nil), []string{}
 	for _, entry := range line.Engines {
-		if (asked == "" || entry.Engine == asked) && (search.Engines == nil || slices.Contains(search.Engines, entry.Engine)) {
-			engines = append(engines, entry.Engine)
+		if asked != "" && entry.Engine != asked || search.Engines != nil && !slices.Contains(search.Engines, entry.Engine) {
+			continue
 		}
+		if err := search.tierRefusal(entry.tier()); err != nil {
+			may.tierOff, refusal = append(may.tierOff, entry.Engine), err
+			why = append(why, WebSearchEngineName(entry.Engine)+" is "+entry.tier().Words()+webSearchTierWhy(err))
+			continue
+		}
+		may.engines = append(may.engines, entry.Engine)
 	}
-	if len(engines) == 0 && asked != "" {
+	if 0 < len(may.engines) {
+		return may, nil
+	}
+	if 0 < len(may.tierOff) {
+		chosen := ""
+		if asked != "" {
+			chosen = " Searches go to " + WebSearchEngineName(asked) + " alone."
+		}
+		return nil, webSearchRefusal(WebSearchCodeSearchOff, refusal,
+			"web search is off: whoever answers a search reads it, and the person or their network doesn't allow that (%s).%s Don't try again; work without a search, or tell the person",
+			strings.Join(why, "; "), chosen)
+	}
+	if asked != "" {
 		return nil, webSearchRefusal(WebSearchCodeSearchOff, nil, "%s isn't offered now", WebSearchEngineName(asked))
 	}
-	if len(engines) == 0 {
-		return nil, webSearchRefusal(WebSearchCodeEngineRefused, nil, "the network's compute policy allows none of the engines offered now; an Owner or Admin can change that")
+	return nil, webSearchRefusal(WebSearchCodeEngineRefused, nil, "the network's compute policy allows none of the engines offered now; an Owner or Admin can change that")
+}
+
+// Whose decision keeps an engine out by its privacy tier, as err says it, ready to follow the tier; empty where it says
+// none.
+func webSearchTierWhy(err error) string {
+	var refusal *ComputeModelRefusedError
+	if !errors.As(err, &refusal) || refusal.Reason == "" {
+		return ""
 	}
-	return engines, nil
+	return ", and " + refusal.Reason
 }
 
 // The engines as a person reads who gets a question: Brave or Parallel.
@@ -586,11 +635,11 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 	if err != nil {
 		return nil, err
 	}
-	engines, err := self.checkNetwork(ctx, line, arguments.Mode, "")
+	may, err := self.checkNetwork(ctx, line, arguments.Mode, "")
 	if err != nil {
 		return nil, err
 	}
-	engines, err = self.covered(ctx, engines, func(verdict *ComputeDisclosureVerdict, summary string) error {
+	engines, err := self.covered(ctx, may.engines, func(verdict *ComputeDisclosureVerdict, summary string) error {
 		return self.askDisclosure(ctx, call, verdict, summary)
 	})
 	if err != nil {
@@ -613,11 +662,13 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 	// every payment the search makes, which its stub names (SRCH-M13-12's check)
 	payments := []*WebSearchPayment{}
 	answer, err := self.searcher.Search(ctx, &WebSearchQuery{
-		Objective: arguments.Objective,
-		Queries:   arguments.Queries,
-		Mode:      arguments.Mode,
-		Engines:   engines,
-		AgentId:   &billingAgentId,
+		Objective:  arguments.Objective,
+		Queries:    arguments.Queries,
+		Mode:       arguments.Mode,
+		Engines:    engines,
+		TierOff:    may.tierOff,
+		AllowsTier: self.allowsTier,
+		AgentId:    &billingAgentId,
 		BeforePay: func(payment *WebSearchPayment) error {
 			payments = append(payments, payment)
 			details, err := json.Marshal(map[string]any{
@@ -703,7 +754,12 @@ func (self *webSearchSidecarNetworkPolicy) Search(ctx context.Context) (*Compute
 		return nil, err
 	}
 	search := view.Search()
-	search.refused = self.sidecar.modelTierAllowed(ctx, ModelTierNotPrivate)
+	gate, err := self.sidecar.modelTierGate(ctx)
+	if err != nil {
+		search.refused = err
+	} else {
+		search.allowsTier = gate.AllowsSearch
+	}
 	read, err := self.sidecar.ModelsKey(ctx)
 	if err != nil {
 		return nil, err

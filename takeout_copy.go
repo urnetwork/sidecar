@@ -10,7 +10,8 @@
 //	        meanwhile stays as it was copied, since a network that people work in never stands still. One round alone where
 //	        the place can't remove a file, as a browser's downloads
 //	tables  what says something of many things never settles: an older table of logins or messages has those that were
-//	        removed since. A last pass writes the ones that changed, and nothing else
+//	        removed since. A last pass writes the ones that changed, and nothing else. Where it comes to something that an
+//	        archive has and the network no longer does, another sweep takes that archive away
 //	unread  a thing that answers with an error is tried a few times and then said in the index. The copy goes on. One that
 //	        was erased is left out without a word, as everywhere
 //	unknown what lies in a part, a repository or a folder that can't be read is neither gone nor there: what was copied of
@@ -389,22 +390,22 @@ func (self *Takeout) copyAll(ctx context.Context, running *takeoutRunning, place
 				missing += 1
 			}
 		}
-		if missing == 0 {
-			if 0 < tables {
-				if err := copying.pass(ctx, true); err != nil {
-					return err
-				}
+		ends := missing == 0
+		if ends && tables == 0 {
+			break
+		}
+		tooFast := takeoutMostRoundCount < round
+		if ends || !tooFast {
+			stale, err := copying.pass(ctx, ends)
+			if err != nil {
+				return err
 			}
-			break
+			if ends && !stale || !folder.removes() {
+				break
+			}
 		}
-		if takeoutMostRoundCount < round {
+		if tooFast {
 			return &TakeoutError{Problem: TakeoutProblemFailed, Err: errors.New("things are erased faster than they can be copied")}
-		}
-		if err := copying.pass(ctx, false); err != nil {
-			return err
-		}
-		if !folder.removes() {
-			break
 		}
 	}
 	return copying.finish(ctx)
@@ -659,20 +660,21 @@ type takeoutWork struct {
 	item  *takeoutItem
 }
 
-// Copies what the last sweep missed. ends: this is the last pass, after which nothing is looked at again. It copies the
-// tables, and what lost something to an erasure since the sweep.
-func (self *takeoutCopying) pass(ctx context.Context, ends bool) error {
+// Copies what the last sweep missed. ends: this is the last pass, which copies the tables, and what lost something to an
+// erasure since the sweep. stale says that an archive still has something that is gone or changed since, which only another
+// sweep takes away.
+func (self *takeoutCopying) pass(ctx context.Context, ends bool) (stale bool, err error) {
 	state, err := self.takeout.kept()
 	if err != nil {
-		return err
+		return false, err
 	}
 	held, err := self.journal.read(0)
 	if err != nil {
-		return takeoutStoreError(err)
+		return false, takeoutStoreError(err)
 	}
 	writer, err := self.journal.begin(state.From)
 	if err != nil {
-		return takeoutStoreError(err)
+		return false, takeoutStoreError(err)
 	}
 	archives := 0 < state.ArchiveByteCount
 	batch, batchByteCount, batchTables := []*takeoutWork{}, int64(0), false
@@ -698,6 +700,8 @@ func (self *takeoutCopying) pass(ctx context.Context, ends bool) error {
 		case archives || passed && counted.unknown(entry.Key):
 			if passed && counted.unknown(entry.Key) {
 				counted.keptCount += 1
+			} else {
+				stale = true
 			}
 			batch = append(batch, &takeoutWork{entry: entry})
 			if mostCount <= len(batch) {
@@ -779,32 +783,32 @@ func (self *takeoutCopying) pass(ctx context.Context, ends bool) error {
 		}
 		return nil
 	}); err != nil {
-		return err
+		return false, err
 	}
 	for {
 		entry, err := held.next()
 		if err != nil {
-			return takeoutStoreError(err)
+			return false, takeoutStoreError(err)
 		}
 		if entry == nil {
 			break
 		}
 		if _, err := drop(entry, true); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err := inPart(""); err != nil {
-		return err
+		return false, err
 	}
 	if err := takeoutStoreError(writer.flush()); err != nil {
-		return err
+		return false, err
 	}
 	// the run says all that stands, what was taken away behind its last thing included
 	if err := self.takeout.change(func(state *takeoutState) { state.From = writer.run }); err != nil {
-		return err
+		return false, err
 	}
 	self.counted = counted
-	return takeoutStoreError(self.journal.remove(func(run int) bool { return run < writer.run }))
+	return stale, takeoutStoreError(self.journal.remove(func(run int) bool { return run < writer.run }))
 }
 
 // Copies the things of a batch, and has the journal say so before and after.

@@ -7,10 +7,13 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The word stands once, beside every provider or beside names, and never alone.
@@ -187,6 +190,48 @@ func TestSetMemberProviderKeysAtWriter(t *testing.T) {
 		}
 		if !slices.Equal(providers(), []string{"*"}) {
 			t.Fatalf("document %t: on wrote %q", document, providers())
+		}
+	}
+}
+
+// A page could say that the person confirmed it: in a browser their key does, once, for the Team that the sheet names. A
+// refusal, no key and rules that moved while they were asked change nothing, and nobody is asked for what stands already.
+func TestSetMemberProviderKeysTakesPresenceInABrowser(t *testing.T) {
+	for name, current := range map[string]struct {
+		change func(saver *testHarnessSaver, world *testNetworkDisclosureReview)
+		asked  int
+		want   error
+	}{
+		"confirmed": {asked: 1},
+		"refused": {asked: 1, want: ErrSidecarActPresence, change: func(saver *testHarnessSaver, world *testNetworkDisclosureReview) {
+			saver.answer = func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, errors.New("the person closed the window") }
+		}},
+		"without a key": {want: ErrSidecarActPresence, change: func(saver *testHarnessSaver, world *testNetworkDisclosureReview) { saver.key = nil }},
+		"for rules that moved": {asked: 1, want: ErrAclSaveUnconfirmed, change: func(saver *testHarnessSaver, world *testNetworkDisclosureReview) {
+			saver.open = func(context.Context) { world.ref.tip.Version++ }
+		}},
+	} {
+		key := newTestPresenceKey(t, "the members' own keys", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
+		world, _ := newTestComputeOverrunWriter(t, key)
+		saver := &testHarnessSaver{t: t, key: key}
+		saver.on(world.core)
+		if err := world.core.SetMemberProviderKeys(t.Context(), true, SidecarActConfirmed); err != nil || len(saver.asked) != 0 {
+			t.Fatalf("%s: what stands already: %v, asked %v", name, err, saver.asked)
+		}
+		if current.change != nil {
+			current.change(saver, world)
+		}
+		err := world.core.SetMemberProviderKeys(t.Context(), false, SidecarActConfirmed)
+		if !errors.Is(err, current.want) || len(saver.asked) != current.asked || (world.ref.prepared == 0) != (current.want != nil) {
+			t.Fatalf("%s: %v, asked %v, %d prepared", name, err, saver.asked, world.ref.prepared)
+		}
+		if current.asked == 0 {
+			continue
+		}
+		said := testFactTexts(saver.facts[0])
+		if saver.asked[0] != HarnessSaveTeamOwnKeys || !slices.Contains(said, "act: own_keys_off") ||
+			!slices.ContainsFunc(saver.facts[0], func(line *ApprovalLine) bool { return line.Id == HarnessSaveFactNetwork }) {
+			t.Errorf("%s: asked %v, which says %q", name, saver.asked, said)
 		}
 	}
 }

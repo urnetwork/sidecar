@@ -46,7 +46,7 @@ const (
 	ComputeSearchOffReasonClause = "clause"
 	// The compute block's search.enabled is false.
 	ComputeSearchOffReasonPolicy = "policy"
-	// The network has the tier Not private off, which every search provider is.
+	// The network has the privacy tier off that the signed policy gives the engine asked.
 	ComputeSearchOffReasonTier = "tier"
 	// No compute:search query rule names the caller.
 	ComputeSearchOffReasonQuery = "query"

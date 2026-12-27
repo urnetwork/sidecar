@@ -49,7 +49,8 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		defer parsed.erase()
 		invite = parsed
-	} else if done, err := urLoginThroughApp(ctx, cli, options); done || err != nil {
+	}
+	if done, err := urLoginThroughApp(ctx, cli, options, invite); done || err != nil {
 		return err
 	}
 	replace, _ := options.Bool("--replace")

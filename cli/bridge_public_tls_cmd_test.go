@@ -37,6 +37,9 @@ func TestUrBridgePublicTlsParsesItsArgumentAndFlags(t *testing.T) {
 	if err != nil || raw.Host != "db" || raw.Target != "[2001:db8::7]:5432" || !raw.Tcp || raw.Port != 5671 || raw.Audience != "link" {
 		t.Fatalf("an ipv6 local ip with --tcp: %+v, %v", raw, err)
 	}
+	if endless, err := parseUrBridgePublicTls("blog:8080", "", "none", "", "", false, false); err != nil || endless.ExpiresMs != sidecar.TlsNameNoEndMs {
+		t.Fatalf("--expires=none: %+v, %v", endless, err)
+	}
 	for name, attempt := range map[string][5]string{
 		"no port":             {"blog", "", "", "", ""},
 		"no host":             {":8080", "", "", "", ""},

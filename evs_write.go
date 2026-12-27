@@ -396,9 +396,6 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 		if err := checkListenersRepoWrite(view, self.repoId, identity.SidecarId, refName, args.Writes, flags, self.client.clock.Now()); err != nil {
 			return nil, nil, err
 		}
-		if !self.client.Format2Admitted() {
-			return nil, nil, fmt.Errorf("%w: the listeners repo requires versionless storage", ErrEvsFormatUnsupported)
-		}
 		write := *args.Writes[0]
 		if !write.Remove && write.Options == nil {
 			write.Options = &EvsWriteOptions{}

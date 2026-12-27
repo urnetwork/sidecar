@@ -930,8 +930,8 @@ func (self *Sidecar) indexerStandingServices(state *ConfigState, sidecarId Id, s
 	return nil, nil
 }
 
-// The network's mail isn't given to an enclave yet (EnclaveSettings.IndexerMail).
-var ErrIndexerEnclaveMail = errors.New("this version doesn't give a network's mail to an enclave yet: its members couldn't see that it reads their new mail, or check it themselves")
+// An enclave that isn't given the network's mail (enclaveMailOpenTo).
+var ErrIndexerEnclaveMail = errors.New("this computer can't receive the network's mail yet: the other members' devices couldn't check it")
 
 // Whether the enclave that statement names may get the network's mail from this device: by its enclave's id alone, since
 // the notice to every member, a Team's wait and each member's own look (IndexerNotice, enclave_indexer_check.go) go by it.

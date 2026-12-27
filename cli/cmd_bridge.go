@@ -50,6 +50,9 @@ type urBridgeSettings struct {
 	ApprovalPollInterval time.Duration
 	// How long it waits in all before it gives up, leaving the request for a later run: 10 min.
 	ApprovalWaitTimeout time.Duration
+	// How long it follows a page to its address on an own domain, whose DNS records a person sets meanwhile: 30 min. The
+	// daemon goes on after it.
+	OwnWaitTimeout time.Duration
 }
 
 // The values above.
@@ -57,6 +60,7 @@ func defaultUrBridgeSettings() *urBridgeSettings {
 	return &urBridgeSettings{
 		ApprovalPollInterval: 2 * time.Second,
 		ApprovalWaitTimeout:  10 * time.Minute,
+		OwnWaitTimeout:       30 * time.Minute,
 	}
 }
 

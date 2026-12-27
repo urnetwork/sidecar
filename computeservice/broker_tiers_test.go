@@ -19,6 +19,7 @@ func testBrokerTiersPolicy() *sidecar.ComputePolicy {
 	}
 	for id, tier := range map[string]sidecar.ModelTier{
 		"inference:chutes": sidecar.ModelTierLight, "inference:engy": sidecar.ModelTierNotPrivate, "search:parallel": sidecar.ModelTierNotPrivate,
+		"search:brave":      sidecar.ModelTierLight,
 		"enclave:cathedral": sidecar.ModelTierLight, "enclave:gcp": sidecar.ModelTierEnterprise,
 	} {
 		policy.Disclosures = append(policy.Disclosures, &sidecar.ComputePolicyDisclosure{Id: id, Version: 1})
@@ -69,7 +70,8 @@ func TestComputePriceListShowsThePolicysTiers(t *testing.T) {
 				Kind:                   protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE,
 				InputNanoUsdPerMillion: 12_000_000, CachedInputNanoUsdPerMillion: 2_000_000, OutputNanoUsdPerMillion: 18_000_000,
 			}}},
-			Policy: policy,
+			Policy:        policy,
+			SearchNanoUsd: map[string]int64{sidecar.WebSearchEngineBrave: 6_000_000, sidecar.WebSearchEngineParallel: 12_000_000},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -80,8 +82,11 @@ func TestComputePriceListShowsThePolicysTiers(t *testing.T) {
 	if len(shown.Models) != 1 || shown.Models[0].Tier != sidecar.ModelTierLight || shown.SearchTier != sidecar.ModelTierNotPrivate {
 		t.Fatalf("rows %+v, a search %q", shown.Models, shown.SearchTier)
 	}
+	if len(shown.Searches) != 2 || shown.Searches[0].Tier != sidecar.ModelTierLight || shown.Searches[1].Tier != sidecar.ModelTierNotPrivate {
+		t.Fatalf("each engine's pill: %+v", shown.Searches)
+	}
 	public := shown.PrivacyTiers
-	if public == nil || public.Version != 2 || len(public.Locales) != 1 || len(public.Providers) != 5 {
+	if public == nil || public.Version != 2 || len(public.Locales) != 1 || len(public.Providers) != 6 {
 		t.Fatalf("the page's words and companies: %+v", public)
 	}
 	for _, provider := range public.Providers {
@@ -91,7 +96,7 @@ func TestComputePriceListShowsThePolicysTiers(t *testing.T) {
 	}
 	older := testBrokerTiersPolicy()
 	older.Tiers, older.Disclosures = nil, nil
-	if list := list(older); list.Models[0].Tier != "" || list.SearchTier != "" || list.PrivacyTiers != nil {
+	if list := list(older); list.Models[0].Tier != "" || list.SearchTier != "" || list.Searches[0].Tier != "" || list.PrivacyTiers != nil {
 		t.Fatalf("a policy without the page shows pills: %+v", list)
 	}
 }

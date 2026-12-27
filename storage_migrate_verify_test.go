@@ -63,7 +63,7 @@ func TestStorageMigrateSourceHeadsMustMatchItsVerifiedMirror(t *testing.T) {
 	fold.Add(ref.RefId, ref.Version, ref.Chain)
 	fold.Add(other.RefId, other.Version, other.Chain)
 	if got, err := mirror.checkMigrationSourceRefs(t.Context()); err != nil || got.Digest() != fold.Digest() {
-		t.Fatalf("matching inventory: %x, %v", got, err)
+		t.Fatalf("matching inventory: %+v, %v", got, err)
 	}
 	heads = heads[:1]
 	if _, err := mirror.checkMigrationSourceRefs(t.Context()); !errors.Is(err, ErrStorageMigrateCopy) {
@@ -125,6 +125,6 @@ func TestStorageMigrateSourceHeadsMustMatchItsVerifiedMirror(t *testing.T) {
 	}
 	fold.Add(extra.RefId, extra.Version, extra.Chain)
 	if got, err := mirror.checkMigrationSourceRefs(t.Context()); err != nil || got.Digest() != fold.Digest() {
-		t.Fatalf("rebuilt inventory: %x, %v", got, err)
+		t.Fatalf("rebuilt inventory: %+v, %v", got, err)
 	}
 }

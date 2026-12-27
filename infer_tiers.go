@@ -8,7 +8,9 @@
 //	                     for a provider whose code is all measured. A call of such a model then takes A2 as its floor, so
 //	                     each instance proves its holder or gets nothing (allowsVerifiedPlacement). Else light
 //	direct, plan, key,   not_private: whoever runs it reads what it is sent
-//	attached, search
+//	attached
+//
+// A web search's pill is its engine's line (ComputePolicy.SearchTier).
 package sidecar
 
 // The tier of entry under policy. One that policy doesn't cover is not private, and unusable.

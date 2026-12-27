@@ -133,6 +133,8 @@ const (
 	HarnessSaveWordPolicyChanged     = "policy_changed"
 	HarnessSaveWordProviderStopped   = "provider_stopped"
 	HarnessSaveWordProviderResumed   = "provider_resumed"
+	HarnessSaveWordOwnKeysOn         = "own_keys_on"
+	HarnessSaveWordOwnKeysOff        = "own_keys_off"
 	HarnessSaveWordShareInvited      = "share_invited"
 	HarnessSaveWordShareAccepted     = "share_accepted"
 	HarnessSaveWordShareTurnedOn     = "share_turned_on"

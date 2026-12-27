@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/tlsacme"
 )
 
 // One account as the scripted daemon answers it.
@@ -177,7 +178,7 @@ func TestUrTlsAccountRollSaysWhatItDid(t *testing.T) {
 // With no ACME directory configured, every account method refuses before it reaches a Sidecar, a CA or evs; create
 // and roll are a person's, confirmed, and create refuses terms not agreed first.
 func TestUrTlsAccountMethodsRefuseWithNoDirectory(t *testing.T) {
-	if urDesktopTlsSettings().DirectoryUrl == "" {
+	if tlsacme.Settings().DirectoryUrl == "" {
 		t.Fatal("the stock daemon needs its ACME directory")
 	}
 	methods := urTlsAccountMethods(&urDaemonNetwork{})
@@ -189,7 +190,7 @@ func TestUrTlsAccountMethodsRefuseWithNoDirectory(t *testing.T) {
 			t.Fatalf("%s: network %v, confirm %v", method.Name, method.Network, method.Confirm)
 		}
 		params := json.RawMessage(`{"domain":"customer.example","agree_tos":true}`)
-		if _, err := method.Handler(context.Background(), &sidecar.DaemonCall{Params: params, Confirmed: true}); !errors.Is(err, errUrTlsNoDirectory) {
+		if _, err := method.Handler(context.Background(), &sidecar.DaemonCall{Params: params, Confirmed: true}); !errors.Is(err, tlsacme.ErrNoDirectory) {
 			t.Fatalf("%s: %v", method.Name, err)
 		}
 	}

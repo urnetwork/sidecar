@@ -15,7 +15,8 @@
 //     (an honest device pays no challenge above it), and a version listing no search answers search_off. An engine the
 //     line doesn't name, the version doesn't sell, or whose own gate hasn't admitted it (search_engines.go) answers
 //     search_off with the reason engine, on which alone the device asks its next engine
-//  5. search_off, naming the fix, unless the network's compute block leaves search on, a compute:search query rule
+//  5. search_off, naming the fix, unless the network's compute block leaves search on, with the privacy tier that the
+//     signed policy gives the engine (§59.5: Brave's is Privacy light, Parallel's Not private), a compute:search query rule
 //     names the caller (§16.2, CACL's ComputeAllows over the projection's rows), and the network accepted the compute
 //     terms' web search clause (BAL-M13-03, read through ComputeSearchLedger). On Community, which has no projection,
 //     §16.5's defaults: search on, every caller, DefaultDayMaxCount, the clause still read (D-CACL-9)
@@ -391,13 +392,24 @@ func (self *ComputeSearchAdmission) checkOffer(ctx context.Context, body *protoc
 	return self.checkEngine(ctx, parsed.engine)
 }
 
-// What the caller's state allows (step 5): search_off naming the switch that is off, or the day cap and whether the
-// policy names budgets of its own.
+// Whether rows let one of engines read a search: its privacy tier on, by the tier that the signed policy gives it, the
+// device's own word aside, which may only be lower (§59.2), and none that is Not private under a floor (§47.6).
+func (self *ComputeSearchAdmission) tierOn(rows *protocol.AclComputeRows, engines []string) bool {
+	gate := sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, nil)
+	var policy *sidecar.ComputePolicy
+	if self.engine.deps.Policy != nil {
+		policy = self.engine.deps.Policy()
+	}
+	return slices.ContainsFunc(engines, func(engine string) bool { return gate.AllowsSearch(policy.SearchTier(engine)) == nil })
+}
+
+// What the caller's state allows a search on one of engines (step 5): search_off naming the switch that is off, or the
+// day cap and whether the policy names budgets of its own.
 //
 // A Community caller has no projection to read (D-CACL-9): §16.5's defaults leave search on for every caller, with no
 // day cap of the policy's (DefaultDayMaxCount) and no budgets of its own, and only the clause, BAL's record of the
 // network's terms and no policy, is read.
-func (self *ComputeSearchAdmission) checkCaller(ctx context.Context, caller *ComputeCaller, now time.Time) (dayMax uint32, policyBudgets bool, refusal *ComputeRefusal) {
+func (self *ComputeSearchAdmission) checkCaller(ctx context.Context, caller *ComputeCaller, engines []string, now time.Time) (dayMax uint32, policyBudgets bool, refusal *ComputeRefusal) {
 	var rows *protocol.AclComputeRows
 	if !caller.Community {
 		acl := self.acl(caller)
@@ -408,8 +420,7 @@ func (self *ComputeSearchAdmission) checkCaller(ctx context.Context, caller *Com
 		if rows != nil && !rows.GetSearchEnabled() {
 			return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicy}
 		}
-		// whoever searches reads the question, so a search is Not private (DESIGN-COMPUTE §59.5)
-		if tiers := sidecar.ComputeRowsTiers(rows); tiers != nil && !slices.Contains(tiers, sidecar.ModelTierNotPrivate) {
+		if !self.tierOn(rows, engines) {
 			return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonTier}
 		}
 		decision := acl.ComputeAllows(sidecar.AclSidecarSubject(caller.SidecarId),
@@ -539,7 +550,7 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 		return nil, refusal
 	}
 	now := self.engine.clock.Now()
-	dayMax, policyBudgets, refusal := self.checkCaller(ctx, caller, now)
+	dayMax, policyBudgets, refusal := self.checkCaller(ctx, caller, []string{parsed.engine}, now)
 	if refusal != nil {
 		return nil, refusal
 	}

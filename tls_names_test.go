@@ -968,3 +968,64 @@ func TestTlsNamesSayTheLimitThatEndedThem(t *testing.T) {
 		t.Errorf("%d served, %d open, revoked %x", world.served(), len(world.publisher.list()), world.revoked())
 	}
 }
+
+// Where the rules and the plan let a name stay, the sheet can ask for no end: the name then says no time and stays until
+// the person stops it, and one asked for an hour still ends after an hour.
+func TestTlsNamesStayUntilThePersonEndsThem(t *testing.T) {
+	world := newTlsNamesTestWorld(t)
+	world.backend.longest = AclMaxExpiryNone
+	choices, err := world.names.choices(t.Context(), &TlsNameChoicesParams{Port: world.port})
+	if err != nil || choices.LongestMs != TlsNameNoEndMs {
+		t.Fatalf("%+v, %v", choices, err)
+	}
+	ask := world.ask()
+	ask.ExpiresMs = TlsNameNoEndMs
+	published, err := world.names.publish(t.Context(), ask)
+	if err != nil || published.Problem != "" || published.Name == nil || published.Name.UntilMs != 0 || published.Name.ExpiresMs != TlsNameNoEndMs {
+		t.Fatalf("%+v, %v", published, err)
+	}
+	if asked := world.gate.lastStoredAction.Action.GetExpiresMillis(); !AclGrantHasNoEnd(asked) || asked == 0 {
+		t.Fatalf("the request asks until %d", asked)
+	}
+	world.backend.approve()
+	if name := world.until(t, TlsNameOpen); name.UntilMs != 0 {
+		t.Fatalf("%+v", name)
+	}
+	world.clock.Advance(400 * 24 * time.Hour)
+	world.backend.read(world.port, world.backend.services[world.port])
+	world.settled(t)
+	if name := world.until(t, TlsNameOpen); world.served() != 1 {
+		t.Fatalf("after a year: %+v", name)
+	}
+	if stopped, err := world.names.stop(t.Context(), published.Name.Key); err != nil || stopped.Name.Ended != TlsNameEndStopped {
+		t.Fatalf("%+v, %v", stopped, err)
+	}
+
+	// an hour, under the same rule
+	world = newTlsNamesTestWorld(t)
+	world.backend.longest = AclMaxExpiryNone
+	ask = world.ask()
+	ask.ExpiresMs = time.Hour.Milliseconds()
+	if published, err = world.names.publish(t.Context(), ask); err != nil || published.Problem != "" {
+		t.Fatalf("%+v, %v", published, err)
+	}
+	world.backend.approve()
+	if name := world.until(t, TlsNameOpen); name.UntilMs != world.clock.Now().Add(time.Hour).UnixMilli() {
+		t.Fatalf("%+v", name)
+	}
+	world.clock.Advance(time.Hour)
+	if name := world.until(t, TlsNameEnded); name.Ended != TlsNameEndTime {
+		t.Fatalf("%+v", name)
+	}
+
+	// and where the plan has a bound, no end can't be asked for
+	world = newTlsNamesTestWorld(t)
+	world.backend.longest, world.backend.plan = AclMaxExpiryNone, 7*24*time.Hour
+	if choices, err = world.names.choices(t.Context(), &TlsNameChoicesParams{Port: world.port}); err != nil || choices.LongestMs != (7*24*time.Hour).Milliseconds() {
+		t.Fatalf("%+v, %v", choices, err)
+	}
+	ask.ExpiresMs = TlsNameNoEndMs
+	if published, err = world.names.publish(t.Context(), ask); err != nil || published.Problem != TlsNameProblemChanged || len(world.gate.authorized) != 0 {
+		t.Fatalf("%+v, %v", published, err)
+	}
+}

@@ -93,7 +93,7 @@ type TlsSignInEndpoint struct {
 	// Visitors' paying was turned off on this device, and api has not ended yet what they agreed to pay: connections
 	// that were open then still cost them (TlsPublishResult.ChargesToEnd).
 	ChargesPending bool `json:"charges_pending,omitempty"`
-	// When the last of the grants ends, ms since the epoch; 0 for none.
+	// When the last of the grants ends, ms since the epoch; 0 for none, and where one has no end.
 	ExpiresMs int64 `json:"expires_ms,omitempty"`
 	// The route table as this device compiled it, sorted by prefix, "/" required where the table sets none.
 	Routes []TlsSignInRoute `json:"routes"`
@@ -263,7 +263,9 @@ func tlsSignInStateOf(backend tlsSignInBackend) (*TlsSignInState, error) {
 		if word := aclVisitorPaysWord(published.VisitorPays); word != "" {
 			endpoint.VisitorPays = word
 		}
-		endpoint.ExpiresMs = published.ExpiresMs
+		if !AclGrantHasNoEnd(published.ExpiresMs) {
+			endpoint.ExpiresMs = published.ExpiresMs
+		}
 	}
 	for _, publish := range backend.publishes() {
 		host, port, ok := tlsSignInHostPort(publish.Name)

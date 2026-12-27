@@ -15068,6 +15068,8 @@ a crash after 2: the next run finds a file with no URI and asks acme.NewAccount(
 which returns the account the key already made
 ```
 
+A public name with an own address (DESIGN.md §13.10) makes the account by the same steps on the computer that serves it, an Owner's or Admin's: the person agreed to the terms as they published it, and the page shows the CAA record in the command's place. In the strong mode steps 1 to 3 (`PrepareAccount`) run before the host is mapped, because the record needs the URI and the mapping needs the record, and step 4 once the host is active.
+
 **When a key change is due.** For the key file's repo R, on an ordering desktop's own verified projection: R's `holders_shrunk_at` is above the file's `shrunk_at` (a holder was removed, or a share ended, since the key was made), or R's owner is no longer a member of the network. A desktop that sees it due and may not make it sends `rollover_due`.
 
 **Who makes it.** A network admin's ordering desktop: one of R's owner, while the owner is a member; any that holds the key, from R or from its local copy, once the owner is not. The second kind moves the key into its own user's secret repo T, since a share's subject cannot write R. For the first kind T is R.

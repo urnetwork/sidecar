@@ -248,11 +248,14 @@ type SidecarAlarmSettings struct {
 }
 
 // §8.8's save on a config writer (acl_writer_subjects.go): the bounds it holds a document to where GET /sidecar/limits
-// names no key.
+// names no key, which a public name is held to before anybody is asked (Sidecar.publishPlanLongest).
 type SidecarAclWriterSettings struct {
 	// The longest a publish request may last on Community, §13.9's 7 days (owner decision 41), which the limits route
 	// names no key for. Positive.
 	CommunityPublishMaxExpiry time.Duration
+	// The longest one may last on every plan while the limits route says that the network's first days still run (§21.7):
+	// 24 hours. Positive.
+	FirstDaysPublishMaxExpiry time.Duration
 }
 
 // The alarm settings, DefaultSidecarSettings' where a host left them out.
@@ -643,10 +646,11 @@ type SidecarDirectorySettings struct {
 	// No release may have it on that doesn't read the notes of git_repository_unshown.go: it would announce, from one of
 	// the person's devices, what they kept from the team on another. None has had it on.
 	AnnounceUnasked bool
-	// Whether members ask each other for access through the directory (§16.11's requests). It is the one switch over
-	// asking, answering and the unattended filing of a team's first directory. False, the default until the owner turns
-	// it on: no full core starts the directory, no request is bound, and a new repo is offered to no team that has none.
-	// A repo is made all the same, and that the team isn't shown it is noted (git_repository_unshown.go).
+	// Whether members ask each other for access to a repository or a session through the directory (§16.11's requests).
+	// It is the one switch over asking, answering and the unattended filing of a team's first directory. True by default
+	// (owner decision 1490). While it is false no full core starts the directory, no request is bound, and a new repo is
+	// offered to no team that has none. A repo is made all the same, and that the team isn't shown it is noted
+	// (git_repository_unshown.go).
 	AccessRequests bool
 }
 
@@ -1499,6 +1503,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			RenewJitter:           5 * time.Minute,
 			PhoneLeaseRenewAge:    24 * time.Hour,
 			PhoneLeaseExpiry:      7 * 24 * time.Hour,
+			AccessRequests:        true,
 		},
 		Evs:     DefaultEvsSettings(),
 		Tls:     DefaultSidecarTlsSettings(),
@@ -1517,6 +1522,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		},
 		AclWriter: &SidecarAclWriterSettings{
 			CommunityPublishMaxExpiry: 7 * 24 * time.Hour,
+			FirstDaysPublishMaxExpiry: 24 * time.Hour,
 		},
 		Storage: DefaultSidecarStorageSettings(),
 

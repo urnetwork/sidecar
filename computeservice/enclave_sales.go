@@ -4,7 +4,8 @@
 //
 // The Compute plans are sold by the same checks but for the last (owner decision 1533): what the network's own rules
 // allow is its people's to change, and a network that keeps its own storage, for which no enclave runs, gets one with the
-// plan.
+// plan. They wait for one check more (owner decision 1559): the mail enclave that each plan promises can receive the
+// network's mail (ComputeSalesSettings.EnclaveMail). Credit doesn't wait for it.
 
 package computeservice
 
@@ -42,8 +43,11 @@ func computeEnclaveSales(question *computeSalesQuestion) computeSalesVerdict {
 	return computeEnclaveRuns(question, computeEnclavePermitted)
 }
 
-// Whether an enclave could run for the network with a Compute plan.
+// Whether an enclave could run for the network with a Compute plan, and be given its mail.
 func computeEnclavePlanSales(question *computeSalesQuestion) computeSalesVerdict {
+	if !question.engine.salesSettings().EnclaveMail {
+		return computeSalesClosed("mail_off")
+	}
 	return computeEnclaveRuns(question, func(*computeSalesQuestion, *enclaveBrokerInstallation, *enclavePolicyAuthority, EnclaveBrokerCheck) bool {
 		return true
 	})
