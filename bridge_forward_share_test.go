@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // A share of another network as an app's own VPN component links to it (bridge_forward_share.go).
 
 package sidecar
@@ -168,10 +170,11 @@ func TestAnAppsOwnCoreUsesAShare(t *testing.T) {
 		t.Fatalf("by the renewed signer: %v", err)
 	}
 
-	// a restart holds no signer until its compile, and then signs with none older than it did
+	// a restart holds no signer until its compile, which asks for the far host's binding again, and then signs with none
+	// older than it did
 	forwarder.Close()
 	restarted := world.forwarder()
-	if status := restarted.Status(); status.CompileCount != 1 {
+	if status := restarted.Status(); status.CompileCount == 0 || 2 < status.CompileCount {
 		t.Fatalf("a restart with a share's link in force compiled %d times", status.CompileCount)
 	}
 	if signed, err = signerOf(restarted).SignWindowDelegation(request()); err != nil || admitted(signed, 9) != nil {

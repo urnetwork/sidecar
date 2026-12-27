@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // Sharing between networks whose storage is on their own devices, on bridge_share_invite_test.go's world (§8.11, §17.9;
 // owner decision 1593): it works in each place the storage can be, and it ends while the storage's device is offline.
@@ -8,6 +8,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"net/netip"
 	"slices"
 	"testing"
@@ -21,7 +23,7 @@ const testBridgeShareStorageName = "attic"
 // The world's log on a device of its own, another one than the world's: reached or offline.
 type testBridgeShareStorage struct {
 	testBridgeFileConfig
-	world   *testBridgeShareWorld
+	holder  *storageCurrentRemoteTestHolder
 	offline bool
 }
 
@@ -34,23 +36,42 @@ func (self *testBridgeShareStorage) CatchUp(ctx context.Context) error {
 
 func (self *testBridgeShareStorage) goes(offline bool) {
 	self.offline = offline
-	self.world.api.stateLock.Lock()
-	defer self.world.api.stateLock.Unlock()
-	self.world.api.away = offline
+	self.holder.stateLock.Lock()
+	self.holder.away = offline
+	self.holder.stateLock.Unlock()
+	self.holder.restart()
 }
 
-// Puts the world's storage on a device of its network, as its limits and its holder say it.
+// Puts the world's storage on a device of its network, as its limits and its holder say it: what the world's own device
+// signs from then on goes to that device's log over its stream.
 func (self *testBridgeShareWorld) ownStorage() *testBridgeShareStorage {
-	storage := &testBridgeShareStorage{testBridgeFileConfig: testBridgeFileConfig{net: self.net}, world: self}
-	self.filer.args.Config = storage
+	self.t.Helper()
+	holder := newStorageCurrentRemoteTestHolder(self.t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		response, err := self.api.RoundTrip(request)
+		if err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		defer response.Body.Close()
+		writer.Header().Set("Content-Type", "application/json")
+		writer.WriteHeader(response.StatusCode)
+		_, _ = io.Copy(writer, response.Body)
+	}))
+	self.sidecar.setStorageRemoteDial(holder.remoteDial)
+	storageCurrentTestCloseRemotes(self.t, self.sidecar)
 	own := false
-	self.sidecar.storage.stateLock.Lock()
-	defer self.sidecar.storage.stateLock.Unlock()
-	self.sidecar.storage.limits.limits = &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &own}
-	self.sidecar.storage.limits.holderSource = func() (*Id, string, bool) {
-		holderId := testConfigId("the storage's device")
-		return &holderId, testBridgeShareStorageName, true
+	func() {
+		self.sidecar.storage.stateLock.Lock()
+		defer self.sidecar.storage.stateLock.Unlock()
+		self.sidecar.storage.limits.limits = &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &own}
+		self.sidecar.storage.limits.holderSource = func() (*Id, string, bool) {
+			return &holder.holderId, testBridgeShareStorageName, true
+		}
+	}()
+	if ref, err := self.sidecar.CompleteStoreJoin(holder.genesis); err != nil || ref.Mode != StorageModeNetwork {
+		self.t.Fatalf("the storage at home: %+v, %v", ref, err)
 	}
+	storage := &testBridgeShareStorage{testBridgeFileConfig: testBridgeFileConfig{net: self.net}, holder: holder}
+	self.filer.args.Config = storage
 	return storage
 }
 
@@ -86,6 +107,7 @@ func TestAShareGoesBetweenNetworksWhereverTheirStorageIs(t *testing.T) {
 				}
 			}
 			sharing.withSharesRule()
+			accepting.withSharingNetworkReach()
 			invite, err := sharing.filer.Invite(ctx, sharing.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
 				{Host: sharing.hostId, Prefix: netip.MustParsePrefix("192.168.7.0/24")},
 			}})
@@ -107,7 +129,7 @@ func TestAShareGoesBetweenNetworksWhereverTheirStorageIs(t *testing.T) {
 			}
 			sharing.install()
 			endsMs := sharing.clock.Now().Add(24 * time.Hour).UnixMilli()
-			accepting.withSharingNetworkReach()
+			accepting.install()
 			for _, world := range []*testBridgeShareWorld{sharing, accepting} {
 				if err := world.filer.stateShares(ctx, false); err != nil {
 					t.Fatalf("what a side says: %v", err)

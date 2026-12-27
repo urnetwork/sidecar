@@ -5,7 +5,7 @@
 //
 //	read     at each compile the sink took, before its record shows it in force
 //	restart  no record holds a signer, so a state in force that links over a share is compiled again at the start; its
-//	         links sign nothing until then
+//	         links sign nothing until then, and until the share's host's binding was fetched again
 //	floor    the newest generation signed with, a share, sealed in the Forwarder's store before the first signature of
 //	         it, so a restart signs with none below it
 //	resign   a new signer has the device role sign the share's live window clients again (BridgeShareResigner)
