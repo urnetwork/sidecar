@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
-// Owner decision 1472: the asking computer's own unlock approves an act that lasts where the person started it there
+// Owner decisions 1472 and 1558: the asking computer's own unlock approves an act that lasts where the person started it there
 // themselves, and nowhere else. For each of the acts: its person's yes is shown with what it lets happen and how long, signed
 // and spent; an agent's ask, one that nobody can tell from an agent's, and one under a policy that takes no unlock are refused.
 
@@ -89,6 +89,10 @@ func testStarts(t *testing.T, hostId Id) []*testStart {
 			act: "raise the spending limit to 10.00 US dollars in its run, from 5.00 US dollars"},
 		{name: "a group's address", action: build("alias_create", func(action *protocol.CanonicalAction) {}), act: "make the mail address billing, whose mail everyone in the group finance reads"},
 		{name: "always finish", action: finish, act: "finish the open work that one plan shows, and from now on all finished work in app without asking"},
+		{name: "mail to an unverified server", action: buildTestAction(t, &protocol.CanonicalAction{
+			Kind: uint32(SidecarActionMailTlsUnauthenticated), Host: "old-mail.example", ExpiresMillis: testStartEnd,
+		}), act: "let this computer send mail to old-mail.example though its mail server can't be authenticated, so that somebody between this computer and that server " +
+			"could read it, until 2025-11-06 00:00 UTC"},
 	}
 }
 
@@ -205,7 +209,7 @@ func TestUnlockLeavesWhatThePersonDidNotStart(t *testing.T) {
 }
 
 // What nobody's unlock approves, whoever started it: a template, an invite, a repository put on the list, reach by SSH, a
-// grant or a port of another computer's, a gateway key's limit.
+// grant or a port of another computer's, a gateway key's limit, mail to an unverified server with no end.
 func TestNoStartOpensEverything(t *testing.T) {
 	hostId := NewId()
 	template := proto.Clone(testBuildableActions()["dns_set"]).(*protocol.CanonicalAction)
@@ -216,15 +220,18 @@ func TestNoStartOpensEverything(t *testing.T) {
 	gateway := proto.Clone(testComputeActions(t)[SidecarActionComputeBudgetRaise]).(*protocol.CanonicalAction)
 	gateway.Budget.AgentId = nil
 	for name, action := range map[string]*protocol.CanonicalAction{
-		"a template":               template,
-		"an invite":                {Kind: uint32(SidecarActionInvite)},
-		"a repository listed":      testKeyRepository(t, GitHostAskFirst).Action,
-		"another computer's name":  other,
-		"another computer's port":  testBuildableActions()["bridge_expose"],
-		"reach by ssh":             shell,
-		"a gateway key's limit":    gateway,
-		"an enclave's own way out": testComputeActions(t)[SidecarActionEnclaveEgressDirect],
-		"no action":                nil,
+		"a template":                               template,
+		"an invite":                                {Kind: uint32(SidecarActionInvite)},
+		"a repository listed":                      testKeyRepository(t, GitHostAskFirst).Action,
+		"another computer's name":                  other,
+		"another computer's port":                  testBuildableActions()["bridge_expose"],
+		"reach by ssh":                             shell,
+		"a gateway key's limit":                    gateway,
+		"an enclave's own way out":                 testComputeActions(t)[SidecarActionEnclaveEgressDirect],
+		"mail to an unverified server, no end":     {Kind: uint32(SidecarActionMailTlsUnauthenticated), Host: "old-mail.example"},
+		"mail to an unverified server, a far end":  {Kind: uint32(SidecarActionMailTlsUnauthenticated), Host: "old-mail.example", ExpiresMillis: aclGrantNoEndMs},
+		"mail to unverified servers, every domain": {Kind: uint32(SidecarActionMailTlsUnauthenticated), ExpiresMillis: testStartEnd},
+		"no action":                                nil,
 	} {
 		if err := approvalUnlockHere(&StoredCanonicalAction{Action: action}, hostId, true); !errors.Is(err, ErrApprovalUnlockLasting) {
 			t.Errorf("%s: %v", name, err)

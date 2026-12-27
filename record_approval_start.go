@@ -110,6 +110,13 @@ func (self *ApprovalApprover) startWords(request *StoredApprovalRequest, request
 		return approvalKeyWords(action)
 	case SidecarActionAliasCreate:
 		return "make the mail address " + name(action.GetAlias()) + ", whose mail everyone in the group " + name(action.GetAliasGroup()) + " reads"
+	case SidecarActionMailTlsUnauthenticated:
+		// a domain that the prompt would cut is not the one that the person was shown
+		domain := name(action.GetHost())
+		if domain == "" || domain != action.GetHost() {
+			return ""
+		}
+		return "let this computer send mail to " + domain + " though its mail server can't be authenticated, so that somebody between this computer and that server could read it" + until
 	case SidecarActionThreadsFinish:
 		plan, err := readThreadFinishAction(action.GetDeviceAction())
 		if err != nil {

@@ -1,7 +1,8 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
 // What a person starts at one computer stands in the list of lasting approvals and ends from that computer alone (owner
-// decision 1472): an open port and a way out, a group's address and a higher limit.
+// decisions 1472 and 1558): an open port and a way out, a group's address, a higher limit, and mail to a domain whose mail
+// server can't be authenticated.
 
 package sidecar
 
@@ -62,11 +63,32 @@ func (self *testStandingMail) DeleteGroupAddress(ctx context.Context, localPart 
 	return nil
 }
 
+// The domains that this device's mail client lets mail go to.
+type testStandingServers struct {
+	allowances []*SmtpTlsAllowance
+	ended      []string
+	// a device without mail
+	err error
+	// the devices that aren't this member's
+	others []Id
+}
+
+func (self *testStandingServers) UnauthenticatedAllowances() ([]*SmtpTlsAllowance, error) {
+	return self.allowances, nil
+}
+
+func (self *testStandingServers) endAllowance(recipientDomain string) error {
+	self.ended = append(self.ended, recipientDomain)
+	self.allowances = slices.DeleteFunc(self.allowances, func(allowance *SmtpTlsAllowance) bool { return allowance.RecipientDomain == recipientDomain })
+	return nil
+}
+
 // The list over the world's bridge and mail, and what the log says.
 type testStandingStarts struct {
 	*StandingApprovals
 	bridge    *testStandingBridge
 	mail      *testStandingMail
+	servers   *testStandingServers
 	rows      []*standingApprovalFact
 	cancelled []Id
 	waits     map[Id]func(ctx context.Context) error
@@ -74,7 +96,7 @@ type testStandingStarts struct {
 
 func newTestStandingStarts(selfId Id, now time.Time) *testStandingStarts {
 	world := &testStandingStarts{bridge: &testStandingBridge{view: &standingBridgeView{selfId: selfId, mine: func(Id) bool { return true }}},
-		mail: &testStandingMail{}, waits: map[Id]func(ctx context.Context) error{}}
+		mail: &testStandingMail{}, servers: &testStandingServers{}, waits: map[Id]func(ctx context.Context) error{}}
 	world.StandingApprovals = &StandingApprovals{
 		settings: DefaultStandingApprovalsSettings(), clock: &recordTestClock{at: now},
 		facts: func(ctx context.Context) ([]*standingApprovalFact, error) { return world.rows, nil },
@@ -93,6 +115,9 @@ func newTestStandingStarts(selfId Id, now time.Time) *testStandingStarts {
 		world.exposures(bridgeOf), world.egresses(bridgeOf),
 		standingGroupAddresses(func() (standingMail, error) { return world.mail, nil }),
 		{kinds: []StandingApprovalKind{StandingApprovalSpendingLimit}, read: world.limits},
+		world.mailServers(selfId, func() (standingMailServers, error) { return world.servers, world.servers.err }, func() (func(sidecarId Id) bool, error) {
+			return func(sidecarId Id) bool { return !slices.Contains(world.servers.others, sidecarId) }, nil
+		}),
 	}
 	return world
 }
@@ -284,5 +309,87 @@ func TestAHigherLimitIsListedAndTakenBack(t *testing.T) {
 	world.rows[0].usedRef = nil
 	if approval := world.row(t, StandingApprovalSpendingLimit); approval != nil {
 		t.Errorf("a yes that the broker never took: %+v", approval)
+	}
+}
+
+// A domain that this device may send to without an authenticated mail server is listed with its end from what its senders
+// ask, and Take back ends it there. Another device of the person's is listed from its approvals until their end, and takes
+// its own back.
+func TestAnUnverifiedMailServerIsListedAndTakenBack(t *testing.T) {
+	selfId, now := NewId(), time.UnixMilli(testStartEnd-48*time.Hour.Milliseconds())
+	world := newTestStandingStarts(selfId, now)
+	stored := testStarts(t, selfId)[12].action
+	domain, end := stored.Action.GetHost(), time.UnixMilli(stored.Action.GetExpiresMillis())
+	approvalId := world.approved(t, selfId, stored, nil)
+	if approval := world.row(t, StandingApprovalMailServer); approval != nil {
+		t.Fatalf("listed though no sender may use it: %+v", approval)
+	}
+	// a yes since then that nothing used yet
+	unused := world.approved(t, selfId, stored, nil)
+	world.rows[1].usedMs, world.rows[1].usedIndexes, world.rows[1].decidedMs = 0, map[uint32]bool{}, 9
+	world.servers.allowances = []*SmtpTlsAllowance{{RecipientDomain: domain, ExpireTime: end, AllowTime: now, ApprovalId: &approvalId}}
+	approval := world.row(t, StandingApprovalMailServer)
+	if approval == nil || approval.Name != domain || approval.SidecarId != selfId || approval.EndsOn != nil || approval.ExpiresMs != end.UnixMilli() ||
+		approval.ApprovedMs != 1 || approval.Channel != "unlock" || !slices.Equal(approval.ApprovalIds, []Id{approvalId, unused}) {
+		t.Fatalf("the allowed domain: %+v", approval)
+	}
+	if taken := world.takeBack(t, approval); taken.AsksId != nil || taken.Untold || !slices.Equal(world.servers.ended, []string{domain}) ||
+		!slices.Equal(world.cancelled, []Id{approvalId, unused}) {
+		t.Errorf("taken back: %+v, ended %v, cancelled %v", taken, world.servers.ended, world.cancelled)
+	}
+	if _, err := world.TakeBack(t.Context(), approval.Id, SidecarActConfirmed, nil); !errors.Is(err, ErrStandingApprovalGone) {
+		t.Errorf("once more: %v", err)
+	}
+
+	// under a standing grant there is no approval, and one may have no end
+	world.rows = nil
+	world.servers.allowances = []*SmtpTlsAllowance{{RecipientDomain: domain, AllowTime: now}}
+	if approval := world.row(t, StandingApprovalMailServer); approval == nil || approval.ExpiresMs != 0 || approval.ApprovedMs != now.UnixMilli() || len(approval.ApprovalIds) != 0 {
+		t.Errorf("a domain that no request asked for: %+v", approval)
+	}
+	world.servers.allowances = nil
+
+	phoneId := NewId()
+	phones := world.approved(t, phoneId, stored, nil)
+	// this one has no mail, which hides nothing
+	world.servers.err = ErrMailUnbound
+	approval = world.row(t, StandingApprovalMailServer)
+	if approval == nil || approval.Name != domain || approval.SidecarId != phoneId || approval.EndsOn == nil || *approval.EndsOn != phoneId ||
+		approval.ExpiresMs != end.UnixMilli() || !slices.Equal(approval.ApprovalIds, []Id{phones}) {
+		t.Fatalf("another device's domain: %+v", approval)
+	}
+	if _, err := world.TakeBack(t.Context(), approval.Id, SidecarActConfirmed, nil); !errors.Is(err, ErrStandingApprovalElsewhere) {
+		t.Errorf("another device's domain taken back here: %v", err)
+	}
+	world.servers.others = []Id{phoneId}
+	if approval := world.row(t, StandingApprovalMailServer); approval != nil {
+		t.Errorf("another member's domain is listed: %+v", approval)
+	}
+	world.servers.others = nil
+	fact := world.rows[0]
+	for name, edit := range map[string]func(){
+		"taken back there": func() { fact.closed = true },
+		"never used":       func() { fact.usedMs = 0 },
+		"over":             func() { world.clock = &recordTestClock{at: end} },
+		"replaced by one taken back": func() {
+			world.approved(t, phoneId, stored, nil)
+			world.rows[1].usedMs, world.rows[1].closed = 3, true
+		},
+	} {
+		// each from a domain that stands
+		fact.closed, fact.usedMs, world.clock, world.rows = false, 2, &recordTestClock{at: now}, world.rows[:1]
+		if world.row(t, StandingApprovalMailServer) == nil {
+			t.Fatalf("%s: nothing stands before it", name)
+		}
+		edit()
+		if approval := world.row(t, StandingApprovalMailServer); approval != nil {
+			t.Errorf("%s: %+v", name, approval)
+		}
+	}
+	// this device's own can't be read
+	world.rows = nil
+	world.approved(t, selfId, stored, nil)
+	if reading, err := world.Read(t.Context()); err != nil || !slices.Contains(reading.Unread, StandingApprovalMailServer) {
+		t.Errorf("a device that can't read its own domains: %v, %+v", err, reading)
 	}
 }

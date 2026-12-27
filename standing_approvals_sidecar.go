@@ -90,7 +90,7 @@ func (self *Sidecar) StandingApprovals() (*StandingApprovals, error) {
 		}
 		return NewAclGrantFiler(self, engine).Revoke(ctx, grantId, SidecarActConfirmed, check)
 	}))
-	self.addStandingStarts(approvals)
+	self.addStandingStarts(approvals, identity.SidecarId, approver)
 	return approvals, nil
 }
 
@@ -109,4 +109,16 @@ func (self *Sidecar) cancelStandingApproval(ctx context.Context, approver *Appro
 		self.log.Warningf("[approval]the cancel of approval %s waits for the next poll: %s", approvalId, err)
 	}
 	return nil
+}
+
+// Tells the person's other devices, by its cancel, that what approvalId allowed ended on this one. It ended whether or not
+// the cancel can be filed.
+func (self *Sidecar) tellStandingEnd(ctx context.Context, approvalId Id) {
+	approver, err := self.ApprovalApprover()
+	if err == nil {
+		err = self.cancelStandingApproval(ctx, approver, approvalId)
+	}
+	if err != nil {
+		self.log.Warningf("[approval]what approval %s allowed ended here, and its cancel is not filed: %s", approvalId, err)
+	}
 }
