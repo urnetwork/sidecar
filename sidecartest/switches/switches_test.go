@@ -50,9 +50,6 @@ var closedInTheCore = map[string]string{
 	"computeservice ComputeChutesProviderSettings.UsdcFallback": "nobody: Chutes is paid through its deposit, and the two ways exclude each other",
 	"evsservice EvacuatorSettings.SetAsideDeletedRepos":         "counsel, who says whether a copy is as good as the original",
 	". BridgeComponentSettings.AutoAddressEnabled":              "nobody: an open web page may read the address, so one is claimed only after the person's yes (owner decision 1616)",
-
-	// another change turns it on or takes it out before the release
-	"gkmservice GkmServiceSettings.DraftMls": "nothing: the code goes, since key deliveries are the one standard",
 }
 
 func TestEverythingClosedInTheCoreHasItsReason(t *testing.T) {

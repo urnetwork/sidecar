@@ -130,32 +130,19 @@ type AclPolicyEditPlan struct {
 	Pending []*ConfigLeftOutRecord `json:"pending,omitempty"`
 }
 
-// A repo whose readers a change moves, or that has more of them than seats.
+// A repo whose readers a change moves.
 type AclPolicyEditRepo struct {
 	RepoId Id `json:"repo_id"`
 	// devices that may read it from then on, and that may no longer
 	AddedCount   int `json:"added_count,omitempty"`
 	RemovedCount int `json:"removed_count,omitempty"`
-	// devices that may read it and wait without a key, for all its seats are taken
-	UnseatedCount int `json:"unseated_count,omitempty"`
 }
 
-// The repos that preview moves readers of, in its order, and then those it can't seat every reader of.
+// The repos that preview moves readers of, in its order.
 func aclPolicyEditRepos(preview *AclSavePreview) []*AclPolicyEditRepo {
-	repos, held := []*AclPolicyEditRepo{}, map[Id]*AclPolicyEditRepo{}
-	repo := func(repoId Id) *AclPolicyEditRepo {
-		if held[repoId] == nil {
-			held[repoId] = &AclPolicyEditRepo{RepoId: repoId}
-			repos = append(repos, held[repoId])
-		}
-		return held[repoId]
-	}
+	repos := []*AclPolicyEditRepo{}
 	for _, change := range preview.Readers {
-		moved := repo(change.RepoId)
-		moved.AddedCount, moved.RemovedCount = len(change.Added), len(change.Removed)
-	}
-	for _, unseated := range preview.Unseated {
-		repo(unseated.RepoId).UnseatedCount = len(unseated.SidecarIds)
+		repos = append(repos, &AclPolicyEditRepo{RepoId: change.RepoId, AddedCount: len(change.Added), RemovedCount: len(change.Removed)})
 	}
 	return repos[:min(len(repos), aclPolicyEditMaxRepoCount)]
 }

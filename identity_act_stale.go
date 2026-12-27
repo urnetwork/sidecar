@@ -67,7 +67,7 @@ type SidecarProposalAuthority interface {
 type SidecarStaleRevocations struct {
 	// The page Workers revoked in the act, as the act signs them.
 	Revoked []Id
-	// The member's other page Workers, offered to revoke through §5.6's calls, each with its leaf's last change: only
+	// The member's other page Workers, offered to revoke through §5.6's calls, each with when it last ran: only
 	// on the member's own consented device, never an admin's.
 	Offered []MemberDevice
 }

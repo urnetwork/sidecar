@@ -449,8 +449,17 @@ func mailVaultAnswerOf(entry *protocol.VaultEntry) *protocol.VaultEntry {
 	return answer
 }
 
-// ErrMailPasskeyInvalid unless rpId is a lowercase host name with a registrable domain.
+// Whether rpId is the site of approval keys, or a name under it (fill.Approves).
+func MailPasskeyApproves(rpId string) bool {
+	return fill.Approves(rpId)
+}
+
+// ErrMailPasskeyInvalid unless rpId is a lowercase host name with a registrable domain, and for the site of approval keys,
+// which Burner has on no device.
 func mailPasskeyCheckRpId(rpId string) error {
+	if fill.Approves(rpId) {
+		return fmt.Errorf("%w: the site of approval keys", ErrMailPasskeyInvalid)
+	}
 	if !fill.CheckRpId(rpId) {
 		return fmt.Errorf("%w: an rp id out of shape", ErrMailPasskeyInvalid)
 	}

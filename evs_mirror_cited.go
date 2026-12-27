@@ -16,9 +16,8 @@
 //	         past its window, as at a walk's end (evs_mirror_format2.go). Its ref does not count as mirrored
 //	         (Coverage), also after a sync that had nothing to walk. The state names at most MissingNameCount: the rest
 //	         are found again in the held records, once an interval
-//	dropped  what a drop explains is not missing, and is still content this mirror cannot send evs back: a re-seed
-//	         sends the versions naming it without it (evs_reseed_dropped.go). So its ref does not count as mirrored
-//	         either
+//	dropped  what a drop explains is not missing: its owner deleted it, evs has it no more, and a re-seed sends the
+//	         versions naming it without it (evs_reseed_dropped.go). Its ref reads as complete except for deleted history
 
 package sidecar
 

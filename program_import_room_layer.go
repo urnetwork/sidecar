@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // An import's snapshot (§43.7): the changed files of its container, which is the upper layer of the container's root,
 // as a tar under zstd. The enclave's daemon packs and unpacks it outside the container, while no container runs over it,

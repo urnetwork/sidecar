@@ -320,7 +320,8 @@ func TestReseedTakesAVersionWrittenOverADroppedOne(t *testing.T) {
 	written := marshal(entryOf(2, &protocol.EvsLocator{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: segmentId[:]}))
 	writtenSha256 := sha256.Sum256(written)
 	tokenPath := sidecar.EvsTokenPath{{1}}
-	attempt := &pushAttempt{needsFormat2: true, reseed: &reseedAttempt{}}
+	// seg/ still holds the segment
+	attempt := &pushAttempt{needsFormat2: true, reseed: &reseedAttempt{citedHeld: map[[sha256.Size]byte]bool{segmentId: true}}}
 	for _, c := range []struct {
 		name   string
 		newest *protocol.EvsEntryVersion

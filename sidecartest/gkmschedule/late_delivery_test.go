@@ -1,6 +1,6 @@
 package gkmschedule
 
-// A joining device's config key in KeyDelivery mode (v0, owner decision 610; §10.6's late wraps row, KF2's wrapped
+// A joining device's config key (§10.6's late wraps row, KF2's wrapped
 // row, §5.6's reads row), on T2's world with every device's hint intake attached and each hint relayed as the
 // exchange's publisher would: the joiner's first ask raises wrap-pending on the config writers' per-client topic and no
 // other holder's, the writer answers it with a LATE delivery and the joiner holds the config's generation, with no
@@ -26,7 +26,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A KeyDelivery world with its config repo formed by writer, the one config writer, and other, a member device
+// A world with its config repo formed by writer, the one config writer, and other, a member device
 // that writes no config and holds the config's generation 1 by its STAGED wrap; the joiner, a member device admitted
 // at the state returned, whose ReaderKey stands at gkm and which has taken no state yet.
 type lateDeliveryWorld struct {
@@ -43,7 +43,6 @@ func newLateDeliveryWorld(t *testing.T, admitJoiner func(late *lateDeliveryWorld
 	ctx, cancel := context.WithTimeout(world.Ctx, 30*time.Second)
 	t.Cleanup(cancel)
 	world.Ctx = ctx
-	world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) { settings.DraftMls = false })
 	self := &lateDeliveryWorld{world: world}
 	self.writer = world.AddMember("writer", false)
 	self.other = world.AddMember("other", false)
@@ -174,10 +173,7 @@ func TestLateAskWrapPendingReachesTheConfigWriterAlone(t *testing.T) {
 	world := late.world
 	late.attach(t, late.joiner)
 	late.joinerTakesItsAdmission()
-	hint := world.AwaitHint(late.writer, late.wrapPendingForJoiner)
-	if hint.Hint.GetEpoch() != 0 {
-		t.Errorf("a KeyDelivery hint names epoch %d", hint.Hint.GetEpoch())
-	}
+	world.AwaitHint(late.writer, late.wrapPendingForJoiner)
 	if err := world.Engine.AwaitHints(world.Ctx); err != nil {
 		t.Fatal(err)
 	}

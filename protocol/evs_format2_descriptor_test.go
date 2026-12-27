@@ -309,6 +309,16 @@ func TestEvsFormat2MessagesRoundTrip(t *testing.T) {
 			DropStatement: hash, DropBody: hash,
 		},
 		&protocol.EvsReadRequest{RefId: id, PinVersion: 7, HeldDrops: []uint64{3, 5}},
+		&protocol.EvsReseedAbsent{
+			Segments:    []*protocol.EvsAbsentSegment{{SegmentId: hash, DropPushId: id}, {SegmentId: bytes.Repeat([]byte{0x33}, 32)}},
+			ElidedDrops: [][]byte{id},
+		},
+		&protocol.EvsReseedAbsent{Unlisted: true},
+		&protocol.EvsReseedRequest{End: &protocol.EvsReseedEnd{RefId: id, Version: 7, Chain: hash}},
+		&protocol.EvsPushReply{Version: 7, Losses: &protocol.EvsReseedLosses{Count: 1001, Losses: []*protocol.EvsReseedLoss{{
+			Version: 4, PathEpoch: 1, TokenPath: [][]byte{id, id}, PathVersion: 3,
+			Reason: protocol.EvsLossReason_EVS_LOSS_DROP_CANCELLED,
+		}}}},
 	}
 	for _, message := range messages {
 		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)

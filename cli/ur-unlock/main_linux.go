@@ -13,10 +13,12 @@
 //	             which takes neither, or recovery_code, whose name is the network's, or device_admit, another device let
 //	             into the network, whose detail is how the number that the person compared begins, two groups of five
 //	             digits, or the device's short id, or key_add, this computer's first approval key there, whose name is
-//	             the network's, or takeout or takeout_logins, whose name is the network's and detail the folder's path,
-//	             or a web page's: fill_password, fill_code, fill_passkey, fill_passkey_new or fill_address, whose name is
-//	             the site and detail the browser, a bar and the account or nothing, or browser_pair, whose name is the
-//	             network's and detail the number that the browser shows, a space and the browser.
+//	             the network's, or auth_key, a key that lets devices in there without asking anybody, whose name is the
+//	             network's and detail how many devices, or takeout or takeout_logins, whose name is the network's and
+//	             detail the folder's path, or a web page's: fill_password, fill_code, fill_passkey, fill_passkey_new or
+//	             fill_address, whose name is the site and detail the browser, a bar and the account or nothing, or
+//	             browser_pair, whose name is the network's and detail the number that the browser shows, a space and the
+//	             browser.
 //	             The caller is who the bus says it is, never who the message says, and polkit asks that
 //	             caller's own user for that user's own password (auth_self, kept for no later ask)
 //	the text     name and detail alone, cleaned and cut (clean), and a short id or a code only as one: the words around
@@ -89,13 +91,14 @@ const (
 const purposeDeviceLink = "device_link"
 
 // The first pass over all of ur's keys on this computer, a recovery code of a network, another device let into one, this
-// computer's first approval key there, a network's first set-up, the move of its storage to URnetwork, and going on without
+// computer's first approval key there, a key that lets devices into one, a network's first set-up, the move of its storage to URnetwork, and going on without
 // the device that did the moving, also with folders that are given up.
 const (
 	purposeFirstPass          = "first_pass"
 	purposeRecoveryCode       = "recovery_code"
 	purposeDeviceAdmit        = "device_admit"
 	purposeKeyAdd             = "key_add"
+	purposeAuthKey            = "auth_key"
 	purposeNetworkStart       = "network_start"
 	purposeStorageMove        = "storage_move"
 	purposeStorageHome        = "storage_home"
@@ -140,6 +143,7 @@ var actions = map[string]string{
 	purposeRecoveryCode: "network.ur.unlock.recovery-code",
 	purposeDeviceAdmit:  "network.ur.unlock.device-admit",
 	purposeKeyAdd:       "network.ur.unlock.key-add",
+	purposeAuthKey:      "network.ur.unlock.auth-key",
 	purposeNetworkStart: "network.ur.unlock.network-start",
 
 	purposeStorageMove:        "network.ur.unlock.storage-move",
@@ -218,6 +222,15 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{"network": quoted(name)}
+	case purposeAuthKey:
+		if !says(name) || !isCount(detail) {
+			return answerFailed, nil
+		}
+		devices := detail + " devices"
+		if detail == "1" {
+			devices = "1 device"
+		}
+		details = map[string]string{"network": quoted(name), "devices": devices}
 	case purposeDeviceAdmit:
 		mark := ""
 		switch {
@@ -383,6 +396,11 @@ func isBrowserNumber(text string) bool {
 // Whether text is a short id: eight lowercase hexadecimal digits.
 func isShortId(text string) bool {
 	return len(text) == 8 && strings.Trim(text, "0123456789abcdef") == ""
+}
+
+// Whether text is a count of devices from 1 on: at most ten digits, and no zero before them.
+func isCount(text string) bool {
+	return 0 < len(text) && len(text) <= 10 && text[0] != '0' && strings.Trim(text, "0123456789") == ""
 }
 
 // Whether text is how a number that a person compares begins: two groups of five digits.

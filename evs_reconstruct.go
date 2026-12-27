@@ -686,6 +686,10 @@ func (self *EvsRepo) versionFields(ctx context.Context, result *evsReadResult, v
 		// a version a checked DROP took: nothing fetched or shown (§11.7's states row), the drop named
 		return nil, Id{}, evsDroppedError(verified.Drop)
 	}
+	if verified.Lacking != nil {
+		// a version a re-seed brought back without its content (evs_read_lacking.go)
+		return nil, Id{}, self.lackingError(result, verified)
+	}
 	entry := verified.Entry
 	push := verified.Statement.Push
 	chain := entry.GetChain()

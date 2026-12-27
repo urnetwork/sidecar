@@ -1,10 +1,10 @@
 // A device's second look before it calls a store rolled back (§10.5's state, §10.14's pinned reads; owner decision 816).
-// An answer without the generation or the epoch this device pins is a fork, which stops its sealing for good, unless
+// An answer without the generation this device pins is a fork, which stops its sealing for good, unless
 // the store only holds the repo in part: a move's source frees the group's objects while it still resolves the group,
 // and its destination resolves the group before they land. So the device asks again with pinned=1, which gkm answers
 // over a repo it holds whole alone. A refusal is the store's outage, never a fork: a store that lies so withholds no
-// more than one that answers nothing, and the pin stays where it is. Another commitment or authenticator at the pin
-// itself is evidence whatever state the repo is in, so it is judged with no second look.
+// more than one that answers nothing, and the pin stays where it is. Another commitment at the pin itself is
+// evidence whatever state the repo is in, so it is judged with no second look.
 
 package sidecar
 
@@ -27,23 +27,12 @@ const gkmPinnedReadQuery = "&pinned=1"
 // answer.
 type gkmPinnedReader interface {
 	PinnedGenerations(ctx context.Context, repoId Id, groupId Id, since uint64) (*protocol.GkmGenerationsReply, error)
-	PinnedEpochs(ctx context.Context, repoId Id, groupId Id, after uint64) (*protocol.GkmEpochsReply, error)
 	PinnedDropKeys(ctx context.Context, repoId Id, since uint64) (*protocol.GkmGenerationsReply, error)
 }
 
 // GET /gkm/groups/<id>/gen?since=&limit=1&pinned=1: the GenRotate after since, answered over a repo held whole alone.
 func (self *GkmApi) PinnedGenerations(ctx context.Context, repoId Id, groupId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
 	return self.generations(ctx, repoId, groupId, since, 1, self.settings.MovedLadderReplyMaxByteCount, true)
-}
-
-// GET /gkm/groups/<id>/epochs?after=&pinned=1: Epochs, answered over a repo held whole alone.
-func (self *GkmApi) PinnedEpochs(ctx context.Context, repoId Id, groupId Id, after uint64) (*protocol.GkmEpochsReply, error) {
-	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
-	if err != nil {
-		return nil, err
-	}
-	path := gkmGroupPath(groupId, "/epochs?after="+strconv.FormatUint(after, 10)+gkmPinnedReadQuery)
-	return self.epochs(ctx, scopes, path, false)
 }
 
 // GET /gkm/repos/<id>/drop-key?since=&first=1&pinned=1: DropKeysFrom, answered over a repo held whole alone. The pin is
@@ -82,19 +71,6 @@ func (self *GkmGroupClient) pinnedDropKeyStands(ctx context.Context, repoId Id, 
 		return false, gkmPinnedReadFailure(err)
 	}
 	return self.firstRotateIsHeld(repoId, reply.GetGenerations(), pins, pins.generation)
-}
-
-// pinnedGenerationStands for the epoch this device adopted: the store serves it or one past it.
-func (self *GkmGroupClient) pinnedEpochStands(ctx context.Context, repoId Id, pins *gkmRepoPins) (bool, error) {
-	reader, ok := self.args.Api.(gkmPinnedReader)
-	if !ok {
-		return false, nil
-	}
-	reply, err := reader.PinnedEpochs(ctx, repoId, pins.groupId, pins.epoch-1)
-	if err != nil {
-		return false, gkmPinnedReadFailure(err)
-	}
-	return 0 < len(reply.GetEpochs()), nil
 }
 
 // Why a pin could not be judged: the store's own answer, which every caller reads as the plain read's.

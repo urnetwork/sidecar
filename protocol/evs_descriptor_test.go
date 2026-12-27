@@ -183,7 +183,15 @@ func TestEvsEnumNumbersStable(t *testing.T) {
 			got:  EvsReadPathState_value,
 			want: map[string]int32{
 				"EVS_READ_PATH_STATE_UNSPECIFIED": 0, "EVS_READ_PATH_COLLECTED": 1, "EVS_READ_PATH_DROP_PENDING": 2,
-				"EVS_READ_PATH_DROPPED": 3,
+				"EVS_READ_PATH_DROPPED": 3, "EVS_READ_PATH_PROVISIONAL": 4, "EVS_READ_PATH_LOST": 5,
+			},
+		},
+		{
+			name: "EvsLossReason",
+			got:  EvsLossReason_value,
+			want: map[string]int32{
+				"EVS_LOSS_REASON_UNSPECIFIED": 0, "EVS_LOSS_NOT_REPLACED": 1, "EVS_LOSS_DROP_MISSING": 2,
+				"EVS_LOSS_DROP_CANCELLED": 3,
 			},
 		},
 		{
@@ -231,7 +239,7 @@ func TestEvsSealedValuesKeepTheirNumbers(t *testing.T) {
 			"6 content_sha256 bytes",
 		},
 		"EvsSealedMetadata": {
-			"1 group GroupHead", "2 provenance EvsProvenance", "3 commits repeated EvsSealedCommit",
+			"2 provenance EvsProvenance", "3 commits repeated EvsSealedCommit",
 			"4 signed_import bytes", "5 git EvsGitUpdate", "6 ref_name bytes", "7 base EvsOverlay",
 			"8 erasure_note bytes", "9 written_over repeated bytes",
 		},

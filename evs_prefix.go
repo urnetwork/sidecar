@@ -581,9 +581,9 @@ func (self *evsPrefixJudge) effective(ctx context.Context, repo *EvsRepo, path s
 		switch {
 		case found.Base != nil:
 			return current, read, nil
-		case found.Absent, found.Collected:
-			// evs holds nothing below the ignored version, or collected it. A device that still held the accepted
-			// version's content would serve it; a head reader holds none
+		case found.Absent, found.Collected, found.Lacking != nil:
+			// evs holds nothing below the ignored version, collected it, or got it back without its content. A device
+			// that still held the accepted version's content would serve it; a head reader holds none
 			self.alarm(repo.repoId, refId, signerOf(verified), path, verified.CommitVersion, &pushId, SidecarEvsAlarmDetailUnavailable, 1)
 			return fail(&EvsPrefixRuleError{Detail: EvsPrefixDetailUnavailable, Path: path})
 		case below.version < evsPrefixEventVersion(found),
@@ -614,7 +614,7 @@ func (self *evsPrefixJudge) readAccepted(ctx context.Context, repo *EvsRepo, ref
 		return nil, err
 	}
 	found := result.replies[0]
-	if found.Entry == nil || found.Removal != nil || found.Collected || found.Entry.GetVersion() != accepted.Version ||
+	if found.Entry == nil || found.Removal != nil || found.Collected || found.Lacking != nil || found.Entry.GetVersion() != accepted.Version ||
 		!bytes.Equal(found.Entry.GetPushId(), accepted.PushId.Bytes()) {
 		result.objects.close()
 		return nil, &EvsPrefixRuleError{Detail: EvsPrefixDetailUnavailable, Path: path}

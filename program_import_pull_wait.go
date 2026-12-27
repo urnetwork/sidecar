@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The pull requests of imports that wait for their person (DESIGN-COMPUTE §43.12's tap row; IMP-9). The person comes to a
 // card when they come to it, long after the turn that made it:

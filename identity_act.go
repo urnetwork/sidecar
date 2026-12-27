@@ -235,6 +235,8 @@ type sidecarAct struct {
 	// the person's key confirms the act though the log asks none of it, which it then carries as it carries one the log
 	// asks for; never the other way round
 	keyed bool
+	// what a browser's sheet says of the act beside its statements' own lines
+	adds []*ApprovalLine
 	// Asked once the presence check or the hold has answered, right before anything is signed: a person may take minutes
 	// over either, the log moves on meanwhile, and what they confirmed may no longer hold. Its error signs nothing. Nil
 	// where the act means the same wherever the log stands.
@@ -444,7 +446,7 @@ func (self *Sidecar) statementClockRead() bool {
 	return self.sidecarApi == nil || self.sidecarApi.clockRead()
 }
 
-// The clock of a network's key client, its MLS engine and its reader key's upkeep: this device's waits, and the time
+// The clock of a network's key client and its reader key's upkeep: this device's waits, and the time
 // its statements are dated by. A key delivery dated by a clock ten minutes fast stands at gkm, which takes one delivery
 // for a recipient, and the recipient judges none before its time has come (§10.9): a device admitted beside that one
 // would wait those minutes for its first key.
@@ -889,7 +891,7 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 			self.sidecar.retryPendingStatements()
 			return pins, fmt.Errorf("%w: %w", ErrSidecarActPending, err)
 		}
-		// nil for a stale revocation dropped unposted, its Worker holding a leaf again
+		// nil for a stale revocation dropped unposted, its Worker having signed a key again
 		pins = append(pins, pin)
 	}
 	self.sidecar.postRemovesAtApi(ctx, own)

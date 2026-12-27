@@ -11,7 +11,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -193,10 +192,8 @@ func TestAJoinedStoresReposAreFollowed(t *testing.T) {
 		later := world.flow(world.admit("later"))
 		world.grant(true, joined.gkmWorldDevice)
 		world.grant(false, later.gkmWorldDevice)
-		joined.mls, later.mls = nil, nil
 		joined.enrolledLog = enrolled[:]
 		joined.restart()
-		later.restart()
 		view := world.retainNoEarlierPin()
 		newest := func() uint64 { return uint64(len(world.store.groupGenerations[world.groupId])) }
 
@@ -226,7 +223,7 @@ func TestAJoinedStoresReposAreFollowed(t *testing.T) {
 			t.Fatal(err)
 		}
 		world.retainNoEarlierPin()
-		// no leaf of the group's tree yet, so it takes the next one late too
+		// a second holder's late delivery finds the rotation's own standing
 		if err := a.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(joined.gkmWorldDevice)); err != nil {
 			t.Errorf("the next key's late delivery: %v", err)
 		}
@@ -283,21 +280,18 @@ func TestTheFirstGenerationOfARepoNamesItsLog(t *testing.T) {
 			},
 		},
 		{
-			name: "a Welcome",
+			name: "a first wrap",
 			world: func(t *testing.T) (*gkmFlowWorld, *gkmFlowDevice) {
 				world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
-				joiner := world.admitReader("joiner", 1)
+				joiner := world.admitReader("joiner")
 				world.stateFor()
-				if err := world.flows[world.a].client.RunPending(world.ctx, world.repoId); err != nil {
+				if err := world.flows[world.a].client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(joiner)); err != nil {
 					t.Fatal(err)
 				}
 				return world, world.flows[joiner]
 			},
 			take: func(world *gkmFlowWorld, device *gkmFlowDevice) error {
-				repoIds, err := device.client.JoinWelcomes(world.ctx)
-				if err == nil && len(repoIds) != 1 {
-					err = fmt.Errorf("it joined %d repos", len(repoIds))
-				}
+				_, err := device.client.CurrentRepoKey(world.ctx, world.repoId)
 				return err
 			},
 		},
@@ -481,7 +475,7 @@ func TestACarriedFormTakesTheRecordsOfTheLogItNames(t *testing.T) {
 		if adopted != c.takes || !c.takes && !errors.Is(err, sidecar.ErrGkmAuthOffChain) || c.takes && err != nil {
 			t.Fatalf("adopted %t: %v", adopted, err)
 		}
-		groupId, _, _, err := writer.client.TestPins(world.repoId)
+		groupId, _, err := writer.client.TestPins(world.repoId)
 		if err != nil || (groupId == world.groupId) != c.takes || (groupId == previousGroupId) == c.takes {
 			t.Errorf("the pinned group after the form: %v", err)
 		}
@@ -513,8 +507,6 @@ func (self *gkmWorld) admitAlso(device *gkmWorldDevice) *gkmWorldDevice {
 // it did there. The answer is the source's group.
 func (self *gkmFlowWorld) holdCarried(source *gkmWorld, driver *gkmFlowDevice, writer *gkmFlowDevice) sidecar.Id {
 	self.t.Helper()
-	writer.mls = nil
-	writer.restart()
 	previousGroupId := source.groupId
 	carried, _ := stageMovedGkmGroupFrom(self.t, source, self, self.stateFor(), driver, false, writer)
 	if err := writer.client.TestHoldGeneration(self.repoId, previousGroupId, carried.generation, carried.key); err != nil {
@@ -608,7 +600,7 @@ func TestKeysFollowAFormOnlyOnTheirOwnLogsWord(t *testing.T) {
 			if adopted != (c.want == nil) || !errors.Is(err, c.want) {
 				t.Fatalf("adopted %t: %v", adopted, err)
 			}
-			groupId, _, _, err := writer.client.TestPins(world.repoId)
+			groupId, _, err := writer.client.TestPins(world.repoId)
 			if err != nil || (groupId == world.groupId) != (c.want == nil) || (groupId == previousGroupId) == (c.want == nil) {
 				t.Errorf("the pinned group after the form: %v", err)
 			}

@@ -1015,7 +1015,6 @@ func TestPageHeadCheckReplies(t *testing.T) {
 	sources := &pageWitnessSources{
 		auth:      func() HeadCheckAuthSource { return stands },
 		gens:      func() HeadCheckGenSource { return source },
-		groups:    func() HeadCheckGroupSource { return source },
 		refs:      func() HeadCheckRefSource { return source },
 		state:     func() *ConfigState { return nil },
 		peer:      source.HeadCheckPeer,
@@ -1106,7 +1105,6 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 	sources := &pageWitnessSources{
 		auth:      func() HeadCheckAuthSource { return nil },
 		gens:      func() HeadCheckGenSource { return nil },
-		groups:    func() HeadCheckGroupSource { return nil },
 		refs:      func() HeadCheckRefSource { return nil },
 		state:     func() *ConfigState { return nil },
 		peer:      func(sidecarId Id) HeadCheckPeer { return HeadCheckPeer{} },
@@ -1125,7 +1123,7 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 		t.Errorf("after a fork: %v", err)
 	}
 	// with none standing every source answers nothing
-	if sources.Pin() != nil || sources.Vetoes() != nil || sources.GenHeads(NewId()) != nil || sources.GroupHeads(NewId()) != nil || sources.RefHeads(NewId()) != nil {
+	if sources.Pin() != nil || sources.Vetoes() != nil || sources.GenHeads(NewId()) != nil || sources.RefHeads(NewId()) != nil {
 		t.Error("a page with no replica answered a pin")
 	}
 	if own, peers := sources.VetoOrigins(); own != nil || peers != nil {
@@ -1169,7 +1167,6 @@ func TestPageWitnessReadsTakeNoReplicaLock(t *testing.T) {
 		sources.Pin()
 		sources.Vetoes()
 		sources.GenHeads(NewId())
-		sources.GroupHeads(NewId())
 		sources.RefHeads(NewId())
 		sources.HeadCheckPeer(NewId())
 		sources.groupRepo(NewId())

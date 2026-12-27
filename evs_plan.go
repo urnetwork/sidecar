@@ -1273,6 +1273,10 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 			// a version a committed ERASE emptied: nothing to diff against, so a checkpoint (evs_plan_erased.go)
 			fields, err = self.erasedBaseFields(ctx, result, verified)
 		}
+		if evsContentLacking(err) && plan.RefMode != protocol.EvsRefMode_EVS_REF_GIT {
+			// nor against one a re-seed brought back without its content
+			fields, err = self.lackingBaseFields(ctx, result, verified, planned.Fields)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -2389,7 +2393,7 @@ func (self *EvsRepo) planGitPath(ctx context.Context, plan *EvsWritePlan, result
 			FileId: NewEvsSlotId().Bytes(), Mode: EvsGitModeGitlink, GitOid: bytes.Clone(change.Oid[:]), OidKind: protocol.EvsOidKind_EVS_OID_SHA1,
 		}
 		if writesOver {
-			fields, err := self.openStandingFields(ctx, result, verified)
+			fields, err := self.standingFields(ctx, result, verified, planned.Fields)
 			if err != nil {
 				return nil, err
 			}
@@ -2412,7 +2416,7 @@ func (self *EvsRepo) planGitPath(ctx context.Context, plan *EvsWritePlan, result
 		// a source's standing entry of the new blob, cited whole once that ref is read; the path's own file_id kept
 		// for the checkpoint it falls back to
 		if writesOver {
-			fields, err := self.openStandingFields(ctx, result, verified)
+			fields, err := self.standingFields(ctx, result, verified, planned.Fields)
 			if err != nil {
 				return nil, err
 			}
@@ -2434,17 +2438,25 @@ func (self *EvsRepo) planGitPath(ctx context.Context, plan *EvsWritePlan, result
 	}
 	if previousVerified != nil {
 		previousBytes, state, _, fields, err := self.readBaseKeys(ctx, result, previousVerified)
+		if evsContentLacking(err) {
+			// a re-seed brought it back without its content: a checkpoint under its file_id (evs_plan_erased.go)
+			fields, err = self.lackingBaseFields(ctx, result, previousVerified, planned.Fields)
+		}
 		if err != nil {
 			return nil, err
 		}
-		defer previousBytes.Close()
+		if previousBytes != nil {
+			defer previousBytes.Close()
+		}
 		previous, previousContent = state, previousBytes
 		planned.Fields.FileId = fields.GetFileId()
 		if !writesOver {
 			// a rename: its chain whole where the rules let it stand, else a checkpoint under the kept file_id
-			kept, err := self.planGitRename(ctx, plan, planned, previousVerified, state, fields)
-			if err != nil || kept {
-				return planned, err
+			if state != nil {
+				kept, err := self.planGitRename(ctx, plan, planned, previousVerified, state, fields)
+				if err != nil || kept {
+					return planned, err
+				}
 			}
 			previous, previousContent, previousVerified = nil, nil, nil
 		}
@@ -2510,6 +2522,14 @@ func (self *EvsRepo) openStandingFields(ctx context.Context, result *evsReadResu
 		return nil, err
 	}
 	return EvsOpenFields(manifest, verified.Entry.GetSealedFields())
+}
+
+// openStandingFields, or fresh, a new file's, for a version whose entry version a re-seed brought back as zeros.
+func (self *EvsRepo) standingFields(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, fresh *protocol.EvsSealedFields) (*protocol.EvsSealedFields, error) {
+	if verified.Lacking != nil && verified.Lacking.Withheld {
+		return fresh, nil
+	}
+	return self.openStandingFields(ctx, result, verified)
 }
 
 // A path's child path: parent "" is the root.
@@ -2620,7 +2640,7 @@ func (self *EvsRepo) planGitReuse(ctx context.Context, plan *EvsWritePlan, refId
 	if change.ReuseWhole {
 		expected = change.Oid
 	}
-	if verified.Entry != nil && verified.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
+	if verified.Entry != nil && verified.Lacking == nil && verified.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
 		fields, err := self.openStandingFields(ctx, result, verified)
 		if err != nil {
 			return err

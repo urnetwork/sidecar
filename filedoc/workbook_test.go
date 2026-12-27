@@ -480,6 +480,7 @@ func FuzzWorkbook(f *testing.F) {
 	f.Add(`<worksheet><sheetData><row><c><v>1</v></c><c><f>A1</f></c></row><row><c t="s"><v>0</v></c></row></sheetData></worksheet>`, `<sst><si/><si><t>_x0041_</t></si></sst>`, uint64(2))
 	f.Add(`<x:worksheet xmlns:x="a"><x:sheetData/></x:worksheet>`, `<sst/>`, uint64(3))
 	f.Add(`<worksheet><sheetData><row r="1048576"><c r="XFD1048576"><f t="array" ref="A1:B2">SUM(1)</f></c></row></sheetData><mergeCells><mergeCell ref="A1:XFD1048576"/></mergeCells></worksheet>`, `<sst/>`, uint64(4))
+	f.Add(`<worksheet><sheetData><row><c t="s"><v>0</v></c><c><f>A1&amp;A1</f></c><c><f>REPT(B1,900)&amp;TEXT(B1,";;;@@")</f></c><c><f>SUMPRODUCT(--(A1:C1&amp;C1=B1))+COUNTIF(A1:C1,"*a?")</f></c></row></sheetData></worksheet>`, `<sst><si><t>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</t></si></sst>`, uint64(5))
 	f.Fuzz(func(t *testing.T, sheet string, shared string, seed uint64) {
 		defer endless(sheet, shared, seed)()
 		content := zipOf(t,

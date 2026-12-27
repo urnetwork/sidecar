@@ -66,3 +66,22 @@ assert {t for t, _, _ in GLOSSARY} >= set(_WORDS) | set(_NEW)
 GLOSSARY = [(t, _NEW.get(t, d + _WORDS.get(t, '')), s) for t, d, s in GLOSSARY]
 WORDS = sum(len((t + ' ' + d).split()) for t, d, _ in GLOSSARY)
 assert WORDS <= 5900, ('glossary over 5,900 words', WORDS)
+
+# Key deliveries alone (owner decision 1598): MLS's words leave, and the key words say what §10 now does.
+_GONE = {'0x0010', 'DS (Delivery Service)', 'epoch (MLS)', 'external commit', 'GroupInfo', 'KEK_e', 'KeyPackage', 'MLS', 'leaves rule'}
+_KEYS = {
+    'GenLink_g, GenWrap_e, LeafWrap': ('GenLink_g', 'The ladder link by which RK_g opens RK_{g-1}.', '§10.5'),
+    'relay-only': ('relay-only', 'Never on a direct connection: edge clients, paired devices, shares and compute exits.', '§6.13'),
+    'GKM': ('GKM', "Group key management: gkm, which stores each generation's wrapped keys and orders who makes the next one.", '§10.6'),
+    'GroupForm': ('GroupForm', "A signed statement creating or re-forming a repo's group, naming the one before.", '§10.6'),
+    'HeadCheck': ('HeadCheck', 'A peer RPC comparing auth pins, generations, ref heads and vetoes with another admitted sidecar.', '§6.4'),
+    'readers(repo)': ('readers(repo)', 'The sidecars policy lets read a repo, each through per-generation wraps.', '§8.12'),
+    'ReaderKey, ReaderWrap': ('ReaderKey, ReaderWrap', "A reader's signed X-Wing key, valid 7 days, and a KeyDelivery of RK_g to it.", '§10.5'),
+    'key holders': ('key holders', 'The parties a generation is wrapped to: member devices, uncovered agents, live Delegations and '
+                    'recovery keys.', '§10.5'),
+    'soft state': ('soft state', 'Rebuildable Redis state outside the rdb bundles (leases, push sequences, verified caches), never a '
+                   'commit point.', '§19.7'),
+}
+assert {t for t, _, _ in GLOSSARY} >= _GONE | set(_KEYS), (_GONE | set(_KEYS)) - {t for t, _, _ in GLOSSARY}
+GLOSSARY = [_KEYS.get(t, (t, d, s)) for t, d, s in GLOSSARY if t not in _GONE]
+WORDS = sum(len((t + ' ' + d).split()) for t, d, _ in GLOSSARY)

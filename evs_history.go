@@ -287,6 +287,10 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 			// a version a checked DROP lists (evs_drop_verify.go); a replaced versionless one stays collected
 			state = name
 		}
+		if name := verified.Lacking.Name(); name != "" {
+			// a version a re-seed brought back without its content (evs_read_lacking.go)
+			state = name
+		}
 		info := evsFileInfoOf(refId, result.head, verified)
 		slotIds := []Id{}
 		for _, slotIdBytes := range entry.GetSlotIds() {

@@ -411,14 +411,8 @@ func TestSchemaGuardCommunityStoresRefuseTheKeys(t *testing.T) {
 	groupId := sidecar.NewId()
 	stores.community.RepoIds = []sidecar.Id{repoId}
 	stores.putForm(repoId, groupId)
-	keyPackageKey, err := gkmservice.GkmKeyPackageKey(stores.community.SidecarIds[0], bytes.Repeat([]byte{0x0a}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
 	keys := []string{
-		gkmservice.GkmEpochKey(groupId, 0),
-		gkmservice.GkmGroupInfoKey(groupId),
-		keyPackageKey,
+		gkmservice.GkmGenerationKey(groupId, 1),
 		gkmservice.GkmReaderKeyKey(stores.community.SidecarIds[0]),
 		gkmservice.GkmRecoveryWrapKey(stores.community.MemberIds[0], groupId, 1, "0123abcd0123abcd", "89ef89ef89ef89ef"),
 		sidecar.GkmDelegationKeyNetworkPrefix(stores.community.NetworkId) + "00",
@@ -426,8 +420,7 @@ func TestSchemaGuardCommunityStoresRefuseTheKeys(t *testing.T) {
 	for _, key := range keys {
 		stores.put("meta-1", key, []byte{0x01})
 	}
-	setTestRedisKey(t, stores.redis, gkmservice.GkmAckRedisKey(groupId))
-	wants := []string{"Redis holds " + gkmservice.GkmAckRedisKey(groupId), "cluster meta-1 holds " + gkmservice.GkmFormKey(repoId, 1)}
+	wants := []string{"cluster meta-1 holds " + gkmservice.GkmFormKey(repoId, 1)}
 	for _, key := range keys {
 		wants = append(wants, "cluster meta-1 holds "+key+",")
 	}

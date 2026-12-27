@@ -295,7 +295,7 @@ func (self *MemberHarnessConfig) lengthenApprovalTrail(ctx context.Context, plac
 			switch {
 			case err == nil:
 				steps[i] = newSafetyApprovalStep(version, read)
-			case errors.Is(err, ErrEvsCollected), errors.Is(err, ErrEvsPathAbsent), errors.Is(err, ErrEvsKeyMissing):
+			case errors.Is(err, ErrEvsCollected), errors.Is(err, ErrEvsContentLost), errors.Is(err, ErrEvsPathAbsent), errors.Is(err, ErrEvsKeyMissing):
 				// nothing brings its bytes back, so nothing below it is reached either
 			default:
 				errs[i] = err

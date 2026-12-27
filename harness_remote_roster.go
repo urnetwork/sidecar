@@ -166,6 +166,8 @@ type remoteHarnessComponent struct {
 	closed    bool
 	stateLock sync.Mutex
 	host      *RemoteHarnessHost
+	// Binds a host as one is first needed, where this process doesn't at its start: a page's. Nil elsewhere.
+	binder *remoteHarnessBinder
 	// Room for the one person's request to manage another member's device being read and filed (AskHarnessManagement).
 	askTurn chan struct{}
 }
@@ -231,7 +233,7 @@ func init() {
 		component.stateLock.Lock()
 		component.closed = true
 		links := component.links
-		component.host, component.links = nil, nil
+		component.host, component.links, component.binder = nil, nil, nil
 		component.stateLock.Unlock()
 		if links != nil {
 			links.close()
@@ -269,6 +271,43 @@ func (self *remoteHarnessComponent) current() *RemoteHarnessHost {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.host
+}
+
+// See remoteHarnessComponent.binder.
+type remoteHarnessBinder struct {
+	bind func() error
+}
+
+// The bound host, bound now where nothing needed it before; nil for none.
+func (self *remoteHarnessComponent) ready() *RemoteHarnessHost {
+	self.stateLock.Lock()
+	host, binder := self.host, self.binder
+	self.stateLock.Unlock()
+	if host != nil || binder == nil || binder.bind() != nil {
+		return host
+	}
+	return self.current()
+}
+
+// Has bind make the host where one is needed first. The answer takes it back.
+func (self *Sidecar) installRemoteHarnessBinder(bind func() error) func() {
+	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
+	if err != nil {
+		return func() {}
+	}
+	binder := &remoteHarnessBinder{bind: bind}
+	component.stateLock.Lock()
+	defer component.stateLock.Unlock()
+	if !component.closed {
+		component.binder = binder
+	}
+	return func() {
+		component.stateLock.Lock()
+		defer component.stateLock.Unlock()
+		if component.binder == binder {
+			component.binder = nil
+		}
+	}
 }
 
 // A device or enclave together with verified agent metadata. Keep

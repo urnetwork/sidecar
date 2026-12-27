@@ -548,6 +548,10 @@ func (self *pushAttempt) check() *EvsCheckRefusal {
 		// newest reads carry (push_seal.go)
 		refusal = CheckPaths(self.reads.view)
 	}
+	if refusal == nil && self.part == nil {
+		// a version that came back without its content is no base to cite (reseed_absent.go)
+		refusal = self.checkCitesHeld(self.reads.view)
+	}
 	if refusal == nil && self.reads.view.Fences != nil {
 		// past the fence, before steps 6 and 7: a schedule holds a push here while a DROP commits
 		testHookBarrier(BarrierDropFence, barrierRefKey(self.repoId, self.refId))

@@ -26,7 +26,6 @@ package urnetwork.sidecar;
 
 import "protocol/acl.proto";
 import "protocol/bridge/auth.proto";
-import "protocol/envelope.proto";
 
 option go_package = "github.com/urnetwork/sidecar/protocol";
 
@@ -227,6 +226,8 @@ message EvsHead {                       // head/<repo>/<ref>; written only by If
   bytes refused = 25;                   // 16-byte EvsRefusal records, at most 8, oldest first (outcomes)
   int64 refused_ms = 26;                // its writer's clock at the newest refusal fence
   uint64 consumed_through = 27;         // a deposit ref's newest CONSUME mark, never falling (EVS-FORMAT.md)
+  uint64 absent_from = 28;              // the first version that came back without content (window bit 6), 0 for none;
+                                        // set once, so a ref that lacks nothing pays no look for a loss (11.13)
 }
 message EvsOverlay { bytes ref_id = 1; uint64 version = 2; }
 message EvsSealLease { bytes push_id = 1; int64 until_ms = 2; }
@@ -291,6 +292,7 @@ enum EvsWindowFlag {
   EVS_WINDOW_REWRITES_HISTORY = 8;      // bit 3: FORCE, DELETE, BASE or ERASE
   EVS_WINDOW_VERSIONLESS_REPLACED = 16; // bit 4: its record lists the purge's candidates (11.13)
   EVS_WINDOW_DROP = 32;                 // bit 5
+  EVS_WINDOW_CONTENT_ABSENT = 64;       // bit 6: re-seeded without content its record's EvsReseedAbsent names (11.13)
 }
 
 // EvsPush.ref_kind, EvsHead.ref_kind and EvsHeadSummary.ref_kind (11.8's refs table).
@@ -510,6 +512,16 @@ enum EvsReadPathState {
   EVS_READ_PATH_COLLECTED = 1;
   EVS_READ_PATH_DROP_PENDING = 2;
   EVS_READ_PATH_DROPPED = 3;
+  EVS_READ_PATH_PROVISIONAL = 4;        // the version came back without its content, its ref's re-seed not over (11.13)
+  EVS_READ_PATH_LOST = 5;               // and over: no DROP of the history took it and no later version replaces it
+}
+
+// Why a re-seeded version's content is lost (EvsReseedLoss.reason; 11.13's losses).
+enum EvsLossReason {
+  EVS_LOSS_REASON_UNSPECIFIED = 0;
+  EVS_LOSS_NOT_REPLACED = 1;            // versionless content no DROP took and no later version replaces
+  EVS_LOSS_DROP_MISSING = 2;            // the DROP that came as its proof never committed after it
+  EVS_LOSS_DROP_CANCELLED = 3;          // it committed, and a cancel took it back or evs refused it
 }
 
 // EvsReadObject.kind: what a read's frame carries beside the head, statements and paths.
@@ -550,6 +562,9 @@ message EvsRepoObject {                 // repo/<repo>, <= 4 KiB; each change of
   bytes migration_source_cut = 19;       // moving or moved in a cross-log migration: this source cut's random identity
   EvsMovedFrees moved_frees = 20;        // moved: how far its frees have come
   EvsMoveProof move_proof = 22;          // moving: how far its mover proved what the destination holds
+  repeated bytes lost_ref_ids = 23;      // up to 64 refs a re-seed brought back without content that nothing in their
+                                        // history was found to explain, each until a look finds that nothing is lost
+  bool lost_refs_more = 24;              // more than those, which stands for good
 }
 
 message EvsRepoPlacement {              // place/<repo_id>, <= 256 B, on the first metadata cluster; written once (11.8)
@@ -621,7 +636,7 @@ message EvsSealedFields {               // what EvsEntryVersion.sealed_fields op
 }
 message EvsSealedMetadata {             // what a push's sealed metadata opens to (11.6, 11.7); sealed_metadata_sha256
                                         // hashes the sealed bytes
-  GroupHead group = 1;                  // §10's (group_id, epoch, epoch_authenticator) the writer pins
+  reserved 1;
   EvsProvenance provenance = 2;
   repeated EvsSealedCommit commits = 3; // git mode: the carried commits, parents before children (DESIGN-DETAILS 8.2.3)
   bytes signed_import = 4;              // a Signed EvsImport, as signed, over this push's own commits (8.2.6)
@@ -722,6 +737,33 @@ message EvsReseedRequest {              // POST .../reseed (11.13's re-seed row,
                                         // order, one per part the statement counts (QD-836)
   repeated EvsReseedDrop drops = 8;     // the DROPs of the push's ref that took versions this call's push wrote, where an
                                         // entry version comes as zeros or a segment is gone (11.13's re-seed row)
+  EvsReseedEnd end = 9;                 // alone: the device has sent all it holds of a ref; the 200 names what is lost
+}
+message EvsReseedEnd {                  // the end of a ref's re-seed from one mirror, which a Signed EvsReseed says too
+  bytes ref_id = 1;
+  uint64 version = 2; bytes chain = 3;  // the head the walk reached, else BASE_STALE
+}
+message EvsReseedLosses {               // what of a ref came back without its content and nothing in its history explains
+  repeated EvsReseedLoss losses = 1;    // in version order, the first 1,000
+  uint64 count = 2;                     // and how many in all
+}
+message EvsReseedLoss {                 // one file's version whose content is lost
+  uint64 version = 1;                   // the ref version that wrote it
+  uint64 path_epoch = 2;                // its statement's path epoch, and its token path in it, 16 B a component
+  repeated bytes token_path = 3;
+  uint64 path_version = 4;
+  EvsLossReason reason = 5;
+}
+message EvsReseedAbsent {               // the last item of a reseed's or a seal's batch record whose header's byte 2 is 1:
+                                        // what the version came without, as evs found it before it committed; unsealed
+  repeated EvsAbsentSegment segments = 1;  // in the order its versions name them, each once
+  repeated bytes elided_drops = 2;      // the DROP pushes whose lists take the entry versions that came as zeros
+  bool unlisted = 3;                    // past 2,048 segments or the record's 1 MiB: none listed, and whoever judges
+                                        // the version asks seg/ for each segment it names
+}
+message EvsAbsentSegment {
+  bytes segment_id = 1;                 // 32 B
+  bytes drop_push_id = 2;               // the DROP that came as its proof, 16 B; empty for versionless content without one
 }
 message EvsReseedDrop {                 // a DROP later in the ref's history, which proves what it took of an earlier push
   bytes statement = 1;                  // its Signed EvsPush as stored, never re-signed
@@ -842,6 +884,7 @@ message EvsPushReply {                  // 200 from push, part or seal, and from
   uint64 version = 1;                   // push and seal: its ref version, the original one on a retry
   EvsPlace place = 2;                   // part, and a reseed part call: where its record is
   EvsDepositHead deposit_head = 3;      // a push or seal on the caller's own deposit ref
+  EvsReseedLosses losses = 4;           // the end of a ref's re-seed, unsigned or signed: what is lost, unset for nothing
 }
 message EvsRefusalReply {               // every answer of evs's but a 200
   bytes push_id = 1;                    // a push's, part's, seal's or lease's

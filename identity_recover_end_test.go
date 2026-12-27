@@ -235,7 +235,7 @@ func TestADeviceAnotherAdmittedAnchorsByItsWords(t *testing.T) {
 		if !slices.Equal(world.groups.calls, []string{"fetch admitted=false", "anchor", "run"}) || len(world.groups.anchorErrs) != 1 || world.groups.anchorErrs[0] != nil {
 			t.Fatalf("calls %v, anchors %v", world.groups.calls, world.groups.anchorErrs)
 		}
-		world.expectSigns("anchored", "owner confirm", "mls credential", "gen rotate", "evs push", "reader wrap", "reader key", "own sign-out", "another's revocation", "agent subkey")
+		world.expectSigns("anchored", "owner confirm", "gen rotate", "evs push", "reader wrap", "reader key", "own sign-out", "another's revocation", "agent subkey")
 	}
 }
 

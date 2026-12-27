@@ -1,7 +1,7 @@
 // HeadCheck's seam (§6.4, D-PROTO-14, D-PROTO-17): what each pin's owner implements, so the reconcile
 // engine (rpc_headcheck_state.go) compares pins it owns none of. TEAM-M2-10's ConfigClient is the auth
-// source, holding the authorization log and its vetoes; KEYS-M2-23 the gen and group sources, from gen/
-// and the MLS groups; EVS1-M2-23's EvsClient.RefHeads the ref source; and SidecarAuthority (CORE-M2-01)
+// source, holding the authorization log and its vetoes; KEYS-M2-23 the gen source, from gen/;
+// EVS1-M2-23's EvsClient.RefHeads the ref source; and SidecarAuthority (CORE-M2-01)
 // the peer state. Those tasks name HeadCheck in their Needs, so they depend on this file and never the
 // reverse; until each lands, sidecartest's fakes stand in (sidecartest/headcheck_fakes.go).
 //
@@ -32,7 +32,7 @@ import (
 
 // §6.4's and §6.5's HeadCheck bounds.
 const (
-	// Groups, gens and refs a HeadCheck carries, each, rotating (§6.4).
+	// Gens and refs a HeadCheck carries, each, rotating (§6.4).
 	HeadCheckMaxListCount = 16
 	// Signed RecoveryVetoes a HeadCheck carries (§6.5).
 	HeadCheckMaxVetoCount = 4
@@ -48,8 +48,6 @@ const (
 	// The bytes of an authorization chain digest A_n, a generation commitment C_g and a ref chain C_v,
 	// each a SHA-256 (§7.9, §10.5, §11.8).
 	headCheckDigestByteCount = 32
-	// The most an MLS epoch_authenticator takes: the KDF's output, 64 B for SHA-512 (RFC 9420 §8.7).
-	headCheckMaxAuthenticatorByteCount = 64
 )
 
 var (
@@ -153,17 +151,6 @@ type HeadCheckGenSource interface {
 	CatchUpGen(ctx context.Context, through *protocol.GenHead) (HeadCheckCatchUp, error)
 }
 
-// §10.4's epoch pins: the MLS groups this device is a leaf of. Agents and wrapped member devices are
-// leaves of none of those they read, so they compare generations there instead (§6.4's witnesses).
-// KEYS-M2-23 implements it. Safe for concurrent use.
-type HeadCheckGroupSource interface {
-	// The groups this device and the peer are both leaves of, with this device's epoch pins, in a
-	// stable order.
-	GroupHeads(peerSidecarId Id) []*protocol.GroupHead
-	// This device's epoch pin for a group it is a leaf of, false when it is a leaf of none by that id.
-	GroupHead(groupId Id) (*protocol.GroupHead, bool)
-}
-
 // One ref pin (§11.8), with the group its repo seals under, which a fork there stops.
 type HeadCheckRef struct {
 	Head *protocol.RefHead
@@ -220,11 +207,10 @@ type HeadCheckPeerState interface {
 
 // Every source HeadCheck compares, for one network. Each is required.
 type HeadCheckSources struct {
-	Auth   HeadCheckAuthSource
-	Gens   HeadCheckGenSource
-	Groups HeadCheckGroupSource
-	Refs   HeadCheckRefSource
-	Peers  HeadCheckPeerState
+	Auth  HeadCheckAuthSource
+	Gens  HeadCheckGenSource
+	Refs  HeadCheckRefSource
+	Peers HeadCheckPeerState
 	// Whether the current verified state allows both this device and peer to read the named group or repo.
 	SharesGen  func(peerSidecarId Id, groupId Id) bool
 	SharesRepo func(peerSidecarId Id, repoId Id) bool
@@ -239,8 +225,6 @@ func (self *HeadCheckSources) validate() error {
 		return fmt.Errorf("%w: no auth source", errHeadCheckSources)
 	case self.Gens == nil:
 		return fmt.Errorf("%w: no gen source", errHeadCheckSources)
-	case self.Groups == nil:
-		return fmt.Errorf("%w: no group source", errHeadCheckSources)
 	case self.Refs == nil:
 		return fmt.Errorf("%w: no ref source", errHeadCheckSources)
 	case self.Peers == nil:

@@ -51,8 +51,8 @@
 // Google Cloud's SEV-SNP machines pass by them alone, since their report covers Google's firmware and the Shielded VM's
 // vTPM quotes the image.
 //
-// Held, each failing closed: every machine until a release publishes its enclave measurements; AWS's, whose AMD chip no
-// custodian vouches for yet (cloud_enclave_offer.go); and cmd_enclave.go's resize and remove through the kept credential.
+// Held, each failing closed: every machine until a release publishes its enclave measurements (cloud_enclave_offer.go);
+// and cmd_enclave.go's resize and remove through the kept credential.
 // The restart, the next incarnation on the same VM and data disk, is cloud_enclave_restart.go, and the move to a newer
 // image cloud_enclave_update.go.
 //

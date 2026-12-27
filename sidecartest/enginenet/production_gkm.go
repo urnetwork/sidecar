@@ -19,7 +19,7 @@ import (
 const EvsPlacePutBeforeBarrier = evsservice.BarrierPlacePutBefore
 
 // Serves gkm's origin from a new gkm engine on the Net's host behind the world's gate, at gkmservice's default
-// settings, its caches as production runs them: place/'s 404 kept 5 s for reads, repo/, the forms and group-info 5 s, a
+// settings, its caches as production runs them: place/'s 404 kept 5 s for reads, repo/ and the forms 5 s, a
 // keying repo/ not at all. wrap, nil for none, takes the engine's handler and gives the one served, so a test sees each
 // request around the engine's answer. Once a world: the engine is the Net's, closed with it, and the world's own gkm
 // stays up serving nothing.

@@ -7,12 +7,11 @@
 //   - stale peers cannot manufacture freshness: witnessed_at never moves from one check to the next while
 //     the device holds an UNVERIFIED pin at both, nor while it holds proof of withholding at both, since
 //     a device in either state counts no one and no one counts it (§6.4's witness row);
-//   - a fork under one epoch alarms or reads unwitnessed: two devices whose pins conflict at one position,
-//     an auth digest, a generation's commitment, a ref's chain or an epoch's authenticator, each end the
+//   - a fork alarms or reads unwitnessed: two devices whose pins conflict at one position,
+//     an auth digest, a generation's commitment or a ref's chain, each end the
 //     run having alarmed fork or not having witnessed since the conflict was first seen. Two devices of two
 //     current stores, an island's device and a paired one of another island (D-PROTO-26), compare only
-//     generations and ref heads: their auth pins name two logs under the one network_id and their epochs
-//     two stores' groups, so only a commitment or a ref's chain conflicts between them
+//     generations and ref heads: their auth pins name two logs under the one network_id, so only a commitment or a ref's chain conflicts between them
 //     (HeadCheckNet.OtherStores).
 //
 // The third clause reads every pair of devices on one network, so it holds a schedule to making forked
@@ -100,7 +99,7 @@ func fi10Withheld(side *sidecartest.HeadCheckSidecar) bool {
 	return side.Stop.Withheld() != nil
 }
 
-// The first conflict between two devices' pins at one position, or empty: §6.4's auth, gens, groups and
+// The first conflict between two devices' pins at one position, or empty: §6.4's auth, gens and
 // refs rows, each read as the FORK row reads it, the devices of one current store.
 func fi10Conflict(a *sidecartest.HeadCheckSidecar, b *sidecartest.HeadCheckSidecar) string {
 	return fi10ConflictAcross(a, b, false)
@@ -122,14 +121,6 @@ func fi10ConflictAcross(a *sidecartest.HeadCheckSidecar, b *sidecartest.HeadChec
 		genB, held := b.Device.Heads.GenHead(sidecar.Id(genA.GetGroupId()))
 		if held && genB.GetGeneration() == genA.GetGeneration() && !bytes.Equal(genA.GetCommitment(), genB.GetCommitment()) {
 			return fmt.Sprintf("a generation fork at %d", genA.GetGeneration())
-		}
-	}
-	if !otherStores {
-		for _, groupA := range a.Device.Heads.GroupHeads(b.SidecarId) {
-			groupB, held := b.Device.Heads.GroupHead(sidecar.Id(groupA.GetGroupId()))
-			if held && groupB.GetEpoch() == groupA.GetEpoch() && !bytes.Equal(groupA.GetEpochAuthenticator(), groupB.GetEpochAuthenticator()) {
-				return fmt.Sprintf("an epoch fork at %d", groupA.GetEpoch())
-			}
 		}
 	}
 	for _, refA := range a.Device.Heads.RefHeads(b.SidecarId) {

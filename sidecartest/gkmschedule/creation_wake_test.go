@@ -1,7 +1,6 @@
 package gkmschedule
 
-// A creation's readers woken by their STAGED deliveries in KeyDelivery mode (v0, owner decision 610; gkmservice's
-// wraps.go): gkm wakes the recipient of a STAGED ReaderWrap of a generation it already holds, KF1's generation 1, since
+// A creation's readers woken by their STAGED deliveries (gkmservice's wraps.go): gkm wakes the recipient of a STAGED ReaderWrap of a generation it already holds, KF1's generation 1, since
 // that recipient follows no topic of a group it has not seen.
 
 import (
@@ -9,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -21,7 +19,6 @@ func TestCreationWakesItsReadersAtTheirStagedDeliveries(t *testing.T) {
 	ctx, cancel := context.WithTimeout(world.Ctx, 30*time.Second)
 	t.Cleanup(cancel)
 	world.Ctx = ctx
-	world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) { settings.DraftMls = false })
 	writer := world.AddMember("writer", false)
 	reader := world.AddMember("reader", true)
 	world.Grant(true, writer)

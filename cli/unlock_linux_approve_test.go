@@ -21,7 +21,7 @@ type testUrUnlockApprover struct {
 	approved int
 }
 
-func (self *testUrUnlockApprover) UnlockAsk(ctx context.Context, approvalId sidecar.Id) (*sidecar.ApprovalUnlockAsk, error) {
+func (self *testUrUnlockApprover) UnlockAsk(ctx context.Context, approvalId sidecar.Id, filesShown []string) (*sidecar.ApprovalUnlockAsk, error) {
 	if approvalId != self.asked.ApprovalId {
 		return nil, sidecar.ErrSidecarApprovalUnknown
 	}

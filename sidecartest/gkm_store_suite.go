@@ -1,19 +1,16 @@
 // gkm's store suite (KEYS-M2-17; §10.6, D-TEST-2): the conditional writes gkm's engine and reconciler rest on, run on
-// a metadata cluster and Redis, so the store gkm's T2 tests ran on and the one production runs hold to one contract.
-// T2 runs it on FakeBlobs and FakeRedis (gkmservice's store_test.go), and server's T3 on server.FileClusters over the
-// local stack's MinIO and sidecarhost.Redis on the private test store (server/gkm's run_test.go).
+// a metadata cluster, so the store gkm's T2 tests ran on and the one production runs hold to one contract. T2 runs it
+// on FakeBlobs (gkmservice's store_test.go), and server's T3 on server.FileClusters over the local stack's MinIO
+// (server/gkm's run_test.go).
 //
 // The cases are §10.6's rows as the store sees them:
 //
-//	one commit   racing If-None-Match creates of epoch/<n>: one wins, every other answers ErrBlobPrecondition and
-//	             reads back the winner, and the winner's own retry reads back its bytes, which gkm answers as success
-//	one claim    racing claimers of one KeyPackage, each creating <ref>.claim If-None-Match: one wins and deletes
-//	             <ref>, which then reads 404, and a delete of a key already gone is no error
-//	pointer      group-info rewritten If-Match on the etag a read found: a write on a stale etag is refused, and
-//	             If-None-Match creates it when absent
+//	one claim    racing If-None-Match creates of gen/<g>: one wins, every other answers ErrBlobPrecondition and reads
+//	             back the winner, and the winner's own retry reads back its bytes, which gkm answers as success
+//	reader key   rk/<sidecar_id> rewritten If-Match on the etag a read found: a write on a stale etag is refused, and
+//	             If-None-Match creates it when absent; deleted, it reads 404, and a delete of a key already gone is no
+//	             error
 //	ladder       gen/<g>'s 20-digit keys list in number order, page by page from any start-after
-//	acks         {gka_<group_id>}: a leaf's field and since set, read back whole and one at a time, its ttl renewed,
-//	             since kept when absent only, and the key deleted with its group
 //	shred        every key under a group's prefix deleted a page at a time, twice, the second finding nothing
 //
 // It cannot import gkmservice, whose tests import this package, so the target carries gkm's own key builders. Every
@@ -30,25 +27,19 @@ import (
 	"strconv"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 )
 
-// What RunGkmStoreSuite runs on: one metadata cluster, Redis, and gkm's key builders.
+// What RunGkmStoreSuite runs on: one metadata cluster and gkm's key builders.
 type GkmStoreSuiteTarget struct {
 	Cluster sidecar.BlobCluster
-	Redis   sidecar.Redis
-	// gkmservice's key builders: epoch/<n>, gen/<g>, group-info and the group's prefix on the repo's cluster,
-	// kp/<sidecar_id>/<ref> and its claim on the first, and {gka_<group_id>}.
-	EpochKey           func(groupId sidecar.Id, epoch uint64) string
-	GenerationKey      func(groupId sidecar.Id, generation uint64) string
-	GenerationPrefix   func(groupId sidecar.Id) string
-	GroupInfoKey       func(groupId sidecar.Id) string
-	GroupPrefix        func(groupId sidecar.Id) string
-	KeyPackageKey      func(sidecarId sidecar.Id, ref []byte) (string, error)
-	KeyPackageClaimKey func(sidecarId sidecar.Id, ref []byte) (string, error)
-	AckRedisKey        func(groupId sidecar.Id) string
+	// gkmservice's key builders: gen/<g>, the owner marker and the group's prefix, and rk/<sidecar_id>.
+	GenerationKey    func(groupId sidecar.Id, generation uint64) string
+	GenerationPrefix func(groupId sidecar.Id) string
+	GroupOwnerKey    func(groupId sidecar.Id) string
+	GroupPrefix      func(groupId sidecar.Id) string
+	ReaderKeyKey     func(sidecarId sidecar.Id) string
 	// How many writers race in the race cases: 8 when not positive.
 	RaceCount int
 }
@@ -56,10 +47,9 @@ type GkmStoreSuiteTarget struct {
 // Runs every case on target.
 func RunGkmStoreSuite(t testing.TB, target *GkmStoreSuiteTarget) {
 	t.Helper()
-	if target == nil || target.Cluster == nil || target.Redis == nil || target.EpochKey == nil || target.GenerationKey == nil ||
-		target.GenerationPrefix == nil || target.GroupInfoKey == nil || target.GroupPrefix == nil || target.KeyPackageKey == nil ||
-		target.KeyPackageClaimKey == nil || target.AckRedisKey == nil {
-		t.Fatal("gkm's store suite needs a cluster, Redis and every key builder")
+	if target == nil || target.Cluster == nil || target.GenerationKey == nil || target.GenerationPrefix == nil ||
+		target.GroupOwnerKey == nil || target.GroupPrefix == nil || target.ReaderKeyKey == nil {
+		t.Fatal("gkm's store suite needs a cluster and every key builder")
 	}
 	raceCount := target.RaceCount
 	if raceCount <= 0 {
@@ -67,11 +57,9 @@ func RunGkmStoreSuite(t testing.TB, target *GkmStoreSuiteTarget) {
 	}
 	// every write as a budget's grant would carry it
 	ctx := sidecar.WithWriteClass(t.Context(), sidecar.WriteClassP1)
-	gkmStoreSuiteOneCommit(t, ctx, target, raceCount)
 	gkmStoreSuiteOneClaim(t, ctx, target, raceCount)
-	gkmStoreSuitePointer(t, ctx, target)
+	gkmStoreSuiteReaderKey(t, ctx, target)
 	gkmStoreSuiteLadder(t, ctx, target)
-	gkmStoreSuiteAcks(t, ctx, target)
 	gkmStoreSuiteShred(t, ctx, target)
 }
 
@@ -119,106 +107,71 @@ func gkmStoreSuiteRace(ctx context.Context, cluster sidecar.BlobCluster, key str
 	return winners, errs
 }
 
-// §10.6's one-commit duty on the store: one racing create of epoch/<n> wins, the losers read back the winner, and the
-// winner's retry of its own bytes reads back equal bytes.
-func gkmStoreSuiteOneCommit(t testing.TB, ctx context.Context, target *GkmStoreSuiteTarget, raceCount int) {
-	t.Helper()
-	groupId := sidecar.NewId()
-	key := target.EpochKey(groupId, 1)
-	commit := func(i int) []byte { return []byte(fmt.Sprintf("commit %d of epoch 1", i)) }
-	winners, errs := gkmStoreSuiteRace(ctx, target.Cluster, key, raceCount, commit)
-	if len(errs) != 0 {
-		t.Fatalf("one commit: %v", errs)
-	}
-	if len(winners) != 1 {
-		t.Fatalf("one commit: %d creates of epoch/1 won", len(winners))
-	}
-	held := gkmStoreSuiteRead(t, ctx, target.Cluster, key)
-	if !bytes.Equal(held, commit(winners[0])) {
-		t.Fatalf("one commit: epoch/1 does not hold the winner")
-	}
-	if _, err := target.Cluster.PutIfNoneMatch(ctx, key, commit(winners[0]), nil); !errors.Is(err, sidecar.ErrBlobPrecondition) {
-		t.Errorf("one commit: the winner's retry: %v", err)
-	}
-	if !bytes.Equal(gkmStoreSuiteRead(t, ctx, target.Cluster, key), commit(winners[0])) {
-		t.Errorf("one commit: a retry moved epoch/1")
-	}
-	gkmStoreSuiteCleanUp(t, ctx, target, groupId)
-}
-
-// §10.6's KeyPackages row on the store: racing claimers of one KeyPackage, one claim wins, the winner deletes <ref>,
-// which then reads 404, and a delete of a key already gone answers no error.
+// §10.6's one claim a generation on the store: one racing create of gen/<g> wins, the losers read back the winner, and
+// the winner's retry of its own bytes reads back equal bytes.
 func gkmStoreSuiteOneClaim(t testing.TB, ctx context.Context, target *GkmStoreSuiteTarget, raceCount int) {
 	t.Helper()
-	sidecarId := sidecar.NewId()
-	ref := bytes.Repeat([]byte{0x5c}, 32)
-	key, err := target.KeyPackageKey(sidecarId, ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := target.Cluster.PutIfNoneMatch(ctx, key, []byte("a one-time KeyPackage"), nil); err != nil {
-		t.Fatalf("one claim: the upload: %v", err)
-	}
-	claimKey, err := target.KeyPackageClaimKey(sidecarId, ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	claim := func(i int) []byte { return []byte(fmt.Sprintf("claimer %d", i)) }
-	winners, errs := gkmStoreSuiteRace(ctx, target.Cluster, claimKey, raceCount, claim)
+	groupId := sidecar.NewId()
+	key := target.GenerationKey(groupId, 2)
+	claim := func(i int) []byte { return []byte(fmt.Sprintf("claim %d of generation 2", i)) }
+	winners, errs := gkmStoreSuiteRace(ctx, target.Cluster, key, raceCount, claim)
 	if len(errs) != 0 {
 		t.Fatalf("one claim: %v", errs)
 	}
 	if len(winners) != 1 {
-		t.Fatalf("one claim: %d claims of one KeyPackage won", len(winners))
+		t.Fatalf("one claim: %d creates of gen/2 won", len(winners))
 	}
-	if err := target.Cluster.Delete(ctx, key); err != nil {
-		t.Fatalf("one claim: the winner's delete: %v", err)
+	held := gkmStoreSuiteRead(t, ctx, target.Cluster, key)
+	if !bytes.Equal(held, claim(winners[0])) {
+		t.Fatalf("one claim: gen/2 does not hold the winner")
 	}
-	if held := gkmStoreSuiteRead(t, ctx, target.Cluster, key); held != nil {
-		t.Errorf("one claim: a claimed KeyPackage still reads")
+	if _, err := target.Cluster.PutIfNoneMatch(ctx, key, claim(winners[0]), nil); !errors.Is(err, sidecar.ErrBlobPrecondition) {
+		t.Errorf("one claim: the winner's retry: %v", err)
 	}
-	if err := target.Cluster.Delete(ctx, key); err != nil {
-		t.Errorf("one claim: a delete of a key already gone: %v", err)
+	if !bytes.Equal(gkmStoreSuiteRead(t, ctx, target.Cluster, key), claim(winners[0])) {
+		t.Errorf("one claim: a retry moved gen/2")
 	}
-	if !bytes.Equal(gkmStoreSuiteRead(t, ctx, target.Cluster, claimKey), claim(winners[0])) {
-		t.Errorf("one claim: the claim does not hold its winner")
-	}
-	if err := target.Cluster.Delete(ctx, claimKey); err != nil {
-		t.Fatal(err)
-	}
+	gkmStoreSuiteCleanUp(t, ctx, target, groupId)
 }
 
-// §10.6's group-info row on the store: created If-None-Match when absent, then rewritten If-Match rising, a write on
-// a stale etag refused.
-func gkmStoreSuitePointer(t testing.TB, ctx context.Context, target *GkmStoreSuiteTarget) {
+// §10.6's ReaderKeys row on the store: created If-None-Match when absent, then rewritten If-Match, a write on a stale
+// etag refused; deleted, it reads 404, and a delete of a key already gone answers no error.
+func gkmStoreSuiteReaderKey(t testing.TB, ctx context.Context, target *GkmStoreSuiteTarget) {
 	t.Helper()
-	groupId := sidecar.NewId()
-	key := target.GroupInfoKey(groupId)
-	firstEtag, err := target.Cluster.PutIfNoneMatch(ctx, key, []byte("pointer to epoch 1"), nil)
+	key := target.ReaderKeyKey(sidecar.NewId())
+	firstEtag, err := target.Cluster.PutIfNoneMatch(ctx, key, []byte("reader key 1"), nil)
 	if err != nil {
-		t.Fatalf("pointer: the first write: %v", err)
+		t.Fatalf("reader key: the first write: %v", err)
 	}
-	if _, err := target.Cluster.PutIfNoneMatch(ctx, key, []byte("pointer to epoch 1 again"), nil); !errors.Is(err, sidecar.ErrBlobPrecondition) {
-		t.Errorf("pointer: a second create: %v", err)
+	if _, err := target.Cluster.PutIfNoneMatch(ctx, key, []byte("reader key 1 again"), nil); !errors.Is(err, sidecar.ErrBlobPrecondition) {
+		t.Errorf("reader key: a second create: %v", err)
 	}
-	secondEtag, err := target.Cluster.PutIfMatch(ctx, key, firstEtag, []byte("pointer to epoch 17"), nil)
+	secondEtag, err := target.Cluster.PutIfMatch(ctx, key, firstEtag, []byte("reader key 2"), nil)
 	if err != nil {
-		t.Fatalf("pointer: a rewrite on its etag: %v", err)
+		t.Fatalf("reader key: a rewrite on its etag: %v", err)
 	}
 	if secondEtag == firstEtag {
-		t.Errorf("pointer: a rewrite kept its etag")
+		t.Errorf("reader key: a rewrite kept its etag")
 	}
-	if _, err := target.Cluster.PutIfMatch(ctx, key, firstEtag, []byte("pointer to epoch 2"), nil); !errors.Is(err, sidecar.ErrBlobPrecondition) {
-		t.Errorf("pointer: a rewrite on a stale etag: %v", err)
+	if _, err := target.Cluster.PutIfMatch(ctx, key, firstEtag, []byte("a late reader key"), nil); !errors.Is(err, sidecar.ErrBlobPrecondition) {
+		t.Errorf("reader key: a rewrite on a stale etag: %v", err)
 	}
-	if !bytes.Equal(gkmStoreSuiteRead(t, ctx, target.Cluster, key), []byte("pointer to epoch 17")) {
-		t.Errorf("pointer: a stale rewrite moved the pointer")
+	if !bytes.Equal(gkmStoreSuiteRead(t, ctx, target.Cluster, key), []byte("reader key 2")) {
+		t.Errorf("reader key: a stale rewrite moved the key")
 	}
 	info, err := target.Cluster.Head(ctx, key)
 	if err != nil || info.Etag != secondEtag {
-		t.Errorf("pointer: the etag a read finds is not the newest write's: %v", err)
+		t.Errorf("reader key: the etag a read finds is not the newest write's: %v", err)
 	}
-	gkmStoreSuiteCleanUp(t, ctx, target, groupId)
+	if err := target.Cluster.Delete(ctx, key); err != nil {
+		t.Fatalf("reader key: the delete: %v", err)
+	}
+	if held := gkmStoreSuiteRead(t, ctx, target.Cluster, key); held != nil {
+		t.Errorf("reader key: a deleted key still reads")
+	}
+	if err := target.Cluster.Delete(ctx, key); err != nil {
+		t.Errorf("reader key: a delete of a key already gone: %v", err)
+	}
 }
 
 // gen/'s ladder on the store: 20-digit keys list in number order, page by page, from any start-after.
@@ -263,52 +216,12 @@ func gkmStoreSuiteLadder(t testing.TB, ctx context.Context, target *GkmStoreSuit
 	gkmStoreSuiteCleanUp(t, ctx, target, groupId)
 }
 
-// §10.6's acks on Redis: a leaf's field and since, read back, the ttl renewed by a write, since kept when present,
-// and the family deleted whole.
-func gkmStoreSuiteAcks(t testing.TB, ctx context.Context, target *GkmStoreSuiteTarget) {
-	t.Helper()
-	groupId := sidecar.NewId()
-	key := target.AckRedisKey(groupId)
-	leaf := sidecar.EvsKeyId(sidecar.NewId())
-	since := []byte(strconv.FormatInt(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).UnixMilli(), 10))
-	if err := target.Redis.HashSet(ctx, key, map[string][]byte{leaf: []byte("7:1767323045000"), "since": since}); err != nil {
-		t.Fatalf("acks: the first write: %v", err)
-	}
-	if found, err := target.Redis.Expire(ctx, key, 31*24*time.Hour); err != nil || !found {
-		t.Fatalf("acks: the ttl: %t %v", found, err)
-	}
-	value, found, err := target.Redis.HashGet(ctx, key, leaf)
-	if err != nil || !found || string(value) != "7:1767323045000" {
-		t.Fatalf("acks: a leaf's field: %q %t %v", value, found, err)
-	}
-	// a later ack writes its own field, and since only where absent, which a reader checks first
-	if _, found, err := target.Redis.HashGet(ctx, key, "since"); err != nil || !found {
-		t.Fatalf("acks: since: %t %v", found, err)
-	}
-	if err := target.Redis.HashSet(ctx, key, map[string][]byte{leaf: []byte("9:1767409445000")}); err != nil {
-		t.Fatal(err)
-	}
-	fieldValues, err := target.Redis.HashGetAll(ctx, key)
-	if err != nil || len(fieldValues) != 2 || string(fieldValues[leaf]) != "9:1767409445000" || !bytes.Equal(fieldValues["since"], since) {
-		t.Fatalf("acks: the family read whole: %v %v", fieldValues, err)
-	}
-	if err := target.Redis.Delete(ctx, []string{key}); err != nil {
-		t.Fatalf("acks: the shred's delete: %v", err)
-	}
-	if fieldValues, err := target.Redis.HashGetAll(ctx, key); err != nil || len(fieldValues) != 0 {
-		t.Errorf("acks: a deleted family reads %v %v", fieldValues, err)
-	}
-	if found, err := target.Redis.Expire(ctx, key, time.Hour); err != nil || found {
-		t.Errorf("acks: a ttl on a deleted family: %t %v", found, err)
-	}
-}
-
 // §11.12's shred on the store: every key under a group's prefix deleted a page at a time, and a repeat, ten minutes
 // on, finds nothing and errs on nothing.
 func gkmStoreSuiteShred(t testing.TB, ctx context.Context, target *GkmStoreSuiteTarget) {
 	t.Helper()
 	groupId := sidecar.NewId()
-	keys := []string{target.EpochKey(groupId, 0), target.EpochKey(groupId, 1), target.GenerationKey(groupId, 1), target.GroupInfoKey(groupId)}
+	keys := []string{target.GenerationKey(groupId, 1), target.GenerationKey(groupId, 2), target.GenerationKey(groupId, 3), target.GroupOwnerKey(groupId)}
 	for _, key := range keys {
 		if _, err := target.Cluster.PutIfNoneMatch(ctx, key, []byte("an object of the group"), nil); err != nil {
 			t.Fatal(err)

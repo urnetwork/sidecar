@@ -54,7 +54,7 @@ func storageMigrateVersionsPast(ctx context.Context, repo *EvsRepo, refName []by
 				past.isWhole = true
 				return past, nil
 			}
-			if version.kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY || version.Ignored || version.State == "collected" || version.State == "dropped" {
+			if version.kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY || version.Ignored || version.State == "collected" || version.State == EvsVersionStateDropped || version.State == EvsVersionStateLost {
 				past.passedOverCount += 1
 				past.passedOverAt = past.count
 				continue

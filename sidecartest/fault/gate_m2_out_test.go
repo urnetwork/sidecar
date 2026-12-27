@@ -208,16 +208,9 @@ func TestGateM2NamesEachT3TestWhereItRuns(t *testing.T) {
 	}
 }
 
-// The tests that were MLS's evidence alone, which left M2's gate with MLS (owner decision 610).
-var gateMlsOnlyEvidenceForTest = []string{
-	"TestTmcStacksUnderTheSuitePatch", "TestTmcLifecycleInBothDirections", "TestMlsInteropTranscripts", "TestMlsGoLifecycle",
-	"TestMlsGoTranscripts", "TestMlsGoContinuation", "TestMlsVectorFilesEachHaveAnOutcome", "TestMlsCryptoBasicsVectors",
-}
-
 // M2's items say what the exit shows: the items gate_m1.go once carried are here, the nvme run and the twenty-agent
-// hour read open on the hardware they wait for, every §22.7 row at M2-out has an item with its registered tests, the
-// MLS evidence owner decision 610 took off the gate is named by no item and its leaving reads open, and no item is
-// left with nothing to run that does not say what it waits on.
+// hour read open on the hardware they wait for, every §22.7 row at M2-out has an item with its registered tests, and
+// no item is left with nothing to run that does not say what it waits on.
 func TestGateM2ItemsSayWhatTheExitShows(t *testing.T) {
 	catalog := DefaultCatalog()
 	items := map[string]*GateRow{}
@@ -242,13 +235,7 @@ func TestGateM2ItemsSayWhatTheExitShows(t *testing.T) {
 			t.Errorf("%q waits on %q, not on hardware", prefix, row.External)
 		}
 	}
-	// FS-15, FS-20, FS-24 and FS-104 run on v0's deliveries (QD-1086): no item holds them open, and each is a case
-	// whose T2 test, and its clauses', M2 runs by the convention
-	for _, item := range order {
-		if strings.Contains(item, "MLS legs") {
-			t.Errorf("M2 holds the MLS legs open: %q", item)
-		}
-	}
+	// FS-15, FS-20, FS-24 and FS-104 are cases whose T2 test, and their clauses', M2 runs by the convention
 	for _, want := range [][]string{
 		{"FS-15", "TestFs15", "TestFs15RemovalOffline", "TestFs15StaleTip"},
 		{"FS-20", "TestFs20", "TestFs20Kf1Kills"},
@@ -295,16 +282,6 @@ func TestGateM2ItemsSayWhatTheExitShows(t *testing.T) {
 		row := items[item]
 		if len(row.Tests) == 0 && len(row.Commands) == 0 && row.External == "" && !strings.HasPrefix(item, "§22.7's ") {
 			t.Errorf("%q has nothing to run and waits on nothing", item)
-		}
-		if strings.Contains(item, "0x0010 interop artifact") && row.External == "" {
-			t.Errorf("an item runs the 0x0010 interop, which left the gate: %q", item)
-		}
-		for _, test := range row.Tests {
-			for _, name := range test.Names {
-				if slices.Contains(gateMlsOnlyEvidenceForTest, name) {
-					t.Errorf("%q names %s, MLS's evidence alone", item, name)
-				}
-			}
 		}
 	}
 }

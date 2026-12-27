@@ -77,6 +77,9 @@
 // past which the read answers 503, unfinished, rather than a path that may hold an earlier life read as holding
 // none (question evs-read-earlier-lives-scan-bound).
 //
+// A version a re-seed brought back without its content answers so, the newest too, unless it is replaced or dropped: its
+// entry version, statement and proof with a state of its own (read_absent.go).
+//
 // A placeholder head reads as absent (§11.8's first row). The route takes r, so a deposit-only principal is refused
 // at the guard (FS-23). The {refs} streams form is read_streams.go's and GET .../refs?moved_after= refs_moved.go's
 // (EVS1-M6-01).
@@ -687,6 +690,12 @@ func (self *readAttempt) pathReply(path *readPath) (*protocol.EvsReadPathReply, 
 		return nil, err
 	}
 	reply.Absences = absences
+	if newest.Exists && !newest.Directory {
+		// a newest version a re-seed brought back without its content (read_absent.go)
+		if err := self.answerAbsent(reply); err != nil {
+			return nil, err
+		}
+	}
 	return reply, nil
 }
 
@@ -987,7 +996,11 @@ func (self *readAttempt) versionByNumber(path *readPath, reply *protocol.EvsRead
 		return err
 	}
 	// format 2: a version a DROP lists answers its drop's state (read_drop.go)
-	return self.answerDropped(path, reply)
+	if err := self.answerDropped(path, reply); err != nil {
+		return err
+	}
+	// a version neither takes that a re-seed brought back without its content (read_absent.go)
+	return self.answerAbsent(reply)
 }
 
 // An older version by number (§11.9's "older ones on request"; DESIGN-DETAILS 9.2.4's history): from the entry's

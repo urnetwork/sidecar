@@ -1,3 +1,0 @@
-go test fuzz v1
-string("GkmAckRequest")
-[]byte("\b\x02\xf8\xf0\x04\a")

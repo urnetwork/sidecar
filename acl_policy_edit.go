@@ -166,6 +166,9 @@ type AclPolicyEditChange struct {
 	Email  string `json:"email,omitempty"`
 	// a role's name, a built-in one's as TeamAccess has it
 	Role string `json:"role,omitempty"`
+	// the identity provider's group that the role follows from then on, or that one taken out followed, as the provider
+	// called it (DirectoryGroupShown); "" for none
+	FollowsGroup string `json:"follows_group,omitempty"`
 }
 
 // The document with the edits in it.

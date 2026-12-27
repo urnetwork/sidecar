@@ -16,11 +16,9 @@
 //	                ErrGkmUnavailable until a verified state is held
 //	EnsureWritable  §8.12's primary control, in order:
 //	                1  this device writes the repo at its state, else ErrGkmNotWriter
-//	                2  it takes what gkm holds past its own generation and epoch, then commits the pending Removes
-//	                   and Adds it may (the pending engine), a wrapped writer committing nothing
+//	                2  it takes what gkm holds past its own generation
 //	                3  it rotates when the newest generation does not cover its state's holders_shrunk_at or an
-//	                   expiry, cause REMOVE, or is past ScheduleInterval, cause SCHEDULE; a leaf with a clean tree
-//	                   by leaf_wrap, a wrapped writer or a dirty tree by ReaderWraps (R5)
+//	                   expiry, cause REMOVE, or is past ScheduleInterval, cause SCHEDULE, with a wrap to each reader
 //	                4  it refuses, ErrGkmWait, while the newest generation still does not cover at its state, with
 //	                   evs's gate off too (R7), or is poisoned; ErrGkmKeyMissing while it holds no key of the newest;
 //	                   ErrGkmForked while a pin of the repo is forked; and HeadStopState's stop last
@@ -41,8 +39,8 @@
 //	                member's device goes on with every step, since it may rotate this group. A tagged device, an agents'
 //	                enclave or a server, takes what gkm holds and goes on to step 4: it commits and rotates nothing
 //	ForgetRepo      §11.12's shred: every record of the repo in the keychain, its RK_g, GenRotates, draft, pins,
-//	                pending and sync records, the copies a move's clients keep of them under gkm/migrate/, and its
-//	                group's MLS state. Each device runs it by itself for a repo its state shows deleted with now
+//	                pending and sync records, and the copies a move's clients keep of them under gkm/migrate/. Each
+//	                device runs it by itself for a repo its state shows deleted with now
 //	                (forgetShredded), once hints are attached. It takes the records of the log the repo was shredded
 //	                in: a merged storage's repos stand under one id in two logs, and the keys of the other log open
 //	                what that one's store still holds. Under a standing merge entry older than the shred they are the
@@ -294,10 +292,9 @@ func (self *gkmGroupManager) takeGenerationsInFlow(ctx context.Context, state Gk
 	return self.refreshGenerationsInFlow(ctx, state)
 }
 
-// Whether an error of a leaf's work, its catch-up, resync or commit, leaves this device unable to act from its leaf
-// for now without refusing its rotation or its write: it waits on another leaf, on a resync or on a key.
-func gkmLeafWaits(err error) bool {
-	return errors.Is(err, ErrGkmResyncNeeded) || errors.Is(err, ErrGkmWait) || errors.Is(err, ErrGkmCommitRefused) || errors.Is(err, ErrGkmKeyMissing)
+// Whether an error leaves this device waiting, on a key or on another device, rather than refused.
+func gkmRotationWaits(err error) bool {
+	return errors.Is(err, ErrGkmWait) || errors.Is(err, ErrGkmKeyMissing)
 }
 
 // The generation new content seals to. See the file header.
@@ -458,8 +455,8 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context, statement
 	case err != nil:
 		return nil, client.vaultKeyWaiting(self.repoId, err)
 	case GkmSignerHintedGroup(repo):
-		// no commit from a write: the directory group's Removes and Adds are its hinted devices', and the listeners
-		// repo's group's likewise (gkm_directory.go)
+		// a write rotates the directory only where no hinted device did in time, and the listeners repo likewise
+		// (gkm_directory.go)
 		if err := self.directoryRotateInFlow(ctx, state); err != nil {
 			return nil, err
 		}
@@ -534,42 +531,27 @@ func (self *gkmGroupManager) sealableInFlow(unreachable bool) (*EvsRepoKey, erro
 	return client.withFirst(self.repoId, top.key)
 }
 
-// Steps 2 and 3 with gkm reachable, once the caller took gkm's generations: the leaf's catch-up or resync, the pending
-// engine's commits and its rotation; and where this device cannot act from its leaf now, the rotation alone, by wraps,
-// so no repo stays gated while a leaf waits (R5). A wait of the rotation itself is left to step 4, which refuses if the
-// generation still does not cover.
+// Steps 2 and 3 with gkm reachable, once the caller took gkm's generations: the rotation, where one is due and this
+// device may; one that waits is tried once more, for what it waited on may have come with its own reads. A wait that
+// stays is left to step 4, which refuses if the generation still does not cover.
 func (self *gkmGroupManager) commitAndRotateInFlow(ctx context.Context, state GkmAuthView) error {
 	client := self.client
-	before, err := client.repoPins(self.repoId)
-	if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
-		return err
-	}
-	err = self.syncEpochsInFlow(ctx, state)
+	err := self.openNewestInFlow(ctx, state)
 	if err == nil {
-		// a leaf_wrap of the newest generation opens once its epoch is adopted
-		err = self.openNewestInFlow(ctx, state)
-	}
-	if err == nil {
-		// the pending engine asks for the generations again only where an epoch moved since the caller took them
-		after, pinsErr := client.repoPins(self.repoId)
-		taken := pinsErr == nil && before != nil && after.groupId == before.groupId && after.epoch == before.epoch
-		err = self.runPendingInFlow(ctx, taken)
+		err = self.runPendingInFlow(ctx, true)
 	}
 	if err == nil {
 		return nil
 	}
-	if !gkmLeafWaits(err) && !errors.Is(err, ErrGkmNotWriter) {
+	if !gkmRotationWaits(err) && !errors.Is(err, ErrGkmNotWriter) {
 		return err
-	}
-	if client.log.V(1).Enabled() {
-		client.log.Infof("[gkm]this device's leaf waits, rotating by wraps if a rotation is due: %v", err)
 	}
 	cause, due, err := self.rotationDueInFlow(state)
 	if err != nil || !due {
 		return err
 	}
 	if _, err := self.rotateInFlow(ctx, cause); err != nil {
-		if !gkmLeafWaits(err) && !errors.Is(err, ErrGkmNotWriter) && !errors.Is(err, ErrGkmAuthAhead) {
+		if !gkmRotationWaits(err) && !errors.Is(err, ErrGkmNotWriter) && !errors.Is(err, ErrGkmAuthAhead) {
 			return err
 		}
 		if client.log.V(1).Enabled() {
@@ -579,21 +561,14 @@ func (self *gkmGroupManager) commitAndRotateInFlow(ctx context.Context, state Gk
 	return nil
 }
 
-// Whether a rotation is due at a state by the pending engine's own rule, and its cause.
+// Whether a rotation is due at a state, and its cause (GkmRotationDue).
 func (self *gkmGroupManager) rotationDueInFlow(state GkmAuthView) (GkmCause, bool, error) {
 	client := self.client
 	top, err := client.newestHeldGeneration(self.repoId)
 	if err != nil {
 		return 0, false, err
 	}
-	pending, err := GkmPendingChanges(state, &GkmPendingArgs{
-		RepoId: self.repoId, Generation: top.generation, GenerationPoisoned: top.poisoned,
-		SeatCount: client.settings.SeatCount, ScheduleInterval: client.settings.ScheduleInterval, Now: client.clock.Now(),
-	})
-	if err != nil {
-		return 0, false, err
-	}
-	return pending.RotateCause, pending.Rotate, nil
+	return GkmRotationDue(state, self.repoId, top.generation, top.poisoned, client.settings.ScheduleInterval, client.clock.Now())
 }
 
 // ForgetRepoIn for a shred in the log this client's newest state is of, every log before its first state.
@@ -607,8 +582,7 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 
 var _ GkmLogForgetter = (*GkmGroupClient)(nil)
 
-// §11.12's shred in the log genesisSha256 names. See the file header. An engine that cannot drop a group's state leaves
-// the shred undone here, with an error, rather than read as done.
+// §11.12's shred in the log genesisSha256 names. See the file header.
 func (self *GkmGroupClient) ForgetRepoIn(ctx context.Context, repoId Id, genesisSha256 []byte) error {
 	if genesisSha256 != nil && len(genesisSha256) != sha256.Size {
 		return fmt.Errorf("%w: a log's A_0 of %d bytes", ErrGkmMalformed, len(genesisSha256))
@@ -628,19 +602,6 @@ func (self *GkmGroupClient) ForgetRepoIn(ctx context.Context, repoId Id, genesis
 	} else if !goes {
 		return self.records.forgetMoved(repoId, logs)
 	}
-	pins, err := self.repoPins(repoId)
-	if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
-		return err
-	}
-	if err == nil && self.args.Mls != nil {
-		forgetter, ok := self.args.Mls.(MlsGroupForgetter)
-		if !ok {
-			return fmt.Errorf("%w: this engine drops no group's state", ErrGkmUnavailable)
-		}
-		if err := forgetter.ForgetGroup(pins.groupId); err != nil {
-			return err
-		}
-	}
 	// a move's copies first: a shred cut short there still has the pins, and runs again
 	if err := self.records.forgetMoved(repoId, logs); err != nil {
 		return err
@@ -651,7 +612,6 @@ func (self *GkmGroupClient) ForgetRepoIn(ctx context.Context, repoId Id, genesis
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.repoIdHeads, repoId)
-	delete(self.repoIdWantAskedAt, repoId)
 	return nil
 }
 

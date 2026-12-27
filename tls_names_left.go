@@ -142,7 +142,8 @@ func tlsNameEndlessAt(state *AclState, sidecarId Id, now time.Time) []*tlsNameLe
 	grants := []*tlsNameLeft{}
 	for i := range state.rules {
 		rule := &state.rules[i]
-		if rule.mailEnclave || len(rule.row.GetSourceRuleId()) == 0 || !AclGrantHasNoEnd(rule.expiresMs) || !rule.standsAt(now.UnixMilli()) ||
+		// a cloud computer's address for assistants is no name of these: its own server ends it (assistant_cloud.go)
+		if rule.mailEnclave || len(rule.row.GetSourceRuleId()) == 0 || isAclAssistantRequest(rule.row.GetSourceRuleId()) || !AclGrantHasNoEnd(rule.expiresMs) || !rule.standsAt(now.UnixMilli()) ||
 			!rule.allows(protocol.AclAction_ACL_ACTION_PUBLISH) || !state.grantSubjectIs(rule, sidecarId) {
 			continue
 		}

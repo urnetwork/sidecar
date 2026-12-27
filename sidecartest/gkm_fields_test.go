@@ -26,7 +26,6 @@ const (
 
 // Live gkm rows no field names, with why. A row here that a field does name fails, so this cannot go stale.
 var testGkmRowsWithoutFields = map[string]string{
-	"gkm-6": "an external commit is GkmEpochObject.commit again, framed as PublicMessage, which gkm-2 names",
 	"gkm-9": "the service log, which no message carries",
 }
 

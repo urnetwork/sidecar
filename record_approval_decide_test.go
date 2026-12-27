@@ -251,7 +251,7 @@ func TestRetiredRequestIsListedAndNotApproved(t *testing.T) {
 		if err := approver.Decide(t.Context(), request.ApprovalId(), testShownApproval(request), SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalRetired) {
 			t.Errorf("host %d approves it: %v", host, err)
 		}
-		if _, err := approver.UnlockAsk(t.Context(), request.ApprovalId()); !errors.Is(err, ErrApprovalRetired) {
+		if _, err := approver.UnlockAsk(t.Context(), request.ApprovalId(), nil); !errors.Is(err, ErrApprovalRetired) {
 			t.Errorf("host %d asks for the unlock: %v", host, err)
 		}
 		if world.decisionCount() != 0 {

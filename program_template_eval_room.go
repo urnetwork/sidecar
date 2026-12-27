@@ -175,7 +175,7 @@ func (self *programTemplateSandbox) openRoom(ctx context.Context, guest Id, slot
 	}
 	room := &programTemplateRoom{guest: guest, root: self.root, work: path.Clean(self.settings.TemplateWorkDirectory), name: fmt.Sprintf("room-%d", number), userId: first + slot}
 	home, temporary := path.Join(room.root, room.name, "home"), path.Join(room.root, room.name, "tmp")
-	room.env = []string{"PATH=" + path.Join(self.root, "bin") + ":" + self.searchPath, "HOME=" + home, "TMPDIR=" + temporary}
+	room.env = []string{"PATH=" + self.roomSearchPath(), "HOME=" + home, "TMPDIR=" + temporary}
 	for _, name := range slices.Sorted(maps.Keys(env)) {
 		room.env = append(room.env, name+"="+env[name])
 	}

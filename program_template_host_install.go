@@ -92,7 +92,7 @@ func (self *programTemplateHost) TemplateWorkspace(ctx context.Context, runner I
 	if err := recheck(ctx, Id{}); err != nil {
 		return nil, err
 	}
-	private, err := s.provider.OpenTemplateInstall(ctx, target)
+	private, err := s.at(repository).OpenTemplateInstall(ctx, target)
 	if err != nil || private == nil {
 		if private != nil {
 			_ = private.Close()

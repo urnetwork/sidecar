@@ -17,13 +17,11 @@ import (
 // is refused.
 func TestReadOnlyAllowsOnlyItsOwnUpkeep(t *testing.T) {
 	allowed := []ReadOnlyAct{
-		ReadOnlyActSignOut, ReadOnlyActReaderKey, ReadOnlyActKeyPackage, ReadOnlyActPathCommit, ReadOnlyActResync,
-		ReadOnlyActAck, ReadOnlyActLeave, ReadOnlyActReadEntry, ReadOnlyActReceiptDeposit, ReadOnlyActHeadCheckReply,
+		ReadOnlyActSignOut, ReadOnlyActReaderKey, ReadOnlyActReadEntry, ReadOnlyActReceiptDeposit, ReadOnlyActHeadCheckReply,
 	}
 	refused := []ReadOnlyAct{
-		ReadOnlyActStatement, ReadOnlyActApprovalDecision, ReadOnlyActWrap, ReadOnlyActGenRotate, ReadOnlyActWelcome,
-		ReadOnlyActGroupInfoWrite, ReadOnlyActAddOrRemove, ReadOnlyActEvsHead, ReadOnlyActSocketRegistration,
-		ReadOnlyActServiceWrite, 0, ReadOnlyActServiceWrite + 1,
+		ReadOnlyActStatement, ReadOnlyActApprovalDecision, ReadOnlyActWrap, ReadOnlyActGenRotate,
+		ReadOnlyActGroupForm, ReadOnlyActEvsHead, ReadOnlyActSocketRegistration, ReadOnlyActServiceWrite, 0, ReadOnlyActServiceWrite + 1,
 	}
 	for _, act := range allowed {
 		if !ReadOnlyAllows(act) {

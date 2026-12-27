@@ -126,6 +126,49 @@ func TestEnclaveStopCauseIsTheRecordsBeforeTheBalances(t *testing.T) {
 			stops.suspension = nil
 			stops.entries = append(stops.entries, stops.entry(stops.guest, enclaveRecordStop, enclaveRecordBalance, nil))
 		}, want: none},
+		{name: "a balance stop a stranger wrote", edit: func(stops *testEnclaveStops) {
+			stops.suspension = nil
+			stops.entries = append(stops.entries, stops.entry(NewId(), enclaveRecordStop, enclaveRecordBalance, nil))
+		}, want: none},
+		{name: "a tainted loss", edit: func(stops *testEnclaveStops) {
+			stops.view.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+			entry := stops.entry(stops.device, enclaveRecordLost, enclaveRecordLoss, nil)
+			entry.Flagged = true
+			stops.entries = append(stops.entries, entry)
+		}, want: none},
+		{name: "a stop whose body is not valid", edit: func(stops *testEnclaveStops) {
+			stops.suspension = nil
+			entry := stops.entry(stops.device, enclaveRecordStop, enclaveRecordPerson, nil)
+			entry.BodyInvalid = true
+			stops.entries = append(stops.entries, entry)
+		}, want: none},
+		{name: "a loss by the broker's word", edit: func(stops *testEnclaveStops) {
+			stops.view.State, stops.view.Failure = protocol.EnclaveState_ENCLAVE_STATE_FAILED, EnclaveFailureLost
+		}, want: EnclaveStopRecord{Cause: EnclaveStopLoss}},
+		{name: "a balance stop by the broker's word", edit: func(stops *testEnclaveStops) {
+			stops.suspension, stops.view.Failure = nil, EnclaveFailureBalance
+		}, want: balance},
+		{name: "a person's stop before the broker's word on the balance", edit: func(stops *testEnclaveStops) {
+			stops.view.Failure = EnclaveFailureBalance
+			stops.entries = append(stops.entries, stops.entry(stops.device, enclaveRecordStop, enclaveRecordPerson, nil))
+		}, want: EnclaveStopRecord{Cause: EnclaveStopPerson}, recorded: true},
+		{name: "the broker's word on the balance beside a stop that is still withheld", edit: func(stops *testEnclaveStops) {
+			stops.view.Failure = EnclaveFailureBalance
+			entry := stops.entry(stops.device, enclaveRecordStop, enclaveRecordPerson, nil)
+			entry.State, entry.Body = RecordEntryWithheld, nil
+			stops.entries = append(stops.entries, entry)
+		}, want: none},
+		{name: "the broker's word on the balance and a record that does not read", edit: func(stops *testEnclaveStops) {
+			stops.view.Failure, stops.entriesErr = EnclaveFailureBalance, ErrEnclaveSettingsUnavailable
+		}, want: none},
+		{name: "an operator's hold after a person's stop", edit: func(stops *testEnclaveStops) {
+			stops.view.Failure = EnclaveFailureHold
+			stops.entries = append(stops.entries, stops.entry(stops.device, enclaveRecordStop, enclaveRecordPerson, nil))
+		}, want: EnclaveStopRecord{Cause: EnclaveStopHold}},
+		{name: "an operator's hold after a balance's stop", edit: func(stops *testEnclaveStops) {
+			stops.view.Failure = EnclaveFailureHold
+			stops.entries = append(stops.entries, stops.entry(stops.device, enclaveRecordStop, enclaveRecordBalance, nil))
+		}, want: EnclaveStopRecord{Cause: EnclaveStopHold}},
 		{name: "another incarnation's stop", edit: func(stops *testEnclaveStops) {
 			stops.entries = append(stops.entries, stops.entry(stops.device, enclaveRecordStop, enclaveRecordPerson, nil))
 			stops.view.Incarnation, stops.target.Incarnation = 4, 4
@@ -186,6 +229,31 @@ func TestEnclaveStopCauseIsTheRecordsBeforeTheBalances(t *testing.T) {
 	stops.writeErr = nil
 	if err := reader.recordBalance(t.Context(), stops.target, stops.view); err != nil || len(stops.writes) != 2 {
 		t.Errorf("the write again: %v, %d writes", err, len(stops.writes))
+	}
+}
+
+// While an operator holds the network's compute no keeper starts a room and no Start is offered, funded or not. When the
+// hold ends the person may start it, and nothing does so by itself.
+func TestEnclaveHoldStartsNothing(t *testing.T) {
+	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+	world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+	world.facts.Revoked, world.facts.BalanceReady = true, true
+	stops := newTestEnclaveStops(t)
+	stops.view.Failure = EnclaveFailureHold
+	for _, recorded := range [][]*RecordReadEntry{nil, {stops.entry(stops.device, enclaveRecordStop, enclaveRecordPerson, nil)},
+		{stops.entry(stops.device, enclaveRecordStop, enclaveRecordBalance, nil)}} {
+		stops.entries = recorded
+		world.facts.Stop = stops.reader().Stop(t.Context(), stops.target.EnclaveId, stops.target.Incarnation, stops.view)
+		card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
+		if err != nil || card.Stop.Cause != EnclaveStopHold || card.CanStart || card.Restart || len(world.effects) != 0 {
+			t.Fatalf("held after %d recorded stops: %+v, %v, %v", len(recorded), card, world.effects, err)
+		}
+	}
+	stops.view.Failure, stops.entries, stops.suspension = "", nil, nil
+	world.facts.Stop = stops.reader().Stop(t.Context(), stops.target.EnclaveId, stops.target.Incarnation, stops.view)
+	card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
+	if err != nil || card.Stop.Cause != "" || !card.CanStart || card.Restart || len(world.effects) != 0 {
+		t.Fatalf("after the hold: %+v, %v, %v", card, world.effects, err)
 	}
 }
 

@@ -48,3 +48,13 @@ func (self *EvsRepo) searchOpenedReader(refId Id, args *EvsReadArgs, out io.Writ
 func (self *EvsRepo) erasedBaseFields(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (*protocol.EvsSealedFields, error) {
 	return nil, ErrEvsErased
 }
+
+// Nor over a version a re-seed brought back without its content.
+func (self *EvsRepo) lackingBaseFields(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, fresh *protocol.EvsSealedFields) (*protocol.EvsSealedFields, error) {
+	return nil, ErrEvsContentLost
+}
+
+// The forwarding role moves no repo.
+func (self *EvsRepo) takeMovedLosses(ctx context.Context, entry *EvsMovedFiled, reply *protocol.EvsPushReply) error {
+	return nil
+}

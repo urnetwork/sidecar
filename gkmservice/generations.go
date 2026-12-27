@@ -318,7 +318,6 @@ func (self *GkmEngine) wholeArriving(request *GkmRequest) (bool, error) {
 //	auth    auth.version >= gen/<g-1>'s, at or past the previous base and matching proj/ there (CheckPin)
 //	time    time_ms within 10 minutes of gkm's clock
 //	signer  admitted, not read_only, and not revoked, parked or suspended in gkm's newest state
-//	leaf    a leaf wrap's epoch exists
 //	rate    60 an hour per uploader per group
 //	fence   no closing marker of a re-form stands in the group, read before the create and after it (QD-1186;
 //	        reform_fence.go)
@@ -328,13 +327,13 @@ func (self *GkmEngine) wholeArriving(request *GkmRequest) (bool, error) {
 // the closing marker, the re-form's GroupForm, naming the new group, whatever its create left: the forms check above
 // reads the forms and then the create comes, which nothing conditions on a form landing between, so the marker, read
 // after the create, is what decides, and the rotator follows the form. The read before the create only spares a claim
-// that starts once the marker stands its write. A success hints commit on gkm:<group_id> at the newest epoch and g,
-// so a rotation with no commit is seen (D-KEYS-19).
+// that starts once the marker stands its write. A success hints commit on gkm:<group_id> at g to the repo's readers, so
+// every one of them sees the rotation (D-KEYS-19).
 func (self *GkmEngine) serveGenerationClaim(request *GkmRequest) {
 	groupId := *request.GroupId
 	generation, err := parseGkmNumber(request.Http.PathValue(gkmPathValueGeneration))
 	if err != nil || generation < 2 {
-		// gen/1 comes with epoch 0, and a re-form's generations by the ladder
+		// gen/1 comes with the creation, and a re-form's generations by the ladder
 		request.BadRequest()
 		return
 	}
@@ -373,22 +372,6 @@ func (self *GkmEngine) serveGenerationClaim(request *GkmRequest) {
 	rotate := parsed.Rotate
 	if !bytes.Equal(rotate.GetRepoId(), request.RepoId.Bytes()) {
 		request.BadRequest()
-		return
-	}
-	if !self.settings.DraftMls && rotate.GetLeafWrap() != nil {
-		// An installed client's response could have been lost across the upgrade. Only its already
-		// committed signed bytes can succeed on this path. A new generation must use KeyDelivery.
-		winner, err := readGkmGeneration(request.Ctx, request.Cluster, groupId, generation, self.settings.StatementMaxByteCount)
-		switch {
-		case err == nil && bytes.Equal(winner, raw):
-			if self.checkGroupOpen(request, groupId) {
-				request.Created()
-			}
-		case err == nil || errors.Is(err, sidecar.ErrBlobNotFound):
-			request.BadRequest()
-		default:
-			self.answerStoreError(request, err)
-		}
 		return
 	}
 	form, ok := self.currentGroupForm(request, groupId)
@@ -446,17 +429,6 @@ func (self *GkmEngine) serveGenerationClaim(request *GkmRequest) {
 	if !self.checkPin(request, rotate.GetAuth()) {
 		return
 	}
-	if leafWrap := rotate.GetLeafWrap(); leafWrap != nil {
-		_, err := request.Cluster.Head(request.Ctx, GkmEpochKey(groupId, leafWrap.GetEpoch()))
-		if errors.Is(err, sidecar.ErrBlobNotFound) {
-			request.Forbidden()
-			return
-		}
-		if err != nil {
-			request.Unavailable()
-			return
-		}
-	}
 	// a REMOVE rotation's claim, which the write budget never refuses, only while gkm's newest state shows a drop since
 	// gen/<g-1>'s pin and time, whatever cause the claim states (§10.6's checks row, budget.go)
 	writeCtx, ok := request.SpendWrites(request.Cluster, self.rotationWriteKind(request, parent), self.settings.Prices.create(len(raw)))
@@ -489,15 +461,9 @@ func (self *GkmEngine) serveGenerationClaim(request *GkmRequest) {
 		request.PreconditionFailed(winner)
 		return
 	}
-	if !self.settings.DraftMls {
-		self.hintGroupCommit(request, groupId, 0, generation)
-	} else if epoch, found, err := self.newestEpoch(request.Ctx, request.Cluster, groupId); err == nil && found {
-		self.hintGroupCommit(request, groupId, epoch, generation)
-	}
+	self.hintGroupCommit(request, groupId, generation)
 	request.Created()
-	if !self.settings.DraftMls {
-		self.metrics.commitSeconds.Observe(self.clock.Now().Sub(request.started).Seconds())
-	}
+	self.metrics.commitSeconds.Observe(self.clock.Now().Sub(request.started).Seconds())
 }
 
 // SHA-256 of b.

@@ -286,7 +286,8 @@ func (self *HeadStore) commitBefore(ctx context.Context, cluster sidecar.BlobClu
 }
 
 // The head's rules between two writes: the version rises, or stays with the fence raised; the fence, pins,
-// index_epoch and consumed_through never fall, and an equal pin keeps its chain or commitment.
+// index_epoch and consumed_through never fall, absent_from is set once, at a version the write commits, and an equal pin
+// keeps its chain or commitment.
 func checkEvsHeadRises(prior *protocol.EvsHead, next *protocol.EvsHead) error {
 	if prior == nil {
 		return nil
@@ -320,6 +321,9 @@ func checkEvsHeadRises(prior *protocol.EvsHead, next *protocol.EvsHead) error {
 		return refuse("path epoch %d below %d", next.GetPathEpoch().GetCurrent(), prior.GetPathEpoch().GetCurrent())
 	case next.GetFoldedThrough() < prior.GetFoldedThrough():
 		return refuse("folded_through %d below %d", next.GetFoldedThrough(), prior.GetFoldedThrough())
+	case next.GetAbsentFrom() != prior.GetAbsentFrom() &&
+		(prior.GetAbsentFrom() != 0 || next.GetAbsentFrom() <= prior.GetVersion() || next.GetVersion() < next.GetAbsentFrom()):
+		return refuse("absent_from %d after %d", next.GetAbsentFrom(), prior.GetAbsentFrom())
 	}
 	return nil
 }

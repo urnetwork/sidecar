@@ -1,8 +1,8 @@
-//go:build js && !ios_extension && !sidecar_http
+//go:build js && !sidecar_page && !ios_extension && !sidecar_http
 
 package sidecar
 
-// A page's core installs no template: the parts that do aren't in it (program_template_room_offer.go).
+// The website's small core installs no template: the parts that do are in ur.io's page Worker (program_template_room_offer.go).
 func (self *Sidecar) TemplatesProvided() bool {
 	return false
 }

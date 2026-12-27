@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Kind 19 is necessary for every Get, including an update or received
 // reference. No setup endpoint is available directly to a daemon caller.

@@ -4,7 +4,8 @@
 //
 //	what     the statement that admits a device or confirms one for its person: an admission, its proposal or cosign, an
 //	         OwnerConfirm and a pairing's admission. A no, a revocation and a dismissal ask nothing. So does this
-//	         device's first presence key where a program brings it (beforeOwnKey), since the key lets in devices then
+//	         device's first presence key where a program brings it (beforeOwnKey), since the key lets in devices then,
+//	         and an auth key whose devices nobody is asked about (SignPreApproval; owner decision 1611)
 //	when     once the act is built and before anything is signed or answered to a remote-mode app, and only where the log
 //	         asks for no presence key: where it does, the key's answer is the person's yes, and nobody is asked twice
 //	again    what the yes was for is judged once more after the prompt, which can stand for minutes. A request that is no
@@ -20,9 +21,11 @@ import (
 	"fmt"
 )
 
-// The device that a yes lets in, or this device's own first presence key.
+// The device that a yes lets in, this device's own first presence key, or an auth key that lets devices in.
 type sidecarLetIn struct {
 	deviceId Id
+	// how many devices the auth key lets in, 0 for no auth key
+	authKeyCount int
 	// a key of this device rather than another device
 	key bool
 	// the safety number or the pairing number that the person compared, 60 digits, empty where none is known

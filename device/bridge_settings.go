@@ -94,11 +94,14 @@ type BridgeSettings struct {
 	// open.
 	LinkCountMax int
 	// How many links a process has the memory for, busy or not. 0, everywhere but in the iOS tunnel, is no bound. The
-	// system ends that process whole past about 50 MB, and every device's connection with it, so there one link too
-	// many is refused instead: with this many open a build closes a link idle for LinkRoomIdleTimeout, and with none
-	// idle its packets are answered with rejects for LinkDownTimeout, after which a packet asks again. A link and the
-	// one that replaces it count as one.
+	// system ends that process whole past about 50 MB, and every device's connection with it, so there one more link
+	// takes the place of the one that has been quiet longest (R-BRIDGE-11's exception, owner decision 1625). With all
+	// of them in use its packets are answered with rejects, and a packet asks again after LinkMemoryIdleTimeout. A
+	// link and the one that replaces it count as one.
 	LinkMemoryMax int
+	// How long a link must have carried nothing to count as not in use where LinkMemoryMax needs its place: 5 s. A
+	// closed link is built again by its next packet. Positive.
+	LinkMemoryIdleTimeout time.Duration
 	// How long a link must have carried nothing before a bridge past LinkCountMax may close it for room: 60 s, so a
 	// link carrying a live exchange is never the one closed. Positive.
 	LinkRoomIdleTimeout time.Duration
@@ -223,6 +226,7 @@ func DefaultBridgeSettings() *BridgeSettings {
 		LinkAllowDirect:                 true,
 		LinkCountMax:                    64,
 		LinkRoomIdleTimeout:             60 * time.Second,
+		LinkMemoryIdleTimeout:           5 * time.Second,
 		RejectPerSecond:                 20,
 		RejectBurst:                     40,
 		RejectSourceSlotCount:           256,
@@ -280,6 +284,7 @@ func (self *BridgeSettings) validate() error {
 		{name: "LinkRebuildInterval", value: self.LinkRebuildInterval},
 		{name: "LinkBuildTimeout", value: self.LinkBuildTimeout},
 		{name: "LinkRoomIdleTimeout", value: self.LinkRoomIdleTimeout},
+		{name: "LinkMemoryIdleTimeout", value: self.LinkMemoryIdleTimeout},
 		{name: "RejectEntryHoldTimeout", value: self.RejectEntryHoldTimeout},
 		{name: "NameTtl", value: self.NameTtl},
 		{name: "ResolverUpstreamTimeout", value: self.ResolverUpstreamTimeout},

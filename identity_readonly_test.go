@@ -1,8 +1,7 @@
 package sidecar
 
 // CORE-M4-01: a read_only sidecar's Sign refuses at once what every verifier refuses from it (§7.9's read_only row), and
-// signs what D-TEAM-24 leaves it: its own sign-out, ReaderKeys and KeyPackage credentials, `read` entries and their
-// receipt deposits.
+// signs what D-TEAM-24 leaves it: its own sign-out, ReaderKeys, `read` entries and their receipt deposits.
 
 import (
 	"context"
@@ -59,7 +58,6 @@ func testReadOnlySigns(t *testing.T, sidecarId Id) []testReadOnlySign {
 	return []testReadOnlySign{
 		{name: "its own sign-out", signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE, body: testReadOnlyBody(t, &bridge.SidecarRevoke{SidecarId: sidecarId.Bytes()}), allowed: true},
 		{name: "its ReaderKey", signedType: bridge.SignedType_SIGNED_READER_KEY, body: []byte("reader-key"), allowed: true},
-		{name: "a KeyPackage's credential", signedType: bridge.SignedType_SIGNED_UR_MLS_CREDENTIAL, body: []byte("credential"), allowed: true},
 		{name: "a read entry", signedType: bridge.SignedType_SIGNED_RECORD_HEADER, body: testReadOnlyBody(t, &protocol.RecordHeader{
 			Kind: uint32(RecordKindRead), WriterSidecarId: sidecarId.Bytes()}), allowed: true},
 		{name: "a receipt deposit", signedType: bridge.SignedType_SIGNED_EVS_PUSH, body: testReadOnlyBody(t, &protocol.EvsPush{

@@ -45,9 +45,6 @@ type EnclaveLaunchQuote struct {
 	HourNanoUsd        int64
 	StoppedIncarnation uint64
 	Store              bool
-	// Whether the launch takes a key only a signed-in Owner or Admin makes, whose program stands by for it
-	// (EnclaveKeyRelay). Set for the network's indexer enclave alone.
-	NeedsKey bool
 }
 
 // One review of the verified terms. No provisioning state crosses the daemon boundary.
@@ -75,7 +72,6 @@ type EnclaveLaunchReview struct {
 	Tier ModelTier `json:"tier,omitempty"`
 	// Who reads the network's mail there, said before the yes: the mail indexer's alone (§11.10, owner decision 1499).
 	MailAccess string `json:"mail_access,omitempty"`
-	NeedsKey   bool   `json:"needs_key,omitempty"`
 }
 
 // Local services provided by the host. Quote must check the current shape, price,
@@ -593,7 +589,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 		// follows that one, and the person approves its number.
 		review.Incarnation = quote.StoppedIncarnation + 1
 	}
-	if !enclaveRegionClaim(quote.RegionClaim) || quote.StoppedIncarnation != review.Incarnation-1 || ((quote.Store || quote.NeedsKey) && review.Role != "indexer") {
+	if !enclaveRegionClaim(quote.RegionClaim) || quote.StoppedIncarnation != review.Incarnation-1 || quote.Store && review.Role != "indexer" {
 		return nil, ErrEnclaveLaunchChanged
 	}
 	if spec.StartId == (Id{}) {
@@ -603,7 +599,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	} else if quote.Provider != review.Provider || quote.Label != review.Label {
 		return nil, ErrEnclaveLaunchChanged
 	}
-	review.Store, review.RegionClaim, review.NeedsKey = quote.Store, quote.RegionClaim, quote.NeedsKey
+	review.Store, review.RegionClaim = quote.Store, quote.RegionClaim
 	review.Provider, review.Label, review.HourNanoUsd = quote.Provider, quote.Label, quote.HourNanoUsd
 	if review.Role == "indexer" {
 		review.MailAccess = enclaveIndexerMailAccess(review.Provider)
