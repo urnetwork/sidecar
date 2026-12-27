@@ -104,9 +104,10 @@ type CalendarTransportArgs struct {
 	// The network's calendar route (ComputePolicyView.Calendar); an error, ErrComputePolicyUnread among them, refuses
 	// every call. Required.
 	Policy func() (*ComputeRoutePolicy, error)
-	// The network's private names, by which a check tells the person why an address of theirs isn't reached from a device
-	// without a way into the overlay. Nil, or an error, leaves such an address refused as any other.
-	PrivateNames func(ctx context.Context) (*BridgeNameZones, error)
+	// Whether a host is a device of this network by its private name, by which a check tells the person why an address of
+	// theirs isn't reached from a device without a way into the overlay. Nil, or false where that isn't known, leaves such
+	// an address refused as any other.
+	PrivateDevice func(ctx context.Context, host string) bool
 	// Where a link's exit is kept: the Sidecar's CalendarLinkStore. Nil keeps none, so a link with an exit is refused.
 	Exits func() (CalendarExitKeeper, error)
 	// FETCH's ports (EgressPortAllowed) a public host may be listed on beyond 443; nil takes DefaultFetchSettings.
@@ -151,12 +152,12 @@ type CalendarTransport struct {
 	egress   func() (*ServiceEgress, error)
 	policy   func() (*ComputeRoutePolicy, error)
 	// nil for none
-	privateNames func(ctx context.Context) (*BridgeNameZones, error)
-	exits        func() (CalendarExitKeeper, error)
-	fetch        *FetchSettings
-	userAgent    string
-	clock        Clock
-	log          Logger
+	privateDevice func(ctx context.Context, host string) bool
+	exits         func() (CalendarExitKeeper, error)
+	fetch         *FetchSettings
+	userAgent     string
+	clock         Clock
+	log           Logger
 	// the OAuth forms' connections; nil for none
 	connections func() (CalendarOauthConnections, error)
 	// this device's calls, DeviceCallMaxCount a DeviceCallWindow
@@ -200,16 +201,16 @@ func NewCalendarTransport(args *CalendarTransportArgs) (*CalendarTransport, erro
 	}
 	clock := clockOrReal(args.Clock)
 	return &CalendarTransport{
-		settings:     settings,
-		egress:       args.Egress,
-		policy:       args.Policy,
-		privateNames: args.PrivateNames,
-		exits:        exits,
-		fetch:        fetch,
-		userAgent:    userAgent,
-		clock:        clock,
-		log:          log,
-		connections:  args.Connections,
+		settings:      settings,
+		egress:        args.Egress,
+		policy:        args.Policy,
+		privateDevice: args.PrivateDevice,
+		exits:         exits,
+		fetch:         fetch,
+		userAgent:     userAgent,
+		clock:         clock,
+		log:           log,
+		connections:   args.Connections,
 		device: NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d calendar calls a %s", settings.DeviceCallMaxCount, settings.DeviceCallWindow),
 			MaxCount: settings.DeviceCallMaxCount, Window: settings.DeviceCallWindow, Settings: settings.DeviceLimit, Clock: clock}),
 		agentIdCalls: map[Id][]time.Time{},
@@ -1023,16 +1024,13 @@ func newSidecarCalendarTransport(sidecar *Sidecar) (*CalendarTransport, error) {
 			}
 			return view.Calendar(), nil
 		},
-		PrivateNames: func(ctx context.Context) (*BridgeNameZones, error) {
+		PrivateDevice: func(ctx context.Context, host string) bool {
 			client, err := sidecar.Dns()
 			if err != nil {
-				return nil, err
+				return false
 			}
 			zone, err := client.Zone(ctx)
-			if err != nil {
-				return nil, err
-			}
-			return sidecar.bridgeNameZones(zone), nil
+			return err == nil && sidecar.bridgeNameZones(zone).privateDevice(host, sidecar.deviceNames())
 		},
 		Exits: func() (CalendarExitKeeper, error) {
 			return sidecar.CalendarLinkStore()
@@ -1054,16 +1052,13 @@ func (self *Sidecar) CalendarTransport() (*CalendarTransport, error) {
 }
 
 // Whether the name the person typed is a private one of their network that this device reaches over the overlay. Refused
-// as CalendarCodePrivateName where it is one and no host gave this device a way there, as an app with a core of its own
-// has none: another address is judged by the egress.
+// as CalendarCodePrivateName where it is a device's and no host gave this device a way there, as an app with a core of its
+// own has none: another address is judged by the egress.
 func (self *CalendarTransport) typedPrivateName(ctx context.Context, egress *ServiceEgress, name string) (bool, error) {
 	if egress.overlay != nil && egress.overlay.PrivateName(name) {
 		return true, nil
 	}
-	if self.privateNames == nil || egress.hasOverlay() {
-		return false, nil
-	}
-	if names, err := self.privateNames(ctx); err == nil && names.private(name) {
+	if self.privateDevice != nil && !egress.hasOverlay() && self.privateDevice(ctx, name) {
 		return false, calendarRefusal(CalendarCodePrivateName, nil)
 	}
 	return false, nil
