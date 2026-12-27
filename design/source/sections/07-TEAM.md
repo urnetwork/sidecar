@@ -2043,7 +2043,12 @@ merge      a migration into a store with a log of its own (an island into the ne
 upgrade    the first migration into the hosted store (§20.7) uploads the source's log once its holder has
            stopped: POST /network/config/adopt {genesis, entries from the retention point, the rows of their
            bases, config_pushes from version 1, or, where the log no longer has base 1, those after its first
-           retained base, the device having walked the whole config repo from C_0 itself first}; api checks
+           retained base, the device having walked the whole config repo from C_0 itself first}; a plan that
+           keeps the storage with us offers the move and starts none: the person starts it. A log that was with
+           us before comes back by its hand-back (downgrade, below): api holds its start, stopped at the tip
+           where it was released, and takes what followed, or that tip alone, and only while the plan keeps
+           the storage with us, so before that the log goes on at the device, the move waits for the plan and
+           the person can call it off; api checks
            that the Genesis names an untagged sidecar of the network's owner, as base 1's check does; the run
            as a new device starting at its newest base checks it (retention); every entry's chain and
            signatures and each signer rule from the run's first base on, as site loss's upload is checked; and
@@ -2085,7 +2090,13 @@ downgrade  from NetworkDowngradeTime api appends no more, answering 409 local_st
            finished ends with the next stop. While the plan keeps the log hosted, a Team's or a compute plan's,
            api refuses the release. A Pro network with no compute plan moves the same way while its Pro is
            paid (QD-1933): api goes on with its log up to that stop, and from it reads as Community's in a
-           grace, the POSTs 409 local_store and its own copy still served while api keeps it
+           grace, the POSTs 409 local_store and its own copy still served while api keeps it. The person's yes
+           names the new holder in the log, and that is all the permission the move needs: the device named
+           takes the storage by itself. The same yes covers the review of private folders, since the page says
+           before it that everything comes, private folders too
+released   api keeps the head of a log that went home for as long as its copy stays, and answers `released` with
+           the tip, not `adopted`. A store that holds that tip is the one that writes; a store that ends before
+           it is from an old backup and takes nothing
 restore    a store restored from an export (§11.13.1), or a holder whose tip lies below a device's pin, as
            after a host rolled an indexer enclave's disk back, appends nothing until it has adopted devices'
            retained entries past its tip by site loss's local row; a device refuses its lower head meanwhile,
@@ -2096,9 +2107,9 @@ removal    a signed revocation binds the holder and every device, never api, whi
            revoking device also removes the revoked client at api (7.10)
 ```
 
-**Keys at a merge (owner decision 1259; being built, 2026-12-25; the first release has the merge, owner decision 1339).** When one storage's log is merged into another, a repository's keys move only on the word of a device that the old log too allowed to form that repository's group, or of the device itself where it runs the move. Nothing calls the merge until this is read and tested. Until then a device refuses every statement that brings keys over from another log, unless it made the statement itself (owner decision 1263; not joined yet).
+**Keys at a merge (owner decision 1259; the first release has the merge, owner decision 1339).** When one storage's log is merged into another, a repository's keys move only on the word of a device that the old log too allowed to form that repository's group, or of the device itself where it runs the move. Without that a device refuses the statement that brings keys over from another log, unless it made the statement itself (owner decision 1263).
 
-**When the old holder is lost halfway through a move (owner decision 1292; not built yet, and not part of the first release, 2026-12-24).** The old holder may have stopped and then be lost before the new one learned it. The log would then refuse every change for ever. The new device alone offers to go on without it, once the old one, a device of the person's and never our servers, hasn't answered for a day, and only where the new device's copy of the log already names it as the storage's place. In this order:
+**When the old holder is lost halfway through a move (owner decision 1292; for a move to our servers it is built, below; for a move between two devices it isn't, and there a full copy takes the lost holder's place, §11.13.1).** The old holder may have stopped and then be lost before the new one learned it. The log would then refuse every change for ever. The new device alone offers to go on without it, once the old one, a device of the person's and never our servers, hasn't answered for a day, and only where the new device's copy of the log already names it as the storage's place. In this order:
 
 1. It tries the old holder once more. If that answers, the move goes on as usual.
 2. It checks that it may remove that device by the network's own rules, a second admin included where they want one. Else the page names who can.
@@ -2638,8 +2649,8 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
                        upgrade's first migration, with config_pushes from version 1 or from the first retained
                        base, or a renewal's entries past api's tip; 7.9's upgrade row; owner decisions 816 and
                        1287); POST /network/config/release (an Owner's device of a Community network or a Pro one
-                       with no compute plan, api's log stopped at its tip for the store that takes it, only where
-                       api lets a storage move home; 7.9's downgrade row);
+                       with no compute plan, api's log stopped at its tip for the store that takes it; 7.9's
+                       downgrade and released rows);
                        on Community and local-store Pro api answers the log's POSTs 409 local_store and keeps no
                        route or row of its stores, each local store's holder answering the log's routes on its
                        evs/store socket with these bodies, and an island's holder POST

@@ -430,12 +430,6 @@ message EvsRepoObject {
 }
 // §11.13.1's move to a store of the network's own: how far the mover proved, key by key, what the destination holds
 // before the source lets the repo go, and the route that takes each run of keys. Not told in the design yet.
-message EvsMoveProof { bytes migration_id = 1; string through = 2; bool whole = 3; }
-message EvsMoveProofRequest {
-  bytes migration_id = 1; string after = 2; string through = 3; uint64 object_count = 4; bytes sha256 = 5;
-  repeated string unnamed = 6;
-}
-message EvsMoveProofReply { string through = 1; bool whole = 2; bool differs = 3; }
 message EvsRepoPlacement { string cluster_id = 1; bytes creator_sidecar_id = 2; }
 // 11.13's index row, by EVSB-M2-10's plan line: pidx/ entries and the containers they name.
 message EvsPidxEntry {
@@ -1373,8 +1367,6 @@ type testFenceValueAddition struct {
 var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
-	{enum: "MessageType", name: "STORAGE_COPY", number: 0x140D, question: "full copies of a network's storage (owner decision 1593)"},
-	{enum: "MessageType", name: "STORAGE_COPY_RESULT", number: 0x140E, question: "full copies of a network's storage (owner decision 1593)"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.

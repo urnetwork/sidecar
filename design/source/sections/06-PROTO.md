@@ -608,6 +608,8 @@ enum MessageType {
                                               // the admitted incarnation its settings sealed to P (QD-1543)
   GIT_HOST = 0x140B; GIT_HOST_RESULT = 0x140C; // DESIGN-COMPUTE.md §57; peer RPC on the control class too, an
                                               // agents' enclave asking a device of its sponsor (git_host.proto)
+  STORAGE_COPY = 0x140D; STORAGE_COPY_RESULT = 0x140E; // §11.13; peer RPC between a network's own devices about the
+                                              // full copies of its storage; JSON
   TLS_EDGE_OPEN = 0x1501; TLS_HINT = 0x1502;  // §13; StreamOpen metadata; push tls
   TLS_CHARGE_BIND = 0x1503; TLS_CHARGE_BIND_RESULT = 0x1504; // §13.7; RPC listener to tlsedge (owner decision 812)
   SMTP_PREAMBLE = 0x1601; SMTP_PREAMBLE_RESULT = 0x1602; SMTP_OUTCOME = 0x1603; // §14; stream to smtpedge, the
