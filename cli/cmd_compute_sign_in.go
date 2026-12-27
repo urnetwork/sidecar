@@ -125,7 +125,7 @@ func (self *urComputeActLostError) Unwrap() error {
 // open what its command commits to, and answers api's body. A refusal's code reads as the device's own does.
 func urComputeActSignedIn(ctx context.Context, cli *urCli, options docopt.Opts, networkId sidecar.Id, command *sidecar.AdminCommand, beside http.Header) ([]byte, error) {
 	fmt.Fprintf(cli.stderr, "%s It takes your own sign-in, for this one act: only you can do it, never an agent.\n", urComputeWhoseDevice)
-	body, err := urComputeRunAct(ctx, cli, command, beside, &urAdminNetwork{networkId: networkId}, urOptionBool(options, "--device"))
+	body, err := urComputeRunAct(ctx, cli, command, beside, &urAdminNetwork{networkId: networkId}, urOptionBool(options, "--device"), nil)
 	if err == nil {
 		return body, nil
 	}

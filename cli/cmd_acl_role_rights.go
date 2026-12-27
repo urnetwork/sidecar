@@ -150,6 +150,7 @@ func urAclRightsPlanLines(access *sidecar.TeamAccess, role *sidecar.TeamAccessRo
 			lines = append(lines, names.rightsChangeLines(person, addresses, true)...)
 		}
 	}
+	lines = append(lines, urFollowedGroupLines(plan.FollowsGroup)...)
 	lines = append(lines, urTeamNeededLines(plan.Needed, plan.NeedsOwner, 0, 0)...)
 	if len(plan.Waiting) != 0 {
 		lines = append(lines, "Another change of this role waits: "+strings.Join(plan.Waiting, ", ")+". The first that has its signatures ends the others.")

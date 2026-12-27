@@ -124,13 +124,13 @@ func harnessProbeRowValid(probe *HarnessProbe, measured bool) bool {
 
 // Whether a TEE row carries anything the bench measured.
 func (self *ComputePolicyModel) benchMeasured() bool {
-	return self.Measured || self.LegacyHarness != "" || self.HarnessSettings != nil || self.Amplifiers != (InferAmplifiers{}) ||
+	return self.Measured || self.HarnessSettings != nil || self.Amplifiers != (InferAmplifiers{}) ||
 		0 < len(self.BenchCache) || self.BenchScore != nil
 }
 
 // Whether a direct row carries anything the bench measured.
 func (self *ComputePolicyDirectModel) benchMeasured() bool {
-	return self.Measured || self.LegacyHarness != "" || self.HarnessSettings != nil || self.Amplifiers != (InferAmplifiers{}) ||
+	return self.Measured || self.HarnessSettings != nil || self.Amplifiers != (InferAmplifiers{}) ||
 		0 < len(self.BenchCache)
 }
 
@@ -152,7 +152,7 @@ func (self *ComputePolicyDirectModel) benchedBefore(day string) bool {
 // Drops what the bench measured, since a failed pair has none until it passes and is measured again. The frontier mark
 // is no measurement and stays.
 func (self *ComputePolicyModel) clearBench() {
-	self.HarnessStrength, self.LegacyHarness = "", ""
+	self.HarnessStrength = ""
 	self.Measured, self.MeasuredOn = false, ""
 	self.HarnessSettings, self.Amplifiers = nil, InferAmplifiers{}
 	self.BenchCache, self.BenchTasks, self.BenchScore = nil, "", nil
@@ -160,7 +160,7 @@ func (self *ComputePolicyModel) clearBench() {
 
 // As the TEE row's, for the direct line a sitting puts whole.
 func (self *ComputePolicyDirectModel) ClearBench() {
-	self.HarnessStrength, self.LegacyHarness = "", ""
+	self.HarnessStrength = ""
 	self.Measured, self.MeasuredOn = false, ""
 	self.HarnessSettings, self.Amplifiers, self.BenchCache = nil, InferAmplifiers{}, nil
 }

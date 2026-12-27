@@ -68,6 +68,9 @@ type ComputePeriod struct {
 	// That sidecar's name in the network's config as this device verified it, never the server's; empty where the
 	// config names it nowhere.
 	StoreDevice string `json:"store_device,omitempty"`
+	// The plan that the next renewal is for where it is another one (compute_tier_renewal.go), and from when it holds.
+	NextTier    string `json:"next_tier,omitempty"`
+	NextStartMs int64  `json:"next_start_ms,omitempty"`
 }
 
 // Where a plan a store sold is changed, "Change Compute Pro in the App Store on Dana's iPhone" (§48.6), or without the
@@ -321,6 +324,8 @@ type ComputeTierReview struct {
 	Tier         ComputeTier   `json:"tier"`
 	MonthNanoUsd int64         `json:"month_nano_usd"`
 	Current      ComputePeriod `json:"current"`
+	// It holds from the next renewal (ReviewAtRenewal), and not at once.
+	AtRenewal bool `json:"at_renewal,omitempty"`
 }
 
 // What the review of a smaller plan, or of the plan the running month was paid at, tells the person before they confirm:

@@ -45,7 +45,7 @@ func DaemonMethodNeedsNoYes(method string) string {
 // The methods without a confirmation, by the reason. Never changes.
 var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesReads: {
-		"admin.auth_keys.names", "admin.network", "bridge.forwarding.changes",
+		"admin.auth_keys.names", "admin.auth_keys.pre_approve.check", "admin.network", "bridge.forwarding.changes",
 		"compute.mismatches", "connections.leave.plan", "enclave.kept",
 		"enclave.kept_by_indexer", "evs.mount.find", "evs.mount.listen", "evs.names", "id.admin", "login.admission", "record.vault.wants",
 		"status.lfs_prune", "storage.join_status",
@@ -58,7 +58,8 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"approvals.list", "approvals.requests", "approvals.revoke_plan", "approvals.settings",
 		"approvals.unlock.policy", "areas",
 		"bridge.devices", "bridge.forwarding.witness", "bridge.status", "burner.ls",
-		"calendar.link.ls", "calendar.link.member", "calendar.link.replace", "calendar.list", "cloud.clouds",
+		"calendar.link.ls", "calendar.link.member", "calendar.link.replace", "calendar.list", "calendar.proposed",
+		"calendar.proposed.answers", "cloud.clouds",
 		"cloud.plan", "cloud.projects", "cloud.stacks", "cloud.status", "compute.balance", "compute.charges",
 		"compute.disclosure.list", "compute.disclosure.policy_version", "compute.invoice", "compute.low",
 		"compute.overruns", "compute.paygo", "compute.spend", "compute.statement", "compute.terms", "compute.tiers",

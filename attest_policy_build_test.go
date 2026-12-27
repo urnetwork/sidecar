@@ -1299,7 +1299,7 @@ func TestPolicyBuilderStrengthAndCacheFollowTheSignedPin(t *testing.T) {
 	update.Amplifiers = nil
 	update.ProviderModelId, update.HarnessStrength, update.Measured = "chute-test-0002", "", false
 	held = rebuild(next).Policy.Provider("teetest").Models[0]
-	if held.HarnessStrength != "" || held.Measured || held.MeasuredOn != "" || held.LegacyHarness != "" || held.Amplifiers != (InferAmplifiers{}) || len(held.BenchCache) != 0 {
+	if held.HarnessStrength != "" || held.Measured || held.MeasuredOn != "" || held.Amplifiers != (InferAmplifiers{}) || len(held.BenchCache) != 0 {
 		t.Fatalf("new provider pin inherited measurements: %+v", held)
 	}
 }

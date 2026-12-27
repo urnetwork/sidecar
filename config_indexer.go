@@ -839,8 +839,8 @@ type StoreElsewhere struct {
 	Paired bool `json:"paired,omitempty"`
 }
 
-// A store designation is refused beside stores of other devices: what those hold can't move into this one yet, so their
-// devices wouldn't join it (storage_join_keep.go). A pair would end by it (acl_state.go), so the person ends it first.
+// A store designation is refused beside stores of other devices while what those hold can't move into this one: their devices
+// wouldn't join it (storage_join_keep.go). A pair would end by it (acl_state.go), so the person ends it first.
 // Any other device loses nothing, so it's enough that the person was shown it (IndexerDesignation.BesideIds). It wraps
 // ErrIndexerStoreRefused. Its text names no device; who shows it to the person names Stores.
 type IndexerStoreElsewhereError struct {
@@ -866,7 +866,7 @@ func (self *IndexerStoreElsewhereError) Unwrap() error {
 	return ErrIndexerStoreRefused
 }
 
-// Which other devices are known to have a store of their own (storage_elsewhere.go); nil on the legs that list none.
+// Which other devices are known to have a store whose files can't come along (storage_elsewhere.go); nil on the legs that list none.
 var storesElsewhere func(self *Sidecar, ctx context.Context) []*StoreElsewhere
 
 // The verified state of an authority that is the config follower's (ConfigAuthority), or embeds it.
@@ -1124,9 +1124,9 @@ func (self *Sidecar) indexerNamesEnclave(designation *IndexerDesignation, statem
 // A store designation is for a network that keeps its own storage, Community's or Pro's without a compute plan (owner
 // decision 816; CO-125), and an Owner's act: on a compute plan or a Team, with the tier not known yet, on an app's or a
 // browser's role naming itself, and wherever CheckStoreDesignation refuses, nothing is signed and the answer wraps
-// ErrIndexerStoreRefused. So is this device's own while it's paired with one that has a store of its own, or while there is
-// another such device that the person wasn't shown (IndexerStoreElsewhereError), and storage.designate's of another first
-// holder while nothing brings the devices' content over (DesignateStoreHolder). A re-designation of the store indexer at
+// ErrIndexerStoreRefused. While nothing brings the devices' content over, so is this device's own where it's paired with one that
+// has a store of its own, or where the person wasn't shown another such device (IndexerStoreElsewhereError), and storage.designate's
+// of another first holder (DesignateStoreHolder). A re-designation of the store indexer at
 // network scope that drops store keeps it, and is refused while another store designation stands, which would then be the
 // earlier one. Where another device is the store indexer the act ends that one's store after naming the new one, and every
 // other store designation left standing before it, so none of them holds the store later: each goes on for its services,

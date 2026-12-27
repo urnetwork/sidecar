@@ -1,8 +1,9 @@
 //go:build !sidecar_http && !ios_extension
 
-// Which other devices of the network are known to have a store of their own (decision 1460). A device can't follow its
-// network's new store while its own holds something, so one that would hold the store is told whom it would leave out,
-// before anything is signed (DesignateIndexerSidecar). With a paired one it's refused, as the pair would end. Known are:
+// Which other devices of the network are known to have a store of their own. Each brings its files into the network's new store by
+// its person's yes there (storage_join_page.go; owner decision 1593), and until then goes on with its own, so the one that would
+// hold the store is told whom that is before anything is signed. A designation is refused beside them only where nothing brings a
+// device's files over (bringsIslands; decision 1460). Known are:
 //
 //	paired  the devices that this device's own log admits as a pair's other side (bit 5): each has a log of its own
 //	live    the devices that listen now for a pair or for a paired device, by api's list of them (evs/store, marked
@@ -25,7 +26,12 @@ const storesElsewhereListTimeout = 10 * time.Second
 
 // The refusal of a designation (config_indexer.go) is on legs that don't have this file, so it asks through a variable.
 func init() {
-	storesElsewhere = (*Sidecar).StoresElsewhere
+	storesElsewhere = func(self *Sidecar, ctx context.Context) []*StoreElsewhere {
+		if self.StorageMigrations().bringsIslands() {
+			return nil
+		}
+		return self.StoresElsewhere(ctx)
+	}
 }
 
 // The other devices known to have a store of their own, by name.

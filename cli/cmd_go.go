@@ -14,6 +14,10 @@
 //	    ends one that runs
 //	ur go permissions [<app>] [--json]
 //	    what the person allowed each file
+//	ur go log <app> [--device=<device>] [--search=<text>] [--lines=<n>] [--follow]
+//	    what it printed, here or on another of the person's devices (cmd_go_elsewhere.go)
+//	ur go run-on <app> [<device>]
+//	    runs its last file on another device, one that ur is installed on; without a device, which there are
 //
 // The compiler and the library are inside a release's ur, which starts itself again for each call of the compiler
 // (cli/gotool). The build runs in this process and starts that one program, so it reads no more of the disk than its caller may; only downloads
@@ -43,7 +47,8 @@ const urGoUsage = "  ur go build [<folder>] [--output=<file>] [--add-modules] [-
 	"  ur go run [<folder>] [--add-modules] [--offline] [--network=<net>]\n" +
 	"  ur go ls [--json] [--network=<net>]\n" +
 	"  ur go stop <app> [--network=<net>]\n" +
-	"  ur go permissions [<app>] [--json] [--network=<net>]"
+	"  ur go permissions [<app>] [--json] [--network=<net>]\n" +
+	urGoElsewhereUsage
 
 func init() {
 	registerUrCommand(&urCommand{
@@ -65,6 +70,8 @@ type urGoAppHost interface {
 	ls(ctx context.Context, cli *urCli, network string, jsonOut bool) error
 	stop(ctx context.Context, cli *urCli, network string, app string) error
 	permissions(ctx context.Context, cli *urCli, network string, app string, jsonOut bool) error
+	log(ctx context.Context, cli *urCli, args *urGoLogArgs) error
+	runOn(ctx context.Context, cli *urCli, network string, app string, device string) error
 }
 
 type urGoRunArgs struct {
@@ -116,6 +123,10 @@ func runUrGo(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return urGoApps.run(ctx, cli, &urGoRunArgs{network: network, filePath: built.File, sourceFolder: folder})
 	case urOptionBool(options, "stop"):
 		return urGoApps.stop(ctx, cli, network, app)
+	case urOptionBool(options, "log"):
+		return urGoApps.log(ctx, cli, urGoLogArgsOf(network, app, options))
+	case urOptionBool(options, "run-on"):
+		return urGoApps.runOn(ctx, cli, network, app, urOptionString(options, "<device>"))
 	case urOptionBool(options, "permissions"):
 		return urGoApps.permissions(ctx, cli, network, app, jsonOut)
 	}

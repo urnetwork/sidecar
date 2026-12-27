@@ -39,7 +39,7 @@ func TestConfigAuthKeyNamesLiveInTheNamesFile(t *testing.T) {
 	}
 	name := func(head *ConfigHead, authKeyId Id, name string) *ConfigHead {
 		t.Helper()
-		named, err := head.withAuthKeyName(authKeyId, name, settings)
+		named, err := head.withAuthKeyName(authKeyId, nil, name, settings)
 		if err != nil {
 			t.Fatal(err)
 		}

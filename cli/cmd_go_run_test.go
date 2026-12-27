@@ -34,8 +34,14 @@ type testUrGoApps struct {
 	answered    func(run *sidecar.GoAppRunView, answer *sidecar.GoAppAnswer)
 	isAgent     bool
 	lines       []*sidecar.GoAppLogLine
-	calls       []string
-	revision    int
+	// another device's log, and when it was off
+	deviceLines map[sidecar.Id][]*sidecar.GoAppLogLine
+	asOfMillis  int64
+	places      *sidecar.GoAppPlaces
+	// how many calls say that the other device hasn't started it yet
+	waitingCount int
+	calls        []string
+	revision     int
 }
 
 func (self *testUrGoApps) say(text string, isApp bool) {
@@ -69,6 +75,7 @@ func (self *testUrGoApps) Call(ctx context.Context, method string, params any, c
 		Answer         *sidecar.GoAppAnswer `json:"answer"`
 		BeforeSeq      uint64               `json:"before_seq"`
 		Limit          int                  `json:"limit"`
+		Search         string               `json:"search"`
 	}{}
 	if err := json.Unmarshal(encoded, &asked); err != nil {
 		return err
@@ -119,8 +126,29 @@ func (self *testUrGoApps) Call(ctx context.Context, method string, params any, c
 		self.app.Runs = []*sidecar.GoAppRunView{{ThisDevice: true, DeviceName: "studio", State: sidecar.GoAppStateRunning}}
 		self.started(run())
 		self.change()
+	case sidecar.DaemonMethodGoAppsPlaces:
+		if self.isAgent {
+			return &sidecar.DaemonRpcError{Message: sidecar.ErrDaemonMethodPersonOnly.Error()}
+		}
+		reply.Places = self.places
+	case sidecar.DaemonMethodGoAppsRunOn:
+		if !confirmed {
+			return errors.New("a start that nobody confirmed")
+		}
+		self.calls = append(self.calls, strings.Join(append([]string{method, asked.DeviceId.String(), asked.Digest}, asked.PermissionKeys...), " "))
+		if 0 < self.waitingCount {
+			self.waitingCount -= 1
+			reply.Waiting = true
+		}
 	case sidecar.DaemonMethodGoAppsLog:
-		for _, line := range self.lines {
+		lines := self.lines
+		if asked.DeviceId != nil {
+			lines, reply.AsOfMillis = self.deviceLines[*asked.DeviceId], self.asOfMillis
+		}
+		for _, line := range lines {
+			if !strings.Contains(line.Text, asked.Search) {
+				continue
+			}
 			if asked.BeforeSeq == 0 || line.Seq < asked.BeforeSeq {
 				reply.Lines = append(reply.Lines, line)
 			}

@@ -118,11 +118,11 @@ func TestGoAppDaemonMethodsAreTheCores(t *testing.T) {
 		t.Errorf("a folder without a Go app: %v", err)
 	}
 	other := NewId()
-	if _, err := daemon.call(DaemonMethodGoAppsLog, &DaemonGoAppsLogParams{Key: world.key, DeviceId: &other}); !errors.Is(err, ErrGoAppLogElsewhere) {
+	if _, err := daemon.call(DaemonMethodGoAppsLog, &DaemonGoAppsLogParams{Key: world.key, DeviceId: &other}); !errors.Is(err, ErrGoAppLogAway) {
 		t.Errorf("another device's log: %v", err)
 	}
-	if _, err := daemon.call(DaemonMethodGoAppsPlaces, params); !isGoAppRefusal(err, GoAppRefusedGone) {
-		t.Errorf("where one that ended could run: %v", err)
+	if places := daemon.want(DaemonMethodGoAppsPlaces, params).Places; len(places.Places) != 0 || places.Review != nil {
+		t.Errorf("one that ended could run on %+v", places)
 	}
 	if _, err := daemon.call(DaemonMethodGoAppsStop, map[string]any{"key": world.key, "everywhere": true}); !errors.Is(err, ErrDaemonGoAppsParams) {
 		t.Errorf("params that no method has: %v", err)

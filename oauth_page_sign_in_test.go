@@ -121,7 +121,8 @@ func TestReconnectOnPage(t *testing.T) {
 	connect := newTestConnect(t, nil)
 	connect.withPageClient(t, nil)
 	ctx := testConnectContext(t)
-	made, err := connect.connectDesktop(connect.world.Device(nil), &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "microsoft",
+	desktop := connect.world.Device(nil)
+	made, err := connect.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "microsoft",
 		Features: []string{"calendar"}}, connect.microsoft, &computetest.FakeOauthConsent{User: testConnectUser})
 	if err != nil {
 		t.Fatal(err)
@@ -147,8 +148,14 @@ func TestReconnectOnPage(t *testing.T) {
 	if len(words) != 1 || !strings.Contains(words[0], made.Entry.RepoId.String()) {
 		t.Fatal("the person wasn't asked about this connection", words)
 	}
-	if _, err := page.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: made.Entry.RepoId}); err != nil {
-		t.Fatal(err)
+	// the page's client is another one: its token stands in the place of the computer's, and both devices have it
+	for _, device := range []*sidecar.ConnectDeviceForTest{page, desktop} {
+		if _, err := device.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: made.Entry.RepoId}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entry, err := page.Store.Read(ctx, made.Entry.RepoId); err != nil || len(entry.Connection.Tokens) != 1 || entry.Connection.Tokens[0].ClientId != testPageClientId {
+		t.Fatal("the former client's token stands beside the new one", err)
 	}
 }
 
