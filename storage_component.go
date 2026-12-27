@@ -652,7 +652,7 @@ func (self *storageComponent) applyRestrictedSessions() {
 // into the hosted store. A store another device holds moves into this one from the move's own start, never by its
 // designation alone, and one that left goes on answering where it went (storage_migrate_whole_across.go). An app host's
 // role answers errStorageAppHostNetworkStore where the network store would be its own for good: its island on the way to
-// another device stays open (givesIsland).
+// another device stays open (givesIsland), and so does the store that the person chose to have there (StoreHere).
 func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	record, err := self.sidecar.storageStateRecord()
 	if err != nil {
@@ -688,7 +688,7 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 		return true, record.StoreMerge.Network, nil
 	case !own:
 		return false, false, nil
-	case mode == StorageModeNetwork && self.appHost && !self.sidecar.givesIsland(record):
+	case mode == StorageModeNetwork && self.appHost && !record.StoreHere && !self.sidecar.givesIsland(record):
 		return false, false, errStorageAppHostNetworkStore
 	}
 	return true, mode == StorageModeNetwork, nil
@@ -721,7 +721,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	if err != nil {
 		return err
 	}
-	if network && self.appHost && !self.sidecar.givesIsland(record) {
+	if network && self.appHost && !record.StoreHere && !self.sidecar.givesIsland(record) {
 		return errStorageAppHostNetworkStore
 	}
 	directoryGenesis, placeId := self.currentDirectoryGenesis(), Id{}

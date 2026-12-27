@@ -779,6 +779,9 @@ type IndexerDesignation struct {
 
 	// DesignateIndexer's: the caller's host is an app's, where search is refused.
 	appHost bool
+	// The person's choice of a device in the move of the storage (storage_home_mover.go): this device may be an app's or
+	// a browser's, and the plan may be one that keeps the store hosted until the move has brought it home.
+	home bool
 	// DesignateStoreHolder's, while nothing brings what the network's devices hold into another one's store: a first store
 	// designation may name this device alone.
 	thisDeviceAlone bool
@@ -1150,10 +1153,10 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 	ends, endsFirst := []*indexerStoreEnd{}, false
 	switch {
 	case designation.Store:
-		if appHost && designation.EnclaveId == nil && (designation.SidecarId == (Id{}) || designation.SidecarId == identity.SidecarId) {
+		if appHost && !designation.home && designation.EnclaveId == nil && (designation.SidecarId == (Id{}) || designation.SidecarId == identity.SidecarId) {
 			return indexerStoreRefused(indexerStoreRefusedAppHost)
 		}
-		if err := self.indexerStoreTier(ctx); err != nil {
+		if err := self.indexerStoreTier(ctx); err != nil && !(designation.home && self.storageGoesHome()) {
 			return err
 		}
 		state, err := self.verifiedConfigState()

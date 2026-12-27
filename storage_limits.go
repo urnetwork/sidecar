@@ -443,3 +443,10 @@ func (self *Sidecar) storageModeForNetwork(required *Id) (StorageMode, *Id, stri
 	// Route selection runs while following the config log. It only needs the local holder's identity.
 	return StorageModeIsland, &id, ""
 }
+
+// Whether api lets the network's storage leave our servers for a device of its own, whatever its plan is. False until
+// this device heard it.
+func (self *Sidecar) storageGoesHome() bool {
+	limits, ok := self.StorageLimits()
+	return ok && limits != nil && limits.StorageHomeOpen
+}
