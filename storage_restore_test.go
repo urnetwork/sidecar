@@ -262,7 +262,7 @@ func (self *storageRestoreTestPhone) importExport(ctx context.Context, folder St
 		return err
 	}
 	defer offer.Reader.Close()
-	return self.sidecar.StorageRestoreExport(ctx, offer, SidecarActConfirmed)
+	return self.sidecar.storageRestoreExport(ctx, offer, SidecarActConfirmed)
 }
 
 // Requires the status to say that want was restored, "" for nothing.
@@ -321,7 +321,7 @@ func TestAnExportComesBackFromItsOwnDirectory(t *testing.T) {
 	if !offer.Reader.IsItsFolder() || offer.Reader.Directory() != loss.export.Directory {
 		t.Fatalf("read as %s, its own folder %t", offer.Reader.Directory(), offer.Reader.IsItsFolder())
 	}
-	if err := phone.sidecar.StorageRestoreExport(t.Context(), offer, SidecarActConfirmed); err != nil {
+	if err := phone.sidecar.storageRestoreExport(t.Context(), offer, SidecarActConfirmed); err != nil {
 		t.Fatal(err)
 	}
 	phone.expectRestored("after the import", StorageRestoredWords)
@@ -366,7 +366,7 @@ func TestAnExportComesBackBesideTheIsland(t *testing.T) {
 	if !offer.AnotherLog {
 		t.Fatal("the lost store's export passes for the phone's own")
 	}
-	if err := phone.sidecar.StorageRestoreExport(t.Context(), offer, SidecarActUnconfirmed); !errors.Is(err, ErrStorageRefused) {
+	if err := phone.sidecar.storageRestoreExport(t.Context(), offer, SidecarActUnconfirmed); !errors.Is(err, ErrStorageRefused) {
 		t.Fatalf("an unconfirmed restore: %v", err)
 	}
 	phone.expectRestored("before the import", "")
@@ -374,7 +374,7 @@ func TestAnExportComesBackBesideTheIsland(t *testing.T) {
 	// stopped before it wrote anything
 	stopped, stop := context.WithCancel(t.Context())
 	stop()
-	if err := phone.sidecar.StorageRestoreExport(stopped, offer, SidecarActConfirmed); err == nil {
+	if err := phone.sidecar.storageRestoreExport(stopped, offer, SidecarActConfirmed); err == nil {
 		t.Fatal("a stopped restore said it was done")
 	}
 	phone.expectRestored("stopped before the import", "")
@@ -387,7 +387,7 @@ func TestAnExportComesBackBesideTheIsland(t *testing.T) {
 			stop()
 		}
 	}}
-	if err := phone.sidecar.StorageRestoreExport(stopped, offer, SidecarActConfirmed); err == nil {
+	if err := phone.sidecar.storageRestoreExport(stopped, offer, SidecarActConfirmed); err == nil {
 		t.Fatal("a stopped restore said it was done")
 	}
 	phone.component.fs = phone.disk
