@@ -115,6 +115,22 @@ func (self *ConnectionReplace) offerLinks(ctx context.Context, args *CalendarRep
 	for _, toReplace := range CalendarLinksToReplace(entries, args) {
 		name := calendarOfferName(toReplace.Link.RepoId, *args.RevokedSidecarId)
 		if slices.Contains(names, name) {
+			// as a connection's (offer): one of a removed device that is found compromised since says so
+			if !compromise {
+				continue
+			}
+			kept := &CalendarLinkReplaceOffer{}
+			found, err := self.notes.read(name, kept)
+			if err != nil {
+				return err
+			}
+			if !found || kept.Compromise {
+				continue
+			}
+			kept.Compromise, kept.AtMs = true, self.clock.Now().UnixMilli()
+			if err := self.notes.write(name, kept); err != nil {
+				return err
+			}
 			continue
 		}
 		if self.settings.ReplaceOfferMaxCount <= len(names) {

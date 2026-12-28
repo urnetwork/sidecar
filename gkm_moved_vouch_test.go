@@ -35,7 +35,14 @@ func newGkmMovedVouchWorld(t *testing.T) *gkmMovedVouchWorld {
 	world.grant(true, world.theirs)
 	world.phone, world.laptop, world.writer = world.flows[world.a], world.flows[world.b], world.flow(world.theirs)
 	world.sleeper, world.joiner = world.flows[world.c], world.flows[world.x]
-	world.carried, _ = stageMovedGkmGroup(t, world.gkmFlowWorld, world.stateFor(), world.phone, false, world.phone, world.laptop, world.writer, world.sleeper)
+	destView := world.stateFor()
+	// the phone's person has all their devices in the store that they move, whose log says who may carry its keys out
+	source := newGkmMovedSource(t, world.gkmFlowWorld)
+	source.admitAlso(world.phone.gkmWorldDevice)
+	world.carried, _ = stageMovedGkmGroupFrom(t, source, world.gkmFlowWorld, destView, world.phone, false, world.phone, world.laptop, world.writer, world.sleeper)
+	for _, device := range []*gkmFlowDevice{world.laptop, world.sleeper} {
+		device.sourceAuth = func([]byte) sidecar.GkmAuthView { return source.log.Tip() }
+	}
 	return world
 }
 

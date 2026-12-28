@@ -237,9 +237,26 @@ type gkmPinnedFormReader interface {
 	Group(ctx context.Context, repoId Id, groupId Id) (*protocol.GkmGroupReply, error)
 }
 
-// Reads a single current or pinned form. Only old in-memory adapters which lack that method
-// may use Forms. A failed lookup, an empty success or a mismatched identity never falls back.
+// readServiceForm for a caller to whom a repo that gkm has no placement of is one with no group: nil for both.
 func (self *GkmGroupClient) serviceForm(ctx context.Context, repoId Id, groupId Id) (*bridge.Signed, error) {
+	signed, err := self.readServiceForm(ctx, repoId, groupId)
+	if IsGkmStatus(err, http.StatusNotFound) {
+		return nil, nil
+	}
+	return signed, err
+}
+
+// The repo's newest form for a caller that tells a repo with no group, nil, from one that gkm has no placement of, its
+// 404. gkm keeps that answer for some seconds after the creator's PUT placed the repo (§11.8's resolve row), so nobody
+// may take it to say that nothing was ever sealed to the repo.
+func (self *GkmGroupClient) newestServiceForm(ctx context.Context, repoId Id) (*bridge.Signed, error) {
+	return self.readServiceForm(ctx, repoId, Id{})
+}
+
+// Reads a single current or pinned form. Only old in-memory adapters which lack that method
+// may use Forms. A failed lookup, an empty success or a mismatched identity never falls back. The ordinary read of the
+// newest form passes gkm's 404 on; any other read's is a form that isn't there, nil.
+func (self *GkmGroupClient) readServiceForm(ctx context.Context, repoId Id, groupId Id) (*bridge.Signed, error) {
 	var signed *bridge.Signed
 	var err error
 	latest, readsLatest := self.args.Api.(gkmLatestGroupFormReader)
@@ -248,7 +265,7 @@ func (self *GkmGroupClient) serviceForm(ctx context.Context, repoId Id, groupId 
 	switch {
 	case groupId == (Id{}) && readsLatest:
 		signed, err = latest.LatestGroupForm(ctx, repoId)
-		if signed == nil && !IsGkmStatus(err, http.StatusNotFound) {
+		if signed == nil {
 			return nil, err
 		}
 	case groupId == (Id{}) && readsMigration:

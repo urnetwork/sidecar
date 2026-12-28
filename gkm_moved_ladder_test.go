@@ -72,12 +72,13 @@ func TestGkmMovedLadderRequiresDestinationOwnerAndExactSourceBytes(t *testing.T)
 	if err != nil || carried.Digest != move.Digest || form.GetGeneration() != 1 {
 		t.Fatalf("the destination owner's moved form: %v", err)
 	}
-	// a device that joined at a later base retains no state at the form's pin: the signer's right of today is asked
+	// a device that joined at a later base retains no state at the form's pin: the signer's right of today is asked, and a
+	// form by one that has none counts once a device that has it turned the key on top (§10.5's merge row)
 	joined := &gkmPrunedView{GkmAuthView: destination.state(), before: view.Pin().GetVersion()}
 	if _, _, err := sidecar.GkmVerifyMovedGroupForm(joined, source.repoId, sign(owner)); err != nil {
 		t.Fatalf("the owner's moved form past what is retained: %v", err)
 	}
-	if _, _, err := sidecar.GkmVerifyMovedGroupForm(joined, source.repoId, sign(other)); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+	if _, _, err := sidecar.GkmVerifyMovedGroupForm(joined, source.repoId, sign(other)); !errors.Is(err, sidecar.ErrGkmMovedFormUnvouched) {
 		t.Fatalf("a moved form by another member's admin past what is retained: %v", err)
 	}
 	facts := &sidecar.GkmGroupFormFacts{GroupId: newGroup, PreviousGroupId: source.groupId, Generation: 1, Moved: carried}

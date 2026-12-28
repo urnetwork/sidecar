@@ -243,7 +243,7 @@ func (self *gkmGroupManager) firstWrapInFlow(ctx context.Context, state GkmAuthV
 	if state.Repo(self.repoId) == nil {
 		return fmt.Errorf("%w: repo %s", ErrGkmNoRepo, self.repoId)
 	}
-	signedForm, err := client.serviceForm(ctx, self.repoId, Id{})
+	signedForm, err := client.newestServiceForm(ctx, self.repoId)
 	if IsGkmStatus(err, http.StatusNotFound) {
 		// a reader hears of a RepoCreate ahead of its creator's PUT, and gkm keeps the 404 it read then for some seconds
 		// (§11.8), so this says that nothing is there yet, or not to this gkm. It is not errGkmGroupUnformed, which says

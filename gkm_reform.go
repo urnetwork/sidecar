@@ -221,6 +221,9 @@ type gkmVerifiedForm struct {
 	auth *bridge.AuthPin
 	// Present for a cross-log merge.
 	moved *GkmMovedLadder
+	// of a moved form nobody vouches for (ErrGkmMovedFormUnvouched): its pin is retained, and the signer might form the
+	// group there
+	allowedAtPin bool
 }
 
 // A Signed GroupForm of the repo, verified under its signer's admitted key and held to its shape. Who may sign one
@@ -262,10 +265,15 @@ func gkmParseGroupForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gk
 			return nil, err
 		}
 		if err := gkmMovedFormAllowed(state, at, repoId, signerId, signed, moved); err != nil {
-			if _, given := hostedMergeEntryIn(state, moved.SourceGenesis); at != nil || given {
+			if _, given := hostedMergeEntryIn(state, moved.SourceGenesis); given {
 				return nil, err
 			}
-			// no entry names the store: a later generation may vouch for it (§11.13.1's vouch row, gkm_moved_vouch.go)
+			form.allowedAtPin = at != nil && GkmFormSignerAllowed(at, repoId, signerId) == nil
+			if at != nil && !form.allowedAtPin {
+				return nil, err
+			}
+			// no entry names the store: a later generation may vouch for it (§11.13.1's vouch row, gkm_moved_vouch.go),
+			// as one has to once a base passes the pin, so what a device answers doesn't turn on what it retains
 			unvouched = true
 		}
 		if at != nil {
@@ -682,7 +690,7 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 		if pins, err := client.repoPins(self.repoId); err == nil {
 			// a repo evs has just made again is one gkm goes on answering 404 for, for as long as it keeps an answer it
 			// gave another device before: no form stands, and the POST below has gkm read the repo's place again
-			signed, err := client.serviceForm(ctx, self.repoId, Id{})
+			signed, err := client.newestServiceForm(ctx, self.repoId)
 			if err != nil && !(args.Reseed && IsGkmStatus(err, http.StatusNotFound)) {
 				return Id{}, err
 			}

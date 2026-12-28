@@ -20,10 +20,19 @@ import (
 func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 	world := newTestPreApprovalWorld(t, true)
 	key := newTestPresenceKey(t, "a browser's key", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
-	authority := &testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: world.net}
-	authority.liveKeys = append(authority.liveKeys, key.row())
-	authority.covered[bridge.SignedType_SIGNED_DELEGATION] = true
-	t.Cleanup(world.sidecar.InstallAuthority(authority))
+	// the browser signs by the log that it follows, where its person's key stands for it
+	purpose, _ := ConfigStatementPurpose(bridge.SignedType_SIGNED_KEY_REGISTER)
+	register, err := world.sidecar.Sign(purpose, bridge.SignedType_SIGNED_KEY_REGISTER,
+		world.net.presenceRegisterBodyAsked(testGoodPresenceAssertion(), world.net.ownerMemberId, key, key, world.net.timeMs+testConfigHourMs, nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict := world.net.pushSigned(register); !verdict.Accepted() {
+		t.Fatalf("the browser's key: %v", verdict.Refusal)
+	}
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: world.net.networkId}, clock: world.clock}
+	client.configLog.Store(world.net.log)
+	t.Cleanup(world.sidecar.setAuthority(&ConfigAuthority{client: client}))
 	saver := &testHarnessSaver{t: t, key: key}
 	saver.on(world.sidecar)
 	check := (*world.sidecar.savePresence.Load())(t.Context(), &HarnessSaveStep{Save: HarnessSaveTeamAuthKey})
