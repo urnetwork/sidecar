@@ -54,6 +54,10 @@ func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.Memb
 	take.readThrough = uint64(len(log.entries))
 	world.store.publish(log)
 	take.device = newStorageJoinTestDevice(t, log.networkId, take.keeper)
+	// as an enrolled device's does, its identity names its network, whose log the copy holds
+	identity := take.device.sidecar.currentIdentity()
+	identity.NetworkId = log.networkId
+	take.device.sidecar.setIdentity(nil, identity)
 	take.device.ownIsland(log)
 	take.device.holders.serve(world.holder.sidecarId, world.store)
 	take.device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log)))
@@ -133,8 +137,10 @@ func (self *storageTakeTestCopy) source() *storageCopyTestSource {
 }
 
 // The services of a designation are sealed under the config key, which this device's fixture has not: what they open to is said here.
+// The first read of the network's record forgets what they opened to for another network, so it comes before.
 func (self *storageTakeTestCopy) designate(sidecarIds ...Id) {
 	self.t.Helper()
+	self.record()
 	state, err := self.device.sidecar.verifiedConfigState()
 	if err != nil {
 		self.t.Fatal(err)
