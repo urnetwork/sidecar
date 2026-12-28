@@ -115,18 +115,27 @@ func TestMigratePriorWitnessKeepsTheSignedPrefixAndVerifiesItsTail(t *testing.T)
 }
 
 // Bases have passed the pin of an earlier merge's EvsMoved by the time the store moves whole. The store it comes to takes
-// the witness as a reader does, while its signer administers the repo, and serves it unchanged; one of a signer that does
-// so no more waits for another repo admin's, and one under another key is refused.
+// the witness as a reader does and serves it unchanged. A log with that merge's entry judges it by the exact content that
+// the entry names (decision 1439), whoever stands. In one without, the witness counts while its signer administers the
+// repo, and one of a signer that does so no more waits for another repo admin's. One under another key is refused.
 func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 	for _, c := range []struct {
 		name           string
 		stands, forged bool
+		// the log has the merge's entry, and the witness its proof
+		entry, proven bool
+		taken         bool
 	}{
-		{name: "a signer that stands", stands: true},
+		{name: "a signer that stands", stands: true, taken: true},
 		{name: "a signer that is gone"},
+		{name: "a signer that is gone, its proof beside no entry", proven: true},
 		{name: "another key", stands: true, forged: true},
+		{name: "what the entry names, of a signer that stands", stands: true, entry: true, proven: true, taken: true},
+		{name: "what the entry names, of a signer that is gone", entry: true, proven: true, taken: true},
+		{name: "what the entry names, under another key", stands: true, forged: true, entry: true, proven: true},
+		{name: "no proof beside an entry", stands: true, entry: true},
 	} {
-		func() {
+		t.Run(c.name, func(t *testing.T) {
 			world := newMergeArrivalFixture(t)
 			check := world.check
 			repoId, refId := check.repoId, check.refId
@@ -141,12 +150,26 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 				key = check.signingKey
 			}
 			pin := check.auth.Pin()
+			cut := sidecar.EvsChainNext(start, sidecar.Id(statement.Push.GetPushId()), statement.Sha256)
+			refs := sidecar.NewEvsMovedRefs(repoId)
+			refs.Add(refId, 1, cut)
+			var proof *protocol.EvsMerkleProof
+			if c.proven {
+				proof, _ = refs.Proof(refId)
+			}
 			witness, err := sidecar.SignEvsMoved(sidecar.EvsMovedSign(checkTestSign(key, world.adminId)), &sidecar.EvsMovedArgs{
-				RepoId: repoId, RefId: refId, Version: 1, Chain: sidecar.EvsChainNext(start, sidecar.Id(statement.Push.GetPushId()), statement.Sha256),
-				MigrationId: world.migrationId, SourceGenesisSha256: world.genesis[:], Auth: pin,
+				RepoId: repoId, RefId: refId, Version: 1, Chain: cut,
+				MigrationId: world.migrationId, SourceGenesisSha256: world.genesis[:], Auth: pin, RefsProof: proof,
 			})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if c.entry {
+				brought := world.brought()
+				brought.RefsSha256 = refs.Digest()
+				world.entry.Repos = []sidecar.ConfigHostedMergeRepo{brought}
+			} else {
+				world.entry = nil
 			}
 			admins := []sidecar.Id{check.signerId}
 			if c.stands {
@@ -155,7 +178,7 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 			world.appendState(check.signingKey, []sidecar.Id{check.signerId, check.otherId}, admins...)
 			check.authLog.Retain(check.auth.Pin().GetVersion())
 			if _, err := check.auth.At(pin); !errors.Is(err, sidecar.ErrGkmAuthNotRetained) {
-				t.Fatalf("%s: the witness's pin: %v", c.name, err)
+				t.Fatalf("the witness's pin: %v", err)
 			}
 			world.auth.grant(check.signerId, repoId, sidecar.AclEvsAdmin)
 			world.token = world.pushFixture.token(check.signerId, "admin")
@@ -165,7 +188,7 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 			world.bindWhole(path, 1)
 			body := &protocol.EvsMigrateRequest{Moved: witness}
 			staged := world.call(world.token, http.MethodPost, path+"&prior_witness=stage", body)
-			if !c.stands || c.forged {
+			if !c.taken {
 				requireRefusal(t, staged, http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 				return
 			}
@@ -173,13 +196,13 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 			world.requireCommitted(world.call(world.token, http.MethodPost, path+"&prior_version=1", first), 1)
 			world.requireCommitted(world.call(world.token, http.MethodPost, path+"&prior_witness=verify", body), 1)
 			if response := world.activateWhole(); response.Code != http.StatusOK {
-				t.Fatalf("%s: activate: %d %s", c.name, response.Code, refusalOf(t, response).GetCode())
+				t.Fatalf("activate: %d %s", response.Code, refusalOf(t, response).GetCode())
 			}
 			reply := world.read(world.token, &protocol.EvsReadRequest{RefId: refId.Bytes(), Fresh: true})
 			if reply.head.GetVersion() != 1 || len(reply.objects) != 1 || !bytes.Equal(reply.objects[0].GetBody(), witness) {
-				t.Fatalf("%s: the moved ref does not serve its witness unchanged", c.name)
+				t.Fatal("the moved ref does not serve its witness unchanged")
 			}
-		}()
+		})
 	}
 }
 
