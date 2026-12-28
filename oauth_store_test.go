@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -301,6 +302,14 @@ func TestConnectionSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
 				return answer
 			})
 			defer desktop.repos.failReads(nil)
+			// a listing's waits alone: a save that goes on sets its own bound on the same clock (saveContext)
+			var listWaitCount atomic.Int64
+			world.clock.setOnAfter(func(timeout time.Duration) {
+				if timeout == desktop.store.settings.ListRepoWait {
+					listWaitCount.Add(1)
+				}
+			})
+			defer world.clock.setOnAfter(nil)
 			waited := world.clock.waitCount.Value()
 			done := make(chan error, 1)
 			go func() {
@@ -311,7 +320,7 @@ func TestConnectionSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
 				world.clock.Advance(desktop.store.settings.ListRepoWait)
 			}
 			err := <-done
-			if waitCount := world.clock.waitCount.Value() - waited; waitCount != c.waits {
+			if waitCount := int(listWaitCount.Load()); waitCount != c.waits {
 				t.Fatalf("%s: %d waits, want %d", c.name, waitCount, c.waits)
 			}
 			return err
