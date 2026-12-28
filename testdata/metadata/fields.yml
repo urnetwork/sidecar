@@ -48,6 +48,12 @@ key_sources:
   - searchsigner/*/*.go
 
 roots:
+  BridgeShareStatement: "api admits a share's connections by it where a network's own devices hold its log (§8.10, §8.11; owner decision 1593)"
+  MemberAct: "api decodes it from the body of the request that it proves (§7.10)"
+  RoleFollow: "api's verifier reads every statement before it sequences one (§7.9, §8.8)"
+  RoleLeave: "api's verifier reads every statement before it sequences one (§7.9, §8.8)"
+  EvsMoveProofRequest: "evs decodes it on a source that is moving (POST .../move/proof)"
+  EvsMoveProofReply: "evs answers a move's proof with it"
   # protocol/envelope.proto
   Envelope: "peer RPC runs with edges too, and an edge's streams ride it (§6.6, §6.7)"
   Error: "an RPC's error from an edge, an Envelope's body (§6.5)"
@@ -193,6 +199,13 @@ seals:
   CanonicalAction.sealed_detail: CanonicalActionDetail
 
 sealed_messages:
+  GitHostRequest: "a peer RPC between an enclave's daemon and its sponsor's device, which rides only ciphertext between two sidecars (DESIGN-THIRD-PASS §57; git_host.proto)"
+  GitHostResult: "a peer RPC between an enclave's daemon and its sponsor's device, which rides only ciphertext between two sidecars (DESIGN-THIRD-PASS §57; git_host.proto)"
+  GitHostRead: "a peer RPC between an enclave's daemon and its sponsor's device, which rides only ciphertext between two sidecars (DESIGN-THIRD-PASS §57; git_host.proto)"
+  GitHostSign: "a peer RPC between an enclave's daemon and its sponsor's device, which rides only ciphertext between two sidecars (DESIGN-THIRD-PASS §57; git_host.proto)"
+  GitHostAllow: "a peer RPC between an enclave's daemon and its sponsor's device, which rides only ciphertext between two sidecars (DESIGN-THIRD-PASS §57; git_host.proto)"
+  GitHostApproval: "a peer RPC between an enclave's daemon and its sponsor's device, which rides only ciphertext between two sidecars (DESIGN-THIRD-PASS §57; git_host.proto)"
+  GitHostSetUp: "a peer RPC between an enclave's daemon and its sponsor's device, which rides only ciphertext between two sidecars (DESIGN-THIRD-PASS §57; git_host.proto)"
   Hello: "peers only, over a Required session: an edge's opens need no Hello (§6.4)"
   HelloResult: "peers only, as Hello"
   SessionProof: "peers only, as Hello: the body of the Signed in Hello.session_proof and HelloResult.session_proof, by the sender's identity key over its own session's exporter; an edge sends none and runs no Hello, so no server builds or decodes one (§6.4's session proof, §2.6's sidecar session row; D-PROTO-28)"
@@ -288,6 +301,22 @@ sealed_files:
   protocol/storage.proto: "what only devices and a holder's keyless storage service read, on the person's own device or cloud account: a local store's status, an export's manifest among the person's own files, a held store's migrate/ record, and §9.9's stream header, end to end over evs/store; no hosted store serves or keeps one (§11.13.1; owner decisions 816, 817)"
 
 fields:
+  # protocol/bridge/share_statement.proto: what api-9 says of each side's signed statement
+  BridgeShareStatement.share_id: api-9
+  BridgeShareStatement.side: api-9
+  BridgeShareStatement.network_id: api-9
+  BridgeShareStatement.other_network_id: api-9
+  BridgeShareStatement.devices: api-9
+  BridgeShareStatement.target_table_sha256: api-9
+  BridgeShareStatement.alias_table_sha256: api-9
+  BridgeShareStatement.log_version: api-9
+  BridgeShareStatement.issued_ms: api-9
+  BridgeShareStatement.vouchers: api-9
+  BridgeShareStatement.vouched_by: api-9
+  BridgeShareDevice.sidecar_id: api-9
+  BridgeShareDevice.ends_ms: api-9
+  BridgeShareVoucher.sidecar_id: api-9
+  BridgeShareVoucher.identity_key_sha256: api-9
   # protocol/envelope.proto
   # protocol/stream.proto
   StreamOpen.metadata: tls-1
@@ -958,6 +987,7 @@ not_keys:
   "btauth/1": "btauth/1's protocol line, the first of the eight lines K_P signs for a direct call (DESIGN-COMPUTE §6.6; INFER-M12-04's computeBtauthMessage): no stored key"
 
 rows:
+  api-18: {server: [network_name_binding, network_name_history, network_name_claim, network_name_case, network_name_case_entry, network_name_report, network_name_restriction, network_name_reserved, network_name_mail]}
   connect-1: {server: [transfer_contract, contract_close, contract_close_report]}
   connect-3: {server: [network_client_connection, network_client_location]}
   connect-5: {planned: M10}
