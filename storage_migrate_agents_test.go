@@ -82,9 +82,8 @@ func TestStorageMigrateAgentLabels(t *testing.T) {
 	}
 	card(test.source, testConfigId("fix"), repoId)
 	configRepoId := testConfigId("the destination's config")
-	key, err := NewAgentRepoLabelKey(testConfigId("network"), configRepoId, &EvsRepoKey{
-		repoId: configRepoId, generation: 1, repoKey: bytes.Repeat([]byte{7}, gkmRepoKeyByteCount),
-	})
+	repoKey := bytes.Repeat([]byte{7}, gkmRepoKeyByteCount)
+	key, err := NewAgentRepoLabelKey(testConfigId("network"), configRepoId, &EvsRepoKey{repoId: configRepoId, generation: 1, repoKey: repoKey, firstRepoKey: repoKey})
 	if err != nil {
 		t.Fatal(err)
 	}
