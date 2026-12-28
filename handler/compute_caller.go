@@ -30,7 +30,7 @@
 // On Community (D-CACL-9; owner decision 816) api holds no projection to name an Owner's untagged sidecar, so the mount
 // resolves no sidecar's member, role or consent: the routes that ask for one take the network credential, the owner's
 // own sign-in, which names the network's one member, its owner, whom every charge there counts to and who pays
-// (ComputeApiCaller.Community). The charges, the statement and the spend view take that sign-in too, and each device
+// (ComputeApiCaller.Community). The charges, the statement, the spend view and the balance's period take that sign-in too, and each device
 // that it brought (CommunityOwnerDevice), which reads what the owner reads and changes nothing; never a server, an
 // agent, an enclave or a key's client. A Community sidecar can read the balance.
 // An untagged personal device can also read plans, pay-as-you-go status, its own overruns and the compute terms, which it
@@ -186,7 +186,8 @@ func (self *ComputeApiCaller) OwnerSignsIn() bool {
 }
 
 // Whether the caller is the owner's own device on a network that keeps its own storage, which reads the network's
-// charges, statements and spend view as the owner's sign-in does there, and nothing more.
+// charges, statements and spend view, and what the balance's period says of them, as the owner's sign-in does there, and
+// nothing more.
 func (self *ComputeApiCaller) readsAsOwner() bool {
 	return self.CommunityOwnerDevice && self.Community && self.Credential == ComputeApiCredentialSidecar && self.SidecarId != nil &&
 		!self.Tagged && !self.Enclave && !self.Ephemeral && !self.DelegationAdmitted
