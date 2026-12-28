@@ -470,6 +470,8 @@ type harnessAgent struct {
 	programWork         *AgentWorkPlan
 	programWorkApproved bool
 	approvedWork        *AgentWorkPlan
+	// ends the open question whether the program keeps that plan, nil before the first
+	endWorkQuestion context.CancelFunc
 }
 
 // Starts an agent on spec: registered, its run opened, its workspace made, its tools picked within the tool budget and

@@ -150,7 +150,7 @@ func (self *Subprotocol) receiveStreamOpen(
 			return
 		}
 	}
-	opts := []any{self.replyLane(peer.TransferKey)}
+	opts := []any{self.replyLane(sourceId, peer.TransferKey)}
 
 	var stream *SubprotocolStream
 	var listener *streamListener

@@ -98,11 +98,11 @@ def adapted(command):
 
 
 # bin: a command's text, or where it lies in the tar. adapt: the same for a command that adapt.py answers for. npm and pip:
-# what lock resolves with all it needs.
+# what lock resolves with all it needs. names: what a template calls a command of the tool, as a tool of its own.
 TOOLS = [
     dict(tool="Go", version="1.27.5", licence="BSD-3-Clause", parts=[
         part("https://go.dev/dl/go1.27.5.linux-amd64.tar.gz", "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91", "go", strip=1, drop=["go/test/"])],
-        bin={"go": "go/bin/go", "gofmt": "go/bin/gofmt"}),
+        bin={"go": "go/bin/go", "gofmt": "go/bin/gofmt"}, names=["go fix", "go mod tidy", "go fuzz"]),
     dict(tool="Node.js", version="24.24.0", licence="MIT", parts=[
         part("https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz", "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17", "node", strip=1,
              only=["node-v24.24.0-linux-x64/bin/node", "node-v24.24.0-linux-x64/LICENSE"])],
@@ -492,7 +492,7 @@ def pack(rows, files, out):
             found = digest(path.read_bytes())
             sums.append(f"{found}  {path.name}\n")
             inventory.append({name: value for name, value in dict(
-                tool=row["tool"], version=row["version"], sha256=found, needs=row.get("needs"), report=row.get("report")).items() if value})
+                tool=row["tool"], version=row["version"], sha256=found, needs=row.get("needs"), report=row.get("report"), names=row.get("names")).items() if value})
             print(f"{path.stat().st_size >> 20:5} MiB  {path.name}", file=sys.stderr)
     (out / "tools.json").write_text(json.dumps({"format": 1, "platform": "linux/amd64", "tools": inventory}, indent=2) + "\n")
     (out / "tools.sha256").write_text("".join(sums))

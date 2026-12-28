@@ -341,8 +341,9 @@ func (self *Subprotocol) sendOutcome(reply *rpcReplyTarget, outcome *idempotency
 		self.sendRefusal(reply, &SubprotocolError{Code: protocol.ErrorCode_ERR_TOO_LARGE})
 		return
 	}
+	lane := self.replyLane(reply.destinationId, reply.transferKey)
 	for _, envelope := range envelopes {
-		if !self.sendReplyEnvelope(reply, envelope) {
+		if !self.sendReplyEnvelope(reply, lane, envelope) {
 			return
 		}
 	}
@@ -359,7 +360,7 @@ func (self *Subprotocol) sendRefusal(reply *rpcReplyTarget, refusal *Subprotocol
 		self.stats.replyFailedCount.Add(1)
 		return
 	}
-	self.sendReplyEnvelope(reply, &protocol.Envelope{
+	self.sendReplyEnvelope(reply, self.replyLane(reply.destinationId, reply.transferKey), &protocol.Envelope{
 		Version:   WireVersionMajor,
 		Type:      uint32(protocol.MessageType_ERROR),
 		RequestId: reply.requestId,
@@ -368,11 +369,11 @@ func (self *Subprotocol) sendRefusal(reply *rpcReplyTarget, refusal *Subprotocol
 	})
 }
 
-// Sends one envelope of an answer, waiting at most until the request's deadline, which a handler's
-// goroutine may: it holds up no one else. False when it was not sent.
-func (self *Subprotocol) sendReplyEnvelope(reply *rpcReplyTarget, envelope *protocol.Envelope) bool {
+// Sends one envelope of an answer on the answer's lane (replyLane), waiting at most until the request's deadline, which a
+// handler's goroutine may: it holds up no one else. False when it was not sent.
+func (self *Subprotocol) sendReplyEnvelope(reply *rpcReplyTarget, lane connect.TransferKey, envelope *protocol.Envelope) bool {
 	timeout := max(reply.deadline.Sub(self.clock.Now()), 0)
-	if err := self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, timeout, self.replyLane(reply.transferKey)); err != nil {
+	if err := self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, timeout, lane); err != nil {
 		self.stats.replyFailedCount.Add(1)
 		return false
 	}
