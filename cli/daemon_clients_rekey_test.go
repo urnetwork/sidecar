@@ -18,7 +18,7 @@ import (
 // repo's generation, its record is what --status reads, and no job starts once the network's clients closed.
 func TestDaemonRunsRekeyJobs(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
-	engines := enginenet.NewEngines(t, world.net, nil)
+	engines := enginenet.NewEngines(t, world.net, testUrHostedEnginesSettings())
 	network := world.networks[0]
 	networkId := network.NetworkId()
 	engines.OpenNetwork(networkId)
@@ -27,6 +27,8 @@ func TestDaemonRunsRekeyJobs(t *testing.T) {
 	if err := engines.Sync(world.ctx, networkId); err != nil {
 		t.Fatal(err)
 	}
+	// the device makes its owner's vault by itself once it stands, which moves the log under the repo's own calls
+	world.awaitVault(engines, running)
 	gkm, err := urDaemonGkmClient(running)
 	if err != nil {
 		t.Fatal(err)

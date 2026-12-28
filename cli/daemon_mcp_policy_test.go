@@ -52,7 +52,7 @@ func TestUrMcpChecksTheHostedNetworksStandingPolicy(t *testing.T) {
 	}))
 	// The personal starter otherwise grants every member every general repo.
 	network.SaveAclPolicy([]byte(`{"grants": []}`), nil)
-	engines := enginenet.NewEngines(t, world.net, nil)
+	engines := enginenet.NewEngines(t, world.net, testUrHostedEnginesSettings())
 	engines.OpenNetwork(network.NetworkId())
 	running := world.host(network, nil)
 	world.standing(running, network)
@@ -60,6 +60,8 @@ func TestUrMcpChecksTheHostedNetworksStandingPolicy(t *testing.T) {
 	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}
+	// the device makes its owner's vault by itself once it stands, which moves the log under the repo's own calls
+	world.awaitVault(engines, running)
 	gkm, err := urDaemonGkmClient(running)
 	if err != nil {
 		t.Fatal(err)
