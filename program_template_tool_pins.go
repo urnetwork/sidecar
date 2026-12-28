@@ -33,6 +33,9 @@ type templateTool struct {
 	Needs []string `json:"needs,omitempty"`
 	// The file under the checkout that the command writes its report to, "" where it prints it.
 	Report string `json:"report,omitempty"`
+	// The names under which a check has a command of this tool as a tool of its own, in the same version: "go fix" is a
+	// command of the pinned Go. Its pin is this tool's.
+	Names []string `json:"names,omitempty"`
 }
 
 // The tool and its version, as one name.
@@ -43,7 +46,7 @@ func (self *templateTool) file() string {
 	return strings.ReplaceAll(strings.ToLower(self.key()), " ", "-") + ".tar"
 }
 
-// The pinned tools by tool@version, each with what it needs.
+// The pinned tools by tool@version, each with what it needs, and under each of its Names too.
 type templateToolInventory struct {
 	tools map[string]*templateTool
 }
@@ -67,6 +70,15 @@ func readTemplateTools(raw []byte) (*templateToolInventory, error) {
 		}
 		files[tool.file()] = true
 		inventory.tools[tool.key()] = tool
+	}
+	for _, tool := range list.Tools {
+		for _, name := range tool.Names {
+			key := templateToolKey(name, tool.Version)
+			if name == "" || inventory.tools[key] != nil {
+				return nil, ErrProgramInvalid
+			}
+			inventory.tools[key] = tool
+		}
 	}
 	for _, tool := range list.Tools {
 		// one level: what a needed tool needs is named too

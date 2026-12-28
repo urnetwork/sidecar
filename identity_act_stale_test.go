@@ -625,3 +625,47 @@ func TestDevicesShowsAClosedBrowserAsStale(t *testing.T) {
 		t.Errorf("a browser that runs again is %s", device.State)
 	}
 }
+
+// A panic in the read of when the browsers last ran ends that read alone: not the process, and the list has it read again
+// once the last read is old enough.
+func TestAPanicInTheReadOfBrowsersEndsThatReadAlone(t *testing.T) {
+	world := newTestStaleWorld(t, true)
+	browser := world.admitWorker()
+	world.view.set(browser, true)
+	world.view.changeAt[1] = func() { panic("a fault of the view") }
+	changed := make(chan struct{}, 8)
+	t.Cleanup(world.sidecar.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventState {
+			changed <- struct{}{}
+		}
+	}))
+	reads := func() (began bool, underWay bool) {
+		world.sidecar.workerUses.stateLock.Lock()
+		defer world.sidecar.workerUses.stateLock.Unlock()
+		return !world.sidecar.workerUses.readAt.IsZero(), world.sidecar.workerUses.reads
+	}
+	if _, err := world.sidecar.Devices(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+		began, underWay := reads()
+		if !began {
+			t.Fatal("the list began no read")
+		}
+		if !underWay {
+			break
+		}
+		if deadline.Before(time.Now()) {
+			t.Fatal("the read that panicked counts as under way for good")
+		}
+	}
+	world.sidecar.clock.(*identityTestClock).advance(world.sidecar.settings.alarmSettings().WorkerUseReadInterval)
+	if _, err := world.sidecar.Devices(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the browsers' last use was not read again")
+	}
+}

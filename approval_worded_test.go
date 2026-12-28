@@ -83,7 +83,8 @@ func TestApprovalPageWorded(t *testing.T) {
 			SidecarActionGitPush, SidecarActionAssistantUse, SidecarActionGivenFolderChange, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
 			if device && (field.Name == "device_action.title" || field.Name == "device_action.target" || strings.HasPrefix(field.Name, "device_action.lines[")) {
-				// English around values, which TestApprovalLinesOfDeviceActions and TestApprovalLinesOfGitHosts find on the body's lines
+				// English around values, which TestApprovalLinesOfDeviceActions, TestApprovalLinesOfGitHosts and
+				// approval_lines_program_test.go find on the body's lines
 				continue
 			}
 			if field.Name == "uses" && field.Value == strconv.Itoa(int(page.Uses)) || testApprovalFieldMeant(page, field.Name) {

@@ -40,6 +40,8 @@ A template's checks run in the agents' container with tools that the release pin
 
 `template-tools/template_tools.py` holds the list of tools. `tools.lock` names every file of theirs, each package that a tool needs among them, by its publisher's address and SHA-256. `pack` makes the same tars from those files on any machine. Its `tools.json` and `tools.sha256` go to `programtemplates/` and to this folder in the same commit. `adapt.py` turns the answers of ten tools into the form that `program_template_read.go` reads. To move a version, change it in the list and in its template, then run `lock`, `fetch` and `pack`.
 
+A template names go fix, go mod tidy and go fuzz as tools of their own. Each is a command of the pinned Go, whose row in the list gives it these names, and has its pin.
+
 A tool that isn't pinned can't be installed, so a template says which pins are missing in a repository that needs one of these:
 
 | Not in the image | Why |
@@ -48,7 +50,6 @@ A tool that isn't pinned can't be installed, so a template says which pins are m
 | pytest and Hypothesis: the CI gate, the eval suite and the property tests for Python | they run by `uv run --locked`, which has to fetch the repository's own packages, and a check has no network |
 | rapid, proptest, PropertyBased, Kotest: the property tests for Go, Rust, Swift and Kotlin | libraries that the repository itself has to bring |
 | Gremlins, Cosmic Ray, cargo-mutants, StrykerJS: mutation testing | the first three commands lack an argument that their tool requires, and Stryker needs the repository's own test runner |
-| go fix, go mod tidy and go fuzz: dead code and property tests for Go | not pinned yet: each is a command of the pinned Go, and the release names it as a tool of its own |
 | Swift, SwiftLint and SwiftFormat, and Gradle, detekt, ktfmt and PIT: every template for Swift and Kotlin | not pinned yet |
 | deptry, cargo-semver-checks, Atheris, cargo-fuzz and Jazzer.js: dead code for Python and Rust, and fuzzing | not pinned yet |
 

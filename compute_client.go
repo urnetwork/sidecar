@@ -1039,8 +1039,8 @@ func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetR
 	if !again || args.ApprovalId != nil || !errors.Is(err, ErrApprovalExpired) {
 		return result, err
 	}
-	// the filed approval can no longer be spent, and the broker names no raise it was spent on: one whose answer never
-	// came would otherwise stand in the way of every later ask
+	// the filed approval can no longer be spent, and the broker did not say that it was, having taken no raise or being
+	// away: one whose answer never came would otherwise stand in the way of every later ask
 	stored, effect, err = self.BudgetRaiseAction(ctx, args)
 	if err != nil {
 		return nil, err
@@ -1068,7 +1068,9 @@ func (self *ComputeClient) authorizeBudgetRaise(ctx context.Context, args *Compu
 	// the gate's nil says the approval was spent; what the raise came to is its outcome
 	outcome := action.Outcome
 	if outcome != nil && !outcome.State.final() && errors.Is(outcome.Err, ErrApprovalExpired) {
-		// its use can no longer be presented, so asking again would never learn more: whoever asks anew asks the person
+		// its time is over, and the broker did not say that it took the raise: it took none, or can't be reached now, and a
+		// later ask that names the approval may still hear that it did. A use with no answer must not stand in the way of a
+		// new ask, so that one goes to the person, for the same amount and not for more where the raise stands already
 		return nil, outcome.Err
 	}
 	if outcome == nil || outcome.State != ApprovalOutcomeDone && outcome.State != ApprovalOutcomeNotDone {

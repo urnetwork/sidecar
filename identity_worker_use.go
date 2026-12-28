@@ -146,11 +146,14 @@ func (self *Sidecar) readWorkerUsesForList(pageIds []Id) {
 	before := stale()
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.alarmSettings().WorkerUseReadTimeout)
 	defer cancel()
-	_, err := self.readWorkerUses(ctx, pageIds)
-	func() {
-		self.workerUses.stateLock.Lock()
-		defer self.workerUses.stateLock.Unlock()
-		self.workerUses.reads = false
+	_, err := func() (map[Id]SidecarWorkerUse, error) {
+		// also where the view panics, or no later list would have it read again
+		defer func() {
+			self.workerUses.stateLock.Lock()
+			defer self.workerUses.stateLock.Unlock()
+			self.workerUses.reads = false
+		}()
+		return self.readWorkerUses(ctx, pageIds)
 	}()
 	if err != nil {
 		if self.log.V(1).Enabled() {

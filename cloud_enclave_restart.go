@@ -202,16 +202,19 @@ func (self *CloudWizard) endForStop(ctx context.Context, record *CloudStackRecor
 		// its own log would lie on the stopped disk; the reopening removes what stood
 		return err
 	}
-	return self.end(ctx, record)
+	_, err := self.end(ctx, record)
+	return err
 }
 
-// Ends the enclave's standing incarnations under the person's confirmed act, a revocation on its way included.
-func (self *CloudWizard) end(ctx context.Context, record *CloudStackRecord) error {
+// Ends the enclave's standing incarnations under the person's confirmed act. It answers whether a revocation is signed and
+// still on its way.
+func (self *CloudWizard) end(ctx context.Context, record *CloudStackRecord) (bool, error) {
 	self.recordEnclaveStop(ctx, record)
-	if err := self.retire(ctx, record, Id{}); err != nil && !errors.Is(err, ErrSidecarActPending) {
-		return err
+	err := self.retire(ctx, record, Id{})
+	if errors.Is(err, ErrSidecarActPending) {
+		return true, nil
 	}
-	return nil
+	return false, err
 }
 
 // The record of record's next incarnation, which boots on bootstrap and nonce: nothing of it asked or made yet, and the

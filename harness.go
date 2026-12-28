@@ -629,7 +629,8 @@ type Harness struct {
 	agents           map[Id]*harnessAgent
 	closed           bool
 	closeDone        chan struct{}
-	// the sessions that other devices took, followed until followCtx ends with the Harness (harness_session_moved.go)
+	// the sessions that other devices took, followed until followCtx ends with the Harness (harness_session_moved.go), and
+	// the open questions whether a program keeps its approved plan (program_kept_work.go)
 	followCtx    context.Context
 	followCancel context.CancelFunc
 	followers    sync.WaitGroup

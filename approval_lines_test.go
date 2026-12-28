@@ -331,7 +331,8 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 			}
 			lines[line.Name] = line
 		}
-		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions)
+		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions,
+		// TestApprovalLinesOfGitHosts, and approval_lines_program_test.go)
 		device := render.Whole() && slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview,
 			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionAssistantUse, SidecarActionGivenFolderChange, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
@@ -993,7 +994,8 @@ func TestApprovalLineReasons(t *testing.T) {
 }
 
 // A device's own action by the values of the body this device read back, in the place of its English lines: a failed
-// review with the findings of several, and a task for an attached session. One that does not read keeps the lines.
+// review with the findings of several, an assistant from outside, a change in a given folder, and a task for an attached
+// session. One that does not read keeps the lines.
 func TestApprovalLinesOfDeviceActions(t *testing.T) {
 	world := newTestApprovalWorld(t)
 	original := world.mailAction("recipient@example.com")
@@ -1026,6 +1028,36 @@ func TestApprovalLinesOfDeviceActions(t *testing.T) {
 		ends := slices.DeleteFunc(render.pageLines(), func(line *ApprovalLine) bool { return line.Id != ApprovalLineAnswerBy })
 		if len(ends) != 1 || ends[0].Values[0].Number != count {
 			t.Errorf("a request that ends %s after its review: %d ends", offset, len(ends))
+		}
+	}
+
+	// what the person holds the assistant's page against, before it is let in: who it says it is, where it returns to, the
+	// code, and what it may do for how long
+	address := "https://" + assistantHostPrefix + strings.Repeat("a", assistantHostHashCharCount) + ".net.example/mcp"
+	assistant := func(reads string, changes string) []string {
+		return []string{"assistant outside | content Claude", "assistant_site outside | content claude.ai", "assistant_code | content 123456",
+			"assistant_reads" + reads, "assistant_changes | word " + changes, "assistant_days | count 30", "assistant_address | content " + address}
+	}
+	for name, each := range map[string]struct {
+		stored *StoredCanonicalAction
+		want   []string
+	}{
+		"an assistant that changes things": {stored: testApprovalAssistantUse(t, true, AssistantAreas...),
+			want: assistant(" | word assistant_files | word assistant_mail | word assistant_sessions | word assistant_network", "assistant_also_changes")},
+		"an assistant that only reads": {stored: testApprovalAssistantUse(t, false, AssistantAreaMail),
+			want: assistant(" | word assistant_mail", "assistant_reads_only")},
+		"a file replaced in a given folder": {stored: testGivenFolderAction(t, false),
+			want: []string{"folder | content Taxes (iCloud Drive)", "file outside | content 2026/summary.txt", "file_size | size 4", "was | size 3",
+				"(file.new_sha256) support | code " + testGivenFolderHash("new!"), "(file.old_sha256) support | code " + testGivenFolderHash("old"),
+				"(folder.id) support | code " + Id{7}.String()}},
+		"a file deleted in a given folder": {stored: testGivenFolderAction(t, true),
+			want: []string{"folder | content Taxes (iCloud Drive)", "file outside | content 2026/summary.txt", "file_size | size 3",
+				"(file.old_sha256) support | code " + testGivenFolderHash("old"), "(folder.id) support | code " + Id{7}.String()}},
+	} {
+		device := each.stored.Action.GetDeviceAction()
+		each.want = append([]string{"tool support | content " + device.GetTool(), "content_hash support | code " + hex.EncodeToString(device.GetBodySha256())}, each.want...)
+		if got := testApprovalLinesOfCompute(t, each.stored); !slices.Equal(got, each.want) {
+			t.Errorf("%s:\n%s", name, strings.Join(got, "\n"))
 		}
 	}
 

@@ -380,6 +380,15 @@ stopped: true
 	}
 }
 
+// How many files one compiled program leaves in its folder: none where nothing may be compiled, as on a Mac (owner
+// decision 1252), and where each file is interpreted.
+func testCompiledCount() int {
+	if canCompile() {
+		return 1
+	}
+	return 0
+}
+
 // What was compiled is kept for the next start of the app, in a folder of its owner's alone, and goes after a while.
 func TestCompiledFilesAreKeptForAWhile(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "compiled")
@@ -413,7 +422,7 @@ func TestCompiledFilesAreKeptForAWhile(t *testing.T) {
 	if info, err := os.Stat(directory); err != nil || info.Mode().Perm()&0o077 != 0 {
 		t.Errorf("the folder is %v, %v", info.Mode(), err)
 	}
-	if err := open(nil).Close(t.Context()); err != nil || keptCount() == 0 {
+	if err := open(nil).Close(t.Context()); err != nil || canCompile() != (0 < keptCount()) {
 		t.Errorf("%d compiled files are left for the next start, %v", keptCount(), err)
 	}
 	settings := DefaultSettings()
@@ -506,7 +515,7 @@ func TestTheDesktopEngineFollowsTheNetwork(t *testing.T) {
 		if end, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); err != nil || end.Reason == sidecar.GoAppEndRefused {
 			t.Fatalf("in network %s: %+v, %v", id, end, err)
 		}
-		if keptCount(id) != 1 {
+		if keptCount(id) != testCompiledCount() {
 			t.Errorf("network %s keeps %d compiled files", id, keptCount(id))
 		}
 	}
@@ -535,7 +544,7 @@ func TestTheDesktopEngineFollowsTheNetwork(t *testing.T) {
 		t.Error(err)
 	}
 	// wazero writes into the closed cache where the compile is still out, which ends the process
-	if keptCount(*networkId) != 1 {
+	if keptCount(*networkId) != testCompiledCount() {
 		t.Fatal("the engine closed while a file was being compiled")
 	}
 	if _, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); !errors.Is(err, sidecar.ErrGoAppUnavailable) {
@@ -544,7 +553,8 @@ func TestTheDesktopEngineFollowsTheNetwork(t *testing.T) {
 }
 
 // Where nothing may be compiled, as in ur on a Mac, a file is interpreted: it ends as it does compiled, a loop without an
-// end too, and the core hears once that it computes for long. Compiled, it never hears that.
+// end too, and the core hears once that it computes for long. Compiled, it never hears that. A computer that lets nothing
+// be compiled interprets whatever the settings say.
 func TestAFileIsInterpreted(t *testing.T) {
 	for _, interpret := range []bool{true, false} {
 		settings := DefaultSettings()
@@ -572,7 +582,7 @@ func TestAFileIsInterpreted(t *testing.T) {
 		if err != nil || end.Reason != sidecar.GoAppEndStopped {
 			t.Errorf("a loop without an end, interpreted %v: %+v, %v", interpret, end, err)
 		}
-		if got := slowCount.Load(); interpret && got != 1 || !interpret && got != 0 {
+		if got, interprets := slowCount.Load(), interpret || !canCompile(); interprets && got != 1 || !interprets && got != 0 {
 			t.Errorf("interpreted %v: %d times slow", interpret, got)
 		}
 		cancel()
