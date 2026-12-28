@@ -202,7 +202,9 @@ func TestDroppedVersionReadersOfAPushInParts(t *testing.T) {
 	world.checkDroppedVersionReaders(early, 2, "beta")
 }
 
-// Zeros evs sends for a version no DROP took refuse the record, whatever else the ref dropped.
+// Zeros evs sends for a version no DROP took are never taken for the version, whatever else the ref dropped. A mirror
+// names the push's record missing, holds neither the record nor its version, and asks again at the next sync (§11.13's
+// durability rows); each other reader refuses it.
 func TestZerosNoDropTookAreRefused(t *testing.T) {
 	world := newDropIndexClientWorld(t)
 	preview := world.historyAndPreview()
@@ -214,8 +216,31 @@ func TestZerosNoDropTookAreRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mirror.Sync(world.ctx); !errors.Is(err, sidecar.ErrEvsEntryRefused) {
-		t.Errorf("a mirror took zeros no DROP covers: %v", err)
+	recordKey := sidecar.EvsMirrorRecordKey(pushId, 0)
+	recordName, err := recordKey.Name()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, what := range []string{"the first sync", "the next sync"} {
+		zeroedCount := zeroing.zeroedCount
+		synced, err := mirror.Sync(world.ctx)
+		if err != nil || synced.MissingCount != 1 {
+			t.Fatalf("%s over zeros no DROP covers: %+v, %v", what, synced, err)
+		}
+		if zeroing.zeroedCount == zeroedCount {
+			t.Errorf("%s did not ask for the record", what)
+		}
+		if held, err := mirror.Store().Has(recordKey); err != nil || held {
+			t.Errorf("%s: a mirror holds a record of zeros no DROP covers: %t, %v", what, held, err)
+		}
+		coverage, err := mirror.Coverage(world.ctx)
+		if err != nil || coverage.Full || len(coverage.Missing) != 1 || coverage.Missing[0].Name != recordName {
+			t.Fatalf("%s: coverage %+v, %v", what, coverage, err)
+		}
+		missing := coverage.Missing[0]
+		if ref, ok, err := mirror.Store().Ref(missing.RefId); err != nil || !ok || ref.Version != missing.Version-1 {
+			t.Errorf("%s: the ref at %+v with version %d missing, %v", what, ref, missing.Version, err)
+		}
 	}
 	if _, err := client.Repo(world.repoId).StorageStatus(world.ctx, nil); !errors.Is(err, sidecar.ErrEvsEntryRefused) {
 		t.Errorf("a storage status took zeros no DROP covers: %v", err)

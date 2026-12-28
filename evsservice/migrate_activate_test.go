@@ -565,7 +565,8 @@ func TestMigrateActivationKeepsTheFormItWasProvedOver(t *testing.T) {
 	}
 	put(2, activated)
 	path := world.activationPath(world.activationDigest())
-	for _, method := range []string{http.MethodPost, http.MethodPost, http.MethodGet} {
+	// the copy opens as what its own device filed of it before the merge's entry (decision 1439)
+	for _, method := range []string{http.MethodPut, http.MethodPost, http.MethodPost, http.MethodGet} {
 		if response := world.call(world.token, method, path, nil); response.Code != http.StatusOK {
 			t.Fatalf("%s of an activation over the second form: %d %s", method, response.Code, refusalOf(t, response).GetCode())
 		}

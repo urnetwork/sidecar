@@ -473,8 +473,9 @@ func TestMovedDroppedVersionsReadAsDroppedWithoutTheirTable(t *testing.T) {
 	}
 }
 
-// A version that came without its content, and whose DROP the store's own table calls void, is answered 503: never as a
-// version, which no reader could check, and never as dropped.
+// A version that came without its content, and whose DROP the store's own table calls void, reads as content that may
+// still come, and as lost once re-seeding is off (decision 1612): never as a version, which no reader could check, and
+// never as dropped.
 func TestMovedDroppedVersionsAreNotServedWithoutTheirDrop(t *testing.T) {
 	world := newDropIndexClientWorld(t)
 	preview := world.historyAndPreview()
@@ -506,16 +507,21 @@ func TestMovedDroppedVersionsAreNotServedWithoutTheirDrop(t *testing.T) {
 		t.Fatal(err)
 	}
 	next.clock.Advance(DefaultDropSettings().TableCacheTtl)
-	for version := uint64(1); version <= 3; version += 1 {
-		var content bytes.Buffer
-		_, err := next.repo.ReadVersion(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: version}, &content)
-		var refused *sidecar.EvsError
-		if !errors.As(err, &refused) || refused.Status != http.StatusServiceUnavailable || content.Len() != 0 {
-			t.Errorf("version %d reads %d bytes: %v", version, content.Len(), err)
+	check := func(repo *sidecar.EvsRepo, want error, others ...error) {
+		t.Helper()
+		for version := uint64(1); version <= 3; version += 1 {
+			var content bytes.Buffer
+			_, err := repo.ReadVersion(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: version}, &content)
+			if !errors.Is(err, want) || content.Len() != 0 || slices.ContainsFunc(others, func(other error) bool { return errors.Is(err, other) }) {
+				t.Errorf("version %d reads %d bytes: %v, want %v", version, content.Len(), err, want)
+			}
+		}
+		var kept bytes.Buffer
+		if _, err := repo.ReadHead(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt"}, &kept); err != nil || kept.Len() == 0 {
+			t.Errorf("the head reads %d bytes: %v", kept.Len(), err)
 		}
 	}
-	var kept bytes.Buffer
-	if _, err := next.repo.ReadHead(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt"}, &kept); err != nil || kept.Len() == 0 {
-		t.Errorf("the head reads %d bytes: %v", kept.Len(), err)
-	}
+	check(next.repo, sidecar.ErrEvsContentProvisional, sidecar.ErrEvsContentLost, sidecar.ErrEvsDropped)
+	next.endReseeding()
+	check(next.secondDevice(t).Repo(next.repoId), sidecar.ErrEvsContentLost, sidecar.ErrEvsContentProvisional, sidecar.ErrEvsDropped)
 }

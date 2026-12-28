@@ -54,6 +54,9 @@ func TestShredNamesEveryKeyFamily(t *testing.T) {
 		batchKeyPrefix: "holds many repos' records, and goes whole within 26 h of its minute",
 		slotKeyPrefix:  "step 2",
 		dropsKeyPrefix: "step 5, by its one key",
+		// a hold's folder of what the shred set aside (held.go; owner decision 1284)
+		heldKeyPrefix:     "the pass that finds no hold over the repo takes the folder",
+		heldRecordKeyPart: "names an object within a hold's folder, and goes with it",
 	}
 	for _, family := range append(append([]string{}, evsShredMetadataFamilies...), evsShredSegmentFamilies...) {
 		handled[family] = "step 5"
@@ -79,7 +82,7 @@ func TestShredNamesEveryKeyFamily(t *testing.T) {
 		}
 	}
 	// the search sees what it is meant to
-	for _, family := range []string{headKeyPrefix, segmentKeyPrefix, reseedImportKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix} {
+	for _, family := range []string{headKeyPrefix, segmentKeyPrefix, reseedImportKeyPrefix, heldKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix} {
 		if !found[family] {
 			t.Errorf("the source shows no constant of %q", family)
 		}

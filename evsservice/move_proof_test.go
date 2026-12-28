@@ -128,9 +128,8 @@ func (self *migrateFixture) freesQueued() int {
 // a completion that calls the other store hosted. A proof in runs goes on from where it stood, and only its end is whole.
 func TestMoveIsCompleteOnlyOnceItsMoverHasProvenEveryRow(t *testing.T) {
 	fixture := newMigrateFixture(t)
-	first := fixture.plan()
-	fixture.create(first, "a")
-	fixture.requireCommitted(fixture.push(first), 1)
+	// a small file's content lies in its push's record, which has no row: the slot is the row beside the ref's
+	fixture.commitWithSlot("a", 1, "a")
 	repoId, migrationId := fixture.check.repoId, fixture.migrationId
 	rows := fixture.proofRows()
 	if len(rows) < 2 || !strings.HasPrefix(rows[0].key, sidecar.EvsMoveProofHeadPrefix) {

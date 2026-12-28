@@ -1123,6 +1123,25 @@ func TestReseedTakesADeletedReposSegmentsFromItsAdmin(t *testing.T) {
 	}
 }
 
+// A history that is sent back names the segments it had, so its device can't seal one anew: while re-seeding is on evs
+// answers an admin's upload of a segment that it holds at any age, which another device brought before or a full copy of
+// the lost store has. A writer's is stale as ever, and so is the admin's once re-seeding is off.
+func TestReseedTakesASegmentAgainDaysLater(t *testing.T) {
+	fixture := newUploadFixture(t)
+	fixture.setReseed(true)
+	segment := testSegment(fixture.repoId, 4096, 8)
+	segmentId := sha256.Sum256(segment)
+	first := fixture.receipt(fixture.upload(fixture.admin, "admin", segment, segmentId, false))
+	fixture.clock.Advance(24 * time.Hour)
+	again := fixture.receipt(fixture.upload(fixture.admin, "admin", segment, segmentId, false))
+	if again.GetUploadMs() != first.GetUploadMs() {
+		t.Fatalf("a held segment's upload_ms is %d, first %d", again.GetUploadMs(), first.GetUploadMs())
+	}
+	requireRefusal(t, fixture.upload(fixture.writer, "rw", segment, segmentId, false), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)
+	fixture.setReseed(false)
+	requireRefusal(t, fixture.upload(fixture.admin, "admin", segment, segmentId, false), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)
+}
+
 // A restored repo is live again: its re-seed leaves repo/ active.
 func TestReseedOfARestoredRepoLeavesItActive(t *testing.T) {
 	fixture := newReseedFixture(t)

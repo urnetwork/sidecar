@@ -157,6 +157,16 @@ func TestSweepUnderOnKeepsAListTheSampleFindsRetained(t *testing.T) {
 	fixture := newPushFixture(t, nil)
 	fixture.checkFormat2Pushes()
 	firstId, secondId := fixture.versionlessTwice()
+	segments, err := fixture.host.ServiceHost().Blobs.SegmentCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the pushes only bring receipts: the uploads that those are of
+	for _, id := range [][32]byte{firstId, secondId} {
+		if _, err := segments.PutIfNoneMatch(fixture.ctx, SegmentKey(fixture.check.repoId, id), make([]byte, 4096), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	check, lines := fixture.observeCheck()
 	sweep, err := NewSweep(fixture.host.ServiceHost(), &SweepDeps{
 		Format2: &testFormat2Gate{purge: sidecar.Format2On}, EvsSettings: fixture.settings, Observe: check,
@@ -174,11 +184,7 @@ func TestSweepUnderOnKeepsAListTheSampleFindsRetained(t *testing.T) {
 	}
 	stored := func(id [32]byte) bool {
 		t.Helper()
-		cluster, err := fixture.host.ServiceHost().Blobs.SegmentCluster()
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = cluster.Head(fixture.ctx, SegmentKey(fixture.check.repoId, id))
+		_, err := segments.Head(fixture.ctx, SegmentKey(fixture.check.repoId, id))
 		if err != nil && !errors.Is(err, sidecar.ErrBlobNotFound) {
 			t.Fatal(err)
 		}
