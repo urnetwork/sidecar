@@ -512,6 +512,8 @@ type evsMirrorRun struct {
 	missing *evsMirrorMissingSet
 	// a move's copy: the DROPs of the log it copies (evs_reseed_dropped.go)
 	replayDrops *evsReplayDrops
+	// a move's copy: the staged segments of what it copied (evs_migration_staged.go)
+	replayStaged *evsMigrationStaged
 	// slot ids, hex, an ERASE emptied, and those it named that are to be read from evs
 	erasedSlotIds  map[string]bool
 	staleSlotIds   map[string]bool

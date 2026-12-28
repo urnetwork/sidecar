@@ -4008,10 +4008,12 @@ verify    the destination checks every object as a re-seed does, statements by s
           the repo is freed), and a versionless path's segment or slot that no version names any more, since each
           store lets go of it by itself (11.13's purge row) and one of the two may hold it alone for a while; a merge
           is compared in both directions, and there a small segment that the destination holds as an upload while the
-          source still keeps it staged in its push's record (11.7's staged row) is no difference either; only once
-          every object of a repo verifies does the destination activate it and the source move it to moved and free it
-          (11.12's Migration); a mismatch stops that repo, naming the object, and leaves the source untouched; nothing
-          a person skipped is freed
+          source still keeps it staged in its push's record (11.7's staged row) is no difference either; since no list
+          of the source's shows what it keeps staged, a merge, an upgrade and the storage's way home each look for every
+          such segment that a standing version names in the destination's list, and one that is missing there is a
+          mismatch; only once every object of a repo verifies does the destination activate it and the source move it
+          to moved and free it (11.12's Migration); a mismatch stops that repo, naming the object, and leaves the source
+          untouched; nothing a person skipped is freed
 proof     where the destination pulls, the source frees nothing on its word: POST /evs/v1/repos/<id>/move/proof
           {migration_id, after, through, object_count, sha256, unnamed} says, for a run of the repo's keys, about 256
           MiB of hashed objects, what the mover read back from the destination's own disk: a count and a digest over

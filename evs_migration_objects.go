@@ -36,7 +36,11 @@ func (self *EvsMirror) copyMigrationRef(ctx context.Context, log *evsMigrationLo
 		}
 	}
 	head := &EvsVerifiedHead{RepoId: self.repoId, RefId: log.refId, Version: ref.Version}
-	run := &evsMirrorRun{mirror: self, result: result}
+	staged, err := openEvsMigrationStaged(self.store.store)
+	if err != nil {
+		return err
+	}
+	run := &evsMirrorRun{mirror: self, result: result, replayStaged: staged}
 	if self.client.format2Reader() != nil {
 		// also for a ref that is copied already, whose rows an earlier program may not have written
 		if err := run.indexMigrationRecords(ctx, log, head); err != nil {
@@ -340,8 +344,12 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 	for _, object := range checked.NewObjects {
 		switch object.Kind {
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT, protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT:
+			isStaged := object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT
 			if checked.stagedWithin(object.Id) != nil {
 				// the checked record holds its staged content
+				if err := self.replayStaged.note(object.Id); err != nil {
+					return err
+				}
 				continue
 			}
 			// an upload, or a staged segment of a record evacuated, re-seeded or moved here before, or of a push in parts
@@ -351,6 +359,11 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 				return err
 			}
 			if found {
+				if isStaged {
+					if err := self.replayStaged.note(object.Id); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 			replaced := false

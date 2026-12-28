@@ -14,6 +14,9 @@
 // destination lacks that the move's mirror, caught up to the source's heads once more, holds neither as an object nor
 // staged in a push's record.
 //
+// What the source still keeps staged in a push's record is in no list of its own. The mirror noted each such segment, and
+// the destination has to hold every one that was not replaced (storage_migrate_staged.go).
+//
 // A merge's copy is held to its source in both directions, since what was erased at the source has to be gone there too.
 // Two differences are none:
 //
@@ -82,7 +85,14 @@ func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string
 	if err != nil {
 		return "", err
 	}
-	caught := false
+	// a mirror that lost what it held must not pass for one whose source names nothing
+	synced, err := mirror.syncMigration(ctx)
+	if err != nil {
+		return "", err
+	}
+	if 0 < synced.MissingCount {
+		return "", fmt.Errorf("%w: the source did not serve %d objects its pushes name", ErrStorageMigrateCopy, synced.MissingCount)
+	}
 	var extra func(object *protocol.EvsListedObject) (bool, error)
 	if self.mergeAccess != nil {
 		extra = func(object *protocol.EvsListedObject) (bool, error) {
@@ -98,24 +108,18 @@ func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string
 			return mirror.store.migrationReplaced(key)
 		}
 	}
-	return storageMigrateCompare(ctx, self.source, self.destination, repoId, self.mergeAccess != nil, extra, func(key string) (bool, error) {
+	return storageMigrateCompare(ctx, self.source, self.destination, repoId, self.stagedCheck(mirror), self.mergeAccess != nil, extra, func(key string) (bool, error) {
 		object, err := ParseEvsMirrorName(key)
 		if err != nil || object.Family != EvsMirrorSegments && object.Family != EvsMirrorMapParts && object.Family != EvsMirrorSlots {
 			return false, nil
 		}
-		if !caught {
-			// a mirror that lost what it held must not pass for one whose source names nothing
-			synced, err := mirror.syncMigration(ctx)
-			if err != nil {
-				return false, err
-			}
-			if 0 < synced.MissingCount {
-				return false, fmt.Errorf("%w: the source did not serve %d objects its pushes name", ErrStorageMigrateCopy, synced.MissingCount)
-			}
-			caught = true
-		}
 		return mirror.store.migrationMayLack(object)
 	}, func(*protocol.EvsListedObject) error { return nil })
+}
+
+// The check of what the source holds staged and lists nowhere.
+func (self *storageMigrationRun) stagedCheck(mirror *EvsMirror) *storageStagedCheck {
+	return &storageStagedCheck{store: mirror.store, chunkCount: self.engine.settings.StagedChunkCount}
 }
 
 // Whether a copy may lack the object under key, which the source lists. The mirror holds what the versions name, as an object
@@ -143,8 +147,9 @@ func (self *EvsMirrorStore) migrationHolds(key EvsMirrorKey) (bool, error) {
 // destination admin files a new boundary for each copied ref, which replaces its old source reseed marker. extra gets each
 // object that only the destination lists, where it is given, and says for a merge whether that is no difference (the file
 // header's rows). unnamed says whether no version of the source names an object that the destination lacks, or none does any
-// more; matched gets each object that both hold, as the destination listed it.
-func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, merge bool, extra func(object *protocol.EvsListedObject) (bool, error), unnamed func(key string) (bool, error), matched func(object *protocol.EvsListedObject) error) (string, error) {
+// more; matched gets each object that both hold, as the destination listed it. staged says which segments the destination
+// has to hold though the source lists none of them.
+func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, staged *storageStagedCheck, merge bool, extra func(object *protocol.EvsListedObject) (bool, error), unnamed func(key string) (bool, error), matched func(object *protocol.EvsListedObject) error) (string, error) {
 	// the destination's list streams beside the source's: a goroutine walks it, handing each object over one at a time
 	type listed struct {
 		object *protocol.EvsListedObject
@@ -184,6 +189,7 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 			return item.err
 		default:
 			held = item.object
+			return staged.see(held)
 		}
 		return nil
 	}
@@ -228,19 +234,24 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 	if err != nil && !errors.Is(err, errStorageMigrateStop) {
 		return "", err
 	}
-	for mismatch == "" && extra != nil && !ended {
-		passed, err := extra(held)
-		if err != nil {
-			return "", err
-		}
-		if merge && !passed {
-			return held.GetKey(), nil
+	for mismatch == "" && !ended {
+		if extra != nil {
+			passed, err := extra(held)
+			if err != nil {
+				return "", err
+			}
+			if merge && !passed {
+				return held.GetKey(), nil
+			}
 		}
 		if err := next(); err != nil {
 			return "", err
 		}
 	}
-	return mismatch, nil
+	if mismatch != "" {
+		return mismatch, nil
+	}
+	return staged.missing(ctx, destination, repoId)
 }
 
 var errStorageMigrateStop = errors.New("storage: the walk stopped")
