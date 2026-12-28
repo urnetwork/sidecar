@@ -18,12 +18,9 @@ func RgLocal(ctx context.Context, in *RgArgs, ask RgSparseAsk) (*RgResult, error
 	if in == nil {
 		return nil, ErrSearchRequest
 	}
-	args, _, err := rgParseOperandArgs(in.Args, defaultRgArgsSettings(), true)
-	if err == nil && args != nil {
-		for _, name := range args.Paths {
-			if strings.HasPrefix(name, "ur://") {
-				return nil, nil
-			}
+	for _, name := range rgLocalPaths(in) {
+		if strings.HasPrefix(name, "ur://") {
+			return nil, nil
 		}
 	}
 	root, err := os.OpenRoot(".")
@@ -39,4 +36,19 @@ func RgLocal(ctx context.Context, in *RgArgs, ask RgSparseAsk) (*RgResult, error
 	workspace := &harnessWorkspace{root: root, capByteCount: settings.WorkspaceDesktopByteCount}
 	tool := &harnessRgTool{local: workspace, host: &rgSparseTerminalHost{dir: dir, ask: ask}, settings: settings, search: defaultHarnessRgSettings(), apart: true}
 	return tool.searchArgs(ctx, in)
+}
+
+// The paths an argv names, by the front end it is for. None for an argv
+// that doesn't parse, whose error the search itself reports.
+func rgLocalPaths(in *RgArgs) []string {
+	if in.Grep {
+		if args, err := rgParseGnuArgs(in.Args, defaultRgArgsSettings()); err == nil && args != nil {
+			return args.Paths
+		}
+		return nil
+	}
+	if args, _, err := rgParseOperandArgs(in.Args, defaultRgArgsSettings(), true); err == nil && args != nil {
+		return args.Paths
+	}
+	return nil
 }

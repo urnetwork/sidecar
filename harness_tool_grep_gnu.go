@@ -44,7 +44,7 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 	if settings.OutputByteCount <= harnessGnuGrepFooterBytes {
 		return nil, errHarnessDesignTooLarge
 	}
-	output := &harnessRgOutput{remaining: settings.OutputByteCount - harnessGnuGrepFooterBytes}
+	output := &harnessRgOutput{remaining: settings.OutputByteCount - harnessGnuGrepFooterBytes, apart: self.apart}
 	args, err := rgParseGnuArgs(argv, limits)
 	if err != nil {
 		return harnessGnuGrepFailure(ctx, output, err)
@@ -74,6 +74,9 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 			}
 		}
 	}
+	if self.access != nil && access == nil && 0 < len(args.Paths) {
+		return nil, errHarnessDesignNotAllowed
+	}
 	readRemaining := search.readByteCount
 	if requested := args.MaxReadByteCount; requested != 0 {
 		if requested > math.MaxInt64 || (requested-1)/4 >= uint64(search.readByteCount) {
@@ -81,11 +84,14 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 		}
 		readRemaining = int64(requested)
 	}
-	workspace, err := harnessCallWorkspace(ctx)
+	workspace, err := self.callWorkspace(ctx)
 	if err != nil {
 		return nil, err
 	}
-	fileLimit := min(settings.GrepFileByteCount, workspace.CapByteCount())
+	fileLimit := settings.GrepFileByteCount
+	if workspace != nil {
+		fileLimit = min(fileLimit, workspace.CapByteCount())
+	}
 	patternArgs := *args
 	if access != nil {
 		// The shared resolver accepts local pattern files. The plan holds the
@@ -103,14 +109,16 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 			}
 		}
 	}
-	patterns, err := harnessResolveGrepPatterns(ctx, &patternArgs, search.walk, gnu, fileLimit, &readRemaining)
+	patterns, err := harnessResolveGrepPatterns(ctx, self.callWorkspace, &patternArgs, search.walk, gnu, fileLimit, &readRemaining)
 	if err != nil {
 		if errors.Is(err, errHarnessGrepAggregateReadLimit) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if err := workspace.usable(); err != nil {
-				return nil, err
+			if workspace != nil {
+				if err := workspace.usable(); err != nil {
+					return nil, err
+				}
 			}
 			output.stop = harnessRgReadLimit
 			return harnessGnuGrepResult(output, 1, args.Quiet), nil
@@ -186,11 +194,20 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 	}
 	result := harnessGnuGrepResult(output, printer.exitCode(output.failed), args.Quiet)
 	if access != nil {
-		if err := self.withheld(ctx, access, result.Text, output); err != nil {
+		if err := self.withheld(ctx, access, result.Text+result.diagnostics, output); err != nil {
 			return nil, err
 		}
 	}
 	return result, nil
+}
+
+// The files beside the ur:// ones: a terminal's directory, or the run's workspace. An external caller has none, since
+// it may name only ur:// paths.
+func (self *harnessRgTool) callWorkspace(ctx context.Context) (*harnessWorkspace, error) {
+	if self.local != nil || self.access != nil {
+		return self.local, nil
+	}
+	return harnessCallWorkspace(ctx)
 }
 
 // Keeps invocation errors distinct from context and workspace revocation, which withhold the result.
@@ -477,24 +494,38 @@ func harnessGnuGrepWalkIssue(output *harnessRgOutput, noMessages bool, issue rgW
 	return output.diagnostic(true, "grep: ", issue.Path, ": ", message, "\n")
 }
 
-// Delivers GNU stdout, then diagnostics and the Harness's bounded result trailer.
+// Delivers GNU stdout, then diagnostics and the Harness's bounded result trailer. A terminal's
+// diagnostics are answered apart, as rg's are.
 func harnessGnuGrepResult(output *harnessRgOutput, status int, quiet bool) *HarnessToolResult {
-	text := append(output.stdout, output.stderr...)
+	fenced := func(foreign string) string {
+		if foreign == "" {
+			return ""
+		}
+		return HarnessUntrustedText("evs", foreign) + "\n"
+	}
 	foreign := string(output.untrusted.stdout) + string(output.untrusted.stderr)
-	if foreign != "" {
-		text = append(text, HarnessUntrustedText("evs", foreign)+"\n"...)
+	text, diagnostics := string(output.stdout)+string(output.stderr)+fenced(foreign), ""
+	if output.apart {
+		text = string(output.stdout) + fenced(string(output.untrusted.stdout))
+		diagnostics = string(output.stderr) + fenced(string(output.untrusted.stderr))
 	}
 	if output.stop != "" {
-		text = append(text, harnessGnuGrepStopPrefix+output.stop+harnessRgStopSuffix...)
+		text += harnessGnuGrepStopPrefix + output.stop + harnessRgStopSuffix
 	}
-	if quiet && status == 0 {
-		text = append(text, harnessGnuGrepQuietSuccess...)
+	matched := quiet && status == 0
+	if matched && !output.apart {
+		text += harnessGnuGrepQuietSuccess
 	}
-	result := harnessRgResult(string(text), status, output.stop)
+	result := harnessRgResult(text, status, output.stop)
+	if matched && output.apart {
+		// says in its details that the text's last line is the status and no match
+		result = harnessRgQuietResult(text, output.stop)
+	}
+	result.diagnostics = diagnostics
 	if foreign != "" {
 		result.Trust = HarnessToolUntrusted
 	}
-	if status == 1 && output.failed {
+	if status == 1 && output.failed && !output.apart {
 		result.Text = strings.TrimSuffix(result.Text, harnessRgNoMatch) + "exit 1\n"
 	}
 	return result
