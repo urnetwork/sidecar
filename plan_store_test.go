@@ -158,7 +158,13 @@ func TestPlanLoginStaysWithItsPersonsDevice(t *testing.T) {
 	if _, err := enclave.plans.Save(ctx, testPlanGrokSave("renewal-canary-enclave", "access-canary-enclave", testPlanHostIdLaptop)); !errors.Is(err, ErrPlanEnclave) {
 		t.Errorf("an enclave signs in: %v", err)
 	}
-	desktop.requireSealed(t, "renewal-canary-own", "access-canary-own", testPlanHostIdDesktop)
+	desktop.requireSealed(t, "renewal-canary-own", "access-canary-own")
+	// the host id opens no account and has the state's own seal alone, on this device and nowhere else
+	for _, content := range world.everything() {
+		if bytes.Contains(content, []byte(testPlanHostIdDesktop)) {
+			t.Error("a repo holds the device's host id")
+		}
+	}
 	opened, err := desktop.plans.Open(ctx, PlanIdChatGpt)
 	if err != nil {
 		t.Fatal(err)
