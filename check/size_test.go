@@ -187,6 +187,18 @@ func (self *repository) measureSizeProbe(t testing.TB, leg *buildLeg, environmen
 // Builds that program and answers where it is.
 func (self *repository) buildSizeProbe(t testing.TB, leg *buildLeg, environment []string, linkerFlags string, packages []sizeProbePackage) string {
 	t.Helper()
+	directory, overlayPath, arguments := self.writeSizeProbe(t, leg, linkerFlags, packages)
+	binaryPath := filepath.Join(filepath.Dir(overlayPath), "probe")
+	if _, err := runGo(directory, environment, append([]string{"build", "-overlay=" + overlayPath, "-o", binaryPath}, arguments...)...); err != nil {
+		t.Fatal(err)
+	}
+	return binaryPath
+}
+
+// Writes that program into an overlay of the leg's module, and answers the directory to build it in, the overlay and the
+// rest of go build's arguments.
+func (self *repository) writeSizeProbe(t testing.TB, leg *buildLeg, linkerFlags string, packages []sizeProbePackage) (directory string, overlayPath string, arguments []string) {
+	t.Helper()
 	directory, err := self.legDirectory(leg)
 	if err != nil {
 		t.Fatal(err)
@@ -200,19 +212,14 @@ func (self *repository) buildSizeProbe(t testing.TB, leg *buildLeg, environment 
 	if err := os.WriteFile(probePath, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	overlayPath := writeOverlay(t, probeDirectory, filepath.Join(directory, "checksizeprobe", "main.go"), probePath)
-	binaryPath := filepath.Join(probeDirectory, "probe")
-	arguments := []string{"build", "-overlay=" + overlayPath, "-o", binaryPath}
+	overlayPath = writeOverlay(t, probeDirectory, filepath.Join(directory, "checksizeprobe", "main.go"), probePath)
 	if linkerFlags != "" {
 		arguments = append(arguments, "-ldflags="+linkerFlags)
 	}
 	if len(leg.tags) != 0 {
 		arguments = append(arguments, "-tags="+strings.Join(leg.tags, ","))
 	}
-	if _, err := runGo(directory, environment, append(arguments, "./checksizeprobe")...); err != nil {
-		t.Fatal(err)
-	}
-	return binaryPath
+	return directory, overlayPath, append(arguments, "./checksizeprobe")
 }
 
 // The leg's environment with the C toolchain ios needs: the linker refuses ios/arm64 without cgo,
@@ -319,20 +326,31 @@ func (self *repository) measureIosExtension(t testing.TB) (baselineByteCount int
 	return baselineByteCount, withSidecarByteCount
 }
 
-// Measures the sidecar_http js leg, stripped and then packed by sdk's cmd/packwasm, as ur.io serves its page program: the
+// Measures the sidecar_http js leg, stripped, built and packed by sdk's cmd/packwasm, as ur.io serves its page program: the
 // root and protocol, which §18.10's main imports. That main, sdk/js/cmd/sidecarwasm, belongs to sdk and links less than
 // this whole surface, so this reads high.
 func (self *repository) measureSidecarHttp(t testing.TB) int64 {
 	t.Helper()
 	leg := self.leg(t, "sidecar_http js/wasm")
-	binaryPath := self.buildSizeProbe(t, leg, leg.environment(), self.settings.sidecarPageLinkerFlags, []sizeProbePackage{
+	directory, overlayPath, arguments := self.writeSizeProbe(t, leg, self.settings.sidecarPageLinkerFlags, []sizeProbePackage{
 		wholeSizeProbePackage(self.modulePath), wholeSizeProbePackage(self.modulePath + "/protocol"),
 		wholeSizeProbePackage(self.modulePath + "/protocol/bridge"),
 	})
-	packedPath := binaryPath + ".packed.wasm"
-	output, err := runGo(self.siblingPath(sidecarPageMainModule), goEnvironment(), "run", sidecarPagePackPattern, "pack", binaryPath, packedPath)
+	// this checkout's own, for a fixture, which has no sdk to build it from
+	checkout, err := thisCheckout()
 	if err != nil {
 		t.Fatal(err)
+	}
+	probeDirectory := filepath.Dir(overlayPath)
+	packPath, packedPath := filepath.Join(probeDirectory, "packwasm"), filepath.Join(probeDirectory, "probe.packed.wasm")
+	if _, err := runGo(checkout.siblingPath(sidecarPageMainModule), goEnvironment(), "build", "-o", packPath, sidecarPagePackPattern); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(packPath, append([]string{"build", "-o", packedPath, "-overlay", overlayPath, "--"}, arguments...)...)
+	command.Dir, command.Env = directory, leg.environment()
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("packwasm build: %v\n%s", err, output)
 	}
 	t.Logf("packed: %s", bytes.TrimSpace(output))
 	info, err := os.Stat(packedPath)
