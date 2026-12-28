@@ -31,6 +31,10 @@ func InstallSupportClientForTest(device *Sidecar, client *SupportClient) error {
 	if !device.compute.CompareAndSwap(current, &sidecarComputeComponents{entries: entries}) {
 		return ErrComputeComponentUnavailable
 	}
+	// as the registered close does (support_component.go)
 	replaced.Close()
+	if replaced.stopNotices != nil {
+		replaced.stopNotices()
+	}
 	return nil
 }
