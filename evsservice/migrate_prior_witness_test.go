@@ -567,6 +567,14 @@ func TestMigrateWholeWitnessPlacementReturnsToItsTombstone(t *testing.T) {
 	fixture.auth.grant(mover, repoId, sidecar.AclEvsAdmin)
 	requireRefusal(t, fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId), token, nil),
 		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	// the call that turns the tombstone waits out a delete that the removal had sent before (place.go's awaitRemovedCopy)
+	returned := place(back)
+	requireRefusal(t, returned, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	if wait := refusalOf(t, returned).GetRetryAfterMs(); int64(wait) != evsShredSettleWait.Milliseconds() {
+		t.Fatalf("the return waits %d ms", wait)
+	}
+	fixture.clock.Advance(evsShredSettleWait)
+	token = fixture.token(mover, repoScope(repoId, "admin"))
 	for range 2 {
 		if result := place(back); result.Code != http.StatusOK {
 			t.Fatalf("the return: %d %s", result.Code, refusalOf(t, result).GetCode())
