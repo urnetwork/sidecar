@@ -148,10 +148,15 @@ func (self *evsMigrationLog) index(version uint64, content *evsPushContent) erro
 		}
 		named := evsMigrationNamed{refId: self.refId, version: version, pathSha256: sha256.Sum256([]byte(change.TokenPath.KeyString()))}
 		for _, locator := range entry.GetChain() {
-			if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT) {
-				continue
+			var err error
+			switch locator.GetKind() {
+			case uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT):
+				err = self.noteNamed(EvsMirrorSegmentKey(locator.GetId()), named)
+			case uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT):
+				// a file whose versioning was turned on goes on with the versionless segments it had, which then stay (§11.7's on row)
+				err = self.keepNamed(EvsMirrorSegmentKey(locator.GetId()))
 			}
-			if err := self.noteNamed(EvsMirrorSegmentKey(locator.GetId()), named); err != nil {
+			if err != nil {
 				return err
 			}
 		}
@@ -228,6 +233,20 @@ func (self *evsMigrationLog) noteNamed(key EvsMirrorKey, named evsMigrationNamed
 		named.isKept = named.isKept || held.version == named.version || newest != named.version
 	}
 	return evsMigrationWriteNamed(self.store, name, named)
+}
+
+// Notes that a version keeps the object under key, where a versionless version named it before.
+func (self *evsMigrationLog) keepNamed(key EvsMirrorKey) error {
+	name, err := evsMigrationNamedName(key)
+	if err != nil {
+		return err
+	}
+	held, found, err := evsMigrationReadNamed(self.store, name)
+	if err != nil || !found || held.isKept {
+		return err
+	}
+	held.isKept = true
+	return evsMigrationWriteNamed(self.store, name, held)
 }
 
 // Whether the source's checked history has replaced the versionless segment or the slot under key: only versionless

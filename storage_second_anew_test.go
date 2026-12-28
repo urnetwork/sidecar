@@ -513,6 +513,7 @@ func TestStorageMergeReplacedVersionlessSegmentIsNoDifference(t *testing.T) {
 		}
 		return &protocol.EvsListedObject{Key: name, ByteCount: uint64(len(label)), Sha256: digest[:]}
 	}
+	versioned := segment("of a file that is versioned since")
 	removedSlot, standingSlot, movedSlot := slot("a removed file's"), slot("a standing file's"), slot("a file's that has another name")
 	path := func(name string) EvsTokenPath {
 		return EvsTokenPath{EvsToken(evsTestId(name))}
@@ -543,17 +544,32 @@ func TestStorageMergeReplacedVersionlessSegmentIsNoDifference(t *testing.T) {
 		digest := sha256.Sum256(entryBytes)
 		return &EvsCheckedChange{Change: &protocol.EvsChange{EntrySha256: digest[:]}, TokenPath: path(name), EntryVersion: entryBytes}
 	}
+	// a change that writes the path with versioning on, and goes on with a segment that the path had
+	versionedChange := func(name string, object *protocol.EvsListedObject) *EvsCheckedChange {
+		entryBytes, err := proto.Marshal(&protocol.EvsEntryVersion{
+			Versioning: uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT),
+			Chain:      []*protocol.EvsLocator{{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: object.GetSha256()}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(entryBytes)
+		return &EvsCheckedChange{Change: &protocol.EvsChange{EntrySha256: digest[:]}, TokenPath: path(name), EntryVersion: entryBytes}
+	}
 	versions := [][]*EvsCheckedChange{
 		{change("a database", replaced), change("a log", grown), change("a draft", moved), change("a note", small), change("a memo", smallReplaced)},
 		{change("a database", next), change("a log", grown, segment("what it grew by"))},
 		{change("a draft"), change("a letter", moved), change("a memo")},
 		{change("a key", removedSlot), change("a token", standingSlot), change("a pin", movedSlot)},
 		{change("a key"), change("a token", standingSlot), change("a pin"), change("a password", movedSlot)},
+		{change("a page", versioned)},
+		{versionedChange("a page", versioned)},
+		{change("a page")},
 	}
 	stagedObjects := [][]*EvsNewObject{{
 		{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT, Id: small.GetSha256(), PaddedSize: small.GetByteCount()},
 		{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT, Id: smallReplaced.GetSha256(), PaddedSize: smallReplaced.GetByteCount()},
-	}, nil, nil, nil, nil}
+	}, nil, nil, nil, nil, nil, nil, nil}
 	// as a round does: the source's whole history is indexed, then each version is noted once it was sent
 	for i, changes := range versions {
 		if err := log.index(uint64(i+1), &evsPushContent{Payload: &EvsCheckedPayload{Changes: changes}}); err != nil {
@@ -579,6 +595,7 @@ func TestStorageMergeReplacedVersionlessSegmentIsNoDifference(t *testing.T) {
 		// the hosted store has to have it; the store here lists it only from its evacuation on
 		{name: "staged, the newest version's", one: small, here: true},
 		{name: "staged and replaced", one: smallReplaced},
+		{name: "of a file whose versioning was turned on, which has older versions", one: versioned, here: true, there: true},
 		{name: "a removed file's slot", one: removedSlot},
 		{name: "a standing file's slot", one: standingSlot, here: true, there: true},
 		{name: "the slot of a file that has another name now", one: movedSlot, here: true, there: true},
