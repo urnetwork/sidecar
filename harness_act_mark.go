@@ -7,7 +7,7 @@
 //
 // Before its effect each act leaves a mark in the run's record, durable when the effect begins, beside the path that the model reads. The
 // act is open while the call that asked for it has no result there. A receipt that says the call still runs, or waits for a person, is no
-// result; the message that brings the result later is one, and both say so (harnessReceiptMember, harnessResultOfMember). An act whose
+// result, and neither is the word that a restart cut the call off; the message that brings the result later is one, and both say so (harnessReceiptMember, harnessResultOfMember). An act whose
 // outcome is uncertain gets a second mark, and stays open whatever its call answered.
 //
 // A run that continues another one takes its open acts over as marks of its own, on whichever device it goes on. Where the last holder of
@@ -63,7 +63,7 @@ import (
 const (
 	// The custom entry that a mark is.
 	harnessActEntry = "ur-harness-act"
-	// Set on a call's result message that is no result yet: the call runs on as a job, or waits for a person.
+	// Set on a call's result message that is no result: the call runs on as a job, waits for a person, or was cut off by a restart.
 	harnessReceiptMember = "sidecarReceipt"
 	// The calls whose results a later message brings, by id.
 	harnessResultOfMember = "sidecarResultOf"

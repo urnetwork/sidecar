@@ -563,6 +563,39 @@ func TestHarnessParkedActEndsWithItsLaterMessage(t *testing.T) {
 	}
 }
 
+// The process ends after an approved mail, and the next one can't take its call up, since the tool is gone there. The agent hears that
+// nothing is known of it, which is no result: once the tool is back the mail doesn't go out a second time under a standing grant.
+func TestHarnessLostParkedCallLeavesItsActOpen(t *testing.T) {
+	world := newTestActWorld(t)
+	world.approval.grants.covers = false
+	world.ask(testActTo)
+	requests := world.requests()
+	if len(requests) != 1 {
+		t.Fatalf("%d requests for the first act, want 1", len(requests))
+	}
+	world.dieAfterAct()
+	world.approve(requests[0])
+	evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
+	testAwaitParkedWorkers(t, world.keeper)
+	world.idle()
+
+	tools := world.tools
+	world.tools = map[string]*HarnessToolSpec{}
+	world.restart()
+	testAwaitParkedWorkers(t, world.keeper)
+	world.idle()
+	if told := world.told(); !strings.Contains(told, harnessParkedLostText(nil)) {
+		t.Fatalf("the agent does not hear that nothing is known of its call: %s", told)
+	}
+
+	world.tools = tools
+	world.approval.grants.covers = true
+	world.clock.Advance(1)
+	world.restart()
+	world.ask(testActTo)
+	world.wantSent(1, "nobody has decided about a second one")
+}
+
 // What a device did that was away may be any number of acts of any kind: one answer of the person settles none of it, and neither does a
 // restart. It ends when that device is revoked, or when the person says so for this session.
 func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
