@@ -408,10 +408,12 @@ func (self *urStorageCopies) use(ctx context.Context, device string) error {
 		return nil
 	}
 	// the mark names what was shown: with anything else missing by now, nothing is taken over
-	if err := self.act(ctx, sidecar.StorageCopiesAct{Act: sidecar.StorageCopiesActTakeOver, SidecarId: &row.SidecarId, MissingMark: row.MissingMark}); err != nil {
-		return err
-	}
-	return self.follow(ctx)
+	return self.cli.withUrStorageOtherHolder(ctx, self.network, func() error {
+		if err := self.act(ctx, sidecar.StorageCopiesAct{Act: sidecar.StorageCopiesActTakeOver, SidecarId: &row.SidecarId, MissingMark: row.MissingMark}); err != nil {
+			return err
+		}
+		return self.follow(ctx)
+	})
 }
 
 // Says what the lost device's removal does to its app, where it does something.
@@ -461,6 +463,10 @@ func (self *urStorageCopies) follow(ctx context.Context) error {
 			self.cli.printf("Your network's storage is on %s now.\n", urStorageCopiesHolder(page))
 			return nil
 		default:
+			if page.OtherHolderId != nil {
+				// our servers answered later
+				return errUrStorageOtherHolder
+			}
 			return errors.New("the copy didn't take its place, and nothing changed: ur storage copies says how it stands")
 		}
 		if err := urStorageSleep(ctx, self.cli.settings.StorageExportPollInterval); err != nil {

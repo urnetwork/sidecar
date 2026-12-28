@@ -107,16 +107,20 @@ type DaemonStorageState struct {
 	Apart          string        `json:"apart,omitempty"`
 	ApartRepos     string        `json:"apart_repos,omitempty"`
 	ApartMoreCount int64         `json:"apart_more_count,omitempty"`
-	Restored       string        `json:"restored,omitempty"`
-	RestoredMs     int64         `json:"restored_export_ms,omitempty"`
-	JoinStage      string        `json:"join_stage,omitempty"`
-	JoinHolder     string        `json:"join_holder,omitempty"`
-	JoinHolderKind string        `json:"join_holder_kind,omitempty"`
-	JoinOpens      bool          `json:"join_opens,omitempty"`
-	JoinStays      bool          `json:"join_stays,omitempty"`
-	CopiesOffered  bool          `json:"copies_offered,omitempty"`
-	Copies         int           `json:"copies,omitempty"`
-	CopyStays      bool          `json:"copy_stays,omitempty"`
+	// SidecarStorageState.OtherHolderId, nil for none, and what is known of that device
+	OtherHolderId      *Id    `json:"other_holder_id,omitempty"`
+	OtherHolderName    string `json:"other_holder_name,omitempty"`
+	OtherHolderSinceMs int64  `json:"other_holder_since_ms,omitempty"`
+	Restored           string `json:"restored,omitempty"`
+	RestoredMs         int64  `json:"restored_export_ms,omitempty"`
+	JoinStage          string `json:"join_stage,omitempty"`
+	JoinHolder         string `json:"join_holder,omitempty"`
+	JoinHolderKind     string `json:"join_holder_kind,omitempty"`
+	JoinOpens          bool   `json:"join_opens,omitempty"`
+	JoinStays          bool   `json:"join_stays,omitempty"`
+	CopiesOffered      bool   `json:"copies_offered,omitempty"`
+	Copies             int    `json:"copies,omitempty"`
+	CopyStays          bool   `json:"copy_stays,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -125,6 +129,14 @@ func daemonStorageMs(at time.Time) int64 {
 		return 0
 	}
 	return at.UnixMilli()
+}
+
+// id, nil for the zero one.
+func daemonStorageId(id Id) *Id {
+	if id == (Id{}) {
+		return nil
+	}
+	return &id
 }
 
 // state as the methods and events carry it; nil for nil.
@@ -189,16 +201,17 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		Apart:           state.Apart,
 		ApartRepos:      state.ApartRepos,
 		ApartMoreCount:  state.ApartMoreCount,
-		Restored:        state.Restored,
-		RestoredMs:      daemonStorageMs(state.RestoredExport),
-		JoinStage:       string(state.JoinStage),
-		JoinHolder:      state.JoinHolder,
-		JoinHolderKind:  state.JoinHolderKind,
-		JoinOpens:       state.JoinOpens,
-		JoinStays:       state.JoinStays,
-		CopiesOffered:   state.CopiesOffered,
-		Copies:          state.Copies,
-		CopyStays:       state.CopyStays,
+		OtherHolderId:   daemonStorageId(state.OtherHolderId), OtherHolderName: state.OtherHolderName, OtherHolderSinceMs: state.OtherHolderSinceMs,
+		Restored:       state.Restored,
+		RestoredMs:     daemonStorageMs(state.RestoredExport),
+		JoinStage:      string(state.JoinStage),
+		JoinHolder:     state.JoinHolder,
+		JoinHolderKind: state.JoinHolderKind,
+		JoinOpens:      state.JoinOpens,
+		JoinStays:      state.JoinStays,
+		CopiesOffered:  state.CopiesOffered,
+		Copies:         state.Copies,
+		CopyStays:      state.CopyStays,
 	}
 	if state.HolderId != nil {
 		holderId := *state.HolderId

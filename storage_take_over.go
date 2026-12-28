@@ -261,6 +261,8 @@ func (self *Sidecar) takeOverStorage(ctx context.Context, state *ConfigState, in
 		self.storageJoin().signal(false)
 		return err
 	}
+	// our servers say again whether they have another device
+	self.setStorageOtherHolder(nil)
 	// what the copy is now, by its own device's word now
 	answer := self.ownStorageCopyAnswer(record)
 	if copyId != identity.SidecarId {

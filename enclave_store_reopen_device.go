@@ -373,6 +373,8 @@ func enclaveStoreCloudError(err error) error {
 		switch {
 		case errors.Is(err, errStorageHolderUntold):
 			return cloudRefusal(CloudCodeUnavailable, told.Message)
+		case errors.Is(err, errStorageOtherHolder):
+			return cloudRefusal(CloudCodeOtherHolder, told.Message)
 		case errors.Is(err, errStorageHolderRefused):
 			return cloudRefusal(EnclaveStoreRefusedMoved, told.Message)
 		}

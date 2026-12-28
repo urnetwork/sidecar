@@ -215,6 +215,9 @@ func (self *Sidecar) fillStorageSwitchingOf(state *SidecarStorageState) {
 		since, state.Switching = join.switchingSince, join.rebinding.Load()
 		state.FinishingWrites = state.Switching && join.finishingWrites
 	}()
+	if other := self.storageOtherHolderKept(); other != nil {
+		state.OtherHolderId, state.OtherHolderName, state.OtherHolderSinceMs = other.HolderId, other.Name, other.SinceMs
+	}
 	state.SwitchingWaits = state.Switching && state.HolderId != nil && !state.HolderThis && !state.HolderReachable &&
 		self.storageSwitchingWaitsAfter() <= self.clock.Now().Sub(since)
 	if !state.Switching {

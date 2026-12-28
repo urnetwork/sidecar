@@ -19,6 +19,8 @@ type testUrStoragePages struct {
 	pages     []any
 	reads     bool
 	acts      []json.RawMessage
+	// one for each act in turn, then nil for the others
+	refusals []*sidecar.DaemonStorageRefusal
 }
 
 func (self *testUrStoragePages) start(t *testing.T, page string, act string, more ...*sidecar.DaemonMethod) *testUrDaemon {
@@ -46,7 +48,11 @@ func (self *testUrStoragePages) start(t *testing.T, page string, act string, mor
 			if !self.reads {
 				next()
 			}
-			return &sidecar.DaemonStoragePageReply{}, nil
+			reply := &sidecar.DaemonStoragePageReply{}
+			if 0 < len(self.refusals) {
+				reply.Refusal, self.refusals = self.refusals[0], self.refusals[1:]
+			}
+			return reply, nil
 		}},
 	}, more...)
 	return startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {

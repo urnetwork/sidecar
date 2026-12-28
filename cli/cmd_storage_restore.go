@@ -83,6 +83,7 @@ var urStorageRestoreReasons = map[string]string{
 	sidecar.StorageRestoreAloneReasonIndexer:       "this export is of storage that a secure cloud computer kept. It can't be restored onto this computer",
 	sidecar.StorageRestoreAloneReasonElsewhere: "another device has your storage online, with everything newer than this export. Let this computer in there. " +
 		"If you don't have that device any more, remove it from your devices at ur.io, then run the same command again",
+	sidecar.StorageRestoreAloneReasonOtherHolder: urStorageOtherHolderText,
 	sidecar.StorageRestoreAloneReasonSignedIn: "nothing was removed, because our servers haven't said that your lost devices are signed out. Check that this computer is online. " +
 		"Remove those devices from your devices at ur.io, then run the same command again",
 	sidecar.StorageRestoreAloneReasonKnown:       "this computer is one of the export's devices. Its own storage is still here",
@@ -99,6 +100,9 @@ const urStorageRestoreInUse = "an export goes into empty storage alone, and this
 	"If you need nothing of it, run ur logout, then this command again"
 
 func urStorageRestoreError(reason string) error {
+	if reason == sidecar.StorageRestoreAloneReasonOtherHolder {
+		return errUrStorageOtherHolder
+	}
 	if text, ok := urStorageRestoreReasons[reason]; ok {
 		return errors.New(text)
 	}
@@ -373,6 +377,10 @@ func (self *urStorageRestore) goOn(ctx context.Context, step urStorageRestoreSte
 		return err
 	}
 	defer clear(words)
+	return self.cli.withUrStorageOtherHolder(ctx, self.network, func() error { return self.goOnWith(ctx, words) })
+}
+
+func (self *urStorageRestore) goOnWith(ctx context.Context, words []byte) error {
 	// it answers at its end: it may ask this computer's person, opens the storage and removes the other devices
 	if _, err := self.callWithin(ctx, self.cli.settings.StorageRestoreGoOnTimeout, sidecar.DaemonMethodStorageRestoreContinue,
 		&sidecar.DaemonStorageRestoreWordsParams{Network: self.network, Words: words}, true); err != nil {

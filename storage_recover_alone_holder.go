@@ -10,7 +10,8 @@
 //	            of theirs. A list that doesn't read stops the end and not the beginning, whose store is locked
 //	signed out  where the log names a holder, the end first has our servers end the sign-in of each device that the export
 //	            brought, any of which may have had a copy, the holder's last and with this device as the one that goes on.
-//	            Where another went on before, the restore ends as for one that is online. Nothing is removed before they say
+//	            Where another has the storage by now, one that the export doesn't know, the person is asked about it
+//	            (storage_holder_other.go), but for one whose clients are gone. Nothing is removed before they say
 //	            so, and the store stays locked until the last one is. A device that came by ur login can end nobody's sign-in:
 //	            there the person does it with their own, and our servers say that the clients of that device are gone
 //	back        signed out, the old holder reaches nobody. This device never follows its log, which ends before its own
@@ -88,9 +89,24 @@ func (self *Sidecar) endStorageAloneHolder(ctx context.Context, state *ConfigSta
 		}
 	}
 	signInIds = append(signInIds, holderId)
-	err := self.endSignIns(context.WithValue(ctx, enclavePresenceKey{}, check), signInIds, &storageSuccession{HolderId: holderId, SuccessorId: identity.SidecarId})
-	if taken := (*storageSuccessorError)(nil); errors.As(err, &taken) {
-		return ErrStorageRecoverElsewhere
+	self.setStorageOtherHolder(nil)
+	ctx = context.WithValue(ctx, enclavePresenceKey{}, check)
+	succession := &storageSuccession{HolderId: holderId, SuccessorId: identity.SidecarId}
+	err := self.endSignIns(ctx, signInIds, succession)
+	for taken, count := (*storageSuccessorError)(nil), 0; errors.As(err, &taken); count += 1 {
+		if out, outErr := self.storageAloneSignedOut(ctx, taken.SuccessorId); outErr != nil || !out || count == storageOtherHolderEndCount {
+			if self.noteStorageOtherHolder(ctx, state, taken.SuccessorId) {
+				return ErrStorageRecoverOtherHolder
+			}
+			return ErrStorageRecoverElsewhere
+		}
+		// the person removed it at ur.io, as they were told: its removal is still to be signed
+		if endErr := self.endSignIns(ctx, []Id{taken.SuccessorId}, nil); errors.Is(endErr, errEnclaveClientStands) {
+			return fmt.Errorf("%w: %w", ErrStorageRecoverSignedIn, endErr)
+		} else if endErr != nil {
+			return endErr
+		}
+		err = self.endSignIns(ctx, []Id{holderId}, succession)
 	}
 	if !errors.Is(err, errEnclaveClientStands) {
 		return err
