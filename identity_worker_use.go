@@ -10,8 +10,6 @@ import (
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/urnetwork/connect"
 )
 
 // The view and its newest answers, under their own lock.
@@ -122,7 +120,7 @@ func (self *Sidecar) setWorkerUses(devices []MemberDevice, pageIds []Id) {
 		return true
 	}()
 	if due {
-		go connect.HandleError(func() { self.readWorkerUsesForList(pageIds) })
+		goWorkerUseRead(func() { self.readWorkerUsesForList(pageIds) })
 	}
 }
 
