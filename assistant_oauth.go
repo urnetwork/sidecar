@@ -78,6 +78,7 @@ type assistantForm struct {
 	EndMs     int64  `json:"e"`
 }
 
+// How far one assistant's request to be let in is.
 type assistantAskState string
 
 const (
@@ -185,12 +186,14 @@ func (self *AssistantServer) strangers(serve func(w http.ResponseWriter, r *http
 	}
 }
 
+// Whether one more caller that no sign-in names may be answered in this minute.
 func (self *AssistantServer) takeStrange() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.strange.take(self.args.Clock.Now(), self.args.Settings.StrangeMinuteCount)
 }
 
+// Writes value as the JSON answer with status.
 func assistantJson(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

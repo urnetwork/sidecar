@@ -326,6 +326,7 @@ func (self *evsGitDirectoryFiles) beside() (evsGitObjectFiles, func() error, err
 	return files, func() error { return os.RemoveAll(dir) }, nil
 }
 
+// Where the object's file is in the repository, by git's own layout.
 func (self *evsGitDirectoryFiles) path(oid EvsGitOid) string {
 	hexOid := hex.EncodeToString(oid[:])
 	return filepath.Join(self.dir, "objects", hexOid[:2], hexOid[2:])
@@ -337,6 +338,7 @@ type evsGitDirectoryFile struct {
 	temp  *os.File
 }
 
+// Writes to the object's temporary file.
 func (self *evsGitDirectoryFile) Write(p []byte) (int, error) {
 	return self.temp.Write(p)
 }

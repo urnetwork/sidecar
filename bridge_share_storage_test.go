@@ -23,6 +23,7 @@ const testBridgeShareStorageName = "attic"
 // The world's log on a device of its own, another one than the world's: reached or offline.
 type testBridgeShareStorage struct {
 	testBridgeFileConfig
+	sidecar *Sidecar
 	holder  *storageCurrentRemoteTestHolder
 	offline bool
 }
@@ -34,12 +35,21 @@ func (self *testBridgeShareStorage) CatchUp(ctx context.Context) error {
 	return nil
 }
 
+// The storage's device goes offline or comes back, which the world's device finds at its next redial: one goes at once
+// here, since the world's clock fires none.
 func (self *testBridgeShareStorage) goes(offline bool) {
+	self.net.t.Helper()
 	self.offline = offline
 	self.holder.stateLock.Lock()
 	self.holder.away = offline
 	self.holder.stateLock.Unlock()
 	self.holder.restart()
+	if offline {
+		return
+	}
+	if err := self.sidecar.RetryStoreHolder(context.Background()); err != nil {
+		self.net.t.Fatalf("the redial of the storage's device: %v", err)
+	}
 }
 
 // Puts the world's storage on a device of its network, as its limits and its holder say it: what the world's own device
@@ -70,7 +80,7 @@ func (self *testBridgeShareWorld) ownStorage() *testBridgeShareStorage {
 	if ref, err := self.sidecar.CompleteStoreJoin(holder.genesis); err != nil || ref.Mode != StorageModeNetwork {
 		self.t.Fatalf("the storage at home: %+v, %v", ref, err)
 	}
-	storage := &testBridgeShareStorage{testBridgeFileConfig: testBridgeFileConfig{net: self.net}, holder: holder}
+	storage := &testBridgeShareStorage{testBridgeFileConfig: testBridgeFileConfig{net: self.net}, sidecar: self.sidecar, holder: holder}
 	self.filer.args.Config = storage
 	return storage
 }
@@ -330,7 +340,7 @@ func TestAServedShareIsDroppedOnceItIsListedNoMore(t *testing.T) {
 		t.Fatal("a server out of reach ended a share")
 	}
 	world.server.unreachable = false
-	if view.dropEnded(ctx, testBridgeShareCutList{world.server}) || view.Row(invite.ShareId) == nil {
+	if view.dropEnded(ctx, testBridgeShareCutList{testBridgeShareServer: world.server}) || view.Row(invite.ShareId) == nil {
 		t.Fatal("a list cut short ended a share")
 	}
 	if !view.dropEnded(ctx, world.server) || view.Row(invite.ShareId) != nil {

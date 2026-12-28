@@ -78,6 +78,7 @@ type SidecarMigrationEnclave struct {
 	Stopped bool `json:"stopped,omitempty"`
 }
 
+// A copy that shares nothing with it, nil for nil.
 func (self *SidecarMigrationEnclave) clone() *SidecarMigrationEnclave {
 	if self == nil {
 		return nil
@@ -120,6 +121,7 @@ func (self *SidecarMigration) EnclaveRestarts() bool {
 	return enclave.held() && enclave.ProvenId == nil && self.State == SidecarMigrationRunning
 }
 
+// Links what an enclave's page asks and does about a move into it.
 func init() {
 	enclaveStoreMoveWaits = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (bool, error) {
 		migration, _, err := sidecar.pushInto(ctx, EnclaveIdTagAtom(enclaveId))

@@ -89,6 +89,7 @@ type PageApprovalSignsOut struct {
 	Note *ApprovalNote `json:"note"`
 }
 
+// signsOut as the page reads it, with its sentence. nil where nobody is signed out.
 func pageApprovalSignsOutOf(signsOut *SidecarSignsOut) *PageApprovalSignsOut {
 	if note := signsOut.Note(); note != nil {
 		return &PageApprovalSignsOut{SidecarSignsOut: signsOut, Note: note}
@@ -96,6 +97,7 @@ func pageApprovalSignsOutOf(signsOut *SidecarSignsOut) *PageApprovalSignsOut {
 	return nil
 }
 
+// The browsers that the decision signs out, none for nil.
 func (self *PageApprovalSignsOut) ids() []Id {
 	if self == nil {
 		return nil

@@ -23,6 +23,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The person's saved logins.
 type takeoutLoginsSection struct {
 	sidecar *Sidecar
 	// they are in the copy
@@ -31,10 +32,12 @@ type takeoutLoginsSection struct {
 	here bool
 }
 
+// See takeoutSection.
 func (self *takeoutLoginsSection) partKind() TakeoutPartKind {
 	return TakeoutPartLogins
 }
 
+// See takeoutSection.
 func (self *takeoutLoginsSection) walk(ctx context.Context, walk takeoutWalk) error {
 	mail, present, elsewhere, err := self.sidecar.takeoutMail(ctx)
 	if err != nil || !present || elsewhere {
@@ -65,7 +68,7 @@ func (self *takeoutLoginsSection) walk(ctx context.Context, walk takeoutWalk) er
 		name    string
 		trash   bool
 		entries []*protocol.VaultEntry
-	}{{"in trash.csv", true, trashed}, {"logins.csv", false, logins}} {
+	}{{name: "in trash.csv", trash: true, entries: trashed}, {name: "logins.csv", trash: false, entries: logins}} {
 		if len(table.entries) == 0 {
 			continue
 		}

@@ -243,6 +243,7 @@ func (self *Sidecar) startStorageBring() {
 	}
 }
 
+// Wakes the bringing at once, whatever it waited for.
 func (self *storageBring) signal() {
 	self.stateLock.Lock()
 	self.retry = 0

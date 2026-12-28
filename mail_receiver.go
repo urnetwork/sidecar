@@ -624,6 +624,7 @@ func (self *MailReceiver) followDecisions() {
 	}
 }
 
+// Stops following the decisions of approvals.
 func (self *MailReceiver) unfollowDecisions() {
 	if self.forgetDecisions != nil {
 		self.forgetDecisions()

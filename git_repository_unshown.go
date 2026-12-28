@@ -39,6 +39,7 @@ type unshownRepoVault interface {
 	WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error)
 }
 
+// Links the repos that this person's team isn't shown to the directory's pass.
 func init() {
 	directoryUnshownRepos = func(ctx context.Context, sidecar *Sidecar) (map[Id]bool, error) {
 		vault, err := sidecar.unshownRepoVault()
@@ -58,6 +59,7 @@ func (self *Sidecar) unshownRepoVault() (unshownRepoVault, error) {
 	return vault, nil
 }
 
+// The file in the vault that says the repo isn't shown.
 func unshownRepoPath(repoId Id) string {
 	return unshownRepoDirectory + "/" + hex.EncodeToString(repoId[:])
 }

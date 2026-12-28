@@ -504,14 +504,14 @@ func TestSafetyRemoveCopiedSpans(t *testing.T) {
 
 // §27.6's reasons take its list's order from 1, as the version-3 decision's check reads clean.
 func TestSafetyReasonNumbersAreTheDesigns(t *testing.T) {
-	names := []string{"clean", "injection", "hidden_text", "rule", "limit", "run_flagged", "unavailable", "inputs_unknown", "not_acknowledged"}
+	names := []string{"clean", "injection", "hidden_text", "rule", "limit", "run_flagged", "unavailable", "inputs_unknown", "not_acknowledged", "marked"}
 	for i, name := range names {
 		reason := SafetyReason(i + 1)
 		if reason.String() != name || !reason.Known() {
 			t.Errorf("reason %d reads %q, want %s", i+1, reason, name)
 		}
 	}
-	if SafetyReason(0).Known() || SafetyReason(10).Known() {
+	if SafetyReason(0).Known() || SafetyReason(11).Known() {
 		t.Error("a reason §27.6 does not give reads as known")
 	}
 	if uint32(SafetyReasonClean) != approvalAutoReasonClean || uint32(SafetyVerdictAllow) != approvalAutoVerdictAllow {

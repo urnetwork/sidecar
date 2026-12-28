@@ -104,7 +104,7 @@ func TestStorageMigrateAgentLabels(t *testing.T) {
 		name        string
 		destination *EvsRepo
 		want        AgentName
-	}{{"the cards move as they are", nil, "fix"}, {"no agent of that name there", test.args.Destination, "fix"}} {
+	}{{name: "the cards move as they are", destination: nil, want: "fix"}, {name: "no agent of that name there", destination: test.args.Destination, want: "fix"}} {
 		if label, err := storageMigrateAgentLabelOf(t.Context(), args(c.destination), seams, repoId); err != nil || !bytes.Equal(label, key.Mac(c.want)) {
 			t.Errorf("%s: %x, %v", c.name, label, err)
 		}

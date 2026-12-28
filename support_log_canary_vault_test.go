@@ -165,9 +165,10 @@ func TestSupportLogVaultEvs(t *testing.T) {
 	testVaultSupportWindow(t, "evs", "sync_started", "sync_refused", "evs_refusal", "access")
 }
 
-// Deliveries are counted separately from successful joins.
+// Refused deliveries are counted separately from the new keys this device made: since MLS went, a key arrives by its
+// delivery alone, and no group is joined.
 func TestSupportLogVaultGkm(t *testing.T) {
-	testVaultSupportWindow(t, "gkm", "group_joined", "delivery_refused", "", "")
+	testVaultSupportWindow(t, "gkm", "rekeyed", "delivery_refused", "", "")
 }
 
 // Holding for a feature is distinct from the verified base that applied.

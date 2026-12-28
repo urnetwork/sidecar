@@ -117,7 +117,7 @@ func TestNoOpeningIsAllowedWhileTheHolderIsUnknown(t *testing.T) {
 	for name, test := range map[string]struct {
 		holder  testConfigDevice
 		allowed bool
-	}{"the enclave has it": {world.holder, true}, "another device has it": {world.net.owner, false}} {
+	}{"the enclave has it": {holder: world.holder, allowed: true}, "another device has it": {holder: world.net.owner, allowed: false}} {
 		if err := running.updateStorageStateRecord(func(record *StorageStateRecord) {
 			record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: &test.holder.sidecarId}
 		}); err != nil {

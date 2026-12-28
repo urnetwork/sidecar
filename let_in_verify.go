@@ -79,6 +79,7 @@ type letInStatement struct {
 	at uint64
 }
 
+// The device's keys that haven't ended by now.
 func (self *LetInDevice) liveKeys(now time.Time) []*bridge.KeyRow {
 	return slices.DeleteFunc(slices.Clone(self.Keys), func(key *bridge.KeyRow) bool {
 		return key.GetNotAfter() <= now.UnixMilli()

@@ -7,24 +7,36 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"testing"
 	"time"
 )
 
-// The support methods over a Sidecar whose support client is a test world's: called by a harness's process, as one with
-// no readable ancestry counts, or by the person's.
+// The support methods over a Sidecar whose support client is a test world's: called by the ur that a harness's shell
+// runs, or by the one that the person's shell does.
 type testSupportDaemonWorld struct {
 	*testSupportWorld
 	sidecar *Sidecar
 	methods map[string]*DaemonMethod
 }
 
+// The processes that call the support methods, the person's ur and an agent's.
+const (
+	testSupportPersonPid = 50
+	testSupportAgentPid  = 40
+)
+
 // The support client behind a daemon's methods, each kept by its name.
 func newTestSupportDaemonWorld(t *testing.T) *testSupportDaemonWorld {
 	t.Helper()
 	instance, _, _ := enrolledInstance(t)
 	world := &testSupportDaemonWorld{testSupportWorld: newTestSupportWorld(t), sidecar: newTestStorageSidecar(t, instance, NewId()), methods: map[string]*DaemonMethod{}}
+	processes := testProcessTable{}
+	processes.add(10, 1, 100, "zsh")
+	processes.add(20, 10, 200, "claude")
+	processes.add(30, 20, 300, "bash")
+	processes.add(testSupportAgentPid, 30, 400, "ur")
+	processes.add(testSupportPersonPid, 10, 500, "ur")
+	world.sidecar.settings.Ingest.Processes = processes
 	world.sidecar.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{
 		{registration: &sidecarComputeRegistration{name: supportComponentName}, component: world.client},
 	}})
@@ -42,10 +54,10 @@ func (self *testSupportDaemonWorld) call(method string, agent string, params *Da
 		self.t.Fatal(err)
 	}
 	call := &DaemonCall{
-		Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: int64(os.Getpid())}, Params: encoded, NetworkId: testNetworkId, Sidecar: self.sidecar, Confirmed: true,
+		Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: testSupportPersonPid}, Params: encoded, NetworkId: testNetworkId, Sidecar: self.sidecar, Confirmed: true,
 	}
 	if agent != "" {
-		call.Hello.PeerPid = 0
+		call.Hello.PeerPid = testSupportAgentPid
 		call.Agent = &SidecarAgent{Label: agent}
 	}
 	return self.methods[method].Handler(context.Background(), call)

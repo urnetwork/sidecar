@@ -66,6 +66,7 @@ type DaemonStorageLookHomeReply struct {
 	Refusal       *DaemonStorageRefusal `json:"refusal,omitempty"`
 }
 
+// The daemon's methods for moving the storage home, into a device or into an enclave.
 func (self *daemonStorageJobs) homeMethods() []*DaemonMethod {
 	return []*DaemonMethod{
 		{

@@ -117,6 +117,7 @@ func (self *storageCopy) aheadVisit(ctx context.Context, source StorageExportObj
 	}, nil
 }
 
+// The head that body holds, refused where it is longer than an export's may be.
 func readStorageCopyHead(body io.ReadCloser) (*protocol.EvsHead, error) {
 	defer body.Close()
 	limit := DefaultStorageExportSettings().HeadMaxByteCount

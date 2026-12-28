@@ -105,6 +105,7 @@ type storageBackRecord struct {
 	MadeOrder   []string           `json:"made_order,omitempty"`
 }
 
+// A copy that shares nothing with the record.
 func (self *storageBackRecord) clone() *storageBackRecord {
 	copied := *self
 	copied.GenesisSha256 = bytes.Clone(self.GenesisSha256)
@@ -146,6 +147,7 @@ func (self *storageBackRecord) madeKey(part *storageBackPart) string {
 	return self.SourceId.String() + "/" + part.Folder
 }
 
+// Keeps the repo that was made for key. The oldest are forgotten over the bound.
 func (self *storageBackRecord) setMade(key string, repoId Id) {
 	if _, held := self.Made[key]; !held {
 		self.MadeOrder = append(self.MadeOrder, key)
@@ -174,6 +176,7 @@ func (self *Sidecar) storageBackRecord() (*storageBackRecord, error) {
 	return self.storageBackRecordInLock(back, store, networkId)
 }
 
+// The record of networkId, a copy, read from store at its first use. The caller holds the lock.
 func (self *Sidecar) storageBackRecordInLock(back *storageBack, store SidecarStore, networkId Id) (*storageBackRecord, error) {
 	if back.record != nil && back.networkId == networkId {
 		return back.record.clone(), nil

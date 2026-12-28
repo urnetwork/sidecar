@@ -57,6 +57,7 @@ func (self *SidecarInstance) StateLeft() (SidecarStateLeft, error) {
 	return sidecarStateLeftOf(self.backend, self.settings)
 }
 
+// What the state document says is left of earlier sign-ins. One that can't be read counts as something.
 func sidecarStateLeftOf(stateBackend SidecarStoreBackend, settings *SidecarKeychainSettings) (SidecarStateLeft, error) {
 	encoded, err := readBackendFile(stateBackend, stateJsonPath, settings.StateJsonMaxByteCount)
 	if errors.Is(err, ErrSidecarStoreAbsent) {

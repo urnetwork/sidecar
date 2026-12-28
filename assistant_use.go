@@ -80,6 +80,7 @@ type AssistantUseSettings struct {
 	CodeCharCount int
 }
 
+// The settings that ship.
 func DefaultAssistantUseSettings() *AssistantUseSettings {
 	return &AssistantUseSettings{Days: []int{1, 7, 30, 90}, DefaultDay: 30, NameCharCount: 64, SiteByteCount: 253, CodeCharCount: 6}
 }
@@ -219,7 +220,7 @@ func assistantUseEnd(use *AssistantUse, startMs int64) int64 {
 	return startMs + int64(use.Days)*(24*time.Hour).Milliseconds()
 }
 
-// Lets reports whether the yes covers area, and changes in it where change is asked.
+// Whether the yes covers area, and changes in it where change is asked.
 func (self *AssistantUse) Lets(area AssistantArea, change bool) bool {
 	return self != nil && slices.Contains(self.Areas, area) && (self.Change || !change)
 }
@@ -304,6 +305,7 @@ func (self *AssistantUse) pageLines() []*ApprovalLine {
 // The run of an outside assistant: what it writes and asks is text from outside, whatever it read here.
 const RunTaintOutsideAssistant RunTaintReason = "outside_assistant"
 
+// The context key under which a call says that an outside assistant makes it.
 type outsideAssistantContextKey struct{}
 
 // Marks what is done under ctx as an outside assistant's: the person answers each of its actions that the gate is asked
@@ -312,6 +314,7 @@ func WithOutsideAssistant(ctx context.Context) context.Context {
 	return context.WithValue(ctx, outsideAssistantContextKey{}, true)
 }
 
+// Whether an outside assistant makes the call.
 func outsideAssistantAsks(ctx context.Context) bool {
 	asks, _ := ctx.Value(outsideAssistantContextKey{}).(bool)
 	return asks

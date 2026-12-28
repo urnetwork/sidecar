@@ -158,7 +158,7 @@ func (self *MailBrowserFill) appendUnlocked(line []byte) []byte {
 	for _, secret := range []struct {
 		name  string
 		value []byte
-	}{{"password", self.Password}, {"code", self.Code}} {
+	}{{name: "password", value: self.Password}, {name: "code", value: self.Code}} {
 		if len(secret.value) == 0 {
 			continue
 		}

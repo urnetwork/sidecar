@@ -18,6 +18,7 @@ import (
 // How many enclaves are kept, the newest last.
 const enclavesHeldMaxCount = 64
 
+// Has each Sidecar keep which enclaves the log names as the storage's holder.
 func init() {
 	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) { sidecar.noteEnclaveHolders(entry) })
 }
@@ -80,6 +81,7 @@ func (self *Sidecar) noteEnclaveHolders(entry *SidecarAuthorityEntry) {
 	}
 }
 
+// Puts the enclave last in the kept ones, once, and drops the oldest over the bound.
 func (self *StorageStateRecord) noteEnclaveHeld(tagId Id) {
 	self.EnclavesHeld = append(slices.DeleteFunc(self.EnclavesHeld, func(heldId Id) bool { return heldId == tagId }), tagId)
 	if over := len(self.EnclavesHeld) - enclavesHeldMaxCount; 0 < over {

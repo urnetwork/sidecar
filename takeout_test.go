@@ -741,7 +741,7 @@ func TestTakeoutGoesOnBesideFilesThatWereHandedOut(t *testing.T) {
 	world := newTestTakeoutWorld(t, files)
 	takeout := world.takeout()
 	place := testTakeoutPlace(t, takeout, t.TempDir())
-	place.Folder, place.ArchiveByteCount = struct{ StorageFolder }{place.Folder}, 8
+	place.Folder, place.ArchiveByteCount = struct{ StorageFolder }{StorageFolder: place.Folder}, 8
 	files.onWrite = func(key string) {
 		if key == "c" {
 			takeout.Cancel()

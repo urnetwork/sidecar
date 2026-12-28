@@ -76,6 +76,7 @@ type takeoutWriter struct {
 	told func(byteCount int64)
 }
 
+// Writes until the context ends, and keeps the first error and how much was written.
 func (self *takeoutWriter) Write(p []byte) (int, error) {
 	if self.err == nil && self.ctx.Err() != nil {
 		return 0, self.ctx.Err()
@@ -158,6 +159,7 @@ func takeoutArchiveName(prefix string, number int) string {
 	return fmt.Sprintf("%s-%03d.zip", prefix, number)
 }
 
+// The archive of number, begun in folder.
 func newTakeoutArchive(ctx context.Context, folder StorageFolder, prefix string, number int) (*takeoutArchive, error) {
 	name := takeoutArchiveName(prefix, number)
 	file, err := folder.CreateFile(name)
@@ -206,6 +208,7 @@ func (self *takeoutArchive) commit() error {
 	return takeoutPlaceError(self.file.Commit())
 }
 
+// Gives the archive up, so that nothing of it is published.
 func (self *takeoutArchive) abort() {
 	self.file.Abort()
 }

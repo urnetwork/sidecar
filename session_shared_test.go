@@ -118,7 +118,7 @@ func TestSharedIndexNames(t *testing.T) {
 	for _, entry := range []struct {
 		strip byte
 		name  string
-	}{{0, "dir/one"}, {3, "two"}} {
+	}{{strip: 0, name: "dir/one"}, {strip: 3, name: "two"}} {
 		encoded = append(encoded, make([]byte, sharedIndexModeAt)...)
 		encoded = binary.BigEndian.AppendUint32(encoded, EvsGitModeFile)
 		encoded = append(encoded, make([]byte, sharedIndexStatByteCount-sharedIndexModeAt-4+sha1.Size+2)...)

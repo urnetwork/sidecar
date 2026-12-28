@@ -504,8 +504,12 @@ func (self *mailRemoteBurnerEffect) Run(ctx context.Context, effectKey []byte) (
 
 var _ SidecarEffectStanding = (*mailRemoteBurnerEffect)(nil)
 
-// See SidecarEffectStanding: the receiver still lists the burner the use made, not burned.
+// See SidecarEffectStanding: the receiver still lists the burner the use made, not burned. One made ahead never answers
+// for another, as in mailConfigCreateBurnerEffect.Stands.
 func (self *mailRemoteBurnerEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	if self.spare {
+		return false, nil
+	}
 	_, err := self.call.recordedBurner(ctx, effectRef, self.site)
 	if errors.Is(err, ErrMailConfigBurned) || errors.Is(err, ErrMailConfigNotMade) {
 		return false, nil

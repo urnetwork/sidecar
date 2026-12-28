@@ -59,6 +59,7 @@ func DefaultMailRemoteFileSettings() *MailRemoteFileSettings {
 	}
 }
 
+// The settings for the files of a paired device, the shipped ones where none were given.
 func (self *MailClient) remoteFileSettings() *MailRemoteFileSettings {
 	if files := self.remoteSettings().Files; files != nil {
 		return files
@@ -114,6 +115,7 @@ func (self *mailRemoteCall) sendFiles(ctx context.Context, draftId Id, files []*
 	return nil
 }
 
+// Sends the draft's file to the receiver, and goes on from what it holds after a break.
 func (self *mailRemoteCall) sendFile(ctx context.Context, draftId Id, file *MailDraftFile) error {
 	settings := self.client.remoteFileSettings()
 	held, err := self.sendFilePart(ctx, &mailRemoteSendFileRequest{DraftId: draftId, File: file})
@@ -164,6 +166,7 @@ func (self *mailRemoteCall) sendFileFrom(ctx context.Context, draftId Id, file *
 	}
 }
 
+// Sends one part of a file, and answers how much of it the receiver holds.
 func (self *mailRemoteCall) sendFilePart(ctx context.Context, part *mailRemoteSendFileRequest) (*mailRemoteSendFileResult, error) {
 	request, err := mailRemoteJson(part)
 	if err != nil {

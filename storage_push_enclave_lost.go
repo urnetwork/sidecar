@@ -43,6 +43,7 @@ type StorageEnclaveOpening struct {
 	NotAfterMs int64 `json:"not_after_ms"`
 }
 
+// Links the end of a move into an enclave that is lost.
 func init() {
 	enclaveStoreOpensUntil = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (time.Time, error) {
 		migration, _, err := sidecar.pushInto(ctx, EnclaveIdTagAtom(enclaveId))

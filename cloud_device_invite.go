@@ -53,6 +53,7 @@ func (self *cloudDeviceInviteMinter) MintIndexerKey(ctx context.Context, enclave
 	return self.mint(ctx, "/sidecar/enclave-invite", "enclave_invite", lifetime, args)
 }
 
+// Makes the invite at path with this device's own proof, for lifetime. A Sidecar that isn't enrolled makes none.
 func (self *cloudDeviceInviteMinter) mint(ctx context.Context, path string, operation string, lifetime time.Duration, args any) (*AuthKey, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

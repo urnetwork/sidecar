@@ -48,6 +48,7 @@ type bridgeShareEndingRecord struct {
 	NeedsPerson bool `json:"needs_person,omitempty"`
 }
 
+// The file that keeps the ending of the share until it is done.
 func bridgeShareEndingRecordName(shareId Id) string {
 	return bridgeFileShareEndingPrefix + hex.EncodeToString(shareId.Bytes())
 }

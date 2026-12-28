@@ -65,11 +65,11 @@ func TestOwnRemovesSinceAreThisDevicesAlone(t *testing.T) {
 		sinceMs int64
 		want    []Id
 	}{
-		"all of its own":     {net.owner, beforeMs, []Id{before.sidecarId, after.sidecarId}},
-		"since the backup":   {net.owner, beforeMs + 1, []Id{after.sidecarId}},
-		"none since":         {net.owner, afterMs + 1, nil},
-		"the second's":       {second, 0, []Id{others.sidecarId}},
-		"one that signed no": {after, 0, nil},
+		"all of its own":     {signer: net.owner, sinceMs: beforeMs, want: []Id{before.sidecarId, after.sidecarId}},
+		"since the backup":   {signer: net.owner, sinceMs: beforeMs + 1, want: []Id{after.sidecarId}},
+		"none since":         {signer: net.owner, sinceMs: afterMs + 1, want: nil},
+		"the second's":       {signer: second, sinceMs: 0, want: []Id{others.sidecarId}},
+		"one that signed no": {signer: after, sinceMs: 0, want: nil},
 	} {
 		got := removed(one.signer, one.sinceMs)
 		if len(got) != len(one.want) {

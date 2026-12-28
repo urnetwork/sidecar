@@ -65,6 +65,7 @@ type assistantGrant struct {
 	BeforeMs int64  `json:"before_ms,omitempty"`
 }
 
+// The book as its one sealed file holds it.
 type assistantBookFile struct {
 	On bool `json:"on"`
 	// When the person turned it on.
@@ -74,6 +75,7 @@ type assistantBookFile struct {
 	Grants []*assistantGrant `json:"grants,omitempty"`
 }
 
+// The book in memory, read from the device's own store at its first use.
 type assistantBook struct {
 	settings *AssistantServerSettings
 	store    func() (SidecarStore, error)
@@ -163,6 +165,7 @@ func (self *assistantBook) token(prefix string) (token string, kept string, err 
 	return token, assistantTokenSha256(token), nil
 }
 
+// The digest under which a token is kept, in hex.
 func assistantTokenSha256(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
@@ -177,6 +180,7 @@ func (self *assistantBook) seal(purpose string, value any) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(encoded) + "." + base64.RawURLEncoding.EncodeToString(self.mac(purpose, encoded)), nil
 }
 
+// The authentication code of encoded for purpose, under the book's own key.
 func (self *assistantBook) mac(purpose string, encoded []byte) []byte {
 	mac := hmac.New(sha256.New, self.file.Key)
 	mac.Write([]byte(purpose))

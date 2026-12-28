@@ -177,6 +177,7 @@ type storageBackZipBody struct {
 	remaining int64
 }
 
+// Reads at most the bytes that the list says, and then checks the end.
 func (self *storageBackZipBody) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -210,6 +211,7 @@ func (self *storageBackZipBody) Read(p []byte) (int, error) {
 	return count, nil
 }
 
+// Closes the packed file.
 func (self *storageBackZipBody) Close() error {
 	return self.body.Close()
 }
@@ -224,6 +226,7 @@ type storageBackListReader struct {
 	err       error
 }
 
+// Reads the archive, and refuses once its list has taken more than its share.
 func (self *storageBackListReader) ReadAt(p []byte, offset int64) (int, error) {
 	self.stateLock.Lock()
 	if self.remaining != nil {
@@ -250,6 +253,7 @@ type storageBackSeekerAt struct {
 	seeker io.ReadSeeker
 }
 
+// Reads at offset, whole or with io.EOF.
 func (self *storageBackSeekerAt) ReadAt(p []byte, offset int64) (int, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()

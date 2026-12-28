@@ -36,10 +36,12 @@ type DaemonTeamAgentParams struct {
 	RequestId *Id `json:"request_id,omitempty"`
 }
 
+// The answers that wait for the person's yes.
 type DaemonTeamAgentAnswersReply struct {
 	Answers []*TeamAgentWaitingAnswer `json:"answers"`
 }
 
+// A question to a teammate for the use of one of their agents.
 type DaemonTeamAgentAskParams struct {
 	Network        string         `json:"network,omitempty"`
 	Ref            TeamAgentRef   `json:"ref"`
@@ -50,21 +52,25 @@ type DaemonTeamAgentAskParams struct {
 	Reason         string         `json:"reason,omitempty"`
 }
 
+// The request that was filed.
 type DaemonTeamAgentAskReply struct {
 	RequestId Id `json:"request_id"`
 }
 
+// Whether the team is shown one of the person's own agents.
 type DaemonTeamAgentShowParams struct {
 	Network string `json:"network,omitempty"`
 	AgentId Id     `json:"agent_id"`
 	Shown   bool   `json:"shown"`
 }
 
+// The grant that a person ends, by its key.
 type DaemonTeamAgentEndParams struct {
 	Network  string `json:"network,omitempty"`
 	GrantKey string `json:"grant_key"`
 }
 
+// A task for a teammate's agent, under an id that a repeat has too.
 type DaemonTeamAgentTaskParams struct {
 	Network string       `json:"network,omitempty"`
 	Ref     TeamAgentRef `json:"ref"`
@@ -72,6 +78,7 @@ type DaemonTeamAgentTaskParams struct {
 	Text    string       `json:"text"`
 }
 
+// The person's word on one answer: whether it goes to the teammate, as the text that they were shown.
 type DaemonTeamAgentAnswerParams struct {
 	Network  string `json:"network,omitempty"`
 	AnswerId Id     `json:"answer_id"`

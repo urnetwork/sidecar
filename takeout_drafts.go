@@ -56,6 +56,7 @@ func takeoutDrafts(ctx context.Context, mail *MailClient, walk takeoutWalk) erro
 	return nil
 }
 
+// The draft's file in the copy: by when it was changed last, its subject and its id.
 func takeoutDraftName(draft *MailDraft) string {
 	name := time.UnixMilli(draft.UpdatedMillis).UTC().Format("2006-01-02 15.04")
 	if text := takeoutMailSubject(draft.Subject); text != "" {

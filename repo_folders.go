@@ -183,6 +183,7 @@ type RepoFolderChange struct {
 	Unreadable bool   `json:"unreadable,omitempty"`
 }
 
+// A repository's folder rules, and what the person needs to know of them.
 type RepoFolders struct {
 	RepoId Id     `json:"repo_id"`
 	State  string `json:"state"`
@@ -211,6 +212,7 @@ type RepoFolders struct {
 	Full        bool `json:"full,omitempty"`
 }
 
+// Which repository's folders to show, and how far to look.
 type RepoFoldersArgs struct {
 	RepoId Id `json:"repo_id"`
 	// asks evs where the branches stand; else those alone that this device knows to be stopped
@@ -298,6 +300,7 @@ func (self *Sidecar) RepoFolders(ctx context.Context, args *RepoFoldersArgs) (*R
 	return folders, nil
 }
 
+// What the person can do about rules whose roles have other people now, "" where nothing is to be done.
 func (self *Sidecar) repoFolderRoles(ctx context.Context, client *EvsClient, repoId Id) (string, error) {
 	standing, err := self.PrefixRolesState(ctx, client, repoId)
 	switch {
@@ -359,6 +362,7 @@ type repoFoldersView struct {
 	devices map[Id][]*bridge.SidecarRow
 }
 
+// Reads who can read and change the repository, and each member's devices.
 func (self *repoFoldersView) open() {
 	now := clockOrReal(self.running.clock).Now()
 	self.readers, self.writers, self.devices = map[Id]bool{}, map[Id]bool{}, map[Id][]*bridge.SidecarRow{}
@@ -379,6 +383,7 @@ func (self *repoFoldersView) open() {
 	}
 }
 
+// The device of row.
 func repoFolderRowId(row *bridge.SidecarRow) Id {
 	sidecarId, _ := IdFromBytes(row.GetSidecarId())
 	return sidecarId
@@ -404,6 +409,7 @@ var repoFolderAutogroupKinds = map[protocol.AclAutogroup]string{
 	protocol.AclAutogroup_ACL_AUTOGROUP_EPHEMERAL: RepoFolderWhoTemporary,
 }
 
+// Whom a rule's subject stands for, as a person knows them: a role, a group, a member or a device.
 func (self *repoFoldersView) who(subject Id) RepoFolderWho {
 	who := RepoFolderWho{Subject: subject}
 	if autogroup, ok := aclAtomAutogroup(subject); ok {
@@ -486,6 +492,7 @@ func repoFolderPaths(paths [][][]byte) ([]string, bool) {
 	return kept, false
 }
 
+// The rules as the page lists them, each subject once with all its folders.
 func (self *repoFoldersView) rules(set *AclPrefixRuleSet) []*RepoFolderRule {
 	subjects, paths := []Id{}, map[Id][][][]byte{}
 	set.eachPath(nil, func(_ int, subjectBytes []byte, path [][]byte, _ bool) {
@@ -524,6 +531,7 @@ func repoFolderReach(set *AclPrefixRuleSet, row *bridge.SidecarRow) ([]string, b
 	return repoFolderPaths(paths)
 }
 
+// Whom the rules concern and what each may change, by name. With everyone, those too that no rule names.
 func (self *repoFoldersView) people(set *AclPrefixRuleSet, everyone bool) []*RepoFolderPerson {
 	people := []*RepoFolderPerson{}
 	for _, memberId := range self.state.MemberIds() {
@@ -636,6 +644,7 @@ func (self *repoFoldersView) signer(sidecarId Id) (string, string) {
 	return self.names.members[memberId], self.names.devices[sidecarId]
 }
 
+// Who made the rules at this position, and when.
 func (self *repoFoldersView) change(set *AclPrefixRuleSet, inForce *AclPrefixRuleSet) *RepoFolderChange {
 	change := &RepoFolderChange{At: set.At, Now: inForce != nil && inForce.At == set.At, Unreadable: set.State != AclPrefixSetOpened}
 	change.PersonName, change.DeviceName = self.signer(set.Signer)
@@ -645,6 +654,7 @@ func (self *repoFoldersView) change(set *AclPrefixRuleSet, inForce *AclPrefixRul
 	return change
 }
 
+// Adds what was pushed against the rules and ignored, the newest first.
 func (self *repoFoldersView) breaches(client *EvsClient, folders *RepoFolders) error {
 	units, err := client.PrefixIgnored(&self.repoId)
 	if err != nil {
@@ -668,6 +678,7 @@ func (self *repoFoldersView) breaches(client *EvsClient, folders *RepoFolders) e
 	return nil
 }
 
+// Adds the branches that a push against the rules stopped, and with listed where the others stand.
 func (self *repoFoldersView) branches(ctx context.Context, client *EvsClient, folders *RepoFolders, listed bool) error {
 	stops, err := client.PrefixStopped(self.repoId)
 	if err != nil {
@@ -916,6 +927,7 @@ func (self *Sidecar) ResetRepoBranch(ctx context.Context, repoId Id, refId Id, c
 	return result, err
 }
 
+// The client for an act of the person's own, which they confirmed. Refused to an agent.
 func (self *Sidecar) repoFoldersAct(ctx context.Context, repoId Id, confirmed bool) (*EvsClient, error) {
 	if !confirmed {
 		return nil, ErrDirectoryPersonOnly

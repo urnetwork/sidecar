@@ -38,6 +38,7 @@ type SharedSessionReader func(ctx context.Context, sidecar *Sidecar, run *RunFil
 // The hooks' own, which know where a harness keeps it (mcp/session_shared.go). Set while the package that has them starts.
 var sharedSessionReader SharedSessionReader
 
+// Sets what reads the sessions of other harnesses, which the program that links it does once.
 func RegisterSharedSessionReader(read SharedSessionReader) {
 	sharedSessionReader = read
 }
@@ -111,6 +112,7 @@ type sharedSessionItem struct {
 	fields map[string]json.RawMessage
 }
 
+// The message that raw holds, nil for one that isn't a JSON object.
 func sharedSessionItemOf(raw json.RawMessage) *sharedSessionItem {
 	item := &sharedSessionItem{}
 	if json.Unmarshal(raw, &item.fields) != nil {
@@ -130,6 +132,7 @@ func (self *sharedSessionItem) text(names ...string) string {
 	return ""
 }
 
+// Whether the field of name is true.
 func (self *sharedSessionItem) isSet(name string) bool {
 	set := false
 	return json.Unmarshal(self.fields[name], &set) == nil && set
@@ -196,6 +199,7 @@ func sharedSessionParts(record []json.RawMessage) []sharedSessionPart {
 	return parts
 }
 
+// What was said or done in the message, as parts to read. What the model only thought is left out.
 func (self *sharedSessionItem) parts() []sharedSessionPart {
 	switch self.text("type") {
 	case "function_call", "custom_tool_call", "local_shell_call", "tool_use", "toolCall":
@@ -220,6 +224,7 @@ func (self *sharedSessionItem) parts() []sharedSessionPart {
 	return nil
 }
 
+// The call of a tool, as one part.
 func (self *sharedSessionItem) called() sharedSessionPart {
 	return sharedSessionPart{who: sharedSessionModel, text: "[" + self.text("name", "type") + "] " + self.shown("input", "arguments", "action"), tool: true}
 }

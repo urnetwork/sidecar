@@ -74,6 +74,7 @@ func standingApprovalStartKind(action *protocol.CanonicalAction) (StandingApprov
 	return "", false
 }
 
+// The name of the budget's period, "" for one that this build doesn't know.
 func standingApprovalPeriod(period uint32) string {
 	return map[uint32]string{approvalComputeBudgetPeriodDay: StandingApprovalPeriodDay, approvalComputeBudgetPeriodMonth: StandingApprovalPeriodMonth}[period]
 }
@@ -150,6 +151,7 @@ type standingBridge interface {
 	SetEgress(ctx context.Context, origin *BridgeFileOrigin, request *BridgeEgressRequest) (*BridgeFiling, error)
 }
 
+// What the bridge's rules let through on this device, for the list.
 type standingBridgeView struct {
 	selfId Id
 	rules  []*BridgeLedgerRule

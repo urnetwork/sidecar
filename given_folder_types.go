@@ -23,6 +23,7 @@ type GivenFolderSettings struct {
 	MadeCount int
 }
 
+// The settings that ship.
 func DefaultGivenFolderSettings() *GivenFolderSettings {
 	return &GivenFolderSettings{FolderCount: 32, FileByteCount: 32 * 1024 * 1024, EntryCount: 1000, Timeout: 2 * time.Minute, MadeCount: 1024}
 }

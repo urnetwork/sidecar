@@ -99,6 +99,7 @@ func (self *GivenFolderChange) folderText() string {
 	return self.Folder + " (" + self.Place + ")"
 }
 
+// What the person reads at the head of the question.
 func (self *GivenFolderChange) title() string {
 	if self.Deletes {
 		return "Delete a file on this phone"

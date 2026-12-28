@@ -52,6 +52,7 @@ type sidecarRemovalPreviewWire struct {
 	Admitted  []Id `json:"admitted,omitempty"`
 }
 
+// api's answer to what a removal would sign out, nil for what it didn't say.
 type sidecarRemovalPreviewReply struct {
 	SignsOut           *bool `json:"signs_out"`
 	SignsOutCompromise *bool `json:"signs_out_compromise"`

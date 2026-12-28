@@ -47,6 +47,7 @@ type ConfigFollowRole struct {
 	BuiltIn bridge.MemberRole
 }
 
+// The order of two roles: the built-in ones by their number, then the others by their id.
 func (self ConfigFollowRole) compare(other ConfigFollowRole) int {
 	return cmp.Or(cmp.Compare(self.BuiltIn, other.BuiltIn), self.RoleId.Cmp(other.RoleId))
 }
@@ -168,6 +169,7 @@ func (self *ConfigState) checkRoleFollowBody(body *bridge.RoleFollow, n uint64) 
 	return role, nil
 }
 
+// Refuses a RoleFollow whose body doesn't hold at state, or that somebody without the right to it signed.
 func configCheckRoleFollow(state *ConfigState, statement *configStatement) error {
 	if _, err := state.checkRoleFollowBody(statement.body.(*bridge.RoleFollow), statement.n); err != nil {
 		return err
@@ -189,6 +191,7 @@ func (self *ConfigState) roleFollowTakesOwner(body *bridge.RoleFollow) bool {
 		MemberRights(self.roleRights[configIdOrZero(body.GetRoleId())].GetRights()).Has(MemberRightBilling)
 }
 
+// Writes the group that the role follows, and who signed that.
 func configApplyRoleFollow(next *configStateBuilder, statement *configStatement) error {
 	body := statement.body.(*bridge.RoleFollow)
 	role, err := configFollowRoleOf(body.GetRoleId(), body.GetBuiltIn())
@@ -245,6 +248,7 @@ func (self *ConfigState) checkRoleLeaveBody(body *bridge.RoleLeave, n uint64) (r
 	return role, memberId, nil
 }
 
+// Refuses a RoleLeave whose body doesn't hold at state, or that isn't signed by one device with the right to it.
 func configCheckRoleLeave(state *ConfigState, statement *configStatement) error {
 	_, memberId, err := state.checkRoleLeaveBody(statement.body.(*bridge.RoleLeave), statement.n)
 	if err != nil {
@@ -260,6 +264,7 @@ func configCheckRoleLeave(state *ConfigState, statement *configStatement) error 
 	return nil
 }
 
+// Takes the role from the member who left its group.
 func configApplyRoleLeave(next *configStateBuilder, statement *configStatement) error {
 	body := statement.body.(*bridge.RoleLeave)
 	role, err := configFollowRoleOf(body.GetRoleId(), body.GetBuiltIn())

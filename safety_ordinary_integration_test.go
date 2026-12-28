@@ -11,8 +11,8 @@ import (
 )
 
 // An ordinary untrusted read reaches the app classifier and produces a local
-// verdict for the run's next action. The fixture supplies the member's mode
-// and policy sources. It does not carry out the action.
+// verdict for the run's next action. The fixture supplies the member's mode,
+// marks and policy sources. It does not carry out the action.
 func TestSafetyOrdinaryClassifierVerdict(t *testing.T) {
 	ctx := t.Context()
 	device := newTestSafetySidecar(t)
@@ -67,6 +67,7 @@ func TestSafetyOrdinaryClassifierVerdict(t *testing.T) {
 	sources := component.AutoSources()
 	sources.AutoCapable = func(id Id) (bool, error) { return id == memberId, nil }
 	sources.Mode = mode
+	sources.Marks = &testSafetyMarks{}
 	sources.Policy = &testSafetyPolicy{kinds: []SidecarActionKind{kind}, admits: true}
 	args := &SafetyAutoArgs{
 		Kind: kind, Action: action.Action, Tainted: runs.Tainted(runId),

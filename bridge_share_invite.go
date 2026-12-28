@@ -270,6 +270,9 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	if err != nil {
 		return nil, err
 	}
+	if err := self.shareStorageThere(ctx); err != nil {
+		return nil, err
+	}
 	if request == nil || len(request.Targets) == 0 {
 		return nil, fmt.Errorf("%w: an invite with no target", ErrBridgeFileRefused)
 	}

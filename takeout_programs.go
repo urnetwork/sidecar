@@ -17,14 +17,17 @@ import (
 	"time"
 )
 
+// The programs in the person's own vault.
 type takeoutProgramsSection struct {
 	sidecar *Sidecar
 }
 
+// See takeoutSection.
 func (self *takeoutProgramsSection) partKind() TakeoutPartKind {
 	return TakeoutPartPrograms
 }
 
+// See takeoutSection.
 func (self *takeoutProgramsSection) walk(ctx context.Context, walk takeoutWalk) error {
 	store, err := self.sidecar.ProgramStore()
 	if errors.Is(err, ErrComputeComponentUnavailable) {
@@ -100,6 +103,7 @@ func (self *takeoutProgramsSection) erased(ctx context.Context) (func(programId 
 	return func(programId Id) string { return takeoutProgramErased(programId, cards, sizes.Runs) }, nil
 }
 
+// What the program's sessions have lost, as a text that is another one after each further loss. "" for no session.
 func takeoutProgramErased(programId Id, cards []*ProgramListAgent, runs []*SessionRunSize) string {
 	var first *SessionRunSize
 	lost := []string{}

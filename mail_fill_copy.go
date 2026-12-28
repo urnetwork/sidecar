@@ -59,6 +59,7 @@ type MailFillCopy struct {
 	More bool
 }
 
+// The mark of a copy's contents: another one for other contents, and one that says nothing outside this process.
 func (self *mailFillMark) of(contents *fill.Copy, keys *fill.Keys) ([]byte, error) {
 	self.once.Do(func() { cryptorand.Read(self.key[:]) })
 	mac := hmac.New(sha256.New, self.key[:])
@@ -251,6 +252,7 @@ type mailRemoteFillCopyRequest struct {
 	Known []byte     `json:"known,omitempty"`
 }
 
+// The receiver's answer to a paired device that asks for the copy: the new one, or that nothing changed since the mark.
 type mailRemoteFillCopy struct {
 	Unchanged  bool   `json:"unchanged,omitempty"`
 	Mark       []byte `json:"mark"`

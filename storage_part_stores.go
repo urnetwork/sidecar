@@ -49,6 +49,7 @@ const (
 	storagePartGone
 )
 
+// How the repo stands at the client's store, and what the store has of it.
 func storagePartStandingAt(ctx context.Context, client *EvsClient, repoId Id) (storagePartStanding, *protocol.EvsRepoObject, error) {
 	object, err := client.Repo(repoId).object(ctx)
 	switch {
@@ -147,6 +148,7 @@ func (self *StorageMigrationEngine) SettlePart(ctx context.Context, mirrors Side
 	return self.forget(migrationId)
 }
 
+// Settles one repo of a part that ends, by what both stores say of it.
 func settlePartRepo(ctx context.Context, part *SidecarMigration, repo *SidecarMigrationRepo, stores *StoragePartStores, stands bool) error {
 	here, object, err := storagePartStandingAt(ctx, stores.From, repo.RepoId)
 	if err != nil {

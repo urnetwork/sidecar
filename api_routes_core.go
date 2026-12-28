@@ -354,6 +354,7 @@ type LetInCascade struct {
 	Stands []Id `json:"stands,omitempty"`
 }
 
+// A device that a removal parks, and whether it is a browser.
 type LetInParked struct {
 	SidecarId Id   `json:"sidecar_id"`
 	Browser   bool `json:"browser,omitempty"`

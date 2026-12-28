@@ -15,7 +15,8 @@ import (
 // an error, and nothing reaches the vault.
 func TestDaemonCheckAndMarkRefuse(t *testing.T) {
 	registerTestConfigAclCompiler(t)
-	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"compute":{"disclosures":{"approvals:auto":1}}}`)
+	world, follower := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"compute":{"disclosures":{"approvals:auto":1}}}`, testSafetyRegistration())
+	bindTestSafetyVault(t, world.core, follower.VerifiedState())
 	server := newEvsTestPushServer(t, world.vault)
 	server.know(MemberHarnessConfigPath)
 	evs := world.core.EvsClient()

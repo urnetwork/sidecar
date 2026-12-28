@@ -324,8 +324,12 @@ func (self *MailConfig) burnerStands(ctx context.Context, effectRef []byte) (boo
 		replay.record.burner.GetState() != protocol.MailBurnerState_MAIL_BURNER_BURNED, nil
 }
 
-// See SidecarEffectStanding.
+// See SidecarEffectStanding. A label made ahead never answers for another one: each has the same action, which names no
+// site, and each call makes one more (KeepSpareBurners).
 func (self *mailConfigCreateBurnerEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	if 0 < len(self.burner.GetSpare()) {
+		return false, nil
+	}
 	return self.config.burnerStands(ctx, effectRef)
 }
 

@@ -39,6 +39,7 @@ func NewComputePersonClient(networkId Id, settings *ComputeClientSettings, send 
 	return &ComputePersonClient{networkId: networkId, settings: settings, send: send}
 }
 
+// Sends one request with the person's own sign-in, and reads its answer into result.
 func (self *ComputePersonClient) call(ctx context.Context, method string, path string, body any, result any) error {
 	route := method + " " + path
 	var content []byte
@@ -143,6 +144,7 @@ func (self *ComputeTiers) CreditsRefusal() error {
 	return computeTiersRefusal(ComputeRefusalSalesClosed)
 }
 
+// The refusal that api answered with code to a question for the plans.
 func computeTiersRefusal(code string) error {
 	return &SidecarApiError{Route: "GET /compute/tiers", Status: http.StatusOK, Code: code}
 }

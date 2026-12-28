@@ -51,10 +51,12 @@ type mailFillMoved struct {
 	nextRead   time.Time
 }
 
+// The dates under root, read anew by read as they get old.
 func newMailFillMoved(root func() string, read func(ctx context.Context) (map[string]time.Time, error), clock Clock) *mailFillMoved {
 	return &mailFillMoved{root: root, read: read, clock: clockOrReal(clock)}
 }
 
+// Since when each host has been the network's, from the last reading that is still good enough.
 func (self *mailFillMoved) sinces(ctx context.Context) map[string]time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

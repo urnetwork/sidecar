@@ -46,6 +46,8 @@ type teamAgentsState struct {
 	names  *teamProjectNames
 }
 
+// What the acts on the team's sessions read: the log, the policy and this person. ErrTeamAgentsNone where the network
+// has no team.
 func (self *Sidecar) teamAgentsState(ctx context.Context) (*teamAgentsState, error) {
 	if !self.offersTeamProjects() {
 		return nil, ErrTeamAgentsNone
@@ -282,6 +284,7 @@ func (self *teamAgents) reading(ctx context.Context, device Id, call func(ctx co
 	return err
 }
 
+// What an agent of this status does, in the page's own words.
 func teamAgentWorkOf(status AgentState) string {
 	switch status {
 	case AgentStateWorking:
@@ -671,6 +674,7 @@ func (self *Sidecar) agentRequestAction(ctx context.Context, ref TeamAgentRef, t
 		GrantAllow: []string{"ssh"}, ExpiresMs: untilMillis}, state.now)
 }
 
+// What files a grant for a team's session, at the policy in force. ErrTeamAgentsNone where there is none.
 func (self *Sidecar) agentGrantFiler() (*AclGrantFiler, error) {
 	follower := self.ConfigFollower()
 	if follower == nil {

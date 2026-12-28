@@ -56,6 +56,7 @@ type mailBrowserMessage struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 }
 
+// The answer to one request of the extension, as JSON-RPC has it.
 type mailBrowserAnswer struct {
 	JsonRpc string          `json:"jsonrpc"`
 	Id      json.RawMessage `json:"id"`
@@ -98,6 +99,7 @@ func (self *MailBrowserDesk) ServeApp(ctx context.Context, folder string) error 
 	return self.serveApp(ctx, listener, checkMailBrowserPeer)
 }
 
+// Serves the browsers' relays that connect to listener, each once check took it, until ctx ends.
 func (self *MailBrowserDesk) serveApp(ctx context.Context, listener net.Listener, check func(conn net.Conn) error) error {
 	ids, err := nativehost.PublishedIds()
 	if err != nil {
@@ -296,6 +298,7 @@ func RunMailBrowserAppHost(ctx context.Context, args *MailBrowserAppHostArgs) er
 	}
 }
 
+// The program that a browser starts, between the extension and the app.
 type mailBrowserAppRelay struct {
 	args      *MailBrowserAppHostArgs
 	extension string
@@ -303,6 +306,7 @@ type mailBrowserAppRelay struct {
 	conn net.Conn
 }
 
+// Closes the connection to the app, where there is one.
 func (self *mailBrowserAppRelay) close() {
 	if self.conn != nil {
 		self.conn.Close()
@@ -342,6 +346,7 @@ func (self *mailBrowserAppRelay) answer(ctx context.Context, message []byte) []b
 	return answer
 }
 
+// Sends message to the app, which is dialed first where no connection stands, and answers its reply.
 func (self *mailBrowserAppRelay) ask(ctx context.Context, message []byte) ([]byte, error) {
 	if self.conn == nil {
 		conn, err := (&net.Dialer{Timeout: mailBrowserHelloTimeout}).DialContext(ctx, "unix", filepath.Join(self.args.Folder, mailBrowserSocketName))

@@ -151,6 +151,7 @@ func (self *Sidecar) addFolderWho(facts *harnessSaveFacts, view *TeamAccessView,
 	}
 }
 
+// The people that set was signed with for the role of subject, false where subject is no role of it.
 func repoFolderRolePeople(set *AclPrefixRuleSet, subject Id) ([][]byte, bool) {
 	if set != nil {
 		for _, role := range set.Roles {
@@ -162,6 +163,7 @@ func repoFolderRolePeople(set *AclPrefixRuleSet, subject Id) ([][]byte, bool) {
 	return nil, false
 }
 
+// Whether the subject is a role in either set of rules.
 func repoFolderIsRole(before *AclPrefixRuleSet, set *AclPrefixRuleSet, subject Id) bool {
 	_, was := repoFolderRolePeople(before, subject)
 	_, is := repoFolderRolePeople(set, subject)

@@ -77,6 +77,7 @@ type teamAgentLink struct {
 	idle    func() bool
 }
 
+// Registers the keeper as a component of every Sidecar, woken by the log and by the approval gate.
 func init() {
 	registerComputeComponent(teamAgentsName, newTeamAgents, (*teamAgents).end)
 	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
@@ -87,6 +88,7 @@ func init() {
 	approvalGateListeners = append(approvalGateListeners, (*Sidecar).tellTeamAgents)
 }
 
+// The keeper, which runs once the Sidecar has an identity.
 func newTeamAgents(sidecar *Sidecar) (*teamAgents, error) {
 	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[Id]*teamAgentLink{}, tries: map[Id]*teamAgentTry{},
 		store: func() (SidecarStore, error) { return sidecar.LocalStore().Directory(teamAgentsName, teamAgentsName) }}
@@ -101,6 +103,7 @@ func newTeamAgents(sidecar *Sidecar) (*teamAgents, error) {
 	return keeper, nil
 }
 
+// The Sidecar's keeper.
 func (self *Sidecar) teamAgents() (*teamAgents, error) {
 	return sidecarComputeComponent[teamAgents](self, teamAgentsName)
 }
@@ -112,6 +115,7 @@ func (self *Sidecar) tellTeamAgents() {
 	}
 }
 
+// Wakes the keeper, where it isn't woken already.
 func (self *teamAgents) tell() {
 	select {
 	case self.wake <- struct{}{}:
@@ -141,6 +145,7 @@ func (self *teamAgents) end() {
 	self.workers.Wait()
 }
 
+// Makes a pass at each wake and as each wait ends, while the Sidecar may work.
 func (self *teamAgents) run() {
 	for {
 		release, err := self.sidecar.awaitWorkItem(self.ctx)
@@ -306,6 +311,7 @@ func (self *teamAgents) withLink(ctx context.Context, device Id, call func(ctx c
 	return nil
 }
 
+// Closes the link to a teammate's device, where one is open.
 func (self *teamAgentLink) endWithLock() {
 	if self.idle != nil {
 		self.idle()
@@ -336,6 +342,7 @@ type teamAgentTask struct {
 
 const teamAgentUsedVersion = 1
 
+// The file of what this device keeps of a teammate's session.
 func teamAgentUsedName(ref TeamAgentRef) string {
 	return hex.EncodeToString(ref.DeviceId[:]) + "-" + hex.EncodeToString(ref.AgentId[:]) + ".json"
 }
@@ -347,6 +354,7 @@ func (self *teamAgents) used(ref TeamAgentRef) (*teamAgentUsed, error) {
 	return self.usedWithLock(ref)
 }
 
+// What this device keeps of a teammate's session, empty for one that has no file yet.
 func (self *teamAgents) usedWithLock(ref TeamAgentRef) (*teamAgentUsed, error) {
 	used := &teamAgentUsed{Version: teamAgentUsedVersion, Ref: ref, Tasks: map[string]teamAgentTask{}}
 	store, err := self.store()
@@ -482,10 +490,12 @@ func teamAgentGrantWaits(inbox *ApprovalInbox, request *StoredApprovalRequest, h
 	return held || teamAgentGrantLands(inbox, status, request.Action.Action.GetExpiresMillis(), now), nil
 }
 
+// How long the next try waits after count of them: twice as long each time, up to a bound.
 func teamAgentTryWaitOf(count int) time.Duration {
 	return min(teamAgentTryWait<<min(count-1, 10), teamAgentTryWaitMax)
 }
 
+// How often the approval's request was presented, nil for one that wasn't yet.
 func (self *teamAgents) tryOf(approvalId Id) *teamAgentTry {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

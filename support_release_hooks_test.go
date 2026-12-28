@@ -27,7 +27,7 @@ func TestSupportSwitchListsTheSkillInAnEnabledRelease(t *testing.T) {
 }
 
 // A case's page takes a release's manifest with no test binary around it, and one a release could not carry changes
-// nothing.
+// nothing. This release's own has support's switch on, so the case's has it off.
 func TestSetInferReleaseManifestForTestTakesOnlyAReleasesOwn(t *testing.T) {
 	previous := inferReleaseManifestForTest.Load()
 	t.Cleanup(func() { inferReleaseManifestForTest.Store(previous) })
@@ -39,18 +39,18 @@ func TestSetInferReleaseManifestForTestTakesOnlyAReleasesOwn(t *testing.T) {
 		}
 		return manifest.Support
 	}
-	data, err := json.Marshal(&InferManifest{Version: inferManifestVersion, Support: true, Engines: []*InferManifestEngine{}, Models: []*InferManifestModel{}})
+	data, err := json.Marshal(&InferManifest{Version: inferManifestVersion, Engines: []*InferManifestEngine{}, Models: []*InferManifestModel{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := SetInferReleaseManifestForTest([]byte(`{"version":0}`)); !errors.Is(err, ErrInferManifestInvalid) || supported() {
+	if err := SetInferReleaseManifestForTest([]byte(`{"version":0}`)); !errors.Is(err, ErrInferManifestInvalid) || !supported() {
 		t.Fatalf("a manifest no release carries: %v", err)
 	}
-	if err := SetInferReleaseManifestForTest(data); err != nil || !supported() {
+	if err := SetInferReleaseManifestForTest(data); err != nil || supported() {
 		t.Fatalf("the case's manifest: %v", err)
 	}
 	clear(data)
-	if err := SetInferReleaseManifestForTest([]byte(`{}`)); err == nil || !supported() {
+	if err := SetInferReleaseManifestForTest([]byte(`{}`)); err == nil || supported() {
 		t.Fatalf("a refused manifest replaced the case's: %v", err)
 	}
 }

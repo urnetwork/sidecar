@@ -85,6 +85,7 @@ func evsQueueContentSha256(write *evsQueueWrite) []byte {
 	return write.Content.Sha256
 }
 
+// The file of the dropped versions that the preview's id names.
 func evsQueueDropName(previewId []byte) string {
 	return evsQueueDropPrefix + hex.EncodeToString(previewId)
 }

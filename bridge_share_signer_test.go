@@ -410,7 +410,6 @@ func (self *testRenewClock) After(timeout time.Duration) <-chan time.Time {
 // to the next pass.
 func TestARenewalAnotherWriterBeatStartsOverAtOnce(t *testing.T) {
 	holder := newTestBridgeShareHolder(t)
-	holder.renew(true)
 	before := holder.file()
 	holder.rotate(8, true)
 	holder.stateLock.Lock()
@@ -437,8 +436,10 @@ func TestARenewalAnotherWriterBeatStartsOverAtOnce(t *testing.T) {
 // to five minutes, and the hourly pass is back once the signer landed: a removed device holds the old signer until then.
 func TestAFailedRenewalIsTriedAgainSoon(t *testing.T) {
 	holder := newTestBridgeShareHolder(t)
-	clock := &testRenewClock{identityTestClock: newIdentityTestClock(), waits: make(chan time.Duration), fire: make(chan time.Time)}
+	clock := &testRenewClock{identityTestClock: holder.world.clock, waits: make(chan time.Duration), fire: make(chan time.Time)}
 	holder.renewer.clock = clock
+	// the signer that the accept wrote is due: its cert has 68 of its 168 hours left
+	clock.advance(100 * time.Hour)
 	// evs refuses every head: it holds a removal whose generation this device was not given yet
 	holder.stateLock.Lock()
 	holder.covers = 8

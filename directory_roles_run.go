@@ -84,6 +84,7 @@ type DirectoryRolesPlan struct {
 	steps []*directoryRolesPlannedStep
 }
 
+// One step of the change as the person was shown it.
 type directoryRolesPlannedStep struct {
 	step *DirectoryRolesStep
 	// its plan's digest, and that of what it does without the state that it was planned at
@@ -382,6 +383,7 @@ func (self *Sidecar) DirectoryRolesActorOf(check func() SidecarPresenceCheck) Di
 	return &directoryRolesCoreActor{Sidecar: self, check: check}
 }
 
+// The unlock that a signature asks the person for, nil for none.
 func (self *directoryRolesCoreActor) presence() SidecarPresenceCheck {
 	if self.check == nil {
 		return nil
@@ -389,23 +391,28 @@ func (self *directoryRolesCoreActor) presence() SidecarPresenceCheck {
 	return self.check()
 }
 
+// See DirectoryRolesActor.
 func (self *directoryRolesCoreActor) PlanDirectoryPolicy(ctx context.Context, editing *AclPolicyEditing) (*AclPolicyEditPlan, error) {
 	return self.PlanAclPolicyEdits(ctx, editing)
 }
 
+// See DirectoryRolesActor.
 func (self *directoryRolesCoreActor) SaveDirectoryPolicy(ctx context.Context, editing *AclPolicyEditing, digest string) error {
 	_, err := self.SaveAclPolicyEdits(ctx, editing, digest, SidecarActConfirmed)
 	return err
 }
 
+// See DirectoryRolesActor.
 func (self *directoryRolesCoreActor) PlanDirectoryFollow(ctx context.Context, step *DirectoryRolesStep) (*SidecarFollowPlan, error) {
 	return self.PlanRoleFollow(step.RoleKey, step.Group)
 }
 
+// See DirectoryRolesActor.
 func (self *directoryRolesCoreActor) SignDirectoryFollow(ctx context.Context, step *DirectoryRolesStep, digest string) (*DirectoryRolesStepSigned, error) {
 	return directoryRolesStepSigned(self.SignRoleFollow(ctx, step.RoleKey, step.Group, digest, SidecarActConfirmed, self.presence()))
 }
 
+// See DirectoryRolesActor.
 func (self *directoryRolesCoreActor) PlanDirectoryRights(ctx context.Context, step *DirectoryRolesStep) (*SidecarRightsPlan, error) {
 	rights, err := step.memberRights()
 	if err != nil {
@@ -414,6 +421,7 @@ func (self *directoryRolesCoreActor) PlanDirectoryRights(ctx context.Context, st
 	return self.PlanRoleRights(*step.RoleId, rights, step.MemberIds, step.Addresses)
 }
 
+// See DirectoryRolesActor.
 func (self *directoryRolesCoreActor) SignDirectoryRights(ctx context.Context, step *DirectoryRolesStep, digest string) (*DirectoryRolesStepSigned, error) {
 	rights, err := step.memberRights()
 	if err != nil {
@@ -422,10 +430,12 @@ func (self *directoryRolesCoreActor) SignDirectoryRights(ctx context.Context, st
 	return directoryRolesStepSigned(self.SignRoleRights(ctx, *step.RoleId, rights, step.MemberIds, step.Addresses, digest, SidecarActConfirmed, self.presence()))
 }
 
+// See DirectoryRolesActor.
 func (self *directoryRolesCoreActor) PlanDirectoryRole(ctx context.Context, step *DirectoryRolesStep) (*SidecarRolePlan, error) {
 	return self.PlanRoleChangeWithKeys(ctx, step.MemberIds[0], TeamAccessRoleOf(step.Role), step.Addresses[step.MemberIds[0]])
 }
 
+// See DirectoryRolesActor.
 func (self *directoryRolesCoreActor) SignDirectoryRole(ctx context.Context, step *DirectoryRolesStep, digest string, losesKeys bool) (*DirectoryRolesStepSigned, error) {
 	memberId := step.MemberIds[0]
 	return directoryRolesStepSigned(self.SignRoleChangeWith(ctx, &SidecarRoleChangeArgs{
@@ -434,6 +444,7 @@ func (self *directoryRolesCoreActor) SignDirectoryRole(ctx context.Context, step
 	}))
 }
 
+// A signed step as the change's run reads it: whether it waits for others, or for the log.
 func directoryRolesStepSigned(result *SidecarRoleResult, err error) (*DirectoryRolesStepSigned, error) {
 	if err != nil {
 		return nil, err

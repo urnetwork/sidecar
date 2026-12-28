@@ -17,6 +17,7 @@ import (
 	"github.com/urnetwork/connect"
 )
 
+// How many sessions are at work on this device, and how far they got.
 type HarnessSessionsAtWork struct {
 	Count int
 	// those of Count that run on a model of this device's own
@@ -37,6 +38,7 @@ type harnessAtWork struct {
 	stepCount atomic.Int64
 }
 
+// The monitor of each change, made at its first use.
 func (self *harnessAtWork) monitorWithLock() *connect.Monitor {
 	if self.changes == nil {
 		self.changes = connect.NewMonitor()
@@ -44,6 +46,7 @@ func (self *harnessAtWork) monitorWithLock() *connect.Monitor {
 	return self.changes
 }
 
+// Tells the monitor that a session began.
 func (self *harnessAtWork) began() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -47,6 +47,7 @@ type CalendarOfferAnswer struct {
 	AtMillis int64  `json:"at"`
 }
 
+// The answers as their file holds them.
 type calendarOfferAnswerFile struct {
 	Answers []*CalendarOfferAnswer `json:"answers"`
 }
@@ -131,6 +132,7 @@ func (self *CalendarOfferAnswers) Watch(ctx context.Context, changed func()) fun
 	return self.watch(ctx, changed)
 }
 
+// err as the page of proposed events says it: with no Go apps here, there are no proposals either.
 func calendarOfferError(err error) error {
 	if errors.Is(err, ErrGoAppUnavailable) {
 		return ErrCalendarOfferUnavailable

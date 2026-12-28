@@ -135,16 +135,19 @@ type socketListenLimitError struct {
 	limited *SidecarApiError
 }
 
+// The error of a listen that refusal denied.
 func newSocketListenLimitError(refusal *QuotaRefusal) *socketListenLimitError {
 	return &socketListenLimitError{
 		limited: &SidecarApiError{Route: "POST /socket/registrations", Status: http.StatusPaymentRequired, QuotaRefusal: refusal},
 	}
 }
 
+// The sentence that a person reads of the limit.
 func (self *socketListenLimitError) Error() string {
 	return self.limited.Error()
 }
 
+// The denial, as a program reads it, and api's own refusal.
 func (self *socketListenLimitError) Unwrap() []error {
 	return []error{&SocketCodeError{Err: ErrSocketDenied}, self.limited}
 }

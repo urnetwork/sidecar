@@ -21,11 +21,13 @@ import (
 // The floors record's format: a reader refuses another rather than misread it.
 const forwarderShareFloorsFormat = 1
 
+// The newest generation this app linked to of each share, as its file holds them.
 type forwarderShareFloors struct {
 	Format int                   `json:"format"`
 	Floors []forwarderShareFloor `json:"floors"`
 }
 
+// The newest generation this app linked to of one share.
 type forwarderShareFloor struct {
 	ShareId    Id     `json:"share_id"`
 	Generation uint64 `json:"generation"`

@@ -78,12 +78,12 @@ func TestEgressLinkSearchLeavesOutItsOwnClient(t *testing.T) {
 		args *SidecarEgressLinkArgs
 		want []connect.Id
 	}{
-		"no args":            {nil, []connect.Id{own}},
-		"the best exit":      {&SidecarEgressLinkArgs{}, []connect.Id{own}},
-		"another exit":       {&SidecarEgressLinkArgs{Exclude: []Id{other}}, []connect.Id{own, connect.Id(other)}},
-		"a country's":        {&SidecarEgressLinkArgs{Country: "de", Exclude: []Id{other}}, []connect.Id{own, connect.Id(other)}},
-		"a pinned exit":      {&SidecarEgressLinkArgs{ClientId: &pinned}, []connect.Id{}},
-		"pinned and another": {&SidecarEgressLinkArgs{ClientId: &pinned, Exclude: []Id{other}}, []connect.Id{}},
+		"no args":            {args: nil, want: []connect.Id{own}},
+		"the best exit":      {args: &SidecarEgressLinkArgs{}, want: []connect.Id{own}},
+		"another exit":       {args: &SidecarEgressLinkArgs{Exclude: []Id{other}}, want: []connect.Id{own, connect.Id(other)}},
+		"a country's":        {args: &SidecarEgressLinkArgs{Country: "de", Exclude: []Id{other}}, want: []connect.Id{own, connect.Id(other)}},
+		"a pinned exit":      {args: &SidecarEgressLinkArgs{ClientId: &pinned}, want: []connect.Id{}},
+		"pinned and another": {args: &SidecarEgressLinkArgs{ClientId: &pinned, Exclude: []Id{other}}, want: []connect.Id{}},
 	} {
 		if excludes := sidecarEgressExcludes(test.args, own); !slices.Equal(excludes, test.want) {
 			t.Errorf("%s: the search leaves out %v, not %v", name, excludes, test.want)

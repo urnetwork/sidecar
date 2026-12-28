@@ -37,7 +37,7 @@ func TestCompiledLinksGoDirectWithinTheNetworkAlone(t *testing.T) {
 	} {
 		version := net.log.State().Base().GetConfigVersion() + 1
 		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(version))] = &protocol.ServiceSettings{DirectLinks: mode}
-		net.testConfigNet.fold(net.owner, net.n, version)
+		net.foldLedger(net.n, nil)
 		on := mode != protocol.DirectLinksMode_DIRECT_LINKS_MODE_OFF
 		if net.log.State().DirectLinksOn() != on || net.log.State().TeamSettings().DirectLinks != on {
 			t.Errorf("%s: the state says otherwise", mode)

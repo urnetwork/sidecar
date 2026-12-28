@@ -481,7 +481,7 @@ func TestEnclaveEgressLeavesTheFilesNoneOnceFiled(t *testing.T) {
 	enclaveId := NewEnclaveId()
 	world := &testEnclaveEgressWorld{file: &EnclaveSettingsFile{Version: 1, EnclaveId: enclaveId, Role: "agents", Egress: string(EnclaveEgressNone)}}
 	request := &EnclaveEgressRequest{EnclaveId: enclaveId, Mode: EnclaveEgressAuto, TookTainted: true}
-	refusing, err := NewEnclaveEgress(&EnclaveEgressArgs{Gate: world, Filer: &testEnclaveEgressRefusing{world}, Settings: world})
+	refusing, err := NewEnclaveEgress(&EnclaveEgressArgs{Gate: world, Filer: &testEnclaveEgressRefusing{testEnclaveEgressWorld: world}, Settings: world})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -280,78 +280,78 @@ func TestEnclaveStoreRefusesAnyOtherYes(t *testing.T) {
 		change     func(attempt *attempt)
 	}{
 		// a copy of the disk, or the disk itself, on any other machine, start or image
-		{"another machine", EnclaveStoreRefusedOther, another(func(reopen *protocol.EnclaveStoreReopen) { reopen.SidecarId = stranger.sidecarId.Bytes() })},
-		{"another machine's key", EnclaveStoreRefusedOther, another(func(reopen *protocol.EnclaveStoreReopen) {
+		{name: "another machine", want: EnclaveStoreRefusedOther, change: another(func(reopen *protocol.EnclaveStoreReopen) { reopen.SidecarId = stranger.sidecarId.Bytes() })},
+		{name: "another machine's key", want: EnclaveStoreRefusedOther, change: another(func(reopen *protocol.EnclaveStoreReopen) {
 			key := bridge.SigningKeyHash(stranger.publicKey())
 			reopen.IdentityKeySha256 = key[:]
 		})},
-		{"another image", EnclaveStoreRefusedOther, another(func(reopen *protocol.EnclaveStoreReopen) {
+		{name: "another image", want: EnclaveStoreRefusedOther, change: another(func(reopen *protocol.EnclaveStoreReopen) {
 			reopen.EvidenceSha256 = bytes.Repeat([]byte{1}, sha256.Size)
 		})},
-		{"another start's B", EnclaveStoreRefusedOther, another(func(reopen *protocol.EnclaveStoreReopen) {
+		{name: "another start's B", want: EnclaveStoreRefusedOther, change: another(func(reopen *protocol.EnclaveStoreReopen) {
 			reopen.BootstrapSha256 = bytes.Repeat([]byte{1}, sha256.Size)
 		})},
-		{"another start", EnclaveStoreRefusedOther, another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Incarnation += 1 })},
-		{"another enclave", EnclaveStoreRefusedOther, another(func(reopen *protocol.EnclaveStoreReopen) { reopen.EnclaveId = NewEnclaveId().Bytes() })},
-		{"another network", EnclaveStoreRefusedOther, another(func(reopen *protocol.EnclaveStoreReopen) { reopen.NetworkId = NewId().Bytes() })},
-		{"another genesis", EnclaveStoreRefusedOther, another(func(reopen *protocol.EnclaveStoreReopen) {
+		{name: "another start", want: EnclaveStoreRefusedOther, change: another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Incarnation += 1 })},
+		{name: "another enclave", want: EnclaveStoreRefusedOther, change: another(func(reopen *protocol.EnclaveStoreReopen) { reopen.EnclaveId = NewEnclaveId().Bytes() })},
+		{name: "another network", want: EnclaveStoreRefusedOther, change: another(func(reopen *protocol.EnclaveStoreReopen) { reopen.NetworkId = NewId().Bytes() })},
+		{name: "another genesis", want: EnclaveStoreRefusedOther, change: another(func(reopen *protocol.EnclaveStoreReopen) {
 			reopen.GenesisSha256 = bytes.Repeat([]byte{1}, sha256.Size)
 		})},
-		{"another holder before", EnclaveStoreRefusedOther, another(func(reopen *protocol.EnclaveStoreReopen) {
+		{name: "another holder before", want: EnclaveStoreRefusedOther, change: another(func(reopen *protocol.EnclaveStoreReopen) {
 			reopen.HolderSidecarId = world.next.sidecarId.Bytes()
 		})},
-		{"another field", EnclaveStoreRefusedOther, another(func(reopen *protocol.EnclaveStoreReopen) {
+		{name: "another field", want: EnclaveStoreRefusedOther, change: another(func(reopen *protocol.EnclaveStoreReopen) {
 			reopen.ProtoReflect().SetUnknown([]byte{0xf8, 0x07, 1})
 		})},
 
 		// an older disk
-		{"read further", EnclaveStoreRefusedOlder, another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Read = beyond })},
-		{"read another way", EnclaveStoreRefusedOlder, another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Read = forked })},
-		{"the end is further", EnclaveStoreRefusedOlder, another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Tip = beyond })},
-		{"another end", EnclaveStoreRefusedOlder, another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Tip = forked })},
-		{"a ref read further", EnclaveStoreRefusedOlder, another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Heads[0].Version += 1 })},
-		{"a ref read another way", EnclaveStoreRefusedOlder, another(func(reopen *protocol.EnclaveStoreReopen) {
+		{name: "read further", want: EnclaveStoreRefusedOlder, change: another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Read = beyond })},
+		{name: "read another way", want: EnclaveStoreRefusedOlder, change: another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Read = forked })},
+		{name: "the end is further", want: EnclaveStoreRefusedOlder, change: another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Tip = beyond })},
+		{name: "another end", want: EnclaveStoreRefusedOlder, change: another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Tip = forked })},
+		{name: "a ref read further", want: EnclaveStoreRefusedOlder, change: another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Heads[0].Version += 1 })},
+		{name: "a ref read another way", want: EnclaveStoreRefusedOlder, change: another(func(reopen *protocol.EnclaveStoreReopen) {
 			reopen.Heads[0].Chain = bytes.Repeat([]byte{7}, sha256.Size)
 		})},
-		{"a ref that the disk lacks", EnclaveStoreRefusedOlder, another(func(reopen *protocol.EnclaveStoreReopen) {
+		{name: "a ref that the disk lacks", want: EnclaveStoreRefusedOlder, change: another(func(reopen *protocol.EnclaveStoreReopen) {
 			reopen.Heads = append(reopen.Heads, &protocol.EnclaveStoreHead{
 				RepoId: world.repoId.Bytes(), RefId: NewId().Bytes(), Version: 1, Chain: bytes.Repeat([]byte{7}, sha256.Size),
 			})
 		})},
 
 		// used, or ended
-		{"signed on an earlier end", EnclaveStoreRefusedDone, another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Read, reopen.Tip = past, past })},
-		{"ended", EnclaveStoreRefusedLate, another(func(reopen *protocol.EnclaveStoreReopen) { reopen.NotAfterMs = world.clock.Now().UnixMilli() })},
+		{name: "signed on an earlier end", want: EnclaveStoreRefusedDone, change: another(func(reopen *protocol.EnclaveStoreReopen) { reopen.Read, reopen.Tip = past, past })},
+		{name: "ended", want: EnclaveStoreRefusedLate, change: another(func(reopen *protocol.EnclaveStoreReopen) { reopen.NotAfterMs = world.clock.Now().UnixMilli() })},
 
 		// not the Owner's
-		{"signed by a member", EnclaveStoreRefusedSigner, func(attempt *attempt) {
+		{name: "signed by a member", want: EnclaveStoreRefusedSigner, change: func(attempt *attempt) {
 			attempt.signerId, attempt.key = net.sponsorDevice.sidecarId, net.sponsorDevice
 		}},
-		{"signed by the enclave", EnclaveStoreRefusedSigner, func(attempt *attempt) {
+		{name: "signed by the enclave", want: EnclaveStoreRefusedSigner, change: func(attempt *attempt) {
 			attempt.signerId, attempt.key = world.holder.sidecarId, world.holder
 		}},
-		{"signed by a stranger", EnclaveStoreRefusedSigner, func(attempt *attempt) { attempt.signerId, attempt.key = stranger.sidecarId, stranger }},
-		{"another's signature under the Owner's name", EnclaveStoreRefusedSigner, func(attempt *attempt) { attempt.key = net.sponsorDevice }},
-		{"a device that was never let in", EnclaveStoreRefusedSigner, func(attempt *attempt) {
+		{name: "signed by a stranger", want: EnclaveStoreRefusedSigner, change: func(attempt *attempt) { attempt.signerId, attempt.key = stranger.sidecarId, stranger }},
+		{name: "another's signature under the Owner's name", want: EnclaveStoreRefusedSigner, change: func(attempt *attempt) { attempt.key = net.sponsorDevice }},
+		{name: "a device that was never let in", want: EnclaveStoreRefusedSigner, change: func(attempt *attempt) {
 			attempt.signerId, attempt.key = ownersPhone.sidecarId, ownersPhone
 		}},
 
 		// something else on the person's yes
-		{"other statements than signed", EnclaveStoreRefusedOther, func(attempt *attempt) { attempt.carried = statements[1:] }},
-		{"other settings than signed", EnclaveStoreRefusedOther, func(attempt *attempt) { attempt.settings = []byte("others") }},
-		{"no statements", EnclaveStoreRefusedOther, over()},
-		{"no naming", EnclaveStoreRefusedOther, over(statements[:2]...)},
-		{"no admission", EnclaveStoreRefusedOther, over(statements[0], statements[2])},
-		{"a statement after the naming", EnclaveStoreRefusedOther, over(append(slices.Clone(statements), statements[0])...)},
-		{"another computer let in", EnclaveStoreRefusedOther, over(append([][]byte{
+		{name: "other statements than signed", want: EnclaveStoreRefusedOther, change: func(attempt *attempt) { attempt.carried = statements[1:] }},
+		{name: "other settings than signed", want: EnclaveStoreRefusedOther, change: func(attempt *attempt) { attempt.settings = []byte("others") }},
+		{name: "no statements", want: EnclaveStoreRefusedOther, change: over()},
+		{name: "no naming", want: EnclaveStoreRefusedOther, change: over(statements[:2]...)},
+		{name: "no admission", want: EnclaveStoreRefusedOther, change: over(statements[0], statements[2])},
+		{name: "a statement after the naming", want: EnclaveStoreRefusedOther, change: over(append(slices.Clone(statements), statements[0])...)},
+		{name: "another computer let in", want: EnclaveStoreRefusedOther, change: over(append([][]byte{
 			net.sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, world.admission(stranger)),
 		}, statements...)...)},
-		{"another computer removed", EnclaveStoreRefusedOther, over(append([][]byte{
+		{name: "another computer removed", want: EnclaveStoreRefusedOther, change: over(append([][]byte{
 			net.sign(owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.sponsorDevice, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED)),
 		}, statements...)...)},
-		{"another holder named", EnclaveStoreRefusedOther, over(statements[0], statements[1],
+		{name: "another holder named", want: EnclaveStoreRefusedOther, change: over(statements[0], statements[1],
 			net.sign(owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(net.sponsorDevice)))},
-		{"a member let in", EnclaveStoreRefusedOther, over(append([][]byte{
+		{name: "a member let in", want: EnclaveStoreRefusedOther, change: over(append([][]byte{
 			net.sign(owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{
 				Header: net.header(), MemberId: NewId().Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER,
 			}),
@@ -393,11 +393,11 @@ func TestEnclaveStoreShowsItsLogToAnOwnersDeviceAlone(t *testing.T) {
 		publicKey []byte
 		admitted  bool
 	}{
-		{"the Owner's", owner.sidecarId, owner.publicKey(), true},
-		{"the Owner's under another key", owner.sidecarId, member.publicKey(), false},
-		{"a member's", member.sidecarId, member.publicKey(), false},
-		{"the enclave's own start before", world.holder.sidecarId, world.holder.publicKey(), false},
-		{"nobody's", world.next.sidecarId, world.next.publicKey(), false},
+		{name: "the Owner's", sidecarId: owner.sidecarId, publicKey: owner.publicKey(), admitted: true},
+		{name: "the Owner's under another key", sidecarId: owner.sidecarId, publicKey: member.publicKey(), admitted: false},
+		{name: "a member's", sidecarId: member.sidecarId, publicKey: member.publicKey(), admitted: false},
+		{name: "the enclave's own start before", sidecarId: world.holder.sidecarId, publicKey: world.holder.publicKey(), admitted: false},
+		{name: "nobody's", sidecarId: world.next.sidecarId, publicKey: world.next.publicKey(), admitted: false},
 	} {
 		_, err := disk.admits(t.Context(), each.sidecarId, each.publicKey)
 		if (err == nil) != each.admitted || err != nil && EnclaveStoreRefusalOf(err) != EnclaveStoreRefusedSigner {

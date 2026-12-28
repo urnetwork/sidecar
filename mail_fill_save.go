@@ -60,6 +60,7 @@ func (self *MailClient) SaveFilled(ctx context.Context, saved *fill.Saved) error
 	return vault.saveFilled(ctx, saved, entryId)
 }
 
+// Writes what the extension saved into the entry, again after each conflict with another device.
 func (self *MailVault) saveFilled(ctx context.Context, saved *fill.Saved, entryId Id) error {
 	for attempt := 0; ; attempt += 1 {
 		if err := ctx.Err(); err != nil {

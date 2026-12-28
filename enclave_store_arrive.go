@@ -35,6 +35,7 @@ const (
 	enclaveStoreStandingLeaving = "leaving"
 )
 
+// Links the storage's standing in an enclave, and the end of a restart, for builds that can be that enclave.
 func init() {
 	enclaveStoreStandingOf = enclaveStoreStanding
 	enclaveStoreFinishRestart = func(ctx context.Context, log *ConfigSequencer, networkId Id) error {
@@ -42,6 +43,8 @@ func init() {
 	}
 }
 
+// How the network's storage stands in this enclave, by the log's checkpoint: on its way out, on its way in, there, or
+// not there.
 func enclaveStoreStanding(ctx context.Context, log *ConfigSequencer, networkId Id) (string, error) {
 	checkpoint, err := log.checkpointNow(ctx, networkId)
 	if err != nil {

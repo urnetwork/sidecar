@@ -63,6 +63,7 @@ func takeoutKey(kind TakeoutPartKind, key string) string {
 	return "9/" + key
 }
 
+// The note that stands in a copy until it is whole.
 func takeoutUnfinishedText(copied *TakeoutCopy) string {
 	return "This copy isn't finished. Go on with it in Sidecar, in Account, Storage, or run ur takeout again for the same folder.\r\n" +
 		"This file goes once the copy is whole.\r\n\r\nCopy " + copied.CopyId.String() + "\r\n"
@@ -73,19 +74,19 @@ var takeoutLeftTexts = []struct {
 	kind TakeoutLeftKind
 	text string
 }{
-	{TakeoutLeftOldVersions, "Older versions of files: about %d. The copy has each file as it is now."},
-	{TakeoutLeftDrafts, "Branches that single devices keep to themselves: %d. Publish them there first if you need their work."},
-	{TakeoutLeftElsewhere, "Folders that this device can't open: %d."},
-	{TakeoutLeftMailElsewhere, "Your mail and saved logins. Another device of yours keeps them: take them out there too."},
-	{TakeoutLeftCalendars, "Your calendars. Sidecar only has links to them, so export them where you keep them."},
-	{TakeoutLeftPasskeys, "Passkeys: %d. They can't be copied. Add another way to sign in at those sites before you delete anything."},
-	{TakeoutLeftLogins, "Saved logins: %d. You didn't ask for them."},
-	{TakeoutLeftLoginsHere, "Saved logins: %d. Take them out on a device that can ask for your unlock. A browser can't."},
-	{TakeoutLeftTeam, "Folders and repositories of your Team that you can open: %d. They go into the copy of its Owner."},
-	{TakeoutLeftTeamClosed, "Folders and repositories of your Team that its Owner can't open: %d. They are in the copy of whoever made them, " +
+	{kind: TakeoutLeftOldVersions, text: "Older versions of files: about %d. The copy has each file as it is now."},
+	{kind: TakeoutLeftDrafts, text: "Branches that single devices keep to themselves: %d. Publish them there first if you need their work."},
+	{kind: TakeoutLeftElsewhere, text: "Folders that this device can't open: %d."},
+	{kind: TakeoutLeftMailElsewhere, text: "Your mail and saved logins. Another device of yours keeps them: take them out there too."},
+	{kind: TakeoutLeftCalendars, text: "Your calendars. Sidecar only has links to them, so export them where you keep them."},
+	{kind: TakeoutLeftPasskeys, text: "Passkeys: %d. They can't be copied. Add another way to sign in at those sites before you delete anything."},
+	{kind: TakeoutLeftLogins, text: "Saved logins: %d. You didn't ask for them."},
+	{kind: TakeoutLeftLoginsHere, text: "Saved logins: %d. Take them out on a device that can ask for your unlock. A browser can't."},
+	{kind: TakeoutLeftTeam, text: "Folders and repositories of your Team that you can open: %d. They go into the copy of its Owner."},
+	{kind: TakeoutLeftTeamClosed, text: "Folders and repositories of your Team that its Owner can't open: %d. They are in the copy of whoever made them, " +
 		"who can also let the Owner open them."},
-	{TakeoutLeftGroups, "Mail of groups in your Team that you aren't in: %d. It goes into the copies of those who are."},
-	{TakeoutLeftMembers, "Folders and repositories that other members keep to themselves: %d."},
+	{kind: TakeoutLeftGroups, text: "Mail of groups in your Team that you aren't in: %d. It goes into the copies of those who are."},
+	{kind: TakeoutLeftMembers, text: "Folders and repositories that other members keep to themselves: %d."},
 }
 
 // What no copy has, in README.txt after the rest.
@@ -335,6 +336,7 @@ type takeoutTable struct {
 	out *csv.Writer
 }
 
+// A table with its first row, in the form that spreadsheets open.
 func newTakeoutTable(out io.Writer, headers ...string) *takeoutTable {
 	table := &takeoutTable{out: csv.NewWriter(out)}
 	table.out.UseCRLF = true
@@ -342,10 +344,12 @@ func newTakeoutTable(out io.Writer, headers ...string) *takeoutTable {
 	return table
 }
 
+// Writes one row.
 func (self *takeoutTable) write(fields ...string) error {
 	return self.out.Write(fields)
 }
 
+// Writes what is held, and answers the first error of all the rows.
 func (self *takeoutTable) flush() error {
 	self.out.Flush()
 	return self.out.Error()
