@@ -122,15 +122,21 @@ func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string
 // or staged in a push's record: one that it lacks no version names, and one that the history has replaced none does any
 // more.
 func (self *EvsMirrorStore) migrationMayLack(key EvsMirrorKey) (bool, error) {
-	held, err := self.Has(key)
-	if err == nil && !held && key.Family == EvsMirrorSegments {
-		// evacuated at the source since the mirror read it with its push's record
-		held, err = self.migrationStaged(key.ObjectId)
-	}
+	held, err := self.migrationHolds(key)
 	if err != nil || !held {
 		return err == nil, err
 	}
 	return self.migrationReplaced(key)
+}
+
+// Whether the mirror holds the object under key, or its content in the record of the push that staged it, where the source
+// evacuated it since.
+func (self *EvsMirrorStore) migrationHolds(key EvsMirrorKey) (bool, error) {
+	held, err := self.Has(key)
+	if err != nil || held || key.Family != EvsMirrorSegments {
+		return held, err
+	}
+	return self.migrationStaged(key.ObjectId)
 }
 
 // The first key whose copy differs. A fresh cross-log arrival, for which extra is given, must match in both directions.

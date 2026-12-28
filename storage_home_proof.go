@@ -87,7 +87,7 @@ func (self *storageMigrationRun) prove(ctx context.Context, repoId Id) (string, 
 		if err != nil {
 			return false, err
 		}
-		held, err := mirror.Store().Has(name)
+		held, err := mirror.store.migrationHolds(name)
 		if err != nil || held {
 			return false, err
 		}
