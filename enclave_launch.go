@@ -834,6 +834,9 @@ func (self *EnclaveLimitError) Error() string {
 
 // The broker's own refusal.
 func (self *EnclaveLimitError) Unwrap() error {
+	if self.refused == nil {
+		return nil
+	}
 	return self.refused
 }
 
@@ -850,6 +853,9 @@ func (self *EnclaveCapacityError) Error() string {
 
 // The broker's own refusal.
 func (self *EnclaveCapacityError) Unwrap() error {
+	if self.refused == nil {
+		return nil
+	}
 	return self.refused
 }
 
