@@ -154,7 +154,7 @@ func TestGitPageOutsideHostStore(t *testing.T) {
 		slices.Sort(held)
 		return held
 	}
-	if held := stores(); !slices.Equal(held, []string{"app/.git/ur/store"}) {
+	if held := stores(); !slices.Equal(held, []string{"app/.git/ur/hosted"}) {
 		t.Fatalf("%q", held)
 	}
 	if _, _, err := agent.workspace.ReadFile("app/"+gitMemoryStoreName+"/HEAD", 100); !errors.Is(err, ErrHarnessWorkspacePath) {

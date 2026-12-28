@@ -73,6 +73,18 @@ func TestRgSparseCloneFetchesWhatItSearches(t *testing.T) {
 	if result, asked := rgSparseWorldSearch(t, network, 4242, worktree, "needle", "src/util"); result.ExitCode != 0 || len(asked) != 0 {
 		t.Fatalf("the second search asked %d times: %q", len(asked), result.Text)
 	}
+	// another clone finds the blob in the store that both borrow, and keeps its own of it for a process that opens none
+	beside, _, second, _ := gitWorldClone(t, world, bundled, "main", "docs")
+	utility := gitWorldBlobOid(t, writer, dir, "package util // needle\n")
+	if !gitWorldHolds(beside.Objects(), utility) || beside.Objects().Local(utility) {
+		t.Fatal("CONTROL FAILED: the second clone does not borrow what the first one's search brought")
+	}
+	for _, asks := range []bool{true, false} {
+		if result, asked := rgSparseWorldSearch(t, network, 4242, second, "needle", "src/util"); result.ExitCode != 0 ||
+			result.Text != "src/util/u.go:package util // needle\n" || !beside.Objects().Local(utility) || (0 < len(asked)) != asks {
+			t.Fatalf("the second clone's search asked %d times: %q (exit %d)", len(asked), result.Text, result.ExitCode)
+		}
+	}
 	// ur git still reads the worktree as clean: nothing was checked out
 	run, _ := gitDaemonMethods(t, network)
 	if status := gitDaemonRun(t, run, 4242, worktree, "status", "-s"); status.ExitCode != 0 || status.Stdout != "" {
@@ -124,12 +136,15 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 	method := sidecar.DaemonRgSparseMethod(&sidecar.DaemonGitBackends{
 		Network: func(call *sidecar.DaemonCall, name string) (sidecar.DaemonGitNetwork, error) { return network, nil },
 	})
-	ask := func(params *sidecar.DaemonRgSparseParams) error {
+	answer := func(params *sidecar.DaemonRgSparseParams) (any, error) {
 		encoded, err := json.Marshal(params)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = method.Handler(t.Context(), &sidecar.DaemonCall{Hello: &sidecar.DaemonHello{PeerPid: 4242}, Params: encoded})
+		return method.Handler(t.Context(), &sidecar.DaemonCall{Hello: &sidecar.DaemonHello{PeerPid: 4242}, Params: encoded})
+	}
+	ask := func(params *sidecar.DaemonRgSparseParams) error {
+		_, err := answer(params)
 		return err
 	}
 	groups := [][][]uint32{{{1}}}
@@ -138,6 +153,7 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 		"no path":                   {Dir: worktree, Fetch: true},
 		"neither question nor work": {Dir: worktree, Paths: []string{"src/b.go"}},
 		"both at once":              {Dir: worktree, Paths: []string{"src/b.go"}, Groups: groups, Fetch: true},
+		"sizes beside work":         {Dir: worktree, Paths: []string{"src/b.go"}, Sizes: true, Fetch: true},
 		"a full clone":              {Dir: whole, Paths: []string{"src/b.go"}, Fetch: true},
 		"a directory of no clone":   {Dir: t.TempDir(), Paths: []string{"src/b.go"}, Groups: groups},
 	} {
@@ -148,7 +164,15 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 	if err := ask(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"docs/a.md", "../outside", ".git/config"}, Fetch: true}); err != nil {
 		t.Fatalf("paths the clone did not leave out: %v", err)
 	}
-	if oid := gitWorldBlobOid(t, writer, dir, "b\n"); repository.Objects().Local(oid) {
+	// a size is answered from the promise, and only of what the clone left out
+	sized, err := answer(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"src/b.go", "docs/a.md", "src/none.go"}, Sizes: true})
+	if err != nil {
+		t.Fatalf("the sizes: %v", err)
+	}
+	if sizes := sized.(*sidecar.DaemonRgSparseResult).Sizes; len(sizes) != 1 || sizes["src/b.go"] != uint64(len("b\n")) {
+		t.Fatalf("the sizes: %v", sizes)
+	}
+	if oid := gitWorldBlobOid(t, writer, dir, "b\n"); gitWorldHolds(repository.Objects(), oid) {
 		t.Fatal("a file nobody asked for was fetched")
 	}
 }

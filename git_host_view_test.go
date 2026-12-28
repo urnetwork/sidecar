@@ -44,6 +44,8 @@ func TestGitHostViewJoins(t *testing.T) {
 	if view := phone.view(t); !view.CanChange || view.Off != nil || view.Person != nil || len(view.Keys) != 0 || len(view.Hosts) != 1 || !view.Hosts[0].Known || view.Hosts[0].KeysPage == "" {
 		t.Errorf("before anything is set up: %+v", view)
 	}
+	// the laptop joins as they are made, so it has no copy of either
+	world.unseen(laptop.id)
 	work, home := phone.makeKey(t, "work"), phone.makeKey(t, "home")
 	if err := phone.setup.SetPerson(ctx, true, &GitPerson{Name: "Ada", Email: "ada@mail.example"}); err != nil {
 		t.Fatal(err)

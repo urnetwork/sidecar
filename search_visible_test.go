@@ -77,8 +77,9 @@ func TestSearchHidesWhatTheHostHoldsByNameAndCount(t *testing.T) {
 		return hit.DocKey != hiddenKey
 	}
 	agents, found, data := world.visibleAnswers(t)
-	if asked != 8 {
-		t.Errorf("%d hits asked for, want each tool's 4", asked)
+	// each tool asks of its 4 hits before it counts them, and of the 3 it shows again as it returns them (search_admission.go)
+	if asked != 2*(4+3) {
+		t.Errorf("%d hits asked for, want each tool's 4 and the 3 it shows again", asked)
 	}
 	if len(agents.Groups) != 1 || agents.Groups[0].HitCount != 3 || len(found.Hits) != 3 {
 		t.Fatalf("%d groups, %d hits", len(agents.Groups), len(found.Hits))

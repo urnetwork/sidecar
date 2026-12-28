@@ -346,13 +346,21 @@ func (self *programTemplateRepository) read(ctx context.Context, commit EvsGitOi
 		return nil, err
 	}
 	tree := &programTemplateTree{base: base, root: view.TreeOid, entries: map[string]EvsGitRawEntry{}}
+	settings := DefaultEvsGitTreeSettings()
+	settings.FolderCount = self.settings.TemplateTreeFileMaxCount
+	tally := &evsGitTreeTally{
+		settings: settings,
+		refusal:  templateRepositoryRefusal(nil, ProgramTemplateRefusedLarge, nil, "The repository has more folders than a template reads."),
+	}
+	read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return self.git.objects.ReadTree(ctx, oid) }
 	var walk func(oid EvsGitOid, prefix string) error
 	walk = func(oid EvsGitOid, prefix string) error {
-		entries, err := self.git.objects.ReadTree(ctx, oid)
+		sides, err := tally.openTrees(len(prefix), read, &oid)
 		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
+		defer tally.leave()
+		for _, entry := range sides[0] {
 			name := prefix + string(entry.Name)
 			switch entry.CanonMode {
 			case EvsGitModeDirectory:

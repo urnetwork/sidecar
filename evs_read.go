@@ -1227,6 +1227,11 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 			self.client.alarm(self.repoId, refId, SidecarEvsAlarmTamper, args.Path, signerId)
 			return nil, err
 		}
+		// An older list may name what its person has hidden since. The keeping of versionless versions drops it a while
+		// after the newer one lands (DESIGN-COMPUTE.md §26.6), and a reader that asks for it by number gets nothing before.
+		if args.Version != 0 && verified.Entry != nil {
+			return nil, fmt.Errorf("%w: a listeners file is read at its newest version alone", ErrEvsCollected)
+		}
 	}
 	switch {
 	case verified.Base != nil:
