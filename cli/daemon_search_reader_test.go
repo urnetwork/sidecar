@@ -430,6 +430,12 @@ func TestDaemonSearchRepoScopeKeepsGrantedReposSeparate(t *testing.T) {
 		coverage := map[string]*sidecar.SearchToolCoverage{}
 		for _, row := range result.Coverage {
 			if row.State == "searched" {
+				if rowRepoId, err := sidecar.ParseId(row.RepoId); err != nil {
+					t.Fatal(err)
+				} else if scope != "repo" && reader.ConfigFollower().VerifiedState().Repo(rowRepoId).GetKind() == protocol.RepoKind_REPO_KIND_VAULT {
+					// the reader's own record, which their device makes as it stands and searches once a first push is indexed
+					continue
+				}
 				if _, exists := coverage[row.RepoId]; exists {
 					t.Fatalf("daemon searched more than one ref in repo %s", row.RepoId)
 				}
