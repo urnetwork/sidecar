@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // TEAM-M6-11's member removal on the device, on the test network and the act harness: the plan names the member's
 // devices, its tagged agents and the repos that rotate; an AdminSet member's MemberRevoke is k of n; from its position
 // every reader masks the member's devices in the directory and never its tagged agents, which keep their grants under
