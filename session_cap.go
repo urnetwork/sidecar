@@ -291,12 +291,21 @@ func NewSessionCaps(args *SessionCapsArgs) (*SessionCaps, error) {
 
 // Whether the next history body must wait.
 func (self *SessionCaps) Capped() bool {
-	return self.partCapped(0)
+	room, _ := self.historyAllowance(nil)
+	return room == 0
 }
 
 // The cuts of one node are decided together, before the first blob enters the journal.
 // Reserve all its admitted parts so a later part cannot spend the same room twice.
+// While the store in use is not known, no cap is reached: the parts are kept, and wait on this device with the other
+// bodies (holds). Left out they would be gone for good, and a run's first system message is journaled then.
 func (self *SessionCaps) partCapped(proposed uint64) bool {
+	self.stateLock.Lock()
+	state := self.state
+	self.stateLock.Unlock()
+	if !self.active(state) {
+		return false
+	}
 	room, _ := self.historyAllowance(nil)
 	return room >= 0 && uint64(room) <= proposed
 }
