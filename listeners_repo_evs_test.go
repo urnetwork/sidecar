@@ -229,10 +229,10 @@ func TestListenersRepoReadChecksVerifiedSlotIdentity(t *testing.T) {
 	check := func(id Id) error {
 		return checkListenersRepoReadVersion(writer.world.config, writer.world.repoId, ListenersFilePath(id), verified, aclTestNow)
 	}
-	// either side of the format gate, and no other versioning
+	// a list is versionless from the first write (DESIGN-COMPUTE.md §26.6), and in no other versioning a list
 	for versioning, taken := range map[protocol.EvsVersioning]bool{
 		protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS: true,
-		protocol.EvsVersioning_EVS_VERSIONING_KEPT:        true,
+		protocol.EvsVersioning_EVS_VERSIONING_KEPT:        false,
 		protocol.EvsVersioning_EVS_VERSIONING_INDEX:       false,
 	} {
 		verified.Entry.Versioning = uint32(versioning)
@@ -240,7 +240,7 @@ func TestListenersRepoReadChecksVerifiedSlotIdentity(t *testing.T) {
 			t.Fatalf("own-slot version of %s: %v", versioning, err)
 		}
 	}
-	verified.Entry.Versioning = uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
+	verified.Entry.Versioning = uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
 	if err := check(readerId); !errors.Is(err, ErrEvsVersionIgnored) {
 		t.Fatalf("a version under a different sidecar's slot: %v", err)
 	}
