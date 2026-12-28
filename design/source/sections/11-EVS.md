@@ -3949,8 +3949,8 @@ moves     an island into the network store; a local store into the hosted one af
           Home, to another device and to an enclave a move runs in one order: the destination fetches everything while
           the source is in use and nothing has changed for anybody, and Cancel takes it back; the log changes over;
           each repo closes, its last changes arrive and the copy is compared; the destination proves it to the source
-          (proof, below); only then does the source free its copy. Clients switch at the end. No enclave is offered as
-          a place while none can be pushed to: a plain computer in the person's cloud holds the store instead. In a
+          (proof, below); only then does the source free its copy. Clients switch at the end. Of enclaves only one in
+          the person's own cloud account is offered as a place (into one, below; owner decisions 1620 and 1632). In a
           network of several people (owner decision 1619) the device that takes the storage gets no right to what
           another member keeps, whichever way the storage goes: their vault, mailbox and secrets, and a folder that
           only their devices administer. The person reads before the yes whose folders stay, and at the end again.
