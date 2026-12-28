@@ -689,15 +689,10 @@ func sshJoinHarnessName(selected string, targets map[string]RemoteHarnessTarget)
 	return found, nil
 }
 
-// The member's scope for one request of this device's person. The device's own
-// work may hold what the capture reads for a moment, as following a new repo
-// does. That says nothing of the host that was asked for, so it is waited out,
-// but not for ever.
-func (self *Sidecar) settledMemberScope(ctx context.Context, memberId Id) (*MemberTeamScope, error) {
-	return self.memberScopeWithin(ctx, self.captureSettledMemberTeamScope, memberId)
-}
-
-// The scope that capture gives within Ssh.ScopeBusyTimeout.
+// The member's scope for one request of this device's person, as capture gives
+// it within Ssh.ScopeBusyTimeout. The device's own work may hold what the
+// capture reads for a moment, as following a new repo does. That says nothing
+// of the host that was asked for, so it is waited out, but not for ever.
 func (self *Sidecar) memberScopeWithin(ctx context.Context, capture memberTeamScopeCapture, memberId Id) (*MemberTeamScope, error) {
 	settings := DefaultSshSettings()
 	if held := self.settings; held != nil && held.Ssh != nil {
