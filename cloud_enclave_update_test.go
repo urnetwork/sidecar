@@ -24,7 +24,7 @@ func (self *testCloudEnclaveDaemonWorld) releaseImage() *ComputePolicyProfile {
 	own := self.verify.profile
 	newer := *own
 	copy(self.verify.tdx.body.rtmrs[3][:], bytes.Repeat([]byte{0x47}, len(self.verify.tdx.body.rtmrs[3])))
-	newer.Id, newer.GuestVersion, newer.PayloadRootSha256 = own.Id+"-newer", "9.9.9", strings.Repeat("ab", 32)
+	newer.Id, newer.GuestVersion, newer.PayloadRootSha256 = own.Id+"-newer", "2027.9.9", strings.Repeat("ab", 32)
 	newer.Rtmr3 = hex.EncodeToString(self.verify.tdx.body.rtmrs[3][:])
 	self.verify.provider.Profiles = []*ComputePolicyProfile{&newer, own}
 	return &newer
