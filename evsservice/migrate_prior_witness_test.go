@@ -536,15 +536,18 @@ func TestMigrateWholeWitnessPlacementReservesTheDestinationBeforeIntake(t *testi
 	}
 }
 
-// A store that moved away comes back whole into its own tombstone (QD-1559), under another migration alone, once its
-// frees have left nothing of the earlier copy, and keeps the generation floor it moved with.
+// A store that moved away comes back whole into its own tombstone (QD-1559), under another migration alone, and only once
+// its frees are done and nothing of the earlier copy is left: a whole history arrives in an empty place.
 func TestMigrateWholeWitnessPlacementReturnsToItsTombstone(t *testing.T) {
 	fixture := newEvsFixture(t)
 	repoId, admin, away, back := testId("returning repo"), testId("returning admin"), testId("the move away"), testId("the move back")
-	token := fixture.token(admin, repoScope(repoId, "admin"))
-	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "?migration=whole-"
+	caller := admin
+	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId)
+	placeAt := func(query string) *httptest.ResponseRecorder {
+		return fixture.serve(http.MethodPut, path+query, fixture.token(caller, repoScope(repoId, "admin")), nil)
+	}
 	place := func(migrationId sidecar.Id) *httptest.ResponseRecorder {
-		return fixture.serve(http.MethodPut, path+sidecar.EvsKeyId(migrationId), token, nil)
+		return placeAt("?migration=whole-" + sidecar.EvsKeyId(migrationId))
 	}
 	fixture.activeRepo(repoId, admin)
 	fixture.moveOut(repoId, admin, away, protocol.EvsStoreMode_EVS_STORE_ISLAND)
@@ -554,17 +557,28 @@ func TestMigrateWholeWitnessPlacementReturnsToItsTombstone(t *testing.T) {
 	if _, err := cluster.PutIfNoneMatch(t.Context(), left, []byte("the earlier copy's head"), nil); err != nil {
 		t.Fatal(err)
 	}
-	requireRefusal(t, place(back), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
-	if err := cluster.Delete(t.Context(), left); err != nil {
-		t.Fatal(err)
+	requireRefusal(t, place(away), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	// it waits for both passes of the frees, begun or not
+	host := fixture.host.ServiceHost()
+	fixture.clock.Advance(evsShredSettleWait)
+	for _, final := range []bool{false, true} {
+		requireRefusal(t, place(back), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+		if _, err := RunShred(fixture.ctx, host, removalDeps(host), EvsShredArgs(repoId, away, final)); err != nil {
+			t.Fatalf("the frees, final %t: %v", final, err)
+		}
+		fixture.clock.Advance(evsShredStragglerWait)
+	}
+	if _, err := cluster.Head(t.Context(), left); !errors.Is(err, sidecar.ErrBlobNotFound) {
+		t.Fatalf("the frees left the earlier copy's head: %v", err)
 	}
 	requireRefusal(t, place(away), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 	// by another admin of the repo than the device that created it, which alone resumes an ordinary create
-	mover := testId("the move back's driver")
-	token = fixture.token(mover, repoScope(repoId, "admin"))
-	fixture.auth.grant(mover, repoId, sidecar.AclEvsAdmin)
-	requireRefusal(t, fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId), token, nil),
-		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	caller = testId("the move back's driver")
+	fixture.auth.grant(caller, repoId, sidecar.AclEvsAdmin)
+	requireRefusal(t, placeAt(""), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	// the call that turns the tombstone waits out a delete of the frees still on its way
+	requireRefusal(t, place(back), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	fixture.clock.Advance(evsShredSettleWait)
 	for range 2 {
 		if result := place(back); result.Code != http.StatusOK {
 			t.Fatalf("the return: %d %s", result.Code, refusalOf(t, result).GetCode())
