@@ -260,7 +260,7 @@ func TestHarnessRunHandsATaskToSidecarsHarness(t *testing.T) {
 	if waited.State != sidecar.HarnessSubagentStopped {
 		t.Fatalf("the stopped run: %+v", waited.HarnessSubagentProgress)
 	}
-	if response := env.refusal("harness_run_steer", map[string]any{"run": second.Run, "text": "go on"}); !strings.Contains(response.Error.Message, "stopped") {
+	if response := env.refusal("harness_run_steer", map[string]any{"run": second.Run, "text": "go on"}); !strings.Contains(response.Error.Message, "the run is over") {
 		t.Fatalf("a steer after the stop: %s", response.Error.Message)
 	}
 	// a run that failed says why, as untrusted as its other words, in the field a connected harness's run uses
