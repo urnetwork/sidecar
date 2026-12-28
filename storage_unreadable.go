@@ -24,6 +24,9 @@ import (
 	"strings"
 )
 
+// What a repository's row says while a move stops at it for a file that its disk doesn't give back as it was written.
+const StorageRepoDamagedWords = "a file of it on the disk is damaged, so it can't move"
+
 // The object at key is there, and its header doesn't read. The words have no key: they may be logged.
 type storageUnreadableError struct {
 	key string

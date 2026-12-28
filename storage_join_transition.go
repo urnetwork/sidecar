@@ -218,7 +218,10 @@ func (self *Sidecar) fillStorageSwitchingOf(state *SidecarStorageState) {
 	state.SwitchingWaits = state.Switching && state.HolderId != nil && !state.HolderThis && !state.HolderReachable &&
 		self.storageSwitchingWaitsAfter() <= self.clock.Now().Sub(since)
 	if !state.Switching {
-		state.Apart = self.storageApart()
+		if apart := self.storageApart(); apart != "" {
+			// it comes before what couldn't be brought (tellNotBrought)
+			state.Apart, state.ApartRepos, state.ApartMoreCount = apart, "", 0
+		}
 	}
 }
 

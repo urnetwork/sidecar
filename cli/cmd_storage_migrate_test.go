@@ -329,6 +329,10 @@ func TestUrStorageMigrateWizardCarriesNoTerminalControl(t *testing.T) {
 	stopped.JobError = hostile
 	failed := scene.migration(sidecar.SidecarMigrationFailed, false, "copied", "")
 	failed.Error = hostile
+	damaged := scene.migration(sidecar.SidecarMigrationFailed, false, "copied", "")
+	damaged.Error, damaged.Repos[0].Error = "repo "+scene.notesId.String()+", toward copied: storage: a damaged file", sidecar.StorageRepoDamagedWords
+	named := scene.migration(sidecar.SidecarMigrationFailed, false, "copied", "")
+	named.Error = "repo " + scene.notesId.String() + ", toward copied: no answer"
 	reviewed := scene.migration(sidecar.SidecarMigrationClashed, false, "freed", "review", &sidecar.DaemonStorageMigrationClash{
 		Clash: scene.vaultClash.String(), Detected: true, RepoId: scene.vaultId, Reason: sidecar.SidecarMigrationClashSingleton,
 		Kind: "REPO_KIND_CONFIG", Order: 1, Choice: "merge", Review: true, Open: true,
@@ -340,6 +344,8 @@ func TestUrStorageMigrateWizardCarriesNoTerminalControl(t *testing.T) {
 	}{
 		"a move that stops": {lists: []*sidecar.DaemonStorageMigration{scene.migration(sidecar.SidecarMigrationRunning, true, "copied", ""), stopped}, want: "the migration stopped: " + shown + ";"},
 		"a failed move":     {lists: []*sidecar.DaemonStorageMigration{failed}, want: "The move stopped: " + shown + ". Try it again"},
+		"a damaged repo":    {lists: []*sidecar.DaemonStorageMigration{damaged}, want: "The move stopped: \"notes\": " + sidecar.StorageRepoDamagedWords + ". Try it again"},
+		"a repo by name":    {lists: []*sidecar.DaemonStorageMigration{named}, want: "The move stopped: repo \"notes\", toward copied: no answer. Try it again"},
 		"a review":          {lists: []*sidecar.DaemonStorageMigration{reviewed}, want: "  1) " + shown + "\n"},
 	} {
 		migrations := &testUrMigrations{}
