@@ -68,6 +68,7 @@ func runHarnessTrial(ctx context.Context, models harnessTrialModels, settings *H
 	if err != nil {
 		return nil, err
 	}
+	router.log = log
 	journal, runs, err := newHarnessTrialJournal(clock)
 	if err != nil {
 		return nil, err
@@ -201,7 +202,9 @@ type harnessTrialRouter struct {
 	cancel context.CancelFunc
 	models harnessTrialModels
 	clock  Clock
-	args   *HarnessTrialArgs
+	// where a refusal's own words go, which a tuning's page has no room for; nil for nowhere
+	log  Logger
+	args *HarnessTrialArgs
 	// the calls whose usage is still to come
 	relays sync.WaitGroup
 
@@ -382,7 +385,7 @@ func (self *harnessTrialRouter) refusal(request *InferRequest) *InferError {
 }
 
 // Notes how a call ended. A plan's or a key's limit, an empty balance, a refused model and the like end the trial at once, since
-// no retry and no other model can help. The loop retries the rest as it does for a person.
+// no retry and no other model can help. The loop handles the rest as it does for a person.
 func (self *harnessTrialRouter) failed(failure *InferError) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -390,15 +393,32 @@ func (self *harnessTrialRouter) failed(failure *InferError) {
 		return
 	}
 	self.failure = failure
-	if failure == nil {
+	if !HarnessTrialFailureStays(failure) {
 		return
 	}
-	switch failure.Code {
-	case InferErrorPlanLimit, InferErrorPlanNotAllowed, InferErrorInsufficientQuota, InferErrorPaused, InferErrorModelRefused,
-		InferErrorDisclosureRequired, InferErrorServiceModel, InferErrorTeeUnverified, InferErrorKeyLimit, InferErrorKeyRefused, InferErrorKeyRegion,
-		InferErrorModelUnavailable:
-		self.cancel()
+	if self.log != nil {
+		self.log.Infof("[tuning]a run ends: %s %s: %s", failure.Code, failure.Reason, failure.Message)
 	}
+	self.cancel()
+}
+
+// Whether a call's failure stays until somebody does something about it, so that asking again helps nobody. A selection that
+// changed before the call was sent is built again by the loop, another call's end frees what it held, and what this device
+// could not read just now may read a moment later.
+func HarnessTrialFailureStays(failure *InferError) bool {
+	if failure == nil {
+		return false
+	}
+	switch failure.Code {
+	case InferErrorModelRefused:
+		return !slices.Contains([]string{inferRefusedRuleSelectionChanged, InferRefusedRuleConnection, InferRefusedRuleSource, inferRefusedRuleKeyUnread}, failure.Reason)
+	case InferErrorInsufficientQuota:
+		return failure.Reason != InferQuotaReasonHeld
+	case InferErrorPlanLimit, InferErrorPlanNotAllowed, InferErrorPaused, InferErrorDisclosureRequired, InferErrorServiceModel,
+		InferErrorTeeUnverified, InferErrorKeyLimit, InferErrorKeyRefused, InferErrorKeyRegion, InferErrorModelUnavailable:
+		return true
+	}
+	return false
 }
 
 // How long Admit held the trial up.
