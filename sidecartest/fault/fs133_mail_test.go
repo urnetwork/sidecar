@@ -270,8 +270,9 @@ func TestFs133MailMergeUnitesEachMessageOnce(t *testing.T) {
 }
 
 // The mail that waits to be sent moves with its mailbox: each entry of the source's outbox stands in the destination with
-// its send's outcomes, and the forwarding and approvals beside them, the destination's own kept; and one a host of the
-// member's sent there is not brought back by a rerun, which would send it twice.
+// its send's outcomes, and the forwarding beside them, the destination's own kept, while an approved recipient stays with
+// the source, since it lets mail go unasked; and one a host of the member's sent there is not brought back by a rerun,
+// which would send it twice.
 func TestFs133MailMergeCarriesTheMailThatWaits(t *testing.T) {
 	ctx := context.Background()
 	key := bytes.Repeat([]byte{7}, 32)
@@ -295,11 +296,11 @@ func TestFs133MailMergeCarriesTheMailThatWaits(t *testing.T) {
 
 	merge := &sidecar.MailMergeArgs{Source: source, Destination: destination}
 	result, err := sidecar.MailMerge(ctx, merge)
-	if err != nil || result.Written != 3 || result.Kept != 1 {
+	if err != nil || result.Written != 2 || result.Kept != 1 {
 		t.Fatalf("the merge: %+v, %v", result, err)
 	}
 	for path, want := range map[string]string{
-		outboxPath: "a signed entry and its message", outcomePath: "its outcomes so far", approvalPath: "the source's approval",
+		outboxPath: "a signed entry and its message", outcomePath: "its outcomes so far", approvalPath: "",
 		sidecar.MailForwardPath: "the destination's forwarding", sidecar.MailSpamModelPath: "",
 	} {
 		if got := string(destination.files[path]); got != want {

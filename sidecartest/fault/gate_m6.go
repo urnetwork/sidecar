@@ -62,7 +62,7 @@ const (
 var gateFs126T2Test = &GateTest{
 	Repo:    "sidecar",
 	Package: "./sidecartest",
-	Names:   []string{"TestP2pOffByDefault", "TestP2pPairMovesAndBackUnderALiveRpcAndStream", "TestP2pForgedControlIdStaysDroppedWithP2pOn"},
+	Names:   []string{"TestP2pOnByDefault", "TestP2pPairMovesAndBackUnderALiveRpcAndStream", "TestP2pForgedControlIdStaysDroppedWithP2pOn"},
 }
 
 // FS-126 on T3, the convention's test under the convention's tags (QD-1085), which reads missing until it is written
