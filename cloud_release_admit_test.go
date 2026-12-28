@@ -180,8 +180,10 @@ func TestCloudReleaseRefusesGoogleUntilImageMeasurementsShip(t *testing.T) {
 	}
 
 	// a release that lists the image's registers admits it, labeled A1 as the policy's line is, only by those very
-	// registers; no release of ours carries them yet
+	// registers: RTMR0 to 3, each as the policy gives it, since nothing of one start is measured into them there
 	world.profile.PayloadRootSha256 = strings.Repeat("7", 64)
+	replayed := world.profile.Replayed
+	world.profile.Rtmr3, world.profile.Replayed, args.BootstrapSha256 = hex.EncodeToString(world.body.rtmrs[3][:]), nil, nil
 	for _, listed := range []struct {
 		label    string
 		rtmr2    string
@@ -203,6 +205,7 @@ func TestCloudReleaseRefusesGoogleUntilImageMeasurementsShip(t *testing.T) {
 		}
 	}
 	args.Release, args.ReleaseKeys = release.files, release.keys
+	world.profile.Rtmr3, world.profile.Replayed = "", replayed
 
 	// the quote's own refusals come first: another bootstrap in RTMR3
 	other := sha256.Sum256([]byte("another bootstrap"))
