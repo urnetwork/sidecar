@@ -82,6 +82,9 @@ func harnessParkedEvidence(call *HarnessParkedCall) string {
 	if call == nil {
 		return harnessParkedSettled
 	}
+	if call.isUnknown {
+		return "the action may have run, and nothing says how it ended"
+	}
 	switch call.Outcome {
 	case HarnessParkedRan:
 		if call.ApprovalId != (Id{}) {

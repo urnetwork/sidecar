@@ -13,12 +13,14 @@
 //	moved          the next incarnation boots the newest image on a second VM while the first runs on with the disk; then
 //	               the disk moves, the settings go, the first incarnation is revoked and its VM deleted. The enclave
 //	               keeps its id, its label and its designation
-//	the store      the holder of the network's store is not moved, however new the image: CLOUD_HOLDS_STORE. She moves
-//	               the store home, updates and moves it back (DESIGN-COMPUTE §11.11's own-cloud row)
+//	the store      the holder of the network's store is moved too, with nobody asked on the phone, and where the next VM's
+//	               evidence is refused it runs on with the store on its disk. Or she moves the store home, updates and
+//	               moves it back (DESIGN-COMPUTE §11.11's own-cloud row); a stop of the holder ends nothing
 //
-// What the schedule leaves out: the store's bytes, whose moves FS-132 and HOME-4 hold to every push; a move cut off on the
-// way, which cloud_enclave_update_test.go holds at each of its steps; and Google Cloud's own calls, which
-// cloud_gcp_update_test.go does.
+// What the schedule leaves out: the holder's next VM opening the store on the disk it was given, since a guest here mounts
+// no block device, which enclave_store_reopen_test.go and its neighbors hold; the store's bytes, whose moves FS-132 and
+// HOME-4 hold to every push; a move cut off on the way, which cloud_enclave_update_test.go holds at each of its steps; and
+// Google Cloud's own calls, which cloud_gcp_update_test.go does.
 
 package fault
 
@@ -330,10 +332,25 @@ func Fs145AppUpdate(net *Net, app Fs145App, restart bool) *Schedule {
 				return err
 			}
 			fs145AppHolds(world, machine, false)
+			before, err := fs145AppHeldOf(world, "indexer")
+			if err != nil {
+				return err
+			}
 			if err := world.world.SignIn(sidecar.CloudGcp, stackId); err != nil {
 				return err
 			}
-			return fs145AppNoUpdate(ctx, world, sidecar.CloudKindIndexerEnclave, "indexer", sidecar.CloudCodeHoldsStore, "move the store first")
+			world.tee.boots(stackId, third)
+			world.tee.armStack(stackId, fs145Fault{vector: computetest.FakeTeeFaultRtmr, check: sidecar.AttestTeeCheckMeasurement})
+			world.give(fmt.Sprintf("ur-%s-%d", stackId, max(before.record.Incarnation, 1)+1))
+			_, updateErr := fs145AppMove(ctx, world, sidecar.CloudKindIndexerEnclave, "indexer", false)
+			if err := fs145AppRefused(world, "indexer", before, updateErr, sidecar.CloudCodeEvidence, "refused by the check "+sidecar.AttestTeeCheckMeasurement+":"); err != nil {
+				return err
+			}
+			world.tee.armStack(stackId, fs145Fault{})
+			if err := fsStorageStoreIndexer(world.world.Admission(), machine, 0); err != nil {
+				return fmt.Errorf("after the refused update of the store's holder: %w", err)
+			}
+			return fs145AppOffers(ctx, world, "indexer", true, sidecar.CloudCodeEvidence)
 		}),
 		person(func(ctx context.Context) error {
 			home := world.world.Admission().Owner()
@@ -359,7 +376,7 @@ func Fs145AppUpdate(net *Net, app Fs145App, restart bool) *Schedule {
 			if err := fsStorageStoreIndexer(world.world.Admission(), next, 0); err != nil {
 				return fmt.Errorf("after the update: %w", err)
 			}
-			return fs145AppStop(ctx, world, "indexer", sidecar.CloudCodeHoldsStore)
+			return fs145AppStop(ctx, world, "indexer", true)
 		}),
 	)
 	return fs145AppSchedule("ENC-6 image update", world, steps)

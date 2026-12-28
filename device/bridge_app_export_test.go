@@ -11,7 +11,7 @@ import (
 
 // A synthetic window can never create a client.
 func AppHostForTest(refused error) (*BridgeAppHost, *connect.MultiClientSettings, error) {
-	host := &BridgeAppHost{Settings: MobileBridgeSettings(), refused: refused, generate: func(context.Context, connect.Id) (connect.MultiClientGenerator, error) { panic("unexpected provider") }}
+	host := &BridgeAppHost{Settings: AppLinkBridgeSettings(), refused: refused, generate: func(context.Context, connect.Id) (connect.MultiClientGenerator, error) { panic("unexpected provider") }}
 	settings, err := host.linkSettings()
 	return host, settings, err
 }

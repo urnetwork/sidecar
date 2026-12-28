@@ -264,6 +264,7 @@ func TestTheLedgerKeepsWhoStartedWhatLasts(t *testing.T) {
 		action.RunId, action.AgentId = nil, nil
 		return action
 	}
+	world.lookups[SidecarActionExpose] = world.effect.lookup
 	person := WithPersonStart(t.Context(), SidecarActionExpose)
 	// asked by nobody that can be told, by a run, and under a mark for another kind
 	unknown := world.pendingRequest(world.gate.Authorize(t.Context(), own(), nil))

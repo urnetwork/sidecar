@@ -695,10 +695,6 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 			return nil, nil, err
 		}
 		epoch := max(1, push.GetPathEpoch())
-		nameKey, err := keys.manifest(ctx, epoch)
-		if err != nil {
-			return nil, nil, err
-		}
 		pathKey, err := keys.path(ctx, epoch)
 		if err != nil {
 			return nil, nil, err
@@ -782,9 +778,11 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 					if err != nil {
 						return nil, nil, err
 					}
-					name, err := EvsNameOpen(nameKey, pathKey, change.TokenPath.Last(), child, row.GetSealedName())
+					name, err := keys.openRow(ctx, row, epoch, push.GetGeneration(), pathKey, change.TokenPath.Last(), child)
 					if err != nil {
-						self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
+						if evsNameTampered(err) {
+							self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
+						}
 						return nil, nil, err
 					}
 					if changeIgnored {

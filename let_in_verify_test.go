@@ -60,7 +60,7 @@ func TestADeviceHandsInWhomTheLogSaysItLetIn(t *testing.T) {
 	if !stands || began || len(statements) != 1 {
 		t.Fatalf("the laptop: stands %t, began %t, %d statements", stands, began, len(statements))
 	}
-	if admission, err := net.letInDevice(laptop).VerifyAdmission(statements[0].Signed, nil, now); err != nil || admission.SidecarId != browser.sidecarId || !admission.Browser || admission.Invited || admission.Limited || admission.Enclave {
+	if admission, err := net.letInDevice(laptop).VerifyAdmission(statements[0].Signed, nil, now); err != nil || admission.SidecarId != browser.sidecarId || admission.At == 0 || !admission.Browser || admission.Invited || admission.Limited || admission.Enclave {
 		t.Errorf("the browser: %+v %v", admission, err)
 	}
 	if stands, began, statements := net.handsIn(browser); !stands || began || len(statements) != 0 {

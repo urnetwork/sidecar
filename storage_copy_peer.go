@@ -64,6 +64,9 @@ type storageCopyAnswer struct {
 	CurrentAtMs int64 `json:"current_at_ms,omitempty"`
 	CheckedAtMs int64 `json:"checked_at_ms,omitempty"`
 	PassedAtMs  int64 `json:"passed_at_ms,omitempty"`
+	// how many objects the holder's disk didn't give at the last pass, and what they are, as far as an answer names them
+	HolderUnreadCount int64             `json:"holder_unread_count,omitempty"`
+	HolderUnread      []*StorageLeftOut `json:"holder_unread,omitempty"`
 	// how far this device itself read the network's log and the config repo's pushes, which it has beside the copy
 	LogVersion    uint64 `json:"log_version,omitempty"`
 	ConfigVersion uint64 `json:"config_version,omitempty"`

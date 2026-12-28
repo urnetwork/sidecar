@@ -275,25 +275,23 @@ func TestAMessageBetweenAgentsReachesTheNextTurnAndStartsNone(t *testing.T) {
 	}
 }
 
-// Passes time until done, in steps that leave a message young (SkillSettings.OfflineAfter).
+// Passes time until done, as slowly as passTestTime does: the store's requests end by this clock too, and a message must
+// stay young (SkillSettings.OfflineAfter) for as long as the test waits.
 func (self *testAgentsDaemon) await(what string, done func() bool) {
 	self.t.Helper()
 	for !done() {
-		self.world.net.Clock().Advance(250 * time.Millisecond)
-		select {
-		case <-self.world.ctx.Done():
+		if self.world.ctx.Err() != nil {
 			self.t.Fatalf("waited too long for %s", what)
-		case <-time.After(20 * time.Millisecond):
 		}
+		testPassStep(self.world.ctx, self.world.net.Clock(), 100*time.Millisecond)
 	}
 }
 
 // Fails where the model has had other than count calls after time enough for a message to be handed over.
 func (self *testAgentsDaemon) calls(what string, count int) {
 	self.t.Helper()
-	for range 60 {
-		self.world.net.Clock().Advance(250 * time.Millisecond)
-		time.Sleep(20 * time.Millisecond)
+	for range 150 {
+		testPassStep(self.world.ctx, self.world.net.Clock(), 100*time.Millisecond)
 	}
 	if calls := len(self.model.Calls()); calls != count {
 		self.t.Fatalf("%s: the model has had %d calls, not %d", what, calls, count)
@@ -818,6 +816,8 @@ func testAgentsLateRefusal(t *testing.T, lose func(members *testAgentsMembers)) 
 func TestAMessageWhoseSendersRuleWasTakenBackIsNotRead(t *testing.T) {
 	testAgentsLateRefusal(t, func(members *testAgentsMembers) {
 		network, sender := members.world.networks[0], sidecar.AclSidecarSubject(members.other.Identity().SidecarId)
+		// the agents' repos were filed past this network's own reader
+		network.Sync()
 		rights := func() sidecar.AclEvsRights {
 			t.Helper()
 			acl, err := network.State().Acl()
@@ -843,6 +843,8 @@ func TestAMessageOfARemovedMembersAgentIsNotRead(t *testing.T) {
 		if row == nil {
 			t.Fatal("the other member's device is not in the network")
 		}
+		// somebody who stays: a device alone in its network reads no deposits
+		network.ConsentedMember("a member who stays")
 		network.MustLand(network.Sign(network.Owner(), bridge.SignedType_SIGNED_MEMBER_REVOKE, network.MemberRevoke(row.MemberId)))
 		if network.State().SidecarRow(sender).GetRevokedAt() == 0 {
 			t.Fatal("the member's removal left their device in the network")

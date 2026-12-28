@@ -125,7 +125,7 @@ func (self *homeWorld) copyAnew(engine *sidecar.StorageMigrationEngine) (*sideca
 		t.Fatalf("the new copy arrives under %v, the one given up under %s", repo.ArrivalId, arrivalId)
 	}
 	self.freeCopy(arrivalId)
-	return engine.Resume(self.ctx, self.migrationId, sidecar.SidecarActConfirmed)
+	return self.resumeFreed(engine)
 }
 
 // A copy with one byte changed, and one that lacks an object, are proven to nobody and open nowhere: the source keeps

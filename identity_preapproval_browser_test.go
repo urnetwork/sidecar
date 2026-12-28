@@ -14,13 +14,22 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// The bridge tests' authority with the log's state, as a device's own follower has it: what ends a statement is planned there.
+type testPreApprovalAuthority struct {
+	*testBridgeFileAuthority
+}
+
+func (self *testPreApprovalAuthority) configVerifiedState() *ConfigState {
+	return self.net.log.State()
+}
+
 // The person's key signs what lets the devices in, once and before the server is asked for anything, and the statement says
 // what they chose, whatever the page answers. A no asks nobody and signs nothing. Where no key comes of it, the statement is
 // taken back and the server's key is ended.
 func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 	world := newTestPreApprovalWorld(t, true)
 	key := newTestPresenceKey(t, "a browser's key", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
-	authority := &testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: world.net}
+	authority := &testPreApprovalAuthority{&testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: world.net}}
 	authority.liveKeys = append(authority.liveKeys, key.row())
 	authority.covered[bridge.SignedType_SIGNED_DELEGATION] = true
 	t.Cleanup(world.sidecar.InstallAuthority(authority))

@@ -30,8 +30,8 @@ func TestDaemonOwnerStartsAPolicyFromTheOneShown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// a save goes again after a wait where a service has not read yet what its token is judged by
-	defer passTestTime(ctx, net)()
+	// filed later, the owner's own vault moves the log under the save, which evs refuses until it has read the log so far
+	awaitTestUrOwnVault(t, ctx, net, engines, running)
 	quota := net.Fakes().Quota
 	quota.SetEnforced(true)
 	quota.SetLimits(connect.Id(running.Identity().NetworkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{"acl_rules": 50, "acl_requests": 1}})
@@ -66,6 +66,9 @@ func TestDaemonOwnerStartsAPolicyFromTheOneShown(t *testing.T) {
 	acl, err := client.State().Acl()
 	if err != nil || !acl.HasDocument() {
 		t.Fatalf("no document stands after the save: %v", err)
+	}
+	if err := engines.Sync(ctx, running.Identity().NetworkId); err != nil {
+		t.Fatal(err)
 	}
 	saved, said := run(urExitOk, "show", "--file")
 	if saved != start || !strings.Contains(said, "config version") {

@@ -167,6 +167,8 @@ type HarnessParkedCall struct {
 	ParkedAt    time.Time            `json:"parked_at"`
 	Expires     time.Time            `json:"expires"`
 	Outcome     HarnessParkedOutcome `json:"outcome,omitempty"`
+	// it ended, and nothing says whether it ran
+	isUnknown bool
 }
 
 // The row a parked approval of kind waits under (Appendix K): an enclave's create, egress or delete K-54, a budget
@@ -531,7 +533,7 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		}
 	}
 	if entry.lost && entry.view.ApprovalId == (Id{}) {
-		self.settle(ctx, entry, HarnessParkedWithdrawn, harnessParkedLostText(nil))
+		self.settleUnknown(ctx, entry, HarnessParkedWithdrawn, harnessParkedLostText(true))
 		return
 	}
 	if self.harness.approvals == nil || entry.view.ApprovalId == (Id{}) {
@@ -585,7 +587,7 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		approvalId := entry.view.ApprovalId
 		status, err := self.harness.approvals.Status(approvalId)
 		if err != nil {
-			self.settle(ctx, entry, HarnessParkedRefused, fmt.Sprintf("its approval %s does not read: %v", approvalId, err))
+			self.settleUnknown(ctx, entry, HarnessParkedRefused, fmt.Sprintf("its approval %s does not read: %v", approvalId, err))
 			return
 		}
 		switch status.State {
@@ -609,7 +611,7 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 			return
 		}
 		if entry.lost {
-			self.settle(ctx, entry, HarnessParkedWithdrawn, harnessParkedLostText(status))
+			self.settle(ctx, entry, HarnessParkedWithdrawn, harnessParkedLostText(false))
 			return
 		}
 		actVersion := openActs.judgedVersion()
@@ -651,7 +653,7 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 			// the agent closed: its parked calls end with it, unrun
 			return
 		case err != nil:
-			self.settle(ctx, entry, HarnessParkedRefused, err.Error())
+			self.settleError(ctx, entry, HarnessParkedRefused, "", err)
 			return
 		}
 	}
@@ -727,7 +729,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		return true
 	}
 	if stopped != nil {
-		self.settle(ctx, entry, HarnessParkedRefused, stopped.Error())
+		self.settleError(ctx, entry, HarnessParkedRefused, "", stopped)
 		return true
 	}
 	if !entry.timer.available() {
@@ -896,6 +898,12 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		if entry.isJudged {
 			why = "did not run yet: what another device of the person did before is known by now, so it waits on a new approval that says so"
 		}
+		switch self.effectOf(entry) {
+		case harnessParkedMayBeDone:
+			why = "began before, and nothing says whether it took effect: it waits on a new approval"
+		case harnessParkedPartDone, harnessParkedDone:
+			why = "did a part of its work that was approved, and waits on a new approval for the rest"
+		}
 		self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s) %s, %s.", entry.toolCall.Id, entry.toolCall.Name, why,
 			view.WaitingOn), nil, nil)
 		if filed {
@@ -911,7 +919,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			refused = ""
 		}
 		entry.decided = answer
-		self.settle(ctx, entry, HarnessParkedRefused, refused+err.Error())
+		self.settleError(ctx, entry, HarnessParkedRefused, refused, err)
 		return true
 	}
 	text := ""
@@ -945,13 +953,60 @@ func harnessParkedResultText(text string, limit int) string {
 	return text[:cut] + fmt.Sprintf(" [sidecar] … %d more bytes of the result are in the record.", len(text)-cut)
 }
 
-// Ends entry, which did not run, with outcome: its approval's card, call_resumed, and the message.
+// Ends entry, which has no result, with outcome: its approval's card, call_resumed, and the message. what says why it did not run, which
+// the agent hears where nothing of it can have been done, and else how it stands (harness_wait_effect.go).
 func (self *harnessParkedCalls) settle(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string) {
+	self.settleError(ctx, entry, outcome, what, nil)
+}
+
+// Ends entry as settle does. cause is the error that ended it, nil for none, which the agent hears in any case, after what where it did not
+// run.
+func (self *harnessParkedCalls) settleError(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string, cause error) {
+	resultOf := []string{entry.toolCall.Id}
+	effect := self.effectOf(entry)
+	if effect == harnessParkedMayBeDone {
+		text := harnessParkedMayBeDoneText
+		if entry.lost {
+			text = harnessParkedLostText(true)
+		}
+		if cause != nil {
+			text += harnessParkedCauseWords + cause.Error()
+		}
+		self.settleUnknown(ctx, entry, outcome, text)
+		return
+	}
+	if effect == harnessParkedDone {
+		if cause != nil {
+			self.settleAs(ctx, entry, HarnessParkedRan, harnessParkedDoneFailedWords+cause.Error(), resultOf)
+		} else {
+			self.settleAs(ctx, entry, HarnessParkedRan, harnessParkedDoneText, resultOf)
+		}
+		return
+	}
+	if cause != nil {
+		what += cause.Error()
+	}
+	if effect == harnessParkedPartDone {
+		what = harnessParkedPartDoneWords + what
+	}
+	self.settleAs(ctx, entry, outcome, what, resultOf)
+}
+
+// Ends entry as settle does where nothing says whether it ran. The message brings no result, so an act that the call began stays open
+// (harness_act_mark.go).
+func (self *harnessParkedCalls) settleUnknown(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string) {
+	self.stateLock.Lock()
+	entry.view.isUnknown = true
+	self.stateLock.Unlock()
+	self.settleAs(ctx, entry, outcome, what, nil)
+}
+
+func (self *harnessParkedCalls) settleAs(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string, resultOf []string) {
 	self.stateLock.Lock()
 	approvalIds := entry.askedWithLock()
 	self.stateLock.Unlock()
 	entry.agent.run.emitLeft(approvalIds)
-	self.settleWithCalendar(ctx, entry, outcome, what, nil, []string{entry.toolCall.Id})
+	self.settleWithCalendar(ctx, entry, outcome, what, nil, resultOf)
 }
 
 // Only a kept, verified result can accompany the one message reporting the final outcome.
@@ -1150,7 +1205,7 @@ func (self *harnessParkedCalls) watchDialog(ctx context.Context, entry *harnessP
 		self.settle(ctx, entry, HarnessParkedExpired, why)
 		return true
 	case err != nil:
-		self.settle(ctx, entry, HarnessParkedRefused, err.Error())
+		self.settleError(ctx, entry, HarnessParkedRefused, "", err)
 		return true
 	case answer == nil || answer.Cancelled || (answer.Confirmed != nil && !*answer.Confirmed) ||
 		(entry.dialog.Method == HarnessUiConfirm && answer.Confirmed == nil):

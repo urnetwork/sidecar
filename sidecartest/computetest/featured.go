@@ -78,7 +78,7 @@ type FakeFeaturedSkill struct {
 
 // What NewFakeFeaturedRelease makes.
 type FakeFeaturedArgs struct {
-	// The release that signs the list, 0.4.2-1. Required.
+	// The release that signs the list, 2026.4.2-1. Required.
 	Release string
 	// When the readings were taken; zero takes the shared default clock's start.
 	ReadOn time.Time

@@ -297,10 +297,11 @@ func (self *SidecarInstance) openRecoveryRoots(networkId Id, keys *RecoveryKeys)
 	return recoveryCopy.open(networkId, privateKey)
 }
 
-// The config repo's keys as recovery reads them: the GkmClient's CurrentRepoKey and RepoKey of the config repo, which
+// The config repo's keys as recovery reads them: the GkmClient's EnsureSealable and RepoKey of the config repo, which
 // KEYS installs. A binding's body rides sealed under them (plan-TEAM-sealed-field-format). Safe for concurrent use.
 type SidecarConfigKeys interface {
-	// The key of the config's current generation, which a new binding's body seals under.
+	// The key of the generation that a new statement's body seals under, a binding's among them: never one that a device
+	// removed so far holds.
 	CurrentConfigKey(ctx context.Context) (*EvsRepoKey, error)
 	// The key of generation, nil for one this device does not hold.
 	ConfigKeyAt(generation uint64) *EvsRepoKey

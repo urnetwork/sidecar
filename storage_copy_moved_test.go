@@ -86,3 +86,36 @@ func TestEntriesThatNameAnotherHolder(t *testing.T) {
 		t.Error("what doesn't parse was taken for an entry of nobody's")
 	}
 }
+
+// Who had the storage at a copy's end: whoever was named last until then, else the source of the storage's own move to our
+// servers, and nobody where neither is kept here.
+func TestTheHolderAtACopysEnd(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	log, holderId := world.net, world.holder.sidecarId
+	other := log.device("another holder", log.ownerMemberId)
+	log.admitDevice(log.owner, other, 0)
+	first := uint64(len(log.entries))
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(other))
+	second := uint64(len(log.entries))
+	before := log.log.State()
+	for _, device := range []testConfigDevice{other, world.holder} {
+		log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.hostedIndexerSet(device, false))
+	}
+	for name, test := range map[string]struct {
+		state   *ConfigState
+		entries [][]byte
+		through uint64
+		want    *Id
+	}{
+		"before another was named":       {state: before, entries: log.entries, through: first, want: &holderId},
+		"after another was named":        {state: before, entries: log.entries, through: second, want: &other.sidecarId},
+		"by the move's entry alone":      {state: before, entries: log.entries[second:], through: second, want: &other.sidecarId},
+		"by the move as it stands alone": {state: log.log.State(), through: second, want: &other.sidecarId},
+		"by nothing that is kept":        {state: before, through: second},
+	} {
+		got, err := storageEntriesHolder(test.state, test.entries, test.through)
+		if err != nil || (got == nil) != (test.want == nil) || got != nil && *got != *test.want {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
+	}
+}

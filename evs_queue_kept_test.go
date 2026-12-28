@@ -499,8 +499,8 @@ func TestEvsQueueAsksTheHolderWhereARefusalWouldLoseAChange(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	writer.world.autoRefs = true
 	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
-	// a mailbox is read by whom the settings let in alone, at each read's own time
-	writer.world.config.writers = append(writer.world.config.writers, writer.test.client.args.Identity().SidecarId)
+	// a mailbox is read by whom the settings let in alone, at each read's own time: the device that requireRead reads with
+	writer.world.config.writers = append(writer.world.config.writers, evsTestId("check reader"))
 	path := MailFlagPath(MailYearMonthOf(uint64(writer.test.client.clock.Now().UnixMilli())), 0)
 	writer.commit(t, path, []byte("marks"))
 	writer.holder.goAway()

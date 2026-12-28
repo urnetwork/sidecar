@@ -7813,7 +7813,7 @@ A person who types any of the old addresses lands on one page, signs in, and get
 
 - All land on ur.io/app. The page holds no key: only the key origin's Worker does, and its code matches its signed
   hash.
-- The install's signature verifies against the fingerprint on the page, `ur release verify` finds both of the
+- The install's signature verifies against the key at ur.io/app/release-key.pub, `ur release verify` finds both of the
   release's signatures true, and `ur login` from it works.
 - The landing hero holds nothing between "The Privacy Network" and "Get connected": no encryption line, audit badge
   or platform icons. The audit note is on the install page instead (UI-43).

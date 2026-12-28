@@ -1,8 +1,11 @@
 // Sealed names (§11.7's name row): a directory's row for each child holds the child's token, its kind and its name
 // sealed alone: the name's raw bytes, then 0x80, then zeros to the next multiple of 64 B, under a random 24 B nonce
-// with a 16 B tag. The seal is XChaCha20-Poly1305 under manifest_p, AAD repo_id || u64be(p) || parent token || child
-// token, p the path epoch whose tokens the row uses (EVS-FORMAT.md), so a row moved under another directory, to
-// another child or into another epoch fails to open. Padding to 64 B steps hides a name's length to its step.
+// with a 16 B tag. The seal is XChaCha20-Poly1305 under manifest_g, g the generation of the push that wrote the row, as
+// its contents are, so a device removed before that push opens no name of it. AAD repo_id || u64be(p) || u64be(g) ||
+// parent token || child token, p the path epoch whose tokens the row uses (EVS-FORMAT.md), so a row moved under another
+// directory, to another child or into another epoch, or given another g, fails to open. The row says g
+// (EvsName.generation), 0 where g is p, whose AAD leaves g out: a map's names, sealed again for the epoch they start, and
+// a push's whose generation the epoch is of. Padding to 64 B steps hides a name's length to its step.
 //
 // A reader opens each row and checks the name against its token, recomputing the token from the parent's, since
 // evs folds directory deltas itself and only the token ties a row to a path. A carried row (EvsName.epoch, a source
@@ -15,7 +18,9 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 
 	"golang.org/x/crypto/chacha20poly1305"
@@ -33,22 +38,38 @@ const (
 	EvsNameTableMaxBoundByteCount = 448 * 1024
 )
 
-// repo_id || u64be(p) || parent || child.
-func evsNameAad(repoId Id, epoch uint64, parent EvsToken, child EvsToken) []byte {
-	aad := make([]byte, 0, 16+8+2*EvsTokenByteCount)
+// repo_id || u64be(p) || u64be(g) || parent || child, g left out where it is p.
+func evsNameAad(repoId Id, epoch uint64, generation uint64, parent EvsToken, child EvsToken) []byte {
+	aad := make([]byte, 0, 16+2*8+2*EvsTokenByteCount)
 	aad = append(aad, repoId[:]...)
 	aad = binary.BigEndian.AppendUint64(aad, epoch)
+	if generation != epoch {
+		aad = binary.BigEndian.AppendUint64(aad, generation)
+	}
 	aad = append(aad, parent[:]...)
 	return append(aad, child[:]...)
 }
 
-// name sealed as child's row under parent, in the epoch manifestKey is of, which must be the epoch of both tokens.
+// name sealed as child's row under parent, in the epoch manifestKey is of, which must be the epoch of both tokens: a row
+// whose generation is 0.
 func EvsNameSeal(manifestKey *EvsManifestKey, parent EvsToken, child EvsToken, name []byte) ([]byte, error) {
+	if manifestKey == nil {
+		return nil, ErrEvsKeyMissing
+	}
+	return EvsNameSealIn(manifestKey, manifestKey.generation, parent, child, name)
+}
+
+// name sealed as child's row under parent, both tokens in epoch, under the generation manifestKey is of, which is at or
+// above epoch and which the row then says (EvsRowGenerationOf).
+func EvsNameSealIn(manifestKey *EvsManifestKey, epoch uint64, parent EvsToken, child EvsToken, name []byte) ([]byte, error) {
 	if err := manifestKey.checkHeld(); err != nil {
 		return nil, err
 	}
 	if manifestKey.deposit {
 		return nil, fmt.Errorf("%w: a deposit names no path", ErrEvsKeyMissing)
+	}
+	if epoch == 0 || manifestKey.generation < epoch {
+		return nil, fmt.Errorf("%w: a name of epoch %d under generation %d", ErrEvsKeyMissing, epoch, manifestKey.generation)
 	}
 	if err := checkEvsPathName(name); err != nil {
 		return nil, err
@@ -57,11 +78,52 @@ func EvsNameSeal(manifestKey *EvsManifestKey, parent EvsToken, child EvsToken, n
 	padded := make([]byte, paddedLength)
 	copy(padded, name)
 	padded[len(name)] = evsNamePadMarker
-	return evsSeal(manifestKey.key, padded, evsNameAad(manifestKey.repoId, manifestKey.generation, parent, child))
+	return evsSeal(manifestKey.key, padded, evsNameAad(manifestKey.repoId, epoch, manifestKey.generation, parent, child))
 }
 
-// The name a row's sealed_name holds, checked against child's token under parent: manifestKey and pathKey are the
-// epoch's own. ErrEvsSealInvalid for a seal that does not open or a padding §11.7 does not write, ErrEvsTokenInvalid
+// What a row of epoch sealed under generation says of it: 0 where the epoch is that generation's.
+func EvsRowGenerationOf(epoch uint64, generation uint64) uint64 {
+	if generation == epoch {
+		return 0
+	}
+	return generation
+}
+
+// The generation row's name is sealed under, a row of epoch in a table that no push above generation most wrote to: the
+// epoch for 0. A number at or below the epoch or above most is refused, ErrEvsSealInvalid.
+func EvsRowGeneration(row *protocol.EvsName, epoch uint64, most uint64) (uint64, error) {
+	generation := row.GetGeneration()
+	switch {
+	case generation == 0:
+		return epoch, nil
+	case generation <= epoch || most < generation:
+		return 0, fmt.Errorf("%w: a row of epoch %d under generation %d, its table's newest %d", ErrEvsSealInvalid, epoch, generation, most)
+	default:
+		return generation, nil
+	}
+}
+
+// Whether err says that a row isn't what its token and its number say, which no device of the repo writes: any other is a
+// key this device lacks or a call that failed.
+func evsNameTampered(err error) bool {
+	return errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsTokenInvalid)
+}
+
+// The name of a row that a push of generation wrote in epoch, whose path key is pathKey, for child under parent.
+func (self *evsReadKeys) openRow(ctx context.Context, row *protocol.EvsName, epoch uint64, generation uint64, pathKey *EvsPathKey, parent EvsToken, child EvsToken) ([]byte, error) {
+	sealedUnder, err := EvsRowGeneration(row, epoch, generation)
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := self.manifest(ctx, sealedUnder)
+	if err != nil {
+		return nil, err
+	}
+	return EvsNameOpen(manifest, pathKey, parent, child, row.GetSealedName())
+}
+
+// The name a row's sealed_name holds, checked against child's token under parent: pathKey is the epoch's of the row, and
+// manifestKey the generation's it is sealed under (EvsRowGeneration). ErrEvsSealInvalid for a seal that does not open or a padding §11.7 does not write, ErrEvsTokenInvalid
 // for a name whose token is not child's.
 func EvsNameOpen(manifestKey *EvsManifestKey, pathKey *EvsPathKey, parent EvsToken, child EvsToken, sealed []byte) ([]byte, error) {
 	if err := manifestKey.checkHeld(); err != nil {
@@ -70,14 +132,14 @@ func EvsNameOpen(manifestKey *EvsManifestKey, pathKey *EvsPathKey, parent EvsTok
 	if err := pathKey.checkHeld(); err != nil {
 		return nil, err
 	}
-	if pathKey.epoch != manifestKey.generation || pathKey.repoId != manifestKey.repoId {
-		return nil, fmt.Errorf("%w: path and manifest keys of two epochs or repos", ErrEvsKeyMissing)
+	if manifestKey.generation < pathKey.epoch || pathKey.repoId != manifestKey.repoId {
+		return nil, fmt.Errorf("%w: a manifest key older than the path key's epoch, or of another repo", ErrEvsKeyMissing)
 	}
 	paddedLength := len(sealed) - chacha20poly1305.NonceSizeX - chacha20poly1305.Overhead
 	if paddedLength <= 0 || paddedLength%evsNamePadByteCount != 0 {
 		return nil, fmt.Errorf("%w: a sealed name of %d bytes", ErrEvsSealInvalid, len(sealed))
 	}
-	padded, err := evsOpen(manifestKey.key, sealed, evsNameAad(manifestKey.repoId, manifestKey.generation, parent, child))
+	padded, err := evsOpen(manifestKey.key, sealed, evsNameAad(manifestKey.repoId, pathKey.epoch, manifestKey.generation, parent, child))
 	if err != nil {
 		return nil, err
 	}
@@ -110,15 +172,17 @@ type EvsOpenedName struct {
 	Epoch uint64
 }
 
-// The keys a row of epoch opens under, and the directory's own token in that epoch: its parent in the rows. epoch is
-// the table's own path epoch for a row that is not carried.
-type EvsNameEpochFunction func(epoch uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error)
+// The keys a row of epoch sealed under generation opens under, manifest_generation and the epoch's path key, and the
+// directory's own token in that epoch: its parent in the rows. epoch is the table's own path epoch for a row that is not
+// carried.
+type EvsNameEpochFunction func(epoch uint64, generation uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error)
 
 // Every row of a directory's name table opened and checked, a push's delta or a fold's table: each token 16 bytes and
-// listed once, each kind a file or a directory, each name opening under its own epoch's keys (tableEpoch's, or a
-// carried row's source epoch, which must be older) to the row's token; and each removed token 16 bytes. Any failure
-// refuses the whole table, before a name is returned.
-func EvsOpenNameTable(table *protocol.EvsNameTable, tableEpoch uint64, epochKeys EvsNameEpochFunction) ([]*EvsOpenedName, error) {
+// listed once, each kind a file or a directory, each name opening under its own epoch's path key (tableEpoch's, or a
+// carried row's source epoch, which must be older) and its own generation's manifest key to the row's token; and each
+// removed token 16 bytes. most is the generation of the push whose delta the table is, or of the head whose fold it is,
+// which no row's is above. Any failure refuses the whole table, before a name is returned.
+func EvsOpenNameTable(table *protocol.EvsNameTable, tableEpoch uint64, most uint64, epochKeys EvsNameEpochFunction) ([]*EvsOpenedName, error) {
 	opened := make([]*EvsOpenedName, 0, len(table.GetNames()))
 	seen := map[EvsToken]bool{}
 	for _, row := range table.GetNames() {
@@ -141,7 +205,11 @@ func EvsOpenNameTable(table *protocol.EvsNameTable, tableEpoch uint64, epochKeys
 			}
 			epoch = row.GetEpoch()
 		}
-		manifestKey, pathKey, parent, err := epochKeys(epoch)
+		generation, err := EvsRowGeneration(row, epoch, most)
+		if err != nil {
+			return nil, err
+		}
+		manifestKey, pathKey, parent, err := epochKeys(epoch, generation)
 		if err != nil {
 			return nil, err
 		}
@@ -159,8 +227,9 @@ func EvsOpenNameTable(table *protocol.EvsNameTable, tableEpoch uint64, epochKeys
 	return opened, nil
 }
 
-// What a name table counts against §11.7's 448 KiB: each row as the table encodes it, a carried row at its untagged
-// size, so a path-epoch copy never takes a directory past its bound.
+// What a name table counts against §11.7's 448 KiB: each row as the table encodes it with neither its epoch nor its
+// generation, as a path-epoch copy leaves it, so that copy never takes a directory past its bound and a row counts the
+// same whatever generation it is written in.
 func EvsNameTableBoundByteCount(table *protocol.EvsNameTable) int {
 	byteCount := 0
 	for _, row := range table.GetNames() {

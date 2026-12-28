@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -892,13 +893,23 @@ func TestHarnessStandingInstructionsDate(t *testing.T) {
 	}
 }
 
+// A transport whose every dial is refused, as with no way out to the network, and counted.
+type testInstructionsUnplugged struct {
+	asks atomic.Int64
+}
+
+func (self *testInstructionsUnplugged) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.asks.Add(1)
+	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")}
+}
+
 // A run opens while the member's store is away: it takes the instructions, the cache mode and the models key of a model on this device
 // as the store gave them last, and goes on without a memory this device has never read (D-PAR-10). Each is the Sidecar's own read.
 func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 	ctx := t.Context()
 	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Dana's standing text","harness":{"cache_longer":"auto"},"models":{"default":"kept-model"}}`)
 	core := world.core
-	check := func(when string) {
+	checkRun := func(when string) {
 		t.Helper()
 		if read, err := core.HarnessInstructions(ctx); err != nil || read.Text != "Dana's standing text" {
 			t.Errorf("%s, the instructions read %+v: %v", when, read, err)
@@ -906,25 +917,35 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 		if mode := core.HarnessCacheLonger(ctx); mode != HarnessCacheLongerAuto {
 			t.Errorf("%s, the cache mode reads %q", when, mode)
 		}
+	}
+	check := func(when string) {
+		t.Helper()
+		checkRun(when)
 		if read, err := core.ModelsKeyOnDevice(ctx); err != nil || read.Key.Default != "kept-model" {
 			t.Errorf("%s, the models key reads %+v: %v", when, read, err)
 		}
 	}
 	check("with the store there")
 
-	var asks atomic.Int64
+	// a service that says it is down has answered, which lets no model go on by the key that was kept (store_no_answer.go)
 	core.MemberReplica().evs.http.transport = wrapSidecarApiTransport(&evsTestTransport{
 		handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-			asks.Add(1)
-			http.Error(response, "the store is away", http.StatusServiceUnavailable)
+			http.Error(response, "the store is down", http.StatusServiceUnavailable)
 		}),
 	})
+	checkRun("with the store down")
+	if read, err := core.ModelsKeyOnDevice(ctx); read != nil || !harnessStoreAway(err) {
+		t.Errorf("with the store down, the models key reads %+v: %v", read, err)
+	}
+
+	unplugged := &testInstructionsUnplugged{}
+	core.MemberReplica().evs.http.transport = wrapSidecarApiTransport(unplugged)
 	check("with the store away")
 	// a remote model needs the store's own word
 	if read, err := core.ModelsKey(ctx); read != nil || !harnessStoreAway(err) {
 		t.Errorf("with the store away, the models key for a remote model reads %+v: %v", read, err)
 	}
-	if asks.Load() == 0 {
+	if unplugged.asks.Load() == 0 {
 		t.Error("no read asked the store that is away")
 	}
 

@@ -186,9 +186,10 @@ func TestGkmEnclaveCannotSubmitOrAdoptOwnRotationDraft(t *testing.T) {
 		if _, err := rotator.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
 			t.Fatalf("resumed rotation by an enclave, landed %t: %v", landed, err)
 		}
+		// one that landed stays as it is; the new row's entry overtook the other, which goes and is not made again
 		if world.store.callCount("ClaimGeneration") != claims || world.store.callCount("UploadWraps") != staged ||
-			!rotator.client.TestHasRotateDraft(world.repoId) {
-			t.Fatalf("a cached rotation was submitted or removed, landed %t", landed)
+			world.store.newestGeneration(world.groupId) != generation || rotator.client.TestHasRotateDraft(world.repoId) != landed {
+			t.Fatalf("a cached rotation was submitted or its draft is not as it should be, landed %t: a draft %t", landed, rotator.client.TestHasRotateDraft(world.repoId))
 		}
 		if _, _, found, err := rotator.client.TestHeldGeneration(world.repoId, 2); found || err != nil {
 			t.Fatalf("cached rotation adoption, landed %t: held %t, %v", landed, found, err)

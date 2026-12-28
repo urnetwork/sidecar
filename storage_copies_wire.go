@@ -39,6 +39,33 @@ const (
 	StorageCopyLeft = "left"
 )
 
+// What an object is to a person (StorageLeftOut.Kind).
+const (
+	// the bytes of files
+	StorageLeftOutContent = "content"
+	// a branch, or a part of its history
+	StorageLeftOutHistory = "history"
+	// which files a branch has
+	StorageLeftOutIndex = "index"
+	// messages, settings and other records
+	StorageLeftOutRecord = "record"
+	// what the storage knows of the repository itself
+	StorageLeftOutRepo = "repo"
+	// keys to what it holds
+	StorageLeftOutKeys  = "keys"
+	StorageLeftOutOther = "other"
+)
+
+// How many objects of one kind and one repository didn't read and were left out.
+type StorageLeftOut struct {
+	Kind string `json:"kind"`
+	// nil where the object belongs to none, or to several
+	RepoId *Id `json:"repo_id,omitempty"`
+	// the repository's name, as far as this device knows it
+	Name  string `json:"name,omitempty"`
+	Count int64  `json:"count"`
+}
+
 // One device and the copy it keeps, or could.
 type StorageCopy struct {
 	SidecarId  Id     `json:"sidecar_id"`
@@ -61,6 +88,10 @@ type StorageCopy struct {
 	MissingNames []string `json:"missing_names,omitempty"`
 	// names what is missing and CurrentAtMs together (StorageCopiesAct.MissingMark)
 	MissingMark string `json:"missing_mark,omitempty"`
+	// how many objects the holder's own disk didn't give when the copy was last brought up to date, and what they are, at most
+	// StorageCopyMissingNameMaxCount lines. The copy keeps what it had of them, and asks for them again each time
+	HolderUnreadCount int64             `json:"holder_unread_count,omitempty"`
+	HolderUnread      []*StorageLeftOut `json:"holder_unread,omitempty"`
 	// when it last held everything, when it last checked it whole, and when it was last heard; 0 for never
 	CurrentAtMs int64 `json:"current_at_ms"`
 	CheckedAtMs int64 `json:"checked_at_ms"`

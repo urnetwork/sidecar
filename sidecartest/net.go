@@ -191,6 +191,9 @@ type Net struct {
 	// which closeFailed reports at once
 	closeFailures       []error
 	closeFailedReported bool
+
+	// what Close undoes of the process's own state (atClose), the last first
+	undos []func()
 }
 
 // A fresh world. settings may be nil for the defaults. The caller closes it. Under sidecar_testhooks
@@ -281,11 +284,28 @@ func (self *Net) Close() {
 	self.closePush()
 	self.fakes.Redis.Close()
 	self.cancel()
+	var undos []func()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		undos, self.undos = self.undos, nil
+	}()
+	for _, undo := range slices.Backward(undos) {
+		undo()
+	}
 	if self.removeHooks != nil {
 		self.removeHooks()
 		self.removeHooks = nil
 	}
 	self.reportCloseFailures()
+}
+
+// Has Close run undo, once everything of the Net has ended: what a world of the Net changed in the process, for a
+// schedule that failed before the step that ends its world.
+func (self *Net) atClose(undo func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.undos = append(self.undos, undo)
 }
 
 // A context for one join, ending at NetSettings.ClientCloseTimeout, or never where that is not positive. Not the Net's

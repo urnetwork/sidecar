@@ -246,6 +246,9 @@ func computeCheckoutCheck(settings *model.ComputeLedgerSettings, request *Comput
 	if (request.AtRenewal || request.RenewsTier != 0) && (!request.AtRenewal || request.Tier == 0 || request.RenewsTier == request.Tier) {
 		return fmt.Errorf("%w: a change from the next renewal names a tier and the one that renews now", ErrComputeCheckoutArgs)
 	}
+	if request.RenewsTier != 0 && request.RenewsTier.String() == "" {
+		return fmt.Errorf("%w: a compute tier is mini, pro or ultra", ErrComputeCheckoutArgs)
+	}
 	if request.Tier != 0 {
 		if request.Credits != 0 || request.AutoRenew != 0 || thresholdSet {
 			return fmt.Errorf("%w: a compute tier opens alone", ErrComputeCheckoutArgs)

@@ -157,6 +157,8 @@ func TestSizeGateFindsATablePlantedInTheRoot(t *testing.T) {
 	cleanByteCount := fixture.open().measureSidecarHttp(t)
 	fixture.settings.sidecarHttpGoalByteCount = cleanByteCount + 1024*1024
 	fixture.settings.sidecarHttpMissByteCount = cleanByteCount + 4*1024*1024
+	// decision 1309 records the leg's slip, which would let this one through too
+	fixture.settings.sidecarHttpGoalSlipRecorded = false
 	fixture.write("planted.go", "package sidecar\n\nvar table = \""+plantedTable(2*1024*1024)+"\"\n\nfunc Lookup(index int) byte {\n\treturn table[index]\n}\n")
 	repository := fixture.open()
 	byteCount := repository.measureSidecarHttp(t)

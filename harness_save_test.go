@@ -222,12 +222,16 @@ func TestHarnessSaveAnsweredTooLateIsRefused(t *testing.T) {
 // Nothing is written, and no window opens, for a device that may not save.
 func TestHarnessSaveRefusedToADeviceThatMayNotApprove(t *testing.T) {
 	key := newTestPresenceKey(t, "harness saves", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
-	for name, capabilities := range map[string]uint32{
-		"read-only":            uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY),
-		"not approval-capable": 0,
+	for name, c := range map[string]struct {
+		capabilities uint32
+		// a device that its person has not confirmed hears what it waits for, and one that may never save that it may not
+		refusals []error
+	}{
+		"read-only":         {capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY), refusals: []error{ErrHarnessConfigRefused}},
+		"not confirmed yet": {refusals: []error{ErrHarnessConfigUnavailable, ErrDeviceUnconsented}},
 	} {
 		t.Log(name)
-		world, core, _ := newTestHarnessInstructionsUnconsented(t, capabilities)
+		world, core, _ := newTestHarnessInstructionsUnconsented(t, c.capabilities)
 		head, _ := world.vault.head()
 		saver := &testHarnessSaver{t: t, key: key}
 		saver.on(core)
@@ -241,8 +245,10 @@ func TestHarnessSaveRefusedToADeviceThatMayNotApprove(t *testing.T) {
 				return err
 			}(),
 		} {
-			if !errors.Is(err, ErrHarnessConfigUnavailable) || !errors.Is(err, ErrDeviceUnconsented) {
-				t.Errorf("%s: %v", save, err)
+			for _, refusal := range c.refusals {
+				if !errors.Is(err, refusal) {
+					t.Errorf("%s: %v, want %v", save, err, refusal)
+				}
 			}
 		}
 		if now, _ := world.vault.head(); now != head || len(saver.asked) != 0 {

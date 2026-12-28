@@ -582,6 +582,8 @@ func TestEnclaveBrokerProvisionStaysClosed(t *testing.T) {
 		settings.Enclave = DefaultEnclaveSettings()
 		settings.Enclave.Client.Provision = provision
 		device := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+		// its identity is read as it starts, and nothing is made without one
+		awaitSidecarStatus(t, device, func(SidecarStatus) bool { return device.Identity() != nil })
 		words := ""
 		for range 2 {
 			launch, err := device.EnclaveLauncher()

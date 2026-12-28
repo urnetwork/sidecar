@@ -301,8 +301,10 @@ type AgentInboxWatch struct {
 	// The messages the pass under way found waiting, and those the pass before it did: the pass's goroutine's alone.
 	held     map[agentInboxReceiptKey]*HarnessWaitRecord
 	heldLast map[agentInboxReceiptKey]*HarnessWaitRecord
-	// its alone too: the cards it keeps between its passes
-	cards *agentCardsKept
+	// its alone too: the cards it keeps between its passes, and whether the pass went on without a lease of a repo,
+	// which nothing else would tell it of
+	cards    *agentCardsKept
+	unleased bool
 }
 
 // Keeps key's message as waiting, since the first pass that found it so.
@@ -413,7 +415,7 @@ func (self *AgentInboxWatch) run() {
 	if self.stopTeamChanges != nil {
 		defer self.stopTeamChanges()
 	}
-	// ends the wait for the read after a pass that went on without a card its store would not give
+	// ends the wait for the read after a pass that went on without a card its store would not give, or without a lease
 	stopAgain := func() bool { return false }
 	defer func() { stopAgain() }()
 	// select takes either of its ready cases at random: a signal or a pause's end taken as the watch ended reads as the
@@ -441,7 +443,7 @@ func (self *AgentInboxWatch) run() {
 			// the next pass tries again, after the retry wait
 			wait = self.settings.WatchRetryWait
 			self.signal()
-		} else if 0 < len(self.client.goneWithout(started)) {
+		} else if self.unleased || 0 < len(self.client.goneWithout(started)) {
 			stopAgain = self.clock.AfterFunc(self.settings.WatchRetryWait, self.signal)
 		}
 		if 0 < wait {
@@ -464,7 +466,8 @@ type agentWatchTarget struct {
 	person  bool
 }
 
-// Leases repoId's inbox/ once (§11.10), each change signalling the watch.
+// Leases repoId's inbox/ once (§11.10), each change signalling the watch. A lease that is refused, as a repo's made a
+// moment ago can be, is asked for again: a message there would wake nobody else.
 func (self *AgentInboxWatch) lease(repoId Id, repo AgentsRepoAccess) {
 	self.stateLock.Lock()
 	_, leased := self.subscriptions[repoId]
@@ -481,6 +484,7 @@ func (self *AgentInboxWatch) lease(repoId Id, repo AgentsRepoAccess) {
 		Changes: func(change *EvsRepoChange) { self.signal() },
 	})
 	if err != nil {
+		self.unleased = true
 		return
 	}
 	self.stateLock.Lock()
@@ -598,6 +602,7 @@ func (self *AgentInboxWatch) repoIds(ctx context.Context, place *agentsPlace, ta
 // One pass: every watched repo's threads read, each message for a watched recipient that it has not taken delivered.
 func (self *AgentInboxWatch) pass() error {
 	ctx := self.ctx
+	self.unleased = false
 	place, err := self.client.placeWithRepo()
 	if err != nil {
 		return err
