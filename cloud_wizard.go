@@ -53,6 +53,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What the wizard reads of its network and does there: a Sidecar, or a test's fake.
@@ -75,6 +76,8 @@ type cloudWizardNetwork interface {
 	cloudKeepsStore(sidecarId Id) (bool, error)
 	// Ends the designation of a deleted indexer enclave (cloud_indexer_end.go).
 	cloudEndIndexer(ctx context.Context, record *CloudStackRecord) error
+	// Waits until this device's own state holds the log's entries that ended an enclave's device.
+	cloudAwaitEnded(ctx context.Context, ended []*bridge.AuthPin) error
 	// Whether a computer in the person's own cloud may become the network's store (owner decision 1481).
 	cloudTakesStore() bool
 	// Whether this device asks the person itself before an act in their cloud, as a browser does, and the question: nil
@@ -1376,8 +1379,15 @@ func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStor
 		if !self.endsWithDelete(record, store.holds) {
 			return nil, cloudRefusal(CloudCodeRevokeFirst, "revoke the VM's device before its VM and disk are deleted")
 		}
-		if isOnItsWay, err = self.end(ctx, record); err != nil {
+		ended := []*bridge.AuthPin{}
+		if isOnItsWay, ended, err = self.end(ctx, record); err != nil {
 			return nil, err
+		}
+		if !isOnItsWay && record.Kind == CloudKindIndexerEnclave {
+			// its designation ends after its device, and this device's own state says whether the device is out
+			if err := self.network.cloudAwaitEnded(ctx, ended); err != nil {
+				return nil, err
+			}
 		}
 	}
 	indexerStands, err := self.endIndexer(ctx, record, false)

@@ -214,7 +214,7 @@ func (self *cloudCreateRun) makeNextVm(ctx context.Context, record *CloudStackRe
 		}
 	}
 	if !self.wizard.reopensStore(record) {
-		if err := self.wizard.retire(ctx, record, record.Prior.SidecarId); err != nil {
+		if _, err := self.wizard.retire(ctx, record, record.Prior.SidecarId); err != nil {
 			return err
 		}
 	}
@@ -257,7 +257,7 @@ func (self *cloudCreateRun) takeDataDisk(ctx context.Context, record *CloudStack
 
 // The end of the incarnation an update replaced: revoked, then its VM deleted.
 func (self *cloudCreateRun) endPriorVm(ctx context.Context, record *CloudStackRecord) error {
-	if err := self.wizard.retire(ctx, record, *record.SidecarId); err != nil {
+	if _, err := self.wizard.retire(ctx, record, *record.SidecarId); err != nil {
 		return err
 	}
 	return deleteCloudVm(ctx, self.adapter, record.Prior.Resources)
