@@ -1298,6 +1298,7 @@ func TestCleanupDecidedByTwoCallsTellsWhatWaits(t *testing.T) {
 	daemon := newDispatchTestDaemon(t)
 	// as every device a daemon hosts: without its network it keeps no runs, and the guard takes each caller for an agent's
 	networkId := cleanup.sidecar.currentIdentity().NetworkId
+	cleanup.sidecar.instance, _ = newIdentityTestSecrets(t, networkId)
 	cleanup.sidecar.networkId = &networkId
 	if err := daemon.AddSidecar(networkId, cleanup.sidecar); err != nil {
 		t.Fatal(err)

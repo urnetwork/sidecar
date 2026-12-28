@@ -83,6 +83,7 @@ func TestTlsCustomOrdererPreparesAnAccount(t *testing.T) {
 		t.Fatalf("%+v, %v, %d made, told of %d", account, err, ca.makes, len(api.accounts))
 	}
 	// another admin's was first: this one ends at the certificate authority too
+	api.works, api.errs = []*TlsCertsResult{{Accounts: []*TlsCustomAccount{{Domain: domain, AccountUri: "https://ca.example/acct/theirs", KeySeq: 1, KeyRepoId: NewId()}}}}, []error{nil}
 	api.err = &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalExists}}
 	if _, err := orderer.CreateAccount(ctx, domain, repoId, 1); !errors.Is(err, ErrTlsCustomAccountExists) || len(ca.deactivated) != 1 {
 		t.Fatalf("%v, %v", err, ca.deactivated)
