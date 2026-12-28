@@ -888,6 +888,20 @@ func (self *EvsClient) postRead(ctx context.Context, repoId Id, request *protoco
 // postRead, the reply's blobs in budget, a read's earlier rounds', nil for one of the reply's own. A merged ref's
 // EvsMoved in the reply is kept as the ref's boundary here and taken off it (acceptMovedServed).
 func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
+	reply, objects, err := self.fetchReadWithin(ctx, repoId, request, budget)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := self.settleImportServed(ctx, repoId, request, reply); err != nil {
+		objects.close()
+		return nil, nil, err
+	}
+	return reply, objects, nil
+}
+
+// postReadWithin's request alone, which callers may share: each of them settles what its reply shows of an import itself
+// (settleImportServed), before it takes the reply.
+func (self *EvsClient) fetchReadWithin(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
 	reply, objects, err := self.sendReadResumed(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/read",
 		method: http.MethodPost,
@@ -901,19 +915,21 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 	}
 	// a merged ref's EvsMoved is kept before anything walks the head it came with (acceptMovedServed)
 	self.acceptMovedServed(repoId, request, reply)
-	// and an import's older history is taken before a pin past it refuses the head (evs_imported.go)
+	return reply, objects, nil
+}
+
+// Takes an import's older history where reply shows one, before a pin past it refuses the head (evs_imported.go), and
+// sends the ERASEs again that are due. ctx is the caller's own: its deadline bounds the ask for the import, and its end
+// says whose silence it was. errEvsRoundStale where the reply's pin fell, or the client left its store.
+func (self *EvsClient) settleImportServed(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, reply *evsReadReply) error {
 	fell, err := self.takeImportServed(ctx, repoId, request, reply)
 	if err == nil && evsImportedErasuresAgain != nil {
 		evsImportedErasuresAgain(ctx, self, repoId)
 	}
 	if err == nil && fell || errors.Is(err, ErrEvsReadStale) {
-		err = errEvsRoundStale
+		return errEvsRoundStale
 	}
-	if err != nil {
-		objects.close()
-		return nil, nil, err
-	}
-	return reply, objects, nil
+	return err
 }
 
 // One read reply, whole, or an error with its blobs let go. onCut takes what came of an answer that was cut before that,
@@ -1318,7 +1334,7 @@ func evsFileInfoOf(refId Id, head *EvsVerifiedHead, verified *EvsVerifiedPath) *
 
 // A merged ref's Signed EvsMoved, which evs keeps at reseed/<repo>/<ref> and serves in the reseed frame with every head
 // (§11.13.1's boundary row): checked and kept as the ref's boundary (EvsVerifier.AcceptMoved), then taken off the
-// reply, so the reseed row never reads it as an EvsReseed. Every read of a head passes here (postReadWithin), a
+// reply, so the reseed row never reads it as an EvsReseed. Every read of a head passes here (fetchReadWithin), a
 // path's, a directory's, an epoch map's, an export's and the mirror's, so whichever read meets the ref first after a
 // start keeps its boundary before anything walks. The bytes already kept for the ref are not checked again. One that
 // does not verify is warned of and dropped: the history below it is then judged as any, and refuses where its pins
