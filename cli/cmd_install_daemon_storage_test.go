@@ -485,6 +485,8 @@ func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
 		return &sidecar.DaemonStorageMigration{MigrationId: sidecar.NewId(), State: string(state), Source: sidecar.DaemonStorageStore{Mode: "island", HolderId: source},
 			Repos: []*sidecar.DaemonStorageMigrationRepo{{RepoId: repoId, Step: string(step)}}}
 	}
+	// each case's daemon hosts it, and asks it whether an agent calls
+	hosted := newTestUrHosted(t)(networkId)
 	skipped := migration(sidecar.SidecarMigrationDone, &sidecarId, sidecar.SidecarMigrationStepSkipped)
 	freed := migration(sidecar.SidecarMigrationDone, &sidecarId, sidecar.SidecarMigrationStepFreed)
 	for _, c := range []struct {
@@ -510,7 +512,7 @@ func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
 			status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "network", HolderId: &holderId}},
 			lists:  [][]*sidecar.DaemonStorageMigration{c.listed},
 		})
-		if err := daemon.daemon.AddSidecar(networkId, &sidecar.Sidecar{}); err != nil {
+		if err := daemon.daemon.AddSidecar(networkId, hosted); err != nil {
 			t.Fatal(err)
 		}
 		cli, tty, _ := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.lines...)
@@ -563,6 +565,8 @@ func (self *testReviewedStoreUrDaemonTarget) logout(ctx context.Context, network
 // review fails.
 func TestUrUninstallDaemonPurgeReviewsEachSignOut(t *testing.T) {
 	networkId, notes := sidecar.NewId(), sidecar.NewId()
+	// each case's daemon hosts it, and asks it whether an agent calls
+	hosted := newTestUrHosted(t)(networkId)
 	review := &sidecar.SidecarLogoutReview{
 		OnlyCopies: []sidecar.SidecarLogoutRepo{{RepoId: notes, Kind: protocol.RepoKind_REPO_KIND_GENERAL}}, Queued: 2, ReviewSha256: "as shown",
 	}
@@ -595,7 +599,7 @@ func TestUrUninstallDaemonPurgeReviewsEachSignOut(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := daemon.AddSidecar(networkId, &sidecar.Sidecar{}); err != nil {
+			if err := daemon.AddSidecar(networkId, hosted); err != nil {
 				t.Fatal(err)
 			}
 		})

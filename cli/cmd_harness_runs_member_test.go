@@ -56,8 +56,8 @@ func TestUrHarnessRunsKeepToTheNetworkNamed(t *testing.T) {
 	}
 }
 
-// An agent whose harness runs under one hosted network names another: it expires nothing of that one's, and what it is
-// shown of a run there taints the run it is in (record_run_beside.go).
+// An agent whose harness runs under one hosted network names another: it expires nothing of that one's, exports nothing of
+// it, and what it is shown of a run there taints the run it is in (record_run_beside.go).
 func TestUrHarnessAsksEveryHostedNetworkForItsCallersHarness(t *testing.T) {
 	member := newTestUrHarnessMember(t)
 	ctx, cancel := context.WithTimeout(member.world.ctx, urTestTimeout)
@@ -83,18 +83,14 @@ func TestUrHarnessAsksEveryHostedNetworkForItsCallersHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agentRun := func() sidecar.Id {
-		t.Helper()
-		runId := sidecar.NewId()
-		if err := runs.Create(ctx, &sidecar.RunFile{
-			RunId: runId, Harness: "fixture", ProcessId: process.Identity.Pid, ProcessStartMillis: process.Identity.StartMillis,
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return runId
+	runId := sidecar.NewId()
+	if err := runs.Create(ctx, &sidecar.RunFile{
+		RunId: runId, Harness: "fixture", ProcessId: process.Identity.Pid, ProcessStartMillis: process.Identity.StartMillis,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	runId := agentRun()
-	refused := sidecar.ErrSessionStorageUnconfirmed.Error()
+	// a method that takes the person's yes is theirs alone, whatever network its caller's agent runs in
+	refused := sidecar.ErrDaemonMethodPersonOnly.Error()
 	if err := member.cli.callDaemon(ctx, sidecar.HarnessDaemonMethodRunsAutoExpire, autoExpire, true, &struct{}{}); err == nil || !strings.Contains(err.Error(), refused) {
 		t.Errorf("an agent of another hosted network turned the switch: %v", err)
 	}
@@ -112,12 +108,10 @@ func TestUrHarnessAsksEveryHostedNetworkForItsCallersHarness(t *testing.T) {
 	if !runs.TaintRecorded(runId) {
 		t.Error("an agent was shown another network's run, and its own run reads untainted")
 	}
-	// an export taints before it reads, whatever it then answers
-	exporting := agentRun()
-	_ = member.cli.callDaemon(ctx, sidecar.HarnessDaemonMethodExport, &sidecar.HarnessExportParams{Network: network, Run: member.runId}, true,
-		&sidecar.HarnessExportReply{})
-	if !runs.TaintRecorded(exporting) {
-		t.Error("an agent asked for another network's run, and its own run reads untainted")
+	// an export is the person's too, so it is refused before it reads
+	if err := member.cli.callDaemon(ctx, sidecar.HarnessDaemonMethodExport, &sidecar.HarnessExportParams{Network: network, Run: member.runId}, true,
+		&sidecar.HarnessExportReply{}); err == nil || !strings.Contains(err.Error(), refused) {
+		t.Errorf("an agent of another hosted network exported a run: %v", err)
 	}
 }
 
