@@ -51,6 +51,9 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 		cards.consented[id] = true
 	}
 	core := testRemoteHarnessControllerOn(t, devices.net)
+	// a run on a Sidecar's network starts with the person's standing instructions, which the models component reads
+	testAddComputeEntries(core, newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		testHarnessModelsRegistration(t, caller, devices.net.member)}).entries...)
 	engine := NewAclEngine(caller, nil, nil, nil)
 	engine.installed.Store(&aclEngineInstall{state: testConsentReplayAcl(t, devices.net.log.State()), local: &AclLocalPolicy{}})
 	core.ConfigFollower().aclEngine = engine
@@ -59,7 +62,14 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 		instance, _, _ := enrolledInstance(t)
 		return newHarnessTestRunBudgets(t, instance, clock)
 	}
-	self.left = newTestAgentsHarness(t, cards.client(caller), func(args *HarnessArgs) {
+	// both devices read the asking run's status before a child of it starts, so the asking one has its writer, on the same
+	// clock as its Harness: a second start's status waits out SkillSettings.StatusMinInterval
+	client, clock := cards.client(caller), newHarnessTestClock()
+	writer := newAgentStatusWriter(func() (*AgentsClient, error) { return client, nil }, client.settings, clock, nil, nil)
+	t.Cleanup(writer.Close)
+	self.left = newTestAgentsHarness(t, client, func(args *HarnessArgs) {
+		args.Clock = clock
+		args.Skill.(*AgentsHarnessSkill).statusWriter = func() (*AgentStatusWriter, error) { return writer, nil }
 		args.Network = &harnessSidecarNetwork{sidecar: core}
 		self.budgets = budgets(args.Clock)
 		args.RunBudgets = self.budgets
@@ -103,7 +113,7 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 	go func() {
 		defer close(pumped)
 		for ctx.Err() == nil {
-			self.left.harness.clock.(*harnessTestClock).Advance(self.left.harness.settings.WorkEventInterval)
+			clock.Advance(self.left.harness.settings.WorkEventInterval)
 			time.Sleep(2 * time.Millisecond)
 		}
 	}()
