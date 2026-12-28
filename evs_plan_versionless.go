@@ -144,6 +144,28 @@ func (self *EvsRepo) planFormat2Chain(ctx context.Context, plan *EvsWritePlan, p
 	return nil
 }
 
+// Whether a version is versionless: versioning 1 or 2.
+func evsVersionless(entry *protocol.EvsEntryVersion) bool {
+	return entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
+}
+
+// Whether a versionless version cites content of a versioned one, by a kind-1 locator: written while versioning was on, or
+// adopted when it came on again, and never purged (§11.7's content row). A versioned version may name its slots too, since
+// the citation rule lets a versionless version take such a slot only with a kind-1 locator beside it. So whoever lists what
+// a replaced version leaves keeps the slots of one that cites such content (I-EVS-9): which of them holds a versioned
+// version's key cannot be told from the version. False for a versioned version, which leaves nothing.
+func EvsCitesVersionedContent(entry *protocol.EvsEntryVersion) bool {
+	if !evsVersionless(entry) {
+		return false
+	}
+	for _, locator := range entry.GetChain() {
+		if protocol.EvsLocatorKind(locator.GetKind()) == protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT {
+			return true
+		}
+	}
+	return false
+}
+
 // Whether a planned chain has a kind-1 locator.
 func evsPlanCitesKind1(links []*EvsPlannedLink) bool {
 	return slices.ContainsFunc(links, func(link *EvsPlannedLink) bool {
