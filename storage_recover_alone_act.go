@@ -13,6 +13,8 @@
 //	go on    StorageRestoreAloneGoOn with the 12 words again, since nothing of them is kept: the anchor and the keys
 //	         (RecoverWithCode), and then every device, request and Delegation the export brought is removed, which ends
 //	         the lock-down
+//	nobody   first it is made sure that no other device has the storage online, and where the export's log names one that had
+//	         it, that our servers signed the export's devices out (storage_recover_alone_holder.go)
 //	new code where the export held a recovery open by a code of the person's, somebody else may know the words.
 //	         StorageAloneStatus.NeedsNewCode then asks for a new code (RotateRecovery), which ends the lock-down. It also
 //	         closes that recovery where this device's admission didn't: its veto would be refused, since it came in by a
@@ -60,9 +62,9 @@ func DefaultStorageRecoverAloneSettings() *StorageRecoverAloneSettings {
 // Restores offer into this device's own empty store and files code's statement for this device: see the file header's
 // restore row. The caller keeps the offer and closes it. The code is erased whatever the outcome. After a stop
 // the same export goes on where the last run ended. Refusals, each with nothing written: CheckAlone's,
-// ErrStorageRecoverInUse, ErrStorageRefused without the person's word, ErrStorageStoreUnreachable where this device
-// holds no store of its own, ErrStorageDiskFull where the disk has no room for the export. ErrStorageRecoverUnfiled, with
-// the store restored, where the statement did not go out.
+// ErrStorageRecoverInUse, ErrStorageRecoverElsewhere, ErrStorageRefused without the person's word,
+// ErrStorageStoreUnreachable where this device holds no store of its own, ErrStorageDiskFull where the disk has no room for
+// the export. ErrStorageRecoverUnfiled, with the store restored, where the statement did not go out.
 func (self *Sidecar) StorageRestoreAlone(ctx context.Context, offer StorageAloneOffer, code *RecoveryCode, origin SidecarActOrigin) (*SidecarRecovery, error) {
 	if offer == nil || code == nil {
 		return nil, fmt.Errorf("%w: no export or no recovery code", ErrSidecarApiArgs)
@@ -94,6 +96,9 @@ func (self *Sidecar) StorageRestoreAlone(ctx context.Context, offer StorageAlone
 	}
 	alone, err := newStorageRecoverAlone(offer, export, identity.SidecarId, code)
 	if err != nil {
+		return nil, err
+	}
+	if err := self.checkStorageAloneOnline(ctx, identity.NetworkId, export.GenesisSha256); errors.Is(err, ErrStorageRecoverElsewhere) {
 		return nil, err
 	}
 	err = storage.withAloneDisk(ctx, identity.NetworkId, func(disk StorageAloneDisk) error {
@@ -272,10 +277,11 @@ func (self *Sidecar) StorageRestoreAloneStatus(ctx context.Context) (StorageRest
 }
 
 // Removes whoever the export brought beside this device: open requests by a code, Delegations, then every other device.
-// The person said at the restore that none of them is left. A store with no lock-down has nothing to remove, and a stop
-// between two removals leaves the rest for the next call. A recovery that this device can't stop stays, and with it the
-// lock-down, until the person makes a new code: StorageAloneStatus.NeedsNewCode. So does the lock-down alone where the
-// admission closed that recovery.
+// The person said at the restore that none of them is left. ErrStorageRecoverElsewhere and ErrStorageRecoverSignedIn, with
+// nothing removed, where that isn't sure (storage_recover_alone_holder.go). A store with no lock-down has nothing to remove,
+// and a stop between two removals leaves the rest for the next call. A recovery that this device can't stop stays, and with
+// it the lock-down, until the person makes a new code: StorageAloneStatus.NeedsNewCode. So does the lock-down alone where
+// the admission closed that recovery.
 func (self *Sidecar) StorageRestoreAloneEnd(ctx context.Context, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return err
@@ -299,6 +305,9 @@ func (self *Sidecar) StorageRestoreAloneEnd(ctx context.Context, origin SidecarA
 	}
 	if state == nil {
 		return ErrStorageStoreUnreachable
+	}
+	if err := self.endStorageAloneHolder(ctx, state, identity, check); err != nil {
+		return err
 	}
 	nowMs := self.clock.Now().UnixMilli()
 	for _, row := range state.PendingProposals() {
@@ -331,11 +340,11 @@ func (self *Sidecar) StorageRestoreAloneEnd(ctx context.Context, origin SidecarA
 }
 
 // Removes one device as lost: with the effects of the person's own removal where it is the member's device, and by the
-// statement alone for a tagged one.
+// statement alone for a tagged one, and for one whose storage was on its way to our servers as the export was made.
 func (self *Sidecar) removeAloneDevice(ctx context.Context, sidecarId Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	derivation, err := self.previewDeviceRevoke(sidecarId, DeviceRevokeLost, time.Time{}, 0)
 	var refusal *DeviceRevokeError
-	if errors.As(err, &refusal) && refusal.Code == DeviceRevokeCodeNotOwn {
+	if errors.As(err, &refusal) && (refusal.Code == DeviceRevokeCodeNotOwn || refusal.Code == DeviceRevokeCodeMoving) {
 		return self.runOneStatement(ctx, origin, check, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
 			SidecarId: sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST,
 		})

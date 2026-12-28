@@ -240,6 +240,7 @@ func TestStorageRestoreSaysWhyItDidNothing(t *testing.T) {
 		sidecar.StorageRestoreAloneReasonMembers, sidecar.StorageRestoreAloneReasonIndexer, sidecar.StorageRestoreAloneReasonKnown,
 		sidecar.StorageRestoreAloneReasonInUse, sidecar.StorageRestoreAloneReasonOtherExport, sidecar.StorageRestoreAloneReasonFiles,
 		sidecar.StorageRestoreAloneReasonFolder, sidecar.StorageRestoreAloneReasonNoRoom, sidecar.StorageRestoreAloneReasonRetry,
+		sidecar.StorageRestoreAloneReasonElsewhere, sidecar.StorageRestoreAloneReasonSignedIn,
 	} {
 		failed := testUrRestoreAt(urStorageRestoreReady)
 		failed.Reason, failed.ReasonAct = reason, sidecar.StorageRestoreAloneActCheck

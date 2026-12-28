@@ -600,6 +600,29 @@ func TestStorageRecoverAloneNamesAReplacedCode(t *testing.T) {
 	}
 }
 
+// The log of a storage that came home, or went from one of the person's devices to another, names the device that had it,
+// which is lost like the rest: the first device as well as a later one.
+func TestStorageRecoverAloneTakesAnExportOfThePersonsOwnDevice(t *testing.T) {
+	second := newStorageRecoverLockTestDevice("storage recovery's second device")
+	name := func(alone *storageRecoverAloneTest, holderId []byte) []byte {
+		world := alone.store.world
+		return world.SignAsOwner(bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+			Header: world.Header(), SidecarId: holderId, Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true,
+		})
+	}
+	for holder, before := range map[string][]func(alone *storageRecoverAloneTest) []byte{
+		"the first device": {func(alone *storageRecoverAloneTest) []byte {
+			return name(alone, alone.store.world.OwnerSidecarId().Bytes())
+		}},
+		"a later device": {second.admit, func(alone *storageRecoverAloneTest) []byte { return name(alone, second.sidecarId.Bytes()) }},
+	} {
+		alone := newStorageRecoverAloneTest(t, before...)
+		if err := alone.offer.CheckAlone(alone.who()); err != nil {
+			t.Errorf("an export that names %s: %v", holder, err)
+		}
+	}
+}
+
 // Another member's device may be left, which carries the log.
 func TestStorageRecoverAloneRefusesANetworkOfMore(t *testing.T) {
 	alone := newStorageRecoverAloneTest(t, func(alone *storageRecoverAloneTest) []byte {

@@ -270,8 +270,8 @@ func (self *StorageImportOffer) Export() *StorageAloneExport {
 		return nil
 	}
 	return &StorageAloneExport{
-		ExportId: exportId, NetworkId: self.Reader.NetworkId(), MemberIds: self.Reader.state.MemberIds(),
-		ByteCount: self.Reader.ByteCount(), Summary: summary,
+		ExportId: exportId, NetworkId: self.Reader.NetworkId(), GenesisSha256: self.Reader.state.GenesisSha256(),
+		MemberIds: self.Reader.state.MemberIds(), ByteCount: self.Reader.ByteCount(), Summary: summary,
 	}
 }
 

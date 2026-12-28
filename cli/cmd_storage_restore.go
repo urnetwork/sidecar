@@ -80,15 +80,19 @@ var urStorageRestoreReasons = map[string]string{
 	sidecar.StorageRestoreAloneReasonWordsReplaced: "you replaced these words before this export was made. Enter your newer 12 words",
 	sidecar.StorageRestoreAloneReasonNoWords:       "this export was made before you had 12 words, so they can't open it. Only a device that is in it can",
 	sidecar.StorageRestoreAloneReasonMembers:       "this export has other members. Ask one of them to open the app and let this computer in: ur login",
-	sidecar.StorageRestoreAloneReasonIndexer:       "this export is of storage that a separate indexer kept. It has to be set up again with its indexer",
-	sidecar.StorageRestoreAloneReasonKnown:         "this computer is one of the export's devices. Its own storage is still here",
-	sidecar.StorageRestoreAloneReasonInUse:         urStorageRestoreInUse,
-	sidecar.StorageRestoreAloneReasonOtherExport:   "a restore of another export, or with other words, stopped here. Go on with that export and its words, or remove what it wrote: ur storage restore --give-up",
-	sidecar.StorageRestoreAloneReasonFiles:         "there is no whole export of your account in this folder. Copy the export again, or try another one",
-	sidecar.StorageRestoreAloneReasonFolder:        "this folder can't be read here. Copy the export into a folder of your own, then name that one",
-	sidecar.StorageRestoreAloneReasonNoRoom:        "there isn't enough room on this computer's disk. Free up some space, then run the same command again",
-	sidecar.DaemonStorageRestoreUnchecked:          "the export changed while you read about it. Run the same command again",
-	sidecar.StorageRestoreAloneReasonRetry:         "that didn't work. Run the same command again. ur daemon's log says more",
+	sidecar.StorageRestoreAloneReasonIndexer:       "this export is of storage that a secure cloud computer kept. It can't be restored onto this computer",
+	sidecar.StorageRestoreAloneReasonElsewhere: "another device has your storage online, with everything newer than this export. Let this computer in there. " +
+		"If you don't have that device any more, remove it from your devices at ur.io, then run the same command again",
+	sidecar.StorageRestoreAloneReasonSignedIn: "nothing was removed, because our servers haven't said that your lost devices are signed out. Check that this computer is online. " +
+		"Remove those devices from your devices at ur.io, then run the same command again",
+	sidecar.StorageRestoreAloneReasonKnown:       "this computer is one of the export's devices. Its own storage is still here",
+	sidecar.StorageRestoreAloneReasonInUse:       urStorageRestoreInUse,
+	sidecar.StorageRestoreAloneReasonOtherExport: "a restore of another export, or with other words, stopped here. Go on with that export and its words, or remove what it wrote: ur storage restore --give-up",
+	sidecar.StorageRestoreAloneReasonFiles:       "there is no whole export of your account in this folder. Copy the export again, or try another one",
+	sidecar.StorageRestoreAloneReasonFolder:      "this folder can't be read here. Copy the export into a folder of your own, then name that one",
+	sidecar.StorageRestoreAloneReasonNoRoom:      "there isn't enough room on this computer's disk. Free up some space, then run the same command again",
+	sidecar.DaemonStorageRestoreUnchecked:        "the export changed while you read about it. Run the same command again",
+	sidecar.StorageRestoreAloneReasonRetry:       "that didn't work. Run the same command again. ur daemon's log says more",
 }
 
 const urStorageRestoreInUse = "an export goes into empty storage alone, and this computer's storage is in use or kept on another device. " +
