@@ -542,7 +542,7 @@ func urNoModelLines(state *sidecar.InferNoModel) []string {
 		case sidecar.InferNoModelWayDownload:
 			lines = append(lines, "  A model on this device, "+urModelsSize(way.ByteCount)+": ur models pull "+urModelsName(way.Model, true))
 		case sidecar.InferNoModelWayPlans:
-			lines = append(lines, "  Your own plan: ur plan connect chatgpt (or grok, google)", "  Your own provider's key: ur provider-key add <provider>")
+			lines = append(lines, "  Your own plan: ur plan connect chatgpt (or grok)", "  Your own provider's key: ur provider-key add <provider>")
 		case sidecar.InferNoModelWayComputer:
 			lines = append(lines, "  Another computer of yours: ur harness ls shows them")
 		}
