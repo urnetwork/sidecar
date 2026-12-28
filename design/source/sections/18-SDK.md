@@ -69,7 +69,7 @@ Phones mirror `mailcfg`, `vault/` and `i/` in full and head-read `m/` (§11.13) 
 | Mail send | fg, outbox | fg, outbox | yes (§14) | outbox |
 | Socket dial | fg | fg | yes | C4 |
 | Listen: mail, sockets, TLS | fg | fg | yes | no |
-| Go apps: build and run (DESIGN-COMPUTE.md §58; built, in no released app, 2026-12-26) | fg | fg | yes | no; ur.io's pages build and run them, and never listen; of a Go app's acts ur.io asks for a passkey for two, publishing its address and its daily budget (owner decision 1294) |
+| Go apps: build and run (DESIGN-COMPUTE.md §58; built, in no released app, 2026-12-26) | fg | fg | yes | no; ur.io's pages build and run them, and never listen; of a Go app's acts ur.io asks for a passkey for three, publishing its address and its daily budget (owner decision 1294) and starting it on another device (DESIGN-COMPUTE.md §58.4) |
 | Approvals, admissions, alarms (18.5) | fg | fg | app or `ur approve` (for other sidecars); presence key | alarms only; on ur.io's pages from M13a, while a page is open, as an app (18.8; owner decision 794) |
 | Forwarding (§17): routes and forwards out / hosting | VPN, at most 4 links at once (§17.5) / VPN | VPN / VPN | the app's VPN component, else `ur tun` / likewise; `ur bridge` | no; a page reaches a private name by a link of its own (§12.9) |
 
@@ -703,10 +703,10 @@ func (self *SidecarCloudSetup) Start(resourceId *Id, callback SidecarResultCallb
 func (self *SidecarCloudSetup) Update(resourceId *Id, callback SidecarResultCallback) // cloud.update, where the
 	// resource's UpdateOffered says so: the enclave moved to the newest image, make before break, on gcp alone
 	// (DESIGN-COMPUTE.md §11.11). Answers once begun; Resume follows it. CLOUD_SIGN_IN asks for SignInTo first,
-	// CLOUD_HOLDS_STORE for the store to be moved, CLOUD_NOT_OFFERED for a cloud or kind with no such move
+	// CLOUD_NOT_OFFERED for a cloud or kind with no such move
 func (self *SidecarCloudSetup) Stop(resourceId *Id, callback SidecarResultCallback) // a store holder's devices then work
-	// from their caches and write queues (§11.11). An enclave's incarnation is revoked first (DESIGN-COMPUTE.md §11.11);
-	// CLOUD_HOLDS_STORE for one that holds the store
+	// from their caches and write queues (§11.11). An enclave's incarnation is revoked first (DESIGN-COMPUTE.md §11.11), but for
+	// the store's holder, whose stop ends nothing in the network (owner decision 1620)
 func (self *SidecarCloudSetup) Resize(resourceId *Id, size string, diskByteCount int64, callback SidecarResultCallback)
 	// another of the kind's sizes, priced first by Plan, and a larger disk, 0 keeping it: stops, resizes and starts
 	// the VM
