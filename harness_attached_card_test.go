@@ -18,7 +18,8 @@ type testCountedHistoryRepo struct {
 
 // See AgentsRepoAccess.
 func (self *testCountedHistoryRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
-	if args.Path == self.path {
+	// a read's first answer: the ones that go on below it are of the same read (agents_walk.go)
+	if args.Path == self.path && args.After == nil {
 		*self.count++
 	}
 	return self.AgentsRepoAccess.History(ctx, args)
