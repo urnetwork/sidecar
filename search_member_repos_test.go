@@ -519,3 +519,64 @@ func TestMemberSearchServesMailPastItsTablesAge(t *testing.T) {
 		t.Fatal("the mailbox is served with no mail client to say what its flags are")
 	}
 }
+
+// The member source scans a mailbox as mail, by what its table lists, though a mailbox is of a record class too: with no
+// index of it, a search that names it would leave it out whole otherwise.
+func TestMemberSearchScansAMailboxAsMail(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, laptop := net.consentedMember("dana")
+	keys, generations := gkmTestLadder(t, newGkmTestSigner("a mailbox without an index"))
+	mailboxId := keys[0].RepoId()
+	net.mustPost(laptop, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: mailboxId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX,
+	})
+	source, _ := newTestMemberReposOf(t, net, laptop, testConfigId("directory repo"))
+	running := source.host.running
+	held, err := (&gkmHeldGeneration{generation: generations[0], key: keys[0]}).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := running.instance.secrets(net.networkId, gkmUpkeepSecretsNamespace).Put(gkmGenerationRecordName(mailboxId, 1), held); err != nil {
+		t.Fatal(err)
+	}
+	refKey, err := NewEvsRefKey(keys[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainRefId, err := EvsRefId(refKey, EvsMainRefName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	month, mailbox := MailYearMonth(202611), newMailTestStore()
+	testMailAppend(t, mailbox, testMailSearchEntry(1, testMailDayMillis(month, 1), 0, ""))
+	acl, err := net.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(laptop.sidecarId, nil, nil, nil)
+	if err := engine.Install(acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	running.mail.Store(&MailClient{
+		networkId: net.networkId, sidecarId: laptop.sidecarId, clock: running.clock, settings: DefaultMailSettings(),
+		views:   map[Id]*MailView{mailboxId: NewMailView(&MailViewArgs{MailboxId: mailboxId, Mailbox: mailbox, Settings: DefaultMailStoreSettings()})},
+		binding: &MailBinding{Evs: source.evs, Engine: engine},
+	})
+	if view, err := source.scan(t.Context(), mailboxId, mainRefId); err != nil || view != nil {
+		t.Fatalf("a mailbox whose table was never read is scanned: %+v, %v", view, err)
+	}
+	if err := source.mailJoin().Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	view, err := source.scan(t.Context(), mailboxId, mainRefId)
+	if err != nil || view == nil {
+		t.Fatalf("the mailbox's scan: %+v, %v", view, err)
+	}
+	scan, ok := view.Source.(*memberFileSearchScan)
+	if !ok || len(scan.documents) != 1 || scan.documents[0].Kind != IndexDocMail || string(scan.documents[0].Name) != MailMessagePath(month, testMailId(1)) {
+		t.Fatalf("the mailbox's scan reads %+v", view.Source)
+	}
+	if view.leftOut == nil || *view.leftOut != (SearchLeftOut{Text: true}) {
+		t.Fatalf("the mailbox's scan left out %+v", view.leftOut)
+	}
+}
