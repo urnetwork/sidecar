@@ -314,6 +314,10 @@ func TestVersioningRulesReachTheDaemonsAndTheAppsWrites(t *testing.T) {
 	if err := filer.File(ctx, &sidecar.AclRepoVersioningRequest{RepoId: ownRepoId, Rules: off("media/**")}, sidecar.SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
+	// the filer answers once api has the statement, and a writer goes by the config that its device has read
+	if err := running.ConfigFollower().Client().CatchUp(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := engines.Sync(ctx, networkId); err != nil {
 		t.Fatal(err)
 	}

@@ -56,12 +56,15 @@ func TestUrMcpChecksTheHostedNetworksStandingPolicy(t *testing.T) {
 	engines.OpenNetwork(network.NetworkId())
 	running := world.host(network, nil)
 	world.standing(running, network)
-	world.awaitMcpPolicy(running, network.Tip())
 	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}
 	// the device makes its owner's vault by itself once it stands, which moves the log under the repo's own calls
 	world.awaitVault(engines, running)
+	// the vault moved the log's end, at which the policy is awaited
+	network.Sync()
+	world.standing(running, network)
+	world.awaitMcpPolicy(running, network.Tip())
 	gkm, err := urDaemonGkmClient(running)
 	if err != nil {
 		t.Fatal(err)

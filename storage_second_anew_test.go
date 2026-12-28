@@ -376,6 +376,83 @@ func TestStorageMergeOpensByWhatTheHostedStoreHolds(t *testing.T) {
 	}
 }
 
+// A small versionless file's segment stays in its push's record at the closed store here until that is evacuated, up to 26
+// hours, and the store lists nothing of it. The hidden copy has it as an upload from the start. That is no difference, for
+// a copy that was made anew either. A segment that no version staged is one, and so are other bytes under a staged one's
+// name.
+func TestStorageMergeStagedSegmentIsNoDifference(t *testing.T) {
+	run, repo, home, hosted := newTestSecondTogether(t)
+	refId := evsTestId("a ref")
+	statementName, err := EvsMirrorStatementKey(refId, 1).Name()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := func(name string, content string) *protocol.EvsListedObject {
+		digest := sha256.Sum256([]byte(content))
+		if name == "" {
+			name, err = EvsMirrorSegmentKey(digest[:]).Name()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return &protocol.EvsListedObject{Key: name, ByteCount: uint64(len(content)), Sha256: digest[:]}
+	}
+	statement := listed(statementName, "the statement")
+	staged, foreign := listed("", "staged"), listed("", "of no version")
+	other := listed(staged.GetKey(), "other bytes")
+	// the copy made anew first: nothing is noted under the move's own id yet
+	for _, isAnew := range []bool{true, false} {
+		repo.ArrivalId = nil
+		if isAnew {
+			arrivalId := NextHostedMergeArrivalId(run.migration.MigrationId)
+			repo.ArrivalId = &arrivalId
+		}
+		if run.move.keys, err = NewStorageMigrateKeys(evsTestDiskStore(t), &testGivenKeys{formed: GkmCauseRequest}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := run.move.keys.save(&storageMigrateKeysRecord{
+			MigrationId: run.arrivalId(repo), RepoId: repo.RepoId, Formed: true, Cause: uint32(GkmCauseRequest),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		mirror, err := run.moveOf(repo).mirror(repo.RepoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slots, err := openEvsMigrationSlots(mirror.store.store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// what the replay notes once it has sent the version
+		if err := slots.noteVersion(refId, 1, &EvsCheckedPayload{NewObjects: []*EvsNewObject{{
+			Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT, Id: staged.GetSha256(), PaddedSize: staged.GetByteCount(),
+		}}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []struct {
+			name   string
+			home   []*protocol.EvsListedObject
+			hosted []*protocol.EvsListedObject
+			key    string
+		}{
+			{name: "staged here", home: []*protocol.EvsListedObject{statement}, hosted: []*protocol.EvsListedObject{staged, statement}},
+			{name: "nothing else listed here", hosted: []*protocol.EvsListedObject{staged}},
+			{name: "evacuated here", home: []*protocol.EvsListedObject{staged, statement}, hosted: []*protocol.EvsListedObject{staged, statement}},
+			{name: "of no version", home: []*protocol.EvsListedObject{statement}, hosted: []*protocol.EvsListedObject{foreign, statement}, key: foreign.GetKey()},
+			{name: "of no version, at the end", hosted: []*protocol.EvsListedObject{foreign}, key: foreign.GetKey()},
+			{name: "other bytes", home: []*protocol.EvsListedObject{statement}, hosted: []*protocol.EvsListedObject{other, statement}, key: other.GetKey()},
+		} {
+			home.set(func() { home.objects = c.home })
+			hosted.set(func() { hosted.objects = c.hosted })
+			err := run.compareClosed(t.Context(), repo)
+			var mismatch *storageSecondMismatchError
+			if c.key == "" && err != nil || c.key != "" && (!errors.As(err, &mismatch) || mismatch.key != c.key) {
+				t.Errorf("%s, made anew %t: %v", c.name, isAnew, err)
+			}
+		}
+	}
+}
+
 // A store that was given over, or whose entry was sent, is gone on with where its record is lost; one in use, or one whose
 // designation ended, isn't.
 func TestStorageMergeGoesOnWithoutItsRecord(t *testing.T) {
