@@ -98,7 +98,7 @@ func (self *Sidecar) besideRunsOf(ctx context.Context, processes []runProcess, i
 			runIds, err = runs.processRuns(ctx, processes)
 		}
 		if err != nil {
-			if !other.lostKeys(err) && !other.RunsUnreadable(err) {
+			if !other.RunsUnreadable(err) {
 				return nil, err
 			}
 			if !isAgent() {

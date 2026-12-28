@@ -133,6 +133,20 @@ func (self *Sidecar) recoveryRequestEnds() time.Time {
 	return time.UnixMilli(record.NotAfterMs)
 }
 
+// The log's state as this device read it: the verified one, or, while it has no key to verify with, that of a log read to
+// its end (ConfigClient.UnconfirmedState). Nil for neither.
+func (self *Sidecar) readLogState() *ConfigState {
+	if state, err := self.verifiedConfigState(); err == nil {
+		return state
+	}
+	if follower := self.ConfigFollower(); follower != nil {
+		if client := follower.followingClient(); client != nil {
+			return client.UnconfirmedState()
+		}
+	}
+	return nil
+}
+
 // Where this device stands, as far as its identity and the config log say.
 func (self *Sidecar) logStanding() SidecarWaiting {
 	identity := self.currentIdentity()
@@ -145,15 +159,7 @@ func (self *Sidecar) logStanding() SidecarWaiting {
 	if self.Admitted() {
 		return SidecarWaiting{State: SidecarWaitAdmitted}
 	}
-	state, err := self.verifiedConfigState()
-	if err != nil {
-		state = nil
-		if follower := self.ConfigFollower(); follower != nil {
-			if client := follower.followingClient(); client != nil {
-				state = client.UnconfirmedState()
-			}
-		}
-	}
+	state := self.readLogState()
 	if state == nil {
 		if self.NetworkStart() == SidecarNetworkStartAbsent {
 			return SidecarWaiting{State: SidecarWaitNoFirstDevice}
