@@ -94,9 +94,9 @@ func (self *SidecarMigrationEnclave) isLost(endedIds []Id, now time.Time) bool {
 }
 
 // Whether the network's log went over from sequencer to the enclave that migration goes into, whose restart is proven. One
-// that has the enclave's entries, and was cut off before it was stopped, goes over now: its hold can't be taken back
-// (ErrConfigHeldPast).
-func pushedLogWentOver(ctx context.Context, sequencer *ConfigSequencer, networkId Id, migration *SidecarMigration) (bool, error) {
+// that has an entry of the enclave's, and was cut off before it was stopped, goes over now, with the rest of them from the
+// move's record: its hold can't be taken back (ErrConfigHeldPast).
+func (self *Sidecar) pushedLogWentOver(ctx context.Context, sequencer *ConfigSequencer, networkId Id, migration *SidecarMigration) (bool, error) {
 	held, err := sequencer.HeldFor(ctx, networkId)
 	if err != nil {
 		return false, err
@@ -112,10 +112,17 @@ func pushedLogWentOver(ctx context.Context, sequencer *ConfigSequencer, networkI
 	if err != nil || state == nil {
 		return false, errors.Join(ErrStorageStoreUnreachable, err)
 	}
+	var run *ConfigAdoptedRun
 	if indexer, named := state.StoreIndexer(); !named || indexer.SidecarId != *provenId {
-		return false, nil
+		tail := migration.pushedInto().Tail
+		if tail == nil || equalConfigAdoptionPin(held.Tip, state.Pin()) {
+			return false, nil
+		}
+		if run, err = self.enclaveTailRun(ctx, sequencer, networkId, state, tail); err != nil {
+			return false, err
+		}
 	}
-	return true, sequencer.MoveHeld(ctx, networkId, migration.MigrationId, *provenId, nil)
+	return true, sequencer.MoveHeld(ctx, networkId, migration.MigrationId, *provenId, run)
 }
 
 // Ends the hold for the enclave of tagId by the person's word that it is gone (the file header). Nothing where no move into
@@ -188,7 +195,8 @@ func (self *Sidecar) endEnclaveStarts(ctx context.Context, startIds []Id) error 
 		return errors.Join(errEnclaveClientStands, err)
 	}
 	for _, remove := range removes {
-		if !remove.answered || remove.leavesSignedIn() {
+		// one that they leave to the log that they hold ended nothing yet
+		if !remove.answered || remove.leavesSignedIn() || remove.refusal != nil && remove.refusal.Code == sidecarRemoveNotLocal {
 			return fmt.Errorf("%w: they refused it", errEnclaveClientStands)
 		}
 	}

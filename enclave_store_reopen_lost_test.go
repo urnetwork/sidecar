@@ -299,9 +299,63 @@ func TestAProvenEnclaveThatIsLostGivesTheLogBack(t *testing.T) {
 		push.change(func(migration *SidecarMigration) {
 			migration.Home.Enclave.ProvenId, migration.Home.Enclave.Stopped = &provenId, false
 		})
-		if went, err := pushedLogWentOver(ctx, push.sequencer, push.networkId, migration); err != nil || !went {
+		if went, err := device.pushedLogWentOver(ctx, push.sequencer, push.networkId, migration); err != nil || !went {
 			t.Fatalf("a log that is held for nobody: went over %t, %v", went, err)
 		}
+	}
+}
+
+// A device that is killed while the enclave's entries go into its log can't hold that log back any more, and the enclave may be
+// gone by the next start: the rest of them is in the move's record, and the log goes over with it.
+func TestALogThatWasCutOnItsWayGoesOverWithoutTheEnclave(t *testing.T) {
+	push, ctx := newTestHeldPush(t), t.Context()
+	device, net := push.phone.sidecar, push.phone.own
+	held, err := push.sequencer.HeldFor(ctx, push.networkId)
+	if err != nil || held == nil || held.Tip.GetVersion() != uint64(len(net.entries)) {
+		t.Fatalf("held at %+v with %d entries: %v", held, len(net.entries), err)
+	}
+	start := net.device("the enclave's proven start", net.ownerMemberId)
+	net.admitDevice(net.owner, start, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(start))
+	tail := &storageEnclaveTail{after: held.Tip.GetVersion(), Entries: net.entries[held.Tip.GetVersion():]}
+	push.change(func(migration *SidecarMigration) {
+		migration.Home.Enclave.ProvenId, migration.Home.Enclave.Tail = &start.sidecarId, tail
+	})
+	wentOver := func() (bool, error) {
+		t.Helper()
+		migration, err := push.engine.Get(push.migrationId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kept := migration.pushedInto().Tail; kept == nil || !slices.EqualFunc(kept.Entries, tail.Entries, slices.Equal[[]byte]) {
+			t.Fatalf("the record keeps %+v", kept)
+		}
+		return device.pushedLogWentOver(ctx, push.sequencer, push.networkId, migration)
+	}
+	if went, err := wentOver(); err != nil || went {
+		t.Fatalf("with none of them in the log: went over %t, %v", went, err)
+	}
+
+	state, err := push.sequencer.State(ctx, push.networkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := device.enclaveTailRun(ctx, push.sequencer, push.networkId, state, &storageEnclaveTail{after: tail.after, Entries: tail.Entries[:1]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := push.sequencer.WriteRun(ctx, push.networkId, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := push.sequencer.ContinueHeld(ctx, push.networkId, push.migrationId); !errors.Is(err, ErrConfigHeldPast) {
+		t.Fatalf("holding it back after the first: %v", err)
+	}
+	if went, err := wentOver(); err != nil || !went {
+		t.Fatalf("with the first in the log: went over %t, %v", went, err)
+	}
+	moved, err := push.sequencer.HandedOff(ctx, push.networkId)
+	if err != nil || moved == nil || moved.HolderId != start.sidecarId || moved.Tip.GetVersion() != uint64(len(net.entries)) {
+		t.Fatalf("the log went to %+v: %v", moved, err)
 	}
 }
 

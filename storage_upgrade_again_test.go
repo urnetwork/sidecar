@@ -135,3 +135,55 @@ func TestStorageHomeKnowsTheLogThatWentOn(t *testing.T) {
 		t.Error("another log's store goes on")
 	}
 }
+
+// The way up of a log that went home waits while the plan keeps the storage on the network's own devices. Our servers go on
+// calling the store the network's own after the person paid again, until they have the log: the move doesn't wait for that,
+// and hears of the payment at its next try.
+func TestStorageAgainGoesOnOnceThePlanIsPaid(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	device := newTestStorageSidecar(t, instance, NewId())
+	rule, asked, down := QuotaStorageRuleLocalStore, 0, false
+	device.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+		if request.URL.Path != "/sidecar/limits" {
+			t.Errorf("asked %s", request.URL.Path)
+		}
+		asked++
+		if down {
+			return nil, errors.New("no connection")
+		}
+		return syntheticResponse(request, http.StatusOK, `{"tier":"pro","limits":{"storage":0},"storage_hosted":false,"storage_rule":"`+rule+`"}`, nil), nil
+	}})
+	engine := device.StorageMigrations()
+	if engine == nil {
+		t.Fatal("the migration engine did not open")
+	}
+	migration := testStorageMove(StorageMoveStageLog)
+	migration.Upgrade = &SidecarMigrationToHosted{}
+	run := &storageUpgradeRun{mover: &storageTeamMover{sidecar: device}, engine: engine, migration: migration}
+	require := func(want error, waits bool, asks int, what string) {
+		t.Helper()
+		asked = 0
+		if err := run.waitForPlan(t.Context()); !errors.Is(err, want) || (want == nil) != (err == nil) {
+			t.Fatalf("%s: %v", what, err)
+		}
+		kept, err := engine.Get(migration.MigrationId)
+		if err == nil && kept.Upgrade.WaitsForPlan != waits || err != nil && waits {
+			t.Fatalf("%s: the kept move waits: %+v %v", what, kept, err)
+		}
+		if asked != asks {
+			t.Fatalf("%s: our servers were asked %d times", what, asked)
+		}
+	}
+	down = true
+	if err := run.waitForPlan(t.Context()); !errors.Is(err, ErrStorageMoveAway) {
+		t.Fatalf("nothing is known: %v", err)
+	}
+	down = false
+	require(ErrStorageMoveUnpaid, true, 1, "a plan that keeps the storage at home")
+	rule = QuotaStorageRuleReleased
+	require(nil, false, 1, "paid since the last answer")
+	require(nil, false, 0, "paid")
+	if state := device.StorageStatus(); state.Mode == string(StorageModeHosted) {
+		t.Fatalf("the store is our servers' before they have the log: %+v", state)
+	}
+}

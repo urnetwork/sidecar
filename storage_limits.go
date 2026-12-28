@@ -87,6 +87,37 @@ func storageLimitsStoreLocal(limits *QuotaLimits) (local bool, known bool) {
 	}
 }
 
+// Whether the network's store is its own devices' only until its log is back: it went home from our servers, whose plan
+// keeps it there again by now (QuotaStorageRuleReleased).
+func storageLimitsLogAwaited(limits *QuotaLimits) bool {
+	local, known := storageLimitsStoreLocal(limits)
+	return known && local && limits.StorageRule == QuotaStorageRuleReleased
+}
+
+// Whether limits leave the network's log with its own devices, so that our servers take none that comes, and whether they
+// say.
+func storageLimitsLeaveLog(limits *QuotaLimits) (leave bool, known bool) {
+	local, known := storageLimitsStoreLocal(limits)
+	return local && !storageLimitsLogAwaited(limits), known
+}
+
+// Whether our servers wait for the network's log (storageLimitsLogAwaited), as they last answered.
+func (self *Sidecar) storageLogAwaited() bool {
+	limits, _ := self.StorageLimits()
+	return storageLimitsLogAwaited(limits)
+}
+
+// Asks our servers where the store is, once this device brought back the log that they waited for: the next answer would
+// come a whole interval later.
+func (self *Sidecar) storageLogCameBack(ctx context.Context) {
+	if !self.storageLogAwaited() {
+		return
+	}
+	if err := self.refreshStorageLimits(ctx, self.sidecarApi); err != nil && ctx.Err() == nil {
+		self.log.Infof("[storage]the log is back, and the limits were not refreshed: %s", err)
+	}
+}
+
 // Where limits put the network's current store, for an app that asks with no Sidecar (the page that deletes an account):
 // hosted, or island for one on the network's own devices, whichever of them holds it. "" while limits don't say.
 func StorageModeOfLimits(limits *QuotaLimits) StorageMode {

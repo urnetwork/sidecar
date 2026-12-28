@@ -240,7 +240,7 @@ func (self *FakeQuota) SetDefaultLimits(limits *sidecar.QuotaLimits) {
 func (self *FakeQuota) SetLimits(networkId connect.Id, limits *sidecar.QuotaLimits) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.networkWithLock(networkId).limits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), StorageHosted: limits.StorageHosted, StorageRule: limits.StorageRule, StorageIncluded: limits.StorageIncluded, Move: limits.Move, BilledOutsideEeaUk: limits.BilledOutsideEeaUk, StorageMoveOpen: limits.StorageMoveOpen}
+	self.networkWithLock(networkId).limits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), StorageHosted: limits.StorageHosted, StorageRule: limits.StorageRule, StorageIncluded: limits.StorageIncluded, Move: limits.Move, BilledOutsideEeaUk: limits.BilledOutsideEeaUk, StorageMoveOpen: limits.StorageMoveOpen, PlanEnd: limits.PlanEnd}
 }
 
 // Turns enforce_sidecar_limits on or off for every network, as pro.yml's switch does: on until set. See the
@@ -420,7 +420,7 @@ func (self *FakeQuota) Limits(ctx context.Context, networkId connect.Id) (*sidec
 		network := self.networkWithLock(networkId)
 		limits = &sidecar.QuotaLimits{
 			Tier: network.limits.Tier, Limits: maps.Clone(network.limits.Limits), Enforced: self.enforced, StorageHosted: network.limits.StorageHosted, StorageRule: network.limits.StorageRule,
-			BilledOutsideEeaUk: network.limits.BilledOutsideEeaUk, StorageMoveOpen: network.limits.StorageMoveOpen,
+			BilledOutsideEeaUk: network.limits.BilledOutsideEeaUk, StorageMoveOpen: network.limits.StorageMoveOpen, PlanEnd: network.limits.PlanEnd,
 		}
 		if grace := network.grace; grace != nil {
 			// a kind not known yet reads as a lapse (QD-1549)

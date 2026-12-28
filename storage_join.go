@@ -1353,14 +1353,34 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 	return self.storageJoinDecide(ctx, kept, true, listing.networkEntries, listing.islandEntries, now, settings, device)
 }
 
-// The stores of other devices of the network that evs/store's listeners list names now; nil for no list.
+// The stores of other devices of the network that evs/store's listeners list names now; nil for no list. Under the join's
+// passLock, with the identities that its passes checked.
 func (self *Sidecar) storageJoinListed(ctx context.Context, networkId Id, localId Id) (*storageJoinListing, error) {
+	return self.storageJoinListedWith(ctx, networkId, localId, &self.storageJoin().listIdentities)
+}
+
+// The same for whoever isn't in a pass of the join, whose identities nobody else may touch: an empty one for no list, whose
+// holders' keys live until release.
+func (self *Sidecar) storageJoinListedApart(ctx context.Context, networkId Id, localId Id) (listing *storageJoinListing, release func(), returnErr error) {
+	cache := &storageJoinListCache{}
+	listing, err := self.storageJoinListedWith(ctx, networkId, localId, cache)
+	if err != nil {
+		cache.close()
+		return nil, nil, err
+	}
+	if listing == nil {
+		listing = newStorageJoinListing()
+	}
+	return listing, cache.close, nil
+}
+
+func (self *Sidecar) storageJoinListedWith(ctx context.Context, networkId Id, localId Id, cache *storageJoinListCache) (*storageJoinListing, error) {
 	join := self.storageJoin()
 	join.stateLock.Lock()
 	list := join.list
 	join.stateLock.Unlock()
 	if list == nil {
-		return self.storageJoinDiscover(ctx, networkId, localId)
+		return self.storageJoinDiscover(ctx, networkId, localId, cache)
 	}
 	listeners, err := list(ctx)
 	if err != nil || listeners == nil {
@@ -1918,4 +1938,12 @@ func (self *Sidecar) setStorageJoinList(list func(ctx context.Context) (*SocketL
 	join.stateLock.Lock()
 	defer join.stateLock.Unlock()
 	join.list = list
+}
+
+// Whether a test's list stands in place of the socket's.
+func (self *Sidecar) storageJoinListSet() bool {
+	join := self.storageJoin()
+	join.stateLock.Lock()
+	defer join.stateLock.Unlock()
+	return join.list != nil
 }

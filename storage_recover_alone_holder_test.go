@@ -1,0 +1,200 @@
+//go:build !js && !sidecar_http && !sidecar_page && !ios_extension
+
+// Who could still serve a network whose storage a person restores from an export (storage_recover_alone_holder.go): another
+// device with the same log online, and the export's own devices until our servers signed them out. Synthetic values only.
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// GET /sidecar/identity for the devices of gone, whose clients are none any more, and of standing. Another one is unknown.
+func newTestAloneIdentities(t *testing.T, gone []Id, standing []Id) *SidecarApi {
+	t.Helper()
+	key := testConfigDevice{key: testConfigDeviceKey("a device at our servers")}
+	return newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+		id, err := ParseId(strings.TrimPrefix(request.URL.Path, "/sidecar/identity/"))
+		if err != nil {
+			t.Errorf("asked for %s", request.URL.Path)
+			return nil, err
+		}
+		if !slices.Contains(gone, id) && !slices.Contains(standing, id) {
+			return syntheticResponse(request, http.StatusNotFound, "", nil), nil
+		}
+		reply, err := json.Marshal(&sidecarIdentityReply{
+			SidecarId: &id, IdentityPublicKey: key.publicKey(), IdentityAlg: configIdentityAlgDouble, Status: "active", ClientsGone: slices.Contains(gone, id),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return syntheticResponse(request, http.StatusOK, string(reply), nil), nil
+	}})
+}
+
+// The storage is elsewhere where a device that isn't signed out lists this network's own log, whether or not the export
+// knows that device. One with another log, or with a store of its own, has none of it.
+func TestAStorageThatIsOnlineIsNotRestored(t *testing.T) {
+	net := newStorageJoinTestNet(t, "restored network", "the export's device")
+	other := newStorageJoinTestNet(t, "restored network", "a device that began anew")
+	later := net.device("a device that came later", net.ownerMemberId)
+	own, others := storageJoinTestGenesis(net), storageJoinTestGenesis(other)
+	for _, one := range []struct {
+		name    string
+		entries []*SocketListenerInfo
+		listErr error
+		gone    []Id
+		want    error
+		fails   bool
+	}{
+		{name: "nobody is online"},
+		{name: "the export's device", entries: []*SocketListenerInfo{storageJoinTestEntry(net.owner, SocketStoreAppModeNetwork, own)}, want: ErrStorageRecoverElsewhere},
+		{name: "one that came later", entries: []*SocketListenerInfo{storageJoinTestEntry(later, SocketStoreAppModeNetwork, own)}, want: ErrStorageRecoverElsewhere},
+		{name: "one that is signed out", entries: []*SocketListenerInfo{storageJoinTestEntry(net.owner, SocketStoreAppModeNetwork, own)}, gone: []Id{net.owner.sidecarId}},
+		{name: "one of two is signed out", entries: []*SocketListenerInfo{
+			storageJoinTestEntry(net.owner, SocketStoreAppModeNetwork, own), storageJoinTestEntry(later, SocketStoreAppModeNetwork, own),
+		}, gone: []Id{net.owner.sidecarId}, want: ErrStorageRecoverElsewhere},
+		{name: "another log", entries: []*SocketListenerInfo{storageJoinTestEntry(other.owner, SocketStoreAppModeNetwork, others)}},
+		{name: "a store of its own", entries: []*SocketListenerInfo{storageJoinTestEntry(later, SocketStoreAppModeIsland, own)}},
+		{name: "a list that doesn't read", listErr: errors.New("synthetic"), fails: true},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			device := newStorageJoinTestDevice(t, net.networkId, net.device("the new device", net.ownerMemberId))
+			device.listing.set(one.entries...)
+			if one.listErr != nil {
+				device.listing.fail(one.listErr)
+			}
+			device.sidecar.sidecarApi = newTestAloneIdentities(t, one.gone, []Id{net.owner.sidecarId, later.sidecarId, other.owner.sidecarId})
+			err := device.sidecar.checkStorageAloneOnline(t.Context(), net.networkId, own)
+			if one.fails && (err == nil || errors.Is(err, ErrStorageRecoverElsewhere)) || !one.fails && !errors.Is(err, one.want) || one.want == nil && !one.fails && err != nil {
+				t.Fatalf("whether it is elsewhere: %v", err)
+			}
+		})
+	}
+}
+
+// Before anybody is removed from the restored log, our servers end the sign-in of each device that it still lets in, where it
+// names one of them as the storage's holder. While they haven't, and don't say that the device is signed out, nothing goes on.
+func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
+	newNet := func(t *testing.T) (net *testConfigNet, second testConfigDevice, removed testConfigDevice, restored testConfigDevice) {
+		net = newStorageJoinTestNet(t, "restored network", "the export's device")
+		second, removed = net.device("the export's second device", net.ownerMemberId), net.device("a device removed before", net.ownerMemberId)
+		restored = net.device("the new device", net.ownerMemberId)
+		for _, device := range []testConfigDevice{second, removed, restored} {
+			net.admitDevice(net.owner, device, 0)
+		}
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(removed, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+		return net, second, removed, restored
+	}
+	for _, one := range []struct {
+		name string
+		// the log names the export's second device as the holder
+		isNamed bool
+		// the second device has the storage online
+		isOnline bool
+		listErr  error
+		endErr   error
+		// what our servers say of the sign-ins afterwards
+		isOwnerGone, isSecondGone bool
+		want                      error
+		asks                      bool
+	}{
+		{name: "a log that names nobody"},
+		{name: "a log that names nobody, online", isOnline: true, want: ErrStorageRecoverElsewhere},
+		{name: "signed out", isNamed: true, asks: true},
+		{name: "online", isNamed: true, isOnline: true, want: ErrStorageRecoverElsewhere},
+		{name: "the list doesn't read", isNamed: true, listErr: errors.New("synthetic"), want: ErrStorageRecoverSignedIn},
+		{name: "refused", isNamed: true, asks: true, endErr: errEnclaveClientStands, want: ErrStorageRecoverSignedIn},
+		{name: "refused, one is gone", isNamed: true, asks: true, endErr: errEnclaveClientStands, isOwnerGone: true, want: ErrStorageRecoverSignedIn},
+		{name: "refused, both are gone", isNamed: true, asks: true, endErr: errEnclaveClientStands, isOwnerGone: true, isSecondGone: true},
+		{name: "the person said no", isNamed: true, asks: true, endErr: ErrSidecarActRefused, isOwnerGone: true, isSecondGone: true, want: ErrSidecarActRefused},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			net, second, _, restored := newNet(t)
+			if one.isNamed {
+				net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(second))
+			}
+			joining := newStorageJoinTestDevice(t, net.networkId, restored)
+			device := joining.sidecar
+			if one.isOnline {
+				joining.listing.set(storageJoinTestEntry(second, SocketStoreAppModeNetwork, storageJoinTestGenesis(net)))
+			}
+			if one.listErr != nil {
+				joining.listing.fail(one.listErr)
+			}
+			gone, standing := []Id{}, []Id{}
+			for id, isGone := range map[Id]bool{net.owner.sidecarId: one.isOwnerGone, second.sidecarId: one.isSecondGone} {
+				if isGone {
+					gone = append(gone, id)
+				} else {
+					standing = append(standing, id)
+				}
+			}
+			device.sidecarApi = newTestAloneIdentities(t, gone, standing)
+			var asked []Id
+			device.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id) error {
+				asked = append(asked, signInIds...)
+				return one.endErr
+			}
+			err := device.endStorageAloneHolder(t.Context(), net.log.State(), device.currentIdentity(), nil)
+			if !errors.Is(err, one.want) || one.want == nil && err != nil {
+				t.Fatalf("the check: %v", err)
+			}
+			want := []Id{}
+			if one.asks {
+				want = append(want, net.owner.sidecarId, second.sidecarId)
+			}
+			slices.SortFunc(asked, Id.Cmp)
+			slices.SortFunc(want, Id.Cmp)
+			if !slices.Equal(asked, want) {
+				t.Fatalf("signed out: %v, not %v", asked, want)
+			}
+		})
+	}
+}
+
+// Our servers' word that they know no such device is as good as its clients being gone, and no answer is no word.
+func TestADeviceThatOurServersDontKnowIsSignedOut(t *testing.T) {
+	goneId, standingId, unknownId := NewId(), NewId(), NewId()
+	device := newTestSidecar(t)
+	device.sidecarApi = nil
+	if out, err := device.storageAloneSignedOut(t.Context(), goneId); out || err == nil {
+		t.Fatalf("with nobody to ask: %t, %v", out, err)
+	}
+	device.sidecarApi = newTestAloneIdentities(t, []Id{goneId}, []Id{standingId})
+	for id, want := range map[Id]bool{goneId: true, standingId: false, unknownId: true} {
+		if out, err := device.storageAloneSignedOut(t.Context(), id); err != nil || out != want {
+			t.Errorf("signed out: %t, not %t: %v", out, want, err)
+		}
+	}
+}
+
+// The storage of an enclave isn't restored onto a person's device: its disk may open again.
+func TestAnEnclavesExportIsNotRestored(t *testing.T) {
+	world := newTestReopenWorld(t)
+	offer := &StorageImportOffer{Reader: &StorageExportReader{state: world.net.log.State()}}
+	who := &StorageRecoverAlone{SidecarId: NewId(), MemberId: world.net.ownerMemberId, KeySha256: make([]byte, 32)}
+	if err := offer.CheckAlone(who); !errors.Is(err, ErrStorageRecoverIndexer) || StorageRestoreAloneReasonOf(err) != StorageRestoreAloneReasonIndexer {
+		t.Fatalf("an enclave's export: %v", err)
+	}
+}
+
+// Each of the two says what a person can do, and the daemon's answer carries both.
+func TestTheReasonsOfAStorageThatMayStandElsewhere(t *testing.T) {
+	for err, want := range map[error]string{
+		ErrStorageRecoverElsewhere: StorageRestoreAloneReasonElsewhere,
+		ErrStorageRecoverSignedIn:  StorageRestoreAloneReasonSignedIn,
+	} {
+		if got := StorageRestoreAloneReasonOf(errors.Join(errors.New("synthetic"), err)); got != want {
+			t.Errorf("%v: %q, not %q", err, got, want)
+		}
+	}
+}

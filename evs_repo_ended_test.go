@@ -237,6 +237,7 @@ func TestEvsEndedRepoStorage(t *testing.T) {
 		{limits: nil},
 		{limits: &QuotaLimits{}},
 		{limits: &QuotaLimits{StorageHosted: &local}},
+		{limits: &QuotaLimits{StorageHosted: &local, StorageRule: QuotaStorageRuleReleased}},
 		{limits: &QuotaLimits{StorageHosted: &hosted, StorageRule: QuotaStorageRuleStays}},
 		{limits: &QuotaLimits{StorageHosted: &hosted, PlanEnd: &QuotaPlanEnd{State: QuotaPlanEndStateDeleted}}},
 		{limits: &QuotaLimits{StorageHosted: &hosted}, want: true},

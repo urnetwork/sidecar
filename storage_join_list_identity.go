@@ -11,7 +11,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A join's compact counterpart of socketListenerIdentities, guarded by passLock.
+// A join's compact counterpart of socketListenerIdentities, guarded by passLock, or by the one caller that made it
+// (storageJoinListedApart).
 // The component owns one network. Changing it drops all previously checked bindings.
 type storageJoinListCache struct {
 	component        weak.Pointer[SocketComponent]
