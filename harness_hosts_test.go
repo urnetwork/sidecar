@@ -906,6 +906,15 @@ func TestHarnessHostsQuickCalls(t *testing.T) {
 	if try(quick) != nil {
 		t.Fatal("a quick call took the cores another program holds")
 	}
+	for _, own := range []harnessHostWork{quick, later} {
+		// the person waits on it, also where it was held for them until the run had ended
+		own.waiting = true
+		read := try(own)
+		if read == nil {
+			t.Fatalf("the person waits on a call of rank %d for as long as another program holds the cores", own.rank)
+		}
+		read.close()
+	}
 	observe(.1)
 	build := try(job)
 	if build == nil {
