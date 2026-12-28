@@ -85,6 +85,7 @@ type testShareWorld struct {
 	// what the source reports
 	removed   map[string]int
 	host      string
+	genesis   []byte
 	serving   *sidecar.ProgramCommunityServing
 	policy    protocol.ProgramsShareMode
 	policyErr error
@@ -162,7 +163,7 @@ func (self *testShareWorld) source(ctx context.Context, programId sidecar.Id, da
 	program := *self.program
 	created := self.created
 	return &sidecar.ProgramShareSource{
-		Program: &program, Removed: maps.Clone(self.removed), Host: self.host, Zone: "net.example", Serving: self.serving,
+		Program: &program, Removed: maps.Clone(self.removed), Host: self.host, StoreGenesis: self.genesis, Zone: "net.example", Serving: self.serving,
 		Write: func(ctx context.Context, output io.Writer) error {
 			return sidecar.ProgramShareArchiveForTest(ctx, &program, created, output)
 		},
@@ -584,6 +585,31 @@ func TestShareScopedMemberHost(t *testing.T) {
 	world.approve(sheet)
 	if _, bodies := world.versions(); len(bodies) != 1 || bodies[0].GetHost() != label+".design" {
 		t.Fatalf("the scoped share's host: %v", bodies)
+	}
+}
+
+// A share made on an island keeps in its record what its host was made from, through every later version, so that a device
+// can still prove the link once the network's storage has moved (QD-1984).
+func TestShareKeepsTheIslandOfItsHost(t *testing.T) {
+	world := newTestShareWorld(t)
+	genesis := sha256.Sum256([]byte("synthetic island"))
+	host, err := sidecar.ProgramCommunityShareHost(world.records.memberId, sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, GenesisSha256: genesis[:]}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.host, world.genesis = host, genesis[:]
+	shared := world.approve(world.reviewWide())
+	if _, err := world.shares.Narrow(t.Context(), shared.ShareId, true); err != nil {
+		t.Fatal(err)
+	}
+	_, bodies := world.versions()
+	if len(bodies) != 2 {
+		t.Fatalf("%d versions", len(bodies))
+	}
+	for _, body := range bodies {
+		if body.GetHost() != host || !bytes.Equal(body.GetStoreGenesis(), genesis[:]) {
+			t.Errorf("a version of the island's link: %v", body)
+		}
 	}
 }
 

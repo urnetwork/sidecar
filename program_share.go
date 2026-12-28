@@ -187,8 +187,10 @@ type ProgramShareSource struct {
 	// The devices that will serve the share, and the sheet's warning.
 	Serving *ProgramCommunityServing
 	// Writes the frozen file: the same bytes at every call, or an error.
-	Write   func(ctx context.Context, output io.Writer) error
-	archive *programArchiveReview
+	Write func(ctx context.Context, output io.Writer) error
+	// The Genesis of the island that Host was made on, empty for a host of the member alone (program_share_claim.go).
+	StoreGenesis []byte
+	archive      *programArchiveReview
 }
 
 // A device the sheet names as one that will serve the share.
@@ -342,9 +344,9 @@ type programShareHeld struct {
 
 // A member's program shares, as the file header says.
 type ProgramShares struct {
-	// The current store for local serving status. Synthetic sources
-	// without a store supply their review's warning directly.
-	storeRef  func() StorageStoreRef
+	// Whether our servers refuse this device's word for a host, for local
+	// serving status. Synthetic sources supply their review's warning.
+	refused   func(host string) bool
 	record    func() (*SidecarRecord, error)
 	authorize func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	source    func(ctx context.Context, programId Id, daemon bool) (*ProgramShareSource, error)
@@ -439,7 +441,7 @@ func newSidecarProgramShares(sidecar *Sidecar) (*ProgramShares, error) {
 		return nil, err
 	}
 	shares.reviewed = sidecar.programReviewedShareSource
-	shares.storeRef = sidecar.headCheckStoreRef
+	shares.refused = sidecar.programShareHostRefused
 	shares.unregister = sidecar.RegisterEffectLookup(SidecarActionProgramShare, shares.Lookup)
 	return shares, nil
 }
@@ -539,14 +541,19 @@ func (self *Sidecar) programReviewedShareSource(ctx context.Context, args *Progr
 		})
 	}
 	serving := servingOf(nil)
-	if !programShareHostProved(ref, vault.memberId, host) {
+	var storeGenesis []byte
+	if ref.Mode == StorageModeIsland {
+		storeGenesis = bytes.Clone(ref.GenesisSha256)
+	}
+	if !programShareHostProved(vault.memberId, host, storeGenesis) || self.programShareHostRefused(host) {
 		serving = &ProgramCommunityServing{Warning: ProgramCommunityServingProofRequired}
 	} else if serving.Warning == ProgramCommunityServingNone {
 		// and any other of the member's that serves the host already, for a share made before
 		serving = servingOf(self.programShareListening(ctx, host))
 	}
 	return &ProgramShareSource{
-		Program: review.definition, archive: review.archive, Removed: sheet.removedByRule, Host: host, Zone: zone, Serving: serving,
+		Program: review.definition, archive: review.archive, Removed: sheet.removedByRule, Host: host, StoreGenesis: storeGenesis,
+		Zone: zone, Serving: serving,
 		Write: func(ctx context.Context, output io.Writer) error {
 			return self.withProgramAgentxStaging(ctx, func(ctx context.Context, stage *agentxStaging, settings *ProgramSettings) error {
 				return review.writeFrozen(ctx, review.scope, stage, output)
@@ -1126,7 +1133,7 @@ func (self *ProgramShares) writePieces(record *SidecarRecord, vaultId Id, head R
 		ShareId: bytes.Clone(held.shareId), ProgramId: program.Id.Bytes(), Host: held.source.Host,
 		Piece: held.approval.Piece, History: held.approval.History, AgentxSha256: bytes.Clone(digest[:]), AgentxSize: uint64(len(file)),
 		BlobEntryIds: blobIds, Description: program.Description, CreatedMillis: self.clock.Now().UnixMilli(),
-		Audience: held.approval.Audience,
+		Audience: held.approval.Audience, StoreGenesis: held.source.StoreGenesis,
 	}
 	err := sealed(record.writer.appendDraft(&RecordDraft{
 		Kind: RecordKindProgramShare, Source: RecordSourceApprover, NoSession: true, Body: body, LogId: &vaultId,
@@ -1188,12 +1195,7 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 	if err != nil {
 		return nil, err
 	}
-	var ref StorageStoreRef
-	var member Id
-	if self.storeRef != nil {
-		ref = self.storeRef()
-		member, _ = record.writer.auth().Member(record.writer.sidecarId)
-	}
+	member, _ := auth.Member(device)
 	mode, modeErr := self.policy()
 	entries := catalog.entries()
 	views := []*ProgramShareView{}
@@ -1212,7 +1214,7 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 			continue
 		}
 		var warning ProgramCommunityServingWarning
-		if self.storeRef != nil && !programShareHostProved(ref, member, body.GetHost()) {
+		if self.refused != nil && (!programShareHostProved(member, body.GetHost(), body.GetStoreGenesis()) || self.refused(body.GetHost())) {
 			warning = ProgramCommunityServingProofRequired
 		}
 		audienceNow := ""

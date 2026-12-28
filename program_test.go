@@ -92,7 +92,7 @@ func TestProgramSettingsDefaults(t *testing.T) {
 		settings.EveryMinHours != 1 || settings.EveryMaxHours != 24 || settings.CatchUpMin != 0 ||
 		settings.CatchUpDefault != 6*time.Hour || settings.CatchUpMax != 24*time.Hour || settings.PauseLimitMin != time.Hour ||
 		settings.PauseLimitDefault != 24*time.Hour || settings.PauseLimitMax != 72*time.Hour ||
-		settings.ShareIdByteCount != 16 || settings.HostHashCharCount != 8 || settings.EditorProposalMaxCount != 3 ||
+		settings.ShareIdByteCount != 16 || settings.HostHashCharCount != 8 || settings.IslandHostHashCharCount != 26 || settings.EditorProposalMaxCount != 3 ||
 		settings.ReviewTtl != 30*time.Minute || settings.StatusStaleAfter != 15*time.Minute {
 		t.Errorf("program defaults: %+v", settings)
 	}
