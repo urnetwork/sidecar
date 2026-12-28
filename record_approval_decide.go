@@ -725,6 +725,12 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	if waiting.Retired && decision.Decision == SidecarDecisionApprove {
 		return ErrApprovalRetired
 	}
+	if decision.Decision == SidecarDecisionDeny {
+		// no denial names a file as shown, and neither does the no to this sidecar's own request below
+		if err := checkApprovalFilesShown(nil, decision); err != nil {
+			return err
+		}
+	}
 	channel, decisions := self.channel(waiting, identity, own)
 	if decision.Decision == SidecarDecisionDeny && decision.Selected == nil && slices.Contains(decisions, SidecarDecisionDeny) &&
 		recordIdOf(request.Request.GetRequesterSidecarId()) == identity.SidecarId {
@@ -772,9 +778,6 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	verdict := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
 	uses := uint32(0)
 	if decision.Decision == SidecarDecisionDeny {
-		if err := checkApprovalFilesShown(nil, decision); err != nil {
-			return err
-		}
 		verdict = protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY
 	} else if uses, err = approvalDecisionUses(request, decision.Uses); err != nil {
 		return err

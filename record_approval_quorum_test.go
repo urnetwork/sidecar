@@ -170,7 +170,7 @@ func (self *testQuorumWorld) activations() []int {
 
 // This device's member approves.
 func (self *testQuorumWorld) approve(request *StoredApprovalRequest) error {
-	return self.approver.Decide(self.t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil)
+	return self.approver.Decide(self.t.Context(), request.ApprovalId(), testShownApproval(request), SidecarActConfirmed, nil)
 }
 
 // Under a rule that asks two approvers, the first one's device activates nothing and the request stays with the second,
