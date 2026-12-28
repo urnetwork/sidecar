@@ -84,13 +84,28 @@ func (self *FakeApi) configCore() *sidecar.ConfigSequencer {
 // the keys the entries before that base named. The caller holds stateLock.
 func (self *FakeApi) configSigningKeysWithLock() *sidecar.SigningKeyStore {
 	if self.configSigningKeys == nil {
-		keySettings := sidecar.DefaultSidecarSigningKeySettings()
-		keySettings.MemoryKeyCount = math.MaxInt
-		store, err := sidecar.NewSigningKeyStore(&sidecar.SigningKeyStoreArgs{Settings: keySettings})
-		if err != nil {
-			panic(err)
-		}
-		self.configSigningKeys = store
+		self.configSigningKeys = newFakeApiSigningKeys()
+	}
+	return self.configSigningKeys
+}
+
+func newFakeApiSigningKeys() *sidecar.SigningKeyStore {
+	keySettings := sidecar.DefaultSidecarSigningKeySettings()
+	keySettings.MemoryKeyCount = math.MaxInt
+	store, err := sidecar.NewSigningKeyStore(&sidecar.SigningKeyStoreArgs{Settings: keySettings})
+	if err != nil {
+		panic(err)
+	}
+	return store
+}
+
+// The keys that the apis of this Net keep together, as all of api's servers look a key up in one database: a device asks
+// the Net's own api for a key that an entry named which its network appended through the AdmissionTier's.
+func (self *Net) apiSigningKeys() *sidecar.SigningKeyStore {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.configSigningKeys == nil {
+		self.configSigningKeys = newFakeApiSigningKeys()
 	}
 	return self.configSigningKeys
 }

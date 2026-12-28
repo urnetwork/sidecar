@@ -447,6 +447,8 @@ func TestStatusSaysThatTheNetworksDeviceLimitHoldsTheDeviceOff(t *testing.T) {
 	if status := awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1)); !status.DeviceLimitRetryAt.IsZero() {
 		t.Errorf("held off until %s with no hold", status.DeviceLimitRetryAt)
 	}
+	// Offline shows before the generation's client is there to say anything of a hold
+	testAwaitDone(t, "the generation to run", func() bool { return sidecar.runningGeneration() != nil })
 	retryTime := time.Now().Add(15 * time.Minute)
 	platform.retryTime.Set(retryTime)
 	if status := sidecar.Status(); !status.DeviceLimitRetryAt.Equal(retryTime) {

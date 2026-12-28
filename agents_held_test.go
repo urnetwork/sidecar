@@ -24,17 +24,19 @@ type testHeldAgentsRepo struct {
 	err      error
 }
 
-// The versions the hold shows alone.
+// The versions the hold shows alone, all of them in one answer whatever count the reader asked for, as
+// HarnessAgentRepo.visible gives them: a held version is passed over there and never cuts the list short.
 func (self *testHeldAgentsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	if self.err != nil {
 		return nil, self.err
 	}
-	history, err := self.testAgentsRepoAs.History(ctx, args)
+	every, err := self.testAgentsRepoAs.History(ctx, &EvsReadArgs{Path: args.Path})
 	if err != nil {
 		return nil, err
 	}
+	history := &EvsHistory{Path: args.Path, HeadVersion: every.HeadVersion}
 	visible := []*EvsHistoryVersion{}
-	for _, version := range history.Versions {
+	for _, version := range every.Versions {
 		info, err := self.testAgentsRepoAs.ReadHead(ctx, &EvsReadArgs{Path: args.Path, Version: version.Version}, io.Discard)
 		if err != nil {
 			return nil, err

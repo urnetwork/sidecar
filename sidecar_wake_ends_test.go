@@ -79,6 +79,8 @@ func TestWakeEndsAreWrittenTogether(t *testing.T) {
 		if len(vault.writes) != 1 {
 			t.Fatalf("%d writes at once", len(vault.writes))
 		}
+		// the ends are listed by their time, and those of one millisecond by their ids
+		time.Sleep(time.Second)
 		for range 5 {
 			writer.programFinished(&ProgramFinishNotice{ProgramId: NewId(), RunId: NewId(), Reason: ProgramFinishReasonFailed})
 		}

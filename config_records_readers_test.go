@@ -43,6 +43,7 @@ var configLogReaders = map[string]string{
 	"(AclGateCache).load":            "a gate beside api, on the log that api judged",
 	"verifyConfigAdoptRun":           "a log given back after a loss: the devices that hold its head check it when they read it",
 	"(ConfigLog).VerifyContinuation": "goes on from the pin that this store holds",
+	"readEnclaveStoreLog":            "goes on from this device's own pin: up to it the entries are the chain that this device's reader judged, whatever the enclave says",
 	"startBundleLog":                 "before the admission: it signs one and believes no role, and the device's own reader checks the log after it",
 	"readStorageMergeLog":            "believes no role: it looks for this device's own signature or a paired device's, whose keys it holds",
 	"(storageProgramLog).state":      "this computer's own store in another program, which judged each entry when it took it",

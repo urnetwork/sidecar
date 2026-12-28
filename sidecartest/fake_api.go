@@ -166,7 +166,8 @@ type FakeApi struct {
 	configDropped   map[sidecar.Id]map[uint64]bool
 	// §16.6's spend check in each log's verifier (SetConfigLogSpendCheck); nil for none
 	configLogSpendCheck sidecar.AclSpendCheck
-	// the signing keys this api's verifiers applied, by hash (GET /sidecar/signing-key), made on first use
+	// the signing keys this api's verifiers applied, by hash (GET /sidecar/signing-key), made on first use; a Net's apis
+	// share its own (Net.apiSigningKeys)
 	configSigningKeys *sidecar.SigningKeyStore
 	// when each network's mail was turned on, in Unix milliseconds (fake_api_mail.go)
 	mailEnabledTimes map[sidecar.Id]int64
@@ -300,6 +301,7 @@ func (self *Net) AddApi(settings *FakeApiSettings) (*FakeApi, error) {
 		return nil, err
 	}
 	api := newFakeApi(self.ctx, self.clock, self.faults, self.barriers, cluster, self.fakes.Authenticator, settings)
+	api.configSigningKeys = self.apiSigningKeys()
 	api.mux.HandleFunc("GET /sidecar/limits", api.counted("GET /sidecar/limits", func(w http.ResponseWriter, request *http.Request) {
 		client, _ := api.requireClient(w, request)
 		if client == nil {

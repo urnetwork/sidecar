@@ -582,9 +582,17 @@ func TestRpcFilesKeepToTheirLegs(t *testing.T) {
 
 // Step 2 (§6.4): another major is answered VERSION, before the identity gate, so an unverified peer
 // learns the range is wrong rather than that it is unknown; the answer goes to the source on its own
-// session as a non-companion contract that asks for no stream.
+// session as a non-companion contract, on the stream lane that the request rode while the network's devices may reach each
+// other directly, and asking for no stream where they may not (D-PROTO-10).
 func TestOtherVersionAnsweredVersion(t *testing.T) {
-	fixture := newTestSubprotocol(t, nil)
+	for _, direct := range []bool{true, false} {
+		testOtherVersionAnsweredVersion(t, direct)
+	}
+}
+
+func testOtherVersionAnsweredVersion(t *testing.T, direct bool) {
+	t.Helper()
+	fixture := newTestSubprotocol(t, func(env *SubprotocolEnv) { env.Settings.EnablePeerP2p = direct })
 	sourceId := connect.NewId()
 	peer := testNetworkPeer("a")
 	for _, version := range []uint32{0, 2, 0xFFFFFFFF} {
@@ -616,9 +624,12 @@ func TestOtherVersionAnsweredVersion(t *testing.T) {
 		}
 		want := peer.TransferKey
 		want.CompanionContract = false
-		want.ForceStream = false
+		if !want.ForceStream {
+			t.Fatal("the request rode no stream lane, so its answer's shows nothing")
+		}
+		want.ForceStream = direct
 		if transferKey := sent.transferKey(t); transferKey != want {
-			t.Errorf("version %d: reply key %+v, want %+v", version, transferKey, want)
+			t.Errorf("direct %t, version %d: reply key %+v, want %+v", direct, version, transferKey, want)
 		}
 	}
 	if count := fixture.subprotocol.stats.versionRefusedCount.Load(); count != 3 {

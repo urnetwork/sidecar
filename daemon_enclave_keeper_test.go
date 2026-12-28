@@ -140,8 +140,8 @@ func TestEnclaveKeeperDaemonStartsAgainWhereNothingStarted(t *testing.T) {
 	ctx := host.housekeeping(t.Context(), func() bool { return true }, nil)
 	starts := []error{
 		&enclaveStartUnaskedError{cause: ErrEnclaveSettingsUnavailable},
-		&EnclaveCapacityError{},
-		&EnclaveLimitError{Reason: EnclaveLimitReasonEnclaves},
+		&EnclaveCapacityError{refused: &ComputeServiceError{Code: "capacity"}},
+		&EnclaveLimitError{Reason: EnclaveLimitReasonEnclaves, refused: &ComputeServiceError{Code: "rate_limited", Reason: EnclaveLimitReasonEnclaves}},
 		ErrEnclaveLaunchPending,
 	}
 	asked := 0

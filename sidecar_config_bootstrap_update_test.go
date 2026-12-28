@@ -219,9 +219,10 @@ func TestFirstSetUpGoesOnAfterAnUpdate(t *testing.T) {
 			if landed {
 				cut = testBootstrapDeafPublisher{world.publisher()}
 			}
-			var features sidecar.AuthFeature
+			var implemented, features sidecar.AuthFeature
 			update.before(func() {
-				features = sidecar.AuthFeaturesImplemented() &^ sidecar.AuthFeatureImplicitTagOwners
+				implemented = sidecar.AuthFeaturesImplemented()
+				features = implemented & testFirstHeadAuthFeatures
 				if _, err := setUp.run(cut); err == nil {
 					t.Fatal("a set-up whose base 1 got no answer ended")
 				}
@@ -233,7 +234,7 @@ func TestFirstSetUpGoesOnAfterAnUpdate(t *testing.T) {
 				setUp.secrets.dropSettings(t)
 			}
 			update.after(func() {
-				if sidecar.AuthFeaturesImplemented()&^sidecar.AuthFeatureImplicitTagOwners == features {
+				if sidecar.AuthFeaturesImplemented() == implemented {
 					t.Fatal("the update adds no feature")
 				}
 				// a run that is cut short again keeps what the next one needs
@@ -264,7 +265,7 @@ func TestFirstSetUpSignedAgainAfterAnUpdateKeepsItsHead(t *testing.T) {
 		slow := &testBootstrapSlowPublisher{}
 		var features sidecar.AuthFeature
 		sidecar.WithoutAuthFeatureForTest(sidecar.AuthFeatureMailRules, func() {
-			features = sidecar.AuthFeaturesImplemented() &^ sidecar.AuthFeatureImplicitTagOwners
+			features = sidecar.AuthFeaturesImplemented() & testFirstHeadAuthFeatures
 			if _, err := setUp.run(slow); err == nil {
 				t.Fatal("a set-up whose base 1 is on its way ended")
 			}
