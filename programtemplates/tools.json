@@ -5,7 +5,12 @@
     {
       "tool": "Go",
       "version": "1.27.5",
-      "sha256": "3cb876ea2fd02ec0a61a579b4096427d9496b3ea060b0e07dcc6d0eb410b7609"
+      "sha256": "3cb876ea2fd02ec0a61a579b4096427d9496b3ea060b0e07dcc6d0eb410b7609",
+      "names": [
+        "go fix",
+        "go mod tidy",
+        "go fuzz"
+      ]
     },
     {
       "tool": "Node.js",
