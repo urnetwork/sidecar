@@ -375,7 +375,7 @@ func TestMcpWebSearchRecordsStub(t *testing.T) {
 		t.Fatalf("a lost answer %+v", response.Error)
 	}
 	sunk = env.sink.sunk()
-	if len(sunk) != 1 || sunk[0].err == nil || !bytes.Contains(sunk[0].result, []byte(`"payments":[{"request_id":"`+strings.Repeat("11", 16)+`","attempt":1`)) ||
+	if len(sunk) != 1 || sunk[0].err == nil || !bytes.Contains(sunk[0].result, []byte(`"payments":[{"engine":"parallel","request_id":"`+strings.Repeat("11", 16)+`","attempt":1`)) ||
 		!bytes.Contains(sunk[0].result, []byte(`"results":0`)) {
 		t.Fatalf("the lost answer's record %+v", sunk)
 	}
