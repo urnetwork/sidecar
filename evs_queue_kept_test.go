@@ -533,6 +533,8 @@ func TestEvsQueueAsksTheHolderWhereARefusalWouldLoseAChange(t *testing.T) {
 	writer.requireCommitted(t, queueId)
 	writer.kept(t, 0)
 	writer.world.config.repo = repo
+	// read back by another device of the mailbox's owner: nobody else reads one
+	writer.world.config.writers = append(writer.world.config.writers, evsTestId("check reader"))
 	writer.requireRead(t, path, []byte("later marks"))
 }
 
