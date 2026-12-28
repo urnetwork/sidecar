@@ -1,9 +1,9 @@
 //go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
-// A person's links to their own agents' enclaves from an app or a terminal attached to ur daemon (owner decision 1681;
-// DESIGN-COMPUTE §7.10): they follow a session there, answer it and open its files as from their phone, and no unlock of
-// this computer is asked, as none is for a command there (owner decision 1664). A program of the same user could do so
-// too. The owner knew that and said yes.
+// A person's links to their own agents' enclaves from an app or a terminal attached to ur daemon (owner decisions 1681
+// and 1682; DESIGN-COMPUTE §7.10): they follow a session there, answer it and open its files as from their phone, and
+// no unlock of this computer is asked, as none is for a command there (owner decision 1664). A program of the same
+// user could do so too. The owner knew that and said yes.
 //
 //	whose         the member's own agents' enclaves alone, as their vault's settings name them and the signed config admits
 //	              them. An enclave of another member or of another network keeps the refusal it had, and so does every
@@ -14,7 +14,8 @@
 //	who           the person's control session, with no agent among its ancestors, looked at anew for each link
 //	the files     of an attached session are open while it is attached, to the person's calls of the daemon and by the
 //	              enclave's own bounds for that session (file_open_remote.go). A joined one has none
-//	no place      for the steps of this computer's own agents, which is a device's alone
+//	a place       for the steps of this computer's own agents, while a session there is attached, as a device is one and as
+//	              in an app. A step that starts there has the approvals and the limits of any agent started there
 //	the record    a link that opens is written into this device's record, as a link to a device is
 //
 // What proves the enclave, what a session there may ask for and what needs an approval is the link's and the enclave's own,

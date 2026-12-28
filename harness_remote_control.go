@@ -151,6 +151,17 @@ type harnessLinkPermit struct {
 	ownEnclaves bool
 }
 
+// The permission for one act or reading of the person's, or of ur daemon's for them, in their own agents' enclaves, whose
+// caller checked who asks: its links end with life, and nobody else holds it. Nil in an app, whose links stand on its
+// member replica (owner decisions 1671 and 1682).
+func (self *Sidecar) ownEnclavePermit(life context.Context) *harnessLinkPermit {
+	if self.registeredMemberReplica() != nil {
+		return nil
+	}
+	return &harnessLinkPermit{life: life, capture: self.captureEnclaveCommandScope, current: func() bool { return life.Err() == nil },
+		opened: func(*HarnessRemoteSession) error { return nil }, ownEnclaves: true}
+}
+
 // A view's requested session is independent of its shared management
 // link. A second open creates another view, never replaces authority.
 type harnessRemoteControlView struct {
@@ -613,15 +624,11 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 		if p.View != "" || p.Harness != "" || !harnessRemoteBody(p.Body, &filter) {
 			return nil, ErrHarnessRpcRefused
 		}
-		selected, scope := "", self.listScope
+		selected := ""
 		if filter.Enclave != "" {
 			selected = self.core.namedRemoteHarness(ctx, "enclave:"+filter.Enclave)
 		}
-		if filter.Live {
-			// it opens a link to each device, which is no listing
-			scope = self.core.CaptureMemberTeamScope
-		}
-		list, err := self.core.remoteHarnessSnapshot(ctx, scope, selected, filter.Live)
+		list, err := self.core.remoteHarnessSnapshot(ctx, self.listScope, selected, filter.Live)
 		if err != nil {
 			return nil, err
 		}

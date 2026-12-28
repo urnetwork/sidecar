@@ -236,7 +236,7 @@ func TestMemberTeamScopeRefusesInProcessReviewsWithoutAReplica(t *testing.T) {
 func TestDaemonMemberScopeIsNamedByTheDaemonAlone(t *testing.T) {
 	want := map[string][]string{
 		"captureDaemonMemberTeamScope": {"daemon_team_read.go", "harness_device_continue.go", "harness_remote_daemon.go", "harness_subagent_remote.go", "member_review_daemon.go", "member_team_scope.go", "session_search_member_daemon.go"},
-		"captureEnclaveCommandScope":   {"enclave_tools.go", "harness_enclave_link.go", "harness_remote_continue.go", "member_team_scope.go", "ssh_command_route.go"},
+		"captureEnclaveCommandScope":   {"enclave_tools.go", "harness_enclave_link.go", "harness_remote_continue.go", "harness_remote_control.go", "harness_remote_roster.go", "member_team_scope.go", "ssh_command_route.go"},
 		"withDaemonMemberTeamScope":    {"member_team_scope.go", "program_export_daemon.go", "program_share_daemon.go"},
 		"memberTeamScopeCaptureOf":     {"member_team_scope.go", "program_export_sheet.go"},
 		"memberTeamFollower":           {"member_team_scope.go"},

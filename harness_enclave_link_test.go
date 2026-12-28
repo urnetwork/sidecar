@@ -255,8 +255,23 @@ func TestDaemonOpensNoOtherEnclave(t *testing.T) {
 			sidecarId := admit(network, file.EnclaveId)
 			world.core.ConfigFollower().Client().position.Set(network.n)
 			client := dialTestDaemon(t, world.started, DaemonModeControl)
+			planner, threads := world.newPlanner(t), &harnessSidecarThreads{sidecar: world.core}
 			refused := func(when string) {
 				t.Helper()
+				if list, err := world.core.DaemonHarnessSnapshot(t.Context(), "theirs", true); err == nil && (len(list.Harnesses) != 1 ||
+					list.Harnesses[0].Live || len(list.Harnesses[0].Agents) != 0) {
+					t.Errorf("%s: its agents are listed: %+v", when, list.Harnesses)
+				}
+				if err := planner.launch(t, "enclave:theirs"); err == nil || len(planner.came) != 0 {
+					t.Errorf("%s: an agent started one there: %v, %v", when, planner.came, err)
+				}
+				if link, err := world.core.openProgramEnclave(t.Context(), &ProgramRunArgs{Enclave: "theirs", Confirmed: true, enclaveHost: world.core}); err == nil {
+					link.Close()
+					t.Errorf("%s: a program's start has a link", when)
+				}
+				if answer, err := threads.threadAct(t.Context(), sidecarId, NewId(), &HarnessRemoteThread{Run: NewId()}); err == nil {
+					t.Errorf("%s: a thread there was decided: %s", when, answer)
+				}
 				session := map[string]string{"session": world.devices.agent.run.Id().String()}
 				for _, open := range []struct {
 					harness   string
@@ -317,6 +332,9 @@ func TestDaemonOpensNoEnclaveForAnAgent(t *testing.T) {
 		t.Error("an unconfirmed call opened the enclave")
 	}
 	world.attach(t, client)
+	if list, err := world.listLive(t, client, "studio"); err != nil || len(list.Harnesses) != 1 || !list.Harnesses[0].Live {
+		t.Fatalf("the person's own list: %+v, %v", list, err)
+	}
 	dials := world.dials.Load()
 	process, err := SystemProcessTable().Process(os.Getpid())
 	if err != nil {
@@ -330,6 +348,8 @@ func TestDaemonOpensNoEnclaveForAnAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = world.call(t, client, "enclave:studio", "manage", "", nil)
+	requireTestDaemonRefusal(t, err, ErrDaemonMethodPersonOnly)
+	_, err = world.listLive(t, client, "studio")
 	requireTestDaemonRefusal(t, err, ErrDaemonMethodPersonOnly)
 	if err := client.Call(t.Context(), "files.card", map[string]string{
 		"network": world.devices.net.networkId.String(), "host": "enclave:studio", "path": "notes.md",
@@ -405,9 +425,10 @@ func TestLinkPermitsOpenTheirOwnKindAlone(t *testing.T) {
 	}
 }
 
-// An enclave that the person has a session in is no place for the steps of this computer's own agents, as their other
-// device is (harness_device_link_hosts_test.go).
-func TestDaemonEnclaveSessionIsNoPlaceForSteps(t *testing.T) {
+// An enclave that the person has a session in takes the steps of this computer's own agents, as in an app and as their
+// other device does (harness_device_link_hosts_test.go), and of no connected harness's. Managing it gives no place, and the
+// place ends with the session.
+func TestDaemonEnclaveSessionIsAPlaceForSteps(t *testing.T) {
 	world := newTestEnclaveLinkWorld(t)
 	local := testHarnessHostSample(world.core.clock, world.devices.local.device)
 	harness := testHarnessHostPool(t, world.core.clock, &local)
@@ -418,8 +439,29 @@ func TestDaemonEnclaveSessionIsNoPlaceForSteps(t *testing.T) {
 	if err != nil || remote.current().scheduler == nil {
 		t.Fatalf("no host could be a place here: %v", err)
 	}
-	world.attach(t, dialTestDaemon(t, world.started, DaemonModeControl))
-	if source, ok := harness.hosts.sourceSnapshot()[world.host.device]; ok {
-		t.Errorf("the enclave is a place for steps: %+v", source)
+	client := dialTestDaemon(t, world.started, DaemonModeControl)
+	place := func() (HarnessHostSource, bool) {
+		source, ok := harness.hosts.sourceSnapshot()[world.host.device]
+		return source, ok
+	}
+	if _, err := world.call(t, client, "enclave:studio", "manage", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := place(); ok {
+		t.Error("the managed enclave is a place for steps")
+	}
+	view := world.attach(t, client)
+	source, ok := place()
+	if !ok || !source.Enclave || !source.Allowed(t.Context()) || !source.takesStepsOf(&harnessAgent{}) {
+		t.Fatalf("the enclave as a place: %t, %+v", ok, source)
+	}
+	if source.takesStepsOf(&harnessAgent{sessionElsewhere: true}) || source.takesStepsOf(&harnessAgent{driver: &testDaemonLinkDriver{}}) {
+		t.Error("a connected harness's agent gets the place")
+	}
+	if _, err := world.call(t, client, "enclave:studio", "unmanage", view, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := place(); ok || source.Allowed(t.Context()) {
+		t.Error("the place outlived the session")
 	}
 }

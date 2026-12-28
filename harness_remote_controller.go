@@ -116,10 +116,8 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 			return nil, err
 		}
 		// Only now that the link is in the record: a place for the steps of this computer's own agents, while the
-		// permission and the session last. An enclave that the person opened a session in is none.
-		if !permit.ownEnclaves {
-			opened.onClose(self.attachRemoteHost(host, target, permit, opened))
-		}
+		// permission and the session last. A link that only manages is none.
+		opened.onClose(self.attachRemoteHost(host, target, permit, opened))
 	}
 	if joining {
 		// Keep event delivery bound to the identifier selected in T9. The
@@ -132,9 +130,11 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 // Read the list for a person or an agent that asks for it, or for one of its
 // targets. A configuration that arrives meanwhile refuses the whole list, which
 // is then read under the new one. So does a lock other work holds for a moment,
-// which is waited for.
+// which is waited for. On a computer that runs ur it is the member's own
+// enclaves alone (internalHarnessScope).
 func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
-	return self.remoteHarnessTargetsFor(ctx, self.CaptureMemberTeamScope, name, Id{})
+	capture, name := self.internalHarnessScope(name)
+	return self.remoteHarnessTargetsFor(ctx, capture, name, Id{})
 }
 
 // Open only an authorized and answering target.
@@ -315,7 +315,10 @@ func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, 
 	return self.remoteHarnessSnapshot(ctx, self.CaptureMemberTeamScope, selected, live)
 }
 
-// Apply a verified filter before any observation or live read.
+// Apply a verified filter before any observation or live read. ur daemon, which
+// has no member replica, asks the member's own enclaves alone for their agents
+// (owner decision 1682), over a permission made here for this one reading. A
+// device keeps its row as it is listed: a link to one needs the unlock.
 func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, capture memberTeamScopeCapture, selected string, live bool) (*RemoteHarnessList, error) {
 	list, targets, host, err := self.remoteHarnessTargetsFor(ctx, capture, selected, Id{})
 	if err != nil {
@@ -335,13 +338,22 @@ func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, capture memberTe
 	if host == nil || host.Manage == nil {
 		return nil, ErrRemoteHarnessUnavailable
 	}
+	life, end := context.WithCancel(ctx)
+	defer end()
+	permit := self.ownEnclavePermit(life)
 	for _, row := range list.Harnesses {
+		if permit != nil && targets[row.Id].EnclaveId == (Id{}) {
+			if row.Id == selected {
+				return nil, ErrMemberTeamScopeRefused
+			}
+			continue
+		}
 		row.Agents = nil
 		if !row.available() {
 			continue
 		}
 		if host.shared {
-			link, err := self.OpenHarnessManagement(ctx, row.Id)
+			link, err := self.openHarnessManagementAs(life, permit, row.Id)
 			if err != nil {
 				return nil, err
 			}
