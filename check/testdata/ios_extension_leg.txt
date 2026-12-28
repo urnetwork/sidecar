@@ -502,6 +502,7 @@ scrub_sidecar_off.go
 scrub_store_settings.go
 scrub_store_view.go
 scrub_stores_none.go
+scrub_stores_type_none.go
 secret_repo_unfinished.go
 service_tls.go
 service_tls_connect.go

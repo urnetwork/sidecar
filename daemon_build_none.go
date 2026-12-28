@@ -1,4 +1,4 @@
-//go:build js || ios || android || sdk_mobile_bind
+//go:build !ios_extension && (js || ios || android || sdk_mobile_bind)
 
 package sidecar
 
