@@ -739,3 +739,52 @@ func newEvsTestMigrationArrival(t *testing.T) *evsTestMigrationArrival {
 	}), newEvsTestStore(t))
 	return arrival
 }
+
+// A copy between refs: a file whose versioning was turned on goes on with the segment that its versionless version wrote, and
+// a version of another ref takes that segment over from it (§11.8's 5h). A DROP then took the version between. The other ref's
+// version needs the segment whichever ref is indexed first.
+func TestStorageMigrationKeepsASegmentThatAnotherRefsVersionNames(t *testing.T) {
+	const off, on = protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS, protocol.EvsVersioning_EVS_VERSIONING_KEPT
+	written, taken := evsTestHistoryChange(t, "p", off, "k5:s"), evsTestHistoryChange(t, "p", on, "k1:s")
+	copied := evsTestHistoryChange(t, "q", on, "k1:s")
+	entryOf := func(change *EvsCheckedChange) *protocol.EvsEntryVersion {
+		entry := &protocol.EvsEntryVersion{}
+		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	from := func(change *EvsCheckedChange) error {
+		return EvsCheckCitation([]*EvsCitation{{TokenPath: copied.TokenPath, Version: entryOf(copied)}}, &EvsCitationSources{
+			RefId: evsTestId("other"), Reuse: []*EvsCitedVersion{{RefId: evsTestId("main"), TokenPath: change.TokenPath, Entry: entryOf(change)}},
+		})
+	}
+	if err := from(written); !errors.Is(err, ErrEvsVersioning) {
+		t.Fatalf("a copy takes a segment over from a versionless version: %v", err)
+	}
+	if err := from(taken); err != nil {
+		t.Fatalf("a copy of the versioned version: %v", err)
+	}
+	taken.Elided, taken.EntryVersion = true, nil
+	refs := map[string][][]*EvsCheckedChange{"main": {{written}, {taken}}, "other": {{copied}}}
+	for _, c := range []struct {
+		order    []string
+		replaced bool
+	}{{order: []string{"main"}, replaced: true}, {order: []string{"main", "other"}}, {order: []string{"other", "main"}}} {
+		mirror, err := newEvsMirrorStore(newEvsTestStore(t), evsTestId("repo"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ref := range c.order {
+			log := &evsMigrationLog{store: mirror.store, repoId: mirror.repoId, refId: evsTestId(ref)}
+			for i, changes := range refs[ref] {
+				if err := log.index(uint64(i+1), &evsPushContent{Payload: &EvsCheckedPayload{Changes: changes}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if replaced, err := mirror.migrationReplaced(EvsMirrorSegmentKey(evsTestBytes("s", sha256.Size))); err != nil || replaced != c.replaced {
+			t.Errorf("%v: replaced %t, %v", c.order, replaced, err)
+		}
+	}
+}

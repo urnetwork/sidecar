@@ -295,6 +295,16 @@ func (self *evsMigrationLog) index(version uint64, content *evsPushContent) erro
 	}); err != nil {
 		return err
 	}
+	var introduced map[string]bool
+	isIntroduced := func(segmentId []byte) bool {
+		if introduced == nil {
+			introduced = map[string]bool{}
+			for _, object := range content.Payload.NewObjects {
+				introduced[string(object.Id)] = true
+			}
+		}
+		return introduced[string(segmentId)]
+	}
 	return content.EachChange(func(change *EvsCheckedChange) error {
 		if !change.WritesEntry() || change.Elided {
 			return nil
@@ -316,7 +326,7 @@ func (self *evsMigrationLog) index(version uint64, content *evsPushContent) erro
 				err = self.noteNamed(EvsMirrorSegmentKey(locator.GetId()), named)
 			case uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT):
 				// a file whose versioning was turned on goes on with the versionless segments it had, which then stay (§11.7's on row)
-				err = self.keepNamed(EvsMirrorSegmentKey(locator.GetId()))
+				err = self.keepNamed(EvsMirrorSegmentKey(locator.GetId()), named, isIntroduced)
 			}
 			if err != nil {
 				return err
@@ -406,15 +416,24 @@ func (self *evsMigrationLog) noteNamed(key EvsMirrorKey, named evsMigrationNamed
 	return evsMigrationWriteNamed(self.store, name, named)
 }
 
-// Notes that a version keeps the object under key, where a versionless version named it before.
-func (self *evsMigrationLog) keepNamed(key EvsMirrorKey) error {
+// Notes that the version named keeps the segment under key, which a versionless version may have written: in this ref before,
+// or in one that is indexed later. A copy from that ref names it so once a versioned version there took it over (§11.8's 5h),
+// and a DROP may have taken that one's entry since. isIntroduced says whether the version's own push introduced a segment, which
+// then was no versionless one's.
+func (self *evsMigrationLog) keepNamed(key EvsMirrorKey, named evsMigrationNamed, isIntroduced func(segmentId []byte) bool) error {
 	name, err := evsMigrationNamedName(key)
 	if err != nil {
 		return err
 	}
 	held, found, err := evsMigrationReadNamed(self.store, name)
-	if err != nil || !found || held.isKept {
+	if err != nil || held.isKept {
 		return err
+	}
+	if !found {
+		if isIntroduced(key.ObjectId) {
+			return nil
+		}
+		held = named
 	}
 	held.isKept = true
 	return evsMigrationWriteNamed(self.store, name, held)
