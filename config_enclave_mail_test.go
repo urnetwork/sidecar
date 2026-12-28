@@ -206,7 +206,7 @@ func TestEnclaveMailIsTheNamedEnclavesAlone(t *testing.T) {
 }
 
 // It ends at the entry that takes it back, by a retirement or a designation without the field, and mailcfg's keys move on
-// there; a suspension and the admission's own end stop it too.
+// there, as at the enclave's revocation or suspension; the admission's own end stops it with no entry.
 func TestEnclaveMailEnds(t *testing.T) {
 	enclaveId := testConfigId("the mail enclave")
 	for name, end := range map[string]struct {
@@ -223,7 +223,7 @@ func TestEnclaveMailEnds(t *testing.T) {
 		"the enclave removed": {shrinks: true, end: func(net *testMailEnclaveNet, incarnation testConfigDevice) {
 			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(incarnation, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 		}},
-		"suspended": {end: func(net *testMailEnclaveNet, incarnation testConfigDevice) {
+		"suspended": {shrinks: true, end: func(net *testMailEnclaveNet, incarnation testConfigDevice) {
 			net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
 				Header: net.header(), Subject: incarnation.sidecarId.Bytes(), SuspendId: aclTestSuspendId("the mail enclave"),
 			})
