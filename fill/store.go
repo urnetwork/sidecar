@@ -181,9 +181,10 @@ func (self *Store) HasCopy() bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// Whether anything waits for the app, of the owner or of anybody else.
+// Whether anything waits for the app, of the owner or of anybody else. What can't be read may hold something.
 func (self *Store) HasSaved() bool {
-	if 0 < len(self.SavedIds()) {
+	_, err := os.ReadDir(filepath.Join(self.Dir, storeSavedName))
+	if 0 < len(self.SavedIds()) || err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
 	left, err := os.ReadDir(filepath.Join(self.Dir, storeLeftName))
