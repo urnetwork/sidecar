@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -30,7 +31,17 @@ func TestDaemonReformHasItsReaderKeyChecked(t *testing.T) {
 	if _, err := running.ConfigFollower().WaitStanding(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// the clock goes on while the repo is made: its first key rides out what gkm and api's exchange haven't read yet, by
+	// waits that a clock standing still never ends
+	making, made := context.WithCancel(ctx)
+	followed := make(chan struct{})
+	go func() {
+		defer close(followed)
+		net.Clock().FollowRealTime(making, 10*time.Millisecond)
+	}()
 	repoId, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{Sidecar: running, Gkm: gkm, Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+	made()
+	<-followed
 	if err != nil {
 		t.Fatal(err)
 	}
