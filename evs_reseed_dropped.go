@@ -18,8 +18,8 @@
 //	withheld  only a DROP that the store the walk goes to reports done, which nothing undoes, holds back what a mirror
 //	          still holds: the inline content of a version it lists goes as zeros, and the segments and slots that no
 //	          kept version of any ref names stay out, so that store is not given again what its own job deleted. Where the
-//	          walk knows how far that store is (EvsReseedArgs.Stored), a DROP in its history counts as done too while its
-//	          job deletes, and once the store lists it no more, as it does 30 d after its end
+//	          walk knows how far that store is (EvsReseedArgs.Stored), a DROP in its history counts as done too from its
+//	          job's start on, in whatever phase, and once the store lists it no more, as it does 30 d after its end
 //	unheard   a mirror of a device that was off may end before a DROP. So a walk that knows how far the store is looks,
 //	          before it sends anything, at what that store's history has past the mirror's: a DROP there ends the walk,
 //	          ErrEvsReseedDropUnheard, until the mirror's sync brought it. A question that isn't answered ends it as well.
@@ -505,14 +505,16 @@ func (self *evsReseedRun) statementsThere(ctx context.Context, refId Id, version
 }
 
 // Whether the store the walk goes to deleted what a DROP of ref lists, for good. Of one that its table doesn't have, its
-// history alone says so (stored, nil where that isn't known).
+// history alone says so (stored, nil where that isn't known). An executing one counts in every phase: its job deletes in
+// rounds, what is young last, and never looks again at what it took. No later cancel stops it, and one that came before is in
+// the store's history, which the mirror has.
 func (self *evsReseedRun) ranThere(table *evsDropTable, drop *evsHeldDrop, stored *EvsReseedStored) bool {
 	for _, status := range table.statuses {
 		if !bytes.Equal(status.GetDropId(), drop.dropId.Bytes()) {
 			continue
 		}
 		return status.GetState() == protocol.EvsDropState_EVS_DROP_DONE ||
-			self.stored != nil && status.GetState() == protocol.EvsDropState_EVS_DROP_EXECUTING && status.GetPhase() == protocol.EvsDropPhase_EVS_DROP_DELETE
+			self.stored != nil && status.GetState() == protocol.EvsDropState_EVS_DROP_EXECUTING
 	}
 	at := table.at
 	if at.IsZero() {
