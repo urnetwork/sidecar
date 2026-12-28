@@ -30,6 +30,9 @@ func testUrPlanCli(t *testing.T, answers ...string) (*urCli, *testTty, *testUrDi
 		for _, name := range []string{sidecar.DaemonMethodPlanConnect, sidecar.DaemonMethodPlanDisconnect, sidecar.DaemonMethodPlanWait, sidecar.DaemonMethodPlanBackground, sidecar.DaemonMethodPlanRetry} {
 			methods = append(methods, &sidecar.DaemonMethod{Name: name, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				stand.record(name, call)
+				if stand.planErr != nil {
+					return nil, stand.planErr
+				}
 				return struct{}{}, nil
 			}})
 		}
@@ -231,5 +234,28 @@ func TestPlanNoticeThenDisclosureThenSignin(t *testing.T) {
 	if !strings.HasPrefix(shown, sidecar.PlanGrokNotice) || disclosure < len(sidecar.PlanGrokNotice) || strings.Index(shown, "Private") < disclosure ||
 		strings.Index(shown, "Connect your grok plan on this device?") < strings.Index(shown, "Private") {
 		t.Fatalf("shown %q", shown)
+	}
+}
+
+// A login that took the place of another account's is connected though the company was not told that the other ended: the
+// person reads both, and where to end it. A sign-in that failed says only that.
+func TestPlanConnectSaysWhatTheCompanyWasNotToldOf(t *testing.T) {
+	for _, c := range []struct {
+		err       error
+		connected bool
+		remove    bool
+	}{
+		{connected: true},
+		{err: sidecar.ErrPlanNotRevoked, connected: true, remove: true},
+		{err: sidecar.ErrPlanSigninDenied},
+	} {
+		cli, _, stand, output := testUrPlanCli(t, "yes", "I understand", "yes")
+		stand.planErr = c.err
+		code := cli.main(t.Context(), []string{"ur", "plan", "connect", "grok"})
+		calls, _, _ := stand.recorded()
+		if !slices.Contains(calls, sidecar.DaemonMethodPlanConnect) || (code == urExitOk) != c.connected ||
+			strings.Contains(output(), "Connected grok.") != c.connected || strings.Contains(output(), "Remove URnetwork in that account's settings.") != c.remove {
+			t.Errorf("%v: exit %d, called %v, %s", c.err, code, calls, output())
+		}
 	}
 }

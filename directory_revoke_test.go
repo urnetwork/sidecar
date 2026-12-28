@@ -4,7 +4,7 @@
 // admin daemon running hides the name at once and reads pending with its age; its marker goes over the repo's file and
 // its erasure_request is an entry (§16.11's revoke row); a second revoke, and a revoke resumed after a failed append,
 // file one request id; a marker goes above another admin's that its device had not read, and a stale item never over
-// one; a revocation lapsed by its repo announced again stays lapsed under a later marker (owner decision 472); a
+// one; a revoke waits on a version that its device cannot judge yet; a revocation lapsed by its repo announced again stays lapsed under a later marker (owner decision 472); a
 // person's act alone revokes; and a reader takes a directory ERASE only from a directory admin, alarming on any other.
 
 package sidecar_test
@@ -310,6 +310,67 @@ func TestDirectoryRevokeGoesAboveAMarkerItHadNotRead(t *testing.T) {
 	revocations, err := secondOwner.client.Revocations()
 	if err != nil || len(revocations) != 1 || revocations[0].State != sidecar.DirectoryRevocationLapsed || !revocations[0].Superseded {
 		t.Fatalf("the second admin's revocation under the later marker: %+v, %v", revocations, err)
+	}
+}
+
+// P's other admin announces it anew twice, at a pin ahead of the first admin's state. That admin's revoke then cannot
+// tell what its marker must rise above: a marker at the seq after the last one it judged is a replay to every reader
+// that took the newer versions, and they would go on showing the name while the person reads pending. So the revoke is
+// refused as a path conflict and files nothing; at that pin the same revoke goes above both, and readers take it.
+func TestDirectoryRevokeWaitsOnAVersionItCannotJudge(t *testing.T) {
+	world := newTestDirectoryWorld(t, nil)
+	firstWriter := world.memberWriter(sidecar.NewId())
+	secondWriter := world.memberWriter(sidecar.NewId())
+	world.publish()
+	repoId := world.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, firstWriter, secondWriter)
+	secondOwner := world.device(secondWriter)
+	announce := func(description string) {
+		t.Helper()
+		if _, err := secondOwner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Description: description, Confirmed: true}); err != nil {
+			t.Fatal(err)
+		}
+		secondOwner.mustSync(t)
+	}
+	announce("")
+	stale := world.directoryAuth.Tip()
+	behind := true
+	firstOwner := world.deviceWith(firstWriter, &testDirectoryClientOptions{auth: func() sidecar.DirectoryAuthView {
+		if behind {
+			return stale
+		}
+		return world.directoryAuth.Tip()
+	}})
+	firstOwner.mustSync(t)
+	world.publish()
+	announce("the redesign")
+	announce("the redesign, again")
+	reader := world.reader(nil)
+	reader.mustSync(t)
+
+	revocation, err := firstOwner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	if code, ok := sidecar.RecordStreamRefusalCode(err); !ok || code != protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT {
+		t.Fatalf("a revoke over a version its device cannot judge yet: %+v, %v", revocation, err)
+	}
+	firstOwner.flush(t)
+	if requests := firstOwner.entriesAtEvs(t, sidecar.RecordKindErasureRequest); len(requests) != 0 {
+		t.Errorf("%d erasure_request entries of a revoke that was refused", len(requests))
+	}
+
+	behind = false
+	revocation, err = firstOwner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	if err != nil || revocation.MarkerVersion != 4 || revocation.State != sidecar.DirectoryRevocationPending {
+		t.Fatalf("the revoke at that version's pin: %+v, %v", revocation, err)
+	}
+	firstOwner.flush(t)
+	if requests := firstOwner.entriesAtEvs(t, sidecar.RecordKindErasureRequest); len(requests) != 1 {
+		t.Errorf("%d erasure_request entries", len(requests))
+	}
+	reader.mustSync(t)
+	if marker := testRepoItemShown(t, reader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate || marker.Announcement.GetVersion() != 4 {
+		t.Errorf("the marker as a reader that took the newer versions holds it: %v", marker)
+	}
+	if alarms := reader.alarmReasons(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
 	}
 }
 

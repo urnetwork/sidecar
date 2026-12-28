@@ -10,7 +10,9 @@
 //	          its own stream. A restart that finds the journal unfiled puts the same marker and appends the same
 //	          request again: one request id whatever the kill. Where another admin's version, which this copy had not
 //	          read, stands above the marker, the marker is journaled and put once more above that one, under the same
-//	          request. A second revoke of a repo whose marker still stands files nothing and answers the first
+//	          request. Where this device's state cannot judge that version yet, nothing goes over it (WriteRepoFile):
+//	          the revoke answers a path conflict and files nothing, and the next one takes up its journal. A second
+//	          revoke of a repo whose marker still stands files nothing and answers the first
 //	pending   until a directory admin's ERASE or erasure entry names the request, the revocation reads pending with
 //	          its age (Revocations, RevocationStatusLines); an ordinary writer never destroys another writer's key
 //	          (I-EVS-16), so the revoker waits for the directory's erasure runner (directory_erasure.go) and is never

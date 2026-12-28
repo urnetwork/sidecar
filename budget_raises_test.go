@@ -219,6 +219,8 @@ type testRaiseBroker struct {
 	// what a use answers in place of a raise, and what one answers whose raise is taken and whose answer is lost
 	refusal error
 	lost    error
+	// why the broker can't be asked what came of a use, nil while it can
+	away error
 }
 
 // Kind 21's effect for one stored action.
@@ -253,6 +255,9 @@ func (self *testRaiseEffect) Run(ctx context.Context, effectKey []byte) ([]byte,
 
 // Kind 21's lookup: the use's answer where the broker took it, which alone it can prove.
 func (self *testRaiseBroker) lookup(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
+	if self.away != nil {
+		return &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: self.away}, nil
+	}
 	if reference, ok := self.keyAnswers[string(effectKey)]; ok {
 		return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: reference}, nil
 	}
@@ -506,6 +511,29 @@ func TestBudgetRaiseAskedAfterItsApprovalRanOut(t *testing.T) {
 		world.decide(second, true)
 		world.done(args, 1)
 	}
+}
+
+// A broker that is still away once the approval's time is over keeps nobody from asking anew, though it may have taken the
+// raise. Whoever waits on the first approval hears that it was done as soon as the broker answers.
+func TestBudgetRaiseAskedAnewWhileTheBrokerIsAway(t *testing.T) {
+	world := newTestRaiseWorld(t)
+	grantId := NewId()
+	args := &ComputeBudgetRaiseArgs{GrantId: &grantId, Period: "month", AmountNanoUsd: 90_000_000_000, CurrentNanoUsd: 50_000_000_000}
+	first := world.pending(args)
+	world.decide(first, true)
+	world.broker.lost = errors.New("connection lost")
+	world.uncertain(args)
+	world.broker.lost, world.broker.away = nil, errors.New("unreachable")
+	world.clock.advance(25 * time.Hour)
+	named := *args
+	named.ApprovalId = &first
+	world.refused(&named, ErrApprovalExpired)
+	second := world.pending(args)
+	if again := world.pending(args); second == first || again != second {
+		t.Fatalf("asked on %s, then on %s, after %s", second, again, first)
+	}
+	world.broker.away = nil
+	world.done(&named, 1)
 }
 
 // A grant's raise that names no agent, as each did before QD-1436, keeps its amount, so asking again months later asks
