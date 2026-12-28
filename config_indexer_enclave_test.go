@@ -12,16 +12,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Admits an enclave with a disk of its own to net, and answers its start.
-func admitTestStoreEnclave(net *testEnclaveNet, label string) testConfigDevice {
-	net.t.Helper()
-	start := net.incarnation(label + "'s start")
-	admit := net.indexerEnclaveAdmission(start, testConfigId(label))
-	admit.Capabilities = configCapabilityPersistentDisk
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
-	return start
-}
-
 func requireTestStoreDesignation(t *testing.T, net *testConfigNet, name string, subject testConfigDevice, moves bool, want string) {
 	t.Helper()
 	subjectId, err := CheckStoreDesignation(net.log.State(), net.owner.sidecarId, &IndexerDesignation{
