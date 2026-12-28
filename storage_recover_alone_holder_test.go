@@ -20,8 +20,15 @@ import (
 // GET /sidecar/identity for the devices of gone, whose clients are none any more, and of standing. Another one is unknown.
 func newTestAloneIdentities(t *testing.T, gone []Id, standing []Id) *SidecarApi {
 	t.Helper()
+	return newTestSidecarApi(t, newTestAloneIdentityServer(t, gone, standing))
+}
+
+// The name that each of them goes by.
+const testAloneIdentityName = "studio"
+
+func newTestAloneIdentityServer(t *testing.T, gone []Id, standing []Id) *scriptedApiTransport {
 	key := testConfigDevice{key: testConfigDeviceKey("a device at our servers")}
-	return newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+	return &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
 		id, err := ParseId(strings.TrimPrefix(request.URL.Path, "/sidecar/identity/"))
 		if err != nil {
 			t.Errorf("asked for %s", request.URL.Path)
@@ -31,13 +38,26 @@ func newTestAloneIdentities(t *testing.T, gone []Id, standing []Id) *SidecarApi 
 			return syntheticResponse(request, http.StatusNotFound, "", nil), nil
 		}
 		reply, err := json.Marshal(&sidecarIdentityReply{
-			SidecarId: &id, IdentityPublicKey: key.publicKey(), IdentityAlg: configIdentityAlgDouble, Status: "active", ClientsGone: slices.Contains(gone, id),
+			SidecarId: &id, IdentityPublicKey: key.publicKey(), IdentityAlg: configIdentityAlgDouble, Status: "active", ClientsGone: slices.Contains(gone, id), DeviceName: testAloneIdentityName,
 		})
 		if err != nil {
 			return nil, err
 		}
 		return syntheticResponse(request, http.StatusOK, string(reply), nil), nil
-	}})
+	}}
+}
+
+// Our servers' removals and identities together.
+type testAloneServers struct {
+	removes    *removeTestApi
+	identities http.RoundTripper
+}
+
+func (self *testAloneServers) RoundTrip(request *http.Request) (*http.Response, error) {
+	if strings.HasPrefix(request.URL.Path, "/sidecar/identity/") {
+		return self.identities.RoundTrip(request)
+	}
+	return self.removes.RoundTrip(request)
 }
 
 // The storage is elsewhere where a device that isn't signed out lists this network's own log, whether or not the export
@@ -211,6 +231,68 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 				t.Fatalf("signed out: %v, not %v", asked, want)
 			}
 		}()
+	}
+}
+
+// A computer that came by ur login can end nobody's sign-in, and our servers still tell it that another device has the storage by
+// now: the person is asked, and nobody is signed out. A yes doesn't end that device either: it names the device and says where the
+// person removes it. Once it is out, and the export's devices are, the restore goes on.
+func TestARestoreByUrLoginAsksAboutTheLaterDevice(t *testing.T) {
+	net := newStorageJoinTestNet(t, "restored network", "the export's device")
+	holder, laterId := net.device("the lost holder", net.ownerMemberId), NewId()
+	net.admitDevice(net.owner, holder, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(holder, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+
+	world, removes := newRemoveTestWorld(t, true)
+	device := world.sidecar
+	exported := []Id{net.owner.sidecarId, holder.sidecarId}
+	servers := &testAloneServers{removes: removes, identities: newTestAloneIdentityServer(t, exported, []Id{laterId})}
+	api, err := newSidecarApi(device.settings, servers, device.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetByJwt("a-synthetic-client-token-for-the-restore-tests")
+	device.sidecarApi = api
+	end := func() error {
+		return device.endStorageAloneHolder(t.Context(), net.log.State(), device.currentIdentity(), nil)
+	}
+
+	removes.successorId, removes.answers = laterId, []string{"storage_taken"}
+	if err := end(); !errors.Is(err, ErrStorageRecoverOtherHolder) || device.StorageStatus().OtherHolderId != laterId {
+		t.Fatalf("while the later device stands: %v, asked about %s", err, device.StorageStatus().OtherHolderId)
+	}
+	sent := removes.removesSoFar()
+	if len(sent) != 1 || Id(removeTestRevoke(t, sent[0]).GetSidecarId()) != holder.sidecarId || removes.storageTo[0] == nil || *removes.storageTo[0] != world.selfId {
+		t.Fatalf("our servers were sent %d removals, the storage goes on at %v", len(sent), removes.storageTo)
+	}
+
+	removes.answers = []string{"auth_key"}
+	err = device.endStorageOtherHolder(t.Context(), laterId, nil)
+	if refusal := StorageActRefusal(err); !errors.Is(err, ErrStorageRecoverSignedIn) || refusal == nil || refusal.Code != StorageRefusalOtherHolderStands ||
+		!strings.Contains(refusal.Message, testAloneIdentityName) || !strings.Contains(refusal.Message, "at ur.io") {
+		t.Fatalf("a yes that our servers refuse: %v", err)
+	}
+	if device.StorageStatus().OtherHolderId != laterId || StorageRestoreAloneReasonOf(err) != StorageRestoreAloneReasonSignedIn {
+		t.Fatalf("after it the page asks about %s, by %v", device.StorageStatus().OtherHolderId, err)
+	}
+
+	// removed at ur.io, that device is named no more
+	for _, one := range []struct {
+		gone, standing []Id
+		want           error
+	}{
+		{gone: []Id{laterId, holder.sidecarId}, standing: []Id{net.owner.sidecarId}, want: ErrStorageRecoverSignedIn},
+		{gone: []Id{laterId, holder.sidecarId, net.owner.sidecarId}},
+	} {
+		servers.identities = newTestAloneIdentityServer(t, one.gone, one.standing)
+		removes.answers = []string{"auth_key"}
+		if err := end(); !errors.Is(err, one.want) || one.want == nil && err != nil || device.StorageStatus().OtherHolderId != (Id{}) {
+			t.Fatalf("with %d devices signed in: %v, asked about %s", len(one.standing), err, device.StorageStatus().OtherHolderId)
+		}
+	}
+	if len(removes.removesSoFar()) != 4 {
+		t.Fatalf("our servers were sent %d removals", len(removes.removesSoFar()))
 	}
 }
 

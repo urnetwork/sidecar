@@ -13,8 +13,9 @@
 //	            device as the one that goes on. Where another has the storage by now, one that the export knows as well as one
 //	            that it doesn't, nobody is signed out and the person is asked about it (storage_holder_other.go), but for one
 //	            whose clients are gone: the storage there is newer than the export. Nothing is removed before they say
-//	            so, and the store stays locked until the last one is. A device that came by ur login can end nobody's sign-in:
-//	            there the person does it with their own, and our servers say that the clients of that device are gone
+//	            so, and the store stays locked until the last one is. A device that came by ur login can end nobody's sign-in,
+//	            and hears of the device that has the storage by now all the same: there the person does it with their own, and
+//	            our servers say that the clients of that device are gone
 //	back        signed out, the old holder reaches nobody. This device never follows its log, which ends before its own
 //	            (storageJoinList)
 //

@@ -22,6 +22,9 @@ var errUrStorageOtherHolder = errors.New(urStorageOtherHolderText)
 
 const urStorageOtherHolderText = "URnetwork's servers know another device as the one with your network's storage, so nothing changed. Run the same command again, and say whether you still have that device"
 
+// The person said yes, and URnetwork's servers didn't let this computer sign that device out.
+var errUrStorageOtherHolderStands = errors.New("URnetwork's servers didn't let this computer sign that device out")
+
 // Runs try, and as long as our servers refuse it by such a device asks whether it is to be signed out and runs it again. A no
 // changes nothing.
 func (self *urCli) withUrStorageOtherHolder(ctx context.Context, network string, try func() error) error {
@@ -64,7 +67,12 @@ func (self *urStorageCopies) askOtherHolder(ctx context.Context) (lost bool, ret
 	if err != nil || !confirmed {
 		return false, err
 	}
-	return true, self.act(ctx, sidecar.StorageCopiesAct{Act: sidecar.StorageCopiesActHolderLost, SidecarId: page.OtherHolderId})
+	err = self.act(ctx, sidecar.StorageCopiesAct{Act: sidecar.StorageCopiesActHolderLost, SidecarId: page.OtherHolderId})
+	if errors.Is(err, errUrStorageOtherHolderStands) {
+		return false, fmt.Errorf("URnetwork's servers didn't let this computer sign out %s, which has your newer storage, so nothing changed. "+
+			"Remove it from your devices at ur.io, then run the same command again", name)
+	}
+	return true, err
 }
 
 // Its own name, else the beginning of its id, which ur.io's list of devices has too.
@@ -76,10 +84,15 @@ func urStorageOtherHolderName(page *sidecar.StorageCopies) string {
 	return fmt.Sprintf("a device without a name (%s)", id[:min(8, len(id))])
 }
 
-// err as the question's where refusal is by such a device.
+// err as the question's where refusal is by such a device, or by one that stands after the yes.
 func urStorageOtherHolderRefusal(refusal *sidecar.DaemonStorageRefusal, err error) error {
-	if refusal != nil && strings.EqualFold(refusal.Code, sidecar.StorageRefusalOtherHolder) {
+	switch {
+	case refusal == nil:
+		return err
+	case strings.EqualFold(refusal.Code, sidecar.StorageRefusalOtherHolder):
 		return errUrStorageOtherHolder
+	case strings.EqualFold(refusal.Code, sidecar.StorageRefusalOtherHolderStands):
+		return errUrStorageOtherHolderStands
 	}
 	return err
 }

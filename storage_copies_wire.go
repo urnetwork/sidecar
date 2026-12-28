@@ -160,6 +160,10 @@ const (
 // The refusal's code where SidecarStorageState.OtherHolderId has the storage by our servers: the person is asked about that device.
 const StorageRefusalOtherHolder = "STORAGE_OTHER_HOLDER"
 
+// The refusal's code where the person said that this device is lost too, and our servers didn't let this one sign it out, as they
+// let none that came by ur login. The person removes it at ur.io and does the same again.
+const StorageRefusalOtherHolderStands = "STORAGE_OTHER_HOLDER_STANDS"
+
 // One act of the page (Sidecar.ActOnStorageCopies). It is the person's alone, confirmed, and signed by this device; with a
 // presence key where the network's rules ask for one.
 type StorageCopiesAct struct {

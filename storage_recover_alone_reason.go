@@ -65,6 +65,8 @@ func storageRestoreAloneRefusedOf(reason string) error {
 // The StorageRestoreAloneReason of err. Which files were damaged is not said.
 func StorageRestoreAloneReasonOf(err error) string {
 	var refused *StorageRestoreAloneRefused
+	// the daemon's answer to a yes about the device with the newer storage has this code alone
+	var stands *StorageRefusalError
 	switch {
 	case err == nil:
 		return StorageRestoreAloneReasonNone
@@ -84,7 +86,7 @@ func StorageRestoreAloneReasonOf(err error) string {
 		return StorageRestoreAloneReasonOtherHolder
 	case errors.Is(err, ErrStorageRecoverElsewhere):
 		return StorageRestoreAloneReasonElsewhere
-	case errors.Is(err, ErrStorageRecoverSignedIn):
+	case errors.Is(err, ErrStorageRecoverSignedIn), errors.As(err, &stands) && stands.Code == StorageRefusalOtherHolderStands:
 		return StorageRestoreAloneReasonSignedIn
 	case errors.Is(err, ErrStorageRecoverKnown):
 		return StorageRestoreAloneReasonKnown

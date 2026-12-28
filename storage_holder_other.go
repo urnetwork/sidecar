@@ -108,6 +108,20 @@ func (self *Sidecar) askStorageOtherHolder(ctx context.Context, holderId Id) {
 	self.setStorageOtherHolder(other)
 }
 
+// Our servers didn't end this device's sign-in after the person's yes. Names it, since it has the newer storage, and says where
+// the person removes it with their own sign-in.
+func (self *storageOtherHolder) standsError() error {
+	name := self.Name
+	if name == "" {
+		name = fmt.Sprintf("a device without a name (%s)", self.HolderId.String()[:8])
+	}
+	return errors.Join(&StorageRefusalError{
+		Code: StorageRefusalOtherHolderStands,
+		Message: "our servers didn't let this device sign out " + name + ", which has your newer storage, so nothing changed. " +
+			"Remove it from your devices at ur.io, then do the same again here",
+	}, ErrStorageRecoverSignedIn)
+}
+
 // Has every page show other, nil for none.
 func (self *Sidecar) setStorageOtherHolder(other *storageOtherHolder) {
 	copies := self.storageCopies()
@@ -153,7 +167,7 @@ func (self *Sidecar) endStorageOtherHolder(ctx context.Context, holderId Id, che
 	err := self.endSignIns(context.WithValue(ctx, enclavePresenceKey{}, check), []Id{holderId}, nil)
 	if errors.Is(err, errEnclaveClientStands) {
 		self.log.Infof("[storage]the device that our servers have as the storage's was not signed out: %s", err)
-		return errStorageHolderSignedIn
+		return other.standsError()
 	}
 	if err != nil {
 		return err
