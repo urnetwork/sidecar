@@ -645,9 +645,7 @@ func TestVaultPutAwayWhileItsMakerIsAtItLosesNothing(t *testing.T) {
 	world, maker := newTestMemberVaultNetwork(t)
 	first, second := world.admitStandingBy("second", maker)
 	begun := world.stopMaker(first, testVaultStopKeyed)
-	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
-	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
-	world.open(second)
+	// before the second device opens: it may put the vault away while its replica still opens
 	api := world.engines.Api()
 	landed := make(chan struct{})
 	var lands sync.Once
@@ -663,6 +661,9 @@ func TestVaultPutAwayWhileItsMakerIsAtItLosesNothing(t *testing.T) {
 		return pin, err
 	})
 	t.Cleanup(func() { api.RouteConfigDelta(world.networkId, nil) })
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+	world.open(second)
 	world.awaitClosed("the RepoDelete in the log", landed)
 	world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
 	made := world.awaitVault(first, second)
