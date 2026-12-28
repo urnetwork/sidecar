@@ -345,14 +345,8 @@ func (self *harnessContinueLink) SendContinuation(ctx context.Context, plan Sess
 // found by, through a permission made here for this one sending. Nobody else holds it, so nothing but the continuation goes
 // over that link (owner decision 1671).
 func (self *harnessContinueLink) openManagement(ctx context.Context, name string) (lease *HarnessManagement, end func(), err error) {
-	core := self.owner
 	life, stop := context.WithCancel(ctx)
-	var permit *harnessLinkPermit
-	if core.registeredMemberReplica() == nil {
-		permit = &harnessLinkPermit{life: life, capture: core.captureEnclaveCommandScope, current: func() bool { return life.Err() == nil },
-			opened: func(*HarnessRemoteSession) error { return nil }, ownEnclaves: true}
-	}
-	lease, err = core.openHarnessManagementAs(life, permit, "enclave:"+name)
+	lease, err = self.owner.openHarnessManagementAs(life, self.owner.ownEnclavePermit(life), "enclave:"+name)
 	if err != nil {
 		stop()
 		return nil, nil, err

@@ -98,7 +98,9 @@ func (self *Sidecar) runProgramInEnclave(ctx context.Context, version *ProgramVe
 	}
 	entry := &programEnclaveEntry{program: args.Program, version: version.EntryId, manifest: ProgramSha256(digest), inputs: args.Inputs}
 	rand.Read(entry.effect[:])
-	lease, err := self.OpenHarnessManagement(ctx, "enclave:"+args.Enclave)
+	life, end := context.WithCancel(ctx)
+	defer end()
+	lease, err := self.openProgramEnclave(life, args)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +138,17 @@ func (self *Sidecar) runProgramInEnclave(ctx context.Context, version *ProgramVe
 		return nil, ErrHarnessRpcRefused
 	}
 	return result, nil
+}
+
+// The link to the enclave that args names, for one start and no longer than life. ur daemon, which has no member replica,
+// checked the person's control session (programDaemonEnclavePermit): there the link is made for this start alone, to the
+// member's own enclave (owner decision 1682).
+func (self *Sidecar) openProgramEnclave(life context.Context, args *ProgramRunArgs) (*HarnessManagement, error) {
+	var permit *harnessLinkPermit
+	if args.enclaveHost != nil {
+		permit = self.ownEnclavePermit(life)
+	}
+	return self.openHarnessManagementAs(life, permit, "enclave:"+args.Enclave)
 }
 
 // Whether an enclave's answer names what it started: an entry agent and its run, or the claim of a template's run under

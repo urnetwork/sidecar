@@ -152,20 +152,40 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 
 // The member scope over the daemon's own follower, for the person's own control session (decided 2026-12-23, §7.10): it
 // lists the member's other devices, which asks nothing and opens no link, and opens links to one by the person's
-// permission (harness_device_link.go). A command in the member's own enclave, a run that goes on there and the person's links
-// to a session there (harness_enclave_link.go) take the same follower's scope by a name of its own
-// (captureEnclaveCommandScope). An agent's own listing of devices, and one that asks each device for its agents, keep the
-// replica's form, which ur daemon has none of.
+// permission (harness_device_link.go). What the person, their agents and their programs do in the member's own enclaves
+// takes the same follower's scope by a name of its own (captureEnclaveCommandScope). A device that is to be asked for its
+// agents without its link, and one that an agent names, keep the replica's form, which ur daemon has none of.
 func harnessDaemonScope(core *Sidecar) memberTeamScopeCapture {
 	return core.captureDaemonMemberTeamScope
 }
 
-// Leaves names, ids and states in a listing that no link was opened for. What an agent wrote of its own work is for
-// the person who joins it. A computer with no unlock to ask for says so here, before anybody tries to open a device.
+// What ur harness ls asks ur daemon for, whose method checked that a person asks: every harness of the member's, or the
+// one enclave of that name. live asks their own enclaves for their agents, each over a link that this reading ends (owner
+// decision 1682), and no device, whose link needs the computer's unlock.
+func (self *Sidecar) DaemonHarnessSnapshot(ctx context.Context, enclave string, live bool) (*RemoteHarnessList, error) {
+	selected := ""
+	if enclave != "" {
+		selected = self.namedRemoteHarness(ctx, harnessOwnEnclaves+enclave)
+	}
+	list, err := self.remoteHarnessSnapshot(ctx, harnessDaemonScope(self), selected, live)
+	if err != nil {
+		return nil, err
+	}
+	harnessListedBare(list)
+	return list, nil
+}
+
+// harnessListedBare, and on a computer with no unlock to ask for, that it opens no device, before anybody tries to.
 func (self *harnessDaemonRemote) listed(list *RemoteHarnessList) {
 	if list.DevicesDeniedBy == "" && self.linkAsk() == nil {
 		list.DevicesDeniedBy = HarnessLinkUnlockUnsupported
 	}
+	harnessListedBare(list)
+}
+
+// Leaves names, ids and states in a listing that no link was opened for. What an agent wrote of its own work is for
+// the person who joins it.
+func harnessListedBare(list *RemoteHarnessList) {
 	for _, row := range list.Harnesses {
 		if row.Live {
 			continue
