@@ -167,6 +167,15 @@ func TestMergeDocuments(t *testing.T) {
 	if merged, ok := Merge("a.docx", content, theirs.Steps(), contentOf(t, theirs), DefaultLimits()); !ok || !bytes.Equal(merged, contentOf(t, theirs)) {
 		t.Errorf("the same change twice isn't the change")
 	}
+	// two rows beside each other, one changed by each
+	mine, theirs = changed("1. first\n", "1. first thing\n"), changed("deeper\n", "deeper still\n")
+	merged, ok = Merge("a.docx", content, mine.Steps(), contentOf(t, theirs), DefaultLimits())
+	if !ok {
+		t.Fatal("rows beside each other were not merged")
+	}
+	if got := textOfFile(t, openDocument(t, merged)); got != strings.NewReplacer("1. first\n", "1. first thing\n", "deeper\n", "deeper still\n").Replace(testWordText) {
+		t.Errorf("%s", got)
+	}
 }
 
 func TestMergeForms(t *testing.T) {
