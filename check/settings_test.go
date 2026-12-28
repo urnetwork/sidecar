@@ -609,6 +609,10 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		testDataExceptions: map[string]testRuleException{
+			"check/compute_placement_test.go chatgpt.com": {
+				since: "2026-12-28",
+				why:   "plan_views.go's link to the usage page that a person opens themselves, which TestPlanFilesNameNoVendorHost names; nothing is sent there",
+			},
 			"acl_policy_host_test.go acme.com": {
 				since: "2026-11-09",
 				why:   "§8's worked example names acme.com, which the test reproduces as the design writes it",
