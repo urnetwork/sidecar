@@ -176,8 +176,9 @@ func eraseVersionsLoseAfterFirst(transport *mailVaultWorldTransport) error {
 }
 
 // The shared second half of both tests: after the first ERASE the erasure reads open, versions written since are taken
-// too, and what finish does leaves no key of the path and one ERASE that says complete, the last.
-func eraseVersionsFinish(t *testing.T, size *eraseVersionsSize, writer *sidecar.EvsRepo, fresh *sidecar.EvsRepo, freshTransport *mailVaultWorldTransport, path string, finish func()) {
+// too, and what finish does leaves no key of the path and one ERASE that says complete, the last. indexed is for a path
+// that has a document in the repo's search index, which the erasure takes out too.
+func eraseVersionsFinish(t *testing.T, size *eraseVersionsSize, writer *sidecar.EvsRepo, fresh *sidecar.EvsRepo, freshTransport *mailVaultWorldTransport, path string, indexed bool, finish func()) {
 	t.Helper()
 	left, completes := eraseVersionsLeft(t, size, writer, path)
 	if left == 0 || len(completes) != 1 || completes[0] {
@@ -232,15 +233,24 @@ func eraseVersionsFinish(t *testing.T, size *eraseVersionsSize, writer *sidecar.
 		}
 	}
 	// it reads each other version once, and what it asks beside them, heads, ERASEs and the log, is no more than one
-	// request a version. At the small sizes that part is as large as what the restart is spared
+	// request a version. At the small sizes that part is as large as what the restart is spared. An index asks for its own
+	// files, however many versions there are, and for the document of the version written next after the first ERASE, with
+	// the one after it, once an ERASE at most
+	besideCount, documentReadCount := versionCount, 1
+	if indexed {
+		besideCount, documentReadCount = versionCount+32, routeCounts["delete"]
+	}
 	versionReadCount := 0
 	for version, readCount := range readCounts {
 		versionReadCount += readCount
+		if (version == newest+1 || version == newest+2) && readCount <= documentReadCount {
+			continue
+		}
 		if 1 < readCount {
 			t.Errorf("the restart read version %d %d times", version, readCount)
 		}
 	}
-	if versionCount < requestCount-versionReadCount {
+	if besideCount < requestCount-versionReadCount {
 		t.Errorf("the restart sent %d requests beside its %d reads of versions, for %d versions", requestCount-versionReadCount, versionReadCount, versionCount)
 	}
 }
@@ -269,7 +279,7 @@ func TestMailVaultDeletesAnEntryOfManyVersionsEndToEnd(t *testing.T) {
 	if entries, err := fresh.VaultEntries(ctx); err != nil || len(entries) != 0 {
 		t.Fatalf("a fresh device lists %d entries, %v", len(entries), err)
 	}
-	eraseVersionsFinish(t, size, writer, freshRepo, freshTransport, path, func() {
+	eraseVersionsFinish(t, size, writer, freshRepo, freshTransport, path, false, func() {
 		if err := fresh.ResumeVaultDeletions(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -318,7 +328,7 @@ func TestMailEraserErasesAMessageOfManyVersionsEndToEnd(t *testing.T) {
 	}
 	transport.setBefore(nil)
 	fresh, freshRepo, freshTransport := newEraser()
-	eraseVersionsFinish(t, size, writer, freshRepo, freshTransport, path, func() {
+	eraseVersionsFinish(t, size, writer, freshRepo, freshTransport, path, true, func() {
 		resumed, err := fresh.Resume(ctx)
 		if err != nil || len(resumed) != 1 || resumed[0].ErasureId != erasure.ErasureId || resumed[0].State != sidecar.MailErasureDone {
 			t.Fatalf("the resume: %+v, %v", resumed, err)
