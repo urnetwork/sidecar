@@ -296,33 +296,33 @@ func (self *evsQueue) asideOf(repoId Id, migrationId Id, genesisSha256 []byte) (
 	}
 	records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool {
 		return record.RepoId == repoId && !record.Filling && (record.Kind == EvsQueueKindFile || record.Kind == EvsQueueKindDeposit) &&
-			(record.Kept != nil && record.Kept.MigrationId == migrationId ||
-				record.Kept == nil && record.Source != nil && bytes.Equal(record.Source.GenesisSha256[:], genesisSha256))
+			(record.Aside != nil && record.Aside.MigrationId == migrationId ||
+				record.Aside == nil && record.Source != nil && bytes.Equal(record.Source.GenesisSha256[:], genesisSha256))
 	})
 	if err != nil {
 		return nil, 0, err
 	}
 	paths, waited := map[string]bool{}, 0
 	for _, record := range records {
-		if record.Kept != nil && record.Kept.CommitVersion != 0 {
+		if record.Aside != nil && record.Aside.CommitVersion != 0 {
 			for _, write := range record.Writes {
 				paths[write.Path] = true
 			}
 			continue
 		}
 		waited += 1
-		if record.Kept != nil {
+		if record.Aside != nil {
 			continue
 		}
 		before := *record
-		record.Kept = &evsQueueAside{MigrationId: migrationId}
+		record.Aside = &evsQueueAside{MigrationId: migrationId}
 		if err := self.writeRecord(store, record); err != nil {
 			self.loaded = false
 			return nil, 0, err
 		}
 		self.countSourceWithLock(&before, -1)
 		self.countSourceWithLock(record, 1)
-		self.keptCount.Add(1)
+		self.asideTotal.Add(1)
 		self.goesNoMoreWithLock(record.QueueId)
 	}
 	return paths, waited, nil
@@ -352,7 +352,7 @@ func (self *evsQueue) keepAside(repoId Id, cached *evsCachedVersion, path string
 		Version: evsQueueRecordVersion, QueueId: queueId, Seq: seq, Kind: EvsQueueKindFile, RepoId: repoId,
 		Writes: []*evsQueueWrite{{Path: path, Mode: mode, Content: content}}, MadeMs: cached.cachedAt.UnixMilli(),
 		Filling: true, State: EvsQueueWaiting, Source: &source,
-		Kept: &evsQueueAside{MigrationId: taken.MigrationId, CommitVersion: cached.commitVersion},
+		Aside: &evsQueueAside{MigrationId: taken.MigrationId, CommitVersion: cached.commitVersion},
 	}
 	if named := self.client.args.QueueRepoName; named != nil {
 		record.RepoName = named(repoId)
@@ -375,7 +375,7 @@ func (self *evsQueue) aside() ([]*evsQueueRecord, map[string]string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool { return !record.Filling && record.Kept != nil })
+	records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool { return !record.Filling && record.Aside != nil })
 	names := map[string]string{}
 	for _, record := range records {
 		if record.RepoName != "" {

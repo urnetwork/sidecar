@@ -59,17 +59,10 @@ const evsLocalDaemonRefPrefix = "refs/ur"
 
 // The local tier's plaintext tree in a network's directory, and what each mount keeps there.
 const (
-	evsLocalGitDirectory      = "git"
-	evsLocalBareRepoExtension = ".git"
-	evsLocalHooksExtension    = ".hooks"
+	evsLocalHooksExtension = ".hooks"
 	// core.sharedRepository's value: <state>'s file mode, which git also turns into 0700 directories
 	evsLocalSharedRepository = "0600"
 )
-
-// <state>/net/<network_id>/git: where a network's bare repositories and hooks sit, beside its sealed directories.
-func evsLocalGitTree(state string, networkId Id) string {
-	return filepath.Join(state, filepath.FromSlash(networkDirectoryPath(networkId)), evsLocalGitDirectory)
-}
 
 // Recognizes the bare repository and hooks subtrees by the exact on-disk
 // mount layout. Crash leftovers use the same paths as registered mounts.
@@ -96,6 +89,8 @@ type EvsLocalRepo struct {
 	// Empty for an implicit mount.
 	Dir     string
 	BareDir string
+	// the record's Person
+	person bool
 	// The daemon-owned hooks directory, core.hooksPath.
 	HooksDir   string
 	AgentLabel string
@@ -107,6 +102,8 @@ type EvsLocalRepo struct {
 	// builds by hand
 	sync     *EvsGitSyncEngine
 	receiver *EvsGitReceiver
+	// makes the bare repository and its hooks where they are gone (EvsMounts.makeBare)
+	remake func(ctx context.Context) error
 	// the per-mount secret git's http front takes as Basic's password (plan-EVS1-git-http-credential), nil for none
 	httpSecret []byte
 	// how long, in nanoseconds, the next fetch into the mount may go without a word, once one ended at that
@@ -175,6 +172,17 @@ func (self *EvsLocalRepo) writePack(write func() error) error {
 	return err
 }
 
+// EvsGitRunner.packStore as writePack runs it: the packer of the mount's own upkeep.
+func (self *EvsLocalRepo) packStore(ctx context.Context, directory string, prefix string, list io.Reader) (string, error) {
+	hash := ""
+	err := self.writePack(func() error {
+		var err error
+		hash, err = self.git.packStore(ctx, directory, prefix, list)
+		return err
+	})
+	return hash, err
+}
+
 // Removes every pack a git command left half written in the bare repository. While another writes one nothing goes, and
 // the last that writes takes what stays as it ends: the fetch of a store left may write for days.
 func (self *EvsLocalRepo) removePartialPacks() {
@@ -204,6 +212,9 @@ type evsMountRecord struct {
 	AgentLabel string `json:"agent_label,omitempty"`
 	// 32 random bytes drawn at the first ur mount add (plan-EVS1-git-http-credential)
 	HttpSecret []byte `json:"http_secret,omitempty"`
+	// Its person mounted it (EvsMountArgs.Person), so that git's two listeners serve it, after a new start too. One that
+	// an agent made has no mark, and an agent's later mount of the same repo takes none away.
+	Person bool `json:"person,omitempty"`
 }
 
 // One daemon's mounts.
@@ -259,7 +270,7 @@ func NewEvsMounts(client *EvsClient, state string, git *EvsGitRunner) (*EvsMount
 	workerCtx, cancelWorkers := context.WithCancel(context.Background())
 	self := &EvsMounts{
 		client:       client,
-		gitTree:      evsLocalGitTree(state, client.NetworkId()),
+		gitTree:      EvsGitDirectory(state, client.NetworkId()),
 		git:          git,
 		repoIdMounts: map[Id]*EvsLocalRepo{},
 		workerCtx:    workerCtx, cancelWorkers: cancelWorkers,
@@ -273,6 +284,16 @@ func NewEvsMounts(client *EvsClient, state string, git *EvsGitRunner) (*EvsMount
 // The network's plaintext git tree.
 func (self *EvsMounts) GitTree() string {
 	return self.gitTree
+}
+
+// The system git as the packer of the network's stores (git_store_directory.go).
+func (self *EvsMounts) gitStorePacker() GitStorePacker {
+	return self.git.packStore
+}
+
+// Whether a mount serves the bare repository at directory, whose sync engine keeps it.
+func (self *EvsMounts) mountedAt(directory string) bool {
+	return slices.ContainsFunc(self.List(), func(mount *EvsLocalRepo) bool { return mount.BareDir == directory })
 }
 
 // Has git sync what it writes into the mount (the file header's core.fsync).
@@ -298,9 +319,10 @@ func (self *EvsLocalRepo) hardenGit(ctx context.Context) error {
 	return nil
 }
 
-// Reopens every mount the store records that is not open yet, with this daemon's hooks (SetHookCommand). One that does not
-// open holds back no other, and one whose hooks cannot be written is open all the same, for what is fetched from it: the
-// error joins those of each, and calling it again tries them again.
+// Reopens every mount the store records that is not open yet, with this daemon's hooks (SetHookCommand), making a bare
+// repository that is gone again, which its replay then fills. One that does not open holds back no other, and one whose
+// hooks cannot be written is open all the same, for what is fetched from it: the error joins those of each, and calling it
+// again tries them again.
 func (self *EvsMounts) Load(ctx context.Context) error {
 	self.mountLock.Lock()
 	defer self.mountLock.Unlock()
@@ -323,6 +345,13 @@ func (self *EvsMounts) Load(ctx context.Context) error {
 			if mount, err = self.recordedRepo(store, repoId, entry.Name); err != nil {
 				failures = append(failures, fmt.Errorf("mount %s: %w", repoId, err))
 				continue
+			}
+			if err = mount.sync.stand(ctx); err == nil {
+				err = mount.sync.noteUnfilled()
+			}
+			if err != nil {
+				// the other mounts still open; this one is tried again at its next replay
+				self.client.log.Warningf("[evs]the git repository of repo %s could not be made again: %v", repoId, err)
 			}
 		}
 		if err := self.renewHooks(mount); err != nil {
@@ -432,10 +461,147 @@ func (self *EvsMounts) localRepo(repoId Id, record *evsMountRecord) (*EvsLocalRe
 		locks:      NewEvsRefLocks(self.client.settings, self.client.clock),
 		git:        self.git,
 		httpSecret: record.HttpSecret,
+		person:     record.Person,
 	}
+	mount.remake = func(ctx context.Context) error { return self.makeBare(ctx, mount) }
 	mount.sync = newEvsGitSyncEngine(self.client, mount)
 	mount.receiver = newEvsGitReceiver(self, mount)
 	return mount, nil
+}
+
+// Whether the bare repository of a mount stands as makeBare left it, by its HEAD and the setting makeBare writes last.
+// One that is gone, that the bundled git made again in its place, or whose making was cut does not.
+func (self *EvsLocalRepo) holdsMount() (bool, error) {
+	if _, err := os.Stat(filepath.Join(self.BareDir, "HEAD")); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	config, err := os.ReadFile(filepath.Join(self.BareDir, "config"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return bytes.Contains(bytes.ToLower(config), []byte("hookspath")), nil
+}
+
+// Whether git finds the mount's hooks, without which it refuses every push.
+func (self *EvsLocalRepo) holdsHooks() bool {
+	for _, hook := range []string{EvsGitHookPreReceive, EvsGitHookProcReceive} {
+		if _, err := os.Stat(filepath.Join(self.HooksDir, hook)); os.IsNotExist(err) {
+			return false
+		}
+	}
+	return true
+}
+
+// Makes the mount's bare repository again where it no longer stands: a person can delete it while the daemon runs, and
+// `ur git` can have made one with no hooks in its place. What was applied to the old one is forgotten first, so the
+// replays fill the new one. Every caller holds the mount's replay turn, so nothing replays into a half-made repository.
+func (self *EvsGitSyncEngine) standWithSlot(ctx context.Context) error {
+	stands, err := self.mount.holdsMount()
+	switch {
+	case err != nil:
+		return err
+	case !stands:
+		if err := self.forgetAppliedWithSlot(ctx); err != nil {
+			return err
+		}
+	case self.mount.holdsHooks():
+		return nil
+	}
+	return self.mount.remake(ctx)
+}
+
+// See standWithSlot. The look alone takes no turn, which a long replay can hold.
+func (self *EvsGitSyncEngine) stand(ctx context.Context) error {
+	if stands, err := self.mount.holdsMount(); err != nil || stands && self.mount.holdsHooks() {
+		return err
+	}
+	release, err := self.takeReplaySlot(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return self.standWithSlot(ctx)
+}
+
+// Has the bare repository stand before git serves a session of it, and holds its history again where it was made again:
+// an empty one would have a client's fetch prune what it holds.
+func (self *EvsGitSyncEngine) ready(ctx context.Context) error {
+	if err := self.stand(ctx); err != nil {
+		return err
+	}
+	if !self.awaitsHistory() {
+		return nil
+	}
+	return self.ReplayFollowed(ctx)
+}
+
+// Whether the bare repository was made again and its history is not all back yet.
+func (self *EvsGitSyncEngine) awaitsHistory() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.unfilled
+}
+
+// Makes mount's bare repository SHA-1 where there is none, and configures it and its hooks.
+func (self *EvsMounts) makeBare(ctx context.Context, mount *EvsLocalRepo) error {
+	// MkdirAll makes the tree's missing parents 0700 too
+	if err := os.MkdirAll(mount.HooksDir, 0o700); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(mount.BareDir, "HEAD")); os.IsNotExist(err) {
+		// no template: git's sample hooks would lie in <state>, readable by everybody
+		_, err := self.git.Run(ctx, "", "init", "--bare", "--quiet", "--object-format=sha1", "--template=",
+			"--shared="+evsLocalSharedRepository, mount.BareDir)
+		if err != nil {
+			return err
+		}
+	}
+	if err := mount.hardenGit(ctx); err != nil {
+		return err
+	}
+	procReceiveRefs := [][]string{
+		{"config", "--replace-all", "receive.procReceiveRefs", "refs/heads"},
+		{"config", "--add", "receive.procReceiveRefs", "refs/tags"},
+	}
+	// left alone where they stand: a tag pushed between the two would be git's own to take, and never reach evs
+	if set, err := self.git.Run(ctx, mount.BareDir, "config", "--get-all", "receive.procReceiveRefs"); err == nil && string(set) == "refs/heads\nrefs/tags\n" {
+		procReceiveRefs = nil
+	}
+	for _, setting := range append(procReceiveRefs, [][]string{
+		{"config", "receive.advertiseAtomic", "false"},
+		{"config", "core.sharedRepository", evsLocalSharedRepository},
+		{"config", "--replace-all", "transfer.hideRefs", evsLocalDaemonRefPrefix},
+		{"config", "gc.auto", "0"},
+		{"config", "receive.autogc", "false"},
+		{"config", "transfer.fsckObjects", "false"},
+		{"config", "receive.denyNonFastForwards", "false"},
+		{"config", "receive.denyDeletes", "false"},
+		{"config", "core.logAllRefUpdates", "false"},
+		// evs's main is the repo's default branch, which a clone checks out
+		{"symbolic-ref", "HEAD", evsGitBranchPrefix + string(EvsMainRefName)},
+	}...) {
+		if _, err := self.git.Run(ctx, mount.BareDir, setting...); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(mount.BareDir, filepath.FromSlash(evsLocalDaemonRefPrefix)), 0o700); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	hookCommand := self.hookCommand
+	self.stateLock.Unlock()
+	if err := mount.writeHooks(hookCommand); err != nil {
+		return err
+	}
+	// last: what holdsMount reads the rest by
+	_, err := self.git.Run(ctx, mount.BareDir, "config", "core.hooksPath", mount.HooksDir)
+	return err
 }
 
 // Mounts repoId: its bare repository created SHA-1 and configured, or reopened; the working clone's committer set
@@ -449,13 +615,28 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	if args.Dir != "" && !filepath.IsAbs(args.Dir) {
 		return nil, fmt.Errorf("%w: a mount by a relative path", errInvalidSettings)
 	}
+	// a repo whose kind is not known yet is mounted and filled with nothing: each read asks again
+	if err := self.client.Repo(repoId).checkMailboxGit(); errors.Is(err, ErrEvsMailboxGit) {
+		return nil, err
+	}
+	if err := self.client.Repo(repoId).admitContent(ctx, evsContentWhole, ""); err != nil {
+		return nil, err
+	}
 	identity := self.client.args.Identity()
 	label := args.AgentLabel
 	if label == "" {
 		label = identity.SidecarId.String()
 	}
-	record := &evsMountRecord{Dir: args.Dir, AgentLabel: label}
-	if held, ok := self.Get(repoId); ok && 0 < len(held.httpSecret) {
+	dir, others, err := self.dirWithLock(repoId, args)
+	if err != nil {
+		return nil, err
+	}
+	record := &evsMountRecord{Dir: dir, AgentLabel: label, Person: args.Person}
+	held, ok := self.Get(repoId)
+	if ok && held.person {
+		record.Person = true
+	}
+	if ok && 0 < len(held.httpSecret) {
 		record.HttpSecret = held.httpSecret
 	} else {
 		record.HttpSecret = make([]byte, evsLocalHttpSecretByteCount)
@@ -466,8 +647,12 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	if err != nil {
 		return nil, err
 	}
-	// MkdirAll makes the tree's missing parents 0700 too
-	if err := os.MkdirAll(mount.HooksDir, 0o700); err != nil {
+	standing := mount
+	if held, ok := self.Get(repoId); ok {
+		standing = held
+	}
+	stands, err := standing.holdsMount()
+	if err != nil {
 		return nil, err
 	}
 	if _, ok := self.Get(repoId); !ok {
@@ -476,50 +661,13 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 			return nil, err
 		}
 	}
-	if _, err := os.Stat(filepath.Join(mount.BareDir, "HEAD")); os.IsNotExist(err) {
-		// no template: git's sample hooks would lie in <state>, readable by everybody
-		_, err := self.git.Run(ctx, "", "init", "--bare", "--quiet", "--object-format=sha1", "--template=",
-			"--shared="+evsLocalSharedRepository, mount.BareDir)
-		if err != nil {
-			return nil, err
-		}
+	if stands {
+		// it takes today's settings and hooks
+		err = self.makeBare(ctx, mount)
+	} else {
+		err = standing.sync.stand(ctx)
 	}
-	if err := mount.hardenGit(ctx); err != nil {
-		return nil, err
-	}
-	procReceiveRefs := [][]string{
-		{"config", "--replace-all", "receive.procReceiveRefs", "refs/heads"},
-		{"config", "--add", "receive.procReceiveRefs", "refs/tags"},
-	}
-	// left alone where they stand: a tag pushed between the two would be git's own to take, and never reach evs
-	if set, err := self.git.Run(ctx, mount.BareDir, "config", "--get-all", "receive.procReceiveRefs"); err == nil && string(set) == "refs/heads\nrefs/tags\n" {
-		procReceiveRefs = nil
-	}
-	for _, setting := range append(procReceiveRefs, [][]string{
-		{"config", "receive.advertiseAtomic", "false"},
-		{"config", "core.hooksPath", mount.HooksDir},
-		{"config", "core.sharedRepository", evsLocalSharedRepository},
-		{"config", "--replace-all", "transfer.hideRefs", evsLocalDaemonRefPrefix},
-		{"config", "gc.auto", "0"},
-		{"config", "receive.autogc", "false"},
-		{"config", "transfer.fsckObjects", "false"},
-		{"config", "receive.denyNonFastForwards", "false"},
-		{"config", "receive.denyDeletes", "false"},
-		{"config", "core.logAllRefUpdates", "false"},
-		// evs's main is the repo's default branch, which a clone checks out
-		{"symbolic-ref", "HEAD", evsGitBranchPrefix + string(EvsMainRefName)},
-	}...) {
-		if _, err := self.git.Run(ctx, mount.BareDir, setting...); err != nil {
-			return nil, err
-		}
-	}
-	if err := os.MkdirAll(filepath.Join(mount.BareDir, filepath.FromSlash(evsLocalDaemonRefPrefix)), 0o700); err != nil {
-		return nil, err
-	}
-	self.stateLock.Lock()
-	hookCommand := self.hookCommand
-	self.stateLock.Unlock()
-	if err := mount.writeHooks(hookCommand); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	if args.Dir != "" {
@@ -548,19 +696,15 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 			}
 		}
 	}
-	data, err := json.Marshal(record)
-	if err != nil {
-		return nil, err
+	for _, other := range others {
+		if err := self.releaseDirWithLock(other); err != nil {
+			return nil, err
+		}
+		if args.Released != nil {
+			args.Released(other.RepoId)
+		}
 	}
-	writer, err := self.client.args.Store.Create(evsMountDirectory + repoId.String())
-	if err != nil {
-		return nil, err
-	}
-	defer writer.Close()
-	if _, err := writer.Write(data); err != nil {
-		return nil, err
-	}
-	if err := writer.Commit(); err != nil {
+	if err := self.keepRecord(repoId, record); err != nil {
 		return nil, err
 	}
 	if held, ok := self.Get(repoId); ok {
@@ -573,6 +717,11 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	defer self.stateLock.Unlock()
 	self.repoIdMounts[repoId] = mount
 	return mount, nil
+}
+
+// Whether git's http and ssh listeners serve this mount: its person mounted it for a directory.
+func (self *EvsLocalRepo) Served() bool {
+	return self.Dir != "" && self.person
 }
 
 // Every mount, by repo id.

@@ -305,7 +305,7 @@ func TestGateM9ReadsS6AndS10PartByPart(t *testing.T) {
 			items = append(items, row)
 		}
 	}
-	if len(items) != 2*4*3 {
+	if len(items) != (4+5)*3 {
 		t.Errorf("M9 reads %d scenario parts", len(items))
 	}
 	byName := map[string]*GateRow{}
@@ -414,7 +414,7 @@ func TestGateM9ItemsSayWhatTheWorldOwes(t *testing.T) {
 	if !slices.EqualFunc(scripted.Tests, []*GateTest{gateFs31PlainTests, gateFs31EngineTests, gateFs31T3Tests}, func(a *GateTest, b *GateTest) bool { return a == b }) {
 		t.Errorf("FS-31's scripted MXs run %s, not the row's own entries, which the tool runs once", gateTestsStringForTest(scripted.Tests))
 	}
-	if names := gateRowNamesForTest(find("the bytes M9's exit freezes reproduce")); !slices.Equal(names, []string{"TestSpecVectorsReproduce", "TestSpecVectorsCoverEveryShape", "TestSpecPi1ProofVectorVerifies"}) {
+	if names := gateRowNamesForTest(find("the bytes M9's exit freezes reproduce")); !slices.Equal(names, []string{"TestSpecVectorsReproduce", "TestSpecVectorsCoverEveryCircuit"}) {
 		t.Errorf("the vectors' item runs %v", names)
 	}
 	s6 := gateRowNamesForTest(find("S6, send mail, as its owners' tests run it"))

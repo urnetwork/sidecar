@@ -94,7 +94,7 @@ func TestSearchEngineShowsOwnPushesAndCountsTheRest(t *testing.T) {
 	if !slices.Equal(testHitPaths(hits), []string{"notes/plan.md"}) || hits[0].Version != 2 || progress.Uncovered != 1 {
 		t.Fatalf("the own push: %v, %d not yet searchable", testHitPaths(hits), progress.Uncovered)
 	}
-	if rows := searchToolCoverageOf(&progress); len(rows) != 1 || rows[0].Uncovered != 1 {
+	if rows := searchToolCoverageOf(&progress); len(rows) != 1 || testUncoveredOf(rows[0]) != 1 {
 		t.Fatalf("the tool's coverage hides the change it cannot search: %+v", rows)
 	}
 	if hits, _ := world.all(t, &SearchRequest{Text: "rollout"}); !slices.Equal(testHitPaths(hits), []string{"notes/other.md"}) {
@@ -224,7 +224,6 @@ func TestEvsHintReachesSearch(t *testing.T) {
 // at, and hands over nothing for a push left unindexed.
 func TestIndexWriterHandsACommittedPushToSearch(t *testing.T) {
 	writer := newEvsTestWriter(t)
-	writer.test.client.SetFormat2Source(func() bool { return true })
 	committed := []*searchLocalWrite{}
 	index := testIndexWriterOn(t, writer, testNewIndexRef())
 	index.args.committed = func(write *searchLocalWrite) { committed = append(committed, write) }
@@ -236,10 +235,11 @@ func TestIndexWriterHandsACommittedPushToSearch(t *testing.T) {
 	if len(committed) != 1 || committed[0].version != 9 || committed[0].refId != plan.RefId || committed[0].signedTimeMs != plan.SignedTimeMs || len(committed[0].pending) != 1 {
 		t.Fatalf("handed over %+v", committed)
 	}
-	writer.test.client.SetFormat2Source(func() bool { return false })
+	writer.test.client.settings.MaxFormat = EvsRepoFormat1
 	if plan := writer.plan(t, false, &EvsPathWrite{Path: "notes/ferry.txt", Content: bytes.NewReader([]byte("the ferry leaves at noon\n"))}); len(plan.committed) != 0 {
 		t.Fatal("a push left unindexed is handed to search")
 	}
+	writer.test.client.settings.MaxFormat = EvsRepoFormat2
 
 	// the sender's half: what a hook adds to a plan runs once, with the version the push took
 	versions := []uint64{}

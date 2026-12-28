@@ -45,7 +45,7 @@ type DeviceClockSkewSource interface {
 	DeviceClockSkew() DeviceClockSkew
 }
 
-// The installed measure, as the pointer below swaps it.
+// Holds the source of the clock's skew, the installed measure, so that it can be swapped at once.
 type deviceClockSkewSourceHolder struct {
 	source DeviceClockSkewSource
 }

@@ -3,7 +3,7 @@
 // project installs through the command's dispatch, terminal consent and the sealed writer; a harness not in this
 // release refused; and the command's earlier names, with ur uninstall's, unknown commands that write nothing.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -639,21 +639,26 @@ func TestGeminiUnreleased(t *testing.T) {
 	}
 }
 
-// A ur whose install writes under home and state, as /opt/ur/bin/ur, its output and the terminal's one log.
+// A ur whose install writes under home and state, as /opt/ur/bin/ur, its output and the terminal's one log, with model
+// calls off: what the exporter adds is newTestTelemetryInstallCli's.
 func newTestInstallHarnessCli(t *testing.T, home string, state string, answers ...string) (*urCli, *testTty) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the install names POSIX paths")
 	}
-	executable, homeDirectory := urHarnessExecutable, urHarnessHome
+	executable, homeDirectory, environment := urHarnessExecutable, urHarnessHome, urExporterEnvironment
 	t.Cleanup(func() {
-		urHarnessExecutable, urHarnessHome = executable, homeDirectory
+		urHarnessExecutable, urHarnessHome, urExporterEnvironment = executable, homeDirectory, environment
 	})
+	urExporterEnvironment = func() map[string]string { return nil }
 	urHarnessExecutable = func() (string, error) { return "/opt/ur/bin/ur", nil }
 	urHarnessHome = func() (string, error) { return home, nil }
 	cli, _, _ := newTestUrCli(filepath.Join(shortTestDirectory(t), "none"))
 	tty := &testTty{lines: answers}
 	cli.openTty = func() (urTty, error) { return tty, nil }
+	ingest := *cli.ingest
+	ingest.ModelCalls = false
+	cli.ingest = &ingest
 	// the output and the question in one log, so their order shows
 	cli.stdout = tty
 	cli.stateDirectory = func(instance string) (string, error) { return state, nil }
@@ -1166,6 +1171,54 @@ func TestInstallHarnessTelemetryOnlyWhereItCan(t *testing.T) {
 	}
 	if _, err := os.Stat(mcp.HarnessTelemetryPath(state)); !os.IsNotExist(err) {
 		t.Errorf("model calls off, yet a pair: %v", err)
+	}
+}
+
+// A person's own telemetry stays, whether Claude Code's settings or the terminal's environment name it: the install
+// writes everything else, draws no pair and says so. What an earlier install of ur wrote is no one's own.
+func TestInstallHarnessKeepsThePersonsOwnTelemetry(t *testing.T) {
+	none := filepath.Join(shortTestDirectory(t), "none")
+	const theirs = `{"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_EXPORTER_OTLP_ENDPOINT": "https://collector.example.com", "KEPT": "1"}}`
+	for name, environment := range map[string]map[string]string{
+		"the settings":    nil,
+		"the environment": {"OTEL_EXPORTER_OTLP_ENDPOINT": "https://collector.example.com"},
+	} {
+		home, state := t.TempDir(), t.TempDir()
+		path := filepath.Join(home, ".claude", "settings.json")
+		if environment == nil {
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(theirs), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cli, tty := newTestTelemetryInstallCli(t, home, state, none, 41235, "y")
+		urExporterEnvironment = func() map[string]string { return environment }
+		if code := cli.main(context.Background(), []string{"ur", "install", "claude"}); code != urExitOk {
+			t.Fatalf("%s: exit %d:\n%s", name, code, tty.written.String())
+		}
+		settings, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(settings), "127.0.0.1") || !strings.Contains(string(settings), "hook claude") ||
+			(environment == nil && !strings.Contains(string(settings), "https://collector.example.com")) {
+			t.Errorf("%s: the installed settings:\n%s", name, settings)
+		}
+		if _, err := os.Stat(mcp.HarnessTelemetryPath(state)); !os.IsNotExist(err) {
+			t.Errorf("%s: a pair was drawn: %v", name, err)
+		}
+		if !strings.Contains(tty.written.String(), mcp.HarnessTelemetryOwnNote) {
+			t.Errorf("%s: the install doesn't say that model calls aren't recorded:\n%s", name, tty.written.String())
+		}
+	}
+	pair := mcp.NewHarnessTelemetry(41235, bytes.Repeat([]byte{7}, 32))
+	if mcp.HarnessExporterOwn(map[string]string{
+		"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_LOGS_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_ENDPOINT": pair.Endpoint(),
+		"OTEL_EXPORTER_OTLP_HEADERS": "Authorization=" + pair.Authorization(),
+	}) || mcp.HarnessExporterOwn(map[string]string{"OTEL_SERVICE_NAME": "example"}) {
+		t.Error("an install's own settings, or no exporter's, read as the person's")
 	}
 }
 

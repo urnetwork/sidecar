@@ -16,11 +16,20 @@ import (
 	"unicode/utf8"
 )
 
+// Why a file can only be read. The apps show these words as they are.
+const (
+	fileTooLargeReason    = "Too large to edit here"
+	fileNotEditableReason = "Can't be edited here"
+	fileNotUtf8Reason     = "Not UTF-8: can't be edited here"
+)
+
 // One policy for cards, edits, saves and draft recovery.
 type FileEditorSettings struct {
+	// What is known of files that aren't text, nil for nothing: every file is text then.
+	Documents FileDocuments
 	// Largest editable utf-8 file, including its byte order mark. Default 4 MiB.
 	EditByteCount int
-	// Maximum serialized draft, including two base64 versions and metadata.
+	// Maximum serialized draft, including two base64 versions and metadata. Default 48 MiB.
 	DraftByteCount int
 	// Largest file shown read-only. Default 16 MiB.
 	ReadByteCount int
@@ -62,7 +71,7 @@ type FileEditorSettings struct {
 
 // The limits set by §39.14 to §39.17.
 func DefaultFileEditorSettings() *FileEditorSettings {
-	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 12 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, CardLeadTierCount: 2, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024, NoticeFileCount: 4096, NoticeSyncTimeout: 2 * time.Second, NoticeVersionCount: 16, NoticeWaitingSaveCount: 256, OpenInByteCount: 64}
+	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 48 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, CardLeadTierCount: 2, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024, NoticeFileCount: 4096, NoticeSyncTimeout: 2 * time.Second, NoticeVersionCount: 16, NoticeWaitingSaveCount: 256, OpenInByteCount: 64}
 }
 
 // Only editable, valid utf-8 can be written back.
@@ -86,7 +95,7 @@ type fileEditorText struct {
 func fileEditorDecode(content []byte, settings *FileEditorSettings) *fileEditorText {
 	out := &fileEditorText{limit: settings.EditByteCount, newline: "\n"}
 	if len(content) > settings.ReadByteCount {
-		out.reason = "Can't be edited here yet"
+		out.reason = fileTooLargeReason
 		return out
 	}
 	if len(content) > settings.EditByteCount {
@@ -103,7 +112,7 @@ func fileEditorDecode(content []byte, settings *FileEditorSettings) *fileEditorT
 		content = content[3:]
 	}
 	if order != nil {
-		out.reason, out.foreign = "Not UTF-8: can't be edited here yet", true
+		out.reason, out.foreign = fileNotUtf8Reason, true
 		content = content[2:]
 		if len(content)%2 != 0 {
 			return out
@@ -115,10 +124,10 @@ func fileEditorDecode(content []byte, settings *FileEditorSettings) *fileEditorT
 		content = []byte(string(utf16.Decode(units)))
 	}
 	if bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {
-		out.reason, out.foreign = "Not UTF-8: can't be edited here yet", true
+		out.reason, out.foreign = fileNotUtf8Reason, true
 		// a kind known by its signature is no text in some other encoding
 		if kind, _, _ := strings.Cut(http.DetectContentType(content), ";"); !strings.HasPrefix(kind, "text/") && kind != "application/octet-stream" {
-			out.kind, out.reason = kind, "Can't be edited here yet"
+			out.kind, out.reason = kind, fileNotEditableReason
 		}
 		return out
 	}

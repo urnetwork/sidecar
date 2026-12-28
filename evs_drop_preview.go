@@ -5,8 +5,9 @@
 // evs_drop_preview and §18.5's SidecarEvs call, and `ur history drops`.
 //
 //	paths      each named path a lineage (evs_drop_lineage.go); --recursive adds every file below a directory, each a
-//	           lineage, from verified listings; --follow, rename ancestors through file_id, is not built and is
-//	           refused, failing closed; one command's lineages ride one DROP while they fit its bounds, and past them
+//	           lineage, from verified listings; --follow adds the paths each file had before, through file_id
+//	           (evs_drop_follow.go), and says what it leaves out; one command's lineages ride one DROP while they fit
+//	           its bounds, and past them
 //	           the command cuts them into batches at lineage boundaries, each its own dry run and DROP push
 //	           (evsDropBatches; EVS2-M10-21), confirmed once as one command
 //	keep       a completed dry run is kept on the client for DropHistory to name by its first batch's preview id
@@ -19,6 +20,12 @@
 //	           run the store ended without an answer, as under an unsure clock, with ErrEvsDropPreviewFailed. Its
 //	           map_parts are copied into the lineage, the one field taken from evs, on which only the job's own read
 //	           cost rests. It reports versions, freed, shared, inline, packed and young bytes
+//	stays      what the drop does not take, said before the person agrees (Stays): content held inline lies in its
+//	           push's record, which a drop leaves in the store, sealed and unserved, no clean-up being scheduled (owner
+//	           decision 247); a device that keeps full copies has it until its next sync after the drop is done
+//	           (evs_mirror_format2.go), said where a designation this device reads names one for the repo, and in
+//	           general words where it cannot read them (FullCopies); and a device away from the store has not met the
+//	           drop, so it opens what its cache holds
 //	quota      a preview is an admin's act but no drop, so MCP may call it (D-MCP-32), within the network's
 //	           evs_drop_previews_per_day, which evs counts
 //	Drops      GET .../drops: each drop's status, with the names of the paths this device knows that its lineages
@@ -28,8 +35,8 @@
 //	           verified on its own (dropStatement); the statement must be the table's DROP, and its body a drop of
 //	           the table's drop id. Else the body comes from the bodies this device checked and keeps
 //	           (evs_drop_state.go); a drop whose body this device cannot read is listed with no names. Each state evs
-//	           reports raises history_drop once (EVS2-M10-22): pending, cancelled, executing, done (a held or
-//	           observed drop reads done) and refused. A drop or cancel this device committed is listed at once,
+//	           reports raises history_drop once (EVS2-M10-22): pending, cancelled, executing (an observed drop
+//	           too, which is checked and not deleted yet), done (a held drop too) and refused. A drop or cancel this device committed is listed at once,
 //	           before the table has it (evs_drop_word.go)
 //
 // On every leg but ios_extension. Safe for concurrent use.
@@ -44,6 +51,8 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -59,7 +68,10 @@ type EvsDropPreviewArgs struct {
 	Paths []string
 	// Every file below each directory named, each a lineage.
 	Recursive bool
-	// Rename ancestors through file_id: not built, refused.
+	// The directory the person named, where Paths are the files below it that they were shown: what EvsDropConfirmText
+	// then asks them to type. Each path must be below it. Not with Recursive.
+	Under string
+	// The paths each file had before too, by its file_id (evs_drop_follow.go).
 	Follow bool
 	// Dry runs evs already holds, each batch's preview id in order: the lineages are walked again and evs read for
 	// the results, nothing filed (`ur history drop --resume`). Their count must be the batches' the walk makes.
@@ -81,6 +93,8 @@ type EvsDropPreviewBatch struct {
 	InlineBytes  uint64
 	PackedBytes  uint64
 	YoungBytes   uint64
+	// the changes of this device that go with it, as they stood at the dry run (evs_queue_drop.go): none is added later
+	unsent []*evsQueueDropChange
 	// the push that dropped it, once one committed (evs_drop_push.go)
 	committed *EvsDropPushResult
 }
@@ -92,6 +106,12 @@ type EvsDropPreview struct {
 	// The ref, and the paths the dry run was asked for as the person named them (EvsDropConfirmText).
 	RefName    []byte
 	NamedPaths []string
+	// Each name is a directory, whose files below it are the lineages.
+	NamedFolder bool
+	// The paths each file had before were asked for: those found are among Lineages, by their LaterPath, and those that
+	// are not in the drop, or may be missing from it, are here.
+	Follow  bool
+	LeftOut []*EvsDropLeftOut
 	// Every batch's lineages in order, and the batches, one DROP push each.
 	Lineages []*EvsDropLineage
 	Batches  []*EvsDropPreviewBatch
@@ -102,7 +122,110 @@ type EvsDropPreview struct {
 	InlineBytes  uint64
 	PackedBytes  uint64
 	YoungBytes   uint64
-	repoId       Id
+	// Until when a device that keeps full copies of the network's repos has the content, for a person before they agree:
+	// one of EvsDropFullCopies and EvsDropFullCopiesUnread, or "" where no designation names such a device for the repo.
+	FullCopies string
+	// How many changes that this device made to the deleted files among them, and never stored, go too once the drop is
+	// carried out (evs_queue_drop.go): nobody else has them. It counts the batches' own lists, which are what goes.
+	UnsentCount int
+	repoId      Id
+}
+
+// What a dry run says that a drop leaves.
+const (
+	// Listed content held inline, a checkpoint whose key block and record pad to at most EvsInlineMaxByteCount: a file
+	// of up to 16,136 bytes. The drop's own answer says this much again.
+	EvsDropSmallFilesStay = "Small files (up to about 16 KB) aren't deleted. They stay encrypted in storage, but can't be opened from there."
+	// The same before the person agrees, with what to do for a secret, the reason most drops are made.
+	EvsDropSmallFiles = EvsDropSmallFilesStay + " If one held a password or a key, change it."
+	// Every drop's: a device that has not met it serves its cache.
+	EvsDropOfflineDevices = "A device that is offline can still open old versions it opened before."
+	// Every drop's too: no restore point records which version its copy is of, so an executed drop finds none to remove
+	// (mcp/restore_drop.go).
+	EvsDropRestorePoints = "Copies this device made for undoing an agent's changes stay on it too."
+	// a designation names a device for the repo
+	EvsDropFullCopies = "Your full copies still have this content until they catch up."
+	// this device cannot read which devices are set to
+	EvsDropFullCopiesUnread = "If one of your devices keeps full copies, it still has this content until it catches up."
+)
+
+// What the drop leaves, a sentence each, for a person before they agree.
+func (self *EvsDropPreview) Stays() []string {
+	sentences := []string{}
+	if 0 < self.InlineBytes {
+		sentences = append(sentences, EvsDropSmallFiles)
+	}
+	if self.FullCopies != "" {
+		sentences = append(sentences, self.FullCopies)
+	}
+	for _, left := range self.LeftOut {
+		if left.Path == "" {
+			sentences = append(sentences, fmt.Sprintf("%s: %s.", left.LaterPath, left.Reason))
+		} else {
+			sentences = append(sentences, fmt.Sprintf("%s, an earlier path of %s: %s.", left.Path, left.LaterPath, left.Reason))
+		}
+	}
+	if self.Follow {
+		sentences = append(sentences, EvsDropFollowMoved)
+	}
+	return append(sentences, EvsDropOfflineDevices, EvsDropRestorePoints)
+}
+
+// Which of the two holds for repoId at view, services opening the designations.
+func evsDropFullCopiesOf(view GkmAuthView, repoId Id, services EvsMirrorServicesFunction) string {
+	state, ok := view.(*ConfigState)
+	if !ok || state == nil {
+		return EvsDropFullCopiesUnread
+	}
+	if _, err := state.Acl(); err != nil {
+		// Indexers answers none for such a state
+		return EvsDropFullCopiesUnread
+	}
+	unread := false
+	for _, indexer := range state.Indexers() {
+		if !slices.Contains(evsMirrorIndexerRepos(state, indexer), repoId) {
+			continue
+		}
+		if evsMirrorDesignated(indexer, services) {
+			return EvsDropFullCopies
+		}
+		if services == nil {
+			unread = true
+		} else if _, opened := services(indexer); !opened {
+			unread = true
+		}
+	}
+	if unread {
+		return EvsDropFullCopiesUnread
+	}
+	return ""
+}
+
+// evsDropFullCopiesOf at the client's newest verified state, the designations opened with the config repo's keys, each
+// ask bounded by RequestTimeout.
+func (self *EvsRepo) dropFullCopies(ctx context.Context) string {
+	args := self.client.args
+	if args.Config == nil {
+		return EvsDropFullCopiesUnread
+	}
+	view := args.Config()
+	state, ok := view.(*ConfigState)
+	if !ok || state == nil || args.Gkm == nil {
+		return evsDropFullCopiesOf(view, self.repoId, nil)
+	}
+	configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
+	if err != nil {
+		return evsDropFullCopiesOf(view, self.repoId, nil)
+	}
+	return evsDropFullCopiesOf(view, self.repoId, ConfigIndexerServicesOpener(func(generation uint64) *EvsRepoKey {
+		keyCtx, cancel := context.WithTimeout(ctx, self.client.settings.RequestTimeout)
+		defer cancel()
+		key, err := args.Gkm.RepoKey(keyCtx, configRepoId, generation)
+		if err != nil {
+			return nil
+		}
+		return key
+	}))
 }
 
 // lineages, in body order, cut into DROP pushes at lineage boundaries, each within one DROP's bounds: at most
@@ -142,8 +265,20 @@ func evsDropBatches(format *EvsFormatSettings, lineages []*EvsDropLineage) [][]*
 
 // The dry run of a drop of args' paths: see the file header.
 func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPreviewArgs) (*EvsDropPreview, error) {
-	if args.Follow {
-		return nil, fmt.Errorf("%w: --follow is not built", ErrEvsDropPath)
+	named := slices.Clone(args.Paths)
+	if args.Under != "" {
+		if len(args.Paths) == 0 || args.Recursive {
+			return nil, fmt.Errorf("%w: a directory with no files named below it", ErrEvsDropPath)
+		}
+		named = []string{args.Under}
+	}
+	for _, path := range args.Paths {
+		if args.Under != "" && !strings.HasPrefix(path, args.Under+"/") {
+			return nil, fmt.Errorf("%w: a file that is not below the directory named", ErrEvsDropPath)
+		}
+		if err := self.admitContent(ctx, evsContentName, path); err != nil {
+			return nil, err
+		}
 	}
 	refName := args.RefName
 	if refName == nil {
@@ -157,7 +292,7 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 	if err != nil {
 		return nil, err
 	}
-	preview := &EvsDropPreview{RefName: refName, NamedPaths: slices.Clone(args.Paths), repoId: self.repoId}
+	preview := &EvsDropPreview{RefName: refName, NamedPaths: named, NamedFolder: args.Recursive || args.Under != "", Follow: args.Follow, repoId: self.repoId}
 	kept := false
 	defer func() {
 		// a dry run no drop can name takes its lists on disk with it
@@ -173,6 +308,15 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 			return nil, err
 		}
 		preview.Lineages = append(preview.Lineages, lineage)
+	}
+	if args.Follow {
+		found, leftOut, err := self.dropFollow(ctx, refName, refId, preview.Lineages, budget)
+		if err != nil {
+			return nil, err
+		}
+		preview.Lineages, preview.LeftOut = append(preview.Lineages, found...), leftOut
+	}
+	for _, lineage := range preview.Lineages {
 		preview.VersionCount += uint64(lineage.DropPath.GetCount())
 	}
 	// the lineages sorted as a DROP's body holds them: by their newest token path's bytes
@@ -200,6 +344,13 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 		preview.YoungBytes += batch.YoungBytes
 	}
 	preview.PreviewId = preview.Batches[0].PreviewId
+	preview.FullCopies = self.dropFullCopies(ctx)
+	for _, batch := range preview.Batches {
+		if batch.unsent, err = self.client.writeQueue().changesOfBatch(self, refName, batch); err != nil {
+			return nil, err
+		}
+		preview.UnsentCount += len(batch.unsent)
+	}
 	if !args.Detach {
 		self.client.keepDropPreview(preview)
 		kept = true
@@ -394,6 +545,19 @@ type EvsDrop struct {
 	Paths  []string
 }
 
+// Why a drop past its time has not ended, for a person; "" for a drop with nothing to explain. One that is checked waits
+// for the server to delete again (§19.11's format2.drop: observe). Of a pending one evs came to the DROP late, and what
+// it keeps does not show whether the drop already ran, so it deletes nothing until it does.
+func (self *EvsDrop) WaitText() string {
+	if self.Status.GetState() == protocol.EvsDropState_EVS_DROP_OBSERVED {
+		return "checked, not deleted yet: the server deletes nothing for now, and this goes on when it does"
+	}
+	if self.Status.GetState() == protocol.EvsDropState_EVS_DROP_PENDING && self.Status.GetReason() == protocol.EvsDropRefusal_EVS_DROP_REFUSAL_UNPROVEN {
+		return "it waits: the server can't tell whether this drop already ran, so it deletes nothing for now"
+	}
+	return ""
+}
+
 // What Drops is asked.
 type EvsDropsArgs struct {
 	// The ref whose drops are named; nil is main.
@@ -402,8 +566,17 @@ type EvsDropsArgs struct {
 	KnownPaths []string
 }
 
-// evs's table of the repo's drops, as it stands.
-func (self *EvsRepo) dropStatuses(ctx context.Context) ([]*protocol.EvsDropStatus, error) {
+// evs's answer on a repo's drops.
+type evsDropTable struct {
+	// Those of the last 30 days oldest first, and, by its id and state alone, each one cancelled or refused for the
+	// repo's life.
+	statuses []*protocol.EvsDropStatus
+	// evs's clock as it answered, by the answer's Date; zero where it gave none.
+	at time.Time
+}
+
+// Asks evs for the repo's drops, with its clock as it answers. A body that does not parse is ErrEvsReplyInvalid.
+func (self *EvsRepo) dropTable(ctx context.Context) (*evsDropTable, error) {
 	call := &evsCall{
 		route:  "GET /evs/v1/repos/{repo_id}/drops",
 		method: http.MethodGet,
@@ -412,16 +585,41 @@ func (self *EvsRepo) dropStatuses(ctx context.Context) ([]*protocol.EvsDropStatu
 		role:   evsScopeRead,
 		retry:  true,
 	}
-	reply := &protocol.EvsDropsReply{}
-	if err := self.client.http.callMessage(ctx, call, reply); err != nil {
+	response, err := self.client.http.send(ctx, call)
+	if err != nil {
 		return nil, err
 	}
-	return reply.GetDrops(), nil
+	defer response.Body.Close()
+	body, err := readEvsResponseBody(response.Body, call.route, self.client.http.settings.ReplyMaxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	reply := &protocol.EvsDropsReply{}
+	if err := proto.Unmarshal(body, reply); err != nil {
+		return nil, fmt.Errorf("%w: %s: a body that does not parse", ErrEvsReplyInvalid, call.route)
+	}
+	table := &evsDropTable{statuses: reply.GetDrops()}
+	if at, err := http.ParseTime(response.Header.Get("Date")); err == nil {
+		table.at = at
+	}
+	return table, nil
+}
+
+// dropTable's statuses, for a reader that needs no clock of evs's.
+func (self *EvsRepo) dropStatuses(ctx context.Context) ([]*protocol.EvsDropStatus, error) {
+	table, err := self.dropTable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return table.statuses, nil
 }
 
 // The repo's drops: see the file header.
 func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop, error) {
-	listed, err := self.dropStatuses(ctx)
+	if err := self.admitContent(ctx, evsContentName, ""); err != nil {
+		return nil, err
+	}
+	table, err := self.dropTable(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -443,7 +641,7 @@ func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop,
 		}
 		return head, headErr
 	}
-	for _, status := range self.withDropWords(listed) {
+	for _, status := range self.withDropWords(table.statuses) {
 		drop := &EvsDrop{Status: status}
 		drops = append(drops, drop)
 		if bytes.Equal(status.GetRefId(), refId.Bytes()) && 0 < len(args.KnownPaths) {
@@ -580,27 +778,40 @@ func (self *EvsRepo) dropStatement(ctx context.Context, head *EvsVerifiedHead, s
 
 // The DROP body a drop table's status names: the statement dropStatement finds at its version, then its push's
 // record, read by that statement's push id and version and checked against it, a push in parts read whole
-// (pushContent). The body must be a drop's, action 1, of the status's drop id, else ErrEvsDropNotPending.
+// (pushContentElided): the body has its own signed hash, so the kept head beside it, which evs withholds once a later drop
+// of the path lists it, is not needed. The body must be a drop's, action 1, of the status's drop id, else
+// ErrEvsDropNotPending.
 func (self *EvsRepo) dropBody(ctx context.Context, head *EvsVerifiedHead, status *protocol.EvsDropStatus) (*protocol.EvsDropHistory, error) {
-	statement, err := self.dropStatement(ctx, head, status)
-	if err != nil {
-		return nil, err
-	}
-	// a later drop may have taken what this push itself wrote
-	content, err := self.pushContentElided(ctx, head, statement)
+	_, content, err := self.dropContent(ctx, head, status)
 	if err != nil {
 		return nil, err
 	}
 	defer content.Close()
-	payload := content.Payload
-	if payload.Drop == nil || payload.Drop.History == nil {
-		return nil, fmt.Errorf("%w: a drop's push with no body", ErrEvsReplyInvalid)
+	return content.Payload.Drop.History, nil
+}
+
+// dropBody's statement and its push's checked record: the body, and the changes its push made, its kept heads and index
+// rewrites, whose entries may be withheld. The caller closes it.
+func (self *EvsRepo) dropContent(ctx context.Context, head *EvsVerifiedHead, status *protocol.EvsDropStatus) (*EvsVerifiedStatement, *evsPushContent, error) {
+	statement, err := self.dropStatement(ctx, head, status)
+	if err != nil {
+		return nil, nil, err
 	}
-	history := payload.Drop.History
+	// a later drop may have taken what this push itself wrote
+	content, err := self.pushContentElided(ctx, head, statement)
+	if err != nil {
+		return nil, nil, err
+	}
+	if content.Payload.Drop == nil || content.Payload.Drop.History == nil {
+		content.Close()
+		return nil, nil, fmt.Errorf("%w: a drop's push with no body", ErrEvsReplyInvalid)
+	}
+	history := content.Payload.Drop.History
 	if history.GetAction() != evsDropActionDrop || !bytes.Equal(history.GetDropId(), status.GetDropId()) {
-		return nil, fmt.Errorf("%w: the DROP at the drop's version is not the drop its entry names", ErrEvsDropNotPending)
+		content.Close()
+		return nil, nil, fmt.Errorf("%w: the DROP at the drop's version is not the drop its entry names", ErrEvsDropNotPending)
 	}
-	return history, nil
+	return statement, content, nil
 }
 
 // The known paths a DROP's lineages cover, at most DropNamesCount: a path whose token path in a lineage entry's epoch

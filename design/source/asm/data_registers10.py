@@ -121,7 +121,7 @@ assert D['D-BRIDGE-21'].startswith('A revocation swaps policy before'), 'BRIDGE 
 D['D-BRIDGE-21'] = "Engine order: commit, publish, close; flows register rule and policy generation before dialing and recheck before the first byte."
 # The design-defer-doc fold (2026-11-18): Q-EVS-3's prefix rules are Later (owner decision 586).
 assert Q['Q-EVS-3'][1] == "Separate repos in v0; sidecar-enforced prefix rules in v1.", 'Q-EVS-3 row moved'
-Q['Q-EVS-3'] = (Q['Q-EVS-3'][0], "Separate repos at launch; sidecar-enforced prefix rules are Later (owner decision 586).")
+Q['Q-EVS-3'] = (Q['Q-EVS-3'][0], "Sidecar-enforced prefix rules in a repo (owner decision 1593); separate repos stay the server's boundary.")
 # The dr4-late-sweep fold (2026-11-18): sockets' routes take service tokens (owner decision 588).
 assert D['D-SOCK-10'].startswith('Host the engine as server/cli/sockets with Client-class routes'), 'D-SOCK-10 row moved'
 D['D-SOCK-10'] = "Host the engine as server/cli/sockets, its routes under service tokens of audience sockets, keeping registration load off api."
@@ -195,7 +195,7 @@ assert D['D-SDK-6'].startswith('Browser sidecars phase per 18.8') and D['D-SDK-1
 D['D-SDK-6'] = ("Browser sidecars phase per 18.8: member devices, the page Worker read-only until M13a, the quick burner a "
                 "wrapped reader.")
 D['D-SDK-19'] = ("The page Worker builds `-tags sidecar_http`, no connect, its `Id` a twin; ur.io's builds `sidecar_page` "
-                 "from M13a.")
+                 "from M13a, with package sdk's view controllers.")
 assert Q['Q-CTX-2'][1].startswith("The extension's sidecar.wasm") and Q['Q-REPO-2'][1].startswith("(b) §4.6's"), 'Q rows moved'
 Q['Q-CTX-2'] = (Q['Q-CTX-2'][0], "The extension's sidecar.wasm in a page Worker, read-only until M13a, labeled as served code.")
 Q['Q-REPO-2'] = (Q['Q-REPO-2'][0], "(b) §4.6's dispositions, amended by owner decisions 85, 86 and 794 (C4 at M13a).")
@@ -286,8 +286,9 @@ D['D-ACL-28'] = ("Two islands of one network hold a restricted session: the list
                  "nothing else.")
 D['D-SOCK-17'] = ("Holders serve `evs/store`, a plaintext name marked network or island; dials name the holder, which admits "
                   "by its own log.")
-D['D-SOCK-18'] = ("From M13a ur.io's page Worker dials `evs/store` over C4 to reach its Community network store; other browser "
-                  "dials stay Later.")
+D['D-SOCK-18'] = ("From M13a ur.io's page Worker dials `evs/store` over C4 to reach its Community network store, and "
+                  "`ur/smtpedge` for the mail it sends; other browser dials stay Later. It receives mail while its page is "
+                  "open and no other device of a hosted network does (owner decisions 1150 and 1440).")
 D['D-SOCK-19'] = ("On Community `ValidateListen` counts live `tls/` registrations per (host, port) against `tls_endpoints`; "
                   "edge Finds pass any live registration.")
 D['D-KEYS-28'] = ("Community gkm objects live in local stores, holders serving gkm's routes by socket identity; islands key "
@@ -498,7 +499,7 @@ D['D-BRIDGE-29'] = ("Community addresses derive from ids within the network's bl
 D['D-BRIDGE-30'] = ("SHA-256 derives the block and addresses; claims checked; meets settled by the greater id moving; no "
                     "block cycling; downgrades re-derive.")
 D['D-SDK-40'] = ("`Storage().Pairings()`: candidates, start, confirm, unpair, list; apps pair while open, browsers never; "
-                 "Pro, Team and network stores refuse.")
+                 "hosted and network stores refuse.")
 D['D-SDK-41'] = ("`SidecarMail` on Community: remote mail when paired, `MAIL_ON_RECEIVER` when not; `GetMailPlace` says "
                  "which; acts never queue offline.")
 D['D-PHASE-15'] = ("Pairing bits reserved at M2; listeners list and pairing at M5; remote mail M7; app pairing M8; paired "
@@ -746,3 +747,55 @@ D['D-EVS-83'] = ("Another Owner's device takes over a lost device's store move a
 assert 'D-CORE-29' not in D
 D['D-CORE-29'] = ("The refusal of a removed device's credential carries the one signed entry that removed it, which "
                   "the device verifies itself.")
+
+# One limit, of connected devices (the owner, 2026-12-27).
+for _q in ('Q-CORE-2', 'Q-QUOTA-4'):
+    Q[_q] = (Q[_q][0], Q[_q][1] + ' *Changed by owner decision 1515: each is a device and counts like any other.*')
+
+# Key deliveries alone, MLS out of the design (owner decision 1598, 2026-12-27).
+for _i in ('D-KEYS-3', 'D-KEYS-4', 'D-KEYS-12', 'D-KEYS-14', 'D-KEYS-18', 'D-KEYS-21'):
+    WITHDRAWN_D[_i] = 'owner decision 1598'
+    D[_i] = 'It described MLS (owner decision 1598).'
+D['D-KEYS-18'] = "It described MLS (owner decision 1598); D-KEYS-27 holds a creation's order of writes."
+D.update({
+    'D-REPO-2': "Root: client code; engines in `<svc>service`; forwarding's packet side in `device/`; test peers in `mlsinterop/`; "
+                'nested cli/, smtpproof/.',
+    'D-PROTO-17': 'HeadCheck compares auth pins, generations, ref heads and vetoes, reconciles, and counts only same-pin peers '
+                  'as witnesses.',
+    'D-TEAM-18': "Every admitted sidecar reads config and directory by wraps, uncapped; an admission's signer delivers, a "
+                 "revocation's rotates.",
+    'D-TEAM-24': '`SidecarAdmit.capabilities.read_only` limits a device to reading, sign-out, its own ReaderKeys, receipts and '
+                 'HeadCheck; never one of k.',
+    'D-ACL-17': 'Every reader of a repo, member device or agent, reads through per-generation wraps, without rank or cap.',
+    'D-KEYS-1': 'Every group key goes by KeyDelivery wraps alone, under §10.5\'s hierarchy (owner decisions 610, 1598).',
+    'D-KEYS-2': 'Every reader of a repo holds per-generation wraps, with no rank, seat or cap (owner decision 1598).',
+    'D-KEYS-10': "M2 fixes the delivery wire at entry and freezes it on §22.10's evidence; the security page discloses "
+                 'unaudited cryptography.',
+    'D-KEYS-15': '`gkm/<group_id>/gen/<g>`, created If-None-Match by the rotator, alone creates a generation; none in a closed '
+                 'group.',
+    'D-KEYS-16': "KeyHolders: member devices, uncovered agents, live Delegations, recovery keys; a Delegation's key drops at "
+                 'revocation, not_after, Suspend or non-reap revocation.',
+    'D-KEYS-19': "`gkm:<group_id>` is versioned by generation; work hints go on the acting sidecars' per-client `gkm` topic.",
+    'D-KEYS-23': "The directory's readers hold per-generation wraps; an admission's signer delivers to its subject at once.",
+    'D-KEYS-26': "gkm routes take 10.6's scopes; a sidecar registers its own ReaderKey under r, rw or admin and delivers under r.",
+    'D-EVS-21': '11.13 budgets metadata writes in drive bytes and IOs; leases and push sequence live in Redis; per-network fair '
+                'share.',
+    'D-PHASE-4': "23.7's M0 items, and X-Wing's known answers, start in M0.",
+})
+# Direct connections are on (owner decisions 296, 1593).
+D['D-PROTO-10'] = "Two sidecars of one network may connect directly unless its direct_links is off; every other pair stays relayed."
+D['D-BRIDGE-5'] = "Links run Required to a fixed target with one window client, count-capped in the iOS tunnel alone, direct where allowed."
+_ONE = ' Closed by owner decision 1598: deliveries alone.'
+Q.update({
+    'Q-CORE-5': ('Is the recovery code also a member of each group?', Q['Q-CORE-5'][1]),
+    'Q-ACL-9': ('May tagged, ephemeral, CI and cloud sidecars read and write through per-generation X-Wing wraps?', Q['Q-ACL-9'][1]),
+    'Q-KEYS-1': ('[X12] Build MLS or fork it?', Q['Q-KEYS-1'][1] + _ONE),
+    'Q-KEYS-2': ('[X12] Which ciphersuite?', Q['Q-KEYS-2'][1]),
+    'Q-KEYS-3': ('[X12] At what granularity are groups formed?', Q['Q-KEYS-3'][1] + _ONE),
+    'Q-KEYS-5': ('What admission evidence must a credential carry?', Q['Q-KEYS-5'][1]),
+    'Q-KEYS-9': (Q['Q-KEYS-9'][0], 'No: every group key goes by deliveries (owner decision 1598, after 610 and 1).'),
+    'Q-KEYS-11': (Q['Q-KEYS-11'][0], '(a) 30 days, then until every device had read them; since owner decision 1598 there are none.'),
+    'Q-KEYS-14': (Q['Q-KEYS-14'][0], '(a) also the device that signed the change.' + _ONE),
+    'Q-KEYS-15': (Q['Q-KEYS-15'][0], '(b) no cap on member devices.' + _ONE),
+    'Q-KEYS-16': (Q['Q-KEYS-16'][0], '(a), owner decision 182: a group of its own.' + _ONE),
+})

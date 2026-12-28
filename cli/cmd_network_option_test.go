@@ -1,8 +1,9 @@
-package main
+package cli
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -51,7 +52,7 @@ func (self *testUrNamedTarget) adminNetwork(hello *sidecar.DaemonHello, network 
 	return &urAdminNetworkReply{NetworkId: &self.networkId, Name: network}, nil
 }
 
-func (self *testUrNamedTarget) pendingApprovals(network string) ([]*sidecar.SidecarApprovalItem, error) {
+func (self *testUrNamedTarget) pendingApprovals(ctx context.Context, network string) ([]*sidecar.SidecarApprovalItem, error) {
 	self.named("approvals", network)
 	return nil, nil
 }
@@ -60,7 +61,7 @@ func (self *testUrNamedTarget) decideApproval(ctx context.Context, network strin
 	return errors.New("no decision in this test")
 }
 
-func (self *testUrNamedTarget) approvalRevokePlan(network string, approvalId sidecar.Id) (*sidecar.DeviceRevokePlan, error) {
+func (self *testUrNamedTarget) approvalRevokePlan(ctx context.Context, network string, approvalId sidecar.Id) (*sidecar.DeviceRevokePlan, error) {
 	return nil, errors.New("no revocation in this test")
 }
 
@@ -69,32 +70,51 @@ func (self *testUrNamedTarget) planMemberRevoke(ctx context.Context, network str
 	return &sidecar.MemberRevokePlan{MemberId: memberId, Signatures: 2}, nil
 }
 
-func (self *testUrNamedTarget) signMemberRevoke(ctx context.Context, network string, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
+func (self *testUrNamedTarget) holdMemberRemoval(ctx context.Context, network string, params *urMemberRevokeParams) (*urMemberHold, error) {
+	self.named("member hold", network)
+	return &urMemberHold{statement: []byte("removes"), notAfter: time.Now().Add(time.Minute), file: func(ctx context.Context) (*sidecar.MemberRevocation, error) {
+		return self.signMemberRevoke(ctx, network, params)
+	}}, nil
+}
+
+func (self *testUrNamedTarget) signMemberAct(ctx context.Context, network string, subject *sidecar.MemberActSubject) ([]byte, error) {
+	self.named("member statement", network)
+	return []byte("signed"), nil
+}
+
+func (self *testUrNamedTarget) signMemberRevoke(ctx context.Context, network string, params *urMemberRevokeParams) (*sidecar.MemberRevocation, error) {
 	self.named("member act", network)
 	return &sidecar.MemberRevocation{ProposalId: self.proposalId}, nil
 }
 
-func (self *testUrNamedTarget) issueMemberInvite(network string, issue *sidecar.MemberInviteIssue) (string, error) {
-	self.named("member link", network)
-	return issue.Bearer + "#synthetic-fragment", nil
+func (self *testUrNamedTarget) unsignedMemberRemovals(network string, serverMemberIds []sidecar.Id) ([]sidecar.Id, error) {
+	self.named("member owed", network)
+	return nil, nil
 }
 
-func (self *testUrNamedTarget) planMemberRole(ctx context.Context, network string, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
-	self.named("role plan", network)
-	return &sidecar.MemberRolePlan{MemberId: memberId, Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, NewRole: role, Signatures: 2}, nil
-}
-
-func (self *testUrNamedTarget) changeMemberRole(ctx context.Context, network string, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error) {
-	self.named("role act", network)
-	return &sidecar.MemberRoleChange{ProposalId: self.proposalId}, nil
-}
-
-func (self *testUrNamedTarget) memberProposals(ctx context.Context, network string) ([]*sidecar.MemberProposal, error) {
-	return nil, errors.New("no proposals in this test")
-}
-
-func (self *testUrNamedTarget) cosignMemberProposal(ctx context.Context, network string, proposalId []byte, effect string) (*sidecar.MemberCosign, error) {
-	return nil, errors.New("no cosign in this test")
+// The core's own methods that an invite, a change of a role and the access rules' list call, each naming its network.
+func (self *testUrNamedTarget) teamMethods() []*sidecar.DaemonMethod {
+	answer := func(method string, call string, confirm bool, reply any) *sidecar.DaemonMethod {
+		return &sidecar.DaemonMethod{Name: method, Confirm: confirm, Handler: func(ctx context.Context, asked *sidecar.DaemonCall) (any, error) {
+			params := &struct {
+				Network string `json:"network"`
+			}{}
+			if err := json.Unmarshal(asked.Params, params); err != nil {
+				return nil, err
+			}
+			self.named(call, params.Network)
+			return reply, nil
+		}}
+	}
+	inviter := newTestUrInviter()
+	inviter.NetworkId = self.networkId
+	return []*sidecar.DaemonMethod{
+		answer(sidecar.DaemonMethodMembersInviter, "inviter", false, inviter),
+		answer(sidecar.DaemonMethodMembersInviteKeep, "invite keep", true, &struct{}{}),
+		answer(sidecar.DaemonMethodTeamAccess, "team access", false, &sidecar.TeamAccess{}),
+		answer(sidecar.DaemonMethodTeamRolesPlan, "role plan", false, &sidecar.SidecarRolePlan{Needed: 1, Digest: "d1"}),
+		answer(sidecar.DaemonMethodTeamRolesChange, "role act", true, &sidecar.DaemonTeamRoleReply{Position: 7}),
+	}
 }
 
 func (self *testUrNamedTarget) resolveAgent(network string, nameOrId string) (sidecar.Id, error) {
@@ -132,9 +152,9 @@ func (self *testUrNamedTarget) carriedConfigRecords(ctx context.Context, network
 	return nil, nil
 }
 
-func (self *testUrNamedTarget) saveVersioningRules(ctx context.Context, network string, rules *protocol.VersioningRules) error {
+func (self *testUrNamedTarget) saveVersioningRules(ctx context.Context, network string, rules *protocol.VersioningRules) ([]*sidecar.ConfigLeftOutRecord, error) {
 	self.named("versioning save", network)
-	return nil
+	return nil, nil
 }
 
 func (self *testUrNamedTarget) fileNewTeamRecord(ctx context.Context, network string) (sidecar.Id, error) {
@@ -147,19 +167,20 @@ func (self *testUrNamedTarget) fileNewTeamDirectory(ctx context.Context, network
 	return self.entryId, nil
 }
 
-func (self *testUrNamedTarget) recoveryAnchor(network string) (sidecar.Id, []byte, error) {
-	self.named("recovery anchor", network)
-	return self.networkId, bytes.Repeat([]byte{0x5a}, 32), nil
+func (self *testUrNamedTarget) recoveryMethods() []*sidecar.DaemonMethod {
+	return testUrNamedRecoveryMethods(&testUrNamedRecovery{testUrRecoveryTarget{
+		networkId: self.networkId, genesisSha256: bytes.Repeat([]byte{0x5a}, 32), proposalId: self.proposalId, offer: self.offersBind,
+	}}, self.named)
 }
 
-func (self *testUrNamedTarget) islandRecoveryBindOffer(network string) (bool, error) {
-	self.named("recovery offer", network)
-	return self.offersBind, nil
+// A recovery target that also admits the device by its member's code, and has it replaced.
+type testUrNamedRecovery struct {
+	testUrRecoveryTarget
 }
 
-func (self *testUrNamedTarget) bindRecovery(ctx context.Context, network string, binding *sidecar.RecoveryBinding, compromise bool) (*sidecar.RecoveryRotation, error) {
-	self.named("recovery bind", network)
-	return &sidecar.RecoveryRotation{KeySha256: sidecar.RecoveryKeySha256(binding.SigningPublicKey), ProposalId: self.proposalId}, nil
+func (self *testUrNamedRecovery) RecoverWithCode(ctx context.Context, code *sidecar.RecoveryCode, origin sidecar.SidecarActOrigin) (*sidecar.SidecarRecovery, error) {
+	code.Erase()
+	return &sidecar.SidecarRecovery{Phase: sidecar.SidecarRecoveryAnchored, OfferRotate: true}, nil
 }
 
 func (self *testUrNamedTarget) rotateRepo(ctx context.Context, network string, repoId sidecar.Id) (uint64, sidecar.GkmCause, error) {
@@ -172,12 +193,19 @@ func (self *testUrNamedTarget) presenceKeys(network string) ([]*sidecar.SidecarP
 	return nil, true, nil
 }
 
-func (self *testUrNamedTarget) addPresenceKey(ctx context.Context, network string) (*sidecar.SidecarPresenceKey, error) {
+func (self *testUrNamedTarget) presenceReason() string { return "" }
+
+func (self *testUrNamedTarget) pendingPresenceKeyIds(network string) ([][]byte, [][]byte, error) {
+	self.named("presence keys pending", network)
+	return nil, nil, nil
+}
+
+func (self *testUrNamedTarget) addPresenceKey(ctx context.Context, network string, call *sidecar.DaemonCall) (*sidecar.SidecarPresenceKey, error) {
 	self.named("presence key add", network)
 	return &sidecar.SidecarPresenceKey{KeyId: []byte{0xaa}, Alg: bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256}, nil
 }
 
-func (self *testUrNamedTarget) removeKey(ctx context.Context, network string, keyId []byte) error {
+func (self *testUrNamedTarget) removeKey(ctx context.Context, network string, call *sidecar.DaemonCall, keyId []byte) error {
 	self.named("key remove", network)
 	return nil
 }
@@ -187,7 +215,7 @@ func (self *testUrNamedTarget) sshKeys(network string) ([]*sidecar.SidecarSshKey
 	return nil, nil
 }
 
-func (self *testUrNamedTarget) addSshKey(ctx context.Context, network string, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
+func (self *testUrNamedTarget) addSshKey(ctx context.Context, network string, call *sidecar.DaemonCall, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
 	self.named("ssh key add", network)
 	return &sidecar.SidecarSshKey{KeyId: []byte{0xbb}}, nil
 }
@@ -207,9 +235,14 @@ func (self *testUrNamedTarget) planAclPolicy(ctx context.Context, hello *sidecar
 	return &sidecar.AclSavePlan{Tests: &sidecar.AclPolicyTestReport{TestCount: 1, CheckCount: 1}, Preview: &sidecar.AclSavePreview{}, Digest: [32]byte{7}}, nil
 }
 
-func (self *testUrNamedTarget) saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error) {
+func (self *testUrNamedTarget) saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, []*sidecar.ConfigLeftOutRecord, error) {
 	self.named("acl save", network)
-	return &bridge.AuthPin{Version: 42}, nil
+	return &bridge.AuthPin{Version: 42}, nil, nil
+}
+
+func (self *testUrNamedTarget) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, error) {
+	self.named("acl source", network)
+	return []byte("{}"), nil
 }
 
 func (self *testUrNamedTarget) aclLog(hello *sidecar.DaemonHello, network string) ([]sidecar.AclLogEntry, error) {
@@ -240,6 +273,21 @@ func (self *testUrNamedTarget) recordLogCheckpoint(ctx context.Context, network 
 func (self *testUrNamedTarget) recordLogStatus(ctx context.Context, network string, log string) (*urRecordLogStatusReply, error) {
 	self.named("log status", network)
 	return &urRecordLogStatusReply{LogId: self.entryId}, nil
+}
+
+func (self *testUrNamedTarget) recordRefused(ctx context.Context, network string, log string) (*urRecordRefusedReply, error) {
+	self.named("log refused", network)
+	return &urRecordRefusedReply{Entries: []*urRecordRefusedEntry{{EntryId: self.entryId}}}, nil
+}
+
+func (self *testUrNamedTarget) recordRefusedOpen(ctx context.Context, network string, log string, depositorId sidecar.Id, entryId sidecar.Id) (*urRecordRefusedOpenReply, error) {
+	self.named("log refused open", network)
+	return &urRecordRefusedOpenReply{}, nil
+}
+
+func (self *testUrNamedTarget) recordRefusedForget(ctx context.Context, network string, log string, depositorId sidecar.Id) (*urRecordRefusedForgetReply, error) {
+	self.named("log forget", network)
+	return &urRecordRefusedForgetReply{EntryCount: 1}, nil
 }
 
 func (self *testUrNamedTarget) recordExport(ctx context.Context, params *urRecordExportParams, pid int, confirmed bool) (*urRecordExportReply, error) {
@@ -326,16 +374,26 @@ func (self *testUrNamedTarget) recordRetentionSet(ctx context.Context, params *u
 // refuses (TestEveryNamedActIsRefusedUnnamedAmongSeveral). An invite and a removal, whose other half is the api's, ask
 // which network that is first, and every later call names it by its id.
 func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
+	bearer := newTestUrInviteBearer(t)
 	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
 		if command.Path == "/network/member-invite" {
-			return `{"invite_id":"i-1","invite_bearer":"synthetic-bearer","expire_time":"2026-12-31T09:00:00Z"}`
+			return `{"invite_id":"i-1","invite_bearer":"` + bearer + `","expire_time":"2026-12-31T09:00:00Z"}`
 		}
 		return `{}`
 	})
 	target := &testUrNamedTarget{
 		networkId: sidecar.NewId(), entryId: sidecar.NewId(), proposalId: bytes.Repeat([]byte{0xab}, 32), delegationId: bytes.Repeat([]byte{0x0d}, 32),
 	}
-	cli, stdout, stderr := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
+	cli, stdout, stderr := newTestUrCli(startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range target.teamMethods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}).socketPath)
 	policy := testUrAclPolicyFile(t, testUrAclPolicy)
 	sshLine, _ := testUrSshEd25519Line(t, "named")
 	sshFile := testUrAclPolicyFile(t, sshLine)
@@ -349,12 +407,14 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			// what the person types, a yes when nil
 			typed []string
 			want  []string
-			// whether it asks which network the option names, and then names that one's id
-			byId bool
+			// the call that says which network the option names, whose id the others then name, "" for none
+			asks string
 		}{
-			{line: "admin members invite person@example.com", want: []string{"member link"}, byId: true},
-			{line: "admin members remove " + id, want: []string{"member plan", "member act", "approvals"}, byId: true},
-			{line: "admin members role " + id + " admin", want: []string{"role plan", "role act", "approvals"}},
+			{line: "admin members invite person@example.com", want: []string{"invite keep"}, asks: "inviter"},
+			{line: "admin members remove " + id, want: []string{"member plan", "member hold", "member act", "approvals"}, asks: "network"},
+			{line: "admin members suspend " + id, want: []string{"member statement"}, asks: "network"},
+			{line: "admin members restore " + id, want: []string{"member statement"}, asks: "network"},
+			{line: "admin members role " + id + " member", want: []string{"team access", "role plan", "role act"}},
 			{line: "admin agents suspend " + id, want: []string{"agent", "agent plan", "agent", "agent act"}},
 			{line: "admin delegations", want: []string{"delegations"}},
 			{line: "admin delegations revoke " + delegationId, want: []string{"delegations", "delegation revoke"}},
@@ -362,14 +422,15 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			{line: `admin versioning --rules={"rules":[]}`, want: []string{"versioning save"}},
 			{line: "admin record new", want: []string{"team record"}},
 			{line: "admin directory new", want: []string{"team directory"}},
-			{line: "keychain recovery-rotate", want: []string{"recovery anchor", "recovery offer", "recovery bind", "approvals"}},
-			{line: "keychain recovery-bind", typed: []string{words}, want: []string{"recovery anchor", "recovery offer", "recovery bind", "approvals"}},
+			{line: "keychain recovery-rotate", want: []string{"recovery anchor", "recovery bind", "approvals"}},
+			{line: "keychain recovery-bind", typed: []string{words}, want: []string{"recovery anchor", "recovery bind", "approvals"}},
 			{line: "keys rotate " + id, want: []string{"keys rotate"}},
 			{line: "keys add-presence", want: []string{"presence key add"}},
 			{line: "keys add-ssh " + sshFile, want: []string{"ssh key add"}},
 			{line: "keys rm abcd", want: []string{"key remove"}},
-			{line: "keys ls", want: []string{"presence keys", "ssh keys"}},
-			{line: "acl show", want: []string{"acl show"}},
+			{line: "keys ls", want: []string{"presence keys", "presence keys pending", "ssh keys"}},
+			{line: "acl show", want: []string{"team access"}},
+			{line: "acl show --file", want: []string{"acl source"}},
 			{line: "acl test " + policy, want: []string{"acl test"}},
 			{line: "acl push " + policy, want: []string{"acl plan", "acl save"}},
 			{line: "acl log", want: []string{"acl log"}},
@@ -378,6 +439,9 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			{line: "record log off --log=team", want: []string{"log off"}},
 			{line: "record log checkpoint", want: []string{"log checkpoint"}},
 			{line: "record log status", want: []string{"log status"}},
+			{line: "record log refused", want: []string{"log refused"}},
+			{line: "record log refused " + target.entryId.String(), want: []string{"log refused", "log refused open"}},
+			{line: "record log forget " + id, want: []string{"log forget"}},
 			{line: "record export --log=team", want: []string{"export"}},
 			{line: "record export --log=team --follow --out=" + filepath.Join(directory, "follow"), want: []string{"export follow"}},
 			{line: "record erase --log=team --entry=" + id, want: []string{"erase plan", "erase"}},
@@ -406,8 +470,8 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 				t.Errorf("%s: exit %d: %s%s", strings.Join(args, " "), code, stdout, stderr)
 			}
 			want, called := []string{}, network
-			if one.byId {
-				want, called = append(want, "network "+network), target.networkId.String()
+			if one.asks != "" {
+				want, called = append(want, one.asks+" "+network), target.networkId.String()
 			}
 			for _, call := range one.want {
 				want = append(want, call+" "+called)
@@ -441,7 +505,7 @@ func TestLoginOffersActOnTheNetworkSignedInTo(t *testing.T) {
 	target := &testUrNamedTarget{networkId: sidecar.NewId(), proposalId: bytes.Repeat([]byte{0xab}, 32), offersBind: true}
 	daemon := startTestUrSignedInDaemon(t, target, target.networkId)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-	cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+	cli.login = func(context.Context, *urCli, *urLoginInvite) (string, func(), error) {
 		return "ur-authkey-synthetic", func() {}, nil
 	}
 	words, _, _ := testRecoveryBindCode(t)
@@ -449,22 +513,12 @@ func TestLoginOffersActOnTheNetworkSignedInTo(t *testing.T) {
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	code := cli.main(t.Context(), []string{"ur", "login"})
 	want := []string{}
-	for _, call := range []string{"recovery anchor", "recovery offer", "recovery bind", "approvals", "presence keys", "ssh keys", "presence key add"} {
+	for _, call := range []string{"recovery anchor", "recovery bind", "approvals", "presence keys", "ssh keys", "presence key add"} {
 		want = append(want, call+" "+target.networkId.String())
 	}
 	if calls := target.take(); code != urExitOk || !slices.Equal(calls, want) {
 		t.Errorf("ur login: exit %d after %q, want %q: %s%s", code, calls, want, stdout, stderr)
 	}
-}
-
-// A daemon target of several networks that a member recovers on by code.
-type testUrNamedRecoverTarget struct {
-	testUrNamedTarget
-}
-
-func (self *testUrNamedRecoverTarget) recoverWithCode(ctx context.Context, network string, words []byte) (*sidecar.SidecarRecovery, error) {
-	self.named("recover", network)
-	return &sidecar.SidecarRecovery{Phase: sidecar.SidecarRecoveryAnchored, OfferRotate: true}, nil
 }
 
 // ur login --recover hands the code to the network --network names or, once it has signed the device in, to that one, and
@@ -480,12 +534,12 @@ func TestLoginRecoverActsOnOneNetwork(t *testing.T) {
 		{name: "the network named", state: sidecar.SidecarStateOnline, options: []string{"--network=alpha"}, network: "alpha"},
 		{name: "the network just signed in to", state: sidecar.SidecarStateUnenrolled},
 	} {
-		target := &testUrNamedRecoverTarget{testUrNamedTarget: testUrNamedTarget{
+		target := &testUrNamedTarget{
 			testUrDaemonTarget: testUrDaemonTarget{statusValue: sidecar.SidecarStatus{State: one.state}},
 			networkId:          sidecar.NewId(), proposalId: bytes.Repeat([]byte{0xab}, 32),
-		}}
+		}
 		cli, stdout, stderr := newTestUrCli(startTestUrSignedInDaemon(t, target, target.networkId).socketPath)
-		cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+		cli.login = func(context.Context, *urCli, *urLoginInvite) (string, func(), error) {
 			return "ur-authkey-synthetic", func() {}, nil
 		}
 		tty := &testTty{lines: []string{testUrRecoveryWords(t), "yes", "yes"}}
@@ -496,7 +550,7 @@ func TestLoginRecoverActsOnOneNetwork(t *testing.T) {
 			network = target.networkId.String()
 		}
 		want := []string{}
-		for _, call := range []string{"recover", "recovery anchor", "recovery offer", "recovery bind", "approvals"} {
+		for _, call := range []string{"recover", "recovery anchor", "recovery bind", "approvals"} {
 			want = append(want, call+" "+network)
 		}
 		if calls := target.take(); code != urExitOk || !slices.Equal(calls, want) {
@@ -508,7 +562,15 @@ func TestLoginRecoverActsOnOneNetwork(t *testing.T) {
 // The daemon's own target over two networks: every call the commands make on one is refused, when it names none, with
 // the networks to choose from, and so is one that names a network the daemon does not host.
 func TestEveryNamedActIsRefusedUnnamedAmongSeveral(t *testing.T) {
-	daemon := startTestUrDaemon(t, shortTestDirectory(t), nil).daemon
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		// the core's own methods, which the daemon gives the network a call names
+		for _, method := range daemon.RecoveryMethods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	daemon := started.daemon
 	target := &urDaemonNetwork{daemon: daemon}
 	hosted := []string{}
 	for range 2 {
@@ -535,23 +597,21 @@ func TestEveryNamedActIsRefusedUnnamedAmongSeveral(t *testing.T) {
 		"versioning":         func(network string) error { _, _, err := target.versioningRules(network); return err },
 		"versioning carried": func(network string) error { _, err := target.carriedConfigRecords(ctx, network); return err },
 		"versioning save": func(network string) error {
-			return target.saveVersioningRules(ctx, network, &protocol.VersioningRules{})
-		},
-		"team record":     func(network string) error { _, err := target.fileNewTeamRecord(ctx, network); return err },
-		"team directory":  func(network string) error { _, err := target.fileNewTeamDirectory(ctx, network); return err },
-		"recovery anchor": func(network string) error { _, _, err := target.recoveryAnchor(network); return err },
-		"recovery code":   func(network string) error { _, err := target.recoverWithCode(ctx, network, nil); return err },
-		"recovery offer":  func(network string) error { _, err := target.islandRecoveryBindOffer(network); return err },
-		"recovery bind": func(network string) error {
-			_, err := target.bindRecovery(ctx, network, &sidecar.RecoveryBinding{}, false)
+			_, err := target.saveVersioningRules(ctx, network, &protocol.VersioningRules{})
 			return err
 		},
-		"keys rotate":      func(network string) error { _, _, err := target.rotateRepo(ctx, network, id); return err },
-		"presence keys":    func(network string) error { _, _, err := target.presenceKeys(network); return err },
-		"presence key add": func(network string) error { _, err := target.addPresenceKey(ctx, network); return err },
-		"key remove":       func(network string) error { return target.removeKey(ctx, network, []byte{1}) },
+		"team record":    func(network string) error { _, err := target.fileNewTeamRecord(ctx, network); return err },
+		"team directory": func(network string) error { _, err := target.fileNewTeamDirectory(ctx, network); return err },
+		"keys rotate":    func(network string) error { _, _, err := target.rotateRepo(ctx, network, id); return err },
+		"presence keys":  func(network string) error { _, _, err := target.presenceKeys(network); return err },
+		"presence keys pending": func(network string) error {
+			_, _, err := target.pendingPresenceKeyIds(network)
+			return err
+		},
+		"presence key add": func(network string) error { _, err := target.addPresenceKey(ctx, network, nil); return err },
+		"key remove":       func(network string) error { return target.removeKey(ctx, network, nil, []byte{1}) },
 		"ssh keys":         func(network string) error { _, err := target.sshKeys(network); return err },
-		"ssh key add":      func(network string) error { _, err := target.addSshKey(ctx, network, nil); return err },
+		"ssh key add":      func(network string) error { _, err := target.addSshKey(ctx, network, nil, nil); return err },
 		"acl log":          func(network string) error { _, err := target.aclLog(hello, network); return err },
 		"cost": func(network string) error {
 			_, err := target.recordCost(ctx, &urRecordCostParams{Network: network})
@@ -563,6 +623,12 @@ func TestEveryNamedActIsRefusedUnnamedAmongSeveral(t *testing.T) {
 		"log off":        func(network string) error { return target.recordLogOff(ctx, network, "team", true) },
 		"log checkpoint": func(network string) error { _, err := target.recordLogCheckpoint(ctx, network, ""); return err },
 		"log status":     func(network string) error { _, err := target.recordLogStatus(ctx, network, ""); return err },
+		"log refused":    func(network string) error { _, err := target.recordRefused(ctx, network, ""); return err },
+		"log refused open": func(network string) error {
+			_, err := target.recordRefusedOpen(ctx, network, "", id, id)
+			return err
+		},
+		"log forget": func(network string) error { _, err := target.recordRefusedForget(ctx, network, "", id); return err },
 		"export": func(network string) error {
 			_, err := target.recordExport(ctx, &urRecordExportParams{Network: network}, 0, false)
 			return err
@@ -617,6 +683,16 @@ func TestEveryNamedActIsRefusedUnnamedAmongSeveral(t *testing.T) {
 			var refusal *sidecar.DaemonNetworkError
 			if err := act(network); !errors.As(err, &refusal) || refusal.Reason != reason || len(refusal.Networks) != len(hosted) {
 				t.Errorf("%s of network %q among %q: %v, want it refused as %s", name, network, hosted, err, reason)
+			}
+		}
+	}
+
+	cli, _, _ := newTestUrCli(started.socketPath)
+	for method, confirmed := range map[string]bool{sidecar.DaemonMethodRecoveryAnchor: false, sidecar.DaemonMethodRecoveryBind: true, sidecar.DaemonMethodRecoveryRecover: true} {
+		for network, reason := range map[string]string{"": "several networks", sidecar.NewId().String(): "no network of this client"} {
+			err := cli.callDaemon(ctx, method, &urNetworkParams{Network: network}, confirmed, nil)
+			if err == nil || !strings.Contains(err.Error(), reason) || !strings.Contains(err.Error(), hosted[0]) || !strings.Contains(err.Error(), hosted[1]) {
+				t.Errorf("%s of network %q among %q: %v, want it refused with %q", method, network, hosted, err, reason)
 			}
 		}
 	}

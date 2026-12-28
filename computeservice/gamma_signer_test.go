@@ -388,6 +388,19 @@ func TestSignerGammaRejectsBackendResult(t *testing.T) {
 	}
 }
 
+// The signer as the broker's ComputeHotkeySigner, whose limits a host keeps before it. It sets none.
+type testGammaUnlimitedSigner struct {
+	*GammaHotkeySigner
+}
+
+func (self *testGammaUnlimitedSigner) Permit(ctx context.Context, provider ComputeProviderId, spend ComputeHotkeySpend) error {
+	return nil
+}
+
+func (self *testGammaUnlimitedSigner) SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte, spend *ComputeHotkeySpend) ([]byte, error) {
+	return self.GammaHotkeySigner.SignBtauth(ctx, provider, message)
+}
+
 func newTestGammaAuthorizeWorld(t *testing.T, fixture *testGammaSignerFixture) (*testDirectWorld, *GammaHotkeySigner) {
 	t.Helper()
 	world := newTestDirectWorld(t, func(world *testDirectWorld) {
@@ -397,7 +410,7 @@ func newTestGammaAuthorizeWorld(t *testing.T, fixture *testGammaSignerFixture) (
 	fixture.args.Clock = world.fixture.clock
 	fixture.args.Policy = world.currentPolicy
 	signer := fixture.signer(t)
-	world.fixture.engine.deps.HotkeySigner = signer
+	world.fixture.engine.deps.HotkeySigner = &testGammaUnlimitedSigner{signer}
 	return world, signer
 }
 

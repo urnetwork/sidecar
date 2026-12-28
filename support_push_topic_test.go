@@ -196,12 +196,14 @@ func newTestSupportPush(t *testing.T) *testSubprotocol {
 	return fixture
 }
 
-// The client's part of a generation holds the topic on the generation's push: the resident's hint reaches the client;
+// The client's part of a generation holds the topic on the generation's push once the client asks for events
+// (support_agreement_test.go): the resident's hint reaches the client;
 // a generation without push, or whose dispatcher no push client serves, holds nothing.
 func TestSupportHintComponentHoldsTheTopic(t *testing.T) {
 	world := newTestSupportWorld(t)
 	fixture := newTestSupportPush(t)
 	component := &supportHintComponent{client: world.client}
+	world.pass()
 	if err := checkSidecarComponentName(component.Name()); err != nil {
 		t.Errorf("name %q: %v", component.Name(), err)
 	}
@@ -551,8 +553,8 @@ func TestSupportUnreadRepliesCountsThePersons(t *testing.T) {
 	}
 }
 
-// A Sidecar holds the support topic on its generations only with the skill on: with the release's switch off, as it is
-// until G-SUP-service passes, its client subscribes to nothing.
+// A Sidecar holds the support topic on its generations only with the skill on: with the release's switch off its client
+// subscribes to nothing.
 func TestSupportTopicIsHeldOnlyWithTheSkillOn(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		instance, enrollment := newTestEnrolledInstance(t)

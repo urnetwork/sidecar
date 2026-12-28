@@ -4,17 +4,17 @@
 // member's agents repo, versionless (DESIGN §11.7), so only the newest stands, written mechanically with no model call:
 //
 //	{"state": "working|waiting|idle|blocked|offline", "activity": "<= 200 chars", "task": "<= 120 chars",
-//	 "updated": "<RFC 3339, UTC>", "run_id": "<32 hex>" | "", "deadline": "<RFC 3339, UTC>",
+//	 "updated": "<RFC 3339, UTC>", "run_id": "<32 hex>" | "", "stopped": true, "deadline": "<RFC 3339, UTC>",
 //	 "first_pass": "3/5|ready|overdue", "work": <optional bounded plan>}
 //
-// The clock stands only while the run has a deadline (§35.5; agents_status_deadline.go).
+// stopped is there only for an agent that was stopped and has had no prompt since, which its person's message doesn't
+// start (owner decision 1477). The clock stands only while the run has a deadline (§35.5; agents_status_deadline.go).
 //
 // A plan can include needs_you and oldest. Without a plan, a positive count and its oldest wait can
 // appear in work_waits. Both use the same sealed file, writer and minute gate (QD-1862, QD-2082).
 //
 //	write     AgentsClient.WriteStatus, by the card's own sidecar alone (agentsReaderCheck's writer), its push sealing
-//	          the agent's id and the run's tainted bit; EvsWriteOptions{Versioning: off}, which format 2's gate makes
-//	          versionless and which outside the gate keeps every version. The card is kept from one write to the next and
+//	          the agent's id and the run's tainted bit; EvsWriteOptions{Versioning: off}. The card is kept from one write to the next and
 //	          read again once it moved (agents_cards_kept.go). A write that loses a versionless race
 //	          (ErrEvsVersionlessConflict) is never written again over the winner: the next note writes anew
 //	when      AgentStatusWriter, one a network, whose goroutine writes a noted status at most once a
@@ -105,6 +105,9 @@ type AgentStatus struct {
 	Updated time.Time
 	// The run the status is of, zero for none.
 	RunId Id
+	// The agent was stopped and has had no prompt since: until then nothing starts a turn of it, a message of its
+	// person's neither.
+	Stopped bool
 	// When the run is due, zero for a run with no deadline.
 	Deadline time.Time
 	// How far the run's first pass is: ready, overdue or its checked items of its items ("3/5"), "" for none yet and
@@ -125,6 +128,7 @@ type agentStatusWire struct {
 	Task      string            `json:"task"`
 	Updated   string            `json:"updated"`
 	RunId     string            `json:"run_id"`
+	Stopped   bool              `json:"stopped,omitempty"`
 	Deadline  string            `json:"deadline,omitempty"`
 	FirstPass string            `json:"first_pass,omitempty"`
 	Work      json.RawMessage   `json:"work,omitempty"`
@@ -188,6 +192,7 @@ func EncodeAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, er
 		Task:      status.Task,
 		Updated:   agentCardTimeText(status.Updated),
 		RunId:     agentCardIdText(status.RunId),
+		Stopped:   status.Stopped,
 		FirstPass: status.FirstPass,
 		WorkWaits: status.WorkWaits,
 	}
@@ -246,7 +251,7 @@ func ParseAgentStatus(data []byte, settings *SkillSettings) (*AgentStatus, error
 	if settings.StatusMaxByteCount < len(data)-workByteCount {
 		return nil, fmt.Errorf("%w: past %d bytes", ErrAgentStatusInvalid, settings.StatusMaxByteCount)
 	}
-	status := &AgentStatus{State: AgentState(wire.State), Activity: wire.Activity, Task: wire.Task}
+	status := &AgentStatus{State: AgentState(wire.State), Activity: wire.Activity, Task: wire.Task, Stopped: wire.Stopped}
 	if !status.State.valid() {
 		return nil, fmt.Errorf("%w: state", ErrAgentStatusInvalid)
 	}
@@ -575,7 +580,7 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 		Writes: []*EvsPathWrite{{
 			Path:    agentStatusPath(write.Name),
 			Content: bytes.NewReader(data),
-			Options: &EvsWriteOptions{Versioning: agentStatusVersioning(place.agentsRepo)},
+			Options: &EvsWriteOptions{Versioning: EvsVersioningOff},
 		}},
 		AgentId: &agentId,
 		Tainted: write.Tainted,
@@ -589,15 +594,6 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 		return true, fmt.Errorf("%w: %w", ErrEvsVersionlessConflict, err)
 	}
 	return true, err
-}
-
-// How repo keeps a status: only the newest where the network admits format 2, else every version. A held store takes
-// format 1 alone, and its members' agents still show what they do.
-func agentStatusVersioning(repo AgentsRepoAccess) string {
-	if repo, ok := repo.(*EvsRepo); ok && !repo.Client().Format2Admitted() {
-		return EvsVersioningKeepSetting
-	}
-	return EvsVersioningOff
 }
 
 // One status path as a reader judged it.
@@ -619,6 +615,11 @@ type AgentStatusRead struct {
 	Held bool
 	// The versions passed over, each alarmed once a push, newest first.
 	PassedOver []uint64
+}
+
+// Whether the agent was stopped and waits for a prompt, as its last status says.
+func (self *AgentStatusRead) stopped() bool {
+	return self.Status != nil && self.Status.Stopped && self.State != AgentStateOffline && self.State != AgentStateWorking
 }
 
 // The status of card's agent in memberId's agents repo: its newest version its writer pushed (see the file header),
@@ -1182,6 +1183,7 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 				state, activity := agentsMemberState(member)
 				status.State, status.Activity = state, AgentStatusText(activity, self.settings.StatusActivityCharCount)
 			}
+			status.Stopped = native.wasStopped()
 			// a run that ended since the note says so in this write
 			status.Check = native.statusCheck(status.RunId, self.settings)
 			native.noteStatusClock(&status)

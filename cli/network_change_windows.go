@@ -4,7 +4,7 @@
 // table's, by the sum of the route's and its interface's metrics, as Windows chooses. A VPN's adapter carries any name a
 // person gave it, so those of a tunnel's interface type are left out here.
 
-package main
+package cli
 
 import (
 	"slices"

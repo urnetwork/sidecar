@@ -140,7 +140,6 @@ func (self *epochWorld) migrateClient(label string, store *migrateStore, sealed 
 	}
 	t.Cleanup(client.Close)
 	// as every client a move opens
-	client.EnableFormat2Reader()
 	return client
 }
 
@@ -158,8 +157,59 @@ type migrateWorld struct {
 	// FI-33's oracle: the source's segments when the first engine was made, and the repos verified since
 	held     map[string][sha256.Size]byte
 	verified map[sidecar.Id]bool
+	// a merge's entry doesn't stand yet
+	notGiven bool
 	// what a test sets on an engine's args, nil for nothing
 	configure func(args *sidecar.StorageMigrationEngineArgs)
+}
+
+// The world's newest state as the destination's evs reads it: the mover's store is designated, and given over by the
+// migration's own entry unless the world says that it isn't yet.
+type migrateWorldView struct {
+	*FakeGkmAuthView
+	world *migrateWorld
+}
+
+func (self *migrateWorldView) HostedStorageSources() []sidecar.ConfigIndexer {
+	return []sidecar.ConfigIndexer{{SidecarId: self.world.signers["w"].SidecarId, At: 1}}
+}
+
+func (self *migrateWorldView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	world := self.world
+	if world.notGiven || world.keys == nil || world.keys.sourceGenesis != sourceGenesisSha256 {
+		return sidecar.ConfigHostedMerge{}, false
+	}
+	return sidecar.ConfigHostedMerge{
+		SourceGenesisSha256: sourceGenesisSha256, SidecarId: world.signers["w"].SidecarId, MigrationId: world.migrationId, At: 2,
+		Repos: []sidecar.ConfigHostedMergeRepo{{RepoId: world.repoId, RefsSha256: self.filedRefs(), GroupFormSha256: world.keys.groupFormDigest}},
+	}, true
+}
+
+// The root that the boundaries on the destination prove themselves under, as the mover filed them.
+func (self *migrateWorldView) filedRefs() [sha256.Size]byte {
+	world := self.world
+	prefix := evsservice.ReseedKey(world.repoId, sidecar.Id{})
+	prefix = prefix[:strings.LastIndexByte(prefix, '/')+1]
+	infos, _, err := world.destination.cluster.List(world.ctx, prefix, "", 1000)
+	if err != nil {
+		return [sha256.Size]byte{}
+	}
+	for _, info := range infos {
+		object, err := world.destination.cluster.Get(world.ctx, info.Key)
+		if err != nil {
+			continue
+		}
+		raw, err := readAllAndClose(object)
+		if err != nil {
+			continue
+		}
+		if boundary, err := sidecar.VerifyEvsMovedInRepo(self.FakeGkmAuthView, raw, world.repoId); err == nil {
+			if root, err := boundary.RefsRoot(); err == nil {
+				return root
+			}
+		}
+	}
+	return sidecar.NewEvsMovedRefs(world.repoId).Digest()
 }
 
 // The merge world's authenticated GKM seam, with a destination holder waiting for its reader key.
@@ -313,6 +363,11 @@ func newMigrateWorldOf(t *testing.T, world *epochWorld, writer *epochDevice) *mi
 		records: NewFakeStore().Root(), migrationId: sidecar.NewId(), holderId: sidecar.NewId(),
 		verified: map[sidecar.Id]bool{},
 	}
+	world.gate.stateLock.Lock()
+	world.gate.with = func(view sidecar.GkmAuthView) sidecar.GkmAuthView {
+		return &migrateWorldView{FakeGkmAuthView: view.(*FakeGkmAuthView), world: migrate}
+	}
+	world.gate.stateLock.Unlock()
 	migrate.formGroup()
 	return migrate
 }
@@ -566,7 +621,6 @@ func (self *migrateWorld) checkMoved(migration *sidecar.SidecarMigration, paths 
 	self.useStore(self.destination)
 	defer self.useStore(self.source)
 	reader := self.device("r", nil)
-	reader.client.EnableFormat2Reader()
 	for path, want := range paths {
 		got, _, err := reader.read(path)
 		if err != nil {
@@ -872,6 +926,35 @@ func TestStorageMigrateRetainsItsSourceWhenAnActiveDestinationWasReplaced(t *tes
 		t.Fatal(err)
 	}
 	migration, err := restarted.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.checkMoved(migration, migrateWorldPaths())
+}
+
+// Before its entry stands a merge gets as far as the hidden copy: the destination doesn't open, the source isn't freed, and
+// the same record goes on once it does.
+func TestStorageMigrateMergeOpensOnlyUnderItsEntry(t *testing.T) {
+	world := newMigrateWorld(t)
+	world.keys = &migrateWorldKeys{
+		world: world, sourceGenesis: sha256.Sum256([]byte("source Genesis")),
+		holder: sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: world.writer.signer.SidecarId.Bytes()},
+	}
+	world.notGiven = true
+	engine := world.engine(nil)
+	world.proposeMerge(engine)
+	if _, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed); !sidecar.IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) {
+		t.Fatalf("opened before the store was given over: %v", err)
+	}
+	if saved, err := engine.Get(world.migrationId); err != nil || saved.State != sidecar.SidecarMigrationPaused {
+		t.Fatalf("a move that waits for its entry is %+v, %v", saved, err)
+	}
+	if source, destination := world.repoState(world.source), world.repoState(world.destination); source != protocol.EvsRepoState_EVS_REPO_MOVING ||
+		destination != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		t.Fatalf("before the entry the source is %s and the destination %s", source, destination)
+	}
+	world.notGiven = false
+	migration, err := world.engine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
 	if err != nil {
 		t.Fatal(err)
 	}

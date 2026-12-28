@@ -137,7 +137,7 @@ func TestEnclaveKeeperDaemonStartsAgainWhereNothingStarted(t *testing.T) {
 	world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
 	world.facts.ProviderLost, world.facts.Revoked = true, true
 	host := &daemonEnclaveKeeper{}
-	ctx := host.housekeeping(t.Context(), func() bool { return true })
+	ctx := host.housekeeping(t.Context(), func() bool { return true }, nil)
 	starts := []error{
 		&enclaveStartUnaskedError{cause: ErrEnclaveSettingsUnavailable},
 		&EnclaveCapacityError{},

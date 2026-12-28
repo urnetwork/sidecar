@@ -134,8 +134,9 @@ func TestSearchLimitsGlobalRefundsRate(t *testing.T) {
 }
 
 // The catalog's search section is what the device's reader takes (websearch_policy.go's, under the name "search"):
-// search/parallel/<mode> in every mode, each id in INFER's search grammar, at $0.012, the gateway's $0.01 times the
-// markup; and the admission prices a search at the section's lowest entry, refusing a version with none.
+// search/brave/context at $0.006 and search/parallel/<mode> in every mode at $0.012, their engines' $0.005 and $0.01
+// times the markup, each id in INFER's search grammar; and the admission prices a search at its engine's lowest entry,
+// refusing a version with none.
 func TestSearchCatalogSectionReadsOnDevice(t *testing.T) {
 	body, err := computeSearchCatalogSection(model.DefaultComputeLedgerSettings(), DefaultComputeSearchSettings())
 	if err != nil {
@@ -151,28 +152,32 @@ func TestSearchCatalogSectionReadsOnDevice(t *testing.T) {
 		if _, err := sidecar.InferParseSearchId(id, sidecar.DefaultInferSettings()); err != nil {
 			t.Fatalf("%s is no search id the device takes: %v", id, err)
 		}
-		if entry.GetEngine() != sidecar.WebSearchEngineParallel || entry.GetNanoUsdPerSearch() != 12*1000*1000 {
+		price := map[string]int64{sidecar.WebSearchEngineBrave: 6 * 1000 * 1000, sidecar.WebSearchEngineParallel: 12 * 1000 * 1000}[entry.GetEngine()]
+		if price == 0 || entry.GetNanoUsdPerSearch() != price {
 			t.Fatalf("a search entry: %v", entry)
 		}
-		modes[entry.GetMode()] = true
+		modes[entry.GetEngine()+"/"+entry.GetMode()] = true
 	}
 	for _, mode := range sidecar.WebSearchModes {
-		if !modes[mode] {
+		if !modes["parallel/"+mode] {
 			t.Fatalf("the catalog lists no search/parallel/%s", mode)
 		}
+	}
+	if !modes["brave/"+sidecar.WebSearchKindContext] || len(modes) != 1+len(sidecar.WebSearchModes) {
+		t.Fatalf("the catalog lists %v", modes)
 	}
 	answer := &protocol.InferCatalogAnswer{
 		PublishedMs: 1,
 		Models:      []*protocol.InferCatalogModel{},
 		Sections:    []*protocol.InferCatalogSection{{Name: ComputeSearchCatalogSectionName, Body: body}},
 	}
-	price, err := computeSearchCatalogPrice(answer)
-	if err != nil || price != 12*1000*1000 {
-		t.Fatalf("the admission reads %d, %v", price, err)
+	prices, err := computeSearchCatalogPrices(answer)
+	if err != nil || len(prices) != 2 || prices[sidecar.WebSearchEngineBrave] != 6*1000*1000 || prices[sidecar.WebSearchEngineParallel] != 12*1000*1000 {
+		t.Fatalf("the admission reads %v, %v", prices, err)
 	}
 	empty := proto.Clone(answer).(*protocol.InferCatalogAnswer)
 	empty.Sections = nil
-	if _, err := computeSearchCatalogPrice(empty); err == nil {
+	if _, err := computeSearchCatalogPrices(empty); err == nil {
 		t.Fatal("a version with no search section priced a search")
 	}
 }

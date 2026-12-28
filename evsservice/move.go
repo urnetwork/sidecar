@@ -4,7 +4,8 @@
 //
 //	moving   the cut-over from active: pushes then answer 409 MOVING at 5c (push.go), which refuses nothing, so the
 //	         device's write queue keeps them for the destination; reads are served as before
-//	moved    the completion, once the destination answers the repo active: moved{migration, moved_to}, every route
+//	moved    the completion, once the destination answers the repo active, and to a store of the network's own only
+//	         once its mover has proven that it holds every object (move_proof.go): moved{migration, moved_to}, every route
 //	         then answering 409 MOVED naming the destination's mode, and the source's objects freed by the shred's
 //	         phases 1 to 6 under the migration's id (shred.go), a hold stopping that as it stops a shred; repo/ stays
 //	         moved as the store's tombstone in phase 7's place
@@ -23,6 +24,7 @@ package evsservice
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"net/http"
 
 	"github.com/urnetwork/sidecar"
@@ -56,6 +58,11 @@ func (self *EvsEngine) moveRoutes() []*EvsRoute {
 			Method: http.MethodPost, Pattern: evsRoutePrefix + "repos/{" + evsRepoIdPathValue + "}/move/migration",
 			Name: evsProtectedMoveRouteTemplate, Rights: sidecar.AclEvsAdmin, Write: true, NeedsSureClock: true, Placed: true,
 			Serve: self.serveProtectedMove,
+		},
+		{
+			Method: http.MethodPost, Pattern: evsRoutePrefix + "repos/{" + evsRepoIdPathValue + "}/move/proof",
+			Name: evsMoveProofRouteTemplate, Rights: sidecar.AclEvsAdmin, Write: true, NeedsSureClock: true, Placed: true,
+			Serve: self.serveMoveProof,
 		},
 	}
 }
@@ -117,6 +124,18 @@ func (self *EvsEngine) moveSource(request *EvsRequest, protected bool) {
 	decide := decideMove(migrationId, body.GetTo(), movedTo, request.Now())
 	read, err := transitionRepo(request.Ctx, request.Cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
 		self.p0Class(request.Cluster, sidecar.WriteP0KindLifecycle), func(current *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+			if body.GetTo() == protocol.EvsRepoState_EVS_REPO_MOVED && sidecar.EvsRepoMergeArrival(current.Object.GetState()) {
+				if err := self.mergeMayBeGivenUp(request, current.Object); err != nil {
+					return nil, err
+				}
+			}
+			if body.GetTo() == protocol.EvsRepoState_EVS_REPO_MOVED && !self.settings.LocalStoreRoutes &&
+				current.Object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVING {
+				// a repo leaves the hosted store for one of the network's own, or by a merge's own cut, whatever moved_to says
+				if err := evsMoveProven(current.Object, migrationId, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
+					return nil, err
+				}
+			}
 			return decideSourceCut(current, decide, body, migrationId, cut, protected)
 		})
 	if !self.answerTransition(request, err) {
@@ -131,6 +150,27 @@ func (self *EvsEngine) moveSource(request *EvsRequest, protected bool) {
 	} else {
 		request.Reply(nil)
 	}
+}
+
+// Whether a merge's hidden copy may be given up, by the network's newest state: until the entry stands that gives its store
+// over, ended or not. From then on that store never opens again, and the copy stays. Without a state to read it stays too.
+func (self *EvsEngine) mergeMayBeGivenUp(request *EvsRequest, arrival *protocol.EvsRepoObject) error {
+	busy := func() error {
+		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the network's log can't be read now")
+	}
+	if self.deps.GateViews == nil {
+		return busy()
+	}
+	view, answer := self.deps.GateViews.View(networkIdOf(request.Principal))
+	merged, ok := view.(evsHostedMergeView)
+	sourceGenesis := arrival.GetMigrationSourceGenesis()
+	if answer != EvsAuthAllowed || !ok || len(sourceGenesis) != sha256.Size {
+		return busy()
+	}
+	if _, given := merged.HostedStoreMergeOf([sha256.Size]byte(sourceGenesis)); given {
+		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED, "the store this copy came from was given over")
+	}
+	return nil
 }
 
 // A source cut changes on every new entry into MOVING, even when the migration ID is reused.

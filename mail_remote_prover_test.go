@@ -26,6 +26,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -195,19 +196,62 @@ func testMailRemoteProverOutcomes(result *MailSendResult) map[string]MailSendOut
 	return outcomes
 }
 
-// mailRemoteSendModeFor is the one choice: a receiver that proves queues every paired send, a phone receiver has a
-// proving desktop prove its own, and with neither proving the send fails closed.
+// mailRemoteSendModeFor is the one choice: a receiver that proves and stays on queues every paired send, one that is a
+// phone has a proving desktop prove its own and queues the rest, and with neither proving the send fails closed.
 func TestMailRemoteProverSendModeForAnswersOneRoute(t *testing.T) {
-	for _, paired := range []bool{false, true} {
-		if mode, err := mailRemoteSendModeFor(true, paired); err != nil || mode != MailRemoteSendReceiverOutbox {
-			t.Fatalf("a proving receiver, paired proving %v: %q %v", paired, mode, err)
+	for _, vector := range []struct {
+		receiverProves, receiverAlwaysOn, pairedProves bool
+		mode                                           MailRemoteSendMode
+	}{
+		{receiverProves: true, receiverAlwaysOn: true, pairedProves: true, mode: MailRemoteSendReceiverOutbox},
+		{receiverProves: true, receiverAlwaysOn: true, mode: MailRemoteSendReceiverOutbox},
+		{receiverProves: true, pairedProves: true, mode: MailRemoteSendPairedProves},
+		{receiverProves: true, mode: MailRemoteSendReceiverOutbox},
+		{receiverAlwaysOn: true, pairedProves: true, mode: MailRemoteSendPairedProves},
+		{pairedProves: true, mode: MailRemoteSendPairedProves},
+		{receiverAlwaysOn: true},
+		{},
+	} {
+		mode, err := mailRemoteSendModeFor(vector.receiverProves, vector.receiverAlwaysOn, vector.pairedProves)
+		if mode != vector.mode || (err == nil) != (mode != "") || err != nil && !errors.Is(err, ErrMailRemoteSendInternet) {
+			t.Errorf("%+v: %q %v", vector, mode, err)
 		}
 	}
-	if mode, err := mailRemoteSendModeFor(false, true); err != nil || mode != MailRemoteSendPairedProves {
-		t.Fatalf("a phone receiver and a proving desktop: %q %v", mode, err)
-	}
-	if mode, err := mailRemoteSendModeFor(false, false); !errors.Is(err, ErrMailRemoteSendInternet) || mode != "" {
-		t.Fatalf("neither proving: %q %v", mode, err)
+}
+
+// A phone that receives proves too (owner decision 1214), and still leaves a paired computer's send to that computer
+// (owner decision 1090): the phone would send it only while its app is open. A paired phone's send waits in the
+// receiver's outbox, whichever of them the receiver is, and nobody is told to keep an app open that doesn't send.
+func TestMailRemoteProverPhonesProveTheirOwnMailAlone(t *testing.T) {
+	ctx := context.Background()
+	for _, vector := range []struct {
+		name             string
+		receiver, paired MailHostProfile
+		mode             MailRemoteSendMode
+		sender           MailOutsideSender
+	}{
+		{name: "a phone receives, a computer sends", receiver: MailHostProfileIos, paired: MailHostProfileDaemon,
+			mode: MailRemoteSendPairedProves, sender: MailOutsideSenderHere},
+		{name: "a page receives, a computer sends", receiver: MailHostProfilePage, paired: MailHostProfileDaemon,
+			mode: MailRemoteSendPairedProves, sender: MailOutsideSenderHere},
+		{name: "a computer receives, a phone sends", receiver: MailHostProfileDaemon, paired: MailHostProfileAndroid,
+			mode: MailRemoteSendReceiverOutbox, sender: MailOutsideSenderComputer},
+		{name: "two phones", receiver: MailHostProfileAndroid, paired: MailHostProfileIos,
+			mode: MailRemoteSendReceiverOutbox, sender: MailOutsideSenderComputer},
+	} {
+		t.Log(vector.name)
+		pair := newMailRemoteProverTestPair(t, true, true)
+		pair.receiver.client.settings.Profile, pair.paired.client.settings.Profile = vector.receiver, vector.paired
+		remote, err := pair.paired.client.remoteFor(ctx)
+		if err != nil || remote == nil {
+			t.Fatalf("no receiver to ask: %v", err)
+		}
+		if mode, err := remote.sendMode(ctx); err != nil || mode != vector.mode {
+			t.Errorf("the route is %q: %v", mode, err)
+		}
+		if sender, err := pair.paired.client.OutsideSender(ctx); err != nil || sender != vector.sender {
+			t.Errorf("%q sends: %v", sender, err)
+		}
 	}
 }
 
@@ -334,7 +378,9 @@ func TestMailRemoteProverReceiverOutboxQueuesTheSend(t *testing.T) {
 	device := pair.paired.client
 	receiverActions := len(pair.receiver.gate.actions)
 
-	result, err := device.Send(ctx, testMailRemoteProverSend())
+	send := testMailRemoteProverSend()
+	send.Action.earlier = &ApprovalEarlierAct{Began: time.UnixMilli(1), Evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT}
+	result, err := device.Send(ctx, send)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,6 +391,9 @@ func TestMailRemoteProverReceiverOutboxQueuesTheSend(t *testing.T) {
 	}
 	if len(pair.paired.gate.actions) != 1 || pair.paired.gate.actions[0].Kind != SidecarActionMail || pair.paired.gate.runCount != 1 {
 		t.Fatalf("E's gate saw %d actions, ran %d", len(pair.paired.gate.actions), pair.paired.gate.runCount)
+	}
+	if earlier := pair.paired.gate.actions[0].earlier; earlier != send.Action.earlier {
+		t.Fatalf("E's gate is told of %+v", earlier)
 	}
 	if len(pair.receiver.gate.actions) != receiverActions {
 		t.Fatalf("R's gate was asked %d times", len(pair.receiver.gate.actions)-receiverActions)
@@ -406,7 +455,7 @@ func TestMailRemoteProverReceiverOutboxQueuesTheSend(t *testing.T) {
 	}
 }
 
-// FS-148's phone-receiver case, ungated (QD-1683): R proves nothing, so E proves its own send. R files the sent copy,
+// FS-148's phone-receiver case, ungated (QD-1683): R doesn't send, so E proves its own send. R files the sent copy,
 // the member part and or/ queued under E's key naming the send, and no o/ entry; E proves the message R answered, Bcc
 // gone, from R's bounce address, its first attempt reading R's filing's queued outcomes as none (no attempt's live
 // claim), its outcomes filed at R; E and R read sent at each domain by send_result. A retry proves nothing again.
@@ -471,6 +520,40 @@ func TestMailRemoteProverPairedProvesItsOwnSend(t *testing.T) {
 	}
 }
 
+// A send from E that reached nobody, the member's delivery failed and internet mail not open yet, asked again is as
+// uncertain as on R itself, and never told as sent before. One that reached somebody is, with when.
+func TestMailRemoteProverSendThatReachedNobodyIsNotToldAsSent(t *testing.T) {
+	ctx := t.Context()
+	at := time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)
+	for _, reached := range []bool{false, true} {
+		pair := newMailRemoteProverTestPair(t, true, true)
+		pair.parts.failing[pair.mailboxId] = !reached
+		testMailSendBindOutbox(pair.receiver, newTestMailOutboxSigner(pair.receiver.device), testMailOutboxStanding(AbuseStandingProbation, true))
+		first, err := pair.paired.client.Send(ctx, testMailRemoteProverSend())
+		if err != nil {
+			t.Fatal(err)
+		}
+		member := MailSendFailed
+		if reached {
+			member = MailSendDelivered
+		}
+		if outcomes := testMailRemoteProverOutcomes(first); outcomes[testMailIngestRecipient] != member ||
+			outcomes[testMailRemoteProverInternet] != MailSendInternetRefused || !first.SentBefore.IsZero() {
+			t.Fatalf("reached %t: the first send %+v: %v", reached, first, outcomes)
+		}
+		testMailSendRecordTime(pair.paired.gate, at)
+		again, err := pair.paired.client.Send(ctx, testMailRemoteProverSend())
+		switch {
+		case pair.paired.gate.runCount != 1:
+			t.Fatalf("reached %t: the same mail ran %d times", reached, pair.paired.gate.runCount)
+		case !reached && (again != nil || !errors.Is(err, ErrMailSendUncertain)):
+			t.Fatalf("the same mail after one that reached nobody: %+v, %v", again, err)
+		case reached && (err != nil || again.SendId != first.SendId || !again.SentBefore.Equal(at)):
+			t.Fatalf("the same mail after one that was delivered: %+v, %v", again, err)
+		}
+	}
+}
+
 // A paired send fails closed before anything leaves where it cannot go: neither end proving (only send_mode asked, no
 // use reserved), a template's uses, and the receiver away; R files nothing for a key no proved send stands under or
 // one its own outbox holds, takes no proved send once it proves itself, and no outward send no gate passed.
@@ -484,11 +567,10 @@ func TestMailRemoteProverRefusesWhatCannotGo(t *testing.T) {
 	if !slices.Equal(pair.link.calls, []string{MailRemoteCallSendMode}) || len(pair.paired.gate.actions) != 0 {
 		t.Fatalf("neither proving asked %v and reserved %d uses", pair.link.calls, len(pair.paired.gate.actions))
 	}
-	runId := NewId()
 	templated := testMailRemoteProverSend()
-	templated.Uses, templated.Action.RunId = 3, &runId
-	if _, err := device.Send(ctx, templated); !errors.Is(err, ErrMailRemoteSendGated) || len(pair.link.calls) != 1 {
-		t.Fatalf("a template's uses: %v, %v", err, pair.link.calls)
+	templated.Uses = 3
+	if _, err := device.Send(ctx, templated); !errors.Is(err, ErrMailSendInvalid) || len(pair.link.calls) != 1 {
+		t.Fatalf("uses asked by no run: %v, %v", err, pair.link.calls)
 	}
 	pair.link.set(false, true)
 	if _, err := device.Send(ctx, testMailRemoteProverSend()); !errors.Is(err, ErrEvsHolderOffline) || len(pair.paired.gate.actions) != 0 {
@@ -774,14 +856,14 @@ func TestMailRemoteProverBurnerReplyNeedsALiveLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: pair.mailboxId})
+	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: pair.mailboxId})
 	if err != nil {
 		t.Fatal(err)
 	}
 	domain := info.Label + ".acme.root.example"
 	args := &MailReplyArgs{
 		From: "shop@" + domain, To: []string{"orders@store.example"}, Subject: "Order", Text: "Thanks.",
-		InReplyTo: "order-77@store.example",
+		InReplyTo: "order-77@store.example", References: []string{"order-70@store.example"}, ReplySubject: "Your order",
 	}
 	sent, err := pair.paired.client.Reply(ctx, args)
 	if err != nil || len(sent.EffectKey) == 0 {
@@ -792,7 +874,8 @@ func TestMailRemoteProverBurnerReplyNeedsALiveLabel(t *testing.T) {
 	}
 	if pair.sender.messages[0].Flags&SmtpFlagBurner == 0 ||
 		!bytes.Contains(pair.sender.bodies[0], []byte("Message-ID: <"+MailOutboxMessageId(sent.SendId, domain)+">")) ||
-		!bytes.Contains(pair.sender.bodies[0], []byte("In-Reply-To: <order-77@store.example>")) {
+		!bytes.Contains(pair.sender.bodies[0], []byte("In-Reply-To: <order-77@store.example>")) ||
+		!bytes.Contains(pair.sender.bodies[0], []byte("References: <order-70@store.example>\r\n <order-77@store.example>")) {
 		t.Fatal("lost the burner or reply headers")
 	}
 	if burners, err := receiver.Burners(ctx); err != nil || len(burners) != 1 || !burners[0].Replying {

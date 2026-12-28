@@ -447,6 +447,8 @@ type testDirectPathOptions struct {
 	egress   func(provider *computetest.FakeInferenceProvider) sidecar.ServiceEgressDialer
 	// the settlement keeper on the world's clock in place of the recording one
 	settlement func(clock *sidecartest.FakeClock) sidecar.InferDirectSettlement
+	// the policy's gate on the world's clock in place of the test's
+	gate func(clock *sidecartest.FakeClock) sidecar.InferDirectGate
 }
 
 func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testDirectPathWorld {
@@ -522,10 +524,14 @@ func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testD
 	if options.settlement != nil {
 		settlement = options.settlement(clock)
 	}
+	var gate sidecar.InferDirectGate = world.gate
+	if options.gate != nil {
+		gate = options.gate(clock)
+	}
 	path, err := sidecar.NewInferDirectPath(&sidecar.InferDirectPathArgs{
 		Settings:   settings,
 		Broker:     world.broker,
-		Gate:       world.gate,
+		Gate:       gate,
 		Salts:      salts,
 		Egress:     egress,
 		Meter:      options.meter,
@@ -854,6 +860,7 @@ func TestDirectReceiptOtherModelRefused(t *testing.T) {
 	if !errors.As(err, &refused) || refused.Code != sidecar.InferErrorModelRefused || refused.Reason != sidecar.InferRefusedRuleReceipt {
 		t.Fatalf("err %v", err)
 	}
+	testDirectMaybeCharged(t, err, true)
 	reports := world.reporter.filed()
 	if len(reports) != 1 || reports[0].ServedModelId != "a-model-nobody-declared" || reports[0].Name != testDirectPathName {
 		t.Fatalf("reports %+v", reports)
@@ -978,5 +985,14 @@ func TestDirectBrokerRefusalsMapToCallErrors(t *testing.T) {
 	world.egress.refused = true
 	if _, err := world.infer(world.call("hello")); sidecar.InferErrorCodeOf(err) != sidecar.InferErrorCapacity || len(world.broker.asked()) != 0 {
 		t.Errorf("no egress: %v", err)
+	}
+}
+
+// Fails unless err says that its call may have been paid as want does (decision 1246).
+func testDirectMaybeCharged(t *testing.T, err error, want bool) {
+	t.Helper()
+	var failure *sidecar.InferError
+	if !errors.As(err, &failure) || failure.MaybeCharged() != want {
+		t.Errorf("%v says that it may be charged: %t", err, !want)
 	}
 }

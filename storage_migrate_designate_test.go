@@ -339,7 +339,8 @@ func TestStorageMoveHomeIsRecordedWithARepoAnotherDeviceMade(t *testing.T) {
 	}
 }
 
-// api's log takes no entry of a network whose plan has ended, and every other log takes what its rules do.
+// api's log takes no entry of a network whose plan has ended, unless it can go home, and every other log takes what its
+// rules do.
 func TestHostedLogIsClosedOnceThePlanEnded(t *testing.T) {
 	holderId := NewId()
 	hosted, held := StorageStoreRef{Mode: StorageModeHosted}, StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId}
@@ -349,6 +350,7 @@ func TestHostedLogIsClosedOnceThePlanEnded(t *testing.T) {
 		closed bool
 	}{
 		{inUse: hosted, limits: &QuotaLimits{Tier: storageTierCommunity}, closed: true},
+		{inUse: hosted, limits: &QuotaLimits{Tier: storageTierCommunity, StorageHomeOpen: true}},
 		{inUse: hosted, limits: &QuotaLimits{Tier: storageTierPro}},
 		{inUse: hosted},
 		{inUse: held, limits: &QuotaLimits{Tier: storageTierCommunity}},
@@ -519,8 +521,20 @@ func TestAnIslandsEmptyVaultIsNoMergeAndNoLoss(t *testing.T) {
 
 		holderId := NewId()
 		destination := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, sha256.Size)}
-		if err := device.sidecar.proposeIslandMerge(t.Context(), destination); err != nil {
+		merge, err := device.sidecar.proposeIslandMerge(t.Context(), destination)
+		if err != nil {
 			t.Fatalf("%s: %v", row.name, err)
+		}
+		if (merge != nil) == row.notes {
+			t.Fatalf("%s: a merge to decide once the clients are retired: %t", row.name, merge != nil)
+		}
+		if merge != nil {
+			device.sidecar.storageJoin().islandRepos = func(context.Context, StorageStoreRef, Id) ([]*SidecarMigrationRepo, bool, error) {
+				return merge.Repos, row.size == 0, nil
+			}
+			if err := device.sidecar.proposeClosedIslandMerge(t.Context(), merge); err != nil {
+				t.Fatalf("%s: %v", row.name, err)
+			}
 		}
 		migrations, err := engine.List()
 		if err != nil {

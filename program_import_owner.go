@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The member's signed vault is the index of personal imports. One service
 // resolves the current device, provider and writer for every personal call.
@@ -61,6 +61,11 @@ func (self *Sidecar) ProgramPacks() (*ProgramSettings, error) {
 		return nil, err
 	}
 	return &settings, nil
+}
+
+// See programImportNoProvider.
+func (self *programImportOwner) noEnclaveProvider() bool {
+	return self.member.NoEnclaveProvider()
 }
 
 // Recheck the exact enrollment on entry and before releasing any result.

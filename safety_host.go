@@ -6,8 +6,8 @@
 // the sdk's setter calls through its adapter (sdk/sidecar_compute_host_safety.go; CONTRACTS C-39), makes it this
 // Sidecar's runtime. The same scoring then runs on the app's runtime as on a desktop's engine helper: the tokenizer,
 // the views and the windows are the core's own Go code, so the host is given windows of token ids and answers two
-// logits a window, and holds no text logic. The manifest chooses the model by the device's class, the 22M on phones
-// and the 86M on Macs (safety_manifest.go).
+// logits a window, and holds no text logic. The manifest chooses the model by the device's class, small on phones
+// and base on Macs (safety_manifest.go).
 //
 //   - Windows go in calls of at most SafetySettings.EngineWindowMaxCount, each checked first (safetyCheckWindows).
 //   - A load past EngineLoadTimeout and a call past DecisionTimeout answer unavailable, never an allow; the host's call

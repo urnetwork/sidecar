@@ -5,12 +5,9 @@
 //	<repo_id>/gen/<g>    RK_g with gen/<g>'s Signed GenRotate bytes, which a re-form copies byte for byte
 //	                     (plan-KEYS-reform-ladder rule 2), and whether this device holds g as poisoned
 //	<repo_id>/draft      a rotation's RK' and its Signed GenRotate, written before anything is staged
-//	<repo_id>/pins       the group, the newest epoch adopted with its epoch_authenticator and header, and the
-//	                     newest generation held with its C_g; they never fall (R8, I-16)
-//	<repo_id>/pending    KF1's draft, the Welcomes this device committed and has not yet written, and the Adds of
-//	                     other leaves' commits whose Welcomes it watches for (QD-747, gkm_welcome_watch.go); a
-//	                     bootstrap draft holds its group and RK_1 alone until CreateGroup signs it (QD-824,
-//	                     gkm_create.go)
+//	<repo_id>/pins       the group and the newest generation held with its C_g; they never fall (R8, I-16)
+//	<repo_id>/pending    KF1's draft; a bootstrap draft holds its group and RK_1 alone until CreateGroup signs it
+//	                     (QD-824, gkm_create.go)
 //
 // A flow is a method that runs to its end or to an error, and every transition it makes is fenced by the object it
 // writes at gkm, each an If-None-Match create, and by the member checks (gkm_verify_*.go) at this device's own
@@ -23,12 +20,14 @@
 // A device that holds no generation of its config repo, every member device but the network's first, gets no verified
 // state until its config follower stands, and the follower cannot stand until it opens the config heads (QD-817). The
 // follower hands such a device the states it verified rows-only (GkmConfigJoiner's AuthUnconfirmed), which serve one
-// purpose: to join the config group, by its Welcome (JoinWelcomes) or a wrap (CurrentRepoKey and RepoKey's first
-// wrap), and open the config repo's generation keys. Every other flow reads currentState, which never answers an
-// unconfirmed state, so a seal, a commit, a rotation, an admission, and a key of any other repo refuse with
+// purpose: to join the config group by a wrap (CurrentRepoKey and RepoKey's first wrap), and open the config repo's
+// generation keys. Every other flow reads currentState, which never answers an unconfirmed state, so a seal, a
+// rotation, an admission, and a key of any other repo refuse with
 // ErrGkmUnavailable until the follower stands and AuthAdvanced gives the first verified state.
 //
-// Locks: a manager's flowLock is held across a whole flow and its I/O. Held key reads only take its keyReadLock.
+// Locks: a manager's flowLock is held across a whole flow and its I/O, which gkm can keep waiting for minutes, so a
+// caller for a key, a seal, a deposit or a repo's first group waits for it only while its context lasts: a loop held up
+// here still ends with its device's close. Held key reads only take its keyReadLock.
 // Shredding and recovery anchor publication take keyReadLock exclusively under flowLock. Neither is taken under
 // stateLock, which guards only the newest state and the manager table. Safe for concurrent use.
 
@@ -39,7 +38,6 @@ import (
 	"context"
 	"crypto/hpke"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -61,8 +59,6 @@ import (
 type GkmGroupApi interface {
 	CreateGroup(ctx context.Context, repoId Id, request *protocol.GkmGroupCreateRequest) error
 	Forms(ctx context.Context, repoId Id) (*protocol.GkmFormsReply, error)
-	Epochs(ctx context.Context, repoId Id, groupId Id, after uint64) (*protocol.GkmEpochsReply, error)
-	CommitEpoch(ctx context.Context, repoId Id, groupId Id, epoch uint64, request *protocol.GkmEpochRequest) error
 	Generations(ctx context.Context, repoId Id, groupId Id, since uint64) (*protocol.GkmGenerationsReply, error)
 	ClaimGeneration(ctx context.Context, repoId Id, groupId Id, generation uint64, rotate *bridge.Signed) error
 	Wraps(ctx context.Context, repoId Id, groupId Id, generation uint64, query *GkmWrapsQuery) (*protocol.GkmWrapsReply, error)
@@ -72,12 +68,6 @@ type GkmGroupApi interface {
 	ReaderKeys(ctx context.Context, sidecarIds []Id) ([]*bridge.Signed, error)
 	DelegationKey(ctx context.Context, configRepoId Id, delegationId []byte) ([]byte, error)
 	DelegationKeys(ctx context.Context, configRepoId Id, delegationIds [][]byte) ([][]byte, error)
-	ClaimKeyPackage(ctx context.Context, repoId Id, groupId Id, target Id) (*protocol.GkmKeyPackageClaimReply, error)
-	GroupInfo(ctx context.Context, repoId Id, groupId Id, want *uint64) (*protocol.GkmGroupInfoObject, error)
-	UploadGroupInfo(ctx context.Context, repoId Id, groupId Id, object *protocol.GkmGroupInfoObject) error
-	UploadWelcome(ctx context.Context, repoId Id, groupId Id, epoch uint64, request *protocol.GkmWelcomeRequest) error
-	WelcomeStands(ctx context.Context, repoId Id, groupId Id, epoch uint64) (bool, error)
-	Welcomes(ctx context.Context) ([]*protocol.GkmWelcomeEntry, error)
 	DropKeys(ctx context.Context, repoId Id, since uint64) (*protocol.GkmGenerationsReply, error)
 }
 
@@ -85,12 +75,10 @@ var _ GkmGroupApi = (*GkmApi)(nil)
 
 // The kinds of alarm a flow raises (§10.9), as GkmAlarm.Kind names them.
 const (
-	// A commit, rotation or delivery a member check refused: never adopted, never encrypted to.
+	// A rotation or delivery a member check refused: never adopted, never encrypted to.
 	GkmAlarmRefused = "refused"
 	// A pin off this device's chain, or a pin that would fall: §5.4's head_alarm (fork).
 	GkmAlarmHead = "head_alarm"
-	// An owner-bound repo's unconsented device waits for approval (§8.5).
-	GkmAlarmApprovalPending = "approval_pending"
 	// A delivery's path holds bytes this rotation did not write.
 	GkmAlarmWrapConflict = "wrap_conflict"
 )
@@ -100,10 +88,9 @@ type GkmAlarm struct {
 	Kind    string
 	RepoId  Id
 	GroupId Id
-	Epoch   uint64
 	// The generation the alarm poisons or names, 0 for none.
 	Generation uint64
-	// The committer, signer or waiting device the alarm names.
+	// The signer or waiting device the alarm names.
 	SidecarId Id
 	Reason    GkmRefusalReason
 	Detail    string
@@ -122,7 +109,10 @@ type GkmGroupClientArgs struct {
 	SupportLog SupportLogWriter
 	SidecarId  Id
 	NetworkId  Id
-	Api        GkmGroupApi
+	// The Delegation whose DelegationWraps this sidecar opens in place of deliveries to itself, by ReaderPrivateKey,
+	// which then answers the Delegation's reader key: a Go app's run (go_app_join.go). Nil for any other.
+	DelegationId []byte
+	Api          GkmGroupApi
 	// Signs with the identity key: GenRotates, deliveries and GroupForms.
 	Sign GkmSignFunction
 	// The network's keychain.ur under gkm's namespace (§5.9).
@@ -130,11 +120,29 @@ type GkmGroupClientArgs struct {
 	// The network's root sealed store for private proofs, listing cursors and replay drafts.
 	// A native keychain supplies this by default and determines the storage namespace.
 	Store SidecarStore
-	// The draft MLS engine. Nil for v0 clients, which give every holder a KeyDelivery.
-	Mls MlsEngine
 	// The private key of a ReaderKey this sidecar signed, by its key's digest: GkmUpkeep.ReaderPrivateKey. Nil opens
 	// no delivery.
 	ReaderPrivateKey func(keySha256 []byte) (hpke.PrivateKey, error)
+	// RK_g where this sidecar's keychain holds it outside of Secrets, nil for a generation it doesn't: Sidecar.GkmHeldKey
+	// for a migration's clients, whose records are their own. What this sidecar made itself it wrapped to nobody
+	// (gkm_deliver.go), so no delivery gives it. Taken only for the very statement it was kept with: C_g, group and
+	// authorization pin. Nil looks nowhere, as for a merge's destination.
+	HeldKey func(repoId Id, generation uint64) *EvsRepoKey
+	// RK_g of a generation that this sidecar made at this client's own log with another client: a merged repo's first
+	// write rotates it (gkm_access.go) while the merge still delivers its keys. Taken only for a statement that this
+	// sidecar signed at a pin on the state's chain, which no store can state of another log's, and none that a moved
+	// form carries. Otherwise as HeldKey. Nil looks nowhere.
+	OwnKey func(repoId Id, generation uint64) *EvsRepoKey
+	// A_0 of the log this sidecar enrolled in, nil where none is recorded: the log of records that name none and whose
+	// pin the state retains no longer (gkm_log.go). An error ends the flow that asks. Nil takes them as the state's.
+	EnrolledLog func() ([]byte, error)
+	// This sidecar's identity key, which tells a carried form it signed itself (gkm_log.go). Nil knows none as its own.
+	IdentityPublicKey []byte
+	// The newest state this sidecar verified of the log whose A_0 is genesisSha256, one it followed before the log its
+	// states are of now; nil for a log it holds none of. A form that carries that log's ladder is judged there too
+	// (gkm_log.go). Nil takes no carried form over generations this sidecar holds, but one it signed itself.
+	// Sidecar.GkmSourceAuth answers it from what the sidecar kept of that log.
+	SourceAuth func(genesisSha256 []byte) GkmAuthView
 	// The reader key of the Delegation that admitted this sidecar, which its pre-approved auth key's bundle left in the
 	// keychain (§10.5's covered row; identity_bundle.go): what opens that Delegation's wraps. ErrGkmKeyMissing where none
 	// is kept. Nil reads by ReaderWraps alone.
@@ -160,15 +168,19 @@ type GkmGroupClientArgs struct {
 	RecoveryKeyAt          func(state GkmAuthView, memberId Id) (*GkmRecoveryKey, error)
 	OwnRecoveryKey         func(*GkmRecoveryKey) error
 	AwaitingRecoveryAnchor func() bool
-	// The repos this sidecar reads at its newest state, the list its token scopes come from: where a Welcome's
-	// group is looked for. Nil joins only groups of repos this device already holds.
+	// The repos this sidecar reads at its newest state, the list its token scopes come from: what each resync takes
+	// keys of. Nil follows only the repos this device already holds.
 	ReaderRepoIds func() []Id
-	// Each alarm a flow raises (§10.9): refused, head_alarm, approval_pending. It must not block. Nil drops them.
+	// Each alarm a flow raises (§10.9). It must not block. Nil drops them.
 	Alarm func(alarm *GkmAlarm)
 	// HeadStopState.SealAllowed: whether new content may be sealed in a group now, which EnsureWritable asks only
-	// after its commits and rotations, since the witness stop never holds a Remove, a rotation or a revocation
+	// after its rotations, since the witness stop never holds a rotation or a revocation
 	// (owner decision 129). Nil allows.
 	SealAllowed func(groupId Id) error
+	// The fork at which the log behind this client's states stopped, nil while it follows. Meanwhile nobody is added to
+	// a group and nobody is handed a key, since a newer entry may have revoked them; rotations go on
+	// (owner decision 129). Nil never stops.
+	AuthFork func() error
 	// Waits, before EnsureWritable's flow, until this device has read the authorization log to its end since it started
 	// (config_client_start_read.go). Nil waits for nothing.
 	AwaitStartRead func(ctx context.Context) error
@@ -180,7 +192,7 @@ type GkmGroupClientArgs struct {
 	// (§6.4). It must not block. Nil reports none.
 	ReportFork func(fork HeadFork)
 	// Whether this process holds the network's state: §18.8's Web Lock in a page Worker, §5.8's flock elsewhere.
-	// One that does not loads no MLS state and runs no flow. Nil holds it.
+	// One that does not runs no flow. Nil holds it.
 	HoldsState func() bool
 	// A uniform draw in [0, max), for the jittered waits. Nil draws from crypto/rand.
 	Jitter func(max time.Duration) time.Duration
@@ -225,21 +237,16 @@ type GkmGroupClient struct {
 	// the groups commit hints named that this device holds none of, each with the looks it has had for the repo a
 	// re-form gave it, waiting for the next (gkm_sync.go's followHintedGroups)
 	hintedGroupIdLooks map[Id]int
-	// what HeadCheck and the acks read from memory: each held repo's pins and its tree's leaves (gkm_pins.go)
-	repoIdHeads map[Id]*gkmRepoHead
+	// what HeadCheck reads from memory: each held repo's pins (gkm_pins.go)
+	repoIdHeads map[Id]*gkmRepoPins
 	// the forks alarmed at each pin, each once (gkm_pins.go); its own lock
 	forks *evsForkAlarms
-	// when a late ask for a GroupInfo or a waiting leaf's want last went, by repo (H2)
-	repoIdWantAskedAt map[Id]time.Time
 	// why each moved repo's deliveries waited so far, which the log gets once a reason
 	repoIdMigrationWaits map[Id]map[string]bool
 	// when a late ask with no current ReaderKey last asked the upkeep to publish one (PublishReaderKey), zero for never
 	readerKeyAskedAt time.Time
 	// when a followed re-form last had the upkeep check gkm's copy of the ReaderKey (CheckReaderKey), zero for never
 	readerKeyCheckedAt time.Time
-	// when this device last joined a group through its last-resort KeyPackage, read from the keychain at first use
-	lastResortJoinedAt     time.Time
-	lastResortJoinedLoaded bool
 	// what the flows' yields measured (gkm_yield.go)
 	yieldStats GkmYieldStats
 	// the DelegationWraps rotations skipped for a forwarding Delegation whose reader key neither the log nor gkm gave
@@ -248,8 +255,7 @@ type GkmGroupClient struct {
 	// the newest state at which this device alarmed a refused RepoCreate of a repo an agent created, by repo
 	// (FormAgentRepos)
 	agentRepoRefusedVersions map[Id]uint64
-	// AttachHints' ctx, which the Welcome watches' timers run under; nil until hints are attached, and then no
-	// timer runs and the engine asks when its driver next runs it (gkm_welcome_watch.go)
+	// AttachHints' ctx, which the work a new state or a late ask starts runs under; nil until hints are attached
 	hintsCtx context.Context
 }
 
@@ -264,7 +270,7 @@ type GkmConfigJoiner interface {
 	// generation of it: armed before the look, so a key taken between them closes it.
 	RepoKeyHeld(repoId Id) (bool, <-chan struct{})
 	// A state the follower verified rows-only, no config head checked, and the config repo its genesis names. It serves
-	// only to join the config group, by its Welcome (KF2) or a wrap, and to open the config repo's generation keys:
+	// only to join the config group by a wrap, and to open the config repo's generation keys:
 	// every other act refuses on it. It never blocks; a state at or below the newest given changes nothing, and none
 	// does once a verified state is held.
 	AuthUnconfirmed(state GkmAuthView, configRepoId Id)
@@ -296,17 +302,27 @@ func NewGkmGroupClient(args *GkmGroupClientArgs) (*GkmGroupClient, error) {
 		hintWorkKeys:       map[string]bool{},
 		hintedGroupIdLooks: map[Id]int{},
 		rebindWake:         make(chan struct{}, 1),
-		repoIdHeads:        map[Id]*gkmRepoHead{},
+		repoIdHeads:        map[Id]*gkmRepoPins{},
 		forks:              newEvsForkAlarms(),
-		repoIdWantAskedAt:  map[Id]time.Time{},
 		statePosition:      NewMonitorValue(uint64(0)),
 	}, nil
 }
 
-// §7.9's applier, after each entry it applies. It never blocks, and a state at or below one already given changes
-// nothing (I-16). The flows a new state makes due, a commit of pending changes and a rotation, run when their
+// Whether a key client that holds held, nil for none, takes state in its place: one at a later position, or one at the same
+// position without somebody who was removed past a hold (configRemovedThrough; decision 1247). Everything that keeps the
+// newest state for a key client asks here, so that a removal reaches the keys behind each of them.
+func GkmAuthNewer(state GkmAuthView, held GkmAuthView) bool {
+	if held == nil {
+		return true
+	}
+	n, heldN := state.Pin().GetVersion(), held.Pin().GetVersion()
+	return heldN < n || heldN == n && configRemovedThrough(held) < configRemovedThrough(state)
+}
+
+// §7.9's applier, after each entry it applies. It never blocks, and a state that isn't newer than one already given changes
+// nothing (GkmAuthNewer; I-16). The flows a new state makes due, a delivery and a rotation, run when their
 // driver calls RunPending: at a pending hint, at EnsureWritable (KEYS-M2-22) and at the hint intake's resync. Once
-// hints are attached, a KeyDelivery client also takes the first wrap of each repo the new state lets it read, and
+// hints are attached, it also takes the first wrap of each repo the new state lets it read, and
 // writes the first wraps of the admissions it signed that the new state holds (deliverAdmittedFirstWraps).
 func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	if state == nil {
@@ -314,7 +330,7 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	}
 	self.stateLock.Lock()
 	before := self.state
-	if before != nil && state.Pin().GetVersion() <= before.Pin().GetVersion() {
+	if !GkmAuthNewer(state, before) {
 		self.stateLock.Unlock()
 		return
 	}
@@ -330,22 +346,24 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	case self.rebindWake <- struct{}{}:
 	default:
 	}
-	if ctx != nil && self.KeyDeliveryOnly() && self.args.ReaderRepoIds != nil {
+	if ctx != nil && self.args.ReaderRepoIds != nil {
 		go self.runHintItem(ctx, func() { self.syncNewReaderRepos(ctx, before, state) })
 	}
-	if ctx != nil && self.KeyDeliveryOnly() && before != nil {
+	if ctx != nil && before != nil {
 		go self.runHintItem(ctx, func() { self.deliverAdmittedFirstWraps(ctx, before, state) })
+	}
+	if ctx != nil {
+		go self.runHintItem(ctx, func() { self.forgetShredded(ctx, state) })
 	}
 }
 
 // The first wraps of the admissions this device signed (§3.7's F1 and §7.9's wrapped row: "signing an admission, it
-// writes the new device's first wrap"; KF2's wrapped row): in v0 every member device and agent reads the config and the
-// team directory by wraps, so for each config or directory repo this device holds, each sidecar that reads it at state
-// but not at before, whose admission this device signed, gets one LATE delivery of the newest generation at once
-// (DeliverFirstWrap), under the late delivery's checks, so a self-admitted device reads with no config writer online.
-// One whose ReaderKey gkm does not serve yet is passed: its ask's wrap-pending, which this device as the granting
-// device answers at once, or this device's next sync delivers it. A first state, with nothing before it to tell the
-// new admissions by, writes none, the syncs answering those instead.
+// writes the new device's first wrap"; KF2): for each config or directory repo this device holds, each sidecar that
+// reads it at state but not at before, whose admission this device signed, gets one LATE delivery of the newest
+// generation at once (DeliverFirstWrap), under the late delivery's checks, so a self-admitted device reads with no
+// config writer online. One whose ReaderKey gkm does not serve yet is passed: its ask's wrap-pending, which this device
+// as the granting device answers at once, or this device's next sync delivers it. A first state, with nothing before it
+// to tell the new admissions by, writes none, the syncs answering those instead.
 func (self *GkmGroupClient) deliverAdmittedFirstWraps(ctx context.Context, before GkmAuthView, state GkmAuthView) {
 	repoIds, err := self.heldRepoIds()
 	if err != nil {
@@ -435,7 +453,7 @@ func (self *GkmGroupClient) AuthUnconfirmed(state GkmAuthView, configRepoId Id) 
 	self.unconfirmedState, self.unconfirmedConfigRepoId = state, configRepoId
 	ctx := self.hintsCtx
 	self.stateLock.Unlock()
-	if ctx != nil && self.KeyDeliveryOnly() {
+	if ctx != nil {
 		self.hintWork(ctx, "sync", configRepoId, func() { self.logFlowError("config join", self.SyncRepo(ctx, configRepoId)) })
 	}
 }
@@ -481,11 +499,6 @@ func gkmKeychainHoldsRepoKey(secrets SidecarSecrets, repoId Id) (bool, error) {
 	return false, nil
 }
 
-// Reports whether this client forms and follows groups using only signed generations and their deliveries.
-func (self *GkmGroupClient) KeyDeliveryOnly() bool {
-	return self.args.Mls == nil
-}
-
 // The newest verified state, or ErrGkmUnavailable before the first, and in a process that does not hold the
 // network's state, where no flow runs. An unconfirmed state never answers here (joiningState).
 func (self *GkmGroupClient) currentState() (GkmAuthView, error) {
@@ -498,6 +511,11 @@ func (self *GkmGroupClient) currentState() (GkmAuthView, error) {
 		return nil, fmt.Errorf("%w: no verified state yet", ErrGkmUnavailable)
 	}
 	return self.state, nil
+}
+
+// Whether a fork stops the log behind this client's states.
+func (self *GkmGroupClient) authForked() bool {
+	return self.args.AuthFork != nil && self.args.AuthFork() != nil
 }
 
 // The state a join of the config group runs at (QD-817): the newest verified state, else the newest unconfirmed one the
@@ -555,7 +573,7 @@ func (self *GkmGroupClient) manager(repoId Id) *gkmGroupManager {
 // Raises an alarm, if anything listens.
 func (self *GkmGroupClient) alarm(alarm *GkmAlarm) {
 	if self.log.V(1).Enabled() {
-		self.log.Infof("[gkm]alarm %s reason=%s epoch=%d generation=%d", alarm.Kind, alarm.Reason, alarm.Epoch, alarm.Generation)
+		self.log.Infof("[gkm]alarm %s reason=%s generation=%d", alarm.Kind, alarm.Reason, alarm.Generation)
 	}
 	if self.args.Alarm != nil {
 		self.args.Alarm(alarm)
@@ -656,6 +674,11 @@ type gkmGroupManager struct {
 	flowLock gkmFlowLock
 	// serializes held key reads with a shred and publishing the result of a recovery anchor
 	keyReadLock sync.RWMutex
+	// under flowLock: the first look at which the rows named no other device that held a vault's missing key, zero
+	// where the last look found one (vaultKeyWaiting)
+	noKeyHolderSince time.Time
+	// under flowLock: this process raised the alarm for records of another log than its state's (alarmOtherLog)
+	otherLogAlarmed bool
 	// guards writableTurn; held for no I/O, and no other lock is taken under it
 	turnLock sync.Mutex
 	// the writers that wait for flowLock, nil while none waits (gkm_access.go)
@@ -812,8 +835,9 @@ func (self *GkmGroupClient) newestHeldGeneration(repoId Id) (*gkmHeldGeneration,
 	return decodeGkmHeldGeneration(encoded)
 }
 
-// Keeps a generation. A record already there at g with another commitment is a fork and is never replaced; one with
-// the same commitment gains the key or the poison this one carries, and loses neither.
+// Keeps a generation. A record already there at g of another statement is a fork and is never replaced, its key with
+// it, even where both name one C_g: a commitment says nothing of a statement's log or holders. One of the same
+// statement gains the key or the poison this one carries, and loses neither.
 func (self *GkmGroupClient) putHeldGeneration(repoId Id, held *gkmHeldGeneration) error {
 	defer lockGkmRepoRecords(repoId)()
 	if err := self.records.checkForgotten(repoId); err != nil {
@@ -823,9 +847,9 @@ func (self *GkmGroupClient) putHeldGeneration(repoId Id, held *gkmHeldGeneration
 	existing, err := self.heldGeneration(repoId, rotate.GetGeneration())
 	switch {
 	case err == nil:
-		if !bytes.Equal(existing.generation.Rotate.GetCommitment(), rotate.GetCommitment()) {
-			self.alarm(&GkmAlarm{Kind: GkmAlarmHead, RepoId: repoId, Generation: rotate.GetGeneration(), Reason: GkmRefusalFork, Detail: "a second commitment at a generation this device holds"})
-			return fmt.Errorf("%w: generation %d holds another commitment", ErrGkmAuthOffChain, rotate.GetGeneration())
+		if !proto.Equal(existing.generation.Rotate, rotate) {
+			self.alarm(&GkmAlarm{Kind: GkmAlarmHead, RepoId: repoId, Generation: rotate.GetGeneration(), Reason: GkmRefusalFork, Detail: "a second statement at a generation this device holds"})
+			return fmt.Errorf("%w: generation %d holds another statement", ErrGkmAuthOffChain, rotate.GetGeneration())
 		}
 		if held.key == nil {
 			held.key = existing.key
@@ -848,29 +872,18 @@ func (self *GkmGroupClient) putHeldGeneration(repoId Id, held *gkmHeldGeneration
 	return nil
 }
 
-// A repo's pins (R8, 6.2.6): its group, the newest epoch this device adopted with its epoch_authenticator and its
-// header, and the newest generation it holds with its commitment. KEYS-M2-23 compares them with HeadCheck's.
+// A repo's pins (R8, 6.2.6): its group and the newest generation it holds with its commitment. KEYS-M2-23 compares
+// them with HeadCheck's.
 type gkmRepoPins struct {
-	groupId Id
-	// 0 with no authenticator: this device is no leaf, or has adopted none
-	epoch              uint64
-	epochAuthenticator []byte
-	// the adopted epoch's GkmCommitHeader, encoded: the floor of the next commit's pin and generation (R2)
-	epochHeader []byte
-	generation  uint64
-	commitment  []byte
+	groupId    Id
+	generation uint64
+	commitment []byte
 }
 
-// version | group_id | u64 epoch | u16 length | authenticator | u16 length | header | u64 generation | u16 length |
-// commitment.
+// version | group_id | u64 generation | u16 length | commitment.
 func (self *gkmRepoPins) encode() []byte {
 	encoded := []byte{gkmRecordVersion}
 	encoded = append(encoded, self.groupId.Bytes()...)
-	encoded = binary.BigEndian.AppendUint64(encoded, self.epoch)
-	for _, field := range [][]byte{self.epochAuthenticator, self.epochHeader} {
-		encoded = binary.BigEndian.AppendUint16(encoded, uint16(len(field)))
-		encoded = append(encoded, field...)
-	}
 	encoded = binary.BigEndian.AppendUint64(encoded, self.generation)
 	encoded = binary.BigEndian.AppendUint16(encoded, uint16(len(self.commitment)))
 	return append(encoded, self.commitment...)
@@ -917,9 +930,6 @@ func decodeGkmRepoPins(encoded []byte) (*gkmRepoPins, error) {
 		return nil, malformed
 	}
 	pins.groupId = groupId
-	pins.epoch = takeUint64()
-	pins.epochAuthenticator = takeField()
-	pins.epochHeader = takeField()
 	pins.generation = takeUint64()
 	pins.commitment = takeField()
 	if failed || len(remaining) != 0 {
@@ -949,12 +959,11 @@ func (self *GkmGroupClient) advancePins(repoId Id, edit func(pins *gkmRepoPins))
 	}
 	next := *stored
 	edit(&next)
-	fell := next.epoch < stored.epoch || next.generation < stored.generation ||
+	fell := next.generation < stored.generation ||
 		stored.groupId != (Id{}) && next.groupId != stored.groupId ||
-		next.epoch == stored.epoch && 0 < len(stored.epochAuthenticator) && !bytes.Equal(next.epochAuthenticator, stored.epochAuthenticator) ||
 		next.generation == stored.generation && 0 < len(stored.commitment) && !bytes.Equal(next.commitment, stored.commitment)
 	if fell {
-		self.alarm(&GkmAlarm{Kind: GkmAlarmHead, RepoId: repoId, GroupId: stored.groupId, Epoch: next.epoch, Generation: next.generation, Reason: GkmRefusalFork, Detail: "a pin that would fall or fork"})
+		self.alarm(&GkmAlarm{Kind: GkmAlarmHead, RepoId: repoId, GroupId: stored.groupId, Generation: next.generation, Reason: GkmRefusalFork, Detail: "a pin that would fall or fork"})
 		return fmt.Errorf("%w: a pin that would fall or fork", ErrGkmAuthOffChain)
 	}
 	if err := self.args.Secrets.Put(gkmRepoRecordName(repoId, "pins"), next.encode()); err != nil {
@@ -962,17 +971,6 @@ func (self *GkmGroupClient) advancePins(repoId Id, edit func(pins *gkmRepoPins))
 	}
 	self.pinsMoved(repoId, stored, &next)
 	return nil
-}
-
-// The group's MLS state as this sidecar last adopted it, or ErrMlsGroupUnknown for a sidecar that holds no leaf.
-func (self *GkmGroupClient) loadGroup(groupId Id) (MlsGroup, error) {
-	if self.args.Mls == nil {
-		return nil, ErrMlsGroupUnknown
-	}
-	if !self.holdsState() {
-		return nil, fmt.Errorf("%w: this process does not hold the network's state", ErrGkmUnavailable)
-	}
-	return self.args.Mls.LoadGroup(groupId)
 }
 
 // gen/<g> of a group, fetched and verified under the identity keys the state admits; ErrGkmKeyMissing when gkm
@@ -1001,65 +999,19 @@ func (self *GkmGroupClient) fetchGenerationBytes(ctx context.Context, repoId Id,
 	return gkmSignedBytes(reply.GetGenerations()[0])
 }
 
-// A Welcome this device's commit owes its joiners: written to the keychain before the commit is uploaded, so a kill
-// between the epoch's 200 and the Welcome's write loses nothing once this device returns.
-type gkmOwedWelcome struct {
-	epoch uint64
-	// SHA-256 of the commit's MLSMessage: the Welcome is owed only if this commit holds the epoch
-	commitSha256 []byte
-	// the GkmWelcomeRequest, encoded
-	request []byte
-}
-
-// A repo's pending-change record: KF1's draft until the group stands with its deliveries, the Welcomes owed, and the
-// Welcomes of other leaves' Adds this device watches for, with the group and epoch they are current at.
+// A repo's pending record: KF1's draft until the group stands with its deliveries.
 type gkmPendingRecord struct {
-	create       *gkmCreateDraft
-	owedWelcomes []*gkmOwedWelcome
-	// the watches hold only while this device's group is watchGroupId at watchEpoch (gkm_welcome_watch.go)
-	watchGroupId   Id
-	watchEpoch     uint64
-	welcomeWatches []*gkmWelcomeWatch
+	create *gkmCreateDraft
 }
 
-// version | u32 length | [group_id | RK_1 | request] | u16 count | { u64 epoch | commit hash | u32 length | request }
-// | group_id | u64 epoch | u16 count | { u64 epoch | u64 time_ms | u8 flags | u16 count | { sidecar_id } }. A record
-// that ends after its owed Welcomes holds no watch. A bootstrap draft's request is empty (DraftGroup).
+// version | group_id | RK_1 | request, or the version alone for none. A bootstrap draft's request is empty
+// (DraftGroup).
 func (self *gkmPendingRecord) encode() []byte {
 	encoded := []byte{gkmRecordVersion}
-	create := []byte{}
 	if self.create != nil {
-		create = append(create, self.create.groupId.Bytes()...)
-		create = append(create, self.create.repoKey...)
-		create = append(create, self.create.request...)
-	}
-	encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(create)))
-	encoded = append(encoded, create...)
-	encoded = binary.BigEndian.AppendUint16(encoded, uint16(len(self.owedWelcomes)))
-	for _, owed := range self.owedWelcomes {
-		encoded = binary.BigEndian.AppendUint64(encoded, owed.epoch)
-		encoded = append(encoded, owed.commitSha256...)
-		encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(owed.request)))
-		encoded = append(encoded, owed.request...)
-	}
-	if len(self.welcomeWatches) == 0 {
-		return encoded
-	}
-	encoded = append(encoded, self.watchGroupId.Bytes()...)
-	encoded = binary.BigEndian.AppendUint64(encoded, self.watchEpoch)
-	encoded = binary.BigEndian.AppendUint16(encoded, uint16(len(self.welcomeWatches)))
-	for _, watch := range self.welcomeWatches {
-		encoded = binary.BigEndian.AppendUint64(encoded, watch.epoch)
-		encoded = binary.BigEndian.AppendUint64(encoded, uint64(watch.timeMs))
-		flags := byte(0)
-		if watch.unwelcomed {
-			flags |= gkmWelcomeWatchUnwelcomed
-		}
-		encoded = append(encoded, flags)
-		encoded = binary.BigEndian.AppendUint16(encoded, uint16(len(watch.sidecarIds)))
-		for _, sidecarId := range watch.sidecarIds {
-			encoded = append(encoded, sidecarId.Bytes()...)
-		}
+		encoded = append(encoded, self.create.groupId.Bytes()...)
+		encoded = append(encoded, self.create.repoKey...)
+		encoded = append(encoded, self.create.request...)
 	}
 	return encoded
 }
@@ -1067,76 +1019,26 @@ func (self *gkmPendingRecord) encode() []byte {
 // A pending record's fields.
 func decodeGkmPendingRecord(encoded []byte) (*gkmPendingRecord, error) {
 	malformed := fmt.Errorf("%w: a pending record", ErrGkmMalformed)
-	remaining := encoded
-	failed := false
-	take := func(byteCount int) []byte {
-		if failed || byteCount < 0 || len(remaining) < byteCount {
-			failed = true
-			return nil
-		}
-		taken := remaining[:byteCount]
-		remaining = remaining[byteCount:]
-		return taken
-	}
-	takeUint := func(byteCount int) uint64 {
-		taken := take(byteCount)
-		if taken == nil {
-			return 0
-		}
-		padded := make([]byte, 8)
-		copy(padded[8-byteCount:], taken)
-		return binary.BigEndian.Uint64(padded)
-	}
-	if version := take(1); version == nil || version[0] != gkmRecordVersion {
+	if len(encoded) == 0 || encoded[0] != gkmRecordVersion {
 		return nil, malformed
 	}
-	record := &gkmPendingRecord{}
-	if create := take(int(takeUint(4))); 0 < len(create) {
-		// exactly a group and RK_1 is a bootstrap draft, no request signed yet
-		if len(create) < gkmIdByteCount+gkmRepoKeyByteCount {
-			return nil, malformed
-		}
-		groupId, err := IdFromBytes(create[:gkmIdByteCount])
-		if err != nil {
-			return nil, malformed
-		}
-		record.create = &gkmCreateDraft{
-			groupId: groupId,
-			repoKey: bytes.Clone(create[gkmIdByteCount : gkmIdByteCount+gkmRepoKeyByteCount]),
-			request: bytes.Clone(create[gkmIdByteCount+gkmRepoKeyByteCount:]),
-		}
+	create := encoded[1:]
+	if len(create) == 0 {
+		return &gkmPendingRecord{}, nil
 	}
-	for count := takeUint(2); 0 < count && !failed; count -= 1 {
-		owed := &gkmOwedWelcome{epoch: takeUint(8)}
-		owed.commitSha256 = bytes.Clone(take(gkmDigestByteCount))
-		owed.request = bytes.Clone(take(int(takeUint(4))))
-		record.owedWelcomes = append(record.owedWelcomes, owed)
-	}
-	if !failed && 0 < len(remaining) {
-		groupId, err := IdFromBytes(take(gkmIdByteCount))
-		if err != nil {
-			return nil, malformed
-		}
-		record.watchGroupId = groupId
-		record.watchEpoch = takeUint(8)
-		for count := takeUint(2); 0 < count && !failed; count -= 1 {
-			watch := &gkmWelcomeWatch{epoch: takeUint(8), timeMs: int64(takeUint(8))}
-			flags := take(1)
-			watch.unwelcomed = flags != nil && flags[0]&gkmWelcomeWatchUnwelcomed != 0
-			for idCount := takeUint(2); 0 < idCount && !failed; idCount -= 1 {
-				sidecarId, err := IdFromBytes(take(gkmIdByteCount))
-				if err != nil {
-					return nil, malformed
-				}
-				watch.sidecarIds = append(watch.sidecarIds, sidecarId)
-			}
-			record.welcomeWatches = append(record.welcomeWatches, watch)
-		}
-	}
-	if failed || len(remaining) != 0 {
+	// exactly a group and RK_1 is a bootstrap draft, no request signed yet
+	if len(create) < gkmIdByteCount+gkmRepoKeyByteCount {
 		return nil, malformed
 	}
-	return record, nil
+	groupId, err := IdFromBytes(create[:gkmIdByteCount])
+	if err != nil {
+		return nil, malformed
+	}
+	return &gkmPendingRecord{create: &gkmCreateDraft{
+		groupId: groupId,
+		repoKey: bytes.Clone(create[gkmIdByteCount : gkmIdByteCount+gkmRepoKeyByteCount]),
+		request: bytes.Clone(create[gkmIdByteCount+gkmRepoKeyByteCount:]),
+	}}, nil
 }
 
 // The repo's pending record, empty for none.
@@ -1155,7 +1057,7 @@ func (self *gkmGroupManager) pendingRecord() (*gkmPendingRecord, error) {
 // Keeps the repo's pending record, or removes it once it holds nothing.
 func (self *gkmGroupManager) putPendingRecord(record *gkmPendingRecord) error {
 	name := gkmRepoRecordName(self.repoId, "pending")
-	if record.create == nil && len(record.owedWelcomes) == 0 && len(record.welcomeWatches) == 0 {
+	if record.create == nil {
 		return self.client.args.Secrets.Delete(name)
 	}
 	encoded := record.encode()
@@ -1163,340 +1065,8 @@ func (self *gkmGroupManager) putPendingRecord(record *gkmPendingRecord) error {
 	return self.client.args.Secrets.Put(name, encoded)
 }
 
-// Records the Welcome a commit to epoch will owe, before the commit is uploaded.
-func (self *gkmGroupManager) oweWelcome(epoch uint64, commit []byte, request *protocol.GkmWelcomeRequest) error {
-	requestBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(request)
-	if err != nil {
-		return err
-	}
-	record, err := self.pendingRecord()
-	if err != nil {
-		return err
-	}
-	commitSha256 := sha256.Sum256(commit)
-	record.owedWelcomes = slices.DeleteFunc(record.owedWelcomes, func(owed *gkmOwedWelcome) bool { return owed.epoch == epoch })
-	record.owedWelcomes = append(record.owedWelcomes, &gkmOwedWelcome{epoch: epoch, commitSha256: commitSha256[:], request: requestBytes})
-	return self.putPendingRecord(record)
-}
-
-// Drops the Welcome owed for epoch: its commit lost the epoch, or its Welcome stands.
-func (self *gkmGroupManager) dropOwedWelcome(epoch uint64) error {
-	record, err := self.pendingRecord()
-	if err != nil {
-		return err
-	}
-	kept := slices.DeleteFunc(slices.Clone(record.owedWelcomes), func(owed *gkmOwedWelcome) bool { return owed.epoch == epoch })
-	if len(kept) == len(record.owedWelcomes) {
-		return nil
-	}
-	record.owedWelcomes = kept
-	return self.putPendingRecord(record)
-}
-
-// 6.2.4's welcome step, and its resumption after a kill: each Welcome this device owes is written, with its
-// pointers, if its own commit holds the epoch; one whose commit lost the epoch, or never landed, is dropped, since a
-// staged commit that dies is made again. gkm writes welcome/<n> and each pointer If-None-Match, equal bytes
-// answering success, so a repeat finishes what a crash left.
-func (self *gkmGroupManager) writeOwedWelcomes(ctx context.Context, groupId Id) error {
-	client := self.client
-	record, err := self.pendingRecord()
-	if err != nil {
-		return err
-	}
-	for _, owed := range slices.Clone(record.owedWelcomes) {
-		standing, err := client.args.Api.Epochs(ctx, self.repoId, groupId, owed.epoch-1)
-		if err != nil {
-			return err
-		}
-		mine := false
-		if entries := standing.GetEpochs(); 0 < len(entries) && entries[0].GetEpoch() == owed.epoch {
-			commitSha256 := sha256.Sum256(entries[0].GetObject().GetCommit())
-			mine = bytes.Equal(commitSha256[:], owed.commitSha256)
-		}
-		if mine {
-			request := &protocol.GkmWelcomeRequest{}
-			if err := proto.Unmarshal(owed.request, request); err != nil {
-				return fmt.Errorf("%w: an owed Welcome", ErrGkmMalformed)
-			}
-			if err := client.args.Api.UploadWelcome(ctx, self.repoId, groupId, owed.epoch, request); err != nil && !IsGkmStatus(err, http.StatusConflict) {
-				// a 409 is a Welcome that already stands for the epoch, which only this uploader wrote
-				return err
-			}
-		}
-		if err := self.dropOwedWelcome(owed.epoch); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// The repo among those this sidecar reads whose newest GroupForm names groupId, which a Welcome's pointer does not
-// say. What gkm answers here binds nothing: a wrong repo fails at the GenWrap, whose KEK and gen/<g> name the repo.
-func (self *GkmGroupClient) repoOfGroup(ctx context.Context, groupId Id) (Id, bool, error) {
-	repoIds, err := self.heldRepoIds()
-	if err != nil {
-		return Id{}, false, err
-	}
-	for _, repoId := range repoIds {
-		if pins, err := self.repoPins(repoId); err == nil && pins.groupId == groupId {
-			return repoId, true, nil
-		}
-	}
-	if self.args.ReaderRepoIds == nil {
-		return Id{}, false, nil
-	}
-	for _, repoId := range self.args.ReaderRepoIds() {
-		signed, err := self.serviceForm(ctx, repoId, Id{})
-		if err != nil {
-			if _, refused := GkmErrorOf(err); refused {
-				continue
-			}
-			return Id{}, false, err
-		}
-		if signed != nil {
-			form := &protocol.GroupForm{}
-			if err := proto.Unmarshal(signed.GetBody(), form); err == nil && bytes.Equal(form.GetGroupId(), groupId.Bytes()) {
-				return repoId, true, nil
-			}
-		}
-	}
-	return Id{}, false, nil
-}
-
-// Whether groupId is the repo's group: the group of its pins where this device holds them, else the group its newest
-// GroupForm at gkm names, a re-form's included, which joinInFlow follows along a verified form chain. What gkm answers
-// binds nothing, as repoOfGroup's rule says.
-func (self *GkmGroupClient) isGroupOfRepo(ctx context.Context, repoId Id, groupId Id) (bool, error) {
-	if pins, err := self.repoPins(repoId); err == nil && pins.groupId == groupId {
-		return true, nil
-	} else if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
-		return false, err
-	}
-	signed, err := self.serviceForm(ctx, repoId, Id{})
-	if err != nil {
-		if _, refused := GkmErrorOf(err); refused {
-			return false, nil
-		}
-		return false, err
-	}
-	if signed == nil {
-		return false, nil
-	}
-	form := &protocol.GroupForm{}
-	if err := proto.Unmarshal(signed.GetBody(), form); err != nil {
-		return false, nil
-	}
-	return bytes.Equal(form.GetGroupId(), groupId.Bytes()), nil
-}
-
-// KF2's joiner (the welcome hint's work, and each resync's): takes each Welcome gkm holds for this sidecar. Of the
-// pointers for one group it takes the one with the highest epoch above the newest it reached and skips the rest: a
-// lower one names a leaf a later Remove took out, or an epoch at or below its pin (I-16). Returns the repos joined.
-// On an unconfirmed state, before the config follower stands, it takes the config group's Welcome alone (QD-817), and
-// every other group's waits for a verified state.
-func (self *GkmGroupClient) JoinWelcomes(ctx context.Context) ([]Id, error) {
-	if self.args.Mls == nil {
-		return nil, nil
-	}
-	state, configRepoId, confirmed, err := self.joiningState()
-	if err != nil {
-		return nil, err
-	}
-	entries, err := self.args.Api.Welcomes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	groupIdEntries := map[Id]*protocol.GkmWelcomeEntry{}
-	groupIds := []Id{}
-	for _, entry := range entries {
-		groupId, err := IdFromBytes(entry.GetPointer().GetGroupId())
-		if err != nil {
-			continue
-		}
-		best, ok := groupIdEntries[groupId]
-		if !ok {
-			groupIds = append(groupIds, groupId)
-		}
-		if !ok || best.GetPointer().GetEpoch() < entry.GetPointer().GetEpoch() {
-			groupIdEntries[groupId] = entry
-		}
-	}
-	joinedRepoIds := []Id{}
-	errs := []error{}
-	for _, groupId := range groupIds {
-		var repoId Id
-		var found bool
-		if confirmed {
-			repoId, found, err = self.repoOfGroup(ctx, groupId)
-		} else {
-			// an unconfirmed state looks at the config repo alone
-			repoId = configRepoId
-			found, err = self.isGroupOfRepo(ctx, configRepoId, groupId)
-		}
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if !found {
-			continue
-		}
-		manager := self.manager(repoId)
-		joined, err := func() (bool, error) {
-			manager.flowLock.Lock()
-			defer manager.flowLock.Unlock()
-			return manager.joinInFlow(ctx, state, groupId, groupIdEntries[groupId])
-		}()
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if joined {
-			joinedRepoIds = append(joinedRepoIds, repoId)
-			vaultSupport{log: self.args.SupportLog}.groupJoined()
-		}
-	}
-	return joinedRepoIds, errors.Join(errs...)
-}
-
-// One Welcome join (§10.6's two phases): the Welcome gives the epoch's exporter and so KEK_n; GenWrap_n gives
-// RK_g, accepted only against gen/<g>'s C_g, the generation itself judged by the rotation checks; K_groupinfo of
-// the generation the epoch names opens the sealed GroupInfo; and only then does the engine verify the GroupInfo's
-// signature and tree against the Welcome. Nothing the Welcome or gkm says is trusted before those pass.
-func (self *gkmGroupManager) joinInFlow(ctx context.Context, state GkmAuthView, groupId Id, entry *protocol.GkmWelcomeEntry) (bool, error) {
-	client := self.client
-	epoch := entry.GetPointer().GetEpoch()
-	if pins, err := client.repoPins(self.repoId); err == nil {
-		if pins.groupId != groupId {
-			// another group of the repo: a re-form's, followed first along a form chain this device verifies
-			// (gkm_reform.go), so a Welcome taken before a sync joins; any other group is no join
-			adopted, err := self.adoptReformInFlow(ctx, state)
-			if errors.Is(err, ErrGkmWait) || err == nil && !adopted {
-				return false, nil
-			}
-			if err != nil {
-				return false, err
-			}
-			if pins, err = client.repoPins(self.repoId); err != nil {
-				return false, err
-			}
-			if pins.groupId != groupId {
-				return false, nil
-			}
-		}
-		if epoch <= pins.epoch {
-			// an epoch at or below the one reached is no join
-			return false, nil
-		}
-	} else if !errors.Is(err, ErrGkmKeyMissing) {
-		return false, err
-	}
-	pendingJoin, err := client.args.Mls.JoinWelcome(entry.GetWelcome())
-	if err != nil {
-		return false, err
-	}
-	if pendingJoin.GroupId() != groupId || pendingJoin.Epoch() != epoch {
-		return false, fmt.Errorf("%w: a Welcome that is not its pointer's", ErrGkmAuthentication)
-	}
-	standing, err := client.args.Api.Epochs(ctx, self.repoId, groupId, epoch-1)
-	if err != nil {
-		return false, err
-	}
-	if len(standing.GetEpochs()) == 0 || standing.GetEpochs()[0].GetEpoch() != epoch {
-		return false, fmt.Errorf("%w: gkm holds no epoch %d for a Welcome", ErrGkmKeyMissing, epoch)
-	}
-	object := standing.GetEpochs()[0].GetObject()
-	// the commit's header as its clear framing shows it; gkm's copy where the commit is no member's
-	headerBytes := []byte{}
-	if parsed, err := ParseMlsHeader(object.GetCommit()); err == nil {
-		headerBytes = parsed.AuthenticatedData
-	} else {
-		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(object.GetHeader())
-		if err == nil {
-			headerBytes = encoded
-		}
-	}
-	header := &protocol.GkmCommitHeader{}
-	if err := proto.Unmarshal(headerBytes, header); err != nil || header.GetGeneration() == 0 {
-		return false, fmt.Errorf("%w: epoch %d names no generation to join with", ErrGkmKeyMissing, epoch)
-	}
-	held, err := self.judgedGeneration(ctx, state, groupId, header.GetGeneration())
-	if err != nil {
-		return false, err
-	}
-	if held.poisoned {
-		return false, fmt.Errorf("%w: epoch %d carries a poisoned generation", ErrGkmCommitRefused, epoch)
-	}
-	kek, err := MlsKek(pendingJoin, self.repoId)
-	if err != nil {
-		return false, err
-	}
-	key, err := OpenGkmGenWrap(held.generation, groupId, epoch, kek, object.GetGenWrap())
-	clear(kek)
-	if err != nil {
-		return false, err
-	}
-	sealedGroupInfo, groupInfoGeneration := object.GetSealedGroupInfo(), object.GetGroupInfoGeneration()
-	if len(sealedGroupInfo) == 0 {
-		// above 16 leaves the GroupInfo rides group-info, asked for by epoch
-		groupInfoObject, err := client.args.Api.GroupInfo(ctx, self.repoId, groupId, &epoch)
-		if err != nil {
-			return false, err
-		}
-		if groupInfoObject.GetEpoch() != epoch || len(groupInfoObject.GetSealedGroupInfo()) == 0 {
-			return false, fmt.Errorf("%w: no GroupInfo of epoch %d yet", ErrGkmKeyMissing, epoch)
-		}
-		sealedGroupInfo, groupInfoGeneration = groupInfoObject.GetSealedGroupInfo(), groupInfoObject.GetGeneration()
-	}
-	groupInfoKey := key
-	if groupInfoGeneration != header.GetGeneration() {
-		other, err := client.heldGeneration(self.repoId, groupInfoGeneration)
-		if err != nil {
-			return false, err
-		}
-		if other.key == nil {
-			return false, fmt.Errorf("%w: generation %d, which seals the GroupInfo", ErrGkmKeyMissing, groupInfoGeneration)
-		}
-		groupInfoKey = other.key
-	}
-	groupInfo, err := OpenGkmGroupInfo(groupInfoKey, groupId, epoch, sealedGroupInfo)
-	if err != nil {
-		return false, err
-	}
-	group, err := pendingJoin.Complete(groupInfo)
-	if err != nil {
-		return false, err
-	}
-	if err := client.putHeldGeneration(self.repoId, &gkmHeldGeneration{generation: held.generation, key: key}); err != nil {
-		return false, err
-	}
-	epochAuthenticator := group.EpochAuthenticator()
-	err = client.advancePins(self.repoId, func(pins *gkmRepoPins) {
-		pins.groupId = groupId
-		pins.epoch = epoch
-		pins.epochAuthenticator = epochAuthenticator
-		pins.epochHeader = headerBytes
-		if pins.generation < header.GetGeneration() {
-			pins.generation = header.GetGeneration()
-			pins.commitment = key.Commitment()
-		}
-	})
-	if err != nil {
-		return false, err
-	}
-	// the ladder below the generation the epoch carried (KF2). A failure leaves the join standing: the next read of
-	// an older generation walks again
-	self.walkLadderForLater(ctx, state, groupId)
-	if lastResort, ok := pendingJoin.(MlsLastResortJoin); ok && lastResort.LastResort() {
-		// its leaf's HPKE key is every other Welcome's that package serves: a path at once, and a new package
-		if err := self.noteLastResortJoin(); err != nil {
-			return false, err
-		}
-	}
-	return true, nil
-}
-
-// The granting device's first wrap (KF2's wrapped row): one LATE delivery of the newest generation to an agent, or
-// in the config and directory groups to a wrapped member device, at once, under the late delivery's checks.
+// The granting device's first wrap (KF2): one LATE delivery of the newest generation to the reader it let in, at once,
+// under the late delivery's checks.
 func (self *GkmGroupClient) DeliverFirstWrap(ctx context.Context, repoId Id, sidecarId Id) error {
 	manager := self.manager(repoId)
 	manager.flowLock.Lock()
@@ -1518,39 +1088,69 @@ func (self *GkmGroupClient) heldRepoOfGroup(groupId Id) (Id, bool) {
 	return Id{}, false
 }
 
-// Takes gkm's hints (§10.14): pending runs the engine, the granting device at once and every other writer after
-// PendingCommitDelay plus jitter, then the drop key's renewal, since gkm hints pending to a repo's writers when its
-// drop key has under 7 days left (§10.6's drop keys row); welcome joins; wrap-pending answers with a late delivery
-// after its own wait; and each resync runs all three for every repo held, so a lost hint costs at most the resync
-// interval. A hint is only a wake: whatever it names is refetched and verified. commit catches up or resyncs (KF5,
+// Takes gkm's hints (§10.14). A hint is only a wake: whatever it names is refetched and verified. pending names a
+// group: one this device holds takes what gkm holds past it at once, a delivery to it among them, and then, where it
+// would hand something on (KeyDeliveryPending: a LATE delivery to a holder the newest claim did not reach, a rotation),
+// the granting device answers at once and every other holder after PendingCommitWait, whose PUT then meets the granting
+// device's delivery (KF2, KF3); after it the drop key is renewed, since gkm hints pending to a repo's writers when its
+// drop key has under 7 days left (§10.6's drop keys row). One it holds nothing of may carry a first wrap or a
+// creation's STAGED delivery to it, so each readable repo it holds nothing of takes what stands for it at once and then
+// waits as a held one does. wrap-pending answers with a late delivery after its own wait. commit syncs (KF5,
 // gkm_sync.go), and one naming a group this device holds none of has it look for the held repo a re-form gave that
-// group, whose form it follows at once (takeCommitHint); a resync also runs each repo's due self-update and its drop
-// key's renewal. Each wake's work runs on its own goroutine until ctx ends, one at a time per repo and kind, so a wait
-// never holds the intake and a repeated hint piles nothing up.
-//
-// In KeyDelivery mode pending names a group: one this device holds takes what gkm holds past it at once, a delivery
-// to it among them, and then, where it would hand something on (KeyDeliveryPending: a LATE delivery to a holder the
-// newest claim did not reach, a rotation), the granting device answers at once and every other holder after
-// PendingCommitWait, whose PUT then meets the granting device's delivery (KF2, KF3); one it holds nothing of may carry
-// a first wrap or a creation's STAGED delivery to it, so each readable repo it holds nothing of takes what stands for
-// it at once and then waits as a held one does.
+// group, whose form it follows at once (takeCommitHint). Each resync does all of it for every repo this device reads,
+// so a lost hint costs at most the resync interval. Each wake's work runs on its own goroutine until ctx ends, one at a
+// time per repo and kind, so a wait never holds the intake and a repeated hint piles nothing up.
 func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 	if hints == nil {
 		return
 	}
 	hints.setWorkWait(self.args.beforeWork)
-	func() {
+	// before any write asks: a group whose repo isn't known counts as shared with somebody else (HeadStopState.SealAllowed)
+	if err := self.LoadHeads(); err != nil {
+		self.logFlowError("heads", err)
+		go self.loadHeadsAgain(ctx)
+	}
+	state := func() GkmAuthView {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.hintsCtx = ctx
+		return self.state
 	}()
-	pending := func(repoId Id) {
+	if state != nil {
+		go self.runHintItem(ctx, func() { self.forgetShredded(ctx, state) })
+	}
+	if self.args.RecoveryKeyAt != nil {
+		go self.followRecoveryBinding(ctx)
+	}
+	wakeRebind := func() {
+		select {
+		case self.rebindWake <- struct{}{}:
+		default:
+		}
+	}
+	syncReadable := func(ctx context.Context) {
+		wakeRebind()
+		if self.args.ReaderRepoIds == nil {
+			return
+		}
+		// an agent repo its member's enclave created and no device has formed yet (DESIGN-COMPUTE §16.6)
+		self.hintWork(ctx, gkmHintWorkForm, Id{}, func() {
+			self.logFlowError("form", self.FormAgentRepos(ctx))
+		})
+		for _, repoId := range self.args.ReaderRepoIds() {
+			self.hintWork(ctx, "sync", repoId, func() {
+				self.logFlowError("sync", self.SyncRepo(ctx, repoId))
+				self.logFlowError("pending", self.RunPending(ctx, repoId))
+				self.logFlowError("drop key renewal", self.RenewDropKey(ctx, repoId))
+			})
+		}
+	}
+	pendingDelivery := func(ctx context.Context, repoId Id) {
 		self.hintTask(ctx, "pending", repoId, func() {
 			var granting bool
 			if !self.runHintItem(ctx, func() {
-				changes, isGranting, err := self.Pending(ctx, repoId)
-				// With no changes of its own, this device still processes what gkm holds past its epoch.
-				granting = err != nil || changes.Empty() || isGranting
+				pending, isGranting, err := self.KeyDeliveryPending(ctx, repoId)
+				granting = err != nil || !pending || isGranting
 			}) {
 				return
 			}
@@ -1558,170 +1158,62 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 				return
 			}
 			self.runHintItem(ctx, func() {
+				self.logFlowError("sync", self.SyncRepo(ctx, repoId))
 				self.logFlowError("pending", self.RunPending(ctx, repoId))
-				// A drop key nearing expiry renews whatever the generation's age (QD-065).
 				self.logFlowError("drop key renewal", self.RenewDropKey(ctx, repoId))
 			})
 		})
 	}
-	if self.args.Mls == nil {
-		if self.args.RecoveryKeyAt != nil {
-			go self.followRecoveryBinding(ctx)
-		}
-		wakeRebind := func() {
-			select {
-			case self.rebindWake <- struct{}{}:
-			default:
-			}
-		}
-		syncReadable := func(ctx context.Context) {
-			wakeRebind()
-			if self.args.ReaderRepoIds == nil {
-				return
-			}
-			// an agent repo its member's enclave created and no device has formed yet (DESIGN-COMPUTE §16.6)
-			self.hintWork(ctx, gkmHintWorkForm, Id{}, func() {
-				self.logFlowError("form", self.FormAgentRepos(ctx))
-			})
-			for _, repoId := range self.args.ReaderRepoIds() {
-				self.hintWork(ctx, "sync", repoId, func() {
-					self.logFlowError("sync", self.SyncRepo(ctx, repoId))
-					self.logFlowError("pending", self.RunPending(ctx, repoId))
-					self.logFlowError("drop key renewal", self.RenewDropKey(ctx, repoId))
-				})
-			}
-		}
-		pendingDelivery := func(ctx context.Context, repoId Id) {
-			self.hintTask(ctx, "pending", repoId, func() {
-				var granting bool
-				if !self.runHintItem(ctx, func() {
-					pending, isGranting, err := self.KeyDeliveryPending(ctx, repoId)
-					granting = err != nil || !pending || isGranting
-				}) {
-					return
-				}
-				if self.wait(ctx, self.PendingCommitWait(granting)) != nil {
-					return
-				}
-				self.runHintItem(ctx, func() {
-					self.logFlowError("sync", self.SyncRepo(ctx, repoId))
-					self.logFlowError("pending", self.RunPending(ctx, repoId))
-					self.logFlowError("drop key renewal", self.RenewDropKey(ctx, repoId))
-				})
-			})
-		}
-		// each readable repo this device holds no group of: what a pending wake about a group it does not hold may
-		// bring, a first wrap or a creation's STAGED delivery to it, which the pending work takes first, and then waits
-		// as for any group before it answers another's late ask
-		pendingUnheld := func(ctx context.Context) {
-			if self.args.ReaderRepoIds == nil {
-				return
-			}
-			for _, repoId := range self.args.ReaderRepoIds() {
-				if _, err := self.repoPins(repoId); errors.Is(err, ErrGkmKeyMissing) {
-					pendingDelivery(ctx, repoId)
-				}
-			}
-		}
-		hints.AddResync(syncReadable)
-		hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, func(ctx context.Context, wake *GkmHintWake) {
-			if wake.GroupId == nil {
-				syncReadable(ctx)
-				return
-			}
-			wakeRebind()
-			if repoId, ok := self.heldRepoOfGroup(*wake.GroupId); ok {
-				pendingDelivery(ctx, repoId)
-				return
-			}
-			pendingUnheld(ctx)
-		})
-		hints.SetHandler(protocol.GkmHintKind_GKM_HINT_COMMIT, self.takeCommitHint)
-		hints.SetHandler(protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, func(ctx context.Context, wake *GkmHintWake) {
-			if wake.GroupId != nil && wake.Recipient != "" {
-				if repoId, ok := self.heldRepoOfGroup(*wake.GroupId); ok {
-					self.hintWork(ctx, "deliver:"+wake.Recipient, repoId, func() {
-						self.logFlowError("deliver", self.DeliverLate(ctx, repoId, wake.Recipient))
-					})
-				}
-			}
-		})
-		return
-	}
-	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, func(ctx context.Context, wake *GkmHintWake) {
-		if wake.GroupId == nil {
-			// a repo with no group yet, which a sidecar with no leaf created (QD-638)
-			self.hintWork(ctx, gkmHintWorkForm, Id{}, func() {
-				self.logFlowError("form", self.FormAgentRepos(ctx))
-			})
+	// each readable repo this device holds no group of: what a pending wake about a group it does not hold may
+	// bring, a first wrap or a creation's STAGED delivery to it, which the pending work takes first, and then waits
+	// as for any group before it answers another's late ask
+	pendingUnheld := func(ctx context.Context) {
+		if self.args.ReaderRepoIds == nil {
 			return
 		}
-		if repoId, ok := self.heldRepoOfGroup(*wake.GroupId); ok {
-			pending(repoId)
+		for _, repoId := range self.args.ReaderRepoIds() {
+			if _, err := self.repoPins(repoId); errors.Is(err, ErrGkmKeyMissing) {
+				pendingDelivery(ctx, repoId)
+			}
 		}
+	}
+	hints.AddResync(func(ctx context.Context) {
+		self.logFlowError("heads", self.LoadHeads())
+		syncReadable(ctx)
 	})
-	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_WELCOME, func(ctx context.Context, wake *GkmHintWake) {
-		joinedRepoIds, err := self.JoinWelcomes(ctx)
-		self.logFlowError("welcome", err)
-		self.selfUpdateJoined(ctx, joinedRepoIds)
+	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, func(ctx context.Context, wake *GkmHintWake) {
+		if wake.GroupId == nil {
+			syncReadable(ctx)
+			return
+		}
+		wakeRebind()
+		if repoId, ok := self.heldRepoOfGroup(*wake.GroupId); ok {
+			pendingDelivery(ctx, repoId)
+			return
+		}
+		pendingUnheld(ctx)
 	})
 	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_COMMIT, self.takeCommitHint)
 	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, func(ctx context.Context, wake *GkmHintWake) {
-		if wake.GroupId == nil {
-			return
-		}
-		repoId, ok := self.heldRepoOfGroup(*wake.GroupId)
-		if !ok {
-			return
-		}
-		if wake.Recipient == "" {
-			// a waiting leaf's want, or a resync's (H2): the Remove it waits on, and the GroupInfo above 16 leaves
-			self.hintWork(ctx, "want", repoId, func() {
-				self.logFlowError("want", self.AnswerWant(ctx, repoId))
-			})
-			return
-		}
-		recipient := wake.Recipient
-		self.hintWork(ctx, "wrap-pending:"+recipient, repoId, func() {
-			self.logFlowError("wrap-pending", self.DeliverLate(ctx, repoId, recipient))
-		})
-	})
-	hints.AddResync(func(ctx context.Context) {
-		self.logFlowError("heads", self.LoadHeads())
-		joinedRepoIds, err := self.JoinWelcomes(ctx)
-		self.logFlowError("welcome", err)
-		self.selfUpdateJoined(ctx, joinedRepoIds)
-		self.hintWork(ctx, gkmHintWorkForm, Id{}, func() {
-			self.logFlowError("form", self.FormAgentRepos(ctx))
-		})
-		repoIds, err := self.heldRepoIds()
-		if err != nil {
-			return
-		}
-		for _, repoId := range repoIds {
-			// catch-up or resync first, then the changes this device may commit, its self-update and a drop key's
-			// renewal, one repo's work at a time
-			self.hintWork(ctx, "sync", repoId, func() {
-				self.logFlowError("sync", self.SyncRepo(ctx, repoId))
-				self.logFlowError("self-update", self.RunSelfUpdate(ctx, repoId))
-				self.logFlowError("drop key renewal", self.RenewDropKey(ctx, repoId))
-			})
-			pending(repoId)
+		if wake.GroupId != nil && wake.Recipient != "" {
+			if repoId, ok := self.heldRepoOfGroup(*wake.GroupId); ok {
+				self.hintWork(ctx, "deliver:"+wake.Recipient, repoId, func() {
+					self.logFlowError("deliver", self.DeliverLate(ctx, repoId, wake.Recipient))
+				})
+			}
 		}
 	})
 }
 
-// QD-638's member step: for each repo this device reads and holds no group of whose creator holds no leaf, a
-// tagged or ephemeral sidecar, the device judges the repo's RepoCreate at its state (GkmFormsAgentRepo) and, when it
-// may form the group and gkm holds no form of the repo yet, runs KF1's steps 2 to 4 as the group's creator: the
-// owner marker, the form, epoch 0 with its own leaf, generation 1 and its deliveries, the agent's ReaderWrap among
-// them. The agent activates the repo once it holds generation 1, and every other holder is the pending engine's, as
-// for any repo. A RepoCreate this device refuses is alarmed once per state and left keying; a race another device won
-// ends this one's creation (ErrGkmGroupFormed), which is no error here. A device that holds no leaf forms nothing.
-// In KeyDelivery mode a tagged creator forms its own repo's group, so the step takes an enclave's agent repos alone,
-// whose creator signs no GroupForm in any mode (DESIGN-COMPUTE §16.6). A creation of its own that a kill or a lost
-// answer cut short is finished here too, though its group stands: no other device can stage generation 1's deliveries,
-// and gkm takes no other delivery while the repo is keying.
+// QD-638's member step: for each repo this device reads and holds no group of, made by an agents' enclave for this
+// device's member, which signs no GroupForm (DESIGN-COMPUTE §16.6; a tagged creator forms its own repo's group), the
+// device judges the repo's RepoCreate at its state (GkmFormsAgentRepo) and, when it may form the group and gkm holds no
+// form of the repo yet, runs KF1's steps 2 to 4 as the group's creator: the owner marker, the form, generation 1 and
+// its deliveries, the agent's ReaderWrap among them. The agent activates the repo once it holds generation 1, and every
+// other holder is the late delivery's, as for any repo. A RepoCreate this device refuses is alarmed once per state and
+// left keying; a race another device won ends this one's creation (ErrGkmGroupFormed), which is no error here. A
+// creation of its own that a kill or a lost answer cut short is finished here too, though its group stands: no other
+// device can stage generation 1's deliveries, and gkm takes no other delivery while the repo is keying.
 func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 	if self.args.ReaderRepoIds == nil {
 		return nil
@@ -1751,7 +1243,7 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if self.KeyDeliveryOnly() && !agentRepo.Enclave {
+		if !agentRepo.Enclave {
 			continue
 		}
 		if agentRepo.Verdict.Refused {
@@ -1775,7 +1267,7 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 			// a 404 may be the one gkm cached for 5 s as this device asked ahead of the placement (§11.8's resolve row):
 			// the group's POST reads the placement anew, and is told of another's group by a 409
 			if signed != nil {
-				// formed already: this device joins by its Welcome
+				// formed already: this device reads by a late delivery
 				continue
 			}
 		}
@@ -1830,7 +1322,7 @@ func (self *GkmGroupClient) hintTask(ctx context.Context, kind string, repoId Id
 	key := kind + ":" + gkmPathId(repoId)
 	self.stateLock.Lock()
 	if _, running := self.hintWorkKeys[key]; running {
-		if (kind == "sync" || kind == "pending" || kind == gkmHintWorkForm) && self.KeyDeliveryOnly() || kind == gkmHintWorkHintedGroups {
+		if kind == "sync" || kind == "pending" || kind == gkmHintWorkForm || kind == gkmHintWorkHintedGroups {
 			self.hintWorkKeys[key] = true
 		}
 		self.stateLock.Unlock()

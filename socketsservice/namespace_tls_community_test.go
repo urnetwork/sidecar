@@ -172,18 +172,81 @@ func TestTlsCommunityOneEndpointPassesAndASecondIsRefused(t *testing.T) {
 	}
 }
 
-// A Community network's one unit serves its custom host: the host's row takes it, and the listener on the host it maps
-// to takes none. Any other endpoint is refused, and one unit more admits one.
+// The refusal past the limit names it: the live names beside what the facts say counts with them, until when, and whether a
+// plan lifts it. Facts that say nothing of it leave the limit and the names.
+func TestTlsCommunityRefusalNamesTheLimit(t *testing.T) {
+	scene := newTestTlsCommunityScene(t, &testTlsLiveNames{names: []string{"tls/443/blog"}})
+	scene.setName("tls/443/shop")
+	refused := func() *sidecar.QuotaRefusal {
+		t.Helper()
+		err := scene.validate()
+		limited := (*socketsservice.SocketListenLimitError)(nil)
+		if !errors.Is(err, socketsservice.ErrSocketListenRefused) || !errors.As(err, &limited) {
+			t.Fatalf("a second endpoint answered %v", err)
+		}
+		return limited.Refusal
+	}
+	if got := refused(); *got != (sidecar.QuotaRefusal{LimitKey: "tls_endpoints", Limit: 1, Used: 1}) {
+		t.Fatalf("facts without the refusal: %+v", got)
+	}
+	named := sidecar.QuotaRefusal{LimitKey: "tls_endpoints", Limit: 2, Used: 1, UntilMs: 1772600000000}
+	scene.facts.TlsEndpointsRefusal = &named
+	for range 2 {
+		if got := refused(); *got != (sidecar.QuotaRefusal{LimitKey: "tls_endpoints", Limit: 2, Used: 2, UntilMs: 1772600000000}) {
+			t.Fatalf("one own host beside one name: %+v", got)
+		}
+	}
+	if named.Used != 1 {
+		t.Fatalf("a refusal changed the facts: %+v", named)
+	}
+	// any other refusal names none
+	scene.check.Registration.GrantExpireMillis = 0
+	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) || errors.As(err, new(*socketsservice.SocketListenLimitError)) {
+		t.Fatalf("a registration without an expiry answered %v", err)
+	}
+}
+
+// Under a standing's cap a page takes one endpoint together with the network's own host that leads to it, live or not,
+// and another page beside them is a second (owner decision 1544).
+func TestTlsCommunityAPageAndItsOwnHostAreOneEndpoint(t *testing.T) {
+	liveNames := &testTlsLiveNames{}
+	scene := newTestTlsCommunityScene(t, liveNames)
+	scene.facts.TlsEndpointHostNames = []string{"tls/443/blog"}
+	scene.setName("tls/443/shop")
+	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+		t.Fatalf("a page beside another name's host answered %v", err)
+	}
+	scene.setName("tls/443/blog")
+	if err := scene.validate(); err != nil {
+		t.Fatalf("the page that the host leads to: %v", err)
+	}
+	// live, held or both, it is never counted twice
+	liveNames.setNames("tls/443/blog")
+	scene.setName("tls/443/shop")
+	for _, past := range []bool{false, true} {
+		if past {
+			testTlsCommunityPastHolds(scene)
+		}
+		scene.facts.TlsEndpoints = 1
+		if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+			t.Fatalf("a second page beside a page with its host answered %v", err)
+		}
+	}
+	scene.facts.TlsEndpoints = 2
+	if err := scene.validate(); err != nil {
+		t.Fatalf("a second page where two endpoints are allowed: %v", err)
+	}
+}
+
+// A Community network's one endpoint serves the page and its custom host: the host takes none of its own, and neither
+// does the listener on the host it maps to. Any other endpoint is refused, and one unit more admits one.
 func TestTlsCommunityACustomHostPaysForItsListener(t *testing.T) {
 	liveNames := &testTlsLiveNames{}
 	scene := newTestTlsCommunityScene(t, liveNames)
-	scene.facts.TlsEndpoints = 0
-	scene.facts.CustomHostOwners = []string{"blog"}
+	scene.facts.TlsEndpoints = 1
+	scene.facts.TlsEndpointHostNames = []string{"tls/443/blog"}
 	if err := scene.validate(); err != nil {
 		t.Fatalf("the custom host's listener: %v", err)
-	}
-	if listAsks, countAsks := liveNames.asks(); listAsks != 0 || countAsks != 0 {
-		t.Fatal("an endpoint its custom host pays for read the store")
 	}
 	liveNames.setNames("tls/443/blog")
 	for _, name := range []string{"tls/443/shop", "tls/8443/blog"} {
@@ -192,7 +255,7 @@ func TestTlsCommunityACustomHostPaysForItsListener(t *testing.T) {
 			t.Fatalf("%s beside the custom host answered %v", name, err)
 		}
 	}
-	scene.facts.TlsEndpoints = 1
+	scene.facts.TlsEndpoints = 2
 	scene.setName("tls/443/shop")
 	if err := scene.validate(); err != nil {
 		t.Fatalf("another endpoint within the limit: %v", err)
@@ -296,9 +359,10 @@ func TestTlsCommunityCountFailsClosed(t *testing.T) {
 	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
 		t.Fatalf("no store answered %v", err)
 	}
-	// a store that does not answer leaves the page unavailable
+	// where the standing caps the count, against abuse, a store that does not answer leaves the page unavailable
 	liveNames := &testTlsLiveNames{err: errors.New("down")}
 	scene = newTestTlsCommunityScene(t, liveNames)
+	scene.facts.Standing = sidecar.AbuseStandingProbation
 	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenUnavailable) {
 		t.Fatalf("a store down answered %v", err)
 	}
@@ -310,11 +374,30 @@ func TestTlsCommunityCountFailsClosed(t *testing.T) {
 	}
 }
 
+// A count of the plan that does not read stops nobody within their plan (owner decision 1496): the new name passes and
+// is held, so that once the store answers, the network's other names are judged beside it.
+func TestTlsCommunityUnreadPlanCountStopsNobody(t *testing.T) {
+	liveNames := &testTlsLiveNames{err: errors.New("down")}
+	scene := newTestTlsCommunityScene(t, liveNames)
+	scene.setName("tls/443/blog")
+	if err := scene.validate(); err != nil {
+		t.Fatalf("a store down on the plan's count answered %v", err)
+	}
+	liveNames.setErr(nil)
+	scene.setName("tls/443/shop")
+	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+		t.Fatalf("a second name beside the held one, at a limit of 1, answered %v", err)
+	}
+}
+
 func TestTlsCommunityHoldsTheStatedExpiry(t *testing.T) {
 	cases := []struct {
 		name     string
 		expires  time.Duration
 		none     bool
+		noEnd    bool
+		tier     string
+		fell     time.Duration
 		standing sidecar.AbuseStanding
 		allow    bool
 	}{
@@ -330,6 +413,20 @@ func TestTlsCommunityHoldsTheStatedExpiry(t *testing.T) {
 		{name: "25 h restricted", expires: 25 * time.Hour, standing: sidecar.AbuseStandingRestricted},
 		{name: "7 days trusted", expires: 7 * 24 * time.Hour, standing: sidecar.AbuseStandingTrusted, allow: true},
 		{name: "8 days trusted", expires: 8 * 24 * time.Hour, standing: sidecar.AbuseStandingTrusted},
+		{name: "no end", noEnd: true},
+		// Pro without a compute plan keeps its own log and so has the Community view, but no plan's cap
+		{name: "30 days on Pro", expires: 30 * 24 * time.Hour, tier: "pro", allow: true},
+		{name: "no end on Pro", noEnd: true, tier: "pro", allow: true},
+		{name: "no end on Team", noEnd: true, tier: "team", allow: true},
+		{name: "none stated on Pro", none: true, tier: "pro"},
+		{name: "already past on Pro", expires: -time.Millisecond, tier: "pro"},
+		{name: "25 h on probation on Pro", expires: 25 * time.Hour, tier: "pro", standing: sidecar.AbuseStandingProbation},
+		{name: "no end restricted on Pro", noEnd: true, tier: "pro", standing: sidecar.AbuseStandingRestricted},
+		{name: "suspended on Pro", expires: time.Hour, tier: "pro", standing: sidecar.AbuseStandingSuspended},
+		{name: "a tier this build does not read", expires: time.Hour, tier: "enterprise"},
+		// and as long as a fall from Pro leaves its publishes standing
+		{name: "30 days just after Pro", expires: 30 * 24 * time.Hour, fell: time.Hour, allow: true},
+		{name: "30 days long after Pro", expires: 30 * 24 * time.Hour, fell: -time.Hour},
 	}
 	for _, c := range cases {
 		scene := newTestTlsCommunityScene(t, &testTlsLiveNames{})
@@ -338,8 +435,17 @@ func TestTlsCommunityHoldsTheStatedExpiry(t *testing.T) {
 		} else {
 			scene.check.Registration.GrantExpireMillis = scene.clock.Now().Add(c.expires).UnixMilli()
 		}
+		if c.noEnd {
+			scene.check.Registration.GrantExpireMillis = sidecar.SocketPublishNoEndMillis
+		}
 		if c.standing != "" {
 			scene.facts.Standing = c.standing
+		}
+		if c.tier != "" {
+			scene.facts.Tier = c.tier
+		}
+		if c.fell != 0 {
+			scene.facts.StandingGrantsEndTime = scene.clock.Now().Add(c.fell)
 		}
 		err := scene.validate()
 		switch {
@@ -365,6 +471,54 @@ func TestTlsCommunityRefusesARenewalPastItsStatedExpiry(t *testing.T) {
 	scene.clock.Advance(time.Millisecond)
 	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
 		t.Fatalf("at the stated expiry the renewal answered %v", err)
+	}
+}
+
+// A network that keeps its own log has no scope labels at api, and its facts say so. Its one-label names pass on the
+// Community view and its mail is decided; a scope host is refused, even one its certificate names, since no state there
+// holds a scope. On a projection, whose scopes such facts do not name, a host stays undecided until facts with the
+// labels are read, and the zone itself, which no scope can be, passes.
+func TestTlsListenFactsOfANetworkThatKeepsItsOwnLog(t *testing.T) {
+	scene := newTestTlsCommunityScene(t, &testTlsLiveNames{})
+	scene.facts.MailNetwork = true
+	scene.facts.ScopeLabelsLocal = true
+	scene.facts.Certs[0].ScopePairs = []string{"eng"}
+	if err := scene.validate(); err != nil {
+		t.Fatalf("a one-label host: %v", err)
+	}
+	if enabled, err := scene.hooks.MailEnabled(scene.ctx, scene.networkId); err != nil || !enabled {
+		t.Fatalf("the network's mail: %v, %v", enabled, err)
+	}
+	scene.setName("tls/443/blog.eng")
+	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+		t.Fatalf("a scope host with no scope source: %v", err)
+	}
+	scene.hooks.SetScopeConsent(&testTlsScopeConsent{})
+	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+		t.Fatalf("a scope host no state holds: %v", err)
+	}
+
+	hosted := newTestTlsListenScene(t, nil)
+	hosted.facts.ScopeLabelsLocal = true
+	if err := hosted.validate(); !errors.Is(err, socketsservice.ErrSocketListenUnavailable) {
+		t.Fatalf("a projection's host with no labels: %v", err)
+	}
+	hosted.setName("tls/443/@")
+	if err := hosted.validate(); err != nil {
+		t.Fatalf("a projection's zone itself: %v", err)
+	}
+	hosted.facts = func() *socketsservice.TlsListenFacts {
+		facts := *hosted.facts
+		facts.ScopeLabelsLocal, facts.ScopeLabels = false, []string{"eng"}
+		return &facts
+	}()
+	hosted.setName("tls/443/blog")
+	if err := hosted.validate(); err != nil {
+		t.Fatalf("a projection's host once the labels are read: %v", err)
+	}
+	hosted.setName("tls/443/eng")
+	if err := hosted.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+		t.Fatalf("a host that is a scope's label: %v", err)
 	}
 }
 

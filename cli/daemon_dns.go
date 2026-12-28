@@ -9,7 +9,7 @@
 // records it did not request. The daemon is that host for the desktop and the CLI (§18.4), so it runs the watch for
 // every network it hosts, on the settings urDaemonNetwork holds.
 
-package main
+package cli
 
 import (
 	"errors"

@@ -86,7 +86,6 @@ func evsTestReadFormat2(t *testing.T, writer *evsTestWriter, path string) ([]byt
 	reader.client.args.Gkm = writer.gkm
 	reader.client.args.Transport = &evsTestTransport{handler: writer.server}
 	reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
-	reader.client.EnableFormat2Reader()
 	out := &bytes.Buffer{}
 	info, err := reader.client.Repo(writer.world.repoId).ReadHead(context.Background(), &EvsReadArgs{Path: path}, out)
 	return out.Bytes(), info, err
@@ -95,9 +94,6 @@ func evsTestReadFormat2(t *testing.T, writer *evsTestWriter, path string) ([]byt
 // A writer at format 2, a repo admin, whose client reaches the drop routes, its pushes captured.
 func newEvsTestDropPusher(t *testing.T) (*evsTestWriter, *evsTestDropServer, *evsTestDropCapture) {
 	writer, server := newEvsTestDropWriter(t)
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	writer.world.config.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: writer.world.signer.sidecarId.Bytes()}}
 	capture := &evsTestDropCapture{handler: server}
 	writer.test.client.args.Transport = &evsTestTransport{handler: capture}
@@ -144,6 +140,9 @@ func evsTestDropHistory(t *testing.T, writer *evsTestWriter, server *evsTestDrop
 func TestEvsDropHistoryWritesTheKeptHeadAndTheBody(t *testing.T) {
 	writer, server, capture := newEvsTestDropPusher(t)
 	head := evsTestDropHistory(t, writer, server, "notes/plan.md", 3000, 5)
+	server.stateLock.Lock()
+	server.inlineByteCount = 64
+	server.stateLock.Unlock()
 	_, before, err := evsTestReadFormat2(t, writer, "notes/plan.md")
 	if err != nil {
 		t.Fatal(err)
@@ -159,6 +158,9 @@ func TestEvsDropHistoryWritesTheKeptHeadAndTheBody(t *testing.T) {
 	drops := capture.drops(t)
 	if len(result.Pushes) != 1 || len(drops) != 1 {
 		t.Fatalf("%d results, %d DROP pushes", len(result.Pushes), len(drops))
+	}
+	if result.InlineBytes != 64 {
+		t.Errorf("the drop answers %d bytes held inline, want 64", result.InlineBytes)
 	}
 	pushed, checked := result.Pushes[0], drops[0]
 	history := checked.Drop.History
@@ -221,7 +223,6 @@ func TestEvsDropAsksSearchForARound(t *testing.T) {
 	reader.client.args.Gkm = writer.gkm
 	reader.client.args.Transport = &evsTestTransport{handler: writer.server}
 	reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
-	reader.client.EnableFormat2Reader()
 	asked := []Id{}
 	reader.client.setSearchHint(func(repoId Id) { asked = append(asked, repoId) })
 	read := func() {

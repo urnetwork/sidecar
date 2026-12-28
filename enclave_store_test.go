@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -39,15 +40,18 @@ type testEnclaveVaultVersion struct {
 	authPosition uint64
 }
 
-// A vault of paths, each with its versions oldest first, as an EvsRepo serves them: History newest first and whole,
-// ReadHead by version, WritePaths held to its base version and signed by writer. Every byte a write carries is kept,
+// A vault of paths, each with its versions oldest first, as an EvsRepo serves them: History newest first, ReadHead by
+// version, WritePaths held to its base version and signed by writer. Every byte a write carries is kept,
 // for the spy.
 type testEnclaveVault struct {
 	paths  map[string][]*testEnclaveVaultVersion
 	writer Id
 	// every write's content, in order
 	written [][]byte
-	// how many versions each History asked for, 0 for all, and how many they were answered
+	// what a listing and the next write answer instead
+	listErr  error
+	writeErr error
+	// how many versions each History asked for, 0 for all, and how many they were answered in all
 	asked    []int
 	answered int
 }
@@ -80,20 +84,34 @@ func (self *testEnclaveVault) History(ctx context.Context, args *EvsReadArgs) (*
 	if len(versions) == 0 {
 		return nil, ErrEvsPathAbsent
 	}
-	history := &EvsHistory{Path: args.Path, HeadVersion: self.newest(args.Path), Whole: true}
 	self.asked = append(self.asked, args.VersionCount)
-	for i := len(versions) - 1; 0 <= i; i -= 1 {
-		if 0 < args.VersionCount && args.VersionCount <= len(history.Versions) {
-			history.Whole = false
-			break
-		}
-		self.answered += 1
-		version := versions[i]
-		history.Versions = append(history.Versions, &EvsHistoryVersion{
+	listed := []*EvsHistoryVersion{}
+	for _, version := range versions {
+		listed = append(listed, &EvsHistoryVersion{
 			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed, AuthPosition: version.authPosition,
 		})
 	}
+	history := testVaultHistory(listed, args)
+	self.answered += len(history.Versions)
 	return history, nil
+}
+
+// The files directly under a directory whose newest version is no removal, in the order of their names.
+func (self *testEnclaveVault) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if self.listErr != nil {
+		return nil, self.listErr
+	}
+	listing := &EvsListing{Path: args.Path}
+	for _, path := range slices.Sorted(maps.Keys(self.paths)) {
+		name, found := strings.CutPrefix(path, args.Path+"/")
+		if versions := self.paths[path]; found && !strings.Contains(name, "/") && !versions[len(versions)-1].removed {
+			listing.Entries = append(listing.Entries, &EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE})
+		}
+	}
+	if len(listing.Entries) == 0 {
+		return nil, ErrEvsPathAbsent
+	}
+	return listing, nil
 }
 
 func (self *testEnclaveVault) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
@@ -111,6 +129,10 @@ func (self *testEnclaveVault) ReadHead(ctx context.Context, args *EvsReadArgs, o
 func (self *testEnclaveVault) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
 	if len(args.Writes) != 1 {
 		return nil, errors.New("one write of an enclave's settings")
+	}
+	if err := self.writeErr; err != nil {
+		self.writeErr = nil
+		return nil, err
 	}
 	write := args.Writes[0]
 	if write.IfBaseVersion == nil || *write.IfBaseVersion != self.newest(write.Path) {
@@ -271,7 +293,7 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 		"KeeperNewMachineMaxPerWeek":  {settings.KeeperNewMachineMaxPerWeek, 2},
 		"KeeperEndTryCount":           {settings.KeeperEndTryCount, 5},
 		"SettingsFileMaxByteCount":    {settings.SettingsFileMaxByteCount, 256 * 1024},
-		"SettingsReadVersionMaxCount": {settings.SettingsReadVersionMaxCount, 32},
+		"SettingsReadVersionMaxCount": {settings.SettingsReadVersionMaxCount, 256},
 		"SettingsReadAttemptCount":    {settings.SettingsReadAttemptCount, 4},
 		"SettingsWalkMaxCount":        {settings.SettingsWalkMaxCount, 5},
 		"SettingsRemovedNameMaxCount": {settings.SettingsRemovedNameMaxCount, 64},
@@ -506,6 +528,34 @@ func TestEnclaveSettingsIgnoresEnclaveWriter(t *testing.T) {
 	}
 }
 
+// An enclave's file under more versions of a removed phone than one read passes over reads as unreadable, never as no
+// file, until the reads after it reach the laptop's version.
+func TestEnclaveSettingsAreReadPastARemovedDevicesVersions(t *testing.T) {
+	world := newTestEnclaveStoreWorld()
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepCreate)
+	path := EnclaveSettingsPath(file.EnclaveId)
+	data, err := MarshalEnclaveSettingsFile(file, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.vault.put(path, world.laptop, data)
+	for range 300 {
+		world.vault.put(path, world.phone, data)
+	}
+	world.authority.consented[world.phone] = false
+	store := world.storeOf(t, world.laptop)
+	if read, err := store.Read(t.Context(), file.EnclaveId); !errors.Is(err, ErrEnclaveSettingsUnreadable) {
+		t.Fatalf("the first read: %+v, %v", read, err)
+	}
+	read, err := store.Read(t.Context(), file.EnclaveId)
+	if err != nil || read.Version != 1 || read.File == nil || len(read.PassedOver) != 300 {
+		t.Fatalf("the second read: %+v, %v", read, err)
+	}
+	if len(world.alarms) != 1 {
+		t.Errorf("%d alarms", len(world.alarms))
+	}
+}
+
 // A read asks for the newest version alone, whatever number of steps the enclave has written, and for the older ones
 // only where the newest is one the store passes over: it then takes the newest below it that a member's device wrote.
 func TestEnclaveSettingsReadAsksForTheNewestVersionAlone(t *testing.T) {
@@ -533,7 +583,8 @@ func TestEnclaveSettingsReadAsksForTheNewestVersionAlone(t *testing.T) {
 	if err != nil || read.File == nil || read.Version != 6 || read.base != 7 || !slices.Equal(read.PassedOver, []uint64{7}) || len(world.alarms) != 1 {
 		t.Fatalf("a read past another member's version: %+v, %d alarms, %v", read, len(world.alarms), err)
 	}
-	if !slices.Equal(world.vault.asked, []int{1, 0}) || world.vault.answered != 1+7 {
+	// the older ones only down to where the read before stood
+	if !slices.Equal(world.vault.asked, []int{1, 1}) || world.vault.answered != 2 {
 		t.Fatalf("it asked for %v versions and was answered %d", world.vault.asked, world.vault.answered)
 	}
 }

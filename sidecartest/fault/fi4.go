@@ -1,6 +1,5 @@
-// FI-4, one ladder (§22.8; §10.5's generations, §10.6's gen/ and epoch objects, §10.8, I-16; D-TEST-10): each
-// generation has one authenticated parent and commitment C_g, whichever path raised it (a leaf's commit or a wrapped
-// rotation), every reader converges on it, and none regresses. Read from the store and the ledger (ledger.go):
+// FI-4, one ladder (§22.8; §10.5's generations, §10.6's gen/ objects, §10.8, I-16; D-TEST-10): each generation
+// has one authenticated parent and commitment C_g, whoever raised it, every reader converges on it, and none regresses. Read from the store and the ledger (ledger.go):
 //
 //   - each group's gen/ objects on the first metadata cluster form one ladder: gen/1 to gen/n with none missing,
 //     gen/1 naming no parent and each gen/g naming gen/(g-1)'s commitment, each a Signed GenRotate of this group,
@@ -8,8 +7,6 @@
 //     signer (the state a schedule named for the repo's network with SetAuthorizationView, fi1.go);
 //   - none changes or goes: a gen/<g> any check read keeps its bytes at every later check, so a generation never
 //     takes a second parent or commitment, and none is deleted but by its repo's shred (repo/ shredding or shredded);
-//   - each epoch object's commit header names a generation the group holds, at or above the header before it, but a
-//     recovery self-join's generation 0 with no GenWrap (§10.8; FS-15, FS-20), the one permitted lower header;
 //   - every key holding the ledger holds (Ledger.RecordKeyHolding) names a generation the group holds under gen/g's
 //     commitment, and no holder's generation of a group falls from one report to the next.
 //
@@ -93,7 +90,6 @@ func checkFi4(ctx context.Context, oracle *Oracle) error {
 		ladder, ladderErrs := memory.readLadder(ctx, oracle, evsMemory, clusterId, groupId)
 		errs = append(errs, ladderErrs...)
 		ladders[groupId] = ladder
-		errs = append(errs, fi4CheckHeaders(ctx, oracle, clusterId, ladder)...)
 	}
 	holdings := LedgerOf(oracle.Net).KeyHoldings()
 	for _, holding := range holdings[min(memory.holdingsChecked, len(holdings)):] {
@@ -274,43 +270,6 @@ func fi4RepoObject(ctx context.Context, oracle *Oracle, repoId sidecar.Id) *prot
 func fi4RepoShredding(ctx context.Context, oracle *Oracle, repoId sidecar.Id) bool {
 	repo := fi4RepoObject(ctx, oracle, repoId)
 	return repo != nil && (repo.GetState() == protocol.EvsRepoState_EVS_REPO_SHREDDING || repo.GetState() == protocol.EvsRepoState_EVS_REPO_SHREDDED)
-}
-
-// Each epoch object's commit header names a generation the ladder holds, at or above the one before it, but a
-// recovery self-join's 0 with no GenWrap.
-func fi4CheckHeaders(ctx context.Context, oracle *Oracle, clusterId string, ladder *fi4Ladder) []error {
-	prefix := "gkm/" + sidecar.EvsKeyId(ladder.groupId) + "/epoch/"
-	objects, err := oracle.View.Objects(ctx, clusterId, prefix)
-	if err != nil {
-		return []error{fmt.Errorf("group %s's epochs: %w", ladder.groupId, err)}
-	}
-	errs := []error{}
-	floor := uint64(0)
-	for _, object := range objects {
-		epoch, err := strconv.ParseUint(strings.TrimPrefix(object.Key, prefix), 10, 64)
-		if err != nil {
-			continue
-		}
-		decoded := &protocol.GkmEpochObject{}
-		if err := proto.Unmarshal(object.Body, decoded); err != nil {
-			errs = append(errs, fmt.Errorf("group %s epoch %d: %w", ladder.groupId, epoch, err))
-			continue
-		}
-		generation := decoded.GetHeader().GetGeneration()
-		switch {
-		case generation == 0 && 0 < epoch && len(decoded.GetGenWrap()) == 0:
-			// a recovery self-join, the one permitted lower header
-			continue
-		case generation == 0:
-			errs = append(errs, fmt.Errorf("group %s epoch %d names generation 0 with a GenWrap, or at the creation", ladder.groupId, epoch))
-		case ladder.generations[generation] == nil:
-			errs = append(errs, fmt.Errorf("group %s epoch %d names generation %d, which no gen/ holds", ladder.groupId, epoch, generation))
-		case generation < floor:
-			errs = append(errs, fmt.Errorf("group %s epoch %d names generation %d below the %d an earlier epoch named: a header regressed", ladder.groupId, epoch, generation, floor))
-		}
-		floor = max(floor, generation)
-	}
-	return errs
 }
 
 // One holder's report held to the ladder and to its own reports before it.

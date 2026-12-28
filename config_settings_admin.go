@@ -33,7 +33,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"google.golang.org/protobuf/proto"
 
@@ -41,16 +40,17 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// This device may not sign a ServiceSettings: it is no Owner's or Admin's standing, untagged sidecar. Nothing was signed.
-var ErrServiceSettingsSigner = errors.New("only an Owner's or Admin's standing device signs ServiceSettings")
-
 // What ur admin settings changes among the Settings fields: a nil field keeps the head's value.
 type ServiceSettingsChange struct {
 	MailStrict     *bool
 	RecordCost     *bool
 	RecordRequired *bool
+	// Whether the members' Go apps may join the network (CO-201). Off, those that run reach nothing any more.
+	GoApps *bool
 	// Whether a member's consented device lets in that member's new device alone (owner decision 112).
 	SelfAdmit *bool
+	// Whether two devices of the network reach each other directly (config_direct_links.go).
+	DirectLinks *bool
 	// Authorization features to turn on (DESIGN-COMPUTE §16.6): set in the head's auth_features beside those it holds,
 	// never cleared. 0 changes nothing.
 	AuthFeatures AuthFeature
@@ -58,7 +58,8 @@ type ServiceSettingsChange struct {
 
 // Whether the change sets anything.
 func (self *ServiceSettingsChange) empty() bool {
-	return self == nil || (self.MailStrict == nil && self.RecordCost == nil && self.RecordRequired == nil && self.SelfAdmit == nil && self.AuthFeatures == 0)
+	return self == nil || (self.MailStrict == nil && self.RecordCost == nil && self.RecordRequired == nil && self.GoApps == nil &&
+		self.SelfAdmit == nil && self.DirectLinks == nil && self.AuthFeatures == 0)
 }
 
 // settings with the change's fields set: record_cost as its explicit value, on or off, and auth_features' bits added.
@@ -76,10 +77,22 @@ func (self *ServiceSettingsChange) apply(settings *protocol.ServiceSettings) {
 	if self.RecordRequired != nil {
 		settings.RecordRequired = *self.RecordRequired
 	}
+	if self.GoApps != nil {
+		settings.GoApps = protocol.GoAppsMode_GO_APPS_MODE_OFF
+		if *self.GoApps {
+			settings.GoApps = protocol.GoAppsMode_GO_APPS_MODE_ON
+		}
+	}
 	if self.SelfAdmit != nil {
 		settings.SelfAdmit = protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF
 		if *self.SelfAdmit {
 			settings.SelfAdmit = protocol.SelfAdmitMode_SELF_ADMIT_MODE_ON
+		}
+	}
+	if self.DirectLinks != nil {
+		settings.DirectLinks = protocol.DirectLinksMode_DIRECT_LINKS_MODE_OFF
+		if *self.DirectLinks {
+			settings.DirectLinks = protocol.DirectLinksMode_DIRECT_LINKS_MODE_ON
 		}
 	}
 }
@@ -90,19 +103,7 @@ func configServiceSettingsSigner(state *ConfigState, sidecarId Id) error {
 	if state == nil {
 		return ErrSidecarActNoAuthority
 	}
-	row, standing := state.standingSidecar(sidecarId, state.TimeMs())
-	if !standing {
-		return fmt.Errorf("%w: this device is not standing at position %d", ErrServiceSettingsSigner, state.Pin().GetVersion())
-	}
-	memberId, untagged := configRowMember(row)
-	if !untagged {
-		return fmt.Errorf("%w: this device is a tagged sidecar", ErrServiceSettingsSigner)
-	}
-	switch state.Member(memberId).GetRole() {
-	case bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_ADMIN:
-		return nil
-	}
-	return fmt.Errorf("%w: this device's member is no Owner or Admin", ErrServiceSettingsSigner)
+	return configRecordSigner(state, sidecarId, configAdminSigns, ErrServiceSettingsSigner)
 }
 
 // The writer the change saves through: ConfigWriter is one.
@@ -149,7 +150,7 @@ func (self *Sidecar) SaveServiceSettings(ctx context.Context, change *ServiceSet
 		return nil, ErrSidecarActMode
 	}
 	if change.empty() {
-		return nil, errors.New("a settings change sets mail_strict, record_cost, record_required, self_admit or an authorization feature")
+		return nil, errors.New("a settings change sets mail_strict, record_cost, record_required, go_apps, self_admit, direct_links or an authorization feature")
 	}
 	authority, ok := self.authority().(*ConfigAuthority)
 	if !ok {
@@ -189,6 +190,8 @@ func (self *Sidecar) SaveServiceSettings(ctx context.Context, change *ServiceSet
 		MailStrict:     filed.GetMailStrict(),
 		RecordCost:     filed.GetRecordCost() != protocol.RecordCostMode_RECORD_COST_MODE_OFF,
 		RecordRequired: filed.GetRecordRequired(),
+		GoApps:         filed.GetGoApps() != protocol.GoAppsMode_GO_APPS_MODE_OFF,
+		DirectLinks:    filed.GetDirectLinks() != protocol.DirectLinksMode_DIRECT_LINKS_MODE_OFF,
 	}, nil
 }
 

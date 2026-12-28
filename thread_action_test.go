@@ -336,6 +336,10 @@ func TestThreadFinishNamesTheDeviceWithoutASession(t *testing.T) {
 			if err != nil || sheet.Digest != "" || sheet.Blocked != "Open Claude Code or another harness with sidecar on "+where+" to finish this" {
 				t.Errorf("runner %T on %q: the sheet %+v, %v", runner, name, sheet, err)
 			}
+			// an app says it in words of its own, of the device and never of the repository
+			if err == nil && (sheet.BlockedBy == nil || *sheet.BlockedBy != ThreadBlock{Id: ThreadBlockedOpenHarness, Text: name}) {
+				t.Errorf("runner %T on %q: the sheet waits for %+v", runner, name, sheet.BlockedBy)
+			}
 		}
 	}
 	if held, err := store.Get(t.Context(), version.Thread.Id); err != nil || held.Thread.State != ThreadStateOpen || held.Thread.WaitsOn == ThreadWaitsOnReviewer {
@@ -519,6 +523,108 @@ func TestThreadFinishRequiresTheRecordedWorktreeHead(t *testing.T) {
 	step, err := ThreadInspectFinish(ctx, version, location, ThreadFinishMerge, nil)
 	if err != nil || step == nil || step.Tip != result.Oid.String() || !slices.Equal(step.Commit, []string{"draft.txt"}) {
 		t.Fatal("recorded head", step, err)
+	}
+}
+
+// The review puts a thread away and brings it back where the work itself is kept elsewhere: a change in jj, and what a
+// run left of its own in the run's record. It finishes none of them.
+func TestThreadReviewPutsAwayWhatIsKeptElsewhere(t *testing.T) {
+	oid := EvsGitOid{1}
+	for _, left := range []struct {
+		what  ThreadWhat
+		where ThreadWhere
+		line  string
+		note  string
+	}{
+		{what: ThreadWhatChange, where: ThreadWhere{Repository: "app", Message: strings.Repeat("k", 32), Oid: &oid},
+			line: "Drop only this thread. The work stays in jj. Restore the thread within 30 days.", note: ThreadNoteChangeDropped},
+		{what: ThreadWhatJobResult, where: ThreadWhere{Message: "job 1"},
+			line: "Discard this result. Restore within 30 days.", note: ThreadNotePullDropped},
+	} {
+		store, _ := newThreadTestStore(nil)
+		h := &Harness{threads: &harnessThreads{store: store}}
+		filed := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: left.what, Title: "left behind", Where: left.where})
+		// jj alone finishes a change, and a job's result goes on in its run, which isn't open here
+		finish, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(filed.Thread.Id)})
+		if left.what == ThreadWhatChange && !errors.Is(err, ErrThreadNeedsOwner) ||
+			left.what == ThreadWhatJobResult && (err != nil || finish.Digest != "" || finish.BlockedBy == nil || finish.BlockedBy.Id != ThreadBlockedNoSession) {
+			t.Fatalf("the review finished work %d: %+v, %v", left.what, finish, err)
+		}
+		for _, step := range []struct {
+			verb  string
+			line  string
+			note  ThreadNote
+			state ThreadState
+		}{
+			{verb: ThreadDrop, line: left.line, note: ThreadNote{Id: left.note, Count: 30}, state: ThreadStateDropped},
+			{verb: ThreadRestore, line: "Reopen this thread", note: ThreadNote{Id: ThreadNoteReopened}, state: ThreadStateOpen},
+		} {
+			choice := &ThreadChoice{Verb: step.verb, Id: threadReviewId(filed.Thread.Id)}
+			preview, err := h.PreviewThread(t.Context(), choice)
+			// the note is what an app says it by: with none, an app can't show the review and never lets it be confirmed
+			if err != nil || !slices.Contains(preview.Lines, step.line) || !slices.Contains(preview.Notes, step.note) {
+				t.Fatalf("the preview is %+v, %v", preview, err)
+			}
+			if err := h.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
+				t.Fatal(err)
+			}
+			versions, err := store.List(t.Context())
+			if err != nil || len(versions) != 1 || versions[0].Thread.State != step.state {
+				t.Fatalf("the thread is %+v, %v", versions, err)
+			}
+		}
+	}
+}
+
+// A waiting action is dropped in the review and let go ahead only by its request's own approval. Once dropped it is not
+// restored: its request was taken back.
+func TestThreadReviewDropsAWaitingAction(t *testing.T) {
+	store, _ := newThreadTestStore(nil)
+	h := &Harness{threads: &harnessThreads{store: store}}
+	filed := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatParkedCall, Title: "Action waiting for your decision",
+		Where: ThreadWhere{Message: NewId().String(), ApprovalIds: []Id{NewId()}}})
+	id := threadReviewId(filed.Thread.Id)
+	h.parked = newHarnessParkedCalls(h)
+	if _, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Id: id}); !errors.Is(err, ErrThreadReviewChanged) {
+		t.Fatalf("the review let the action go ahead: %v", err)
+	}
+	choice := &ThreadChoice{Verb: ThreadDrop, Id: id}
+	preview, err := h.PreviewThread(t.Context(), choice)
+	if err != nil || preview.Blocked != "" || !slices.Equal(preview.Notes, []ThreadNote{{Id: ThreadNoteActionDropped}}) ||
+		!slices.Contains(preview.Lines, "An approval given later does nothing. The agent has to ask again.") {
+		t.Fatalf("the preview is %+v, %v", preview, err)
+	}
+	if err := h.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	versions, err := store.List(t.Context())
+	if err != nil || len(versions) != 1 || versions[0].Thread.State != ThreadStateDropped {
+		t.Fatalf("the thread is %+v, %v", versions, err)
+	}
+	if row := threadReviewOf(versions[0], store.Now(), store.Settings()); row == nil || row.RestoreUntilMillis != 0 || row.ClosedMillis == 0 {
+		t.Fatalf("the dropped action's row is %+v", row)
+	}
+	if _, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadRestore, Id: id}); !errors.Is(err, ErrThreadNotFound) {
+		t.Fatalf("a dropped action was restored: %v", err)
+	}
+}
+
+// A yes to a Finish can be spent while the Sidecar's Harness runs: its kind has a lookup then, which claims nothing of a
+// use whose outcome was lost.
+func TestAFinishHasItsLookupWhileItsHarnessRuns(t *testing.T) {
+	core := testComputeSidecar()
+	threads := newHarnessThreads(&Harness{clock: RealClock{}}, newHarnessSidecarThreads(core, nil, RealClock{}))
+	lookup := core.effectLookup(SidecarActionThreadsFinish)
+	if lookup == nil {
+		t.Fatal("an approved Finish is refused before it runs")
+	}
+	// an action that doesn't read is refused, and still claims nothing
+	if outcome, err := lookup(t.Context(), nil, nil); err == nil || outcome.State != ApprovalOutcomeUncertain {
+		t.Errorf("a lost outcome: %+v, %v", outcome, err)
+	}
+	threads.close()
+	if core.effectLookup(SidecarActionThreadsFinish) != nil {
+		t.Error("the lookup outlived its Harness")
 	}
 }
 

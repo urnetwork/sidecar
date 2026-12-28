@@ -3,7 +3,10 @@
 // One current rule for MCP, the install preview and model settings (D-FL-2, QD-2138).
 package sidecar
 
-import "context"
+import (
+	"context"
+	"slices"
+)
 
 // An empty rule authorizes no access on its own. A missing head, unreadable settings and an unknown floor are errors.
 func mcpModelReadRule(network *ComputeNetworkModels, key *HarnessModelsKeyRead) (ComputeModelRule, error) {
@@ -12,8 +15,8 @@ func mcpModelReadRule(network *ComputeNetworkModels, key *HarnessModelsKeyRead) 
 	}
 	switch network.Floor {
 	case ComputeLabelNone:
-		if key.Key.TeeOnly {
-			return ComputeModelRuleTeeOnly, nil
+		if !slices.Contains(modelTiersOnOf(key.Key.TiersOn(), network.Tiers), ModelTierNotPrivate) {
+			return ComputeModelRuleTier, nil
 		}
 		return "", nil
 	case ComputeLabelAp, ComputeLabelA1, ComputeLabelA2:

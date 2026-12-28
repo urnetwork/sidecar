@@ -12,8 +12,7 @@
 //	          withheld reason the last write did not carry), each a versionless s/<sidecar_id> (ListenersFileWriter).
 //	          A write that fails is tried again PublishMinInterval after it began, with what the list holds then
 //	wait      a due write that could not land for what this device itself knows to be missing (listenersFileWaiter: a
-//	          verified state in its first seconds, the network's repo before its filer has filed it, a right, a store
-//	          that takes versionless files) is not begun: each pass looks again, PublishDelay later at the latest, and
+//	          verified state in its first seconds, the network's repo before its filer has filed it, a right) is not begun: each pass looks again, PublishDelay later at the latest, and
 //	          the first that finds nothing missing writes it
 //	hook      the set in force is the last written file's listed set less every port the newest build no longer lists:
 //	          a removal (a socket closed, a second socket sharing its port, a hide, a withholding) reaches the sink at
@@ -448,7 +447,7 @@ func listenersWriteErrorKind(err error) string {
 	case errors.Is(err, ErrListenersRepoNoRight):
 		return "no right to write it"
 	case errors.Is(err, ErrEvsFormatUnsupported):
-		return "the store is not known to take versionless files"
+		return "the store has not said yet which files it takes"
 	case errors.Is(err, ErrListenersRepoUnwired):
 		return "nothing files the listeners repo here"
 	case errors.Is(err, ErrConfigRefused):
@@ -736,10 +735,9 @@ func listenersListedSetEqual(a *ListenersListedSet, b *ListenersListedSet) bool 
 // ListenersFileWriter over a Sidecar's evs client and standing config: the network's listeners repo from the state,
 // filed first through FileListenersRepo where this device is its filer and none stands, and resumed through it where
 // this device filed it and has not seen it active here yet, so a creation a kill cut short is placed and activated
-// before a write needs it; then s/<sidecar_id> written versionless, the one way the listeners repo takes a file
-// (EvsVersioningFor), so a store whose format 2 is closed (§11.13.1) holds the repo and no list until its holder opens
-// it. A repo deleted, or none yet on a device that is no filer, is an error the schedule tries again. What of this the
-// device knows with no request FileWaits says beforehand. Safe for concurrent use.
+// before a write needs it; then s/<sidecar_id> written versionless (§11.7). A repo deleted, or none
+// yet on a device that is no filer, is an error the schedule tries again. What of this the device knows with no request
+// FileWaits says beforehand. Safe for concurrent use.
 type listenersSidecarFiles struct {
 	sidecar *Sidecar
 
@@ -749,8 +747,7 @@ type listenersSidecarFiles struct {
 	active map[Id]bool
 }
 
-// See listenersFileWaiter. A repo this device has still to create waits for no format: it is filed on any store whose
-// gate this device knows, and its first list then waits.
+// See listenersFileWaiter.
 func (self *listenersSidecarFiles) FileWaits() error {
 	client := self.sidecar.EvsClient()
 	state, sidecarId, ok := listenersSidecarState(self.sidecar)
@@ -764,18 +761,7 @@ func (self *listenersSidecarFiles) FileWaits() error {
 	if !creates && !listenersRepoWriter(state, repoId, sidecarId, client.clock.Now()) {
 		return ErrListenersRepoNoRight
 	}
-	if client.Format2Admitted() {
-		return nil
-	}
-	if _, known := client.Format2Gate(); creates && known {
-		return nil
-	}
-	return listenersFormatClosed()
-}
-
-// The refusal of a list where the store's format 2 is closed, or not known to be open.
-func listenersFormatClosed() error {
-	return fmt.Errorf("%w: the listeners repo takes versionless files alone", ErrEvsFormatUnsupported)
+	return nil
 }
 
 // See ListenersFileWriter.
@@ -785,25 +771,27 @@ func (self *listenersSidecarFiles) WriteListenersFile(ctx context.Context, data 
 	if client == nil || !ok {
 		return ErrListenersNoState
 	}
-	repoId, err := self.repo(ctx, client, state, sidecarId)
+	repoId, err := self.repo(withStatementUpkeep(ctx), client, state, sidecarId)
 	if err != nil {
 		return err
 	}
-	if !client.Format2Admitted() {
-		return listenersFormatClosed()
+	if err := writeListenersFile(ctx, client.Repo(repoId), sidecarId, data); err != nil {
+		return err
 	}
-	_, err = client.Repo(repoId).WritePaths(ctx, &EvsWritePathsArgs{
+	self.noteActive(repoId)
+	return nil
+}
+
+// Writes data as sidecarId's file in the network's listeners repo, versionless, so only the newest list exists.
+func writeListenersFile(ctx context.Context, repo *EvsRepo, sidecarId Id, data []byte) error {
+	_, err := repo.WritePaths(ctx, &EvsWritePathsArgs{
 		Writes: []*EvsPathWrite{{
 			Path:    ListenersFilePath(sidecarId),
 			Content: bytes.NewReader(data),
 			Options: &EvsWriteOptions{Versioning: EvsVersioningOff},
 		}},
 	})
-	if err != nil {
-		return err
-	}
-	self.noteActive(repoId)
-	return nil
+	return err
 }
 
 // Notes that the repo is active, so nothing of its creation is resumed again.

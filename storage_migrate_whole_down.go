@@ -52,6 +52,8 @@ type storageWholeDown struct {
 	from        *EvsClient
 	to          *EvsClient
 	log         storageLogReleaser
+	// The log's state by which this device moves a repo, an Owner's where it is nil.
+	state func(source StorageStoreRef) (*ConfigState, error)
 }
 
 // Opens both stores of a whole move down into access, which has the switch.
@@ -210,7 +212,14 @@ func (self *Sidecar) storageArriving(destination StorageStoreRef) (bool, error) 
 
 // Refuses a move down the plan does not call for: ErrStorageMoveUnnamed where it keeps the store hosted, which the tier
 // alone does not say, since a Pro network's store is its own devices' unless a compute plan hosts it (QD-1933).
+// The person's own choice to bring it home (storage_home_mover.go) stands beside a plan that would keep it, as long as api
+// takes the move.
 func (self *Sidecar) storageMovesDownTo(destination StorageStoreRef) error {
+	if self.storageGoesHome() {
+		if record, err := self.storageStateRecord(); err == nil && record.StoreHome != nil && storageSameStore(StorageStoreRef(*record.StoreHome), destination) {
+			return nil
+		}
+	}
 	if !self.storageModeKnown() || !storageSameStore(self.currentStoreRef(), destination) {
 		return fmt.Errorf("%w: the plan keeps the store hosted", ErrStorageMoveUnnamed)
 	}
@@ -261,7 +270,7 @@ func (self *storageWholeDown) takeLog(ctx context.Context, migrationId Id, confi
 // log no longer. The join listens for the network's devices from here on, as the log names this device its store: its
 // passes since the store opened found no such log, and the next would be up to HolderRetryInterval away.
 func (self *storageWholeDown) writeReleased(ctx context.Context, run *ConfigAdoptedRun) error {
-	if err := self.service.ConfigSequencer().TakeRunBack(ctx, self.service.networkId, run, storageMigrateHolder(self.source)); err != nil {
+	if err := self.service.TakeRunBack(ctx, run, storageMigrateHolder(self.source)); err != nil {
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
 	self.sidecar.storageJoin().signal(false)
@@ -357,8 +366,12 @@ func (self *storageWholeDown) giveBack(ctx context.Context, migrationId Id, conf
 }
 
 // The repo's arrival after its cut: placed, bound to the stopped source, its key objects copied.
-func (self *storageWholeDown) arrive(ctx context.Context, migrationId Id, repoId Id) error {
-	state, err := self.sidecar.storageWholeSourceState(self.source)
+func (self *storageWholeDown) arrive(ctx context.Context, migrationId Id, arrivalId Id, repoId Id) error {
+	stateOf := self.state
+	if stateOf == nil {
+		stateOf = self.sidecar.storageWholeSourceState
+	}
+	state, err := stateOf(self.source)
 	if err != nil {
 		return err
 	}
@@ -372,11 +385,11 @@ func (self *storageWholeDown) arrive(ctx context.Context, migrationId Id, repoId
 	}
 	source := newStorageHostedSource(state, migrationId, repoId, self.from, sourceKeys, self.sidecar.clock.Now())
 	destination := self.to.Repo(repoId)
-	if err := destination.PlaceWholeMigration(ctx, migrationId); err != nil {
+	if err := destination.PlaceWholeMigration(ctx, arrivalId); err != nil {
 		return err
 	}
-	if err := destination.BindWholeMigrationSource(ctx, migrationId, source); err != nil {
+	if err := destination.bindWholeMigrationArrival(ctx, migrationId, arrivalId, source); err != nil {
 		return err
 	}
-	return NewStorageWholeGkmGroups(source, keys)(ctx, migrationId, self.source, self.destination, repoId)
+	return newStorageWholeGkmGroups(source, keys, &arrivalId)(ctx, migrationId, self.source, self.destination, repoId)
 }

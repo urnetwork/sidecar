@@ -216,10 +216,6 @@ func TestFakeHeadCheckHeadsCatchUpFromTheStore(t *testing.T) {
 		t.Errorf("ref pin %+v", mine)
 	}
 
-	heads.SetGroup(&protocol.GroupHead{GroupId: groupId.Bytes(), Epoch: 2, EpochAuthenticator: []byte{2}})
-	if groups := heads.GroupHeads(testHeadHolder); len(groups) != 1 || groups[0].GetEpoch() != 2 {
-		t.Errorf("groups %v", groups)
-	}
 	if len(heads.GenHeads(testHeadHolder)) != 1 || len(heads.RefHeads(testHeadHolder)) != 1 {
 		t.Error("listings")
 	}
@@ -230,7 +226,7 @@ func TestFakeHeadCheckDeviceSourcesAreComplete(t *testing.T) {
 	device.Peers.Admit(testHeadHolder)
 	device.Peers.Set(testHeadWriter, sidecar.HeadCheckPeer{Admitted: true, Suspended: true})
 	sources := device.Sources()
-	if sources.Auth == nil || sources.Gens == nil || sources.Groups == nil || sources.Refs == nil || sources.Peers == nil {
+	if sources.Auth == nil || sources.Gens == nil || sources.Refs == nil || sources.Peers == nil {
 		t.Fatal("a source missing")
 	}
 	if peer := sources.Peers.HeadCheckPeer(testHeadHolder); !peer.Admitted || peer.Revoked {

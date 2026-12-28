@@ -34,11 +34,17 @@ type harnessScriptedCall struct {
 type harnessScriptedRouter struct {
 	catalog *InferCatalog
 	check   func(request *InferRequest) error
+	// the models key its calls are judged by, nil for none
+	key func() *HarnessModelsKeyRead
+	// told of each call as it is made, nil for none
+	inferring func(request *InferRequest)
 
 	stateLock sync.Mutex
-	calls     []*harnessScriptedCall
-	requests  []*InferRequest
-	called    chan *InferRequest
+	// the agent whose calls take the scripted answers, and then every other call is answered with a text. The zero Id for whichever calls
+	scriptedId Id
+	calls      []*harnessScriptedCall
+	requests   []*InferRequest
+	called     chan *InferRequest
 }
 
 // A router over entries.
@@ -47,7 +53,8 @@ func newHarnessScriptedRouter(t *testing.T, entries ...*InferCatalogEntry) *harn
 	if len(entries) == 0 {
 		entries = []*InferCatalogEntry{testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)}
 	}
-	catalog, err := NewInferCatalog(entries, DefaultInferSettings())
+	// not NewInferCatalog, which refuses the rows of a person's own key
+	catalog, err := newInferCatalog(entries, nil, "", DefaultInferSettings())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +82,13 @@ func (self *harnessScriptedRouter) made() []*InferRequest {
 	return slices.Clone(self.requests)
 }
 
+func (self *harnessScriptedRouter) modelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	if self.key == nil {
+		return nil, nil
+	}
+	return self.key(), nil
+}
+
 // The catalog.
 func (self *harnessScriptedRouter) Catalog(ctx context.Context) (*InferCatalog, error) {
 	return self.catalog, nil
@@ -86,6 +100,9 @@ func (self *harnessScriptedRouter) Infer(ctx context.Context, request *InferRequ
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.requests = append(self.requests, request)
+		if self.scriptedId != (Id{}) && (len(self.calls) == 0 || request.AgentId == nil || *request.AgentId != self.scriptedId) {
+			return harnessTextCall("Nothing to add.")
+		}
 		if len(self.calls) == 0 {
 			return nil
 		}
@@ -93,6 +110,9 @@ func (self *harnessScriptedRouter) Infer(ctx context.Context, request *InferRequ
 		self.calls = self.calls[1:]
 		return call
 	}()
+	if self.inferring != nil {
+		self.inferring(request)
+	}
 	self.called <- request
 	if call == nil {
 		return nil, newInferError(InferErrorEngineFailed, "no call is scripted")
@@ -173,6 +193,8 @@ type harnessTestJournal struct {
 	turnEnds int
 	// called with each node before it is kept; an error fails the journal
 	gate func(node *HarnessJournalNode) error
+	// takes nothing from a turn that has ended, as the session's journal does
+	isStrict bool
 	// called as each turn's record leaves
 	leaving func()
 }
@@ -189,6 +211,9 @@ func newHarnessTestJournal(t *testing.T) *harnessTestJournal {
 
 // Journals node.
 func (self *harnessTestJournal) Journal(ctx context.Context, node *HarnessJournalNode) error {
+	if self.isStrict && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	gate := func() func(node *HarnessJournalNode) error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -327,6 +352,18 @@ func (self *harnessTestJournal) Render(ctx context.Context, args *HarnessRenderA
 				request.Messages = append(request.Messages, &InferMessage{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: text}}})
 			case HarnessPiRoleAssistant:
 				rendered := &InferMessage{Role: InferRoleAssistant, Parts: []*InferPart{{Kind: InferPartText, Text: text}}}
+				// what the model thought goes back by the real renderer's rule
+				item, err := json.Marshal(node.Entry)
+				if err != nil {
+					return nil, err
+				}
+				real, err := sessionHarnessMessage(&SessionRenderItem{Item: item, Untrusted: node.Untrusted, Sender: node.Sender}, false)
+				if err != nil {
+					return nil, err
+				}
+				if real != nil {
+					rendered.planReasoning = real.planReasoning
+				}
 				for _, toolCall := range message.ToolCalls() {
 					rendered.ToolCalls = append(rendered.ToolCalls, &InferToolCall{Id: toolCall.Id, Name: toolCall.Name, Arguments: string(toolCall.Arguments)})
 				}
@@ -486,16 +523,38 @@ func harnessCollect(t *testing.T, agent HarnessAgent) *harnessEventLog {
 	return log
 }
 
-// Prompts agent again once its last run is idle: agent_settled reaches a listener on the listener's own goroutine,
-// which can run before the settled run marks the agent idle, so a prompt sent on seeing it alone could be refused as
-// running. Fails where the prompt is refused.
+// Prompts agent again once its last run is idle: agent_settled reaches a listener before that, and a prompt sent then is
+// kept for the next run (harness_prompt_settled_test.go). Fails where the prompt is refused.
 func harnessPromptIdle(t *testing.T, agent HarnessAgent, text string) {
 	t.Helper()
-	if err := agent.WaitForIdle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	harnessAwaitIdle(t, agent)
 	if err := agent.Prompt(context.Background(), text, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// How long a test waits for what has to come: one that waits on without an end takes every test of its program with it.
+func harnessTestGuard() time.Duration {
+	return ScaledForTest(2 * time.Minute)
+}
+
+// Waits until agent rests, failing past a guard.
+func harnessAwaitIdle(t *testing.T, agent HarnessAgent) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), harnessTestGuard())
+	defer cancel()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal("the agent doesn't rest: ", err)
+	}
+}
+
+// Waits until done is closed or answers, failing past a guard.
+func harnessAwait[V any](t *testing.T, what string, done <-chan V) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(harnessTestGuard()):
+		t.Fatal("never came: ", what)
 	}
 }
 

@@ -7,10 +7,12 @@
 //	listen    one §9 registration, smtp/25/<host> (mx, or mx.<scope> for a Team scope's receiver), protocol
 //	          smtp-starttls and max_streams 16, which burners share. Sidecar.Listen goes through §5.4's Authorize
 //	          first (I-8), and may answer *ApprovalPendingError: Start answers it to its caller, which surfaces it, and
-//	          the receiver asks again every ApprovalRetryInterval until a person's decision lets it through. Under a
-//	          requests rule the grant asked lasts ListenExpires, 7 days, held to the rule's maxExpiry, so a person
-//	          approves the receiver once a week (owner decision 687). A listen that fails otherwise, or ends, is asked
-//	          again after ListenRetryInterval
+//	          the receiver asks again as soon as this device hears of a person's decision (Decisions), and every
+//	          ApprovalRetryInterval beside that, until a decision lets it through. Under a
+//	          requests rule the grant asked has no end, so a person approves the receiver once (owner decision 1152), or
+//	          under a rule that gives less the longest it gives (askListen). What it asked is kept across restarts, a no
+//	          included (mail_receiver_ask.go). A listen that fails otherwise, or ends, is asked again after
+//	          ListenRetryInterval
 //	serving   the registration starts not serving, so it takes no ticket, and serves only once a key is live
 //	          (mail_receiver_keys.go): a new key never serves before its TLSA is live, so a DANE sender never fails on
 //	          a key it cannot match. With no key live it stops serving again, and a stream ticketed before meets a
@@ -34,7 +36,8 @@
 // On Community (owner decision 816) the receiver holds itself to §15.4's one receiver (MailReceiverArgs.Community;
 // mail_receiver_community.go): it listens only while it holds the store holding the mail repos and the listeners list
 // shows no other device of the network on smtp/25/mx, withdraws from a racing registration before its key is live,
-// and, once serving, never yields. It moves only with the mail repos' migration (mail_receiver_move.go).
+// and, once serving, never yields. It moves only with the mail repos' migration (mail_receiver_move.go). Elsewhere a
+// page's receiver gives way to the network's others (owner decision 1440; mail_receiver_yield.go).
 //
 // A restore_required answer re-registers the host key (§19.10): Reregister posts each held key's TLSA again, which
 // the route takes as a repeat, keeping the times this device recorded, then the served key's again naming every
@@ -95,12 +98,13 @@ type MailReceiverSettings struct {
 	// The registration's max_streams: sessions at once on this receiver (§15.5's 16), which bounds what one
 	// receiver's checks and spool hold.
 	MaxStreams int
-	// How long the grant the listen asks lasts, its SocketListenSettings.Expires (§15.5, §9.9; owner decision 687):
-	// 7 days, the longest the implicit document's requests rule gives a tls/ or smtp/ listen, so a receiver under that
-	// rule is approved once a week rather than every hour, its expiresDefault. MatchAclRequest holds it to the rule's
-	// maxExpiry, refusing a listen past it, so under a document whose rule gives less it must be at most that. 0 asks
-	// the rule's expiresDefault. A standing grant passes the listen whatever this asks.
+	// How long the grant the listen asks lasts (§15.5, §9.9): AclMaxExpiryNone, with no end, so a person says yes once
+	// (owner decision 1152). A requests rule that gives less is asked for the longest it gives. 0 asks the rule's
+	// expiresDefault. A standing grant passes the listen whatever this asks.
 	ListenExpires time.Duration
+	// How long an ask nobody answered stands before it is asked with a new end: the time its request lapses at,
+	// SidecarMcpSettings.ApprovalRequestTimeout's 24 h.
+	UnansweredAskTimeout time.Duration
 	// The TTL §12 publishes a receiver key's TLSA with (§15.5's 300 s), which dns.yml's tlsa sets server side.
 	TlsaTtl time.Duration
 	// The TTLs after its publication at which a key goes live: RFC 7671 §8.1's 2.
@@ -128,7 +132,8 @@ type MailReceiverSettings struct {
 func DefaultMailReceiverSettings() *MailReceiverSettings {
 	return &MailReceiverSettings{
 		MaxStreams:            16,
-		ListenExpires:         7 * 24 * time.Hour,
+		ListenExpires:         AclMaxExpiryNone,
+		UnansweredAskTimeout:  24 * time.Hour,
 		TlsaTtl:               300 * time.Second,
 		TlsaLiveTtlCount:      2,
 		ApprovalRetryInterval: time.Minute,
@@ -142,7 +147,7 @@ func DefaultMailReceiverSettings() *MailReceiverSettings {
 
 // Whether every field is in range.
 func (self *MailReceiverSettings) valid() bool {
-	return self != nil && 0 < self.MaxStreams && 0 <= self.ListenExpires && 0 < self.TlsaTtl && 0 < self.TlsaLiveTtlCount &&
+	return self != nil && 0 < self.MaxStreams && 0 <= self.ListenExpires && 0 < self.UnansweredAskTimeout && 0 < self.TlsaTtl && 0 < self.TlsaLiveTtlCount &&
 		0 < self.ApprovalRetryInterval && 0 < self.ListenRetryInterval && 0 < self.PublishRetryInterval &&
 		0 < self.RetiredKeyRetention && 0 < self.KeyCheckInterval && 0 < self.HandshakeTimeout
 }
@@ -181,6 +186,9 @@ type MailReceiverArgs struct {
 	Host string
 	// Sidecar.Listen, through §5.4's gate, which may answer *ApprovalPendingError.
 	Listen func(ctx context.Context, address string, settings *SocketListenSettings) (MailReceiverListener, error)
+	// Where this device hears of a person's decision on a request the listen waits on, nil where it can't yet: the
+	// listen is then asked again each ApprovalRetryInterval alone. It says when to ask, and the gate alone what is let through.
+	Decisions func() MailReceiverDecisions
 	// The device key and its certificate.
 	Keys MailReceiverKeys
 	// POST /dns/key-record.
@@ -190,8 +198,13 @@ type MailReceiverArgs struct {
 	// The mail component's sealed directory, which keeps the TLSA publication times. Nil keeps them in memory only,
 	// so a restart publishes again and waits again.
 	Store SidecarStore
+	// What this receiver asked a person, which its mail component shares so that a person's new choice reaches it; nil
+	// keeps them in Store.
+	Asks *mailReceiverAsks
 	// Called once a key serves, so the zone watch holds its TLSA (DnsWatch.WatchMailHost); nil for none.
 	Watch func(host string, spkiSha256 []byte)
+	// Called where Status says something else than at the last call; it must not block. Nil for nobody to tell.
+	Changed func()
 	// Each stream past its handshake, on its own goroutine, until ctx ends: §15.5's session (MAIL-M7-14), which owns
 	// the stream. Nil closes every stream after its handshake.
 	Serve func(ctx context.Context, stream *MailReceiverStream)
@@ -203,6 +216,9 @@ type MailReceiverArgs struct {
 	// On Community, §15.4's one receiver (mail_receiver_community.go): what the rule reads and where its alarms go. Nil
 	// holds the receiver to nothing of the kind, as on Pro and Team, where api's gates and designations govern.
 	Community *MailReceiverCommunity
+	// On a hosted network the receiver gives way to its others, as a page's does (mail_receiver_yield.go). It reads
+	// Community's list of them, so it needs one.
+	YieldsToReceivers bool
 	// The self-signed leaf's lifetime and backdate (§13.8); nil takes the defaults.
 	TlsSettings *SidecarTlsSettings
 	// Nil is real time.
@@ -211,6 +227,14 @@ type MailReceiverArgs struct {
 	Log Logger
 	// Nil takes DefaultMailReceiverSettings.
 	Settings *MailReceiverSettings
+}
+
+// The approvals this device follows, as an ApprovalInbox tells of them.
+type MailReceiverDecisions interface {
+	// Calls callback with each approval whose state changes from now on; the answer removes it.
+	AddUpdateCallback(callback ApprovalUpdateFunction) func()
+	// Where the approval stands now.
+	Status(approvalId Id) (*ApprovalStatus, error)
 }
 
 // The key a receiver serves and what it presents on it.
@@ -228,10 +252,18 @@ type MailReceiverStatus struct {
 	Listening bool
 	// A key is live, so the registration takes tickets.
 	Serving bool
+	// While none is, when the first one goes live: its TLSA has to be known everywhere first (§15.8). Zero where that
+	// isn't known, as before its publication.
+	ServeTime time.Time
 	// The listen waits on this approval (§5.4), nil when it does not.
 	ApprovalId *Id
+	// A person said no to it receiving, or took the grant back: it asks nothing more until chosen again
+	// (mail_receiver_ask.go).
+	Refused bool
 	// The SHA-256 of the served key's SPKI, nil while none serves.
 	SpkiSha256 []byte
+	// When the grant the held registration stands under ends, zero for one with no end.
+	GrantEndTime time.Time
 	// Why the last listen or key pass failed, empty when it did not. Names no host or key (I-13).
 	Problem string
 }
@@ -252,6 +284,7 @@ type MailReceiver struct {
 	tlsSettings *SidecarTlsSettings
 	clock       Clock
 	log         Logger
+	asks        *mailReceiverAsks
 	tlsConfig   *tls.Config
 	// asks the key pass to run now: a rotation, a restore's re-registration
 	keyWake chan struct{}
@@ -262,6 +295,12 @@ type MailReceiver struct {
 
 	// wakes the listen loop's wait and the Community pass's: a move's hook (mail_receiver_move.go)
 	communityWake chan struct{}
+	// wakes the listen loop's wait: some approval changed, which the loop then reads
+	decisionWake chan struct{}
+	// what the last listen's decisions come from, and what ends following them; the listen loop's alone, and Start's
+	// before it
+	decisions       MailReceiverDecisions
+	forgetDecisions func()
 	// held across a read or write of the Community record, which it guards (mail_receiver_community.go)
 	communityLock   sync.Mutex
 	communityRecord *mailReceiverCommunityFile
@@ -273,8 +312,12 @@ type MailReceiver struct {
 	indexerDraining chan struct{}
 	indexerDrained  bool
 	served          *mailReceiverServedKey
+	serveTime       time.Time
 	approvalId      *Id
+	refused         bool
 	problem         string
+	// what Changed was last called for
+	told mailReceiverTold
 	// the store the held listen was admitted from under Community's rule, nil where the rule did not hold for it
 	communityStore *MailCommunityStore
 	// the held listen withdrew, or its mail repos moved out: it serves nothing more
@@ -290,6 +333,8 @@ func NewMailReceiver(args *MailReceiverArgs) (*MailReceiver, error) {
 		return nil, fmt.Errorf("%w: no args", ErrMailReceiverInvalid)
 	case args.Listen == nil || args.Keys == nil || args.Publisher == nil || args.Names == nil:
 		return nil, fmt.Errorf("%w: a receiver needs its listen, keys, publisher and names", ErrMailReceiverInvalid)
+	case args.YieldsToReceivers && args.Community == nil:
+		return nil, fmt.Errorf("%w: a receiver that gives way needs the list of the others", ErrMailReceiverInvalid)
 	case !isDnsWatchMailHost(args.Host):
 		return nil, fmt.Errorf("%w: a receiver's host is mx or mx.<scope>", ErrMailReceiverInvalid)
 	}
@@ -312,7 +357,12 @@ func NewMailReceiver(args *MailReceiverArgs) (*MailReceiver, error) {
 		(community.ListListeners == nil || community.Holder == nil || community.Store == nil || (community.Settings != nil && !community.Settings.valid())) {
 		return nil, fmt.Errorf("%w: Community's rule needs its list, holder and store", ErrMailReceiverInvalid)
 	}
+	asks := args.Asks
+	if asks == nil {
+		asks = newMailReceiverAsks(args.Store)
+	}
 	self := &MailReceiver{
+		asks:          asks,
 		done:          make(chan struct{}),
 		args:          args,
 		settings:      settings,
@@ -322,6 +372,7 @@ func NewMailReceiver(args *MailReceiverArgs) (*MailReceiver, error) {
 		keyWake:       make(chan struct{}, 1),
 		tlsa:          newMailReceiverTlsaRecords(args.Store, args.Host),
 		communityWake: make(chan struct{}, 1),
+		decisionWake:  make(chan struct{}, 1),
 	}
 	self.tlsConfig = self.newTlsConfig(nil)
 	return self, nil
@@ -412,6 +463,41 @@ func (self *MailReceiver) noteSenderHandshake(state tls.ConnectionState) {
 	}
 }
 
+// What of a status its follower hears of, to compare.
+type mailReceiverTold struct {
+	listening, serving, refused bool
+	serveTimeMillis             int64
+	approvalId                  Id
+	problem                     string
+}
+
+// Calls Changed where Status says something else than at the last call.
+func (self *MailReceiver) tellChanged() {
+	if self.args.Changed == nil {
+		return
+	}
+	status := self.Status()
+	told := mailReceiverTold{listening: status.Listening, serving: status.Serving, refused: status.Refused, problem: status.Problem}
+	if !status.ServeTime.IsZero() {
+		told.serveTimeMillis = status.ServeTime.UnixMilli()
+	}
+	if status.ApprovalId != nil {
+		told.approvalId = *status.ApprovalId
+	}
+	changed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.told == told {
+			return false
+		}
+		self.told = told
+		return true
+	}()
+	if changed {
+		self.args.Changed()
+	}
+}
+
 // What the receiver says of itself now.
 func (self *MailReceiver) Status() MailReceiverStatus {
 	self.stateLock.Lock()
@@ -419,7 +505,11 @@ func (self *MailReceiver) Status() MailReceiverStatus {
 	status := MailReceiverStatus{
 		Listening: self.listener != nil,
 		Serving:   self.served != nil,
+		Refused:   self.refused,
 		Problem:   self.problem,
+	}
+	if listener, ok := self.listener.(interface{ GrantExpires() time.Time }); ok {
+		status.GrantEndTime = listener.GrantExpires()
 	}
 	if self.approvalId != nil {
 		approvalId := *self.approvalId
@@ -427,6 +517,8 @@ func (self *MailReceiver) Status() MailReceiverStatus {
 	}
 	if self.served != nil {
 		status.SpkiSha256 = bytes.Clone(self.served.spkiSha256[:])
+	} else if self.listener != nil {
+		status.ServeTime = self.serveTime
 	}
 	return status
 }
@@ -462,22 +554,26 @@ func (self *MailReceiver) listen(ctx context.Context) (MailReceiverListener, err
 	if self.args.Community != nil {
 		store, err = self.communityAdmit(ctx)
 	}
-	var listener MailReceiverListener
-	if err == nil {
-		listener, err = self.args.Listen(ctx, mailReceiverListenPrefix+self.args.Host, &SocketListenSettings{
-			Protocol:   socketListenSmtpProtocol,
-			MaxStreams: self.settings.MaxStreams,
-			Expires:    self.settings.ListenExpires,
-		})
-		if err == nil && listener == nil {
-			err = fmt.Errorf("%w: the listen answered no listener", ErrMailReceiverInvalid)
+	if err == nil && store == nil && self.args.YieldsToReceivers {
+		if granted := self.args.Community.Granted; granted == nil || granted() {
+			// without a grant the listen asks a person first, while they look at the page
+			err = self.yieldAdmit(ctx)
 		}
+	}
+	var listener MailReceiverListener
+	refused := false
+	if err == nil {
+		// before the ask, so that no decision on it is missed
+		self.followDecisions()
+		listener, refused, err = self.askListen(ctx)
 	}
 	prePost := false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.approvalId = nil
+		self.serveTime = time.Time{}
+		self.refused = refused
 		self.problem = ""
 		var pending *ApprovalPendingError
 		var refusal *mailReceiverCommunityRefusal
@@ -488,6 +584,8 @@ func (self *MailReceiver) listen(ctx context.Context) (MailReceiverListener, err
 		case errors.As(err, &refusal):
 			self.problem = refusal.Error()
 			prePost = self.prePost
+		case errors.Is(err, ErrMailReceiverGivesWay):
+			self.problem = err.Error()
 		case err != nil:
 			self.problem = "listen: " + err.Error()
 		default:
@@ -499,9 +597,95 @@ func (self *MailReceiver) listen(ctx context.Context) (MailReceiverListener, err
 		self.prePostKeys(ctx)
 	}
 	if err != nil {
+		self.tellChanged()
 		return nil, err
 	}
 	return listener, nil
+}
+
+// Follows the approvals of the gate this device has now.
+func (self *MailReceiver) followDecisions() {
+	var decisions MailReceiverDecisions
+	if self.args.Decisions != nil {
+		decisions = self.args.Decisions()
+	}
+	if decisions == self.decisions {
+		return
+	}
+	self.unfollowDecisions()
+	if decisions != nil {
+		self.decisions = decisions
+		self.forgetDecisions = decisions.AddUpdateCallback(func(Id) {
+			select {
+			case self.decisionWake <- struct{}{}:
+			default:
+			}
+		})
+	}
+}
+
+func (self *MailReceiver) unfollowDecisions() {
+	if self.forgetDecisions != nil {
+		self.forgetDecisions()
+	}
+	self.decisions, self.forgetDecisions = nil, nil
+}
+
+// Whether a person decided the request pending names, either way. One that lapsed or can't be read waits for the
+// interval.
+func (self *MailReceiver) decidedByPerson(pending *ApprovalPendingError) bool {
+	if pending == nil || self.decisions == nil {
+		return false
+	}
+	status, err := self.decisions.Status(pending.ApprovalId)
+	if err != nil {
+		return false
+	}
+	switch status.State {
+	case ApprovalStatusApproved, ApprovalStatusDenied, ApprovalStatusCancelled:
+		return true
+	}
+	return false
+}
+
+// The listen itself, asking the end this receiver keeps for its grant (mail_receiver_ask.go), and whether a person's no
+// stands against it.
+func (self *MailReceiver) askListen(ctx context.Context) (MailReceiverListener, bool, error) {
+	settings := &SocketListenSettings{Protocol: socketListenSmtpProtocol, MaxStreams: self.settings.MaxStreams}
+	refused := false
+	var listener MailReceiverListener
+	var err error
+	for length := self.settings.ListenExpires; ; {
+		if 0 < length {
+			settings.ExpiresAt, refused, err = self.asks.end(self.args.Host, self.clock.Now(), length, self.settings.UnansweredAskTimeout)
+			if err != nil {
+				return nil, false, err
+			}
+		}
+		listener, err = self.args.Listen(ctx, mailReceiverListenPrefix+self.args.Host, settings)
+		var past *AclGrantMaxExpiryError
+		if !errors.As(err, &past) || past.MaxExpiry <= 0 || length <= past.MaxExpiry {
+			break
+		}
+		// the network's rule gives less: ask for as long as it does
+		length = past.MaxExpiry
+	}
+	switch {
+	case err == nil && listener == nil:
+		return nil, false, fmt.Errorf("%w: the listen answered no listener", ErrMailReceiverInvalid)
+	case err == nil:
+		refused = false
+	case errors.Is(err, ErrApprovalDenied), errors.Is(err, ErrApprovalCancelled), errors.Is(err, ErrAclGrantEnded):
+		refused = true
+	default:
+		return nil, refused, err
+	}
+	if !settings.ExpiresAt.IsZero() {
+		if keepErr := self.asks.decided(self.args.Host, settings.ExpiresAt, !refused); keepErr != nil {
+			self.log.Warningf("[mail]what became of the receiver's ask was not kept: %v", keepErr)
+		}
+	}
+	return listener, refused, err
 }
 
 // The receiver's loop: serves each listen until it ends, and asks again for one that waits, fails or ends. No listen
@@ -509,6 +693,7 @@ func (self *MailReceiver) listen(ctx context.Context) (MailReceiverListener, err
 // approval it showed, and an ended ctx asks the clock for nothing.
 func (self *MailReceiver) run(ctx context.Context, listener MailReceiverListener, listenErr error) {
 	defer close(self.done)
+	defer self.unfollowDecisions()
 	for {
 		if listener != nil {
 			self.serveListener(ctx, listener)
@@ -530,11 +715,22 @@ func (self *MailReceiver) run(ctx context.Context, listener MailReceiverListener
 		case errors.As(listenErr, &refusal) && refusal.listed:
 			// another device listens: it is listed again hourly, never every retry (mail_receiver_community.go)
 			wait = self.communitySettings().RelistInterval
+		case errors.Is(listenErr, ErrMailReceiverGivesWay):
+			wait = self.communitySettings().SettleInterval
 		}
-		select {
-		case <-ctx.Done():
-		case <-self.clock.After(wait):
-		case <-self.communityWake:
+		over := self.clock.After(wait)
+		for waits := true; waits; {
+			select {
+			case <-ctx.Done():
+				waits = false
+			case <-over:
+				waits = false
+			case <-self.communityWake:
+				waits = false
+			case <-self.decisionWake:
+				// each change wakes once, so a decision that lets nothing through is asked again at the interval
+				waits = !self.decidedByPerson(pending)
+			}
 		}
 		// select takes either of two ready cases at random: a retry's timer taken as ctx ended reads as the end
 		if ctx.Err() != nil {
@@ -564,6 +760,10 @@ func (self *MailReceiver) serveListener(ctx context.Context, listener MailReceiv
 		group.Go(func() {
 			self.runCommunity(listenCtx, listener, community)
 		})
+	} else if self.args.YieldsToReceivers {
+		group.Go(func() {
+			self.runYield(listenCtx, listener)
+		})
 	}
 	if self.runDirect != nil {
 		group.Go(func() { self.runDirect(listenCtx) })
@@ -587,6 +787,7 @@ func (self *MailReceiver) serveListener(ctx context.Context, listener MailReceiv
 		self.served = nil
 		self.communityStore = nil
 	}()
+	self.tellChanged()
 	group.Wait()
 	if ctx.Err() == nil {
 		self.log.Infof("[mail]the receiver's listen ended; it serves nothing until a listen goes through again")
@@ -667,6 +868,7 @@ func (self *MailReceiver) runKeys(ctx context.Context, listener MailReceiverList
 		if ctx.Err() != nil {
 			return
 		}
+		self.tellChanged()
 		passAt := self.clock.Now().Add(wait)
 		if !liveAt.IsZero() && liveAt.Before(passAt) {
 			passAt = liveAt
@@ -705,6 +907,7 @@ func (self *MailReceiver) keyPass(ctx context.Context, listener MailReceiverList
 			return
 		}
 		self.problem = problem
+		self.serveTime = liveAt
 	}()
 
 	// Revoke serving even during a failure reading the keychain or the published records.

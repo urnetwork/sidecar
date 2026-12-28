@@ -1,7 +1,7 @@
 // A file of the attached agent's, opened at the terminal that holds the session (§39.18). The daemon reads and writes it
 // over a link of the agent's own session. The person's editor works on a private copy, as it does for any file that is
 // not on this computer (§39.15).
-package main
+package cli
 
 import (
 	"context"

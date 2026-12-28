@@ -8,8 +8,7 @@
 //	chain     generation g names its repo, and parent_commitment is gen/<g-1>'s C; generation 1 has no parent
 //	floors    auth and time at or past the parent's (R2), so holders only shrink along the chain
 //	holders   holders_sha256 equals this device's recomputation of KeyHolders at (auth, time); every STAGED delivery
-//	          this device read passes the delivery checks; a leaf_wrap's epoch, where this device knows its tree,
-//	          holds key holders alone (R5)
+//	          this device read passes the delivery checks
 //	cause     REMOVE where the state requires it (a shrink, an expiry or a compromise retirement since the parent,
 //	          or a poisoned parent); gen/1 is REQUEST and a REMOVE there is refused
 //	time      time_ms at most this clock plus 60 s, else it waits (ErrGkmTimeAhead) and is judged again, and never
@@ -45,6 +44,9 @@ type GkmRotationCheckArgs struct {
 	ParentPoisoned bool
 	// The verified moved GroupForm that carried the parent into this rotation's authorization log.
 	movedParent *gkmVerifiedForm
+	// The parent isn't known to be of this log and no form says so: its number, repo and commitment hold the rotation,
+	// and nothing else it states poisons one. The caller judges the floors and the cause (gkm_dropkey.go).
+	parentChainOnly bool
 	// Whether the parent came with a merge and the checker reads no GroupForm, as a depositor (gkm_dropkey.go): its pin
 	// lies in the source's log, so neither the pin's floor nor a REMOVE is judged by it. The rotation's own pin, time,
 	// holders and signer are judged as any other's, and what it covers is the gate's to say.
@@ -52,9 +54,6 @@ type GkmRotationCheckArgs struct {
 	// The STAGED deliveries of g this device read, each parsed (ParseGkmDelivery): its own, and others' when it
 	// answers wrap-pending.
 	StagedDeliveries []*GkmDelivery
-	// The leaves of the leaf_wrap's epoch, when this device adopted that epoch and so knows its tree; nil
-	// otherwise, and for a GenRotate with no leaf_wrap.
-	LeafWrapRoster []MlsMember
 	// GkmSettings.DropKeyLifetime.
 	DropKeyLifetime time.Duration
 	// This device's clock.
@@ -121,6 +120,9 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 		if args.movedParent != nil {
 			floor = args.movedParent.auth
 		}
+		if args.parentChainOnly {
+			break
+		}
 		if !args.ParentCarried && rotate.GetAuth().GetVersion() < floor.GetVersion() {
 			return poison(GkmRefusalPinFloor, "pin %d below the parent's floor %d", rotate.GetAuth().GetVersion(), floor.GetVersion())
 		}
@@ -155,7 +157,7 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 	}
 
 	// cause
-	if 1 < generation {
+	if 1 < generation && !args.parentChainOnly {
 		parent := args.Parent.Rotate
 		var required bool
 		var err error
@@ -183,15 +185,6 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 		latest := rotate.GetTimeMs() + (args.DropKeyLifetime + GkmClockSkew).Milliseconds()
 		if len(rotate.GetDropPublicKey()) == 0 || rotate.GetDropNotAfterMs() <= rotate.GetTimeMs() || latest < rotate.GetDropNotAfterMs() {
 			return poison(GkmRefusalTime, "a drop key's life out of bounds")
-		}
-	}
-
-	// R5: a leaf_wrap's epoch holds key holders alone
-	if rotate.GetLeafWrap() != nil {
-		for _, member := range args.LeafWrapRoster {
-			if !holders.Contains(GkmHolderLeaf, member.SidecarId.Bytes()) {
-				return poison(GkmRefusalHolders, "a leaf_wrap under an epoch whose tree holds a non-holder")
-			}
 		}
 	}
 

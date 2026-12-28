@@ -67,8 +67,17 @@ type harnessRunEnd struct {
 	stopReason   string
 	aborted      bool
 	errorMessage string
-	// The model call's refusal that ended it, nil for any other end.
-	failure *InferError
+	// the error behind errorMessage, where a schedule acts on what it is (program_schedule_failure.go)
+	cause error
+	// the device that has the session, where that is why
+	device Id
+}
+
+// The model call's refusal that ended the run, nil for any other end.
+func (self *harnessRunEnd) failure() *InferError {
+	var failure *InferError
+	errors.As(self.cause, &failure)
+	return failure
 }
 
 // Runs one prompt to its end, on its own goroutine, and marks the agent idle. It works only while it holds one of the
@@ -78,6 +87,15 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
 	// a run can end before its prompt is journaled
 	defer self.leaveInbox(ctx, []*harnessQueued{{origin: input.origin, text: input.text, wake: true, inbox: input.inbox}})
+	self.takeWork(input.origin, true)
+	if err := self.lease.wake(ctx); err != nil {
+		self.settle(ctx, nil, self.fatalEnd(ctx, err))
+		return
+	}
+	// a new session's prompt program is recorded before its run journals anything more, so the record's write
+	// never meets the run's own appends; the reply to the prompt never waits on the vault (QD-1647)
+	self.recordPromptProgram(ctx, input.program)
+	self.harness.openRunWorking(self, true)
 	if self.driver != nil {
 		self.driver.prompt(ctx, self, input)
 		return
@@ -102,6 +120,10 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		}
 	}
 	self.startThreadCheck()
+	if !input.wake {
+		// a new prompt is new work, which a wake of the same run is not
+		self.lostSummary = nil
+	}
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
 	}
@@ -154,6 +176,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	message := self.userMessage(input)
 	message.decisions = input.decisions
 	harnessStampPerson(message, input.origin)
+	harnessStampResultOf(message, input.resultOf)
 	message.object.set(harnessQuestionStartsPrompt, true)
 	// text from an origin that is not trusted tainted the run before it started, and the model reads it fenced
 	untrusted, sender := !input.origin.Trusted(), ""
@@ -174,6 +197,9 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	if err != nil {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
+	}
+	if input.delivered != nil {
+		input.delivered()
 	}
 	input.inbox.take()
 	if err := self.recordStep(ctx, input.step); err != nil {
@@ -226,7 +252,8 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 			return
 		}
 	}
-	if !input.wake && !plan && (!declared || self.refinement != nil) && len(input.images) == 0 {
+	// a message to the inbox is worth one turn, and not several attempts at once
+	if !input.wake && !plan && (!declared || self.refinement != nil) && len(input.images) == 0 && input.delivered == nil && input.inbox == nil {
 		if err := self.programAttempts(ctx, input.text, &newMessages); err != nil {
 			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 			return
@@ -248,8 +275,12 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 
 // Takes up a run paused at an item boundary when the app left the foreground.
 func (self *harnessAgent) Resume(ctx context.Context) error {
-	if self.lease != nil && !self.lease.verify(ctx) {
-		return ErrSessionClaimUnavailable
+	if self.lease.isResting() {
+		// nothing is paused here
+		return nil
+	}
+	if err := self.lease.work(ctx); err != nil {
+		return err
 	}
 	runCtx, paused, err := func() (context.Context, *harnessPause, error) {
 		self.stateLock.Lock()
@@ -273,6 +304,7 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 	}
 	go func() {
 		defer self.endRun()
+		self.harness.openRunWorking(self, true)
 		if err := self.takeWorkSlotObserved(runCtx); err != nil {
 			if runCtx.Err() != nil {
 				self.harness.questions.stopPaused(runCtx, self.questionPrompt, paused)
@@ -293,12 +325,27 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 	return nil
 }
 
+// The model is about to be called with the whole conversation. A run that paused before such a call, and that a prompt overtook, has nothing
+// left to do then: going on with it would ask the model once more after its answer.
+func (self *harnessAgent) overtakePause() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	paused := self.paused
+	if paused == nil || paused.message != nil || len(paused.remaining) != 0 || paused.recoveredQuestion != nil {
+		return
+	}
+	if paused.foreground != nil {
+		close(paused.foreground)
+	}
+	self.paused = nil
+}
+
 // Emits agent_end and agent_settled with the run's end, keeping the run's last assistant message and stop reason for
 // agent_wait (harness_launch.go).
 func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMessage, end *harnessRunEnd) {
 	if ctx.Err() != nil && (end.stopReason == HarnessStopError || end.stopReason == HarnessStopCheckFailed && end.delivery == nil) {
-		// the step a stop cuts, such as a memory read or a compaction, answers an error. The run was stopped all the same,
-		// so what its queue holds waits for its person and starts nothing (claimRunMessageWithLock)
+		// a stop wins: the step it cuts, such as the prompt's own entry, a memory read or a compaction, answers an error that
+		// is no failure of the run. So what its queue holds waits for its person and starts nothing (claimRunMessageWithLock)
 		end = self.aborted()
 	}
 	if end.stopReason != HarnessStopBackgrounded && self.delivery.laterActive != 0 {
@@ -334,7 +381,8 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastTypedPassed = typed
-		self.lastStopReason, self.lastDisclosureStop, self.lastFailure, self.lastError = end.stopReason, "", end.failure, end.errorMessage
+		self.lastStopReason, self.lastStopCause = end.stopReason, end.cause
+		self.lastDisclosureStop, self.lastFailure, self.lastError = "", end.failure(), end.errorMessage
 		if end.stopReason == HarnessStopDisclosureRequired {
 			self.lastDisclosureStop = end.errorMessage
 		}
@@ -354,6 +402,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 			}
 		}
 	}()
+	self.keepGuestAnswer(end.stopReason)
 	outcome := self.amplifier.checks
 	if end.stopReason != HarnessStopEnded && end.stopReason != HarnessStopCheckFailed {
 		outcome = harnessOutcome{}
@@ -403,6 +452,9 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	if end.stopReason == HarnessStopEnded && len(self.memory.saved) > 0 {
 		ended.SetField("remembered", self.memory.saved)
 	}
+	if notStored := self.notesNotStored(); notStored != nil {
+		ended.SetField(harnessNotesNotStoredMember, notStored)
+	}
 	if outcome.detail != "" {
 		ended.SetField("checkDetail", outcome.detail)
 	}
@@ -432,6 +484,10 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	if end.errorMessage != "" {
 		settled.SetField("errorMessage", end.errorMessage)
 	}
+	if end.device != (Id{}) {
+		settled.SetField("device", end.device)
+	}
+	self.markSettled()
 	if end.stopReason != HarnessStopBackgrounded {
 		self.stateLock.Lock()
 		self.leaving = true
@@ -472,13 +528,15 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 // run was tainted when it was queued).
 func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage, followUp bool) error {
 	for i, item := range queued {
+		self.takeWork(item.origin, false)
 		text := item.text
 		if given := self.jobs.givenNotice(item.job, *newMessages); given != "" {
 			text = given
 		}
-		message := NewHarnessPiUserMessage(text, nil, self.harness.clock.Now().UnixMilli())
+		message := self.userMessage(&harnessInput{text: text, images: item.images})
 		message.decisions = item.decisions
 		harnessStampPerson(message, item.origin)
+		harnessStampResultOf(message, item.resultOf)
 		startsPrompt := followUp && i == 0
 		if startsPrompt {
 			message.object.set(harnessQuestionStartsPrompt, true)
@@ -570,7 +628,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	for {
 		hasMoreToolCalls := true
 		for hasMoreToolCalls || 0 < len(pending) {
-			if ctx.Err() != nil || !self.lease.live() {
+			if ctx.Err() != nil || !self.lease.open() {
 				self.harness.questions.stopPaused(ctx, self.questionPrompt, paused)
 				return self.aborted()
 			}
@@ -599,6 +657,11 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 			pending = nil
 			followUp = false
+			if !resuming {
+				if err := self.deliverInbox(ctx, newMessages); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
+			}
 
 			var message *HarnessPiMessage
 			var toolCalls []*HarnessPiToolCall
@@ -618,7 +681,11 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					}
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
+				self.overtakePause()
 				turnCount += 1
+				if err := self.tellWorkspace(ctx, newMessages); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
 				self.lastTurn = turnCount
 				if end := self.beforeDeadlineCall(ctx, newMessages); end != nil {
 					return end
@@ -641,13 +708,14 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				self.deliverWorkPlanReminder(ctx, newMessages)
 				var end *harnessRunEnd
 				message, end = self.respond(ctx)
-				if end != nil && end.stopReason == HarnessStopBackgrounded {
-					// the call was cut while the app was away: Resume makes it again from here (§6.5), the turn counted once
-					if err := self.pause(ctx, nil, nil, nil, turnCount-1, nil, nil); err != errHarnessBackgrounded {
-						return self.aborted()
-					}
-				}
 				if end != nil {
+					if end.stopReason == HarnessStopBackgrounded && self.harness.trialSettings == nil {
+						// the app left before the call or under it, and nothing of it is kept: Resume makes it again from here (§6.5), the
+						// turn counted once. A trial has no app to come back to: it ends, and its tuning makes it again
+						if err := self.pause(ctx, nil, nil, nil, turnCount-1, nil, nil); err != errHarnessBackgrounded {
+							return self.aborted()
+						}
+					}
 					return end
 				}
 				self.jobs.answered()
@@ -884,6 +952,7 @@ type harnessStream struct {
 	model        string
 	provider     string
 	label        ComputeLabel
+	tier         ModelTier
 	maxOutput    int64
 	blocks       []*harnessStreamBlock
 	toolIndexes  map[string]int
@@ -1060,7 +1129,11 @@ func (self *harnessStream) take(event *InferEvent) {
 		self.actualUsage = usage
 	case InferEventAttestation:
 		if !self.silent {
-			self.agent.emit(NewHarnessAttestationEvent(self.model, self.label, event.Attest))
+			holder := event.Attest.GetHolder()
+			if holder == inferTeeAnonymous {
+				holder = ""
+			}
+			self.agent.emit(NewHarnessAttestationEvent(self.model, self.label, event.Attest).withTier(self.tier, self.provider, holder))
 		}
 	}
 }
@@ -1115,7 +1188,7 @@ func (self *harnessAgent) renderReceipted(ctx context.Context, args *HarnessRend
 		return request, nil, err
 	}
 	receipt := &harnessTurnReceipt{journal: journal, runId: args.RunId, agentId: self.id, advisory: advisory}
-	request, err := journal.renderTurn(args, receipt)
+	request, err := journal.renderTurn(ctx, args, receipt)
 	return request, receipt, err
 }
 
@@ -1186,8 +1259,8 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 // callOnce, taking a pending model change first only where applyPending: a retry of a call whose selection changed
 // before admission stays on its model, and a later change waits for the next call.
 func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*HarnessPiMessage, *InferError, error) {
-	if !self.lease.holds() {
-		return nil, nil, ErrSessionClaimUnavailable
+	if err := self.lease.work(ctx); err != nil {
+		return nil, nil, err
 	}
 	if applyPending {
 		if err := self.applyPendingModel(ctx); err != nil {
@@ -1243,7 +1316,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		maxOutput = resolution.Entry.MaxOutput
 	}
 	stream := &harnessStream{agent: self, receipt: receipt, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
-		maxOutput: maxOutput, toolIndexes: map[string]int{}}
+		tier: resolution.Entry.modelTier(), maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	// Until ownership passes to runTools, failed calls must join and record reads they started.
 	defer func() { self.dropEarlyReads(ctx, stream.earlyReads) }()
 	var failure *InferError
@@ -1300,8 +1373,8 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		if observed != nil {
 			*observed = winner.observed
 		}
+		move = route.notice(winner)
 		if winner.hedge || winner.selection.Name != resolution.Name {
-			move = route.moveNotice(winner.hedge, winner.selection.Entry.Provider, resolution.Entry.Provider)
 			resolution = winner.selection
 			model = resolution.Name
 			stream.model, stream.provider, stream.label = model, resolution.Entry.Provider, resolution.Entry.Label
@@ -1388,7 +1461,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		response.Parallel = self.parallelMeter(self.harness.clock.Now())
 	}
 	message.object.set(harnessResponseUsageMember, response)
-	if response.Plan != "" && stream.actualUsage.planReasoning != nil {
+	if resolution.Entry.Kind.personal() && stream.actualUsage != nil && stream.actualUsage.planReasoning != nil {
 		message.object.set(harnessPlanReasoningMember, stream.actualUsage.planReasoning)
 	}
 	asksPerson := slices.ContainsFunc(message.ToolCalls(), func(call *HarnessPiToolCall) bool { return call.Name == HarnessToolAskPerson })
@@ -1452,7 +1525,7 @@ func (self *harnessAgent) journalAside(message *HarnessPiMessage, receipt *harne
 	if receipt != nil {
 		ctx = context.WithValue(ctx, harnessTurnAppendKey{}, receipt)
 	}
-	if err := self.harness.journal.Journal(ctx, node); err != nil {
+	if err := self.appendNode(ctx, node); err != nil {
 		self.harness.log.Warningf("[harness]a failed call's output did not journal: %v", err)
 	}
 }
@@ -1460,9 +1533,26 @@ func (self *harnessAgent) journalAside(message *HarnessPiMessage, receipt *harne
 // The response of one turn: the call, its retries, compaction and the failure choice (harness_failure.go). Answers the
 // message, or the run's end where the turn cannot go on.
 func (self *harnessAgent) respond(ctx context.Context) (*HarnessPiMessage, *harnessRunEnd) {
-	if err := self.compactIfDue(ctx); err != nil {
+	for {
+		err := self.compactIfDue(ctx)
+		if err == nil {
+			break
+		}
 		if ctx.Err() != nil {
 			return nil, self.aborted()
+		}
+		if lost := inferMaybeChargedOf(err); lost != nil {
+			again, end := self.failureChoice(ctx, lost)
+			if end != nil {
+				return nil, end
+			}
+			if again {
+				self.lostSummary = nil
+			}
+			continue
+		}
+		if harnessLeftLocalCall(err) {
+			return nil, &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 		}
 		return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: fmt.Sprintf("compaction failed: %v", err)}
 	}

@@ -49,12 +49,15 @@ func TestAclUnconsentedDeviceWaitsForItsMember(t *testing.T) {
 			want = ErrDeviceUnconsented
 		}
 		state, at := net.log.State(), aclTime(net.timeMs)
-		ruled, local := testSshEnclaveDocument(t, state, testSshEnclaveGrants(nil, sshEnclaveSponsorRule))
+		ruled, local := testSshEnclaveDocument(t, state, testSshEnclaveGrants(nil, sshEnclaveSponsorRule, sshEnclaveAttachRule))
 		for name, c := range map[string]struct {
 			state *ConfigState
 			local *AclLocalPolicy
 		}{"no document": {state: state}, "a document": {state: ruled, local: local}} {
 			acl := testConsentReplayAcl(t, c.state)
+			if err := acl.allowsSponsorHarness(source, enclave, enclaveId, at); !errors.Is(err, want) {
+				t.Errorf("%s, consented %t, for its sessions: %v", name, consented, err)
+			}
 			for _, user := range []string{"agent", "root"} {
 				if _, err := acl.allowsSponsorAttach(c.local, source, enclave, enclaveId, user, nil, at); !errors.Is(err, want) {
 					t.Errorf("%s, consented %t, as %s: %v", name, consented, user, err)

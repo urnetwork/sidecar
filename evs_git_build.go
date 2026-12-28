@@ -349,9 +349,10 @@ func (self *evsGitTreeCache) put(oid EvsGitOid, entries []EvsGitRawEntry, encode
 // path that changes kind is a removal of what stood and writes of what comes. Each tree visited, so differing from
 // the first parent's at its path, whose bytes are not EvsGitTree.Encode of its entries is a raw tree. Changes ascend
 // by path bytes, names joined with a slash. parentTree is nil for a commit with no parent. It never runs git diff-tree,
-// whose walk assumes git's order; a tree the reader refuses (8.2.5) refuses the commit, naming the tree's oid.
+// whose walk assumes git's order; a tree the reader refuses (8.2.5) refuses the commit, naming the tree's oid, and one
+// past DefaultEvsGitTreeSettings is ErrEvsGitTreeTooLarge.
 func EvsGitCommitChanges(ctx context.Context, source EvsGitObjectSource, parentTree *EvsGitOid, tree EvsGitOid) ([]*protocol.EvsSealedChange, []*protocol.EvsSealedTree, error) {
-	walk := &evsGitDiffWalk{ctx: ctx, source: source}
+	walk := &evsGitDiffWalk{ctx: ctx, source: source, tally: evsGitTreeTally{settings: DefaultEvsGitTreeSettings()}}
 	if parentTree == nil || *parentTree != tree {
 		if err := walk.trees(nil, parentTree, &tree); err != nil {
 			return nil, nil, err
@@ -365,8 +366,10 @@ func EvsGitCommitChanges(ctx context.Context, source EvsGitObjectSource, parentT
 
 // One commit's diff walk.
 type evsGitDiffWalk struct {
-	ctx     context.Context
-	source  EvsGitObjectSource
+	ctx    context.Context
+	source EvsGitObjectSource
+	// both trees' folders and files at the paths walked, each path by the names it is kept as
+	tally   evsGitTreeTally
 	changes []*protocol.EvsSealedChange
 	raw     []*protocol.EvsSealedTree
 }
@@ -404,6 +407,17 @@ func evsGitTreeCanonical(entries []EvsGitRawEntry, encoded []byte) bool {
 	return err == nil && bytes.Equal(canonical, encoded)
 }
 
+// A name's slice in a path of names, beside its bytes.
+const evsGitPathNameByteCount = 24
+
+// The bytes a path takes as its names: a slice for each, and the last one's bytes, which alone are its own.
+func evsGitPathByteCount(path [][]byte) int {
+	if len(path) == 0 {
+		return 0
+	}
+	return len(path)*evsGitPathNameByteCount + len(path[len(path)-1])
+}
+
 // The path names, extended by name, as a new slice.
 func evsGitPathWith(path [][]byte, name []byte) [][]byte {
 	return append(slices.Clone(path), bytes.Clone(name))
@@ -414,24 +428,26 @@ func (self *evsGitDiffWalk) trees(path [][]byte, a *EvsGitOid, b *EvsGitOid) err
 	if err := self.ctx.Err(); err != nil {
 		return err
 	}
-	var aEntries, bEntries []EvsGitRawEntry
-	if a != nil {
-		entries, _, _, err := self.read(*a)
-		if err != nil {
+	// b is read last, so these are its own where it stands
+	encoded, canonical := []byte(nil), true
+	sides, err := self.tally.openTrees(evsGitPathByteCount(path), func(oid EvsGitOid) ([]EvsGitRawEntry, error) {
+		var entries []EvsGitRawEntry
+		var err error
+		entries, encoded, canonical, err = self.read(oid)
+		return entries, err
+	}, a, b)
+	if err != nil {
+		return err
+	}
+	defer self.tally.leave()
+	if b != nil && !canonical {
+		// its bytes are kept, as a file's path is
+		if err := self.tally.file(len(encoded)); err != nil {
 			return err
 		}
-		aEntries = entries
+		self.raw = append(self.raw, &protocol.EvsSealedTree{Path: slices.Clone(path), Object: encoded})
 	}
-	if b != nil {
-		entries, encoded, canonical, err := self.read(*b)
-		if err != nil {
-			return err
-		}
-		bEntries = entries
-		if !canonical {
-			self.raw = append(self.raw, &protocol.EvsSealedTree{Path: slices.Clone(path), Object: encoded})
-		}
-	}
+	aEntries, bEntries := sides[0], sides[1]
 	for i, j := 0, 0; i < len(aEntries) || j < len(bEntries); {
 		switch {
 		case j == len(bEntries) || (i < len(aEntries) && bytes.Compare(aEntries[i].Name, bEntries[j].Name) < 0):
@@ -460,8 +476,7 @@ func (self *evsGitDiffWalk) gone(path [][]byte, entry EvsGitRawEntry) error {
 	if entry.CanonMode == EvsGitModeDirectory {
 		return self.trees(path, &entry.Oid, nil)
 	}
-	self.changes = append(self.changes, &protocol.EvsSealedChange{Path: path})
-	return nil
+	return self.changed(&protocol.EvsSealedChange{Path: path})
 }
 
 // What comes at path where nothing stood: a file's write, or every file of a directory written.
@@ -469,7 +484,15 @@ func (self *evsGitDiffWalk) come(path [][]byte, entry EvsGitRawEntry) error {
 	if entry.CanonMode == EvsGitModeDirectory {
 		return self.trees(path, nil, &entry.Oid)
 	}
-	self.changes = append(self.changes, &protocol.EvsSealedChange{Path: path, Mode: entry.CanonMode, GitOid: bytes.Clone(entry.Oid[:])})
+	return self.changed(&protocol.EvsSealedChange{Path: path, Mode: entry.CanonMode, GitOid: bytes.Clone(entry.Oid[:])})
+}
+
+// Keeps one file's change.
+func (self *evsGitDiffWalk) changed(change *protocol.EvsSealedChange) error {
+	if err := self.tally.file(evsGitPathByteCount(change.GetPath())); err != nil {
+		return err
+	}
+	self.changes = append(self.changes, change)
 	return nil
 }
 
@@ -483,8 +506,7 @@ func (self *evsGitDiffWalk) both(path [][]byte, a EvsGitRawEntry, b EvsGitRawEnt
 	case aDirectory && bDirectory:
 		return self.trees(path, &a.Oid, &b.Oid)
 	case !aDirectory && !bDirectory:
-		self.changes = append(self.changes, &protocol.EvsSealedChange{Path: path, Mode: b.CanonMode, GitOid: bytes.Clone(b.Oid[:])})
-		return nil
+		return self.changed(&protocol.EvsSealedChange{Path: path, Mode: b.CanonMode, GitOid: bytes.Clone(b.Oid[:])})
 	}
 	if err := self.gone(path, a); err != nil {
 		return err

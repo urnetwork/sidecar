@@ -14,17 +14,22 @@
 //	    daemon, so an interrupt stops the watching, not the pull
 //	ur models remove <name>
 //	    a local model's files, every state of them
+//	ur models tiers [--json], ur models tiers accept, ur models tiers (on | off) <tier>
+//	    who can read the person's work: the page of the privacy tiers, its acceptance and its switches
+//	    (cmd_models_tiers.go)
 //	ur models settings [--json]
 //	    the person's models key (§16.4); in text, then where this device's remote model calls may leave from, each
 //	    choice with what the company would see and why one is refused here (models.egresses, DESIGN-COMPUTE §30.8),
 //	    or why the daemon cannot say yet; --json prints the key alone, as before
 //	ur models set [--default=<name>] [--tee-only=<on|off>] [--sign-in-mail=<mode>] [--mcp-mail=<on|off>]
-//	              [--allow=<glob>...]
+//	              [--search-engine=<auto|brave|parallel>] [--allow=<glob>...]
 //	ur models set --harness=<h> --tier=<t> <name>
 //	ur models set --egress=<choice> [--provider=<p>]
 //	    a change to the models key: printed, then taken on a yes at /dev/tty, refused without a terminal and, by the
 //	    daemon, to a caller with a harness process among its ancestors (DESIGN §5.8); a Confirm method, never MCP.
 //	    --mcp-mail=off keeps mail and calendars from every MCP session (QD-1658)
+//	    --search-engine names the one engine web searches may ask; auto is Brave, then Parallel where Brave can't take it,
+//	    each only while its own privacy tier is on (ur models tiers)
 //	    --alternate model=entry,entry names other providers of that model. model= removes that list
 //	    --egress sets the default remote model route unless --provider names one provider (DESIGN-COMPUTE §30.8)
 //
@@ -35,7 +40,7 @@
 // (startUrLocalInference): ur-engine beside ur, confined (INFER-M11-05), over the instance's engine and models
 // directories in <ur>/_local/<instance>, outside its state (InferDesktopLocalDirectory).
 
-package main
+package cli
 
 import (
 	"context"
@@ -45,6 +50,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -60,13 +66,14 @@ const urModelsUsage = "  ur models [--local | --tee | --provider=<p> | --harness
 	"  ur models set --task=<type> --pick=<id> [--network=<net>]\n" +
 	"  ur models pull <name> [--network=<net>]\n" +
 	"  ur models remove <name> [--network=<net>]\n" +
+	urModelTiersUsage + "\n" +
 	"  ur models settings [--json] [--network=<net>]\n" +
-	"  ur models set [--default=<name>] [--any-seller=<name>] [--residency=<rule>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--alternate=<model_entries>] [--network=<net>]\n" +
+	"  ur models set [--default=<name>] [--any-seller=<name>] [--residency=<rule>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--search-engine=<engine>] [--allow=<glob>...] [--alternate=<model_entries>] [--network=<net>]\n" +
 	"  ur models set --harness=<h> --tier=<t> <name> [--network=<net>]\n" +
 	"  ur models set --egress=<choice> [--provider=<p>] [--network=<net>]"
 
 // A model set changes nothing.
-var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --any-seller, --residency, --tee-only, --sign-in-mail, --mcp-mail, --allow, --alternate, --egress or a harness's tier")
+var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --any-seller, --residency, --tee-only, --sign-in-mail, --mcp-mail, --search-engine, --allow, --alternate, --egress or a harness's tier")
 
 // The daemon could not identify the network to show and use for an egress change.
 var errUrModelsEgressNetwork = errors.New("the daemon did not identify the requested network for this model egress change")
@@ -83,7 +90,7 @@ func init() {
 }
 
 // What models.set answers a caller under a harness.
-var errUrModelsSetUnderHarness = errors.New("the models key is set by a person, never under a harness process (§16.4)")
+var errUrModelsSetUnderHarness = errors.New("only a person sets the models key, not a program that an agent started")
 
 // Whether the call's process has a harness process of its network's runs among its ancestors; true where the daemon
 // cannot name the caller or its network. A test replaces it.
@@ -135,10 +142,8 @@ type urLocalInference struct {
 	engine *sidecar.InferEngineProcess
 	pull   *sidecar.InferPull
 	pulls  *sidecar.InferPulls
-	// §27.5's classifier beside the models: the release's files in the instance's engine and model directories, and the
-	// engine helper that scores with them; nil where they do not build, which leaves every tainted action to the person
-	safetyFiles  *sidecar.SafetyModelStore
-	safetyScorer *sidecar.SafetyEngineScorer
+	// the check of what a run read, over the same folders (local_check.go)
+	check *urLocalCheck
 }
 
 // What a pull reaches the api and the engine's release through: a hosted network's api transport, bound to its egress,
@@ -160,6 +165,12 @@ func (self *urDaemonApiTransport) RoundTrip(request *http.Request) (*http.Respon
 	return nil, errors.New("no network runs on this daemon to pull a model through")
 }
 
+// The file beside the engine's and the models' folders that notes for which ur or app ur-engine's trial went well.
+const urEngineTriedName = "engine-tried"
+
+// The file beside them that keeps how fast this computer reads its memory, which says whether it is too slow for a model.
+const urEngineSpeedName = "engine-speed"
+
 // The instance's local engine and pull over its engine and model files, kept outside stateDirectory in the instance's
 // folder of <ur>/_local (InferDesktopLocalDirectory), which the daemon closes at its end; nil, logged, where they do not
 // build, which leaves every network with no local engine.
@@ -176,6 +187,8 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		ModelDirectory:  sidecar.InferModelDirectory(files),
 		EngineDirectory: sidecar.InferEngineDirectory(files),
 		Device: func(ctx context.Context) (*sidecar.InferDeviceCapabilities, error) {
+			// before a download, which no list has to come before
+			local.engine.TryOnce(ctx)
 			return local.engine.Capabilities(ctx)
 		},
 		Settings: inferSettings,
@@ -187,10 +200,13 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		return nil
 	}
 	engine, err := sidecar.NewInferEngineProcess(&sidecar.InferEngineProcessArgs{
+		HelperPath:      urHelperPath("ur-engine"),
 		EngineDirectory: sidecar.InferEngineDirectory(files),
 		ModelDirectory:  sidecar.InferModelDirectory(files),
 		StateDirectory:  stateDirectory,
 		Models:          pull,
+		TriedPath:       filepath.Join(files, urEngineTriedName),
+		SpeedPath:       filepath.Join(files, urEngineSpeedName),
 		Settings:        inferSettings,
 		Clock:           settings.Clock,
 		Log:             log,
@@ -201,50 +217,8 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 	}
 	local.pull, local.engine = pull, engine
 	local.pulls = sidecar.NewInferPulls(ctx, pull.Pull, inferSettings)
-	if err := local.startSafety(stateDirectory, files, settings, inferSettings, daemon, log); err != nil {
-		log.Warningf("[ur]no automatic approvals here: %s", err)
-	}
+	local.check = startUrLocalCheck(stateDirectory, settings, inferSettings, daemon, local, log)
 	return local
-}
-
-// Builds the instance's classifier (DESIGN-COMPUTE §27.5): its store over the instance's engine and model directories,
-// which answers unavailable until it verifies the release's files there, and its scorer, which starts a confined helper
-// of its own at the first score.
-func (self *urLocalInference) startSafety(stateDirectory string, files string, settings *sidecar.SidecarSettings, inferSettings *sidecar.InferSettings,
-	daemon *sidecar.Daemon, log sidecar.Logger) error {
-	store, err := sidecar.NewSafetyModelStore(&sidecar.SafetyModelStoreArgs{
-		Device:          self.engine.Capabilities,
-		ModelDirectory:  sidecar.InferModelDirectory(files),
-		EngineDirectory: sidecar.InferEngineDirectory(files),
-		Transport:       &urDaemonApiTransport{daemon: daemon},
-		Settings:        settings.Safety,
-		Clock:           settings.Clock,
-		Log:             log,
-	})
-	if err != nil {
-		return err
-	}
-	scorer, err := sidecar.NewSafetyEngineScorer(&sidecar.SafetyEngineScorerArgs{
-		NewProcess: func() (sidecar.SafetyEngineProcess, error) {
-			return sidecar.NewInferEngineProcess(&sidecar.InferEngineProcessArgs{
-				EngineDirectory: sidecar.InferEngineDirectory(files),
-				ModelDirectory:  sidecar.InferModelDirectory(files),
-				StateDirectory:  stateDirectory,
-				Settings:        inferSettings,
-				Clock:           settings.Clock,
-				Log:             log,
-			})
-		},
-		Files:    store,
-		Settings: settings.Safety,
-		Clock:    settings.Clock,
-		Log:      log,
-	})
-	if err != nil {
-		return err
-	}
-	self.safetyFiles, self.safetyScorer = store, scorer
-	return nil
 }
 
 // Makes the instance's engine running's local engine, and its classifier the one that decides running's tainted
@@ -256,16 +230,7 @@ func (self *urLocalInference) attach(running *sidecar.Sidecar, log sidecar.Logge
 	if err := running.SetInferLocalEngine(self.engine); err != nil {
 		log.Warningf("[ur]a network runs no local model: %s", err)
 	}
-	if self.safetyScorer == nil {
-		return
-	}
-	safety, err := running.Safety()
-	if err == nil {
-		err = safety.SetRuntime(self.safetyScorer, self.safetyFiles)
-	}
-	if err != nil {
-		log.Warningf("[ur]a network asks for every tainted action: %s", err)
-	}
+	self.check.attach(running, log)
 }
 
 // Reports whether the daemon's models are still pulling.
@@ -284,9 +249,7 @@ func (self *urLocalInference) closePulls() {
 func (self *urLocalInference) close() {
 	if self != nil {
 		self.closePulls()
-		if self.safetyScorer != nil {
-			self.safetyScorer.Close()
-		}
+		self.check.close()
 		self.engine.Close()
 	}
 }
@@ -320,6 +283,8 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		cli.printf("removed %s's files from this device\n", sidecar.HarnessSanitizeLine(name))
 		return nil
+	case urOptionBool(options, "tiers"):
+		return runUrModelTiers(ctx, cli, network, options, jsonOut)
 	case urOptionBool(options, "settings"):
 		return runUrModelsSettings(ctx, cli, network, jsonOut)
 	case urOptionBool(options, "set"):
@@ -332,6 +297,7 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params.Provider, _ = options.String("--provider")
 	params.Task, _ = options.String("--task")
 	params.All = urOptionBool(options, "--all") || urOptionBool(options, "show")
+	params.Tuned = true
 	// Keep the unqualified JSON catalog consumable by existing readers. Its
 	// picker field adds Chat rankings without replacing entries or search.
 	rawCatalog := jsonOut && params.Task == "" && !params.All
@@ -358,11 +324,19 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				}
 			}
 		}
-		if err := printUrPicker(cli, listing.Picker, id, jsonOut); err != nil || id != "" || jsonOut {
+		if err := printUrPicker(cli, listing.Picker, id, jsonOut); err != nil || jsonOut {
 			return err
 		}
-		for _, line := range urModelsMissingLines(listing) {
-			cli.printf("%s\n", line)
+		if id == "" {
+			for _, line := range append(urModelsUnderLines(listing), urModelsMissingLines(listing)...) {
+				cli.printf("%s\n", line)
+			}
+			return nil
+		}
+		for _, entry := range listing.Entries {
+			if entry.Name == id && entry.Tuned != nil {
+				cli.printf("%s\n", urTunedLine(entry.Tuned))
+			}
 		}
 		return nil
 	}
@@ -465,6 +439,10 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			}
 			parts = []string{urModelsName(choice.Display(), false), urModelsName(strings.Join(efforts, "|"), false), urModelsName(choice.Path, false), state}
 		}
+		if tier := urModelTierWords(entry.Tier); tier != "" {
+			// after the name, as every pill stands
+			parts = slices.Insert(parts, 1, tier)
+		}
 		if entry.Remote != nil && entry.Remote.ServingCodeUnmeasured {
 			// AP's limit (§4.3, §4.5): the TEE's evidence covers the provider's base image, not the serving code
 			// that reads a request
@@ -510,6 +488,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 				lines = append(lines, "    "+sidecar.HarnessSanitizeLine("no harness runs: "+entry.Probe.Refusal()))
 			}
 		}
+		if entry.Tuned != nil {
+			lines = append(lines, "    "+urTunedLine(entry.Tuned))
+		}
 		if entry.Kind == sidecar.InferCatalogKindTee {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(sidecar.InferCatalogHolderLine(entry.Label, entry.Remote)))
 		}
@@ -517,9 +498,10 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(entry.DisclosureLine))
 		}
 	}
-	if len(listing.Entries) == 0 {
+	if len(listing.Entries) == 0 && listing.NoModel == nil {
 		lines = append(lines, "no model is offered here")
 	}
+	lines = append(lines, urModelsUnderLines(listing)...)
 	return append(lines, urModelsMissingLines(listing)...)
 }
 
@@ -529,8 +511,55 @@ func urModelsMissingLines(listing *sidecar.InferModelsListing) []string {
 	if listing.LocalUnavailable != "" {
 		lines = append(lines, "no local model: "+sidecar.HarnessSanitizeLine(listing.LocalUnavailable))
 	}
-	if listing.RemoteUnavailable != "" {
+	if listing.RemoteUnavailable != "" && (listing.NoModel == nil || listing.NoModel.Why == sidecar.InferNoModelRules) {
 		lines = append(lines, "no remote model: "+sidecar.HarnessSanitizeLine(listing.RemoteUnavailable))
+	}
+	return append(lines, urNoModelLines(listing.NoModel)...)
+}
+
+// What a person without a model reads: why, and the command for each way to one. None for nil.
+func urNoModelLines(state *sidecar.InferNoModel) []string {
+	if state == nil {
+		return nil
+	}
+	why := "URnetwork offers no models of its own right now."
+	switch {
+	case state.Why == sidecar.InferNoModelRules && state.Rules == sidecar.InferNoModelRulesPerson:
+		why = "Your own settings leave none of URnetwork's models: ur models settings"
+	case state.Why == sidecar.InferNoModelRules:
+		why = "Your network's rules leave none of URnetwork's models."
+	case state.Why == sidecar.InferNoModelUnread:
+		why = "URnetwork's models can't be read right now. Try again later."
+	}
+	lines := []string{"", why}
+	if 0 < len(state.Ways) {
+		lines = append(lines, "What you can use now:")
+	}
+	for _, way := range state.Ways {
+		switch way.Way {
+		case sidecar.InferNoModelWayDownload:
+			lines = append(lines, "  A model on this device, "+urModelsSize(way.ByteCount)+": ur models pull "+urModelsName(way.Model, true))
+		case sidecar.InferNoModelWayPlans:
+			lines = append(lines, "  Your own plan: ur plan connect chatgpt (or grok, google)", "  Your own provider's key: ur provider-key add <provider>")
+		case sidecar.InferNoModelWayComputer:
+			lines = append(lines, "  Another computer of yours: ur harness ls shows them")
+		}
+	}
+	return lines
+}
+
+// What stands under the models: web search, which is a provider like any other, and the tiers that are off.
+func urModelsUnderLines(listing *sidecar.InferModelsListing) []string {
+	lines := []string{}
+	for _, search := range listing.Search {
+		parts := []string{"web search", sidecar.HarnessSanitizeLine(search.Name)}
+		if tier := urModelTierWords(search.Tier); tier != "" {
+			parts = append(parts, tier)
+		}
+		lines = append(lines, strings.Join(parts, "  "))
+	}
+	if line := urModelTiersOffLine(listing.TiersOff); line != "" {
+		lines = append(lines, line)
 	}
 	return lines
 }
@@ -546,9 +575,13 @@ func urModelsPullLine(reply *sidecar.DaemonModelsPullReply) string {
 		return fmt.Sprintf("engine %s (%d of %d): %s of %s", file, progress.FileIndex, progress.FileCount,
 			urModelsSize(progress.DoneByteCount), urModelsSize(progress.ByteCount))
 	}
-	return fmt.Sprintf("model %s: %d of %d chunks done, %s of %s, from the %s", file, progress.DoneChunkCount,
-		progress.ChunkCount, urModelsSize(progress.DoneByteCount), urModelsSize(progress.ByteCount), progress.Source)
+	return fmt.Sprintf("model %s: %d of %d chunks done, %s of %s", file, progress.DoneChunkCount,
+		progress.ChunkCount, urModelsSize(progress.DoneByteCount), urModelsSize(progress.ByteCount))
 }
+
+// What a pull says where the api doesn't serve the model's file. The files come from nowhere else (owner, 1278), so
+// there is nothing for the person to do but wait.
+const urModelsAbsentText = "isn't available right now, try again later"
 
 // What a failed pull says: its code, the chunk download_corrupt names, and why.
 func urModelsPullError(pullErr *sidecar.InferPullError) error {
@@ -569,6 +602,8 @@ func urModelsPullError(pullErr *sidecar.InferPullError) error {
 		fix = "; what passed is kept, so ur models pull again resumes there"
 	case string(sidecar.InferDownloadErrorUnavailable), string(sidecar.InferErrorCanceled):
 		fix = "; ur models pull again resumes at the first chunk missing"
+	case string(sidecar.InferDownloadErrorAbsent):
+		return fmt.Errorf("%s: the model %s", pullErr.Code, urModelsAbsentText)
 	}
 	return fmt.Errorf("%s%s: %s%s", pullErr.Code, where, sidecar.HarnessSanitizeLine(pullErr.Message), fix)
 }
@@ -639,15 +674,21 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 	if len(settings.Residency) > 0 {
 		lines = append(lines, "Residency "+sidecar.HarnessSanitizeLine(string(settings.Residency)))
 	}
-	teeOnly := "off"
-	if settings.TeeOnly {
-		teeOnly = "on"
+	tiers := []string{}
+	for _, tier := range settings.Tiers {
+		if words := urModelTierWords(tier); words != "" && (settings.NetworkTiers == nil || slices.Contains(settings.NetworkTiers, tier)) {
+			tiers = append(tiers, words)
+		}
+	}
+	if 0 < len(tiers) {
+		lines = append(lines, "privacy tiers on: "+strings.Join(tiers, ", "))
 	}
 	mcpMail := "off"
 	if settings.McpMail {
 		mcpMail = "on"
 	}
-	lines = append(lines, "tee_only: "+teeOnly, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail)
+	lines = append(lines, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail,
+		"search_engine: "+urSearchEngineText(settings.SearchEngine, settings.SearchEnginesOff))
 	for _, name := range slices.Sorted(maps.Keys(settings.Alternates)) {
 		lines = append(lines, fmt.Sprintf("alternates %s: %s", sidecar.HarnessSanitizeLine(name), sidecar.HarnessSanitizeLine(strings.Join(settings.Alternates[name], ", "))))
 	}
@@ -794,6 +835,12 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 		}
 		params.McpMail = &on
 	}
+	if value, err := options.String("--search-engine"); err == nil && value != "" {
+		if value != sidecar.WebSearchEngineAuto && !slices.Contains(sidecar.WebSearchEngines, value) {
+			return nil, fmt.Errorf("--search-engine is auto, %s", strings.Join(sidecar.WebSearchEngines, " or "))
+		}
+		params.SearchEngine = &value
+	}
 	if globs, ok := options["--allow"].([]string); ok && 0 < len(globs) {
 		allow := slices.Clone(globs)
 		params.Allow = &allow
@@ -833,6 +880,32 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 	return params, nil
 }
 
+// A choice of search engine with what it means: whose the question becomes, and that it's nobody's where the privacy
+// tier of the engine is off, as off names them.
+func urSearchEngineText(engine string, off map[string]sidecar.ModelTier) string {
+	if engine == "" || engine == sidecar.WebSearchEngineAuto {
+		names, why := []string{}, []string{}
+		for _, one := range sidecar.WebSearchEngines {
+			if tier, isOff := off[one]; isOff {
+				why = append(why, sidecar.WebSearchTierOffText(one, tier))
+			} else {
+				names = append(names, sidecar.WebSearchEngineName(one))
+			}
+		}
+		switch {
+		case len(names) == 0:
+			return sidecar.WebSearchEngineAuto + " (no web search: " + strings.Join(why, ", ") + ")"
+		case 0 < len(why):
+			return sidecar.WebSearchEngineAuto + " (" + strings.Join(names, ", then ") + " only: " + strings.Join(why, ", ") + ")"
+		}
+		return sidecar.WebSearchEngineAuto + " (" + strings.Join(names, ", then ") + ")"
+	}
+	if tier, isOff := off[engine]; isOff {
+		return engine + " (no web search: " + sidecar.WebSearchTierOffText(engine, tier) + ")"
+	}
+	return engine + " (" + sidecar.WebSearchEngineName(engine) + " only)"
+}
+
 // The change as the person reads it before saying yes: each field from what it is to what it would be.
 func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonModelsSetParams) []string {
 	lines := []string{}
@@ -865,13 +938,17 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 		change("Any verified seller for "+sidecar.HarnessSanitizeLine(params.AddSeller), onOff(slices.Contains(now.AnySeller, params.AddSeller)), "on")
 	}
 	if params.TeeOnly != nil {
-		change("tee_only", onOff(now.TeeOnly), onOff(*params.TeeOnly))
+		// the older word for the tier's switch, which ur models tiers has
+		change("privacy tier "+urModelTierWords(sidecar.ModelTierNotPrivate), onOff(!now.TeeOnly), onOff(!*params.TeeOnly))
 	}
 	if params.SignInMail != nil {
 		change("sign_in_mail", now.SignInMail, *params.SignInMail)
 	}
 	if params.McpMail != nil {
 		change("mcp_mail", onOff(now.McpMail), onOff(*params.McpMail))
+	}
+	if params.SearchEngine != nil {
+		change("search_engine", urSearchEngineText(now.SearchEngine, now.SearchEnginesOff), urSearchEngineText(*params.SearchEngine, now.SearchEnginesOff))
 	}
 	if params.Allow != nil {
 		from := "every model"
@@ -918,6 +995,11 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 	}
 	if (params.Residency != nil || params.AddSeller != "") && !now.Placement {
 		return errors.New("the daemon did not report a readable placement policy")
+	}
+	if engine := params.SearchEngine; engine != nil {
+		if tier, isOff := now.SearchEnginesOff[*engine]; isOff {
+			return fmt.Errorf("searches can't go to %s alone: %s. ur models tiers turns it on", sidecar.WebSearchEngineName(*engine), sidecar.WebSearchTierOffText(*engine, tier))
+		}
 	}
 	if params.Egress != nil {
 		if now.NetworkId == (sidecar.Id{}) {

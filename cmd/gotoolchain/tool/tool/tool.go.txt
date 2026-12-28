@@ -1,0 +1,40 @@
+// Package tool is Go's compiler and linker behind one call, for wasip1 alone (DESIGN-COMPUTE.md §58.3, CO-193):
+//
+//	compile <cmd/compile's arguments>
+//	link <cmd/link's arguments>
+//
+// Both keep state in package variables and end by exiting, so one process, or one wasm instance, serves one call.
+package tool
+
+import (
+	"flag"
+	"fmt"
+	"os"
+
+	"cmd/compile"
+	"cmd/link"
+)
+
+// Runs one call and ends the process.
+func Main(arguments []string) {
+	command := ""
+	if 0 < len(arguments) {
+		command = arguments[0]
+		// each tool reads its own arguments from os.Args[1:]
+		os.Args = arguments
+	}
+	switch command {
+	case "compile":
+		// the linker's package variables have claimed their names on the tools' flag set by now, and the compiler
+		// claims some of the same
+		flag.CommandLine = flag.NewFlagSet("compile", flag.ExitOnError)
+		flag.CommandLine.Usage = func() { flag.Usage() }
+		compile.Main()
+	case "link":
+		link.Main()
+	default:
+		fmt.Fprintln(os.Stderr, "usage: go-tool compile|link <arguments>")
+		os.Exit(2)
+	}
+	os.Exit(0)
+}

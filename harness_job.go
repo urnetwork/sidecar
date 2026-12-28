@@ -28,12 +28,14 @@ type harnessJobs struct {
 
 // A single execution, still tied to its originating tool call after promotion.
 type harnessJob struct {
-	schedule   *programScheduledRun
-	entered    bool
-	limited    bool
-	early      *harnessEarlyRead
-	agent      *harnessAgent
-	call       *HarnessPiToolCall
+	schedule *programScheduledRun
+	entered  bool
+	limited  bool
+	early    *harnessEarlyRead
+	agent    *harnessAgent
+	call     *HarnessPiToolCall
+	// whom the agent worked for as the job began, for its result (harness_guest_budget.go)
+	work       *harnessWork
 	cancel     context.CancelFunc
 	background bool
 	later      bool
@@ -66,6 +68,8 @@ type harnessJob struct {
 	threadId Id
 	// the completion reached the agent's queue, or could not (harness_agent_rest.go)
 	told bool
+	// the person stopped it (harness_run_act.go)
+	personStopped bool
 }
 
 // The model-visible output, without the tool's private event details.
@@ -76,6 +80,8 @@ type harnessJobView struct {
 	SoFar  string `json:"so_far,omitempty"`
 	Result string `json:"result,omitempty"`
 	Error  bool   `json:"error,omitempty"`
+	// "person": they stopped it themselves (harness_run_act.go), so the agent doesn't start it again by itself
+	StoppedBy string `json:"stopped_by,omitempty"`
 	// The tool whose answer gave the whole result earlier in the run, on a message that leaves it out.
 	GivenBy string `json:"given_by,omitempty"`
 }
@@ -382,6 +388,9 @@ func (self *harnessJob) viewWithLock() (*harnessJobView, bool) {
 	if self.stopped {
 		view.Status = "stopping"
 	}
+	if self.personStopped {
+		view.StoppedBy = "person"
+	}
 	if self.result == nil {
 		view.SoFar = self.partial
 		if self.snapshot != nil {
@@ -422,7 +431,7 @@ func (self *harnessJob) publishWithLock() {
 	view, untrusted := self.viewWithLock()
 	view.SoFar = self.excerpt(view.SoFar, self.agent.harness.settings.JobExcerptByteCount)
 	data, _ := json.Marshal(view)
-	self.foreground <- &harnessCallResult{toolCall: self.call, keep: true, text: string(data), details: data, untrusted: untrusted}
+	self.foreground <- &harnessCallResult{toolCall: self.call, keep: true, text: string(data), details: data, untrusted: untrusted, isReceipt: true}
 	jobs.changedWithLock()
 }
 
@@ -491,7 +500,9 @@ func (self *harnessJob) deliverCompletion() {
 		return
 	}
 	origin := HarnessRunOrigin(self.agent.run.Id(), self.agent.id, untrusted)
-	if err := self.agent.deliverResultMessage(self.agent.lifeCtx, origin, harnessJobNoticePrefix+string(data), nil, self.id); err != nil && self.agent.lifeCtx.Err() == nil {
+	origin.work = self.work
+	if err := self.agent.deliverWake(self.agent.lifeCtx, &harnessQueued{wake: true, origin: origin, text: harnessJobNoticePrefix + string(data),
+		job: self.id, resultOf: []string{self.call.Id}}); err != nil && self.agent.lifeCtx.Err() == nil {
 		self.agent.harness.log.Warningf("[harness]a job result was not delivered: %v", err)
 	}
 }
@@ -503,7 +514,7 @@ func (self *harnessAgent) runJobCall(ctx context.Context, call *HarnessPiToolCal
 	execute func(context.Context, *harnessJob) *harnessCallResult) *harnessCallResult {
 	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	early, _ := ctx.Value(harnessEarlyJobKey{}).(*harnessEarlyRead)
-	job := &harnessJob{early: early, agent: self, call: call, cancel: cancel, background: background, ready: make(chan struct{}),
+	job := &harnessJob{early: early, agent: self, call: call, work: self.currentWork(), cancel: cancel, background: background, ready: make(chan struct{}),
 		done: make(chan struct{}), foreground: make(chan *harnessCallResult, 1)}
 	stopLife := context.AfterFunc(self.lifeCtx, cancel)
 	stopTurn := context.AfterFunc(ctx, func() {

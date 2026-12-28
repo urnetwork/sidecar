@@ -50,6 +50,8 @@ type MailIndexEntryInput struct {
 	// The spam score, parts per thousand, and the one-time code or empty (MAIL-M7-12).
 	SpamScore   uint32
 	OneTimeCode string
+	// Whether it is the person's own sent copy, whose entry says whom it was sent to.
+	Sent bool
 }
 
 // Whether deposit is a receiver's: one that names its receiver, which ingest holds to the push's signer. Any
@@ -145,6 +147,10 @@ func MailBuildIndexEntry(input *MailIndexEntryInput) (*protocol.IndexEntry, erro
 		TlsLabel:    input.TlsLabel,
 		TlsBasis:    proto.CloneOf(input.TlsBasis),
 		SpamScore:   min(input.SpamScore, mailSpamScoreMax),
+		FileNames:   mailFileNames(mailCleanLine(parsed.Subject, mailIndexSubjectMaxByteCount), parsed.Text),
+	}
+	if input.Sent {
+		entry.SentTo = parsed.sentTo()
 	}
 	// a cut id or code would match nothing, so one past its bound is left out
 	if messageId := mailCleanLine(parsed.MessageId, math.MaxInt); len(messageId) <= mailIndexMessageIdMaxByteCount {

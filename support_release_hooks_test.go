@@ -1,6 +1,6 @@
 //go:build sidecar_testhooks && !ios_extension && !sidecar_http && !js
 
-// The normal settings and skill list on a synthetic enabled release.
+// The normal settings and skill list on this release and on a synthetic one with the switch off.
 package sidecar
 
 import (
@@ -15,13 +15,14 @@ func TestSupportSwitchListsTheSkillInAnEnabledRelease(t *testing.T) {
 	present := func(settings *SidecarSettings) bool {
 		return slices.ContainsFunc(SkillSet(settings), func(skill *SidecarSkill) bool { return skill.Name == SupportSkillName })
 	}
-	if present(DefaultSidecarSettings()) {
-		t.Fatal("skill listed by the source build")
-	}
-	UseInferReleaseManifestForTest(t, &InferManifest{Version: inferManifestVersion, Support: true, Engines: []*InferManifestEngine{}, Models: []*InferManifestModel{}})
-	settings := DefaultSidecarSettings()
-	if !settings.Support.ServiceEnabled || !present(settings) {
-		t.Fatal("enabled release did not list the support skill")
+	for _, enabled := range []bool{true, false} {
+		if !enabled {
+			UseInferReleaseManifestForTest(t, &InferManifest{Version: inferManifestVersion, Engines: []*InferManifestEngine{}, Models: []*InferManifestModel{}})
+		}
+		settings := DefaultSidecarSettings()
+		if settings.Support.ServiceEnabled != enabled || present(settings) != enabled {
+			t.Fatalf("with the release's switch %t the settings say %t and the skill is listed %t", enabled, settings.Support.ServiceEnabled, present(settings))
+		}
 	}
 }
 

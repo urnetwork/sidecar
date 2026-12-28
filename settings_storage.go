@@ -45,18 +45,6 @@ type SidecarStorageSettings struct {
 	// App hosts: true, the default: a phone's island rides its iCloud or Google backup, sealed objects only, its keys
 	// kept out (§5.9's backup; §11.13.1's backup row); the person's switch in storage settings persists over it.
 	OsBackup bool
-	// Whether a store this host holds takes storage format 2 (§11.6), as §19.11's format2 gate decides for the hosted
-	// one: false, the default. The person who holds the store turns it on over this with `ur storage format2`, kept in
-	// storage.state (SetStorageFormat2), and every device of the network follows what its holder's answers say
-	// (storage_format2.go). True also has this host's clients write format 2 to whichever held store they reach: a store
-	// whose own is off refuses the push.
-	Format2 bool
-	// Whether the store this host holds deletes replaced versionless content (§11.13's purge) and dropped history
-	// (§11.13's drops), as §19.11's purge and drop modes decide for the hosted one: false, the default, observes and
-	// deletes nothing. The same command turns each on, in words of its own.
-	Format2Purge bool
-	Format2Drop  bool
-
 	// The hints a held store sends and a device takes over evs/store's kind 2 (§6.8, §9.9): storage-socket-hints and
 	// storage-hints-wake fill it.
 	Hints *SidecarStorageHintsSettings
@@ -224,6 +212,9 @@ type SidecarStorageDeviceSettings struct {
 	// 15 min: how often the component asks api GET /sidecar/limits again while a generation runs, its last answer
 	// cached for the store's quota and StorageMode with no I/O.
 	LimitsRefreshInterval time.Duration
+	// 24 h: how old an answer of GET /sidecar/limits may be and still say that the network is billed outside the EEA and
+	// the UK. An older one says nothing, so the rule for the EEA and the UK holds (billedOutsideEuAndUk).
+	LimitsBilledMaxAge time.Duration
 	// 1 min: how long a device that holds a store waits before it tries again to open one that did not open, as on a
 	// full disk. The other devices of the network reach nothing until it opens.
 	OpenRetryInterval time.Duration
@@ -247,6 +238,9 @@ type SidecarStorageDeviceSettings struct {
 	JoinReadPageByteCount int64
 	// 60 s: how long one pass's read of one listed holder's log may take, its dial included.
 	JoinReadTimeout time.Duration
+	// 60 s: how long a change to the network's store may go on before its status and each failure say that it waits for
+	// the device that holds the store, where that device hasn't answered.
+	SwitchingWaitsAfter time.Duration
 	// 20 s: how long a person's call waits while this device goes over to another store, by a join or because the store
 	// it used left it, before it is refused in words for a person (Sidecar.AwaitStoreClients).
 	StoreClientsTimeout time.Duration
@@ -306,6 +300,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		Device: &SidecarStorageDeviceSettings{
 			StatusEventInterval:   5 * time.Second,
 			LimitsRefreshInterval: 15 * time.Minute,
+			LimitsBilledMaxAge:    24 * time.Hour,
 			OpenRetryInterval:     1 * time.Minute,
 			ListenersListInterval: 10 * time.Minute,
 			HolderStatusInterval:  1 * time.Minute,
@@ -313,6 +308,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			JoinReadPageCount:     64,
 			JoinReadPageByteCount: 16 * 1024 * 1024,
 			JoinReadTimeout:       60 * time.Second,
+			SwitchingWaitsAfter:   60 * time.Second,
 			StoreClientsTimeout:   20 * time.Second,
 			HolderListTimeout:     10 * time.Second,
 			ChoiceMaxByteCount:    int64(1) << 62,

@@ -31,6 +31,7 @@ func (self *SearchEngine) status(repoId *Id, allowRepo func(Id) bool) (*SearchSt
 	}
 	scoped, excluded := searchResolveScope(repos, request)
 	status := &SearchStatus{FormatSupported: true, Excluded: excluded}
+	counted, uncounted := false, false
 	for _, entry := range scoped {
 		refStatus, reason, err := self.refStatus(entry)
 		if err != nil {
@@ -51,7 +52,12 @@ func (self *SearchEngine) status(repoId *Id, allowRepo func(Id) bool) (*SearchSt
 		status.AllCachedByteCount += refStatus.AllCachedByteCount
 		status.AllMissingByteCount += refStatus.AllMissingByteCount
 		status.Uncovered += refStatus.Uncovered
+		if reason == "" {
+			// one ref that nobody counted leaves the whole not counted
+			counted, uncounted = counted || refStatus.UncoveredCounted, uncounted || !refStatus.UncoveredCounted
+		}
 	}
+	status.UncoveredCounted = counted && !uncounted
 	return status, nil
 }
 
@@ -69,6 +75,9 @@ func (self *SearchEngine) refStatus(entry *searchScopedRef) (*SearchStatus, stri
 	switch {
 	case errors.Is(err, errSearchSyncReceipt):
 		return status, SearchExcludedReceipt, nil
+	case errors.Is(err, ErrEvsIndexSettingsUnread):
+		status.IndexOn = false
+		return status, SearchExcludedSettingsUnread, nil
 	case errors.Is(err, ErrSidecarStoreAbsent), errors.Is(err, ErrSearchSyncUnfollowed):
 		return status, SearchExcludedUnbuilt, nil
 	case err != nil:
@@ -93,6 +102,7 @@ func (self *SearchEngine) refStatus(entry *searchScopedRef) (*SearchStatus, stri
 	}
 	if self.args.Uncovered != nil && !searchRootCompanion(snapshot.manifest.Root) {
 		status.Uncovered = self.args.Uncovered(repoId, refId, snapshot.Pin().Version) + snapshot.Unindexed(refId)
+		status.UncoveredCounted = true
 	}
 	held, err := self.args.Cache.Ref(repoId, entry.ref.indexId())
 	if err != nil {

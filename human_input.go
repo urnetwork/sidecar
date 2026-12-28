@@ -55,6 +55,12 @@ type HumanInputRequest struct {
 	Tainted     bool              `json:"tainted"`
 	Fields      []HumanInputField `json:"fields"`
 	NotAfterMs  int64             `json:"not_after_ms"`
+	// Said to the dialog alone, never signed: this device can't check the person. It shows the request, so they learn
+	// that their agent asked, with no field and with Cancel. Any value it returns is refused.
+	NoPresence bool `json:"-"`
+	// Said to the host alone: the person was shown this run's request for these fields often enough where they could not
+	// answer it. It opens no dialog where they still can't.
+	seen bool
 	// What the run calls the asking agent, for the dialog's own words alone (§37.15); empty where no agent asks. The
 	// authorization binds AgentId and never this, so the signed fields stay QD-2000's.
 	AgentName string `json:"-"`
@@ -72,6 +78,9 @@ type HumanInputRequest struct {
 	// The names this call asks for that the person has already saved, which a typed value cannot be saved over
 	// (CanSave). For the dialog's choices alone and unsigned, as AgentName is; the broker refuses that Save itself.
 	SavedNames []string `json:"-"`
+	// The address that the person's saved value goes to, by its name, where that is not this destination: the dialog asks
+	// for a new value and says so. The destination's warning says it too, which the person's proof covers.
+	SavedFor map[string]string `json:"-"`
 	// The person's presence did not verify on their last try: nothing was sent, and the dialog says so as it asks again.
 	// For the dialog alone and unsigned, as AgentName is.
 	Unverified bool `json:"-"`
@@ -138,10 +147,17 @@ type HumanInputReadiness interface {
 }
 
 // Save must seal the value to its owner's readers and add it to the
-// owner's permanent redactions. Open must check that same destination.
+// owner's permanent redactions. Open must check that same destination,
+// and names the entry that it opened.
 type HumanInputVault interface {
 	Save(context.Context, HumanDestination, HumanInputField, []byte) error
-	Open(context.Context, HumanDestination, string) ([]byte, error)
+	Open(context.Context, HumanDestination, string) ([]byte, Id, error)
+	// Whether the person still keeps an entry and lets this device use it,
+	// as far as the device has heard. It waits for no network.
+	Stands(Id) bool
+	// Calls changed, which returns soon, whenever an entry may have ended,
+	// until the answer is called. No lock is held across that call.
+	Watch(changed func()) (stop func())
 }
 
 // A vault that says where a saved name is bound, without its value. With
@@ -194,8 +210,10 @@ type humanInputKey struct {
 }
 
 // One value held for reuse, erased with its run or at until, whichever comes first (§37.18).
+// One that the person saved names its entry and ends with that too. One typed for the run has none.
 type humanInputHeld struct {
 	sealed []byte
+	entry  Id
 	until  time.Time
 	stop   func() bool
 }
@@ -204,12 +222,16 @@ type humanInputHeld struct {
 // have fresh nonces and their own expiry. The scrub list holds only keyed
 // fingerprints, which last as long as the run may echo a value (§37.17).
 type humanInputRun struct {
-	key      []byte
-	held     map[humanInputKey]*humanInputHeld
+	key  []byte
+	held map[humanInputKey]*humanInputHeld
+	// ends the watch over the saved values among them, nil before the first
+	unwatch  func()
 	declines map[HumanInputField]int
-	echoes   *RedactionList
-	ctx      context.Context
-	cancel   context.CancelFunc
+	// how often a field was asked for where the person could not answer
+	notHere map[HumanInputField]int
+	echoes  *RedactionList
+	ctx     context.Context
+	cancel  context.CancelFunc
 }
 
 // A host-owned input broker. Calls never hold its lock across the dialog,
@@ -258,6 +280,44 @@ func (self *HumanInput) EndRun(id Id) {
 	}
 	clear(run.key)
 	clear(run.declines)
+	if run.unwatch != nil {
+		run.unwatch()
+	}
+}
+
+// Forgets the run's copy of each saved value that was erased since, on this
+// device or as far as it has heard on another, or that it may use no longer.
+// What was typed for the run stays. The vault is asked without the lock.
+func (self *HumanInput) dropEnded(id Id) {
+	ended := map[Id]bool{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if run := self.runs[id]; run != nil {
+			for _, held := range run.held {
+				if held.entry != (Id{}) {
+					ended[held.entry] = true
+				}
+			}
+		}
+	}()
+	for entry := range ended {
+		if self.settings.Vault.Stands(entry) {
+			delete(ended, entry)
+		}
+	}
+	if len(ended) == 0 {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if run := self.runs[id]; run != nil {
+		for key, held := range run.held {
+			if ended[held.entry] {
+				run.eraseWithLock(key, held)
+			}
+		}
+	}
 }
 
 // Ends every run the broker holds a value or a wait for.
@@ -289,21 +349,22 @@ func (self *HumanInput) runWithLock(id Id) (*humanInputRun, error) {
 		return nil, ErrHumanInputUnavailable
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	run := &humanInputRun{key: make([]byte, humanInputKeySize), held: map[humanInputKey]*humanInputHeld{}, declines: map[HumanInputField]int{}, echoes: echoes, ctx: ctx, cancel: cancel}
+	run := &humanInputRun{key: make([]byte, humanInputKeySize), held: map[humanInputKey]*humanInputHeld{}, declines: map[HumanInputField]int{}, notHere: map[HumanInputField]int{}, echoes: echoes, ctx: ctx, cancel: cancel}
 	rand.Read(run.key)
 	self.runs[id] = run
 	return run, nil
 }
 
 // Holds a value for the run's later calls until its own expiry. A wait for the
-// person does not count: the hours start when they answered.
-func (self *HumanInput) holdWithLock(run *humanInputRun, key humanInputKey, value []byte) error {
+// person does not count: the hours start when they answered. entry is the saved
+// one that the value was opened from, none for a typed one.
+func (self *HumanInput) holdWithLock(run *humanInputRun, key humanInputKey, value []byte, entry Id) error {
 	sealed, err := run.cryptWithLock(key, value, false)
 	if err != nil {
 		return err
 	}
 	run.eraseWithLock(key, run.held[key])
-	held := &humanInputHeld{sealed: sealed, until: self.settings.Clock.Now().Add(self.settings.RunLifetime)}
+	held := &humanInputHeld{sealed: sealed, entry: entry, until: self.settings.Clock.Now().Add(self.settings.RunLifetime)}
 	held.stop = self.settings.Clock.AfterFunc(self.settings.RunLifetime, func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -338,6 +399,8 @@ func (self *humanInputRun) cryptWithLock(key humanInputKey, data []byte, open bo
 type humanValues struct {
 	byField map[HumanInputField][]byte
 	echoes  *RedactionList
+	// the saved entries that some of them came from
+	entries []Id
 }
 
 // Private dialog data must also be rejected before any daemon reply
@@ -392,7 +455,11 @@ func (self *HumanInput) askAfresh(ctx context.Context, request *HumanInputReques
 			return nil, ErrHumanInputField
 		}
 		afresh[field] = asked
+		if request.SavedFor == nil {
+			request.SavedFor = map[string]string{}
+		}
 		where := saved.Destination.Origin
+		request.SavedFor[field.Label] = where
 		if where == destination.Origin {
 			where = "another connection to " + where
 		}
@@ -456,6 +523,9 @@ func (self *HumanInput) prepare(request *HumanInputRequest, bound HumanDestinati
 				return nil, nil, ErrHumanInputUnavailable
 			}
 			values.byField[field] = opened
+			if held.entry != (Id{}) {
+				values.entries = append(values.entries, held.entry)
+			}
 		} else {
 			request.Fields = append(request.Fields, asked)
 			standIns = append(standIns, field)
@@ -467,11 +537,14 @@ func (self *HumanInput) prepare(request *HumanInputRequest, bound HumanDestinati
 // One prompt for every missing field. The host receives a detached copy.
 // The caller's context, not_after and the run's lifetime each bound it.
 func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, fields []HumanInputField) (*humanValues, error) {
-	if self == nil || request.RunId == (Id{}) || len(fields) == 0 {
+	if self == nil {
+		return nil, ErrHumanInputNotHere
+	}
+	if request.RunId == (Id{}) || len(fields) == 0 {
 		return nil, ErrHumanInputUnavailable
 	}
 	request.Fields = nil
-	request.SavedNames = nil
+	request.SavedNames, request.SavedFor = nil, nil
 	request.DeviceId, request.MemberId = self.settings.DeviceId, self.settings.MemberId
 	request.DeviceName = ""
 	if self.settings.DeviceName != nil {
@@ -508,6 +581,8 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	if err != nil {
 		return nil, err
 	}
+	// a name saved again after its erasure is another value, and asks again
+	self.dropEnded(request.RunId)
 	run, standIns, err := self.prepare(&request, bound, fields, afresh, values)
 	if err != nil {
 		return nil, err
@@ -556,13 +631,11 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	if pending != nil {
 		answer, err = pending.take(wait, self, run, &request)
 	} else {
-		prompt := request
-		prompt.Fields = slices.Clone(request.Fields)
-		self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.hold(callId, uint64(len(prompt.Fields))) })
+		self.count(ctx, &request, func(tally *RunPrivateTally, callId string) { tally.hold(callId, uint64(len(request.Fields))) })
 		cancelled := false
 		defer func() {
 			// last, since a run that ended has its coverage written again, over every entry of its own
-			defer self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.settle(callId, ok) })
+			defer self.count(ctx, &request, func(tally *RunPrivateTally, callId string) { tally.settle(callId, ok) })
 			switch {
 			case ok:
 			case !self.settings.Clock.Now().Before(deadline):
@@ -574,11 +647,11 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 			case answer != nil:
 				self.recordUnfilled(ctx, &request, harnessHumanWhyChanged)
 			default:
-				// the device lost its standing or its key with the request open
+				// the person can't answer here, or the device lost its standing or its key with the request open
 				self.recordUnfilled(ctx, &request, harnessHumanWhyEnded)
 			}
 		}()
-		answer, err = self.settings.Host.Prompt(wait, &prompt)
+		answer, err = self.ask(wait, run, request)
 		cancelled = errors.Is(err, ErrHumanInputDeclined)
 	}
 	defer answer.clear()
@@ -588,6 +661,9 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	if errors.Is(err, ErrHumanInputDeclined) {
 		self.noteDecline(run, request.Fields)
 		return nil, ErrHumanInputDeclined
+	}
+	if errors.Is(err, ErrHumanInputNotHere) {
+		return nil, ErrHumanInputNotHere
 	}
 	if err != nil || answer == nil || answer.DeviceId != request.DeviceId || len(answer.Proof) == 0 || len(answer.Values) != len(request.Fields) || len(answer.Uses) != len(request.Fields) {
 		return nil, ErrHumanInputUnavailable
@@ -600,6 +676,12 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	if err := self.recordAnswer(wait, run, &request, bound, standIns, values, uses, answer.Values); err != nil {
 		return nil, err
 	}
+	// The person may have erased one of the saved values while the dialog
+	// stood, or since it was opened: then this call has it no more either.
+	self.dropEnded(request.RunId)
+	if slices.ContainsFunc(values.entries, func(entry Id) bool { return !self.settings.Vault.Stands(entry) }) {
+		return nil, ErrHumanInputUnavailable
+	}
 	if self.recordFilled(wait, call, &request, fields, afresh, standIns) != nil {
 		// nor may an answer that is not on record fill a later call of the run
 		self.dropHeld(run, bound, standIns)
@@ -610,6 +692,26 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	}
 	ok = true
 	return values, nil
+}
+
+// One dialog, over a copy of request. Where the person can't answer, that is counted apart from their refusals.
+func (self *HumanInput) ask(ctx context.Context, run *humanInputRun, request HumanInputRequest) (*HumanInputAnswer, error) {
+	request.Fields = slices.Clone(request.Fields)
+	fields := slices.Clone(request.Fields)
+	self.stateLock.Lock()
+	request.seen = !slices.ContainsFunc(fields, func(field HumanInputField) bool {
+		return run.notHere[field] < self.settings.DeclineCount
+	})
+	self.stateLock.Unlock()
+	answer, err := self.settings.Host.Prompt(ctx, &request)
+	if errors.Is(err, ErrHumanInputNotHere) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, field := range fields {
+			run.notHere[field] += 1
+		}
+	}
+	return answer, err
 }
 
 // Counts something of a held call's one dialog, which its request names.
@@ -627,6 +729,7 @@ func (self *HumanInput) count(ctx context.Context, request *HumanInputRequest, c
 // values are saved, opened and held for. A saved reference
 // always opens on the device after presence and never accepts agent bytes.
 func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, request *HumanInputRequest, bound HumanDestination, standIns []HumanInputField, values *humanValues, uses []string, answers [][]byte) error {
+	entries := map[HumanInputField]Id{}
 	for i, field := range request.Fields {
 		use := uses[i]
 		if (use != "" && use != HumanInputUseRun && use != HumanInputSave) || (field.Kind == "code" && use != "") || (field.Saved && (len(answers[i]) != 0 || use != "")) || (use == HumanInputSave && !request.CanSave(field)) {
@@ -636,12 +739,14 @@ func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, re
 			return ErrHumanInputUnavailable
 		}
 		if field.Saved {
-			opened, err := self.settings.Vault.Open(ctx, bound, field.Label)
-			if err != nil {
+			opened, entry, err := self.settings.Vault.Open(ctx, bound, field.Label)
+			if err != nil || entry == (Id{}) {
 				clear(opened)
 				return ErrHumanInputUnavailable
 			}
 			values.byField[standIns[i]] = opened
+			values.entries = append(values.entries, entry)
+			entries[standIns[i]] = entry
 		} else {
 			values.byField[standIns[i]] = bytes.Clone(answers[i])
 		}
@@ -673,9 +778,12 @@ func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, re
 			continue
 		}
 		key := humanInputKey{field: standIns[i], destination: bound}
-		if err := self.holdWithLock(run, key, values.byField[standIns[i]]); err != nil {
+		if err := self.holdWithLock(run, key, values.byField[standIns[i]], entries[standIns[i]]); err != nil {
 			return ErrHumanInputUnavailable
 		}
+	}
+	if len(entries) != 0 && run.unwatch == nil {
+		run.unwatch = self.settings.Vault.Watch(func() { self.dropEnded(request.RunId) })
 	}
 	return nil
 }

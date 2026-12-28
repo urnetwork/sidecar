@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A personal installation uses the same enrolled provider, price catalog,
 // approval host and admitted device as an ordinary agents' enclave.
@@ -162,7 +162,7 @@ func programImportGatewayModel(settings *InferModelsSettings, listing *InferMode
 	}
 	for _, entry := range listing.Entries {
 		if entry != nil && entry.Signed && entry.Tools && entry.Unavailable == "" && entry.RefusedBy == "" && slices.Contains(entry.Names, model) &&
-			(entry.Kind == InferCatalogKindTee || entry.Kind == InferCatalogKindDirect) && (!settings.TeeOnly || entry.Label.Tee()) {
+			(entry.Kind == InferCatalogKindTee || entry.Kind == InferCatalogKindDirect) && (settings.Tiers == nil || slices.Contains(settings.Tiers, entry.Tier)) {
 			return model, nil
 		}
 	}

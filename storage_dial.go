@@ -52,9 +52,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The holder could not be reached: no listener, or no ACCEPT in time. The link redials on its own.
-var ErrStorageHolderOffline = errors.New("storage holder offline")
-
 // The host StorageServiceUrl names, the one a storage transport takes.
 const storageServiceHost = "evs-store.invalid"
 
@@ -291,6 +288,10 @@ func (self *StorageHolderLink) dialOnce(ctx context.Context, kind protocol.Store
 				self.answered()
 			}
 			return conn, nil
+		case errors.Is(err, ErrSocketDenied) || errors.Is(err, ErrSocketBusy):
+			// a holder that refuses is there: left offline, its refusal would read as its absence
+			self.noteAnswer()
+			return nil, err
 		case !storageHolderAway(err):
 			return nil, err
 		}

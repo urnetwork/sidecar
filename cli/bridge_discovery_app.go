@@ -5,7 +5,7 @@
 // each bridge's change; ur tun carrying the network wins, and the app's translator is not this daemon's, so the
 // proxy's instances take no IPv6 address there. Linux has no app VPN component of this kind, so it judges nothing.
 
-package main
+package cli
 
 import (
 	"errors"

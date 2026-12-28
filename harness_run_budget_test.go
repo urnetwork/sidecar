@@ -203,20 +203,7 @@ func TestHarnessRunBudgetSurvivesReopen(t *testing.T) {
 	}
 	restart := func(budgets *harnessTestRunBudgets) *harnessAgent {
 		t.Helper()
-		journal := newHarnessSessionJournal(func() (harnessSessionStore, error) { return world.sessions, nil })
-		harness, err := NewHarness(&HarnessArgs{Router: world.router, Journal: journal, Skill: world.skill, Runs: world.runs,
-			Clock: world.clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
-			WorkspaceParent: t.TempDir(), OpenRuns: registry, RunReader: harnessMeterRecordedNodes(t, world),
-			RunBudgets: budgets})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(harness.Close)
-		agents, err := harness.Reopen(t.Context())
-		if err != nil || len(agents) != 1 || agents[0].Id() != original.Id() {
-			t.Fatalf("reopened %d agents: %v", len(agents), err)
-		}
-		reopened := agents[0].(*harnessAgent)
+		reopened := harnessReopenedAgent(t, world, registry, budgets, original.Id())
 		if reopened.run.Id() != runId || reopened.spec.Budget == nil || reopened.spec.Budget.RunNanoUsd != capNanoUsd {
 			t.Fatal("the reopened run lost its id or its budget")
 		}
@@ -400,10 +387,25 @@ func TestHarnessRunBudgetHoldOutcomes(t *testing.T) {
 		budgets.room(runId, capNanoUsd) != capNanoUsd || budgets.holds() != 0 {
 		t.Fatalf("a refusal before the stream took room: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
 	}
+	world.router.script(&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventError, Error: &InferError{
+		Code: InferErrorTeeUnverified, Model: harnessTestModel, Message: "the answer does not open", taken: true}}}})
+	// it may have been paid, so the run asks before it goes on (decision 1246), and the person ends it
+	harnessPromptIdle(t, agent, "no answer that opens")
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: testLostCallAsked(t, log).Id, Cancelled: true}); err != nil {
+		t.Fatal(err)
+	}
+	stopped, _ := testLostCallEnd(t, log)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if stopped != HarnessStopLostCall ||
+		budgets.room(runId, capNanoUsd) != capNanoUsd-harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
+		t.Fatalf("a call the broker took: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
+	}
 	world.router.script(&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventText, Text: "par"},
 		{Kind: InferEventError, Error: &InferError{Code: InferErrorModelRefused, Model: harnessTestModel, Message: "cut off"}}}})
 	if stop, _ := harnessRunBudgetPrompt(t, agent, log, "failed midway"); stop != HarnessStopError ||
-		budgets.room(runId, capNanoUsd) != capNanoUsd-harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
+		budgets.room(runId, capNanoUsd) != capNanoUsd-2*harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
 		t.Fatalf("a call whose charge never arrived: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
 	}
 	// an answer the provider counted while the broker was away is no free one

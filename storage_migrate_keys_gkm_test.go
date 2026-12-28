@@ -15,6 +15,7 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"crypto/hpke"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -238,7 +239,7 @@ func TestStorageMigrateKeysFollowASourceThatTurnsItsKey(t *testing.T) {
 		t.Fatalf("a device that pins the source's group: adopted %t, %v, %d alarms", adopted, err, len(alarms))
 	}
 	forms := carry.destinationForms(t)
-	if groupId, _, generation, err := member.TestPins(source.repoId); err != nil || !bytes.Equal(groupId.Bytes(), forms[3].GetGroupId()) || generation != 4 {
+	if groupId, generation, err := member.TestPins(source.repoId); err != nil || !bytes.Equal(groupId.Bytes(), forms[3].GetGroupId()) || generation != 4 {
 		t.Fatalf("that device pins %s at gen/%d, %v", groupId, generation, err)
 	}
 }
@@ -285,7 +286,7 @@ func TestTheFirstWriteAfterAMergeFollowsTheFormPastAFailedAsk(t *testing.T) {
 		t.Fatal(err)
 	}
 	member.AuthAdvanced(&migrateKeysLaterLog{GkmAuthView: carry.destinationView(), from: from})
-	if groupId, _, _, err := member.TestPins(source.repoId); err != nil || groupId != source.groupId {
+	if groupId, _, err := member.TestPins(source.repoId); err != nil || groupId != source.groupId {
 		t.Fatalf("before the write the device pins %s, %v", groupId, err)
 	}
 	carry.destStore.refuseOnce("Generations", http.StatusServiceUnavailable)
@@ -293,7 +294,7 @@ func TestTheFirstWriteAfterAMergeFollowsTheFormPastAFailedAsk(t *testing.T) {
 		t.Fatalf("the write ended at the source's generation: %v", err)
 	}
 	forms := carry.destinationForms(t)
-	if groupId, _, _, err := member.TestPins(source.repoId); err != nil || !bytes.Equal(groupId.Bytes(), forms[len(forms)-1].GetGroupId()) {
+	if groupId, _, err := member.TestPins(source.repoId); err != nil || !bytes.Equal(groupId.Bytes(), forms[len(forms)-1].GetGroupId()) {
 		t.Fatalf("after the write the device pins %s, %v", groupId, err)
 	}
 }
@@ -401,7 +402,7 @@ func TestStorageMigrateKeysRejectsAReformedSourceWithStaleLocalPins(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if groupId, _, generation, err := mover.client.TestPins(source.repoId); err != nil || groupId != source.groupId ||
+			if groupId, generation, err := mover.client.TestPins(source.repoId); err != nil || groupId != source.groupId ||
 				generation != source.store.newestGeneration(source.groupId) || source.store.newestGeneration(newGroup) <= generation {
 				t.Fatalf("fixture needs the retained old ladder and a more recent source group: %s gen/%d, %v", groupId, generation, err)
 			}
@@ -417,6 +418,211 @@ func TestStorageMigrateKeysRejectsAReformedSourceWithStaleLocalPins(t *testing.T
 				t.Fatal("the refused source wrote a destination form")
 			}
 		}(t)
+	}
+}
+
+// A move's source client keeps its records apart from the device's own and starts with none, and nothing in a merge's copy
+// asks it for a key: the form's carry takes the source's ladder by itself, and what the source gained until the form.
+func TestStorageMigrateKeysCarryFromASourceClientWithNoRecords(t *testing.T) {
+	source := newGkmFenceWorld(t)
+	mover, other := source.flows[source.b], source.flows[source.a]
+	sourceGenesis := sha256.Sum256([]byte("source carry genesis"))
+	destGenesis := sha256.Sum256([]byte("destination carry genesis"))
+	form, err := proto.Marshal(&protocol.GroupForm{
+		RepoId: source.repoId.Bytes(), GroupId: source.groupId.Bytes(), Generation: 1, Auth: source.state().Pin(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedForm, err := other.signer.Sign("group-form", bridge.SignedType_SIGNED_GROUP_FORM, form, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.store.repoForms[source.repoId][0] = signedForm
+	rotate := func() {
+		t.Helper()
+		if _, err := other.client.RotateRepo(source.ctx, source.repoId); err != nil {
+			t.Fatal(err)
+		}
+		if err := mover.client.SyncRepo(source.ctx, source.repoId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rotate()
+	scoped, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
+		SidecarId: mover.id, Api: source.store.api(mover.label, mover.id), Sign: mover.signer.Sign,
+		Secrets: newGkmFakeSecrets(), Clock: source.clock,
+		HeldKey: func(repoId sidecar.Id, generation uint64) *sidecar.EvsRepoKey {
+			key, _, _, err := mover.client.TestHeldGeneration(repoId, generation)
+			if err != nil {
+				return nil
+			}
+			return key
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped.AuthAdvanced(&migrateKeysAuthView{GkmAuthView: source.state(), genesis: sourceGenesis})
+
+	destination := newGkmWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	destination.repoId, destination.repo.RepoId = source.repoId, source.repoId.Bytes()
+	destination.devices = append(destination.devices, source.b)
+	destination.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: mover.id.Bytes(), At: 1}}
+	destination.grant(true, source.b)
+	destStore := newGkmFakeStore(t, source.clock)
+	destClient, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
+		SidecarId: mover.id, Api: destStore.api(mover.label, mover.id), Sign: mover.signer.Sign,
+		Secrets: newGkmFakeSecrets(), Clock: source.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	destClient.AuthAdvanced(&migrateKeysAuthView{GkmAuthView: destination.state(), genesis: destGenesis})
+	cut := errors.New("the program ended")
+	freezes := 0
+	api, err := sidecar.NewStorageMigrateVerifiedGkmKeys(&sidecar.StorageMigrateGkmCarryArgs{
+		Source: scoped, Destination: destClient, SourceGenesis: sourceGenesis, DestinationGenesis: destGenesis,
+		FreezeSource: func(ctx context.Context, moveId sidecar.Id, repoId sidecar.Id) (func(), error) {
+			if freezes += 1; freezes == 1 {
+				return nil, cut
+			}
+			return func() {}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := sidecar.NewStorageMigrateKeys(sidecartest.NewFakeStore().Root(), api, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationId := sidecar.NewId()
+	if err := keys.Form(source.ctx, migrationId, source.repoId); !errors.Is(err, cut) || len(destStore.repoForms[source.repoId]) != 0 {
+		t.Fatalf("a form with the source not frozen: %v", err)
+	}
+	// the client read the ladder once, and the source rotated before the form was signed
+	if _, err := scoped.CurrentRepoKey(source.ctx, source.repoId); err != nil {
+		t.Fatal(err)
+	}
+	rotate()
+	for range 2 {
+		if err := keys.Form(source.ctx, migrationId, source.repoId); err != nil {
+			t.Fatalf("the form: %v", err)
+		}
+	}
+	forms := destStore.repoForms[source.repoId]
+	if len(forms) != 1 {
+		t.Fatalf("the destination holds %d forms", len(forms))
+	}
+	formed := &protocol.GroupForm{}
+	if err := proto.Unmarshal(forms[0].GetBody(), formed); err != nil {
+		t.Fatal(err)
+	}
+	newest := uint64(source.store.newestGeneration(source.groupId))
+	if formed.GetGeneration() != newest || newest < 3 {
+		t.Fatalf("the form carries generation %d of %d", formed.GetGeneration(), newest)
+	}
+	for generation := uint64(1); generation <= newest; generation += 1 {
+		if key, _, found, err := destClient.TestHeldGeneration(source.repoId, generation); err != nil || !found || key == nil {
+			t.Fatalf("the destination's client can't open generation %d: %v", generation, err)
+		}
+	}
+}
+
+// The person writes to a repo that has just arrived while the move still hands out its keys: the device's own client rotates
+// the repo first, and wraps the new key for the others, not for itself. The move's client takes that key from the device's
+// keychain and hands it on. It takes none of a generation that somebody else made.
+func TestStorageMigrateKeysDeliverPastThisDevicesOwnRotation(t *testing.T) {
+	world := newGkmReformWorld(t)
+	a, b := world.flows[world.a], world.flows[world.b]
+	world.loseSite()
+	if _, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId, Reseed: true}); err != nil {
+		t.Fatal(err)
+	}
+	asked, hidden := []uint64{}, false
+	open := func(own bool) *sidecar.GkmGroupClient {
+		t.Helper()
+		args := &sidecar.GkmGroupClientArgs{
+			SidecarId: a.id, Api: world.store.api(a.label, a.id), Sign: a.signer.Sign, Secrets: newGkmFakeSecrets(), Clock: world.clock,
+			ReaderPrivateKey: func(keySha256 []byte) (hpke.PrivateKey, error) {
+				if privateKey, ok := a.readerPrivateKeys[string(keySha256)]; ok {
+					return privateKey, nil
+				}
+				return nil, sidecar.ErrGkmKeyMissing
+			},
+		}
+		if own {
+			args.OwnKey = func(repoId sidecar.Id, generation uint64) *sidecar.EvsRepoKey {
+				asked = append(asked, generation)
+				key, _, _, err := a.client.TestHeldGeneration(repoId, generation)
+				if err != nil || hidden {
+					return nil
+				}
+				return key
+			}
+		}
+		client, err := sidecar.NewGkmGroupClient(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.AuthAdvanced(world.log.Tip())
+		return client
+	}
+	// what b makes comes to this device's other client by its wrap
+	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := b.client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != 3 {
+		t.Fatalf("b's rotation: %v", err)
+	}
+	mover, blind := open(true), open(false)
+	for _, client := range []*sidecar.GkmGroupClient{mover, blind} {
+		if err := client.SyncRepo(world.ctx, world.repoId); err != nil {
+			t.Fatal(err)
+		}
+		if key, _, found, err := client.TestHeldGeneration(world.repoId, 3); err != nil || !found || key == nil {
+			t.Fatalf("b's generation is not open: %v", err)
+		}
+	}
+	if len(asked) != 0 {
+		t.Fatalf("another device's generation was looked for in the keychain: %v", asked)
+	}
+
+	if err := a.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != 4 {
+		t.Fatalf("this device's own rotation: %v", err)
+	}
+	d := world.flow(world.admit("d", sidecar.NewId()))
+	world.grant(false, d.gkmWorldDevice)
+	tip := world.stateFor()
+	recipient := "s:" + hex.EncodeToString(d.id.Bytes())
+	for _, c := range []struct {
+		client *sidecar.GkmGroupClient
+		hidden bool
+		want   sidecar.GkmMigrationDelivery
+	}{
+		{blind, false, sidecar.GkmMigrationWaits},
+		// the move's client sees the generation a moment before the device has kept its key
+		{mover, true, sidecar.GkmMigrationWaits},
+		{mover, false, sidecar.GkmMigrationDelivered}, {mover, false, sidecar.GkmMigrationDelivered},
+	} {
+		hidden = c.hidden
+		c.client.AuthAdvanced(tip)
+		if outcome, err := c.client.DeliverMigration(world.ctx, world.repoId, recipient); err != nil || outcome != c.want {
+			t.Fatalf("the delivery after this device's rotation: %d, want %d, %v", outcome, c.want, err)
+		}
+	}
+	if len(asked) == 0 || slices.ContainsFunc(asked, func(generation uint64) bool { return generation != 4 }) {
+		t.Fatalf("looked for in the keychain: %v", asked)
+	}
+	if err := d.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if key, _, found, err := d.client.TestHeldGeneration(world.repoId, 4); err != nil || !found || key == nil {
+		t.Fatalf("the other device has no key: %v", err)
 	}
 }
 
@@ -556,7 +762,7 @@ func TestStorageMigrateKeysDeliverMigrationJudgesEachAtItsState(t *testing.T) {
 	if key, _, found, err := d.client.TestHeldGeneration(world.repoId, 2); err != nil || !found || key == nil {
 		t.Fatalf("d holds no key of generation 2: %v", err)
 	}
-	if groupId, _, generation, err := d.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 2 {
+	if groupId, generation, err := d.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 2 {
 		t.Errorf("d's pin: generation %d, %v", generation, err)
 	}
 	if err := e.client.SyncRepo(world.ctx, world.repoId); err == nil {
@@ -1014,7 +1220,7 @@ func TestStorageMigrateKeysFirstRotationTakesThePlannedCause(t *testing.T) {
 	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
 		t.Fatalf("b's sync: %v", err)
 	}
-	if _, _, generation, err := b.client.TestPins(world.repoId); err != nil || generation != 4 {
+	if _, generation, err := b.client.TestPins(world.repoId); err != nil || generation != 4 {
 		t.Errorf("b's pin: generation %d, %v", generation, err)
 	}
 	if len(b.alarms) != 0 {

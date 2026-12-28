@@ -14,9 +14,10 @@
 //	          each ERASE it commits is noted, so the next one is based on it
 //	note      the erasure's note rides the push's sealed metadata, EvsSealedMetadata.erasure_note, sealed under the
 //	          eraser's generation with the rest of it (QD-682; question evs1-m2-30-erasure-note-format; EVS-FORMAT.md's
-//	          erasure notes): erasure id 16 B | complete u8, 1 when this ERASE ends the erasure | the caller's note
-//	          of what the keys covered (RECORD's SealedNote, MAIL's documents). A CLOSURE's note is its erasure id
-//	          alone (evs_closure.go)
+//	          erasure notes): erasure id 16 B | flags u8, 1 where this ERASE ends the erasure and 2 where a stretch
+//	          follows | the stretch of a path's versions whose keys are gone with it (evs_erase_versions.go) | the
+//	          caller's note of what the keys covered (RECORD's SealedNote, MAIL's documents). A CLOSURE's note is its
+//	          erasure id alone (evs_closure.go)
 //	first     an erasure's first ERASE carries at least the entry's own keys and an unconsumed deposit's slot, which
 //	          re-key nothing, so at the storage limit the body goes at once and its derived chains follow in CLOSURE
 //	          and ERASE pairs; that order is the caller's (§15.7, §16.8), which names the keys
@@ -30,9 +31,10 @@
 //	          rewriting, and stalled 25 h after its last ERASE with none since; which device resumes it, its eraser's
 //	          at its start or another of its member's after 25 h, is the caller's, from these states and from each
 //	          content ref's CLOSUREs, whose notes name their erasure (EvsRepo.ReadClosures)
-//	after     on an ERASE's hint a reader deletes its cached object keys, slot copies and decrypted copies and refuses
-//	          those keys: not built here, since those caches are §15.7's mail stores, §16.8's record caches and §5.9's
-//	          index cache; ReadErasures gives them the keys to forget
+//	after     a device takes its copies of the keys an ERASE names, and what was kept with them, out of what it holds:
+//	          the disk cache when it connects and as it learns of the ERASE (evs_mirror_cache_erased.go), a full mirror
+//	          at its sync (evs_mirror.go). ReadErasures gives §15.7's mail stores, §16.8's record caches and §5.9's
+//	          index cache the keys to forget
 //
 // Versionless paths and drops (§11.12's versionless and drops rows; FS-69, FS-96; EVS2-M10-12). A slot-keyed repo's
 // versionless path keeps its one key in its own slot, so an ERASE naming it destroys every version of the path at
@@ -76,6 +78,9 @@ type EvsEraseArgs struct {
 	// alone. evs answers one it does not take NOTHING_TO_ERASE, which Erase returns as for any ERASE whose keys are
 	// gone, so the caller reads the erasure ref back to learn whether it ended the erasure.
 	Completion bool
+
+	// the versions of one path whose every key this ERASE and those before it destroy, nil for none
+	stretch *evsErasedStretch
 }
 
 // A committed ERASE.
@@ -97,10 +102,16 @@ type EvsErasure struct {
 	Complete bool
 	// Flagged COMPLETION: it destroyed nothing (QD-1137).
 	Completion bool
-	Keys       []*EvsErasedKey
-	Note       []byte
+	// Nothing says that the eraser was the repo's admin when it signed (evs_erase_judged.go): what the ERASE names is
+	// not this device's to destroy.
+	Unchecked bool
+	Keys      []*EvsErasedKey
+	Note      []byte
 	// The authorization pin its statement names, whose readers are who could hold a copy (evs_erase_holders.go).
 	authPin *bridge.AuthPin
+
+	// the versions of one path whose every key is gone, as its note says (evs_erase_versions.go)
+	stretch *evsErasedStretch
 }
 
 // A completion signs a claim about an earlier ERASE. Its keys remain visible in the audit log.
@@ -117,34 +128,81 @@ func (self *EvsErasure) completionState() (id Id, complete bool, applies bool) {
 }
 
 // An erasure note's layout (EVS-FORMAT.md's erasure notes; QD-682): the erasure's id, 16 B, which is all of a
-// CLOSURE's note, and in an ERASE's the complete byte after it, then the caller's bytes.
+// CLOSURE's note, and in an ERASE's a byte of flags after it, the stretch one of them announces, then the caller's bytes.
 const (
 	evsErasureNoteIdByteCount     = 16
 	evsErasureNoteHeaderByteCount = evsErasureNoteIdByteCount + 1
+	// The ERASE ends the erasure.
+	evsErasureNoteComplete = 1
+	// A stretch of erased versions follows (evs_erase_versions.go).
+	evsErasureNoteStretch = 2
 )
 
-// An ERASE's note: erasure id 16 B | complete u8, 1 when this ERASE ends the erasure | the caller's note bytes.
+// An ERASE's note: erasure id 16 B | flags u8, 1 when this ERASE ends the erasure | the caller's note bytes.
 func EvsEraseNote(erasureId Id, complete bool, callerNote []byte) []byte {
-	note := make([]byte, 0, evsErasureNoteHeaderByteCount+len(callerNote))
+	return evsEraseNote(erasureId, complete, nil, callerNote)
+}
+
+// EvsEraseNote with stretch, nil for none, before the caller's bytes.
+func evsEraseNote(erasureId Id, complete bool, stretch *evsErasedStretch, callerNote []byte) []byte {
+	stretchBytes := stretch.bytes()
+	note := make([]byte, 0, evsErasureNoteHeaderByteCount+len(stretchBytes)+len(callerNote))
 	note = append(note, erasureId.Bytes()...)
+	flags := byte(0)
 	if complete {
-		note = append(note, 1)
-	} else {
-		note = append(note, 0)
+		flags |= evsErasureNoteComplete
 	}
+	if 0 < len(stretchBytes) {
+		flags |= evsErasureNoteStretch
+	}
+	note = append(note, flags)
+	note = append(note, stretchBytes...)
 	return append(note, callerNote...)
 }
 
-// An ERASE's note opened to its parts. ErrEvsEntryRefused for one short of its id and complete byte, or whose
-// complete byte is neither 0 nor 1.
+// A flag this build doesn't know in the note of an ERASE: a newer version wrote it, and what follows the flags can't be
+// told apart here. Nothing is damaged, so it raises no alarm and is never ErrEvsEntryRefused.
+type EvsErasureNoteNewerError struct {
+	// Zero where the note was read apart from its repo.
+	RepoId Id
+	// The flags this build doesn't know.
+	Flags byte
+}
+
+// Which feature is missing, in which repo, and what helps.
+func (self *EvsErasureNoteNewerError) Error() string {
+	where := ""
+	if self.RepoId != (Id{}) {
+		where = fmt.Sprintf(" of repo %s", self.RepoId)
+	}
+	return fmt.Sprintf("evs: an erasure%s uses a feature this version doesn't have (erasure note flag 0x%02x): update ur", where, self.Flags)
+}
+
+// An ERASE's note opened to its parts. An *EvsErasureNoteNewerError for a flag this build doesn't know, ErrEvsEntryRefused
+// for one short of its id and flags, or whose stretch does not parse.
 func ParseEvsEraseNote(note []byte) (erasureId Id, complete bool, callerNote []byte, err error) {
-	if len(note) < evsErasureNoteHeaderByteCount || 1 < note[evsErasureNoteIdByteCount] {
-		return Id{}, false, nil, fmt.Errorf("%w: an ERASE's erasure note of %d bytes", ErrEvsEntryRefused, len(note))
+	erasureId, complete, _, callerNote, err = parseEvsEraseNote(note)
+	return erasureId, complete, callerNote, err
+}
+
+// ParseEvsEraseNote with the note's stretch, nil for none.
+func parseEvsEraseNote(note []byte) (erasureId Id, complete bool, stretch *evsErasedStretch, callerNote []byte, err error) {
+	if len(note) < evsErasureNoteHeaderByteCount {
+		return Id{}, false, nil, nil, fmt.Errorf("%w: an ERASE's erasure note of %d bytes", ErrEvsEntryRefused, len(note))
+	}
+	if unknown := note[evsErasureNoteIdByteCount] &^ (evsErasureNoteComplete | evsErasureNoteStretch); unknown != 0 {
+		return Id{}, false, nil, nil, &EvsErasureNoteNewerError{Flags: unknown}
 	}
 	if erasureId, err = IdFromBytes(note[:evsErasureNoteIdByteCount]); err != nil {
-		return Id{}, false, nil, fmt.Errorf("%w: an erasure note's id", ErrEvsEntryRefused)
+		return Id{}, false, nil, nil, fmt.Errorf("%w: an erasure note's id", ErrEvsEntryRefused)
 	}
-	return erasureId, note[evsErasureNoteIdByteCount] == 1, note[evsErasureNoteHeaderByteCount:], nil
+	flags, callerNote := note[evsErasureNoteIdByteCount], note[evsErasureNoteHeaderByteCount:]
+	if flags&evsErasureNoteStretch != 0 {
+		if stretch, callerNote, err = parseEvsErasedStretch(callerNote); err != nil {
+			return Id{}, false, nil, nil, err
+		}
+	}
+	return erasureId, flags&evsErasureNoteComplete != 0, stretch, callerNote, nil
 }
 
 // A CLOSURE's note: its erasure's id, 16 B, and no caller bytes.
@@ -226,7 +284,7 @@ func (self *EvsRepo) buildErase(ctx context.Context, args *EvsEraseArgs, pushId 
 		BaseVersion: head.Version, BaseChain: head.Chain, Head: head.Head, PathEpoch: 1, Generation: repoKey.Generation(),
 		keys: newEvsReadKeys(self), floors: map[string]uint64{},
 		Flags: flags, Erased: args.Keys,
-		erasureNote: EvsEraseNote(args.ErasureId, args.Complete, args.Note),
+		erasureNote: evsEraseNote(args.ErasureId, args.Complete, args.stretch, args.Note),
 	}
 	sealed, err := self.client.sealWrite(ctx, plan, repoKey)
 	if err != nil {
@@ -260,6 +318,36 @@ func (self *EvsRepo) postErase(ctx context.Context, attempt *evsPushAttempt) (*p
 	return reply, nil
 }
 
+// The erasure ref's head and its statements from the first, with the versions of the ERASEs that don't count in full
+// (evs_erase_judged.go); the head alone, no statements, where it is at afterVersion or below.
+func (self *EvsRepo) walkErasures(ctx context.Context, afterVersion uint64) (*EvsVerifiedHead, []*EvsVerifiedStatement, map[uint64]bool, error) {
+	head, err := self.readHeadAlone(ctx, EvsErasureRefId(self.repoId), true)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if head.Version <= afterVersion {
+		return head, nil, nil, nil
+	}
+	walked, unchecked, err := self.walkErasuresTo(ctx, head)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return head, walked, unchecked, nil
+}
+
+// walkErasures to a head of the erasure ref the caller read.
+func (self *EvsRepo) walkErasuresTo(ctx context.Context, head *EvsVerifiedHead) ([]*EvsVerifiedStatement, map[uint64]bool, error) {
+	walked, err := self.client.verifier.walkToHead(ctx, head)
+	if err != nil {
+		return nil, nil, err
+	}
+	unchecked, err := self.uncheckedErasures(walked)
+	if err != nil {
+		return nil, nil, err
+	}
+	return walked, unchecked, nil
+}
+
 // The cache's seams (evs_erase_offline.go), nil on the legs that build no cache, where nothing answers for the holder.
 var (
 	// Begins keeping what a ReadErasures is about to verify: nil where nothing is kept.
@@ -285,7 +373,6 @@ func (self *EvsRepo) cachedErasures(offline *EvsHolderOfflineError) ([]*EvsErasu
 // The repo's committed ERASEs after afterVersion of its erasure ref, oldest first, each with its erased keys and its
 // note opened: see the file header's read row.
 func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
-	refId := EvsErasureRefId(self.repoId)
 	// begun before the read, which must not be kept as another store's
 	keep := func(*EvsVerifiedHead, uint64, []*EvsErasure) {}
 	if evsErasuresCache != nil {
@@ -293,17 +380,13 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 			keep = begun
 		}
 	}
-	head, err := self.readHeadAlone(ctx, refId, true)
+	head, walked, unchecked, err := self.walkErasures(ctx, afterVersion)
 	if err != nil {
 		return nil, err
 	}
-	if head.Version <= afterVersion {
+	if walked == nil {
 		keep(head, afterVersion, nil)
 		return nil, nil
-	}
-	walked, err := self.client.verifier.walkToHead(ctx, head)
-	if err != nil {
-		return nil, err
 	}
 	// each ERASE read, by its index in walked, an earlier one read only where a completion needs it
 	read := map[int]*EvsErasure{}
@@ -318,18 +401,16 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 		read[index] = erasure
 		return erasure, nil
 	}
-	isErase := func(statement *EvsVerifiedStatement) bool {
-		return statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0
-	}
 	erasures := []*EvsErasure{}
 	for index, statement := range walked {
-		if statement.Version <= afterVersion || !isErase(statement) {
+		if statement.Version <= afterVersion || !evsIsErase(statement) {
 			continue
 		}
 		erasure, err := readAt(index)
 		if err != nil {
 			return nil, err
 		}
+		erasure.Unchecked = unchecked[statement.Version]
 		if erasure.Completion {
 			// QD-1137's readers: a completion ends its erasure only where an earlier ERASE of the erasure named each
 			// key it names; else it completes nothing
@@ -338,7 +419,7 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 				unnamed[*key] = true
 			}
 			for earlier := index - 1; 0 <= earlier && 0 < len(unnamed); earlier -= 1 {
-				if !isErase(walked[earlier]) {
+				if !evsIsErase(walked[earlier]) {
 					continue
 				}
 				named, err := readAt(earlier)
@@ -359,15 +440,17 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 		erasures = append(erasures, erasure)
 	}
 	walkedHead := *head
-	walkedHead.Statements, walkedHead.FromVersion, walkedHead.fromChain = walked, 0, EvsChainStart(self.repoId, refId)
+	walkedHead.Statements, walkedHead.FromVersion, walkedHead.fromChain = walked, 0, EvsChainStart(self.repoId, EvsErasureRefId(self.repoId))
 	keep(&walkedHead, afterVersion, erasures)
 	self.holdErasures(erasures...)
 	return erasures, nil
 }
 
 // Takes up ERASEs of the repo that committed here or were read: holds them for an import older than they are
-// (evs_erase_kept.go), and tells search the keys they destroyed (search_lost_read.go).
+// (evs_erase_kept.go), and tells search the keys they destroyed (search_lost_read.go). It leaves out those nobody here
+// can vouch for (evs_erase_judged.go): this device would sign a held one again as its own.
 func (self *EvsRepo) holdErasures(erasures ...*EvsErasure) {
+	erasures = evsErasuresJudged(erasures)
 	if evsErasureHeld != nil {
 		evsErasureHeld(self.client, self.repoId, erasures)
 	}
@@ -403,15 +486,26 @@ func (self *EvsRepo) readErasure(ctx context.Context, head *EvsVerifiedHead, sta
 		return nil, err
 	}
 	erasure.Keys = checked.Erased
-	if erasure.ErasureId, erasure.Complete, erasure.Note, err = ParseEvsEraseNote(note); err != nil {
+	if err := erasure.openNote(self.repoId, note); err != nil {
 		return nil, err
 	}
 	erasure.Completion = push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_COMPLETION) != 0
 	if erasure.Completion && !erasure.Complete {
-		// its flag and its note's complete byte disagree (QD-1137)
+		// its flag and its note's complete disagree (QD-1137)
 		return nil, fmt.Errorf("%w: a completion ERASE whose note says nothing complete", ErrEvsEntryRefused)
 	}
 	return erasure, nil
+}
+
+// Reads the erasure note of an ERASE in repoId into the erasure's fields.
+func (self *EvsErasure) openNote(repoId Id, note []byte) error {
+	var err error
+	self.ErasureId, self.Complete, self.stretch, self.Note, err = parseEvsEraseNote(note)
+	var newer *EvsErasureNoteNewerError
+	if errors.As(err, &newer) {
+		newer.RepoId = repoId
+	}
+	return err
 }
 
 // A committed ERASE's, CLOSURE's or DROP's push payload, checked against its statement, and the erasure note its sealed
@@ -442,12 +536,14 @@ func (self *EvsRepo) erasureNoteOf(ctx context.Context, head *EvsVerifiedHead, s
 // ERASE, else rewriting; then each file erased by a DROP (evs_file_erase.go), in the state evs gives its drop. Each names
 // the devices that may still hold a copy (evs_erase_holders.go). An erasure with no committed ERASE or DROP yet, a crash
 // before the first, is its device's journal's: this device's of a file are listed last (evs_file_erase_journal.go). A
-// file's found stalled is taken up by this device where it may erase there.
+// file's found stalled is taken up by this device where it may erase there. One this device can't vouch for is none it
+// runs (evs_erase_judged.go).
 func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 	erasures, err := self.ReadErasures(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
+	erasures = evsErasuresJudged(erasures)
 	now := self.client.clock.Now()
 	byId := map[Id]*SidecarErasure{}
 	heads := map[indexErasurePartHead]Id{}
@@ -535,16 +631,17 @@ func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 // The key index a chain's slot holds its one key at, as the sealer draws it (evs_upload.go).
 const evsChainSlotKeyIndex = 0
 
-// A path whose history SlotKeysOf could not walk down to its first version, so a version it did not reach may name a
-// slot the list lacks: an erasure never counts such a list whole.
-var ErrEvsSlotKeysIncomplete = errors.New("evs: a path's history not walked to its first version")
+// A path whose versions could not be read down to its first, so one that wasn't read may name a slot the list lacks: an
+// erasure never counts such a list whole.
+var ErrEvsSlotKeysIncomplete = errors.New("evs: a path's versions not read down to its first")
 
 // ErrEvsSlotKeysIncomplete where a directory stands at the path since: for as long as it does, evs shows no version of
 // the file that was there, so another walk finds no more.
 var errEvsVersionsUnderDirectory = fmt.Errorf("%w: a directory stands at the path", ErrEvsSlotKeysIncomplete)
 
-// The authenticated versions an eraser may use for slot discovery. A displayable prefix does not prove that
-// all older keys were found. Keep the proof and the versions from the same fresh walk.
+// The authenticated versions a file's erasure (evs_file_erase.go) may use for slot discovery, one page of History's: its
+// one ERASE names all their keys, so a path of more versions is refused before anything is removed. A displayable prefix
+// does not prove that all older keys were found. Keep the proof and the versions from the same fresh walk.
 func (self *EvsRepo) erasureVersions(ctx context.Context, refName []byte, path string) ([]*EvsHistoryVersion, error) {
 	return self.erasureVersionsThrough(ctx, refName, path, 0)
 }
@@ -568,35 +665,33 @@ func (self *EvsRepo) erasureVersionsThrough(ctx context.Context, refName []byte,
 }
 
 // The key of every slot a version of each path names, by the paths' verified histories, each once, in the paths'
-// order and newest version first: what an ERASE of the paths lists, and a CLOSURE's list for the files it rewrites
-// (§11.12's closure and versionless rows). A version the history shows names its slots whether or not its content
-// still stands, so a version a hold kept is covered; a general repo's versions name none. Each slot is a file
-// chain's, holding its one key at index 0 as Write seals it; a caller whose slots hold several keys, as RECORD's
-// entry slots do, names its own. refName nil is main.
+// order and newest version first. A version the history shows names its slots whether or not its content still stands,
+// so a version a hold kept is covered; a general repo's versions name none. Each slot is a file chain's, holding its
+// one key at index 0 as Write seals it; a caller whose slots hold several keys, as RECORD's entry slots do, names its
+// own. refName nil is main. The list is as long as the paths' versions make it, so an eraser, which others' versions
+// must not hold up, destroys them in portions instead (EraseOlderVersions, evs_erase_versions.go).
 //
 // It fails closed, by the one rule every eraser shares (QD-1109; question
-// mail-m10-04-closure-of-a-file-born-past-version-1). History walks at most HistoryVersionCount versions, across each
-// creation into the life before it (QD-888), and a walk is whole only where its last version is the path's first:
-// version 1, or a creation (base_entry_version 0) below which evs answered that nothing stands, so neither cut at its
-// bound nor ended where evs could not read below (BelowUnknown), and not one whose number named a removal evs did not
-// show (EvsHistory.Whole). A path first created past its ref's first push starts above version 1 under §11.7's
-// versions row (a creation takes max(b, m) + 1), so that is every index file but the first push's. Any other walk,
-// such as one ending at a removal or at a version that names the one it replaced, is short: ErrEvsSlotKeysIncomplete,
-// with no list.
+// mail-m10-04-closure-of-a-file-born-past-version-1). A walk crosses each creation into the life before it (QD-888), and
+// is whole only where its last version is the path's first: version 1, or a creation (base_entry_version 0) below which
+// evs answered that nothing stands, so not ended where evs could not read below (BelowUnknown), and not one whose number
+// named a removal evs did not show (EvsHistory.Whole). A path first created past its ref's first push starts above
+// version 1 under §11.7's versions row (a creation takes max(b, m) + 1), so that is every index file but the first
+// push's. Any other walk, such as one ending at a removal or at a version that names the one it replaced, is short:
+// ErrEvsSlotKeysIncomplete, with no list.
 func (self *EvsRepo) SlotKeysOf(ctx context.Context, refName []byte, paths []string) ([]*EvsErasedKey, error) {
-	for _, path := range paths {
-		if err := self.checkThreadArchive(ctx, path); err != nil {
-			return nil, err
-		}
-	}
 	keys := []*EvsErasedKey{}
 	named := map[Id]bool{}
 	for _, path := range paths {
-		versions, err := self.erasureVersions(ctx, refName, path)
-		if err != nil {
-			return nil, err
-		}
-		for _, version := range versions {
+		walk := self.eraseWalk(refName, path, nil)
+		for {
+			version, err := walk.next(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if version == nil {
+				break
+			}
 			for _, slotId := range version.SlotIds {
 				if !named[slotId] {
 					named[slotId] = true

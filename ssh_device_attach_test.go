@@ -13,7 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -58,15 +60,17 @@ func (*testSshDeviceConn) SetWriteDeadline(time.Time) error {
 
 // Both sides see the same verified log and their own independent keys.
 type testSshDevices struct {
-	net      *testEnclaveNet
-	local    *sshDeviceIdentity
-	desktop  testConfigDevice
-	server   *SshDeviceEndpoint
-	receipts []*protocol.ReachReceipt
-	actions  [][]byte
-	refuse   bool
-	editor   testHarnessFileReceiver
-	agent    *harnessAgent
+	net     *testEnclaveNet
+	local   *sshDeviceIdentity
+	desktop testConfigDevice
+	server  *SshDeviceEndpoint
+	// guards the receipts and their actions: connections that end together append side by side, as RecordWriter allows
+	receiptLock sync.Mutex
+	receipts    []*protocol.ReachReceipt
+	actions     [][]byte
+	refuse      bool
+	editor      testHarnessFileReceiver
+	agent       *harnessAgent
 	// the calling device's own copy of the network's log, where a test's caller lists its harnesses from it
 	roster *testEnclaveNet
 }
@@ -79,6 +83,8 @@ func (self *testSshDevices) Append(draft *RecordDraft) ([]*RecordEntryRef, error
 	if err := RecordBodyValidate(draft.Kind, draft.Body); err != nil {
 		return nil, err
 	}
+	self.receiptLock.Lock()
+	defer self.receiptLock.Unlock()
 	self.actions = append(self.actions, bytes.Clone(draft.ActionId))
 	self.receipts = append(self.receipts, draft.Body.(*protocol.ReachReceipt))
 	return nil, nil
@@ -134,7 +140,8 @@ func (self *testSshDevices) sign(statement *protocol.HarnessAttachOrigin) (*brid
 // The SSH server consumes the receiving end and reports its final status.
 func (self *testSshDevices) connect(t *testing.T) (context.Context, net.Conn, <-chan error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), self.local.settings.ExecTimeout)
+	// a link lasts as long as its test: a limit in real time ends it under a test that a loaded machine slows down
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	caller, host := NewHarnessAttachPipe(nil, nil)
 	t.Cleanup(func() { caller.Close() })
@@ -291,6 +298,120 @@ func TestSshDeviceEndpointGrantRechecked(t *testing.T) {
 		t.Fatalf("revoked connection = %v, %v", got, err)
 	}
 	<-done
+}
+
+// Publishes a head whose access policy is rules alone.
+func (self *testEnclaveNet) setPolicyRules(rules ...*protocol.AclRule) {
+	self.t.Helper()
+	state := self.log.State()
+	rows, acl := state.Rows(), &protocol.AclRows{}
+	if err := proto.Unmarshal(rows.GetAcl(), acl); err != nil {
+		self.t.Fatal(err)
+	}
+	slices.SortFunc(rules, func(a, b *protocol.AclRule) int { return bytes.Compare(a.GetRuleId(), b.GetRuleId()) })
+	acl.HasDocument, acl.Rules = true, rules
+	for _, memberId := range state.MemberIds() {
+		// a rule for one person names an atom the rows hold beside it
+		atom := AclDerivedAtom(AclDerivedAtomMember, memberId.Bytes()).Bytes()
+		named := slices.ContainsFunc(rules, func(rule *protocol.AclRule) bool {
+			return slices.ContainsFunc(rule.GetSrcAtoms(), func(src []byte) bool { return bytes.Equal(src, atom) })
+		})
+		if named && !slices.ContainsFunc(acl.GetAtoms(), func(row *protocol.AclAtom) bool { return bytes.Equal(row.GetAtom(), atom) }) {
+			acl.Atoms = append(acl.Atoms, &protocol.AclAtom{Atom: atom, MemberIds: [][]byte{memberId.Bytes()}})
+		}
+	}
+	rows.Acl = testConfigMarshal(self.t, acl)
+	version := state.Base().GetConfigVersion() + 1
+	if verdict := self.pushBase(self.owner, rows, self.n, version, state.threshold); !verdict.Accepted() {
+		self.t.Fatalf("the policy's base: %v", verdict.Refusal)
+	}
+}
+
+// Moves clock to a link's next recheck, and waits until the link has asked for its grant there and waits for the one
+// after it: a grant that a test ends then has ended after that recheck, and before the next.
+func testSshDeviceRecheck(ctx context.Context, t *testing.T, clock *testConfigClock, interval time.Duration) {
+	t.Helper()
+	clock.Advance(interval)
+	testSshDeviceWaits(ctx, t, clock, interval)
+}
+
+// Waits until clock holds a wait of interval.
+func testSshDeviceWaits(ctx context.Context, t *testing.T, clock *testConfigClock, interval time.Duration) {
+	t.Helper()
+	for {
+		select {
+		case armed := <-clock.armed:
+			if armed == interval {
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("the link asks for its grant no more")
+		}
+	}
+}
+
+// Either end closes a link nobody uses at the first recheck after its grant ends, though the other end learns nothing:
+// a rule taken out of the policy, a device suspended or a network's first policy without the rule. While the grant
+// stands the link stays, a policy with the rule in it included, and the next session opens under it.
+func TestSshDeviceLinkClosesWhenItsGrantEnds(t *testing.T) {
+	for _, ends := range []string{"rule out", "suspended", "a policy without the rule"} {
+		for _, atCaller := range []bool{false, true} {
+			world := newTestSshDevices(t)
+			interval := world.local.settings.CommandRecheckInterval
+			caller := newTestSshConfigClient(t, world.net)
+			world.local.registry = NewSshKeyRegistry(caller)
+			clock := world.server.clock.(*testConfigClock)
+			if atCaller {
+				clock = caller.clock.(*testConfigClock)
+			}
+			if ends != "a policy without the rule" {
+				world.net.setPolicyRules(testAclAttachRule())
+			}
+			ctx, conn, done := world.connect(t)
+			args, err := world.local.openSession(ctx, conn, world.desktop.sidecarId, world.agent.run.Id(), world.sign)
+			if err != nil {
+				t.Fatalf("%s: %v", ends, err)
+			}
+			testSshDeviceWaits(ctx, t, clock, interval)
+			for range 3 {
+				testSshDeviceRecheck(ctx, t, clock, interval)
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("%s: a link whose grant stands ended: %v", ends, err)
+			default:
+			}
+			switch ends {
+			case "suspended":
+				world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+					Header: world.net.header(), Subject: world.desktop.sidecarId.Bytes(), SuspendId: aclTestSuspendId("desktop"),
+				})
+			default:
+				world.net.setPolicyRules()
+			}
+			clock.Advance(interval)
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatalf("%s, at the caller %t: the link stayed open", ends, atCaller)
+			}
+			if _, err := args.Link.Read(make([]byte, 1)); err == nil {
+				t.Errorf("%s: the ended link gave a byte", ends)
+			}
+			args.Link.Close()
+			if ends != "rule out" {
+				continue
+			}
+			// put back, a new session opens
+			world.net.setPolicyRules(testAclAttachRule())
+			ctx, conn, done = world.connect(t)
+			if args, err = world.local.openSession(ctx, conn, world.desktop.sidecarId, world.agent.run.Id(), world.sign); err != nil {
+				t.Fatalf("the rule put back: %v", err)
+			}
+			args.Link.Close()
+			<-done
+		}
+	}
 }
 
 // Even after the caller proves its key and sends a valid origin,

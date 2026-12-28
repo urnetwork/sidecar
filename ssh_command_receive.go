@@ -16,6 +16,23 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// A command on a link that holds the management class, whose client named
+// no other user: the same caller as agent, under the rule that user has
+// now, held from here on. What let the link in gives a command nothing.
+func (self *sshDeviceGrant) command(ctx context.Context) (*sshDeviceGrant, error) {
+	login := *self
+	if login.login == "" {
+		login.login, login.identity = "agent", nil
+		if err := login.verifyFollowed(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSshCommandRefused, err)
+		}
+		if !bytes.Equal(login.identity, self.identity) {
+			return nil, sshCommandRefusal("the caller's identity changed")
+		}
+	}
+	return &login, nil
+}
+
 // Name what a refused command lacked, for this device's own log. Its
 // caller learns only that it was refused.
 func sshCommandRefusal(why string) error {
@@ -159,9 +176,10 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 	if err != nil {
 		return refuse("its signed purpose does not hold")
 	}
-	login := *grant
-	if login.login == "" {
-		login.login = "agent"
+	login, err := grant.command(ctx)
+	if err != nil {
+		request.Reply(false, nil)
+		return err
 	}
 	if login.login == "root" && link.header.Origin.Kind != HarnessOriginPerson || scope.Operation == "shell" && link.header.Origin.Kind != HarnessOriginPerson {
 		return refuse("only a person opens a shell or signs in as root")
@@ -169,7 +187,7 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 	action, err := login.commandAction(scope.Key, link.header.Origin)
 	registry, ok := self.target.openRuns.(*harnessStoreOpenRuns)
 	current := func() bool {
-		return ctx.Err() == nil && self.commands.ready(login.login, scope.Operation) && self.checkFlow(ctx, link.conn, &login) == nil
+		return ctx.Err() == nil && self.commands.ready(login.login, scope.Operation) && self.checkFlow(ctx, link.conn, login) == nil
 	}
 	if err != nil || !ok || registry == nil {
 		return refuse("no registry of the openings here")
@@ -212,12 +230,12 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 		if !sshCommandLimit(self.target.settings, op.timeout) {
 			return refuse("its time limit is outside the settings")
 		}
-		if err := self.commandReach(ctx, &login, op); err != nil {
+		if err := self.commandReach(ctx, login, op); err != nil {
 			request.Reply(false, nil)
 			return err
 		}
 		authority := current
-		current = func() bool { return authority() && self.commandReach(ctx, &login, op) == nil }
+		current = func() bool { return authority() && self.commandReach(ctx, login, op) == nil }
 	}
 	if !matches() || !current() {
 		return refuse("the command is not the signed one")
@@ -232,12 +250,12 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 		return refuse("its key was used before, or could not be claimed")
 	}
 	opened := self.clock.Now().UnixMilli()
-	if err := self.receipt(&login, action, opened, 0, link); err != nil {
+	if err := self.receipt(login, action, opened, 0, link); err != nil {
 		request.Reply(false, nil)
 		return fmt.Errorf("%w: its receipt: %w", ErrSshCommandRefused, err)
 	}
 	defer func() {
-		result = errors.Join(result, self.receipt(&login, action, opened, max(opened, self.clock.Now().UnixMilli()), link))
+		result = errors.Join(result, self.receipt(login, action, opened, max(opened, self.clock.Now().UnixMilli()), link))
 	}()
 	if publish() != nil || !current() {
 		return refuse("its opening could not be published")

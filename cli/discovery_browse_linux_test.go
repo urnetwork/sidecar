@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -61,10 +61,9 @@ type linuxMdnsBrowseConfigGkm struct {
 }
 
 var (
-	_ sidecar.GkmClient                   = (*linuxMdnsBrowseConfigGkm)(nil)
-	_ sidecar.GkmConfigJoiner             = (*linuxMdnsBrowseConfigGkm)(nil)
-	_ sidecar.GkmGroupDrafter             = (*linuxMdnsBrowseConfigGkm)(nil)
-	_ interface{ KeyDeliveryOnly() bool } = (*linuxMdnsBrowseConfigGkm)(nil)
+	_ sidecar.GkmClient       = (*linuxMdnsBrowseConfigGkm)(nil)
+	_ sidecar.GkmConfigJoiner = (*linuxMdnsBrowseConfigGkm)(nil)
+	_ sidecar.GkmGroupDrafter = (*linuxMdnsBrowseConfigGkm)(nil)
 )
 
 func (client *linuxMdnsBrowseConfigGkm) RepoKey(ctx context.Context, repo sidecar.Id, generation uint64) (*sidecar.EvsRepoKey, error) {

@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -21,10 +22,7 @@ func storageOvertakenTestIndex(t *testing.T, writer *evsTestWriter, clients ...*
 	t.Helper()
 	indexPath := indexFileModePrefix + "i1/b/20340/w/aa/" + strings.Repeat("aa", 16) + "/0"
 	writer.server.know(indexPath)
-	storageSameIdAdmitFormat2(writer)
 	for i, client := range clients {
-		client.SetFormat2Source(func() bool { return true })
-		client.EnableFormat2Reader()
 		plans := 0
 		client.SetWritePlanHook(func(ctx context.Context, plan *EvsWritePlan) error {
 			writer.world.stateLock.Lock()
@@ -94,7 +92,7 @@ func TestStorageMigrateReplayOutlastsTheDestinationsIndex(t *testing.T) {
 			test.destination.server.know(besidePath)
 			storageOvertakenTestRace(t, test.destination, other, paths...)
 			result, err := storageMigrateReplay(t.Context(), args)
-			if err != nil || *result != (StorageMergeResult{Written: 1}) {
+			if err != nil || !reflect.DeepEqual(*result, StorageMergeResult{Written: 1}) {
 				t.Errorf("%s: the replay: %+v, %v", label, result, err)
 				continue
 			}
@@ -131,7 +129,7 @@ func TestStorageMigrateWritesBelowDirectoriesOthersMake(t *testing.T) {
 		others := []string{"trip/theirs.txt", "trip/day/theirs.txt"}
 		storageOvertakenTestRace(t, destination, destination.otherWriter(t, "phone"), others...)
 		result, err := storageMergeGeneral(t.Context(), args)
-		if err != nil || *result != (StorageMergeResult{Written: 1}) {
+		if err != nil || !reflect.DeepEqual(*result, StorageMergeResult{Written: 1}) {
 			t.Errorf("%s: %+v, %v", kind, result, err)
 			continue
 		}
@@ -154,7 +152,7 @@ func TestStorageMigrateWritesNeverGoOverWhatOthersMakeMeanwhile(t *testing.T) {
 		test.destination.server.know(besidePath)
 		storageOvertakenTestRace(t, test.destination, test.destination.otherWriter(t, "phone"), "trip/theirs.txt", filePath)
 		result, err := storageMigrateReplay(t.Context(), args)
-		if keepBoth && (err != nil || *result != (StorageMergeResult{Beside: 1})) || !keepBoth && !errors.Is(err, ErrStorageMergeConflict) {
+		if keepBoth && (err != nil || !reflect.DeepEqual(*result, StorageMergeResult{Beside: 1})) || !keepBoth && !errors.Is(err, ErrStorageMergeConflict) {
 			t.Errorf("keep both %t: %+v, %v", keepBoth, result, err)
 			continue
 		}
@@ -195,7 +193,7 @@ func TestStorageMigrateLfsObjectOutlastsOtherWriters(t *testing.T) {
 		storageOvertakenTestRefuse(test.destination, 2*(client.settings.LfsPruneRerunCount+1))
 		result := &StorageMergeResult{}
 		err := storageMergeLfsObject(t.Context(), test.args, EvsLfsPath(oid), result)
-		if want := map[bool]StorageMergeResult{false: {Written: 1}, true: {Kept: 1}}[held]; err != nil || *result != want {
+		if want := map[bool]StorageMergeResult{false: {Written: 1}, true: {Kept: 1}}[held]; err != nil || !reflect.DeepEqual(*result, want) {
 			t.Errorf("held %t: %+v, %v", held, result, err)
 			continue
 		}
@@ -223,7 +221,7 @@ func TestListenersMergeExtensionOutlastsOtherDevices(t *testing.T) {
 			Version: fork, SourceVersion: version, DestinationVersion: fork,
 		}},
 	})
-	if err != nil || *result != (StorageMergeResult{Written: 1}) {
+	if err != nil || !reflect.DeepEqual(*result, StorageMergeResult{Written: 1}) {
 		t.Fatalf("the merge: %+v, %v", result, err)
 	}
 	storageSameIdRequire(t, test.destination, path, string(mine))

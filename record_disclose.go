@@ -335,7 +335,7 @@ func recordDisclosureBodyAllowed(auth RecordAuthView, entry *RecordReadEntry, re
 	if !recordFileBodyAllowed(auth, entry, record) {
 		return false
 	}
-	if entry.Body == nil || entry.State.KeyGone() {
+	if entry.Body == nil || entry.State.TextGone() {
 		return true
 	}
 	return (entry.Kind() != RecordKindSessionEntry || recordSessionOriginalAllowed(entry.Body)) && record.redactionAllows(entry.Kind(), entry.Body)
@@ -487,7 +487,7 @@ func recordDisclosurePlanOf(logId Id, profile RecordDisclosureProfile, choices [
 	for _, choice := range choices {
 		item := &RecordDisclosureItem{
 			EntryId: choice.entry.EntryId, Kind: choice.entry.Kind(), TimeMillis: choice.entry.Header.Header.GetTimeMillis(),
-			Opened: choice.opened, Erased: choice.entry.State.KeyGone(),
+			Opened: choice.opened, Erased: choice.entry.State.TextGone(),
 		}
 		if choice.opened {
 			item.Fields = recordDisclosureFields(choice.entry.Kind(), choice.entry.Body)
@@ -773,8 +773,8 @@ func (self *RecordDisclosure) Open(ctx context.Context, args *RecordOpenArgs) (*
 			return nil, fmt.Errorf("%w: private or unreadable record body", ErrRecordDisclosureArgs)
 		}
 		opening := &protocol.Opening{Header: bytes.Clone(entry.SignedBytes)}
-		item := &RecordDisclosureItem{EntryId: entry.EntryId, Kind: entry.Kind(), TimeMillis: entry.Header.Header.GetTimeMillis(), Erased: entry.State.KeyGone()}
-		if entry.Body != nil && !entry.State.KeyGone() {
+		item := &RecordDisclosureItem{EntryId: entry.EntryId, Kind: entry.Kind(), TimeMillis: entry.Header.Header.GetTimeMillis(), Erased: entry.State.TextGone()}
+		if entry.Body != nil && !entry.State.TextGone() {
 			opening.Salt = bytes.Clone(entry.Salt)
 			opening.Body = bytes.Clone(entry.CommittedBody())
 			opening.Version = recordOpeningVersion(entry.Version)

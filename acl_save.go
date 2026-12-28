@@ -14,11 +14,12 @@
 //	compile   CompileAcl and CompileAclLocal over the head the save makes and the writer's state, and the rows'
 //	          limits (AclRowsCheckLimits, the 4 MiB of ProjectionRows)
 //	test      AclPolicyTestRun: a failing test blocks the head, and the head in force stays (D-ACL-9)
-//	preview   each repo's readers added and removed, each repo that cannot seat a reader (§8.12, AclUnseated), each
-//	          new or changed resolve row with the member's role and devices, each ssh rule whose check keeps everybody
-//	          out of an enclave, and the rules added and removed
+//	preview   each repo's readers added and removed, each new or changed resolve row with the member's role and
+//	          devices, each ssh rule whose check keeps everybody out of an enclave, and the rules added and removed
 //	sign      AclSave, only from a person's confirmation (D-CORE-13), and only while the writer's head still holds the
 //	          policy and tables the preview was made on. A native confirmation binds the exact ref version and chain.
+//	who       an Owner's, an Admin's or a Network admin's config writer (§7.5's roles table; CheckAclPolicyWriter), asked
+//	          before a plan and again at the save; an IT admin's runs the tests and reads the change audit
 //
 // A rollback is a save of an older source: a new head at the next config_version, never a lower one (I-16). The change
 // audit is the config repo's signed head history, which AclLog lists from the verified log (QD-555).
@@ -30,6 +31,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -96,8 +98,6 @@ type AclSaveInput struct {
 	ResolveNetworkLabel func(text string) (Id, bool)
 	// The network's verified Team scopes for validation. A nil lookup refuses every scoped host.
 	ResolveScope func(label string) (AclScope, bool)
-	// The leaves of the data repos the writer holds trees for, for the unseated preview; nil takes the seating rule.
-	LeavesByRepo map[Id][]Id
 	// Where new ids come from; nil is crypto/rand.
 	Random io.Reader
 	// The time the tests and the preview judge at.
@@ -120,10 +120,23 @@ type AclSavePlan struct {
 	Local    *AclLocalPolicy
 	Tests    *AclPolicyTestReport
 	Preview  *AclSavePreview
+	// What this save leaves out of the current head, its signers or pushers not ones who may change it, or suspended; the
+	// preview reads the head without it, as the save does (config_records_in_force.go).
+	LeftOut []*ConfigLeftOutRecord
+	// What others may change and pushed, and no base has published yet: this save publishes it too, and the preview
+	// shows its effects with the save's own.
+	Pending []*ConfigLeftOutRecord
 	// The host can verify the current ref but has no config writer on which to commit this preview.
 	PreviewOnly bool
-	// The ServiceSettings the save files with the document, signed as it is saved: a Team's own role's, whose record and
-	// rules stand in one head (config_team_role_admin.go); nil leaves the head's.
+	// Who gains and who loses what: the first of them, how many there are, and what to think of twice (AddAclSaveEffects).
+	Effects     []*AclPolicyEffect
+	EffectCount int
+	Warnings    []*AclPolicyWarning
+	// What a save that changes the network's roles does to its devices' addresses (acl_save_address_moves.go); nil for one
+	// that changes none.
+	AddressMoves *TeamAddressMoves
+	// The ServiceSettings the save files with the document, signed as it is saved: the head's with address moves turned
+	// on, where the save does that; nil leaves the head's.
 	settings *protocol.ServiceSettings
 	// SHA-256 over the base's ACL files, the planned policy and resolve rows, and the effective changes shown.
 	Digest [sha256.Size]byte
@@ -133,8 +146,6 @@ type AclSavePlan struct {
 type AclSavePreview struct {
 	// Each repo whose readers change, by repo.
 	Readers []AclSaveReaderChange
-	// Each data repo that cannot seat a reader (§8.12).
-	Unseated []AclUnseatedRepo
 	// Each ssh rule that lets nobody into the enclaves it names (DESIGN-COMPUTE §12.5).
 	EnclaveChecks []AclEnclaveCheck
 	// Each new or changed resolve row and every signed scope binding the policy uses.
@@ -142,6 +153,8 @@ type AclSavePreview struct {
 	// The rules and requests rules added and removed, by id.
 	RulesAdded   []Id
 	RulesRemoved []Id
+	// What a changed programs.share does to the programs already shared (ProgramsShareChange), "" for none.
+	ProgramsShare string
 }
 
 // One repo's readers before and after.
@@ -458,6 +471,17 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 	if err != nil {
 		return nil, err
 	}
+	if previousSource, err := input.Head.ReadFile(ConfigHeadPolicyPath); err != nil {
+		return nil, err
+	} else if previousSource != nil {
+		previous, err := ParseAclPolicy(previousSource)
+		if err != nil {
+			return nil, err
+		}
+		if len(aclRolesLeftWithRights(input.State, previous, policy)) != 0 {
+			return nil, &AclValidationError{Refusals: []AclValidationRefusal{{Rule: "roles", Reason: "a role that is taken out still gives its people rights: take those first"}}}
+		}
+	}
 
 	previousTags, previousGroups := &protocol.ConfigAtomTable{}, &protocol.ConfigAtomTable{}
 	previousRules, previousResolve := &protocol.ConfigRuleTable{}, &protocol.ConfigResolution{}
@@ -507,6 +531,18 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 	}
 	if head, err = head.WithFile(ConfigHeadTlsPath, nil); err != nil {
 		return nil, err
+	}
+
+	if !head.HasFile(ConfigHeadSocketKeyPath) {
+		// a network from before the first head held K_sock gets it with this save (AclSave), so a document that names
+		// an application's socket compiles here as it will there
+		socketKey, err := MarshalSocketKeyFile(NewSocketKeyFile())
+		if err != nil {
+			return nil, err
+		}
+		if head, err = head.WithFile(ConfigHeadSocketKeyPath, socketKey); err != nil {
+			return nil, err
+		}
 	}
 
 	compileRows := ConfigCompileRowsOf(input.State)
@@ -615,15 +651,17 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 	// preview confirmable. Freshly drawn rule ids have no prior meaning and are shown as counts.
 	effects, err := json.Marshal(struct {
 		Readers     []AclSaveReaderChange
-		Unseated    []AclUnseatedRepo
 		Resolutions []AclSaveResolution
 		Added       int
 		Removed     int
+		// absent from a save that changes no programs.share, whose digest stays as it was
+		ProgramsShare string `json:",omitempty"`
 		// absent with none, as in a preview of before
 		EnclaveChecks []AclEnclaveCheck `json:",omitempty"`
 	}{
-		Readers: preview.Readers, Unseated: preview.Unseated, Resolutions: preview.Resolutions,
-		Added: len(preview.RulesAdded), Removed: len(preview.RulesRemoved), EnclaveChecks: preview.EnclaveChecks,
+		Readers: preview.Readers, Resolutions: preview.Resolutions,
+		Added: len(preview.RulesAdded), Removed: len(preview.RulesRemoved), ProgramsShare: preview.ProgramsShare,
+		EnclaveChecks: preview.EnclaveChecks,
 	})
 	if err != nil {
 		return [sha256.Size]byte{}, err
@@ -632,8 +670,8 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 	return [sha256.Size]byte(hash.Sum(nil)), nil
 }
 
-// The preview: readers before and after each repo, unseatable repos, ssh rules that open no enclave, resolve rows new or
-// changed, rules added and removed.
+// The preview: readers before and after each repo, ssh rules that open no enclave, resolve rows new or
+// changed, rules added and removed, and what a changed programs.share does.
 func aclSavePreview(input *AclSaveInput, policy *AclPolicy, rows *protocol.AclRows, previousResolve *protocol.ConfigResolution, resolve *protocol.ConfigResolution) (*AclSavePreview, error) {
 	preview := &AclSavePreview{}
 	before, err := input.State.Acl()
@@ -644,6 +682,7 @@ func aclSavePreview(input *AclSaveInput, policy *AclPolicy, rows *protocol.AclRo
 	if err != nil {
 		return nil, err
 	}
+	preview.ProgramsShare = ProgramsShareChange(ProgramsShareOfRows(before.ComputeRows()), ProgramsShareOfRows(rows.GetComputeRows()))
 	repoIds := map[Id]bool{}
 	for _, repos := range [][]*protocol.AclRepo{before.Rows().GetRepos(), rows.GetRepos()} {
 		for _, repo := range repos {
@@ -669,7 +708,6 @@ func aclSavePreview(input *AclSaveInput, policy *AclPolicy, rows *protocol.AclRo
 			preview.Readers = append(preview.Readers, change)
 		}
 	}
-	preview.Unseated = AclUnseated(after, input.LeavesByRepo, input.Now)
 	preview.EnclaveChecks = after.enclaveChecks(policy)
 
 	previousMembers := map[string]Id{}
@@ -757,8 +795,11 @@ func aclSavePreview(input *AclSaveInput, policy *AclPolicy, rows *protocol.AclRo
 }
 
 // Hands a planned head to the writer, which saves it and publishes its base: refused while a test fails, so the head
-// in force stays (D-ACL-9), and while the writer's head no longer holds what the plan stood on (ErrAclSaveStale).
-// Answers the base's pin.
+// in force stays (D-ACL-9), on a device whose member does not change the policy (CheckAclPolicyWriter), and while the
+// writer's head no longer holds what the plan stood on (ErrAclSaveStale). A rule that names somebody who joined since the
+// last fold takes them from this save on, as the preview showed: the save folds the log where a member or a role
+// changed, or it would leave them out until the next fold, which ur daemon's own writer never makes. Answers the base's
+// pin.
 func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bridge.AuthPin, error) {
 	if writer == nil || plan == nil || plan.PreviewOnly {
 		return nil, ErrAclSaveUnconfirmed
@@ -768,13 +809,19 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 	}
 	// the base the plan stood on, which a plan that changes nothing leaves in force
 	var standing *bridge.AuthPin
-	pin, err := writer.publish(ctx, false, func(head *ConfigHead) (*ConfigHead, error) {
+	pin, err := writer.publishRequest(ctx, &configWriterRequest{members: true, expected: plan.ref, edit: func(head *ConfigHead) (*ConfigHead, error) {
 		state := writer.args.Client.State()
 		if state == nil || !proto.Equal(plan.basePin, state.Pin()) {
 			return nil, fmt.Errorf("%w: the signed network state changed", ErrAclSaveStale)
 		}
+		if err := CheckAclPolicyWriter(state, writer.args.SidecarId); err != nil {
+			return nil, err
+		}
 		if state.base != nil {
 			standing = &bridge.AuthPin{Version: state.base.n, Chain: bytes.Clone(state.base.chain[:])}
+		}
+		if err := plan.checkSettingsSigner(state, writer.args.SidecarId); err != nil {
+			return nil, err
 		}
 		for _, path := range aclSaveBasePaths {
 			if !head.sameFile(plan.BaseHead, path) {
@@ -785,6 +832,13 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 		for _, path := range aclSaveHeadPaths {
 			var err error
 			if next, err = next.withFileOf(path, plan.Head); err != nil {
+				return nil, err
+			}
+		}
+		if !next.HasFile(ConfigHeadSocketKeyPath) {
+			// the K_sock the plan compiled under; one the network has is the writer's to change (socket_key_rotate.go)
+			var err error
+			if next, err = next.withFileOf(ConfigHeadSocketKeyPath, plan.Head); err != nil {
 				return nil, err
 			}
 		}
@@ -799,7 +853,7 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 			return next.WithFile(ConfigHeadServiceSettingsPath, signed)
 		}
 		return next, nil
-	}, plan.ref)
+	}})
 	if errors.Is(err, ErrConfigWriterNothing) && standing != nil {
 		// the network holds this document already, as a save made again after its answer was lost finds its own
 		return standing, nil
@@ -819,6 +873,13 @@ type AclLogEntry struct {
 	TimeMs int64
 	// The config writer that signed the base.
 	SignerSidecarId Id
+	// The records of heads pushed since the entry before that this device's writer left out, their signers not ones who
+	// may sign them (config_records_in_force.go); nil for none, and on every other device. Sidecar.AclLog's alone.
+	LeftOut []*ConfigLeftOutRecord
+	// The statements this device could judge by the base's rows alone, where they don't agree with the log it replayed
+	// (config_records_evidence.go); nil for none, and on every device that followed the log past them. Sidecar.AclLog's
+	// alone.
+	Decided []*ConfigBaseDecided
 }
 
 // The heads the state's log keeps the bases of, oldest first: the change audit over the log's retained window.
@@ -856,7 +917,8 @@ func (self *ConfigClient) aclPolicyWriter() *ConfigWriter {
 	return self.ConfirmedWriter()
 }
 
-// This network's config writer, its verified state and its current head: what a save plans on.
+// This network's config writer, its verified state and its current head: what a save plans on, on a device whose member
+// may save the policy (CheckAclPolicyWriter).
 func (self *Sidecar) aclSaveContext(ctx context.Context, allowPreviewOnly bool) (*ConfigWriter, *ConfigState, *ConfigHeadTip, error) {
 	authority, ok := self.authority().(*ConfigAuthority)
 	if !ok {
@@ -881,8 +943,8 @@ func (self *Sidecar) aclSaveContext(ctx context.Context, allowPreviewOnly bool) 
 	if state == nil {
 		return nil, nil, nil, ErrAgentPlanNoState
 	}
-	if err := CheckConfigHeadWriter(state, sidecarId); err != nil {
-		return nil, nil, nil, fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, err)
+	if err := CheckAclPolicyWriter(state, sidecarId); err != nil {
+		return nil, nil, nil, err
 	}
 	var tip *ConfigHeadTip
 	var err error
@@ -911,7 +973,18 @@ func (self *Sidecar) aclSaveContext(ctx context.Context, allowPreviewOnly bool) 
 		(tip.Version == base.GetConfigVersion() && !bytes.Equal(tip.Chain[:], base.GetConfigHeadSha256())) {
 		return nil, nil, nil, ErrConfigHeadMismatch
 	}
-	return writer, state, tip, nil
+	// what the save starts from (ConfigWriter.plan), so a preview reads what is in force, and what others may change
+	pushes, ok := heads.(configHeadPushReader)
+	if provider, provides := client.args.Heads.(ConfirmedAclConfigRefProvider); !ok && provides {
+		pushes = provider.ConfirmedAclConfigRef()
+	}
+	inForce, err := newConfigHeadsInForce(ctx, client.args.Heads, pushes, state, sidecarId, tip.Head, tip.Version, configHeadRecordsRefused)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	stands := *tip
+	stands.Head, stands.published, stands.leftOut, stands.pending = inForce.head, inForce.published, inForce.leftOut, inForce.pending
+	return writer, state, &stands, nil
 }
 
 // A save's plan on this device's config writer, for `ur acl push`'s preview. Reading only; any origin may ask.
@@ -936,12 +1009,24 @@ func (self *Sidecar) aclPlanAtRef(ctx context.Context, source []byte, subjects *
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := self.planAddressMoves(ctx, plan, state, tip); err != nil {
+		return nil, nil, err
+	}
+	plan.standsAt(writer, tip)
+	return writer, plan, nil
+}
+
+// Holds the plan, its digest with it, to the exact main-ref position tip and the records a save there leaves out, saved by
+// writer, nil for a preview alone.
+func (self *AclSavePlan) standsAt(writer *ConfigWriter, tip *ConfigHeadTip) {
 	encoded := binary.BigEndian.AppendUint64([]byte("urnetwork-sidecar-v1/acl-save-exact-head\x00"), tip.Version)
 	encoded = append(encoded, tip.Chain[:]...)
-	encoded = append(encoded, plan.Digest[:]...)
-	plan.Digest = sha256.Sum256(encoded)
-	plan.PreviewOnly, plan.ref = writer == nil, tip
-	return writer, plan, nil
+	encoded = append(encoded, self.Digest[:]...)
+	for _, record := range tip.leftOut {
+		encoded = append(append(encoded, record.Record...), record.SignerId.Bytes()...)
+	}
+	self.Digest = sha256.Sum256(encoded)
+	self.PreviewOnly, self.ref, self.LeftOut, self.Pending = writer == nil, tip, tip.leftOut, tip.pending
 }
 
 // Saves a policy as the person confirmed its preview (D-CORE-13): never from MCP, a hook or an unconfirmed call, and
@@ -955,23 +1040,53 @@ func (self *Sidecar) SaveAclPolicyWithSubjects(ctx context.Context, source []byt
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	return self.saveOverNewEntries(ctx, func() (*bridge.AuthPin, error) {
+	return self.aclSaveAsked(ctx, HarnessSaveAccessRules, func() (*ConfigWriter, *AclSavePlan, error) {
 		writer, plan, err := self.aclPlanAtRef(ctx, source, subjects, false)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if plan.Digest != digest {
-			return nil, fmt.Errorf("%w: the config ref or its policy changed. Run the ACL preview again", ErrAclSaveUnconfirmed)
+			return nil, nil, fmt.Errorf("%w: the config ref or its policy changed. Run the ACL preview again", ErrAclSaveUnconfirmed)
 		}
-		return AclSave(ctx, writer, plan)
+		return writer, plan, nil
 	})
 }
 
-// Makes a save a person confirmed. save plans at the newest verified state, holds its plan to what they confirmed and
-// saves it. The log may take an entry between that plan and its base, another device's statement say, and the plan is
-// refused then with nothing saved (ErrAclSaveStale). The person has nothing new to look at, so save is made again over
-// the entry, as often as the writer plans one base again under a moved tip (PublishAttemptCount). They are asked again
-// only where the config head moved or save finds that what they confirmed changed (§7's native ACL confirmation).
+// Saves what plan answers, which refuses one that isn't what the person confirmed. In a browser the person's presence
+// key confirms the plan and its document over the exact head it takes the place of, right before the save (owner decision 1165),
+// since whoever runs the page could change the rules otherwise; save is what the page says beside that prompt. An app's
+// own confirmation stands before the save. Where the log takes an entry before the base, plan answers again and the person
+// isn't asked again (saveOverNewEntries).
+func (self *Sidecar) aclSaveAsked(ctx context.Context, save HarnessSave, plan func() (*ConfigWriter, *AclSavePlan, error)) (*bridge.AuthPin, error) {
+	writer, planned, err := plan()
+	if err != nil {
+		return nil, err
+	}
+	asked, err := self.confirmAclSave(ctx, save, planned)
+	if err != nil {
+		return nil, err
+	}
+	// the network can have gone on while the person was asked, and a new name can mean somebody else by now
+	confirmed, again := planned.Digest, asked
+	return self.saveOverNewEntries(ctx, func() (*bridge.AuthPin, error) {
+		if again {
+			if writer, planned, err = plan(); err != nil {
+				return nil, err
+			}
+			if asked && planned.Digest != confirmed {
+				return nil, ErrAclSaveUnconfirmed
+			}
+		}
+		again = true
+		return AclSave(ctx, writer, planned)
+	})
+}
+
+// Makes a save a person confirmed. save holds its plan to what they confirmed and saves it. The log may take an entry
+// between that plan and its base, another device's statement say, and the plan is refused then with nothing saved
+// (ErrAclSaveStale). The person has nothing new to look at, so save is made again over the entry, planned at the newest
+// verified state, as often as the writer plans one base again under a moved tip (PublishAttemptCount). They are asked
+// again only where the config head moved or save finds that what they confirmed changed (§7's native ACL confirmation).
 func (self *Sidecar) saveOverNewEntries(ctx context.Context, save func() (*bridge.AuthPin, error)) (*bridge.AuthPin, error) {
 	attemptCount := 1
 	if authority, ok := self.authority().(*ConfigAuthority); ok {
@@ -986,6 +1101,39 @@ func (self *Sidecar) saveOverNewEntries(ctx context.Context, save func() (*bridg
 			return pin, err
 		}
 	}
+}
+
+// Asks for the person's presence key where a browser runs this, and answers whether it was asked.
+func (self *Sidecar) confirmAclSave(ctx context.Context, save HarnessSave, plan *AclSavePlan) (asked bool, err error) {
+	if plan == nil || plan.ref == nil {
+		return false, ErrAclSaveUnconfirmed
+	}
+	document, err := plan.Head.ReadFile(ConfigHeadPolicyPath)
+	if err != nil {
+		return false, err
+	}
+	return self.confirmAclDocument(ctx, save, document, plan.ref, plan.Digest, func() []*ApprovalLine {
+		return aclPolicyFacts(plan.BaseHead.File(ConfigHeadPolicyPath), document, plan.Preview.changedResolutions(), func(facts *harnessSaveFacts) {
+			plan.AddressMoves.facts(facts, self.deviceNames())
+		})
+	})
+}
+
+// Asks whether document takes its place at tip, by the presence key: ErrSidecarActPresence for every answer but the
+// person's yes. digest is the plan's, which says whom each name of the document stands for, and facts makes the lines of what
+// changes.
+func (self *Sidecar) confirmAclDocument(ctx context.Context, save HarnessSave, document []byte, tip *ConfigHeadTip, digest [sha256.Size]byte,
+	facts func() []*ApprovalLine) (asked bool, err error) {
+	content := binary.BigEndian.AppendUint64(nil, tip.Version)
+	content = append(append(content, tip.Chain[:]...), digest[:]...)
+	saving := &harnessSaving{save: save, content: append(content, document...)}
+	gate, err := self.openHarnessSave(saving)
+	if err != nil || !gate.waits(nil) {
+		return false, err
+	}
+	saving.facts = facts()
+	// the policy is the network's, which every question names, and in no vault
+	return true, gate.confirm(ctx, Id{})
 }
 
 // The document's tests over this device's last verified state, as `ur acl test` runs them with no network: a config
@@ -1056,7 +1204,31 @@ func (self *Sidecar) AclLog() ([]AclLogEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return AclLog(state), nil
+	entries := AclLog(state)
+	if authority, ok := self.authority().(*ConfigAuthority); ok {
+		for _, record := range authority.client.recordsLeftOut(0) {
+			// the base that first named the head that left it out or one past it, unless the log may no longer keep it
+			i, named := slices.BinarySearchFunc(entries, record.LeftOutVersion, func(entry AclLogEntry, configVersion uint64) int {
+				return cmp.Compare(entry.ConfigVersion, configVersion)
+			})
+			if named || 0 < i && i < len(entries) {
+				entries[i].LeftOut = append(entries[i].LeftOut, record)
+			}
+		}
+		for _, decided := range authority.client.BaseDecided() {
+			// the base's own entry, or the one before it that first named the same head
+			i, named := slices.BinarySearchFunc(entries, decided.BaseN, func(entry AclLogEntry, n uint64) int {
+				return cmp.Compare(entry.N, n)
+			})
+			if !named && 0 < i {
+				i -= 1
+			}
+			if i < len(entries) {
+				entries[i].Decided = append(entries[i].Decided, decided)
+			}
+		}
+	}
+	return entries, nil
 }
 
 // A document's tests over a head's tables and a state, either of which may be nil: a name the head does not hold takes

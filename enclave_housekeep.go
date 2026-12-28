@@ -15,6 +15,8 @@ type enclaveHousekeepKey struct{}
 type enclaveHousekeepProof struct {
 	live  func() bool
 	claim func(EnclaveLifecycleTarget, bool) bool
+	// Set once the whole directory was read, to how many enclaves it holds.
+	count *int
 	// Gives back the claim of a start that surely started nothing. Nil keeps it.
 	release func(EnclaveLifecycleTarget)
 	// Told after a whole directory read which settings name this device as
@@ -63,7 +65,7 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var ids, running []Id
+	var ids, admitted []Id
 	kept := []*EnclaveKept{}
 	seen := map[Id]bool{}
 	if err := self.Store.walk(ctx, func(file *EnclaveSettingsFile) error {
@@ -75,12 +77,15 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 		if file.Keeper != nil && *file.Keeper == device {
 			kept = append(kept, &EnclaveKept{EnclaveId: file.EnclaveId, Name: file.Name})
 		}
-		if _, _, err := enclaveKeeperTarget(file, self.Store.settings); err == nil {
-			running = append(running, file.EnclaveId)
+		if _, _, err := enclaveAdmittedTarget(file, self.Store.settings); err == nil {
+			admitted = append(admitted, file.EnclaveId)
 		}
 		return nil
 	}); err != nil {
 		return err
+	}
+	if proof.count != nil {
+		*proof.count = len(seen)
 	}
 	if proof.keeps != nil {
 		proof.keeps(kept)
@@ -94,7 +99,7 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 	}{
 		// what a cut off launch left, for every enclave (enclave_provision_recover.go)
 		{ids: ids, run: self.finish},
-		{ids: running, run: func(ctx context.Context, id Id) error {
+		{ids: admitted, run: func(ctx context.Context, id Id) error {
 			_, err := self.Keeper.Housekeep(ctx, id)
 			return err
 		}},
@@ -119,6 +124,26 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 			return ErrSidecarGateDenied
 		}
 		if err := self.revokeRemoved(ctx, ids); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// Saves that a room runs whose start was cut off (EnclaveKeeper.finishStart), for the running ones among cards that the
+// settings don't show as running yet. A phone's app has no daemon's pass and calls it with its person's own list. The
+// list itself only reads, so nothing that an agent asks for saves anything. The first error; each is tried all the same.
+func (self *Sidecar) FinishEnclaveStarts(ctx context.Context, cards []*EnclaveSummary) error {
+	var first error
+	for _, card := range cards {
+		if card == nil || !card.unsaved || card.State != "running" {
+			continue
+		}
+		lifecycle, err := self.EnclaveLifecycle()
+		if err == nil {
+			_, err = lifecycle.Keeper.finishStart(ctx, card.EnclaveId)
+		}
+		if err != nil && first == nil {
 			first = err
 		}
 	}

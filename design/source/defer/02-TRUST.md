@@ -12,8 +12,8 @@ Stage: Later
 Stage: Later
 - **Deferred:** A release log, named in §2.19's Later row and nowhere else in DESIGN.md. It has no requirement, D- item, task or FS row.
 - **Why:** DESIGN.md gives no reason beyond the Later row.
-- **Launch instead:** A release is promoted: both holders of the offline two-person Ed25519 key sign its `SHA256SUMS`, and `install.sh` checks that signature before it installs (§4.10; owner decision 264).
-- **Lost:** A public record of every promoted release. A signed release offered to one host and to no one else leaves no trace that others can find.
+- **Launch instead:** Each release's `SHA256SUMS` is signed by the two keys that sign the apps' releases, a person confirming it, and `install.sh` checks the first signature before it installs (§4.10; owner decision 1149).
+- **Lost:** A public record of every signed release that nobody can change afterwards. A signed release offered to one host and to no one else leaves no trace that others can find.
 - **Dark in code:** Nothing is built.
 - **Held:** Nothing: no task or track waits on it.
 - **To bring back:** A design for the log and for who checks it, then a step in the promotion that §4.10 describes.
@@ -30,9 +30,9 @@ Stage: Later
 
 ### trust-external-audit: An external security review and audit
 Stage: Later, unless the owner reinstates it
-- **Deferred:** An independent review or audit of the cryptography: the in-house MLS subset whose audit owner decision 43 planned, which is Later with MLS itself (owner decision 610), the key ladder, the storage format and path tokens, and the zero-knowledge mail proofs (owner decisions 99 and 119; Q-TEST-3, Q-TRUST-8, Q-KEYS-1).
+- **Deferred:** An independent review or audit of the cryptography: the key deliveries, the key ladder, the storage format and path tokens, and the zero-knowledge mail proofs (owner decisions 99 and 119; Q-TEST-3, Q-TRUST-8, Q-KEYS-1).
 - **Why:** The owner's words (owner decision 99): "No review at the moment, just get it working."
-- **Launch instead:** The mlswg vectors and differential tests (owner decision 43), fuzzing (owner decision 101), and the outbound-mail gate as owner decision 99 restates it: sound by design analysis, working, fast enough and interop-tested. Product copy may say "end-to-end encrypted" with §2.18's unaudited-cryptography disclosure on the security page, no audit gating it (owner decision 119).
+- **Launch instead:** Known-answer tests of X-Wing, HPKE and ML-DSA against their drafts' vectors, a second implementation of the ladder in `mlsinterop/`, fuzzing (owner decision 101), and the outbound-mail gate as owner decision 99 restates it: sound by design analysis, working, fast enough and interop-tested. Product copy may say "end-to-end encrypted" with §2.18's unaudited-cryptography disclosure on the security page, no audit gating it (owner decision 119).
 - **Lost:** Independent assurance. §2.18's risk row rates unaudited novel cryptography Medium likelihood and Critical impact, and the security page discloses it.
 - **Dark in code:** Nothing: an audit is not code.
 - **Held:** Nothing: no task or track waits on it.

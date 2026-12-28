@@ -60,10 +60,11 @@ func TestDirectoryCardsErasureSetCountsOnceItsAdminHasGone(t *testing.T) {
 	}
 	commit := func(kind indexPushKind, version uint64) {
 		t.Helper()
-		files, head, err := store.fileVersions(ctx, refId, []string{indexErasureSetPath(false)})
+		listing, err := store.fileVersions(ctx, refId, []string{indexErasureSetPath(false)})
 		if err != nil {
 			t.Fatal(err)
 		}
+		files, head := listing.files, listing.head
 		file := &indexPushFile{path: indexErasureSetPath(false), plaintext: testSmallFile(t, &protocol.IndexErasureSet{
 			Erasures: []*protocol.IndexErasure{{
 				ErasureId: evsTestId("erasure").Bytes(), EraserSidecarId: writer.world.signer.sidecarId.Bytes(), Epoch: 1,

@@ -145,15 +145,13 @@ func TestLocalEnginesShareOneStoreAndRunMaintenance(t *testing.T) {
 	}
 }
 
-// A held store whose settings turn its purge on rereads what observe mode kept, from its next open.
-func TestLocalEvsRunsTheTurnOnPassOnceItsPurgeIsOn(t *testing.T) {
+// Each open of a held store looks over its repos once for replaced versions a run before it did not reach.
+func TestLocalEvsLooksOverItsReposAtItsOpen(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	fake := sidecartest.NewFakeHost(t.Context(), clock, sidecartest.NewFaultQueue(), nil, nil)
 	sidecartest.RegisterEvsTwins(fake.Redis)
 	host := fake.ServiceHost()
-	settings := sidecar.DefaultStorageGatesSettings()
-	settings.Format2Purge = sidecar.Format2On
-	host.Gates = sidecar.NewStorageGates(testId("network"), settings)
+	host.Gates = sidecar.NewStorageGates(testId("network"), nil)
 	var err error
 	host.Budget, err = NewLocalWriteOrder(clock, nil)
 	if err != nil {
@@ -299,48 +297,6 @@ func TestLocalEvsWakesFromALongSleepWithNoCountToLose(t *testing.T) {
 		if request.Name == EvsNightlyCloseTaskName {
 			t.Errorf("a held store asked for %s", request.OnceKey)
 		}
-	}
-}
-
-// The person who holds a store turns its purge on while it is open, and the pass that deletes what observing kept runs
-// at once, not at the store's next open.
-func TestLocalEvsRunsTheTurnOnPassAsItsPurgeTurnsOn(t *testing.T) {
-	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
-	fake := sidecartest.NewFakeHost(t.Context(), clock, sidecartest.NewFaultQueue(), nil, nil)
-	sidecartest.RegisterEvsTwins(fake.Redis)
-	host := fake.ServiceHost()
-	gates := sidecar.NewStorageGates(testId("network"), nil)
-	host.Gates = gates
-	var err error
-	host.Budget, err = NewLocalWriteOrder(clock, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	evs, err := NewLocalEvs(t.Context(), host, nil, localTestEvsDeps(host))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer evs.Close()
-	if _, err := fake.Tasks.RunDue(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if count := fake.Tasks.RunCount(EvsSweepTaskName); count != 0 {
-		t.Fatalf("a store that observes ran %d turn-on passes", count)
-	}
-	if gates.SetFormat2(sidecar.StorageFormat2{On: true}) {
-		t.Fatal("format 2 alone turned the purge on")
-	}
-	if !gates.SetFormat2(sidecar.StorageFormat2{On: true, Purge: true}) {
-		t.Fatal("the purge did not turn on")
-	}
-	if err := evs.PurgeTurnedOn(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fake.Tasks.RunDue(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if fake.Tasks.RunCount(EvsSweepTaskName) == 0 {
-		t.Fatal("the turn-on pass did not run")
 	}
 }
 
@@ -576,16 +532,14 @@ func (self *localTestTaskErrors) Register(name string, function sidecar.TaskFunc
 	})
 }
 
-// A store that purges opens before its clock check has measured, as every store does. Its pass over what observing kept
+// A store that purges opens before its clock check has measured, as every store does. Its pass over its repos
 // waits for the check and runs once it is sure, and no run of it fails.
 func TestLocalEvsTurnOnPassWaitsForAnUnsureClock(t *testing.T) {
 	fixture := newPushFixture(t, nil)
 	host := installFixtureLocalWriteOrder(t, fixture)
 	fixture.engine.Close()
 	fixture.writeRepo(fixture.fullRepo(protocol.EvsRepoState_EVS_REPO_ACTIVE, sidecar.EvsRepoFormat2))
-	gates := sidecar.DefaultStorageGatesSettings()
-	gates.Format2Purge = sidecar.Format2On
-	host.Gates = sidecar.NewStorageGates(fixture.check.networkId, gates)
+	host.Gates = sidecar.NewStorageGates(fixture.check.networkId, nil)
 	tasks := sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
 	watched := &localTestTaskErrors{Tasks: tasks, name: EvsSweepTaskName}
 	host.Tasks = watched
@@ -627,9 +581,7 @@ func TestLocalEvsPassesAgainAfterARestartInsideTheReadersAllowance(t *testing.T)
 	host := installFixtureLocalWriteOrder(t, fixture.pushFixture)
 	fixture.engine.Close()
 	fixture.writeRepo(fixture.fullRepo(protocol.EvsRepoState_EVS_REPO_ACTIVE, sidecar.EvsRepoFormat2))
-	gates := sidecar.DefaultStorageGatesSettings()
-	gates.Format2Purge = sidecar.Format2On
-	host.Gates = sidecar.NewStorageGates(fixture.check.networkId, gates)
+	host.Gates = sidecar.NewStorageGates(fixture.check.networkId, nil)
 	settings := LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
 	x := checkTestPath("x")
 	s1, s2 := fixture.recomputeSegment("s1", 300), fixture.recomputeSegment("s2", 300)
@@ -817,5 +769,32 @@ func TestLocalClientReuploadsWhenTheHolderLosesItsReceiptKeys(t *testing.T) {
 	}
 	if err := CheckUploadReceipt(source.deps.Uploads.Keys, prior, world.repoId, signer, now); !errors.Is(err, ErrUploadReceiptInvalid) {
 		t.Fatalf("the hosted keyring returned %v for the local receipt", err)
+	}
+}
+
+// A device's own store takes writes from its first moment and after a turn of the clock, though its jobs delete nothing
+// until that is over (DESIGN.md 11.13.1, QD-1550).
+func TestAHeldStoreTakesPushesWhileItsJobsMayNotDelete(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	fixture.host.ClockCheck.SetUnknown()
+	refused := fixture.plan()
+	fixture.create(refused, "refused")
+	requireRefusal(t, fixture.push(refused), http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+
+	host := fixture.host.ServiceHost()
+	host.RequestClockCheck = sidecartest.NewFakeClockCheck(nil)
+	held, err := NewEvsEngine(fixture.ctx, host, fixture.settings, fixture.engine.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	fixture.engine = held
+	for i, label := range []string{"a", "b"} {
+		plan := fixture.plan()
+		fixture.create(plan, label)
+		fixture.requireCommitted(fixture.push(plan), uint64(i+1))
+	}
+	if held.host.ClockCheck.Sure() {
+		t.Fatal("the deleting jobs' clock is sure")
 	}
 }

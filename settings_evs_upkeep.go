@@ -23,6 +23,13 @@ type EvsMirrorSettings struct {
 	ReadRangeByteCount int64
 	// The missing objects the state names, the rest only counted. 256. Positive.
 	MissingNameCount int
+	// How long the mirror leaves a segment a version names, and evs did not serve, before it asks for it again. 24 h.
+	// Positive.
+	CitedAskInterval time.Duration
+	// How long after its window, by evs's clock, a drop evs no longer lists is taken as done: evs lists one 30 d after
+	// it ends, one cancelled or refused for the repo's life, and every other until it ends. evs is then asked whether
+	// its content is gone. 30 days. Positive.
+	DropUnlistedAge time.Duration
 }
 
 // §11.13's 1 h and 7 days, and the request bounds evs holds a read to.
@@ -34,6 +41,8 @@ func DefaultEvsMirrorSettings() *EvsMirrorSettings {
 		ReadRangeCount:     EvsReadMaxRangeCount,
 		ReadRangeByteCount: EvsReadMaxRangeByteCount,
 		MissingNameCount:   256,
+		CitedAskInterval:   24 * time.Hour,
+		DropUnlistedAge:    30 * 24 * time.Hour,
 	}
 }
 

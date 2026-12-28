@@ -916,7 +916,7 @@ func TestExportUnchangedByReplayerOptions(t *testing.T) {
 		return dir, evsTestLooseOids(t, filepath.Join(dir, "objects"))
 	}
 	exportDir, allExportOids := exportOnce()
-	exported := &evsGitObjectWriter{dir: exportDir}
+	exported := &evsGitObjectWriter{files: &evsGitDirectoryFiles{dir: exportDir}, dir: exportDir}
 	// what main reaches, which a replay of main writes; export's notes (refs/notes/ur) are export's alone
 	exportOids := []EvsGitOid{}
 	for _, line := range strings.Split(strings.TrimSpace(evsTestGit(t, exportDir, "rev-list", "--objects", "refs/heads/main")), "\n") {
@@ -981,14 +981,14 @@ func TestExportUnchangedByReplayerOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	evsTestReplay(t, repo, lazy.Objects(), &evsGitReplayOptions{resume: map[Id]*EvsGitReplayState{}, deferBlob: lazy.promisorTable().record}, EvsMainRefName, 0)
+	evsTestReplay(t, repo, lazy.Objects(), &evsGitReplayOptions{resume: map[Id]*EvsGitReplayState{}, deferBlob: lazy.promises.record}, EvsMainRefName, 0)
 	for _, oid := range exportOids {
 		wantKind, wantContent := exportObject(oid)
 		if wantKind == evsGitBlobKind {
 			if lazy.Objects().Local(oid) || !lazy.Objects().Promised(oid) {
 				t.Fatalf("blob %x held %v, promised %v", oid[:], lazy.Objects().Local(oid), lazy.Objects().Promised(oid))
 			}
-			locator, err := lazy.promisorTable().read(oid)
+			locator, err := lazy.promises.read(oid)
 			if err != nil || locator == nil || locator.Version == 0 || locator.Size != uint64(len(wantContent)) {
 				t.Fatalf("blob %x's locator %+v, %v", oid[:], locator, err)
 			}
@@ -1058,13 +1058,27 @@ func TestEvsExportBeginsAgainAfterAnImport(t *testing.T) {
 		}
 		return pathContents
 	}
+	evsTestExportOverAnImport(t, func(repo *EvsRepo) ([]*EvsExportedRef, map[string]string, error) {
+		dir := filepath.Join(t.TempDir(), "export.git")
+		result, err := repo.Export(t.Context(), &EvsExportArgs{Dir: dir, RefNames: [][]byte{EvsMainRefName}})
+		if err != nil {
+			return nil, nil, err
+		}
+		return result.Refs, files(dir), nil
+	})
+}
+
+// Has a device export main while an import takes it back, at an early and at a late push, and another device export it
+// with no import. Both must come to the same refs, and to the same files, by their names.
+func evsTestExportOverAnImport(t *testing.T, export func(repo *EvsRepo) ([]*EvsExportedRef, map[string]string, error)) {
+	t.Helper()
 	for _, late := range []bool{false, true} {
 		writer := newEvsTestWriter(t)
 		world := writer.world
 		if _, err := writer.write(t, "a.txt", []byte("in the export")); err != nil {
 			t.Fatal(err)
 		}
-		export := world.snapshot()
+		exported := world.snapshot()
 		version, chain := world.head()
 		for _, content := range []string{"after the export", "after it again"} {
 			if _, err := writer.write(t, "a.txt", []byte(content)); err != nil {
@@ -1094,14 +1108,13 @@ func TestEvsExportBeginsAgainAfterAnImport(t *testing.T) {
 			// a late one still has the last push from the old store, and the next read is the first of the store in use
 			if restoredAt == 0 && fellAt != 0 && !(late && falls) {
 				restoredAt = pushCount
-				world.restore(export)
+				world.restore(exported)
 				client.forgetRefHead(world.repoId, world.refId, version)
 			}
 		}
-		args := &EvsExportArgs{Dir: filepath.Join(t.TempDir(), "export.git"), RefNames: [][]byte{EvsMainRefName}}
-		result, err := exporter.repo.Export(t.Context(), args)
-		if err != nil || len(result.Refs) != 1 || result.Refs[0].Versions != version {
-			t.Fatalf("late %t: exported %+v %v", late, result, err)
+		refs, got, err := export(exporter.repo)
+		if err != nil || len(refs) != 1 || refs[0].Versions != version {
+			t.Fatalf("late %t: exported %+v %v", late, refs, err)
 		}
 		if fellAt == 0 || restoredAt == 0 {
 			t.Errorf("late %t: the pin fell at push %d, the store came back at %d", late, fellAt, restoredAt)
@@ -1109,12 +1122,12 @@ func TestEvsExportBeginsAgainAfterAnImport(t *testing.T) {
 		if alarms := exporter.test.alarms(); len(alarms) != 0 {
 			t.Errorf("late %t: alarms %v", late, alarms)
 		}
-		alone := &EvsExportArgs{Dir: filepath.Join(t.TempDir(), "alone.git"), RefNames: args.RefNames}
-		if _, err := writer.otherDevice(t, "exporter alone").repo.Export(t.Context(), alone); err != nil {
+		alone, want, err := export(writer.otherDevice(t, "exporter alone").repo)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := files(args.Dir), files(alone.Dir); !maps.Equal(got, want) {
-			t.Errorf("late %t: %d files, not the %d an export alone writes", late, len(got), len(want))
+		if refs[0].Tip != alone[0].Tip || !maps.Equal(got, want) {
+			t.Errorf("late %t: at %s with %d files, not at %s with the %d an export alone writes", late, refs[0].Tip, len(got), alone[0].Tip, len(want))
 		}
 	}
 }

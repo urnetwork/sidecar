@@ -6,7 +6,7 @@
 // and the composition's head reader reads at the start's own state, from the follower's first read. The world's config
 // repo is in memory and no evs serves it, so a head over evs, and a session served past its first read, are not here.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -408,7 +408,7 @@ func TestDaemonWithholdsEveryBaseWithEitherHookUnset(t *testing.T) {
 	}
 }
 
-// With no config key a full follower withholds base one. The network identity already has a KeyDelivery
+// With no config key a full follower withholds base one. The network identity already has a key
 // client for the rows-only join, and it cannot seal on that state.
 func TestDaemonReadsBaseOneAtTheStartsState(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
@@ -426,8 +426,8 @@ func TestDaemonReadsBaseOneAtTheStartsState(t *testing.T) {
 		t.Fatalf("the follower at base 1's read: standing %t, at %v", read.standing, read.verified)
 	}
 	clients := testUrClientsOf(running)
-	if clients == nil || clients.builtGroup() == nil || !clients.builtGroup().KeyDeliveryOnly() {
-		t.Fatal("the joining member device has no KeyDelivery client")
+	if clients == nil || clients.builtGroup() == nil {
+		t.Fatal("the joining member device has no key client")
 	}
 	identity := running.Identity()
 	for {
@@ -488,8 +488,8 @@ func TestDaemonKeyClientPassesOnWhatAMergeAndAnInboxAsk(t *testing.T) {
 	}
 }
 
-// Member devices, ephemeral devices and tagged agents all use the stock KeyDelivery client.
-func TestDaemonChoosesEachKeyClientFromItsRow(t *testing.T) {
+// Member devices, ephemeral devices and tagged agents each build one group client, and their key client is the daemon's.
+func TestDaemonBuildsOneKeyClientForEachKindOfDevice(t *testing.T) {
 	world := newTestUrFollowWorld(t, 3)
 	kinds := []testUrAdmission{testUrMemberDevice, testUrEphemeral, testUrTagged}
 	for i, network := range world.networks {
@@ -507,10 +507,56 @@ func TestDaemonChoosesEachKeyClientFromItsRow(t *testing.T) {
 		if again, _ := clients.groupClient(); again != group {
 			t.Fatalf("network %d built two group clients", i)
 		}
-		if !group.KeyDeliveryOnly() || !gkm.(*urNetworkGkm).KeyDeliveryOnly() {
-			t.Fatalf("network %d selected an epoch-based key client", i)
+		if keys, ok := gkm.(*urNetworkGkm); !ok || keys.clients != clients {
+			t.Fatalf("network %d's key client is %T, not the daemon's over its group client", i, gkm)
 		}
+	}
+}
 
+// A device removed past a hold (decision 1247) loses its standing with the daemon's key client too, which is given the state
+// without it at the position that it holds already. A second time the same state changes nothing.
+func TestDaemonKeyClientHearsOfARemovalPastAHold(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	_, device := network.ConsentedMember("leaver")
+	running := world.host(network, nil)
+	world.standing(running, network)
+	clients := testUrClientsOf(running)
+	if _, err := clients.groupClient(); err != nil {
+		t.Fatal(err)
+	}
+	client := running.ConfigFollower().Client()
+	follow := func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(world.ctx, urTestTimeout)
+		defer cancel()
+		if err := client.CatchUp(ctx); !errors.Is(err, sidecar.ErrConfigUpgradeRequired) {
+			t.Fatalf("a follow of a log whose policy has a later version's word: %v", err)
+		}
+	}
+	world.headPolicy.Store(&testUrHeadPolicy{after: client.State().Base().GetConfigVersion(),
+		source: []byte(`{"grants": [{"src": ["autogroup:member"], "dst": ["*"], "allow": ["a-later-action"]}]}`)})
+	network.SaveHead(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+		return head.WithFile(sidecar.ConfigHeadBridgeBlockPath, network.Sign(network.Owner(), bridge.SignedType_SIGNED_BRIDGE_BLOCK, &bridge.BridgeBlock{
+			Ipv4Prefix: &bridge.BridgeIpv4Prefix{Address: 100<<24 | 83<<16, Length: 16},
+		}))
+	})
+	follow()
+	held := clients.gkm.newestState()
+	if held.SidecarRow(device.SidecarId).GetRevokedAt() != 0 {
+		t.Fatal("the device is removed before anybody removed it")
+	}
+
+	network.MustLand(network.Sign(network.Owner(), bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		network.Revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, 0)))
+	follow()
+	after := clients.gkm.newestState()
+	if after.Pin().GetVersion() != held.Pin().GetVersion() || after.SidecarRow(device.SidecarId).GetRevokedAt() == 0 {
+		t.Fatalf("the daemon's key client holds the state at %d, the device removed there: %t",
+			after.Pin().GetVersion(), after.SidecarRow(device.SidecarId).GetRevokedAt() != 0)
+	}
+	if sidecar.GkmAuthNewer(after, after) || sidecar.GkmAuthNewer(held, after) || !sidecar.GkmAuthNewer(after, held) || !sidecar.GkmAuthNewer(held, nil) {
+		t.Fatal("the state without the device is no newer one")
 	}
 }
 
@@ -536,7 +582,7 @@ func TestDaemonKeyClientsAnswersAreItsGroupClients(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args, err := running.GkmGroupClientArgs(api, nil)
+	args, err := running.GkmGroupClientArgs(api)
 	if err != nil {
 		t.Fatal(err)
 	}

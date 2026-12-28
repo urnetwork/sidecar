@@ -65,3 +65,27 @@ func TestEnclaveEgressDirectChecksPolicyAtEffect(t *testing.T) {
 		}
 	}
 }
+
+// An indexer's daemon never takes direct or auto, so nobody is offered them for one, and no older decision brings direct:
+// the settings file would say so while the enclave stays closed.
+func TestEnclaveEgressDirectRefusesAnIndexer(t *testing.T) {
+	id, guest := NewEnclaveId(), NewId()
+	file := &EnclaveSettingsFile{Version: 1, EnclaveId: id, Role: "indexer", Egress: "auto"}
+	for _, mode := range []EnclaveEgressMode{EnclaveEgressDirect, EnclaveEgressNone, EnclaveEgressAuto, EnclaveEgressExits} {
+		review := &EnclaveEgressReview{Target: EnclaveLifecycleTarget{EnclaveId: id, SidecarId: guest, Incarnation: 1}, Role: file.Role, Mode: mode}
+		if err := review.policy(nil, file, &EnclaveEgressObservation{}); (mode == EnclaveEgressDirect || mode == EnclaveEgressAuto) != errors.Is(err, ErrEnclaveEgressRefused) {
+			t.Error("a review of", mode, err)
+		}
+	}
+	world := &testEnclaveEgressWorld{file: file}
+	egress := newTestEnclaveEgress(t, world)
+	request := &EnclaveEgressDirectRequest{EnclaveId: id, IncarnationId: guest, Incarnation: 1}
+	if err := egress.Direct(t.Context(), request); !errors.Is(err, ErrEnclaveEgressRefused) || len(world.actions) != 0 {
+		t.Fatal("asked for", err)
+	}
+	key := sha256.Sum256([]byte("synthetic gate effect"))
+	effect := &enclaveEgressDirectEffect{egress: egress, enclaveId: id, deviceId: guest}
+	if _, err := effect.Run(t.Context(), key[:]); !errors.Is(err, ErrSidecarEffectNotDone) || world.version != 0 || file.Egress != "auto" {
+		t.Fatal("an older decision", err, world.version)
+	}
+}

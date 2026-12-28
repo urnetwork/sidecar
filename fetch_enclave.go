@@ -84,18 +84,19 @@ func RegisterWebFetchEnclaveTools(spec *HarnessToolSpec) *HarnessToolSpec {
 }
 
 // How call's fetch of rawUrl by view's run stands (the file header's rule row), a counted fetch taken from the turn
-// where take is set: FetchListingEnclave for an enclave's run without the private mark, else FetchRunUrls' rule.
-func (self *WebFetchTool) listing(call *HarnessCall, view FetchRunView, rawUrl string, take bool) FetchListing {
+// where take is set, with what gives it back: FetchListingEnclave for an enclave's run without the private mark, else
+// FetchRunUrls' rule.
+func (self *WebFetchTool) listing(call *HarnessCall, view FetchRunView, rawUrl string, take bool) (FetchListing, func()) {
 	if call.scheduledFetchReview(rawUrl) {
-		return FetchListingOutward
+		return FetchListingOutward, func() {}
 	}
 	if self.enclaveRead(call) {
-		return FetchListingEnclave
+		return FetchListingEnclave, func() {}
 	}
 	if take {
 		return self.runUrls.Take(view, rawUrl)
 	}
-	return self.runUrls.Decide(view, rawUrl)
+	return self.runUrls.Decide(view, rawUrl), func() {}
 }
 
 // Whether call fetches at R under §22.5's In enclaves row: in the enclave profile, on an enclave's daemon, by a run
@@ -177,12 +178,23 @@ func (self *Sidecar) webFetchEnclave() bool {
 // on an enclave's daemon, the mode its incarnation applies, route's egress aside; elsewhere route's, the policy's auto
 // or exits through the Sidecar's egress (the file header's egress row).
 func (self *Sidecar) fetchSessionOpener(route *ComputeRoutePolicy) FetchSessionOpener {
+	return self.fetchOpenerBy(route, (*fetchEnclaveComponent).open)
+}
+
+// fetchSessionOpener for a request whose server must see an exit's address: refused as egress_unavailable on an enclave
+// whose mode is direct, where it would see the person's own computer's.
+func (self *Sidecar) fetchExitOpener(route *ComputeRoutePolicy) FetchSessionOpener {
+	return self.fetchOpenerBy(route, (*fetchEnclaveComponent).openExit)
+}
+
+// An opener that opens a fetch session through the enclave fetch component with the given open and route.
+func (self *Sidecar) fetchOpenerBy(route *ComputeRoutePolicy, open func(component *fetchEnclaveComponent, ctx context.Context, route *ComputeRoutePolicy) (FetchSession, error)) FetchSessionOpener {
 	return func(ctx context.Context) (FetchSession, error) {
 		component, err := sidecarComputeComponent[fetchEnclaveComponent](self, fetchEnclaveComponentName)
 		if err != nil {
 			return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "no way out on this device")
 		}
-		return component.open(ctx, route)
+		return open(component, ctx, route)
 	}
 }
 
@@ -282,6 +294,23 @@ func (self *fetchEnclaveComponent) open(ctx context.Context, route *ComputeRoute
 	if err != nil {
 		return nil, err
 	}
+	return self.openBy(ctx, route, enclaveRoute)
+}
+
+// open, but never by the direct route (Sidecar.fetchExitOpener).
+func (self *fetchEnclaveComponent) openExit(ctx context.Context, route *ComputeRoutePolicy) (FetchSession, error) {
+	enclaveRoute, err := self.enclaveRoute()
+	if err != nil {
+		return nil, err
+	}
+	if enclaveRoute != nil && enclaveRoute.Mode == WebFetchEnclaveModeDirect {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "this enclave's way out is direct, and the request leaves by an exit or not at all")
+	}
+	return self.openBy(ctx, route, enclaveRoute)
+}
+
+// A session by enclaveRoute, read once for one open, or by route where it is nil.
+func (self *fetchEnclaveComponent) openBy(ctx context.Context, route *ComputeRoutePolicy, enclaveRoute *WebFetchEnclaveRoute) (FetchSession, error) {
 	if enclaveRoute == nil {
 		if self.outside != nil {
 			return self.outside(ctx)
@@ -307,9 +336,9 @@ func (self *fetchEnclaveComponent) open(ctx context.Context, route *ComputeRoute
 	if err != nil {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "no egress on this enclave")
 	}
-	args := &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto}
+	args := &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto, Keep: deviceCallKeep(ctx)}
 	if enclaveRoute.Mode == WebFetchEnclaveModeExits {
-		args = &SidecarEgressSessionArgs{Egress: AclComputeEgressExits, Exit: enclaveRoute.Exit}
+		args.Egress, args.Exit = AclComputeEgressExits, enclaveRoute.Exit
 	}
 	session, err := egress.Session(ctx, args)
 	if err != nil {

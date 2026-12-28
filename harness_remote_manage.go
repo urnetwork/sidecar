@@ -34,10 +34,18 @@ func harnessDeviceManagement(link HarnessAttachLink) bool {
 	return ok && harnessSponsorPerson(d) && d.grant.enclave == nil && d.grant.login == "" && d.grant.requested == nil
 }
 
+// Require a person's own grant to a computer of theirs for its public names: a device, or their agents' enclave, whose
+// daemon names its container's ports alone (tls_publish_container.go).
+func harnessNamesManagement(link HarnessAttachLink) bool {
+	d, ok := link.(*sshDeviceLink)
+	return ok && harnessSponsorPerson(d) && d.grant.login == "" && d.grant.requested == nil
+}
+
 // Preserve only the opaque id and the activity state to list or wait on
-// another member's agent. Even sorting by a private name could reveal it.
+// another member's agent, and what its device tells this caller of their own
+// work. Even sorting by a private name could reveal it.
 func harnessRequestedAgent(row HarnessManageAgent) HarnessManageAgent {
-	return HarnessManageAgent{Id: row.Id, Status: row.Status}
+	return HarnessManageAgent{Id: row.Id, Status: row.Status, Guest: row.Guest}
 }
 
 // Neither the agent's model, its program nor its session or name is

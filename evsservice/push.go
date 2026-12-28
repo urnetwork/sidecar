@@ -521,9 +521,8 @@ func (self *pushAttempt) afterCommitted(outcome *pushOutcome) *pushOutcome {
 }
 
 // 5 (b-h) over what step 4 read, with the rules other tasks own: a format-2 construct first, after 5a, as
-// plan-EVS1-format-unsupported reads it. At a format-2 instance a part or seal carrying format 2, whose format-2
-// checks are EVS2-M10-06's, takes 5c's gate answer: 409 VERSIONING outside the gate, recorded for a seal, and 503
-// inside it, refusing nothing, so nothing commits unchecked.
+// plan-EVS1-format-unsupported reads it. At a format-2 instance a part or seal whose format-2 checks are not supplied
+// answers 503, refusing nothing, so nothing commits unchecked.
 func (self *pushAttempt) check() *EvsCheckRefusal {
 	if self.reseed != nil {
 		return self.checkReseed()
@@ -532,17 +531,10 @@ func (self *pushAttempt) check() *EvsCheckRefusal {
 		if !self.engine.format2Instance() {
 			return self.formatRefusal
 		}
-		if !self.engine.format2.Admits(self.networkId) {
-			return newEvsCheckRefusal(EvsCheckReasonFormat2Gate, "a format-2 part or seal from a network outside the format2 gate")
-		}
 		return newEvsCheckRefusal(EvsCheckReasonUnchecked, "format 2's part and seal checks are not supplied")
 	}
 	if self.payloadRefusal != nil {
-		// a DROP whose lists or window its payload checks refused: the gate first, as for any format-2 push, then the
-		// refusal, recorded by the refuse row
-		if !self.engine.format2.Admits(self.networkId) {
-			return newEvsCheckRefusal(EvsCheckReasonFormat2Gate, "a DROP from a network outside the format2 gate")
-		}
+		// a DROP whose lists or window its payload checks refused, recorded by the refuse row
 		return self.payloadRefusal
 	}
 	if refusal := checkMigrationState(self.reads.view.Repo); refusal != nil {
@@ -555,6 +547,10 @@ func (self *pushAttempt) check() *EvsCheckRefusal {
 		// §11.8's seal row: 5g again for the parts against the head the seal commits on, which the joined payload's
 		// newest reads carry (push_seal.go)
 		refusal = CheckPaths(self.reads.view)
+	}
+	if refusal == nil && self.part == nil {
+		// a version that came back without its content is no base to cite (reseed_absent.go)
+		refusal = self.checkCitesHeld(self.reads.view)
 	}
 	if refusal == nil && self.reads.view.Fences != nil {
 		// past the fence, before steps 6 and 7: a schedule holds a push here while a DROP commits

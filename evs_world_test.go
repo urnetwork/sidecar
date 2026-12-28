@@ -165,7 +165,8 @@ type evsTestChange struct {
 	segment bool
 	// that segment stands among the push's new objects, as a writer lists what it uploaded, so a mirror asks for it
 	introduced bool
-	// a directory whose delta names these children, which the same push creates
+	// a directory whose delta names these children, which the same push creates. "name/" is a directory's row, any other a
+	// file's
 	children []string
 	// format 2: changes the file's entry version before it is signed, which then builds as a format-2 push
 	format2 func(entry *protocol.EvsEntryVersion)
@@ -186,8 +187,6 @@ type evsTestWorld struct {
 	config     *evsTestConfig
 	gkm        *evsTestReadGkm
 	generation uint64
-	// whether reader's clients read format 2, as a listeners repo's versionless files need (§26.6)
-	format2Reader bool
 
 	stateLock sync.Mutex
 	commits   []*evsTestCommit
@@ -199,8 +198,12 @@ type evsTestWorld struct {
 	omitVersion    uint64
 	serveVersion   map[string]uint64
 	missingObjects bool
+	// serve no push's record, as for one evs evacuated
+	noRecords bool
 	// the versions whose push record a read is not served
 	missingRecords map[uint64]bool
+	// a path is answered with its entry alone, its chain's ranges only to a request that names them, as evs serves them
+	entriesAlone bool
 	// format 2, as evs serves versionless content: a path here answers a version that is no longer its newest
 	// `collected` and that version's segments missing; a staged id is served only beside a path whose served version
 	// names it; and beforeRead sees each read request before it is served, with no lock held
@@ -223,6 +226,10 @@ type evsTestWorld struct {
 	reseeding    bool
 	logPageCount int
 	reads        int
+	// by an entry version's bytes: one a drop took, which every record serves as zeros of the same length (elides)
+	elidedEntries map[string]bool
+	// every push's record is one that a move or a restore carried in
+	carried bool
 	// a git-mode world's ref mode, its tree as git would hash it, and the next push's sealed metadata
 	mode         protocol.EvsRefMode
 	gitState     map[string]EvsGitOid
@@ -780,6 +787,10 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 			table := &protocol.EvsNameTable{}
 			parent := self.tokensAt(change.path, current).Last()
 			for _, child := range change.children {
+				kind := protocol.EvsEntryKind_EVS_ENTRY_FILE
+				if name, ok := strings.CutSuffix(child, "/"); ok {
+					child, kind = name, protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY
+				}
 				childPath := child
 				if change.path != "" {
 					childPath = change.path + "/" + child
@@ -789,7 +800,7 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 				if err != nil {
 					self.t.Fatal(err)
 				}
-				row := &protocol.EvsName{Token: childToken.Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: sealed}
+				row := &protocol.EvsName{Token: childToken.Bytes(), Kind: uint32(kind), SealedName: sealed}
 				table.Names = append(table.Names, row)
 				p.rows = append(p.rows, evsTestStoredRow(row, current))
 			}
@@ -1256,7 +1267,9 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 				return
 			}
 			frames = append(frames, &protocol.EvsReadFrame{Path: reply})
-			locators = append(locators, pathLocators...)
+			if !self.entriesAlone {
+				locators = append(locators, pathLocators...)
+			}
 			for _, locator := range pathLocators {
 				if locator.GetStaged() {
 					namedStaged[string(locator.GetId())] = true
@@ -1264,7 +1277,7 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 			}
 		}
 		for _, readPush := range read.GetPushes() {
-			if record, ok := self.pushRecordWithLock(readPush.GetPushId(), readPush.GetVersion(), readPush.GetPart()); ok {
+			if record, ok := self.pushRecordWithLock(readPush.GetPushId(), readPush.GetVersion(), readPush.GetPart()); ok && !self.noRecords {
 				// a record past 1 MiB spans frames, each the next slice at its own offset
 				for at := 0; at == 0 || at < len(record); at += 1024 * 1024 {
 					frames = append(frames, &protocol.EvsReadFrame{Object: &protocol.EvsReadObject{
@@ -1362,9 +1375,6 @@ func (self *evsTestWorld) reader(t *testing.T, readerId Id) *evsTestClient {
 	test.client.args.Config = func() GkmAuthView { return self.config }
 	identity := &SidecarIdentity{NetworkId: testNetworkId, SidecarId: readerId, ClientId: evsTestId("reader client")}
 	test.client.args.Identity = func() *SidecarIdentity { return identity }
-	if self.format2Reader {
-		test.client.EnableFormat2Reader()
-	}
 	return test
 }
 
@@ -1379,8 +1389,8 @@ func (self *evsTestClient) eventsOf(kind SidecarEventKind) []SidecarEvent {
 	return events
 }
 
-// The push record the world serves for a push: its statement and payload as items, or for a part of a push in parts
-// that part's record, its statement and the part as items.
+// The push record the world serves for a push: its statement and payload as items, or of a push in parts its seal
+// record, the statement and an item per part, and for a part that part's record, its statement and the part as items.
 func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part uint32) ([]byte, bool) {
 	if version == 0 || uint64(len(self.commits)) < version || self.missingRecords[version] {
 		return nil, false
@@ -1395,6 +1405,24 @@ func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part
 		SignerSidecarId: Id(commit.parsed.Push.GetSignerSidecarId()), TimeMs: commit.parsed.Push.GetTimeMs(),
 		Body: evsJoinItems([][]byte{commit.statement, evsTestZeroed(self.t, commit.parsed, commit.built.Payload, self.zeroed[version])}),
 	}
+	if self.carried {
+		record.Type = protocol.EvsBatchRecordType_EVS_BATCH_RESEED
+	}
+	if part == 0 && 0 < len(commit.built.Parts) {
+		places := []*EvsSealPart{}
+		for i, partBytes := range commit.built.Parts {
+			checked, err := EvsCheckPart(commit.parsed, partBytes)
+			if err != nil {
+				return nil, false
+			}
+			places = append(places, &EvsSealPart{
+				Place: &protocol.EvsPlace{Minute: uint32(i + 1)}, ChangesRoot: checked.Root,
+				FirstTokenPath: checked.FirstTokenPath(), Changeless: !checked.HoldsChanges(),
+			})
+		}
+		record.Type = protocol.EvsBatchRecordType_EVS_BATCH_SEAL
+		record.Body = EvsSealRecordBody(commit.statement, places)
+	}
 	if part != 0 {
 		if len(commit.built.Parts) < int(part) {
 			return nil, false
@@ -1402,7 +1430,37 @@ func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part
 		record.Type = protocol.EvsBatchRecordType_EVS_BATCH_PART
 		record.Body = EvsPartRecordBody(commit.statement, commit.built.Parts[part-1], nil, version)
 	}
+	for entry := range self.elidedEntries {
+		if at := bytes.Index(record.Body, []byte(entry)); 0 <= at {
+			clear(record.Body[at : at+len(entry)])
+		}
+	}
 	return record.encode(), true
+}
+
+// Has evs withhold the entry versions of path's versions below through, as it does once a drop that lists them ran, or
+// serve them all again where through is 0.
+func (self *evsTestWorld) elides(t *testing.T, path string, through uint64) {
+	t.Helper()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.elidedEntries == nil {
+		self.elidedEntries = map[string]bool{}
+	}
+	count := 0
+	for version, held := range self.paths[path].versions {
+		if held.entryBytes == nil {
+			continue
+		}
+		delete(self.elidedEntries, string(held.entryBytes))
+		if version < through {
+			self.elidedEntries[string(held.entryBytes)] = true
+			count += 1
+		}
+	}
+	if (0 < through) != (0 < count) {
+		t.Fatalf("%d entry versions of a path withheld below version %d", count, through)
+	}
 }
 
 // Another ref of the world's repo by its name, made on first use: a world of its own whose pushes are its ref's,

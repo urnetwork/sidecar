@@ -1,7 +1,7 @@
 //go:build linux && ur_enclave
 
 // What the enclave's daemon composes for its role: the filer behind root's control route, and the Harness's server.
-package main
+package cli
 
 import (
 	"context"

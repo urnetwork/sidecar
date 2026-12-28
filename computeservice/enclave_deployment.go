@@ -16,12 +16,56 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// The versions a device can make a room of now under policy: pinned with their payload root, without which no device makes
+// one, and not ended. None out of the policy's force, or without the disclosure every sponsor acknowledges first (§11.7).
+func cathedralRoomVersions(policy *sidecar.ComputePolicy, now time.Time) ([]string, error) {
+	if policy == nil || !policy.Current(now) || policy.Disclosure(McpEnclaveCathedralDisclosureId) == nil {
+		return nil, enclaveUnauthorized("no policy in force carries the provider's pins and disclosure")
+	}
+	pins, err := policy.CathedralPins(nil)
+	if err != nil {
+		return nil, err
+	}
+	versions := []string{}
+	for _, image := range pins.RoomImages {
+		if image != nil && image.PayloadRootSha256 != "" && now.UnixMilli() < image.ExpiresMs {
+			versions = append(versions, image.Version)
+		}
+	}
+	if len(versions) == 0 {
+		return nil, enclaveUnauthorized("the policy pins no current room image")
+	}
+	return versions, nil
+}
+
+// Where the policy in force says Cathedral's rooms are made now, for a block that has the policy alone and no
+// compute_enclaves.yml (ComputeEnclaveInstallation.Policy).
+func cathedralPolicyPlacement(policy func() *sidecar.ComputePolicy, clock sidecar.Clock) func() (*CathedralPlacement, error) {
+	return func() (*CathedralPlacement, error) {
+		current := policy()
+		versions, err := cathedralRoomVersions(current, clock.Now())
+		if err != nil {
+			return nil, err
+		}
+		pins, err := current.CathedralPins(nil)
+		if err != nil {
+			return nil, err
+		}
+		placement := &CathedralPlacement{DedicatedHotel: pins.DedicatedHost, ChipId: pins.AmdChipId, ImageSha256s: map[string]string{}}
+		for _, version := range versions {
+			placement.ImageSha256s[version] = pins.ImageSha256(version)
+		}
+		return placement, nil
+	}
+}
 
 // The file's name in config/<env>/.
 const ComputeEnclaveConfigFileName = "compute_enclaves.yml"

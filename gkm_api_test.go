@@ -6,7 +6,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -330,8 +329,8 @@ func TestGkmApiRequestsCarryOpaqueIdsAndTheTokenInItsHeader(t *testing.T) {
 	ctx := context.Background()
 	commitment := bytes.Repeat([]byte{0xc8}, 32)
 	calls := []func() error{
-		func() error { _, err := api.Epochs(ctx, repoId, groupId, 7); return err },
-		func() error { return api.CommitEpoch(ctx, repoId, groupId, 8, &protocol.GkmEpochRequest{}) },
+		func() error { _, err := api.Generations(ctx, repoId, groupId, 7); return err },
+		func() error { return api.UploadLadder(ctx, repoId, groupId, &protocol.GkmLadderRequest{}) },
 		func() error { return api.ClaimGeneration(ctx, repoId, groupId, 2, &bridge.Signed{}) },
 		func() error {
 			_, err := api.UploadWraps(ctx, repoId, groupId, 2, commitment, &protocol.GkmWrapBatch{})
@@ -349,8 +348,8 @@ func TestGkmApiRequestsCarryOpaqueIdsAndTheTokenInItsHeader(t *testing.T) {
 		}
 	}
 	wantPaths := []string{
-		"/gkm/groups/" + gkmUrlId(groupId) + "/epochs",
-		"/gkm/groups/" + gkmUrlId(groupId) + "/epochs/8",
+		"/gkm/groups/" + gkmUrlId(groupId) + "/gen",
+		"/gkm/groups/" + gkmUrlId(groupId) + "/ladder",
 		"/gkm/groups/" + gkmUrlId(groupId) + "/gen/2",
 		"/gkm/groups/" + gkmUrlId(groupId) + "/wraps/2/c8c8c8c8c8c8c8c8",
 		"/gkm/groups/" + gkmUrlId(groupId) + "/wraps/2",
@@ -383,11 +382,11 @@ func TestGkmApiMapsAnswers(t *testing.T) {
 		switch {
 		case strings.HasSuffix(request.path, "/gen/2"):
 			return http.StatusPreconditionFailed, nil, winner
-		case strings.HasSuffix(request.path, "/epochs/3"):
-			return http.StatusConflict, nil, []byte("the winning epoch")
+		case request.path == "/gkm/groups":
+			return http.StatusConflict, nil, []byte("the form that stands")
 		case strings.HasPrefix(request.path, "/gkm/reader-key/"):
 			return http.StatusNotFound, nil, nil
-		case strings.HasSuffix(request.path, "/ack"):
+		case request.path == "/gkm/reader-key":
 			return http.StatusUnauthorized, nil, nil
 		case unavailableCount < 1:
 			unavailableCount += 1
@@ -405,14 +404,14 @@ func TestGkmApiMapsAnswers(t *testing.T) {
 	if gkmError, ok := GkmErrorOf(err); !ok || gkmError.Status != http.StatusPreconditionFailed || !bytes.Equal(gkmError.Winner, winner) {
 		t.Errorf("a 412: %v", err)
 	}
-	err = api.CommitEpoch(ctx, repoId, groupId, 3, &protocol.GkmEpochRequest{})
-	if gkmError, ok := GkmErrorOf(err); !ok || gkmError.Status != http.StatusConflict || string(gkmError.Winner) != "the winning epoch" {
+	err = api.CreateGroup(ctx, repoId, &protocol.GkmGroupCreateRequest{})
+	if gkmError, ok := GkmErrorOf(err); !ok || gkmError.Status != http.StatusConflict || string(gkmError.Winner) != "the form that stands" {
 		t.Errorf("a 409: %v", err)
 	}
 	if readerKey, err := api.ReaderKey(ctx, NewId()); err != nil || readerKey != nil {
 		t.Errorf("a sidecar with no ReaderKey: %v %v", readerKey, err)
 	}
-	if err := api.Ack(ctx, repoId, groupId, 1); !errors.Is(err, ErrGkmTokenRefused) {
+	if err := api.UploadReaderKey(ctx, &bridge.Signed{}); !errors.Is(err, ErrGkmTokenRefused) {
 		t.Errorf("a 401: %v", err)
 	}
 	// a read's 503 waits its Retry-After on the clock, then goes again
@@ -430,7 +429,7 @@ func TestGkmApiMapsAnswers(t *testing.T) {
 	}
 	// a write's 503 comes back at once
 	unavailableCount = 0
-	if err := api.UploadGroupInfo(ctx, repoId, groupId, &protocol.GkmGroupInfoObject{}); !IsGkmStatus(err, http.StatusServiceUnavailable) {
+	if err := api.ClaimGeneration(ctx, repoId, groupId, 3, &bridge.Signed{}); !IsGkmStatus(err, http.StatusServiceUnavailable) {
 		t.Errorf("a write's 503: %v", err)
 	}
 }
@@ -505,96 +504,42 @@ func TestGkmApiDistinguishesAnInterruptedReplyFromAnInvalidReply(t *testing.T) {
 	}
 }
 
-// QD-747: HEAD welcome/<n> goes under rw with no body and opaque ids, and its status is the whole answer: a 200 is a
-// Welcome that stands and a 404 one that does not; a refusal, or a success of another status, says nothing of the
-// Welcome and is an error.
-func TestGkmApiWelcomeStandsReadsTheHeadsStatus(t *testing.T) {
+// Whether another device has a repo's keys is told only where gkm says one of the two: an empty answer, an older gkm's or none
+// is an error, on which nothing is given up.
+func TestGkmClientSaysWhoHoldsARepoOnlyWhereGkmDoes(t *testing.T) {
 	transport := &gkmTestTransport{}
-	status := http.StatusOK
+	status, reply := http.StatusOK, &protocol.GkmHolderReply{}
 	transport.serve = func(request *gkmTestRequest) (int, http.Header, []byte) {
-		return status, nil, nil
+		body, err := proto.Marshal(reply)
+		if err != nil {
+			t.Error(err)
+		}
+		return status, nil, body
 	}
-	tokens := newGkmTestTokens()
-	api := newGkmTestApi(t, transport, tokens, nil)
-	repoId, groupId := NewId(), NewId()
-	api.SetRepoScopes(append(gkmTestScopes(2, GkmScopeRoleRead), GkmRepoScope{RepoId: repoId, Role: GkmScopeRoleRead}))
-	ctx := context.Background()
-	if stands, err := api.WelcomeStands(ctx, repoId, groupId, 7); err != nil || !stands {
-		t.Fatalf("a 200: %v %v", stands, err)
+	api := newGkmTestApi(t, transport, newGkmTestTokens(), nil)
+	repoId, goneId := NewId(), NewId()
+	api.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleRead}})
+	client := &GkmGroupClient{args: &GkmGroupClientArgs{Api: api}}
+	for _, c := range []struct {
+		name   string
+		status int
+		holder protocol.GkmHolder
+		held   bool
+		said   bool
+	}{
+		{name: "another has them", status: http.StatusOK, holder: protocol.GkmHolder_GKM_HOLDER_FOUND, held: true, said: true},
+		{name: "none has them", status: http.StatusOK, holder: protocol.GkmHolder_GKM_HOLDER_NONE, said: true},
+		{name: "an empty answer", status: http.StatusOK},
+		{name: "an older gkm", status: http.StatusNotFound},
+		{name: "no Owner's device", status: http.StatusForbidden},
+	} {
+		status, reply.Holder = c.status, c.holder
+		if held, err := client.HeldElsewhere(t.Context(), repoId, goneId); held != c.held || (err == nil) != c.said {
+			t.Errorf("%s: %t, %v", c.name, held, err)
+		}
 	}
-	asked := transport.taken()[0]
-	if asked.method != http.MethodHead || asked.path != "/gkm/groups/"+gkmUrlId(groupId)+"/welcome/7" || asked.query != "" || len(asked.body) != 0 {
-		t.Errorf("the ask: %s %s, a body of %d bytes", asked.method, asked.path, len(asked.body))
-	}
-	// the batch carries r, so the ask takes the repo's rw scope alone
-	if got := tokens.scopesOf(asked.token); !slices.Equal(got, []string{GkmRepoScope{RepoId: repoId, Role: GkmScopeRoleWrite}.scope()}) {
-		t.Errorf("the ask's token holds %v", got)
-	}
-	status = http.StatusNotFound
-	if stands, err := api.WelcomeStands(ctx, repoId, groupId, 7); err != nil || stands {
-		t.Errorf("a 404: %v %v", stands, err)
-	}
-	status = http.StatusForbidden
-	if stands, err := api.WelcomeStands(ctx, repoId, groupId, 7); !IsGkmStatus(err, http.StatusForbidden) || stands {
-		t.Errorf("a 403: %v %v", stands, err)
-	}
-	status = http.StatusCreated
-	if stands, err := api.WelcomeStands(ctx, repoId, groupId, 7); !errors.Is(err, ErrGkmReplyInvalid) || stands {
-		t.Errorf("a 201: %v %v", stands, err)
-	}
-}
-
-// GET /gkm/welcomes answers per token, so the client asks with each batch and takes each Welcome once, by its
-// pointer's group and epoch.
-func TestGkmApiWelcomesAskWithEachToken(t *testing.T) {
-	transport := &gkmTestTransport{}
-	tokens := newGkmTestTokens()
-	scopes := gkmTestScopes(70, GkmScopeRoleRead)
-	sharedGroupId := NewId()
-	transport.serve = func(request *gkmTestRequest) (int, http.Header, []byte) {
-		// each token's answer: its batch's own Welcome, and one both batches reach
-		ownGroupId := sha256.Sum256([]byte(request.token))
-		reply := &protocol.GkmWelcomesReply{Welcomes: []*protocol.GkmWelcomeEntry{
-			{KeyPackageRef: []byte("shared"), Pointer: &protocol.GkmWelcomePointer{GroupId: sharedGroupId.Bytes(), Epoch: 1}, Welcome: []byte("w")},
-			{KeyPackageRef: []byte(request.token), Pointer: &protocol.GkmWelcomePointer{GroupId: ownGroupId[:16], Epoch: 1}, Welcome: []byte("w")},
-		}}
-		body, _ := proto.Marshal(reply)
-		return http.StatusOK, nil, body
-	}
-	api := newGkmTestApi(t, transport, tokens, nil)
-	api.SetRepoScopes(scopes)
-	welcomes, err := api.Welcomes(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(transport.taken()) != 2 || len(welcomes) != 3 {
-		t.Errorf("%d calls and %d Welcomes, want 2 and 3", len(transport.taken()), len(welcomes))
-	}
-}
-
-// DESIGN-DETAILS 6.2.2's pointer row: one last-resort KeyPackage served Adds in two groups, so two Welcomes carry one
-// KeyPackageRef, and the client takes both; one group's Welcome a second token also reaches is taken once.
-func TestGkmApiWelcomesKeepOneKeyPackagesWelcomesInTwoGroups(t *testing.T) {
-	transport := &gkmTestTransport{}
-	tokens := newGkmTestTokens()
-	scopes := gkmTestScopes(70, GkmScopeRoleRead)
-	firstGroupId, secondGroupId := NewId(), NewId()
-	transport.serve = func(request *gkmTestRequest) (int, http.Header, []byte) {
-		reply := &protocol.GkmWelcomesReply{Welcomes: []*protocol.GkmWelcomeEntry{
-			{KeyPackageRef: []byte("last-resort"), Pointer: &protocol.GkmWelcomePointer{GroupId: firstGroupId.Bytes(), Epoch: 1}, Welcome: []byte("w1")},
-			{KeyPackageRef: []byte("last-resort"), Pointer: &protocol.GkmWelcomePointer{GroupId: secondGroupId.Bytes(), Epoch: 4}, Welcome: []byte("w2")},
-		}}
-		body, _ := proto.Marshal(reply)
-		return http.StatusOK, nil, body
-	}
-	api := newGkmTestApi(t, transport, tokens, nil)
-	api.SetRepoScopes(scopes)
-	welcomes, err := api.Welcomes(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(welcomes) != 2 || string(welcomes[0].GetWelcome()) != "w1" || string(welcomes[1].GetWelcome()) != "w2" {
-		t.Errorf("the Welcomes of one KeyPackage in two groups: %d", len(welcomes))
+	if asked := transport.taken()[0]; asked.path != "/gkm/repos/"+gkmUrlId(repoId)+"/holder" || asked.query != "without="+gkmUrlId(goneId) {
+		t.Errorf("asked %s?%s", asked.path, asked.query)
 	}
 }
 
@@ -633,7 +578,7 @@ func gkmTestLbAnswer(status int) (int, http.Header, []byte) {
 }
 
 // QD-876: a 502 or 504 is the lb's answer and no answer from gkm at all, so it is ErrGkmNoAnswer and never a
-// *GkmError, on a read, a write and the Welcome's HEAD alike. A read does not go again on it, as it does not on a
+// *GkmError, on a read and a write alike. A read does not go again on it, as it does not on a
 // transport error; nothing of nginx's page reaches the error; and a page past the reply bound is still no answer,
 // not an invalid reply.
 func TestGkmApiReadsTheLbs502And504AsNoAnswer(t *testing.T) {
@@ -675,14 +620,9 @@ func TestGkmApiReadsTheLbs502And504AsNoAnswer(t *testing.T) {
 			t.Errorf("%d: a read waited %s to go again", status, wait)
 		default:
 		}
-		noAnswer("a commit", api.CommitEpoch(ctx, repoId, groupId, 3, &protocol.GkmEpochRequest{}))
 		noAnswer("a claim", api.ClaimGeneration(ctx, repoId, groupId, 2, &bridge.Signed{}))
 		noAnswer("a creation", api.CreateGroup(ctx, repoId, &protocol.GkmGroupCreateRequest{}))
-		stands, err := api.WelcomeStands(ctx, repoId, groupId, 7)
-		noAnswer("the Welcome's ask", err)
-		if stands {
-			t.Errorf("%d: a Welcome stands by the lb's answer", status)
-		}
+		noAnswer("a ladder", api.UploadLadder(ctx, repoId, groupId, &protocol.GkmLadderRequest{}))
 		// a read whose 404 means none
 		readerKey, err := api.ReaderKey(ctx, NewId())
 		noAnswer("a ReaderKey's read", err)
@@ -698,7 +638,7 @@ func TestGkmApiReadsTheLbs502And504AsNoAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 		bounded.SetRepoScopes(scopes)
-		noAnswer("a write whose page is past the bound", bounded.CommitEpoch(ctx, repoId, groupId, 3, &protocol.GkmEpochRequest{}))
+		noAnswer("a write whose page is past the bound", bounded.ClaimGeneration(ctx, repoId, groupId, 2, &bridge.Signed{}))
 	}
 }
 
@@ -733,7 +673,7 @@ func TestGkmApiKeepsAGkmRefusalWithItsBody(t *testing.T) {
 		scopes := gkmTestScopes(1, GkmScopeRoleWrite)
 		api.SetRepoScopes(scopes)
 		// a write, which never goes again here
-		err := api.CommitEpoch(context.Background(), scopes[0].RepoId, NewId(), 3, &protocol.GkmEpochRequest{})
+		err := api.ClaimGeneration(context.Background(), scopes[0].RepoId, NewId(), 3, &bridge.Signed{})
 		gkmError, refused := GkmErrorOf(err)
 		if !refused || errors.Is(err, ErrGkmNoAnswer) {
 			t.Fatalf("%d: not read as gkm's refusal: %v", c.status, err)
@@ -827,7 +767,7 @@ func (self *gkmTestGuard) routeOf(request *gkmTestRequest) (AclEvsRights, Id, bo
 		switch {
 		case len(rest) == 1 && rest[0] == "ladder":
 			return AclEvsAdmin, repoId, true
-		case len(rest) == 2 && (rest[0] == "gen" || rest[0] == "welcome"):
+		case len(rest) == 2 && rest[0] == "gen":
 			return writeRights, repoId, true
 		}
 		return accessRights, repoId, true
@@ -840,13 +780,6 @@ func (self *gkmTestGuard) routeOf(request *gkmTestRequest) (AclEvsRights, Id, bo
 			return AclEvsDeposit | accessRights, repoId, true
 		}
 		return accessRights, repoId, true
-	case request.path == "/gkm/key-packages/claim":
-		claim := &protocol.GkmKeyPackageClaimRequest{}
-		if err := proto.Unmarshal(request.body, claim); err != nil {
-			return writeRights, Id{}, true
-		}
-		groupId, _ := IdFromBytes(claim.GetGroupId())
-		return writeRights, self.groupIdRepoIds[groupId], true
 	}
 	return 0, Id{}, false
 }
@@ -1004,7 +937,7 @@ func TestGkmApiRetriesARoleWidenedAheadOfGkmUnderTheCallsRole(t *testing.T) {
 		groupId := guard.newGroup(repoId)
 		ctx := context.Background()
 
-		if _, err := api.Epochs(ctx, repoId, groupId, 4); err != nil {
+		if _, err := api.Generations(ctx, repoId, groupId, 4); err != nil {
 			t.Fatalf("%s ahead of %s: a read: %v", c.clientRole, c.gkmRole, err)
 		}
 		scopes := gkmTestTakenScopes(tokens, transport.taken())
@@ -1025,7 +958,7 @@ func TestGkmApiRetriesARoleWidenedAheadOfGkmUnderTheCallsRole(t *testing.T) {
 		// gkm's state catches up
 		guard.setRole(repoId, c.clientRole)
 		before = len(transport.taken())
-		if _, err := api.Epochs(ctx, repoId, groupId, 4); err != nil {
+		if _, err := api.Generations(ctx, repoId, groupId, 4); err != nil {
 			t.Fatalf("%s: a read once gkm caught up: %v", c.clientRole, err)
 		}
 		if err := api.ClaimGeneration(ctx, repoId, groupId, 3, &bridge.Signed{Body: []byte("a GenRotate")}); err != nil {
@@ -1059,7 +992,9 @@ func TestGkmApiRefusesARightTheClientLacksAfterOneRetry(t *testing.T) {
 
 	// gkm's state gives the client nothing on the repo, the client's admin
 	refusedOnce("a read", 2, func() error { _, err := api.Group(ctx, repoId, groupId); return err })
-	refusedOnce("an rw route", 2, func() error { return api.UploadWelcome(ctx, repoId, groupId, 3, &protocol.GkmWelcomeRequest{}) })
+	refusedOnce("an rw route", 2, func() error {
+		return api.ClaimGeneration(ctx, repoId, groupId, 3, &bridge.Signed{Body: []byte("a GenRotate")})
+	})
 	if scopes := gkmTestTakenScopes(tokens, transport.taken()); len(scopes) != 4 || !slices.Equal(scopes[3], []string{GkmRepoScope{RepoId: repoId, Role: GkmScopeRoleWrite}.scope()}) {
 		t.Errorf("the read and the rw route presented %v", scopes)
 	}

@@ -309,6 +309,9 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 			review.Notices = append(review.Notices, terms)
 		}
 	}
+	if program := programImportPackageOf(harness); program != nil {
+		review.Notices = append(review.Notices, program.notice())
+	}
 	if fields.Egress != "none" {
 		review.Notices = append(review.Notices, "The network's internet can still carry telemetry or update checks without a known switch.")
 	}

@@ -40,7 +40,7 @@ func (self *Sidecar) sshEnclaveRoster(ctx context.Context, member Id) ([]RemoteH
 		}
 		last := file.Incarnations[len(file.Incarnations)-1]
 		row := RemoteHarnessEnclave{
-			Name: file.Name, EnclaveId: file.EnclaveId, Incarnation: last.Incarnation, State: "unavailable",
+			Name: file.Name, EnclaveId: file.EnclaveId, Incarnation: last.Incarnation, State: "unavailable", Provider: file.Provider, Label: file.Label,
 		}
 		if last.Step == EnclaveStepRunning && last.SidecarId != nil {
 			peer := *last.SidecarId
@@ -99,18 +99,41 @@ func sshEnclaveFromSettings(file *EnclaveSettingsFile, target RemoteHarnessTarge
 	}
 	// Only a room at Cathedral as offered is recorded with no
 	// attestation, and then with no label either (QD-1632).
-	if result == nil && (file.Provider != EnclaveProviderCathedral || file.Label != "") ||
+	room := result == nil && file.Provider == EnclaveProviderCathedral
+	if result == nil && (!room || file.Label != "") ||
 		result != nil && (result.GetProvider() != file.Provider || result.GetLabel() != file.Label) {
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	instance := &sshEnclaveInstance{
 		id: file.EnclaveId, network: target.NetworkId, device: target.writer,
-		incarnation: last.Incarnation, bootstrap: last.Bootstrap, keys: keys, result: result,
+		incarnation: last.Incarnation, bootstrap: last.Bootstrap, keys: keys, result: result, room: room,
 	}
 	if _, err := instance.check(formats); err != nil {
 		return nil, err
 	}
 	return instance, nil
+}
+
+// A room gives no evidence at a session, so this device's own policy is what still stands behind its host: a freshness
+// ticket, and the policy pinning Cathedral now (INTEGRATION ENC-1).
+func (self *Sidecar) sshRoomCurrent(ctx context.Context) error {
+	gate, err := self.ComputePolicyGate()
+	if err != nil {
+		return err
+	}
+	if err := gate.RemoteWork(ctx, ComputeRemoteEnclaveStart); err != nil {
+		return err
+	}
+	policy, err := gate.PolicyCurrent()
+	if err != nil {
+		return err
+	}
+	pins, err := policy.CathedralPins(self.settings.Attest)
+	if err != nil {
+		return err
+	}
+	_, err = pins.RoomImage(gate.Now().UnixMilli())
+	return err
 }
 
 // Reopen the member's selected file at each new connection. Key and
@@ -162,6 +185,11 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	if !EnclaveCloudKnown(instance.provider()) {
 		if gate, err := self.ComputePolicyGate(); err == nil {
 			gate.FetchCurrent(ctx)
+		}
+	}
+	if instance.room {
+		if err := self.sshRoomCurrent(ctx); err != nil {
+			return nil, err
 		}
 	}
 	key, err := local.registry.HostKey(instance.id, target.writer, instance.keys.GetSshHostPublicKey())

@@ -30,6 +30,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -192,11 +193,12 @@ func (self *SearchEngine) open(ctx context.Context, session Id, request *SearchR
 	if request.Scope != SearchCached && request.Scope != SearchLatest && request.Scope != SearchAll {
 		return nil, "", fmt.Errorf("%w: scope %d", ErrSearchRequest, request.Scope)
 	}
-	release, err := self.limits.admit(ctx, session, true)
+	admission, err := self.limits.admit(ctx, session, true)
 	if err != nil {
 		return nil, "", err
 	}
-	defer release()
+	defer admission.release()
+	ctx = admission.context(ctx)
 	normalizer, err := indexNewNormalizer(indexLinkedTables())
 	if err != nil {
 		return nil, "", err
@@ -217,6 +219,10 @@ func (self *SearchEngine) open(ctx context.Context, session Id, request *SearchR
 	self.refreshMail(ctx, request.Repos)
 	repos, err := self.args.Scope.Repos(ctx)
 	if err != nil {
+		return nil, "", err
+	}
+	// ctx may have ended before a wait for a sync got the slot back
+	if err := admission.hold(ctx); err != nil {
 		return nil, "", err
 	}
 	scoped, excluded := searchResolveScope(repos, request)
@@ -413,7 +419,7 @@ func searchRowFiltersOf(request *SearchRequest, normalizer *indexNormalizer, mem
 				filters.fields = append(filters.fields, &searchFieldFilter{fieldName: name, term: term})
 			}
 		default:
-			return nil, fmt.Errorf("%w: a filter named %d bytes long that §16.10 does not name", ErrSearchRequest, len(filter.Name))
+			return nil, fmt.Errorf("%w: an unknown filter with a name %d bytes long", ErrSearchRequest, len(filter.Name))
 		}
 	}
 	return filters, nil
@@ -454,7 +460,7 @@ type searchEngineStream struct {
 	// Releases the current cold shard after its last candidate has been ranked.
 	releasePhase func()
 	// What the calling tool may learn of (search_admission.go), nil for every document.
-	admission *searchAdmission
+	admission *searchView
 	// Hits ranked and held back past PageByteCount, or given back past a caller's limit (holdBack), first on the next
 	// page.
 	held []SearchHit
@@ -513,7 +519,7 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 			self.repoEnds = append(self.repoEnds, end)
 		}
 		exclude := func(reason string) {
-			self.excluded = append(self.excluded, SearchExclusion{RepoId: repoId, RefId: &refId, Reason: reason})
+			self.excluded = append(self.excluded, SearchExclusion{RepoId: repoId, RefId: &refId, Reason: reason, Mail: entry.repo.mail()})
 		}
 		// whether a scan of what this host holds answers the ref, or a refusal of one does
 		scan := func(state string) (bool, error) {
@@ -545,7 +551,7 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 					if view.valid != nil {
 						self.validScope = append(self.validScope, view.valid)
 					}
-					self.scans = append(self.scans, &searchEngineScan{view: view, scope: entry, reason: state,
+					self.scans = append(self.scans, &searchEngineScan{view: view, scope: entry, reason: state, reachedMs: nowMs,
 						since: searchSearchableSinceSeconds(nowMs, entry.repo.SearchableAge)})
 					return true, nil
 				}
@@ -578,6 +584,11 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		switch {
 		case errors.Is(err, errSearchSyncReceipt):
 			exclude(SearchExcludedReceipt)
+			continue
+		case errors.Is(err, ErrEvsIndexSettingsUnread):
+			if err := fallback(SearchExcludedSettingsUnread); err != nil {
+				return err
+			}
 			continue
 		case errors.Is(err, ErrSidecarStoreAbsent), errors.Is(err, ErrSearchSyncUnfollowed):
 			if err := fallback(SearchExcludedUnbuilt); err != nil {
@@ -632,6 +643,7 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		var newer func(path string, version uint64) bool
 		if (!companion || entry.ref.git) && engine.args.Uncovered != nil {
 			opened.uncovered = engine.args.Uncovered(repoId, refId, entry.ref.coveredVersion(snapshot.Pin()))
+			opened.uncoveredCounted = true
 		}
 		if !companion {
 			opened.uncovered += snapshot.Unindexed(refId)
@@ -768,11 +780,11 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 	if self.done && len(self.held) == 0 {
 		return nil, self.progressNow(), true, nil
 	}
-	release, err := self.engine.limits.admit(ctx, self.session, false)
+	admission, err := self.engine.limits.admit(ctx, self.session, false)
 	if err != nil {
 		return nil, self.progressNow(), false, err
 	}
-	defer release()
+	defer admission.release()
 	// An erasure, a drop or a lost read that comes while the page is computed takes the files and the keys it reads, so
 	// the page fails on one of them. That is the search's end, not a failure of it: the caller begins another.
 	failed := func(err error) ([]SearchHit, SearchProgress, bool, error) {
@@ -782,7 +794,7 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 		}
 		return nil, self.progressNow(), false, err
 	}
-	pageCtx, stop := self.engine.limits.pageContext(ctx)
+	pageCtx, stop := self.engine.limits.pageContext(admission.context(ctx))
 	defer stop()
 
 	settings := self.engine.args.Settings
@@ -828,8 +840,9 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 				}
 			}
 		}
-		scan.position = result.position
+		scan.position, scan.reachedMs = result.position, cmp.Or(result.reachedMs, scan.reachedMs)
 		if result.done {
+			scan.done = true
 			self.scanIndex += 1
 			self.searched += 1
 		}
@@ -1034,9 +1047,15 @@ func (self *searchEngineStream) progressNow() SearchProgress {
 	}
 	total := len(self.scans)
 	for _, scan := range self.scans {
+		leftOut := scan.leftOut(self.request.Since)
+		progress.LeftOut = progress.LeftOut.With(leftOut)
 		progress.Coverage = append(progress.Coverage, SearchRepoCoverage{
-			RepoId: scan.scope.repo.RepoId, RefId: scan.scope.ref.RefId, State: scan.reason,
+			RepoId: scan.scope.repo.RepoId, RefId: scan.scope.ref.RefId, State: scan.reason, LeftOut: leftOut,
 		})
+	}
+	if searchBreadthOf(self.request) == SearchBreadthRepo && slices.ContainsFunc(self.excluded, func(exclusion SearchExclusion) bool { return exclusion.Mail }) {
+		// mail that was asked for by its repo
+		progress.LeftOut = progress.LeftOut.With(&SearchLeftOut{Unread: true})
 	}
 	for _, ref := range self.refs {
 		total += len(ref.plan.steps)

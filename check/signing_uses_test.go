@@ -46,6 +46,14 @@ func defaultCurveUses() map[string]curveUse {
 			row: "vendors",
 			why: "Google's Shielded VM vTPM quote, under an attestation key Google's CA certifies, checked as Google signs it",
 		},
+		"attest_policy_root.go ed25519": {
+			question: "owner decision 1199",
+			why:      "reads the compute policy's Ed25519 keys, each beside an ML-DSA-87 one, and refuses a key that signs releases or notices for another use",
+		},
+		"attest_policy_signature.go ed25519": {
+			question: "owner decision 1199",
+			why:      "the compute policy's Ed25519 signature line, beside an ML-DSA-87 one, both of which must verify: §2.6's Algorithms names releases, whose keys these are in part, and not the policy",
+		},
 		"bridge_compile_rows.go ed25519": {
 			row: "session",
 			why: "a host's ClientKey, refused where it is the identity key's Ed25519 half: connect's own ClientKey proof, on which nothing rests alone",
@@ -126,10 +134,6 @@ func defaultCurveUses() map[string]curveUse {
 			row: "ssh",
 			why: "a member's ssh-ed25519 sshsig key, which the record says rests on a 256-bit curve (SshKeyRestsOn256BitCurve)",
 		},
-		"config_keys.go p-256": {
-			row: "presence",
-			why: "a presence key's registration, a P-256 point",
-		},
 		"daemon_rpc.go ed25519": {
 			row: curveUseRestsOnNothing,
 			why: "names Ed25519's private key type among those the daemon's JSON-RPC never carries",
@@ -169,6 +173,10 @@ func defaultCurveUses() map[string]curveUse {
 		"evs_local_ssh.go ed25519": {
 			row: "ssh-host",
 			why: "git's ssh front's per-network ssh-ed25519 host key: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
+		},
+		"git_host_person_key.go ed25519": {
+			row: "ssh-host",
+			why: "the person's own ssh-ed25519 key for a git host outside URnetwork, which signs in there and nowhere else: for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"harness_remote_list.go ed25519": {
 			row: "ssh-host",
@@ -218,50 +226,6 @@ func defaultCurveUses() map[string]curveUse {
 			row: "passkey",
 			why: "§15.8's passkeys for outside sites, ES256 (COSE -7), the one algorithm every relying party accepts",
 		},
-		"mls_ciphersuite.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_credential.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_engine_real.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_external.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_framing.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_group.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_groupinfo.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_keypackage.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_leafnode.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_state.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_treekem.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
 		"page_member_presence_browser.go p-256": {
 			row: "presence",
 			why: "the browser authenticator's presence key, a P-256 point, beside the deciding device's double signature",
@@ -270,10 +234,6 @@ func defaultCurveUses() map[string]curveUse {
 			row: "presence",
 			why: "a new presence key's P-256 credential key, in its authenticator data",
 		},
-		"presence_credential.go p-256": {
-			row: "presence",
-			why: "checks the current device's WebAuthn public key before listing its live presence key ID (D-MCP-43)",
-		},
 		"protocol/bridge/delegation.go ed25519": {
 			row: "session",
 			why: "a window delegation's window_client_public_key, a ClientKey: connect's own ClientKey proof, on which nothing rests alone",
@@ -281,6 +241,10 @@ func defaultCurveUses() map[string]curveUse {
 		"protocol/bridge/signed.go p-256": {
 			row: "presence",
 			why: "ecdsa-p256-sha256's check, which VerifySigned takes only for a presence key's own KeyRegister proof (D-MCP-43)",
+		},
+		"protocol/bridge/signed.go rsa-2048": {
+			row: "presence",
+			why: "webauthn-rs256's check, the least modulus it takes: Windows Hello's key on many computers, taken where a P-256 one is (D-MCP-43)",
 		},
 		"protocol/bridge/signed_ticket_evidence.go ed25519": {
 			row: "socket-tickets",
@@ -353,10 +317,6 @@ func defaultCurveUses() map[string]curveUse {
 		"smtpedgeservice/report_dkim.go ed25519": {
 			row: "outside",
 			why: "a report's ed25519-sha256 DKIM signature, the sender's choice",
-		},
-		"smtpproof/bench/main.go p-256": {
-			row: curveUseRestsOnNothing,
-			why: "the bench's own scripted MX's throwaway certificate key; the bench is run by hand and ships in no release",
 		},
 		"smtpproof/checker/transcript.go ed25519": {
 			row: "outside",

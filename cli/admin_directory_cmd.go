@@ -19,7 +19,7 @@
 // that signer, as every reader holds them, until an Owner or Admin files another record, which --runs or --workers
 // does too; a device that could not read the head's records now says so.
 
-package main
+package cli
 
 import (
 	"context"
@@ -87,6 +87,8 @@ type urAdminDirectoryReply struct {
 	Carried *sidecar.ConfigCarriedRecord `json:"carried,omitempty"`
 	// The daemon could not read the head's records now, so Carried says nothing.
 	CarriedUnknown bool `json:"carried_unknown,omitempty"`
+	// The records a save left out of the head, signed by a device that may not sign them; empty for none.
+	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
 // ServiceSettings.directory's runs as the head carries it.
@@ -185,10 +187,16 @@ func urAdminDirectoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						}
 						change.Workers = &workers
 					}
-					filed, err := call.Sidecar.SaveDirectoryServiceSettings(ctx, change, sidecar.SidecarActConfirmed)
+					var filed *sidecar.ConfigDirectorySettings
+					leftOut, err := call.Sidecar.ConfigSaveLeftOut(func() error {
+						var err error
+						filed, err = call.Sidecar.SaveDirectoryServiceSettings(ctx, change, sidecar.SidecarActConfirmed)
+						return err
+					})
 					if err != nil {
 						return nil, err
 					}
+					reply.LeftOut = leftOut
 					reply.Runs = urAdminDirectoryModeName(filed.Runs.String())
 					reply.Workers = urAdminDirectoryModeName(filed.Workers.String())
 				}
@@ -319,6 +327,7 @@ func runUrAdminDirectory(ctx context.Context, cli *urCli, options docopt.Opts) e
 	if err := urDirectoryConfirmedCall(ctx, cli, urMethodAdminDirectory, params, question, reply); err != nil {
 		return err
 	}
+	cli.printConfigLeftOut(reply.LeftOut)
 	switch {
 	case reply.WindowWaiting:
 		cli.printf("index window of %d days waits at the storage limit and is written when it clears\n", reply.WindowDays)

@@ -43,7 +43,7 @@ func VerifyGatewayGrantBudgetsForTest(t *testing.T, device *Sidecar) {
 		shown := []string{}
 		for _, row := range rows {
 			if row.Subject == ComputeBudgetNameGrant && row.Period == "day" {
-				shown = append(shown, fmt.Sprintf("%s: %s of %s", row.Name, approvalComputeUsd(uint64(row.LeftNanoUsd)), approvalComputeUsd(uint64(row.CapNanoUsd))))
+				shown = append(shown, fmt.Sprintf("%s: %s of %s", row.Name, approvalComputeUsd(uint64(*row.LeftNanoUsd)), approvalComputeUsd(uint64(row.CapNanoUsd))))
 			}
 		}
 		slices.Sort(shown)

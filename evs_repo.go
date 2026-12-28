@@ -12,6 +12,7 @@
 //	Export                          EVS1-M2-32 (evs_export.go)
 //	Mount                           EVS1-M2-33 (evs_local_mount.go), on desktop legs only
 //	Delete, Restore, Shred          here
+//	Activated                       here
 //
 // Signed path checks bind each slot in the network's listeners repository to its owner (DESIGN-COMPUTE §26.6).
 //
@@ -98,9 +99,12 @@ type EvsReadArgs struct {
 	// History: walks the newest life alone, ending at its creation with no read below it, as Lookup under a
 	// base_version of 0 does (evs_lookup.go); else History walks every life (evs_history.go).
 	NewestLife bool
-	// History: the most versions the walk answers, one round each, for a caller that wants the newest alone; 0 for
-	// EvsSettings.HistoryVersionCount, which it never passes.
+	// History: the most versions one answer lists, one round each, for a caller that wants the newest alone; 0 for
+	// EvsSettings.HistoryVersionCount, which bounds it either way.
 	VersionCount int
+	// History: goes on where the walk of this earlier answer for the same path ended at its bound (EvsHistory.More), the
+	// first version held to what the last one listed says it replaced, as within one walk. Version is not read.
+	After *EvsHistory
 	// History: that the ref never wrote the path is kept in this device's cache, as a List of it keeps it
 	// (evs_list_offline.go), so while the store's holder is away a List of the path tells the caller so.
 	KeepAbsence bool
@@ -256,11 +260,35 @@ type EvsHistory struct {
 	// version bound, below a creation whose number names a removal evs did not show, where evs answered nothing below
 	// a removal or below a version naming the one it replaced, where a descending answer skipped a required
 	// predecessor, at an answer that did not descend, at an overlay's
-	// base, or with BelowUnknown.
+	// base, or with BelowUnknown. An answer that goes on after another judges the path from its head on.
 	Whole bool
 	// The walk ended at a directory that stands at the path, which evs serves for every number: what a file there had
 	// below it is not to be read.
 	underDirectory bool
+	// where the walk goes on below the last version, nil where it did not end at its bound
+	next *evsHistoryStep
+}
+
+// Whether the walk ended at its bound, so History can go on after this answer.
+func (self *EvsHistory) More() bool {
+	return self.next != nil
+}
+
+// The next read of a walk: the version asked for, what the version listed above it says of it, and whether every key
+// down to it is accounted for.
+type evsHistoryStep struct {
+	version      uint64
+	expectPushId []byte
+	expectCommit uint64
+	// a read below a creation or a removal, by number alone (see the file header): the ref version of the one listed
+	// above it, which the answer must be committed below, and the number of the removal a creation's own number names
+	// below it, 0 for none
+	below          bool
+	belowCommit    uint64
+	impliedRemoval uint64
+	wholeLineage   bool
+	// the version listed above it, nil at the walk's first
+	newer *EvsHistoryVersion
 }
 
 // One version of a path.
@@ -271,8 +299,11 @@ type EvsHistoryVersion struct {
 	SignerSidecarId Id
 	ClientId        Id
 	Time            time.Time
-	// The authorization log's position its push was signed at, its pin's: what the signer was then, a row that has
-	// changed since does not show.
+	// The authorization pin its push was signed at, which never falls along a ref (§11.8's fence), so no version below
+	// this one was signed at a later one. 0 at or below a moved boundary, where another log numbers the pins.
+	AuthVersion uint64
+	// The same as the push itself says it, at a moved boundary too: what the signer was then, a row that has changed
+	// since does not show.
 	AuthPosition uint64
 	// The removal that ended the path at this version, if it is one.
 	Removed bool
@@ -496,6 +527,13 @@ type EvsExportedRef struct {
 	// exported trees leave out (DESIGN-DETAILS 16.2.5); none when every change is followed. The ref is not stopped: a
 	// file-mode push keeps the changes its rules allow.
 	Ignored []*EvsExportRefusal
+	// The dropped versions of a file-mode ref exported as plain files because their mode is not known, evs withholding
+	// a dropped small file's entry with it. Each commit's note in refs/notes/ur names them.
+	UnknownModeCount uint64
+	// Whether a mailbox's saved logins were left out of the ref's versions, and how many stand at its newest one
+	// (evs_export_logins.go).
+	LoginsLeftOut bool
+	Logins        int
 }
 
 // A git-mode version export refused, and why: never skipped in silence.
@@ -510,6 +548,11 @@ type EvsMountArgs struct {
 	Dir string
 	// The agent label committer.name carries; empty: the sidecar's id.
 	AgentLabel string
+	// The person mounts it themselves, so git's http and ssh listeners serve it too (evs_local_daemon_networks.go). False
+	// for a mount that an agent's program asked for, or that is made on the way to something else.
+	Person bool
+	// Told each other repo that lost the directory to this mount, nil for nobody.
+	Released func(repoId Id)
 }
 
 // A mount's place on this device.
@@ -523,6 +566,13 @@ type EvsMountInfo struct {
 // Imports a git repository's history as descending pushes, each under its own signed EvsImport (DESIGN-DETAILS
 // 8.2.6), through the mount registry's local tier: a client with none, head mode's among them, refuses.
 func (self *EvsRepo) Import(ctx context.Context, args *EvsImportArgs) (*EvsImportResult, error) {
+	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
+		return nil, err
+	}
+	mailbox, err := self.isMailbox()
+	if mailbox {
+		return nil, ErrEvsMailboxImport
+	}
 	importer := func() evsLocalImporter {
 		self.client.stateLock.Lock()
 		defer self.client.stateLock.Unlock()
@@ -531,6 +581,10 @@ func (self *EvsRepo) Import(ctx context.Context, args *EvsImportArgs) (*EvsImpor
 	}()
 	if importer == nil {
 		return nil, fmt.Errorf("%w: this client has no mount registry to import through", ErrEvsNotBuilt)
+	}
+	if err != nil {
+		// a kind that isn't known yet may be a mailbox's
+		return nil, err
 	}
 	return importer.importRepo(ctx, self, args)
 }
@@ -548,6 +602,9 @@ func (self *EvsRepo) VerifiedSince(refId Id) time.Time {
 // §11.12's delete: files RepoDelete{repo_id, a new deletion_id, now}, then DELETE /evs/v1/repos/<id>, ?now=1 with
 // now. Members get a hint and stop syncing; without now, Restore may bring it back within 7 days.
 func (self *EvsRepo) Delete(ctx context.Context, now bool) error {
+	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
+		return err
+	}
 	return evsDeleteOutcome(self.onNewestDeletion(ctx, func() (bool, error) {
 		call, filed, err := self.fileDelete(ctx, now)
 		if err != nil {
@@ -570,6 +627,9 @@ func evsDeleteOutcome(err error) error {
 // admin of the repo files its own RepoAdmin{add} first, which the log takes of such a device alone (§8.8's RepoAdmin
 // row). Neither api's gate nor evs's may hold that entry when the route is called.
 func (self *EvsRepo) DeleteOwned(ctx context.Context, now bool) error {
+	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
+		return err
+	}
 	if self.statements() == nil {
 		return ErrEvsNoStatementPoster
 	}
@@ -659,6 +719,16 @@ func (self *EvsRepo) fileDelete(ctx context.Context, now bool) (*evsCall, bool, 
 			return nil, false, fmt.Errorf("evs: RepoDelete: %w", err)
 		}
 	}
+	return self.deletionCall(now), !stands, nil
+}
+
+// Has evs take the RepoDelete the log holds of the repo, which it does once however often it is asked.
+func (self *EvsRepo) takeDeletion(ctx context.Context, now bool) error {
+	return self.callLifecycle(ctx, self.deletionCall(now))
+}
+
+// The DELETE that takeDeletion sends.
+func (self *EvsRepo) deletionCall(now bool) *evsCall {
 	path := "/evs/v1/repos/" + evsUrlId(self.repoId)
 	if now {
 		path += "?now=1"
@@ -669,7 +739,7 @@ func (self *EvsRepo) fileDelete(ctx context.Context, now bool) (*evsCall, bool, 
 		path:   path,
 		repoId: self.repoId,
 		role:   evsScopeAdmin,
-	}, !stands, nil
+	}
 }
 
 // §11.12's restore: files RepoRestore of the deletion the newest verified config state holds for the repo, then
@@ -677,6 +747,9 @@ func (self *EvsRepo) fileDelete(ctx context.Context, now bool) (*evsCall, bool, 
 // would refuse: the route alone goes, since the call after that statement may have never reached evs, and a repo that
 // stands active answers it as done. A repo past deleted answers 409 SHREDDING.
 func (self *EvsRepo) Restore(ctx context.Context) error {
+	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
+		return err
+	}
 	if self.statements() == nil {
 		return ErrEvsNoStatementPoster
 	}
@@ -711,37 +784,82 @@ func (self *EvsRepo) restoreNewest(ctx context.Context) (bool, error) {
 	})
 }
 
-// §11.12's shred: Delete with now, never restorable, then the repo's keys, MLS state and pins here go (§10.8:
-// members drop its keys).
+// §11.12's shred: Delete with now, never restorable, then the repo's keys and pins here go (§10.8:
+// members drop its keys). Keys of the repo in another log than the deletion went to stay.
 func (self *EvsRepo) Shred(ctx context.Context) error {
+	// read first: this device may follow another log by the time evs has taken the deletion
+	var log []byte
+	if self.client.args.Config != nil {
+		log = gkmStateLog(self.client.args.Config())
+	}
 	if err := self.Delete(ctx, true); err != nil {
 		return err
 	}
-	if err := self.client.args.Gkm.ForgetRepo(ctx, self.repoId); err != nil {
+	var err error
+	if forgetter, ok := self.client.args.Gkm.(GkmLogForgetter); ok && log != nil {
+		err = forgetter.ForgetRepoIn(ctx, self.repoId, log)
+	} else {
+		err = self.client.args.Gkm.ForgetRepo(ctx, self.repoId)
+	}
+	if err != nil {
 		return fmt.Errorf("evs: the repo's keys: %w", err)
 	}
 	return self.client.pins.Forget(self.repoId)
 }
 
-// One lifecycle route, which answers 200 with no body. STATEMENT_MISSING and GROUP_NOT_READY go again after
-// ReadRetryWait, ReadRetryCount times, since the projection reaches evs within §8.9's 5 s and KF1's group within its
-// own run; a 429 or 503 that refuses nothing goes again after its retry_after_ms.
+// Whether evs ever took the repo as active, which its first key makes it and its first write needs: false for one it still
+// keys and for one it never placed. A site that was lost and is seeded again answers false for a time, too.
+func (self *EvsRepo) Activated(ctx context.Context) (bool, error) {
+	repo, err := self.object(ctx)
+	if repo == nil || err != nil {
+		return false, err
+	}
+	return repo.GetState() != protocol.EvsRepoState_EVS_REPO_KEYING, nil
+}
+
+// repo/ as evs answers it while it keys the repo or has it active, nil for one it never placed.
+func (self *EvsRepo) object(ctx context.Context) (*protocol.EvsRepoObject, error) {
+	repo := &protocol.EvsRepoObject{}
+	err := self.client.http.callMessage(ctx, &evsCall{
+		route:  "GET /evs/v1/repos/{repo_id}",
+		method: http.MethodGet,
+		path:   "/evs/v1/repos/" + evsUrlId(self.repoId),
+		repoId: self.repoId,
+		role:   evsScopeRead,
+		retry:  true,
+	}, repo)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if repo.GetState() == protocol.EvsRepoState_EVS_REPO_STATE_UNSPECIFIED {
+		return nil, fmt.Errorf("%w: a repo of no state", ErrEvsReplyInvalid)
+	}
+	return repo, nil
+}
+
+// One lifecycle route, which answers 200 with no body. STATEMENT_MISSING and GROUP_NOT_READY go again ReadRetryWait apart
+// until ExchangeScopeWaitTimeout is waited out, since the projection reaches evs within §8.9's 5 s and KF1's group within
+// its own run; a 429 or 503 that refuses nothing goes again after its retry_after_ms.
 func (self *EvsRepo) callLifecycle(ctx context.Context, call *evsCall) error {
 	call.retry = true
-	var err error
-	for attempt := 0; attempt <= self.client.settings.ReadRetryCount; attempt += 1 {
-		err = self.client.http.callMessage(ctx, call, nil)
-		if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) &&
+	left := self.client.settings.ExchangeScopeWaitTimeout
+	for {
+		err := self.client.http.callMessage(ctx, call, nil)
+		if left <= 0 || !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) &&
 			!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY) {
 			return err
 		}
+		wait := min(self.client.settings.ReadRetryWait, left)
+		left -= wait
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-self.client.clock.After(self.client.settings.ReadRetryWait):
+		case <-self.client.clock.After(wait):
 		}
 	}
-	return err
 }
 
 // The directory of per-sidecar inventory slots.

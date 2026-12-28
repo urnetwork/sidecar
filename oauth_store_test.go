@@ -26,15 +26,13 @@ import (
 // repo, with a write that fails where a test says.
 type testConnectionRepos struct {
 	*testDeviceSealDevice
-	// whether the world's evs takes versionless files; true unless a test says otherwise
-	versionless bool
-	// what a wait for that answer gives in its place, nil for the answer
-	awaitVersionless func(ctx context.Context, timeout time.Duration) (bool, error)
 	// the repos this device created, and those it deleted
 	created []Id
 	deleted []Id
 	// what each write answers in place of landing, nil to land; guarded by the world's stateLock
 	writeErr error
+	// runs before a write answers writeErr; nil for none
+	beforeFailure func()
 	// what each read of a repo answers in place of its file, nil for the file; guarded by the world's stateLock
 	readErr func(repoId Id) error
 }
@@ -71,6 +69,9 @@ func (self *testConnectionRepos) createRepo(ctx context.Context, memberId Id, co
 }
 
 func (self *testConnectionRepos) deleteRepo(ctx context.Context, repoId Id) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
 	repo := self.world.repos[repoId]
@@ -83,18 +84,6 @@ func (self *testConnectionRepos) deleteRepo(ctx context.Context, repoId Id) erro
 	return nil
 }
 
-func (self *testConnectionRepos) versionlessAdmitted() bool {
-	return self.versionless
-}
-
-// The test's answer where it set one, else whether versionless forms are admitted.
-func (self *testConnectionRepos) awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error) {
-	if self.awaitVersionless != nil {
-		return self.awaitVersionless(ctx, timeout)
-	}
-	return self.versionless, nil
-}
-
 func (self *testConnectionRepos) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
 	writeErr := func() error {
 		self.world.stateLock.Lock()
@@ -102,6 +91,9 @@ func (self *testConnectionRepos) write(ctx context.Context, repoId Id, writes []
 		return self.writeErr
 	}()
 	if writeErr != nil {
+		if self.beforeFailure != nil {
+			self.beforeFailure()
+		}
 		return writeErr
 	}
 	return self.testDeviceSealDevice.write(ctx, repoId, writes, head)
@@ -172,7 +164,7 @@ type testConnectionDevice struct {
 // the defaults.
 func newTestConnectionDevice(t testing.TB, world *testDeviceSealWorld, args *testDeviceSealDeviceArgs, definitions ServiceDefinitionSource, settings *OauthSettings) *testConnectionDevice {
 	device := &testConnectionDevice{testDeviceSealDevice: world.device(args)}
-	device.repos = &testConnectionRepos{testDeviceSealDevice: device.testDeviceSealDevice, versionless: true}
+	device.repos = &testConnectionRepos{testDeviceSealDevice: device.testDeviceSealDevice}
 	keeper, err := newDeviceSealKeeper(&deviceSealKeeperArgs{
 		Sealer: device.sealer,
 		Store:  device.testDeviceSealDevice,
@@ -1057,8 +1049,8 @@ func TestConnectionKeeperSealsAnAsker(t *testing.T) {
 }
 
 // Only the person's own act on their own device makes a connection: an unconfirmed save, a read_only device's, a
-// tagged sidecar's, a service no verified policy lists, a person's own definition off a desktop, a network outside
-// format 2's gate, and a feature or API host the definition does not name are each refused, and none makes a repo.
+// tagged sidecar's, a service no verified policy lists, a person's own definition off a desktop,
+// and a feature or API host the definition does not name are each refused, and none makes a repo.
 func TestConnectionSaveRefusals(t *testing.T) {
 	world, member, definitions, desktop := newTestConnectionWorld(t)
 	readOnly := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true, readOnly: true}, definitions, nil)
@@ -1095,15 +1087,6 @@ func TestConnectionSaveRefusals(t *testing.T) {
 			t.Errorf("a save naming what the definition does not: %v", err)
 		}
 	}
-	desktop.repos.versionless = false
-	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", []byte("a token"))); !errors.Is(err, errConnectionVersionless) {
-		t.Errorf("outside format 2's gate: %v", err)
-	}
-	desktop.repos.awaitVersionless = func(context.Context, time.Duration) (bool, error) { return false, ErrEvsFormat2GateUnknown }
-	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", []byte("a token"))); !errors.Is(err, ErrEvsFormat2GateUnknown) ||
-		errors.Is(err, errConnectionVersionless) {
-		t.Errorf("a save where the network's answer never came: %v", err)
-	}
 	for _, device := range []*testConnectionDevice{desktop, readOnly, tagged, empty, phone} {
 		if len(device.repos.created) != 0 {
 			t.Errorf("%s made a repo for a refused save", device.id)
@@ -1111,28 +1094,57 @@ func TestConnectionSaveRefusals(t *testing.T) {
 	}
 }
 
-// A login a service gave is not lost because this device has not heard yet whether its network can keep it: the save
-// waits for the answer, within its bound, where asking once would have refused it.
-func TestConnectionSaveWaitsToHearWhetherTheLoginCanBeKept(t *testing.T) {
-	_, _, _, desktop := newTestConnectionWorld(t)
-	waits := 0
-	desktop.repos.versionless = false
-	desktop.repos.awaitVersionless = func(_ context.Context, timeout time.Duration) (bool, error) {
-		waits += 1
-		if timeout != DefaultOauthSettings().ConnectionGateWaitMax || timeout <= 0 {
-			t.Errorf("a save waits %v for the answer", timeout)
-		}
-		return true, nil
+// A save once begun is finished, or undone, whoever leaves: a person who cancels, or an app whose connection ends, while
+// the record is written gets the whole connection; a write that fails then leaves no repo behind; and before the repo is
+// made, nothing is.
+func TestConnectionStoreSaveIsNeverHalf(t *testing.T) {
+	world, _, _, desktop := newTestConnectionWorld(t)
+	ctx, leave := context.WithCancel(t.Context())
+	world.beforeWrite = func(repoId Id, writer Id) { leave() }
+	entry, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", []byte("a refresh token")))
+	if err != nil || ctx.Err() == nil {
+		t.Fatalf("a save its person left: %v", err)
 	}
-	entry, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "personal", []byte("a token")))
-	if err != nil {
+	if listed, err := desktop.store.List(t.Context()); err != nil || len(listed) != 1 || listed[0].RepoId != entry.RepoId {
+		t.Fatalf("after the save: %v %v", listed, err)
+	}
+
+	ctx, leave = context.WithCancel(t.Context())
+	failure := errors.New("the write failed")
+	world.beforeWrite = nil
+	desktop.repos.failWrites(failure)
+	desktop.repos.beforeFailure = leave
+	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "work", []byte("a refresh token"))); !errors.Is(err, failure) || ctx.Err() == nil {
+		t.Fatalf("a save whose write failed after its person left: %v", err)
+	}
+	if created, deleted := desktop.repos.created, desktop.repos.deleted; len(created) != 2 || len(deleted) != 1 || deleted[0] != created[1] {
+		t.Fatalf("created %v, undone %v", created, deleted)
+	}
+
+	// left before it began
+	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "late", []byte("a refresh token"))); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a save of a person who had left: %v", err)
+	}
+	if len(desktop.repos.created) != 2 {
+		t.Fatalf("a repo was made: %v", desktop.repos.created)
+	}
+}
+
+// A sign-in begun for one member is not saved for another: the device was signed in again while its page stood open.
+func TestConnectionStoreSaveHoldsToItsMember(t *testing.T) {
+	_, member, _, desktop := newTestConnectionWorld(t)
+	args := testConnectionGoogleSave(t, "personal", []byte("a refresh token"))
+	other := NewId()
+	args.MemberId = &other
+	if _, err := desktop.store.Save(t.Context(), args); !errors.Is(err, ErrSidecarOtherMember) {
+		t.Fatalf("a sign-in another member began: %v", err)
+	}
+	if len(desktop.repos.created) != 0 {
+		t.Fatal("a repo was made for it")
+	}
+	args.MemberId = &member
+	if _, err := desktop.store.Save(t.Context(), args); err != nil {
 		t.Fatal(err)
-	}
-	if waits != 1 {
-		t.Errorf("the save waited for the answer %d times", waits)
-	}
-	if opened := desktop.openToken(t, entry.RepoId); string(opened) != "a token" {
-		t.Errorf("the saved login opened as %q", opened)
 	}
 }
 

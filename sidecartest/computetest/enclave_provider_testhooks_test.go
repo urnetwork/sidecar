@@ -3,7 +3,7 @@
 package computetest
 
 // CTEST-M14-02 under a device's own gate (DESIGN-COMPUTE §5.4, §11.7's step 6): the policy FakeEnclaveProvider's entry
-// is written into is one the test release key's policy key signs and a device's gate holds.
+// is written into is one the fake's release keys sign and a device's gate holds.
 
 import (
 	"testing"

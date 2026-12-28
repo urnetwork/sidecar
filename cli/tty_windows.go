@@ -3,7 +3,7 @@
 // The terminal on Windows: the console, CONIN$ and CONOUT$, with echo turned off through the console mode while a
 // pass is typed.
 
-package main
+package cli
 
 import (
 	"bufio"

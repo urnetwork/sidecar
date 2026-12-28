@@ -15,9 +15,10 @@
 // character, writing those as \u escapes, which no terminal acts on.
 //
 // Exit codes, as grep's: 0 a hit, 1 none, 2 an error, 3 partial (the wait elapsed, the query too broad, or a coverage
-// gap: a ref whose index is not built, a receipt that did not land, or an index this build cannot read).
+// gap: a ref whose index is not built, a receipt that did not land, an index this build cannot read, or mail that was
+// searched without its index).
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -27,6 +28,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar"
@@ -48,7 +50,7 @@ const (
 )
 
 // The exclusion reasons that are coverage gaps, which make a search partial, rather than the scope's own rules.
-var urSearchGapReasons = []string{sidecar.SearchExcludedUnbuilt, sidecar.SearchExcludedReceipt, sidecar.SearchExcludedUpdate}
+var urSearchGapReasons = []string{sidecar.SearchExcludedUnbuilt, sidecar.SearchExcludedReceipt, sidecar.SearchExcludedUpdate, sidecar.SearchExcludedSettingsUnread}
 
 // Whether r is a control or a bidi control a terminal acts on: C0 (U+0000-U+001F), DEL, C1 (U+0080-U+009F), the
 // embeddings and overrides U+202A-U+202E, the isolates U+2066-U+2069, and the marks U+200E, U+200F and U+061C.
@@ -180,6 +182,9 @@ func urSearchGroupLine(group *sidecar.SearchToolGroup) string {
 	if group.Member != "" {
 		where = append(where, "("+group.Member+")")
 	}
+	if group.Network != "" {
+		where = append(where, "in "+group.Network)
+	}
 	state := "idle"
 	if group.Active {
 		state = "active"
@@ -207,15 +212,26 @@ func urSearchPartialReasons(result *sidecar.SearchToolResult) []string {
 	if result.Status.TooBroad {
 		reasons = append(reasons, "the query is too broad")
 	}
+	gap, mail := false, false
+	var leftOut *sidecar.SearchLeftOut
 	for _, coverage := range result.Coverage {
-		if slices.Contains(urSearchGapReasons, coverage.State) {
-			reasons = append(reasons, "a coverage gap")
-			break
+		leftOut = leftOut.With(coverage.LeftOut)
+		if coverage.LeftOut != nil || !slices.Contains(urSearchGapReasons, coverage.State) {
+			continue
 		}
+		gap, mail = gap || !coverage.Mail, mail || coverage.Mail
+	}
+	if gap {
+		reasons = append(reasons, "a coverage gap")
+	}
+	if mail {
+		reasons = append(reasons, "your mail is not in it (ur mail search searches it)")
 	}
 	uncovered := 0
 	for _, coverage := range result.Coverage {
-		uncovered += coverage.Uncovered
+		if coverage.Uncovered != nil {
+			uncovered += *coverage.Uncovered
+		}
 	}
 	switch uncovered {
 	case 0:
@@ -227,10 +243,44 @@ func urSearchPartialReasons(result *sidecar.SearchToolResult) []string {
 	if result.Status.StoreAway {
 		reasons = append(reasons, "this device can't reach its store")
 	}
+	return append(reasons, urSearchLeftOutReasons(leftOut)...)
+}
+
+// What a search left out of the mail it searched, in words; none for nil.
+func urSearchLeftOutReasons(leftOut *sidecar.SearchLeftOut) []string {
+	reasons := []string{}
+	if leftOut == nil {
+		return reasons
+	}
+	if leftOut.Text {
+		reasons = append(reasons, "without a search index only senders, recipients, subjects and the start of each message were searched")
+	}
+	if leftOut.BeforeMillis != 0 {
+		reasons = append(reasons, "mail from before "+time.UnixMilli(leftOut.BeforeMillis).Local().Format("2006-01-02 15:04")+" was not searched")
+	}
+	if leftOut.Unread {
+		reasons = append(reasons, "some mail could not be read")
+	}
 	return reasons
 }
 
-// The coverage line.
+// Whether the changes not yet searchable were counted in every ref a result searched. A push made without an index is in
+// no count until then, so the result may miss its files.
+func urSearchCounted(result *sidecar.SearchToolResult) bool {
+	counted := false
+	for _, coverage := range result.Coverage {
+		if coverage.State != "searched" {
+			continue
+		}
+		if coverage.Uncovered == nil {
+			return false
+		}
+		counted = true
+	}
+	return counted
+}
+
+// The coverage line. It says complete only where the changes not yet searchable were counted and are none.
 func urSearchCoverageLine(result *sidecar.SearchToolResult) string {
 	searched := map[string]bool{}
 	reasons := map[string]int{}
@@ -254,6 +304,8 @@ func urSearchCoverageLine(result *sidecar.SearchToolResult) string {
 	line += fmt.Sprintf("; %d confirmed, %d possible, %d near, %d untrusted withheld, %d masked", counts.Confirmed, counts.Possible, counts.Near, counts.UntrustedWithheld, counts.Masked)
 	if partial := urSearchPartialReasons(result); 0 < len(partial) {
 		line += "; partial: " + strings.Join(partial, ", ")
+	} else if !urSearchCounted(result) {
+		line += "; not known whether every file is in the index"
 	} else {
 		line += "; complete"
 	}

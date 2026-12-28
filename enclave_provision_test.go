@@ -195,6 +195,32 @@ func TestEnclaveProvisionHostRequiresCurrentBindings(t *testing.T) {
 	}
 }
 
+// What an app asks before it offers an install: the answer changes with the setting alone, and asking opens no provider.
+func TestNoEnclaveProvider(t *testing.T) {
+	settings := testDefaultSettings()
+	device := &Sidecar{settings: settings}
+	if !device.NoEnclaveProvider() || !(*Sidecar)(nil).NoEnclaveProvider() || !(&Sidecar{}).NoEnclaveProvider() {
+		t.Fatal("a default device has an enclave provider")
+	}
+	settings.Enclave.Client.Provision = func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error) {
+		t.Fatal("asking opened the provider")
+		return nil, nil, nil
+	}
+	if device.NoEnclaveProvider() {
+		t.Fatal("a provided device says that nobody provides")
+	}
+	settings.Enclave.Client.Provision = nil
+	if !device.NoEnclaveProvider() {
+		t.Fatal("the provider is gone")
+	}
+	// a template runs in an enclave of the person's own agents, so a device that opens none takes none
+	for _, without := range []*Sidecar{device, {}, nil} {
+		if answer := *without.EnclaveProvider(); answer != (EnclaveProviderAnswer{None: true}) {
+			t.Fatalf("a device without enclaves answers %+v", answer)
+		}
+	}
+}
+
 // A room may boot for longer than one request may take, so the device asks the broker for the same nonce until the room
 // answers, at once where the broker held the ask and paced where it did not, and leaves a broker that never ends it
 // (ATTACH-16).

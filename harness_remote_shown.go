@@ -83,8 +83,8 @@ func (self *harnessRemoteControlView) redraw(list *RedactionList) {
 func (self *harnessRemoteControlView) keepWithLock(event *HarnessEvent) bool {
 	settings := self.control.settings
 	data, err := event.Json()
-	if err != nil || len(data) > settings.DaemonViewReplyByteCount || len(self.events) >= settings.DaemonViewEventCount ||
-		self.byteCount+int64(len(data)) > settings.DaemonViewEventByteCount || len(self.questions) > settings.DaemonViewEventCount {
+	if err != nil || len(data) > settings.DaemonViewReplyByteCount || len(self.events) >= 2*settings.DaemonViewEventCount ||
+		self.byteCount+int64(len(data)) > 2*settings.DaemonViewEventByteCount || len(self.questions) > settings.DaemonViewEventCount {
 		self.overflowWithLock()
 		return false
 	}
@@ -100,5 +100,5 @@ func (self *harnessRemoteControlView) keepWithLock(event *HarnessEvent) bool {
 // Ends the view's useful lifetime rather than hide a gap.
 func (self *harnessRemoteControlView) overflowWithLock() {
 	self.overflow = true
-	self.events, self.dialogs, self.questions = nil, nil, nil
+	self.events, self.dialogs, self.answeredDialogs, self.questions = nil, nil, nil, nil
 }

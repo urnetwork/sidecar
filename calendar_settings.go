@@ -29,9 +29,6 @@ import (
 type CalendarSettings struct {
 	// The links a member keeps (§23.6): at most 8, each its own secret repo. A ninth is refused at save.
 	MemberLinkMaxCount int
-	// How long a save waits to hear whether the network can keep a link: 10 s, OauthSettings.ConnectionGateWaitMax's
-	// reason. Zero asks once.
-	LinkGateWaitMax time.Duration
 	// The most of the member's secret repos a listing of links reads, in id order: 64, past the 16 connections, 8 links,
 	// the cache's and the ACME key's repos a member holds at most (DeviceSealSettings.RepoScanMaxCount's reading).
 	// Non-positive reads none.
@@ -103,6 +100,8 @@ type CalendarSettings struct {
 	AgentCallWindow    time.Duration
 	DeviceCallMaxCount int
 	DeviceCallWindow   time.Duration
+	// How a call waits at the device's rate (DESIGN-THIRD-PASS §53.6). Nil takes DefaultDeviceLimitSettings.
+	DeviceLimit *DeviceLimitSettings
 	// Writes an agent makes in untainted runs (§23.8's Limits): 60 an hour, each event written counting one.
 	AgentWriteMaxCount int
 	AgentWriteWindow   time.Duration
@@ -182,7 +181,6 @@ type CalendarSettings struct {
 func DefaultCalendarSettings() *CalendarSettings {
 	return &CalendarSettings{
 		MemberLinkMaxCount:     8,
-		LinkGateWaitMax:        10 * time.Second,
 		LinkRepoScanMaxCount:   64,
 		LinkLabelMaxByteCount:  32,
 		LinkRecordMaxByteCount: 4 * 1024 * 1024,
@@ -218,6 +216,7 @@ func DefaultCalendarSettings() *CalendarSettings {
 		AgentCallWindow:         time.Minute,
 		DeviceCallMaxCount:      5,
 		DeviceCallWindow:        time.Second,
+		DeviceLimit:             DefaultDeviceLimitSettings(),
 		AgentWriteMaxCount:      60,
 		AgentWriteWindow:        time.Hour,
 		SendingReceiptReadAfter: 20 * time.Second,

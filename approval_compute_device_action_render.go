@@ -50,8 +50,8 @@ const (
 	ProgramSharePieceGoal  uint32 = 2
 )
 
-// Who signs in to a share's graph and file (QD-1511's audience): anyone with a URnetwork account, or the team's
-// members under its `team` setting (§29.12).
+// Who signs in to a share's graph and file (QD-1511's audience): anyone with a URnetwork account, or the network's
+// members (§29.12).
 const (
 	ProgramShareAudienceAnyone uint32 = 1
 	ProgramShareAudienceTeam   uint32 = 2
@@ -157,6 +157,8 @@ type ProgramTemplateApproval struct {
 	Prefix        string                     `json:"prefix"`
 	Files         []string                   `json:"files"`
 	Update        bool                       `json:"update"`
+	// The eval suite writes a first skill for this library, with the model of Drafts (§54.6). "" for none.
+	Library string `json:"library,omitempty"`
 }
 
 // The program and its schedule (QD-1511's ProgramScheduleFields), and the version reviewed.
@@ -210,6 +212,9 @@ type ProgramStandingScope struct {
 	Calendars   []*ProgramStandingCalendar   `json:"calendars"`
 	Connections []*ProgramStandingConnection `json:"connections"`
 	FetchHosts  []string                     `json:"fetch_hosts"`
+	// The outside git repositories the person chose for its runs, by name (GitHostAddress.Name). Omitted for none, as in
+	// every approval from before them.
+	GitRepositories []string `json:"git_repositories,omitempty"`
 }
 
 // A calendar by its link and target (§23.6's calendar_target), and the label the person knows it by.
@@ -243,7 +248,7 @@ type ProgramShareApproval struct {
 	Goal  string `json:"goal"`
 	// Whether the share carries the program's history.
 	History bool `json:"history"`
-	// The description anyone with the link sees, the person's text.
+	// The person's text. Anyone with the link sees it, as they see the name.
 	Description string `json:"description"`
 	// What the share holds, each category's count, by category.
 	Counts []*ProgramShareCount `json:"counts"`
@@ -335,6 +340,14 @@ func programActionDomain(name string, domain string, settings *ProgramActionSett
 	return nil
 }
 
+// Whether name is an outside git repository's, in its one form (GitHostAddress.Name).
+func programActionGitRepository(name string) error {
+	if !gitHostNameHolds(name, DefaultGitHostSettings()) {
+		return fmt.Errorf("%w: the git repositories hold a name that is none", ErrProgramActionInvalid)
+	}
+	return nil
+}
+
 // Whether an address is local@domain, its local part RFC 5322's dot-atom text and its domain in punycode.
 func programActionAddress(name string, address string, settings *ProgramActionSettings) error {
 	at := strings.LastIndexByte(address, '@')
@@ -416,6 +429,9 @@ func (self *ProgramStandingApproval) normalized() *ProgramStandingApproval {
 	}
 	copied.Scope.FetchHosts = orEmpty(copied.Scope.FetchHosts)
 	copied.Scope.FinishThreads = slices.Clone(copied.Scope.FinishThreads)
+	if len(copied.Scope.GitRepositories) == 0 {
+		copied.Scope.GitRepositories = nil
+	}
 	if len(copied.Widens) == 0 {
 		copied.Widens = nil
 	}
@@ -464,11 +480,14 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 				return fmt.Errorf("%w: draft recipient or budget", ErrProgramActionInvalid)
 			}
 		}
+		if template.Library != "" && (template.Id != "evals" || template.Drafts == nil || programActionText("library", template.Library, settings, false, false) != nil) {
+			return fmt.Errorf("%w: a library to teach", ErrProgramActionInvalid)
+		}
 		if template.Prefix != "ur/"+template.Id+"/" || strings.Contains(template.Id, "/") ||
 			template.Sha256 == (ProgramSha256{}) || template.PreviewSha256 == (ProgramSha256{}) ||
 			template.DraftChange && (template.Id != "evals" || template.Update || template.Files != nil) ||
 			!template.DraftChange && len(template.Files) == 0 ||
-			len(self.Scope.MailRecipients)+len(self.Scope.MailDomains)+len(self.Scope.Calendars)+len(self.Scope.Connections)+len(self.Scope.FetchHosts) != 0 {
+			len(self.Scope.MailRecipients)+len(self.Scope.MailDomains)+len(self.Scope.Calendars)+len(self.Scope.Connections)+len(self.Scope.FetchHosts)+len(self.Scope.GitRepositories) != 0 {
 			return fmt.Errorf("%w: template scope", ErrProgramActionInvalid)
 		}
 		for _, value := range []string{template.Id, template.Version, template.Repository} {
@@ -511,7 +530,7 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 		case 0 < i && agent.Name <= self.Agents[i-1].Name:
 			return fmt.Errorf("%w: agents not sorted by name, or one twice", ErrProgramActionInvalid)
 		case !programStandingLabelKnown(agent.Label):
-			return fmt.Errorf("%w: an agent's label is not one of §6.3's", ErrProgramActionInvalid)
+			return fmt.Errorf("%w: an agent's label has the wrong form", ErrProgramActionInvalid)
 		case (agent.Label == programStandingLabelNone) != (agent.DisclosureId != ""):
 			return fmt.Errorf("%w: a disclosure named for a model not labeled none, or none for one that is", ErrProgramActionInvalid)
 		case (agent.DisclosureId != "") != (agent.DisclosureVersion != 0):
@@ -550,6 +569,9 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 	if err := programActionList("the fetch hosts", scope.FetchHosts, settings, func(host string) error {
 		return programActionDomain("the fetch hosts", host, settings)
 	}); err != nil {
+		return err
+	}
+	if err := programActionList("the git repositories", scope.GitRepositories, settings, programActionGitRepository); err != nil {
 		return err
 	}
 	if len(scope.FinishThreads) > settings.ListMaxCount {
@@ -651,11 +673,36 @@ func programActionJoin(values []string) string {
 	return strings.Join(values, ", ")
 }
 
-// A reserved personal model namespace must be recognized even when the
-// account is disconnected. This check also runs on the HTTP card renderer.
+// A reserved personal model namespace, a plan's or a provider key's (DESIGN-THIRD-PASS §56.10), must be recognized even
+// when the account is disconnected. This check also runs on the HTTP card renderer.
 func ProgramPlanModel(model string) bool {
 	provider, modelId, ok := strings.Cut(model, "-")
-	return ok && modelId != "" && (provider == "chatgpt" || provider == "grok" || provider == "google")
+	return ok && modelId != "" && (provider == "chatgpt" || provider == "grok" || ProviderKeySlug(provider))
+}
+
+// Whether model is on one of the person's provider keys, which costs them money at its provider.
+func programKeyModel(model string) bool {
+	provider, modelId, ok := strings.Cut(model, "-")
+	return ok && modelId != "" && ProviderKeySlug(provider)
+}
+
+// The companies of the listed providers' keys by their slugs, here because the HTTP card renderer has no definitions
+// (provider_key_definition.go).
+var programKeyCompanies = map[string]string{
+	"anthropickey": "Anthropic", "openaikey": "OpenAI", "geminikey": "Google", "xaikey": "xAI", "openrouterkey": "OpenRouter",
+}
+
+// The additional line on a kind-29 card for the key that model is on; empty for a model on none.
+func ProgramKeyScheduleWarning(model string) string {
+	if !programKeyModel(model) {
+		return ""
+	}
+	slug, _, _ := strings.Cut(model, "-")
+	key := programKeyCompanies[slug]
+	if key == "" {
+		key = `"` + strings.TrimSuffix(slug, providerKeySlugSuffix) + `"`
+	}
+	return "Nobody is watching these runs. They spend from your " + key + " key."
 }
 
 // The exact additional line on a kind-29 card (§30.11).
@@ -698,14 +745,24 @@ func (self *ProgramStandingApproval) Lines() []string {
 				fmt.Sprintf("First run in the enclave, preview SHA-256 %s", template.PreviewSha256))
 		}
 		if template.Drafts != nil {
-			lines = append(lines, template.Drafts.line())
+			lines = append(lines, template.Drafts.line(template.Library))
 		}
 		for _, file := range template.Files {
 			lines = append(lines, "File "+file)
 		}
 	}
-	if slices.ContainsFunc(self.Agents, func(agent *ProgramStandingAgent) bool { return agent != nil && ProgramPlanModel(agent.Model) }) {
+	if slices.ContainsFunc(self.Agents, func(agent *ProgramStandingAgent) bool {
+		return agent != nil && ProgramPlanModel(agent.Model) && !programKeyModel(agent.Model)
+	}) {
 		lines = append(lines, ProgramPlanScheduleWarning)
+	}
+	for _, agent := range self.Agents {
+		if agent == nil {
+			continue
+		}
+		if warning := ProgramKeyScheduleWarning(agent.Model); warning != "" && !slices.Contains(lines, warning) {
+			lines = append(lines, warning)
+		}
 	}
 	for _, agent := range self.Agents {
 		line := fmt.Sprintf("Agent %s: model %s, label %s", agent.Name, agent.Model, agent.Label)
@@ -740,10 +797,44 @@ func (self *ProgramStandingApproval) Lines() []string {
 	for _, grant := range self.Scope.FinishThreads {
 		lines = append(lines, grant.line())
 	}
+	if 0 < len(self.Scope.GitRepositories) {
+		lines = append(lines, "Git repositories: "+programActionJoin(self.Scope.GitRepositories)+". Each push still asks you")
+	}
 	for _, widens := range self.Widens {
 		lines = append(lines, "Widens: "+widens)
 	}
 	return lines
+}
+
+// Kind 29's title: the daemon's words around the person's name for the program.
+func programStandingTitle(approval *ProgramStandingApproval) string {
+	if approval.Schedule.Name == "" {
+		return "Schedule a program"
+	}
+	return "Schedule program " + approval.Schedule.Name
+}
+
+// Kind 28's title, in the same way.
+func programShareTitle(share *ProgramShareApproval) string {
+	if share.Name == "" {
+		return "Share a program"
+	}
+	return "Share program " + share.Name
+}
+
+// The line of an agent that no earlier approval held as it is.
+func (self *ProgramStandingAgent) widening() string {
+	line := fmt.Sprintf("agent %s with model %s, label %s", self.Name, self.Model, self.Label)
+	if self.DisclosureId != "" {
+		line += fmt.Sprintf(", acknowledging disclosure %s version %d", self.DisclosureId, self.DisclosureVersion)
+	}
+	if fallback := self.Fallback.line(self.Name); fallback != "" {
+		line += ". " + fallback
+	}
+	if review := self.Reviewer.line(); review != "" {
+		line += ". " + review
+	}
+	return line
 }
 
 // The domains and hosts the approval names, each with what it is.
@@ -757,6 +848,11 @@ func (self *ProgramStandingApproval) domains() map[string]string {
 	}
 	for _, host := range self.Scope.FetchHosts {
 		domains[host] = "a fetch host"
+	}
+	for _, name := range self.Scope.GitRepositories {
+		if address := gitHostNameAddress(name, DefaultGitHostSettings()); address != nil {
+			domains[address.Host] = "a git host"
+		}
 	}
 	return domains
 }
@@ -785,6 +881,11 @@ func (self *ProgramStandingApproval) CoversConnection(label string, method strin
 // Whether the outward scope covers a fetch from host, in punycode.
 func (self *ProgramStandingApproval) CoversFetchHost(host string) bool {
 	return slices.Contains(self.Scope.FetchHosts, host)
+}
+
+// Whether the person chose the outside git repository called name for the program's runs.
+func (self *ProgramStandingApproval) CoversGitRepository(name string) bool {
+	return slices.Contains(self.Scope.GitRepositories, name)
 }
 
 // Whether the agents may use tool.
@@ -921,12 +1022,43 @@ func (self *ProgramShareApproval) Lines() []string {
 		"Holds: "+programActionJoin(counts),
 		fmt.Sprintf("Shown as [removed]: %d", self.Removed),
 	)
+	// what the page shows before a sign-in (program_share_serve.go's /<id>), then who may sign in
+	lines = append(lines, "Anyone with the link sees the name, the description, the number of agents, when it was shared and the network's name")
 	if self.Audience == ProgramShareAudienceTeam {
-		lines = append(lines, "Anyone with the link sees the description; the team's members, signed in, see the graph and the file")
+		lines = append(lines, "Only the network's members, signed in, see the graph and the file")
 	} else {
-		lines = append(lines, "Anyone with the link sees the description; anyone signed in with a URnetwork account sees the graph and the file")
+		lines = append(lines, "Anyone signed in with a URnetwork account, in any network, sees the graph and the file")
+		lines = append(lines, self.StrangerLines()...)
 	}
 	return append(lines, "Link: "+self.Link, "File SHA-256: "+self.AgentxSha256.String())
+}
+
+// What an account of another network reads in the file (program.go's manifest and, with the history, its sessions):
+// nothing where the share is for the network's members. The scans take out credentials and secrets alone
+// (program_export.go), so the last line says what stays.
+func (self *ProgramShareApproval) StrangerLines() []string {
+	if self.Audience != ProgramShareAudienceAnyone {
+		return []string{}
+	}
+	lines := []string{"They read the program's name, description, id, source and the date it was made, each agent's name, role, model, tools, budget and " +
+		"full instructions, the first prompt, what its inputs ask, its time limits and the steps of its plan"}
+	if self.History {
+		count := map[string]uint32{}
+		for _, held := range self.Counts {
+			count[held.Category] = held.Count
+		}
+		lines = append(lines, fmt.Sprintf("They read its history too: %s and %s",
+			programShareCountText(count["sessions"], "session", "sessions"), programShareCountText(count["files"], "file", "files")))
+	}
+	return append(lines, "The file is shared as written. Names, addresses, folder names and notes in it are not removed")
+}
+
+// A count with its word: 1 session, 2 sessions.
+func programShareCountText(count uint32, one string, many string) string {
+	if count == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", count, many)
 }
 
 // Kinds 28 and 29's card, as the file header says: the body read back under its tool, its lines derived again, each
@@ -935,51 +1067,61 @@ func (self *ProgramShareApproval) Lines() []string {
 func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures ApprovalComputeDisclosureLines) {
 	device := self.action.GetDeviceAction()
 	if device == nil {
-		self.withhold("the action holds no device action")
+		self.withhold(ApprovalNoteRequestMismatch, "the action holds no device action")
 		return
 	}
 	settings := DefaultProgramActionSettings()
 	kind := SidecarActionKind(self.action.GetKind())
 	var lines []string
+	var said []*ApprovalLine
+	var title string
 	var domains map[string]string
 	switch {
 	case kind == SidecarActionThreadsFinish:
 		plan, err := readThreadFinishAction(device)
 		if err != nil {
-			self.withhold("the Finish preview does not match its action")
+			self.withhold(ApprovalNoteRequestMismatch, "the Finish preview does not match its action")
 			return
 		}
-		lines = plan.Lines()
+		// the read held the title to the body too
+		lines, said, title = plan.Lines(), plan.pageLines(), device.GetTitle()
 	case kind == SidecarActionProgramSchedule && device.GetTool() == ProgramScheduleTool:
 		approval, err := ParseProgramStandingBody(device.GetBody(), settings)
 		if err != nil {
-			self.withhold("its body is not a standing approval this device reads")
+			self.withhold(ApprovalNoteRequestUnread, "its body is not a standing approval this device reads")
 			return
 		}
 		self.programStanding = approval
-		lines = approval.Lines()
+		lines, said, title = approval.Lines(), approval.pageLines(), programStandingTitle(approval)
 		domains = approval.domains()
 		self.deviceActionDisclosures(approval, disclosures)
 	case kind == SidecarActionProgramShare && device.GetTool() == ProgramShareTool:
 		share, err := ParseProgramShareBody(device.GetBody(), settings)
 		if err != nil {
-			self.withhold("its body is not a share this device reads")
+			self.withhold(ApprovalNoteRequestUnread, "its body is not a share this device reads")
 			return
 		}
 		self.programShare = share
-		lines = share.Lines()
+		lines, said, title = share.Lines(), share.pageLines(), programShareTitle(share)
 		host, _ := share.linkHost(settings)
 		domains = map[string]string{host: "the link's host"}
 	default:
 		return
 	}
+	if slices.Contains(lines, ProgramPlanScheduleWarning) {
+		self.expose(approvalNoteSaying(ApprovalNoteRunsUnwatched, ProgramPlanScheduleWarning))
+	}
 	if !slices.Equal(device.GetLines(), lines) {
-		self.withhold("its lines differ from what its body holds")
+		self.withhold(ApprovalNoteRequestMismatch, "its lines differ from what its body holds")
+	} else {
+		self.programLines(said, title)
 	}
 	for _, domain := range slices.Sorted(maps.Keys(domains)) {
 		// every label is lowercase punycode already (the body's check); an internationalized one is named here
 		if strings.HasPrefix(domain, "xn--") || strings.Contains(domain, ".xn--") {
-			self.flag("%s %s is an internationalized name, shown in punycode", domains[domain], domain)
+			self.compute.Flags = approvalNotesWith(self.compute.Flags, approvalNoteSaying(ApprovalNoteHostInternational,
+				fmt.Sprintf("%s %s is an internationalized name, shown in punycode", domains[domain], domain),
+				approvalContent(ApprovalFieldHost, domain)))
 		}
 	}
 }
@@ -994,22 +1136,23 @@ func (self *approvalComputeRenderer) deviceActionDisclosures(approval *ProgramSt
 		}
 		if prior, ok := seen[id]; ok {
 			if version != prior {
-				self.withhold("conflicting disclosure versions on a standing approval")
+				self.withhold(ApprovalNoteRequestMismatch, "conflicting disclosure versions on a standing approval")
 			}
 			return
 		}
 		seen[id] = version
 		if disclosures == nil {
-			self.withhold("the disclosures this approval acknowledges do not render on this device")
+			self.withhold(ApprovalNoteDisclosureMissing, "the disclosures this approval acknowledges do not render on this device")
 			return
 		}
 		line, err := disclosures.ApprovalDisclosureLine(id)
 		if err != nil || line == "" {
-			self.withhold("disclosure %s, which this approval acknowledges, does not render on this device", self.text("disclosure", id))
+			self.withhold(ApprovalNoteDisclosureMissing, "disclosure %s, which this approval acknowledges, does not render on this device", self.text("disclosure", id))
 			return
 		}
 		name := fmt.Sprintf("disclosure[%d]", len(seen)-1)
-		self.field(name, fmt.Sprintf("%s version %d: %s", self.text(name, id), version, self.text(name, line)))
+		shown := fmt.Sprintf("%s version %d: %s", self.text(name, id), version, self.text(name, line))
+		self.fieldSaying(ApprovalLineDisclosure, name, shown, approvalContent(ApprovalLineDisclosure, shown))
 	}
 	for _, agent := range approval.Agents {
 		render(agent.DisclosureId, agent.DisclosureVersion)
@@ -1039,7 +1182,11 @@ func (self *approvalComputeRenderer) deviceActionMeaning() (string, bool) {
 		if share.History {
 			history = "with its history"
 		}
-		return fmt.Sprintf("Share %s %s, %s, frozen as it is now, at %s", what, self.text("share.name", share.Name), history,
+		audience := "the network's members"
+		if share.Audience == ProgramShareAudienceAnyone {
+			audience = "anyone with a URnetwork account, in any network"
+		}
+		return fmt.Sprintf("Share %s %s with %s, %s, frozen as it is now, at %s", what, self.text("share.name", share.Name), audience, history,
 			self.text("share.link", share.Link)), true
 	}
 	return "", false

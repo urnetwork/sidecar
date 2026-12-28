@@ -286,14 +286,59 @@ func TestEvsCacheKeepsWhatIsReadAfterAnImport(t *testing.T) {
 	runtime.KeepAlive(test.device)
 }
 
-// A slot copy that holds other keys too loses the erased one alone.
-func TestEvsCacheKeepsASlotCopysOtherKeys(t *testing.T) {
+// The erasure ref as ReadErasures hands it on, read from its first version, where it holds erasures alone, at versions 1
+// on.
+func (self *evsCacheDestroyedTest) readWhole(erasures ...*EvsErasure) {
+	refId := EvsErasureRefId(self.world.repoId)
+	ask, err := self.reader.client.pins.ask(self.world.repoId, refId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	head := &EvsVerifiedHead{RepoId: self.world.repoId, RefId: refId, ask: ask, fromChain: EvsChainStart(self.world.repoId, refId)}
+	for index, erasure := range erasures {
+		head.Version, head.Chain = uint64(index)+1, [32]byte{byte(index + 1)}
+		head.Statements = append(head.Statements, &EvsVerifiedStatement{Version: head.Version, Chain: head.Chain})
+		erasure.Version, erasure.ErasureId = head.Version, evsTestId("an erasure")
+	}
+	evsErasuresCache(self.reader.client.Repo(self.world.repoId))(head, 0, erasures)
+}
+
+// The indexes of the keys the cache's copy of the slot holds, nil for no copy.
+func (self *evsCacheDestroyedTest) slotKeys(slotId Id) []uint32 {
+	self.t.Helper()
+	store, err := self.reader.client.mirrorCache().repoStore(self.world.repoId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	reader, err := store.Open(evsCacheSlotName(slotId.Bytes()))
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil
+	}
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer reader.Close()
+	held, err := io.ReadAll(reader)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	slot, err := EvsDecodeSlotObject(held)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	keyIndexes := []uint32{}
+	for _, key := range slot.GetKeys() {
+		keyIndexes = append(keyIndexes, key.GetKeyIndex())
+	}
+	return keyIndexes
+}
+
+// A slot copy goes whole with one of its keys, and what was read with it. The next read of a file whose key stands takes
+// the slot as the holder has it, without the erased key and with every other.
+func TestEvsCacheTakesASlotCopysOtherKeysAnew(t *testing.T) {
 	world := newEvsTestWorld(t)
 	slotId := evsTestId("a slot of three keys")
 	world.push(&evsTestChange{path: "a.txt", content: []byte("keyed in a slot"), segment: true, slotId: &slotId})
-	test := newEvsCacheDestroyedTest(t, world, nil)
-	client := test.reader.client
-	test.expect(client, "a.txt", []byte("keyed in a slot"))
 	slot, err := EvsDecodeSlotObject(world.slots[string(slotId.Bytes())])
 	if err != nil {
 		t.Fatal(err)
@@ -307,35 +352,84 @@ func TestEvsCacheKeepsASlotCopysOtherKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache, name := client.mirrorCache(), evsCacheSlotName(slotId.Bytes())
-	func() {
-		cache.lock.Lock()
-		defer cache.lock.Unlock()
-		entry := &evsCacheEntry{kind: evsCacheSlot, name: name, byteCount: int64(len(held))}
-		if err := cache.putWithLock(world.repoId, entry, test.reader.clock.Now(), func(writer io.Writer) error {
-			_, err := writer.Write(held)
-			return err
-		}); err != nil {
-			t.Fatal(err)
+	world.slots[string(slotId.Bytes())] = held
+	test := newEvsCacheDestroyedTest(t, world, nil)
+	client := test.reader.client
+	test.expect(client, "a.txt", []byte("keyed in a slot"))
+	if keys := test.slotKeys(slotId); !slices.Equal(keys, []uint32{0, 1, 2}) {
+		t.Fatalf("the slot copy the read kept holds keys %v", keys)
+	}
+	left, removedCount, err := EvsSlotWithoutKeys(held, []uint32{1})
+	if err != nil || removedCount != 1 {
+		t.Fatalf("the holder took %d keys out of its slot: %v", removedCount, err)
+	}
+	world.slots[string(slotId.Bytes())] = left
+	test.readWhole(&EvsErasure{Keys: []*EvsErasedKey{{SlotId: slotId, KeyIndex: 1}}})
+	if keys, versions := test.slotKeys(slotId), test.files(evsCacheVersionDirectory); keys != nil || len(versions) != 0 {
+		t.Fatalf("past the ERASE of its second key the cache holds the slot's keys %v and the versions %v", keys, versions)
+	}
+	test.expect(client, "a.txt", []byte("keyed in a slot"))
+	if keys := test.slotKeys(slotId); !slices.Equal(keys, []uint32{0, 2}) {
+		t.Fatalf("the slot copy read anew holds keys %v", keys)
+	}
+	runtime.KeepAlive(test.device)
+}
+
+// An ERASE that nothing shows was an admin's takes no copy, and holds back the record of how far the ERASEs are applied:
+// one that counts beside it takes its own slot, no read asks for the ref again for the one that doesn't, and once that
+// one counts, its slot goes too.
+func TestEvsCacheKeepsWhatAnUncheckedEraseNames(t *testing.T) {
+	world := newEvsTestWorld(t)
+	slotIds := []Id{evsTestId("the slot nobody vouches for"), evsTestId("the erased file's slot"), evsTestId("the third slot")}
+	paths := []string{"kept.txt", "erased.txt", "third.txt"}
+	for i, path := range paths {
+		world.push(&evsTestChange{path: path, content: []byte("the content of " + path), segment: true, slotId: &slotIds[i]})
+	}
+	erasureRefId := EvsErasureRefId(world.repoId)
+	var asked atomic.Int64
+	world.beforeRead = func(read *protocol.EvsReadRequest) {
+		if bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) {
+			asked.Add(1)
 		}
-	}()
-	test.readErased(0, slotId)
-	store, err := cache.repoStore(world.repoId)
-	if err != nil {
+	}
+	test := newEvsCacheDestroyedTest(t, world, nil)
+	client := test.reader.client
+	for _, path := range paths {
+		test.expect(client, path, []byte("the content of "+path))
+	}
+	erasures := func(unchecked ...bool) []*EvsErasure {
+		made := []*EvsErasure{}
+		for i, is := range unchecked {
+			made = append(made, &EvsErasure{Unchecked: is, Keys: []*EvsErasedKey{{SlotId: slotIds[i]}}})
+		}
+		return made
+	}
+	expect := func(when string, applied *evsCacheErased, held ...bool) {
+		t.Helper()
+		for i, holds := range held {
+			if keys := test.slotKeys(slotIds[i]); (keys != nil) != holds {
+				t.Fatalf("%s: the cache holds the keys %v of %s's slot", when, keys, paths[i])
+			}
+		}
+		through := client.mirrorCache().erasedThrough(world.repoId)
+		if (through == nil) != (applied == nil) || through != nil && *through != *applied {
+			t.Fatalf("%s: the ERASEs are applied through %+v, not %+v", when, through, applied)
+		}
+	}
+	if err := test.erase(2); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := store.Open(name)
-	if err != nil {
-		t.Fatal(err)
+	test.readWhole(erasures(true, false)...)
+	expect("with the first unchecked", nil, true, false, true)
+	before := asked.Load()
+	test.expect(client, "kept.txt", []byte("the content of kept.txt"))
+	if asked.Load() != before {
+		t.Fatal("a read asked again for an ERASE that counts for nothing")
 	}
-	defer reader.Close()
-	left, err := io.ReadAll(reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slot, err = EvsDecodeSlotObject(left); err != nil || len(slot.GetKeys()) != 2 || slot.GetKeys()[0].GetKeyIndex() != 1 || slot.GetKeys()[1].GetKeyIndex() != 2 {
-		t.Fatalf("the slot copy past the ERASE: %v, %v", slot, err)
-	}
+	test.readWhole(erasures(false, true)...)
+	expect("with the second unchecked", &evsCacheErased{Version: 1, Chain: [32]byte{1}}, false, false, true)
+	test.readWhole(erasures(false, false, false)...)
+	expect("with all of them counted", &evsCacheErased{Version: 3, Chain: [32]byte{3}}, false, false, false)
 	runtime.KeepAlive(test.device)
 }
 
@@ -400,7 +494,6 @@ func TestEvsCacheHoldsBackWhatADropMayList(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
-	restarted.EnableFormat2Reader()
 	if err := restarted.SetStoreEndpoint(test.handle.Evs()); err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +563,6 @@ func TestEvsCacheShowsWhatADropItsMirrorSawTakenBackListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
-	restarted.EnableFormat2Reader()
 	if err := restarted.SetStoreEndpoint(test.handle.Evs()); err != nil {
 		t.Fatal(err)
 	}

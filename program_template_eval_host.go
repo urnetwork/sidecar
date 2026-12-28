@@ -23,6 +23,7 @@ var (
 	_ templateEvalRooms            = (*programTemplateRun)(nil)
 	_ templateEvalAgents           = (*programTemplateEvalAgents)(nil)
 	_ programTemplateDraftProvider = (*programTemplateNative)(nil)
+	_ programTemplateTeachProvider = (*programTemplateNative)(nil)
 )
 
 // One commit of the repository's history as an evaluation read it. Nothing changes it.
@@ -143,6 +144,14 @@ func (self *programTemplateNativeRun) EvalWrite(ctx context.Context, room *progr
 		return ErrProgramStandingNotCovered
 	}
 	return self.sandbox.writeRoom(ctx, room, file, text, stands)
+}
+
+// See templateEvalRooms.
+func (self *programTemplateNativeRun) EvalCommand(ctx context.Context, room *programTemplateRoom, command string) (string, int, bool, error) {
+	if self.closed || self.sandbox == nil || room == nil || room.root != self.sandbox.root {
+		return "", 0, false, ErrProgramStandingNotCovered
+	}
+	return self.sandbox.runRoom(ctx, room, command)
 }
 
 // See templateEvalRooms.
@@ -284,6 +293,15 @@ func (self *programTemplateRun) EvalWrite(ctx context.Context, room *programTemp
 }
 
 // See templateEvalRooms.
+func (self *programTemplateRun) EvalCommand(ctx context.Context, room *programTemplateRoom, command string) (string, int, bool, error) {
+	rooms, err := self.evalRooms(ctx)
+	if err != nil {
+		return "", 0, false, err
+	}
+	return rooms.EvalCommand(ctx, room, command)
+}
+
+// See templateEvalRooms.
 func (self *programTemplateRun) EvalLeft(ctx context.Context, room *programTemplateRoom) (map[string]string, error) {
 	rooms, err := self.evalRooms(ctx)
 	if err != nil {
@@ -368,7 +386,8 @@ func (self *programTemplateNative) TemplateQuote(ctx context.Context, owner Prog
 			extra += each * uint64(runs)
 		}
 	}
-	add(drafter.Entry, 2)
+	// two sessions of at most two attempts (ProgramEvalDraftSources.write)
+	add(drafter.Entry, 4)
 	// a draft is measured on every mined task but the quarter it was written from
 	add(worker.Entry, 2*(limits.TaskMaxCount-limits.TaskMaxCount/4)*self.settings.EvalRunCount)
 	return ProgramTemplateDraftQuote{Model: model, Label: string(info.Label), DisclosureId: info.DisclosureId, DisclosureVersion: info.DisclosureVersion, ExtraNanoUsd: templateDraftCents(extra)}, ctx.Err()
@@ -409,7 +428,7 @@ func (self *ProgramSettings) templateEvaluation(ctx context.Context, start *Prog
 		history: &templateHistory{read: run.objects, settings: self}, base: run.commit, files: maps.Clone(run.guard.base),
 		cell: templateEvalCell{Family: cmp.Or(agents.entry.Family, agents.entry.Provider), Model: start.Version.Program.Template.Selection.Model, CliVersion: version,
 			Settings: templateEvalSettingsSha256(settings), Runs: self.EvalRunCount},
-		rates: rates, price: price, perRun: perRun, drafts: start.Approval.Template.Drafts, reports: slices.Clone(start.reports),
+		rates: rates, price: price, perRun: perRun, drafts: start.Approval.Template.Drafts, library: start.Version.Program.Template.Selection.Library, reports: slices.Clone(start.reports),
 		tasks: map[string]*templateEvalTask{}, env: templateCheckEnvironment()}, nil
 }
 

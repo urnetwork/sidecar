@@ -432,6 +432,23 @@ func FuzzSearchToolArguments(f *testing.F) {
 	})
 }
 
+// search's text says that a push made without an index may be missing, and names the tool and the command that open
+// such files.
+func TestMcpSearchTextNamesWhatTheIndexLacks(t *testing.T) {
+	for _, entry := range testMcpCatalogDocument(t).Tools {
+		if entry.Name != "search" {
+			continue
+		}
+		for _, words := range []string{"without an index may be missing", "evs_rg", "`ur rg`"} {
+			if !strings.Contains(entry.Description, words) {
+				t.Errorf("search's text lacks %q: %s", words, entry.Description)
+			}
+		}
+		return
+	}
+	t.Fatal("the catalog has no search tool")
+}
+
 // The server screens every answer of a search tool whole, and each tool says so to the search: it then hands over a hit of
 // outside mail whose opaque id only looks like a secret, with that id left out (SearchToolEnv.ScreenedWhole).
 func TestSearchToolsSayThatTheirAnswerIsScreenedWhole(t *testing.T) {

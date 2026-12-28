@@ -266,7 +266,7 @@ func TestGkmWaitsAnswerTheEndOfTheirContext(t *testing.T) {
 // passed on the dead context, which removes from the sealed journal what it settles with no read, whatever its reads
 // meet.
 func TestEvsPrefixRepairPassesNothingAfterItsContextEnds(t *testing.T) {
-	settings := testAclPrefixSettingsOn()
+	settings := DefaultAclPrefixSettings()
 	test := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t))
 	test.client.EnablePrefixRules(&EvsPrefixRulesArgs{Repair: true, Settings: settings})
 	component := &EvsComponent{client: test.client}
@@ -360,7 +360,7 @@ func TestEvsSubscribeLeaseRetryKeepsTheSubscriptionAtItsContextsEnd(t *testing.T
 func TestGkmUpkeepPassesAndRetriesNothingAfterItEnds(t *testing.T) {
 	settings := DefaultGkmSettings()
 	for round := range 64 {
-		fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{})
+		fixture := newGkmUpkeepFixture(t)
 		clock := newClockSelectEndingClock(t, clockSelectTestStart(), false, settings.UpkeepInterval)
 		fixture.upkeep.clock = clock
 		clock.arm(2, fixture.upkeep.cancel)
@@ -371,7 +371,7 @@ func TestGkmUpkeepPassesAndRetriesNothingAfterItEnds(t *testing.T) {
 			t.Fatalf("round %d: %d passes and %d waits, want 2 of each", round, passes, clock.waits())
 		}
 
-		fixture = newGkmUpkeepFixture(t, GkmUpkeepRole{})
+		fixture = newGkmUpkeepFixture(t)
 		fixture.api.readerKeyErr = &GkmError{Status: http.StatusServiceUnavailable}
 		clock = newClockSelectEndingClock(t, clockSelectTestStart(), false, settings.ReaderKeyRetryWait, 2*settings.ReaderKeyRetryWait)
 		fixture.upkeep.clock = clock

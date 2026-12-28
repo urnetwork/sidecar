@@ -152,7 +152,7 @@ func (self *AclState) destinationOwner(grantDst []*protocol.AclTarget, now time.
 			// grantDst is the caller's, so an id of another size names no one
 			sidecarId, err := IdFromBytes(target.GetSidecarId())
 			sidecar := self.sidecarState(sidecarId)
-			if err != nil || sidecar == nil || sidecar.hardDeny(nowMs) != 0 {
+			if err != nil || sidecar == nil || self.logDeny(sidecar, nowMs) != 0 {
 				alone = false
 				continue
 			}
@@ -167,7 +167,7 @@ func (self *AclState) destinationOwner(grantDst []*protocol.AclTarget, now time.
 			holders := 0
 			for i := range self.sidecars {
 				sidecar := &self.sidecars[i]
-				if _, holds := slices.BinarySearch(sidecar.atoms, atomIndex); holds && sidecar.hardDeny(nowMs) == 0 {
+				if _, holds := slices.BinarySearch(sidecar.atoms, atomIndex); holds && self.logDeny(sidecar, nowMs) == 0 {
 					holders += 1
 					addSidecar(sidecar)
 				}
@@ -180,7 +180,7 @@ func (self *AclState) destinationOwner(grantDst []*protocol.AclTarget, now time.
 			listeners := 0
 			for i := range self.sidecars {
 				sidecar := &self.sidecars[i]
-				if sidecar.hardDeny(nowMs) == 0 && self.sidecarListensOnTarget(sidecar, &socket, nowMs) {
+				if self.logDeny(sidecar, nowMs) == 0 && self.sidecarListensOnTarget(sidecar, &socket, nowMs) {
 					listeners += 1
 					addSidecar(sidecar)
 				}

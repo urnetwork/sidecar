@@ -15,7 +15,7 @@
 //
 // js/wasm runs one thread (§18.10's threads row): the poll's fetch is asynchronous, so the poll loop holds the thread
 // only while it applies a reply, and nothing here waits on the keychain under a lock the poll needs. Long keychain or
-// MLS work yields between steps (sidecar_yield.go), so a poll's reply and a page's requests interleave with it.
+// key work yields between steps (sidecar_yield.go), so a poll's reply and a page's requests interleave with it.
 //
 // The poll keeps its topic versions in the network's subprotocol store, as every leg does, and a sealed file there that
 // fails decoding is §5.9's Failed (owner decision 616). The generation's start reads the versions the poll client
@@ -88,6 +88,11 @@ func (self *sidecarHttpLeg) subprotocolStats() SidecarSubprotocolStats {
 	return SidecarSubprotocolStats{}
 }
 
+// Zero: a page Worker's requests are its page's, whose own client is the device.
+func (self *sidecarHttpLeg) deviceLimitHold() (retryTime time.Time, refusal *QuotaRefusal) {
+	return time.Time{}, nil
+}
+
 // Nothing to close: no component and no client strategy.
 func (self *sidecarHttpLeg) close() {
 }
@@ -141,6 +146,11 @@ func (self *sidecarHttpGeneration) reconcileComponents() {
 // Zero: no dispatcher.
 func (self *sidecarHttpGeneration) subprotocolStats() SidecarSubprotocolStats {
 	return SidecarSubprotocolStats{}
+}
+
+// Zero: no client of its own.
+func (self *sidecarHttpGeneration) deviceLimitHold() (retryTime time.Time, refusal *QuotaRefusal) {
+	return time.Time{}, nil
 }
 
 // Waits for the poll loop, which ends with the generation's ctx. See sidecarLegGeneration.

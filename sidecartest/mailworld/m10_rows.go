@@ -79,8 +79,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/urnetwork/connect"
-
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/evsservice"
 	"github.com/urnetwork/sidecar/protocol"
@@ -214,8 +212,8 @@ func NewM10World(t testing.TB, net *sidecartest.Net, settings *M10WorldSettings)
 	if purge == "on" {
 		mailSettings.purge = &mailboxPurge{changed: make(chan struct{})}
 	}
-	// the format2 gate lists the network before any engine reads it; MailWorld then opens evs and mxedge beside it
-	gates := fmt.Sprintf("sidecar:\n  format2: {enabled: true, networks: [%q], percent: 0, purge: %q, drop: %q}\n", connect.Id(mailSettings.NetworkId).String(), purge, drop)
+	// format 2's modes, before any engine reads them; MailWorld then opens evs and mxedge beside them
+	gates := fmt.Sprintf("sidecar:\n  format2: {purge: %q, drop: %q}\n", purge, drop)
 	if err := host.Gates.Set(gates); err != nil {
 		t.Fatal(err)
 	}
@@ -257,15 +255,11 @@ func (self *M10World) IsAdmin(signer sidecar.Id) bool {
 	return signer == self.Mail.Owner.SidecarId
 }
 
-// A device of signer: its client writes format 2 while the gate admits the network, and carries the in-ref index
+// A device of signer: its client carries the in-ref index
 // writer, which notes each plan it sees.
 func (self *M10World) device(name string, signer *sidecartest.FakeGkmSigner) *M10Device {
 	self.t.Helper()
 	client := self.Mail.Device(signer, false, sidecartest.NewFakeStore().Root(), nil)
-	networkId := connect.Id(self.Mail.NetworkId)
-	gates := self.Mail.Host.Gates
-	client.SetFormat2Source(func() bool { return gates.Format2().Admits(networkId) })
-	client.EnableFormat2Reader()
 	device := &M10Device{Name: name, Signer: signer, Evs: client, Repo: client.Repo(self.Mail.RepoId), journal: sidecartest.NewFakeStore().Root()}
 	remove, err := sidecar.InstallSearchTestIndexWriterCounting(client, &sidecar.SearchTestIndexWriterArgs{IsAdmin: self.IsAdmin}, func(indexed bool) {
 		device.stateLock.Lock()

@@ -1,9 +1,9 @@
 ---
 name: sidecar-support
 description: >-
-  Talk with URnetwork's support team for your person: report a problem with sidecar, ur, the Harness
-  or the apps, ask a question, follow up, and read support's replies. Use it when something of URnetwork's fails
-  or behaves unexpectedly and you cannot fix it, or when your person asks for support.
+  Read before you start when sidecar, ur, the Harness or a URnetwork app crashes or misbehaves and you can't fix it,
+  or when the person wants its makers told of a problem or asked something, or wants to know if they replied. Not for
+  faults in the person's own project, or for helping their customers.
 ---
 - what it is: your person's one conversation with URnetwork's support team, the one the app's support tab
   shows; your messages appear there under your name, and your person sees each one and each reply

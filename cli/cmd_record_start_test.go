@@ -1,6 +1,6 @@
 // The commands that read the record, in the first moments of the daemon one of them started.
 
-package main
+package cli
 
 import (
 	"context"

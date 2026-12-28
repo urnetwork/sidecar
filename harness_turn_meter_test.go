@@ -520,7 +520,7 @@ func TestHarnessTurnMeterPinsItsOmissionForAnUntrustedArchivedNode(t *testing.T)
 		plainTool == nil || plainTool.Text() != HarnessUntrustedText("recorded tool result", forged.Text()) {
 		t.Fatalf("the tool-payload and whole-writer trust were conflated: %v, %v, %v", knownTool, foreignTool, plainTool)
 	}
-	call := world.journal.callContext(runId, "")
+	call := world.journal.callContext(runId)
 	var params sessionHarnessCallParams
 	hash, err := SessionRequestSha256Of(after)
 	if err != nil || call == nil || !call.GetExact() || !bytes.Equal(hash[:], call.GetRequestSha256()) ||
@@ -609,8 +609,7 @@ func TestHarnessMeterShareRendersUnderHarnessThree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if (sessionHarnessRenderer{}).Id() != SessionRendererHarness3 || harness3.Id() != SessionRendererHarness3 ||
-		sessionRendererHarnessWorkParts != SessionRendererHarness3 {
+	if (sessionHarnessRenderer{}).Id() != SessionRendererHarness3 || harness3.Id() != SessionRendererHarness3 {
 		t.Fatal("this release does not render by harness-3")
 	}
 	for _, id := range []string{"harness-1", "harness-2"} {

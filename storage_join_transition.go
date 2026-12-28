@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // The join pass owns this state until the selected store's follower stands.
@@ -16,13 +18,17 @@ type storageJoinTransition struct {
 	follower  *SidecarConfigFollower
 	start     func() error
 	source    StorageStoreRef
-	selected  bool
-	started   bool
-	resuming  *StorageStoreRef
+	// The island's merge, whose repos are named once its clients are retired, or the island alone where nothing merges it
+	// (storage_join_keep.go); nil where none is due or it is recorded.
+	merge    *StorageMigrationProposal
+	selected bool
+	started  bool
+	resuming *StorageStoreRef
 }
 
 // Keeps the verified anchor and pauses sealing before replacing the current store clients.
-func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *StorageJoinCandidate, follower *SidecarConfigFollower) bool {
+// merge is the island's own that waits for that (proposeIslandMerge), nil for none.
+func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *StorageJoinCandidate, follower *SidecarConfigFollower, merge *StorageMigrationProposal) bool {
 	replica := self.registeredMemberReplica()
 	if (replica == nil || replica.follower != follower) && (follower.args == nil || follower.args.PrepareStoreJoin == nil) {
 		self.log.Warningf("[storage]the host cannot rebuild its clients for the joined store")
@@ -41,10 +47,11 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 		join.stateLock.Unlock()
 		return false
 	}
-	join.rebinding.Store(true)
+	join.beginSwitchingWithLock(self)
 	join.stateLock.Unlock()
+	join.switchingChanged()
 	if err := self.keepStorageJoinAnchor(candidate); err != nil {
-		join.rebinding.Store(false)
+		join.endSwitching()
 		self.log.Warningf("[storage]the join anchor was not kept: %s", err)
 		return false
 	}
@@ -52,7 +59,7 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 	// if preparing or starting its follower stalls before the next pass.
 	join.listIdentities.close()
 	self.pauseStoreJoinSealing()
-	join.transition = &storageJoinTransition{candidate: candidate.clone(), follower: follower, source: source}
+	join.transition = &storageJoinTransition{candidate: candidate.clone(), follower: follower, source: source, merge: merge}
 	return self.advanceStorageJoin(ctx)
 }
 
@@ -74,6 +81,23 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 	}
 	candidate := transition.candidate
 	if !transition.selected {
+		if transition.merge != nil {
+			// the retired clients' writes are over and none can follow, so what the island holds now is all it will
+			err := self.proposeClosedIslandMerge(ctx, transition.merge)
+			if errors.Is(err, errStorageJoinKeepsOwn) {
+				// something was saved while the device joined: its clients go back to the store that holds it
+				self.log.Infof("[storage]this device keeps its own store: %s", err)
+				if ref, err := self.refreshCurrentStore(); err == nil {
+					self.resumeStorageJoinSelection(ctx, transition, ref)
+				}
+				return false
+			}
+			if err != nil {
+				self.log.Warningf("[storage]the island's move into the joined store was not recorded: %s", err)
+				return false
+			}
+			transition.merge = nil
+		}
 		if !self.moveToVerifiedStorageJoin(candidate) {
 			// A competing migration keeps control of its source. Rebuild on the selection it kept.
 			if ref, err := self.refreshCurrentStore(); err == nil {
@@ -82,6 +106,7 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 			return false
 		}
 		transition.selected = true
+		self.storageTakenOverSelected(candidate)
 	}
 	if !transition.started {
 		self.pauseStoreJoinSealing()
@@ -135,8 +160,79 @@ func (self *Sidecar) finishStorageJoinTransition(cancelled bool) {
 	join := self.storageJoin()
 	join.transition = nil
 	self.finishStoreJoinSealing(cancelled)
-	join.rebinding.Store(false)
+	join.endSwitching()
 	self.memberReplicaChanged()
+}
+
+// A change of stores is under way: nobody opens clients of their own until it is over. Under stateLock, and
+// switchingChanged follows without it.
+func (self *storageJoin) beginSwitchingWithLock(sidecar *Sidecar) {
+	self.rebinding.Store(true)
+	self.switchingSince = sidecar.clock.Now()
+	self.stopSwitching = sidecar.clock.AfterFunc(sidecar.storageSwitchingWaitsAfter(), self.switchingChanged)
+}
+
+// The change of stores is over, or was given up.
+func (self *storageJoin) endSwitching() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.rebinding.Store(false)
+		if self.stopSwitching != nil {
+			self.stopSwitching()
+			self.stopSwitching = nil
+		}
+	}()
+	self.switchingChanged()
+}
+
+// Tells the join's callers and raises the storage event, which carries the change of stores to every app. Called with
+// no lock held but the pass's own.
+func (self *storageJoin) switchingChanged() {
+	self.changed()
+	if sidecar := self.sidecar.Value(); sidecar != nil {
+		sidecar.StorageChanged()
+	}
+}
+
+// How long a change of storage goes unanswered before its status says it waits, by the settings or the default.
+func (self *Sidecar) storageSwitchingWaitsAfter() time.Duration {
+	if device := self.storageSettings().Device; device != nil && 0 < device.SwitchingWaitsAfter {
+		return device.SwitchingWaitsAfter
+	}
+	return DefaultSidecarStorageSettings().Device.SwitchingWaitsAfter
+}
+
+// See fillStorageSwitching.
+func (self *Sidecar) fillStorageSwitchingOf(state *SidecarStorageState) {
+	join := self.storageJoin()
+	var since time.Time
+	func() {
+		join.stateLock.Lock()
+		defer join.stateLock.Unlock()
+		since, state.Switching = join.switchingSince, join.rebinding.Load()
+		state.FinishingWrites = state.Switching && join.finishingWrites
+	}()
+	state.SwitchingWaits = state.Switching && state.HolderId != nil && !state.HolderThis && !state.HolderReachable &&
+		self.storageSwitchingWaitsAfter() <= self.clock.Now().Sub(since)
+	if !state.Switching {
+		state.Apart = self.storageApart()
+	}
+}
+
+// The change of stores under way as a failure and the join's status tell it, nil for none (storageJoinSwitching).
+func (self *Sidecar) storageSwitching() *StorageSwitchingError {
+	if !self.storageJoin().rebinding.Load() {
+		return nil
+	}
+	state := self.StorageStatus()
+	switch {
+	case !state.Switching:
+		return nil
+	case state.SwitchingWaits:
+		return &StorageSwitchingError{Waits: true, HolderId: state.HolderId}
+	}
+	return &StorageSwitchingError{}
 }
 
 // Retires the old follower and obtains a function to start the replacement clients.
@@ -291,15 +387,12 @@ func (self *Sidecar) retireMemberReplicaForJoin(replica *MemberReplica) func() e
 	replica.presenceLock.Unlock()
 	options := &memberReplicaStoreJoin{presence: presence}
 	replica.storeLock.Lock()
-	RetireStorageClientEndpoints(replica.storeEvs, replica.storeGkm)
+	writes := RetireStorageClientEndpoints(replica.storeEvs, replica.storeGkm)
 	replica.storeEvs, replica.storeGkm = nil, nil
 	replica.storeLock.Unlock()
+	self.AwaitRetiredStorageWrites(writes)
 	if self.detachMemberEvsForJoin(replica.evs) {
-		options.attach = func(replacement *MemberReplica) error {
-			remove, err := self.AddComponent(replacement.EvsComponent())
-			replacement.removeEvs = remove
-			return err
-		}
+		options.attach = (*MemberReplica).attachEvs
 	}
 	replica.Close()
 	return func() error {
@@ -333,13 +426,38 @@ func (retiredStorageEndpoint) RoundTrip(request *http.Request) (*http.Response, 
 	return nil, ErrStorageStoreUnreachable
 }
 
-// Prevents retained clients from contacting the store after the host retires it.
-func RetireStorageClientEndpoints(evs *EvsClient, gkm *GkmApi) {
+// Prevents retained clients from contacting the store after the host retires it. What evs was sent before may still
+// write: the channel is closed once each such request is answered or given up, and nil where none is under way
+// (AwaitRetiredStorageWrites).
+func RetireStorageClientEndpoints(evs *EvsClient, gkm *GkmApi) <-chan struct{} {
 	endpoint := StorageEndpoint{Url: StorageServiceUrl, Transport: retiredStorageEndpoint{}, PeerAuthenticated: true}
-	if evs != nil {
-		_ = evs.SetStoreEndpoint(endpoint)
-	}
 	if gkm != nil {
 		_ = gkm.SetStoreEndpoint(endpoint)
 	}
+	if evs == nil {
+		return nil
+	}
+	_ = evs.SetStoreEndpoint(endpoint)
+	return evs.http.writesUnderWay()
+}
+
+// Waits until the writes a retired client had under way are over (RetireStorageClientEndpoints), with the join's status
+// saying so (StorageJoinStatus.FinishingWrites). Each is one request, a part of a large file and not the file, and ends
+// within EvsSettings.RequestTimeout. Called with no lock held.
+func (self *Sidecar) AwaitRetiredStorageWrites(writes <-chan struct{}) {
+	if writes == nil {
+		return
+	}
+	join := self.storageJoin()
+	finishing := func(finishing bool) {
+		func() {
+			join.stateLock.Lock()
+			defer join.stateLock.Unlock()
+			join.finishingWrites = finishing
+		}()
+		join.switchingChanged()
+	}
+	finishing(true)
+	defer finishing(false)
+	<-writes
 }

@@ -50,10 +50,10 @@
 // SocketRegistration.GrantExpireMillis: when this device's own config ends the publish, the end of its publish grant
 // for the name in the mode it registers, by §8's agreement rule, as the service reads a grant's from a projection it
 // holds, or the end of the listen grant the listen asked where that is sooner (socketListenStatedExpireMillis). None
-// where the config holds no such grant, or one that never ends, both of which Community's service refuses. The
-// listener states it at the listen and again at each PolicyChanged, so a publish renewed, revoked or ended reaches the
-// service with the next call, which the registrar sends at once; Pro's and Team's service reads its own projection and
-// ignores it. The service keeps what the newest call stated with the lease and signs it into a Community ticket as its
+// where the config holds no such grant, which the service refuses there, and SocketPublishNoEndMillis where neither
+// ends, which it takes only where the network's plan caps no publish. The listener states it at the listen and again at
+// each PolicyChanged, so a publish renewed, revoked or ended reaches the service with the next call, which the
+// registrar sends at once; Pro's and Team's service reads its own projection and ignores it. The service keeps what the newest call stated with the lease and signs it into a Community ticket as its
 // grant_expire_time_millis (QD-1576), so a stream this listener admits there ends at it, as a Pro stream ends at its
 // grant's, and the first call past it is answered revoked, which resets every stream of the entry. The system publish,
 // which holds no tls/ grant of its own, and every other namespace state none.
@@ -145,6 +145,14 @@ type SocketListenSettings struct {
 	// listen whatever this asks. Only tls/ and smtp/ ask a grant, so another name refuses a non-zero one, and negative
 	// is refused.
 	Expires time.Duration
+	// In place of Expires, the grant's end itself, for a caller that keeps the end it asked beside its own state, as the
+	// mail receiver does (mail_receiver_ask.go): the listen asked again after a restart is the same request, so one
+	// that waits is not filed twice and a decision made meanwhile is found. A grant so asked that ended before its end,
+	// a revoked one, is not asked again: ErrAclGrantEnded beside ErrSocketDenied. Zero asks by Expires.
+	ExpiresAt time.Time
+	// The listener doesn't count as at work (SocketComponent.Active): the idle lock ends it, as it does a phone's mail
+	// receiver.
+	YieldsToIdleLock bool
 }
 
 // §9.5's protocol and app mode names, and §8.4's action name a listen's grant allows.
@@ -184,6 +192,8 @@ type SocketListener struct {
 	statesExpiry    bool
 	statedSidecarId Id
 	statedAppMode   string
+	// SocketListenSettings.YieldsToIdleLock, fixed at the listen
+	yieldsToIdleLock bool
 	// the conns admitted and not yet taken, at most max_streams, which in flight bounds
 	accepted chan *SocketConn
 	// closed by Close
@@ -527,6 +537,9 @@ func (self *SocketListener) acceptStream(ctx context.Context, generation *socket
 	conn.signedTicket = append([]byte(nil), request.ticketBytes...)
 	select {
 	case self.accepted <- conn:
+		if request.peer != nil {
+			self.component.noteGoApp(self, conn, request.peer.SidecarId)
+		}
 	default:
 		// in flight bounds the queue, so this is a close racing the accept
 		tracked.end()
@@ -769,13 +782,19 @@ func (self *SocketListener) resetStreams(code protocol.StreamResetCode) {
 	}
 }
 
+// What a tls/ registration states for a publish that never ends: the start of the year 2200, past every plan's cap and
+// near enough that no difference to it overflows a time.Duration. 0 can't say it, since that is a publish with no
+// grant, which stays refused.
+const SocketPublishNoEndMillis = 7258118400000
+
 // What a tls/ registration states as its expiry (SocketRegistration.GrantExpireMillis; D-TLS-16, QD-1576), in Unix
 // milliseconds: when policy, this device's own evaluation of its config, ends sidecarId's publish of name in appMode
 // at now, the end of its publish grant by §8's agreement rule (AclState.PublishGrant), which is what §13.9's time box
 // reads on a service that holds the network's projection; or listenExpireTime, the end of the listen grant the listen
-// asked, where that is sooner. 0, none, where the config gives no such grant, or one that never ends: Community's
-// service refuses both, and Pro's and Team's read their own projection and ignore what is stated. A policy that is no
-// engine's answers by the rule its MayPublish allowed on.
+// asked, where that is sooner or the publish never ends, since nothing else on this device ends the listener with it.
+// SocketPublishNoEndMillis where neither ends, which no plan that caps a publish takes. 0, none, where the config gives
+// no such grant, which the service refuses for every network that keeps its own log; one that holds the network's
+// projection ignores what is stated. A policy that is no engine's answers by the rule its MayPublish allowed on.
 func socketListenStatedExpireMillis(policy SocketPolicy, sidecarId Id, name string, appMode string, listenExpireTime time.Time, now time.Time) int64 {
 	subject := AclSidecarSubject(sidecarId)
 	publishExpireMillis := int64(0)
@@ -803,7 +822,7 @@ func socketListenStatedExpireMillis(policy SocketPolicy, sidecarId Id, name stri
 		publishExpireMillis = decision.Rule.GetExpires()
 	}
 	if publishExpireMillis <= 0 {
-		return 0
+		publishExpireMillis = SocketPublishNoEndMillis
 	}
 	if !listenExpireTime.IsZero() && listenExpireTime.UnixMilli() < publishExpireMillis {
 		return listenExpireTime.UnixMilli()
@@ -1087,12 +1106,13 @@ func (self *SocketComponent) recheckListeners(policy SocketPolicy) {
 }
 
 // The key a listen's action is kept under (SocketComponent.listenActions): its name, the weight its request binds and
-// the lifetime it asks, 0 for the rule's default, so a listen asking another lifetime files its own request rather than
-// presenting one filed for another.
+// the lifetime it asks, 0 for the rule's default, or the end it asks where its caller keeps that (ExpiresAt), so a
+// listen asking another files its own request rather than presenting one filed for another.
 type socketListenActionKey struct {
-	name    string
-	weight  int32
-	expires time.Duration
+	name      string
+	weight    int32
+	expires   time.Duration
+	expiresMs int64
 }
 
 // The effect of a listen no requests rule takes: a standing grant passes it under an empty key, with nothing to do, and
@@ -1161,11 +1181,15 @@ func (self *SocketComponent) socketListenAction(ctx context.Context, generation 
 	}
 	weight := self.format.DefaultWeight
 	expires := time.Duration(0)
+	expiresMs := int64(0)
 	if settings != nil {
 		if settings.Weight != 0 {
 			weight = settings.Weight
 		}
 		expires = settings.Expires
+		if !settings.ExpiresAt.IsZero() {
+			expiresMs = settings.ExpiresAt.UnixMilli()
+		}
 	}
 	subject := generation.identity.SidecarId
 	now := self.clock.Now()
@@ -1173,7 +1197,10 @@ func (self *SocketComponent) socketListenAction(ctx context.Context, generation 
 	detail := &SidecarActionDetail{SocketName: name, Weight: int32(weight)}
 	base := &protocol.CanonicalAction{Kind: uint32(SidecarActionListen)}
 	ask := &AclGrantRequest{Subject: subject, GrantDst: []string{grantDst}, GrantAllow: []string{socketListenGrantAllow}}
-	if 0 < expires {
+	switch {
+	case expiresMs != 0:
+		ask.ExpiresMs = expiresMs
+	case 0 < expires:
 		// an absolute expiry, which the match holds to the rule's maxExpiry
 		ask.ExpiresMs = now.Add(expires).UnixMilli()
 	}
@@ -1181,9 +1208,14 @@ func (self *SocketComponent) socketListenAction(ctx context.Context, generation 
 	var effect SidecarEffect
 	switch {
 	case err == nil:
+		if expiresMs != 0 && grants.grantEnded(stored, detail, nil, nil, now) {
+			// asked with the end its caller kept, this is the very action whose grant was revoked: asking it afresh is
+			// the caller's to choose, by another end
+			return nil, fmt.Errorf("%w: %w", &SocketCodeError{Err: ErrSocketDenied}, ErrAclGrantEnded)
+		}
 		// the action its request was filed with, given up once the grant its decision activated no longer stands, since
 		// that spent decision would answer done to it (the file header); this listen binds no run and no agent
-		stored = self.listenActions.Keep(socketListenActionKey{name: name, weight: int32(weight), expires: expires}, stored, now,
+		stored = self.listenActions.Keep(socketListenActionKey{name: name, weight: int32(weight), expires: expires, expiresMs: expiresMs}, stored, now,
 			func(kept *StoredCanonicalAction) bool {
 				return grants.grantEnded(kept, detail, nil, nil, now)
 			})
@@ -1250,6 +1282,9 @@ func (self *SocketComponent) listenGrantExpires(action *SidecarAction) time.Time
 		if _, stands := grants.priorGrant(stored, action.Detail, action.RunId, action.AgentId, self.clock.Now()); !stands {
 			return time.Time{}
 		}
+	}
+	if AclGrantHasNoEnd(stored.Action.GetExpiresMillis()) {
+		return time.Time{}
 	}
 	return time.UnixMilli(stored.Action.GetExpiresMillis()).UTC()
 }
@@ -1363,7 +1398,9 @@ func socketListenArgs(format *SocketFormatSettings, sockets *SidecarSocketSettin
 		return nil, fmt.Errorf("%w: too many ALPN ids or too long a protocol", errSocketRegistrationInvalid)
 	case settings.Expires < 0:
 		return nil, fmt.Errorf("%w: an expiry is a time from now", errSocketRegistrationInvalid)
-	case settings.Expires != 0 && !socketNamespaceProvidesService(namespace):
+	case !settings.ExpiresAt.IsZero() && settings.Expires != 0:
+		return nil, fmt.Errorf("%w: a listen asks its grant's length or its end, not both", errSocketRegistrationInvalid)
+	case (settings.Expires != 0 || !settings.ExpiresAt.IsZero()) && !socketNamespaceProvidesService(namespace):
 		return nil, fmt.Errorf("%w: only a tls/ or smtp/ listen asks a grant, and so an expiry", errSocketRegistrationInvalid)
 	}
 	return args, nil
@@ -1407,7 +1444,7 @@ func (self *SocketComponent) listenProgramSharePublish(ctx context.Context, host
 	if share == nil || share.held == nil {
 		return nil, fmt.Errorf("%w: a share host's listen needs the share server's word", errSocketRegistrationInvalid)
 	}
-	if !socketProgramShareName("tls/443/" + host) {
+	if !socketComponentHostName("tls/443/" + host) {
 		// the host as a share record names it, canonical, never one the name's parse would rewrite
 		return nil, fmt.Errorf("%w: a share host is tls/443/programs-<h>[.<scope>]", errSocketRegistrationInvalid)
 	}
@@ -1418,14 +1455,14 @@ func (self *SocketComponent) listenProgramSharePublish(ctx context.Context, host
 // name, which takes no other, store is listenStore's, the one way to evs/store, and programShare is
 // listenProgramSharePublish's, the one way to a programs- host.
 func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddress, settings *SocketListenSettings, allowShare bool, systemPublish bool, store *socketStoreListen, programShare *socketProgramShareListen) (*SocketListener, error) {
-	if err := self.checkNotStoreDialOnly(); err != nil {
-		return nil, err
-	}
 	if settings == nil {
 		settings = &SocketListenSettings{}
 	}
 	name, namespace, err := ParseSocketName(address.Name)
 	if err != nil {
+		return nil, err
+	}
+	if err := self.settings.Names.checkListen(name); err != nil {
 		return nil, err
 	}
 	switch namespace {
@@ -1450,11 +1487,11 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 		// the system publish is a mail receiver's own component's, which no other caller reaches
 		return nil, &SocketCodeError{Err: ErrSocketDenied}
 	}
-	if namespace == SocketNamespaceTls && socketProgramShareHostReserved(socketTlsHost(name)) != (programShare != nil) {
-		// a programs- host is the share server's alone, and the share server's listen takes no other name
+	if namespace == SocketNamespaceTls && socketComponentHostReserved(socketTlsHost(name)) != (programShare != nil) {
+		// a programs- host is the share server's alone and an assistant- host the assistants' server's, and the share server's listen takes no other name
 		return nil, &SocketCodeError{Err: ErrSocketDenied}
 	}
-	if programShare != nil && (namespace != SocketNamespaceTls || !socketProgramShareName(name)) {
+	if programShare != nil && (namespace != SocketNamespaceTls || !socketComponentHostName(name)) {
 		return nil, fmt.Errorf("%w: a share host is tls/443/programs-<h>[.<scope>]", errSocketRegistrationInvalid)
 	}
 	if err := self.prepareSocketNetwork(ctx, address.NetworkLabel); err != nil {
@@ -1498,7 +1535,7 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 	// an outward name goes through §5.4's gate first (I-8), except §13.9's system publish, whose receiver's approved
 	// smtp/25/mx listen grant stands in for its tls/ grants and their approval (socket_admission.go)
 	if systemPublish {
-		if settings.Expires != 0 {
+		if settings.Expires != 0 || !settings.ExpiresAt.IsZero() {
 			// it asks no grant of its own, so nothing would bear the expiry
 			return nil, fmt.Errorf("%w: the system publish asks no grant, and so no expiry", errSocketRegistrationInvalid)
 		}
@@ -1508,7 +1545,7 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 	}
 	// a share host likewise: the member's consent stands in at the service, and the share server's word here
 	if programShare != nil {
-		if settings.Expires != 0 {
+		if settings.Expires != 0 || !settings.ExpiresAt.IsZero() {
 			return nil, fmt.Errorf("%w: a share host asks no grant, and so no expiry", errSocketRegistrationInvalid)
 		}
 		if args.AppMode != socketListenDefaultTlsAppMode {
@@ -1555,24 +1592,25 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 	}
 
 	listener := &SocketListener{
-		component:       self,
-		settings:        self.settings,
-		clock:           self.clock,
-		networkId:       self.networkId,
-		listenId:        NewId(),
-		namespace:       namespace,
-		name:            name,
-		target:          labels.Label + ":" + name,
-		grantExpireTime: grantExpireTime,
-		statesExpiry:    statesExpiry,
-		statedSidecarId: statedSidecarId,
-		statedAppMode:   args.AppMode,
-		accepted:        make(chan *SocketConn, args.MaxStreams),
-		closed:          make(chan struct{}),
-		serving:         !args.NotServing,
-		attachments:     map[uint64]*socketListenerAttachment{},
-		streams:         map[*socketListenerStream]bool{},
-		streamsChanged:  make(chan struct{}),
+		yieldsToIdleLock: settings.YieldsToIdleLock,
+		component:        self,
+		settings:         self.settings,
+		clock:            self.clock,
+		networkId:        self.networkId,
+		listenId:         NewId(),
+		namespace:        namespace,
+		name:             name,
+		target:           labels.Label + ":" + name,
+		grantExpireTime:  grantExpireTime,
+		statesExpiry:     statesExpiry,
+		statedSidecarId:  statedSidecarId,
+		statedAppMode:    args.AppMode,
+		accepted:         make(chan *SocketConn, args.MaxStreams),
+		closed:           make(chan struct{}),
+		serving:          !args.NotServing,
+		attachments:      map[uint64]*socketListenerAttachment{},
+		streams:          map[*socketListenerStream]bool{},
+		streamsChanged:   make(chan struct{}),
 	}
 	listener.admission = newSocketAdmission(self.settings, self.clock, self.networkId, listener.listenId, namespace, name, listener.nameTokens, args.MaxStreams)
 	if store != nil {

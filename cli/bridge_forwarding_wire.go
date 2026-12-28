@@ -4,7 +4,7 @@
 // on the Sidecar: ur daemon installs none until it follows each network's config (question
 // bridge-m4-16-daemon-config-follower), the closed direction.
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

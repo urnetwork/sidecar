@@ -6,7 +6,7 @@
 // sidecar 777f3daa). A search opening beside a read waits it out, and one already open pages on through a sync that
 // changes nothing it reads (record_reader.go's search row; QD-1718; D-MCP-25).
 
-package main
+package cli
 
 import (
 	"fmt"
@@ -41,7 +41,7 @@ func armHostedSearchBarriers(t *testing.T, barriers *sidecartest.BarrierDriver, 
 // still held, rather than finding the vault unbuilt, with neither an index nor a scan; once the read ends it scans the
 // settled reader and finds the note on its one try.
 func TestDaemonSearchWaitsOutAVaultSyncHeldMidRead(t *testing.T) {
-	world, running, _, record, vault, _ := hostedRecordNote(t, false)
+	world, running, _, record, vault, _ := hostedRecordNote(t)
 	if err := record.Reader().Sync(world.ctx, vault); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestDaemonSearchWaitsOutAVaultSyncHeldMidRead(t *testing.T) {
 // record.sync.before with the log marked incomplete, and still stands once that sync has ended: such a sync changes
 // nothing the scan reads, so it ends nothing.
 func TestDaemonSearchPagesThroughAVaultSyncThatReadsNothing(t *testing.T) {
-	world, running, _, record, vault, _ := hostedRecordNote(t, false)
+	world, running, _, record, vault, _ := hostedRecordNote(t)
 	if err := record.Reader().Sync(world.ctx, vault); err != nil {
 		t.Fatal(err)
 	}

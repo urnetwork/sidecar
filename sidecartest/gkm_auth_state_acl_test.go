@@ -18,8 +18,8 @@
 //	            to everyone, so a token held to either passes no route, and with repo/ deleted the admin's own write
 //	            is refused by gkm's repo/ recheck; a RepoRestore brings the scopes back
 //	guard       gkm's guard asks the state for a token's strongest right on a route's row together with each weaker
-//	            right of its role the row takes, honored only whole (QD-975): of the routes wraps-only v0 keeps
-//	            (QD-1040), a deleted repo's admin token passes group create alone while repo/ is active, and nothing
+//	            right of its role the row takes, honored only whole (QD-975): of the routes of a repo's keys, a
+//	            deleted repo's admin token passes group create alone while repo/ is active, and nothing
 //	            once repo/ shows deleted; a live repo's admin and writer pass them as before
 //
 // No sleeps: each load is awaited by the cache's OnLoad, a load is held open in its source, and the clock is the
@@ -179,9 +179,7 @@ func newGkmAclStateWorld(t *testing.T) *gkmAclStateWorld {
 	world.cache = sidecar.NewAclGateCache(admission.Context(), world.source, net.Clock(), gateSettings)
 	t.Cleanup(world.cache.CloseAndWait)
 	world.state = gkmservice.NewAclGkmAuthState(world.cache, world.revocations, net.Clock())
-	legacy := gkmservice.DefaultGkmServiceSettings()
-	legacy.DraftMls = true
-	world.engine, err = gkmservice.NewGkmEngine(t.Context(), net.Host(), legacy, &gkmservice.GkmEngineDeps{AuthState: world.state})
+	world.engine, err = gkmservice.NewGkmEngine(t.Context(), net.Host(), nil, &gkmservice.GkmEngineDeps{AuthState: world.state})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,21 +429,21 @@ func TestGkmAuthStateJudgesATokenByTheGatesState(t *testing.T) {
 
 	// a sidecar's facts
 	facts, answer := world.state.Sidecar(world.principal(owner), owner.SidecarId)
-	if answer != allowed || !facts.MemberDevice || facts.MemberId == nil || *facts.MemberId != owner.MemberId || !bytes.Equal(facts.IdentityPublicKey, owner.PublicKey()) ||
+	if answer != allowed || facts.MemberId == nil || *facts.MemberId != owner.MemberId || !bytes.Equal(facts.IdentityPublicKey, owner.PublicKey()) ||
 		facts.ReadOnly || facts.Revoked || facts.Parked || facts.Suspended || facts.CoveringDelegationId != nil {
 		t.Errorf("the bootstrap sidecar's facts: %+v, %d", facts, answer)
 	}
-	if facts, answer := world.state.Sidecar(world.principal(owner), readOnly.SidecarId); answer != allowed || !facts.ReadOnly || !facts.MemberDevice {
+	if facts, answer := world.state.Sidecar(world.principal(owner), readOnly.SidecarId); answer != allowed || !facts.ReadOnly || facts.MemberId == nil {
 		t.Errorf("a read_only device's facts: %+v, %d", facts, answer)
 	}
-	if facts, answer := world.state.Sidecar(world.principal(owner), ephemeral.SidecarId); answer != allowed || facts.MemberDevice {
+	if facts, answer := world.state.Sidecar(world.principal(owner), ephemeral.SidecarId); answer != allowed || facts.ReadOnly || facts.Revoked || !bytes.Equal(facts.IdentityPublicKey, ephemeral.PublicKey()) {
 		t.Errorf("an ephemeral device's facts: %+v, %d", facts, answer)
 	}
 	if facts, answer := world.state.Sidecar(world.principal(owner), admission.Id("gkm stranger")); answer != denied || facts != nil {
 		t.Errorf("a sidecar the log never admitted: %+v, %d", facts, answer)
 	}
 
-	// readers, writers and who a first KeyPackage upload's hint goes to
+	// readers and writers
 	if answer := world.state.Reads(world.principal(owner), world.configId, phone.SidecarId, now()); answer != allowed {
 		t.Errorf("a member device reads the config: %d", answer)
 	}
@@ -459,10 +457,6 @@ func TestGkmAuthStateJudgesATokenByTheGatesState(t *testing.T) {
 	writers := gkmAclStateSorted(owner, ownerPhone)
 	if writerIds, answer := world.state.RepoWriters(world.principal(owner), world.configId, now()); answer != allowed || !slices.Equal(writerIds, writers) {
 		t.Errorf("the config's writers: %v, %d, want %v", writerIds, answer, writers)
-	}
-	targets, answer := world.state.PendingTargets(world.principal(phone), phone.SidecarId, now())
-	if answer != allowed || len(targets) != 1 || targets[0].RepoId != world.configId || !slices.Equal(targets[0].SidecarIds, writers) {
-		t.Errorf("a member device's pending targets: %+v, %d", targets, answer)
 	}
 
 	// pins: the tip agrees, one past it is not reached yet, one off the chain or missing is refused
@@ -885,7 +879,7 @@ func TestGkmAuthStateHoldsADeletedReposAdminToAdminAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repoObject := &protocol.EvsRepoObject{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: 1}
+	repoObject := &protocol.EvsRepoObject{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat2}
 	repoBytes, err := proto.Marshal(repoObject)
 	if err != nil {
 		t.Fatal(err)
@@ -981,11 +975,10 @@ func TestGkmAuthStateHoldsADeletedReposAdminToAdminAlone(t *testing.T) {
 	check("restored", false)
 }
 
-// KF1's request for repoId's first group, groupId, by signer: its GroupForm and gen/1 at the tip and the Net's clock,
-// with genWrap as its GenWrap, which gkm checks only once the guard and the form's signer rule have passed it, so 72
-// bytes give a create that lands and any other length one refused 400 past both. The draft MLS host stores the
-// supplied holders hash and sealed GroupInfo.
-func (self *gkmAclStateWorld) groupCreate(signer *AdmissionDevice, repoId sidecar.Id, groupId sidecar.Id, genWrap []byte) []byte {
+// KF1's request for repoId's first group, groupId, by signer: its GroupForm and gen/1 at the tip and the Net's clock.
+// Without whole it carries no gen/1, which gkm looks at only once the guard and the form's signer rule have passed the
+// request, so it is one refused 400 past both.
+func (self *gkmAclStateWorld) groupCreate(signer *AdmissionDevice, repoId sidecar.Id, groupId sidecar.Id, whole bool) []byte {
 	self.t.Helper()
 	sign := aclConfigRepoSign(signer)
 	formBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.GroupForm{
@@ -1012,13 +1005,11 @@ func (self *gkmAclStateWorld) groupCreate(signer *AdmissionDevice, repoId sideca
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	body, err := proto.Marshal(&protocol.GkmGroupCreateRequest{
-		Form:            form,
-		GenRotate:       signedRotate,
-		GenWrap:         genWrap,
-		SealedGroupInfo: []byte("sealed group info of the guard repo's epoch 0"),
-		CipherSuite:     0x0010,
-	})
+	createRequest := &protocol.GkmGroupCreateRequest{Form: form}
+	if whole {
+		createRequest.GenRotate = signedRotate
+	}
+	body, err := proto.Marshal(createRequest)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -1028,12 +1019,11 @@ func (self *gkmAclStateWorld) groupCreate(signer *AdmissionDevice, repoId sideca
 // QD-975 through gkm's guard, the real state over the real gate cache on the admission world's log: the guard asks the
 // state for the strongest right a token holds of those a route's row takes together with each weaker right of its
 // role that the row takes, and the state honors the set only whole (§10.6's checks row). A live repo's admin and
-// writer pass every route wraps-only v0 keeps (QD-1040) as before: group create, the generations and their claims,
+// writer pass every route of the repo's keys: group create, the generations and their claims,
 // the deliveries and recovery deliveries, and the repo's forms and drop key. Once the repo's RepoDelete is in the
 // gate's state its standing admin holds admin alone (QD-880), so its admin token passes group create, the one admin
 // route of them, and is refused 403 on every other, while repo/ is still active and once it shows deleted, when the
-// repo/ recheck closes group create too; the writer passes none, and a RepoRestore brings every route back. The MLS
-// routes QD-1040 sets aside keep their own tests.
+// repo/ recheck closes group create too; the writer passes none, and a RepoRestore brings every route back.
 func TestGkmGuardHoldsADeletedReposAdminTokenToItsAdminRoute(t *testing.T) {
 	world := newGkmAclStateWorld(t)
 	admission := world.admission
@@ -1053,7 +1043,7 @@ func TestGkmGuardHoldsADeletedReposAdminTokenToItsAdminRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repoObject := &protocol.EvsRepoObject{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: 1}
+	repoObject := &protocol.EvsRepoObject{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat2}
 	writeRepo := func(etag string) string {
 		t.Helper()
 		repoBytes, err := proto.Marshal(repoObject)
@@ -1077,7 +1067,7 @@ func TestGkmGuardHoldsADeletedReposAdminTokenToItsAdminRoute(t *testing.T) {
 	// the repo's group, formed under the admin's admin scope as KF1 forms it
 	adminScope, writerScope := gkmAclStateScope(repoId, "admin"), gkmAclStateScope(repoId, "rw")
 	groupId := admission.Id("gkm guard group")
-	if status := world.serveBody(http.MethodPost, "/gkm/groups", world.groupCreate(admin, repoId, groupId, bytes.Repeat([]byte{7}, 24+32+16)), admin, adminScope); status != http.StatusOK {
+	if status := world.serveBody(http.MethodPost, "/gkm/groups", world.groupCreate(admin, repoId, groupId, true), admin, adminScope); status != http.StatusOK {
 		t.Fatalf("the group's creation: %d", status)
 	}
 
@@ -1090,7 +1080,7 @@ func TestGkmGuardHoldsADeletedReposAdminTokenToItsAdminRoute(t *testing.T) {
 		// the request's body from a device, nil for none
 		body func(device *AdmissionDevice) []byte
 		// what a request the guard passes is answered: a read's 200, an empty write's 400 from its handler, and a
-		// group create whose GenWrap is short refused 400 past its form's signer rule
+		// group create with no gen/1 refused 400 past its form's signer rule
 		passed int
 	}{
 		{name: "the forms", method: http.MethodGet, path: gkmAclStateFormsPath(repoId), passed: http.StatusOK},
@@ -1101,7 +1091,7 @@ func TestGkmGuardHoldsADeletedReposAdminTokenToItsAdminRoute(t *testing.T) {
 		{name: "a wrap batch", method: http.MethodPost, path: group + "/wraps/1/0123456789abcdef", passed: http.StatusBadRequest},
 		{name: "a recovery wrap batch", method: http.MethodPost, path: group + "/recovery-wraps/1/0123456789abcdef", passed: http.StatusBadRequest},
 		{name: "a group create", method: http.MethodPost, path: "/gkm/groups", body: func(device *AdmissionDevice) []byte {
-			return world.groupCreate(device, repoId, admission.Id("gkm guard second group"), []byte("short"))
+			return world.groupCreate(device, repoId, admission.Id("gkm guard second group"), false)
 		}, passed: http.StatusBadRequest},
 	}
 	// a writer's rw reaches every route but group create, whose row takes admin alone

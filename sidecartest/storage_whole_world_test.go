@@ -44,6 +44,8 @@ type wholeWorld struct {
 	switched   int
 	arrivals   int
 	sourceOpen int
+	// what the destination answers in place of the next arrival, nil for it
+	arriveError error
 }
 
 // The cut source's objects, as the held store's export snapshot gives them.
@@ -55,7 +57,7 @@ var _ sidecar.StorageExportSource = (*wholeWorldSnapshot)(nil)
 
 func (self *wholeWorldSnapshot) NetworkId() sidecar.Id { return self.world.networkId }
 
-func (self *wholeWorldSnapshot) GenesisSha256() []byte { return fakeGkmAuthGenesisChain() }
+func (self *wholeWorldSnapshot) GenesisSha256() []byte { return self.world.log.GenesisSha256() }
 
 func (self *wholeWorldSnapshot) Tip() *bridge.AuthPin { return self.world.currentView().Pin() }
 
@@ -142,12 +144,6 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 				self.switched += 1
 				return nil
 			}}
-			if !self.down {
-				// an island's move up, whose repos the hosted store announces
-				access.GiveBack = func(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id) error {
-					return destination.Repo(repoId).GiveBackWholeMigration(ctx, migrationId, protocol.EvsStoreMode_EVS_STORE_ISLAND)
-				}
-			}
 			if !sourceNeeded {
 				return access, nil
 			}
@@ -155,11 +151,6 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 			access.Source, access.Destination = source, destination
 			access.Repos = func(ctx context.Context) ([]*sidecar.SidecarMigrationRepo, error) { return self.list(), nil }
 			access.Administer = self.administer
-			if !self.down {
-				access.Reserve = func(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id) error {
-					return destination.Repo(repoId).PlaceWholeMigration(ctx, migrationId)
-				}
-			}
 			access.HandOver = func(ctx context.Context, migrationId sidecar.Id, check func([]*sidecar.SidecarMigrationRepo) error) error {
 				if err := check(self.list()); err != nil {
 					return err
@@ -170,12 +161,15 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 				self.handed += 1
 				return nil
 			}
-			access.Arrive = func(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id) error {
+			access.Arrive = func(ctx context.Context, migrationId sidecar.Id, arrivalId sidecar.Id, repoId sidecar.Id) error {
 				if state := self.repoState(self.source); state != protocol.EvsRepoState_EVS_REPO_MOVING {
 					return fmt.Errorf("the arrival reads a source that is %s", state)
 				}
 				if self.handed == 0 {
 					return errors.New("a repo arrived before the log was handed over")
+				}
+				if self.arriveError != nil {
+					return self.arriveError
 				}
 				self.arrivals += 1
 				if err := destination.Repo(repoId).PlaceWholeMigration(ctx, migrationId); err != nil {
@@ -209,8 +203,8 @@ func (self *wholeWorld) proposeWhole(engine *sidecar.StorageMigrationEngine) {
 	self.t.Helper()
 	holderId := self.holderId
 	reason := sidecar.SidecarMigrationUpgrade
-	source := sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: fakeGkmAuthGenesisChain()}
-	destination := sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: fakeGkmAuthGenesisChain()}
+	source := sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: self.log.GenesisSha256()}
+	destination := sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: self.log.GenesisSha256()}
 	if self.down {
 		reason, source, destination = sidecar.SidecarMigrationLapse, destination, source
 	}
@@ -237,7 +231,7 @@ func TestStorageWholeMoveDownGoesOnFromEveryKill(t *testing.T) {
 }
 
 func testWholeMoveGoesOnFromEveryKill(t *testing.T, down bool) {
-	for _, kill := range []sidecar.StorageMigrateBarrier{
+	kills := []sidecar.StorageMigrateBarrier{
 		"",
 		sidecar.StorageMigrateBarrierInventory,
 		sidecar.StorageMigrateBarrierHandedOver,
@@ -247,7 +241,12 @@ func testWholeMoveGoesOnFromEveryKill(t *testing.T, down bool) {
 		sidecar.StorageMigrateBarrierActivate,
 		sidecar.StorageMigrateBarrierFree,
 		sidecar.StorageMigrateBarrierSwitch,
-	} {
+	}
+	if down {
+		// a store that a device holds takes the first copy while the source is in use, and opens nothing before all is proven
+		kills = append(kills, sidecar.StorageMigrateBarrierFetched, sidecar.StorageMigrateBarrierProven)
+	}
+	for _, kill := range kills {
 		func() {
 			defer nameTestCase(t, "kill at "+string(kill))()
 			world := newWholeWorld(t)
@@ -578,98 +577,6 @@ func (self *wholeWorld) placeOf(repoId sidecar.Id) *protocol.EvsRepoObject {
 	return repo
 }
 
-// Once the log is handed over the destination says of each repo still to move that it is on its way, while the source still
-// takes writes: a device that joins the network now knows of the repos from that log. Before it says nothing, and never of a
-// repo that the source holds nothing of, whose own device creates it there. A run killed then goes on to the same end.
-func TestStorageWholeMoveAnnouncesItsReposAsItsLogLeaves(t *testing.T) {
-	world := newWholeWorld(t)
-	neverId := sidecar.NewId()
-	never := &sidecar.SidecarMigrationRepo{RepoId: neverId, Admin: true}
-	world.proposed = append(world.proposed, never)
-	world.listed = [][]*sidecar.SidecarMigrationRepo{{{RepoId: world.repoId, Admin: true}, never}}
-	announced := false
-	engine := world.wholeEngine(func(at sidecar.StorageMigrateBarrier, repoId sidecar.Id) error {
-		switch at {
-		case sidecar.StorageMigrateBarrierInventory, sidecar.StorageMigrateBarrierHandedOver:
-			if repo := world.placeOf(world.repoId); repo != nil {
-				return fmt.Errorf("at %s the destination already keeps a place: %s", at, repo.GetState())
-			}
-		case sidecar.StorageMigrateBarrierDetect:
-			announced = true
-			return sidecar.StorageMigrateKill(at)
-		}
-		return nil
-	})
-	world.proposeWhole(engine)
-	if _, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed); err == nil || !announced {
-		t.Fatalf("the run passed the kill: %v", err)
-	}
-	if repo := world.placeOf(world.repoId); repo.GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING || world.arrivals != 0 {
-		t.Fatalf("the repo still to move is %s at the destination after %d arrivals", repo.GetState(), world.arrivals)
-	}
-	if repo := world.placeOf(neverId); repo != nil {
-		t.Fatalf("a repo the source holds nothing of is %s at the destination", repo.GetState())
-	}
-	joined := world.migrateClient("r", world.destination, NewFakeStore().Root())
-	_, err := joined.Repo(world.repoId).ListRefs(world.ctx, &sidecar.EvsListRefsArgs{})
-	if refusal, ok := sidecar.EvsErrorOf(err); !ok || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING || !refusal.Arriving {
-		t.Fatalf("a device that joined meanwhile is told %v", err)
-	}
-	paths := migrateWorldPaths()
-	paths["ledger/meanwhile"] = []byte("written while the repo waits for its turn")
-	if _, err := world.writer.write("ledger/meanwhile", paths["ledger/meanwhile"]); err != nil {
-		t.Fatalf("the source took no write of a repo that waits: %v", err)
-	}
-	migration, err := world.wholeEngine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	world.checkMoved(migration, paths)
-	for _, repo := range migration.Repos {
-		if repo.Reserved {
-			t.Fatalf("a place is still kept after the move: %+v", repo)
-		}
-	}
-}
-
-// A repo that finds no room after the log left and is then left behind has its place given back before the clients switch,
-// also where the destination does not answer at first: a device that asks for the repo is told where it stayed, and not for
-// good that it comes.
-func TestStorageWholeMoveGivesBackThePlaceOfARepoLeftBehind(t *testing.T) {
-	world := newWholeWorld(t)
-	engine := world.wholeEngine(nil)
-	asked, silent := 0, true
-	world.destination.reply = func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error) {
-		switch {
-		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/migrate"):
-			return storageMigrateRefusal(http.StatusForbidden, &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT})
-		case strings.HasSuffix(request.URL.Path, "/move"):
-			asked += 1
-			if silent {
-				return nil, io.ErrUnexpectedEOF
-			}
-		}
-		return recorder.Result(), nil
-	}
-	world.proposeWhole(engine)
-	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
-	if err != nil || migration.State != sidecar.SidecarMigrationClashed || len(migration.Clashes) != 1 || !migration.Repos[0].Reserved || asked != 0 {
-		t.Fatalf("a repo that finds no room: %+v, %v, given back %d times", migration, err, asked)
-	}
-	migration, err = engine.Resolve(world.ctx, world.migrationId, world.repoId, sidecar.SidecarMigrationSkip, sidecar.SidecarActConfirmed)
-	if err == nil || migration.State != sidecar.SidecarMigrationPaused || !migration.Repos[0].Reserved || asked == 0 || world.switched != 0 {
-		t.Fatalf("a give-back with no answer: %+v, %v, after %d tries and %d switches", migration, err, asked, world.switched)
-	}
-	silent = false
-	migration, err = world.wholeEngine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
-	if err != nil || migration.State != sidecar.SidecarMigrationDone || migration.Repos[0].Reserved || world.switched != 1 {
-		t.Fatalf("the move without the repo: %+v, %v, after %d switches", migration, err, world.switched)
-	}
-	if repo := world.placeOf(world.repoId); repo.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED || repo.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_ISLAND {
-		t.Fatalf("the repo left behind is %s to %s at the destination", repo.GetState(), repo.GetMovedTo())
-	}
-}
-
 // A store that moved away comes back whole into the tombstone it left (§11.13.1's again row), once its frees are done:
 // the history it left with and what the other store took since, at the one that held it first. Started before that, the
 // move waits, says why, and goes on when it is started again.
@@ -971,7 +878,7 @@ func TestStorageWholeMoveBetweenHeldStoresIsRefused(t *testing.T) {
 	if _, err := engine.ProposeWhole(world.ctx, &sidecar.StorageMigrationProposal{
 		MigrationId:  world.migrationId,
 		Reason:       sidecar.SidecarMigrationDesignated,
-		Source:       sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: fakeGkmAuthGenesisChain()},
+		Source:       sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: world.log.GenesisSha256()},
 		Destinations: []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeNetwork, HolderId: &otherId}},
 		Repos:        []*sidecar.SidecarMigrationRepo{{RepoId: world.repoId, Admin: true}},
 	}); err != nil {

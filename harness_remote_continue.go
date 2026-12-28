@@ -104,6 +104,9 @@ func (self *harnessContinueLink) resolveAs(ctx context.Context, local *sshDevice
 	}
 	grant := &sshDeviceGrant{local: local, enclave: instance, source: AclSidecarSubject(local.device), target: target.writer, sourceKey: local.signer.PublicKey(), targetKey: key}
 	view, err := core.childReach(ctx, target)
+	if refused := enclaveTierRefusalOr(err, nil); refused != nil {
+		return none, refused
+	}
 	if err != nil || !view.valid() || view.read == nil || view.read.Version != read.Version || grant.verifyFollowed(ctx) != nil || !target.currentScope() {
 		return none, core.noContinuation("this device may not reach the enclave, or its settings moved")
 	}
@@ -358,23 +361,29 @@ func (self *harnessContinueLink) sendConfirmed(ctx context.Context, plan Session
 		return nil, err
 	}
 	defer lease.Close()
-	lease.host.lock.Lock()
-	defer lease.host.lock.Unlock()
-	session, err := lease.currentWithLock(ctx)
-	if err != nil || !session.enclaveEntry || session.runList || session.runLaunch || !harnessSponsorPerson(session.codec.link) {
+	isCurrent := false
+	var reply *HarnessRpcResponse
+	err = lease.ask(ctx, lease.startTimeout(), func(ctx context.Context, session *HarnessRemoteSession) (err error) {
+		isCurrent = true
+		if !session.enclaveEntry || session.runList || session.runLaunch || !harnessSponsorPerson(session.codec.link) {
+			return ErrSessionContinueEnclave
+		}
+		pin := session.codec.link.(*sshDeviceLink).grant.enclave
+		if pin == nil || pin.id != target.EnclaveId || pin.device != target.SidecarId || pin.incarnation != target.Incarnation {
+			return ErrSessionContinueEnclave
+		}
+		if fresh, err := self.LocalTarget(ctx, target.Name); err != nil || fresh != target {
+			return ErrSessionContinueEnclave
+		}
+		if currentCall != nil && !currentCall() {
+			return ErrSessionEnclaveConfirm
+		}
+		reply, err = session.call(ctx, cmd, HarnessRpcContinue)
+		return err
+	})
+	if !isCurrent {
 		return nil, ErrSessionContinueEnclave
 	}
-	pin := session.codec.link.(*sshDeviceLink).grant.enclave
-	if pin == nil || pin.id != target.EnclaveId || pin.device != target.SidecarId || pin.incarnation != target.Incarnation {
-		return nil, ErrSessionContinueEnclave
-	}
-	if fresh, err := self.LocalTarget(ctx, target.Name); err != nil || fresh != target {
-		return nil, ErrSessionContinueEnclave
-	}
-	if currentCall != nil && !currentCall() {
-		return nil, ErrSessionEnclaveConfirm
-	}
-	reply, err := session.call(ctx, cmd, HarnessRpcContinue)
 	if err != nil {
 		return nil, err
 	}

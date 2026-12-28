@@ -137,9 +137,13 @@ func (self *MailClient) Vault() (*MailVault, error) {
 			return nil, ErrMailUnbound
 		}
 		args.Repo = binding.Evs.Repo(mailboxId)
+		args.Progress = binding.Evs.erasureProgress(mailboxId)
 		if vault, err = NewMailVault(args); err != nil {
 			return nil, err
 		}
+	}
+	if api, ok := binding.Api.(mailMovedAddresses); ok && binding.Network != nil {
+		vault.fillMoved = newMailFillMoved(func() string { return binding.Network().Root }, api.movedNameAddresses, self.clock)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -200,6 +204,32 @@ func (self *MailClient) PutVaultEntry(ctx context.Context, entry *protocol.Vault
 	return vault.PutVaultEntry(ctx, entry)
 }
 
+// Goes on with this member's deletions a crash or an unreadable history left open (MailVault.ResumeOpenDeletions).
+// Nothing on a device without the owner's consent.
+func (self *MailClient) resumeVaultDeletions(ctx context.Context) error {
+	vault, err := self.Vault()
+	if err != nil {
+		return err
+	}
+	if err := vault.ResumeOpenDeletions(ctx); !errors.Is(err, ErrMailVaultNotConsented) {
+		return err
+	}
+	return nil
+}
+
+// Notes a use of a burner or an id that mail for it proves, which the mailbox's ingest tells (MailVault.NoteUsedAt).
+// Nothing on a device without the owner's consent.
+func (self *MailClient) noteVaultUsedAt(ctx context.Context, address string, domain string, at time.Time) error {
+	vault, err := self.Vault()
+	if err != nil {
+		return err
+	}
+	if err := vault.NoteUsedAt(ctx, address, domain, at); !errors.Is(err, ErrMailVaultNotConsented) {
+		return err
+	}
+	return nil
+}
+
 // Shreds an entry's every version (MailVault.DeleteVaultEntry).
 func (self *MailClient) DeleteVaultEntry(ctx context.Context, entryId Id) error {
 	if err := self.awaitSeat(ctx, mailSeatMailbox); err != nil {
@@ -224,9 +254,28 @@ func (self *MailClient) OneTimeCodes(ctx context.Context, since time.Time) ([]*M
 		if err != nil {
 			return nil, err
 		}
-		return remote.oneTimeCodes(ctx, since)
+		return remote.oneTimeCodes(ctx, since, false)
 	}
 	return self.oneTimeCodes(ctx, since, true)
+}
+
+// The codes that arrived by mail since then, newest first, and none that a login makes itself: what an app shows with no
+// unlock (DESIGN-UI.md B1, UI-90). The vault is not opened for it, and a receiver that answers more is not believed.
+func (self *MailClient) MailedOneTimeCodes(ctx context.Context, since time.Time) ([]*MailOneTimeCode, error) {
+	remote, err := self.remoteFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if remote == nil {
+		return self.oneTimeCodes(ctx, since, false)
+	}
+	codes, err := remote.oneTimeCodes(ctx, since, true)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(codes, func(code *MailOneTimeCode) bool {
+		return code == nil || code.Source != MailOneTimeCodeMail
+	}), nil
 }
 
 // The codes for since on, newest first, the vault's TOTP among them only where vault is true: a paired device that is
@@ -408,13 +457,13 @@ func (self *mailRemoteCall) vaultAct(ctx context.Context, call string, request a
 	return reply.Close()
 }
 
-// The one-time codes as the receiver computes them for now (MailClient.OneTimeCodes), never cached: while the
-// receiver is away they answer EVS_HOLDER_OFFLINE.
-func (self *mailRemoteCall) oneTimeCodes(ctx context.Context, since time.Time) ([]*MailOneTimeCode, error) {
+// The one-time codes as the receiver computes them for now (MailClient.OneTimeCodes), or the mailed ones alone
+// (MailClient.MailedOneTimeCodes), never cached: while the receiver is away they answer EVS_HOLDER_OFFLINE.
+func (self *mailRemoteCall) oneTimeCodes(ctx context.Context, since time.Time, mailedOnly bool) ([]*MailOneTimeCode, error) {
 	if err := self.awayError(); err != nil {
 		return nil, err
 	}
-	request, err := mailRemoteJson(&mailRemoteCodesRequest{SinceMillis: since.UnixMilli()})
+	request, err := mailRemoteJson(&mailRemoteCodesRequest{SinceMillis: since.UnixMilli(), MailedOnly: mailedOnly})
 	if err != nil {
 		return nil, err
 	}

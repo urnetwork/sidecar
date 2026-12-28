@@ -1,5 +1,5 @@
 // Machine-wide checks share the updater's install paths and the status command's probes.
-package main
+package cli
 
 import (
 	"context"
@@ -131,7 +131,7 @@ func (self *urDoctor) binary(ctx context.Context) []urDoctorFinding {
 		resolved, _ := filepath.EvalSymlinks(self.executable)
 		if bundle, ok := strings.CutSuffix(resolved, "/Contents/MacOS/ur"); ok {
 			_, verifyErr := u.host.run(ctx, []string{"codesign", "--verify", "--strict", "-R=anchor apple generic and certificate leaf[subject.OU] = \"6BGU69Q742\"", bundle})
-			if engine, err := os.Stat(filepath.Join(filepath.Dir(resolved), "ur-engine")); verifyErr != nil || err != nil || !engine.Mode().IsRegular() {
+			if engine, err := os.Stat(filepath.Join(bundle, "Contents", "Helpers", "ur-engine.app", "Contents", "MacOS", "ur-engine")); verifyErr != nil || err != nil || !engine.Mode().IsRegular() {
 				found = append(found, urDoctorFailure("The bundle signature or ur-engine is missing. Run install.sh again."))
 			}
 		}

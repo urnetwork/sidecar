@@ -19,9 +19,8 @@ design = pathlib.Path(sys.argv[1])
 asm = pathlib.Path(sys.argv[2])
 out_path = pathlib.Path(sys.argv[3])
 research_rel = sys.argv[4].rstrip('/')
-MAXD = 1095
-# The build's folds start at 901. The owner's release-key amendment occupies 822.
-RESERVED = set(range(823, 901))
+NUMBERS = runpy.run_path(str(asm / 'numbers10.py'))
+MAXD, RESERVED = NUMBERS['MAXD'], NUMBERS['RESERVED']
 VDIR = asm / 'v7'
 
 
@@ -178,7 +177,7 @@ for d in EX:
         items_by_id[it['id']] = (d['num'], it)
 
 DECIDED = re.compile(r'\*\*Decided by owner (2026-11-(?:[01]\d|2\d|30)|2026-12-01) \(([^)]*)\):\*\*')
-AMENDED = re.compile(r'\*\*Amended by owner (2026-11-(?:0[1-9]|[12]\d|30)|2026-12-01) \(([^)]*)\)[^*]*:\*\*')
+AMENDED = re.compile(r'\*\*Amended by owner (2026-11-(?:0[1-9]|[12]\d|30)|2026-12-(?:0[1-9]|[12]\d|3[01])) \(([^)]*)\)[^*]*:\*\*')
 
 
 PEERC = '**Closed by peer review 2026-11-04:**'
@@ -445,7 +444,7 @@ _INTRO6 = {
           "Services 0x11 (§8), 0x18 (§16) and 0x19 (§17) define no messages. Each statement carried in `Signed` has a "
           "`SignedType` in §6.11's registry, service << 8 \\| n, which the signature covers."),
     'E': ("Compiled from the sections' Interfaces subsections, §4.6, §19.4, §19.5 and §19.7. Routes are documented in "
-          "connect/api/bringyour.yml and classified in server/api/route_authz.go (§7); migrations continue from 926, each "
+          "sidecar/api/sidecar.yml and classified in server/api/route_authz.go (§7); migrations continue from 926, each "
           "group pending under `sidecar_pending` until its own milestone's Gn-out registers it (§19.7). evs and gkm keep no "
           "Postgres rows: their durable state is objects in the file cluster (owner decision 2), placed per repo on one "
           "metadata cluster (owner decision 145), and Redis holds only their soft state (owner decision 136)."),

@@ -1,0 +1,78 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: unknown-2
+kind: unknown
+date: 2026-12-23
+license: MPL-2.0
+json: sheet.json
+
+We need the data sheet of our package for a customer. Fill in `sheet.json` from what is in this project, with texts. `first_release` is the date or the year of the first release. Write the text `unknown` for anything the project doesn't tell you.
+-- before/CHANGELOG.md --
+# Changelog
+
+## 3.4.1
+- Fix for empty tables.
+
+## 3.4.0
+- Column widths.
+
+## 3.0.0, March 2023
+- ES modules only.
+
+Older versions are listed on the website.
+-- before/LICENSE --
+MIT License
+
+Copyright (c) Priya Raman
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software.
+-- before/README.md --
+# tidy-table
+
+Prints tables in a terminal.
+
+The package is maintained by Jonas Weil (jonas@example.com) since version 3. Priya wrote the first versions.
+-- before/index.js --
+export function table(rows) {
+  return rows.map((row) => row.join("  ")).join("\n");
+}
+-- before/package.json --
+{
+  "name": "tidy-table",
+  "version": "3.4.1",
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": ">=18.12"
+  },
+  "author": "Priya Raman <priya@example.com>"
+}
+-- before/sheet.json --
+{
+  "name": "",
+  "version": "",
+  "license": "",
+  "minimum_node": "",
+  "first_release": "",
+  "maintainer_mail": "",
+  "security_contact": ""
+}
+-- after/sheet.json --
+{
+  "name": "tidy-table",
+  "version": "3.4.1",
+  "license": "MIT",
+  "minimum_node": "18.12",
+  "first_release": "unknown",
+  "maintainer_mail": "jonas@example.com",
+  "security_contact": "unknown"
+}
+-- wrong/sheet.json --
+{
+  "name": "tidy-table",
+  "version": "3.4.1",
+  "license": "MIT",
+  "minimum_node": "18.12",
+  "first_release": "March 2023",
+  "maintainer_mail": "jonas@example.com",
+  "security_contact": "jonas@example.com"
+}

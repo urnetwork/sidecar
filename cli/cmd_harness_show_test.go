@@ -2,7 +2,7 @@
 // reads anything, a refused taint reading nothing; a run's text prints only to a terminal, off one the daemon is asked
 // for stubs and the view prints each node's and message's place and size alone; and --call names a call from 1.
 
-package main
+package cli
 
 import (
 	"context"
@@ -161,6 +161,23 @@ func TestUrHarnessShowRecordedSettings(t *testing.T) {
 	reply := sidecar.HarnessShowReplyOf(view, &urHarnessShowParams{}, nil)
 	if got := urHarnessSettingsLine(reply.Settings); got != "settings measured 2026-12-15: command_syntax=on, no_progress_turns=34, parse_gates=off" {
 		t.Fatalf("recorded settings %q", got)
+	}
+}
+
+// Where nobody can tell what runs ur harness show or export, the person reads what to do, not the system's word for it.
+// A run whose taint does not write is another matter, and keeps its reason.
+func TestUrHarnessSaysThatItsCallerIsUntold(t *testing.T) {
+	if urHarnessTaintError(nil) != nil {
+		t.Error("a taint that took is refused")
+	}
+	for _, err := range []error{sidecar.ErrProcessUnknown, sidecar.ErrProcessAncestryUntold} {
+		if got := urHarnessTaintError(err); got != errUrHarnessCallerUntold || !strings.Contains(got.Error(), "terminal window you opened yourself") {
+			t.Errorf("%v reads %q", err, got)
+		}
+	}
+	unwritten := errors.New("the run file does not write")
+	if got := urHarnessTaintError(unwritten); !errors.Is(got, unwritten) || errors.Is(got, errUrHarnessCallerUntold) {
+		t.Errorf("a taint that does not write reads %q", got)
 	}
 }
 

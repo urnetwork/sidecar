@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -41,14 +41,16 @@ func urBrowserApprovalMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err := decodeUrParams(call, &args); err != nil {
 				return nil, err
 			}
-			return newUrAdmissionConfirmReply(call.Sidecar.ConfirmBrowserAdmission(ctx, args.Target, args.BrowserAdmissionPreview, network.presenceCheck(call.Sidecar)))
+			return newUrAdmissionConfirmReply(call.Sidecar.ConfirmBrowserAdmission(call.WithDeviceUnlock(ctx, ctx), args.Target, args.BrowserAdmissionPreview, network.presenceCheck(ctx, call.Sidecar)))
 		}}}
 }
 
-// The reply of approvals.browser_confirm and approvals.device_confirm.
+// The reply of approvals.browser_confirm.
 type urAdmissionConfirmReply struct {
 	// The statements are signed and api's answer to them was lost: their post goes again.
 	Pending bool `json:"pending,omitempty"`
+	// This computer wasn't unlocked for it (urDecideAnswer), and nothing is signed.
+	Refusal *sidecar.DaemonDeviceRefusal `json:"refusal,omitempty"`
 }
 
 // The decision is made once its statements are signed, so an answer lost on the way back is no refusal.
@@ -56,8 +58,12 @@ func newUrAdmissionConfirmReply(err error) (*urAdmissionConfirmReply, error) {
 	if errors.Is(err, sidecar.ErrSidecarActPending) {
 		return &urAdmissionConfirmReply{Pending: true}, nil
 	}
+	answer, err := urDecideAnswer(err)
 	if err != nil {
 		return nil, err
+	}
+	if refused, ok := answer.(*sidecar.DaemonApprovalsDecideReply); ok {
+		return &urAdmissionConfirmReply{Refusal: refused.Refusal}, nil
 	}
 	return &urAdmissionConfirmReply{}, nil
 }
@@ -107,6 +113,7 @@ func runUrApproveBrowser(ctx context.Context, cli *urCli, options docopt.Opts) e
 	default:
 		fmt.Fprintf(tty, "Admit browser device %s as read-only for your member account.\n", target)
 	}
+	urPrintSignsOut(tty, args.SignsOut)
 	fmt.Fprintf(tty, "Compare every digit with the safety number on the browser.\n%s\n", sidecar.FormatSafetyNumber(preview.SafetyNumber))
 	tty.Close()
 	confirmed, err := confirmOnTty(cli, "Do the numbers match, and do you approve the access shown?")
@@ -117,11 +124,12 @@ func runUrApproveBrowser(ctx context.Context, cli *urCli, options docopt.Opts) e
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	reply := &urAdmissionConfirmReply{}
-	if err := cli.callDaemon(ctx, urMethodBrowserConfirm, args, true, reply); err != nil {
+	// a burner is a second act, with a prompt of its own
+	pending, err := decideUrOnDaemon(ctx, cli, urPresenceCheckTimeout(), urMethodBrowserConfirm, args)
+	if err != nil {
 		return err
 	}
-	if reply.Pending {
+	if pending {
 		cli.printf("signed: the network's answer was lost, so the same statements are sent again until they land\n")
 		return nil
 	}

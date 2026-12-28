@@ -14,12 +14,29 @@ import (
 type harnessCommandRuns struct {
 	HarnessRunStore
 	ids []Id
+	// The runs above the caller in the daemon's other networks, an outer harness's: what reaches the command reaches them.
+	beside []*harnessCommandRun
+}
+
+// A run in its own network's store.
+type harnessCommandRun struct {
+	store HarnessRunStore
+	id    Id
+}
+
+// Every bound run, the nearest of this network's first.
+func (self *harnessCommandRuns) bound() []*harnessCommandRun {
+	bound := []*harnessCommandRun{}
+	for _, id := range self.ids {
+		bound = append(bound, &harnessCommandRun{store: self.HarnessRunStore, id: id})
+	}
+	return append(bound, self.beside...)
 }
 
 // Persist the reason for each bound run before returning an untrusted answer.
 func (self *harnessCommandRuns) Taint(ctx context.Context, _ Id, reason RunTaintReason) error {
-	for _, id := range self.ids {
-		if err := self.HarnessRunStore.Taint(ctx, id, reason); err != nil {
+	for _, run := range self.bound() {
+		if err := run.store.Taint(ctx, run.id, reason); err != nil {
 			return err
 		}
 	}
@@ -28,19 +45,14 @@ func (self *harnessCommandRuns) Taint(ctx context.Context, _ Id, reason RunTaint
 
 // Any bound run's taint governs the whole call.
 func (self *harnessCommandRuns) Tainted(_ Id) bool {
-	for _, id := range self.ids {
-		if self.HarnessRunStore.Tainted(id) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(self.bound(), func(run *harnessCommandRun) bool { return run.store.Tainted(run.id) })
 }
 
 // Each reason once, in order of the nearest bound run first.
 func (self *harnessCommandRuns) TaintReasons(_ Id) []RunTaintReason {
 	var out []RunTaintReason
-	for _, id := range self.ids {
-		for _, reason := range self.HarnessRunStore.TaintReasons(id) {
+	for _, run := range self.bound() {
+		for _, reason := range run.store.TaintReasons(run.id) {
 			if !slices.Contains(out, reason) {
 				out = append(out, reason)
 			}
@@ -51,8 +63,8 @@ func (self *harnessCommandRuns) TaintReasons(_ Id) []RunTaintReason {
 
 // Propagate a source's use restriction before any caller can consume its bytes.
 func (self *harnessCommandRuns) Mark(ctx context.Context, _ Id, mark string) error {
-	for _, id := range self.ids {
-		if err := self.HarnessRunStore.Mark(ctx, id, mark); err != nil {
+	for _, run := range self.bound() {
+		if err := run.store.Mark(ctx, run.id, mark); err != nil {
 			return err
 		}
 	}
@@ -62,8 +74,8 @@ func (self *harnessCommandRuns) Mark(ctx context.Context, _ Id, mark string) err
 // Take the union of the callers' restrictions, failing closed on a read error.
 func (self *harnessCommandRuns) Marks(_ Id) ([]string, error) {
 	var out []string
-	for _, id := range self.ids {
-		marks, err := self.HarnessRunStore.Marks(id)
+	for _, run := range self.bound() {
+		marks, err := run.store.Marks(run.id)
 		if err != nil {
 			return nil, err
 		}

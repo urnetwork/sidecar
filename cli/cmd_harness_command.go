@@ -1,7 +1,7 @@
 // Terminal variants of §15.1's commands shared with the Harness. Commands with their own daemon
 // APIs keep those routes. No subcommand receives a second chance after a usage or handler refusal.
 
-package main
+package cli
 
 import (
 	"context"

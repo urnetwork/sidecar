@@ -1,7 +1,7 @@
 //go:build linux && ur_enclave
 
 // Measured boot's daemon composition. The incarnation keeps the same process, memory Sidecar and firewall.
-package main
+package cli
 
 import (
 	"context"
@@ -64,8 +64,8 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 	defer os.RemoveAll(runtime)
 
 	// Install the plan before following config. Both roles then refuse fetches before and after applying none.
-	egressTun := &urEnclaveEgressTun{networkId: networkId, running: running, forward: func(device string) error {
-		return sidecar.EnclaveEgressForwardTun(boot.Settings.Enclave.Egress, device)
+	egressTun := &urEnclaveEgressTun{networkId: networkId, running: running, forward: func(tunInterface string, direct bool) error {
+		return sidecar.EnclaveEgressForward(boot.Settings.Enclave.Egress, tunInterface, direct)
 	}}
 	egress, err := sidecar.NewEnclaveEgressPlan(&sidecar.EnclaveEgressPlanArgs{
 		Settings: boot.Settings.Enclave.Egress, Firewall: boot.Firewall, Log: boot.Settings.Log, Tun: egressTun,
@@ -203,6 +203,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 			return running.AddComponent(evidence)
 		},
 		Input: input, SponsorPeer: running.EnclaveSponsorPeer,
+		Egress: follow.report,
 	}
 	var imported atomic.Bool
 	if bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS && sshBinding != nil {
@@ -340,6 +341,19 @@ func (self *urEnclaveEgressFollow) wake() {
 	if started != nil {
 		started.Wake()
 	}
+}
+
+// What the incarnation says of its egress, nil before it follows one.
+func (self *urEnclaveEgressFollow) report() *sidecar.EnclaveEgressReport {
+	started := func() *sidecar.EnclaveEgressFollower {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.started
+	}()
+	if started == nil {
+		return nil
+	}
+	return started.Report()
 }
 
 // Ends the follower, joined, with none in force, before the daemon's bridges go.
@@ -604,12 +618,14 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 		defer close(socketDone)
 		_ = socket.Serve(socketCtx, listener)
 	}()
+	endNames := startUrEnclaveNames(socketCtx, boot.Sidecar, container, runtime, boot.Settings.Log)
 	var service *sidecar.EnclaveDaemonService
 	stop := func() {
 		cancel()
 		listeners.close()
 		resolver.close()
 		<-socketDone
+		endNames()
 		harness.Close()
 		if service != nil && service.Close != nil {
 			service.Close()

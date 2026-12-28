@@ -2,10 +2,14 @@
 
 // The cloud wizard's control methods (STORAGE-814 T65; D-SDK-38's engine half; FS-143, FS-144): what ur and a
 // remote-mode app call on the daemon to plan, create and manage a stack in the person's own cloud (cloud_wizard.go).
-// cloud.clouds, cloud.plan, cloud.stacks and cloud.status read. cloud.sign_in_begin, cloud.projects (the places the sign-in lets the
-// stack go, QD-1857) and cloud.sign_in_end run only from control;
-// cloud.create, cloud.restart, cloud.update, cloud.start, cloud.stop, cloud.resize, cloud.delete and cloud.share are Confirm
-// methods, the person's acts. Every one is refused outside a control session: no MCP tool or hook reaches a cloud, and ur native-host relays
+// cloud.clouds, cloud.plan, cloud.stacks, cloud.status and cloud.facts read. cloud.sign_in runs a desktop app's sign-in here
+// (daemon_cloud_sign_in.go). cloud.sign_in_begin, cloud.projects (the places the sign-in lets the stack go, QD-1857) and
+// cloud.sign_in_end are its steps for an app that takes the cloud's answer itself. All four are the person's, from
+// control, and refused to an agent's session, a container and a harness's processes;
+// cloud.create, cloud.restart, cloud.update, cloud.start, cloud.stop, cloud.resize, cloud.delete, cloud.forget and
+// cloud.share are Confirm methods, the person's acts. cloud.regions and cloud.enclave_offers compare prices when the person
+// asks (daemon_cloud_offers.go). Every one is refused outside a control session: no MCP tool or hook reaches a cloud, and
+// ur native-host relays
 // none (its allow-list names no cloud method). A refusal is the rpc's error, its text the CloudError's code and reason.
 
 package sidecar
@@ -31,6 +35,8 @@ const (
 	DaemonMethodCloudStop        = "cloud.stop"
 	DaemonMethodCloudResize      = "cloud.resize"
 	DaemonMethodCloudDelete      = "cloud.delete"
+	DaemonMethodCloudFacts       = "cloud.facts"
+	DaemonMethodCloudForget      = "cloud.forget"
 	DaemonMethodCloudShare       = "cloud.share"
 )
 
@@ -41,6 +47,10 @@ var ErrDaemonCloudControlOnly = errors.New("the cloud wizard runs only from a co
 type DaemonCloudBackends struct {
 	// The network's wizard; an error refuses the call.
 	Wizard func(sidecar *Sidecar) (*CloudWizard, error)
+	// The two price comparisons (daemon_cloud_offers.go). Nil takes the wizard's.
+	Comparisons func(sidecar *Sidecar) (DaemonCloudComparisons, error)
+	// Whether the call's process runs under a harness, true where it cannot be named. Nil asks the call's own network.
+	UnderHarness func(ctx context.Context, call *DaemonCall) bool
 }
 
 // cloud.plan's params.
@@ -55,11 +65,19 @@ type DaemonCloudCreateParams struct {
 	CloudCreateParams
 }
 
-// The params of a method on one stack: cloud.status, cloud.restart, cloud.update, cloud.start, cloud.stop and
-// cloud.share.
+// The params of a method on one stack: cloud.status, cloud.restart, cloud.update, cloud.start, cloud.stop, cloud.forget
+// and cloud.share.
 type DaemonCloudStackParams struct {
 	Network string `json:"network,omitempty"`
 	StackId Id     `json:"stack_id"`
+}
+
+// cloud.stacks' params.
+type DaemonCloudStacksParams struct {
+	DaemonCloudStackParams
+	// Only the enclaves this device made that can no longer be finished, from the network's records alone, calling no
+	// cloud (CloudWizard.UnfinishedStacks).
+	UnfinishedOnly bool `json:"unfinished_only,omitempty"`
 }
 
 // cloud.resize's params.
@@ -70,11 +88,22 @@ type DaemonCloudResizeParams struct {
 	DataDiskGiB int64  `json:"data_disk_gib,omitempty"`
 }
 
-// cloud.delete's params: DeleteStore is the person's confirmation that the network's store goes with the VM.
+// cloud.facts' params.
+type DaemonCloudFactsParams struct {
+	Network string `json:"network,omitempty"`
+	CloudFactsArgs
+}
+
+// cloud.delete's params: DeleteStore is the person's confirmation that the network's store goes with the VM, FactsSha256
+// names the server they were shown (cloud.facts).
 type DaemonCloudDeleteParams struct {
 	Network     string `json:"network,omitempty"`
 	StackId     Id     `json:"stack_id"`
+	Cloud       string `json:"cloud,omitempty"`
 	DeleteStore bool   `json:"delete_store,omitempty"`
+	FactsSha256 string `json:"facts_sha256,omitempty"`
+	// The person says they removed the stack in the cloud's own console (CloudWizard.DeleteRemoved).
+	Removed bool `json:"removed,omitempty"`
 }
 
 // cloud.sign_in_begin's params.
@@ -128,7 +157,7 @@ func daemonCloudMethod[P any](name string, confirm bool, backends *DaemonCloudBa
 			if err := decodeDaemonSocketParams(call, params); err != nil {
 				return nil, err
 			}
-			return run(ctx, wizard, params)
+			return run(daemonCloudPresence(ctx, call), wizard, params)
 		},
 	}
 }
@@ -161,6 +190,7 @@ func (self *Daemon) launchCloudCreate(run func(context.Context)) bool {
 			defer self.stateLock.Unlock()
 			self.cloudCreateCount -= 1
 			self.lastActivity = self.clock.Now()
+			self.lastAsked = self.lastActivity
 		}()
 		run(self.ctx)
 	}()
@@ -200,7 +230,7 @@ func daemonCloudNextMethod(name string, backends *DaemonCloudBackends, next func
 			if err := decodeDaemonSocketParams(call, params); err != nil {
 				return nil, err
 			}
-			return wizard.labeled(wizard.create(ctx, next(params.StackId), call.daemon.launchCloudCreate))
+			return wizard.labeled(wizard.create(daemonCloudUnlock(ctx, call), next(params.StackId), call.daemon.launchCloudCreate))
 		},
 	}
 }
@@ -218,14 +248,15 @@ func daemonCloudStartMethod(backends *DaemonCloudBackends) *DaemonMethod {
 			if err := decodeDaemonSocketParams(call, params); err != nil {
 				return nil, err
 			}
-			return &DaemonCloudDoneReply{Done: true}, wizard.start(ctx, params.StackId, call.daemon.launchCloudCreate)
+			return &DaemonCloudDoneReply{Done: true}, wizard.start(daemonCloudUnlock(ctx, call), params.StackId, call.daemon.launchCloudCreate)
 		},
 	}
 }
 
 // The cloud methods over backends.
 func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
-	return []*DaemonMethod{
+	picks := newDaemonCloudPicks()
+	return append(append(daemonCloudComparisonMethods(backends), daemonEnclaveStoreMethods(backends)...), []*DaemonMethod{
 		daemonCloudMethod(DaemonMethodCloudClouds, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return wizard.Clouds(), nil
 		}),
@@ -235,17 +266,24 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 		daemonCloudMethod(DaemonMethodCloudStatus, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return wizard.Status(ctx, params.StackId)
 		}),
-		daemonCloudMethod(DaemonMethodCloudStacks, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
+		daemonCloudMethod(DaemonMethodCloudStacks, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStacksParams) (any, error) {
+			if params.UnfinishedOnly {
+				return wizard.UnfinishedStacks(ctx)
+			}
 			return wizard.Stacks(ctx)
 		}),
-		daemonCloudMethod(DaemonMethodCloudSignInBegin, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudSignInBeginParams) (any, error) {
+		daemonCloudMethod(DaemonMethodCloudFacts, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudFactsParams) (any, error) {
+			return wizard.Facts(ctx, &params.CloudFactsArgs)
+		}),
+		daemonCloudSignInMethod(backends, picks),
+		daemonCloudSignInStepMethod(DaemonMethodCloudSignInBegin, backends, func(ctx context.Context, call *DaemonCall, wizard *CloudWizard, params *DaemonCloudSignInBeginParams) (any, error) {
 			return wizard.SignInBegin(ctx, &params.CloudSignInBeginArgs)
 		}),
-		daemonCloudMethod(DaemonMethodCloudSignInEnd, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudSignInEndParams) (any, error) {
-			return wizard.SignInEnd(ctx, params.SignInId, params.Answer)
+		daemonCloudSignInStepMethod(DaemonMethodCloudSignInEnd, backends, func(ctx context.Context, call *DaemonCall, wizard *CloudWizard, params *DaemonCloudSignInEndParams) (any, error) {
+			return daemonCloudSignInEnd(ctx, picks, call, wizard, params)
 		}),
-		daemonCloudMethod(DaemonMethodCloudProjects, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudProjectsParams) (any, error) {
-			return wizard.SignInProjects(ctx, params.SignInId, params.RedirectUrl)
+		daemonCloudSignInStepMethod(DaemonMethodCloudProjects, backends, func(ctx context.Context, call *DaemonCall, wizard *CloudWizard, params *DaemonCloudProjectsParams) (any, error) {
+			return daemonCloudSignInProjects(ctx, picks, call, wizard, params)
 		}),
 		daemonCloudCreateMethod(backends),
 		daemonCloudNextMethod(DaemonMethodCloudRestart, backends, func(stackId Id) *CloudCreateParams {
@@ -261,11 +299,12 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 		daemonCloudMethod(DaemonMethodCloudResize, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudResizeParams) (any, error) {
 			return wizard.Resize(ctx, params.StackId, params.Shape, params.DataDiskGiB)
 		}),
-		daemonCloudMethod(DaemonMethodCloudDelete, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudDeleteParams) (any, error) {
-			return &DaemonCloudDoneReply{Done: true}, wizard.Delete(ctx, params.StackId, params.DeleteStore)
+		daemonCloudMethod(DaemonMethodCloudDelete, true, backends, daemonCloudDelete),
+		daemonCloudMethod(DaemonMethodCloudForget, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
+			return &DaemonCloudDoneReply{Done: true}, wizard.Forget(ctx, params.StackId)
 		}),
 		daemonCloudMethod(DaemonMethodCloudShare, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return &DaemonCloudDoneReply{Done: true}, wizard.Share(ctx, params.StackId)
 		}),
-	}
+	}...)
 }

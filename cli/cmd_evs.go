@@ -7,7 +7,7 @@
 // (cmd_evs_index.go), erase and erasures §11.12's file and holders rows' (cmd_evs_erase.go), name §11.12's display
 // names' (cmd_evs_name.go), and EVS2's add the rest.
 
-package main
+package cli
 
 import (
 	"context"
@@ -42,17 +42,21 @@ func init() {
 			"  ur evs reseed <repo_id> [--place] [--incident=<id>] [--sign] [--network=<network>]",
 			"  ur evs reseed --network=<network> --incident=<id> [--sign]",
 			"  ur evs rules <repo_id> show [--history] [--network=<network>]",
+			"  ur evs rules <repo_id> limit <subject> <path>... [--network=<network>]",
 			"  ur evs rules <repo_id> allow <subject> <path>... [--network=<network>]",
-			"  ur evs rules <repo_id> deny <subject> [--network=<network>]",
+			"  ur evs rules <repo_id> free <subject> [--network=<network>]",
+			"  ur evs rules <repo_id> others (on|off) [--network=<network>]",
+			"  ur evs rules <repo_id> roles [--network=<network>]",
 			"  ur evs rules <repo_id> set <file> [--as-written] [--network=<network>]",
 			"  ur evs rules <repo_id> lift [--network=<network>]",
+			"  ur evs rules <repo_id> reset <branch> [--network=<network>]",
 			"  ur evs repair <repo_id> [<path>] [--network=<network>]",
 			"  ur evs lfs <repo_id> window <days> [--network=<network>]",
 			"  ur evs index <repo_id> (on|off) [--ref=<ref>]... [--network=<network>]",
 			"  ur evs index <repo_id> window <days> [--ref=<ref>]... [--network=<network>]",
 			"  ur evs index <repo_id> (status|rebuild) [--ref=<ref>]... [--companion] [--network=<network>]",
 		}, "\n"),
-		summary: "a repo in evs: its files, history, life, imports and exports; rekey; each file's versioning, and its lock; a mount's open work; its re-seed after a site loss; its prefix write rules and their repairs; its git-lfs prune window; its search index's settings, status and rebuild; one file erased for good, and the devices that may still hold a copy of what was erased; the name a person knows a repo by",
+		summary: "a repo in evs: its files, history, life, imports and exports; rekey; each file's versioning, and its lock; a mount's open work; its re-seed after a site loss; who may change files in which of its folders, and the repairs of what somebody changed against that; its git-lfs prune window; its search index's settings, status and rebuild; one file erased for good, and the devices that may still hold a copy of what was erased; the name a person knows a repo by",
 		run:     runUrEvs,
 	})
 }

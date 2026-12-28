@@ -189,8 +189,8 @@ func TestConfigTypesAreWhatTheLogCarries(t *testing.T) {
 		}
 	}
 	slices.Sort(want)
-	// §8.8's fifteen, ApprovalDelivery and RepoPrefixRules (QD-212), §7.9's twenty-one, §17.8's seven
-	if len(want) != 17+21+7 {
+	// §8.8's fifteen, ApprovalDelivery and RepoPrefixRules (QD-212), §7.9's twenty-two, §17.8's seven
+	if len(want) != 17+22+7 {
 		t.Errorf("found %d types", len(want))
 	}
 	if got := testConfigTypes(); !slices.Equal(got, want) {
@@ -219,6 +219,7 @@ func TestConfigStatementPurposeIsTheOneEachSectionWrites(t *testing.T) {
 		bridge.SignedType_SIGNED_EVS_PUSH,
 		bridge.SignedType_SIGNED_WINDOW_DELEGATION,
 		bridge.SignedType_SIGNED_SHARE_CERT,
+		bridge.SignedType_SIGNED_SHARE_STATEMENT,
 		bridge.SignedType(0x12FF),
 		bridge.SignedType(-1),
 	} {
@@ -925,9 +926,10 @@ func TestForwardingFieldsAreDesignDetailsNumbers(t *testing.T) {
 		message proto.Message
 		count   int
 	}{
-		{message: (*protocol.Delegation)(nil), count: 7},
+		// each has go_app too, a Go app's (DESIGN-COMPUTE.md §58.6; CO-200)
+		{message: (*protocol.Delegation)(nil), count: 8},
 		{message: (*bridge.ForwardScope)(nil), count: 3},
-		{message: (*bridge.DelegationRow)(nil), count: 16},
+		{message: (*bridge.DelegationRow)(nil), count: 17},
 		{message: (*bridge.BridgeIdentity)(nil), count: 7},
 		{message: (*bridge.Pending)(nil), count: 5},
 		{message: (*bridge.ForwardingKeys)(nil), count: 6},

@@ -46,6 +46,13 @@ type MailReplyArgs struct {
 	Text    string
 	// The Message-ID replied to, without its brackets, which In-Reply-To and References name; empty for none.
 	InReplyTo string
+	// The thread before it (MailSendArgs.References).
+	References []string
+	// The subject of the message it answers (MailSendArgs.ReplySubject).
+	ReplySubject string
+	// The files it goes out with (MailSendArgs.Files).
+	DraftId Id
+	Files   []*MailDraftFile
 	// What the outward action carries to the gate (I-8).
 	Action MailConfigActionArgs
 }
@@ -84,47 +91,13 @@ func (self *MailClient) Reply(ctx context.Context, args *MailReplyArgs) (*MailSe
 	if args == nil {
 		return nil, fmt.Errorf("%w: no reply", ErrMailSendInvalid)
 	}
-	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
-		return nil, err
-	}
-	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
-		if err != nil {
-			return nil, err
-		}
-		// a paired device's reply goes through the receiver, whose mailcfg holds the burner, by a send's route
-		// (mail_remote_client.go's send row; STORAGE-814.md T77)
-		return remote.sendDraft(ctx, &MailSendArgs{
-			From: args.From, To: args.To, Cc: args.Cc, Bcc: args.Bcc, Subject: args.Subject, Text: args.Text,
-			InReplyTo: args.InReplyTo, Action: args.Action,
-		}, true)
-	}
-	label, err := self.replyBurner(ctx, args.From)
-	if err != nil {
-		return nil, err
-	}
-	draft := &MailSendArgs{
-		From: args.From, To: args.To, Cc: args.Cc, Bcc: args.Bcc, Subject: args.Subject, Text: args.Text,
-		InReplyTo: args.InReplyTo, Action: args.Action,
-	}
-	plan, err := self.planSendDraft(ctx, draft, label)
-	if err != nil {
-		return nil, err
-	}
-	content := &mailSendContent{draft: mailSendCopyArgs(draft)}
-	result, err := self.sendPlanned(ctx, plan, content, args.Action, func(ctx context.Context) (*mailSendPlan, error) {
-		// the burner held live again at the spend, as the From is
-		if _, err := self.replyBurner(ctx, args.From); err != nil {
-			return nil, err
-		}
-		return self.planSendDraft(ctx, content.draft, label)
+	// a paired device's reply goes through the receiver, whose mailcfg holds the burner, by a send's route
+	// (mail_remote_client.go's send row; STORAGE-814.md T77)
+	return self.Send(ctx, &MailSendArgs{
+		From: args.From, Category: true, To: args.To, Cc: args.Cc, Bcc: args.Bcc, Subject: args.Subject, Text: args.Text,
+		InReplyTo: args.InReplyTo, References: args.References, ReplySubject: args.ReplySubject,
+		DraftId: args.DraftId, Files: args.Files, Action: args.Action,
 	})
-	if err != nil {
-		return nil, err
-	}
-	if 0 < len(result.EffectKey) {
-		self.markBurnerReplying(ctx, label)
-	}
-	return result, nil
 }
 
 // Marks label's record replying, once: a burner with its own selector and records (§15.9). A write that fails is

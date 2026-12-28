@@ -36,14 +36,14 @@ func TestASearchGoesOnWithoutAnIndexFileAnErasureTook(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: an agent's search: %v", when, err)
 		}
-		if len(result.Hits) != len(paths) || len(result.Coverage) != 1 || result.Coverage[0].Uncovered != uncovered {
+		if len(result.Hits) != len(paths) || len(result.Coverage) != 1 || testUncoveredOf(result.Coverage[0]) != uncovered {
 			t.Fatalf("%s: an agent's search shows %d hits over %+v", when, len(result.Hits), result.Coverage)
 		}
 		agents, err := tools.Agents(t.Context(), &SearchToolEnv{Session: NewId()}, &SearchAgentsToolArgs{Task: "harbor"})
 		if err != nil {
 			t.Fatalf("%s: the search for agents: %v", when, err)
 		}
-		if len(agents.Coverage) != 1 || agents.Coverage[0].Uncovered != uncovered {
+		if len(agents.Coverage) != 1 || testUncoveredOf(agents.Coverage[0]) != uncovered {
 			t.Fatalf("%s: the search for agents names %d groups, complete %v, over %+v", when, len(agents.Groups), agents.Complete, agents.Coverage)
 		}
 	}
@@ -71,4 +71,12 @@ func TestASearchGoesOnWithoutAnIndexFileAnErasureTook(t *testing.T) {
 	// the fake's ref lists the same version still; a real one lists the rewrite without what was erased
 	synced.round(t)
 	expect("after the next round", 0, "notes/ferry.md", "notes/harbor.md")
+}
+
+// The changes a coverage row says are not yet searchable, 0 also where nobody counted them.
+func testUncoveredOf(row *SearchToolCoverage) int {
+	if row.Uncovered == nil {
+		return 0
+	}
+	return *row.Uncovered
 }

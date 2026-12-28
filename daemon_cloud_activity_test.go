@@ -13,7 +13,7 @@ import (
 func TestCloudDaemonActiveCreateHoldsIdle(t *testing.T) {
 	daemon := newDispatchTestDaemon(t)
 	defer daemon.cancel()
-	daemon.settings.AutoSpawned = true
+	daemon.SetIdleExit(true)
 	if !daemon.launchCloudCreate(func(ctx context.Context) { <-ctx.Done() }) {
 		t.Fatal("a running daemon refused a step")
 	}

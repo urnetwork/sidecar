@@ -119,7 +119,7 @@ func (self *ProgramStore) replaceImport(ctx context.Context, previous *ProgramVe
 	if err != nil {
 		return err
 	}
-	_, err = self.putProgramVersion(ctx, &ProgramPutArgs{Program: next, Replaces: &previous.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+	_, err = self.putProgramVersion(ctx, &ProgramPutArgs{Program: next, Replaces: &previous.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram})
 	if err != nil {
 		return err
 	}

@@ -38,8 +38,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strconv"
 )
 
@@ -62,8 +60,8 @@ type evsGitRewrittenCommit struct {
 type evsGitExportStore struct {
 	repository *evsGitObjectWriter
 	// made at the first erased blob, nil before it
-	originals    *evsGitObjectWriter
-	originalsDir string
+	originals       *evsGitObjectWriter
+	removeOriginals func() error
 	// each erased blob by its original oid
 	erased map[EvsGitOid]*evsGitErasedBlob
 	// each tree, commit and tag rewritten, by its original oid: the oid the repository holds for it
@@ -78,13 +76,13 @@ func newEvsGitExportStore(repository *evsGitObjectWriter) *evsGitExportStore {
 	return &evsGitExportStore{repository: repository, erased: map[EvsGitOid]*evsGitErasedBlob{}, rewritten: map[EvsGitOid]EvsGitOid{}}
 }
 
-// Removes the originals' directory, when one was made.
+// Removes the originals, when any were kept.
 func (self *evsGitExportStore) close() error {
-	if self.originalsDir == "" {
+	if self.originals == nil {
 		return nil
 	}
-	err := os.RemoveAll(self.originalsDir)
-	self.originals, self.originalsDir = nil, ""
+	err := self.removeOriginals()
+	self.originals, self.removeOriginals = nil, nil
 	return err
 }
 
@@ -118,14 +116,11 @@ func (self *evsGitExportStore) erase(change *EvsCheckedChange, oid EvsGitOid) (b
 		return true, nil
 	}
 	if self.originals == nil {
-		// in the export's folder, so what a stop leaves of it goes with the rest at the next run
-		dir := filepath.Join(self.repository.dir, evsExportOriginalsName)
-		originals, err := newEvsGitObjectWriter(dir)
+		files, remove, err := self.repository.files.beside()
 		if err != nil {
-			os.RemoveAll(dir)
 			return false, err
 		}
-		self.originals, self.originalsDir = originals, dir
+		self.originals, self.removeOriginals = &evsGitObjectWriter{files: files}, remove
 	}
 	stub, err := self.repository.write(evsGitBlobKind, evsExportErasedStub(change.TokenPath, change.Change.GetEntrySha256()))
 	if err != nil {

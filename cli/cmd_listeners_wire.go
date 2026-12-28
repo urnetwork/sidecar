@@ -7,8 +7,8 @@
 //	reach     device.BridgeListenerReach, the hook's own code, as the viewer's badges
 //	inputs    the host's interface addresses (net.InterfaceAddrs) and the daemon's forwards for the network, beside what
 //	          the root reads of the Sidecar itself
-//	claim     this desktop's overlay address through the network's filer at the allocator's draw, only where ur tun ip
-//	          auto may claim one (BridgeComponentSettings.AutoAddressEnabled, §22.9's browsers check); none otherwise
+//	claim     this desktop's overlay address through the network's filer at the allocator's draw, only where one may be
+//	          claimed with nobody asking (BridgeComponentSettings.AutoAddressEnabled, §22.9's browsers check)
 //	overlay   ur tun carries the network (discovery's viewing)
 //	hides     discovery's one hide set (D-LSTN-12), whose changes rebuild the list (bridge_discovery_wire.go), and its
 //	          view prompted at each listed set the hook takes, so the Bonjour names follow the set (§26.8)
@@ -18,7 +18,7 @@
 //
 // Safe for concurrent use.
 
-package main
+package cli
 
 import (
 	"context"

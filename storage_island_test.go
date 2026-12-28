@@ -43,8 +43,9 @@ func TestIslandFirstUseFollowsTheTier(t *testing.T) {
 	}
 }
 
-// An app's sidecar is a device client's child. It makes the Genesis of the network api serves, where it may be the
-// owner's first device, and its own island's, and none before it knows the store nor in one another device holds.
+// The device client's child of `ur` makes the Genesis of its own island as any device does. At api's log, before it knows
+// the store and in a store another device holds, only a device on its own client does: a child waits for its person's ask
+// (StartNetwork).
 func TestIslandFirstUseOfAnAppsChild(t *testing.T) {
 	for _, child := range []bool{false, true} {
 		instance, _, _ := enrolledInstance(t)
@@ -61,19 +62,27 @@ func TestIslandFirstUseOfAnAppsChild(t *testing.T) {
 		if sidecar.Paired() != child {
 			t.Fatalf("a recorded child %t reads paired %t", child, sidecar.Paired())
 		}
-		if sidecar.firstUseMakesGenesis() == child {
+		follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: sidecar, settings: DefaultSidecarConfigFollowerSettings(),
+			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: true}}
+		starts := func() bool { return follower.bootstraps(sidecar.CurrentStore().Ref().Mode) }
+		if starts() == child {
 			t.Fatalf("child %t before any limits read", child)
 		}
 		sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
-		if !sidecar.firstUseMakesGenesis() {
-			t.Fatalf("child %t makes no Genesis at api's log", child)
+		if starts() == child {
+			t.Fatalf("child %t at api's log, unasked", child)
 		}
 		sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
-		if !sidecar.firstUseMakesGenesis() {
+		if !starts() {
 			t.Fatalf("child %t makes no Genesis for its own island", child)
 		}
+		follower.args.PairedWaits = true
+		if starts() == child {
+			t.Fatalf("child %t of an app starts its island unasked", child)
+		}
+		follower.args.PairedWaits = false
 		sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
-		if sidecar.firstUseMakesGenesis() == child {
+		if starts() == child {
 			t.Fatalf("child %t in a store another device holds", child)
 		}
 	}
@@ -88,21 +97,21 @@ func TestIslandFirstUseOfAFullMemberPage(t *testing.T) {
 		device := newTestStorageSidecar(t, instance, thisId)
 		follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: device, settings: DefaultSidecarConfigFollowerSettings(),
 			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapOwnIsland: page}}
-		if follower.firstUseBootstraps() {
+		if follower.bootstraps(device.CurrentStore().Ref().Mode) {
 			t.Fatalf("page %t before any limits read", page)
 		}
 		for _, tier := range []string{"pro", "team"} {
 			device.setStorageLimits(&QuotaLimits{Tier: tier})
-			if follower.firstUseBootstraps() {
+			if follower.bootstraps(device.CurrentStore().Ref().Mode) {
 				t.Fatalf("page %t makes the Genesis of a %s network at api", page, tier)
 			}
 		}
 		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
-		if follower.firstUseBootstraps() != page {
+		if follower.bootstraps(device.CurrentStore().Ref().Mode) != page {
 			t.Fatalf("page %t on the island its browser holds", page)
 		}
 		device.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
-		if follower.firstUseBootstraps() {
+		if follower.bootstraps(device.CurrentStore().Ref().Mode) {
 			t.Fatalf("page %t in a store another device holds", page)
 		}
 	}

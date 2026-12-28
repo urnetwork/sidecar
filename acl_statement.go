@@ -25,14 +25,6 @@
 //	                an approval-capable device, to another sidecar the rows admit; it folds nothing
 //	                (acl_statement_delivery.go)
 //
-// RepoPrefixRules is dark at launch (QD-1032): the client-checked prefix write rules moved to Later, and the log's
-// wiring below refuses each at its position, before ACL's rule is asked and again before any fold, by config_apply.go's
-// rule for a type whose rule this release does not carry (ErrConfigRuleMissing), unless the log's
-// ConfigLogSettings.AclPrefix runs the rules. No other rule fits: the type is one this release parses, since its number
-// stays reserved, and a refused statement keeps its position, so api and every reader refuse it alike and the log goes
-// on (FS-102), where a fork would stop it. CheckStatement's rule for it stays on the branch for Later, and its tests
-// call it directly.
-//
 // Every signer is a sidecar the state admits, standing at the entry's time (not revoked, expired, parked or
 // suspended, an untagged one's member still a member) and not read_only (D-TEAM-24). A k-of-n statement, a completed
 // AuthorityProposal, comes with its signers counted by TEAM's authority rows, and only Suspend, Unsuspend, AuditOptIn
@@ -455,7 +447,7 @@ func (self *AclState) statementSigner(statement *AclStatement) (*aclSidecarState
 	if sidecar.readOnly {
 		return nil, fmt.Errorf("%w: %s from a read_only device", ErrConfigReadOnly, statement.Type)
 	}
-	if reason := sidecar.hardDeny(statement.TimeMs); reason != 0 {
+	if reason := self.logDeny(sidecar, statement.TimeMs); reason != 0 {
 		return nil, fmt.Errorf("%w: the signer is %s", ErrConfigAuthority, reason)
 	}
 	return sidecar, nil
@@ -468,11 +460,20 @@ func aclSignerAdmin(sidecar *aclSidecarState) bool {
 		sidecar.autogroups&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
 }
 
-// Whether a sidecar is a member device of an AdminSet member: an Owner's, Admin's, network admin's or IT admin's
-// (§7.5), which only its owner or k of n suspends (§8.8).
+// A view that says whose removal takes an AdminSet member's signatures (ConfigState.memberManages). Apart from
+// AclAuthView, which views outside this package implement too: under one without it the AdminSet alone does.
+type aclManagesView interface {
+	memberManages(memberId Id) bool
+}
+
+// Whether a sidecar is a member device of an AdminSet member, an Owner's, Admin's, network admin's or IT admin's (§7.5),
+// or of one whom an own role gives a right that changes the network, which only its owner or k of n suspends (§8.8).
 func (self *AclState) adminSetDevice(sidecar *aclSidecarState) bool {
 	if sidecar == nil || sidecar.class != AclSubjectClassMemberDevice {
 		return false
+	}
+	if view, ok := self.view.(aclManagesView); ok {
+		return view.memberManages(sidecar.memberId)
 	}
 	member := self.view.Member(sidecar.memberId)
 	return member != nil && configRoleInAdminSet(member.GetRole())
@@ -481,7 +482,7 @@ func (self *AclState) adminSetDevice(sidecar *aclSidecarState) bool {
 // Whether the signer counts as a consented device of the member at position: consented for it before the position,
 // not read_only, standing now, and what it signs there outside every cascade (§8.5).
 func (self *AclState) consentedSignerAt(signer *aclSidecarState, memberId Id, position uint64) bool {
-	return self.sidecarConsented(signer) && !signer.suspended &&
+	return self.sidecarConsented(signer) && !self.logSuspended(signer) &&
 		self.consentSignerCounts(signer.id.Bytes(), memberId, position)
 }
 
@@ -514,30 +515,16 @@ func configAclStatement(statement *configStatement) *AclStatement {
 	}
 }
 
-// The log's verdict on a RepoPrefixRules while its prefix rules are dark (QD-1032; the file header): refused at its
-// position as a type whose rule this release does not carry, the closed direction, so no repo's rows gain a set. Nil
-// for every other type, and for a RepoPrefixRules where state's log runs the rules.
-func configAclPrefixRulesDark(state *ConfigState, statement *configStatement) error {
-	if statement.signedType != bridge.SignedType_SIGNED_REPO_PREFIX_RULES || state.aclPrefixSettings().Enabled {
-		return nil
-	}
-	return fmt.Errorf("%w: %s is deferred to Later (QD-1032), and this release takes no prefix rule set", ErrConfigRuleMissing, statement.signedType)
-}
-
-// CheckStatement at state, keeping the verdict on the statement. A RepoPrefixRules is refused first while the log's
-// prefix rules are dark, a RepoCreate of the agent_repos feature's kinds or marker before that feature's base, and one
+// CheckStatement at state, keeping the verdict on the statement. Refused first are a RepoCreate of the agent_repos feature's kinds or marker before that feature's base, and one
 // of the listeners repo before the listeners feature's.
 func (self configAclStatementRules) check(state *ConfigState, statement *configStatement) error {
-	if err := configAclPrefixRulesDark(state, statement); err != nil {
-		return err
-	}
 	if err := configAclAgentReposFeature(state, statement); err != nil {
 		return err
 	}
 	if err := configAclListenersFeature(state, statement); err != nil {
 		return err
 	}
-	acl, err := state.Acl()
+	acl, err := state.aclOfStatement(statement)
 	if err != nil {
 		return fmt.Errorf("%w: the state's acl rows do not build", ErrConfigRule)
 	}
@@ -562,13 +549,8 @@ func (self configAclStatementRules) reapply(next *configStateBuilder, statement 
 // Writes a statement's fold to next's AclRows and its effect to next's rows: ApplyStatement's fold on the verdict its
 // check found, or, over a new base, ReapplyStatement's on the state being rebuilt, which derives there what the body's
 // verdict lacks. A statement a base's re-application reaches through a proposal, a cosign or a tick that completes or
-// activates it applies rather than re-applies, so its verdict, the body's, says which. A RepoPrefixRules folds nothing
-// while the log's prefix rules are dark, whatever verdict a base's tail_verdicts gave it: the error drops its effect
-// there and keeps the verdict, so a new device starting at such a base gains no set either.
+// activates it applies rather than re-applies, so its verdict, the body's, says which.
 func (self configAclStatementRules) fold(next *configStateBuilder, statement *configStatement, reapply bool) error {
-	if err := configAclPrefixRulesDark(next.state, statement); err != nil {
-		return err
-	}
 	verdict := statement.aclVerdict
 	if verdict == nil {
 		return fmt.Errorf("%w: %s applied without its check", ErrConfigRule, statement.signedType)
@@ -621,7 +603,8 @@ func (self configAclStatementRules) targets(state *ConfigState, statement *confi
 // An acl statement's effect on TEAM's rows at position n: an OwnerConfirm's signer and position on its sidecar's
 // row, in its confirmation history, lifting a park (TEAM's configConfirmSidecar); live_since for a member device an
 // Unsuspend left standing with no Suspend in force (§7.9's leaves row); key_dropped_at for the live Delegation that
-// admitted a suspended agent (§10.5); and a suspended subject's own forwarding Delegation's key, dropped and returned.
+// admitted a suspended agent (§10.5); a suspended subject's own forwarding Delegation's key, dropped and returned; and that a
+// suspended Owner's recovery goes in by their code alone.
 func configApplyAclEffect(next *configStateBuilder, n uint64, effect AclStatementEffect) {
 	if confirmed := effect.OwnerConfirmed; confirmed != nil {
 		configConfirmSidecar(next, n, configConfirmOwner, confirmed.Signer.Bytes(), confirmed.SidecarId)
@@ -646,6 +629,8 @@ func configApplyAclEffect(next *configStateBuilder, n uint64, effect AclStatemen
 	}
 	for _, subjectId := range effect.SuspendedSubjectIds {
 		configDropForwardingKey(next, subjectId, n)
+		// an Owner as a person, whose code signs nothing meanwhile (config_recovery_owner.go)
+		configEndAlone(next, subjectId)
 	}
 	for _, subjectId := range effect.SuspendedSubjectIds {
 		row := next.sidecar(subjectId)
@@ -666,14 +651,6 @@ func (self *ConfigState) aclSpendCheck() AclSpendCheck {
 		return AclSpendCheckUnbuilt{}
 	}
 	return self.history.settings.AclSpendCheck
-}
-
-// The prefix rules' settings this state's log runs: its settings', else the defaults, whose rules are off (QD-1032).
-func (self *ConfigState) aclPrefixSettings() *AclPrefixSettings {
-	if self.history == nil || self.history.settings == nil || self.history.settings.AclPrefix == nil {
-		return DefaultAclPrefixSettings()
-	}
-	return self.history.settings.AclPrefix
 }
 
 // The time entry k was sequenced at, from the states this state's log keeps, false when k is above this state or

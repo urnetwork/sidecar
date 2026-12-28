@@ -1,7 +1,7 @@
 //go:build !sidecar_http && !js && !ios_extension
 
 // MAIL-M8-01's burners on MAIL-M7-17's client world: S10's receive-only half (a burner receives, a burned label gets
-// 550 5.1.1 with no DNS or server change, and a receive-only burner makes no child); a kill after the record's push,
+// 550 5.1.1 from the device, its record in DNS being mail_burner_bounce_test.go's); a kill after the record's push,
 // then a retry, leaving one burner and one vault entry; a burned label never drawn again; the local limits on a fake
 // clock; the first burner's copy under each coverage value; a label shadowing a published host skipped; and the label
 // DRBG drawing the same candidates from the same key.
@@ -150,9 +150,8 @@ func (self *mailBurnerTestWorld) resolve(address string) *MailAddressLookup {
 var testMailBurnerLabelPattern = regexp.MustCompile(`^[a-z]+-[0-9]{4}$`)
 
 // S10's receive-only half: a burner receives under the network's label, a burned label gets 550 5.1.1 (unknown to
-// mailcfg) with no call to the server and no record of its own beyond mailcfg's, and the vault entry reads burned. A
-// receive-only burner is no replying one, so it makes no child.
-func TestMailBurnerReceivesThenABurnedLabelGets550WithNoDnsChange(t *testing.T) {
+// mailcfg) with no call to the routes a creation reads, and the vault entry reads burned.
+func TestMailBurnerReceivesThenABurnedLabelGets550(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
 	ctx := context.Background()
 	created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "https://shop.example.org/signup"})
@@ -281,8 +280,8 @@ func TestMailBurnerABurnedLabelIsNeverDrawnAgain(t *testing.T) {
 	}
 }
 
-// The local limits, from GET /sidecar/limits: active burners and creations within a day, on a fake clock; a limit not
-// there to read refuses; -1 bounds nothing. A refused creation reaches no gate.
+// The local limits, from GET /sidecar/limits: active burners and creations within a day, on a fake clock; a plan with
+// none refuses; -1 bounds nothing. A refused creation reaches no gate.
 func TestMailBurnerLimitsAreRefusedLocally(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
 	ctx := context.Background()
@@ -326,7 +325,7 @@ func TestMailBurnerLimitsAreRefusedLocally(t *testing.T) {
 	world.api.set(mailLimitBurnersActive, 10)
 	world.api.set(mailLimitBurnerCreatesPerDay, 0)
 	if _, err := create("echo.example"); !errors.As(err, &limit) || limit.Value != 0 || limit.Limit != mailLimitBurnerCreatesPerDay {
-		t.Fatalf("a limit not there to read: %v", err)
+		t.Fatalf("a plan with none: %v", err)
 	}
 	world.api.set(mailLimitBurnerCreatesPerDay, -1)
 	world.api.set(mailLimitBurnersActive, -1)
@@ -338,7 +337,7 @@ func TestMailBurnerLimitsAreRefusedLocally(t *testing.T) {
 // While enforce_sidecar_limits is off the local burner limits are dark (owner decision 520): a creation past
 // mail_burners_active and past the day's mail_burner_creates_per_day goes on, and a key the dark answer lacks bounds
 // nothing either; once it is on, the next creation is refused at the active limit as before. Limits that do not
-// answer refuse whatever the switch said, reaching no gate.
+// answer, or an enforced answer without the keys, stop nobody (owner decision 1496).
 func TestMailBurnerLimitsAreDarkWhileNotEnforced(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
 	ctx := context.Background()
@@ -374,20 +373,22 @@ func TestMailBurnerLimitsAreDarkWhileNotEnforced(t *testing.T) {
 	}
 
 	world.api.stateLock.Lock()
-	world.api.dark = true
+	delete(world.api.limits, mailLimitBurnersActive)
+	delete(world.api.limits, mailLimitBurnerCreatesPerDay)
+	world.api.stateLock.Unlock()
+	if _, err := create("foxtrot.example"); err != nil {
+		t.Fatalf("an enforced answer without the keys: %v", err)
+	}
+	world.api.stateLock.Lock()
 	world.api.down = true
 	world.api.stateLock.Unlock()
-	actions, _ := world.gate.counts()
-	if _, err := create("foxtrot.example"); !errors.Is(err, ErrMailBurnerLimit) {
+	if _, err := create("golf.example"); err != nil {
 		t.Fatalf("with no limits answering: %v", err)
-	}
-	if after, _ := world.gate.counts(); after != actions {
-		t.Fatal("a creation with no limits reached the gate")
 	}
 }
 
 // A sign-up with api out of reach is held to the answer the core kept last: under it the burner is made, past it the
-// creation is refused naming the limit, and with nothing kept it is refused as unread.
+// creation is refused naming the limit, and limits that were never read refuse nothing.
 func TestMailBurnerOfflineIsHeldToTheKeptLimits(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
 	ctx := context.Background()
@@ -412,8 +413,8 @@ func TestMailBurnerOfflineIsHeldToTheKeptLimits(t *testing.T) {
 		t.Fatalf("past the kept active limit: %v", err)
 	}
 	kept = nil
-	if _, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "bravo.example"}); !errors.Is(err, ErrMailBurnerLimit) || errors.As(err, &limit) && limit.Value == 0 {
-		t.Fatalf("with no answer kept: %v", err)
+	if created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "bravo.example"}); err != nil || created.Address == "" {
+		t.Fatalf("with no answer kept %+v: %v", created, err)
 	}
 }
 
@@ -586,6 +587,17 @@ func TestMailBurnerLocalPartAndSite(t *testing.T) {
 	} {
 		if got := mailBurnerLocalPart(site); got != want {
 			t.Errorf("%q: %q, not %q", site, got, want)
+		}
+	}
+	// an approval names the whole site, so two sites of one name are two, and every page of a site is one
+	for site, want := range map[string]string{
+		"https://news.shop.test/login": "shop.test", "Shop.TEST": "shop.test", "shop.example": "shop.example",
+		// a registry's own suffix is no site of anybody's, and stands as it was given
+		"com.mx":                      "com.mx",
+		"https://news.shop.test:8443": "shop.test", "a shop": "a shop", ".": ".",
+	} {
+		if got := mailBurnerSite(site); got != want {
+			t.Errorf("%q is for %q, not %q", site, got, want)
 		}
 	}
 	world := newMailBurnerTestWorld(t)

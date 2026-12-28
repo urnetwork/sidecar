@@ -1,3 +1,5 @@
+//go:build !smtpproof_part
+
 package smtpproof
 
 import (
@@ -87,8 +89,10 @@ type edgeOpenedRecord struct {
 
 // A verified part, as far as the gate needs it.
 type edgePart struct {
-	part      *sidecar.SmtpProofPart
-	statement *partStatement
+	// Without its proof, which is megabytes and which nothing reads again: its hash tells a resend.
+	part        *sidecar.SmtpProofPart
+	proofSha256 [sha256.Size]byte
+	statement   *partStatement
 	// Each opened record by sequence number.
 	openedRecords map[uint64]*edgeOpenedRecord
 	// The commands it opens, which the MX answers: EHLO, MAIL, RCPT, DATA.
@@ -144,6 +148,8 @@ type edgeSession struct {
 	// C, from the key part once it lands: the commitment every later part's statement takes, and never a
 	// value a later part carries (DESIGN-DETAILS 3.2.5).
 	keyCommitment []byte
+	// The send the key part named, which every later part names and every statement binds its proof to.
+	sendId []byte
 	// The gate over parts (3.2.5): the next client record a part opens; the replies verified parts proved
 	// and the commands they opened; the mode part 2 named; k, as the part that opened the header block's
 	// first record named it; the carry the next scan opens; DATA's octets so far.
@@ -156,7 +162,9 @@ type edgeSession struct {
 	dataOctets      uint64
 
 	// E3.
-	serverRecords     [][]byte
+	serverRecords [][]byte
+	// The explicit nonces of a 1.2 connection's protected server records, the Finished's among them.
+	serverNonces      map[[tlsExplicitNonceBytes]byte]bool
 	serverRecordBytes int
 	mxClosed          bool
 	heldRecords       [][]byte
@@ -177,7 +185,9 @@ type edgeSession struct {
 }
 
 func newEdgeSession(settings *edgeSettings, preamble *sessionPreamble, mxHost string, verifier partVerifier) *edgeSession {
-	return &edgeSession{settings: settings, preamble: preamble, mxHost: mxHost, verifier: verifier}
+	return &edgeSession{
+		settings: settings, preamble: preamble, mxHost: mxHost, verifier: verifier,
+	}
 }
 
 // A record the gate refuses without calling it a cut: the connection ends.
@@ -544,6 +554,9 @@ func (self *edgeSession) clientFlight12WithLock(record []byte) ([][]byte, error)
 		for {
 			message := self.clientBuffer.next()
 			if message == nil {
+				if self.settings.maxHandshakeBytes < len(self.clientBuffer.pending) {
+					return nil, edgeRefuse(checkE1, "handshake too long")
+				}
 				return [][]byte{record}, nil
 			}
 			switch message[0] {
@@ -585,6 +598,7 @@ func (self *edgeSession) serverFinished12WithLock(record []byte) error {
 		return edgeRefuse(checkE1, "server Finished has the wrong length")
 	}
 	self.serverFinishedRecord = record
+	self.serverNonceSeenWithLock(record)
 	self.session = &sessionStatement{
 		version:              tlsVersion12,
 		suite:                self.suite,
@@ -738,10 +752,31 @@ func (self *edgeSession) discloseShtsWithLock(shts []byte, key []byte, iv []byte
 	return nil, nil
 }
 
+// Whether a 1.2 server record carries an explicit nonce that an earlier one carried. A 1.3 record opens at its own
+// sequence number alone, but a 1.2 one brings its nonce with it: repeated whole, it would open again in another
+// reply's place, and its tag, which would tell, no part reads. One too short to hold a nonce is left to the parts.
+func (self *edgeSession) serverNonceSeenWithLock(record []byte) bool {
+	if len(record) < tlsRecordHeaderBytes+tlsExplicitNonceBytes {
+		return false
+	}
+	nonce := [tlsExplicitNonceBytes]byte(record[tlsRecordHeaderBytes:])
+	if self.serverNonces[nonce] {
+		return true
+	}
+	if self.serverNonces == nil {
+		self.serverNonces = map[[tlsExplicitNonceBytes]byte]bool{}
+	}
+	self.serverNonces[nonce] = true
+	return false
+}
+
 func (self *edgeSession) serverApplicationWithLock(record []byte) error {
 	if self.version == tlsVersion12 {
 		switch record[0] {
 		case tlsRecordApplicationData:
+			if self.serverNonceSeenWithLock(record) {
+				return edgeRefuse(checkE3, "a server record under an earlier one's nonce")
+			}
 		case tlsRecordAlert:
 			// the MX is closing; nothing a part could cover is left
 			self.mxClosed = true
@@ -846,7 +881,7 @@ func (self *edgeSession) releaseWithLock() ([][]byte, error) {
 	return forward, nil
 }
 
-// The most chunk octets a body record can carry to the MX (SPEC.md 9.5).
+// The most chunk octets a body record can carry to the MX (SPEC.md 9.7).
 func (self *edgeSession) maxBodyOctets(record []byte) (uint64, error) {
 	overhead := tlsRecordHeaderBytes + tlsAeadTagBytes + tlsInnerTypeBytes
 	if self.version == tlsVersion12 {
@@ -873,10 +908,10 @@ func (self *edgeSession) contentBytes(record []byte) (int, error) {
 	return len(ciphertext), nil
 }
 
-// Whether two parts are the same part, field for field and octet for octet: an exact resend.
+// Whether two parts are the same part but for their proofs, field for field and octet for octet.
 func edgePartsEqual(a *sidecar.SmtpProofPart, b *sidecar.SmtpProofPart) bool {
 	return bytes.Equal(a.SendId, b.SendId) && a.Index == b.Index && a.Mode == b.Mode &&
-		a.FirstRecord == b.FirstRecord && a.LastRecord == b.LastRecord && bytes.Equal(a.Proof, b.Proof) &&
+		a.FirstRecord == b.FirstRecord && a.LastRecord == b.LastRecord &&
 		a.Last == b.Last && a.ServerRecordCount == b.ServerRecordCount &&
 		slices.EqualFunc(a.Records, b.Records, bytes.Equal) && bytes.Equal(a.KeyCommitment, b.KeyCommitment) &&
 		a.ReplyCount == b.ReplyCount && a.HeaderRecordCount == b.HeaderRecordCount && bytes.Equal(a.Carry, b.Carry)
@@ -896,7 +931,7 @@ func (self *edgeSession) preparePartWithLock(part *sidecar.SmtpProofPart) (*edge
 	// 3: an exact resend of the latest is a no-op, and nothing else replaces a verified part
 	switch {
 	case part.Index != 0 && int(part.Index) == len(self.parts):
-		if edgePartsEqual(part, self.parts[len(self.parts)-1].part) {
+		if latest := self.parts[len(self.parts)-1]; edgePartsEqual(part, latest.part) && sha256.Sum256(part.Proof) == latest.proofSha256 {
 			return nil, nil
 		}
 		return nil, edgeRefuse(checkE3, "part %d changed after it was verified", part.Index)
@@ -914,19 +949,25 @@ func (self *edgeSession) preparePartWithLock(part *sidecar.SmtpProofPart) (*edge
 			part.HeaderRecordCount != 0 || len(part.Carry) != 0 || part.Last {
 			return nil, edgeRefuse(checkE3, "the key part opens the EHLO record alone, and covers and names nothing else")
 		}
-		if _, err := decodeCommitment(part.KeyCommitment); err != nil {
+		if err := checkCommitment(part.KeyCommitment); err != nil {
 			return nil, edgeRefuse(checkE3, "the key part's commitment: %v", err)
 		}
 	} else if len(part.KeyCommitment) != 0 {
 		return nil, edgeRefuse(checkE3, "part %d carries a key commitment", part.Index)
+	} else if !bytes.Equal(part.SendId, self.sendId) {
+		return nil, edgeRefuse(checkE3, "part %d names another send than the key part", part.Index)
 	}
 
 	// 5: the client range, from the next record on, or none
 	if part.FirstRecord != self.nextRecord {
 		return nil, edgeRefuse(checkE3, "part starts at record %d, want %d", part.FirstRecord, self.nextRecord)
 	}
+	// the session's inputs are the connection's, and the send is the part's: a copy, since a check of another part may
+	// be reading them
+	session := *self.session
+	session.sendId = bytes.Clone(part.SendId)
 	statement := &partStatement{
-		session:                   self.session,
+		session:                   &session,
 		index:                     part.Index,
 		mode:                      part.Mode,
 		firstRecord:               part.FirstRecord,
@@ -1115,7 +1156,7 @@ func (self *edgeSession) preparePartWithLock(part *sidecar.SmtpProofPart) (*edge
 
 	// 11: a carry on a part that opens a header or body record, and on no other
 	if gated.opensScan {
-		if _, err := decodeCommitment(part.Carry); err != nil {
+		if err := checkCommitment(part.Carry); err != nil {
 			return nil, edgeRefuse(checkE3, "the part's carry: %v", err)
 		}
 	} else if len(part.Carry) != 0 {
@@ -1135,10 +1176,41 @@ func (self *edgeSession) preparePartWithLock(part *sidecar.SmtpProofPart) (*edge
 		// an empty body's last part opens no body record and leaves the state as it was
 		statement.carryOut = bytes.Clone(self.carry)
 	}
-	if _, err := partShapeFor(proof, statement); err != nil {
-		return nil, edgeRefuse(checkE3, "no shape holds part %d: %v", part.Index, err)
+	// what is false in public is refused here, before the proof costs its room or its check
+	if refusal := newF2PartCircuit(statement).refusal; refusal != nil {
+		return nil, edgeRefuse(checkE3, "no proof holds for part %d: %v", part.Index, refusal)
 	}
 	return gated, nil
+}
+
+// The form of a commitment, a hash's 32 octets, which any value has.
+func checkCommitment(commitment []byte) error {
+	if len(commitment) != hashCommitmentBytes {
+		return fmt.Errorf("%d octets, not a commitment's %d", len(commitment), hashCommitmentBytes)
+	}
+	return nil
+}
+
+// OpenPart of sidecar.SmtpProofSession: the gate's checks of a part whose proof has yet to come. A refusal ends the
+// session, as VerifyPart's does. An exact resend of the latest part passes here and costs what the part did; VerifyPart
+// then tells it by its proof. The checks run again there, since the gate's state can move meanwhile.
+func (self *edgeSession) OpenPart(part *sidecar.SmtpProofPart) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.phase == edgePhaseEnded {
+		return errors.New("connection has ended")
+	}
+	if self.mxClosed {
+		return sidecar.ErrSmtpPartMoot
+	}
+	if 0 < len(self.parts) && int(part.Index) == len(self.parts) && edgePartsEqual(part, self.parts[len(self.parts)-1].part) {
+		return nil
+	}
+	if _, err := self.preparePartWithLock(part); err != nil {
+		self.endWithLock()
+		return err
+	}
+	return nil
 }
 
 // VerifyPart of sidecar.SmtpProofSession: DESIGN-DETAILS 3.2.5's gate, its fences in order. Each refusal
@@ -1181,6 +1253,10 @@ func (self *edgeSession) VerifyPart(ctx context.Context, part *sidecar.SmtpProof
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if errors.Is(err, sidecar.ErrSmtpPartUnchecked) {
+			// nothing was learned of the proof, so nothing is held against its sender
+			return nil, err
+		}
 		return nil, edgeCut("part %d did not verify: %v", part.Index, err)
 	}
 
@@ -1198,10 +1274,14 @@ func (self *edgeSession) VerifyPart(ctx context.Context, part *sidecar.SmtpProof
 			return nil, edgeRefuse(checkE3, "part %d verified while another landed", part.Index)
 		}
 		// 15
+		kept := *part
+		kept.Proof = nil
+		gated.part, gated.proofSha256 = &kept, sha256.Sum256(part.Proof)
 		self.parts = append(self.parts, gated)
 		self.partCommits += 1
 		if part.Index == 1 {
 			self.keyCommitment = bytes.Clone(part.KeyCommitment)
+			self.sendId = bytes.Clone(part.SendId)
 		}
 		if 0 < len(part.Records) {
 			self.nextRecord = part.LastRecord + 1
@@ -1219,7 +1299,7 @@ func (self *edgeSession) VerifyPart(ctx context.Context, part *sidecar.SmtpProof
 			self.carry = bytes.Clone(part.Carry)
 		}
 		if gated.opensLastHeader {
-			self.carry = scanStartCarry()
+			self.carry = scanStartCarryHash(commitHashDomainBody)
 		}
 		self.dataOctets = gated.dataOctets
 		// 16

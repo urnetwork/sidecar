@@ -292,10 +292,14 @@ func TestAclGateHonorScopeClosesByEventAndByPoll(t *testing.T) {
 	second := net.admitMemberDevice("poll")
 	repoId := testConfigId("scope repo")
 	groupAtom := testConfigId("scope group")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+	})
 	setGroup := func(members ...Id) {
 		net.withAclRows(func(rows *protocol.AclRows) {
+			// the repo stays as the log has it
 			edited := aclScopeGroupRows(groupAtom, repoId, members...)
-			rows.HasDocument, rows.Atoms, rows.Rules, rows.Repos = edited.HasDocument, edited.Atoms, edited.Rules, edited.Repos
+			rows.HasDocument, rows.Atoms, rows.Rules = edited.HasDocument, edited.Atoms, edited.Rules
 		})
 	}
 	setGroup(first.memberId, second.memberId)

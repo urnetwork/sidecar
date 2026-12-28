@@ -160,22 +160,36 @@ func TestStorageEvsRouteBodiesDescriptor(t *testing.T) {
 	}
 	// The take route's body is the re-seed body's first seven fields, then the merge's EvsMoved, then the re-seed
 	// body's drops, which came later and so stand one number on, then an import's EvsReseed over the whole repo, which
-	// a re-seed has no use for (11.13.1's boundary and older rows).
+	// a re-seed has no use for (11.13.1's boundary and older rows). The end of a ref's re-seed is the one field that a
+	// move has no use for: a merge's EvsMoved names the ref's head and its 200 what is lost, and a whole move ends with
+	// the repo's activation.
 	reseed := testMessage(t, "EvsReseedRequest").Fields()
 	migrate := testMessage(t, "EvsMigrateRequest").Fields()
-	if migrate.Len() != reseed.Len()+2 {
-		t.Fatalf("EvsMigrateRequest has %d fields, EvsReseedRequest %d", migrate.Len(), reseed.Len())
-	}
 	const shared = 7
+	compared := 0
 	for i := range reseed.Len() {
-		of, line := i, testStorageFieldLine(reseed.Get(i))
+		field := reseed.Get(i)
+		if field.Name() == "end" {
+			if migrate.ByName("end") != nil {
+				t.Error("EvsMigrateRequest has the end of a re-seed")
+			}
+			continue
+		}
+		of, line := i, testStorageFieldLine(field)
 		if shared <= i {
 			_, rest, _ := strings.Cut(line, " ")
-			of, line = i+1, fmt.Sprintf("%d %s", int(reseed.Get(i).Number())+1, rest)
+			of, line = i+1, fmt.Sprintf("%d %s", int(field.Number())+1, rest)
 		}
-		if got := testStorageFieldLine(migrate.Get(of)); got != line {
+		compared += 1
+		if migrate.Len() <= of {
+			t.Errorf("EvsMigrateRequest lacks EvsReseedRequest's %q", line)
+		} else if got := testStorageFieldLine(migrate.Get(of)); got != line {
 			t.Errorf("EvsMigrateRequest's %q is not EvsReseedRequest's %q", got, line)
 		}
+	}
+	// but for the end, all of the re-seed body's, and the move's own two, moved and imported
+	if compared != reseed.Len()-1 || migrate.Len() != compared+2 {
+		t.Errorf("EvsMigrateRequest has %d fields, EvsReseedRequest %d, %d of them compared", migrate.Len(), reseed.Len(), compared)
 	}
 }
 

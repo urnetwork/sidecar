@@ -4,7 +4,9 @@ package sidecar
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -266,6 +268,102 @@ func testHarnessMeasuredTerminal(t *testing.T, outcome InferEventKind) {
 	if len(waits) != 2 || waits[0].Phase != HarnessWaitPhaseStart || waits[1].Phase != HarnessWaitPhaseEnd ||
 		waits[0].Id != waits[1].Id || waits[1].Ended != HarnessWaitDone || waits[1].DurationMs != 2000 {
 		t.Fatalf("%s stream did not balance its two-second provider wait", outcome)
+	}
+}
+
+// A call on this device's own model says that the model loads, from when its engine says so to the answer's start, and
+// also ends that where no answer starts.
+func TestHarnessWorkSaysThatTheModelLoads(t *testing.T) {
+	failed := newInferError(InferErrorEngineFailed, "fixture failure")
+	for name, call := range map[string]*harnessScriptedCall{
+		"answers":       harnessTextCall("Done."),
+		"fails":         {events: []*InferEvent{{Kind: InferEventError, Error: failed}}},
+		"isn't started": {refuse: failed},
+	} {
+		t.Log(name)
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		says := func() string {
+			member, _, _ := agent.workMember(world.clock.Now())
+			return member.Activity
+		}
+		router.inferring = func(request *InferRequest) {
+			if says() != "" {
+				t.Errorf("before the load the run says %q", says())
+			}
+			request.loading()
+			// an engine may tell it twice
+			request.loading()
+			if says() != agentWorkModelLoad {
+				t.Errorf("under the load the run says %q", says())
+			}
+		}
+		router.script(call)
+		started := false
+		request := &InferRequest{Model: "local-gemma-4-e2b-off"}
+		local := &InferCatalogResolution{Name: request.Model, Entry: &InferCatalogEntry{Kind: InferCatalogKindLocal}}
+		err := agent.inferWithObservedWork(t.Context(), request, local, "working on a turn", "K-6", func(event *InferEvent) {
+			if event.Kind == InferEventStart {
+				started = true
+				if says() != "working on a turn" {
+					t.Errorf("at the start the run says %q", says())
+				}
+			}
+		}, nil)
+		if (err != nil) != (call.refuse != nil) || started != (name == "answers") {
+			t.Fatalf("the call: %v, started %t", err, started)
+		}
+		if member, _, _ := agent.workMember(world.clock.Now()); member.RunningCount != 0 || request.loading != nil {
+			t.Fatalf("after the call %d operations run", member.RunningCount)
+		}
+	}
+}
+
+// The live check stands between a run and this device's own model too: the engine is handed the request with the person's
+// value masked, and its load is told through that request. A call is noted as masked only where a marker went in.
+func TestHarnessWorkSaysThatTheModelLoadsUnderTheLiveCheck(t *testing.T) {
+	const word = "blue-harbor-4417"
+	list := newTestRedactionList(t, nil, 71)
+	if _, err := list.Redact([]byte(word)); err != nil {
+		t.Fatal(err)
+	}
+	check, err := NewScrubLiveCheck(func() *RedactionList { return list }, nil, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, masked := range map[string]bool{"The door's word is " + word + ".": true, "The door is open.": false} {
+		t.Log(text)
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, nil, nil)
+		world.harness.liveCheck = check
+		agent := world.agent(t, nil).(*harnessAgent)
+		router.inferring = func(sent *InferRequest) {
+			if read := sent.Messages[0].Text(); strings.Contains(read, word) || strings.Contains(read, "[REDACTED:redact:") != masked {
+				t.Errorf("the engine reads %q", read)
+			}
+			if sent.loading == nil {
+				t.Error("the engine can't say that its model loads")
+				return
+			}
+			sent.loading()
+			if member, _, _ := agent.workMember(world.clock.Now()); member.Activity != agentWorkModelLoad {
+				t.Errorf("under the load the run says %q", member.Activity)
+			}
+		}
+		router.script(harnessTextCall("Done."))
+		request := &InferRequest{Model: "local-gemma-4-e2b-off", Messages: []*InferMessage{{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: text}}}}}
+		local := &InferCatalogResolution{Name: request.Model, Entry: &InferCatalogEntry{Kind: InferCatalogKindLocal}}
+		observed := &inferDispatchedCall{}
+		if err := agent.inferWithObservedWork(t.Context(), request, local, "working on a turn", "K-6", func(*InferEvent) {}, observed); err != nil {
+			t.Fatal(err)
+		}
+		if observed.masked != masked || request.loading != nil || request.Messages[0].Text() != text {
+			t.Errorf("noted as masked %t, and the run's own request reads %q", observed.masked, request.Messages[0].Text())
+		}
+		if member, _, _ := agent.workMember(world.clock.Now()); member.RunningCount != 0 {
+			t.Errorf("after the call %d operations run", member.RunningCount)
+		}
 	}
 }
 

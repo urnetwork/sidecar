@@ -2,16 +2,19 @@
 // grant, its method, path and body exactly the command run; ur-cli asks all for a Team command and auth_keys for v0's
 // key; ur admin members remove shows the plan, and on a yes the server's denial and then the MemberRevoke, which a no
 // never reaches, and which a member the server denied already still gets; the act method is a Confirm one, so MCP
-// and unconfirmed calls never reach it; ur admin idp add refuses a client secret before any consent; and an answer a
-// replay gave without its credential says how to make another.
+// and unconfirmed calls never reach it; ur admin idp add takes a client secret on the terminal alone and sends it
+// after the consent; and an answer a replay gave without its credential says how to make another.
 
-package main
+package cli
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -25,8 +28,10 @@ import (
 // One command a test's ur-cli ran, the network its sign-in had to be for, and whether by the device grant.
 type testUrAdminRun struct {
 	command *sidecar.AdminCommand
-	network *urAdminNetwork
-	device  bool
+	// what the daemon signed for it, nil for a command that takes nothing
+	statement []byte
+	network   *urAdminNetwork
+	device    bool
 }
 
 // Replaces ur-cli's run for a test: each command is recorded, and answered by answer.
@@ -38,7 +43,16 @@ func installTestUrAdminRun(t *testing.T, answer func(command *sidecar.AdminComma
 		*runs = append(*runs, testUrAdminRun{command: command, network: network, device: device})
 		return []byte(answer(command)), nil
 	}
-	t.Cleanup(func() { urAdminRunCommand = previous })
+	previousSigned := urAdminRunSignedCommand
+	urAdminRunSignedCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool, sign urAdminSign) ([]byte, error) {
+		statement, err := sign(ctx)
+		if err != nil {
+			return nil, err
+		}
+		*runs = append(*runs, testUrAdminRun{command: command, statement: statement, network: network, device: device})
+		return []byte(answer(command)), nil
+	}
+	t.Cleanup(func() { urAdminRunCommand, urAdminRunSignedCommand = previous, previousSigned })
 	return runs
 }
 
@@ -68,8 +82,6 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 	}{
 		{args: []string{"ur", "admin", "members"}, method: "GET", path: "/network/members"},
 		{args: []string{"ur", "admin", "members", "list", "--device"}, method: "GET", path: "/network/members", device: true},
-		{args: []string{"ur", "admin", "members", "invite", "new.person@example.com", "--role=auditor", "--expire-days=3"}, method: "POST", path: "/network/member-invite",
-			body: map[string]any{"email": "new.person@example.com", "role": "auditor", "expire_days": float64(3)}},
 		{args: []string{"ur", "admin", "oauth-clients"}, method: "GET", path: "/network/oauth-clients"},
 		{args: []string{"ur", "admin", "oauth-clients", "create", "--scopes=auth_keys,logs:read"}, method: "POST", path: "/network/oauth-clients",
 			body: map[string]any{"scopes": []any{"auth_keys", "logs:read"}}},
@@ -116,6 +128,10 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 	if err != nil || urcliCommandScope(login) != "auth_keys" {
 		t.Errorf("v0's key asks %s", urcliCommandScope(login))
 	}
+	// leaving a Team asks a scope that reaches nothing else
+	if scope := urcliCommandScope(&sidecar.AdminCommand{Method: "POST", Path: "/network/member-leave"}); scope != "member_leave" {
+		t.Errorf("leaving a Team asks %s", scope)
+	}
 
 	// a replay's answer carries no secret, which the server never keeps
 	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
@@ -134,6 +150,30 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 	}
 }
 
+// Someone who waits for a paid seat is told from someone whose device waits to be let in, which an admin can do.
+func TestAdminMembersTellsWhoWaitsForASeat(t *testing.T) {
+	members := []map[string]any{}
+	for _, member := range []map[string]any{
+		{"email": "in@example.com"}, {"email": "device@example.com", "pending": true}, {"email": "seat@example.com", "pending": true, "waiting_for_seat": true},
+		{"email": "out@example.com", "pending": true, "suspended": true},
+		{"email": "idp@example.com", "pending": true, "suspended": true, "removal_waits": true},
+	} {
+		member["member_id"], member["role"] = sidecar.NewId(), "member"
+		members = append(members, member)
+	}
+	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return mustJson(t, map[string]any{"members": members}) })
+	cli, stdout, stderr := newTestUrCli("")
+	if code := cli.main(t.Context(), []string{"ur", "admin", "members"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 5 || !strings.HasSuffix(lines[0], " in@example.com") || !strings.HasSuffix(lines[1], " device@example.com (pending)") ||
+		!strings.HasSuffix(lines[2], " seat@example.com (waits for a seat)") || !strings.HasSuffix(lines[3], " out@example.com (suspended)") ||
+		!strings.HasSuffix(lines[4], " idp@example.com (suspended, and the removal waits for the admins)") {
+		t.Errorf("ur admin members prints %q", lines)
+	}
+}
+
 func mustJson(t *testing.T, value any) string {
 	t.Helper()
 	encoded, err := json.Marshal(value)
@@ -149,28 +189,26 @@ type testUrAdminMembersTarget struct {
 	testUrDaemonTarget
 	plan    *sidecar.MemberRevokePlan
 	signs   []sidecar.Id
+	signed  []sidecar.Id
 	loses   []bool
 	pending bool
+	// how long the person takes at the signature's presence prompt
+	promptTime time.Duration
+	// a change to the plan before its second read
+	changePlan func(plan *sidecar.MemberRevokePlan)
 	// what looking for the member answers, nil for plan, and how many looks answer so: 0 for every one
 	planErr   error
 	planErred int
 	planned   int
 	// what signing answers, nil for what looking does
 	signErr error
-	// the invites it made the links of, and what making one answers
-	issues   []*sidecar.MemberInviteIssue
-	issueErr error
+	// how often the person was asked for their key: once by each hold, each act without one and each statement
+	prompts int
+	// the acts signed for the server alone, and what signing one answers
+	acts   []*sidecar.MemberActSubject
+	actErr error
 	// the network each call named, by its method
 	networks []string
-}
-
-func (self *testUrAdminMembersTarget) issueMemberInvite(network string, issue *sidecar.MemberInviteIssue) (string, error) {
-	self.networks = append(self.networks, urMethodAdminMemberInviteLink+" "+network)
-	self.issues = append(self.issues, issue)
-	if self.issueErr != nil {
-		return "", self.issueErr
-	}
-	return issue.Bearer + "#synthetic-fragment", nil
 }
 
 func (self *testUrAdminMembersTarget) planMemberRevoke(ctx context.Context, network string, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
@@ -179,25 +217,107 @@ func (self *testUrAdminMembersTarget) planMemberRevoke(ctx context.Context, netw
 	if self.planErr != nil && (self.planErred == 0 || self.planned <= self.planErred) {
 		return nil, self.planErr
 	}
-	plan := *self.plan
-	plan.MemberId = memberId
-	return &plan, nil
+	if self.changePlan != nil && self.planned == 2 {
+		self.changePlan(self.plan)
+	}
+	return self.planOf(memberId), nil
 }
 
-func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, network string, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
+func (self *testUrAdminMembersTarget) planOf(memberId sidecar.Id) *sidecar.MemberRevokePlan {
+	plan := *self.plan
+	plan.MemberId = memberId
+	return &plan
+}
+
+// Holds what signMemberRevoke signs, where the log can be read.
+func (self *testUrAdminMembersTarget) holdMemberRemoval(ctx context.Context, network string, params *urMemberRevokeParams) (*urMemberHold, error) {
+	self.networks = append(self.networks, urMethodAdminMemberHold+" "+network)
+	if self.actErr != nil {
+		return nil, self.actErr
+	}
+	self.prompts += 1
+	time.Sleep(self.promptTime)
+	hold := &urMemberHold{statement: []byte("removes " + params.MemberId.String()), notAfter: time.Now().Add(time.Minute)}
+	if self.planErr == nil {
+		hold.file = func(ctx context.Context) (*sidecar.MemberRevocation, error) {
+			return self.fileMemberRevoke(params)
+		}
+	}
+	return hold, nil
+}
+
+func (self *testUrAdminMembersTarget) signMemberAct(ctx context.Context, network string, subject *sidecar.MemberActSubject) ([]byte, error) {
+	self.networks = append(self.networks, urMethodAdminMemberStatement+" "+network)
+	if self.actErr != nil {
+		return nil, self.actErr
+	}
+	self.prompts += 1
+	self.acts = append(self.acts, subject)
+	return []byte(subject.Kind.String() + " " + subject.MemberId.String()), nil
+}
+
+func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, network string, params *urMemberRevokeParams) (*sidecar.MemberRevocation, error) {
 	self.networks = append(self.networks, urMethodAdminMemberAct+" "+network)
-	self.signs = append(self.signs, memberId)
-	self.loses = append(self.loses, loseInboxes)
+	self.prompts += 1
+	return self.fileMemberRevoke(params)
+}
+
+func (self *testUrAdminMembersTarget) fileMemberRevoke(params *urMemberRevokeParams) (*sidecar.MemberRevocation, error) {
+	self.loses = append(self.loses, params.LoseInboxes)
 	if self.signErr != nil {
 		return nil, self.signErr
 	}
 	if self.planErr != nil && self.planErred == 0 {
 		return nil, self.planErr
 	}
+	// a plan the person couldn't be shown is signed for only where they lose what may go with it
+	if params.PlanId != self.planOf(params.MemberId).PlanId() && (params.PlanId != "" || !params.LoseInboxes) {
+		return nil, sidecar.ErrMemberPlanChanged
+	}
+	self.signs = append(self.signs, params.MemberId)
 	if self.pending {
 		return &sidecar.MemberRevocation{Pending: true}, sidecar.ErrSidecarActPending
 	}
 	return &sidecar.MemberRevocation{Entry: &bridge.AuthPin{Version: 42}}, nil
+}
+
+func (self *testUrAdminMembersTarget) unsignedMemberRemovals(network string, serverMemberIds []sidecar.Id) ([]sidecar.Id, error) {
+	owed := []sidecar.Id{}
+	for _, memberId := range self.signed {
+		if !slices.Contains(serverMemberIds, memberId) {
+			owed = append(owed, memberId)
+		}
+	}
+	return owed, nil
+}
+
+// An app hands the daemon the server's list, and hears whose removal nobody signed.
+func TestAdminMembersOwedAnswersWhomTheServersListLacks(t *testing.T) {
+	left, stays := sidecar.NewId(), sidecar.NewId()
+	daemon := startTestControlDaemon(t, &testUrAdminMembersTarget{signed: []sidecar.Id{left, stays}}, nil)
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	for _, listed := range []struct{ server, owed []sidecar.Id }{{[]sidecar.Id{stays}, []sidecar.Id{left}}, {[]sidecar.Id{stays, left}, []sidecar.Id{}}} {
+		reply := &urMemberRemovalsOwed{}
+		if err := cli.callDaemon(t.Context(), urMethodAdminMemberOwed, &urMemberRemovalsOwed{MemberIds: listed.server}, false, reply); err != nil ||
+			!slices.Equal(reply.MemberIds, listed.owed) {
+			t.Errorf("owed %v, not %v: %v", reply.MemberIds, listed.owed, err)
+		}
+	}
+}
+
+// The presence prompt may stand longer than a call takes: a removal whose person takes their time at it lands, and ur
+// never says that it is still owed.
+func TestAdminMembersRemoveWaitsForThePersonAtThePrompt(t *testing.T) {
+	target := &testUrAdminMembersTarget{plan: &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1}, promptTime: 2 * time.Second}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.CallTimeout = time.Second
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{"member_id":"x","signature_owed":true}` })
+	code := cli.main(t.Context(), []string{"ur", "admin", "members", "remove", sidecar.NewId().String()})
+	if code != urExitOk || len(target.signs) != 1 || !strings.Contains(stdout.String(), "landed at 42") {
+		t.Errorf("exit %d, signs %v: %q, %q", code, target.signs, stdout.String(), stderr.String())
+	}
 }
 
 // ur admin members remove: the plan on the terminal; a no runs nothing; a yes runs the server's denial once, saying
@@ -221,7 +341,7 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 		t.Fatalf("a no: exit %d, %d runs, %d signs", code, len(*runs), len(target.signs))
 	}
 	shown := tty.written.String()
-	for _, want := range []string{memberId.String(), deviceId.String(), agentId.String(), repoId.String(), "autogroup:admin", sidecar.MemberRemovalNotice, "the signed MemberRevoke is the removal"} {
+	for _, want := range []string{memberId.String(), deviceId.String(), agentId.String(), repoId.String(), "autogroup:admin", "the invites it made and the open invites to it end too", sidecar.MemberRemovalNotice, "the signed MemberRevoke is the removal"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the plan does not show %q:\n%s", want, shown)
 		}
@@ -233,6 +353,10 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 	}
 	if len(*runs) != 1 || (*runs)[0].command.Path != "/network/member-remove" || len(target.signs) != 1 || target.signs[0] != memberId {
 		t.Fatalf("a yes: %d runs, signs %v", len(*runs), target.signs)
+	}
+	// one check of the person's key for both, and the consent page shows the command without what the device signed
+	if string((*runs)[0].statement) != "removes "+memberId.String() || string((*runs)[0].command.Body) != `{"member_id":"`+memberId.String()+`"}` || target.prompts != 1 {
+		t.Errorf("the denial went out as %s with %q after %d checks", (*runs)[0].command.Body, (*runs)[0].statement, target.prompts)
 	}
 	if !strings.Contains(stdout.String(), "landed at 42") ||
 		!strings.Contains(stdout.String(), "1 client(s) deactivated, 0 auth key(s) revoked, 0 API key(s) deleted") {
@@ -267,6 +391,63 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), []string{"ur", "admin", "members", "remove", memberId.String()}); code != urExitOk || !strings.Contains(stdout.String(), "its post goes again") {
 		t.Fatalf("a pending MemberRevoke: exit %d: %s", code, stdout.String())
+	}
+}
+
+// A device that signs nothing, as one whose person says no to the key's check, asks the server for nothing.
+func TestAdminMemberActsWithoutASignatureDoNothing(t *testing.T) {
+	target := &testUrAdminMembersTarget{plan: &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1}, actErr: errors.New("the person said no")}
+	daemon := startTestControlDaemon(t, target, nil)
+	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{}` })
+	for _, verb := range []string{"remove", "suspend", "restore"} {
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		code := cli.main(t.Context(), []string{"ur", "admin", "members", verb, sidecar.NewId().String()})
+		if code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 || !strings.Contains(stderr.String(), "nothing changed: the person said no") {
+			t.Errorf("%s: exit %d, %d runs, signs %v: %s", verb, code, len(*runs), target.signs, stderr)
+		}
+	}
+}
+
+// A hold is filed once, for the removal it was signed for, and not after the server's statement ended.
+func TestAHeldRemovalIsFiledOnceAndForItself(t *testing.T) {
+	memberId, holds := sidecar.NewId(), newUrMemberHolds()
+	hold := func(notAfter time.Time) string {
+		return holds.keep(&urMemberRevokeParams{Network: "alpha", MemberId: memberId}, &urMemberHold{notAfter: notAfter, file: func(ctx context.Context) (*sidecar.MemberRevocation, error) {
+			return nil, nil
+		}})
+	}
+	kept := hold(time.Now().Add(time.Minute))
+	for name, params := range map[string]*urMemberRevokeParams{
+		"no hold": {Network: "alpha", MemberId: memberId}, "another person's": {Network: "alpha", MemberId: sidecar.NewId(), HoldId: kept},
+		"another network's": {Network: "beta", MemberId: memberId, HoldId: kept},
+	} {
+		if holds.take(params) != nil {
+			t.Errorf("%s was filed", name)
+		}
+	}
+	params := &urMemberRevokeParams{Network: "alpha", MemberId: memberId, HoldId: kept}
+	if holds.take(params) == nil || holds.take(params) != nil {
+		t.Error("a hold isn't filed exactly once")
+	}
+	if params.HoldId = hold(time.Now().Add(-time.Second)); holds.take(params) != nil {
+		t.Error("a hold was filed after its time")
+	}
+}
+
+// A plan that changed while the person read it denies and signs nothing, and says so.
+func TestAdminMembersRemoveOfAChangedPlanDoesNothing(t *testing.T) {
+	target := &testUrAdminMembersTarget{
+		plan:       &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1, DeviceIds: []sidecar.Id{sidecar.NewId()}},
+		changePlan: func(plan *sidecar.MemberRevokePlan) { plan.DeviceIds = append(plan.DeviceIds, sidecar.NewId()) },
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{}` })
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	code := cli.main(context.Background(), []string{"ur", "admin", "members", "remove", sidecar.NewId().String()})
+	if code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 || !strings.Contains(stderr.String(), sidecar.ErrMemberPlanChanged.Error()) {
+		t.Fatalf("exit %d, %d runs, signs %v: %s", code, len(*runs), target.signs, stderr.String())
 	}
 }
 
@@ -317,11 +498,17 @@ func TestAdminMembersRemoveOfOneTheLogDoesNotHoldDeniesAlone(t *testing.T) {
 	if code := cli.main(context.Background(), remove); code == urExitOk || len(*runs) != 2 || len(target.signs) != 0 {
 		t.Errorf("admitted before the denial: exit %d, %d runs, signs %v: %s", code, len(*runs), target.signs, stderr.String())
 	}
-	// admitted beside the denial: the MemberRevoke is owed, and signed
+	// admitted beside the denial: the MemberRevoke is owed, of devices the person was shown nothing of, so ur says that
+	// they run this again, and then it is signed
 	target.planErred, target.planned = 2, 0
 	says("yes")
-	if code := cli.main(context.Background(), remove); code != urExitOk || len(*runs) != 3 || len(target.signs) != 1 || !strings.Contains(stdout.String(), "landed at 42") {
+	if code := cli.main(context.Background(), remove); code == urExitOk || len(*runs) != 3 || len(target.signs) != 0 || !strings.Contains(stderr.String(), "may be owed") {
 		t.Errorf("admitted beside the denial: exit %d, %d runs, signs %v: %s", code, len(*runs), target.signs, stderr.String())
+	}
+	target.planErr = nil
+	says("yes")
+	if code := cli.main(context.Background(), remove); code != urExitOk || len(*runs) != 4 || len(target.signs) != 1 || !strings.Contains(stdout.String(), "landed at 42") {
+		t.Errorf("run again: exit %d, %d runs, signs %v: %s", code, len(*runs), target.signs, stderr.String())
 	}
 }
 
@@ -481,43 +668,15 @@ func TestAdminMembersRemoveOfOneNobodyKnowsWhileTheLogCantBeRead(t *testing.T) {
 	}
 }
 
-// INST-9: ur admin members invite prints the link this computer's device made of the bearer, once, and where the device
-// makes none it prints the bearer with why, since the invite stands at api.
-func TestAdminMembersInvitePrintsTheDevicesLink(t *testing.T) {
-	target := &testUrAdminMembersTarget{}
-	daemon := startTestControlDaemon(t, target, nil)
-	cli, stdout, _ := newTestUrCli(daemon.socketPath)
-	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
-		return `{"invite_id":"` + sidecar.NewId().String() + `","invite_bearer":"synthetic-bearer","expire_time":"2026-11-22T09:00:00Z"}`
-	})
-	invite := []string{"ur", "admin", "members", "invite", "new.person@example.com", "--role=auditor"}
-	if code := cli.main(context.Background(), invite); code != urExitOk {
-		t.Fatalf("an invite: exit %d: %s", code, stdout.String())
-	}
-	if !strings.Contains(stdout.String(), "shown once: synthetic-bearer#synthetic-fragment\n") || strings.Contains(stdout.String(), "its bearer") {
-		t.Errorf("the link: %s", stdout.String())
-	}
-	if len(target.issues) != 1 || target.issues[0].Bearer != "synthetic-bearer" || target.issues[0].Role != bridge.MemberRole_MEMBER_ROLE_AUDITOR ||
-		!target.issues[0].ExpireTime.Equal(time.Date(2026, time.November, 22, 9, 0, 0, 0, time.UTC)) {
-		t.Errorf("the device made the links of %+v", target.issues)
-	}
-
-	target.issueErr = sidecar.ErrMemberInviteIssuer
-	stdout.Reset()
-	if code := cli.main(context.Background(), invite); code != urExitOk || !strings.Contains(stdout.String(), "for the person alone: synthetic-bearer\n") ||
-		!strings.Contains(stdout.String(), sidecar.ErrMemberInviteIssuer.Error()) {
-		t.Errorf("a device that makes no link: exit %d: %s", code, stdout.String())
-	}
-}
-
-// The act method is a Confirm method: only a confirmed control call runs it; the plan is not.
+// The methods that sign are Confirm methods: only a confirmed control call runs one; the plan is not.
 func TestAdminMemberMethodsAreConfirmOnly(t *testing.T) {
 	methods := urAdminMemberMethods(&testUrAdminMembersTarget{})
 	confirmed := map[string]bool{}
 	for _, method := range methods {
 		confirmed[method.Name] = method.Confirm
 	}
-	if !confirmed[urMethodAdminMemberAct] || confirmed[urMethodAdminMemberPlan] {
+	if !confirmed[urMethodAdminMemberAct] || !confirmed[urMethodAdminMemberHold] || !confirmed[urMethodAdminMemberStatement] ||
+		confirmed[urMethodAdminMemberPlan] || confirmed[urMethodAdminMemberOwed] {
 		t.Errorf("the methods' confirmations: %v", confirmed)
 	}
 	if methods := urAdminMemberMethods(&testUrDaemonTarget{}); len(methods) != 0 {
@@ -530,6 +689,8 @@ func TestAdminMemberMethodsAreConfirmOnly(t *testing.T) {
 func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 	webhookId := sidecar.NewId()
 	idpId, nextIdpId := sidecar.NewId(), sidecar.NewId()
+	idp := `{"sso_required":true,"providers":[{"idp_id":"` + idpId.String() + `","issuer":"https://idp.example","client_id":"synthetic-client","client_auth":"private_key_jwt","used":true},` +
+		`{"idp_id":"` + nextIdpId.String() + `","issuer":"https://next.example","client_id":"next-client","client_auth":"private_key_jwt"}]}`
 	freedMemberId, unlinkedMemberId := sidecar.NewId(), sidecar.NewId()
 	freed := `{"member_id":"` + freedMemberId.String() + `","email":"riley@corp.example","role":"member","access":"open","reauth_deadline":"2026-12-26T08:00:00Z"}`
 	unlinked := `{"member_id":"` + unlinkedMemberId.String() + `","role":"owner","access":"bounded","reauth_deadline":"2026-12-30T08:00:00Z"}`
@@ -537,21 +698,17 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		switch command.Path {
 		case "/network/idp":
 			return `{"idp_id":"` + sidecar.NewId().String() + `"}`
+		case "/network/domains":
+			return `{"domains":[{"domain":"corp.example","txt_name":"_urnetwork-challenge.corp.example","txt_value":"challenge-value","verified":true},` +
+				`{"domain":"gone.example","txt_name":"_urnetwork-challenge.gone.example","txt_value":"gone-value","verified":true,"fail_time":"2026-11-15T09:00:00Z"},` +
+				`{"domain":"waits.example","txt_name":"_urnetwork-challenge.waits.example","txt_value":"waits-value","verified":false,"fail_time":"2026-11-15T09:00:00Z"}]}`
+		case "/network/team-settings":
+			return `{"idp":` + idp + `}`
 		case "/network/idp-remove":
-			next := `{"idp_id":"` + nextIdpId.String() + `","issuer":"https://next.example","client_id":"next-client"}`
-			if strings.Contains(string(command.Body), "idp_id") {
-				if strings.Contains(string(command.Body), `"plan":true`) {
-					return `{"removed":false,"providers":[` + next + `],"sso_required":true,"scim_removed":true,"freed_member_count":2,"members":[` + freed + `],"more_members":true}`
-				}
-				return `{"removed":true,"providers":[` + next + `],"sso_required":true,"scim_removed":true,"unlinked_member_count":3,"freed_member_count":1,"lapsed_member_count":2,` +
-					`"members":[` + freed + `,` + unlinked + `],"more_members":true}`
-			}
-			return `{"removed":false,"providers":[{"idp_id":"` + idpId.String() + `","issuer":"https://idp.example","client_id":"synthetic-client"},` + next + `],"sso_required":false}`
+			return `{"idp":` + idp + `,"plan":true,"scim_removed":true,"freed_member_count":2,"unlinked_member_count":3,"lapsed_member_count":2,` +
+				`"members":[` + freed + `,` + unlinked + `],"more_members":true}`
 		case "/network/sso-required":
-			if strings.Contains(string(command.Body), "true") {
-				return `{"sso_required":true,"changed":true}`
-			}
-			return `{"sso_required":false,"changed":true}`
+			return `{"idp":` + strings.Replace(idp, `"sso_required":true`, `"sso_required":false`, 1) + `}`
 		case "/network/domain-add":
 			return `{"domain":{"domain":"corp.example","txt_name":"_urnetwork-challenge.corp.example","txt_value":"challenge-value","verified":false}}`
 		case "/network/domain-verify":
@@ -569,6 +726,8 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		return `{}`
 	})
 	cli, stdout, _ := newTestUrCli("")
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	cli.updateHost = &urUpdateHost{underHarness: func(context.Context, *urCli, *urUpdateSettings) (bool, error) { return false, nil }}
 	cases := []struct {
 		args   []string
 		method string
@@ -578,11 +737,11 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 	}{
 		{args: []string{"ur", "admin", "idp", "add", "--issuer=https://idp.example", "--client-id=synthetic-client"}, method: "POST", path: "/network/idp",
 			body: map[string]any{"issuer": "https://idp.example", "client_id": "synthetic-client", "client_auth": "private_key_jwt"}},
-		{args: []string{"ur", "admin", "idp"}, method: "POST", path: "/network/idp-remove", body: map[string]any{}},
-		{args: []string{"ur", "admin", "idp", "list", "--device"}, method: "POST", path: "/network/idp-remove", body: map[string]any{}, device: true},
-		{args: []string{"ur", "admin", "idp", "remove", idpId.String()}, method: "POST", path: "/network/idp-remove", body: map[string]any{"idp_id": idpId.String()}},
+		{args: []string{"ur", "admin", "domains"}, method: "GET", path: "/network/domains"},
+		{args: []string{"ur", "admin", "domains", "list", "--device"}, method: "GET", path: "/network/domains", device: true},
+		{args: []string{"ur", "admin", "idp"}, method: "GET", path: "/network/team-settings"},
+		{args: []string{"ur", "admin", "idp", "list", "--device"}, method: "GET", path: "/network/team-settings", device: true},
 		{args: []string{"ur", "admin", "idp", "remove", idpId.String(), "--dry-run"}, method: "POST", path: "/network/idp-remove", body: map[string]any{"idp_id": idpId.String(), "plan": true}},
-		{args: []string{"ur", "admin", "idp", "require"}, method: "POST", path: "/network/sso-required", body: map[string]any{"required": true}},
 		{args: []string{"ur", "admin", "idp", "optional", "--device"}, method: "POST", path: "/network/sso-required", body: map[string]any{"required": false}, device: true},
 		{args: []string{"ur", "admin", "domains", "add", "corp.example"}, method: "POST", path: "/network/domain-add", body: map[string]any{"domain": "corp.example"}},
 		{args: []string{"ur", "admin", "domains", "verify", "corp.example", "--device"}, method: "POST", path: "/network/domain-verify", body: map[string]any{"domain": "corp.example"}, device: true},
@@ -626,22 +785,19 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		idpId.String() + " https://idp.example, client_id synthetic-client, where the team's domains lead\n",
-		nextIdpId.String() + " https://next.example, client_id next-client\n",
-		"removed " + idpId.String() + ": it signs nobody in any more",
-		"the SCIM bearer went with it",
+		idpId.String() + "  https://idp.example  client synthetic-client  private_key_jwt  used to sign in\n",
+		nextIdpId.String() + "  https://next.example  client next-client  private_key_jwt\n",
+		"nothing is removed yet. Without " + idpId.String() + ":\nthe SCIM bearer goes with it",
 		"unless they sign in through the next IdP: 3\n  " + unlinkedMemberId.String() + " owner, whose sign-in there held to 2026-12-30T08:00:00Z\n",
-		"whose access no longer ends by itself: 1; ur admin members remove takes out whoever the IdP had ended\n  " +
+		"whose access no longer ends by itself: 2; ur admin members remove takes out whoever the IdP had ended\n  " +
 			freedMemberId.String() + " riley@corp.example member, whose sign-in there held to 2026-12-26T08:00:00Z\n",
 		"who stay out: 2",
-		"more people than are named here: ur admin members reads everybody page by page, with the deadline of each who still has one",
 		"more people than are named here: ur admin members reads everybody page by page, each with the day their sign-in there holds to",
-		"nothing is removed yet. Without " + idpId.String() + ":\nthe SCIM bearer goes with it",
-		nextIdpId.String() + " https://next.example, client_id next-client, where the team's domains lead, required\n",
-		"the team takes only its IdP's sign-ins from now on",
-		"the team takes its members' other sign-ins again",
+		"people can sign in to the Team their own way again",
 		"publish TXT _urnetwork-challenge.corp.example with the value challenge-value",
 		"corp.example is verified",
+		"gone.example is verified, but its TXT record has been missing since 2026-11-15T09:00:00Z",
+		"waits.example isn't verified: publish TXT _urnetwork-challenge.waits.example with the value waits-value, then run ur admin domains verify waits.example",
 		"removed corp.example",
 		"https://siem.example/hook delivered through seq 7",
 		"its signing key, shown once, for the receiver alone: synthetic-signing-key",
@@ -672,31 +828,111 @@ func TestAdminIdpRemoveSaysWhereTheRestIsRead(t *testing.T) {
 		{answer: `"freed_member_count":2,"lapsed_member_count":1,"members":[` + member("open") + `],"more_members":true`, events: true, listed: true},
 		{answer: `"freed_member_count":1,"lapsed_member_count":1,"members":[` + member("open") + `,` + member("over") + `]`},
 	} {
-		installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{"removed":true,"providers":[],` + c.answer + `}` })
-		cli, stdout, _ := newTestUrCli("")
+		installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{"idp":{"providers":[]},` + c.answer + `}` })
+		cli, _, output := newTestUrIdpCli(false, "yes")
 		if code := cli.main(context.Background(), []string{"ur", "admin", "idp", "remove", sidecar.NewId().String()}); code != urExitOk {
-			t.Fatalf("%s: exit %d: %s", c.answer, code, stdout.String())
+			t.Fatalf("%s: exit %d: %s", c.answer, code, output())
 		}
-		if text := stdout.String(); strings.Contains(text, events) != c.events || strings.Contains(text, members) != c.listed {
+		if text := output(); strings.Contains(text, events) != c.events || strings.Contains(text, members) != c.listed {
 			t.Errorf("%s: the events named %t, want %t, the members' list %t, want %t:\n%s", c.answer,
 				strings.Contains(text, events), c.events, strings.Contains(text, members), c.listed, text)
 		}
 	}
 }
 
-// ur admin idp add refuses a client_secret IdP before any consent, so its secret never reaches the authorization URL
-// or the consent page, and takes no secret on its command line at all.
-func TestAdminIdpAddRefusesAClientSecretBeforeAnyConsent(t *testing.T) {
+// ur admin idp add takes a client secret on the terminal alone (decision 1451, which ended its refusal): with no
+// terminal, with nothing typed or with a secret on the command line there is no consent and no command.
+func TestAdminIdpAddTakesAClientSecretOnTheTerminalAlone(t *testing.T) {
 	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{}` })
-	cli, _, stderr := newTestUrCli("")
-	if code := cli.main(context.Background(), []string{"ur", "admin", "idp", "add", "--issuer=https://idp.example", "--client-id=c", "--client-auth=client_secret"}); code == urExitOk || len(*runs) != 0 {
-		t.Fatalf("a client_secret IdP: exit %d, %d runs", code, len(*runs))
+	secretRuns := 0
+	previous := urAdminRunSecretCommand
+	urAdminRunSecretCommand = func(context.Context, *urCli, *sidecar.AdminCommand, bool, *sidecar.AdminCommandSecret) ([]byte, error) {
+		secretRuns += 1
+		return []byte(`{}`), nil
 	}
-	if !strings.Contains(stderr.String(), "from the console") {
-		t.Errorf("the refusal: %s", stderr.String())
+	t.Cleanup(func() { urAdminRunSecretCommand = previous })
+	add := []string{"ur", "admin", "idp", "add", "--issuer=https://idp.example", "--client-id=c"}
+	for name, c := range map[string]struct {
+		arg string
+		tty func() (urTty, error)
+	}{
+		"no terminal":                  {arg: "--client-auth=client_secret", tty: func() (urTty, error) { return nil, errors.New("no terminal") }},
+		"nothing typed":                {arg: "--client-auth=client_secret", tty: func() (urTty, error) { return &testTty{lines: []string{""}}, nil }},
+		"a secret on the command line": {arg: "--client-secret=synthetic", tty: func() (urTty, error) { return &testTty{lines: []string{"synthetic"}}, nil }},
+	} {
+		cli, _, _ := newTestUrCli("")
+		cli.openTty = c.tty
+		if code := cli.main(t.Context(), append(slices.Clone(add), c.arg)); code == urExitOk || len(*runs) != 0 || secretRuns != 0 {
+			t.Errorf("%s: exit %d, %d and %d runs", name, code, len(*runs), secretRuns)
+		}
 	}
-	if code := cli.main(context.Background(), []string{"ur", "admin", "idp", "add", "--issuer=https://idp.example", "--client-id=c", "--client-secret=synthetic"}); code == urExitOk || len(*runs) != 0 {
-		t.Fatalf("a secret on the command line: exit %d, %d runs", code, len(*runs))
+}
+
+// ur admin idp add with a client secret, against a server of its own: the consented body holds the commitment alone,
+// the secret and its salt come beside it after the consent and match it, a lost answer sends the same again, a person
+// who does not agree sends nothing, and nothing ur prints or opens holds the secret or its salt.
+func TestAdminIdpAddSendsItsClientSecretAfterTheConsentAlone(t *testing.T) {
+	const clientSecret = "synthetic-idp-secret-4f1e"
+	for _, approve := range []bool{true, false} {
+		fake := newTestUrcliServer(t)
+		fake.dropCommandCount = 1
+		fake.commandPath, fake.scope = "/network/idp", "all"
+		fake.answer = map[string]any{"idp_id": sidecar.NewId()}
+		opened, sent, commitment := "", []string{}, ""
+		fake.checkCommand = func(r *http.Request, body []byte) {
+			sent = append(sent, r.Header.Values(sidecar.AdminCommandSecretHeader)...)
+			args := map[string]string{}
+			if err := json.Unmarshal(body, &args); err != nil {
+				t.Error(err)
+			}
+			commitment = args["client_secret_commitment"]
+			delete(args, "client_secret_commitment")
+			if want := map[string]string{"issuer": "https://idp.example", "client_id": "c", "client_auth": "client_secret"}; !maps.Equal(args, want) {
+				t.Errorf("the command's body holds %v beside the commitment", args)
+			}
+		}
+		terminal := installTestUrcliEnv(t, fake, approve)
+		newEnv := newUrcliEnv
+		newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
+			env, err := newEnv(cli)
+			if err == nil {
+				open := env.openBrowser
+				env.openBrowser = func(authorizationUrl string) error {
+					opened = authorizationUrl
+					return open(authorizationUrl)
+				}
+			}
+			return env, err
+		}
+		cli, stdout, stderr := newTestUrCli("")
+		tty := &testTty{lines: []string{clientSecret}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		code := cli.main(t.Context(), []string{"ur", "admin", "idp", "add", "--issuer=https://idp.example", "--client-id=c", "--client-auth=client_secret"})
+		if approve != (code == urExitOk) {
+			t.Fatalf("agreed %t: exit %d: %s", approve, code, stderr)
+		}
+		if !approve {
+			if len(sent) != 0 || fake.commandCount != 0 {
+				t.Errorf("a person who did not agree: %d secrets sent, %d commands", len(sent), fake.commandCount)
+			}
+		} else if len(sent) != 2 || sent[0] != sent[1] {
+			t.Errorf("%d secrets sent, want the same with each of two attempts", len(sent))
+		} else if secret, err := sidecar.ParseAdminCommandSecret(sent[0]); err != nil || string(secret.Secret()) != clientSecret || !secret.Matches(commitment) {
+			t.Errorf("the secret sent is not the one the command commits to: %v", err)
+		}
+		if !strings.Contains(opened, "client_secret_commitment") {
+			t.Error("the authorization URL commits to no secret")
+		}
+		shown := opened + stdout.String() + stderr.String() + terminal.String() + tty.written.String()
+		hidden := []string{clientSecret, base64.RawURLEncoding.EncodeToString([]byte(clientSecret))}
+		for _, header := range sent {
+			hidden = append(hidden, header, header[:40])
+		}
+		for _, text := range hidden {
+			if strings.Contains(shown, text) {
+				t.Error("ur shows the client secret or its salt")
+			}
+		}
 	}
 }
 
@@ -714,11 +950,13 @@ func TestAdminAnswersWithoutTheirCredentialSayWhatToDo(t *testing.T) {
 		}
 		return `{}`
 	})
-	cli, stdout, _ := newTestUrCli("")
-	if code := cli.main(context.Background(), []string{"ur", "admin", "members", "invite", "new.person@example.com"}); code != urExitOk || !strings.Contains(stdout.String(), "invite the person again") {
-		t.Errorf("a replayed invite: exit %d: %s", code, stdout.String())
+	// an invite is made for a link, which the daemon's device vouches for
+	members := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersInviter: newTestUrInviter()}}
+	inviting, _, stderr := newTestUrCli(startTestUrMembersDaemon(t, &testUrDaemonTarget{}, members).socketPath)
+	if code := inviting.main(context.Background(), []string{"ur", "admin", "members", "invite", "new.person@example.com"}); code == urExitOk || !strings.Contains(stderr.String(), "Invite new.person@example.com again") {
+		t.Errorf("a replayed invite: exit %d: %s", code, stderr.String())
 	}
-	stdout.Reset()
+	cli, stdout, _ := newTestUrCli("")
 	if code := cli.main(context.Background(), []string{"ur", "admin", "audit-webhook", "add", "https://siem.example/hook"}); code != urExitOk || !strings.Contains(stdout.String(), "remove this webhook and add another") {
 		t.Errorf("a replayed webhook: exit %d: %s", code, stdout.String())
 	}

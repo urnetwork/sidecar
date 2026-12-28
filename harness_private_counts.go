@@ -18,7 +18,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"sync"
 )
@@ -233,8 +232,8 @@ func (self *humanValues) markers() []string {
 }
 
 // Counts a stand-in's event, and writes the run's coverage again where the run is idle: a parked call is answered after
-// its run settled, and no later idle may come.
-func (self *harnessRecorder) countHumanInputWithLock(ctx context.Context, runId Id, run *harnessRecordRun, input *HarnessHumanInput) {
+// its run settled, and no later idle may come. One of the run's queued writes.
+func (self *harnessRecorder) countHumanInput(ctx context.Context, runId Id, run *harnessRecordRun, input *HarnessHumanInput) {
 	counter, ok := self.args.Runs.(harnessPrivateCounter)
 	if !ok {
 		return
@@ -250,7 +249,7 @@ func (self *harnessRecorder) countHumanInputWithLock(ctx context.Context, runId 
 		return
 	}
 	if !run.running {
-		self.writeCoverageWithLock(ctx, runId, run)
+		self.writeCoverage(ctx, runId, run)
 	}
 }
 
@@ -265,11 +264,15 @@ func (self *harnessRecorder) list() *RedactionList {
 // Writes the coverage of each idle run again that met a value the person has just decided. A run at work counts it when
 // it is next idle.
 func (self *harnessRecorder) answered(runIds []Id) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	for runId, run := range self.runs {
-		if !run.running && slices.Contains(runIds, runId) {
-			self.writeCoverageWithLock(context.Background(), runId, run)
+	for _, runId := range runIds {
+		held := self.heldRun(runId)
+		if held == nil {
+			continue
 		}
+		self.enqueue(runId, held.agentId, func(run *harnessRecordRun) {
+			if !run.running {
+				self.writeCoverage(context.Background(), runId, run)
+			}
+		})
 	}
 }

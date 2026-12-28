@@ -82,6 +82,8 @@
 //	          all the same, so that CUT lists every document of the entries the note names. Its rewrite lists before
 //	          it trusts a complete it reads (IndexRewriteArgs.Relisted), so another device's ERASE that ended the
 //	          erasure after this copy's reopened it leaves no file holding the copy's documents unrewritten
+//	counts    the late pass, ResumeOthers and complete go by the ERASEs that count alone: one that nobody here can vouch
+//	          for, a removed device's at an old pin, hides what it names and destroys nothing more (record_hidden.go)
 //	complete  in a format-2 log an erasure is complete while its newest ERASE says so (recordEraseNewestStore and the
 //	          binding's complete), so a late copy's ERASE opens it again until that copy's rewrite ends it, and no CUT
 //	          drops its set entry meanwhile
@@ -687,7 +689,7 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 		entryIds = reader.withReplacements(args.LogId, entryIds)
 	}
 	for _, entryId := range entryIds {
-		if entry, ok := reader.Entry(args.LogId, entryId); ok && entry.Header.Kind().Class() == RecordClassLog {
+		if entry, ok := reader.shownEntry(args.LogId, entryId); ok && entry.Header.Kind().Class() == RecordClassLog {
 			return nil, fmt.Errorf("%w: entry %s", ErrRecordEraseLogClass, entryId)
 		}
 	}
@@ -980,7 +982,7 @@ func (self *RecordEraser) documentReads(ctx context.Context, logId Id, count int
 		refs[stream.StreamSidecarId] = stream.RefId
 	}
 	return &recordEraseDocumentReads{refs: refs, point: func(entryId Id) (*recordEraseDocumentPoint, error) {
-		entry, ok := reader.Entry(logId, entryId)
+		entry, ok := reader.shownEntry(logId, entryId)
 		if !ok || entry.Header == nil || entry.Header.Header == nil {
 			return nil, nil
 		}
@@ -1018,7 +1020,7 @@ func (self *RecordEraser) documentsOf(ctx context.Context, index RecordEraseInde
 	keyDocuments := map[[indexIdByteCount]byte]*recordEraseJournalDocument{}
 	var turnEntries []*RecordReadEntry
 	if logKind == protocol.RepoKind_REPO_KIND_VAULT && read.current == nil && self.record.reader != nil {
-		turnEntries, _ = self.record.reader.EntriesOfKinds(logId, 0, RecordKindSessionEntry, RecordKindTranscript, RecordKindToolCall)
+		turnEntries = self.record.reader.shownEntriesOfKinds(logId, RecordKindSessionEntry, RecordKindTranscript, RecordKindToolCall)
 	}
 	cards := []*recordEraseJournalCard{}
 	for _, entryId := range entryIds {
@@ -1298,7 +1300,7 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 		holding := map[Id][]*RecordStreamDepositVersion{}
 		for _, ref := range refs {
 			// one deposit's batch at a time, a holding deposit kept without it (owner decision 815)
-			err := streams.ReadDeposits(ctx, logId, ref.SidecarId, func(deposit *RecordStreamDepositVersion) error {
+			err := streams.ReadDeposits(ctx, logId, ref.SidecarId, nil, func(deposit *RecordStreamDepositVersion) error {
 				entries, err := RecordDepositBatchParse(deposit.Batch, writer.settings.DepositByteCount)
 				if err != nil && !errors.Is(err, ErrRecordDepositInvalid) {
 					// the batch did not read: the scan is no answer
@@ -1354,7 +1356,7 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 			keys = points[i].planningKeys(entryId, found, keys)
 			continue
 		}
-		entry, ok := reader.Entry(logId, entryId)
+		entry, ok := reader.shownEntry(logId, entryId)
 		if !ok {
 			continue
 		}
@@ -1512,7 +1514,7 @@ func (self *RecordEraser) rereadMetadata(ctx context.Context, reader *RecordRead
 		var point recordEraseRereadPoint
 		if points != nil {
 			point = points[i]
-		} else if entry, ok := reader.Entry(logId, entryId); ok {
+		} else if entry, ok := reader.shownEntry(logId, entryId); ok {
 			point.found, point.resident = true, entry.Copies
 		}
 		if !point.found {
@@ -1866,6 +1868,7 @@ func (self *RecordEraser) reenter(ctx context.Context, logId Id, index RecordEra
 	if err != nil {
 		return nil, err
 	}
+	erasures = recordErasuresJudged(erasures)
 	erasing := self.record.erasingState()
 	erasing.stateLock.Lock()
 	cardStream := erasing.cardStream
@@ -2107,6 +2110,8 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 	if err != nil {
 		return nil, err
 	}
+	// one that nobody here can vouch for is no reason to destroy anything (record_hidden.go)
+	erasures = recordErasuresJudged(erasures)
 	journals, err := self.readJournals()
 	if err != nil {
 		return nil, err
@@ -2269,6 +2274,8 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 	if err != nil {
 		return nil, err
 	}
+	// one that nobody here can vouch for is no reason to destroy anything (record_hidden.go)
+	erasures = recordErasuresJudged(erasures)
 	journals, err := self.readJournals()
 	if err != nil {
 		return nil, err
@@ -2480,7 +2487,7 @@ func (self *RecordEraser) Plan(ctx context.Context, args *RecordEraseArgs) (*Rec
 	entries := reader.Entries(args.LogId)
 	plan := &RecordErasePlan{LogId: args.LogId}
 	for _, entryId := range args.EntryIds {
-		entry, ok := reader.Entry(args.LogId, entryId)
+		entry, ok := reader.shownEntry(args.LogId, entryId)
 		if !ok {
 			plan.Missing = append(plan.Missing, entryId)
 			continue
@@ -2490,7 +2497,7 @@ func (self *RecordEraser) Plan(ctx context.Context, args *RecordEraseArgs) (*Rec
 		}
 		item := &RecordErasePlanItem{
 			EntryId: entryId, Kind: entry.Header.Kind(), TimeMillis: entry.Header.Header.GetTimeMillis(), CopyCount: len(entry.Copies),
-			Erased: entry.State.KeyGone(),
+			Erased: recordEraseGone(entry.State), WriterSidecarId: recordIdOf(entry.Header.Header.GetWriterSidecarId()),
 		}
 		if index != nil && entry.Kind() == RecordKindContext {
 			item.KeptContextCount = recordEraseKeptContextCount(index.LogKind(), entries, entry, args.EntryIds)
@@ -2498,6 +2505,12 @@ func (self *RecordEraser) Plan(ctx context.Context, args *RecordEraseArgs) (*Rec
 		plan.Items = append(plan.Items, item)
 	}
 	return plan, nil
+}
+
+// Whether nothing of an entry's words is left to erase. One that a redaction rewrote still has the rest of them, which
+// go with it (withReplacements).
+func recordEraseGone(state RecordEntryState) bool {
+	return state.KeyGone() && state != RecordEntryRedacted
 }
 
 // For a context entry, how many documents of its run's other entries keep the agent label and session ids it gave
@@ -2574,6 +2587,8 @@ type RecordErasePlanItem struct {
 	// For a context entry in a format-2 log: the documents of its run's other entries that keep its agent label and
 	// session ids (recordEraseKeptContextCount), which `ur record erase` names before it asks.
 	KeptContextCount int
+	// The device that wrote it, by its header.
+	WriterSidecarId Id
 }
 
 // What the format-2 index side of a network's record logs runs on.
@@ -2590,11 +2605,10 @@ type RecordEvsEraseIndexArgs struct {
 	Events func(erasure *SidecarErasure)
 }
 
-// The format-2 index side of a network's record logs over its EvsClient (RecordEraseIndexOpen): in the format2 gate,
+// The format-2 index side of a network's record logs over its EvsClient (RecordEraseIndexOpen):
 // for a vault, a team record or a `record` repo, the index's eraser on the log's ur/index, built as each erasure opens
 // it, signing as this device, its K_ref and pad key from the repo's current key, and an erasure complete while its
-// newest ERASE on the erasure ref says so. An explicitly closed gate allows format 1 erasure only on a format 1 repo
-// without a companion index. A migrated repo waits for the gate to reopen before erasure can proceed.
+// newest ERASE on the erasure ref says so.
 func NewRecordEvsEraseIndex(args *RecordEvsEraseIndexArgs) (RecordEraseIndexOpen, error) {
 	if args == nil || args.Client == nil {
 		return nil, fmt.Errorf("%w: a record's erase index needs an evs client", ErrRecordEraseIndexUnavailable)
@@ -2617,35 +2631,13 @@ func NewRecordEvsEraseIndex(args *RecordEvsEraseIndexArgs) (RecordEraseIndexOpen
 		if !recordEraseIndexedKind(kind) {
 			return nil, nil
 		}
-		admitted, known := client.Format2Gate()
-		if !known {
-			return nil, ErrRecordEraseIndexUnavailable
-		}
-		if admitted && client.format2Reader() == nil {
+		if client.format2Reader() == nil {
 			return nil, ErrEvsFormatUnsupported
 		}
 		store := newIndexEvsStore(repo, nil, true)
 		refId, err := store.refId(ctx)
 		if err != nil {
 			return nil, recordEvsRefusal(err)
-		}
-		if !admitted {
-			// A rollback closes admission without reverting a migrated repo or its existing index.
-			listing, err := repo.ListRefs(ctx, nil)
-			if err != nil {
-				return nil, err
-			}
-			if listing.Format != EvsRepoFormat1 {
-				return nil, ErrRecordEraseIndexUnavailable
-			}
-			head, err := repo.readHeadAlone(ctx, refId, true)
-			if err != nil {
-				return nil, err
-			}
-			if head.Version != 0 {
-				return nil, ErrRecordEraseIndexUnavailable
-			}
-			return nil, nil
 		}
 		repoKey, err := client.args.Gkm.CurrentRepoKey(ctx, logId)
 		if err != nil {
@@ -2679,7 +2671,7 @@ func NewRecordEvsEraseIndex(args *RecordEvsEraseIndexArgs) (RecordEraseIndexOpen
 				if err != nil {
 					return nil, err
 				}
-				return recordEraseCompleteByNewest(erasures, (*EvsErasure).completionState), nil
+				return recordEraseCompleteByNewest(evsErasuresJudged(erasures), (*EvsErasure).completionState), nil
 			},
 			refKey: refKey, padKey: padKey, events: args.Events, clock: client.clock, log: client.log,
 		})

@@ -5,6 +5,8 @@
 // rule) through its Sidecar, beside the other control methods:
 //
 //	calendar.link.ls        the member's links as their views: never a secret, a user name or an ics path
+//	calendar.link.member    the same views, where the member the app expects is the one this device's verified
+//	                        admission names (CalendarLinksForMember); any other reads nothing
 //	calendar.link.check     the save's check (CheckCalendarLink), writing nothing: what the save screen shows, a
 //	                        private name's key to pin among it; the secret rides the call's params from /dev/tty or
 //	                        the app's secure field and is cleared after
@@ -85,6 +87,18 @@ func DaemonCalendarMethods() []*DaemonMethod {
 					return nil, err
 				}
 				return answer(sidecar.CalendarLinks(ctx))
+			},
+		},
+		{
+			Name:    DaemonMethodCalendarLinkMember,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonCalendarMemberParams{}
+				sidecar, err := sidecarOf(call, params)
+				if err != nil {
+					return nil, err
+				}
+				return answer(sidecar.CalendarLinksForMember(ctx, params.MemberId))
 			},
 		},
 		{

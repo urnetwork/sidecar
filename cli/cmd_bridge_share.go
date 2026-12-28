@@ -7,21 +7,27 @@
 //	                                   private name or overlay address, and the IPv4 prefix it reaches. Prints the
 //	                                   share's id and the invite's code. The code is shown once: this device keeps
 //	                                   none, and whoever holds it can accept the invite
-//	ur bridge accept-invite <code>     accepts another network's invite: gives each target an alias in this
-//	                                   network's block and tells the other network. Prints the aliases and the
-//	                                   ShareKey's fingerprint, or why there was no room
-//	ur bridge activate <share_id>      the inviting network's approving admin, on a device that made the invite:
+//	ur bridge accept-invite <code>     shows on the terminal what another network's invite offers, claiming nothing and
+//	                                   telling that network nothing, and asks; on a yes accepts exactly that: gives each
+//	                                   target an alias in this network's block and tells the other network. Prints the
+//	                                   aliases and the ShareKey's fingerprint, or why there was no room
+//	ur bridge activate <share_id> [--for=<time>]
+//	                                   the inviting network's approving admin, on a device that made the invite:
 //	                                   shows the accepted share on the terminal (the other network, each target with
 //	                                   its alias, the ShareKey's fingerprint, both tables' hashes), asks, and on a yes
-//	                                   activates exactly what was shown; a share that changed in between is refused
-//	ur bridge close <share_id>         ends a share from either side: the inviting network revokes its grant, which
-//	                                   resets what runs through it, and the accepting one gives up its aliases
+//	                                   activates exactly what was shown, for 1h, 1d, 7d (when none is named) or 30d; a
+//	                                   share that changed in between is refused
+//	ur bridge shares                   the shares this network gives and takes, each with where it stands
+//	ur bridge use <share_id>           asks that this device may use a share this network took
+//	ur bridge end <share_id>           ends a share from either side, at once and also while the other network is
+//	                                   offline, or withdraws an invite, whose code then stops working
+//	                                   (ur bridge close <share_id> does the same)
 //
 // The code reaches the terminal alone; the daemon's logs name opaque ids (I-13). activate needs a terminal before it
 // reads the share, and shows the share there rather than on stdout: what the person confirms reaches the person, and
 // no process reading ur's output sees it.
 
-package main
+package cli
 
 import (
 	"context"
@@ -33,8 +39,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/urnetwork/connect"
-
 	"github.com/urnetwork/sidecar"
 )
 
@@ -42,8 +46,16 @@ import (
 var urBridgeShareUsage = []string{
 	"  ur bridge invite <target>... [--network=<name>]",
 	"  ur bridge accept-invite <code> [--network=<name>]",
-	"  ur bridge activate <share_id> [--network=<name>]",
+	"  ur bridge activate <share_id> [--for=<time>] [--network=<name>]",
+	"  ur bridge shares [--json] [--network=<name>]",
+	"  ur bridge use <share_id> [--network=<name>]",
+	"  ur bridge end <share_id> [--network=<name>]",
 }
+
+// --for's words, the preset among them when none is typed.
+var urBridgeShareLifetimeSeconds = map[string]int64{"1h": 3600, "1d": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
+
+const urBridgeShareDefaultLifetime = "7d"
 
 func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urBridgeShareMethods)
@@ -135,16 +147,43 @@ func runUrBridgeAcceptInvite(ctx context.Context, cli *urCli, network string, co
 	if _, err := sidecar.ParseBridgeShareCode(code); err != nil {
 		return errors.New("that is not an invite's code: paste the code ur bridge invite printed")
 	}
-	confirmed, err := confirmOnTty(cli, "Accept this invite? Each address the other network shares gets an alias in this network's block, which this network's devices can then reach.")
+	// a caller with no terminal is refused before the invite is read: what it offers is the person's to see
+	tty, err := cli.openTty()
+	if err != nil {
+		return fmt.Errorf("%w: ur bridge accept-invite needs a person on a terminal: %w", errUrNoTty, err)
+	}
+	tty.Close()
+	offer := &sidecar.BridgeShareOffer{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodBridgeLookInvite, &sidecar.DaemonBridgeLookInviteParams{Network: network, Code: code}, true, offer); err != nil {
+		return urBridgeShareRefusal(err, "the invite was not read")
+	}
+	if offer.Digest == "" || len(offer.Targets) == 0 {
+		return errors.New("the daemon answered no invite")
+	}
+	tty, err = cli.openTty()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	printUrBridgeShareOffer(tty, offer)
+	tty.Close()
+	switch offer.Refused {
+	case "":
+	case sidecar.BridgeShareReasonTooLarge:
+		return &urExitError{code: urExitFailed, err: errors.New("a target is wider than the /17 a network keeps for others' addresses, so it can't be accepted. The other network was told nothing: ask for an invite with narrower targets")}
+	default:
+		return &urExitError{code: urExitFailed, err: errors.New("this network has no room for these targets, so it can't be accepted. The other network was told nothing: end a share you no longer need, or ask for fewer or narrower targets")}
+	}
+	confirmed, err := confirmOnTty(cli, "Accept this invite? Each target above gets an address in this network's block. The other network sees this network's name, and reaches nothing here.")
 	if err != nil {
 		return err
 	}
 	if !confirmed {
-		return &urExitError{code: urExitFailed, err: errors.New("not confirmed: the invite was not accepted")}
+		return &urExitError{code: urExitFailed, err: errors.New("not confirmed: the invite was not accepted, and the other network was told nothing")}
 	}
 	reply := &sidecar.DaemonBridgeAcceptInviteReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodBridgeAcceptInvite, &sidecar.DaemonBridgeAcceptInviteParams{Network: network, Code: code}, true, reply); err != nil {
-		return err
+	params := &sidecar.DaemonBridgeAcceptInviteParams{Network: network, Code: code, Digest: offer.Digest}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodBridgeAcceptInvite, params, true, reply); err != nil {
+		return urBridgeShareRefusal(err, "the invite was not accepted")
 	}
 	switch sidecar.BridgeShareAcceptStatus(reply.Status) {
 	case sidecar.BridgeShareAcceptStatusActive:
@@ -161,6 +200,9 @@ func runUrBridgeAcceptInvite(ctx context.Context, cli *urCli, network string, co
 		if reply.ShareKeyFingerprint != "" {
 			cli.printf("share key  %s\n", reply.ShareKeyFingerprint)
 			cli.printf("That admin is shown this fingerprint before activating: read it to them to compare.\n")
+		}
+		if reply.ShareId != nil {
+			cli.printf("ur bridge use %s lets this device use it.\n", reply.ShareId)
 		}
 		return nil
 	case sidecar.BridgeShareAcceptStatusRefusedTooLarge:
@@ -222,10 +264,17 @@ func urBridgeShareRefusal(err error, what string) error {
 }
 
 // ur bridge activate: the share on the terminal, the person's yes, then the activation of exactly that preview.
-func runUrBridgeActivate(ctx context.Context, cli *urCli, network string, shareIdText string) error {
-	shareId, err := sidecar.ParseId(shareIdText)
+func runUrBridgeActivate(ctx context.Context, cli *urCli, network string, shareIdText string, lifetimeText string) error {
+	shareId, err := parseUrBridgeShareId(shareIdText)
 	if err != nil {
-		return errors.New("that is not a share's id: give the share ur bridge invite printed")
+		return err
+	}
+	if lifetimeText == "" {
+		lifetimeText = urBridgeShareDefaultLifetime
+	}
+	lifetimeSeconds, known := urBridgeShareLifetimeSeconds[lifetimeText]
+	if !known {
+		return errors.New("--for takes 1h, 1d, 7d or 30d")
 	}
 	// a caller with no terminal is refused before the share is read: what it shows is the person's to see
 	tty, err := cli.openTty()
@@ -265,7 +314,7 @@ func runUrBridgeActivate(ctx context.Context, cli *urCli, network string, shareI
 	if preview.AcceptingNetworkId == nil {
 		return errors.New("the daemon answered an active share with no accepting network")
 	}
-	question := fmt.Sprintf("Activate this share? Network %s then reaches each target above through its alias, until the share's grant is revoked.", preview.AcceptingNetworkId)
+	question := fmt.Sprintf("Activate this share for %s? Network %s then reaches each target above through its alias, until then or until you end it. URnetwork's servers learn that the two networks share, which of your devices take part and until when, never what is shared. If the share key is not the one its admin reads to you, answer no.", lifetimeText, preview.AcceptingNetworkId)
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
@@ -273,7 +322,7 @@ func runUrBridgeActivate(ctx context.Context, cli *urCli, network string, shareI
 	if !confirmed {
 		return &urExitError{code: urExitFailed, err: errors.New("not confirmed: the share was not activated")}
 	}
-	params.PreviewDigest = preview.PreviewDigest
+	params.PreviewDigest, params.LifetimeSeconds = preview.PreviewDigest, lifetimeSeconds
 	reply, err := callUrBridgeFiling(ctx, cli, sidecar.DaemonMethodBridgeActivate, params, true)
 	if err != nil {
 		return urBridgeShareRefusal(err, "the share was not activated")
@@ -286,66 +335,236 @@ func runUrBridgeActivate(ctx context.Context, cli *urCli, network string, shareI
 		cli.printf("approval   %s\n", reply.ApprovalId)
 	}
 	cli.printf("Each host of this network serves the share once its next state takes the grant.\n")
-	cli.printf("ur bridge close %s ends it\n", shareId)
+	cli.printf("ur bridge end %s ends it\n", shareId)
 	return nil
 }
 
-// ur bridge close with a share's id: asks, then ends the share from this network's side of it.
-func runUrBridgeEndShare(ctx context.Context, cli *urCli, network string, shareId sidecar.Id) error {
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("End share %s? What runs through it stops, and neither network can take it up again.", shareId))
+// A share's id as typed.
+func parseUrBridgeShareId(text string) (sidecar.Id, error) {
+	shareId, err := sidecar.ParseId(text)
+	if err != nil {
+		return sidecar.Id{}, errors.New("that is not a share's id: ur bridge shares lists them")
+	}
+	return shareId, nil
+}
+
+// One target as a person reads it: where it is, by which protocol and ports, and on which host.
+func formatUrBridgeShareTarget(target *sidecar.BridgeShareListTarget) string {
+	what := "an address of the other network"
+	if target.Prefix.IsValid() {
+		what = target.Prefix.String() + ", every protocol"
+		if target.Protocol != "" {
+			what = target.Prefix.String() + " " + target.Protocol
+			if 0 < len(target.Ports) {
+				what += " " + strings.Join(target.Ports, ",")
+			}
+		}
+	}
+	host := target.Host.String()
+	if target.HostName != "" {
+		host = strconv.Quote(target.HostName)
+	}
+	text := what + " on host " + host
+	if target.Here.IsValid() {
+		text += ", here at " + target.Here.String()
+	}
+	if target.Gone {
+		text += ", served no more"
+	}
+	return text
+}
+
+// Another network as a person reads it: its id, and the name its own people gave it, quoted.
+func formatUrBridgeShareNetwork(networkId sidecar.Id, name string) string {
+	if name == "" {
+		return networkId.String()
+	}
+	return networkId.String() + " " + strconv.Quote(name)
+}
+
+// Prints what an invite offers, to the terminal.
+func printUrBridgeShareOffer(out io.Writer, offer *sidecar.BridgeShareOffer) {
+	fmt.Fprintf(out, "from       network %s\n", formatUrBridgeShareNetwork(offer.SharingNetworkId, offer.SharingNetworkName))
+	for _, target := range offer.Targets {
+		fmt.Fprintf(out, "%-10s %s\n", fmt.Sprintf("target %d", target.Index), formatUrBridgeShareTarget(target))
+	}
+	fmt.Fprintf(out, "expires    %s\n", formatUrBridgeShareTime(offer.ExpiresMs))
+}
+
+func formatUrBridgeShareTime(timeMs int64) string {
+	return time.UnixMilli(timeMs).UTC().Format("2006-01-02 15:04 UTC")
+}
+
+// Where a share stands, as one line and what to do next.
+func formatUrBridgeShareState(share *sidecar.BridgeShareStanding) string {
+	device := share.Device.String()
+	if share.DeviceName != "" {
+		device = strconv.Quote(share.DeviceName)
+	}
+	switch share.State {
+	case sidecar.BridgeShareStateInvited:
+		return "invited: nobody took it yet, and the code works until " + formatUrBridgeShareTime(share.InviteEndsMs)
+	case sidecar.BridgeShareStateInvitedElsewhere:
+		return "invited on another device, which activates it"
+	case sidecar.BridgeShareStateAccepted:
+		return "accepted: ur bridge activate " + share.ShareId.String() + " shows it and turns it on"
+	case sidecar.BridgeShareStateRefused:
+		return "refused: the other network has no room for these targets"
+	case sidecar.BridgeShareStateOn:
+		text := "on"
+		if 0 < share.EndsMs {
+			text += " until " + formatUrBridgeShareTime(share.EndsMs)
+		}
+		if 0 < share.DueMs {
+			text += "; pauses " + formatUrBridgeShareTime(share.DueMs) + " unless " + device + " comes online"
+		}
+		return text
+	case sidecar.BridgeShareStateUnfinished:
+		return "not finished: run ur bridge accept-invite with the code again"
+	case sidecar.BridgeShareStateWaiting:
+		return "accepted here: waits for the other network to activate it"
+	case sidecar.BridgeShareStateReady:
+		return "activated: ur bridge use " + share.ShareId.String() + " lets this device use it"
+	case sidecar.BridgeShareStatePaused:
+		switch share.Reason {
+		case string(sidecar.BridgeSharePauseOwnPlan):
+			return "paused: this network's plan has no sharing with other networks"
+		case string(sidecar.BridgeSharePauseOwnStanding):
+			return "paused: this network may not share now"
+		case string(sidecar.BridgeSharePauseOtherNetwork):
+			return "paused by something in the other network"
+		case sidecar.BridgeShareReasonRenewal:
+			return "paused: open Sidecar on " + device + ", which renews it"
+		case sidecar.BridgeShareReasonMakerLeft:
+			if share.Given {
+				return "paused: who turned it on is no admin of this network now"
+			}
+			return "paused: who accepted it is no admin of this network now"
+		}
+		return "paused"
+	case sidecar.BridgeShareStateEnded:
+		switch share.Reason {
+		case sidecar.BridgeShareReasonTime:
+			return "ended: its time is over"
+		case sidecar.BridgeShareReasonEndedThere:
+			return "ended by the other network"
+		case sidecar.BridgeShareReasonEndedHere:
+			storage := "the device that holds this network's storage"
+			if share.StorageDeviceName != "" {
+				storage = strconv.Quote(share.StorageDeviceName)
+			}
+			if share.NeedsPerson {
+				return "ended: ur bridge end " + share.ShareId.String() + " once more when " + storage + " is online takes it off this list"
+			}
+			return "ended: it leaves this list when " + storage + " is online"
+		case sidecar.BridgeShareReasonMakerLeft:
+			return "ended: who made it left the network"
+		case sidecar.BridgeShareReasonAddressesChanged:
+			return "ended: this network's addresses changed"
+		case sidecar.BridgeShareReasonTargetsGone:
+			return "ended: its targets are gone"
+		}
+		return "ended"
+	}
+	return string(share.State)
+}
+
+// ur bridge shares: what this network gives and takes.
+func runUrBridgeShares(ctx context.Context, cli *urCli, network string, asJson bool) error {
+	reply := &sidecar.DaemonBridgeSharesReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodBridgeShares, &sidecar.DaemonBridgeSharesParams{Network: network}, false, reply); err != nil {
+		return err
+	}
+	if reply.List == nil {
+		return errors.New("the daemon answered no list")
+	}
+	if asJson {
+		return printUrComputeJson(cli, reply.List)
+	}
+	for _, share := range reply.List.Shares {
+		way := "taken from"
+		if share.Given {
+			way = "given to"
+		}
+		other := "nobody yet"
+		if share.NetworkId != (sidecar.Id{}) {
+			other = "network " + formatUrBridgeShareNetwork(share.NetworkId, share.NetworkName)
+		}
+		cli.printf("%s  %s %s\n", share.ShareId, way, other)
+		cli.printf("  %s\n", formatUrBridgeShareState(share))
+		for _, target := range share.Targets {
+			cli.printf("  target %d  %s\n", target.Index, formatUrBridgeShareTarget(target))
+		}
+		if share.KeyFingerprint != "" {
+			cli.printf("  share key %s\n", share.KeyFingerprint)
+		}
+	}
+	if len(reply.List.Shares) == 0 && !reply.List.Unread {
+		cli.printf("This network shares nothing with another one, and takes nothing.\n")
+	}
+	if reply.List.Unread {
+		cli.printf("The server's list was not read: open invites and what the other network ended are missing here.\n")
+	}
+	if reply.List.Cut {
+		cli.printf("There are more shares than this list holds.\n")
+	}
+	return nil
+}
+
+// ur bridge use: this device's own half of a share this network took.
+func runUrBridgeUse(ctx context.Context, cli *urCli, network string, shareIdText string) error {
+	shareId, err := parseUrBridgeShareId(shareIdText)
+	if err != nil {
+		return err
+	}
+	confirmed, err := confirmOnTty(cli, "Let this device reach what the other network shares? The other network can't reach this device. URnetwork's servers learn that this device uses it and until when, never what is shared.")
 	if err != nil {
 		return err
 	}
 	if !confirmed {
-		return &urExitError{code: urExitFailed, err: errors.New("not confirmed: the share stays as it is")}
+		return &urExitError{code: urExitFailed, err: errors.New("not confirmed: nothing changed")}
 	}
-	reply := &sidecar.DaemonBridgeEndShareReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodBridgeEndShare, &sidecar.DaemonBridgeEndShareParams{Network: network, ShareId: shareId}, true, reply); err != nil {
-		return urBridgeShareRefusal(err, "the share was not ended")
+	reply, err := callUrBridgeFiling(ctx, cli, sidecar.DaemonMethodBridgeUseShare, &sidecar.DaemonBridgeNetworkShareParams{Network: network, ShareId: shareId}, true)
+	if err != nil {
+		return urBridgeShareRefusal(err, "this device may not use the share")
 	}
-	switch {
-	case reply.GrantId != "":
-		cli.printf("ended      share %s, revoking grant %s\n", shareId, reply.GrantId)
-	case 0 < reply.ReleasedAliasCount:
-		cli.printf("ended      share %s, releasing its aliases (%d)\n", shareId, reply.ReleasedAliasCount)
-	default:
-		cli.printf("ended      share %s, which carried nothing yet\n", shareId)
+	if reply.GrantId == "" {
+		cli.printf("This device may use the share already.\n")
+		return nil
 	}
-	if reply.RowHeld {
-		return &urExitError{code: urExitFailed, err: fmt.Errorf(
-			"the share has ended on this network's devices, but URnetwork could not be told. Run ur bridge close %s again, so that neither network can take it up again", shareId)}
-	}
+	cli.printf("using      share %s on this device, under grant %s\n", shareId, reply.GrantId)
 	return nil
 }
 
-// Runs renewer until ctx ends, and wakes it at each generation of the config the device takes: a signer certified for an
-// older one ends with it (DESIGN-DETAILS 12.2.7's renew row). A renewal that panics is tried again as one that did not
-// land (BridgeShareSignerRenewer.RenewAll), and a renewer that panics outside one ends alone, logged: the daemon and its
-// other networks go on, and the signers it renewed last until their own end. follower is a SidecarConfigFollower.
-func renewUrBridgeShareSigners(ctx context.Context, renewer *sidecar.BridgeShareSignerRenewer, follower interface {
-	ConfigKeyTaken() <-chan struct{}
-}) {
-	wake := make(chan struct{}, 1)
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
-		connect.HandleError(func() {
-			renewer.Run(ctx, wake)
-		})
-	}()
-	for {
-		// armed before the pass it asks for, so a generation taken during that pass asks for another
-		taken := follower.ConfigKeyTaken()
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
-		select {
-		case <-ended:
-			return
-		case <-taken:
-		}
+// ur bridge end: ends a share from this side, or withdraws its invite.
+func runUrBridgeEndShare(ctx context.Context, cli *urCli, network string, shareIdText string) error {
+	shareId, err := parseUrBridgeShareId(shareIdText)
+	if err != nil {
+		return err
 	}
+	confirmed, err := confirmOnTty(cli, "End this share for both networks, at once? What runs through it stops, what was sent stays sent, and neither network can take it up again. An invite's code stops working.")
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		return &urExitError{code: urExitFailed, err: errors.New("not confirmed: the share goes on")}
+	}
+	ended := &sidecar.BridgeShareEnded{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodBridgeEndShare, &sidecar.DaemonBridgeNetworkShareParams{Network: network, ShareId: shareId}, true, ended); err != nil {
+		return urBridgeShareRefusal(err, "the share has not ended everywhere: run this again")
+	}
+	switch {
+	case 0 < ended.AliasCount:
+		cli.printf("ended      share %s, releasing its aliases (%d)\n", shareId, ended.AliasCount)
+	case 0 < ended.GrantCount:
+		cli.printf("ended      share %s, revoking its grants (%d)\n", shareId, ended.GrantCount)
+	default:
+		cli.printf("ended      share %s, which carried nothing yet\n", shareId)
+	}
+	if ended.Waiting {
+		cli.printf("The device that holds this network's storage is offline. The share is over; it leaves the list when that device is online.\n")
+	}
+	return nil
 }
 
 // The share acts of a network's backend: its filer's, where the filer offers them, as sidecar.BridgeFiler does.
@@ -366,13 +585,22 @@ func (self *urBridgeBackend) Invite(ctx context.Context, origin *sidecar.BridgeF
 	return shares.Invite(ctx, origin, request)
 }
 
-// sidecar.DaemonBridgeShareBackend's accept, the filer's.
-func (self *urBridgeBackend) AcceptInvite(ctx context.Context, origin *sidecar.BridgeFileOrigin, code []byte) (*sidecar.BridgeShareAccepted, error) {
+// sidecar.DaemonBridgeShareBackend's look, the filer's.
+func (self *urBridgeBackend) LookInvite(ctx context.Context, origin *sidecar.BridgeFileOrigin, code []byte) (*sidecar.BridgeShareLook, error) {
 	shares, err := self.shareFiler()
 	if err != nil {
 		return nil, err
 	}
-	return shares.AcceptInvite(ctx, origin, code)
+	return shares.LookInvite(ctx, origin, code)
+}
+
+// sidecar.DaemonBridgeShareBackend's accept, the filer's.
+func (self *urBridgeBackend) AcceptInvite(ctx context.Context, origin *sidecar.BridgeFileOrigin, code []byte, shown []byte) (*sidecar.BridgeShareAccepted, error) {
+	shares, err := self.shareFiler()
+	if err != nil {
+		return nil, err
+	}
+	return shares.AcceptInvite(ctx, origin, code, shown)
 }
 
 // sidecar.DaemonBridgeShareBackend's preview, the filer's.
@@ -393,6 +621,15 @@ func (self *urBridgeBackend) ActivateShare(ctx context.Context, origin *sidecar.
 	return shares.ActivateShare(ctx, origin, preview, lifetime)
 }
 
+// sidecar.DaemonBridgeShareBackend's use, the filer's.
+func (self *urBridgeBackend) UseShare(ctx context.Context, origin *sidecar.BridgeFileOrigin, shareId sidecar.Id, lifetime time.Duration) (*sidecar.BridgeFiling, error) {
+	shares, err := self.shareFiler()
+	if err != nil {
+		return nil, err
+	}
+	return shares.UseShare(ctx, origin, shareId, lifetime)
+}
+
 // sidecar.DaemonBridgeShareBackend's end, the filer's.
 func (self *urBridgeBackend) EndShare(ctx context.Context, origin *sidecar.BridgeFileOrigin, shareId sidecar.Id) (*sidecar.BridgeShareEnded, error) {
 	shares, err := self.shareFiler()
@@ -400,6 +637,24 @@ func (self *urBridgeBackend) EndShare(ctx context.Context, origin *sidecar.Bridg
 		return nil, err
 	}
 	return shares.EndShare(ctx, origin, shareId)
+}
+
+// sidecar.DaemonBridgeShareBackend's list, the filer's.
+func (self *urBridgeBackend) ListShares(ctx context.Context) (*sidecar.BridgeShareList, error) {
+	shares, err := self.shareFiler()
+	if err != nil {
+		return nil, err
+	}
+	return shares.ListShares(ctx)
+}
+
+// sidecar.DaemonBridgeShareBackend's candidates, the filer's.
+func (self *urBridgeBackend) ShareCandidates(ctx context.Context) ([]*sidecar.BridgeShareCandidate, error) {
+	shares, err := self.shareFiler()
+	if err != nil {
+		return nil, err
+	}
+	return shares.ShareCandidates(ctx)
 }
 
 var _ sidecar.DaemonBridgeShareBackend = (*urBridgeBackend)(nil)

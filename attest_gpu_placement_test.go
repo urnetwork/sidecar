@@ -95,8 +95,8 @@ func TestTeePlacementGpuBinding(t *testing.T) {
 	}
 }
 
-// A future publisher can stage the full mapping. Current readers can
-// read legacy CPU-only data, and the publication gate stays closed.
+// The pipeline signs the full mapping of cards, driver and VBIOS, and
+// refuses it while the switch that keeps it from older releases is off.
 func TestTeePlacementGpuPolicy(t *testing.T) {
 	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
 	changes := testAttestFirstChanges()
@@ -106,6 +106,8 @@ func TestTeePlacementGpuPolicy(t *testing.T) {
 	profile.GpuDriverMin, profile.GpuTopology = p.GpuDriverMin, p.GpuTopology
 	profile.GpuVbiosReleases = p.GpuVbiosReleases
 	args := &ComputePolicyBuildArgs{Changes: changes}
+	changes.Roots.NvidiaNras = []string{testAttestMeasured("nras certificate", 32)}
+	builder.settings.SellerPolicySignable = false
 	if _, err := builder.Build(args); err == nil {
 		t.Fatal("signed before release gate")
 	}
@@ -114,7 +116,7 @@ func TestTeePlacementGpuPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, build.Document)
+	signature := testAttestSign(t, keys.release, ComputePolicyNamespace, build.Document)
 	policy, err := keys.verifier(false).Verify(build.Document, signature, testAttestNow)
 	if err != nil {
 		t.Fatal(err)

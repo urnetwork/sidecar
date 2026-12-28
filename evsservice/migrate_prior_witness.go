@@ -27,11 +27,11 @@ func priorMigrationWitnessPrefix(repoId sidecar.Id, arrival *protocol.EvsRepoObj
 }
 
 // A moved witness must verify at its own destination pin on the continuing log, and once a base has passed that pin by
-// the signer's standing now, as every reader takes it. Legacy reseed markers lack that pin and retain the ordinary
-// recovery verifier's current-authority checks.
+// the signer's standing now or by the log's merge entry, as every reader takes it. Legacy reseed markers lack that pin
+// and retain the ordinary recovery verifier's current-authority checks.
 func (self *EvsEngine) migrationPriorWitness(view sidecar.GkmAuthView, repoId sidecar.Id, arrival *protocol.EvsRepoObject, raw []byte) (*migrationPriorWitness, error) {
 	if sidecar.EvsSignedIsMoved(raw) {
-		boundary, err := sidecar.VerifyEvsMovedCarried(view, raw, repoId)
+		boundary, err := sidecar.VerifyEvsMovedInRepo(view, raw, repoId)
 		if err != nil {
 			return nil, err
 		}

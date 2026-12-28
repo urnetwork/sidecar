@@ -257,6 +257,8 @@ func TestStatementRoleMovesReadTheProposedStatement(t *testing.T) {
 		"a member's admission": {signedType: bridge.SignedType_SIGNED_MEMBER_ADMIT, body: &protocol.MemberAdmit{MemberId: joiner.Bytes(), Role: testRoleMember},
 			want: []MemberRoleMove{{MemberId: joiner, NewRole: testRoleMember}}},
 		"a member's removal": {signedType: bridge.SignedType_SIGNED_MEMBER_REVOKE, body: &bridge.MemberRevoke{MemberId: auditor.Bytes()}},
+		// whoever left the group loses the role, seat or none
+		"a role lost with its group": {signedType: bridge.SignedType_SIGNED_ROLE_LEAVE, body: &bridge.RoleLeave{MemberId: auditor.Bytes(), BuiltIn: testRoleAuditor}},
 	} {
 		moves, err := team.log.State().StatementRoleMoves(team.sign(team.owner, statement.signedType, statement.body))
 		if err != nil || !slices.Equal(moves, statement.want) {

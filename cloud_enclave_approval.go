@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The wizard's kind 19 request (QD-1535, QD-1964 and QD-2027).
 // The member-vault record carries the exact bytes to resume. Only the
@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 
 	"google.golang.org/protobuf/proto"
 
@@ -30,10 +29,10 @@ func cloudEnclaveEstimate(price *CloudPrice) (uint64, error) {
 	if err := price.check(); err != nil {
 		return 0, err
 	}
-	if price.VmNanoUsdPerHour > math.MaxInt64-price.DiskNanoUsdPerHour || price.VmNanoUsdPerHour+price.DiskNanoUsdPerHour == 0 {
+	if price.hourNanoUsd() == 0 {
 		return 0, cloudRefusal(CloudCodeInvalid, "invalid hourly estimate for the cloud enclave")
 	}
-	return uint64(price.VmNanoUsdPerHour + price.DiskNanoUsdPerHour), nil
+	return price.hourNanoUsd(), nil
 }
 
 // The gate's refusal where the price alone differs between what the person approved and what the machine costs now.
@@ -72,11 +71,16 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 		return nil, ErrCloudEnclaveInvalid
 	}
 	id := "enclave:" + record.Cloud
+	reopens := wizard.reopensStore(record)
 	verdict, err := wizard.enclaveDisclosure(ctx, id)
-	if err != nil {
+	if err != nil && !reopens {
 		return nil, err
 	}
-	if verdict == nil || verdict.Id != id || !verdict.Asks || verdict.Scope != ComputeDisclosureScopePerson || verdict.Version == 0 || !verdict.Covered || verdict.Acknowledged < verdict.Version {
+	// what the person acknowledged as they made the enclave lies in the storage that is to open again
+	if !reopens && (verdict == nil || verdict.Id != id || !verdict.Asks || verdict.Scope != ComputeDisclosureScopePerson || verdict.Version == 0 || !verdict.Covered || verdict.Acknowledged < verdict.Version) {
+		if verdict != nil && verdict.Id == id && !verdict.Covered {
+			return nil, verdict.Required("")
+		}
 		return nil, ErrDisclosureRequired
 	}
 	policy, err := provider.args.Policy()
@@ -182,7 +186,7 @@ func (self *cloudCreateRun) approveEnclave(ctx context.Context, read *CloudStack
 		return read, "", cloudRefusal(CloudCodeEvidence, "this device cannot verify a cloud enclave")
 	}
 	record := cloneCloudStackRecord(read.Record)
-	if err := self.makeEnclaveBootstrap(record); err != nil {
+	if err := self.makeEnclaveBootstrap(ctx, record); err != nil {
 		return read, "", err
 	}
 	stored, err := self.reviewEnclave(ctx, record)
@@ -199,6 +203,10 @@ func (self *cloudCreateRun) approveEnclave(ctx context.Context, read *CloudStack
 		return read, "", err
 	}
 	read = persisted
+	if wizard.reopensStore(record) {
+		// its card would lie in the storage that is closed: the person's yes at the opening stands in its place
+		return read, "", nil
+	}
 	action, err := NewSidecarAction(stored, SidecarRiskHigh, SidecarRiskNormal, nil, nil)
 	if err != nil {
 		return read, "", err

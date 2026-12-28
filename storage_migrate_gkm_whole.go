@@ -31,7 +31,7 @@ func (self *Sidecar) OpenStorageWholeGkmSource(ctx context.Context, source Stora
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(source.GenesisSha256, snapshot.GenesisSha256()) || snapshot.NetworkId() != service.networkId {
+	if !bytes.Equal(source.GenesisSha256, snapshot.GenesisSha256()) || snapshot.NetworkId() != service.NetworkId() {
 		snapshot.Release()
 		return nil, ErrSidecarAnchorMismatch
 	}
@@ -49,13 +49,7 @@ func (self *Sidecar) FreezeStorageWholeGkmWrites(ctx context.Context, source Sto
 	if err != nil {
 		return nil, err
 	}
-	freezer, ok := service.gkm.(interface {
-		FreezeMigrationWrites(context.Context) (func(), error)
-	})
-	if !ok {
-		return nil, fmt.Errorf("%w: the source's GKM writes cannot be frozen", ErrStorageMigrationIncomplete)
-	}
-	return freezer.FreezeMigrationWrites(ctx)
+	return service.freezeGkmWrites(ctx)
 }
 
 // Opens the destination's GKM endpoint with a repo scope from the fully verified log it has just adopted. The
@@ -65,7 +59,7 @@ func (self *Sidecar) OpenStorageWholeGkmDestination(source StorageStoreRef, dest
 	if err != nil {
 		return nil, err
 	}
-	if adopted == nil || !proto.Equal(state.Pin(), adopted) || !bytes.Equal(source.GenesisSha256, destination.GenesisSha256) {
+	if adopted == nil || !state.OnChain(adopted) || !bytes.Equal(source.GenesisSha256, destination.GenesisSha256) {
 		return nil, fmt.Errorf("%w: the destination has not adopted the verified source log", ErrStorageMigrationIncomplete)
 	}
 	return self.storageWholeGkmClient(state, destination, repoId)
@@ -109,7 +103,7 @@ func (self *Sidecar) storageWholeGkmClient(state *ConfigState, store StorageStor
 }
 
 // This device's held service and the confirmed, independently anchored source log.
-func (self *Sidecar) storageWholeGkmSource(source StorageStoreRef) (*StorageService, *ConfigState, error) {
+func (self *Sidecar) storageWholeGkmSource(source StorageStoreRef) (storageHeldGkmSource, *ConfigState, error) {
 	identity := self.currentIdentity()
 	if identity == nil || source.HolderId == nil || *source.HolderId != identity.SidecarId ||
 		(source.Mode != StorageModeIsland && source.Mode != StorageModeNetwork) {
@@ -119,8 +113,8 @@ func (self *Sidecar) storageWholeGkmSource(source StorageStoreRef) (*StorageServ
 	if storage == nil {
 		return nil, nil, ErrStorageStoreUnreachable
 	}
-	service := storage.Service()
-	if service == nil || service.networkId != identity.NetworkId {
+	service, ok := storage.held().(storageHeldGkmSource)
+	if !ok || service.NetworkId() != identity.NetworkId {
 		return nil, nil, ErrStorageStoreUnreachable
 	}
 	state, err := self.storageWholeSourceState(source)
@@ -133,30 +127,8 @@ func (self *Sidecar) storageWholeGkmSource(source StorageStoreRef) (*StorageServ
 // The confirmed, independently anchored log of a whole move's source, verified by this device's follower, which must
 // be an Owner's device in it.
 func (self *Sidecar) storageWholeSourceState(source StorageStoreRef) (*ConfigState, error) {
-	identity := self.currentIdentity()
-	if identity == nil {
-		return nil, ErrStorageRefused
-	}
-	anchor, err := self.LogAnchor()
+	state, identity, err := self.storageAnchoredState(source)
 	if err != nil {
-		return nil, err
-	}
-	follower := self.ConfigFollower()
-	if follower == nil {
-		return nil, ErrStorageRefused
-	}
-	client := follower.Client()
-	if client == nil {
-		return nil, ErrStorageRefused
-	}
-	if len(source.GenesisSha256) != sha256.Size || !bytes.Equal(client.args.GenesisChain[:], source.GenesisSha256) {
-		return nil, ErrSidecarAnchorMismatch
-	}
-	state := client.State()
-	if state == nil {
-		return nil, fmt.Errorf("%w: the source's current policy has not been verified", ErrStorageMigrationIncomplete)
-	}
-	if err := anchor.Check(source.GenesisSha256, state.Pin()); err != nil {
 		return nil, err
 	}
 	signer := ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: identity.SidecarId}
@@ -167,6 +139,37 @@ func (self *Sidecar) storageWholeSourceState(source StorageStoreRef) (*ConfigSta
 		return nil, ErrStorageRefused
 	}
 	return state, nil
+}
+
+// The confirmed, independently anchored log of source, verified by this device's follower, whoever's device it is.
+func (self *Sidecar) storageAnchoredState(source StorageStoreRef) (*ConfigState, *SidecarIdentity, error) {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return nil, nil, ErrStorageRefused
+	}
+	anchor, err := self.LogAnchor()
+	if err != nil {
+		return nil, nil, err
+	}
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return nil, nil, ErrStorageRefused
+	}
+	client := follower.Client()
+	if client == nil {
+		return nil, nil, ErrStorageRefused
+	}
+	if len(source.GenesisSha256) != sha256.Size || !bytes.Equal(client.args.GenesisChain[:], source.GenesisSha256) {
+		return nil, nil, ErrSidecarAnchorMismatch
+	}
+	state := client.State()
+	if state == nil {
+		return nil, nil, fmt.Errorf("%w: the source's current policy has not been verified", ErrStorageMigrationIncomplete)
+	}
+	if err := anchor.Check(source.GenesisSha256, state.Pin()); err != nil {
+		return nil, nil, err
+	}
+	return state, identity, nil
 }
 
 // Reads one small GKM metadata object and verifies it against the held snapshot.
@@ -318,6 +321,11 @@ func VisitStorageGkmRepoObjects(ctx context.Context, snapshot StorageExportObjec
 // Copies whole-move GKM objects from a local snapshot captured after the source repo's cut-over. The destination
 // must have adopted the same Genesis and placed the repo arriving. Its GKM client holds the verified admin scope.
 func NewStorageWholeGkmGroups(snapshot StorageExportSource, client *GkmApi) StorageMigrationGroupsFunction {
+	return newStorageWholeGkmGroups(snapshot, client, nil)
+}
+
+// NewStorageWholeGkmGroups for a repo that arrives under arrivalId, nil for the move's own id.
+func newStorageWholeGkmGroups(snapshot StorageExportSource, client *GkmApi, arrivalId *Id) StorageMigrationGroupsFunction {
 	return func(ctx context.Context, migrationId Id, source StorageStoreRef, destination StorageStoreRef, repoId Id) error {
 		if snapshot == nil || client == nil {
 			return fmt.Errorf("%w: a whole move needs its verified source and destination clients", ErrStorageMigrationIncomplete)
@@ -330,8 +338,12 @@ func NewStorageWholeGkmGroups(snapshot StorageExportSource, client *GkmApi) Stor
 		if _, err := storageFrozenWholeRepo(ctx, snapshot, migrationId, repoId); err != nil {
 			return err
 		}
+		arrivesUnder := migrationId
+		if arrivalId != nil {
+			arrivesUnder = *arrivalId
+		}
 		return VisitStorageGkmRepoObjects(ctx, snapshot, repoId, func(object *StorageObject) error {
-			return client.uploadMigrationObject(ctx, migrationId, repoId, object.Key, object.ByteCount, object.Sha256, func() (io.ReadCloser, error) {
+			return client.uploadMigrationObject(ctx, arrivesUnder, repoId, object.Key, object.ByteCount, object.Sha256, func() (io.ReadCloser, error) {
 				return snapshot.Open(ctx, object)
 			})
 		})
@@ -377,6 +389,11 @@ func (self *EvsRepo) GiveBackWholeMigration(ctx context.Context, migrationId Id,
 // Ties the destination arrival to the exact group floor and form inventory read from
 // the verified, frozen source. An ordinary arrival can verify a zero floor for a legacy repo with no witnesses.
 func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId Id, snapshot StorageExportSource) error {
+	return self.bindWholeMigrationArrival(ctx, migrationId, migrationId, snapshot)
+}
+
+// BindWholeMigrationSource for a repo that is stopped under migrationId and arrives under arrivalId.
+func (self *EvsRepo) bindWholeMigrationArrival(ctx context.Context, migrationId Id, arrivalId Id, snapshot StorageExportSource) error {
 	if snapshot == nil {
 		return ErrStorageMigrationIncomplete
 	}
@@ -393,7 +410,7 @@ func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId I
 	if err != nil {
 		return err
 	}
-	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/migrate?migration=" + evsUrlId(migrationId) +
+	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/migrate?migration=" + evsUrlId(arrivalId) +
 		"&prior_witness=open&source_gkm_floor=" + strconv.FormatUint(source.GetMovedGkmFloor(), 10)
 	noPrior := false
 	if source.GetMovedGkmFloor() == 0 {

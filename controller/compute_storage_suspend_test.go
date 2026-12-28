@@ -20,6 +20,14 @@ import (
 
 const testStorageDay = 24 * time.Hour
 
+// The default settings once a person can bring a hosted store home, since long before the tests' suspensions, so that
+// theirs count from themselves.
+func testStorageMovableSettings() *model.ComputeLedgerSettings {
+	settings := model.DefaultComputeLedgerSettings()
+	settings.StorageMoveHomeTime = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	return settings
+}
+
 // A suspension at stateTime with the shortest lead sent so far, nil for none, and when.
 func testStorageSuspended(stateTime time.Time, warnedLeadDays *int, warnedTime *time.Time) *model.ComputeStorageSuspended {
 	return &model.ComputeStorageSuspended{NetworkId: testOpKeyId(0x40), StateTime: stateTime, WarnedLeadDays: warnedLeadDays, WarnedTime: warnedTime}
@@ -28,7 +36,7 @@ func testStorageSuspended(stateTime time.Time, warnedLeadDays *int, warnedTime *
 // The day is the suspension plus 30 days while the 1-day warning can still have its day before it; once it cannot,
 // the day is a day past that warning, sent or still owed.
 func TestComputeStorageDeleteTimeWaitsForTheLastWarningsDay(t *testing.T) {
-	settings := model.DefaultComputeLedgerSettings()
+	settings := testStorageMovableSettings()
 	suspendedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	day := suspendedAt.Add(30 * testStorageDay)
 	if got := ComputeStorageDeleteTime(settings, testStorageSuspended(suspendedAt, nil, nil), suspendedAt.Add(time.Hour)); !got.Equal(day) {
@@ -53,7 +61,7 @@ func TestComputeStorageDeleteTimeWaitsForTheLastWarningsDay(t *testing.T) {
 	if got := ComputeStorageDeleteTime(settings, testStorageSuspended(suspendedAt, &seven, &sentOnTime), late); !got.Equal(late.Add(testStorageDay)) {
 		t.Errorf("with only the 7-day warning the day is %v", got)
 	}
-	none := model.DefaultComputeLedgerSettings()
+	none := testStorageMovableSettings()
 	none.StorageSuspendWarningLeadDays = nil
 	if got := ComputeStorageDeleteTime(none, testStorageSuspended(suspendedAt, nil, nil), late); !got.Equal(day) {
 		t.Errorf("with no warnings the day is %v", got)
@@ -63,7 +71,7 @@ func TestComputeStorageDeleteTimeWaitsForTheLastWarningsDay(t *testing.T) {
 // The leads go out at 14, 7 and 1 days before the day, each once; a run that missed the 14-day lead's time sends the
 // 7-day lead once its time has come and never the 14-day one; nothing is owed before the first lead or after the last.
 func TestComputeStorageDueLeadSendsEachLeadOnce(t *testing.T) {
-	settings := model.DefaultComputeLedgerSettings()
+	settings := testStorageMovableSettings()
 	suspendedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	day := suspendedAt.Add(30 * testStorageDay)
 	lead := func(days int) *int {
@@ -94,7 +102,7 @@ func TestComputeStorageDueLeadSendsEachLeadOnce(t *testing.T) {
 		}
 	}
 	// a repeated or negative lead is one lead, or none
-	odd := model.DefaultComputeLedgerSettings()
+	odd := testStorageMovableSettings()
 	odd.StorageSuspendWarningLeadDays = []int{1, 7, -3, 7, 14}
 	if leads := computeStorageWarningLeads(odd); !slices.Equal(leads, []int{14, 7, 1}) {
 		t.Errorf("leads %v", leads)
@@ -133,7 +141,7 @@ func TestComputeStorageWarningDaysAndKey(t *testing.T) {
 // One run reads the suspended among each page of the hour's sample and warns those with a lead due, in sample order;
 // a network whose warning fails is reported and the rest still warned; a canceled run stops.
 func TestComputeStorageSuspendWarnRunWarnsTheSuspendedOfTheSample(t *testing.T) {
-	settings := model.DefaultComputeLedgerSettings()
+	settings := testStorageMovableSettings()
 	settings.StorageSamplePageSize = 2
 	suspendedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	now := suspendedAt.Add(16 * testStorageDay)
@@ -195,12 +203,82 @@ func TestComputeStorageSuspendWarnRunWarnsTheSuspendedOfTheSample(t *testing.T) 
 	if _, err := computeStorageSuspendWarnRun(canceled, settings, samples, now, read, warn); !errors.Is(err, context.Canceled) {
 		t.Errorf("a canceled run: %v", err)
 	}
-	unset := model.DefaultComputeLedgerSettings()
+	unset := testStorageMovableSettings()
 	unset.StorageSuspendDeleteAfter = 0
 	if _, err := ComputeStorageSuspendWarnRun(nil, context.Background(), unset, samples); !errors.Is(err, ErrComputeLedgerArgs) {
 		t.Errorf("no deletion time: %v", err)
 	}
 	if _, err := ComputeStorageSuspendWarn(nil, context.Background(), settings, operator.Id{}, 1); !errors.Is(err, ErrComputeLedgerArgs) {
 		t.Errorf("no network: %v", err)
+	}
+}
+
+// While nobody can bring a hosted store home, a suspension of any age, warned or not, has no day, owes no warning and
+// makes no deletion due (owner decision 1203), and the defaults say so.
+func TestComputeStorageStaysWhileItCannotMoveHome(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	if !settings.StorageMoveHomeTime.IsZero() {
+		t.Fatalf("by default a hosted store can be brought home since %v", settings.StorageMoveHomeTime)
+	}
+	suspendedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	one := 1
+	for days := range 800 {
+		now := suspendedAt.Add(time.Duration(days) * testStorageDay)
+		warnedAt := suspendedAt.Add(29 * testStorageDay)
+		for _, suspended := range []*model.ComputeStorageSuspended{
+			testStorageSuspended(suspendedAt, nil, nil),
+			testStorageSuspended(suspendedAt, &one, &warnedAt),
+		} {
+			if day := ComputeStorageDeleteTime(settings, suspended, now); !day.IsZero() {
+				t.Fatalf("day %d: a deletion on %v", days, day)
+			}
+			if ComputeStorageDeleteDue(settings, suspended, now) {
+				t.Fatalf("day %d: a deletion is due", days)
+			}
+			if lead, due := computeStorageDueLead(settings, suspended, now); due {
+				t.Fatalf("day %d: the %d-day warning is owed", days, lead)
+			}
+		}
+	}
+	result, err := computeStorageSuspendWarnRun(context.Background(), settings, []*ComputeStorageSample{{NetworkId: testOpKeyId(0x40), StoredByteCount: 1}},
+		suspendedAt.Add(60*testStorageDay), func([]operator.Id) ([]*model.ComputeStorageSuspended, error) {
+			return []*model.ComputeStorageSuspended{testStorageSuspended(suspendedAt, nil, nil)}, nil
+		}, func(*ComputeStorageSample) (*ComputeStorageWarning, error) {
+			t.Error("a store that stays was warned of")
+			return nil, nil
+		})
+	if err != nil || result.SuspendedCount != 1 || result.WarnedCount != 0 {
+		t.Errorf("result %+v, %v", result, err)
+	}
+}
+
+// A suspension from before the move home was there has its whole 30 days and all three warnings from that day on, and a
+// warning sent before it counts for nothing.
+func TestComputeStorageDaysBeginOnceItCanMoveHome(t *testing.T) {
+	suspendedAt := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	settings := model.DefaultComputeLedgerSettings()
+	settings.StorageMoveHomeTime = suspendedAt.Add(200 * testStorageDay)
+	day := settings.StorageMoveHomeTime.Add(30 * testStorageDay)
+	one := 1
+	early := suspendedAt.Add(29 * testStorageDay)
+	suspended := testStorageSuspended(suspendedAt, &one, &early)
+	if got := ComputeStorageDeleteTime(settings, suspended, settings.StorageMoveHomeTime); !got.Equal(day) {
+		t.Errorf("the day is %v, want %v", got, day)
+	}
+	sent := []int{}
+	for now := settings.StorageMoveHomeTime; now.Before(day); now = now.Add(time.Hour) {
+		if ComputeStorageDeleteDue(settings, suspended, now) {
+			t.Fatalf("due at %v, %v before its day", now, day.Sub(now))
+		}
+		if lead, due := computeStorageDueLead(settings, suspended, now); due {
+			sent = append(sent, lead)
+			suspended = testStorageSuspended(suspendedAt, &lead, &now)
+		}
+	}
+	if !slices.Equal(sent, []int{14, 7, 1}) {
+		t.Errorf("warnings sent at %v days", sent)
+	}
+	if !ComputeStorageDeleteDue(settings, suspended, day) {
+		t.Error("not due on its day")
 	}
 }

@@ -40,8 +40,6 @@ import (
 )
 
 var (
-	// The google and microsoft forms, which MAILCAL-M13-12 builds on connections (§25.13).
-	ErrCalendarLinkFormUnbuilt = errors.New("calendar: google and microsoft links come with connections, which are not built yet")
 	// A save whose check still waits on the person: a private name's key to pin, or a collection to pick.
 	ErrCalendarLinkCheckIncomplete = errors.New("calendar: the link's check waits on the person: pin its key or pick its calendar")
 )
@@ -273,9 +271,12 @@ func (self *CalendarLinkSaves) check(ctx context.Context, args *CalendarLinkChec
 	if egress == "" {
 		egress = AclComputeEgressAuto
 	}
-	if err := transport.Admit(nil); err != nil {
+	device, err := transport.Admit(ctx, nil)
+	if err != nil {
 		return nil, err
 	}
+	defer device.end()
+	ctx = device.context(ctx)
 	var pin []byte
 	if args.Pin != "" {
 		if !calendarLinkPinValid(args.Pin) {
@@ -447,7 +448,10 @@ func calendarLinkCheckIcs(ctx context.Context, transport *CalendarTransport, arg
 	if !ok {
 		return nil, fmt.Errorf("%w: an ics address that does not read", ErrCalendarLinkInvalid)
 	}
-	private := egressHolder.overlay != nil && egressHolder.overlay.PrivateName(name)
+	private, err := transport.typedPrivateName(ctx, egressHolder, name)
+	if err != nil {
+		return nil, err
+	}
 	plainHttp := strings.EqualFold(raw.Scheme, calendarLinkHttpScheme)
 	check := &CalendarLinkCheck{
 		Label:     args.Label,
@@ -463,7 +467,11 @@ func calendarLinkCheckIcs(ctx context.Context, transport *CalendarTransport, arg
 	case plainHttp && !private:
 		return nil, calendarRefusal(CalendarCodeAddressRefused, errCalendarDiscoveryAddress)
 	case plainHttp:
-		if _, sidecar, err := egressHolder.overlay.Resolve(ctx, name); err != nil || !sidecar {
+		_, sidecar, err := egressHolder.overlay.Resolve(ctx, name)
+		if err != nil {
+			return nil, calendarRefusal(CalendarCodeUnreachable, err)
+		}
+		if !sidecar {
 			return nil, calendarRefusal(CalendarCodeAddressRefused, errCalendarDiscoveryAddress)
 		}
 	case private:
@@ -605,6 +613,7 @@ func (self *CalendarLinkSaves) Save(ctx context.Context, args *CalendarLinkCheck
 // The methods.
 const (
 	DaemonMethodCalendarLinkLs      = "calendar.link.ls"
+	DaemonMethodCalendarLinkMember  = "calendar.link.member"
 	DaemonMethodCalendarLinkCheck   = "calendar.link.check"
 	DaemonMethodCalendarLinkSet     = "calendar.link.set"
 	DaemonMethodCalendarLinkRm      = "calendar.link.rm"
@@ -621,7 +630,6 @@ const (
 	DaemonCalendarCodeNotFound     = "not_found"
 	DaemonCalendarCodeRefused      = "refused"
 	DaemonCalendarCodeInvalid      = "invalid"
-	DaemonCalendarCodeUnbuilt      = "unbuilt"
 	DaemonCalendarCodeIncomplete   = "incomplete"
 	DaemonCalendarCodeNoConnection = "no_connection"
 )
@@ -629,6 +637,12 @@ const (
 // The params every link method takes.
 type DaemonCalendarParams struct {
 	Network string `json:"network,omitempty"`
+}
+
+// calendar.link.member's params: the member the app expects.
+type DaemonCalendarMemberParams struct {
+	Network  string `json:"network,omitempty"`
+	MemberId Id     `json:"member_id"`
 }
 
 // calendar.link.check's and calendar.link.set's params: the link as CalendarLinkCheckArgs takes it, its secret beside.
@@ -699,8 +713,6 @@ func CalendarLinkRefusalCode(err error) string {
 		return DaemonCalendarCodeRefused
 	case errors.Is(err, ErrCalendarLinkInvalid):
 		return DaemonCalendarCodeInvalid
-	case errors.Is(err, ErrCalendarLinkFormUnbuilt):
-		return DaemonCalendarCodeUnbuilt
 	case errors.Is(err, ErrCalendarLinkCheckIncomplete):
 		return DaemonCalendarCodeIncomplete
 	case errors.Is(err, ErrCalendarLinkNoConnection):

@@ -15,15 +15,12 @@
 //     nothing runs them on T3, so the row names the convention's T3 test, which nobody has written, and reads missing.
 //
 // FS-19's grant and share cases, FS-21 and FS-106's page Worker case keep the convention. FS-106's page Worker case has
-// no builder, only KEYS-M4-01's unit-level tests on a fake of gkm's routes and on the MLS subset, which are no run of
-// the schedule, so it reads missing, and an item names what does run.
+// no builder, only KEYS-M4-01's unit-level tests on a fake of gkm's routes, which are no run of the schedule, so it
+// reads missing, and an item names what does run.
 //
 // A named clause test is one fixed schedule: it runs under no explorer seed, no lost answer and no twin but what its
 // owner wrote, so an item beside the rules item says which rows pass on clause tests alone, and reads missing until
 // their builders are registered (QD-1084's clause registry).
-//
-// MLS is Later (owner decision 610; QD-1040): FS-97's leaf legs left the gates, and FS-106's page Worker case is MLS
-// through and through, so an item reads both open until KEYS reworks them onto deliveries.
 //
 // Not yet due, never passed: FS-38's shares case, FS-97's Team cases, FS-19's team and invite cases and FS-21 on a Team
 // default document are M6's, and catalog.yml holds them at M6-out, so M4's report shows none of them as a row; an item
@@ -72,9 +69,9 @@ var gateFs37T3Names = []string{
 
 // FS-97's personal-network clauses on T2, as TEAM-M4-01's fs97_test.go runs them.
 var gateFs97T2Names = []string{
-	"TestFs97WeeklyReEnrollmentForAYearStopsGrowingAfterThirteenWeeks", "TestFs97AWorkerBackByAResyncOrAReAddIsNeverRevoked",
-	"TestFs97AWorkerNoGroupOfTheDeviceSeatedIsNeverRevoked", "TestFs97AKillBetweenTheRevocationsAndTheAdmissionLandsEachOnce",
-	"TestFs97AWorkerThatResyncsBeforeThePostOrDuringARetryIsNotRevoked",
+	"TestFs97WeeklyReEnrollmentForAYearStopsGrowingAfterThirteenWeeks", "TestFs97AWorkerThatRunsAgainIsNeverRevoked",
+	"TestFs97AWorkerWithoutAKnownLastUseIsNeverRevoked", "TestFs97AKillBetweenTheRevocationsAndTheAdmissionLandsEachOnce",
+	"TestFs97AWorkerThatRunsBeforeThePostOrDuringARetryIsNotRevoked",
 }
 
 // The cases of M4 that pass on their owners' clause tests alone, with no registered builder: see the file header.
@@ -245,14 +242,10 @@ func gateM4OutItems(catalog *Catalog) []*GateItem {
 			External: "hardware and people: the Playwright run on Chromium, Firefox and WebKit, which this build ran on Chromium alone with re-enrollment after eviction, no network by_jwt and a vault record opening in the page Worker left fixme until the Worker enrolls and reads; Safari's real 7-day cap and storage pressure",
 		},
 		&GateItem{
-			Item: "FS-106's page Worker case and FS-97's leaf legs below their rows (KEYS-M4-01): the Worker's upkeep and the stale-leaf view at unit level on a fake of gkm's routes, and the Worker's leaf on the MLS subset; these are no run of FS-106's schedule on gkmservice, so its row above reads missing whatever they show",
+			Item: "the page Worker's last use below FS-97's and FS-106's rows (KEYS-M4-01): when a browser last ran, by the age of the ReaderKey it signs, at unit level on a fake of gkm's routes; it is no run of either schedule on gkmservice, so their rows above read missing whatever it shows",
 			Tests: []*GateTest{
-				{Repo: "sidecar", Package: "./sidecartest", Names: []string{"TestAPageWorkersLeafOnTheRealSubset", "TestAPageWorkersEngineYieldsInsideAnMlsOperation"}},
+				{Repo: "sidecar", Package: ".", Names: []string{"TestABrowserIsStaleOnceItSignedNoKeyFor90Days", "TestNoNetworkCallsABrowserThatRunsClosed", "TestABrowserIsNotStaleWithoutProof"}},
 			},
-		},
-		&GateItem{
-			Item:     "the MLS legs of FS-97 and of FS-106's page Worker case left the gates with MLS (owner decision 610; QD-1040): §10.9's stale Removes, KF5's resync and KF2's re-add, path-only and external commits, GroupInfo, KeyPackages, epochs and acks; until KEYS reworks both rows onto deliveries their drafted clauses still run, so a pass there counts only what v0's wraps keep",
-			External: "people: the review phase's rework of FS-97 and FS-106's page Worker case onto deliveries, and design-records' fold of owner decision 610 into §22.8's two rows",
 		},
 		&GateItem{
 			Item: "suspension within one epoch (§23.4's M4 exit; §8.6, D-ACL-8; ACL-M4-04): the contract gate holds a suspension within its head's interval, a suspend swaps the policy before its other effects, and a suspended device's keys and delegations drop until the unsuspend",

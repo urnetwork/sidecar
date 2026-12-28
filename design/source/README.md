@@ -11,7 +11,7 @@
 | Path | What it is |
 |---|---|
 | `sections/01-CTX.md` … `sections/23-PHASE.md` | DESIGN.md §1-§23, one file per section. The build copies them verbatim, adding only links. |
-| `owner/DECISIONS.md` | The owner's record, entries 1–821 and 901–934 (822–900 reserved). Each entry gives the question, the answer, what it costs and the options not taken. "Owner decision N" in DESIGN.md cites entry N. The file ends with owner instructions that carry no number. |
+| `owner/DECISIONS.md` | The owner's record, entries 1–822, 901–1102 and 1120–1456, and from there those that `asm/numbers10.py` names (the numbers between have no entry). Each entry gives the question, the answer, what it costs and the options not taken. "Owner decision N" in DESIGN.md cites entry N. The file ends with owner instructions that carry no number. |
 | `owner/APPLY.md` | The rules for applying the owner's decisions: precedence (§1), supersession, where two decisions disagree (§2), notation (§3), editing rules (§4), and the follow-up decisions 112-136 with the sections each binds (§6-§8). |
 | `CONVENTIONS.md` | The writing conventions every section follows: the owner directive (§0), the owner rules (§1), the section template (§2) and the X registry (§7), which DESIGN.md's X1-X20 table replaced. |
 | `OUTLINE.md` | The original outline: section codes, scope boundaries, and the word budgets that G0's density rule replaced on 2026-11-04. |
@@ -24,6 +24,7 @@
 ```sh
 design/source/build.sh                    # rebuild DESIGN.md and DESIGN-DEFER.md at the repo root, then validate them
 design/source/build.sh /tmp/d/DESIGN.md   # build elsewhere, DESIGN-DEFER.md beside it, without touching either
+design/source/build.sh --check            # change nothing, and fail where the two at the repo root aren't what these sources make
 ```
 
 It needs only `python3`; it was built and checked with Python 3.13. The steps, all run from `asm/`:
@@ -52,7 +53,7 @@ The data files are layered. Each `data_*N.py` loads its predecessor with `runpy`
 
 1. Add entry N to `owner/DECISIONS.md`: the question, the answer, its cost, the options not taken, and what raised it.
 2. In `asm/data_front10.py`, insert in numeric order `(N, "<what it settles>", "<one line>")` to `INDEX`, add `DATES[N]`, and update the index assertion to include the new number. Update `STATUS` and `DECISIONS_INTRO` where they name a range. `@@OD:k@@` writes a link to decision k.
-3. Update `MAXD` in `asm/assemble10.py` and `asm/cites10.py` when the maximum grows. The build's folds start at 901. Numbers 822–900 stay in `RESERVED` in those scripts and `asm/validate10.py` until their owner entries land.
+3. Update `MAXD` in `asm/assemble10.py` and `asm/cites10.py` when the maximum grows. The build's folds start at 901. Numbers 822–900 stay in `RESERVED` in those scripts and `asm/validate10.py` until their owner entries land. Numbers 1102–1119 are there too: 1102 is the desktop apps' saved passwords, whose entry is on its own branch, and 1110–1119 were kept for the third pass, which took none of them, its statements being CO-180 to CO-183, CO-187 and CO-188 in DESIGN-COMPUTE.md. Whoever merges an entry takes its number out of `RESERVED` and out of `asm/test_cites.py`'s gap.
 4. In `asm/validate10.py`, update the `owner_record` and `decision_rows` range checks when the maximum grows, and add N's date to `LATE_DATES`, which `dates_ok` reads from 198 on, since the build's answers are numbered as they are folded and a later number can carry an earlier day (2026-11-06's bulk acceptance). A day no earlier entry has also needs `decision_rows`' date pattern, as 2026-11-10 was added for decision 198.
 5. In the sections, mark the question "**Decided by owner YYYY-MM-DD (owner decision N):**", or "**Amended by owner …**" for a change to an earlier answer; `assemble10.py`'s `DECIDED` and `AMENDED` patterns read the date from that mark for Appendix B's status cell. Cite "owner decision N" in every section that implements it: the validator fails any decision that no section cites. That is D-ARCH-4's assembly check, which G0 requires (§23.8).
 6. If the question's status cell changes, update it in `asm/v10/qstatus_final.json`.
@@ -2086,7 +2087,7 @@ Track design-merge-814 merged the owner's design commits of 2026-12-01 and 2026-
 
 - **The numbers (the owner's answer QD-1545, as amended).** The owner's decisions keep 814 to 820. The eighteenth and nineteenth folds' 814 to 847 are 821 to 854, seven up, in entries, citations, index rows, dates, notes and links; `MAXD` is 854, `validate10.py`'s two range checks take 855, `LATE_DATES` dates the owner's 814 and 815 2026-11-30 and 816 to 820 2026-12-01, and `RESERVED` holds no number.
 - **recurd.dev.** Owner decision 820, https://ur.io/app, supersedes the build's 851, ur.io/bot: entries 15 and 851 and 851's index row say so, Q-DNS-3 carries both amendments in order, §1.4 and §19.5's W10 name the later target, and X17, the notation, the register row and APPLY.md's line are the owner's.
-- **Tiers.** Community's storage is local (816) beside the UI fold's hosted figures for Pro and Team (831): R-EVS-13, R-MAIL-12, R-OPS-3, R-QUOTA-1, §20.4's table and `pro.yml` block, Appendix F's rows and X16 give both.
+- **Tiers.** Community's storage is local (816) beside the UI fold's hosted figures for Pro and Team (831): R-EVS-13, R-MAIL-12, R-OPS-3, R-QUOTA-1, §20.4's table and `pro.yml` block, Appendix F's rows and X16 give both. CO-125 then made Pro's storage local too, unless the network has a compute plan; the text says so since 2026-12-24.
 - **The metadata list** is v80: the owner's v76 to v78, then the build's two, v76 and v77 as folded, as v79 and v80.
 - **The wire.** `IndexerSet.store` = 6 and `IndexerRow.store` = 7 are the owner's, beside the build's `enclave_id` = 7 and 8 and `time_ms` = 9 (QD-1551).
 - **Superseded options.** A fresh grep finds 352 hits, each with a reading, the union of both sides' with four this merge read; none live. `v7/words.json` and `v7/text_checks.json` are regenerated.

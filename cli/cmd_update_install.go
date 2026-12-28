@@ -1,6 +1,7 @@
 // How the ur that runs came, and who updates it (DESIGN-COMPUTE §45.5, D-UPD-1): ur update acts only where it may.
 //
 //	a source build      no release version in its build: "A development build doesn't update itself."
+//	the app's own       the ur inside the URnetwork app's package or bundle (daemon_release.go): the app's
 //	macOS, Windows      checked and named: install.sh again or the next .pkg; the next zip, winget once it ships
 //	a snap              $SNAP set, or the executable under /snap: snapd's
 //	a cloud image       /etc/ur/image, which build's image pipelines write, its first word the image's kind: an enclave's
@@ -15,7 +16,7 @@
 //
 // The finds read files and run the package tools' queries, as the person; nothing is written.
 
-package main
+package cli
 
 import (
 	"context"
@@ -29,6 +30,7 @@ import (
 // How a ur came.
 const (
 	urUpdateInstallSource   = "source"
+	urUpdateInstallApp      = "app"
 	urUpdateInstallMacos    = "macos"
 	urUpdateInstallWindows  = "windows"
 	urUpdateInstallSnap     = "snap"
@@ -90,6 +92,9 @@ func (self *urUpdater) imageKind() string {
 func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error) {
 	if self.host.version == "" {
 		return &urUpdateInstall{kind: urUpdateInstallSource, who: "A development build doesn't update itself."}, nil
+	}
+	if executable, err := self.host.executable(); err == nil && urAppShipped(self.host.goos, executable, self.settings) {
+		return &urUpdateInstall{kind: urUpdateInstallApp, who: "This ur came with the URnetwork app, whose own updates update it."}, nil
 	}
 	switch self.host.goos {
 	case "darwin":

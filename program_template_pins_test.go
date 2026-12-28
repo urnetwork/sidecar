@@ -129,8 +129,17 @@ func TestProgramTemplatePinsOffered(t *testing.T) {
 	if repository.withInstalledPins(&ProgramTemplate{}, "linux/amd64") != repository {
 		t.Fatal("a version without pins changed the release's")
 	}
-	// the shipped templates pin nothing yet: their artifacts were never fetched, so no digest is known (§41.21)
-	if found := names(releaseTemplateTools("linux/amd64")); len(found) != 0 {
+	// the enclaves' image holds each tool of its list, and there is none for another platform
+	shipped := releaseTemplateTools("linux/amd64")
+	for name, tool := range releaseTemplateInventory().tools {
+		if pin := shipped[name]; pin == nil || pin.image == nil || len(pin.needs) != len(tool.Needs) || templateToolPins(shipped)[name] != tool.Sha256 {
+			t.Errorf("%s of the image is pinned as %+v", name, pin)
+		}
+	}
+	if len(shipped) == 0 {
+		t.Error("the release pins no tool")
+	}
+	if found := names(releaseTemplateTools("linux/arm64")); len(found) != 0 {
 		t.Fatalf("the shipped release pins %q", found)
 	}
 }

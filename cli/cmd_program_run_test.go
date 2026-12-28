@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -176,12 +176,12 @@ func TestUrProgramRunInputs(t *testing.T) {
 		}
 	}
 
-	// A remote run reads the same inputs. This daemon has no verified enclave host.
+	// A remote run reads the same inputs. This daemon opens no enclave.
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
 	stdout.Reset()
 	stderr.Reset()
 	if code := cli.main(t.Context(), []string{"ur", "program", "run", id, "--enclave=build-box", "--input=goal=sales", "--input=week=2026-12-14", "--input=notes=" + notes}); code == urExitOk ||
-		!strings.Contains(stderr.String(), "not_built") {
+		!strings.Contains(stderr.String(), "Enclave build-box can't be reached now, so nothing started.") {
 		t.Fatalf("run --enclave exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 	if calls := fake.calls(); calls[len(calls)-1].Enclave != "build-box" || len(calls[len(calls)-1].Inputs) != 3 ||

@@ -131,11 +131,17 @@ func newHarnessRecordTestWorld(t *testing.T, router InferRouter, tools map[strin
 	return &harnessRecordTestWorld{harnessTestWorld: world, record: record, sessions: sessions, journal: journal, recorder: recorder}
 }
 
-// The policy link can close as a local call starts. Remote network settings
-// count every read so the test also detects an unintended preflight.
+// The policy link can close as a local call starts. The providers' signed policy, which only a remote model's
+// check asks for, counts every read so the test also detects an unintended preflight.
 type harnessTestLocalModelPolicy struct {
+	InferPolicySource
 	offline     atomic.Bool
 	remoteReads atomic.Int32
+}
+
+func (self *harnessTestLocalModelPolicy) PolicyCurrent() (*ComputePolicy, error) {
+	self.remoteReads.Add(1)
+	return self.InferPolicySource.PolicyCurrent()
 }
 
 func (self *harnessTestLocalModelPolicy) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
@@ -145,8 +151,8 @@ func (self *harnessTestLocalModelPolicy) ModelsKey(ctx context.Context) (*Harnes
 	return &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}, nil
 }
 
+// The network's rules as this device last read them, which hold for its own models too.
 func (self *harnessTestLocalModelPolicy) ComputeNetworkModels(ctx context.Context) (*ComputeNetworkModels, error) {
-	self.remoteReads.Add(1)
 	return DefaultComputeNetworkModels(), nil
 }
 
@@ -157,6 +163,8 @@ func TestHarnessLocalCallSkipsRemoteCatalogAndRecords(t *testing.T) {
 	ctx := t.Context()
 	policy := &harnessTestLocalModelPolicy{}
 	models := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+		policy.InferPolicySource = world.sources.Policy
+		world.sources.Policy = policy
 		world.sources.ModelsKey = policy
 		world.sources.ComputeBlock = policy
 	})

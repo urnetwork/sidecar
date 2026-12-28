@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -52,17 +53,29 @@ func (self *testEntryDuringSaveHeads) ReadConfigHead(ctx context.Context, config
 	return self.tip.Head, nil
 }
 
-// That Team: a team record, a bridge block, a policy document, and the person cleo with one device.
+// That Team: a team record, a bridge block, a policy document, roles of its own, and the person cleo with one device.
 func newTestEntryDuringSave(t *testing.T) *testEntryDuringSave {
 	t.Helper()
 	review := newTestNetworkDisclosureReview(t, true)
 	world := &testEntryDuringSave{testNetworkDisclosureReview: review, heads: &testEntryDuringSaveHeads{testNetworkDisclosureReviewRef: review.ref}}
-	head, err := world.ref.tip.Head.WithFile(ConfigHeadBridgeBlockPath, world.net.sign(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_BLOCK, testBridgeBlock()))
+	// the settings of the config head in force, which the world keeps for the heads that follow it
+	features := world.net.source.settings[world.ref.tip.Chain]
+	features.AuthFeatures |= uint32(AuthFeatureTeamRoles)
+	head, err := world.ref.tip.Head.WithFile(ConfigHeadServiceSettingsPath, world.net.sign(world.net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, features))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err = head.WithFile(ConfigHeadBridgeBlockPath, world.net.sign(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_BLOCK, testBridgeBlock()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	world.ref.tip.Head = head
 	world.land(func() {
+		// folded no further than the head's bridge rows are
+		foldedThrough := world.net.log.State().Base().GetFoldedThrough()
+		if verdict := world.net.fold(world.net.owner, foldedThrough, world.ref.tip.Version); !verdict.Accepted() || !world.net.log.State().AuthFeatureOn(AuthFeatureTeamRoles) {
+			t.Fatalf("the base that turns the Team's own roles on: %v", verdict.Refusal)
+		}
 		testConsentRowsRepo(world.net, world.net.owner, "the team's record", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
 		world.cleo, world.cleoLaptop = world.net.consentedMember("cleo")
 	})
@@ -81,11 +94,14 @@ func (self *testEntryDuringSave) land(sign func()) {
 	self.ref.client.position.Set(self.net.n)
 }
 
-// Lands sign's entries once, as the next head is read: the one the save plans on.
-func (self *testEntryDuringSave) landWhilePlanned(sign func()) {
+// Lands sign's entries once, as the save's plan reads the head for the planReads-th time: the head it plans on.
+func (self *testEntryDuringSave) landWhilePlanned(planReads int, sign func()) {
+	reads := 0
 	self.heads.reading = func() {
-		self.heads.reading = nil
-		self.land(sign)
+		if reads += 1; reads == planReads {
+			self.heads.reading = nil
+			self.land(sign)
+		}
 	}
 }
 
@@ -99,16 +115,29 @@ func (self *testEntryDuringSave) subjects() *AclWriterSubjects {
 	return &AclWriterSubjects{Members: map[string]Id{testEntryDuringSaveEmail: self.cleo}}
 }
 
-// The plan an Owner confirms of a role for cleo, and its save.
+// The plan an Owner confirms of a role of the Team's own, with cleo in it and what it reaches, and its save.
 func (self *testEntryDuringSave) role() func() error {
 	self.t.Helper()
-	change := &TeamRoleChange{Name: "builders", New: true, AddPeople: []string{testEntryDuringSaveEmail}, AddReach: []*AclTeamRoleReach{{To: []string{"autogroup:member"}, Ports: []string{"tcp:22"}}}}
-	plan, err := self.core.PlanTeamRole(self.t.Context(), change, self.subjects())
+	const group = "group:builders"
+	editing := &AclPolicyEditing{
+		Edits: []*AclPolicyEdit{
+			{Act: AclPolicyEditRoleAdd, Role: &AclOwnRole{Id: NewId(), Name: "builders", Group: group}},
+			{Act: AclPolicyEditPersonAdd, Group: group, Email: testEntryDuringSaveEmail},
+			{Act: AclPolicyEditRuleAdd, Kind: TeamAccessRuleGrant, Rule: &AclPolicyRuleFields{
+				Src: []string{group}, Dst: []string{"autogroup:member"}, Allow: []string{"dial"}, Ports: []string{"tcp:22"},
+			}},
+		},
+		Members: self.subjects().Members,
+	}
+	plan, err := self.core.PlanAclPolicyEdits(self.t.Context(), editing)
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	if plan.Digest == "" || len(plan.People) != 1 || plan.People[0].MemberId != self.cleo {
+		self.t.Fatalf("the plan of a role is %+v", plan)
+	}
 	return func() error {
-		_, err := self.core.SaveTeamRole(self.t.Context(), change, plan.Digest, SidecarActConfirmed, self.subjects())
+		_, err := self.core.SaveAclPolicyEdits(self.t.Context(), editing, plan.Digest, SidecarActConfirmed)
 		return err
 	}
 }
@@ -123,6 +152,16 @@ func (self *testEntryDuringSave) policy() func() error {
 	}
 	return func() error {
 		_, err := self.core.SaveAclPolicyWithSubjects(self.t.Context(), source, plan.Digest, SidecarActConfirmed, self.subjects())
+		return err
+	}
+}
+
+// The save of a public name's sign-in routes, which an Owner makes with no plan to confirm.
+func (self *testEntryDuringSave) routes() func() error {
+	return func() error {
+		_, err := self.core.SaveTlsBlock(self.t.Context(), func(source []byte) ([]byte, error) {
+			return SetTlsEndpointRoutes(source, "tls/443/blog", []AclTlsRoute{{Prefix: "/", Mode: AclTlsRouteModeRequired}})
+		}, SidecarActConfirmed)
 		return err
 	}
 }
@@ -145,21 +184,25 @@ func (self *testEntryDuringSave) requireNothingSaved(name string) {
 	}
 }
 
-// The saves whose plan a person confirms by its digest.
-var testEntryDuringSaveConfirmed = map[string]func(world *testEntryDuringSave) func() error{
-	"a role":   (*testEntryDuringSave).role,
-	"a policy": (*testEntryDuringSave).policy,
+// The saves whose plan a person confirms by its digest, and how often such a plan reads the head. An edit's plan reads it
+// once for the document it edits and once for the save it plans.
+var testEntryDuringSaveConfirmed = map[string]struct {
+	confirm   func(world *testEntryDuringSave) func() error
+	planReads int
+}{
+	"a role":   {confirm: (*testEntryDuringSave).role, planReads: 2},
+	"a policy": {confirm: (*testEntryDuringSave).policy, planReads: 1},
 }
 
 // Another person's device joins between the plan a save makes of what the Owner confirmed and the save's base
 // (TestE2eUserTeam3OwnRole: ur admin roles add was refused and told her to run a preview again, though nothing she had
 // looked at changed). The save goes through, once.
 func TestAConfirmedSaveIsMadeOverAnEntryThatLandsMeanwhile(t *testing.T) {
-	for name, confirm := range testEntryDuringSaveConfirmed {
+	for name, c := range testEntryDuringSaveConfirmed {
 		world := newTestEntryDuringSave(t)
-		save := confirm(world)
+		save := c.confirm(world)
 		version, before := world.ref.tip.Version, world.net.n
-		world.landWhilePlanned(world.someoneJoins)
+		world.landWhilePlanned(c.planReads, world.someoneJoins)
 		if err := save(); err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -175,10 +218,10 @@ func TestAConfirmedSaveIsMadeOverAnEntryThatLandsMeanwhile(t *testing.T) {
 // A device of the person the save names joins meanwhile, which the Owner was not shown: she is asked to look again, and
 // nothing is saved.
 func TestAConfirmedSaveIsRefusedWhereAnEntryChangesWhatItShowed(t *testing.T) {
-	for name, confirm := range testEntryDuringSaveConfirmed {
+	for name, c := range testEntryDuringSaveConfirmed {
 		world := newTestEntryDuringSave(t)
-		save := confirm(world)
-		world.landWhilePlanned(func() { world.net.admitDevice(world.cleoLaptop, world.net.device("cleo's phone", world.cleo), 0) })
+		save := c.confirm(world)
+		world.landWhilePlanned(c.planReads, func() { world.net.admitDevice(world.cleoLaptop, world.net.device("cleo's phone", world.cleo), 0) })
 		if err := save(); !errors.Is(err, ErrAclSaveUnconfirmed) {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -188,21 +231,60 @@ func TestAConfirmedSaveIsRefusedWhereAnEntryChangesWhatItShowed(t *testing.T) {
 
 // A log that takes an entry during each of a save's plans ends the save at PublishAttemptCount of them, with nothing saved.
 func TestAConfirmedSaveEndsWhereEveryPlanIsOvertaken(t *testing.T) {
-	for name, confirm := range testEntryDuringSaveConfirmed {
+	for name, c := range testEntryDuringSaveConfirmed {
 		world := newTestEntryDuringSave(t)
-		save := confirm(world)
+		save := c.confirm(world)
 		world.ref.client.confirmedAclWriter.settings.PublishAttemptCount = 3
 		reads := 0
 		world.heads.reading = func() {
 			// a plan reads the head, then its publish does, which finds the plan overtaken
-			if reads += 1; reads%2 == 1 {
+			if reads += 1; reads%(c.planReads+1) == c.planReads {
 				world.land(func() { world.net.consentedMember(fmt.Sprintf("person %d who joins meanwhile", reads)) })
 			}
 		}
-		if err := save(); !errors.Is(err, ErrAclSaveStale) || reads != 2*3 {
+		if err := save(); !errors.Is(err, ErrAclSaveStale) || reads != (c.planReads+1)*3 {
 			t.Fatalf("%s: %v after %d reads of the head", name, err, reads)
 		}
 		world.requireNothingSaved(name)
+	}
+}
+
+// In a browser the person answers with their presence key before the save. An entry that reaches the log while the save is
+// planned again after that answer has it planned once more, and they aren't asked a second time.
+func TestAConfirmedSaveInABrowserAsksOnceOverAnEntryThatLandsMeanwhile(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		confirm   func(world *testEntryDuringSave) func() error
+		planReads int
+	}{
+		{name: "a role", confirm: (*testEntryDuringSave).role, planReads: 2},
+		{name: "a policy", confirm: (*testEntryDuringSave).policy, planReads: 1},
+		{name: "an endpoint's sign-in routes", confirm: (*testEntryDuringSave).routes, planReads: 1},
+	} {
+		world := newTestEntryDuringSave(t)
+		key := newTestPresenceKey(t, "the Owner's answers", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
+		var dora Id
+		var doraLaptop testConfigDevice
+		world.land(func() {
+			dora, doraLaptop = world.net.consentedMember("dora")
+			if verdict := world.net.registerPresenceKey(world.net.owner, key); !verdict.Accepted() {
+				t.Fatal(verdict.Refusal)
+			}
+		})
+		saver := &testHarnessSaver{t: t, key: key}
+		saver.on(world.core)
+		save := c.confirm(world)
+		version, before := world.ref.tip.Version, world.net.n
+		// the plan the person is asked about, then the one after their answer. Somebody else lets a device of theirs in
+		world.landWhilePlanned(2*c.planReads, func() { world.net.admitDevice(doraLaptop, world.net.device("dora's phone", dora), 0) })
+		if err := save(); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		world.requireSavedOnce(c.name, version)
+		if world.net.n != before+2 || !slices.Equal(saver.asked, []HarnessSave{HarnessSaveAccessRules}) {
+			t.Errorf("%s: asked for %v, the log went from %d to %d", c.name, saver.asked, before, world.net.n)
+		}
 	}
 }
 
@@ -218,7 +300,7 @@ func TestAPersonsChangeIsSavedOverAnEntryThatLandsMeanwhile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const disclosureId, endpoint, provider = "inference:local", "tls/443/blog", "engy"
+	const disclosureId, provider = "inference:local", "engy"
 	for name, prepare := range map[string]func(world *testEntryDuringSave) (save func(ctx context.Context) error){
 		"a listener's rule": func(world *testEntryDuringSave) func(ctx context.Context) error {
 			base := &ListenersRuleBase{Version: world.ref.tip.Version, Chain: world.ref.tip.Chain}
@@ -227,12 +309,8 @@ func TestAPersonsChangeIsSavedOverAnEntryThatLandsMeanwhile(t *testing.T) {
 			}
 		},
 		"an endpoint's sign-in routes": func(world *testEntryDuringSave) func(ctx context.Context) error {
-			return func(ctx context.Context) error {
-				_, err := world.core.SaveTlsBlock(ctx, func(source []byte) ([]byte, error) {
-					return SetTlsEndpointRoutes(source, endpoint, []AclTlsRoute{{Prefix: "/", Mode: AclTlsRouteModeRequired}})
-				}, SidecarActConfirmed)
-				return err
-			}
+			save := world.routes()
+			return func(context.Context) error { return save() }
 		},
 		"the network's acknowledgment": func(world *testEntryDuringSave) func(ctx context.Context) error {
 			_, shown := world.open(disclosureId, "en")
@@ -267,7 +345,7 @@ func TestAPersonsChangeIsSavedOverAnEntryThatLandsMeanwhile(t *testing.T) {
 		world := newTestEntryDuringSave(t)
 		save := prepare(world)
 		version, before := world.ref.tip.Version, world.net.n
-		world.landWhilePlanned(world.someoneJoins)
+		world.landWhilePlanned(1, world.someoneJoins)
 		if err := save(t.Context()); err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue

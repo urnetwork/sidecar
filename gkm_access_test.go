@@ -1,9 +1,9 @@
 //go:build !sidecar_http
 
 // Key access on the fake gkm (KEYS-M2-22, §22.5's ladder walk, DESIGN-DETAILS 6.6's key-access rows): the ladder
-// walked from a first wrap and from a leaf's own generation, a wrong parent refused, a removed reader opening
+// walked from a first wrap and from the generation a device holds, a wrong parent refused, a removed reader opening
 // nothing of the next generation, EnsureWritable's steps in order with its refusals, the witness stop holding no
-// Remove or rotation, and a shred's ForgetRepo.
+// rotation, and a shred's ForgetRepo.
 
 package sidecar_test
 
@@ -11,9 +11,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"net/http"
+	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -33,8 +34,8 @@ func (self *gkmFlowWorld) admitAgent(label string, write bool) *gkmFlowDevice {
 
 // TestKeyAccessWalksTheLadderFromAnyHeldGeneration: an agent that holds nothing takes its first wrap of the newest
 // generation and walks the ladder down to generation 1 through the GenRotates gkm serves; every generation then
-// answers from the keychain with RK_1, so `ref` derives; a leaf that holds only generation 1 reaches the newer ones
-// by their leaf_wraps; a generation gkm does not hold is refused, never defaulted.
+// answers from the keychain with RK_1, so `ref` derives; a device that holds only generation 1 reaches the newer ones
+// by their deliveries; a generation gkm does not hold is refused, never defaulted.
 func TestKeyAccessWalksTheLadderFromAnyHeldGeneration(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	agent := world.admitAgent("agent", false)
@@ -74,7 +75,7 @@ func TestKeyAccessWalksTheLadderFromAnyHeldGeneration(t *testing.T) {
 	if current, err := agent.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || current.Generation() != 4 || world.store.callCount("Generations") != calls {
 		t.Errorf("CurrentRepoKey from the keychain: %v", err)
 	}
-	if _, _, pinned, err := agent.client.TestPins(world.repoId); err != nil || pinned != 4 {
+	if _, pinned, err := agent.client.TestPins(world.repoId); err != nil || pinned != 4 {
 		t.Errorf("the agent's generation pin: %d %v", pinned, err)
 	}
 	for _, generation := range []uint64{0, 5} {
@@ -82,13 +83,13 @@ func TestKeyAccessWalksTheLadderFromAnyHeldGeneration(t *testing.T) {
 			t.Errorf("generation %d, which gkm does not hold: %v", generation, err)
 		}
 	}
-	// a leaf that holds generation 1 alone reaches generation 3 by the generations' leaf_wraps
+	// a device that holds generation 1 alone reaches generation 3 by the rotations' deliveries
 	b := world.flows[world.b]
 	if held, err := b.client.RepoKey(world.ctx, world.repoId, 3); err != nil || held.Generation() != 3 {
-		t.Fatalf("a leaf's generation 3: %v", err)
+		t.Fatalf("a device's generation 3: %v", err)
 	}
 	if current, err := b.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || current.Generation() != 4 {
-		t.Errorf("a leaf's newest key after its refresh: %v", err)
+		t.Errorf("a device's newest key after its refresh: %v", err)
 	}
 	for _, device := range []*gkmFlowDevice{agent, b} {
 		if len(device.alarms) != 0 {
@@ -271,8 +272,8 @@ func TestKeyAccessRefusesAParentThatIsNotItsChilds(t *testing.T) {
 	}
 }
 
-// A removed reader opens nothing of the next generation: it adopts its own Remove, keeps what it held, judges gen/2
-// as any member does, and finds neither a leaf_wrap of an epoch it holds nor a delivery to its key.
+// A removed reader opens nothing of the next generation: it keeps what it held, judges gen/2 as any member does, and
+// finds no delivery to its key, while every device that still reads has one.
 func TestARemovedReaderOpensNothingOfTheNextGeneration(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.flows[world.a]
@@ -285,17 +286,14 @@ func TestARemovedReaderOpensNothingOfTheNextGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if key.Generation() != 2 || key.Cause() != sidecar.GkmCauseRemove {
-		t.Fatalf("the generation after the Remove: %d, cause %d", key.Generation(), key.Cause())
+		t.Fatalf("the generation after the removal: %d, cause %d", key.Generation(), key.Cause())
 	}
-	// a writer leaf an epoch behind takes the Remove, then the generation by its leaf_wrap, in one call
+	// a writer behind the rotation takes it by its delivery in one call
 	if behind, err := world.flows[world.b].client.EnsureWritable(world.ctx, world.repoId); err != nil || behind.Generation() != 2 {
-		t.Fatalf("a writer leaf behind the Remove and the rotation: %v", err)
+		t.Fatalf("a writer behind the rotation: %v", err)
 	}
 	if err := x.client.SyncRepo(world.ctx, world.repoId); err != nil {
-		t.Fatalf("the removed leaf's sync: %v", err)
-	}
-	if world.engineGroup(world.x) != nil {
-		t.Errorf("the removed leaf still holds a leaf")
+		t.Fatalf("the removed device's sync: %v", err)
 	}
 	if _, err := x.client.RepoKey(world.ctx, world.repoId, 2); !errors.Is(err, sidecar.ErrGkmKeyMissing) {
 		t.Errorf("the removed reader's generation 2: %v", err)
@@ -306,20 +304,20 @@ func TestARemovedReaderOpensNothingOfTheNextGeneration(t *testing.T) {
 	if current, err := x.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || current.Generation() != 1 {
 		t.Errorf("what it held before its removal: %v", err)
 	}
-	if recipients := world.deliveryRecipients(2); len(recipients) != 0 {
+	want := map[string]sidecar.GkmDeliveryKind{"s:b": sidecar.GkmDeliveryStaged, "s:c": sidecar.GkmDeliveryStaged, "s:p": sidecar.GkmDeliveryStaged}
+	if recipients := world.deliveryRecipients(2); !maps.Equal(recipients, want) {
 		t.Errorf("deliveries of generation 2: %v", recipients)
 	}
 }
 
-// TestEnsureWritableCommitsThenRotatesThenRefuses: the steps in order on a fake clock. A writer leaf commits the
-// pending Remove and Add in one commit, then rotates with cause REMOVE; 30 days on it rotates with cause SCHEDULE;
-// while gkm refuses its claim it refuses to answer a key any non-reader holds, with no gate of evs's in the way; a
-// reader and a read_only device are no writers.
-func TestEnsureWritableCommitsThenRotatesThenRefuses(t *testing.T) {
+// EnsureWritable's steps in order on a fake clock. A writer rotates once with cause REMOVE for a removal, its new
+// reader among the recipients; 30 days on it rotates with cause SCHEDULE; while gkm refuses its claim it refuses to
+// answer a key any non-reader holds, with no gate of evs's in the way; a reader and a read_only device are no writers.
+func TestEnsureWritableRotatesThenRefuses(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.flows[world.a]
 	world.revoke(world.x)
-	d := world.admitReader("d", 1)
+	d := world.admitReader("d")
 	second := world.stateFor()
 
 	key, err := a.client.EnsureWritable(world.ctx, world.repoId)
@@ -328,18 +326,16 @@ func TestEnsureWritableCommitsThenRotatesThenRefuses(t *testing.T) {
 	}
 	gen2 := world.storedGeneration(second, 2)
 	if key.Generation() != 2 || !bytes.Equal(key.Commitment(), gen2.Rotate.GetCommitment()) || key.Cause() != sidecar.GkmCauseRemove {
-		t.Fatalf("the key after a Remove: generation %d, cause %d", key.Generation(), key.Cause())
+		t.Fatalf("the key after a removal: generation %d, cause %d", key.Generation(), key.Cause())
 	}
-	if world.store.callCount("CommitEpoch") != 1 || world.store.callCount("ClaimGeneration") != 1 {
-		t.Errorf("%d commits and %d claims for one Remove with its Add", world.store.callCount("CommitEpoch"), world.store.callCount("ClaimGeneration"))
+	if world.store.callCount("ClaimGeneration") != 1 {
+		t.Errorf("%d claims for one removal", world.store.callCount("ClaimGeneration"))
 	}
-	firstCommit, _ := world.store.callSpan("CommitEpoch")
-	firstClaim, _ := world.store.callSpan("ClaimGeneration")
-	if firstClaim < firstCommit {
-		t.Errorf("the rotation was claimed before the pending changes were committed")
+	want := map[string]sidecar.GkmDeliveryKind{
+		"s:b": sidecar.GkmDeliveryStaged, "s:c": sidecar.GkmDeliveryStaged, "s:d": sidecar.GkmDeliveryStaged, "s:p": sidecar.GkmDeliveryStaged,
 	}
-	if labels := world.rosterLabels(world.engineGroup(world.a)); strings.Join(labels, "") != "abcdp" {
-		t.Errorf("the tree after the commit: %v", labels)
+	if recipients := world.deliveryRecipients(2); !maps.Equal(recipients, want) {
+		t.Errorf("deliveries of generation 2: %v", recipients)
 	}
 	// nothing more is due: the same generation, and nothing written
 	if again, err := a.client.EnsureWritable(world.ctx, world.repoId); err != nil || again.Generation() != 2 || world.store.callCount("ClaimGeneration") != 1 {
@@ -382,49 +378,88 @@ func TestEnsureWritableCommitsThenRotatesThenRefuses(t *testing.T) {
 	}
 }
 
+// The config repo's heads are its writers' alone, and every member's device files statements, whose sealed bodies go
+// under its generation: EnsureSealable gives a device that writes no head the key, rotated past whoever was removed, and
+// gives none to a read_only or a removed device, nor in any other repo.
+func TestAMembersDeviceSealsItsStatementsInTheConfigAndWritesNoHead(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	// it reads the config and writes none of it
+	c := world.flows[world.c]
+	if _, err := c.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a config head by a device that writes none: %v", err)
+	}
+	if key, err := c.client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+		t.Fatalf("a statement of the same device: %v", err)
+	}
+	if key, err := world.flows[world.a].client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+		t.Errorf("a statement of a config writer: %v", err)
+	}
+	if _, err := world.flows[world.p].client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Errorf("a statement of a read_only device: %v", err)
+	}
+
+	// what the removed device holds is never what the next statement goes under
+	world.revoke(world.x)
+	world.stateFor()
+	if key, err := c.client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 2 || key.Cause() != sidecar.GkmCauseRemove {
+		t.Fatalf("a statement after a removal: %v", err)
+	}
+	if _, err := world.flows[world.x].client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Errorf("a statement of the removed device: %v", err)
+	}
+
+	general := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	if _, err := general.flows[general.c].client.EnsureSealable(general.ctx, general.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Errorf("a reader of another repo: %v", err)
+	}
+}
+
 // An agents' enclave reads the config and writes none of its heads, and its own address still seals to the newest
-// generation (owner decision 737). It commits and rotates nothing, so past a shrink it waits for a writer's rotation.
-func TestEnsureWritableSealsAnEnclavesOwnConfigStatements(t *testing.T) {
+// generation (owner decision 737). It rotates nothing, so past a shrink it waits for a writer's rotation.
+func TestEnsureSealableSealsAnEnclavesOwnConfigStatements(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
 	enclave := world.admitEnclaveSigner()
 	world.grant(false, enclave)
 	world.stateFor()
 	client := world.hold(enclave, world.gen1).client
-	if key, err := client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+	if key, err := client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
 		t.Fatalf("the enclave's key of the config: %v", err)
+	}
+	if _, err := client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a config head by the enclave: %v", err)
 	}
 
 	world.revoke(world.c)
 	world.stateFor()
-	if _, err := client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmWait) {
+	if _, err := client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmWait) {
 		t.Fatalf("a key a revoked device holds: %v", err)
 	}
-	if commits, claims := world.store.callCount("CommitEpoch"), world.store.callCount("ClaimGeneration"); commits != 0 || claims != 0 {
-		t.Fatalf("the enclave made %d commits and %d claims", commits, claims)
+	if claims := world.store.callCount("ClaimGeneration"); claims != 0 {
+		t.Fatalf("the enclave made %d claims", claims)
 	}
 	if _, err := world.flows[world.a].client.EnsureWritable(world.ctx, world.repoId); err != nil {
 		t.Fatal(err)
 	}
-	if key, err := client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
+	if key, err := client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
 		t.Fatalf("the enclave's key once a writer rotated: %v", err)
 	}
 
 	enclave.row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
 	world.stateFor()
-	if _, err := client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+	if _, err := client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
 		t.Fatalf("a read_only reader of the config: %v", err)
 	}
 }
 
 // EnsureWritable acts only on the newest generation: a writer behind another's rotation takes the winner by its
-// leaf_wrap and rotates nothing; an agent writer with no delivery of the newest is refused, never answered the
+// delivery and rotates nothing; an agent writer with no delivery of the newest is refused, never answered the
 // older key it holds, and asks for a late one.
 func TestEnsureWritableAnswersOnlyTheNewestGeneration(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	agent := world.admit("agent", sidecar.NewId())
 	world.grant(true, agent)
 	world.stateFor()
-	wrapped := world.hold(agent, world.gen1)
+	writer := world.hold(agent, world.gen1)
 	// its ReaderKey is not at gkm when the rotation stages its deliveries
 	delete(world.store.readerKeys, agent.id)
 	a := world.flows[world.a]
@@ -441,20 +476,20 @@ func TestEnsureWritableAnswersOnlyTheNewestGeneration(t *testing.T) {
 	if key.Generation() != 2 || world.store.newestGeneration(world.groupId) != 2 {
 		t.Errorf("a writer behind a rotation: generation %d, gkm at %d", key.Generation(), world.store.newestGeneration(world.groupId))
 	}
-	if _, err := wrapped.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmKeyMissing) {
+	if _, err := writer.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmKeyMissing) {
 		t.Fatalf("a writer with no delivery of the newest generation: %v", err)
 	}
 	if len(world.store.lateAsks) != 1 || world.store.newestGeneration(world.groupId) != 2 {
 		t.Errorf("late asks %v, gkm at generation %d", world.store.lateAsks, world.store.newestGeneration(world.groupId))
 	}
-	if current, err := wrapped.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || current.Generation() != 1 {
+	if current, err := writer.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || current.Generation() != 1 {
 		t.Errorf("reads go on with what it holds: %v", err)
 	}
 }
 
-// A write asks gkm for the generations once where nothing is due (DUE-18), a leaf's as well as a wrapped writer's: the
-// pending engine it runs goes on with what the write took. A rotation that lands after that read still counts: gkm
-// refuses the commit it outran, and the write commits again under the new generation and seals to it (QD-956).
+// A write asks gkm for the generations once where nothing is due (DUE-18), a member device's as well as an agent's: the
+// pending work it runs goes on with what the write took. A rotation that lands after that read still counts: gkm
+// refuses the claim it outran, and the write takes the new generation and seals to it.
 func TestEnsureWritableTakesTheGenerationsOnce(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	agent := world.admit("agent", sidecar.NewId())
@@ -470,32 +505,30 @@ func TestEnsureWritableTakesTheGenerationsOnce(t *testing.T) {
 		}
 	}
 
-	outran, wrapped := newGkmOutranWorld(t)
+	outran, agentFlow := newGkmRevokedWorld(t)
 	a := outran.flows[outran.a]
-	outran.store.plantHook("a", "Epochs", func() {
-		if err := wrapped.client.RunPending(outran.ctx, outran.repoId); err != nil {
-			t.Errorf("the wrapped writer's rotation: %v", err)
+	outran.store.plantHook("a", "ClaimGeneration", func() {
+		if err := agentFlow.client.RunPending(outran.ctx, outran.repoId); err != nil {
+			t.Errorf("the agent's rotation: %v", err)
 		}
-		outran.store.refuseOnce("CommitEpoch", http.StatusForbidden)
 	})
 	key, err := a.client.EnsureWritable(outran.ctx, outran.repoId)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if key.Generation() != 2 || outran.store.callCount("ClaimGeneration") != 1 {
-		t.Errorf("the write's key is of generation %d after %d claims", key.Generation(), outran.store.callCount("ClaimGeneration"))
-	}
-	if newest, _ := outran.store.newestEpoch(outran.groupId); newest != 2 || outran.epochGeneration(2) != 2 || outran.store.callCount("CommitEpoch") != 2 {
-		t.Errorf("gkm at epoch %d after %d commits", newest, outran.store.callCount("CommitEpoch"))
+	gen2 := outran.storedGeneration(outran.log.Tip(), 2)
+	if key.Generation() != 2 || gen2.SignerId != agentFlow.id || !bytes.Equal(key.Commitment(), gen2.Rotate.GetCommitment()) ||
+		outran.store.newestGeneration(outran.groupId) != 2 {
+		t.Errorf("the write's key is of generation %d, gkm at %d", key.Generation(), outran.store.newestGeneration(outran.groupId))
 	}
 	if len(a.alarms) != 0 {
 		t.Errorf("a write that was outrun alarmed: %+v", a.alarms[0])
 	}
 }
 
-// The witness stop never holds a Remove or a rotation (owner decision 129): with sealing stopped, EnsureWritable
-// still commits the Remove and claims the REMOVE generation, and only then refuses the key.
-func TestTheWitnessStopHoldsNoRemoveOrRotation(t *testing.T) {
+// The witness stop never holds a rotation (owner decision 129): with sealing stopped, EnsureWritable still claims the
+// REMOVE generation, and only then refuses the key.
+func TestTheWitnessStopHoldsNoRotation(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.flows[world.a]
 	asked := []sidecar.Id{}
@@ -509,8 +542,8 @@ func TestTheWitnessStopHoldsNoRemoveOrRotation(t *testing.T) {
 	if _, err := a.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrHeadStop) {
 		t.Fatalf("a stopped seal: %v", err)
 	}
-	if newest, _ := world.store.newestEpoch(world.groupId); newest != 2 || world.store.newestGeneration(world.groupId) != 2 {
-		t.Errorf("the stop held the Remove or the rotation: epoch %d, generation %d", newest, world.store.newestGeneration(world.groupId))
+	if gen2 := world.storedGeneration(world.log.Tip(), 2); sidecar.GkmCause(gen2.Rotate.GetCause()) != sidecar.GkmCauseRemove {
+		t.Errorf("the stop held the rotation: cause %d", gen2.Rotate.GetCause())
 	}
 	if len(asked) != 1 || asked[0] != world.groupId {
 		t.Errorf("SealAllowed asked %v", asked)
@@ -521,9 +554,64 @@ func TestTheWitnessStopHoldsNoRemoveOrRotation(t *testing.T) {
 	}
 }
 
-// §11.12's shred: ForgetRepo drops the repo's keys, GenRotates, pins and MLS state, and nothing of the repo answers
-// from the keychain after.
-func TestForgetRepoDropsEveryRecordAndTheGroupsState(t *testing.T) {
+// A device that was given no key of its person's vault yet says so while another of their devices that held it stands.
+// Where no such device is left it says that instead, once a look half a minute after the first still finds none: the key
+// may be lost, and opening another device wouldn't help. It says neither where gkm is out of reach.
+func TestAVaultsMissingKeyIsNamedWhileAnotherDeviceThatHeldItStands(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(world *gkmFlowWorld)
+		reason string
+	}{
+		{name: "another device that held it stands", change: func(world *gkmFlowWorld) {}, reason: sidecar.RecordVaultWaitingKey},
+		{name: "gkm is out of reach", change: func(world *gkmFlowWorld) { world.store.setDown(true) }},
+		{name: "that device was removed", change: func(world *gkmFlowWorld) { world.revoke(world.a) }, reason: sidecar.RecordVaultWaitingKeyNoDevice},
+		{name: "no other device is known to have held it", change: func(world *gkmFlowWorld) { world.repo.Admins = nil }, reason: sidecar.RecordVaultWaitingKeyNoDevice},
+		{name: "gkm is out of reach and that device was removed", change: func(world *gkmFlowWorld) {
+			world.revoke(world.a)
+			world.store.setDown(true)
+		}},
+		{name: "another person's vault", change: func(world *gkmFlowWorld) { world.repo.OwnerMemberId = sidecar.NewId().Bytes() }},
+	} {
+		world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_VAULT)
+		world.repo.OwnerMemberId = world.memberId.Bytes()
+		world.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: world.a.id.Bytes(), Signer: world.a.id.Bytes(), At: world.a.row.GetAdmittedAt()}}
+		// nobody has given it the key
+		phone := world.admitReader("phone")
+		world.grant(true, phone)
+		for _, device := range world.devices {
+			world.repo.ConsentedSidecarIds = append(world.repo.ConsentedSidecarIds, device.id.Bytes())
+		}
+		c.change(world)
+		world.stateFor()
+		client := world.flows[phone].client
+		waited := time.Duration(0)
+		// the second answer comes with what the first kept of gkm's generations
+		for _, wait := range []time.Duration{0, 29 * time.Second, time.Second} {
+			world.clock.Advance(wait)
+			waited += wait
+			reason := c.reason
+			if reason == sidecar.RecordVaultWaitingKeyNoDevice && waited < 30*time.Second {
+				reason = sidecar.RecordVaultWaitingKey
+			}
+			_, current := client.CurrentRepoKey(world.ctx, world.repoId)
+			_, first := client.RepoKey(world.ctx, world.repoId, 1)
+			_, write := client.EnsureWritable(world.ctx, world.repoId)
+			for call, err := range map[string]error{"CurrentRepoKey": current, "RepoKey": first, "EnsureWritable": write} {
+				if err == nil || sidecar.RecordVaultWaitingReason(err) != reason {
+					t.Errorf("%s, %s after %s: %q for %v", c.name, call, waited, sidecar.RecordVaultWaitingReason(err), err)
+				}
+			}
+			if !errors.Is(current, sidecar.ErrGkmUnavailable) {
+				t.Errorf("%s: %v", c.name, current)
+			}
+		}
+	}
+}
+
+// §11.12's shred: ForgetRepo drops the repo's keys, GenRotates and pins, and nothing of the repo answers from the
+// keychain after.
+func TestForgetRepoDropsEveryRecord(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.flows[world.a]
 	b := world.flows[world.b]
@@ -546,9 +634,6 @@ func TestForgetRepoDropsEveryRecordAndTheGroupsState(t *testing.T) {
 	if names, err := b.secrets.List(""); err != nil || len(names) != 0 {
 		t.Errorf("records left after the shred: %v %v", names, err)
 	}
-	if world.engineGroup(world.b) != nil {
-		t.Errorf("the group's MLS state is still held")
-	}
 	if _, held := b.client.GenHead(world.groupId); held {
 		t.Errorf("a generation pin answers after the shred")
 	}
@@ -561,8 +646,8 @@ func TestForgetRepoDropsEveryRecordAndTheGroupsState(t *testing.T) {
 	}
 }
 
-// A process that does not hold the network's state, a page Worker without the Web Lock, runs no flow and loads no
-// MLS state: every call refuses.
+// A process that does not hold the network's state, a page Worker without the Web Lock, runs no flow: every
+// call refuses.
 func TestAProcessWithoutTheStateRunsNoFlow(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	b := world.flows[world.b]
@@ -579,11 +664,55 @@ func TestAProcessWithoutTheStateRunsNoFlow(t *testing.T) {
 	if err := b.client.ForgetRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
 		t.Errorf("ForgetRepo: %v", err)
 	}
-	if world.store.callCount("Generations")+world.store.callCount("Epochs") != 0 {
+	if len(world.store.callsOf("b")) != 0 {
 		t.Errorf("a stateless process called gkm")
 	}
 	b.stateless = false
 	if key, err := b.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
 		t.Errorf("the holder's CurrentRepoKey: %v", err)
+	}
+}
+
+// A repo that somebody deletes for good is forgotten by each device that held its keys, with nobody asking it to: as the
+// deletion reaches it, and at its next start where it was cut off before that.
+func TestADeviceForgetsARepoThatWasDeletedForGood(t *testing.T) {
+	for _, starts := range []bool{false, true} {
+		world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+		b := world.flows[world.b]
+		if _, err := b.client.RepoKey(world.ctx, world.repoId, 1); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(world.ctx)
+		defer cancel()
+		hints, err := sidecar.NewGkmHints(ctx, &sidecar.GkmHintsArgs{Clock: world.clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hints.Close()
+		if !starts {
+			b.client.AttachHints(ctx, hints)
+		}
+		world.repo.Deletion = &protocol.AclRepoDeletionRow{
+			DeletionId: sidecar.NewId().Bytes(), Now: true, DeletedAt: world.nextPosition(), DeletedTimeMs: world.now.UnixMilli(), Signer: world.a.id.Bytes(),
+		}
+		world.stateFor()
+		if starts {
+			if names, err := b.secrets.List(""); err != nil || len(names) == 0 {
+				t.Fatalf("nothing held before the start: %v", err)
+			}
+			b.client.AttachHints(ctx, hints)
+		}
+		for deadline := time.Now().Add(30 * time.Second); ; runtime.Gosched() {
+			names, err := b.secrets.List("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(names) == 0 {
+				break
+			}
+			if deadline.Before(time.Now()) {
+				t.Fatalf("starts %t: still held: %v", starts, names)
+			}
+		}
 	}
 }

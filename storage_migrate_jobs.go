@@ -10,6 +10,7 @@
 //	         repeat call resumes one a pause, a kill or an error stopped, and approves a review the inventory asked for.
 //	         {ClashId, Choice} answers one clash: a detected one by its id, one a repo's run raised by its repo's id
 //	         with the migration named. An act that runs the migration starts it as a job and answers at once
+//	whole    a move of a whole store is the one runner's, whatever begins it (storage_move_whole.go): these acts reach it
 //	Pause    the run stops at its next barrier, or at once where none runs
 //	Resume   the run goes on from its record, as a job
 //	held     an act on a migration this device's records do not hold goes to the holder over evs/store
@@ -170,6 +171,7 @@ func (self *StorageMigrationJobs) state(running *Sidecar, migration *SidecarMigr
 	if job := self.jobs[migration.MigrationId]; job != nil && job.running == running {
 		state.Running, state.JobError = job.active, job.jobError
 	}
+	state.Running = state.Running || running.StorageMoves().View(migration.MigrationId).Active
 	return state
 }
 
@@ -455,6 +457,9 @@ func (self *StorageMigrationJobs) Migrate(ctx context.Context, running *Sidecar,
 		// a direction with no run (storage_migrate_whole.go): refused at once, never answered as running
 		return nil, err
 	}
+	if state, whole, err := self.moveWhole(running, engine, migration, params.Destination, origin); whole {
+		return state, err
+	}
 	switch migration.State {
 	case SidecarMigrationPending:
 		destinationId, err := storageMigrateDestination(migration, params.Destination)
@@ -663,6 +668,10 @@ func (self *StorageMigrationJobs) Pause(ctx context.Context, running *Sidecar, m
 	if err != nil {
 		return nil, err
 	}
+	if moves := running.StorageMoves(); moves.Holds(migrationId) || moves.HoldsHome(migrationId) {
+		migration, err := moves.Pause(migrationId, origin)
+		return self.answer(running, migration, err)
+	}
 	migration, err := engine.Pause(migrationId, origin)
 	if errors.Is(err, ErrStorageMigrationUnknown) {
 		driver, holderId, held, heldErr := self.heldMigration(ctx, running, func(candidate *SidecarMigration) bool {
@@ -712,6 +721,9 @@ func (self *StorageMigrationJobs) Resume(ctx context.Context, running *Sidecar, 
 	}
 	if state := self.state(running, migration); state.Running {
 		return state, nil
+	}
+	if state, whole, err := self.moveWhole(running, engine, migration, "", origin); whole && migration.State != SidecarMigrationPending {
+		return state, err
 	}
 	switch {
 	case reviewWaits(migration):

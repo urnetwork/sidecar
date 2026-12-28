@@ -129,7 +129,8 @@ type EnclaveDaemonAgents struct {
 // The indexer's service and its own mail and search health sources.
 type EnclaveDaemonIndexer struct {
 	Service *EnclaveDaemonService
-	Health  func() (mailReceiverUp, searchUp bool)
+	// The indexer's own fields alone; what else it says is left out.
+	Health func() EnclaveReadiness
 }
 
 // What wires one enrolled guest to its network and role.
@@ -157,8 +158,10 @@ type EnclaveDaemonArgs struct {
 	StartIndexer func(context.Context, netip.Addr) (*EnclaveDaemonIndexer, error)
 	// The agents' role's watch of its offline input, nil for the indexer's.
 	Input *EnclaveInputWatch
-	// Whether a peer is a device of this enclave's sponsor's (Sidecar.EnclaveSponsorPeer), the one an offline input
-	// report answers. Nil answers none.
+	// What this incarnation says of its egress now (EnclaveEgressFollower.Report), nil before it follows one.
+	Egress func() *EnclaveEgressReport
+	// Whether a peer is a device of this enclave's sponsor's (Sidecar.EnclaveSponsorPeer), the one that a report on its
+	// offline input or its egress answers. Nil answers none.
 	SponsorPeer func(Id) bool
 }
 
@@ -303,7 +306,7 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 		Authorize: func(peerId Id) bool {
 			return serviceCtx.Err() == nil && !self.stopping.Load() && self.args.AuthorizeEvidence(peerId)
 		},
-		OfflineInput: self.offlineInput,
+		OfflineInput: self.offlineInput, Egress: self.egress,
 	})
 	if err != nil {
 		return err
@@ -525,11 +528,11 @@ func (self *EnclaveDaemon) Readiness() EnclaveReadiness {
 	ssh, harness, cards, indexer := self.ssh, self.harness, self.cards, self.indexer
 	self.lock.Unlock()
 	if indexer != nil && enclaveDaemonServiceRunning(indexer.Service) {
-		mail, search := indexer.Health()
+		health := indexer.Health()
 		if self.stopping.Load() {
 			return EnclaveReadiness{}
 		}
-		return EnclaveReadiness{MailReceiverUp: mail, SearchUp: search}
+		return EnclaveReadiness{MailReceiverUp: health.MailReceiverUp, MailReceiving: health.MailReceiving, SearchUp: health.SearchUp}
 	}
 	serving := enclaveDaemonServiceRunning(ssh) && enclaveDaemonServiceRunning(harness) && !self.stopping.Load()
 	return EnclaveReadiness{HarnessServing: serving, CardsTakenOver: serving && cards}
@@ -548,6 +551,14 @@ func (self *EnclaveDaemon) offlineInput(peerId Id) protocol.EnclaveOfflineInput 
 		return protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_UNSPECIFIED
 	}
 	return self.args.Input.Report()
+}
+
+// What peerId reads of this incarnation's egress: no report where it is no device of the sponsor's.
+func (self *EnclaveDaemon) egress(peerId Id) *EnclaveEgressReport {
+	if self.args.Egress == nil || self.args.SponsorPeer == nil || !self.args.SponsorPeer(peerId) {
+		return nil
+	}
+	return self.args.Egress()
 }
 
 // Whether this incarnation's authenticated lifecycle source affirms its stop: stopping or deleting, a newer

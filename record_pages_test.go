@@ -27,7 +27,7 @@ func (self *testRecordPageStreams) Streams(ctx context.Context, logId Id) ([]*Re
 }
 
 func TestRecordPagesEnrolled(t *testing.T) {
-	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: DefaultSidecarSettings(), log: NewNoopLogger()}
+	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: testDefaultSettings(), log: NewNoopLogger()}
 	refused := func(want error) {
 		t.Helper()
 		if pages, err := host.RecordPages(); pages != nil || !errors.Is(err, want) {
@@ -155,7 +155,7 @@ func TestRecordDisplayPage(t *testing.T) {
 	streamed := BlobOf([]byte("streamed"))
 	defer streamed.Close()
 	log.ordered = []*RecordReadEntry{
-		{EntryId: Id{2}, State: RecordEntryErased},
+		{EntryId: Id{2}, State: RecordEntryHidden, HiddenBy: Id{4}},
 		{
 			EntryId: Id{5}, Header: &StoredRecordHeader{Bytes: []byte("header")}, State: RecordEntryArchived,
 			Flagged: true, Body: []byte("inner"), Sealed: []byte("wrapper"), Salt: []byte("salt"),
@@ -167,7 +167,7 @@ func TestRecordDisplayPage(t *testing.T) {
 		{EntryId: Id{7}, State: RecordEntryLive, BodyBlob: streamed},
 	}
 	want := []*RecordDisplayEntry{
-		{EntryId: Id{2}, State: RecordEntryErased},
+		{EntryId: Id{2}, State: RecordEntryHidden, HiddenBy: Id{4}},
 		{EntryId: Id{5}, Header: log.ordered[1].Header, State: RecordEntryArchived, Flagged: true, PushTimeMillis: 73, Skewed: true, CopyCount: 2, Body: []byte("inner")},
 		{EntryId: Id{5}, State: RecordEntryForked, Body: []byte{}},
 		{EntryId: Id{9}, State: RecordEntryLive, BodyInvalid: true},

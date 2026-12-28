@@ -157,6 +157,8 @@ func TestHarnessRemoteWatchOnAnOlderHostOutlivesAnEndedAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer only.Close()
+	// as every view of a control has: one with no way to be told of what is gone ends instead
+	only.missed = func() {}
 	if err := only.Watch(t.Context(), &HarnessWatchOptions{Agents: []string{first.String()}}, func(*HarnessEvent) {}); err != nil {
 		t.Fatal(err)
 	}

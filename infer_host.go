@@ -49,7 +49,8 @@ type SidecarLocalInferenceHost interface {
 	Generate(handle int64, requestJson string, listener SidecarLocalInferenceListener) error
 	// Stops handle's generation in flight.
 	Cancel(handle int64)
-	// Frees handle's model.
+	// Frees handle's model, stopping its generation first where one runs. A host that frees it after this returned lets the
+	// next Load wait for that.
 	Unload(handle int64)
 }
 
@@ -229,7 +230,13 @@ func (self *Sidecar) SetLocalInferenceHost(host SidecarLocalInferenceHost) error
 		if settings == nil {
 			settings = DefaultInferSettings()
 		}
-		engine = newInferHostEngine(&inferHostEngineArgs{Host: host, Models: pull, Settings: settings, Clock: self.clock, Log: self.log})
+		infer, err := sidecarComputeComponent[sidecarInfer](self, computeInferComponentName)
+		if err != nil {
+			return err
+		}
+		engine = newInferHostEngine(&inferHostEngineArgs{
+			Host: host, Models: pull, Settings: settings, Clock: self.clock, Log: self.log, Away: infer.router.background.localAway,
+		})
 	}
 	replaced, err := func() (*inferHostEngine, error) {
 		local.stateLock.Lock()

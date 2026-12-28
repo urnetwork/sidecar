@@ -18,7 +18,8 @@
 //	boundary   a seccomp filter over the runtime's own (enclave_container_seccomp.go): no nested user namespaces,
 //	           io_uring off, BPF off; the kernel's unprivileged BPF and io_uring switched off as well, which Start
 //	           checks before anything runs; cgroup limits on memory, CPU and tasks in a scope of its own, leaving
-//	           the daemon its share; the OOM killer taking the container before the daemon
+//	           the daemon its share, and on each command's memory and CPU beneath it (enclave_container_limits.go);
+//	           the OOM killer taking the container before the daemon
 //	network    nothing in the enclave's namespaces takes input from a veth but the daemon's DNS port: that and the
 //	           source rule are the host firewall's (EnclaveContainerFirewall, ENC-M14-11's EnclaveHostFirewall), and
 //	           Start refuses to run a container with no firewall to admit its veth, before the veth can carry a
@@ -112,6 +113,10 @@ var (
 	ErrEnclaveContainerStartTimeout = errors.New("the enclave container did not start in time")
 	// The container's runtime exited.
 	ErrEnclaveContainerExited = errors.New("the enclave container's runtime exited")
+	// The runtime hasn't yet moved into its own part of the scope.
+	errEnclaveContainerSettling = errors.New("the enclave container's scope is not divided yet")
+	// The container was told to end and something in it may still run, so nothing may be started in its place.
+	ErrEnclaveContainerLeft = errors.New("the enclave container did not end whole")
 	// This build runs no containers: only the enclave's (linux && ur_enclave) has a system for them.
 	ErrEnclaveContainerUnsupported = errors.New("this build runs no enclave containers")
 	// A call the container refuses: an Exec with no program or a malformed environment, a listener off loopback.
@@ -142,6 +147,14 @@ type EnclaveContainerRoleSettings struct {
 	// The most tasks, processes and threads, its scope holds (systemd's TasksMax=): the agents' 8192, past a
 	// parallel build's, and the editor's 2048, past an editor's server. Non-positive sets none.
 	TasksMax int
+	// The CPU weight of each command Exec starts, in a cgroup of its own, against the scope's other commands
+	// (cpu.weight, up to 10000): 100 for every one alike, so a build with a hundred processes gets the share a hook
+	// does. Non-positive sets none.
+	ExecCpuWeight int
+	// The memory ceiling of each command Exec starts, as a percentage of its scope's (memory.max): the agents' 50, so
+	// a build that runs away leaves the other agents half, and the editor's 75, its commands being one person's. At
+	// most 100. Non-positive sets none.
+	ExecMemoryMaxPercent int
 	// The OOM score adjustment its processes start with: 500, so under memory pressure the kernel takes the
 	// container's processes before the daemon's. The kernel's range, -1000 to 1000, which nspawn holds it to.
 	OomScoreAdjust int
@@ -160,6 +173,8 @@ type EnclaveContainerSettings struct {
 	NspawnPath string
 	// util-linux's nsenter, which an Exec runs to enter a running container's namespaces.
 	NsenterPath string
+	// choom, from util-linux too, which gives the container its OOM score from outside.
+	ChoomPath string
 	// gVisor's runsc, built from ROOT/gvisor into the image; read only when Runtime is runsc.
 	RunscPath string
 	// runsc's state directory, its --root; read only when Runtime is runsc.
@@ -220,6 +235,7 @@ func DefaultEnclaveContainerSettings() *EnclaveContainerSettings {
 		SystemdRunPath:            "/usr/bin/systemd-run",
 		NspawnPath:                "/usr/bin/systemd-nspawn",
 		NsenterPath:               "/usr/bin/nsenter",
+		ChoomPath:                 "/usr/bin/choom",
 		RunscPath:                 "/usr/lib/ur/runsc",
 		RunscStatePath:            "/run/ur/runsc",
 		UrPath:                    "/usr/bin/ur",
@@ -237,28 +253,32 @@ func DefaultEnclaveContainerSettings() *EnclaveContainerSettings {
 		StartPollInterval:         100 * time.Millisecond,
 		StopTimeout:               30 * time.Second,
 		Agents: &EnclaveContainerRoleSettings{
-			MachineName:      "ur-agents",
-			UidBase:          0x00080000,
-			UidCount:         0x00010000,
-			HostPrefix:       netip.MustParsePrefix("10.88.0.1/30"),
-			ContainerAddress: netip.MustParseAddr("10.88.0.2"),
-			MemoryMaxPercent: 75,
-			CpuWeight:        50,
-			TasksMax:         8192,
-			OomScoreAdjust:   500,
-			Devices:          []string{},
+			MachineName:          "ur-agents",
+			UidBase:              0x00080000,
+			UidCount:             0x00010000,
+			HostPrefix:           netip.MustParsePrefix("10.88.0.1/30"),
+			ContainerAddress:     netip.MustParseAddr("10.88.0.2"),
+			MemoryMaxPercent:     75,
+			CpuWeight:            50,
+			TasksMax:             8192,
+			ExecCpuWeight:        100,
+			ExecMemoryMaxPercent: 50,
+			OomScoreAdjust:       500,
+			Devices:              []string{},
 		},
 		Edit: &EnclaveContainerRoleSettings{
-			MachineName:      "ur-edit",
-			UidBase:          0x00090000,
-			UidCount:         0x00010000,
-			HostPrefix:       netip.MustParsePrefix("10.88.0.5/30"),
-			ContainerAddress: netip.MustParseAddr("10.88.0.6"),
-			MemoryMaxPercent: 25,
-			CpuWeight:        25,
-			TasksMax:         2048,
-			OomScoreAdjust:   500,
-			Devices:          []string{},
+			MachineName:          "ur-edit",
+			UidBase:              0x00090000,
+			UidCount:             0x00010000,
+			HostPrefix:           netip.MustParsePrefix("10.88.0.5/30"),
+			ContainerAddress:     netip.MustParseAddr("10.88.0.6"),
+			MemoryMaxPercent:     25,
+			CpuWeight:            25,
+			TasksMax:             2048,
+			ExecCpuWeight:        100,
+			ExecMemoryMaxPercent: 75,
+			OomScoreAdjust:       500,
+			Devices:              []string{},
 		},
 		Socket:               DefaultEnclaveContainerSocketSettings(),
 		SetupResolverAddress: netip.MustParseAddr("127.83.0.1"),
@@ -273,17 +293,22 @@ type EnclaveContainerSocketSettings struct {
 	Path string
 	// Where the socket appears in the agents' container: the bound directory, holding it under its own name.
 	MountPath string
-	// How many sessions may be open at once: 64, past every harness, relay and hook the agents run at once. One past
-	// it is refused. Positive.
+	// How many hooks and short commands may be open at once: 64, past what the agents run in one moment, since each
+	// ends with its answer. A session counts here until its hello names its mode. One past it is refused. Positive.
 	SessionCount int
+	// How many MCP sessions may be open at once, apart from SessionCount: 256, past the 200 agents the design's runs
+	// measured, since every agent's relay holds one for as long as its harness runs. One past it is refused, and
+	// hooks still pass. Positive.
+	McpSessionCount int
 }
 
 // The design's values.
 func DefaultEnclaveContainerSocketSettings() *EnclaveContainerSocketSettings {
 	return &EnclaveContainerSocketSettings{
-		Path:         "/run/ur/container/ur.sock",
-		MountPath:    "/run/ur/ur.sock",
-		SessionCount: 64,
+		Path:            "/run/ur/container/ur.sock",
+		MountPath:       "/run/ur/ur.sock",
+		SessionCount:    64,
+		McpSessionCount: 256,
 	}
 }
 
@@ -295,8 +320,8 @@ func (self *EnclaveContainerSocketSettings) check() error {
 	if path.Dir(self.Path) == "/" || path.Dir(self.MountPath) == "/" {
 		return fmt.Errorf("%w: the container socket needs a directory of its own", ErrEnclaveContainerSettings)
 	}
-	if self.SessionCount <= 0 {
-		return fmt.Errorf("%w: the container socket's session count", ErrEnclaveContainerSettings)
+	if self.SessionCount <= 0 || self.McpSessionCount <= 0 {
+		return fmt.Errorf("%w: the container socket's session counts", ErrEnclaveContainerSettings)
 	}
 	return nil
 }
@@ -352,7 +377,7 @@ func (self *EnclaveContainerSettings) check() error {
 	if self.Runtime != EnclaveContainerRuntimeNspawn && self.Runtime != EnclaveContainerRuntimeRunsc {
 		return fail("the runtime %q", self.Runtime)
 	}
-	paths := []string{self.SystemdRunPath, self.NspawnPath, self.NsenterPath, self.UrPath, self.UrMountPath,
+	paths := []string{self.SystemdRunPath, self.NspawnPath, self.NsenterPath, self.ChoomPath, self.UrPath, self.UrMountPath,
 		self.SeccompShimMountPath, self.InitPath, self.RootFsPath, self.ScratchPath, self.CgroupPath}
 	if self.Runtime == EnclaveContainerRuntimeRunsc {
 		paths = append(paths, self.RunscPath, self.RunscStatePath)
@@ -389,6 +414,9 @@ func (self *EnclaveContainerSettings) check() error {
 			!role.HostPrefix.Contains(role.ContainerAddress) || role.HostPrefix.Addr() == role.ContainerAddress ||
 			role.HostPrefix.Masked().Addr() == role.ContainerAddress {
 			return fail("%s's veth addresses", role.MachineName)
+		}
+		if enclaveCgroupCpuWeightMax < role.ExecCpuWeight || 100 < role.ExecMemoryMaxPercent {
+			return fail("%s's limits of one command", role.MachineName)
 		}
 		for _, device := range role.Devices {
 			if !enclaveContainerPathOk(device) || !strings.HasPrefix(device, "/dev/") || enclaveContainerTeePath(device) {
@@ -478,6 +506,8 @@ type EnclaveContainerPlan struct {
 	// The cgroup directory each Exec'd process gets a leaf of its own beneath: beside the runtime's, under the
 	// scope's limits.
 	ExecCgroupPath string
+	// What each of them may take of the scope's.
+	ExecLimits     *EnclaveContainerExecLimits
 	OomScoreAdjust int
 	// The system calls the runtime's own filter drops beside its default (nspawn's --system-call-filter=~).
 	DeniedSystemCalls []string
@@ -530,6 +560,7 @@ func NewEnclaveContainerPlan(settings *EnclaveContainerSettings, role EnclaveCon
 		ScopeName:      roleSettings.MachineName + ".scope",
 		SliceName:      settings.SliceName,
 		OomScoreAdjust: roleSettings.OomScoreAdjust,
+		ExecLimits:     &EnclaveContainerExecLimits{CpuWeight: roleSettings.ExecCpuWeight, MemoryMaxPercent: roleSettings.ExecMemoryMaxPercent},
 		// nspawn's default allows io_uring (its @aio) and userfaultfd; the shim's filter drops them too, and more
 		DeniedSystemCalls: []string{"io_uring_setup", "io_uring_enter", "io_uring_register", "userfaultfd"},
 		InitArgv:          []string{settings.SeccompShimMountPath, "--", settings.InitPath},
@@ -711,9 +742,11 @@ type EnclaveContainerCommand struct {
 	CgroupPath string
 	// Whether the system makes the process its own leaf beneath CgroupPath and starts it in it: an Exec's.
 	CgroupLeaf bool
-	Stdin      io.Reader
-	Stdout     io.Writer
-	Stderr     io.Writer
+	// What the leaf may take, written before the process starts in it. Nil is no limit of its own.
+	Limits *EnclaveContainerExecLimits
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
 }
 
 // A process the system started. Safe for concurrent use; Wait is called once.
@@ -726,7 +759,8 @@ type EnclaveContainerProcess interface {
 	Signal(signal os.Signal) error
 	// Asks it to end: SIGTERM, which nspawn turns into the container's poweroff.
 	Terminate() error
-	// Ends it and everything it started, wherever they went: its cgroup's every process (cgroup.kill).
+	// Ends it and everything it started, wherever they went: its cgroup's every process (cgroup.kill). A container's own
+	// answers nil only once none of them is left.
 	Kill() error
 }
 
@@ -744,7 +778,8 @@ type EnclaveContainerSystem interface {
 	Start(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error)
 	// The container's first process, its pid as the daemon sees it, once it runs; 0 with no error until then.
 	Leader(plan *EnclaveContainerPlan) (int, error)
-	// Makes the Exec cgroup beside the runtime's, under the scope's limits, once the scope exists.
+	// Makes the Exec cgroup beside the runtime's, under the scope's limits, once the scope exists, and readies it for
+	// each command's own (ExecLimits). errEnclaveContainerSettling while the scope still holds the runtime itself.
 	PrepareExecCgroup(plan *EnclaveContainerPlan) error
 	// Configures the veth's two ends once the first process runs: the host end's address and its reverse-path
 	// filter, the container end's address and its default route through the host end, both up.
@@ -847,6 +882,8 @@ type EnclaveContainer struct {
 	supervisorDone chan struct{}
 	leaderPid      int
 	root           *os.File
+	// Why a stop, or a start that failed, could not end all of it. Such a container never starts again.
+	left error
 }
 
 // A container of args.Role, stopped. The plan is made and checked here, so a container that cannot run is refused
@@ -906,6 +943,9 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 		defer self.stateLock.Unlock()
 		if self.state != enclaveContainerStopped {
 			return fmt.Errorf("%w: it is not stopped", ErrEnclaveContainerState)
+		}
+		if self.left != nil {
+			return self.left
 		}
 		self.state = enclaveContainerStarting
 		return nil
@@ -972,18 +1012,21 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 		}
 	}()
 	fail := func(err error) error {
-		self.kill(supervisor, supervisorDone)
+		err = errors.Join(err, self.kill(supervisor, supervisorDone))
 		withdraw()
 		return err
 	}
 	leaderPid, err := self.waitLeader(ctx, supervisorDone)
 	if err != nil {
+		if runtime, ok := supervisor.(interface{ lastWords() string }); ok && errors.Is(err, ErrEnclaveContainerExited) {
+			err = fmt.Errorf("%w: %s", err, runtime.lastWords())
+		}
 		return fail(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
-	if err := self.system.PrepareExecCgroup(self.plan); err != nil {
+	if err := self.prepareExecCgroup(ctx, supervisorDone); err != nil {
 		return fail(err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -1043,9 +1086,30 @@ func (self *EnclaveContainer) waitLeader(ctx context.Context, supervisorDone <-c
 	}
 }
 
+// Readies the Exec cgroup once the runtime has put itself and the container into cgroups of their own beneath the
+// scope's, a moment after the first process appears: until then the scope can limit nothing beneath it.
+func (self *EnclaveContainer) prepareExecCgroup(ctx context.Context, supervisorDone <-chan struct{}) error {
+	deadline := self.clock.After(self.settings.StartTimeout)
+	for {
+		err := self.system.PrepareExecCgroup(self.plan)
+		if !errors.Is(err, errEnclaveContainerSettling) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-supervisorDone:
+			return ErrEnclaveContainerExited
+		case <-deadline:
+			return fmt.Errorf("%w: %w", ErrEnclaveContainerStartTimeout, err)
+		case <-self.clock.After(self.settings.StartPollInterval):
+		}
+	}
+}
+
 // Asks the supervisor to stop the container, and kills the container's scope whole at StopTimeout, or once the
-// supervisor exits leaving any of it behind.
-func (self *EnclaveContainer) kill(supervisor EnclaveContainerProcess, supervisorDone <-chan struct{}) {
+// supervisor exits leaving any of it behind. An error says that something of it may still run, and is kept.
+func (self *EnclaveContainer) kill(supervisor EnclaveContainerProcess, supervisorDone <-chan struct{}) error {
 	if err := supervisor.Terminate(); err != nil && self.log.V(1).Enabled() {
 		self.log.Infof("[enclave]the %s container's runtime took no stop: %s", self.plan.MachineName, err)
 	}
@@ -1053,18 +1117,28 @@ func (self *EnclaveContainer) kill(supervisor EnclaveContainerProcess, superviso
 	case <-supervisorDone:
 	case <-self.clock.After(self.settings.StopTimeout):
 	}
-	if err := supervisor.Kill(); err != nil {
+	err := supervisor.Kill()
+	if err != nil {
 		self.log.Warningf("[enclave]the %s container could not be killed: %s", self.plan.MachineName, err)
+		err = fmt.Errorf("%w: %w", ErrEnclaveContainerLeft, err)
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.left = err
+		}()
 	}
 	<-supervisorDone
+	return err
 }
 
-// Removes the veth's rules, logging a failure: the veth is gone with the container, so its rules match nothing.
+// Removes the veth's rules, logging a failure: the veth is gone with the container, so its rules match nothing. A stop
+// may have used its caller's time up by then, and a rewrite that ends there fails the firewall for every later start, so
+// this one is bounded by the firewall alone.
 func (self *EnclaveContainer) withdraw(ctx context.Context) {
 	if self.plan.Network == nil {
 		return
 	}
-	if err := self.firewall.WithdrawContainer(ctx, self.plan.Network); err != nil {
+	if err := self.firewall.WithdrawContainer(context.WithoutCancel(ctx), self.plan.Network); err != nil {
 		self.log.Warningf("[enclave]the %s container's veth rules stay: %s", self.plan.MachineName, err)
 	}
 }
@@ -1078,21 +1152,21 @@ func (self *EnclaveContainer) releaseRoot() {
 
 // Stops the container: its runtime asked to power it off and killed at StopTimeout, its veth's rules withdrawn, its
 // root closed and unmounted. Its upper layer stays for a start later in the incarnation. A stopped container answers
-// nil.
+// nil, and one that could not be ended whole answers ErrEnclaveContainerLeft, this time and each later one.
 func (self *EnclaveContainer) Stop(ctx context.Context) error {
-	supervisor, supervisorDone, root, running := func() (EnclaveContainerProcess, chan struct{}, *os.File, bool) {
+	supervisor, supervisorDone, root, left, running := func() (EnclaveContainerProcess, chan struct{}, *os.File, error, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.state != enclaveContainerRunning {
-			return nil, nil, nil, false
+			return nil, nil, nil, self.left, false
 		}
 		self.state = enclaveContainerStopping
-		return self.supervisor, self.supervisorDone, self.root, true
+		return self.supervisor, self.supervisorDone, self.root, nil, true
 	}()
 	if !running {
-		return nil
+		return left
 	}
-	self.kill(supervisor, supervisorDone)
+	left = self.kill(supervisor, supervisorDone)
 	self.withdraw(ctx)
 	root.Close()
 	self.releaseRoot()
@@ -1103,7 +1177,7 @@ func (self *EnclaveContainer) Stop(ctx context.Context) error {
 	self.leaderPid = 0
 	self.root = nil
 	self.state = enclaveContainerStopped
-	return nil
+	return left
 }
 
 // A channel that closes as soon as this start's supervisor exits, including an unexpected exit.

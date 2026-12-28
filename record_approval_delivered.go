@@ -137,7 +137,7 @@ func (self *ApprovalInbox) orderDelivered(state *ApprovalLedgerState, request *S
 		}
 		decision, err := ParseStoredApprovalDecision(answer.StoredSigned)
 		if err != nil || protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE ||
-			!approvalRequestNames(request, decision.Decision.GetApproverMemberId()) {
+			!approvalRequestNames(request, recordIdOf(decision.Decision.GetApproverMemberId())) {
 			continue
 		}
 		approvals = append(approvals, decision)
@@ -178,7 +178,7 @@ func (self *ApprovalInbox) receiveDelivered(ctx context.Context, request *Stored
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrApprovalRefused, err)
 		}
-		if !approvalRequestNames(request, decision.Decision.GetApproverMemberId()) {
+		if !approvalRequestNames(request, recordIdOf(decision.Decision.GetApproverMemberId())) {
 			return fmt.Errorf("%w: a decision of a member the request does not name", ErrApprovalRefused)
 		}
 		_, err = self.Receive(ctx, answer.StoredSigned)
@@ -230,11 +230,6 @@ func approvalCancelNames(signed *bridge.Signed, approvalId Id) bool {
 	cancel := &protocol.ApprovalCancel{}
 	return signed.GetType() == uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL) && proto.Unmarshal(signed.GetBody(), cancel) == nil &&
 		bytes.Equal(cancel.GetApprovalId(), approvalId.Bytes())
-}
-
-// Whether request names memberId among its approvers.
-func approvalRequestNames(request *StoredApprovalRequest, memberId []byte) bool {
-	return slices.ContainsFunc(request.Request.GetApprovers(), func(approver []byte) bool { return bytes.Equal(approver, memberId) })
 }
 
 // Files the copies still owed of what was delivered on the requests that have not expired at now (the file header's copy

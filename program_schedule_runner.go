@@ -17,11 +17,13 @@ import (
 
 // A runner may claim one new occurrence, skip one, or finish its own
 // claimed run. A skipped occurrence retains a possible running id. A
-// claim that leaves the time alone is a person's Run or it is refused.
+// claim that leaves the time alone is a person's Run or it is refused. A run
+// that didn't complete says why, and may pause the schedule with that
+// (program_schedule_failure.go). Only a person sets it going again.
 func programRunnerTransition(runner Id, previous *programScheduleVersion, body *protocol.ProgramScheduleBody) bool {
 	if runner == (Id{}) || previous == nil || previous.entryId == (Id{}) || previous.body == nil || body == nil ||
 		!bytes.Equal(body.GetRunnerSidecarId(), runner[:]) || !bytes.Equal(body.GetReplaces(), previous.entryId[:]) ||
-		body.GetState() != programScheduleStateActive || len(body.GetApprovalId()) != len(Id{}) || recordIdOf(body.GetApprovalId()) == (Id{}) ||
+		previous.body.GetState() != programScheduleStateActive || len(body.GetApprovalId()) != len(Id{}) || recordIdOf(body.GetApprovalId()) == (Id{}) ||
 		len(body.GetManifestSha256()) != sha256.Size || body.GetLastTimeMillis() <= 0 || body.GetLastTimeMillis() < previous.body.GetLastTimeMillis() {
 		return false
 	}
@@ -31,6 +33,17 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 	expected.LastRunId = body.GetLastRunId()
 	expected.LastOutcome = body.GetLastOutcome()
 	expected.LastResultJson = body.GetLastResultJson()
+	expected.OffReason = ""
+	switch body.GetLastOutcome() {
+	case ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
+		if len(body.GetOffReason()) > programScheduleReasonMaxByteCount {
+			return false
+		}
+		expected.OffReason = body.GetOffReason()
+		if body.GetOffReason() != "" && body.GetState() == programScheduleStatePaused {
+			expected.State = programScheduleStatePaused
+		}
+	}
 	if !programResultFollows(previous.body, body) || !proto.Equal(expected, body) {
 		return false
 	}
@@ -42,7 +55,7 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 		return valid && !same && (advanced || programPersonalClaim(previous.body, body))
 	case ProgramScheduleSkippedBusy, ProgramScheduleSkippedLate, ProgramScheduleSkippedLimit:
 		return advanced && same
-	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
+	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
 		return same && valid
 	default:
 		return false
@@ -88,7 +101,7 @@ func programCheckRunnerWriters(chain []*programScheduleVersion) bool {
 					return false
 				}
 				active, carried = next, nil
-			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
+			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
 				claim := cmp.Or(active, carried)
 				if claim == nil || claim.writer != next.writer || !bytes.Equal(body.GetLastRunId(), claim.body.GetLastRunId()) {
 					return false

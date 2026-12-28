@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // "Sign in here" on AWS (DESIGN-COMPUTE.md §11.3's kept credential, D-ENC-21; QD-1670, QD-2042, QD-2045): a further
 // device of the member signs in to a stack another device made, with a key of its own and no help from that device. The

@@ -124,6 +124,13 @@ func (self *GatewayBinding) InferBinding() *InferBinding {
 	return binding
 }
 
+// binding for a call this gateway sends to the router, which asks this gateway for its marks.
+func (self *GatewayServer) inferBinding(binding *GatewayBinding) *InferBinding {
+	bound := binding.InferBinding()
+	bound.gateway = self
+	return bound
+}
+
 // Sets mcp's binder (mcp's RunBinder.GatewayRunBinder), which the daemon builds after the gateway.
 func (self *GatewayServer) SetRunBinder(binder GatewayRunBinder) {
 	self.stateLock.Lock()
@@ -191,6 +198,11 @@ func (self *GatewayServer) BindCall(ctx context.Context, caller *GatewayCaller, 
 	}
 	if self.container != nil && (caller == nil || caller.Token == nil || !self.container.permits(ctx, caller.NetworkId, caller.Grant, caller.Token)) {
 		return nil, ErrGatewayTokenUnknown
+	}
+	if self.container != nil && self.container.refusal != nil {
+		if err := self.container.refusal(); err != nil {
+			return nil, err
+		}
 	}
 	binding := &GatewayBinding{AgentId: caller.Grant.AgentId, GrantId: caller.Grant.GrantId, server: self}
 	handles := []*GatewayRunHandle{}

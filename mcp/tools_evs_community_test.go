@@ -160,10 +160,10 @@ func TestMcpEvsReposReportsTheStore(t *testing.T) {
 	enclaveId := sidecar.NewId()
 	setStorage(&sidecar.SidecarStorageState{
 		Mode: string(sidecar.StorageModeNetwork), Holder: "indexer", HolderId: &enclaveId, HolderEnclave: true,
-		HolderProvider: "a provider", HolderReachable: true, Queued: 1,
+		HolderProvider: "a provider", HolderReachable: true, Queued: 1, QueueWaits: sidecar.EvsQueueWaitsFull, Conflicts: 3,
 	})
 	want = `{"mode": "network", "holder": "indexer", "holder_id": "` + enclaveId.String() + `", "holder_provider": "a provider",
-		"reachable": true, "queued": 1, "full": false}`
+		"reachable": true, "queued": 1, "waiting_for": "storage_full", "unsaved": 3, "full": false}`
 	if store := storeOf(); !testJsonEqual(t, store, want) {
 		t.Errorf("an indexer enclave's store: %s", store)
 	}

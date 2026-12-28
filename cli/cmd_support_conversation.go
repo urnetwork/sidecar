@@ -20,6 +20,7 @@
 //	    FB's feedback.watch: a line for each event of the member's conversation, or of one item, its enumerated fields
 //	    alone; --notes adds each reply's text, after tainting each run the caller's process ancestry binds (§28.9)
 //	ur support delete <id> [--network=<net>]
+//	ur support erase <id> [--network=<net>]     cmd_support_erase.go's
 //	    the item's bodies and attachments removed at the service (FB section 10.4), confirmed on /dev/tty
 //	ur support settings [--network=<net>]
 //	ur support set [--agents=<on|off>] [--agent-logs=<on|off>] [--network=<net>]
@@ -44,11 +45,11 @@
 // with State's view and the settings, or unmoved once SupportSettings.WatchWait passes or the session ends.
 // send and report answer the core's SupportSendAnswer (the root's support_send_answer.go): the result, or the refusal's
 // code and English line, which ur prints, with its fields beside them for the apps.
-// ur support logs and ur support export are cmd_support.go's. Until G-SUP-service passes, the release's switch is off:
-// send and report are refused release_off, whose line says support is reached through the app's form, nothing is
-// posted, and the conversation the other forms read stays empty (§28.21).
+// ur support logs and ur support export are cmd_support.go's. While the signed list has no line for support, send and
+// report are refused no_host, and with the release's switch off release_off. Both lines say that support is reached
+// through the app's form, nothing is posted, and the conversation the other forms read stays empty (§28.21).
 
-package main
+package cli
 
 import (
 	"context"
@@ -172,8 +173,10 @@ func runUrSupportConversation(ctx context.Context, cli *urCli, options docopt.Op
 		if err := cli.callDaemon(ctx, urMethodSupportDelete, params, true, nil); err != nil {
 			return err
 		}
-		cli.printf("item #%s's messages and attachments are removed at support; the vault keeps its record until you erase it\n", params.Entry)
+		cli.printf("item #%s's messages and attachments are removed at support; the vault keeps its record until you erase it: ur support erase %s\n", params.Entry, params.Entry)
 		return nil
+	case options["erase"] == true:
+		return runUrSupportErase(ctx, cli, urOptionString(options, "<id>"), params.Network)
 	case options["settings"] == true:
 		reply := &sidecar.SupportPersonKey{}
 		if err := cli.callDaemon(ctx, urMethodSupportSettings, params, false, reply); err != nil {

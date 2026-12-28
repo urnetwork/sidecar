@@ -25,31 +25,26 @@ func (self *ProgramScheduler) readAgainAt() time.Time {
 
 // Arm just this device's approved schedule. A notification invalidates
 // the previous timer and triggers a fresh read. A closed subscription
-// ends the watch. No wake retries a failed start, but a read that failed
+// ends the watch, and so does a schedule that is off, paused or no longer
+// this device's. Outcomes are reported outside locks, including late,
+// overlapping and exhausted occurrences. A run that failed is one of them: no
+// wake tries its time again, and the next time is armed. A read that failed
 // before any claim is tried again, so an occurrence due while the store was
-// out of reach still runs in its catch-up window. Outcomes are reported
-// outside locks, including late, overlapping and exhausted occurrences.
+// out of reach still runs in its catch-up window.
 func (self *ProgramScheduler) WatchSchedule(ctx context.Context, scheduleId Id, changes <-chan struct{}, report func(ProgramScheduleResult)) error {
-	if self == nil || changes == nil || report == nil {
+	if self == nil || self.Standing == nil || changes == nil || report == nil {
 		return ErrProgramScheduleRefused
 	}
-	return self.watchSchedule(ctx, scheduleId, changes, func(result ProgramScheduleResult, err error) bool {
-		if result.Outcome != "" {
-			report(result)
-		}
-		return err == nil
-	}, func(error) {})
+	return self.watchSchedule(ctx, scheduleId, changes, report, func(error) {})
 }
 
-// Settles each due occurrence with settled, whose false ends the watch with
-// that occurrence's error, and arms the next one after a true. waits hears
-// once of a series of failed reads, since the schedule can't run meanwhile.
-func (self *ProgramScheduler) watchSchedule(ctx context.Context, scheduleId Id, changes <-chan struct{}, settled func(ProgramScheduleResult, error) bool, waits func(error)) error {
-	if self.hold == nil {
-		watched := *self
-		watched.hold = &programScheduleHold{}
-		self = &watched
-	}
+// WatchSchedule, whose waits hears once of a series of failed reads, since the
+// schedule can't run meanwhile.
+func (self *ProgramScheduler) watchSchedule(ctx context.Context, scheduleId Id, changes <-chan struct{}, report func(ProgramScheduleResult), waits func(error)) error {
+	clock := clockOrReal(self.Clock)
+	settings := &self.Standing.program
+	// when a due time this waited for came, zero for a read before it
+	var woke time.Time
 	unread := false
 	for {
 		select {
@@ -61,28 +56,28 @@ func (self *ProgramScheduler) watchSchedule(ctx context.Context, scheduleId Id, 
 			}
 		default:
 		}
-		result, err := self.RunDue(ctx, scheduleId)
-		if errors.Is(err, errProgramScheduleChanged) {
-			result, err = self.holdStart(ctx, scheduleId, err, changes, waits)
-			if result == nil && err == nil {
-				// its schedule changed: look again, or end with a closed subscription
-				continue
-			}
+		result, err := self.runDue(ctx, scheduleId, woke)
+		if result != nil && result.Outcome != "" {
+			report(*result)
 		}
-		read := result != nil
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if errors.Is(err, errProgramScheduleOver) && result == nil {
+			return nil
+		}
 		waited := unread
-		unread = !read && self.readsAgain(ctx, err)
-		if !read {
-			result = &ProgramScheduleResult{}
-		}
+		unread = result == nil && self.readsAgain(ctx, err)
+		// or the run is over and the record doesn't have its end yet
+		again := unread || errors.Is(err, errProgramScheduleUnrecorded) && 0 < settings.ScheduleReadRetryInterval
 		var wake time.Time
 		switch {
-		case unread:
-			if !waited {
+		case again:
+			if unread && !waited {
 				waits(err)
 			}
 			wake = self.readAgainAt()
-		case !settled(*result, err):
+		case result == nil:
 			return err
 		case result.Next.IsZero():
 			return nil
@@ -90,7 +85,7 @@ func (self *ProgramScheduler) watchSchedule(ctx context.Context, scheduleId Id, 
 			wake = result.Next
 		}
 		due := make(chan struct{})
-		stop := ClockAfterFuncAt(clockOrReal(self.Clock), wake, func() { close(due) })
+		stop := ClockAfterFuncAt(clock, wake, func() { close(due) })
 		select {
 		case <-ctx.Done():
 			stop()
@@ -101,6 +96,19 @@ func (self *ProgramScheduler) watchSchedule(ctx context.Context, scheduleId Id, 
 				return nil
 			}
 		case <-due:
+		}
+		now := clock.Now()
+		if again {
+			// what it woke for may still be on time
+			if now.After(woke.Add(settings.ScheduleStartGrace)) {
+				woke = time.Time{}
+			}
+			continue
+		}
+		// a change that comes with the due time doesn't take the wake from it
+		woke = time.Time{}
+		if !now.Before(wake) {
+			woke = now
 		}
 	}
 }

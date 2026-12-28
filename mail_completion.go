@@ -54,13 +54,37 @@ func mailCompletionOf(ctx context.Context) *mailCompletion {
 	return completion
 }
 
+// Private to one login's end and the gate it calls (mail_login_end.go).
+type mailLoginEndKey struct{}
+
+// ctx for the gate's call for action alone, which the person confirmed with the end of a login.
+func withMailLoginEndAction(ctx context.Context, action *SidecarAction) context.Context {
+	return context.WithValue(ctx, mailLoginEndKey{}, action)
+}
+
+// The action the person confirmed so, nil on every other path.
+func mailLoginEndActionOf(ctx context.Context) *SidecarAction {
+	action, _ := ctx.Value(mailLoginEndKey{}).(*SidecarAction)
+	return action
+}
+
 // Sends one immutable draft. Where the local gate needs a decision, pending gets the new id before the
 // call waits for it. WithdrawApproval can stop that wait. Other hosts keep SubmitSend's existing result.
 func (self *MailClient) SendOnApproval(ctx context.Context, args *MailSendArgs, pending func(Id)) (*MailSendResult, error) {
+	return self.sendOnApproval(ctx, nil, args, pending)
+}
+
+// SendOnApproval for an app that names the member it asks for: refused where the device's member is another.
+func (self *MailClient) SendOnApprovalFor(ctx context.Context, memberId Id, args *MailSendArgs, pending func(Id)) (*MailSendResult, error) {
+	return self.sendOnApproval(ctx, &memberId, args, pending)
+}
+
+// SendOnApproval, held to memberId where it is given.
+func (self *MailClient) sendOnApproval(ctx context.Context, memberId *Id, args *MailSendArgs, pending func(Id)) (*MailSendResult, error) {
 	if args == nil || args.Uses > 1 || args.Action != (MailConfigActionArgs{}) || pending == nil {
 		return nil, ErrMailSendInvalid
 	}
-	completion, err := self.newCompletion(ctx, pending)
+	completion, err := self.newCompletion(ctx, memberId, pending)
 	if err != nil {
 		return nil, err
 	}
@@ -69,6 +93,9 @@ func (self *MailClient) SendOnApproval(ctx context.Context, args *MailSendArgs, 
 	}
 	defer completion.remove()
 	completion.draft = mailSendCopyArgs(args)
+	if err := self.checkDraftFiles(completion.draft); err != nil {
+		return nil, err
+	}
 	result, err := self.SubmitSend(context.WithValue(ctx, mailCompletionKey{}, completion), completion.draft)
 	completion.report(result, err)
 	return result, err
@@ -76,10 +103,20 @@ func (self *MailClient) SendOnApproval(ctx context.Context, args *MailSendArgs, 
 
 // Creates only a personal address, with the same wait and withdrawal as SendOnApproval.
 func (self *MailClient) CreateAddressOnApproval(ctx context.Context, localPart string, pending func(Id)) (*MailAddressLookup, error) {
+	return self.createAddressOnApproval(ctx, nil, localPart, pending)
+}
+
+// CreateAddressOnApproval for an app that names the member it asks for, as SendOnApprovalFor.
+func (self *MailClient) CreateAddressOnApprovalFor(ctx context.Context, memberId Id, localPart string, pending func(Id)) (*MailAddressLookup, error) {
+	return self.createAddressOnApproval(ctx, &memberId, localPart, pending)
+}
+
+// CreateAddressOnApproval, held to memberId where it is given.
+func (self *MailClient) createAddressOnApproval(ctx context.Context, memberId *Id, localPart string, pending func(Id)) (*MailAddressLookup, error) {
 	if pending == nil {
 		return nil, ErrMailClientInvalid
 	}
-	completion, err := self.newCompletion(ctx, pending)
+	completion, err := self.newCompletion(ctx, memberId, pending)
 	if err != nil {
 		return nil, err
 	}
@@ -106,8 +143,9 @@ func (self *MailClient) WithdrawApproval(approvalId Id) bool {
 	return false
 }
 
-// A supported local caller, with room reserved before holding a draft.
-func (self *MailClient) newCompletion(ctx context.Context, pending func(Id)) (*mailCompletion, error) {
+// A supported local caller, with room reserved before holding a draft. The device's member must be wantMemberId, where
+// one is given.
+func (self *MailClient) newCompletion(ctx context.Context, wantMemberId *Id, pending func(Id)) (*mailCompletion, error) {
 	if err := self.awaitSeat(ctx, mailSeatBound); err != nil {
 		return nil, err
 	}
@@ -137,7 +175,7 @@ func (self *MailClient) newCompletion(ctx context.Context, pending func(Id)) (*m
 		gate = native.gate
 	}
 	memberId, ok := mailMemberOf(state, self.sidecarId)
-	if !ok || gate.args.SidecarId != self.sidecarId {
+	if !ok || gate.args.SidecarId != self.sidecarId || wantMemberId != nil && *wantMemberId != memberId {
 		return nil, ErrApprovalRefused
 	}
 	mailboxId, err := self.mailboxId()
@@ -225,9 +263,10 @@ func (self *mailCompletion) current(ctx context.Context, action *SidecarAction) 
 	case *mailSendEffect:
 		wanted, actual := self.draft, effect.content.draft
 		if effect.client != client || action.Kind != SidecarActionMail || wanted == nil || actual == nil ||
-			wanted.From != actual.From || wanted.Subject != actual.Subject || wanted.Text != actual.Text ||
-			wanted.InReplyTo != actual.InReplyTo || !slices.Equal(wanted.To, actual.To) ||
-			!slices.Equal(wanted.Cc, actual.Cc) || !slices.Equal(wanted.Bcc, actual.Bcc) {
+			wanted.From != actual.From || wanted.Category != actual.Category || wanted.Subject != actual.Subject || wanted.Text != actual.Text ||
+			wanted.InReplyTo != actual.InReplyTo || wanted.ReplySubject != actual.ReplySubject || !slices.Equal(wanted.References, actual.References) || !slices.Equal(wanted.To, actual.To) ||
+			!slices.Equal(wanted.Cc, actual.Cc) || !slices.Equal(wanted.Bcc, actual.Bcc) ||
+			wanted.DraftId != actual.DraftId || !mailDraftFilesEqual(wanted.Files, actual.Files) {
 			return ErrApprovalRefused
 		}
 		if self.approvalId != (Id{}) {
@@ -250,8 +289,8 @@ func (self *mailCompletion) current(ctx context.Context, action *SidecarAction) 
 		if err != nil {
 			return err
 		}
-		if effect.name.key != self.localPart+"@"+zone.Domain() || config.authority == nil ||
-			!config.authority.HonorsRecord(self.sidecarId, effect.name.alias, config.clock.Now()) {
+		if effect.name.key != self.localPart+"@"+zone.Domain() ||
+			!config.mayCreate(effect.name.alias, self.mailboxId) {
 			return ErrMailConfigNoGrant
 		}
 		return config.store.Writable(ctx)

@@ -499,7 +499,11 @@ func newEvsGitPublishUpdate(ctx context.Context, args *EvsGitPublishArgs, refId 
 			}
 			stoodTree = &tree
 		}
-		if self.changes, err = evsGitNetChange(ctx, objects, stoodTree, nextTree); err != nil {
+		self.changes, err = evsGitNetChangeWithin(ctx, objects, stoodTree, nextTree, DefaultEvsGitTreeSettings())
+		if errors.Is(err, ErrEvsGitTreeTooLarge) {
+			return nil, fmt.Errorf("%w: commit %x: %w", ErrEvsGitUpdateInvalid, peeled[:], err)
+		}
+		if err != nil {
 			return nil, err
 		}
 		if err := self.markReuses(ctx); err != nil {
@@ -599,7 +603,7 @@ func (self *evsGitPublishUpdate) checkPrefix(ctx context.Context) error {
 					return
 				}
 			}
-			evsGitTreeFiles(ctx, newEvsGitCachedTrees(self.objects, self.repo.client.settings.TreeCacheByteCount), tree, &walkErr)(yield)
+			evsGitTreeFiles(ctx, newEvsGitCachedTrees(self.objects, self.repo.client.settings.TreeCacheByteCount), tree, DefaultEvsGitTreeSettings(), &walkErr)(yield)
 		}
 		ask.drawn = files
 	}
@@ -612,11 +616,28 @@ func (self *evsGitPublishUpdate) checkPrefix(ctx context.Context) error {
 	if errors.As(err, &ruleErr) && ruleErr.Detail == EvsPrefixDetailRefused && ruleErr.Path != "" && self.measureEmpty != "" {
 		// what the ref lacked, since the path alone would mislead (8.2.8): no shared base, or no proof
 		ruleErr.Detail = self.measureEmpty
+	} else if ruleErr != nil && ruleErr.Detail == EvsPrefixDetailRefused && ruleErr.Path != "" && self.carriesMerge(ctx) {
+		// what a merge brings along is another's, and there are ways for it (owner decision 1595)
+		ruleErr.Detail = EvsPrefixDetailMerge
 	}
 	if err != nil {
 		return err
 	}
 	return self.checkTaints(ctx)
+}
+
+// Whether a commit that this update adds to its branch merges another line in.
+func (self *evsGitPublishUpdate) carriesMerge(ctx context.Context) bool {
+	for _, oid := range append([]EvsGitOid{self.peeled}, self.commitOids...) {
+		kind, object, err := self.objects.ReadGitObject(ctx, oid)
+		if err != nil || kind != evsGitCommitKind {
+			continue
+		}
+		if _, parents, err := EvsGitCommitGraph(object); err == nil && 1 < len(parents) {
+			return true
+		}
+	}
+	return false
 }
 
 // The files measured from J where J is S (8.2.5's files row): from the net change in its order, the tree reader's,
@@ -635,18 +656,21 @@ func (self *evsGitPublishUpdate) changedFiles() iter.Seq[string] {
 }
 
 // Every file of the tree at root, each path its raw names joined by /, drawn in the tree reader's order: names sorted
-// by their bytes, depth first, a tree read only as the drawing reaches it. A read that fails ends the sequence and is
-// set in walkErr, which the caller must take as a refusal.
-func evsGitTreeFiles(ctx context.Context, source EvsGitObjectSource, root EvsGitOid, walkErr *error) iter.Seq[string] {
+// by their bytes, depth first, a tree read only as the drawing reaches it. A read that fails, and a tree past
+// settings, ends the sequence and is set in walkErr, which the caller must take as a refusal.
+func evsGitTreeFiles(ctx context.Context, source EvsGitObjectSource, root EvsGitOid, settings *EvsGitTreeSettings, walkErr *error) iter.Seq[string] {
 	return func(yield func(string) bool) {
+		tally := &evsGitTreeTally{settings: settings, refusal: ErrEvsGitUpdateInvalid}
+		read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return evsGitSortedEntries(ctx, source, &oid) }
 		var walk func(prefix string, tree EvsGitOid) bool
 		walk = func(prefix string, tree EvsGitOid) bool {
-			entries, err := evsGitSortedEntries(ctx, source, &tree)
+			sides, err := tally.openTrees(len(prefix), read, &tree)
 			if err != nil {
 				*walkErr = err
 				return false
 			}
-			for _, entry := range entries {
+			defer tally.leave()
+			for _, entry := range sides[0] {
 				path := string(entry.Name)
 				if prefix != "" {
 					path = prefix + "/" + path
@@ -656,6 +680,10 @@ func evsGitTreeFiles(ctx context.Context, source EvsGitObjectSource, root EvsGit
 						return false
 					}
 					continue
+				}
+				if err := tally.file(len(path)); err != nil {
+					*walkErr = err
+					return false
 				}
 				if !yield(path) {
 					return false

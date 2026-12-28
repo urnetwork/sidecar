@@ -44,8 +44,13 @@ func (self *Sidecar) childReachWhile(ctx context.Context, target RemoteHarnessTa
 		return nil, ErrHarnessRpcRefused
 	}
 	view, err := sponsorCrossingView(self, read, target.MemberId, state, self.clock.Now())
-	if err != nil || view.guest != target.writer || view.enclave.Incarnation != target.Incarnation || "enclave:"+view.enclave.Name != target.Name ||
-		!holds() {
+	if err != nil || view.guest != target.writer || view.enclave.Incarnation != target.Incarnation || "enclave:"+view.enclave.Name != target.Name {
+		return nil, ErrHarnessRpcRefused
+	}
+	if _, err := self.enclaveTierAllowed(ctx, view.enclave.Provider, ComputeLabel(view.enclave.Label)); err != nil {
+		return nil, err
+	}
+	if !holds() {
 		return nil, ErrHarnessRpcRefused
 	}
 	return view, nil
@@ -225,6 +230,14 @@ func (self *harnessChildGrant) ask(ctx context.Context, holds func() bool, told 
 		self.reach = view
 		self.offer.Egress = view.mode
 		self.offer.Dials = view.dials
+		if carried := harnessCarriedBy(self.parent); carried != nil {
+			// the asking session's own approval named this very reach, and its one use is this launch
+			if !carried.approvedReach(view) {
+				return nil, ErrHarnessRpcRefused
+			}
+			self.action, asks = nil, false
+			return nil, errHarnessChildAsksNobody
+		}
 		if !self.parent.run.Tainted() || !view.reaches() {
 			self.action, asks = nil, false
 			return nil, errHarnessChildAsksNobody

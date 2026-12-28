@@ -26,7 +26,7 @@ import (
 // Test commands whose runner reports lines. The arguments are plain words, so
 // the command can be written again with the runner's own flags beside them.
 var (
-	harnessGoTest     = regexp.MustCompile(`^go test((?: [A-Za-z0-9_./=-]+)*)$`)
+	harnessGoTest     = &lazyRegexp{expression: `^go test((?: [A-Za-z0-9_./=-]+)*)$`}
 	harnessPythonTest = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^(?:python3? -m )?(unittest|pytest)((?: [A-Za-z0-9_./=-]+)*)$`)
 	})

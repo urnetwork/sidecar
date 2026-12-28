@@ -36,10 +36,12 @@ const (
 
 // One standing deposit of the test repo.
 type mailIngestTestDeposit struct {
-	id        Id
-	version   uint64
-	signerId  Id
-	plaintext []byte
+	id Id
+	// the slots of the versions its depositor wrote over, oldest first
+	olderSlotIds []Id
+	version      uint64
+	signerId     Id
+	plaintext    []byte
 	// its slot's key is gone, so it does not open
 	slotGone bool
 	// the slot its key sits in
@@ -47,6 +49,8 @@ type mailIngestTestDeposit struct {
 	// it fails to open with this, as a transport would
 	openErr error
 	pin     *bridge.AuthPin
+	// brought in by a merge, its pin in the log that its store left
+	moved bool
 }
 
 // One CONSUME the test repo took.
@@ -141,7 +145,7 @@ func (self *mailIngestTestRepo) ReadDeposits(ctx context.Context, depositorId Id
 		}
 		evsDeposit := &EvsDeposit{
 			EntryId: EvsToken(deposit.id), Version: deposit.version, SignerSidecarId: deposit.signerId,
-			Time: time.UnixMilli(testMailIngestPushMillis).UTC(), AuthPin: deposit.pin,
+			Time: time.UnixMilli(testMailIngestPushMillis).UTC(), AuthPin: deposit.pin, movedUnjudged: deposit.moved,
 		}
 		if deposit.slotGone || (self.slotHeld != nil && !self.slotHeld(deposit.slotId)) {
 			return &EvsDepositOpenError{Deposit: evsDeposit, Err: ErrEvsSealInvalid}
@@ -241,10 +245,10 @@ func (self *mailIngestTestAuthority) DepositorClass(repoId Id, depositorId Id, p
 	return MailDepositorMail
 }
 
-func (self *mailIngestTestAuthority) MaySendAs(signerSidecarId Id, fromAddress string) bool {
+func (self *mailIngestTestAuthority) MaySendAs(ctx context.Context, signerSidecarId Id, fromAddress string) (bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.maySend[signerSidecarId.String()+" "+fromAddress]
+	return self.maySend[signerSidecarId.String()+" "+fromAddress], nil
 }
 
 // A mailbox, its deposit refs and one reader device.
@@ -1147,6 +1151,55 @@ func TestMailIngestRunIngestsOnAWake(t *testing.T) {
 	<-done
 }
 
+// A new mailbox can't be watched until this device holds its key. Run asks again after RetryInterval and not at the hourly
+// pass, so mail that comes meanwhile is there within seconds and what comes later brings its own pass.
+func TestMailIngestRunAsksForItsWatchUntilOneStands(t *testing.T) {
+	world := newMailIngestTestWorld(t)
+	world.repo.failWatch = errors.New("no key of the mailbox yet")
+	clock := newTestConfigClock()
+	settings := DefaultMailIngestSettings()
+	settings.MinPassInterval = 0
+	ingested := make(chan Id, 4)
+	ingestor := world.ingestor(func(args *MailIngestArgs) {
+		args.Settings = settings
+		args.Clock = clock
+		args.Message = func(message *MailMessage) { ingested <- message.Id }
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ingestor.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+		if world.repo.watchCount != 1 || world.repo.watchStopCount != 1 {
+			t.Errorf("%d watches, %d ended", world.repo.watchCount, world.repo.watchStopCount)
+		}
+	}()
+	if armed := <-clock.armed; armed != settings.RetryInterval {
+		t.Fatalf("with no watch the next pass is armed %s on, not %s", armed, settings.RetryInterval)
+	}
+	first := world.depositMessage(testMailIngestMessage("Meanwhile", "body"))
+	clock.Advance(settings.RetryInterval)
+	if id := <-ingested; id != first.id {
+		t.Error("the pass after the watch stood ingested another deposit")
+	}
+	if armed := <-clock.armed; armed != settings.ResyncInterval {
+		t.Fatalf("with a watch the next pass is armed %s on, not %s", armed, settings.ResyncInterval)
+	}
+	second := world.depositMessage(testMailIngestMessage("Later", "body"))
+	func() func() {
+		world.repo.stateLock.Lock()
+		defer world.repo.stateLock.Unlock()
+		return world.repo.wake
+	}()()
+	if id := <-ingested; id != second.id {
+		t.Error("the woken pass ingested another deposit")
+	}
+}
+
 // A device started before it held the mailbox's key is refused its watch. It asks again RetryInterval on, and from then
 // on a deposit's hint brings its pass. Before, a watch refused at the start stood refused for the ingestor's life, and
 // mail waited for the hourly resync.
@@ -1201,7 +1254,11 @@ func TestMailIngestAclAuthorityFailsClosedWithNoState(t *testing.T) {
 	var absent *MailIngestAclAuthority
 	unbound := &MailIngestAclAuthority{Root: testMailIngestRoot}
 	for _, authority := range []*MailIngestAclAuthority{absent, unbound} {
-		if authority.Ingests(NewId(), NewId()) || authority.MaySendAs(NewId(), testMailIngestRecipient) ||
+		maySend, err := authority.MaySendAs(t.Context(), NewId(), testMailIngestRecipient)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if authority.Ingests(NewId(), NewId()) || maySend ||
 			authority.DepositorClass(NewId(), NewId(), nil) != MailDepositorUnknown {
 			t.Error("an authority with no engine answered")
 		}
@@ -1300,7 +1357,9 @@ func TestMailIngestPersonalGroupTakesTheMembersOtherDevicesDepositsAsMail(t *tes
 		depositorIds = append(depositorIds, message.DepositorId)
 	}
 	slices.SortFunc(depositorIds, Id.Cmp)
-	if !slices.Equal(depositorIds, aclTestSorted([]Id{receiver, sender})) {
+	wantIds := []Id{receiver, sender}
+	slices.SortFunc(wantIds, Id.Cmp)
+	if !slices.Equal(depositorIds, wantIds) {
 		t.Errorf("messages from %v", depositorIds)
 	}
 	if world.repo.standingCount(receiver) != 0 || world.repo.standingCount(sender) != 0 || len(world.alarms) != 0 {

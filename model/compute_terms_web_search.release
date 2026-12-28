@@ -1,0 +1,41 @@
+1
+These terms are for web search. Without them your network has no web search, and everything else works.
+
+By accepting, you confirm that you may agree for your network. Its members and their agents must follow these terms too, and your network answers for what they do with web search.
+
+Two companies answer searches
+Brave Software, Inc. ("Brave") answers first. Parallel Web Systems, Inc. ("Parallel") answers when Brave can't, as long as nothing has been paid yet. You can also choose one of them alone; the other then gets nothing. Parallel gets a search only while Not private is on, also when you choose Parallel alone. Each answer names the company that read the search. URnetwork pays both.
+
+Brave's terms
+URnetwork is Brave's customer. You use Brave's search through URnetwork's apps, and Brave wants the people who do that to keep rules like its own. They are in the list below. Brave's terms: https://api-dashboard.search.brave.com/documentation/resources/terms-of-service
+
+Parallel's terms
+Your network is Parallel's customer for its searches, and URnetwork pays Parallel on your network's behalf. Your network agrees to both of these, so read them first:
+- Customer Terms: https://parallel.ai/customer-terms
+- Acceptable Use Policy: https://parallel.ai/acceptable-use-policy
+Among other things, they say when your network has to pay for claims against Parallel, and they limit what Parallel owes your network. Parallel can change both. If your network goes on searching with Parallel after a change, it accepts the change.
+
+Results
+The results of a search are mainly for the person who searched, or whose agent did. Don't copy, store or pass them on for anyone outside your network.
+Results can be wrong or out of date. Nobody has checked them for you, so check what matters to you.
+
+Don't
+- sell web search or its results, or offer them to others as a service
+- keep results, or build a database or a search service from them
+- use web search or its results to train, test or improve an AI model, or for something that competes with Brave or Parallel
+- copy, take apart, probe or attack either service, or get around its limits
+- search for anything illegal, spy on people, or violate somebody's rights
+- search for passwords, secrets or personal details
+- let results decide about somebody's job, health, money, legal matters, housing, insurance or social benefits unless a person checks the decision
+- give others information from AI without telling them that AI had a part in it
+- use a search payment from URnetwork outside URnetwork's own tools
+
+What they do with searches
+Brave reads each search that it answers. It keeps searches for up to 90 days, with the internet address they came from, and may use them to run its service.
+Parallel reads each search that it answers, and may keep the search and its results. Your network gives Parallel a permanent right to use them, also through others, to run and improve its services and to train its AI models. Parallel says that what it trains on isn't linked to any person.
+
+Price
+Each search is charged to your network's compute balance once its payment has gone through, at the price shown with it. Brave takes no payment for a search that fails. Parallel may take it before it searches, so a search that fails there can still be charged.
+
+If somebody breaks these terms
+Brave and Parallel can each limit, suspend or end their service. URnetwork can suspend your network's web search.

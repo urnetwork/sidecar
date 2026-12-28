@@ -5,6 +5,7 @@
 //	ComputeAutoRenewsInTx              both of a network's modes
 //	ComputeAutoRenewPutInTx            a mode written whole, made where the network has none
 //	ComputeAutoRenewBySubscriptionInTx the monthly row of a Stripe subscription
+//	ComputeStripePlanNetworkInTx       the network of a Stripe subscription, its plan's or another plan's
 //	ComputeAutoRenewThresholdNetworks  compute_auto_renew's cursor: the networks with threshold on, by network id, on
 //	                                   the table's primary key
 //	ComputeStoreGrantsInTx             a network's recent monthly grants from a store, which a closure asks it about
@@ -28,7 +29,7 @@ import (
 const computeAutoRenewColumns = `network_id, mode, enabled, market, below_nano_usd, pack_credits, month_limit_nano_usd,
 	monthly_credits, payer_member_id, stripe_customer_id, stripe_payment_method_id, stripe_subscription_id, off_reason,
 	top_up_day::text, top_up_day_count, failure_day_count, failure_run_count, top_up_month::text, top_up_month_nano_usd,
-	next_retry_time, update_time, store_ref`
+	next_retry_time, update_time, store_ref, monthly_start_time`
 
 // A UTC date's text, nil for none.
 func computeDayText(day *time.Time) *string {
@@ -67,7 +68,7 @@ func computeAutoRenewQuery(ctx context.Context, querier operator.DbQuerier, sql 
 			&row.MonthLimitNanoUsd, &row.MonthlyCredits, &row.PayerMemberId, &row.StripeCustomerId,
 			&row.StripePaymentMethodId, &row.StripeSubscriptionId, &offReason, &topUpDay, &row.TopUpDayCount,
 			&row.FailureDayCount, &row.FailureRunCount, &topUpMonth, &row.TopUpMonthNanoUsd, &row.NextRetryTime,
-			&row.UpdateTime, &row.StoreRef)
+			&row.UpdateTime, &row.StoreRef, &row.MonthlyStartTime)
 		if err != nil {
 			return nil, err
 		}
@@ -88,6 +89,7 @@ func computeAutoRenewQuery(ctx context.Context, querier operator.DbQuerier, sql 
 			row.NextRetryTime = &retry
 		}
 		row.UpdateTime = row.UpdateTime.UTC()
+		row.MonthlyStartTime = computeUtcTime(row.MonthlyStartTime)
 		autoRenews = append(autoRenews, row)
 	}
 	return autoRenews, rows.Err()
@@ -181,13 +183,16 @@ func ComputeAutoRenewPutInTx(env operator.Env, ctx context.Context, tx operator.
 	if row.StoreRef != nil && (row.Mode != ComputeAutoRenewModeMonthly || !row.Market.Store() || *row.StoreRef == "") {
 		return fmt.Errorf("%w: only a store's monthly plan names a store subscription", ErrComputeLotArgs)
 	}
+	if row.MonthlyStartTime != nil && row.Mode != ComputeAutoRenewModeMonthly {
+		return fmt.Errorf("%w: only a monthly plan waits for a renewal", ErrComputeLotArgs)
+	}
 	row.UpdateTime = now.UTC()
 	_, err := tx.Exec(ctx, `
 		INSERT INTO compute_auto_renew (network_id, mode, enabled, market, below_nano_usd, pack_credits,
 			month_limit_nano_usd, monthly_credits, payer_member_id, stripe_customer_id, stripe_payment_method_id,
 			stripe_subscription_id, off_reason, top_up_day, top_up_day_count, failure_day_count, failure_run_count,
-			top_up_month, top_up_month_nano_usd, next_retry_time, update_time, store_ref)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::date, $15, $16, $17, $18::date, $19, $20, $21, $22)
+			top_up_month, top_up_month_nano_usd, next_retry_time, update_time, store_ref, monthly_start_time)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::date, $15, $16, $17, $18::date, $19, $20, $21, $22, $23)
 		ON CONFLICT (network_id, mode) DO UPDATE SET
 			enabled = EXCLUDED.enabled,
 			market = EXCLUDED.market,
@@ -208,11 +213,13 @@ func ComputeAutoRenewPutInTx(env operator.Env, ctx context.Context, tx operator.
 			top_up_month_nano_usd = EXCLUDED.top_up_month_nano_usd,
 			next_retry_time = EXCLUDED.next_retry_time,
 			update_time = EXCLUDED.update_time,
-			store_ref = EXCLUDED.store_ref
+			store_ref = EXCLUDED.store_ref,
+			monthly_start_time = EXCLUDED.monthly_start_time
 	`, row.NetworkId, int16(row.Mode), row.Enabled, int16(row.Market), row.BelowNanoUsd, row.PackCredits,
 		row.MonthLimitNanoUsd, row.MonthlyCredits, row.PayerMemberId, row.StripeCustomerId, row.StripePaymentMethodId,
 		row.StripeSubscriptionId, offReason, computeDayText(row.TopUpDay), row.TopUpDayCount, row.FailureDayCount,
-		row.FailureRunCount, computeDayText(row.TopUpMonth), row.TopUpMonthNanoUsd, nextRetry, row.UpdateTime, row.StoreRef)
+		row.FailureRunCount, computeDayText(row.TopUpMonth), row.TopUpMonthNanoUsd, nextRetry, row.UpdateTime, row.StoreRef,
+		computeUtcTime(row.MonthlyStartTime))
 	return err
 }
 
@@ -228,6 +235,30 @@ func ComputeAutoRenewBySubscriptionInTx(env operator.Env, ctx context.Context, t
 		return nil, err
 	}
 	return rows[0], nil
+}
+
+// The network whose plan, or whose other plan, a Stripe subscription is, in tx and locking nothing, so the caller takes
+// its fence before it locks a row; nil where no row names it.
+func ComputeStripePlanNetworkInTx(env operator.Env, ctx context.Context, tx operator.DbTx, subscriptionId string) (*operator.Id, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT network_id FROM compute_auto_renew WHERE mode = $1 AND stripe_subscription_id = $2
+		UNION
+		SELECT network_id FROM compute_other_plan WHERE market = $3 AND market_ref = $2
+		ORDER BY network_id
+		LIMIT 1
+	`, int16(ComputeAutoRenewModeMonthly), subscriptionId, int16(ComputeMarketStripe))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, rows.Err()
+	}
+	networkId := operator.Id{}
+	if err := rows.Scan(&networkId); err != nil {
+		return nil, err
+	}
+	return &networkId, rows.Err()
 }
 
 // networkId's monthly grants from market credited at or after since, in tx, newest first, at most limit: the store

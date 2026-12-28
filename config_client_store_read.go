@@ -159,7 +159,8 @@ func (self *configClientStoredLog) readHead(wire *bridge.ConfigLogJSONReader, he
 	}
 	return readConfigClientFields(wire, []string{
 		"config_head_sha256", "config_version", "settings", "versioning_rules", "recovery_known", "recovery",
-		"settings_record_sha256", "versioning_rules_record_sha256", "records_known", "bridge_block_record_sha256",
+		"settings_record_sha256", "versioning_rules_record_sha256", "records_known", "bridge_block_record_sha256", "base_chain",
+		"policy_sha256", "bridge_admin_sha256",
 	}, func(name string) error {
 		switch name {
 		case "config_head_sha256":
@@ -182,6 +183,12 @@ func (self *configClientStoredLog) readHead(wire *bridge.ConfigLogJSONReader, he
 			return readConfigClientScalar(wire, &head.RecordsKnown)
 		case "bridge_block_record_sha256":
 			return readBytes(&head.BridgeBlockRecordSha256)
+		case "policy_sha256":
+			return readBytes(&head.PolicySha256)
+		case "bridge_admin_sha256":
+			return readBytes(&head.BridgeAdminSha256)
+		case "base_chain":
+			return readBytes(&head.BaseChain)
 		default:
 			return wire.SkipValue()
 		}
@@ -196,7 +203,8 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 	document := &configClientDocument{}
 	var pin *bridge.AuthPin
 	err := readConfigClientFields(wire, []string{
-		"version", "network_id", "signed_genesis", "pin", "entries", "rows", "signing_keys", "verified_heads", "auth_features", "hold_at", "hold_lacks",
+		"version", "network_id", "signed_genesis", "pin", "entries", "rows", "signing_keys", "verified_heads", "auth_features", "left_out",
+		"refused_base", "decided", "held",
 	}, func(name string) error {
 		var err error
 		switch name {
@@ -220,10 +228,93 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 			})
 		case "auth_features":
 			return readConfigClientScalar(wire, &document.AuthFeatures)
-		case "hold_at":
-			return readConfigClientScalar(wire, &document.HoldAt)
-		case "hold_lacks":
-			return readConfigClientScalar(wire, &document.HoldLacks)
+		case "left_out":
+			return readConfigClientRecords(wire, &document.LeftOut, func(record *ConfigLeftOutRecord) error {
+				return readConfigClientFields(wire, []string{"record", "config_version", "left_out_version", "signer_id", "member_id"}, func(name string) error {
+					switch name {
+					case "record":
+						return readConfigClientScalar(wire, &record.Record)
+					case "config_version":
+						return readConfigClientScalar(wire, &record.ConfigVersion)
+					case "left_out_version":
+						return readConfigClientScalar(wire, &record.LeftOutVersion)
+					case "signer_id":
+						return readConfigClientScalar(wire, &record.SignerId)
+					case "member_id":
+						return readConfigClientScalar(wire, &record.MemberId)
+					default:
+						return wire.SkipValue()
+					}
+				})
+			})
+		case "decided":
+			return readConfigClientRecords(wire, &document.Decided, func(decided *ConfigBaseDecided) error {
+				return readConfigClientFields(wire, []string{
+					"statement_id", "signed_type", "n", "signer_id", "signer_member_id", "sidecar_id", "member_id", "took", "base_n", "base_signer_id",
+					"base_signer_member_id",
+				}, func(name string) error {
+					switch name {
+					case "statement_id":
+						decided.StatementId, err = wire.ReadBytes(sha256.Size)
+						return err
+					case "signed_type":
+						return readConfigClientScalar(wire, &decided.SignedType)
+					case "n":
+						return readConfigClientScalar(wire, &decided.N)
+					case "signer_id":
+						return readConfigClientScalar(wire, &decided.SignerId)
+					case "signer_member_id":
+						return readConfigClientScalar(wire, &decided.SignerMemberId)
+					case "sidecar_id":
+						return readConfigClientScalar(wire, &decided.SidecarId)
+					case "member_id":
+						return readConfigClientScalar(wire, &decided.MemberId)
+					case "took":
+						return readConfigClientScalar(wire, &decided.Took)
+					case "base_n":
+						return readConfigClientScalar(wire, &decided.BaseN)
+					case "base_signer_id":
+						return readConfigClientScalar(wire, &decided.BaseSignerId)
+					case "base_signer_member_id":
+						return readConfigClientScalar(wire, &decided.BaseSignerMemberId)
+					default:
+						return wire.SkipValue()
+					}
+				})
+			})
+		case "refused_base":
+			if absent, err := wire.ReadNull(); err != nil || absent {
+				document.RefusedBase = nil
+				return err
+			}
+			if document.RefusedBase == nil {
+				document.RefusedBase = &configRefusedBase{}
+			}
+			refused := document.RefusedBase
+			return readConfigClientFields(wire, []string{"n", "chain", "signer_id", "reason"}, func(name string) error {
+				switch name {
+				case "n":
+					return readConfigClientScalar(wire, &refused.N)
+				case "chain":
+					refused.Chain, err = wire.ReadBytes(sha256.Size)
+				case "signer_id":
+					return readConfigClientScalar(wire, &refused.SignerId)
+				case "reason":
+					refused.Reason, err = wire.ReadBytes(configRefusedReasonMaxByteCount)
+				default:
+					return wire.SkipValue()
+				}
+				return err
+			})
+		case "held":
+			if absent, err := wire.ReadNull(); err != nil || absent {
+				document.Held = nil
+				return err
+			}
+			if document.Held == nil {
+				document.Held = &configHeldRecord{}
+			}
+			return readConfigHeldRecord(wire, document.Held)
 		default:
 			return wire.SkipValue()
 		}
@@ -249,6 +340,53 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 		document.Pin = &sidecarConfigPinReply{N: pin.GetVersion(), Chain: pin.GetChain()}
 	}
 	return document, nil
+}
+
+// Reads the hold a log was kept with (config_held.go).
+func readConfigHeldRecord(wire *bridge.ConfigLogJSONReader, held *configHeldRecord) error {
+	return readConfigClientFields(wire, []string{"n", "chain", "features", "word", "reason", "through", "through_chain", "removals"}, func(name string) error {
+		var err error
+		switch name {
+		case "n":
+			return readConfigClientScalar(wire, &held.N)
+		case "chain":
+			held.Chain, err = wire.ReadBytes(sha256.Size)
+		case "features":
+			return readConfigClientScalar(wire, &held.Features)
+		case "word":
+			return readConfigClientScalar(wire, &held.Word)
+		case "reason":
+			held.Reason, err = wire.ReadBytes(configRefusedReasonMaxByteCount)
+		case "through":
+			return readConfigClientScalar(wire, &held.Through)
+		case "through_chain":
+			held.ThroughChain, err = wire.ReadBytes(sha256.Size)
+		case "removals":
+			return readConfigClientRecords(wire, &held.Removals, func(removal *configHeldRemoval) error {
+				return readConfigClientFields(wire, []string{"member_id", "sidecar_id", "n", "time_ms", "reason", "parked"}, func(name string) error {
+					switch name {
+					case "member_id":
+						return readConfigClientScalar(wire, &removal.MemberId)
+					case "sidecar_id":
+						return readConfigClientScalar(wire, &removal.SidecarId)
+					case "n":
+						return readConfigClientScalar(wire, &removal.N)
+					case "time_ms":
+						return readConfigClientScalar(wire, &removal.TimeMs)
+					case "reason":
+						return readConfigClientScalar(wire, &removal.Reason)
+					case "parked":
+						return readConfigClientScalar(wire, &removal.Parked)
+					default:
+						return wire.SkipValue()
+					}
+				})
+			})
+		default:
+			return wire.SkipValue()
+		}
+		return err
+	})
 }
 
 // Opens one position of the retained entry or row list.

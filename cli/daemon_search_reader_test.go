@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"encoding/hex"
@@ -18,29 +18,26 @@ import (
 type daemonSearchReaderDevices struct {
 	networkId      sidecar.Id
 	writer, reader *sidecar.Sidecar
+	// the instance the reader runs on, for a test that starts it again
+	readerInstance *sidecartest.TestInstance
 }
 
 // Each pair shares its network's admission log and uses native EVS and GKM.
 // On each network the reader can join the owner or a separately invited member.
 func newDaemonSearchReaderWorld(t *testing.T, networkCount int, separateMember bool) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
 	t.Helper()
-	return newDaemonSearchReaderWorldInFormat(t, networkCount, separateMember, sidecar.EvsRepoFormat2)
-}
-
-func newDaemonSearchReaderWorldInFormat(t *testing.T, networkCount int, separateMember bool, format uint32) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
-	t.Helper()
-	return newDaemonReaderWorldComposed(t, networkCount, separateMember, format, false)
+	return newDaemonReaderWorldComposed(t, networkCount, separateMember, false)
 }
 
 // newDaemonSearchReaderWorld's world with each device composed as a daemon on a hosted network
 // (testUrHostedDaemonSettings, testUrHostedTier), for a test whose second device reads the writer's history.
 func newDaemonHostedReaderWorld(t *testing.T, networkCount int, separateMember bool) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
 	t.Helper()
-	return newDaemonReaderWorldComposed(t, networkCount, separateMember, sidecar.EvsRepoFormat2, true)
+	return newDaemonReaderWorldComposed(t, networkCount, separateMember, true)
 }
 
 // The reader worlds above, each device a hosted daemon where hosted says.
-func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember bool, format uint32, hosted bool) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
+func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember bool, hosted bool) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
 	t.Helper()
 	settings := func() *sidecar.SidecarSettings {
 		settings := sidecar.DefaultSidecarSettings()
@@ -57,7 +54,6 @@ func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember
 		}
 	}
 	engineSettings := enginenet.DefaultEnginesSettings()
-	engineSettings.EvsInstanceFormat = format
 	engineSettings.FollowBeforeExchange = true
 	engines := enginenet.NewEngines(t, world.net, engineSettings)
 	quotedNetworkIds := make([]string, 0, networkCount)
@@ -67,7 +63,7 @@ func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember
 		quotedNetworkIds = append(quotedNetworkIds, fmt.Sprintf("%q", networkId.String()))
 	}
 	gateNetworks := strings.Join(quotedNetworkIds, ", ")
-	if err := world.net.Fakes().Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%s]}\n  gkm: {enabled: true, networks: [%s]}\n  format2: {enabled: %t, networks: [%s]}\n", gateNetworks, gateNetworks, format == sidecar.EvsRepoFormat2, gateNetworks)); err != nil {
+	if err := world.net.Fakes().Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%s]}\n  gkm: {enabled: true, networks: [%s]}\n", gateNetworks, gateNetworks)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -113,7 +109,7 @@ func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember
 				t.Fatal("the verified log does not place the reader and writer under their distinct admitted members")
 			}
 		}
-		devices = append(devices, daemonSearchReaderDevices{networkId: networkId, writer: writer, reader: reader})
+		devices = append(devices, daemonSearchReaderDevices{networkId: networkId, writer: writer, reader: reader, readerInstance: readerInstance})
 	}
 	return world, engines, devices
 }
@@ -136,7 +132,6 @@ func TestDaemonSearchSecondReaderSyncsEditsAndRebuildsCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitDaemonSearchReaderFormat2(t, world, writerEvs)
 
 	const path = "survey.txt"
 	const firstTerm, secondTerm = "whimbrel", "sanderling"
@@ -276,21 +271,19 @@ func TestDaemonSearchSecondReaderSyncsEditsAndRebuildsCache(t *testing.T) {
 	checkAbsent(firstTerm)
 }
 
-func waitDaemonSearchReaderFormat2(t *testing.T, world *testUrFollowWorld, writerEvs *sidecar.EvsClient) {
+// Has the first network's repos read by grants alone: until a network writes a policy, each of its members reads and
+// writes every general repo, with no grant to take back.
+func readTestReposByGrantsAlone(t *testing.T, world *testUrFollowWorld, engines *enginenet.Engines, devices ...*sidecar.Sidecar) {
 	t.Helper()
-	for {
-		_, changed := world.net.Clock().WatchTimers()
-		if on, known := writerEvs.Format2Gate(); on && known {
-			break
-		}
-		select {
-		case <-changed:
-		case <-world.ctx.Done():
-			t.Fatalf("waiting for writer format-2 admission: %v", world.ctx.Err())
-		}
+	network := world.networks[0]
+	network.SaveAclPolicy([]byte(`{"grants": []}`), nil)
+	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
+		t.Fatal(err)
+	}
+	for _, device := range devices {
+		world.standing(device, network)
 	}
 }
-
 func dialDaemonSearchReaders(t *testing.T, world *testUrFollowWorld, devices []daemonSearchReaderDevices, wrap ...func(*sidecar.DaemonMethod)) *sidecar.DaemonClient {
 	t.Helper()
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
@@ -360,7 +353,6 @@ func TestDaemonSearchRepoScopeKeepsGrantedReposSeparate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitDaemonSearchReaderFormat2(t, world, writerEvs)
 
 	cache, err := reader.SearchCache()
 	if err != nil {
@@ -639,7 +631,6 @@ func TestDaemonSearchAllReadsSyncedIndexesAcrossHostedNetworks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitDaemonSearchReaderFormat2(t, world, writerEvs)
 		writerRepo := writerEvs.Repo(repoId)
 		text := fmt.Sprintf("The %s survey recorded a %s.\n", term, []string{"whimbrel", "sanderling"}[index])
 		commit, err := writerRepo.Write(world.ctx, &sidecar.EvsWriteArgs{

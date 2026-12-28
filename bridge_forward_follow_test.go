@@ -51,6 +51,8 @@ type testForwarderSink struct {
 	decision  BridgeSinkDecision
 	// run inside SetState before the state is taken; an error refuses it
 	onState func(state *bridge.BridgeState) error
+	// what DropState answers, with nothing dropped, nil for none
+	dropErr error
 }
 
 func (self *testForwarderSink) SetPending(pending *bridge.Pending) error {
@@ -127,6 +129,19 @@ func (self *testForwarderSink) SetFork(fork bool) error {
 	self.decision.Fork = fork
 	self.stateLock.Unlock()
 	self.events.add(fmt.Sprint("fork ", fork))
+	return nil
+}
+
+func (self *testForwarderSink) DropState(from uint64) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.dropErr != nil {
+		return self.dropErr
+	}
+	if self.decision.State == BridgeSinkEnforcing && from <= self.decision.StatePin.GetVersion() {
+		self.decision.State, self.decision.StatePin, self.decision.Pin = BridgeSinkPending, nil, nil
+	}
+	self.events.add(fmt.Sprint("drop from ", from))
 	return nil
 }
 
@@ -305,6 +320,8 @@ type testForwarderWorld struct {
 	settings  *ForwarderSettings
 	heapInUse atomic.Int64
 	lapsed    atomic.Bool
+	// the private names' zones the Forwarder starts with, nil for none
+	nameZones *BridgeNameZones
 	stateLock sync.Mutex
 	// api's signed binding of each sidecar
 	bindings map[Id][]byte
@@ -342,6 +359,7 @@ func newTestForwarderWorld(t *testing.T) *testForwarderWorld {
 		keys:                  &testForwarderKeys{},
 		settings:              DefaultForwarderSettings(ForwarderHostDesktop),
 		bindings:              map[Id][]byte{},
+		nameZones:             &BridgeNameZones{Zones: []string{"net.ur.example"}},
 	}
 	self.sink = &testForwarderSink{events: self.events, decision: BridgeSinkDecision{State: BridgeSinkLegacy}}
 	self.forwardHeads = &testForwarderHeads{world: self}
@@ -523,7 +541,7 @@ func (self *testForwarderWorld) forwarderIn(ctx context.Context) *Forwarder {
 		Store:        store,
 		Keys:         self.keys,
 		Sink:         sink,
-		NameZones:    []string{"net.ur.example"},
+		NameZones:    self.nameZones,
 		HeapInUse:    self.heapInUse.Load,
 		Emit: func(event SidecarEvent) {
 			switch event.Kind {
@@ -561,7 +579,7 @@ func (self *testForwarderWorld) settle(forwarder *Forwarder) {
 		err := forwarder.onRun(func() {
 			hint, _ := forwarder.hint.Get()
 			now := forwarder.clock.Now()
-			idle = hint.seq == forwarder.hintSeen && !forwarder.followWanted && forwarder.followAt.After(now) &&
+			idle = hint.seq == forwarder.hintSeen && len(forwarder.nameZonesChanged) == 0 && !forwarder.followWanted && forwarder.followAt.After(now) &&
 				(!forwarder.compileWanted || forwarder.compileDueAt().After(now))
 			bindingsDue := forwarder.bindingsDueAt(now)
 			forwarder.stateLock.Lock()
@@ -768,6 +786,81 @@ func TestAWitnessReportsAPinOffItsChainAndHoldsCompilesWhileForked(t *testing.T)
 	}
 }
 
+// The base the app refused takes what was compiled from it with it, over a restart too: the end of the fork brings none of
+// it back, and only a new compile opens anything.
+func TestABaseTheAppRefusedTakesTheCompiledStateWithIt(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	forwarder := world.forwarder()
+	refused, err := forwarder.records.pinAt(world.net.log.State().Base().GetVersion())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := forwarder.Witness(&bridge.AuthPin{}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := forwarder.WitnessRefused(refused); err != nil {
+		t.Fatal(err)
+	}
+	status := forwarder.Status()
+	if status.CompiledPin != nil || status.Decision.State != BridgeSinkPending || len(world.stored(forwarderCompiledName)) != 0 {
+		t.Fatalf("after the refusal: %+v", status)
+	}
+	if len(world.stored(forwarderLogPrefix)) == 0 {
+		t.Error("the stored log went with it")
+	}
+	forwarder.Close()
+	restarted := world.forwarder()
+	if status := restarted.Status(); status.CompiledPin != nil || status.Decision.State != BridgeSinkPending {
+		t.Fatalf("a restart brought it back: %+v", status)
+	}
+	compiles := world.stateCount()
+	if err := restarted.Witness(world.net.log.State().Pin(), false); err != nil {
+		t.Fatal(err)
+	}
+	world.settle(restarted)
+	if status := restarted.Status(); world.stateCount() != compiles+1 || status.Decision.State != BridgeSinkEnforcing || status.CompiledPin.GetVersion() != world.net.n {
+		t.Errorf("after the fork ended: %+v, %v", status, world.events.list())
+	}
+}
+
+// A state compiled before the refused base stays, held by the fork, and so does one on another chain than the base's.
+func TestARefusedBaseTakesNothingItIsNotUnder(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	forwarder := world.forwarder()
+	tip := world.net.log.State().Pin()
+	if err := forwarder.WitnessRefused(&bridge.AuthPin{Version: tip.GetVersion() + 1, Chain: bytes.Repeat([]byte{4}, sha256.Size)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := forwarder.WitnessRefused(&bridge.AuthPin{Version: tip.GetVersion(), Chain: bytes.Repeat([]byte{4}, sha256.Size)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := forwarder.WitnessRefused(nil); err != nil {
+		t.Fatal(err)
+	}
+	if status := forwarder.Status(); status.CompiledPin == nil || status.Decision.State != BridgeSinkEnforcing || len(world.stored(forwarderCompiledName)) != 1 {
+		t.Errorf("status %+v", status)
+	}
+}
+
+// A device role that couldn't drop its state says so, and the app tells it again.
+func TestAStateThatIsNotDroppedIsAnError(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	forwarder := world.forwarder()
+	pin := world.net.log.State().Pin()
+	world.sink.stateLock.Lock()
+	world.sink.dropErr = errors.New("a full disk")
+	world.sink.stateLock.Unlock()
+	if err := forwarder.WitnessRefused(pin); err == nil || forwarder.Status().CompiledPin == nil {
+		t.Fatalf("a drop that failed: %v, %+v", err, forwarder.Status())
+	}
+	world.sink.stateLock.Lock()
+	world.sink.dropErr = nil
+	world.sink.stateLock.Unlock()
+	if err := forwarder.WitnessRefused(pin); err != nil || forwarder.Status().CompiledPin != nil {
+		t.Errorf("the next: %v, %+v", err, forwarder.Status())
+	}
+}
+
 // A page whose first entry does not chain onto the stored tip is head_alarm fork and nothing of it is kept; the log's
 // own entry at that position is then taken.
 func TestAPageOffTheStoredChainIsAForkAndIsNotKept(t *testing.T) {
@@ -865,6 +958,58 @@ func TestARestartCompilesWhatTheSinkTookPastItsState(t *testing.T) {
 	}
 }
 
+// The private names' zones an app hands over reach the state in force by one compile at the same tip, and so does each
+// change of them; the same zones again, and none, change nothing. A restart with the zones it had compiles nothing, and
+// one whose zones came after its last compile compiles once (§12.9).
+func TestTheForwarderCompilesAgainForTheZonesItIsHanded(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.nameZones = nil
+	// the device holds the config's key and the other's binding: a compile that waits for one is tried again later, and
+	// a change meanwhile goes with that try
+	world.rotate(world.recipient())
+	world.bind(world.peer)
+	var zones []string
+	world.sink.onState = func(state *bridge.BridgeState) error {
+		zones = slices.Clone(state.GetNameZones())
+		return nil
+	}
+	forwarder := world.forwarder()
+	world.net.consentedMember("one who joins before the hand-over")
+	world.hint(forwarder)
+	first := world.stateCount()
+	if first == 0 || len(zones) != 0 || forwarder.NameZones() != nil || forwarder.Status().CompiledPin.GetVersion() != world.net.n {
+		t.Fatalf("before the hand-over: zones %v, %v", zones, world.events.list())
+	}
+	hand := func(names *BridgeNameZones, wantMore int, wantZones ...string) {
+		t.Helper()
+		wantStateCount := first + wantMore
+		forwarder.SetNameZones(names)
+		world.settle(forwarder)
+		if world.stateCount() != wantStateCount || !slices.Equal(zones, wantZones) {
+			t.Fatalf("after %+v: %d states, zones %v; want %d, %v", names, world.stateCount(), zones, wantStateCount, wantZones)
+		}
+	}
+	const label, alias = "a7q2m9x4k1.users.example", "team.users.example"
+	hand(&BridgeNameZones{Zones: []string{label}}, 1, label)
+	hand(&BridgeNameZones{Zones: []string{label}}, 1, label)
+	hand(nil, 1, label)
+	hand(&BridgeNameZones{Zones: []string{label, alias}}, 2, label, alias)
+	hand(&BridgeNameZones{Zones: []string{label, alias}, PublishedNames: []string{"laptop"}}, 3, label, alias)
+
+	world.nameZones = forwarder.NameZones()
+	forwarder.Close()
+	forwarder = world.forwarder()
+	if world.stateCount() != first+3 {
+		t.Fatalf("a restart with the zones it had compiled again: %v", world.events.list())
+	}
+	forwarder.Close()
+	world.nameZones = &BridgeNameZones{Zones: []string{label}}
+	world.forwarder()
+	if world.stateCount() != first+4 || !slices.Equal(zones, []string{label}) {
+		t.Fatalf("a restart whose zones came after its compile: %d states, zones %v", world.stateCount(), zones)
+	}
+}
+
 // A role's names answer under the zones it is given: a label or an alias that changes after the setup is compiled with
 // no entry of the log and no hint, one gone stops answering, the same zones cost no compile, and zones no name can
 // answer under are refused with the ones held standing. A restart over a state compiled under other zones compiles
@@ -886,9 +1031,7 @@ func TestTheForwarderCompilesUnderTheZonesItIsGiven(t *testing.T) {
 	states = nil
 	give := func(zones ...string) {
 		t.Helper()
-		if err := forwarder.SetNameZones(zones); err != nil {
-			t.Fatal(err)
-		}
+		forwarder.SetNameZones(&BridgeNameZones{Zones: zones})
 		world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
 	}
 	labelZone, aliasZone := "a7q2m9x4k1.zone.example", "team-alpha.zone.example"
@@ -900,9 +1043,10 @@ func TestTheForwarderCompilesUnderTheZonesItIsGiven(t *testing.T) {
 		{"net_1.zone.example"}, {strings.Repeat("a", 64) + ".zone.example"}, {strings.Repeat("a.", 126) + "example"},
 		{labelZone, labelZone}, {"a.zone.example", "b.zone.example", "c.zone.example", "d.zone.example", "e.zone.example"},
 	} {
-		if err := forwarder.SetNameZones(refused); !errors.Is(err, ErrForwarderNameZones) || strings.Contains(err.Error(), "example") {
+		if err := CheckForwarderNameZones(refused, world.settings); !errors.Is(err, ErrForwarderNameZones) || strings.Contains(err.Error(), "example") {
 			t.Errorf("%q was answered %v", refused, err)
 		}
+		forwarder.SetNameZones(&BridgeNameZones{Zones: refused})
 	}
 	world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
 	want := [][]string{{labelZone, aliasZone}, {labelZone}}
@@ -911,8 +1055,11 @@ func TestTheForwarderCompilesUnderTheZonesItIsGiven(t *testing.T) {
 	}
 
 	forwarder.Close()
-	if err := forwarder.SetNameZones([]string{aliasZone}); !errors.Is(err, ErrForwarderClosed) {
-		t.Errorf("a closed forwarder took zones: %v", err)
+	// a closed forwarder compiles for no zones
+	states = nil
+	forwarder.SetNameZones(&BridgeNameZones{Zones: []string{aliasZone}})
+	if len(states) != 0 {
+		t.Errorf("a closed forwarder compiled under %v", states)
 	}
 	// the world's forwarder starts under net.ur.example, which the kept record's state does not answer
 	states = nil

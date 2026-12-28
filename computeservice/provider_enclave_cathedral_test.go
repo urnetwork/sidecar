@@ -265,8 +265,8 @@ func TestCathedralCreateInternetEgress(t *testing.T) {
 
 // QD-1698: a room is made only on the host, chip and image digest the newest verified policy pins, read at each create.
 // With settings that name a whole deployment, a policy that is missing or past its not_after, one with no readable
-// enclaves line, and one that pins another host, chip, version or digest each refuse before any request; the pins the
-// settings do match make the room again.
+// enclaves line, one that revokes the chip it pins, and one that pins another host, chip, version or digest each refuse
+// before any request; the pins the settings do match make the room again.
 func TestCathedralTakesItsRoomPinsFromTheNewestPolicy(t *testing.T) {
 	provider, api := newTestCathedral(t, nil)
 	pinned := testCathedralPolicy(t, nil)
@@ -278,8 +278,10 @@ func TestCathedralTakesItsRoomPinsFromTheNewestPolicy(t *testing.T) {
 		line.Cathedral.RoomImages = append(line.Cathedral.RoomImages, line.Cathedral.RoomImages[0])
 		return line
 	})
+	revoked := testCathedralPolicy(t, nil)
+	revoked.Revoked.Chips = []*sidecar.ComputePolicyChip{{Kind: sidecar.ComputePolicyChipAmdChipId, Id: testCathedralChipId}}
 	policies := map[string]*sidecar.ComputePolicy{
-		"no policy": nil, "a policy past its not_after": expired, "a line with a member this build does not know": unknown, "a version pinned twice": twice,
+		"no policy": nil, "a policy past its not_after": expired, "a policy that revokes its chip": revoked, "a line with a member this build does not know": unknown, "a version pinned twice": twice,
 		"no line": testCathedralPolicy(t, func(*sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine { return nil }),
 		"no provider": testCathedralPolicy(t, func(line *sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine {
 			line.Cathedral = nil
@@ -509,7 +511,7 @@ func TestCathedralStatusAndDelete(t *testing.T) {
 }
 
 // As offered, Cathedral serves wherever a deployment enables it and its row reads gated, production included, unlike
-// the reference provider, and nowhere by default; its shapes are cpu-2 and cpu-4 with no cpu-8, labeled none, since a
+// the reference provider. By default that is main alone, and only once its gate is recorded; its shapes are cpu-2 and cpu-4 with no cpu-8, labeled none, since a
 // room has no attestation of its own (QD-1632, Q-CATH-7, Q-CATH-8).
 func TestCathedralServesAsOffered(t *testing.T) {
 	statuses := &fakeComputeProviderStatuses{}
@@ -517,10 +519,18 @@ func TestCathedralServesAsOffered(t *testing.T) {
 	registration := &computeProviderRegistration{id: ComputeProviderIdCathedral, construct: func(args *ComputeProviderArgs) (ComputeProvider, error) {
 		return newCathedralEnclaveProvider(args, DefaultCathedralEnclaveProviderSettings())
 	}}
+	byDefault := func(env string) *ComputeProviderSettings {
+		settings := DefaultComputeProviderSettings()
+		settings.Environment = env
+		return settings
+	}
 	for name, c := range map[string]struct {
 		settings *ComputeProviderSettings
 		serves   bool
 	}{
+		"main, default":       {settings: byDefault("main"), serves: true},
+		"staging, default":    {settings: byDefault("canary"), serves: false},
+		"local, default":      {settings: byDefault("local"), serves: false},
 		"production, enabled": {settings: testComputeProviderSettings("prod", ComputeDeploymentProduction, ComputeProviderIdCathedral), serves: true},
 		"staging, enabled":    {settings: testComputeProviderSettings("canary", ComputeDeploymentStaging, ComputeProviderIdCathedral), serves: true},
 		"production, default": {settings: testComputeProviderSettings("prod", ComputeDeploymentProduction), serves: false},
@@ -555,9 +565,22 @@ func TestCathedralServesAsOffered(t *testing.T) {
 			t.Errorf("%s: the catalog: %v", name, shapes)
 		}
 	}
-	// and the default settings enable it nowhere
+	// settings that name no env enable it nowhere, and main serves nothing before its gate is recorded
 	if DefaultComputeProviderSettings().Enabled(ComputeProviderIdCathedral) {
-		t.Error("the default settings enable Cathedral")
+		t.Error("settings without an env enable Cathedral")
+	}
+	for _, status := range []ComputeProviderStatus{ComputeProviderStatusListed, ComputeProviderStatusSuspended} {
+		ungated := &fakeComputeProviderStatuses{}
+		ungated.set(map[ComputeProviderId]ComputeProviderStatus{ComputeProviderIdCathedral: status}, nil)
+		registry, err := NewComputeProviderRegistry(&ComputeProviderRegistryArgs{
+			Settings: byDefault("main"), testRegistrations: []*computeProviderRegistration{registration}, testStatuses: ungated,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if provider, err := registry.Enabled(context.Background(), ComputeProviderIdCathedral); err == nil || provider != nil {
+			t.Errorf("main serves Cathedral while its row reads %s", status)
+		}
 	}
 }
 

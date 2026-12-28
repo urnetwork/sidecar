@@ -362,6 +362,8 @@ func (self *AclEngine) Grants(subject AclSubject, now time.Time) []AclGrantInfo 
 type AclGrantFiler struct {
 	sidecar *Sidecar
 	engine  *AclEngine
+	// The engine to act on now, where the filer outlives one (NewAclGrantFilerOver); nil keeps engine.
+	current func() *AclEngine
 	// seals a dial or route grant's detail once its clear fields are filled; nil seals none
 	details CanonicalActionDetailSealer
 }
@@ -374,6 +376,31 @@ func NewAclGrantFiler(sidecar *Sidecar, engine *AclEngine) *AclGrantFiler {
 		filer.details = sidecar
 	}
 	return filer
+}
+
+// A filer acting as sidecar on the engine that current answers at each use, for a host whose Sidecar may follow its
+// network's config anew, as an app's does as it joins a store: a grant is never judged on the state of a follower that
+// closed. While current answers nil the filer files nothing and no grant of its stands.
+func NewAclGrantFilerOver(sidecar *Sidecar, current func() *AclEngine) *AclGrantFiler {
+	filer := NewAclGrantFiler(sidecar, nil)
+	filer.current = current
+	return filer
+}
+
+// The engine to act on now, nil for none.
+func (self *AclGrantFiler) aclEngine() *AclEngine {
+	if self.current != nil {
+		return self.current()
+	}
+	return self.engine
+}
+
+// The state installed now, nil for none.
+func (self *AclGrantFiler) aclState() *AclState {
+	if engine := self.aclEngine(); engine != nil {
+		return engine.State()
+	}
+	return nil
 }
 
 // The grant an action asks for, before its rule is found: the destinations and actions in §8.4's grant forms
@@ -399,7 +426,7 @@ type AclGrantRequest struct {
 // (NewSealedCanonicalAction); a base that carries a sealed_detail already is refused, since its seal binds none of
 // them. Built through NewCanonicalAction or NewSealedCanonicalAction, which hold it to its kind's row.
 func (self *AclGrantFiler) Action(ctx context.Context, base *protocol.CanonicalAction, request *AclGrantRequest, now time.Time) (*StoredCanonicalAction, error) {
-	state := self.engine.State()
+	state := self.aclState()
 	if state == nil {
 		return nil, fmt.Errorf("%w: no state installed", ErrAclGrantFile)
 	}
@@ -492,6 +519,14 @@ func (self *aclGrantEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 		if self.filer.held(grantId[:]) {
 			return grantId[:], nil
 		}
+		if limited := (*SidecarApiError)(nil); errors.Is(err, ErrSidecarActRefused) && errors.As(err, &limited) && limited.QuotaRefusal != nil {
+			// past the plan's limit: the statement is dropped, so nothing of it can land
+			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+		}
+		if errors.Is(err, ErrSidecarActPending) {
+			// it is posted again until it lands, so its caller learns which grant that is
+			return nil, &AclGrantUnconfirmedError{GrantId: bytes.Clone(grantId[:]), Err: err}
+		}
 		return nil, err
 	}
 	if self.confirm != nil {
@@ -509,7 +544,8 @@ func (self *aclGrantEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 // Whether the installed state holds a grant_id: an active rule, or a spent id, which every activation and revocation
 // leaves (plan-ACL-folded-grant-state #3).
 func (self *AclGrantFiler) held(grantId []byte) bool {
-	return self.engine.holdsGrant(grantId)
+	engine := self.aclEngine()
+	return engine != nil && engine.holdsGrant(grantId)
 }
 
 // The grant component's Lookup (§16.6), from the stored action and the spend the gate carries in ctx: done with the
@@ -534,15 +570,25 @@ func (self *AclGrantFiler) LookupAccessRequest(ctx context.Context, canonical []
 // Registers the grant component's Lookup for the kinds whose action activates a grant: bridge_forward, socket_listen,
 // tls_publish and a Harness access_request (LookupAccessRequest). The answer removes them.
 func (self *AclGrantFiler) Register() func() {
-	removes := []func(){}
-	for _, kind := range []SidecarActionKind{SidecarActionForward, SidecarActionListen, SidecarActionPublish} {
+	removes := []func(){self.registerRequested()}
+	for _, kind := range []SidecarActionKind{SidecarActionListen, SidecarActionPublish} {
 		removes = append(removes, self.sidecar.RegisterEffectLookup(kind, self.Lookup))
 	}
-	removes = append(removes, self.sidecar.RegisterEffectLookup(SidecarActionAccessRequest, self.LookupAccessRequest))
 	return func() {
 		for _, remove := range removes {
 			remove()
 		}
+	}
+}
+
+// Register for the kinds that no component of their own registers: a forward, and the request to manage a device's
+// agents.
+func (self *AclGrantFiler) registerRequested() func() {
+	removeForward := self.sidecar.RegisterEffectLookup(SidecarActionForward, self.Lookup)
+	removeAccess := self.sidecar.RegisterEffectLookup(SidecarActionAccessRequest, self.LookupAccessRequest)
+	return func() {
+		removeForward()
+		removeAccess()
 	}
 }
 

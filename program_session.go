@@ -782,7 +782,7 @@ func (self *ProgramSession) record(ctx context.Context, start *ProgramPromptStar
 	}
 	err = fmt.Errorf("%w: no write attempted", ErrProgramJournalUnavailable)
 	for range max(self.settings.PromptWriteCount, 0) {
-		_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceObserved, expectedScope: expected})
+		_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceObserved, expectedScope: expected, save: harnessSaveRunPrompt})
 		if !errors.Is(err, ErrProgramJournalUnavailable) || ctx.Err() != nil {
 			break
 		}
@@ -818,6 +818,9 @@ func (self *Harness) agentProgram(spec *HarnessAgentSpec, start *harnessAgentSta
 			return nil, false, fmt.Errorf("%w: a child takes its parent's program and no other", ErrHarnessSpecInvalid)
 		}
 		return harnessProgramCopy(parentProgram), false, nil
+	case start.carries != nil:
+		// the work is another device's, whose own agent has no program either
+		return nil, false, nil
 	case spec.Program != nil:
 		return harnessProgramCopy(spec.Program), false, nil
 	case start.continuation != nil || start.driver != nil || self.programs == nil:

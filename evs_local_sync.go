@@ -80,6 +80,9 @@ var errEvsGitWaitSource = errors.New("evs: a source the ref waits on")
 // no alarm and no stuck_at (DESIGN-DETAILS 8.2.7's waiting u).
 var errEvsGitWaitRules = errors.New("evs: a prefix rule set the ref waits on")
 
+// The bare repository went away while a replay ran, whose next one makes it again (standWithSlot).
+var errEvsGitStoreGone = errors.New("evs: the mount's git repository is gone")
+
 // A test's hook that answers a tag's proof test by the device's own tip index in place of the version the push
 // names, which mounts that follow different refs disagree on (DESIGN-DETAILS 16.6's base independence); nil outside
 // tests.
@@ -108,6 +111,8 @@ type EvsGitSyncEngine struct {
 	queueWake func(refId Id)
 	// when git gc last ran
 	lastGc time.Time
+	// the bare repository was made again and its history is not all back yet (ready)
+	unfilled bool
 	// the repo's push sequence at the last listing whose refs were all replayed, 0 before one (evs_local_serve.go)
 	listedSequence uint64
 }
@@ -192,8 +197,8 @@ func (self *EvsGitSyncEngine) followed(ctx context.Context) ([]Id, error) {
 
 // Runs the engine until ctx ends (the externally driven loop): the restart steps, a replay of every followed ref, then
 // a replay of each ref a change, a push's answer or a wake names, and of every followed ref each SyncResyncInterval and
-// when the first key of the repo comes;
-// git gc between rounds when its thresholds pass. A replay's failure is logged and tried again at the next wake.
+// when the first key of the repo comes; git gc between rounds when its thresholds pass, and a trim pass
+// (evs_local_trim.go). A replay's failure is logged and tried again at the next wake.
 func (self *EvsGitSyncEngine) Run(ctx context.Context) error {
 	if err := self.Start(ctx); err != nil {
 		self.client.log.Warningf("[evs]the sync engine of repo %s did not start clean: %v", self.mount.RepoId, err)
@@ -256,7 +261,10 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 			}
 		}
 		if err := self.maybeGc(ctx); err != nil && ctx.Err() == nil {
-			self.client.log.Warningf("[evs]git gc of repo %s: %v", repoId, err)
+			self.client.log.Warningf("[evs]git store upkeep of repo %s: %v", repoId, err)
+		}
+		if err := self.maybeTrim(ctx); err != nil && ctx.Err() == nil {
+			self.client.log.Warningf("[evs]the trim of repo %s's cache: %v", repoId, err)
 		}
 	}
 }
@@ -365,6 +373,9 @@ func (self *EvsGitSyncEngine) Replay(ctx context.Context, refId Id) error {
 		return err
 	}
 	defer release()
+	if err := self.standWithSlot(ctx); err != nil {
+		return err
+	}
 	for staleCount := 0; ; staleCount += 1 {
 		_, err = self.replayWithSlot(ctx, refId, 0, map[Id]bool{})
 		if !errors.Is(err, ErrEvsReadStale) || self.settings.ReadStaleRetryCount <= staleCount {
@@ -379,6 +390,11 @@ func (self *EvsGitSyncEngine) Replay(ctx context.Context, refId Id) error {
 // pin, or from the mount's own state above it (evsWalkTrail).
 func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo uint64, replaying map[Id]bool) (*EvsGitRef, error) {
 	ctx, _ = self.client.http.withQueueEndpoint(ctx)
+	// each time, and not at the mount alone: a repo mounted before its kind was known gives nothing until it is, and a
+	// mailbox nothing at all
+	if err := self.repo.checkMailboxGit(); err != nil {
+		return nil, err
+	}
 	if err := self.checkJournalSource(ctx, refId); err != nil {
 		return nil, err
 	}
@@ -593,13 +609,15 @@ type evsGitReplayRun struct {
 	// dropped when a version applies and the taints clear
 	taintPlaces map[EvsTaintedPath]int
 	// since the last flush: the tips log's entries and the tip index's rows to add, the held set and born journal
-	// once loaded and changed, the versions passed, and whether anything is owed a flush
+	// once loaded and changed, the segments the versions applied introduced (evs_local_trim.go), the versions passed, and
+	// whether anything is owed a flush
 	tips        []*evsGitTipEntry
 	index       []*evsGitTipIndexRow
 	held        evsGitHeldSet
 	heldDirty   bool
 	born        map[string]uint64
 	bornDirty   bool
+	trims       []*evsLocalTrim
 	applied     int
 	dirty       bool
 	reachedHead bool
@@ -723,8 +741,13 @@ func (self *evsGitReplayRun) apply(ctx context.Context, statement *EvsVerifiedSt
 	}
 	// an agent's subkey signature that does not hold alarms and is never attributed; the version applies all the same
 	// (EVS1-M6-02)
-	if _, err := engine.client.checkPushProvenance(engine.mount.RepoId, ref.RefId, statement.Statement, metadata); err != nil && engine.client.log.V(1).Enabled() {
+	provenance, err := engine.client.checkPushProvenance(engine.mount.RepoId, ref.RefId, statement.Statement, metadata)
+	if err != nil && engine.client.log.V(1).Enabled() {
 		engine.client.log.Infof("[evs]provenance of repo %s ref %s: %v", engine.mount.RepoId, ref.RefId, err)
+	}
+	if signerId, signerErr := IdFromBytes(push.GetSignerSidecarId()); err != nil || signerErr != nil || evsContentTrust == nil ||
+		!evsContentTrust(ctx, engine.client, signerId, provenance) {
+		ref.Trusted = false
 	}
 	creating := ref.Tip == nil && flags&deleteFlag == 0
 	var sectionRefName []byte
@@ -782,6 +805,9 @@ func (self *evsGitReplayRun) apply(ctx context.Context, statement *EvsVerifiedSt
 		if ref.StuckAt != 0 {
 			ref.Stopped[len(ref.Stopped)-1][1] = statement.Version
 			ref.StuckAt = 0
+			if judge, err := engine.repo.prefixJudge(); err == nil && judge != nil {
+				judge.dropStop(engine.mount.RepoId, ref.RefId, false)
+			}
 		}
 		if ref.Tip != nil {
 			ref.LastTip = ref.Tip
@@ -801,6 +827,7 @@ func (self *evsGitReplayRun) apply(ctx context.Context, statement *EvsVerifiedSt
 			}
 			return err
 		}
+		self.noteTrims(statement.Version, payload)
 		self.pass(statement)
 		return nil
 	}
@@ -834,10 +861,17 @@ func (self *evsGitReplayRun) apply(ctx context.Context, statement *EvsVerifiedSt
 	for _, commit := range checked.Commits {
 		self.store.reachable[commit.Oid] = true
 	}
+	if ref.Deleted && 0 < len(ref.Tainted) {
+		// made again after a stop
+		if judge, err := engine.repo.prefixJudge(); err == nil && judge != nil {
+			judge.dropStop(engine.mount.RepoId, ref.RefId, true)
+		}
+	}
 	ref.Tip, ref.Peeled, ref.TipVersion, ref.Deleted, ref.Tainted = checked.NewTip, checked.Peeled, statement.Version, false, nil
 	self.taintPlaces = nil
 	self.tips = append(self.tips, &evsGitTipEntry{Version: statement.Version, Tip: evsOidText(checked.NewTip), Flags: flags})
 	self.index = append(self.index, &evsGitTipIndexRow{Oid: evsOidText(checked.Peeled), RefId: hex.EncodeToString(ref.RefId[:]), Version: statement.Version})
+	self.noteTrims(statement.Version, payload)
 	self.pass(statement)
 	if flags&forceFlag != 0 {
 		// a FORCE moves evs's tip back: refs/ur/evs/ moves now, and what it reached is learned again
@@ -877,12 +911,18 @@ func evsGitMetadataCandidates(metadata *protocol.EvsSealedMetadata) []EvsGitOid 
 func (self *evsGitReplayRun) refuse(statement *EvsVerifiedStatement, payload *EvsCheckedPayload, reason error) error {
 	engine := self.engine
 	ref := self.ref
+	if stands, err := engine.mount.holdsMount(); err != nil {
+		return err
+	} else if !stands {
+		// the bare repository went away under the replay: what it lacks says nothing of the signer
+		return errEvsGitStoreGone
+	}
 	signerId := evsSignerOf(statement.Statement.Bytes)
 	alarm := SidecarEvsAlarmVersionRule
 	var prefixRefusal *EvsGitPrefixRefusal
 	if errors.As(reason, &prefixRefusal) {
 		alarm = SidecarEvsAlarmPrefixRule
-		engine.prefixAlarm(ref.RefId, statement, signerId, prefixRefusal.Path)
+		engine.prefixAlarm(ref, statement, signerId, prefixRefusal.Path)
 	} else {
 		engine.client.alarm(engine.mount.RepoId, ref.RefId, SidecarEvsAlarmVersionRule, "", signerId)
 	}
@@ -1031,11 +1071,13 @@ func (self *EvsGitSyncEngine) SharedBranch(ctx context.Context, refId Id) (bool,
 // Raises evs_alarm prefix_rule with detail refused for a version the prefix line refused (16.2.6, 16.2.10): through
 // the client's judge, which counts one event for each (repo, ref, signer) in its interval, else at once. The path goes
 // into the event and no log (I-13).
-func (self *EvsGitSyncEngine) prefixAlarm(refId Id, statement *EvsVerifiedStatement, signerId *Id, path string) {
-	repoId := self.mount.RepoId
+func (self *EvsGitSyncEngine) prefixAlarm(ref *EvsGitRef, statement *EvsVerifiedStatement, signerId *Id, path string) {
+	repoId, refId := self.mount.RepoId, ref.RefId
 	pushId, _ := IdFromBytes(statement.Statement.Push.GetPushId())
 	if judge := self.client.prefixJudge(); judge != nil && signerId != nil {
 		judge.alarm(repoId, refId, *signerId, path, statement.Version, &pushId, SidecarEvsAlarmDetailRefused, 1)
+		// the replay's own record: the stored one has no name before the first replay of the ref ends
+		judge.noteStop(repoId, &EvsPrefixStop{RefId: refId, Name: ref.Name, Version: statement.Version, SignerSidecarId: *signerId, Path: path})
 		return
 	}
 	self.client.log.Warningf("[evs]alarm %s (%s) on repo %s ref %s", SidecarEvsAlarmPrefixRule, SidecarEvsAlarmDetailRefused, repoId, refId)
@@ -1070,6 +1112,24 @@ func (self *EvsMounts) WakeRuleWaits() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Wakes the mounts' refs that wait on a rule set or a source, now and each time config's log moves on, so a ref that
+// waited for a rule set applies without a restart. Returns once the log's client or the mounts have closed.
+func (self *EvsMounts) FollowRuleWaits(config *ConfigClient) {
+	for {
+		_, moved := config.position.Get()
+		if err := self.WakeRuleWaits(); err != nil && self.workerCtx.Err() == nil {
+			self.client.log.Infof("[evs]a mount's waiting refs could not be read, and are tried again as the config moves: %s", err)
+		}
+		select {
+		case <-moved:
+		case <-config.ctx.Done():
+			return
+		case <-self.workerCtx.Done():
+			return
+		}
+	}
 }
 
 // A held commit's parents, read back from the bare repository.
@@ -1528,6 +1588,10 @@ func (self *evsGitReplayRun) flush(ctx context.Context) error {
 	if err := self.store.Flush(ctx); err != nil {
 		return err
 	}
+	if err := evsLocalKilled(evsLocalApplyKillHook, "objects"); err != nil {
+		return err
+	}
+	trims := engine.cachedTrims(ctx, self.trims)
 	releaseUpkeep, err := mount.locks.LockUpkeepShared(ctx)
 	if err != nil {
 		return err
@@ -1571,6 +1635,13 @@ func (self *evsGitReplayRun) flush(ctx context.Context) error {
 				return nil, err
 			}
 		}
+		// listed before the record passes them, so a cut leaves none out; a pass takes only what the record covers
+		if err := state.addTrims(ref.RefId, trims); err != nil {
+			return nil, err
+		}
+		if err := evsLocalKilled(evsLocalApplyKillHook, "trims"); err != nil {
+			return nil, err
+		}
 		evsTip := ref.Tip
 		if evsTip == nil {
 			evsTip = ref.LastTip
@@ -1599,7 +1670,7 @@ func (self *evsGitReplayRun) flush(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	self.tips, self.index, self.heldDirty, self.bornDirty, self.applied, self.dirty = nil, nil, false, false, 0, false
+	self.tips, self.index, self.trims, self.heldDirty, self.bornDirty, self.applied, self.dirty = nil, nil, nil, false, false, 0, false
 	if err := engine.queueConflict(ctx, settled); err != nil {
 		return err
 	}
@@ -1607,8 +1678,10 @@ func (self *evsGitReplayRun) flush(ctx context.Context) error {
 	return nil
 }
 
-// Runs git gc on the mount, M held exclusively, at most once each GcMinInterval, once its loose objects or packs
-// pass their thresholds (DESIGN-DETAILS 8.2.11).
+// Packs and prunes the mount's bare repository, M held exclusively, at most once each GcMinInterval, once its loose
+// objects or packs pass their thresholds (DESIGN-DETAILS 8.2.11), and joins large packs whatever their number. It is the
+// device's store of its repo, so its upkeep is the store's, which knows what each worktree that borrows it reaches and
+// the blobs it defers (git_store_gc.go); `git gc` knows neither. A store a command holds now is left to the next round.
 func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 	now := self.clock.Now()
 	due := func() bool {
@@ -1633,7 +1706,9 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 			counts[name] = count
 		}
 	}
-	if counts["count"] <= self.settings.GcLooseObjectCount && counts["packs"] <= self.settings.GcPackCount {
+	settings := *self.client.gitSettings()
+	passed := self.settings.GcLooseObjectCount < counts["count"] || self.settings.GcPackCount < counts["packs"]
+	if !passed && gitLargePackCount(self.mount.BareDir, settings.StoreJoinByteCount) < 2 {
 		return nil
 	}
 	pruneAge, err := self.gcPruneAge(ctx)
@@ -1645,11 +1720,23 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	prune := "--prune=" + strconv.FormatInt(int64(pruneAge/time.Second), 10) + ".seconds.ago"
-	if err := self.mount.writePack(func() error {
-		_, err := self.mount.Git(ctx, "gc", "--quiet", prune)
+	settings.StoreLoosePackCount, settings.StorePackCount, settings.StorePruneAge = self.settings.GcLooseObjectCount, self.settings.GcPackCount, pruneAge
+	settings.StoreLockTimeout = 0
+	store, err := openGitStore(self.mount.BareDir, &settings)
+	if err != nil {
 		return err
-	}); err != nil {
+	}
+	defer store.Close()
+	_, err = store.upkeep(ctx, &gitStoreUpkeepArgs{packer: self.mount.packStore, prune: passed, now: passed})
+	switch {
+	case errors.Is(err, ErrGitStoreBusy):
+		return nil
+	case errors.Is(err, ErrGitStoreUnproven):
+		self.client.log.Warningf("[evs]a mount's git store kept what it could not prove unreached")
+	case err != nil:
+		return err
+	}
+	if _, err := self.mount.Git(ctx, "pack-refs", "--all", "--prune"); err != nil {
 		return err
 	}
 	self.stateLock.Lock()

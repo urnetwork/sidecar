@@ -399,7 +399,7 @@ func (self *AgentsClient) rankAgents(ctx context.Context, place *agentsPlace, ar
 // Whether a row of the search's coverage says that some of the directory was not looked in, so that a run nobody named
 // may still be there.
 func agentFindTeamGap(row *SearchToolCoverage) bool {
-	return row != nil && (0 < row.Uncovered || row.State == SearchExcludedUnbuilt || row.State == SearchExcludedReceipt || row.State == SearchExcludedUpdate)
+	return row != nil && (row.Uncovered != nil && 0 < *row.Uncovered || row.State == SearchExcludedUnbuilt || row.State == SearchExcludedReceipt || row.State == SearchExcludedUpdate)
 }
 
 // Extends the answer without confusing an external announcement with a local card or an address.

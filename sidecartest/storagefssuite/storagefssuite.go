@@ -23,10 +23,10 @@ import (
 // One check of the contract, on the open store directory of storageFs, name in each failure.
 type storageFsCheck func(t testing.TB, name string, storageFs sidecar.StorageFs, directory string, root sidecar.StorageRoot)
 
-// Runs every check on storageFs, name in each failure.
-func Run(t testing.TB, name string, storageFs sidecar.StorageFs) {
+// Run for a disk that is there once: every check in a store of its own on storageFs, name in each failure.
+func RunNamed(t testing.TB, name string, storageFs sidecar.StorageFs) {
 	t.Helper()
-	for index, check := range []storageFsCheck{checkNames, checkRenames, checkLists, checkLockAndRoom} {
+	for index, check := range []storageFsCheck{checkNamesOn, checkRenamesOn, checkListsOn, checkLockAndRoomOn} {
 		directory := fmt.Sprintf("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a%02x", index)
 		root, err := storageFs.OpenStorageRoot(directory)
 		if err != nil {
@@ -77,7 +77,7 @@ func readFile(t testing.TB, root sidecar.StorageRoot, name string) string {
 }
 
 // Names that are not there, names that are taken, and each kind's own calls.
-func checkNames(t testing.TB, name string, storageFs sidecar.StorageFs, directory string, root sidecar.StorageRoot) {
+func checkNamesOn(t testing.TB, name string, storageFs sidecar.StorageFs, directory string, root sidecar.StorageRoot) {
 	t.Helper()
 	writeFile(t, root, "file", "content")
 	if err := root.MakeDirectory("directory"); err != nil {
@@ -141,7 +141,7 @@ func checkNames(t testing.TB, name string, storageFs sidecar.StorageFs, director
 }
 
 // A rename takes a file's place at once, and whoever has either file open goes on with it.
-func checkRenames(t testing.TB, name string, storageFs sidecar.StorageFs, directory string, root sidecar.StorageRoot) {
+func checkRenamesOn(t testing.TB, name string, storageFs sidecar.StorageFs, directory string, root sidecar.StorageRoot) {
 	t.Helper()
 	if err := root.MakeDirectory("d"); err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func checkRenames(t testing.TB, name string, storageFs sidecar.StorageFs, direct
 }
 
 // Every name once, whatever each read asks for.
-func checkLists(t testing.TB, name string, storageFs sidecar.StorageFs, directory string, root sidecar.StorageRoot) {
+func checkListsOn(t testing.TB, name string, storageFs sidecar.StorageFs, directory string, root sidecar.StorageRoot) {
 	t.Helper()
 	if err := errors.Join(root.MakeDirectory("d"), root.MakeDirectory("d/sub"), root.MakeDirectory("empty")); err != nil {
 		t.Fatal(err)
@@ -229,7 +229,7 @@ func checkLists(t testing.TB, name string, storageFs sidecar.StorageFs, director
 }
 
 // One lock a store, let go by its closer, and the disk's room.
-func checkLockAndRoom(t testing.TB, name string, storageFs sidecar.StorageFs, directory string, root sidecar.StorageRoot) {
+func checkLockAndRoomOn(t testing.TB, name string, storageFs sidecar.StorageFs, directory string, root sidecar.StorageRoot) {
 	t.Helper()
 	lock, err := root.Lock("lock")
 	if err != nil {

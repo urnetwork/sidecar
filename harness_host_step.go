@@ -35,7 +35,12 @@ type harnessStepLauncher func(context.Context, *harnessAgent, *HarnessLaunchSpec
 
 // Local branches and private or tainted state stay where they are. A
 // tool-less declaration inherits an unknown default set, so it stays too.
+// So does work for a guest, whose limit counts on this device alone
+// (harness_guest_budget.go).
 func (self *harnessAgent) portableStep(step AgentWorkStep) bool {
+	if self.worksForGuest() {
+		return false
+	}
 	if step.Agent == nil || step.Agent.Workspace != "" || len(step.After) > 0 || len(step.Makes) > 0 ||
 		len(step.Agent.Tools) == 0 || self.run.Tainted() || !self.remotePromptGroup() ||
 		len(step.Agent.AnswerSchema) == 0 {

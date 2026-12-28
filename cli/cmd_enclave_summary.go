@@ -1,7 +1,7 @@
 // ur enclave ls and show. These reads never provision, even if the card
 // cannot reach the latest host observation.
 
-package main
+package cli
 
 import (
 	"context"
@@ -98,6 +98,12 @@ func urEnclaveSummaryLines(card *sidecar.EnclaveSummary) []string {
 	protection := "label " + value(card.Label)
 	if card.Badge != "" {
 		protection = value(card.Badge)
+	}
+	if tier := urModelTierWords(card.Tier); tier != "" {
+		protection += ", " + tier
+		if card.TierOff {
+			protection += " (this tier is off, so it gets no new work)"
+		}
 	}
 	price := "unavailable"
 	if card.HourNanoUsd > 0 {

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The only block data a receiver gets (§15.9.2, D-BW-5). The repo is
 // member-owned. A reader needs its device's own ReaderKey even when it
@@ -454,30 +454,6 @@ func (self *MailClient) publishMailChoice(ctx context.Context, book *mailBlockBo
 	return err
 }
 
-// A choice is kept, and no receiver hears of it before the store takes a block set. On Community the person who holds the
-// store turns the format on in its storage settings, and the next pass of any of her devices publishes the choice.
-var ErrMailBlockFormat = errors.New("mail: blocking needs storage format 2, which this network's store does not take yet")
-
-// Nil where the store takes a block set, a versionless file and so of storage format 2; ErrMailBlockFormat where it says
-// it does not, and ErrMailUnbound while this device has not heard, with ErrEvsFormat2GateUnknown where it will.
-func mailBlockStoreTakes(evs *EvsClient) error {
-	if evs == nil {
-		return ErrMailUnbound
-	}
-	// one reading of the gate: of two, the answer may come between, and neither would say that it did
-	admitted, known := evs.Format2Gate()
-	switch {
-	case known && !admitted:
-		return ErrMailBlockFormat
-	case !evs.asksFormat2Gate():
-		return fmt.Errorf("%w: evs does not admit format 2 yet", ErrMailUnbound)
-	case !known:
-		// what waits for the answer is awaitMailReceivers
-		return fmt.Errorf("%w: %w", ErrMailUnbound, ErrEvsFormat2GateUnknown)
-	}
-	return nil
-}
-
 // The set's repo was refused as it was created. Its id stands in the receipt, which all of her devices read, so the first
 // to create it is the one that does.
 var errMailBlockRepoTaken = errors.New("mail: the block set's repo was refused, as it is where another device made it first")
@@ -496,13 +472,13 @@ func mailBlockRepoForming(err error) bool {
 	return errors.Is(err, errMailBlockRepoTaken) || errors.Is(err, errMailBlockSharesTaken) || connectionRepoUnsettled(err)
 }
 
-// Runs publish until it knows the receivers and the store's format and no other device is making the set's repo, every
+// Runs publish until it knows the receivers and no other device is making the set's repo, every
 // ReceiverCheckInterval and for ReceiverTimeout at most. What still stands in the way then is the answer.
 func awaitMailReceivers(ctx context.Context, clock Clock, settings *MailBlockSettings, publish func() error) error {
 	timeout := clock.After(settings.ReceiverTimeout)
 	for {
 		err := publish()
-		if !errors.Is(err, errMailReceiversUnknown) && !errors.Is(err, ErrEvsFormat2GateUnknown) && !mailBlockRepoForming(err) {
+		if !errors.Is(err, errMailReceiversUnknown) && !mailBlockRepoForming(err) {
 			return err
 		}
 		select {
@@ -561,8 +537,8 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 	if err != nil {
 		return err
 	}
-	if err := mailBlockStoreTakes(binding.Evs); err != nil {
-		return err
+	if binding.Evs == nil {
+		return ErrMailUnbound
 	}
 	owner := book.vault.ownerMemberId
 	devices, err := self.blockReceivers(binding, state, owner)

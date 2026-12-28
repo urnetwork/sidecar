@@ -45,6 +45,9 @@ type storageClashTestStore struct {
 	calls   []string
 	// the ident of each cut a protected move made
 	cuts map[string]Id
+	// the refusal of a repo's list, and of its activation, for a store that refuses them
+	unlisted   map[string]protocol.EvsRefusalCode
+	unfinished map[string]protocol.EvsRefusalCode
 }
 
 func newStorageClashTestStore(evs http.Handler) *storageClashTestStore {
@@ -88,8 +91,20 @@ func (self *storageClashTestStore) ServeHTTP(writer http.ResponseWriter, request
 	repo, route, _ := strings.Cut(rest, "/")
 	self.stateLock.Lock()
 	size, missing := self.sizes[repo], self.missing[repo]
+	refusal := self.unlisted[repo]
+	if route == "activate" {
+		if refusal = self.unfinished[repo]; refusal == 0 {
+			delete(self.unlisted, repo)
+		}
+	}
 	self.stateLock.Unlock()
 	switch {
+	case refusal != 0 && (request.Method == http.MethodGet && route == "objects" || request.Method == http.MethodPost && route == "activate"):
+		status := http.StatusConflict
+		if refusal == protocol.EvsRefusalCode_EVS_REFUSAL_INVALID {
+			status = http.StatusForbidden
+		}
+		evsTestRefuse(writer, &evsTestRefusal{status: status, reply: &protocol.EvsRefusalReply{Code: refusal}})
 	case request.Method == http.MethodGet && route == "objects":
 		reply := &protocol.EvsObjectsReply{}
 		if size != 0 {
@@ -203,6 +218,10 @@ func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination 
 	next := &StorageConfigState{Policy: bytes.Clone(policy)}
 	if held := self.configs[destination.repoId]; held != nil {
 		next.Names = slices.Clone(held.Names)
+		if policy == nil {
+			// the policy left as it stands
+			next.Policy = bytes.Clone(held.Policy)
+		}
 	}
 	next.Names = append(next.Names, names...)
 	self.configs[destination.repoId] = next
@@ -1071,7 +1090,9 @@ func TestStorageMigrateWholeAsksTheOldStoreAgainAfterEveryStop(t *testing.T) {
 		access.HandOver = func(ctx context.Context, migrationId Id, check func([]*SidecarMigrationRepo) error) error {
 			return errors.New("the log left already")
 		}
-		access.Arrive = func(ctx context.Context, migrationId Id, repoId Id) error { return errors.New("no repo arrives here") }
+		access.Arrive = func(ctx context.Context, migrationId Id, arrivalId Id, repoId Id) error {
+			return errors.New("no repo arrives here")
+		}
 		return access, nil
 	}
 	drive := func() error {
@@ -1960,9 +1981,6 @@ func newStorageSameIdTestOf(t *testing.T, common map[string]string, listeners bo
 		storageSameIdAdmitRow(world, world.signer.sidecarId)
 	}
 	source, sourceStore := storageClashTestWriter(t, world)
-	if listeners {
-		storageSameIdAdmitFormat2(source)
-	}
 	for _, path := range slices.Sorted(maps.Keys(common)) {
 		if _, err := source.write(t, path, []byte(common[path])); err != nil {
 			t.Fatal(err)
@@ -1971,9 +1989,6 @@ func newStorageSameIdTestOf(t *testing.T, common map[string]string, listeners bo
 	destination, destinationStore := storageClashTestWriter(t, storageClashTestCopyWorld(source.world))
 	destination.server.know(slices.Collect(maps.Keys(common))...)
 	test := &storageSameIdTest{storageClashTest: newStorageClashTest(t), source: source, destination: destination, listeners: listeners}
-	if listeners {
-		storageSameIdAdmitFormat2(destination)
-	}
 	test.storageClashTest.source, test.storageClashTest.destination = sourceStore, destinationStore
 	test.sourceClient, test.destinationClient = source.test.client, destination.test.client
 	repoId := source.world.repoId
@@ -1985,9 +2000,6 @@ func newStorageSameIdTestOf(t *testing.T, common map[string]string, listeners bo
 // Writes content to path on writer's store, nil removing it, both stand-ins knowing its name.
 func (self *storageSameIdTest) write(writer *evsTestWriter, path string, content []byte) {
 	self.t.Helper()
-	if self.listeners {
-		storageSameIdAdmitFormat2(writer)
-	}
 	self.source.server.know(path)
 	self.destination.server.know(path)
 	if _, err := writer.write(self.t, path, content); err != nil {
@@ -2046,15 +2058,6 @@ func TestStorageMigrateClashSameIdExtendsMovesOnlyLaterVersions(t *testing.T) {
 	}
 }
 
-// Admits writer, its stand-in and its world's readers to format 2, as the listeners repo's versionless files need
-// (§26.6).
-func storageSameIdAdmitFormat2(writer *evsTestWriter) {
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
-	writer.world.format2Reader = true
-}
-
 // Gives sidecarId a standing admission row in world's config, as a listeners repo's writer needs one
 // (listenersRepoWriter).
 func storageSameIdAdmitRow(world *evsTestWorld, sidecarId Id) {
@@ -2067,11 +2070,9 @@ func storageSameIdAdmitRow(world *evsTestWorld, sidecarId Id) {
 	config.rows[sidecarId] = &bridge.SidecarRow{SidecarId: sidecarId.Bytes(), AdmittedAt: 1}
 }
 
-// Branches the initially common config into two independently readable listener views, both admitted to format 2.
+// Branches the initially common config into two independently readable listener views.
 func (self *storageSameIdTest) useListenerRows() {
 	self.listeners = true
-	storageSameIdAdmitFormat2(self.source)
-	storageSameIdAdmitFormat2(self.destination)
 	config := self.source.world.config
 	config.repo.Kind = protocol.RepoKind_REPO_KIND_LISTENERS
 	self.destination.world.config = &evsTestConfig{
@@ -2632,6 +2633,34 @@ func TestStorageMigrateClashSameIdResumePreservesRepeatedContent(t *testing.T) {
 	result, err = storageMigrateReplay(t.Context(), args)
 	if err != nil || result.Written != 0 {
 		t.Fatalf("resuming after all versions were written: %+v, %v", result, err)
+	}
+}
+
+// More versions of one path past the fork than one History lists all move, and a rerun after a kill goes on where the
+// last run stopped.
+func TestStorageMigrateReplaysMoreVersionsThanOneHistory(t *testing.T) {
+	const filePath = "notes.txt"
+	test := newStorageSameIdTest(t, map[string]string{filePath: "at the fork"})
+	fork, _ := test.destination.world.head()
+	for version := range 11 {
+		test.write(test.source, filePath, []byte(fmt.Sprintf("version %d", version)))
+	}
+	for version := range 5 {
+		test.write(test.destination, filePath, []byte(fmt.Sprintf("version %d", version)))
+	}
+	for _, writer := range []*evsTestWriter{test.source, test.destination} {
+		writer.test.client.settings.HistoryVersionCount = 4
+	}
+	args := &StorageMergeArgs{
+		Source: test.source.repo, Destination: test.destination.repo, Store: test.records,
+		Forks: []*StorageMigrateFork{{RefId: test.source.world.refId, Version: fork}},
+	}
+	for run, written := range []int{6, 0} {
+		result, err := storageMigrateReplay(t.Context(), args)
+		if err != nil || result.Written != written {
+			t.Fatalf("run %d: %+v, %v", run+1, result, err)
+		}
+		storageSameIdRequire(t, test.destination, filePath, "version 10")
 	}
 }
 

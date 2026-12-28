@@ -15,8 +15,12 @@
 //	            storage_join.go's storageJoinComplete): source this device's island under its own Genesis, destination
 //	            the store joined under the store's. A proposal that cannot be recorded holds the join, as one does
 //	            whose island's log this device has not read again since it started, so no island's content is left with
-//	            no bar. An island joining the hosted log records its merge the same way, as an upgrade's
-//	            (storage_join_hosted.go)
+//	            no bar. An island with no repo but vaults, which a device makes before anybody wrote
+//	            (record_vault_member.go), is decided once this device's clients of it are retired and their writes
+//	            answered: nothing written records no move, and a first save that lands during the join, or still waits
+//	            here for its push, does (proposeClosedIslandMerge). While the engine has no merge to give, a device whose
+//	            island holds anything doesn't join (storage_join_keep.go). An island joining the hosted log records its
+//	            merge the same way, as an upgrade's (storage_join_hosted.go)
 //	follow      a merge no run has part done goes where its destination went: the store in use of the same Genesis,
 //	            once that store moved whole (followMergeDestinations)
 //	move        the person's act on the device holding the network store (ProposeStoreMove; the driver's route,
@@ -81,7 +85,7 @@ type StorageMoveParams struct {
 // Proposals run one at a time in the process, so two callers never record one move twice.
 var storageMoveProposeLock sync.Mutex
 
-// The designating island's whole move, or an upgrade's (storage_migrate_upgrade.go), as this device's state stands:
+// The designating island's whole move, or what the plan asks for (storage_migrate_upgrade.go), as this device's state stands:
 // recorded pending, or the one already recorded; nil with no error where none is due (the file header's designated
 // row). Called at each limits answer.
 func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration, error) {
@@ -116,14 +120,13 @@ func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration
 	}
 	proposal := storageMoveDesignatedProposal(identity.SidecarId, inUse, initialized, state)
 	if given || proposal == nil || storageRefHosted(self.currentStoreRef()) {
-		// at a paid tier the store moves up instead (storage_migrate_upgrade.go)
-		return self.proposeStoreUpgrade(ctx, engine, identity, inUse, initialized, state)
+		return self.proposeTierMove(ctx, engine, identity, inUse, initialized, state)
 	}
 	repos, err := storageMigrationReposFrom(state, identity.SidecarId, self.clock.Now())
 	if err != nil {
 		return nil, err
 	}
-	if len(repos) == 0 {
+	if storageMoveCarriesNothing(ctx, repos, self.storageMoveSource()) && !self.recordWroteTo(repos) {
 		return nil, nil
 	}
 	proposal.Repos, proposal.Count = repos, self.EvsClient() != nil
@@ -229,41 +232,163 @@ func storageMoveIslandMergeProposal(thisId Id, inUse StorageStoreRef, initialize
 }
 
 // Records this device's island's merge into the store destination names, which its join, or an export's return, is
-// completing (the file header's join row). Nil where nothing is due: no engine (no storage on this Sidecar), no island
-// of this device's in use or one that never had a log, the island's own store, or an island with no repos but a vault
-// that holds nothing and the listeners' list. errStorageIslandUnread until the island's log verifies.
-func (self *Sidecar) proposeIslandMerge(ctx context.Context, destination StorageStoreRef) error {
+// completing (the file header's join row). Nothing is recorded where nothing is due: no engine (no storage on this
+// Sidecar), no island of this device's in use or one that never had a log, the island's own store, or an island with no
+// repos but a vault that holds nothing and the listeners' list. An island that holds no repo but vaults may hold nothing
+// at all: its merge is returned for proposeClosedIslandMerge. errStorageIslandUnread until the island's log verifies.
+func (self *Sidecar) proposeIslandMerge(ctx context.Context, destination StorageStoreRef) (*StorageMigrationProposal, error) {
 	identity := self.currentIdentity()
 	engine := self.StorageMigrations()
-	if identity == nil || engine == nil {
-		return nil
+	if identity == nil {
+		return nil, nil
+	}
+	if !engine.bringsIslands() {
+		return self.storageJoinLeaves(ctx, destination.GenesisSha256)
 	}
 	islandGenesis, state := self.storageJoinOwnStore()
 	if state == nil {
 		if self.storageIslandUnread(destination) {
-			return errStorageIslandUnread
+			return nil, errStorageIslandUnread
 		}
-		return nil
+		return nil, nil
 	}
 	inUse, initialized := self.storageJoinInUse()
 	proposal := storageMoveIslandMergeProposal(identity.SidecarId, inUse, initialized, islandGenesis, destination)
 	if proposal == nil {
-		return nil
+		return nil, nil
 	}
 	repos, err := storageMigrationReposFrom(state, identity.SidecarId, self.clock.Now())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(repos) == 0 {
-		return nil
-	}
-	// counted while this device still reads its island: once joined it no longer does
-	proposal.Repos, proposal.Count, proposal.LeaveEmptyVaults = repos, self.EvsClient() != nil, true
+	proposal.Repos = repos
 	if record, err := self.storageStateRecord(); err == nil && record.StoreRestored != nil && bytes.Equal(record.StoreRestored.GenesisSha256, destination.GenesisSha256) {
 		proposal.DestinationExportMillis = record.StoreRestored.ExportTimeMs
 	}
+	if storageMoveVaultsAlone(repos) {
+		return proposal, nil
+	}
+	// counted while this device still reads its island: once joined it no longer does
+	proposal.Count, proposal.LeaveEmptyVaults = self.EvsClient() != nil, true
 	_, err = storageMoveProposeOnce(ctx, engine, proposal, false)
+	return nil, err
+}
+
+// Records merge, an island's that held vaults alone, by what the island holds now that this device's clients of it are
+// retired: a vault's first entry, or a repo made, while the device joined is moved, as is an entry this device signed
+// and hasn't pushed, and an island nothing was written to records no move. Where the island doesn't answer, what it was known to hold is moved.
+func (self *Sidecar) proposeClosedIslandMerge(ctx context.Context, merge *StorageMigrationProposal) error {
+	identity := self.currentIdentity()
+	engine := self.StorageMigrations()
+	if identity == nil {
+		return nil
+	}
+	read := self.storageJoin().islandRepos
+	if read == nil {
+		read = self.closedIslandRepos
+	}
+	testHookBarrier("storage.join.closed", "")
+	if !engine.bringsIslands() {
+		// nothing brings its content over: a device whose store holds any goes back to it (storage_join_keep.go)
+		if self.islandHoldsSomething(ctx, merge.Source, identity.SidecarId) {
+			return errStorageJoinKeepsOwn
+		}
+		return nil
+	}
+	repos, empty, err := read(ctx, merge.Source, identity.SidecarId)
+	switch {
+	case err != nil:
+		self.log.Warningf("[storage]the island this device leaves did not say what it holds: %s", err)
+	case empty && !self.recordWroteTo(repos):
+		return nil
+	default:
+		merge.Repos = repos
+	}
+	if len(merge.Repos) == 0 {
+		return nil
+	}
+	_, err = storageMoveProposeOnce(ctx, engine, merge, false)
 	return err
+}
+
+// The repos the island source holds now, through clients of its own, and whether nothing was written to any.
+func (self *Sidecar) closedIslandRepos(ctx context.Context, source StorageStoreRef, sidecarId Id) ([]*SidecarMigrationRepo, bool, error) {
+	island, err := self.OpenStorageMigrationStore(ctx, source)
+	if err != nil {
+		return nil, false, err
+	}
+	defer island.Close()
+	state, err := island.Refresh(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	repos, err := storageMigrationReposFrom(state, sidecarId, self.clock.Now())
+	if err != nil {
+		return nil, false, err
+	}
+	if !self.StorageMigrations().bringsIslands() {
+		return repos, storageMoveNothingWritten(ctx, repos, island.Evs), nil
+	}
+	return repos, storageMoveCarriesNothing(ctx, repos, island.Evs), nil
+}
+
+// The client of the store this device uses, nil before its config stands: the member replica's, or the one its record
+// is bound to.
+func (self *Sidecar) storageMoveSource() *EvsClient {
+	if replica := self.MemberReplica(); replica != nil {
+		return replica.Evs()
+	}
+	record, err := self.Record()
+	if err != nil {
+		return nil
+	}
+	if streams, ok := record.writer.boundStreams().(*RecordEvsStreams); ok {
+		return streams.client
+	}
+	return nil
+}
+
+// Whether this device's record signed an entry for one of repos, which may still wait here for its push. A record that
+// can't be read counts as one that did. A retired client's record takes no entry for them any more.
+func (self *Sidecar) recordWroteTo(repos []*SidecarMigrationRepo) bool {
+	record, err := self.Record()
+	if err != nil {
+		return true
+	}
+	writer := record.writer
+	writer.sealLock.Lock()
+	defer writer.sealLock.Unlock()
+	return slices.ContainsFunc(repos, func(repo *SidecarMigrationRepo) bool {
+		head, err := writer.chain.Head(repo.RepoId)
+		return err != nil || head.Seq != 0
+	})
+}
+
+// Whether every repo to move is a vault.
+func storageMoveVaultsAlone(repos []*SidecarMigrationRepo) bool {
+	return !slices.ContainsFunc(repos, func(repo *SidecarMigrationRepo) bool { return !repo.Vault })
+}
+
+// Whether the island's repos are none but vaults nothing was written to: a device makes its member's vault before
+// anybody wrote (record_vault_member.go), and a bar for that alone would move nothing. A vault whose refs source does
+// not answer is moved.
+func storageMoveCarriesNothing(ctx context.Context, repos []*SidecarMigrationRepo, source *EvsClient) bool {
+	return storageMoveVaultsAlone(repos) && storageMoveNothingWritten(ctx, repos, source)
+}
+
+// Whether no repo of repos has a ref: no file, version, note, session or mail was ever saved there. A source that doesn't
+// answer for one says nothing of it, so something may be there.
+func storageMoveNothingWritten(ctx context.Context, repos []*SidecarMigrationRepo, source *EvsClient) bool {
+	if source == nil && 0 < len(repos) {
+		return false
+	}
+	for _, repo := range repos {
+		listing, err := source.Repo(repo.RepoId).ListRefs(ctx, nil)
+		if err != nil || !listing.All || 0 < len(listing.Refs) {
+			return false
+		}
+	}
+	return true
 }
 
 // Whether this device keeps an island whose log it trusted before and that destination does not continue.

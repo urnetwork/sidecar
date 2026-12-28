@@ -1,8 +1,10 @@
 //go:build !ios_extension && !sidecar_http
 
-// A search includes an opaque 16-byte doc_key. Its public hex encoding can look like a high-entropy assignment
-// to a field called "key". QD-2160 recognizes only those bytes of a verified local search, before matches merge: a hit
-// of the signed index by that index, and a hit of this device's own scan of a ref with no index by making its key again.
+// A search or search_agents answer includes an opaque 16-byte doc_key a hit. Its public hex encoding can look like a
+// high-entropy assignment to a field called "key". QD-2160 recognizes only those bytes of a verified local search,
+// before matches merge. A hit has one of three proofs: this device's own signed index of its ref holds the document; or,
+// for a record entry or a run card, this device's own ref key makes the id from the document's ref and name; or, for a
+// hit of this device's own scan of a ref with no index, that key makes the ref's id and the document's again.
 package sidecar
 
 import (
@@ -10,11 +12,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 )
 
 // Bound to this result object, its original encoding and the engine that verified it. None of this crosses the wire.
 type searchMcpDelivery struct {
-	result    *SearchToolResult
+	// The pointer the tool answered with: a *SearchToolResult or a *SearchAgentsToolResult.
+	result    any
 	running   *Sidecar
 	networkId Id
 	sessionId Id
@@ -23,13 +27,91 @@ type searchMcpDelivery struct {
 	current   func() bool
 }
 
+// One hits array of an answer: the exact bytes the encoding has before its first hit, from the last array's last hit
+// or the answer's start, and its hits in order.
+type searchMcpHits struct {
+	before []byte
+	hits   []*SearchToolHit
+}
+
 // Each identifier must still open the same signed version under the query's live scope.
 type searchMcpDocument struct {
 	hitId string
 	ref   SearchHitRef
 	pin   SearchSyncPin
-	// The scan that found it on a ref with no index; nil for an index's hit, which pin stands for.
+	// The id is proven by the ref key, and pin is unset.
+	computed bool
+	// The scan that found it on a ref with no index; nil for an index's hit.
 	scan *searchEngineScan
+}
+
+// The documents whose id this device may compute itself, each by its kind and the names of that kind: a record entry at
+// its place in a writer's stream, and a run's card. Both are one document a name, at chunk 0. Any other kind has no
+// such proof.
+var searchMcpComputedDocuments = []struct {
+	docKind IndexDocKind
+	named   func(path string) bool
+}{
+	{docKind: IndexDocRecord, named: searchMcpNamesRecord},
+	{docKind: IndexDocDerived, named: func(path string) bool {
+		text, ok := strings.CutPrefix(path, indexRunCardPrefix)
+		runId, err := hex.DecodeString(text)
+		return ok && err == nil && len(runId) == len(Id{}) && hex.EncodeToString(runId) == text
+	}},
+}
+
+// Whether path is an entry's place in a writer's stream.
+func searchMcpNamesRecord(path string) bool {
+	_, ok := RecordStreamPathCounter(path)
+	return ok
+}
+
+// Whether key, the ref key this device holds of the hit's repo, makes the hit's id from its ref and name. The id is
+// then a keyed hash, whose bytes no writer of an entry chooses. No key, another repo's or an error proves nothing.
+func searchMcpComputes(key *EvsRefKey, ref *SearchHitRef) bool {
+	if key.checkHeld() != nil || key.RepoId() != ref.RepoId || ref.RefId == (Id{}) {
+		return false
+	}
+	listed := false
+	for _, document := range searchMcpComputedDocuments {
+		listed = listed || int(document.docKind) == ref.DocKind && document.named(ref.Path)
+	}
+	if !listed {
+		return false
+	}
+	docKey, err := indexDocKey(key.key, ref.RefId, []byte(ref.Path), 0)
+	return err == nil && docKey == ref.DocKey
+}
+
+// The record streams stream itself read: each scanned from this device's verified log, or searched in the shared index
+// its engine holds. Each has a check of its own that the log still stands as it was read, which the stream's scope
+// asks again at delivery.
+func searchMcpRecordRefs(engine *SearchEngine, stream *searchEngineStream) map[[2]Id]bool {
+	refs := map[[2]Id]bool{}
+	for _, ref := range stream.refs {
+		if searchMcpHeldIndex(engine, ref, true) && ref.scoped.repo.valid != nil {
+			refs[[2]Id{ref.repoId, ref.refId}] = true
+		}
+	}
+	for _, scan := range stream.scans {
+		if scan.scope.ref.Companion && scan.view.valid != nil {
+			refs[[2]Id{scan.scope.repo.RepoId, scan.scope.ref.RefId}] = true
+		}
+	}
+	return refs
+}
+
+// Each repo's ref key as this device holds it now, read once; nil for none.
+func (self *memberSearchSource) heldRefKeys() func(repoId Id) *EvsRefKey {
+	keys := map[Id]*EvsRefKey{}
+	return func(repoId Id) *EvsRefKey {
+		key, read := keys[repoId]
+		if !read {
+			key, _ = self.refKey(repoId)
+			keys[repoId] = key
+		}
+		return key
+	}
 }
 
 // A content ref's own snapshot proves complete signed coverage up to its pin. An independent companion ref's
@@ -85,21 +167,22 @@ func (self *searchMcpDocument) inSnapshot(snapshot *SearchSyncSnapshot) bool {
 	}
 }
 
-// Link the content ref to the actual index held by this engine. Serving an indexer's corpus uses a separate
-// key source, and a companion's own pin would describe a different version space.
-func searchMcpHeldIndex(engine *SearchEngine, ref *searchOpenedRef) bool {
+// Link the content ref to the actual index held by this engine: the ref's own, or with companion the one its repo's
+// record streams share. Serving an indexer's corpus uses a separate key source, and a companion's own pin describes a
+// different version space.
+func searchMcpHeldIndex(engine *SearchEngine, ref *searchOpenedRef, companion bool) bool {
 	if engine == nil || engine.args.Sync == nil || ref == nil || ref.engine != engine || ref.keys != nil ||
 		ref.scoped == nil || ref.scoped.repo == nil || ref.scoped.ref == nil || ref.scoped.repo.RepoId != ref.repoId ||
-		ref.scoped.ref.RefId != ref.refId || ref.scoped.ref.Companion || ref.scoped.ref.indexId() != ref.refId {
+		ref.scoped.ref.RefId != ref.refId || ref.scoped.ref.Companion != companion || (ref.scoped.ref.indexId() != ref.refId) != companion {
 		return false
 	}
 	snapshot := ref.snap
 	if snapshot == nil || snapshot.sync != engine.args.Sync || snapshot.ref == nil || !snapshot.Whole() ||
-		searchRootCompanion(snapshot.manifest.Root) {
+		searchRootCompanion(snapshot.manifest.Root) != companion {
 		return false
 	}
 	args := snapshot.ref.args
-	return args != nil && !args.companion && args.repoId == ref.repoId && args.refId == ref.refId
+	return args != nil && args.companion == companion && args.repoId == ref.repoId && args.refId == ref.scoped.ref.indexId()
 }
 
 // Makes a scanned hit's document key again from key, the repo's ref key as this device holds it: the ref's verified name
@@ -132,11 +215,16 @@ func (self *memberSearchSource) searchMcpScanCurrent(cache *SearchCache, documen
 	return err == nil && !erased.Erase && erased.Through < document.ref.Version
 }
 
-// Only the member's actual local search engine can attach proof. A replacement, a withheld result or an indexer's
-// answer keeps the ordinary whole-response check.
-func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStream, result *SearchToolResult, views []SearchHit) *searchMcpDelivery {
-	if self.allowRepo == nil || env.Admit == nil || env.Session == (Id{}) || stream.session != env.Session || stream.engine != self.engine ||
-		len(views) == 0 || len(views) != len(result.Hits) {
+// Only the member's actual local search engine can attach proof. A replacement, a withheld result or an indexer's answer
+// keeps the ordinary whole-response check. arrays are the answer's hits as it encodes them, and views the engine's own
+// hits they were made from, in the same order: one hit no proof covers leaves the whole answer to that check.
+func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStream, result any, arrays []searchMcpHits, coverage []*SearchToolCoverage, views []SearchHit) *searchMcpDelivery {
+	hits := []*SearchToolHit{}
+	for _, array := range arrays {
+		hits = append(hits, array.hits...)
+	}
+	if self.allowRepo == nil || env.Admit == nil || env.Session == (Id{}) || stream == nil || stream.session != env.Session || stream.engine != self.engine ||
+		len(views) == 0 || len(views) != len(hits) {
 		return nil
 	}
 	source, ok := self.engine.args.Scope.(*memberSearchSource)
@@ -148,7 +236,7 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 	admit := env.Admit
 	pins := map[[2]Id]SearchSyncPin{}
 	for _, ref := range stream.refs {
-		if !searchMcpHeldIndex(self.engine, ref) {
+		if !searchMcpHeldIndex(self.engine, ref, false) {
 			continue
 		}
 		key := [2]Id{ref.repoId, ref.refId}
@@ -165,19 +253,26 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 		}
 		scans[key] = scan
 	}
+	recordRefs := searchMcpRecordRefs(self.engine, stream)
+	refKey := source.heldRefKeys()
 	documents := make([]searchMcpDocument, 0, len(views))
 	for index := range views {
 		view := &views[index]
-		hit := result.Hits[index]
-		pin, scan := pins[[2]Id{view.Repo, view.Ref}], scans[[2]Id{view.Repo, view.Ref}]
-		confirmed := scan == nil && searchMcpConfirmed(view, hit, result.Coverage, pin) || searchMcpScanned(view, hit, result.Coverage, scan)
-		if !confirmed || hit.Network != self.networkId.String() || hit.HitId != self.engine.cursors.hitId(sessionId, view) {
+		hit := hits[index]
+		ref := SearchHitRef{RepoId: view.Repo, RefId: view.Ref, RefName: view.refName, Path: view.Path, Version: view.Version,
+			DocKey: view.DocKey, DocKind: view.DocKind}
+		key := [2]Id{view.Repo, view.Ref}
+		pin, scan := pins[key], scans[key]
+		computed := recordRefs[key] && searchMcpComputes(refKey(view.Repo), &ref)
+		confirmed := (computed || scan == nil) && searchMcpConfirmed(view, hit, coverage, pin, computed)
+		if !confirmed && (scan == nil || scan.scope.ref.Companion || !searchMcpScanned(view, hit, coverage, scan)) {
+			// a record stream's hit is proven by the kinds one name has one document of, or not at all
 			return nil
 		}
-		documents = append(documents, searchMcpDocument{
-			hitId: hit.HitId, pin: pin, scan: scan, ref: SearchHitRef{RepoId: view.Repo, RefId: view.Ref, RefName: view.refName, Path: view.Path,
-				Version: view.Version, DocKey: view.DocKey, DocKind: view.DocKind},
-		})
+		if hit.Network != self.networkId.String() || hit.HitId != self.engine.cursors.hitId(sessionId, view) {
+			return nil
+		}
+		documents = append(documents, searchMcpDocument{hitId: hit.HitId, pin: pin, scan: scan, ref: ref, computed: computed})
 	}
 	current := func() bool {
 		state := source.state()
@@ -197,21 +292,24 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 		if !current {
 			return false
 		}
+		refKey := source.heldRefKeys()
 		indexed := []searchMcpDocument{}
 		for _, document := range documents {
 			ref, err := self.OpenHit(sessionId, document.hitId)
-			if err != nil || ref == nil || *ref != document.ref || !self.allowRepo(ref.RepoId) || !admit(ref.RepoId, ref.Path) {
+			if err != nil || ref == nil || *ref != document.ref || !self.allowRepo(ref.RepoId) || !admit(ref.RepoId, ref.Path) ||
+				document.computed && !searchMcpComputes(refKey(ref.RepoId), ref) {
 				return false
 			}
-			if document.scan == nil {
-				indexed = append(indexed, document)
-			} else if !source.searchMcpScanCurrent(self.engine.args.Cache, &document) {
+			if document.scan != nil && !source.searchMcpScanCurrent(self.engine.args.Cache, &document) {
 				return false
+			}
+			if document.scan == nil && !document.computed {
+				indexed = append(indexed, document)
 			}
 		}
 		return (len(indexed) == 0 || searchMcpCurrent(source.syncer, indexed)) && !stream.scopeEnded()
 	}
-	return searchMcpBind(result, running, self.networkId, sessionId, current)
+	return searchMcpBind(result, arrays, running, self.networkId, sessionId, current)
 }
 
 // Takes a document id out of an answer that no proof vouches for, one hit of outside mail being enough for that, where the
@@ -266,9 +364,17 @@ func searchMcpScanned(view *SearchHit, hit *SearchToolHit, coverage []*SearchToo
 	return covered
 }
 
-// The source comes from the verified search view of the signed index.
-func searchMcpConfirmed(view *SearchHit, hit *SearchToolHit, coverage []*SearchToolCoverage, pin SearchSyncPin) bool {
-	if !searchMcpShown(view, hit) || view.PartitionName == "" || hit.Source != "index" {
+// The source comes from the verified search view of the signed index. A hit whose id this device computed needs no
+// coverage by an index, and may come from a scan, which names no partition.
+func searchMcpConfirmed(view *SearchHit, hit *SearchToolHit, coverage []*SearchToolCoverage, pin SearchSyncPin, computed bool) bool {
+	if !searchMcpShown(view, hit) {
+		return false
+	}
+	indexed := view.PartitionName != "" && hit.Source == "index"
+	if computed {
+		return indexed || view.PartitionName == "" && hit.Source == "content"
+	}
+	if !indexed {
 		return false
 	}
 	document := searchMcpDocument{ref: SearchHitRef{Version: view.Version}, pin: pin}
@@ -284,59 +390,117 @@ func searchMcpConfirmed(view *SearchHit, hit *SearchToolHit, coverage []*SearchT
 	return covered
 }
 
-// Walk the canonical hits array in order, locating the typed document object in its own hit. Require an exact
+// A search's one array of hits.
+func (self *SearchToolResult) mcpHits() []searchMcpHits {
+	return []searchMcpHits{{before: []byte(`{"hits":[`), hits: self.Hits}}
+}
+
+// Each group's newest hits, the last field of its group. What stands before them is the group as it encodes without
+// them, so a text another agent wrote there is matched as text and can never be read as a hit. Nil where a group has no
+// hits.
+func (self *SearchAgentsToolResult) mcpHits() []searchMcpHits {
+	arrays := make([]searchMcpHits, 0, len(self.Groups))
+	between := `{"groups":[`
+	for _, group := range self.Groups {
+		if group == nil || len(group.Top) == 0 {
+			return nil
+		}
+		head := *group
+		head.Top = nil
+		data, err := json.Marshal(&head)
+		if err != nil {
+			return nil
+		}
+		before := append([]byte(between), bytes.TrimSuffix(data, []byte("}"))...)
+		arrays = append(arrays, searchMcpHits{before: append(before, `,"top":[`...), hits: group.Top})
+		between = `]},`
+	}
+	return arrays
+}
+
+// The engine's own views of the hits the groups show, in their order. None where a group holds a hit withheld or not
+// trusted, shown or not: its runs and claims come from every hit, so they can name that one's document too.
+func searchMcpAgentViews(groups []*SearchGroup) []SearchHit {
+	views := []SearchHit{}
+	for _, group := range groups {
+		if group.Stub || !group.Trust.shown() {
+			return nil
+		}
+		views = append(views, group.Top...)
+	}
+	return views
+}
+
+// Walk the answer's hits arrays in order, locating the typed document object in its own hit. Require an exact
 // layout and unique positions. An encoding change falls back to screening every assignment.
-func searchMcpBind(result *SearchToolResult, running *Sidecar, networkId Id, sessionId Id, current func() bool) *searchMcpDelivery {
+func searchMcpBind(result any, arrays []searchMcpHits, running *Sidecar, networkId Id, sessionId Id, current func() bool) *searchMcpDelivery {
 	data, err := json.Marshal(result)
-	const prefix = `{"hits":[`
-	if err != nil || !bytes.HasPrefix(data, []byte(prefix)) || len(result.Hits) == 0 {
+	if err != nil || len(arrays) == 0 {
 		return nil
 	}
-	offset := len(prefix)
+	offset := 0
 	keyRanges := map[[2]int]bool{}
-	for index, hit := range result.Hits {
-		if hit == nil {
+	for _, array := range arrays {
+		if len(array.hits) == 0 || !bytes.HasPrefix(data[offset:], array.before) {
 			return nil
 		}
-		if index != 0 {
-			if offset >= len(data) || data[offset] != ',' {
+		offset += len(array.before)
+		for index, hit := range array.hits {
+			if hit == nil {
 				return nil
 			}
-			offset++
+			if index != 0 {
+				if offset >= len(data) || data[offset] != ',' {
+					return nil
+				}
+				offset++
+			}
+			row, err := json.Marshal(hit)
+			if err != nil || !bytes.HasPrefix(data[offset:], row) {
+				return nil
+			}
+			doc, err := json.Marshal(hit.Doc)
+			key, decodeErr := hex.DecodeString(hit.Doc.Key)
+			if decodeErr != nil || len(key) != indexIdByteCount || hex.EncodeToString(key) != hit.Doc.Key {
+				return nil
+			}
+			if err != nil || !bytes.HasSuffix(doc, []byte(`"key":"`+hit.Doc.Key+`"}`)) {
+				return nil
+			}
+			field := append([]byte(`"doc":`), doc...)
+			if bytes.Count(row, field) != 1 {
+				return nil
+			}
+			end := offset + bytes.Index(row, field) + len(field) - len(`"}`)
+			keyRanges[[2]int{end - len(hit.Doc.Key), end}] = true
+			offset += len(row)
 		}
-		row, err := json.Marshal(hit)
-		if err != nil || !bytes.HasPrefix(data[offset:], row) {
+		if offset >= len(data) || data[offset] != ']' {
 			return nil
 		}
-		doc, err := json.Marshal(hit.Doc)
-		key, decodeErr := hex.DecodeString(hit.Doc.Key)
-		if decodeErr != nil || len(key) != indexIdByteCount || hex.EncodeToString(key) != hit.Doc.Key {
-			return nil
-		}
-		if err != nil || !bytes.HasSuffix(doc, []byte(`"key":"`+hit.Doc.Key+`"}`)) {
-			return nil
-		}
-		field := append([]byte(`"doc":`), doc...)
-		if bytes.Count(row, field) != 1 {
-			return nil
-		}
-		end := offset + bytes.Index(row, field) + len(field) - len(`"}`)
-		keyRanges[[2]int{end - len(hit.Doc.Key), end}] = true
-		offset += len(row)
 	}
 	return &searchMcpDelivery{result: result, running: running, networkId: networkId, sessionId: sessionId,
 		digest: sha256.Sum256(data), keyRanges: keyRanges, current: current}
 }
 
+// See searchMcpDelivery.verified.
+func (self *SearchToolResult) VerifiedSearchDocumentKeys(running *Sidecar, networkId Id, sessionId Id, data []byte, matcher *SecretMatcher) bool {
+	return self != nil && self.delivery.verified(self, running, networkId, sessionId, data, matcher)
+}
+
+// See searchMcpDelivery.verified.
+func (self *SearchAgentsToolResult) VerifiedSearchDocumentKeys(running *Sidecar, networkId Id, sessionId Id, data []byte, matcher *SecretMatcher) bool {
+	return self != nil && self.delivery.verified(self, running, networkId, sessionId, data, matcher)
+}
+
 // Verifies the complete original result before delivery. Exact credentials are always refused, even when
 // coincident with the entire identifier. Every other token rule still sees every original byte.
-func (self *SearchToolResult) VerifiedSearchDocumentKeys(running *Sidecar, networkId Id, sessionId Id, data []byte, matcher *SecretMatcher) bool {
-	if self == nil || self.delivery == nil || running == nil || networkId == (Id{}) || sessionId == (Id{}) || matcher == nil {
+func (self *searchMcpDelivery) verified(result any, running *Sidecar, networkId Id, sessionId Id, data []byte, matcher *SecretMatcher) bool {
+	if self == nil || running == nil || networkId == (Id{}) || sessionId == (Id{}) || matcher == nil {
 		return false
 	}
-	proof := self.delivery
-	if proof.result != self || proof.running != running || proof.networkId != networkId || proof.sessionId != sessionId ||
-		proof.digest != sha256.Sum256(data) || proof.current == nil || len(proof.keyRanges) == 0 {
+	if self.result != result || self.running != running || self.networkId != networkId || self.sessionId != sessionId ||
+		self.digest != sha256.Sum256(data) || self.current == nil || len(self.keyRanges) == 0 {
 		return false
 	}
 	for _, form := range matcher.forms {
@@ -344,6 +508,6 @@ func (self *SearchToolResult) VerifiedSearchDocumentKeys(running *Sidecar, netwo
 			return false
 		}
 	}
-	matches, _ := redactMatchesIn(data, false, true, proof.keyRanges)
-	return len(matches) == 0 && proof.current()
+	matches, _ := redactMatchesIn(data, false, true, self.keyRanges)
+	return len(matches) == 0 && self.current()
 }

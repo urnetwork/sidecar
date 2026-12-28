@@ -15,6 +15,16 @@
 //	              carries, in or/'s MailOutcome names and numbers, and a send no device of the member wrote is
 //	              ErrMailSendUnknown. A plain read too. The default backend is MailClient.SendResult, or/'s record by
 //	              the send_id it names, so a desktop app's daemon follows its phone's sends as its own (§18.5)
+//	cancel_send   a send_id in, and send_result's reply out once the mail that waited is taken back (mail_send_cancel.go),
+//	              ErrMailSendNotWaiting where it no longer waits. A Confirm method: a person's act in the app's UI
+//	outside_sender  who sends this network's mail to outside addresses from here (MailClient.OutsideSender): here, computer
+//	              or none, "" where it can't be told. A plain read
+//	waiting_sends the member's mail that still waits in the outbox, newest first, each with what cancel_send takes. A
+//	              plain read
+//	other_receivers  whether another device of the network receives its mail now (MailClient.OtherReceivers): some or none,
+//	              "" where it can't be told. What a person hears before and after disable. A plain read
+//	disable       mail off on this device alone (MailClient.Disable, mail_disable.go); it stays on for the network. A
+//	              Confirm method
 //	sends         a page of the member's sends out, newest first, or with open the ones on their way or needing the
 //	              person: each its send_id, where it stands, its copy in Sent as mail.list shows one, and its outcomes
 //	              as send_result's. A plain read too. The default backend is MailClient.ListSends (mail_send_list.go)
@@ -23,6 +33,10 @@
 //	              submission waits (§15.10's step 1), answered with the approval it waits on and nothing kept or sent;
 //	              once a person approves on another approval-capable device (`ur approve <id>`), the same draft sent
 //	              again goes. Not a Confirm method: I-8's approval is the gate's, and the caller's word adds nothing
+//
+// A reply's thread, a draft's id and its files are for the person's own app and commands: check_send and send refuse
+// them from a caller under a harness, or one nobody can name, since an approver sees no thread and the files are the
+// person's.
 //
 // Params are read strictly. A reply carries ids, the addresses the person named, outcome words and numbers, never a
 // key or a token, which the reply walk holds it to (I-7). Addresses and subjects go only between the app and its
@@ -35,6 +49,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // The methods.
@@ -43,11 +58,64 @@ const (
 	DaemonMethodMailCheckSend = "mail.check_send"
 	// A remote-mode app's SidecarMail.GetSendResult.
 	DaemonMethodMailSendResult = "mail.send_result"
+	// A remote-mode app's SidecarMail.CancelSend.
+	DaemonMethodMailCancelSend = "mail.cancel_send"
 	// A remote-mode app's SidecarMailInbox.Sends.
 	DaemonMethodMailSends = "mail.sends"
 	// A remote-mode app's SidecarMail.Send.
 	DaemonMethodMailSend = "mail.send"
+	// Who sends the network's mail to outside addresses from here.
+	DaemonMethodMailOutsideSender = "mail.outside_sender"
+	// The member's mail that waits in the outbox.
+	DaemonMethodMailWaitingSends = "mail.waiting_sends"
+	// Whether another device of the network receives its mail now.
+	DaemonMethodMailOtherReceivers = "mail.other_receivers"
+	// Mail off on this device.
+	DaemonMethodMailDisable = "mail.disable"
 )
+
+// The longest one mail.send with files takes: 20 min, all that a message takes (MailSendSettings.MessageMaxByteCount)
+// over a line of about 350 kbit/s.
+const daemonMailSendFilesTimeout = 20 * time.Minute
+
+// mail.outside_sender's, mail.waiting_sends's, mail.other_receivers's and mail.disable's params.
+type DaemonMailNetworkParams struct {
+	// The call's network, empty for .ur's or the only one (§5.8).
+	Network string `json:"network,omitempty"`
+}
+
+// mail.outside_sender's reply.
+type DaemonMailOutsideSenderReply struct {
+	// MailOutsideSender's word: here, computer, none or "".
+	Sender string `json:"sender"`
+}
+
+// mail.other_receivers's reply.
+type DaemonMailOtherReceiversReply struct {
+	// MailOtherReceivers's word: some, none or "".
+	Others string `json:"others"`
+}
+
+// mail.waiting_sends's reply.
+type DaemonMailWaitingSendsReply struct {
+	Sends []*DaemonMailWaitingSend `json:"sends"`
+}
+
+// One mail that waits (MailWaitingSend).
+type DaemonMailWaitingSend struct {
+	SendId Id     `json:"send_id"`
+	From   string `json:"from"`
+	// The outside recipients it waits for.
+	Recipients       []string `json:"recipients"`
+	Subject          string   `json:"subject,omitempty"`
+	CreateTimeMillis int64    `json:"create_time_ms"`
+}
+
+// mail.disable's reply.
+type DaemonMailDisableReply struct {
+	// Mail is off here, but the log could not be told yet that this device receives no more; the daemon tries again.
+	PermissionStands bool `json:"permission_stands,omitempty"`
+}
 
 // mail.check_send's and mail.send's params: a draft's fields, as MailSendArgs holds them, and the call's network.
 type DaemonMailDraftParams struct {
@@ -55,6 +123,8 @@ type DaemonMailDraftParams struct {
 	Network string `json:"network,omitempty"`
 	// One of the network's addresses this device may send as.
 	From string `json:"from"`
+	// From is one of the member's categories' addresses (MailSendArgs.Category).
+	Category bool `json:"category,omitempty"`
 	// The recipients, each an RFC 5321 address; at least one among the three.
 	To  []string `json:"to,omitempty"`
 	Cc  []string `json:"cc,omitempty"`
@@ -62,6 +132,19 @@ type DaemonMailDraftParams struct {
 	// The subject and the plain-text body, UTF-8.
 	Subject string `json:"subject,omitempty"`
 	Text    string `json:"text,omitempty"`
+	// A reply's thread (MailSendArgs.InReplyTo, References).
+	InReplyTo  string   `json:"in_reply_to,omitempty"`
+	References []string `json:"references,omitempty"`
+	// The subject of the message it answers, for the person who approves it (MailSendArgs.ReplySubject).
+	ReplySubject string `json:"reply_subject,omitempty"`
+	// Its files, each attached to the draft draft_id (MailSendArgs.Files).
+	DraftId *Id              `json:"draft_id,omitempty"`
+	Files   []*MailDraftFile `json:"files,omitempty"`
+}
+
+// Whether it has what only the person's own app may give (the file header).
+func (self *DaemonMailDraftParams) personOnly() bool {
+	return self.Category || self.InReplyTo != "" || len(self.References) != 0 || self.ReplySubject != "" || self.DraftId != nil || len(self.Files) != 0
 }
 
 // The draft as MailSendArgs, ErrMailSendInvalid where it names no From or no recipient: the rest of its shape is the
@@ -70,10 +153,17 @@ func (self *DaemonMailDraftParams) sendArgs() (*MailSendArgs, error) {
 	if self.From == "" || len(self.To)+len(self.Cc)+len(self.Bcc) == 0 {
 		return nil, fmt.Errorf("%w: a message needs a From and a recipient", ErrMailSendInvalid)
 	}
-	return &MailSendArgs{From: self.From, To: self.To, Cc: self.Cc, Bcc: self.Bcc, Subject: self.Subject, Text: self.Text}, nil
+	draftId := Id{}
+	if self.DraftId != nil {
+		draftId = *self.DraftId
+	}
+	return &MailSendArgs{
+		From: self.From, Category: self.Category, To: self.To, Cc: self.Cc, Bcc: self.Bcc, Subject: self.Subject, Text: self.Text,
+		InReplyTo: self.InReplyTo, References: self.References, ReplySubject: self.ReplySubject, DraftId: draftId, Files: self.Files,
+	}, nil
 }
 
-// mail.send_result's params.
+// mail.send_result's and mail.cancel_send's params.
 type DaemonMailSendResultParams struct {
 	// The call's network, empty for .ur's or the only one (§5.8).
 	Network string `json:"network,omitempty"`
@@ -122,6 +212,8 @@ type DaemonMailDomainCheck struct {
 	ExpectedDelayMillis int64 `json:"expected_delay_ms"`
 	// SmtpCheckPrediction's number: 1 ok, 2 too_large, 3 unknown.
 	Prediction uint32 `json:"prediction"`
+	// About what the send uploads from this device, in whole MB, absent for not known (SmtpDomainCheck).
+	UploadByteCount uint64 `json:"upload_byte_count,omitempty"`
 }
 
 // mail.send_result's reply: SmtpSendResult's outcomes, an entry a recipient domain in the order each first appears
@@ -165,8 +257,13 @@ type DaemonMailDomainOutcome struct {
 	RetryAfterMillis int64 `json:"retry_after_ms"`
 	// The sending device's last write of this domain's result, in unix milliseconds; 0 for unknown.
 	UpdateTimeMillis int64 `json:"update_time_ms"`
-	// SmtpTlsLevel's number: 0 for none reached, 1 to 4 for TL1 to TL4.
+	// SmtpTlsLevel's number: 0 for none reached, 1 to 4 for TL1 to TL4. tls_refused: 4 where the person may allow the
+	// domain (SmtpDomainOutcome.TlsLevel).
 	TlsLevel uint32 `json:"tls_level"`
+	// queued, where this device sends it itself: as DaemonMailDomainCheck's, absent for not known.
+	UploadByteCount uint64 `json:"upload_byte_count,omitempty"`
+	// deferred at a limit of the plan: which, and how much of it is used; absent for any other hold.
+	Limit *QuotaRefusal `json:"limit,omitempty"`
 	// deferred: the daily limit the network has used up, which holds the message back; absent for none.
 	DayLimit *SmtpDayLimit `json:"day_limit,omitempty"`
 }
@@ -181,6 +278,8 @@ type DaemonMailSendReply struct {
 	Recipients []*DaemonMailSendRecipient `json:"recipients,omitempty"`
 	// The sent copy was kept in this device's member's mailbox.
 	SentCopy bool `json:"sent_copy,omitempty"`
+	// When this same mail was sent, in unix milliseconds, where the gate answered from its record: nothing was sent now.
+	SentBeforeMillis int64 `json:"sent_before_ms,omitempty"`
 }
 
 // One recipient's outcome of a send.
@@ -189,24 +288,40 @@ type DaemonMailSendRecipient struct {
 	Address string `json:"address"`
 	// MailSendOutcome's word: delivered, queued, unknown, refused, internet_refused, internet_waits or failed.
 	Outcome string `json:"outcome"`
+	// See MailSendRecipient.Limit; absent where nothing says it.
+	Limit *QuotaRefusal `json:"limit,omitempty"`
 }
 
-// What the send methods act through, for the call's Sidecar: a nil Check, Result, List or Send takes the Sidecar's
-// MailClient.CheckSend, SendResult, ListSends or SubmitSend, and a Sidecar with no network or identity yet answers ErrMailUnbound,
+// What the send methods act through, for the call's Sidecar: a nil Check, Result, Cancel, List or Send takes the Sidecar's
+// MailClient.CheckSend, SendResult, CancelSend, ListSends or SubmitSend, and a Sidecar with no network or identity yet answers ErrMailUnbound,
 // which an app reads as unavailable.
 type DaemonMailSendBackends struct {
 	// The check of the message a send of args would make (§14.5's Check).
 	Check func(ctx context.Context, sidecar *Sidecar, args *MailSendArgs) (*SmtpSendCheck, error)
 	// The outcomes of the send sendId names, ErrMailSendUnknown for none.
 	Result func(ctx context.Context, sidecar *Sidecar, sendId Id) (*SmtpSendResult, error)
+	// Takes the send sendId names back while it waits.
+	Cancel func(ctx context.Context, sidecar *Sidecar, sendId Id) (*SmtpSendResult, error)
 	// One page of the member's sends and their outcomes.
 	List func(ctx context.Context, sidecar *Sidecar, args *MailSendListArgs) (*MailSendPage, error)
 	// A host's submission of args, *ApprovalPendingError while the gate holds it.
 	Send func(ctx context.Context, sidecar *Sidecar, args *MailSendArgs) (*MailSendResult, error)
+	// Whether the call's process runs under a harness, true where it cannot be named. Nil asks the call's own network.
+	UnderHarness func(ctx context.Context, call *DaemonCall) bool
 }
 
-// The daemon's send methods over backends: mail.check_send, mail.send_result, mail.sends and mail.send, each on its call's network
-// and none a Confirm one (the file header). The daemon's composition registers them with RegisterMethod.
+// A reply's thread, a draft's id or files, from a caller that is not the person's own app.
+var ErrMailSendPersonOnly = errors.New("mail send: a reply's thread and files are for the person's own app")
+
+// The send methods of this daemon: a harness of any network it hosts counts as the caller's.
+func (self *Daemon) MailSendMethods() []*DaemonMethod {
+	return DaemonMailSendMethods(&DaemonMailSendBackends{UnderHarness: programDaemonUnderHarness(self)})
+}
+
+// The daemon's send methods over backends: mail.check_send, mail.send_result, mail.cancel_send, mail.sends, mail.send,
+// mail.outside_sender, mail.waiting_sends, mail.other_receivers and mail.disable, each on its call's network, and only mail.cancel_send and
+// mail.disable Confirm ones (the file header).
+// The daemon's composition registers them with RegisterMethod.
 func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 	if backends == nil {
 		backends = &DaemonMailSendBackends{}
@@ -239,6 +354,46 @@ func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 			return client.SendResult(ctx, sendId)
 		}
 	}
+	cancelOf := backends.Cancel
+	if cancelOf == nil {
+		cancelOf = func(ctx context.Context, sidecar *Sidecar, sendId Id) (*SmtpSendResult, error) {
+			client, err := mailOf(sidecar)
+			if err != nil {
+				return nil, err
+			}
+			return client.CancelSend(ctx, sendId)
+		}
+	}
+	// the params, strictly
+	decode := func(call *DaemonCall, params any) error {
+		if err := decodeDaemonSocketParams(call, params); err != nil {
+			return fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
+		}
+		if call.Sidecar == nil {
+			return ErrMailUnbound
+		}
+		return nil
+	}
+	// the outcomes of the send a call names, as answer gives them
+	resultHandler := func(answer func(ctx context.Context, sidecar *Sidecar, sendId Id) (*SmtpSendResult, error)) func(ctx context.Context, call *DaemonCall) (any, error) {
+		return func(ctx context.Context, call *DaemonCall) (any, error) {
+			params := &DaemonMailSendResultParams{}
+			if err := decode(call, params); err != nil {
+				return nil, err
+			}
+			if params.SendId == nil || *params.SendId == (Id{}) {
+				return nil, fmt.Errorf("%w: a send's result names its send_id", ErrMailSendInvalid)
+			}
+			result, err := answer(ctx, call.Sidecar, *params.SendId)
+			if err != nil {
+				return nil, err
+			}
+			if result == nil {
+				return nil, ErrMailSendUnknown
+			}
+			return newDaemonMailSendResultReply(result), nil
+		}
+	}
 	listOf := backends.List
 	if listOf == nil {
 		listOf = func(ctx context.Context, sidecar *Sidecar, args *MailSendListArgs) (*MailSendPage, error) {
@@ -259,29 +414,85 @@ func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 			return client.SubmitSend(ctx, args)
 		}
 	}
-	// the params, strictly, a draft holding a From and a recipient
-	decode := func(call *DaemonCall, params any) error {
-		if err := decodeDaemonSocketParams(call, params); err != nil {
-			return fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
-		}
-		if call.Sidecar == nil {
-			return ErrMailUnbound
-		}
-		return nil
+	underHarness := backends.UnderHarness
+	if underHarness == nil {
+		underHarness = daemonSafetyApprovalUnderHarness
 	}
-	draftOf := func(call *DaemonCall) (*MailSendArgs, error) {
+	// a draft holds a From and a recipient
+	draftOf := func(ctx context.Context, call *DaemonCall) (*MailSendArgs, error) {
 		params := &DaemonMailDraftParams{}
 		if err := decode(call, params); err != nil {
 			return nil, err
 		}
+		if params.personOnly() && (call.Hello == nil || call.Hello.Agent != "" || call.Hello.fromContainer || call.Agent != nil || underHarness(ctx, call)) {
+			return nil, ErrMailSendPersonOnly
+		}
 		return params.sendArgs()
 	}
+	// a method over the call's MailClient that takes its network alone
+	clientHandler := func(answer func(ctx context.Context, client *MailClient) (any, error)) func(ctx context.Context, call *DaemonCall) (any, error) {
+		return func(ctx context.Context, call *DaemonCall) (any, error) {
+			if err := decode(call, &DaemonMailNetworkParams{}); err != nil {
+				return nil, err
+			}
+			client, err := mailOf(call.Sidecar)
+			if err != nil {
+				return nil, err
+			}
+			return answer(ctx, client)
+		}
+	}
 	return []*DaemonMethod{
+		{
+			Name:    DaemonMethodMailOutsideSender,
+			Network: true,
+			Handler: clientHandler(func(ctx context.Context, client *MailClient) (any, error) {
+				sender, err := client.OutsideSender(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonMailOutsideSenderReply{Sender: string(sender)}, nil
+			}),
+		},
+		{
+			Name:    DaemonMethodMailWaitingSends,
+			Network: true,
+			Handler: clientHandler(func(ctx context.Context, client *MailClient) (any, error) {
+				sends, err := client.WaitingSends(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return newDaemonMailWaitingSendsReply(sends), nil
+			}),
+		},
+		{
+			Name:    DaemonMethodMailOtherReceivers,
+			Network: true,
+			Handler: clientHandler(func(ctx context.Context, client *MailClient) (any, error) {
+				others, err := client.OtherReceivers(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonMailOtherReceiversReply{Others: string(others)}, nil
+			}),
+		},
+		{
+			Name:    DaemonMethodMailDisable,
+			Network: true,
+			Confirm: true,
+			Handler: clientHandler(func(ctx context.Context, client *MailClient) (any, error) {
+				err := client.Disable(ctx)
+				if err != nil && !client.DisabledHere() {
+					return nil, err
+				}
+				return &DaemonMailDisableReply{PermissionStands: err != nil}, nil
+			}),
+		},
 		{
 			Name:    DaemonMethodMailCheckSend,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				args, err := draftOf(call)
+				args, err := draftOf(ctx, call)
 				if err != nil {
 					return nil, err
 				}
@@ -298,23 +509,13 @@ func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 		{
 			Name:    DaemonMethodMailSendResult,
 			Network: true,
-			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				params := &DaemonMailSendResultParams{}
-				if err := decode(call, params); err != nil {
-					return nil, err
-				}
-				if params.SendId == nil || *params.SendId == (Id{}) {
-					return nil, fmt.Errorf("%w: a send's result names its send_id", ErrMailSendInvalid)
-				}
-				result, err := resultOf(ctx, call.Sidecar, *params.SendId)
-				if err != nil {
-					return nil, err
-				}
-				if result == nil {
-					return nil, ErrMailSendUnknown
-				}
-				return newDaemonMailSendResultReply(result), nil
-			},
+			Handler: resultHandler(resultOf),
+		},
+		{
+			Name:    DaemonMethodMailCancelSend,
+			Network: true,
+			Confirm: true,
+			Handler: resultHandler(cancelOf),
 		},
 		{
 			Name:    DaemonMethodMailSends,
@@ -342,9 +543,16 @@ func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 			Name:    DaemonMethodMailSend,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				args, err := draftOf(call)
+				args, err := draftOf(ctx, call)
 				if err != nil {
 					return nil, err
+				}
+				if 0 < len(args.Files) {
+					// its files take as long as the line does, which the request's own bound is not for
+					defer daemonPersonWait(ctx)()
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, daemonMailSendFilesTimeout)
+					defer cancel()
 				}
 				result, err := sendOf(ctx, call.Sidecar, args)
 				var pending *ApprovalPendingError
@@ -378,6 +586,7 @@ func newDaemonMailSendCheckReply(check *SmtpSendCheck) *DaemonMailSendCheckReply
 			CapByteCount:        domain.CapByteCount,
 			ExpectedDelayMillis: max(domain.ExpectedDelay.Milliseconds(), 0),
 			Prediction:          uint32(domain.Prediction),
+			UploadByteCount:     domain.UploadByteCount,
 		})
 	}
 	return reply
@@ -427,21 +636,46 @@ func daemonMailDomainOutcomesOf(outcomes []*SmtpDomainOutcome) []*DaemonMailDoma
 			RetryAfterMillis: max(outcome.RetryAfter.Milliseconds(), 0),
 			UpdateTimeMillis: updateTimeMillis,
 			TlsLevel:         uint32(outcome.TlsLevel),
+			UploadByteCount:  outcome.UploadByteCount,
+			Limit:            outcome.Limit,
 			DayLimit:         outcome.DayLimit,
 		})
 	}
 	return domains
 }
 
+// sends' reply, an empty list for none.
+func newDaemonMailWaitingSendsReply(sends []*MailWaitingSend) *DaemonMailWaitingSendsReply {
+	reply := &DaemonMailWaitingSendsReply{Sends: []*DaemonMailWaitingSend{}}
+	for _, send := range sends {
+		if send == nil {
+			continue
+		}
+		reply.Sends = append(reply.Sends, &DaemonMailWaitingSend{
+			SendId: send.SendId, From: send.From, Recipients: append([]string{}, send.Recipients...), Subject: send.Subject,
+			CreateTimeMillis: max(send.CreateTime.UnixMilli(), 0),
+		})
+	}
+	return reply
+}
+
+// When result's mail was sent before this call, as the daemon's replies carry it; 0 for one sent now.
+func mailSentBeforeMillis(result *MailSendResult) int64 {
+	if result.SentBefore.IsZero() {
+		return 0
+	}
+	return result.SentBefore.UnixMilli()
+}
+
 // result's reply: the send and each recipient's outcome.
 func newDaemonMailSendReply(result *MailSendResult) *DaemonMailSendReply {
 	sendId := result.SendId
-	reply := &DaemonMailSendReply{SendId: &sendId, SentCopy: result.SentCopy}
+	reply := &DaemonMailSendReply{SendId: &sendId, SentCopy: result.SentCopy, SentBeforeMillis: mailSentBeforeMillis(result)}
 	for _, recipient := range result.Recipients {
 		if recipient == nil {
 			continue
 		}
-		reply.Recipients = append(reply.Recipients, &DaemonMailSendRecipient{Address: recipient.Address, Outcome: string(recipient.Outcome)})
+		reply.Recipients = append(reply.Recipients, &DaemonMailSendRecipient{Address: recipient.Address, Outcome: string(recipient.Outcome), Limit: recipient.Limit})
 	}
 	return reply
 }

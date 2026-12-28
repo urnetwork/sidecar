@@ -84,6 +84,8 @@ type epochGateViews struct {
 
 	stateLock sync.Mutex
 	view      sidecar.GkmAuthView
+	// what a world adds to the state that evs reads, nil for nothing
+	with func(view sidecar.GkmAuthView) sidecar.GkmAuthView
 	// a real log's newest state, nil for view
 	config func() sidecar.GkmAuthView
 }
@@ -94,10 +96,14 @@ func (self *epochGateViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, evs
 	if networkId != self.networkId {
 		return nil, evsservice.EvsAuthUnknown
 	}
+	view := self.view
 	if self.config != nil {
-		return self.config(), evsservice.EvsAuthAllowed
+		view = self.config()
 	}
-	return self.view, evsservice.EvsAuthAllowed
+	if self.with != nil {
+		view = self.with(view)
+	}
+	return view, evsservice.EvsAuthAllowed
 }
 
 // One device: a signer's sidecar with its own gkm client, store and evs client.
@@ -229,7 +235,7 @@ func newEpochWorldWithInbox(t *testing.T, kind protocol.RepoKind, inbox protocol
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: world.repoId.Bytes(), Kind: kind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: world.networkId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: world.networkId.Bytes(),
 	})
 	if err != nil {
 		t.Fatal(err)

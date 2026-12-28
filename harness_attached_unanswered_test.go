@@ -284,7 +284,7 @@ func TestAttachedPolicyRefusesPastABusyStore(t *testing.T) {
 			t.Fatalf("%s: %v", at, err)
 		}
 		busy.stands(t, at)
-		if card := busy.card(t, sent); card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: TEE only is on") {
+		if card := busy.card(t, sent); card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: Not private is off") {
 			t.Fatalf("%s: the work reads %+v", at, card)
 		}
 	}

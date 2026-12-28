@@ -34,7 +34,6 @@ func newRgEvsFixture(t *testing.T, kind protocol.RepoKind) *rgEvsFixture {
 	reader.client.args.Gkm = writer.gkm
 	reader.client.args.Transport = &evsTestTransport{handler: writer.server}
 	reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
-	reader.client.EnableFormat2Reader()
 	return &rgEvsFixture{writer: writer, reader: reader, repo: reader.client.Repo(writer.world.repoId)}
 }
 

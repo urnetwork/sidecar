@@ -217,6 +217,9 @@ func TestStorageServiceFillsTheHostItsEnginesTake(t *testing.T) {
 		host.Push == nil || host.Metrics == nil || host.Gates == nil || host.ClockCheck == nil || host.Authenticator == nil || host.Clock == nil {
 		t.Fatalf("a part is missing from the host: %+v", host)
 	}
+	if host.ClockCheck.Sure() || host.RequestClock() == nil || !host.RequestClock().Sure() {
+		t.Fatal("the store waits for its clock to be measured before it takes a write, or a deletion doesn't")
+	}
 	if networkId, ok := sidecar.StorageHostNetworkId(host); !ok || networkId != world.networkId {
 		t.Fatalf("the host names network %v, %v", networkId, ok)
 	}
@@ -758,6 +761,39 @@ func TestStorageServiceCloseLetsAPushInFlightFinish(t *testing.T) {
 	reopened := world.open(t, &storageServiceTestEngines{})
 	if code, reply := storageServiceTestDo(t, storageServiceTestClient(reopened, peer), http.MethodGet, "/evs/v1/read?v=9", nil, nil); code != http.StatusOK || reply != "in flight" {
 		t.Fatalf("the push in flight after a reopen: %d %q", code, reply)
+	}
+}
+
+// A job that an engine queues as it opens runs only once the migration hook said what still comes into the store.
+func TestStorageServiceRunsItsFirstJobsAfterTheMigrationHook(t *testing.T) {
+	world := newStorageServiceTestWorld()
+	engines := &storageServiceTestEngines{}
+	args := world.args(engines)
+	reseeding := make(chan bool, 1)
+	args.Engines = func(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.HttpEngine, error) {
+		host.Tasks.Register("storage_service_test.first", func(ctx context.Context, args []byte) error {
+			reseeding <- host.Gates.Reseed()
+			return nil
+		})
+		if err := host.Tasks.Schedule(t.Context(), &sidecar.TaskRequest{Name: "storage_service_test.first", OnceKey: "first"}); err != nil {
+			return nil, nil, err
+		}
+		return engines.build(host)
+	}
+	args.ResumeMigrations = func(ctx context.Context, service *sidecar.StorageService) error {
+		if running := service.Host().Tasks.(*sidecar.StorageTasks).Running(); len(running) != 0 {
+			t.Errorf("jobs ran before the migration hook: %v", running)
+		}
+		service.BeginInbound(sidecar.NewId())
+		return nil
+	}
+	service, err := sidecar.OpenStorageService(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	if !<-reseeding {
+		t.Error("the first job ran before the store knew of what comes into it")
 	}
 }
 

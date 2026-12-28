@@ -39,10 +39,12 @@ type ComputeTeeLookup struct {
 	AccountId    string
 	UnitId       string
 	BillingScope string
-	ModelId      string
-	InstanceId   string
-	NonceDigest  [sha256.Size]byte
-	KeyDigest    [sha256.Size]byte
+	// The quote's contract, whose prices the call was admitted at.
+	ContractId  string
+	ModelId     string
+	InstanceId  string
+	NonceDigest [sha256.Size]byte
+	KeyDigest   [sha256.Size]byte
 }
 
 // An independently authenticated result. Unserved requires positive evidence of non-execution.
@@ -66,6 +68,12 @@ type ComputeTeeAuthority interface {
 	Lookup(context.Context, ComputeTeeLookup) (ComputeTeeBill, error)
 	Price(context.Context, string, ComputeUsage) (int64, error)
 	Usage(context.Context, string) (*ComputeUsage, error)
+}
+
+// An authority for a provider that tells what a call used only in the answer's own stream. The broker relayed that answer
+// to its end over the provider's own TLS connection, and gives the counts once, before Lookup asks for the operation.
+type ComputeTeeServedAuthority interface {
+	Served(context.Context, ComputeTeeLookup, ComputeUsage) error
 }
 
 // The optional installation. The deployment leaves this nil pending its payment and technical gates. Configuration
@@ -224,8 +232,7 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 		return refused, errComputeTeeRefused
 	}
 	label, err := sidecar.ParseComputeLabel(entry.GetLabel())
-	if err != nil || label == sidecar.ComputeLabelNone ||
-		sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, sidecar.DefaultInferSettings()).Allows(request.model, label) != nil {
+	if err != nil || label == sidecar.ComputeLabelNone || computeTeeNetworkAllows(rows, self.policy, name, request.model, label) != nil {
 		return refused, errComputeTeeRefused
 	}
 	if !computeEnclaveInfers(caller, request.model, engine.clock.Now()) {
@@ -258,11 +265,21 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 	}, nil
 }
 
+// The network's floor, providers and tiers over one TEE model. The tier is the most the signed policy lets that model
+// show; what the device checked may only lower it, and the device refuses that itself.
+func computeTeeNetworkAllows(rows *protocol.AclComputeRows, policy *sidecar.ComputePolicy, name *sidecar.InferModelName, model string, label sidecar.ComputeLabel) error {
+	gate := sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, sidecar.DefaultInferSettings())
+	if err := gate.Allows(model, label); err != nil {
+		return err
+	}
+	return gate.AllowsTier(policy.TeeModelTier(name.Provider, name.Model))
+}
+
 // Only opaque operation and provider identifiers are required to recover a dispatch.
 func (self computeTeeOperation) lookup() ComputeTeeLookup {
 	d := self.dispatch()
 	return ComputeTeeLookup{OpKey: d.opKey, LookupId: d.lookupId, AccountId: d.account.accountId, UnitId: d.account.unitId,
-		BillingScope: d.billingScope, ModelId: d.route.modelId, InstanceId: d.instance, NonceDigest: d.nonceHash, KeyDigest: d.keyHash}
+		BillingScope: d.billingScope, ContractId: self.grant.pick.terms.contractId, ModelId: d.route.modelId, InstanceId: d.instance, NonceDigest: d.nonceHash, KeyDigest: d.keyHash}
 }
 
 // The provider authority must confirm that the exact submitted operation is recoverable.
@@ -294,6 +311,15 @@ func (self *computeTeeAdmission) authenticate(ctx context.Context, op computeTee
 		state: bill.Usage.State, units: computeUsdcUnits(bill.Units),
 	}
 	return record, nil
+}
+
+// The counts of an answer that alone says what its call used, for the authority to answer the operation's Lookup with.
+func (self *computeTeeAdmission) served(ctx context.Context, op computeTeeOperation, usage ComputeUsage) error {
+	authority, ok := self.installation.Authority.(ComputeTeeServedAuthority)
+	if !ok {
+		return errComputeTeePending
+	}
+	return authority.Served(ctx, op.lookup(), usage)
 }
 
 // Price the authenticated counts again under the admitted provider contract.

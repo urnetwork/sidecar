@@ -1,6 +1,6 @@
 // The gkm engine, which server/cli/gkm hosts: stateless over ServiceHost.Blobs, with no Postgres, and in Redis only
-// what the host's Push writes for its hints ({scp_}), §11.13's budget ({nvb_}) and its acks ({gka_}) (§22.7). It
-// holds no key and reads no proposal (I-1, owner decision 59).
+// what the host's Push writes for its hints ({scp_}) and §11.13's budget ({nvb_}) (§22.7). It holds no key (I-1, owner
+// decision 59).
 //
 // One router serves §10.14's routes, every one behind one guard, in this order, so no handler sees a request the
 // guard would refuse:
@@ -14,9 +14,8 @@
 //     scope, or for drop-key api's own deposit token, which names no sidecar or member and holds deposit scopes
 //     alone (§7.8, §10.14; QD-1229), or for a member's recovery read its recovery:<member_id>: 403;
 //  5. the sidecar's standing in gkm's newest verified state: admitted and not revoked, and for a write not parked
-//     or suspended, and the row's own needs, a member device for a leaf's commit, not read_only for wraps, claims,
-//     Welcomes and GroupInfo (D-KEYS-26): 403, or 503 while the state is not loaded; a recovery scope's client and
-//     api's deposit token hold no standing, and skip it;
+//     or suspended, and the row's own needs, not read_only for wraps, claims and forms (D-KEYS-26): 403, or 503 while
+//     the state is not loaded; a recovery scope's client and api's deposit token hold no standing, and skip it;
 //  6. a recovery row's member: the token's sidecar a device of the path's member, unless its recovery scope names
 //     that member: 403;
 //  7. the route's repo, from the path, from the group (store.go), or from the body by the handler: the strongest
@@ -52,7 +51,8 @@ import (
 
 var _ sidecar.HttpEngine = (*GkmEngine)(nil)
 
-// What every body travels as: a protocol/gkm.proto message, a bare Signed, or MLS bytes (connect's bringyour.yml).
+// What every body travels as: a protocol/gkm.proto message, a bare Signed or an object's stored bytes
+// (api/sidecar.yml).
 const gkmContentType = "application/octet-stream"
 
 // What the engine takes beyond its host and settings. A nil seam fails closed.
@@ -87,13 +87,10 @@ type GkmEngine struct {
 	forms      *gkmFormCache
 	owners     *gkmGroupOwnerCache
 	rates      GkmRateCounter
-	kinds      *gkmKeyPackageKinds
 	metrics    *gkmMetrics
 	handler    http.Handler
 
-	newestEpochs *gkmNewestEpochs
-	groupInfos   *gkmGroupInfoCache
-	generations  *gkmGenerationCache
+	generations *gkmGenerationCache
 
 	hintQueue        chan *gkmQueuedHint
 	hintPendingCount *sidecar.MonitorValue[int]
@@ -152,10 +149,7 @@ func NewGkmEngine(ctx context.Context, host *sidecar.ServiceHost, settings *GkmS
 		forms:            newGkmFormCache(clock, settings),
 		owners:           newGkmGroupOwnerCache(settings),
 		rates:            newGkmRateCounters(settings.RateEntryCount),
-		kinds:            newGkmKeyPackageKinds(settings.KeyPackageKindCacheCount),
 		metrics:          newGkmMetrics(host.Metrics, settings),
-		newestEpochs:     newGkmNewestEpochs(settings.NewestEpochCacheCount),
-		groupInfos:       newGkmGroupInfoCache(clock, settings),
 		generations:      newGkmGenerationCache(settings.GenerationCacheCount),
 		hintQueue:        make(chan *gkmQueuedHint, settings.HintQueueCount),
 		hintPendingCount: sidecar.NewMonitorValue(0),
@@ -166,9 +160,6 @@ func NewGkmEngine(ctx context.Context, host *sidecar.ServiceHost, settings *GkmS
 	}
 	mux := http.NewServeMux()
 	for _, route := range gkmRoutes {
-		if route.DraftMls && !settings.DraftMls {
-			continue
-		}
 		serve := route.Serve
 		if testServe, ok := deps.testServes[route.Pattern]; ok {
 			serve = testServe
@@ -286,6 +277,18 @@ func (self *GkmEngine) alarm(kind string, err error) {
 // The first metadata cluster, which holds every sidecar's objects.
 func (self *GkmEngine) firstCluster() (sidecar.BlobCluster, error) {
 	return self.blobs.FirstCluster()
+}
+
+// Answers a store error: 503 for an outcome no read resolved or a store that did not answer, and an alarm besides
+// for a stored object that breaks its form.
+func (self *GkmEngine) answerStoreError(request *GkmRequest, err error) {
+	switch {
+	case errors.Is(err, errGkmStoreFault):
+		self.alarm("store_fault", err)
+	case errors.Is(err, errGkmWriteUnbudgeted):
+		self.alarm("unbudgeted_write", err)
+	}
+	request.Unavailable()
 }
 
 // The handler every route runs behind: the file header's checks in order, then serve.
@@ -549,19 +552,9 @@ func (self *GkmRequest) checkStanding() bool {
 		return false
 	}
 	switch self.route.Scope {
-	case gkmScopeLeaf:
-		if !facts.MemberDevice {
-			self.Forbidden()
-			return false
-		}
-	case gkmScopeInfo:
-		if !facts.MemberDevice || facts.ReadOnly {
-			self.Forbidden()
-			return false
-		}
 	case gkmScopeDeliver, gkmScopeStage, gkmScopeWrite, gkmScopeAdmin, gkmScopeRecoveryOwn:
-		// a read_only device keeps its key upkeep and loses every wrap, claim, Welcome and GroupInfo it would write,
-		// a rebind's recovery wraps among them (§7.9's read_only row)
+		// a read_only device keeps its key upkeep and loses every wrap, claim and form it would write, a rebind's
+		// recovery wraps among them (§7.9's read_only row)
 		if facts.ReadOnly {
 			self.Forbidden()
 			return false
@@ -672,7 +665,7 @@ func (self *GkmRequest) AuthorizeGroup(groupId sidecar.Id) bool {
 // lands before §11.12 repeats the group's deletion. false once it has answered the refusal.
 func (self *GkmRequest) CheckRepoWritable() bool {
 	read := self.engine.repos.read
-	if self.route.RepoState == gkmRepoStateArriving || self.route.RepoState == gkmRepoStateActiveFresh {
+	if self.route.RepoState == gkmRepoStateArriving {
 		read = self.engine.repos.readFresh
 	}
 	object, err := read(self.Ctx, self.Cluster, self.RepoId)
@@ -695,7 +688,7 @@ func (self *GkmRequest) CheckRepoWritable() bool {
 	switch self.route.RepoState {
 	case gkmRepoStateAny:
 		allowed = true
-	case gkmRepoStateActive, gkmRepoStateActiveFresh:
+	case gkmRepoStateActive:
 		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE
 	case gkmRepoStateKeying:
 		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_KEYING
@@ -877,7 +870,7 @@ func (self *GkmRequest) Reply(message proto.Message) {
 	self.ReplyBytes(http.StatusOK, body)
 }
 
-// A success with body as it stands: a stored Signed or MLS bytes, which gkm serves byte for byte. A success
+// A success with body as it stands: a stored object's bytes, which gkm serves byte for byte. A success
 // before the route authorized its repo is a handler's bug: it fails closed with 503 and alarms.
 func (self *GkmRequest) ReplyBytes(status int, body []byte) {
 	if !self.authorized {
@@ -893,7 +886,8 @@ func (self *GkmRequest) Created() {
 	self.ReplyBytes(http.StatusCreated, []byte{})
 }
 
-// 409 with the winner's bytes: another commit won the epoch (§10.6's one-commit row).
+// 409 with the winner's bytes: another form, or the closing marker of a group a re-form closed, stands
+// (reform_fence.go).
 func (self *GkmRequest) Conflict(winner []byte) {
 	self.write(http.StatusConflict, winner)
 }
@@ -1046,7 +1040,7 @@ type gkmMetrics struct {
 // Declares the series.
 func newGkmMetrics(metrics sidecar.Metrics, settings *GkmServiceSettings) *gkmMetrics {
 	return &gkmMetrics{
-		commitSeconds: metrics.Histogram("urnetwork_gkm_commit_seconds", "Time from request start to an accepted group commit.", settings.CommitSecondsBuckets),
+		commitSeconds: metrics.Histogram("urnetwork_gkm_commit_seconds", "Time from request start to an accepted rotation's claim.", settings.CommitSecondsBuckets),
 		requests:      metrics.Counter("urnetwork_gkm_requests_total", "gkm requests by route and status", "route", "status"),
 		seconds:       metrics.Histogram("urnetwork_gkm_request_seconds", "gkm request time by route", nil, "route"),
 		gateClosed:    metrics.Counter("urnetwork_gkm_gate_closed_total", "gkm requests the gate answered 503", "route"),

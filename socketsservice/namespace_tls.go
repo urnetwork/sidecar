@@ -60,8 +60,10 @@
 // and holds no grant, the grant row passes any sidecar client of the network, the view's MayListen and MayPublish
 // having let the caller in as the network's own, and the rows that are no policy stand as above: client, port, host,
 // network, screen, cert and 17.2.10's narrowing. The time box reads the registration's stated expiry
-// (SocketRegistration.GrantExpireMillis; QD-1576), which must be ahead of now and at most CommunityPublishMaxLifetime
-// ahead, ProbationPublishMaxLifetime on probation or restricted; none is refused. Each call states it again and is
+// (SocketRegistration.GrantExpireMillis; QD-1576), which must be ahead of now and within what caps the network
+// elsewhere (publishLifetimeCap): CommunityPublishMaxLifetime on Free, ProbationPublishMaxLifetime on probation or
+// restricted, and nothing for Pro and Team, whose networks have this view too while they keep their own log; none is
+// refused, and a publish with no end states sidecar.SocketPublishNoEndMillis. Each call states it again and is
 // judged again, so the heartbeat that reaches a stated expiry revokes the lease. The store keeps what the last call
 // stated with the lease, and Find (find.go) carries it as the ticket's grant_expire_time_millis, so the listener and the
 // edge end the ticket's streams there, and refuses a lease whose stated expiry has come, as it refuses a run-out grant
@@ -73,8 +75,15 @@
 // are judged before any is written, so a new name this process passed holds its endpoint until its page is written
 // (FirstListen) or its name's last lease goes (LastUnlisten), at most LiveNamesAdmitHold, and is counted beside the
 // listing's: one page cannot bring two new names in on one endpoint's room. Past that the count is a reading and no
-// fence: two first registrations at once, on one process or two, may both get in. With no store set every Community
-// entry refuses, the closed direction. The system publish keeps its own lines and takes no unit.
+// fence: two first registrations at once, on one process or two, may both get in. A store that does not answer stops
+// nobody within their plan (owner decision 1496): the entry passes, and only where the network's standing caps it, on
+// probation or restricted, does it answer unavailable. With no store set every Community entry refuses, the closed
+// direction. The system publish keeps its own lines and takes no unit.
+//
+// A network that keeps its own log has no scope labels at api, and its facts say so (TlsListenFacts.ScopeLabelsLocal;
+// D-ACL-26): its own devices judge its scopes. On the Community view a one-label host is then screened without them and a
+// scope host is refused as above, no state there holding a scope. On a projection, which may hold scopes the facts do not
+// name, every host but @ stays undecided until facts that know the labels are read.
 //
 // FirstListen and LastUnlisten only let go of the hold a Community name's first pass left: §9.4's seams have no other
 // tls/ consumer. Nothing here logs a name (I-13). Safe for concurrent use.
@@ -232,12 +241,15 @@ type TlsListenFacts struct {
 	// reads it (model.CheckGrantActivationLimits): what Community's live tls/ names are counted against (D-TLS-16).
 	// Negative for no limit, which api answers while the limits ship dark and for Pro and Team, which count theirs at
 	// grant activation and never read it here; 0, as facts from a source that does not read it hold, takes no new
-	// endpoint.
+	// endpoint. Of the network's own hosts, those that a standing's cap counts by themselves are taken off already.
 	TlsEndpoints int64 `json:"tls_endpoints"`
-	// The hosts of the network's zone its custom hosts map to (§12.8), whose units TlsEndpoints has left out already.
-	// A custom host's unit pays for the port-443 endpoint it maps to, so a listener there takes none of its own: were
-	// it to, a Community network's one unit could map a custom host and never serve it (CO-130).
-	CustomHostOwners []string `json:"custom_host_owners,omitempty"`
+	// Under a standing's cap alone, the names that the network's own hosts lead to, tls/443/<owner>, each once: a page
+	// and its own host take one endpoint together, whether the page is live or not (owner decision 1544).
+	TlsEndpointHostNames []string `json:"tls_endpoint_host_names,omitempty"`
+	// What a new endpoint past TlsEndpoints is refused with: the limit as its person reads it, whose Used is what counts
+	// toward it beside the live names and TlsEndpointHostNames, a further own host of one page in the network's first
+	// days. nil from a source that does not say it, and then the refusal is the limit and those names alone.
+	TlsEndpointsRefusal *sidecar.QuotaRefusal `json:"tls_endpoints_refusal,omitempty"`
 	// Whether the network has a mail_network row (§15.15), which §13.9's system publish needs.
 	MailNetwork bool `json:"mail_network"`
 	// The network's live certificates: its issued network_tls_cert rows not past not_after (cert-1), by what they
@@ -251,6 +263,10 @@ type TlsListenFacts struct {
 	VerifiedDomains    []string `json:"verified_domains,omitempty"`
 	ScopeLabels        []string `json:"scope_labels,omitempty"`
 	ScreenAllowedHosts []string `json:"screen_allowed_hosts,omitempty"`
+	// Whether the network keeps its own log, so api knows none of its scope labels and ScopeLabels, empty then, says
+	// nothing of them (§8.10's Community rule, D-ACL-26). A source that cannot tell which labels stand for any other
+	// reason answers an error, never this.
+	ScopeLabelsLocal bool `json:"scope_labels_local,omitempty"`
 	// 17.2.10's CustomCertified, for every sidecar and owner of the network: each custom_issued row whose custom host is
 	// active and mapped to the owner, with its not_after, and TLS-M6-03's certified aliases. Empty until TLS-M6-05's
 	// model reads them.
@@ -774,6 +790,9 @@ func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *Socket
 	if sidecar.ProgramShareLabelReserved(host) {
 		return self.validateProgramShare(check, sidecarId, host)
 	}
+	if sidecar.AssistantLabelReserved(host) {
+		return self.validateAssistant(check, sidecarId, host)
+	}
 	if host == tlsNamespaceSystemHost {
 		// §13.9's system publish keeps lines of its own, and no other port takes the host
 		if check.Name != sidecar.SocketSystemPublishName {
@@ -838,8 +857,14 @@ func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *Socket
 		return tlsListenRefused("a publish grant past its time box")
 	}
 	// screen: the apex is the network's label or alias, screened when it was drawn or claimed
-	if host != tlsNamespaceApexHost && self.screen(check.NetworkId, facts, screenHost) != sidecar.ScreenVerdictAllow {
-		return tlsListenRefused("a host the screen does not allow")
+	if host != tlsNamespaceApexHost {
+		if facts.ScopeLabelsLocal {
+			// read while the network kept its own log: the projection's scopes are not in them
+			return fmt.Errorf("%w: no scope labels in the listen facts yet", ErrSocketListenUnavailable)
+		}
+		if self.screen(check.NetworkId, facts, screenHost) != sidecar.ScreenVerdictAllow {
+			return tlsListenRefused("a host the screen does not allow")
+		}
 	}
 	// cert
 	if !acmeOnly && !facts.Certified(sidecarId, host, now) {
@@ -888,18 +913,14 @@ func (self *TlsNamespaceHooks) validateCommunityListen(ctx context.Context, chec
 	if !facts.Verified {
 		return tlsListenRefused("an unverified network")
 	}
-	// time box: the registration's stated expiry, never none
-	var lifetimeCap time.Duration
-	switch facts.Standing {
-	case sidecar.AbuseStandingProbation, sidecar.AbuseStandingRestricted:
-		lifetimeCap = self.settings.ProbationPublishMaxLifetime
-	case sidecar.AbuseStandingStandard, sidecar.AbuseStandingTrusted:
-		lifetimeCap = self.settings.CommunityPublishMaxLifetime
-	default:
-		return tlsListenRefused("no publishing in the network's standing")
+	// time box: the registration's stated expiry, never none, and the cap of the network's plan as on a projection: a
+	// Pro network that keeps its own log has this view too, and nothing caps it
+	lifetimeCap, capped, known := self.publishLifetimeCap(facts, now)
+	if !known {
+		return tlsListenRefused("no publishing in the network's standing or tier")
 	}
 	statedMillis := check.Registration.GrantExpireMillis
-	if statedMillis <= now.UnixMilli() || lifetimeCap < time.UnixMilli(statedMillis).Sub(now) {
+	if statedMillis <= now.UnixMilli() || capped && lifetimeCap < time.UnixMilli(statedMillis).Sub(now) {
 		return tlsListenRefused("a registration past its time box")
 	}
 	if host != tlsNamespaceApexHost && self.screen(check.NetworkId, facts, screenHost) != sidecar.ScreenVerdictAllow {
@@ -939,22 +960,24 @@ func tlsCommunityTicketGrant(listener *SocketStoreListener) *socketTicketGrant {
 	return grant
 }
 
-// §20.7's tls_endpoints on Community (D-TLS-16, D-SOCK-19) for the entry name at now, against limit, negative for
-// none. A name that holds a live lease is a renewal and passes whatever the limit became. A new name is refused once
+// §20.7's tls_endpoints on Community (D-TLS-16, D-SOCK-19) for the entry name at now, against facts.TlsEndpoints,
+// negative for none. A name that holds a live lease is a renewal and passes whatever the limit became. A new name is refused once
 // the network's other endpoints are at or past limit: its other live tls/ names in the listing, the system publish's
 // never counted, and the names this process passed as new within LiveNamesAdmitHold, whose page may not be written
-// yet; one that passes is held in turn. A name a custom host maps to is never counted and always passes, its unit
-// taken from the limit already (CustomHostOwners). A store that does not answer answers unavailable.
+// yet; one that passes is held in turn. A name that an own host of the network leads to (facts.TlsEndpointHostNames)
+// takes its endpoint live or not, so it is counted as the held ones are. A count that does not read is a plan's, so it lets the name in, held as any
+// other; for a standing's cap, which guards against abuse, it answers unavailable.
 func (self *TlsNamespaceHooks) countEndpoints(ctx context.Context, networkId connect.Id, name string, facts *TlsListenFacts, now time.Time) error {
 	limit := facts.TlsEndpoints
+	unread := func(err error) error {
+		switch facts.Standing {
+		case sidecar.AbuseStandingStandard, sidecar.AbuseStandingTrusted:
+			self.holdName(networkId, name, now)
+			return nil
+		}
+		return err
+	}
 	if limit < 0 {
-		return nil
-	}
-	paidNames := make([]string, len(facts.CustomHostOwners))
-	for i, host := range facts.CustomHostOwners {
-		paidNames[i] = sidecar.AclCustomHostEndpoint(host)
-	}
-	if slices.Contains(paidNames, name) {
 		return nil
 	}
 	liveNames := func() SocketLiveNames {
@@ -974,21 +997,29 @@ func (self *TlsNamespaceHooks) countEndpoints(ctx context.Context, networkId con
 	defer cancel()
 	listeners, err := liveNames.ListListeners(readCtx, networkId, []byte(name))
 	if err != nil {
-		return fmt.Errorf("%w: the endpoint's leases: %w", ErrSocketListenUnavailable, err)
+		return unread(fmt.Errorf("%w: the endpoint's leases: %w", ErrSocketListenUnavailable, err))
 	}
 	if 0 < len(listeners) {
 		return nil
 	}
-	// one held since before its custom host was mapped is paid for now
-	heldNames = slices.DeleteFunc(heldNames, func(heldName string) bool { return slices.Contains(paidNames, heldName) })
+	for _, hostName := range facts.TlsEndpointHostNames {
+		if hostName != name && !slices.Contains(heldNames, hostName) {
+			heldNames = append(heldNames, hostName)
+		}
+	}
 	// the held names are counted from memory, whether the listing holds them yet or not
-	exclude := slices.Concat([]string{name, sidecar.SocketSystemPublishName}, heldNames, paidNames)
+	exclude := slices.Concat([]string{name, sidecar.SocketSystemPublishName}, heldNames)
 	others, err := liveNames.CountLiveNames(readCtx, networkId, tlsNamespaceNamePrefix, exclude)
 	if err != nil {
-		return fmt.Errorf("%w: the endpoint count: %w", ErrSocketListenUnavailable, err)
+		return unread(fmt.Errorf("%w: the endpoint count: %w", ErrSocketListenUnavailable, err))
 	}
 	if limit <= int64(others)+int64(len(heldNames)) {
-		return tlsListenRefused("a new endpoint past tls_endpoints")
+		refusal := sidecar.QuotaRefusal{LimitKey: sidecar.AclTlsEndpointsLimitKey, Limit: limit}
+		if facts.TlsEndpointsRefusal != nil {
+			refusal = *facts.TlsEndpointsRefusal
+		}
+		refusal.Used += int64(others) + int64(len(heldNames))
+		return &SocketListenLimitError{Refusal: &refusal}
 	}
 	self.holdName(networkId, name, now)
 	return nil

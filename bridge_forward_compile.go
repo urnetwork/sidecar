@@ -90,8 +90,11 @@ type forwarderCompiled struct {
 	PinChain   []byte `json:"pin_chain"`
 	Digest     []byte `json:"digest"`
 	// Every sidecar the state names in a link, ascending.
-	LinkTargets    []Id  `json:"link_targets"`
-	StateByteCount int64 `json:"state_byte_count"`
+	LinkTargets []Id `json:"link_targets"`
+	// Every link the state has over a share of another network. The shares' signers are in no record: a compile reads
+	// them from its head, so after a restart a state with one of these is compiled again first.
+	ShareLinks     []BridgeCompiledShareLink `json:"share_links,omitempty"`
+	StateByteCount int64                     `json:"state_byte_count"`
 	// The block in force, a marshalled BridgeBlock, empty for none.
 	Block []byte `json:"block,omitempty"`
 	// The Signed record Block came from, which the next compile keeps unjudged from a head carrying it (QD-1205); empty
@@ -101,8 +104,8 @@ type forwarderCompiled struct {
 	ForwardDelegationId []byte `json:"forward_delegation_id,omitempty"`
 	// The Community paired reach answers used by this compile.
 	CommunityPairedDigest []byte `json:"community_paired_digest,omitempty"`
-	// The zones its names answer under, none in a record written before a hand-off carried them.
-	NameZones []string `json:"name_zones,omitempty"`
+	// The private names' zones used by this compile (BridgeNameZones.digest), empty for none.
+	NameZonesDigest []byte `json:"name_zones_digest,omitempty"`
 	// Whether the state lacks a binding api has not answered for, which a restart asks for with a compile of its own.
 	BindingsUnanswered bool `json:"bindings_unanswered,omitempty"`
 }
@@ -300,7 +303,9 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	if err != nil {
 		self.markCompileOutcome()
 		var runError *ConfigRunError
-		if errors.Is(err, ErrConfigFork) || errors.Is(err, ErrConfigEntryMalformed) || errors.Is(err, ErrConfigRowsUnavailable) || errors.As(err, &runError) {
+		if forwarderRefusedBase(err) {
+			// the stored log is api's own and stays: api would serve the same base again, perhaps with nothing before it
+		} else if errors.Is(err, ErrConfigFork) || errors.Is(err, ErrConfigEntryMalformed) || errors.Is(err, ErrConfigRowsUnavailable) || errors.As(err, &runError) {
 			// what the store holds is no log this network's rule table accepts: it starts again from api's retention
 			// point, and the posture keeps what it has verified
 			if resetErr := self.records.resetLog(); resetErr == nil {
@@ -388,11 +393,11 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		SidecarId:        self.args.SidecarId,
 		DedicatedHarness: bridgeSupportsDedicatedHarness(self.args.Sink),
 		Bindings:         self.bindings.Snapshot(),
-		NameZones:        self.nameZones,
 		Settings:         self.settings.Compile,
 	}
-	if self.args.PublishedNames != nil {
-		local.PublishedNames = self.args.PublishedNames()
+	nameZones := self.NameZones()
+	if nameZones != nil {
+		local.NameZones, local.PublishedNames = nameZones.Zones, nameZones.PublishedNames
 	}
 	pairedDigest, err := self.args.Community.compileLocal(local, state)
 	if err != nil {
@@ -446,9 +451,10 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		PinChain:              bytes.Clone(pin.GetChain()),
 		Digest:                compiled.Digest[:],
 		LinkTargets:           slices.Clone(compiled.LinkTargets),
+		ShareLinks:            slices.Clone(compiled.ShareLinks),
 		StateByteCount:        int64(len(stateBytes)),
 		CommunityPairedDigest: pairedDigest,
-		NameZones:             slices.Clone(self.nameZones),
+		NameZonesDigest:       nameZones.digest(),
 		BindingsUnanswered:    self.bindingWaitUnanswered(),
 	}
 	if compiled.Block != nil {
@@ -477,6 +483,11 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		}
 	}
 	bindingWants := self.nextBindingWants()
+	changedShareIds := []Id{}
+	if taken {
+		// before the record shows the state in force, by which the signer signs
+		changedShareIds = self.shares.setHead(head)
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -486,6 +497,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		self.waits = slices.Clone(compiled.Waits)
 		self.compileCount += 1
 	}()
+	self.resignShares(changedShareIds)
 	self.clearAlarm(SidecarBridgeAlarmStateUnverified)
 	self.trimStore(state, baseHeader)
 
@@ -603,6 +615,10 @@ func (self *Forwarder) judge(settings *ConfigLogSettings, signedGenesis []byte, 
 				err = fork
 			}
 		}
+		if forwarderRefusedBase(err) {
+			// a start at the refused base would believe what this reader just refused
+			return nil, nil, err
+		}
 		if err != nil {
 			// a store whose previous base does not restore is judged from its newest, as a new device judges it
 			self.log.Warningf("[forward]%s the log did not restore at its previous base, so the compile judges from its newest: %v", self.args.NetworkId, err)
@@ -637,6 +653,12 @@ func (self *Forwarder) judge(settings *ConfigLogSettings, signedGenesis []byte, 
 		return nil, nil, err
 	}
 	return log, anchor, nil
+}
+
+// Whether err is the log's refusal of a base, not another log.
+func forwarderRefusedBase(err error) bool {
+	fork := &ConfigForkError{}
+	return errors.As(err, &fork) && fork.RefusedBase
 }
 
 // Step 3: the head the base names, from the store or its reader, held to the base (the file's comment), and kept. A
@@ -902,9 +924,10 @@ func (self *Forwarder) trimStore(state *ConfigState, baseHeader *bridge.Projecti
 	}
 }
 
-// A binding to read, with the hash of the identity key a judged state admits for its sidecar, which the key the binding
-// carries must have (ConfigState.IdentityKeyMatches' rule; D-TEAM-44).
+// A binding to read, with the hash of the identity key a judged state admits for its sidecar, or a share's alias pinned
+// for a host of networkId, which the key the binding carries must have (ConfigState.IdentityKeyMatches' rule; D-TEAM-44).
 type forwarderBindingWant struct {
+	networkId       Id
 	sidecarId       Id
 	identityKeyHash [bridge.SigningKeyHashSize]byte
 }
@@ -939,8 +962,10 @@ func (self forwarderBindingStore) Directory(name string, class string) (SidecarS
 }
 
 // A binding a compile waited for and no read has brought, with the hash of the identity key its judged state admits for
-// the sidecar. The key store finds the key: at 1,984 bytes a peer it does not stay in memory between compiles.
+// the sidecar, or a share's alias pinned for a host of networkId. The key store finds the key: at 1,984 bytes a peer it
+// does not stay in memory between compiles.
 type forwarderBindingWait struct {
+	networkId       Id
 	sidecarId       Id
 	identityKeyHash [bridge.SigningKeyHashSize]byte
 	// api has not answered for it, no read having asked yet or the last one having got no answer, so it is read with no
@@ -963,12 +988,17 @@ func (self *Forwarder) keepBindingWaits(state *ConfigState, waits []BridgeCompil
 		return
 	}
 	for _, wait := range waits {
-		if wait.Kind != BridgeCompileWaitBinding {
-			continue
+		networkId, identityKeyHash, known := self.args.NetworkId, [bridge.SigningKeyHashSize]byte{}, false
+		switch wait.Kind {
+		case BridgeCompileWaitBinding:
+			identityKeyHash, known = state.IdentityKeyHash(wait.SidecarId)
+		case BridgeCompileWaitShareBinding:
+			// a share link's host, a sidecar of the sharing network, under the key the alias pinned (QD-077)
+			networkId, identityKeyHash, known = wait.NetworkId, bridge.SigningKeyHash([]byte(wait.IdentityPublicKey)), true
 		}
-		if identityKeyHash, known := state.IdentityKeyHash(wait.SidecarId); known {
+		if known {
 			self.bindingWaits = append(self.bindingWaits, forwarderBindingWait{
-				sidecarId: wait.SidecarId, identityKeyHash: identityKeyHash, unanswered: !answered[wait.SidecarId],
+				networkId: networkId, sidecarId: wait.SidecarId, identityKeyHash: identityKeyHash, unanswered: !answered[wait.SidecarId],
 			})
 		}
 	}
@@ -983,7 +1013,7 @@ func (self *Forwarder) nextBindingWants() []forwarderBindingWant {
 	for i := range min(len(self.bindingWaits), self.settings.BindingFetchMaxCount) {
 		wait := self.bindingWaits[(from+i)%len(self.bindingWaits)]
 		self.bindingsFetchedId = wait.sidecarId
-		wants = append(wants, forwarderBindingWant{sidecarId: wait.sidecarId, identityKeyHash: wait.identityKeyHash})
+		wants = append(wants, forwarderBindingWant{networkId: wait.networkId, sidecarId: wait.sidecarId, identityKeyHash: wait.identityKeyHash})
 	}
 	return wants
 }
@@ -1034,10 +1064,10 @@ func (self *Forwarder) logSigningKeys() *SigningKeyStore {
 func (self *Forwarder) bindingWant(sidecarId Id) (forwarderBindingWant, bool) {
 	index := slices.IndexFunc(self.bindingWaits, func(wait forwarderBindingWait) bool { return wait.sidecarId == sidecarId })
 	if index != -1 {
-		return forwarderBindingWant{sidecarId: sidecarId, identityKeyHash: self.bindingWaits[index].identityKeyHash}, true
+		return forwarderBindingWant{networkId: self.bindingWaits[index].networkId, sidecarId: sidecarId, identityKeyHash: self.bindingWaits[index].identityKeyHash}, true
 	}
 	if held := self.bindings.Current(sidecarId); held != nil {
-		return forwarderBindingWant{sidecarId: sidecarId, identityKeyHash: bridge.SigningKeyHash(held.IdentityPublicKey)}, true
+		return forwarderBindingWant{networkId: held.NetworkId, sidecarId: sidecarId, identityKeyHash: bridge.SigningKeyHash(held.IdentityPublicKey)}, true
 	}
 	return forwarderBindingWant{}, false
 }
@@ -1115,7 +1145,7 @@ func (self *Forwarder) readBindingsAgain(now time.Time) {
 			break
 		}
 		if wait.unanswered && !wanted(wait.sidecarId) {
-			wants = append(wants, forwarderBindingWant{sidecarId: wait.sidecarId, identityKeyHash: wait.identityKeyHash})
+			wants = append(wants, forwarderBindingWant{networkId: wait.networkId, sidecarId: wait.sidecarId, identityKeyHash: wait.identityKeyHash})
 		}
 	}
 	for _, sidecarId := range self.bindings.Due(now, self.settings.BindingRefreshInterval) {
@@ -1169,7 +1199,7 @@ func (self *Forwarder) fetchBindings(wants []forwarderBindingWant, now time.Time
 				if err != nil {
 					return nil, err
 				}
-				return verifyBridgeBinding(signedBinding, self.args.NetworkId, want.sidecarId, func(_ Id, identityPublicKey []byte) bool {
+				return verifyBridgeBinding(signedBinding, want.networkId, want.sidecarId, func(_ Id, identityPublicKey []byte) bool {
 					return bridge.SigningKeyHash(identityPublicKey) == want.identityKeyHash
 				})
 			}()

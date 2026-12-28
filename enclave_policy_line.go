@@ -138,6 +138,9 @@ func ParseEnclavePolicyLine(raw []byte, settings *AttestSettings) (*EnclavePolic
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("%w: it carries no enclaves line", ErrEnclavePolicyPins)
 	}
+	if err := enclavePolicyDraftNames(raw); err != nil {
+		return nil, fmt.Errorf("%w: the enclaves line: %w", ErrEnclavePolicyPins, err)
+	}
 	if err := computePolicyJsonStrict(raw, reflect.TypeFor[EnclavePolicyLine](), settings); err != nil {
 		return nil, fmt.Errorf("%w: the enclaves line: %w", ErrEnclavePolicyPins, err)
 	}
@@ -152,6 +155,24 @@ func ParseEnclavePolicyLine(raw []byte, settings *AttestSettings) (*EnclavePolic
 		return nil, fmt.Errorf("%w: the enclaves line: %w", ErrEnclavePolicyPins, err)
 	}
 	return line, nil
+}
+
+// Refuses a line written in the names of the format's draft, and says which names took their place. Such a line was
+// never signed, but change sets were written in it, and "unknown member" sends nobody to the image's payload root.
+func enclavePolicyDraftNames(raw []byte) error {
+	line := struct {
+		Cathedral map[string]json.RawMessage `json:"cathedral"`
+	}{}
+	if json.Unmarshal(raw, &line) != nil {
+		// the strict walk says what is wrong with it
+		return nil
+	}
+	_, host := line.Cathedral["host"]
+	_, images := line.Cathedral["images"]
+	if host || images {
+		return errors.New("cathedral is written in the names of a draft, host and images: the host's id is dedicated_host now, and the images are room_images, each with its version, sha256, payload_root_sha256 and expires_ms")
+	}
+	return nil
 }
 
 // The pins' forms.
@@ -196,7 +217,8 @@ func (self *EnclaveCathedralPins) check(settings *AttestSettings) error {
 	return nil
 }
 
-// Cathedral's pins in this policy, ErrEnclavePolicyPins for a nil policy and one that pins none this build can read.
+// Cathedral's pins in this policy, ErrEnclavePolicyPins for a nil policy, one that pins none this build can read, and one
+// that revokes the chip it pins: no room is made or started on that host any more.
 func (self *ComputePolicy) CathedralPins(settings *AttestSettings) (*EnclaveCathedralPins, error) {
 	if self == nil {
 		return nil, fmt.Errorf("%w: there is no verified policy", ErrEnclavePolicyPins)
@@ -205,5 +227,17 @@ func (self *ComputePolicy) CathedralPins(settings *AttestSettings) (*EnclaveCath
 	if err != nil {
 		return nil, err
 	}
+	if self.ChipRevoked(ComputePolicyChipAmdChipId, line.Cathedral.AmdChipId) {
+		return nil, fmt.Errorf("%w: cathedral's chip is revoked", ErrEnclavePolicyPins)
+	}
 	return line.Cathedral, nil
+}
+
+// Whether this policy's enclaves line names provider, whatever became of its chip and images since.
+func (self *ComputePolicy) pinsRoomsAt(provider string) bool {
+	if self == nil || provider != EnclaveProviderCathedral || len(self.Enclaves) == 0 {
+		return false
+	}
+	line, err := ParseEnclavePolicyLine(self.Enclaves, nil)
+	return err == nil && line.Cathedral != nil
 }

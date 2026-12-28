@@ -652,7 +652,7 @@ func TestCheckerAgreesOnTheBodyCarryAtEveryCut(t *testing.T) {
 func TestCheckerAgreesOnASingleFieldEndingTheFirstRecord(t *testing.T) {
 	for _, field := range []string{"From", "Message-ID", "X-UR-Ref", "Feedback-ID"} {
 		for _, c := range testLegCases() {
-			block := smtpproof.ExportSingleEndsHeaderBlock(c.leg, field)
+			block := smtpproof.ExportSingleEndsHeaderBlock(field)
 			if block == "" {
 				t.Fatalf("no header block ends its first record with %s", field)
 			}

@@ -311,7 +311,7 @@ func testComputeRegistration(recorder *testComputeRecorder, name string, err err
 
 // A Sidecar with nothing started, for the components alone.
 func testComputeSidecar() *Sidecar {
-	return newSidecarBase(&testSidecarHost{}, DefaultSidecarSettings())
+	return newSidecarBase(&testSidecarHost{}, testDefaultSettings())
 }
 
 // On a fake registration set: each constructs in order, one whose constructor fails or builds nothing leaves its

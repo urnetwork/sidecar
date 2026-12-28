@@ -15,18 +15,18 @@ Keys come from §10, identity from §5, push from §6, tokens, the projection an
 | R-EVS-3 | "The storage service speaks git over https", at the sidecar | PLAN.md:57; owner decision 24 |
 | R-EVS-4 | Git identity forced to the sidecar client id | PLAN.md:59; owner decision 81 |
 | R-EVS-5 | Servers see only ciphertext, keyed path tokens and small headers | owner directive 2026-11-03; owner decision 2 |
-| R-EVS-6 | Blobs in minio, in a new file cluster whose metadata tier grows only by whole clusters, for Pro and Team; Community's in its local stores (R-EVS-27) | PLAN.md:61; owner decisions 18, 21, 94, 116, 136-139, 145, 816 |
+| R-EVS-6 | Blobs in minio, in a new file cluster whose metadata tier grows only by whole clusters, for compute plans and Team; Community's, and Pro's without a compute plan, in local stores (R-EVS-27) | PLAN.md:61; owner decisions 18, 21, 94, 116, 136-139, 145, 816; CO-125 |
 | R-EVS-7 | Diffs, with a checkpoint every N commits of a file and on a rewrap | PLAN.md:50, :63 |
 | R-EVS-8 | A file's head read without a clone, in 2-3 GETs and two store round trips (three when the head is not cached), plus one range GET per uncached statement after the reader's pin and at most two cached log-page GETs when its last change is older than the head window | PLAN.md:63; owner decisions 2, 136; [R:product] S11 |
 | R-EVS-9 | A local git server per dir over http and ssh, plaintext only on loopback; `git clone ur://<net>/<repo>` | cli/UI.md:31-34, :91-94; owner decisions 24, 84, 130 |
 | R-EVS-10 | Real-time agent branches, tip CAS on shared git refs, a twenty-agent test, plain-git export | sidecar/design/market2.md:513-531; owner decision 141 |
 | R-EVS-11 | Per-entry erasure for record-class repos and mail from the start, never deferred by a hold | REC:217-223; owner decisions 61, 133 |
 | R-EVS-12 | Every server-visible field published; signed pushes; refs pinned against rollback | sidecar/design/pitch5.html:745; I-4, I-16, I-18 |
-| R-EVS-13 | Hosted storage quotas by tier, Pro's and Team's, as §20.4 gives them (PLAN.md: 1/20/200 GB), PLAN.md's Community 1 GB giving way (11.19); Community's storage is local, unbounded unless a device caps it (R-EVS-28); transfer debits the balance | PLAN.md:353-355; owner decisions 10, 27, 816, 911 |
+| R-EVS-13 | Hosted storage has no plan quota. Pro includes 10 GB and a Team 10 GB a paid seat without credit (owner decision 1341); beyond that the compute plans and Team pay for what they store from compute credits, whose balance and reserve bound it (§20.4; DESIGN-COMPUTE.md 48.11), in place of PLAN.md's 1/20/200 GB; Community's storage, and Pro's without a compute plan, is local, unbounded unless a device caps it (R-EVS-28); transfer debits the balance | PLAN.md:353-355; owner decisions 10, 27, 816, 911; CO-125, CO-139 |
 | R-EVS-14 | Desktop, gomobile, wasm; ≤ 4 MiB in the iOS app process: bodies seal and open by 64 KiB frame, and bodies, segments, parts, lists and delta bases stream through Blobs under each operation's budget, or from the mirror, rather than being read whole, which working-set tests assert on every path (11.15) | PLAN.md:28; §18.4; owner decisions 814, 815 |
 | R-EVS-15 | No Postgres or durable Redis storage state (Redis holds only rebuildable soft state); 3-5 store round trips per push: three, one more for new slots and one when the head is not cached (11.8's costs) | owner decisions 2, 136 |
 | R-EVS-16 | Reader or writer grants, by repo or network admins; owner-bound readers need the owner's consent | owner decisions 7, 8, 126 |
-| R-EVS-17 | Record-class repos mirrored on owner devices, indexers first, which recover site loss | owner decisions 90, 94, 150 |
+| R-EVS-17 | Record-class repos mirrored on owner devices, indexers first, which recover site loss (`ur daemon` keeps them, in no released app, 2026-12-27; 11.13) | owner decisions 90, 94, 150 |
 | R-EVS-18 | A git push of any size commits atomically; no network starves the others' store operations | derived: R-EVS-12; owner decisions 2, 21 |
 | R-EVS-19 | Metadata writes other than P0's stay within 0.8 DWPD and 50% of rated write IOPS on every metadata drive, less the P0 writes the write budget's bucket held; past that, the heaviest network is refused first; P0 safety work is never queued or refused, its bytes measured and reported and its excess past the bucket forgiven, so a P0 storm can pass the bound | owner decisions 140, 186, 190 |
 | R-EVS-20 | Versioning on or off per object: a versionless object keeps only its newest version's content, purged a minute after its replacement commits; never on git-mode refs or in config and mailcfg repos; git-lfs's versionless store collected once no ref tip and no commit of the last 30 days (per repo) references an object; a repo lock; a per-network rule, versionless above 64 MiB by default, applied when a path is created; the index always versionless | owner decisions 158-165, 167 |
@@ -42,7 +42,7 @@ Keys come from §10, identity from §5, push from §6, tokens, the projection an
 | R-EVS-30 | A migration bar in every app whenever a device holds local content outside its network's current store, never for queued writes alone, opens a wizard that shows what moves, asks about each clash (keep both, merge or skip; a singleton merge or skip) and moves resumably, freeing the source only once the destination has verified every object | owner decision 816 |
 | R-EVS-31 | At an upgrade to hosted storage the wizard moves local stores into the hosted store. Only in §20.7's uncharged market grace does the following clock apply. Hosted content turns read-only and stays readable while the wizard moves it down, 30 days after a chosen downgrade, warned of 7 days and 1 day ahead, and 90 after a lapsed payment, warned of 30, 7 and 1 days ahead, a lapse's grace still accepting mail deposits up to the storage limit the network had while paying, then is deleted; paying at any point restores everything, the log returning to api, and a site loss keeps the grace. Use QD-1933 for the local Pro transition and the suspension clock alone for storage on credits. | owner decision 816, amended by CO-139 and QD-1898 |
 | R-EVS-32 | Deliveries to a Community network go only to an online receiver, senders retrying; nothing waits on URnetwork's servers | owner decision 816 |
-| R-EVS-33 | The storage screen says plainly that Community data lives only on the person's devices, and in a phone's encrypted OS backup while that is on, and which device holds it, and offers an encrypted export restorable through the wizard; a phone's island rides its iCloud or Google backup, sealed objects only, unless switched off; no other automatic backups | owner decision 816 |
+| R-EVS-33 | The storage screen says plainly that Community data lives only on the person's devices, and in a phone's encrypted OS backup while that is on and holds the island (owner decision 1122), and which device holds it, and offers an encrypted export restorable through the wizard (11.13.1); a phone's island rides its iCloud or Google backup, sealed objects only, unless switched off; no other automatic backups | owner decision 816 |
 
 ### 11.3 What exists today
 
@@ -69,7 +69,7 @@ git, harnesses        sidecar daemon                                  evs (state
 
 evs never parses git, holds no key (I-1) and keeps no Postgres or durable Redis state; Redis carries §6's hints and rebuildable soft state: leases, the push sequence, drop hints, a verified head cache (owner decisions 2, 17, 136). Its one queue, of versionless purges due a minute after their replacement, lives in each process's memory, and evacuation's sweep covers its loss (11.13).
 
-**On Community** (owner decision 816) a holder's storage service stands where evs and its clusters stand: devices reach it end to end over the holder's `evs/store` socket (§9) rather than over HTTPS through the lb, and it keeps the same place names as files on the holder's own disk, its soft state in memory and taskworker's jobs in its own process, keyless as evs is; gkm's routes, api's verifier and sequencer of the authorization log and the hints run there too (11.13.1). Pro and Team keep the diagram as drawn.
+**On Community** (owner decision 816) a holder's storage service stands where evs and its clusters stand: devices reach it end to end over the holder's `evs/store` socket (§9) rather than over HTTPS through the lb, and it keeps the same place names as files on the holder's own disk, its soft state in memory and taskworker's jobs in its own process, keyless as evs is; gkm's routes, api's verifier and sequencer of the authorization log and the hints run there too (11.13.1). Pro without a compute plan is the same (CO-125). Compute plans and Team keep the diagram as drawn.
 
 ### 11.5 X2: what the server sees
 
@@ -279,11 +279,11 @@ kinds           EvsLocator.kind 1 (segment) and 2 (inline) ship in format 1, whi
                 directory on file-mode refs and the ur/index and ur/lfs refs (11.14); format 2 (v1) gives them
                 meaning (11.7); kinds 3 (push-payload range) and 4 (pack range) stay reserved and refused, so either
                 can ship with a format version that readers learn before writers use it
-format          a repo's format is repo/'s object format: 1, or 2 from v1; PUT /evs/v1/repos/<id> always writes 1,
-                the raise below is the only path to 2, a raise whose push then fails stands, since format-1 data
-                is valid format 2, and nothing lowers it; evs takes format-2 values only from
-                networks in §19.11's format2 gate, raising a format-1 repo at the first such push by an If-Match on
-                repo/ before its step 7 (11.8), and GET .../refs returns it; format-1 data is valid format 2, so
+format          a repo's format is repo/'s object format: 2 from its creation in every store, hosted, a person's
+                own or an enclave's (owner decision 1583), and no gate, setting or switch stands before it; a repo
+                of before that, at 1, is raised at its first push that carries a format-2 value, by an If-Match on
+                repo/ before its step 7 (11.8), a raise whose push then fails stands, nothing lowers it, and
+                GET .../refs returns it; format-1 data is valid format 2, so
                 nothing is rewritten; a reader below format 2 says the repo needs an update and refuses its format-2
                 values, reading every other file; format-1 evs, as after a rollback, which is a configuration of a
                 real binary, EvsSettings.InstanceFormat 1 in evs's and taskworker's block config (default 2 from
@@ -291,7 +291,7 @@ format          a repo's format is repo/'s object format: 1, or 2 from v1; PUT /
                 pushes (503) and purges nothing
 ```
 
-**Records** are `checkpoint`, `diff` (a git pack delta against the file's previous version, https://git-scm.com/docs/gitformat-pack) or `chunk`. Trees are not stored: directory names and each child's sealed {mode, oid} rebuild them exactly, except an imported tree that does not, which travels as its bytes beside the commit that brought it (`EvsSealedCommit.trees`), the tree builder using them once git's reading of them equals the entries it built; an imported commit travels as its bytes, and only a sidecar's new commits meet the strict codec, so owner decision 81's committer rule stays as strict as it is (owner decision 236). Commits travel sealed in push records with provenance (§5.5's `agent_id`; agent-subkey signatures from v1, each with its `AgentCert`, which rides in the push's sealed metadata under the push's double signature and whose sidecar a reader checks is the pusher before the subkey's signature, an absent certificate reading `agent_asserted`; from M3, format 1 included, the writing run's `tainted` bit, so §16.6 and the search index mark files from a tainted run: a version so marked reads `trust: untrusted` and reading it taints the run first, while a push bound to no run, a person's own `git push` included, carries none; owner decision 245; beside it a `limited_use` bit, for a push bound to a run carrying DESIGN-COMPUTE.md §25.10's mark, which a reader takes into its run as it takes the tainted bit, and §11.14's index rows carry the mark as that section gives it, each with its code (owner decision 768) and §10's `epoch_authenticator`. A file's random 16-B `file_id`, sealed in its entry, lets a rename keep its chain and stops evs swapping chains between files. From format 2 the sealed metadata also carries `index_none`, under sealed_metadata_sha256, on a push that changes no document (11.14's coverage row); nothing server-visible changes.
+**Records** are `checkpoint`, `diff` (a git pack delta against the file's previous version, https://git-scm.com/docs/gitformat-pack) or `chunk`. Trees are not stored: directory names and each child's sealed {mode, oid} rebuild them exactly, except an imported tree that does not, which travels as its bytes beside the commit that brought it (`EvsSealedCommit.trees`), the tree builder using them once git's reading of them equals the entries it built; an imported commit travels as its bytes, and only a sidecar's new commits meet the strict codec, so owner decision 81's committer rule stays as strict as it is (owner decision 236). Commits travel sealed in push records with provenance (§5.5's `agent_id`; agent-subkey signatures from v1, each with its `AgentCert`, which rides in the push's sealed metadata under the push's double signature and whose sidecar a reader checks is the pusher before the subkey's signature, an absent certificate reading `agent_asserted`; from M3, format 1 included, the writing run's `tainted` bit, so §16.6 and the search index mark files from a tainted run: a version so marked reads `trust: untrusted` and reading it taints the run first, while a push bound to no run, a person's own `git push` included, carries none; owner decision 245; beside it a `limited_use` bit, for a push bound to a run carrying DESIGN-COMPUTE.md §25.10's mark, which a reader takes into its run as it takes the tainted bit, and §11.14's index rows carry the mark as that section gives it, each with its code (owner decision 768). A file's random 16-B `file_id`, sealed in its entry, lets a rename keep its chain and stops evs swapping chains between files. From format 2 the sealed metadata also carries `index_none`, under sealed_metadata_sha256, on a push that changes no document (11.14's coverage row); nothing server-visible changes.
 
 ```proto
 message EvsPush {                       // sidecar/protocol/evs.proto, inside §6 Signed, purpose evs-push; <= 5 KiB signed (owner decision 821)
@@ -299,7 +299,7 @@ message EvsPush {                       // sidecar/protocol/evs.proto, inside §
   bytes push_id = 5;                    // 16 random bytes; names this statement only (11.8)
   uint64 base_version = 6; bytes base_chain = 7;        // the head it read: v and C_v
   repeated EvsChange changes = 8;       // every change, while the signed statement stays within its bound
-  bytes sealed_metadata_sha256 = 9;     // commits, messages, provenance, epoch_authenticator, EvsImport
+  bytes sealed_metadata_sha256 = 9;     // commits, messages, provenance, EvsImport
   uint64 generation = 10; uint64 path_epoch = 11;
   AuthPin auth = 12;                    // the authorization pin (n, A_n), §7.9
   bytes signer_sidecar_id = 13; bytes client_id = 14; int64 time_ms = 15;
@@ -415,6 +415,9 @@ message EvsMoved {                      // §6 Signed, purpose evs-moved, by a r
   bytes migration_id = 5;               // the migration's identity, 16 random bytes
   bytes source_genesis_sha256 = 6;      // SHA-256 of the source store's Signed Genesis
   AuthPin auth = 7;                     // the destination log pin at which the driver signs as a repo admin
+  EvsMerkleProof refs_proof = 8;        // from this ref's leaf to the root over the repo's moved refs, which the log's
+                                        // merge entry names (HostedMergeRepo.refs_sha256); its leaf stays empty, since a
+                                        // reader hashes the fields above. Absent where no entry names the repo
 }
 message EvsDropHistory {                // a DROP push's payload body (format 2; 11.7)
   bytes drop_id = 1;                    // 16 random bytes drawn per statement; a retry of the statement keeps it
@@ -497,7 +500,8 @@ enums     ref_kind 1 shared, 2 owned, 3 deposit, 4 erasure; EvsEntryVersion.kind
           deleted, 4 shredding, 5 shredded, a migration's 6 arriving, 7 moving and 8 moved (11.12's Migration;
           QD-1580), a merge's hidden copy 9 merge arriving and 10 merge sealed (QD-1555) and a whole arrival's 11
           whole arriving and 12 whole sealed (11.13.1's boundary row); a moved repo's destination mode
-          EvsStoreMode 1 hosted, 2 network, 3 island
+          EvsStoreMode 1 hosted, 2 network, 3 island, and its frees EvsMovedFrees none until they delete its history, 1
+          begun, 2 done
 codes     EvsRefusal.code is an EvsRefusalCode, each with a fixed status: 1 SCOPE 403, 2 TIME_STALE 409, 3
           REPO_KEYING 409, 4 REPO_DELETED 409, 5 QUOTA_PAYMENT 402, 6 QUOTA_LIMIT 403, 7 CLUSTER_FULL 507, 8
           GATE_CLOSED 412, 9 INDEX_EPOCH 409, 10 MAP_PARTS 409, 11 EPOCH_SOURCES_FULL 412, 12 PATH_EPOCH_DUE 412, 13
@@ -517,8 +521,10 @@ objects   proto3: EvsRepoObject {repo_id 1, kind 2, owner_member_id 3, state 4, 
           generation; migration_witness_revision 16, changed at each whole arrival's registration;
           migration_group_forms 17, the frozen source's GroupForm count and digest once bound;
           migration_activation_receipt 18, an active cross-log arrival's migration id and expectation, Genesis,
-          GroupForm and signed boundary digests; and migration_source_cut 19, a cross-log source cut's random
-          identity (QD-1555)}; EvsRepoPlacement {cluster_id 1,
+          GroupForm and signed boundary digests, and on one still hidden the first two alone, as its own device
+          filed them before the merge entry; and migration_source_cut 19, a cross-log source cut's random
+          identity (QD-1555); moved_frees 20, an EvsMovedFrees, how far a moved repo's frees have come (11.12's
+          Migration); and move_proof 22, an EvsMoveProof, how far a mover proved its copy (11.13.1's proof row)}; EvsRepoPlacement {cluster_id 1,
           creator_sidecar_id 2}; EvsSlotObject {keys 1} with EvsSlotKey {key_index 1, generation 2, wrapped 3}, an
           erased key leaving the list and no index shifting; EvsIndexEntry {versions 1, names 2, names_through 3,
           marker 4, drop_mark 5}, with 11.7's leaf places (owner decisions 200, 233)
@@ -586,7 +592,7 @@ http      bodies are evs.proto messages, application/x-protobuf, but a segment P
 ```proto
 // sidecar/protocol/evs.proto: what a push's sealed metadata opens to (sealed, above)
 message EvsSealedMetadata {
-  GroupHead group = 1;                  // §10's (group_id, epoch, epoch_authenticator) the writer pins
+  reserved 1;
   EvsProvenance provenance = 2;
   repeated EvsSealedCommit commits = 3; // git mode: the carried commits, parents before children (11.7)
   bytes signed_import = 4;              // a Signed EvsImport over this push's own commits
@@ -820,15 +826,14 @@ states    drop_pending: a listed version before not_before_ms by the reader's cl
           head reader, which fetches at most 257.1 KiB a drop, once, and refused by the job either way; owner decision
           396) raises SidecarEvent history_drop in state invalid, naming the signer (§5.4), and drops nothing for that
           reader; a replaced versionless version in range stays collected; D-TEST-18's observe mode changes only
-          whether the server deletes; a version is listed for a reader when the DROP's body covers it, its token path
+          whether the server, and so each device (11.11), deletes; a version is listed for a reader when the DROP's body covers it, its token path
           in its statement's epoch in a lineage and its version below that lineage's through_version, and the reader
           judges the name and version it asked for, neither of which the server chooses (DESIGN-DETAILS.md section 10)
 holds     a hold never refuses the DROP push; its deletions wait while a hold covers the repo, and the drop reads,
           lists and bills as finished (owner decision 184; 11.13)
 refused   409 DROP_KIND in config and mailcfg repos; REF_MODE on git-mode refs, overlays included, and creates-only
           refs; DROP_PATH, recorded, for a lineage whose head is a directory entry or at versioning 2; VERSIONING,
-          recorded, for one at versioning 1, a locked repo (a drop, never a cancel), or a format-1 repo outside
-          §19.11's format2 gate; the reserved names, which X2 hides from evs (ur/index, ur/lfs and .ur-index/),
+          recorded, for one at versioning 1 or a locked repo (a drop, never a cancel); the reserved names, which X2 hides from evs (ur/index, ur/lfs and .ur-index/),
           refused by name at honest clients and by readers, a DROP whose lineage resolves to one raising
           history_drop in state invalid, naming the signer, and its written version there ignored, as the setting
           row ignores any version under an index root no 11.14 mechanism wrote, though an admin on a modified client
@@ -842,11 +847,12 @@ refused   409 DROP_KIND in config and mailcfg repos; REF_MODE on git-mode refs, 
           of no pending drop on this ref, or one within 60 s of its not_before_ms; 403 below admin scope;
           429 past evs_drops_per_day (§20.4), which counts drops (EvsDropHistory action 1) only: a cancel never
           counts and is never refused by it, so one admin's drops cannot block another's cancel (owner decision 183;
-          D-QUOTA-12); QuotaRefusal at the limit when the kept checkpoint needs an upload
+          D-QUOTA-12); at the storage limit or while spent a kept checkpoint that needs an upload spends the
+          network's evs_drop_upload_bytes_per_day (§20.7's drops row), and past it 429 with when that goes on
 cli       ur history drop <repo>:<path>... [--ref r] [--follow] [--recursive] [--now] [--dry-run] [--confirm
           <path>] [--detach | --resume <preview_id>] [--json] files the mandatory server dry run (11.13), stops on a
           list mismatch, prints what frees and what stays, then asks for the typed path (and the word now with
-          --now); --follow adds rename ancestors and --recursive a directory's files, each a lineage in one push;
+          --now); --follow adds rename ancestors, each named in the preview, and --recursive a directory's files, each a lineage in one push;
           a head-mode device builds a DROP's list only by walking the path's versions through 11.9's history
           reads, each statement verified, within HeadDropFetchByteCount (4 MiB, about 1,000 to 1,200 versions
           across the drop's lineages), taking only map_parts from the dry run, so the signed list stays the
@@ -1056,6 +1062,11 @@ hold/<network_id>/<case_id>/_              §21.9's preservation hold, written b
                                            scope "network" or 1 to 16 repo ids, each
                                            covering its repo's objects on every cluster and
                                            its gkm group (owner decision 527)
+held/<repo>/<removal>/<name>               segment cluster; what a hold covers of a repo    If-None-Match       as the     until no hold
+                                           whose copy here is removed: the object's bytes                       original's covers the repo
+                                           and metadata, <name> its key without <repo>/,
+                                           or record/<place> for a batch's record;
+                                           <removal> the migration or deletion (11.12)
 drops/<repo>/_                             the repo's drop table, each drop with the time   If-Match; created   <= 64 KiB  the repo; an entry
                                            evs saw it committed, the running drop job with  If-None-Match                  at most 30 d after
                                            its round and horizon, and dry runs (11.13)                                     its drop or dry run
@@ -1128,8 +1139,8 @@ place     PUT /evs/v1/repos/<id> first creates place/<repo_id> {cluster id, crea
 resolve   evs and gkm read a repo's place/ once and cache it for the process's life, since it never changes (a 404
           for 5 s); every metadata object of the repo and its gkm group, batch records included, lives on that
           cluster, so each ref keeps one commit point
-first     the first cluster also holds §7's proj/, projrows/ and rev/, §10.6's per-sidecar gkm/ objects (KeyPackages
-          and their claims, ReaderKeys, Welcome pointers) and §21's hold/
+first     the first cluster also holds §7's proj/, projrows/ and rev/, §10.6's per-sidecar gkm/ objects (ReaderKeys) and
+          §21's hold/
 form      each cluster's drives and erasure set are §19.6's and §19.9's (owner decisions 116, 139); a repo's
           cluster changes only with a later move tool that keeps one commit point
 ```
@@ -1162,6 +1173,7 @@ message EvsHead {                       // head/<repo>/<ref>; written only by If
   bytes refused = 25;                   // 16-byte EvsRefusal records, at most 8, oldest first (outcomes)
   int64 refused_ms = 26;                // its writer's clock at the newest refusal fence
   uint64 consumed_through = 27;         // a deposit ref's newest CONSUME mark, never falling (11.12's deposits)
+  uint64 absent_from = 28;              // the first version a re-seed brought back without content (11.13), or 0
 }
 message EvsOverlay { bytes ref_id = 1; uint64 version = 2; }
 message EvsSealLease { bytes push_id = 1; int64 until_ms = 2; }
@@ -1182,8 +1194,9 @@ message EvsCollect { uint64 done = 1; uint64 through = 2; int64 until_ms = 3; }
 entry     EvsWindowEntry, 64 B, fixed layout: push_id (16) | statement_sha256[0:16] (16) | place (20) | paths_digest
           (8) | flags (4: bit 0 the push creates a path; bit 1 its change list is in the payload under changes_root;
           bit 2 PATH_EPOCH; bit 3 FORCE, DELETE, BASE or ERASE; bit 4 it replaces or removes a versionless version,
-          its record listing the purge's candidates (11.13); bit 5 a DROP push (11.7); bits 16-31 its change count,
-          saturating)
+          its record listing the purge's candidates (11.13); bit 5 a DROP push (11.7); bit 6 a version that a
+          re-seed brought back without content, which its record names (11.13's re-seed row); bits 16-31 its change
+          count, saturating)
 refusal   EvsRefusal, 16 B, fixed layout: push_id[0:8] (8) | statement_sha256[0:2] (2) | code (2: the refusal's
           status and reason, from evs's fixed code table) | until_s (4: UTC seconds, rounded up); only outcomes'
           refuse row adds one, and any head write drops each whose until_s its writer's clock has passed, but
@@ -1621,10 +1634,8 @@ contract  a removal takes effect, per ref, at the first commit validated against
           to a generation a non-reader holds (§8.12) stays the primary control; expiries close the gate too,
           through the predicate's time identity (§7.9)
 refusals  412 GATE_CLOSED to pushes and deposits below the requirement; receivers answer 451 (§15); new refs are
-          fenced by the same check on their creating push; the clause that also held a push creating or
-          re-creating a ref in a repo with prefix rules to an auth pin at or above the log position of the
-          repo's newest rule set (owner decision 416) is Later with the rules and out of the gate (owner
-          decision 586)
+          fenced by the same check on their creating push; a push that creates or re-creates a shared ref carries an auth
+          pin at or above the log position of the repo's newest rule set (owner decision 416)
 ```
 
 No gate object exists, and no gate write precedes a commit.
@@ -1636,7 +1647,7 @@ replay    syncing devices replay pushes from their pin, checking signers against
           rules, the 64-version bound, path-level CAS, C_v, pins, generations, path epochs and tails (no reader
           downloads a map: the copy checks it whole, 11.6; owner decision 230) and,
           decrypted, git oids, descent, TIP and the forced committer on git-mode refs (owner decision 81), imports,
-          stream chains (§16.8) and epoch_authenticator; they pin (ref, version, C_v) and alarm on any head not
+          and stream chains (§16.8); they pin (ref, version, C_v) and alarm on any head not
           extending it; a push in parts is taken one part at a time, each part read, hashed and checked in turn
           against parts_sha256 and changes_root, as strictly as all its parts at once and failing in the same
           cases, the ref rules judged over its changes in one pass that tracks admin and writer rights together,
@@ -1783,7 +1794,7 @@ reader    checks each returned statement's signature against its config's writer
           removal of it or of a prefix after it refutes absent; a refuted reply raises the tamper alarm, and a
           creation on an absent reply takes max(b, m) + 1 with no m, b being past any collected removal (11.8;
           owner decision 566); then it pins (ref, v, C_v) durably, and keeps, sealed under §5's AEAD, one record
-          per path read (ref_id, path, entry version, pin at last read), at most HeadReadRecordCount = 16,384 a
+          per path read (ref_id, path, entry version, pin at last read), at most HeadReadRecordCount = 65,536 a
           network, least recently used out (§5.9), each also keeping the commit version of the entry it read,
           which a verified EvsReseed reads (11.13's re-seed row; owner decision 403); a read of a recorded path
           sets pin_version to the record's pin, not the ref's (a request of several paths takes the oldest of
@@ -1836,7 +1847,9 @@ judged    (owner decisions 706, 707) each statement's authority is judged at its
           the EvsMoved's signer, a repo admin judged at the EvsMoved's own pin (owner decision 816), or at the
           reader's newest state once the reader no longer retains that pin: both ask whether that device administers
           the repo there, by its row or the policy, so a revoked device's word ends with the pin, and another repo
-          admin signs it again (11.13.1's vouch row)
+          admin signs it again (11.13.1's vouch row); this row judges
+          the statement, and a record entry it carries has a right of its own, which §16.8 judges at such a pin
+          (owner decision 1125)
 collected from T, the end of the UTC minute in the replacing record's EvsPlace plus 60 s, every read of a replaced
           versionless version answers `collected` by evs's checked clock, whether or not its bytes remain (staged in
           a batch, purge: observe, or kept by a hold), evs serving it before T and never using time_ms, which may
@@ -1863,8 +1876,11 @@ trusts    for a path it has never read or no longer remembers (its record evicte
           re-pin past the budget, for every path, is evs's word (it could serve an older version or a refused
           push's entry); every later change is verified; its next HeadCheck with a replaying peer confirms the pin
           (v, C_v), not those versions (§2.8)
-states    a path entry's state is EvsReadPathState {0 unspecified, 1 collected, 2 drop_pending, 3 dropped}, with the
-          states' payloads (drop_id, not_before_ms, version) as ordinary fields of that entry; format-1 code
+states    a path entry's state is EvsReadPathState {0 unspecified, 1 collected, 2 drop_pending, 3 dropped, 4
+          provisional, 5 lost}, the last two a version's that came back without content after a site loss (11.13's
+          re-seed row): provisional while its content, or what explains that it is gone, may still come, lost once
+          nothing can; a reader answers each as an error of its own, no fork or tamper alarm raised, takes a lost
+          version as gone for good and waits for a provisional one; with the states' payloads (drop_id, not_before_ms, version) as ordinary fields of that entry; format-1 code
           refuses each as FORMAT_UNSUPPORTED {needs_format: 2}, and the enum joins D-PHASE-9's reservation lint
 budget    a mobile catch-up fetches at most 4 MiB of statements and proofs (1,000-1,200 versions); further behind,
           the reader re-pins at the head and marks the gap, shown as "verified since <time>": the pin record
@@ -1925,6 +1941,8 @@ message EvsAbsenceProof {               // two adjacent leaves with a path betwe
 ### 11.10 Subscriptions
 
 The sidecar reads the statements after its pin (11.9), fetching payloads only for what it syncs, and raises a change event (ref, version, matching paths, signer) to MCP sessions and §18's `SidecarRepoChangeListener`; §18 wakes phones a hint cannot reach (owner decision 88).
+
+**Go apps receive change events too (DESIGN-COMPUTE.md §58.5.1; being built, 2026-12-25).** A layer between the subscription and the Go app names the files: it matches each signed change's path tokens to the names that this device can already read, and says which were created, written or removed. So the servers learn nothing more than from any subscription.
 
 ```text
 lease    POST /evs/v1/subscriptions, an EvsSubscriptionRequest {repo_id 1, ref_id 2 (empty for *), path_epoch 3, <= 16
@@ -1991,7 +2009,16 @@ On a Community network's local store (owner decision 816) the same routes run ov
 
 **Hosted repository names (QD-1758).** In `ur://<net>/<repo>` use a network label or alias when one exists. For an unlabeled hosted network, `evs_repos` gives `ur://<network-id>/<repo>` using the canonical network ID, and the daemon’s git resolver accepts that ID. The ID grants no access. The listing and resolver are separate implementation steps.
 
-**Git access (owner decision 24).** `ur mount add <dir>` (cli/UI.md:31-34) resolves or creates the repo and serves it over http and ssh; only the sidecar talks to evs. An agent learns this path from the `sidecar-git` integration skill, which `ur install` writes beside its MCP entry (owner decision 819; §16.7): clone with `ur://<net>/<repo>`, then plain git, leaving the author settings alone; `ur mount add` for a served folder; and `evs_read` and `evs_write` for a repo whose ref mode is file, as `evs_repos` names it. The server is the system git on a plain bare repository: `git http-backend` (https://git-scm.com/docs/git-http-backend) behind the daemon's authenticating HTTP front, `git-upload-pack` and `git-receive-pack` behind x/crypto/ssh; the bare repository is plaintext like the working tree (owner decision 47), while evs mirrors stay sealed. `git-remote-ur` serves `ur://<net>/<repo>` wherever a sidecar runs. Repos use git's SHA-1 object format only in v0, the oid's width reserved (11.6): the daemon creates its bare repository with `--object-format=sha1`, and `ur mount add`, `ur evs import` and `git-remote-ur` refuse a sha256 repository, naming it, before any evs write, head mode's codec and export staying SHA-1 only (owner decision 249), sha256 being [Later](DESIGN-DEFER.md#evs-sha256-object-format). The pre-receive hook enforces owner decision 81:
+**Git access (owner decision 24).** `ur mount add <dir> --repo=<repo_id>` serves an existing repo over http and ssh, and makes none; only the sidecar talks to evs. A person makes a new one as the next paragraph says. An agent learns how to work in a repo from the `sidecar-git` integration skill, which `ur install` writes beside its MCP entry (owner decision 819; §16.7): clone with `ur://<net>/<repo>`, then plain git, leaving the author settings alone; `ur mount add` for a served folder; and `evs_read` and `evs_write` for a repo whose ref mode is file, as `evs_repos` names it. The server is the system git on a plain bare repository: `git http-backend` (https://git-scm.com/docs/git-http-backend) behind the daemon's authenticating HTTP front, `git-upload-pack` and `git-receive-pack` behind x/crypto/ssh; the bare repository is plaintext like the working tree (owner decision 47), while evs mirrors stay sealed. `git-remote-ur` serves `ur://<net>/<repo>` wherever a sidecar runs. Repos use git's SHA-1 object format only in v0, the oid's width reserved (11.6): the daemon creates its bare repository with `--object-format=sha1`, and `ur mount add`, `ur evs import` and `git-remote-ur` refuse a sha256 repository, naming it, before any evs write, head mode's codec and export staying SHA-1 only (owner decision 249), sha256 being [Later](DESIGN-DEFER.md#evs-sha256-object-format). An agent's git name and address are to be the person's, by default the network's name and `git@<you>.ur.network`, asked once (owner decision 1146); the committer stays as follows. For git hosts outside URnetwork a person has one SSH key for all their devices (owner decision 1147), and a host they listed may have its SSH on another port than 443, which git then reaches over the device's own connection alone (owner decision 1157). DESIGN-COMPUTE.md §57 has the design, which is in the core and in no app yet (2026-12-24). The pre-receive hook enforces owner decision 81:
+
+**A new repository (owner decision 1176; in the core and in `ur`, 2026-12-24; no app has the button yet, and a fault still keeps `ur`'s daemon from making one).**
+- *Where.* “New repository” on the Storage page of every app; `ur repo create <name> [--team]`; or `ur git init ur://<net>` in the person's own shell, which takes the folder's name.
+- *What the person gives.* A name, and in a team whether the team sees it. The default there is private: the directory then holds a private marker and no name. “Show it to the team” lets teammates see the repository in the directory and ask for access, and gives nobody access. In a personal network there is nothing to choose.
+- *Without a directory.* A device whose directory is switched off makes the repository all the same (owner decision 1487; in the core). That the team isn't shown it is then a note in the person's vault: a file for each repository, `harness/unshown-repos/<repo id>`, with no name in it, written before the repository is filed. No teammate and no agent's tool writes there. Once a directory stands, the first of the person's own devices with the right to sync writes the private marker in its place. The note goes when the person shows the repository to the team, or, once it is deleted and can't be restored, with the next note. “Show it to the team” is refused until a directory can hold it. In a personal network nothing is noted.
+- *Which devices.* Any of the person's own that may write: a phone, a computer or a browser. Not a cloud computer, a tagged server or a device that only reads. The device that makes the repo becomes its admin (§8.8).
+- *Whose act.* The person's own, as the calls of 5.8 are. A program below an agent's is refused. So is an agent's git tool in the first version, and it tells the agent that the person can make one, and where. `ur`'s daemon serves `git_repositories.list` and `git_repositories.create`, the second as a Confirm method (5.8).
+- *When it fails.* A name the person already has is refused, with that repository's address. A full store, or a device that can't reach its network, refuses with the reason. A try that was cut short is finished by the next one with that name on the same device, so nothing is made twice. Another device can take over a name that was left unfinished for ten minutes. A deleted repository's name is free at once.
+- *The name* is a note of the person's, not a label (11.12). Two names that differ only in upper and lower case count as the same. All the person's devices list their repositories by name, and the address keeps the id.
 
 ```text
 helper      git-remote-ur (§4.10) answers capabilities with connect (gitremote-helpers(7)) and pipes its
@@ -2013,8 +2040,9 @@ first key   a device given a repo a moment ago holds no key of it until another 
 new commit  one that no ref of this repo's local mirror reaches
 committer   a new commit's email is <client_id>@ur.invalid, where §5's binding log maps client_id to this
             sidecar_id (any generation); the name is the agent label, free-form; author fields stay free
-set by      ur mount add, ur mount share and git-remote-ur write committer.name and committer.email into
-            the clone's config (git >= 2.22, within §22.9's matrix); a refusal prints both
+set by      ur mount add, ur mount share and git-remote-ur write committer.name
+            and committer.email into the clone's config (git >= 2.22, within §22.9's matrix); a refusal prints both; ur jj setup writes jj's
+            two, user.name and user.email, into a jj repository's own config (DESIGN-COMPUTE §52.3)
 import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s history into the bare
             repository and publishes it itself, not through the hook, as ordinary updates cut at commits of its
             tip's first-parent line (11.8), each with an EvsImport a repo admin's device signs over that push's
@@ -2039,13 +2067,14 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             busy shared ref takes the seal lease (11.8); from v1 it
             first uploads, through the agent, each git-lfs object the imported tips require (R, below)
             that <dir>'s own git-lfs store holds, wherever git-lfs keeps it for a linked worktree or by lfs.storage, the person's own git configuration's too, and touches a stale one ur/lfs alone holds, so a prune
-            running meanwhile keeps it and the tip check refuses only what neither store holds; where they require any and the network is outside the format2 gate (§19.11), whose store
-            takes none, the import is refused before any evs write, saying why, unless the repo's versioning
-            is locked (8.8), and a device that does not know the gate yet waits for it up to 1 min; an import
-            that needs no such object asks for no gate
+            running meanwhile keeps it and the tip check refuses only what neither store holds
 ```
 
-**Binding (owner decisions 84, 130; D-TRUST-8).** Listeners bind all interfaces unless `--listen` narrows them (cli/UI.md:11). Plain http with Basic auth, which git needs before 2.46 (https://github.com/git/git/blob/v2.46.0/Documentation/RelNotes/2.46.0.txt), answers only on 127.0.0.1 and ::1; beyond loopback the mount serves only ssh, whose host key `ur mount` prints, or https with the device's §13 certificate, else a self-signed one whose fingerprint it prints (§15.10). Off loopback both take post-quantum key exchange alone (D-TRUST-14): ssh ML-KEM-768 with X25519, https TLS 1.3 on X25519MLKEM768. A git whose TLS library lacks it, macOS's own among them, fails at the https handshake; `ur mount` says so and names ssh. HTTP checks Host; an ssh key maps to the sidecar or an isolated agent (§5.5). The http front, on loopback and off, takes Basic with username `ur` and a per-mount secret, 32 random bytes `ur mount add` draws and keeps in the sealed store (§5.9), compared in constant time, else 401; `git-credential-ur` (§4.10, §7.17), which `ur mount add` and `ur mount share` set as the clone's `credential.<url>.helper`, dials the daemon's control socket, whose peer-uid check (§5.8) is the real authentication, and prints the username and secret for a host and port the daemon serves, nothing for any other. The secret never enters a remote URL, an environment variable, MCP output or a log, and grants only what the daemon grants its OS user, as §15.10's credential does (owner decision 47); no service token is involved, so I-7 takes no exception.
+**Binding (owner decisions 84, 130; D-TRUST-8).** Listeners bind all interfaces unless `--listen` narrows them (cli/UI.md:11). Plain http with Basic auth, which git needs before 2.46 (https://github.com/git/git/blob/v2.46.0/Documentation/RelNotes/2.46.0.txt), answers only on 127.0.0.1 and ::1; beyond loopback the mount serves only ssh, whose host key `ur mount` prints, or https with the device's §13 certificate, else a self-signed one whose fingerprint it prints (§15.10). Off loopback both take post-quantum key exchange alone (D-TRUST-14): ssh ML-KEM-768 with X25519, https TLS 1.3 on X25519MLKEM768. A git whose TLS library lacks it, macOS's own among them, fails at the https handshake; `ur mount` says so and names ssh. HTTP checks Host; an ssh key maps to the sidecar or an isolated agent (§5.5). The http front, on loopback and off, takes Basic with username `ur` and a per-mount secret, 32 random bytes `ur mount add` draws and keeps in the sealed store (§5.9), compared in constant time, else 401; `git-credential-ur` (§4.10, §7.17), which `ur mount add` and, once it is built, `ur mount share` set as the clone's `credential.<url>.helper`, dials the daemon's control socket, whose peer-uid check (§5.8) is the real authentication, and prints the username and secret for a host and port the daemon serves, nothing for any other. The secret never enters a remote URL, an environment variable, MCP output or a log, and grants only what the daemon grants its OS user, as §15.10's credential does (owner decision 47); no service token is involved, so I-7 takes no exception.
+
+**An agent's mount is served by no listener (owner decision 1593).** Only a mount that the person made themselves is served by git's http and ssh listeners. A mount that an agent's program asked for, or that is made on the way to something else, opens no listener, is served by none that stands and gets no secret; git on that computer reaches it by its ur:// address. The mark is the daemon's: it sets it for a call in control mode without an agent's label and with no agent's program above the caller, and keeps it with the mount. `ur mount listen [--all | <ip>...]` shows where both listeners listen and narrows them at once after the person's yes; it stays after a restart, and a record that can't be read means loopback alone. A daemon started with `--listen` keeps that.
+
+**One directory, one repo.** A directory is mounted for one repo, by whichever name (a link, other letter case). An agent can't mount another repo in a person's place, nor move the person's mount. The person's own `ur mount add` takes the directory over and says which repo isn't mounted there any more. Where only an agent mounted it, `ur mount add <dir>` without --repo asks first, with the repo's id. `ur mount share` names the repo in its question, and nothing is shared if the directory has another one by then.
 
 **Git over ssh (owner decisions 84, 130; D-TRUST-8):**
 
@@ -2116,21 +2145,22 @@ owned     ur/<sidecar_id>/… refs are accepted at once (the journal, the local 
 locks     a publish lock per ref serializes one device's pushes to it and is held across the network; the apply
           lock covers only local state and is never held across a request; the sync engine takes only the apply
           lock, so receive-pack and sync never race on a ref and neither waits on evs for the other
-Later     the two rows below, prefix and new refs, are Later with §8.8's prefix rules (owner decision 586;
-          DESIGN-DEFER.md's acl-prefix-write-rules entry): at launch no device judges a push against rules,
-          repairs or pin-pushes, evs's gate holds no clause for them, and the rows give the design the rules
-          return with, built and dark behind AclPrefixSettings.Enabled
 prefix    under §8.8's prefix rules (owner decision 345) a device checks each push it applies: on a git-mode ref one
           that breaks them fails the mount's check like any refused push, every mount stopping at it with
-          evs_alarm prefix_rule naming the signer, the recovery an admin's delete of the ref and push of it again,
-          and no mount skipping it, git mode keeping one tip rule; a re-creating push states nothing at a tainted
+          evs_alarm prefix_rule naming the signer, the recovery being an admin's act, `ur evs rules
+          reset` or the app's: it deletes the ref and makes it again at the last tip that the rules allow, as this
+          device's own replay says, writing or removing every tainted path. A device with a mount does it through its
+          receive path, every other in a store of the bundled git made for the act. The good tip is noted before the
+          deletion, so an act that was cut in between goes on; a branch whose first push was refused has none and is
+          deleted. No mount skips the push, git mode keeping one tip rule; a re-creating push states nothing at a tainted
           token path the stopped span left removed and its new tree lacks, the reader keeping beside each tainted
           path whether the span's last change there was a removal, which clears the taint; in file mode, after a
           device ignores a write, a desktop or the daemon that mirrors the ref and may write the path writes the
           accepted state back unasked, the names 5 min plus jitter after it ignored the event, a removed file
           re-created and a versionless one rewritten from its own copy, a versioned file left alone until 8
           ignored versions lie over it, at most RepairPushCount (60) pushes an hour and RepairByteCount (1 GiB) a
-          day per repo and device, `ur evs repair` doing the rest by hand; a repair form's sealed metadata names
+          day per repo and device, a person doing the rest by hand from any app, a phone's and a browser's
+          too, for the breaches that the device read; a repair form's sealed metadata names
           the push ids of the ignored versions it writes over (written_over, 16 B each, in ref-version order, for
           `ur evs log`'s marks only, its absence reading as no list); the lasting answer to a writer that keeps
           breaching is its revocation, which the alarm names (owner decision 415)
@@ -2138,27 +2168,27 @@ new refs  under prefix rules a push that creates a shared ref is judged from a s
           branch from its base when that is a shared branch, else from the empty tree, and a tag passes only when
           it tags a commit that is or was a shared branch's tip, which its push names, so a held writer may branch
           off a shared branch with changes under its prefix or tag a commit a shared branch held, but publishes no
-          unchecked tree under a new shared name; a filer's no-change pin push goes only to shared branches with a
+          unchecked tree under a new shared name; a filer's no-change pin push goes only, also from a device without a mount, to shared branches with a
           tip, never a tag, a deleted ref or a ref stopped at a refused version on the filer's device, a deleted
           branch bound from the push that re-creates it and listed unbound by `ur evs rules show` until then; and
           evs's gate refuses a push creating or re-creating a ref at an auth pin below the log position of the
           repo's newest prefix rule set (11.8's gate; owner decision 416)
+merges    a push of a held writer that merges changes outside its prefixes into a shared branch that exists is refused,
+          EVS_PREFIX_RULE detail merge: it is pushed as a new branch, whose base is the merged tip, or to an own
+          branch, or merged into the shared branch by somebody who may (owner decision 1595)
 index     after each git push commits, the daemon journals the index entries of its changed text files and pushes
           them to its head on ur/index at most once a minute on 1 KiB XFS blocks, else once every 5 minutes (owner
           decision 172; 11.14); a ref DELETE journals a ref tombstone
 ```
 
-The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon keeps each ref's tip as evs holds it, and runs no automatic gc: the daemon runs `git gc` itself, at most daily (DESIGN-DETAILS.md section 8).
+The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon keeps each ref's tip as evs holds it, and runs no automatic gc. It is also the device's one store of its repo's pushed history, which every `ur git` worktree of that repo on the device borrows (DESIGN-COMPUTE §52.2). So the daemon packs and prunes it itself, at most daily, and never with `git gc`, which would drop what a borrowing worktree still reaches (DESIGN-DETAILS.md section 8).
 
 **Git and versionless content (owner decisions 141, 162).** Git-mode refs hold no versionless version (11.7). A repo's git-mode refs keep their search index on its `ur/index` file-mode ref, written by companion pushes after git pushes commit (11.14). Export skips `ur/index` and `ur/lfs`, so git history stays exact. From v1, git-lfs carries large files:
 
 ```text
 store     one per repo: the shared file-mode ref ur/lfs, each object at <oid[0:2]>/<oid[2:4]>/<oid> (names sealed and
           tokenized), versioning 1, or 0 in a locked repo (§8.8); its content is uploaded once, and later versions
-          (touch, below) only cite it; pointers stay ordinary git blobs, so oids stay exact; while §19.11's format2
-          gate is closed an unlocked repo takes no object: the put is refused with its reason, which git-lfs prints
-          and git stops the push on before its ref moves, since versioning 1 cannot be written yet and readers
-          ignore an object at 0 there (setting, below), so it would look stored and open nowhere
+          (touch, below) only cite it; pointers stay ordinary git blobs, so oids stay exact
 agent     ur mount and git-remote-ur configure a standalone custom transfer agent (lfs.standalonetransferagent,
           lfs.customtransfer.<name>.path; git-lfs-config(5), https://www.mankier.com/5/git-lfs-config), so git-lfs
           moves objects through the daemon with no LFS server; uploads run in git-lfs's pre-push hook, before the
@@ -2229,20 +2259,22 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
 settings  a versioned file `settings` at ur/lfs's root, one path component of those 8 bytes, which no object's
           2-character first directory can collide with, at versioning 0 though the store's objects are 1, an inline
           record whose body is EvsLfsSettings {uint32 window_days = 1}, marshaled deterministically and sealed as
-          any file, so it needs no §2.8 row; N is 30 when it is absent or window_days is 0, 1 to 6 read as 7, and 7
-          or more as written; a version counts only if its push's signer held repo admin (§8.8) at its auth pin,
-          else devices alarm and use the newest version such a signer wrote, a removal such a signer wrote reading as
+          any file, so it needs no §2.8 row; N is 30 when it was never written, an admin removed it or window_days
+          is 0, 1 to 6 read as 7, and 7 or more as written; a version, a removal among them, counts only if its
+          push's signer held repo admin (§8.8) at its auth pin, else devices alarm and use the newest version such a
+          signer wrote, a removal such a signer wrote reading as
           absent; where that cannot be told, the version's bytes not parsing, its signer's rights at its pin being
           out of the state's rows or the history ending before such a version, no prune runs until an admin sets it
-          again; a prune reads it at its start s, and
+          again; where versions stand and none of them is found or read, a prune removes nothing, since the
+          window an admin set may be longer than 30 days; a prune reads it at its start s, and
           `ur evs lfs window <days>` writes it, 7 to 365
 ```
 
 **Mobile and wasm** run head mode: the evs core with its own git codec and delta code (about 1k lines) reads and writes single files on file-mode refs (git-mode refs are read-only in head mode) and commits only changed entries; mobile never diffs files over 1 MiB, runs at most 2 transfers, 2 segment uploads and 2 path-map uploads at once, closes map parts at 1 MiB, and fetches versionless content only on an explicit open, except the search index's, which follows the index's fetch policy; iOS and Android builds set these phone values (§18.4; owner decision 815). A browser Worker keeps the desktop's evs values but runs one upload of each kind at a time, segments, path-map parts and push parts, since Go's js/wasm fetch transport reads a request body whole before it sends it, and every js leg takes §18.4's caps, which fit the Worker's heap budget (§18.8; owner decision 815). They write their own index entries in the push that changes a document, keep the latest buckets of the repos they sync, fetch the all partition under §18.4's policy, and merge only when out of slots or on Wi-Fi while charging (11.14).
 
-**Drops.** Every mirror and cache applies an executed drop (11.7: `not_before_ms` passed, no cancel, evs not reporting it refused): it deletes from its sealed store the segments, inline records and slot copies that only listed versions name, and every decrypted copy of a listed version it manages (index caches, restore points and the other decrypted local copies §5.9 lists; D-CORE-19), keeping statements and served entry versions; one offline at the drop keeps its copy until it syncs, as with an ERASE (§2.18). Away from the holder, a cache shows no version it read before a drop whose list it has not read; a cancel that a mirror's sync has verified holds nothing back. `ur history` (11.7) sits beside `ur evs`.
+**Drops.** Every cache and partial mirror applies an executed drop, one whose window has passed with no cancel and that evs reports done (11.7): it deletes from its sealed store the segments and slot copies that only listed versions name, and every decrypted copy of a listed version it manages (index caches, the restore points of the same file of the same repo and ref, and the other decrypted local copies §5.9 lists; D-CORE-19), and never a git store, which holds no file-mode ref (owner decision 1373; DESIGN-COMPUTE §52.2), keeping statements and served entry versions. Content small enough to travel in the push record itself, up to about 16 KB, isn't deleted: the storage keeps it encrypted and no longer serves it (11.7). A device offline at the drop keeps its copy until it syncs, as with an ERASE (§2.18). A device deletes nothing while evs only observes the drop (§19.11's `observe`), or before evs reports it done, since a push that crossed the drop may still land and name what it lists. So a drop made to start now reaches a device a day or more after it was signed, at the device's next sync. It also takes a list of the repo's heads that evs marks whole, and every version up to those heads. A ref that the list leaves out, and that the mirror holds or the device has pinned, counts as one that may still use the content. One case can't be known: a ref this device has never seen, left out of a list that evs calls whole. **How a device learns of it (2026-12-27; in no release).** A device with a full mirror applies it at its next sync. Any other device follows the drops of the repos it holds content of, behind the reads it makes anyway, and asks evs for them at most once in a while per repo (`evs_drop_executed.go`): it takes each version the DROP covers from its disk cache, the small ones too. What a device that was away more than 30 days holds goes when a read meets the drop or the cache lets it go. On the device that made the drop, and where the file itself is deleted, this device's own kept version of that file and its older unsent writes of it go once evs reports the drop done (owner decision 1469; `evs_queue_drop.go`): exactly those that the dry run named and counted and that are still here as it named them, so what was made or changed after the dry run stays. A full mirror applies a drop to its own copies too: the segments and slots that evs no longer serves, and the small content inside its push records, which it writes again without it. A re-seed then sends the versions without that content and names the DROP (11.13). Content that evs still serves stays, since evs's own job, which sees every ref, left it for one. Restore points still keep every copy, until each records which evs file it is a copy of (DESIGN-COMPUTE §52.10). Away from the holder, a cache shows no version it read before a drop whose list it has not read; a cancel that a mirror's sync has verified holds nothing back. `ur history` (11.7) sits beside `ur evs`.
 
-**The cache and the write queue (owner decision 816; D-EVS-76).** In local mode a device whose current store another device holds keeps a cache: its sealed mirror (11.4, §5.9), extended to keep whatever the device reads and writes in that store, head mode's reads included, so there is no second mirror; the holder reads its own store and keeps none. The pushes it has made and not yet delivered, its write queue, stay in the journal above. The cache's cap and eviction are Community's: on Pro and Team a device's mirror keeps the rules above as written.
+**The cache and the write queue (owner decision 816; D-EVS-76).** In local mode a device whose current store another device holds keeps a cache: its sealed mirror (11.4, §5.9), extended to keep whatever the device reads and writes in that store, head mode's reads included, so there is no second mirror; the holder reads its own store and keeps none. The pushes it has made and not yet delivered, its write queue, stay in the journal above. The cache's cap and eviction are a local store's: on a hosted store a device's mirror keeps the rules above as written.
 
 ```text
 cache     every object the device fetches or writes stays in the mirror, sealed under its own keys, and counts
@@ -2254,9 +2286,14 @@ evict     past the cap the least recently used content that is clean, its versio
           mirrors for durability (11.13's Durability), the search index's latest buckets and each repo the person
           keeps offline, per repo on any caching device (DESIGN-UI.md's Keep offline); a queued write's content is
           never evicted, so a queue may pass the cap, as the storage screen shows
+erased    what an ERASE names leaves the cache when its device next connects, and where it stays connected as soon as
+          the device learns of it, within the hour at the latest: the slot copy, the versions read with it, and what
+          of them no other cached version uses, a pin of any kind keeping none of it but a queued write's content,
+          which no holder has yet (11.12's after row); the rest of the repo's cache reads offline again once that is
+          done, and not while the device knows of an ERASE it has not applied
 queue     a push made while the holder is unreachable is accepted locally and kept in the journal, a shared ref's
-          update as an owned ref's is (the journal, the local ref, `ok`; the owned row), and all are delivered in the
-          order made once the holder answers, a revocation its device signed going ahead of every other write
+          update as an owned ref's is (the journal, the local ref, `ok`; the owned row), and all are delivered once
+          the holder answers, a repo's in the order made, a revocation its device signed going ahead of every other write
           (§7.10), and one that passes its 7-day not_after while it waits re-signed at expiry, the same body
           under the original confirmation, keeping its place first (QD-1564), a deposit and the outbox's
           writes (§14) among them, each sealed to the generation then current;
@@ -2275,11 +2312,45 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           that found the holder gone before it was sent goes again as it is once the holder answers;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
           TIP and settle moves its commits to a conflict branch, a file write whose IfVersion a newer version passed
-          gets PATH_CONFLICT (11.20's Write), which its caller resolves as it does online, and merges stay the
-          device's own; a file write that other writers overtook at every plan (11.7's overtaken row), or at a read
+          gets PATH_CONFLICT (11.20's Write) and is kept as the kept row says, and merges stay the device's own
+waits     what can pass ends no change (owner decision 1458): the holder or evs answering 503, 429 or 507, a cap or a
+          disk that is full, a payment that is due, a token or a key missing for the moment, a rotation that waits, a
+          stop of sealing, a locked device. The change waits, its rounds a growing pause apart, 30 s to 5 min, and a
+          round starts at once when the holder comes back, the device is unlocked or the holder says it has room again.
+          The status says why where one cause holds all of them up: the storage is full, or this device is locked.
+          Only a failure nothing explains is counted, and ends the change EVS_QUEUE_FAILED at the eighth; a file write that other writers overtook at every plan (11.7's overtaken row), or at a read
           its plans are made of, is no conflict and no failure: its round ends and counts nothing against it, it keeps its place, and the next round plans
           it again, a path it names no version of held to what the first plan of the round found there, a version or its
           absence
+behind    a change that waits holds up only what must come after it (owner decision 1464). What the whole store or the
+          device meets stops the round: the holder away, no room, 429 or 503 of the store itself, a locked device, no
+          token, another store in use, a revocation that goes first, a stop of the network's own log. Anything else,
+          as a key that is missing, a rotation, a closed write gate, a fork, a move, an attempt not yet resolved or an
+          answer that didn't come, holds up the later changes of its own repo, and the round goes on with the others. A
+          stop of one group's sealing holds that group's repos. Within a round a request that is asked to wait goes
+          again a few times at most, as a read does. Each held repo is tried again after a pause of its own,
+          and a new write to another repo goes to the store at once, neither waiting for it nor queued behind it. So
+          what a device writes to one repo can land before what it wrote earlier to another. One thing is written in
+          an order across repos: a built Go app's program goes to the project's repo, and the record that names it to
+          the person's vault after it. Where the record lands first, another device doesn't run the program until the
+          file is there: it takes no file but the one whose hash the record names
+kept      what was written here and ended in a conflict, or was refused for good (403 SCOPE, a repo that is gone, a
+          request the store never takes), stays on this device with its content until the person decides, over restarts,
+          past the time an outcome is kept and past a share's end (owner decisions 1458, 1466 and 1480): a file in a repo
+          where people keep files, a message to send that was refused, and a deposit. evs_conflict names it with the
+          reason, the storage status counts it, and one list has them all, on the app's Storage page and in
+          `ur storage conflicts`: mine, theirs or both for a file that changed there too, and for a refused one another
+          try or a deletion, each the person's own act, and either saved as a file first. Another try never writes over a
+          newer version: one that meets it becomes a file with two versions. A deposit that was sent and whose outcome
+          can't be told any more may arrive twice when it is sent again, which the list says beside it. Where opening a
+          file is recorded at the store (§9.8), no copy is offered. A content that doesn't read on this device ends
+          nothing at once: it is tried again as an unexplained failure is, and then kept with what there is of it. A
+          record's change waits until it lands, a git-mode update moves to its conflict branch, a message in a conflict
+          is planned again from the copy that MAIL has, and what a device writes by itself, as a setting or a listener's
+          file, is written anew and not kept
+room      what waits and what is kept count together against one limit, 8 GiB, on phones 4 GiB and in a browser 1 GiB.
+          A write past it is refused where it is made, EVS_QUEUE_FULL, and nothing of it is kept; a queue that holds
+          nothing takes one write of any size
 offline   while the holder is unreachable reads come from the cache, as verified when fetched and as of the device's
           pins; a read of uncached content waits for the holder, the apps showing it as "on <indexer>, offline",
           <indexer> the holder's name, and a caller that asks not to wait, an MCP tool among them (§16), gets at once
@@ -2297,11 +2368,13 @@ send      for internet delivery alone, a desktop queues its sent copy, o/ entry 
           as one change. Deliver them in one push. A conflict refuses the entire change (§14.5, QD-1885,
           QD-1897). For any same-network deposit require the copy at the holder first (§15.10, QD-2010).
 status    a quiet sync status counts the queue, "N changes waiting for <holder name>", in the apps, `ur storage
-          status` and §18's Storage().Status (its queued count and whether the holder is reachable); it is never the
-          migration bar, which shows only for 11.13.1's migrations. A queued file or deposit that ends refused with no
-          caller waiting for it is told by `ur status` and `ur storage status` for 7 days: how many, the newest by name
-          with its code, and whether to make it again or, for a deposit nobody answered for, to ask first. A file is told
-          of no more once a later change of the same path in the same branch, made on this device, is saved
+          status` and §18's Storage().Status (its queued count, why they wait, how many weren't saved, and whether the
+          holder is reachable); it is never the migration bar, which shows only for 11.13.1's migrations. The question
+          before a sign-out counts both, since they go with this device's data. A queued file or deposit
+          that ends refused with no caller waiting for it and isn't kept (the kept row) is told by `ur status` and
+          `ur storage status` for 7 days: how many, the newest by name with its code, and whether to make it again or,
+          for a deposit nobody answered for, to ask first. A file is told of no more once a later change of the same
+          path in the same branch, made on this device, is saved
 ```
 
 ### 11.12 Repos: kinds, naming, grants, deposits, lifecycle, export
@@ -2333,11 +2406,11 @@ listeners    network                            below          every admitted si
 
 DESIGN-COMPUTE.md's three kinds (owner decisions 744, 747, 770; DESIGN-COMPUTE.md §20.4, §26.6) join each under its feature (§7.9), `agents` and `agent` under `agent_repos` and `listeners` under `listeners`, with the classes, labels and readers those sections give, `RepoKind` in acl.proto declaring them as 10, 11 and 12 (§8.8); in a Team the policy's default lets members' devices and their agents deposit into `agent` repos, another tagged subject only where a rule names it; `RepoAdmin` adds, `RepoGrant`, `RepoRevoke`, `RepoVersioning` and the search index are refused on `listeners`, whose versionless files only the config writers delete, and only for removed sidecars (§8.5).
 
-**Owner-bound** repos carry `owner_member_id` (D-EVS-11). The first consented, not read_only device of member M with an entry to write files RepoCreate{kind vault} (§10's KF1), and M's vault is M's live vault repo whose RepoCreate has the lowest log position, live as RECORD.md section 4.2 reads it, by which writers, depositors and readers all judge at their pin; once its RepoCreate lands, and before its first write, a device reads the log, and if another repo is the vault it ingests any deposit into that one and files RepoDelete{now} for its own empty repo. Only the owner's consented devices (§8.5) read and write them, so one admin signature never makes a reader; others read through a consented device's `EvsShare` or as a Team's visible audit reader, the only reader admins may add, though they may revoke (owner decisions 63, 126); the owner's other sidecars deposit into its vault and mailbox, and a `secret` takes only read receipts; MCP's evs tools reach no `secret` repo and never read the config's contents (§16.6). Members refuse, and no writer commits, any other Add or wrap; KF2 parks such a device with `approval_pending`, and the owner's devices alarm on admissions under the owner they did not sign (§10.7, §5.4).
+**Owner-bound** repos carry `owner_member_id` (D-EVS-11). The first consented, not read_only device of member M to stand files RepoCreate{kind vault} (§10's KF1), with no entry waiting: a program, a thread and a setting write to the vault and spool nowhere, and an agent's deposit waits for a vault it may not make. M's vault is M's live vault repo whose RepoCreate has the lowest log position, live as RECORD.md section 4.2 reads it, by which writers, depositors and readers all judge at their pin; once its RepoCreate lands, and before its first write, a device reads the log, and if another repo is the vault it ingests any deposit into that one and files RepoDelete{now} for its own empty repo. Only the owner's consented devices (§8.5) read and write them, so one admin signature never makes a reader; each files RepoAdmin{add} for itself in the vault once it holds the key, as in a mailbox (§15.7), so erasure and retention never wait on the device that made it, and once in the vault's life, so a device whose RepoAdmin was removed stays out until another admin adds it (a new enrollment on the same computer is another device, and files itself); a vault evs never took as active holds nothing (the activate row), and where its maker leaves it so for 2 minutes, lost before anybody had its key, another of these devices adds itself as its admin and files RepoDelete, without now, and the first to stand makes a new one: evs refuses to delete a repo it still keys, and a deletion it takes is restored at once; a device seals nothing for its member's vault before it knows evs to have it as active, since a sealed entry names its vault for good and could go to no other, so what it writes meanwhile waits in its spool for whichever vault stands (a device that only deposits there, an agent's, doesn't ask: what it sent off for a vault that is then put away stays in its own queue); a vault older than its store's copy of the config is left alone, since a lost site's re-seed (§19.10) may be bringing it back; until the vault stands and evs has it, a program, a thread or a setting is refused as `vault_not_ready` on a device that makes it, which ends by itself, and as `vault_other_device` on any other, which lasts until one of those runs; a device that was given no key of the vault yet answers `vault_key_waiting` while another of M's devices that held it, an admin of the vault by its own filing, stands, until such a device runs, and `vault_key_no_device` where the rows name no such device at two looks 30 s or more apart, `vault_key_waiting` till then since a new vault's maker files itself moments after making it, until a key arrives: a hint that the key may be lost, for the recovery code, which opens the vault there in both cases (5.6; owner decision 1180), and on which nothing is erased or started over, since a device that held the key and stopped before it filed itself isn't named; it says neither where the server wasn't reached; others read through a consented device's `EvsShare` or as a Team's visible audit reader, the only reader admins may add, though they may revoke (owner decisions 63, 126); the owner's other sidecars deposit into its vault and mailbox, and a `secret` takes only read receipts; MCP's evs tools reach no `secret` repo and never read the config's contents (§16.6). Members refuse, and no writer commits, any other Add or wrap; KF2 parks such a device with `approval_pending`, and the owner's devices alarm on admissions under the owner they did not sign (§10.7, §5.4).
 
-**Naming and creation.** `repo_id` is random, URLs carry only ids (I-13), display names are sealed, and labels exist only in the config repo (owner decision 59). A repo's display name is a row of the config head's names file, `ConfigRepoName{repo_id, name}`, one line of at most 128 bytes, beside the devices' and the auth keys' names: an Owner's or Admin's device gives, changes or takes it back as the person's confirmed act (`ur evs name`, the SDK's `SetRepoName`), several in one base, and every reader of the config shows it. It is text for a person and never an authorization input, so two repos may have one name, a policy still names a repo by its label or id, and a name matches no rule; a creation signs no config, so a repo has no name until it is given one, a team network's directory item aside. A sidecar files §8.8's `RepoCreate`, becoming repo admin, but for an agents' enclave's agent repo, which its sponsor's devices administer and the enclave places with `rw` (DESIGN-COMPUTE.md §16.6); `PUT /evs/v1/repos/<id>` then places the repo (11.8) and writes `repo/<id>` (If-None-Match) with kind and owner from the projection and network_id from the token's network, checked against the projection's AclRepo, never changed and kept in the shredded tombstone, `keying` until §10's KF1, or, while §19.10's reseed gate is on, `deleted{deletion_id, its entry's time, signer}` at creation for a repo whose projection ends in an unrestored, dated `RepoDelete` without `now` whose 7 d restore window holds the time, one past restoring answering 409 SHREDDING, so a re-seed's segment uploads and calls meet it deleted from its first object (owner decision 602); taskworker matches `hold/` and reports stored bytes by that network, a re-seed writes it from the projection, and a reader that finds it absent treats the repo as held and keeps everything. A config repo's `repo/<id>` follows its network's first projection base, whose sidecar alone holds the first `admin` token (§7.9). A team network's one `directory` repo and its `team_record` repo are filed as §7.5 says (D-TEAM-28; owner decision 303), refused and given admins as §8.8's directory and team_record rows say, api alone seeing the tier (§20.5's `NetworkTierOf`). `RepoKind` numbers the kinds from 1 in the order written, 0 being unspecified (§7.9's record bytes). On Community (owner decision 816) the holder's service places a repo in its own store, `place/` naming that store's one cluster, kind and owner coming from the store's own log, and an island's config repo follows its device's own first-use base 1; each store holds its own singletons, an island its own config and listeners and its member's vault and agents repos, and `mailcfg`, the mailbox and group inboxes only on the network's one mail receiver's island (§15.4's D-MAIL-19), which a merge offers only to merge or skip (Migration, below; 11.13.1). The team kinds, `directory` and `team_record`, are never created in a local store, Team being hosted only; a lapsed Team's two move down with the rest of its store in its grace (11.13.1's downgrade row; owner decision 816's answer 18), kept as they stand, nothing on Community writing them again.
+**Naming and creation.** `repo_id` is random, URLs carry only ids (I-13), display names are sealed, and labels exist only in the config repo (owner decision 59). The name a person gives a repository (11.11, “A new repository”) is no label. It is a note of theirs, sealed in the owner-bound repo their git setup is in, so all their devices list the same names. It stands in no address, no rule and no log entry, and nothing is resolved by it. In a team, the directory's announcement carries it as its title where the person chose to show the repository; otherwise the private marker stands there without it. A repo's display name is a row of the config head's names file, `ConfigRepoName{repo_id, name}`, one line of at most 128 bytes, beside the devices' and the auth keys' names: an Owner's or Admin's device gives, changes or takes it back as the person's confirmed act (`ur evs name`, the SDK's `SetRepoName`), several in one base, and every reader of the config shows it. It is text for a person and never an authorization input, so two repos may have one name, a policy still names a repo by its label or id, and a name matches no rule; a creation signs no config, so a repo has no name until it is given one, a team network's directory item aside. A sidecar files §8.8's `RepoCreate`, becoming repo admin, but for an agents' enclave's agent repo, which its sponsor's devices administer and the enclave places with `rw` (DESIGN-COMPUTE.md §16.6); `PUT /evs/v1/repos/<id>` then places the repo (11.8) and writes `repo/<id>` (If-None-Match) with kind and owner from the projection and network_id from the token's network, checked against the projection's AclRepo, never changed and kept in the shredded tombstone, `keying` until §10's KF1, or, while §19.10's reseed gate is on, `deleted{deletion_id, its entry's time, signer}` at creation for a repo whose projection ends in an unrestored, dated `RepoDelete` without `now` whose 7 d restore window holds the time, one past restoring answering 409 SHREDDING, so a re-seed's segment uploads and calls meet it deleted from its first object (owner decision 602); taskworker matches `hold/` and reports stored bytes by that network, a re-seed writes it from the projection, and a reader that finds it absent treats the repo as held and keeps everything. A config repo's `repo/<id>` follows its network's first projection base, whose sidecar alone holds the first `admin` token (§7.9). A team network's one `directory` repo and its `team_record` repo are filed as §7.5 says (D-TEAM-28; owner decision 303), refused and given admins as §8.8's directory and team_record rows say, api alone seeing the tier (§20.5's `NetworkTierOf`). `RepoKind` numbers the kinds from 1 in the order written, 0 being unspecified (§7.9's record bytes). On Community (owner decision 816) the holder's service places a repo in its own store, `place/` naming that store's one cluster, kind and owner coming from the store's own log, and an island's config repo follows its device's own first-use base 1; each store holds its own singletons, an island its own config and listeners and its member's vault and agents repos, and `mailcfg`, the mailbox and group inboxes only on the network's one mail receiver's island (§15.4's D-MAIL-19), which a merge offers only to merge or skip (Migration, below; 11.13.1). The team kinds, `directory` and `team_record`, are never created in a local store, Team being hosted only; a lapsed Team's two move down with the rest of its store in its grace (11.13.1's downgrade row; owner decision 816's answer 18), kept as they stand, nothing on Community writing them again.
 
-**Grants (owner decisions 7, 8, 60, 114, 144, 182).** Member devices are leaves of the repo's MLS group, except readers of the config and of the team directory past §7.9's first 1,000, which read by wraps; the directory's readers are fixed by kind, which refuses `RepoAdmin` adds, `RepoGrant` and `RepoRevoke` (§8.5, D-ACL-24); tagged, ephemeral, CI and cloud sidecars hold per-generation `ReaderWrap`s or a covering Delegation's wrap (§10.5), and RecoveryWraps hold recovery copies (owner decision 62). Writers are sidecars whose pushes readers accept. Repo admins and config writers sign the access log (§8.8), which clients verify from the config repo and the token exchange mirrors as scopes, or, for a local store, its holder computes them from the store's own log by the same code (11.13.1). `ur mount share` files a grant, or an `EvsShare` for owner-bound kinds; `ur share` is §9's (D-SOCK-16).
+**Grants (owner decisions 7, 8, 60, 114, 144, 182).** Every reader, member devices and tagged, ephemeral, CI and cloud sidecars alike, holds per-generation `ReaderWrap`s or a covering Delegation's wrap (§10.5); the directory's readers are fixed by kind, which refuses `RepoAdmin` adds, `RepoGrant` and `RepoRevoke` (§8.5, D-ACL-24); RecoveryWraps hold recovery copies (owner decision 62). Writers are sidecars whose pushes readers accept. Repo admins and config writers sign the access log (§8.8), which clients verify from the config repo and the token exchange mirrors as scopes, or, for a local store, its holder computes them from the store's own log by the same code (11.13.1). `ur mount share` files a grant, or an `EvsShare` for owner-bound kinds; `ur share` is §9's (D-SOCK-16).
 
 **Deposits.** `Deposit(name, reader)` checks the drop key against §10's `GenRotate_g` and §10.5's depositor rule, then appends entries under random ids, each body under a random key that a slot holds HPKE-wrapped to the drop key (below), to the depositor's `deposit` ref (11.6); entries may span segments, so 50 MiB messages pass the lb (§15). Receivers and tagged or headless sidecars deposit; a reader with `rw` ingests in version order, then commits a CONSUME deleting the entries and their slots. A depositor learns its own ref's version and chain, so it can infer that and when a reader consumed, and nothing else of the head: EvsDepositHead {version, chain, consumed_through} rides a push's 200 on the caller's own deposit ref (the version committed, or for a 5a retry the current head) and 5f's 409 BASE_STALE there, read from the cluster head and final, so nothing is recorded; every read route stays closed to it (FS-23). It keeps the newest in its sealed store and builds each push on it, rebuilding after BASE_STALE under a new push id and new slot ids and keeping receipts under 24 h old; a new ref's first push uses version 0 and C_0, which it computes. The ingester's CONSUME declares consumed_through, the highest version of the deposit ref at or below which no unconsumed deposit remains by its own read, which evs copies to the head, never falling, so a depositor, receipt-only readers included, learns when its deposits were ingested: it prunes its spooled deposits at or below the mark and keeps the rest within §16.7's 1 GiB, oldest dropped first and coverage naming spool_drop, with no age bound, since ingest lets no outcome hold a ref back. A reader of an owner-bound repo that is not its writer deposits only `read` receipts (§16.8): at most `evs_read_receipt_bytes` (8 KiB, QD-1809) each and `evs_read_receipts_per_repo_day` (256) a day per repo, which evs counts through `Quota.CountRate` on the repo's network under a key naming the repo and no day, the push id its debit id, so a retry counts nothing twice, else 429 with `retry_after_ms` to the next 00:00 UTC (§20.4; owner decision 519); evs sees only sealed bytes, so the owner's ingest enforces the kind, taking from such a depositor only entries of kind `read` with source `observed` and consuming any other without ingesting it, with an alarm. Receipts come only from an owner-bound repo's readers: in a general repo, a group inbox among them, a depositor holding deposit or write deposits mail even while it reads, and ingest classes it so (§15.7; owner decision 711). A read refuses a deposit its depositor did not sign, at any pin, one pinned before the reader's window included (11.9's judged row; owner decision 722), and ingest holds each deposit's signer to its ref's depositor as a second check, consuming one another sidecar signed with the depositor alarm (owner decision 712). On Community a deposit comes only from a sidecar of the network that its store admits, since a depositor reads the store's config (§10.5's depositor rule, D-KEYS-17), and goes only to the store's holder while it is online, over its `evs/store` socket (§9.9), the depositor's write queue (11.11) retrying until the holder answers; a mail receiver is itself its mail's holder, the store indexer or, with none, the network's one mail receiver, whose own island holds the mailbox, and commits its deposits in process, so inbound mail waits only on its senders' SMTP retries (§15.4), and nothing waits on URnetwork's servers (owner decision 816). The one exception is a lapse's grace: its mail repos stay hosted until they move and still take the receiver's deposits there, up to the storage limit the network had while paying (11.13.1's downgrade row; owner decision 816's answers 14 and 22). A deposit's address names its holder by the holder's sidecar_id, which the depositor's `evs/store` dial names, the name itself in plaintext (§9.4, §9.9). No deposit crosses networks on any plan: mail between networks goes as internet mail through the edges (§15.4).
 
@@ -2346,9 +2419,12 @@ DESIGN-COMPUTE.md's three kinds (owner decisions 744, 747, 770; DESIGN-COMPUTE.m
 ```text
 push      POST .../slots/delete (admin) commits an ERASE push on the repo's `erasure` ref (shared, file mode, creates
           only, admin writers): its statement binds erased_sha256 over [(slot id, key index)], its payload lists them,
-          and its sealed metadata's erasure_note says what they covered: the erasure's id (16 B) | complete (1 B, 1
-          when this push ends the erasure) | the caller's bytes, a record's SealedNote or mail's documents, naming
-          each document whose last key it destroys (reconcile, below); it changes nothing on the ref, a creates-only
+          and its sealed metadata's erasure_note says what they covered: the erasure's id (16 B) | flags (1 B, 1
+          when this push ends the erasure, 2 where a stretch follows) | the stretch, a path and the versions of it
+          whose every key is gone (closure, below) | the caller's bytes, a record's SealedNote or mail's documents,
+          naming each document whose last key it destroys (reconcile, below); a reader that doesn't know a flag
+          refuses the note as a missing feature, with the repo and "update ur", and never as damage
+          (EVS-FORMAT.md's erasure notes); it changes nothing on the ref, a creates-only
           push of no change (owner decision 384); evs reads the named slots in step 4, refuses one naming no key they
           still hold (409 NOTHING_TO_ERASE, once recorded, 11.8), commits it (steps 4-7), then rewrites each named
           slot object without those keys (If-Match, its origin kept) before answering 200, under a preservation
@@ -2359,15 +2435,24 @@ push      POST .../slots/delete (admin) commits an ERASE push on the repo's `era
           ref named each of its keys, looking back from the head over at most
           EvsSettings.CompletionLookbackCount ERASEs (1,024), and the newest such ERASE of each key carries
           no COMPLETION, else 409 NOTHING_TO_ERASE, recorded; an unflagged ERASE keeps the rule above;
-          readers refuse an ERASE whose flag and note's complete byte disagree, take a completion as
+          readers refuse an ERASE whose flag and note's complete flag disagree, take a completion as
           completing its erasure only where an earlier ERASE of its erasure id named each key it names, and
           read it as destroying nothing (owner decision 658); a network's ERASE, CUT and CLOSURE pushes past
           60 a minute queue as P1, their slot rewrites staying P0 (11.13)
 closure   the erasing device names every key of the entry's representations: each retained version's slot keys,
-          from a walk of the path's history taken as whole only where its last version is 1 or a creation below
-          which evs answered nothing, the walk neither ending at BelowUnknown nor cut at
-          EvsSettings.HistoryVersionCount, since a path first created by a ref's Nth push starts at version N
-          (11.7), any other walk refusing the list, so the erasure fails closed (owner decision 642);
+          from a walk of the path's history, a page at a time however many versions it has, taken as whole only
+          where its last version is 1 or a creation below which evs answered nothing, and never where it ends at
+          BelowUnknown, since a path first created by a ref's Nth push starts at version N (11.7), so nothing
+          says complete on less (owner decision 642); the keys go newest first, in portions of at most
+          EvsSettings.ErasePortionKeyCount an ERASE (256), older versions' before a CLOSURE or a removal, each
+          portion's note naming the stretch of versions whose keys are gone, below which any device goes on, once
+          the path's history shows both its ends, and only the last saying complete; a call takes the versions that
+          stood when its walk of a path began and at most one portion of those written since, the next call taking
+          the rest, so a writer who never stops neither holds a call up nor keeps a version; where evs doesn't show
+          the oldest versions, an erasure that has begun destroys what evs shows, nothing says complete and each
+          later try reads again, a message's or a login's holding up no other erasure, while a message's or a
+          login's that hasn't begun, with no ERASE committed, is refused with nothing destroyed if its history
+          ends short within the first portion;
           each derived-field chain (§15.7's i/ segment holding the message's IndexEntry, and each search-index file
           holding the entry's postings, 11.14), which it first re-checkpoints without the entry under a fresh
           object key by a CLOSURE push, then lists the old chain's keys; and an unconsumed deposit's slot (the
@@ -2432,22 +2517,22 @@ deposits  a depositor draws a random object key per deposit, seals the body unde
           consumed entries and their slots, each created by its deposit's statement alone (11.8's 5h and step 6),
           so the delete needs no check of its own (owner decision 399); segments of consumed deposits go after 7 d
 after     readers mask in search, from its CUT or first ERASE, each document an erasure lists (11.14); readers and
-          mirrors, on an ERASE's hint, delete their cached object keys, slot copies and every decrypted copy of
-          the erased entries (decrypted local copies of mail and IMAP caches, record and index caches; §15.7,
-          §16.8, §5.9's index cache, D-CORE-16), and refuse
-          those keys; a re-seed uploads slot copies after the history replay, minus every key an ERASE in the
-          replayed history names (§19.10); stored, served and mirrored records keep no slot body, so the slot
-          object was the one stored copy of each erased key (11.6's payload row; owner decision 400)
-residual  a mirror offline at the erasure keeps its copy until it syncs; if the site is lost and no surviving device
-          holds the ERASE, a stale mirror can re-seed the key; any device holding the ERASE re-applies it, for which
-          each device keeps, with its keys and note, every ERASE it committed or read; after an import (11.13.1's older
-          row) it sends those past the export's erasure ref again, oldest first, if it is a repo admin, and until then
-          keeps them; keys a
-          former reader cached are beyond recall (§2.18); a ref's erasure set shows its current readers an erased
-          document's doc_key until a later CUT drops it, and a short dictionary block a CLOSURE left (11.14's shrink
-          row) shows them roughly which key ranges only the erased document held, until the next merge; an erasure
-          no device that may finish it runs stays pending, masked and fenced, its remaining keys live (reconcile,
-          below)
+          mirrors, as they learn of an ERASE, one they missed when they next connect, delete their cached object keys,
+          slot copies (a cache's, 11.11's erased row) and every decrypted copy of the erased entries (decrypted local
+          copies of mail and IMAP caches, record and index caches; §15.7, §16.8, §5.9's index cache, D-CORE-16), and
+          refuse those keys; a re-seed uploads slot copies after the history replay, minus every key an ERASE in the
+          replayed history names (§19.10); stored, served and mirrored records keep no slot body, so the slot object was
+          the one stored copy of each erased key (11.6's payload row; owner decision 400)
+residual  a mirror or cache offline at the erasure keeps its copy until it connects again; if the site is lost and no
+          surviving device holds the ERASE, a stale mirror can re-seed the key; any device holding the ERASE (each device
+          keeps, with its keys and note, every ERASE it committed or read; after an import, 11.13.1's older row, it sends
+          those past the export's erasure ref again, oldest first, if it is a repo admin, and until then keeps them)
+          re-applies
+          it; keys a former reader cached are beyond recall (§2.18); a ref's erasure set shows its current readers an
+          erased document's doc_key until a later CUT drops it, and a short dictionary block a CLOSURE left (11.14's
+          shrink row) shows them roughly which key ranges only the erased document held, until the next merge; an
+          erasure no device that may finish it runs stays pending, masked and fenced, its remaining keys live
+          (reconcile, below)
 file      a person erases one file, standing or removed, of a general repo's shared file-mode ref, in the app
           (§18.5's EraseFile) or with ur evs erase, never an agent (§16.6): a repo admin's act, refused in an enclave
           and while the repo is locked, judged as a DROP's signer is (11.7), at the preview and again as it runs. A
@@ -2556,8 +2641,8 @@ reconcile an erasure resumes from evs's state, not one device's memory: its CUTs
           CLOSURE's payload lists it), then the remaining pairs; a duplicate CLOSURE gets 409 and a duplicate ERASE
           NOTHING_TO_ERASE, both counted done; an erasure that committed nothing, or whose ERASEs all found their
           keys already gone, as the erasure ref confirms, never began and lists nothing, and its device's journal
-          retries it; `ur status` and §5.4's erasure event show each one's state, what is left and its next turn
-          (11.13's wait)
+          retries it; `ur status` and §5.4's erasure event show each one's state, what is left, its next turn
+          (11.13's wait) and, where a part couldn't be reached, when that was last tried
 retention a record-class BASE or retention expiry erases keys as above; export renders an erased or expired entry
           as a stub {token path, entry hash, erased}, the blob `ur-erased <token path hex> <entry hash hex>\n`
           under its entry version's mode, a git-mode ref's erased blob included, whose commits from the first
@@ -2608,7 +2693,9 @@ log first  the device files §8.8's RepoDelete{repo_id, deletion_id, now} or Rep
            the access log, then calls the route, which requires that statement in evs's newest projection
            (AclRepo) and takes deletion_id, now and time from its entry, else 409 STATEMENT_MISSING; taskworker's
            reconciler applies a projected statement repo/ lacks, so a device killed between the two leaves a
-           state the log records, and a re-seed after a site loss can trust the log (§19.10); a person who asks
+           state the log records, and a re-seed after a site loss can trust the log (§19.10); it also queues a
+           moved repo's frees again until they have written done, and the last pass of each folder under held/
+           (Migration, below); a person who asks
            again before that walk needs no second statement, which the log would refuse: a device whose state holds
            the deletion, or its restore, already calls the route alone
 delete     DELETE /evs/v1/repos/<id> (admin; ur evs delete): active -> deleted; members get a hint and stop syncing,
@@ -2649,7 +2736,7 @@ phases     each step rereads repo/ and runs only while it shows shredding with t
              validated before the CAS has landed or never will, or holds its keys until §19.6's settle rule
              decides it, which the later phases' requests on those keys wait for
            2 delete slot/<repo>/* (keys first)
-           3 delete the repo's gkm objects, its group's {gka_<group_id>} acks and recovery wraps (§10.8)
+           3 delete the repo's gkm objects, its group's recovery wraps (§10.8) among them
            4 under a preservation hold, stop: the ciphertext a shred leaves stays until the hold ends, evacuation
              still moving its batched records into packs and parcels (11.13; owner decision 133)
            5 delete every other family: idx/ head/ log/ pmap/ pidx/ spidx/ hp/ drops/ and the repo's Redis families
@@ -2661,13 +2748,25 @@ phases     each step rereads repo/ and runs only while it shows shredding with t
              evs-10) is gone by then, since §19.6 keeps the settle sweep's interval inside this pass
            7 rewrite repo/<repo> as shredded{deletion_id, time}, a tombstone kept with its place/ for the
              network's life
+gone       a repo of a network whose own deletion is on record goes to shredding from any state it is open in
+           (keying, active, deleted, or left open by a move or a merge), with no signer, under the deletion id
+           SHA-256("UR deleted network" || network_id)[:16] (EvsRepoShreddingOfGoneNetwork); this is no edge of
+           CheckEvsRepoTransition, so evs refuses it for every network that exists, and §19.4's
+           network.deleted_storage alone calls it; as evs's own transitions do, it clears
+           migration_activation_receipt; a repo/ that names no network id and is neither active nor deleted stays,
+           with the log that names it, looked at daily and logged (owner decision 1167; the step is in the core,
+           the job that calls it not joined yet, 2026-12-24)
 drops      a drop's job pauses while repo/ shows deleted, resumes at a restore and ends at shredding, the shred
            deleting everything (11.13)
 ```
 
-**Export** (`ur evs export`) rebuilds plain git: git-mode refs with their original oids, rebuilt from each push's sealed commits, raw trees, tags and history blobs, replaying a push's sources first, a version a replaying reader refuses reported and skipped to the ref's next DELETE, and, from the first commit holding a blob a committed ERASE destroyed, with new oids: that blob is the retention row's erased stub, named by the first entry version in the replay that carried it, and the trees, commits and tags holding it, and every later commit of the ref, are written with every other byte their own, the replay going on in the original oids, each rewritten commit's note naming its original (`rewritten <oid hex>`) and the note of the push that wrote a stub naming the stub's token path and entry hash (`erased <token path hex> <entry hash hex>`), while the local tier's replay still meets such a blob as erased, since a mount pushes on its tip's original oid, and a history blob so erased still ends the export (owner decision 671), file-mode refs with one deterministic commit per version (11.7), leaving out the search index's `.ur-index/` files (its roots and erasure set) and the `ur/index` ref, which are derived (11.14), and the `ur/lfs` store (11.11), checked by `git fsck`, with signed provenance in `refs/notes/ur`; every replaced versionless version exports as the git-lfs pointer to its content_sha256 and size, noted there, whether or not its bytes survive in a store, batch or cache, and only a path's newest version exports its content, and a dropped version as the stub blob `ur-dropped <drop id hex> <entry hash hex>\n`, its mode from its entry version where served, else the next kept version's, the drop noted there; a pending drop's versions export with their content. A history diff is applied to its base blob from a Blob, as reconstruction applies a delta to its base (11.7), so export stays within 11.15's working set, and a malformed history delta refuses its version, the ref's export stopping there (owner decisions 814, 815).
+**Export** (`ur evs export`) rebuilds plain git: git-mode refs with their original oids, rebuilt from each push's sealed commits, raw trees, tags and history blobs, replaying a push's sources first, a version a replaying reader refuses reported and skipped to the ref's next DELETE, and, from the first commit holding a blob a committed ERASE destroyed, with new oids: that blob is the retention row's erased stub, named by the first entry version in the replay that carried it, and the trees, commits and tags holding it, and every later commit of the ref, are written with every other byte their own, the replay going on in the original oids, each rewritten commit's note naming its original (`rewritten <oid hex>`) and the note of the push that wrote a stub naming the stub's token path and entry hash (`erased <token path hex> <entry hash hex>`), while the local tier's replay still meets such a blob as erased, since a mount pushes on its tip's original oid, and a history blob so erased still ends the export (owner decision 671), file-mode refs with one deterministic commit per version (11.7), leaving out the search index's `.ur-index/` files (its roots and erasure set) and the `ur/index` ref, which are derived (11.14), the `ur/lfs` store (11.11), and a mailbox's saved logins, every file of its `vault/` family in every version (15.8), no tree, commit or note naming one and none of their contents, stubs or pointers written, a login since moved out of the family among them, the export saying "Saved logins aren't in this export." with how many stand, checked by `git fsck`, with signed provenance in `refs/notes/ur`; every replaced versionless version exports as the git-lfs pointer to its content_sha256 and size, noted there, whether or not its bytes survive in a store, batch or cache, and only a path's newest version exports its content, and a dropped version as the stub blob `ur-dropped <drop id hex> <entry hash hex>\n`, its mode from its entry version, or a plain file's where the content stood in that entry, which evs withholds whole once the drop ran (10.2.9 of DESIGN-DETAILS.md), each such version on a `mode-unknown <token path hex>` line of its note and counted in the export's answer, the drop noted there; a pending drop's versions export with their content. A history diff is applied to its base blob from a Blob, as reconstruction applies a delta to its base (11.7), so export stays within 11.15's working set, and a malformed history delta refuses its version, the ref's export stopping there (owner decisions 814, 815). Git can leave no file out without changing every commit's id, so a mailbox is neither cloned, fetched nor mounted: `git-remote-ur`, `ur evs mount` and `ur git` refuse it and name `ur evs export`. A mailbox's export stops before it writes anything, with no alarm, where evs withholds a dropped version from the first push that wrote under `vault/` or from a later one: only that version's sealed fields told whether it was a login, or a copy of one, so another file holding the same password could not be told from mail. The export says so, and that Burner, the exports of other repos and `ur storage export` go on; [leaving out only what can't be told](DESIGN-DEFER.md#evs-export-withheld-logins) comes later. A withheld version older than any login leaves its stub. An export that fails or is cancelled leaves nothing at its target, so the next one may go there; one whose process was killed leaves no `HEAD`, and the next one refuses what it left, since an object there may have been erased since.
 
-**Migration and the store export (owner decision 816).** A repo changes stores only by a migration through the wizard (11.13.1), keeping its id, kind, owner and keys, its readers under the destination's config receiving RK_g by LATE deliveries (§10.5). It gains three states beside the deletion states above, each an If-Match CAS on `repo/<repo>` (D-EVS-77): in the destination it is placed `arriving{migration_id}`, which refuses every route but the migration's, as `keying` does, and turns active through the activate row once its group and history have landed and verified; in the source a cut-over takes it from active to `moving{migration_id}`, which answers pushes 409 MOVING, the device's write queue holding them (11.11), and serves reads as before, and, once the destination has verified every object, to `moved{migration_id, destination}`, which answers every route 409 MOVED naming the destination's mode (hosted, network or island), the source then freeing its objects by the shred's phases 1 to 6, a hold stopping that as it stops a shred, and keeping `moved` as its tombstone for the store's life in phase 7's place; its keys live on in the destination's slots. A deleted repo moves deleted, its restore window running on, and a shredding one does not move. The migration routes, which the hosted services and a holder's service answer alike (11.20; §9.9 carries them on `evs/store`):
+**A mailbox's `vault/` family is closed to the general reader.** Whatever opens a file's version by its path, a head, an older version, the offline cache, a change waiting for its store's holder, a search or an export, first asks what the path is: one under a mailbox's `vault/` opens to `MailVault`, to the merge of two stores' mailboxes and to a write that rewrites the same path (the planner, a rekey, a history drop's kept version, a prefix repair, a change of versioning), and to nothing else, whichever process asked and through whichever call. A file of a mailbox whose path the reader does not know is refused alike, a deposit under its random id aside. So a new call is closed until it is named a reader. What stays sealed, the store export, a replica and a backup, is untouched, and names, versions and sizes stay readable: a login's file is named by a random id. The gate stops a call from handing a login out; a program that reads `ur`'s own keys and store files as the same user is past it (owner decision 47).
+
+**Migration and the store export (owner decision 816).** A repo changes stores only by a migration through the wizard (11.13.1), keeping its id, kind, owner and keys, its readers under the destination's config receiving RK_g by LATE deliveries (§10.5). It gains three states beside the deletion states above, each an If-Match CAS on `repo/<repo>` (D-EVS-77): in the destination it is placed `arriving{migration_id}`, which refuses every route but the migration's, as `keying` does, and turns active through the activate row once its group and history have landed and verified; in the source a cut-over takes it from active to `moving{migration_id}`, which answers pushes 409 MOVING, the device's write queue holding them (11.11), and serves reads as before, and, once the destination has verified every object, to `moved{migration_id, destination}`, which answers every route 409 MOVED naming the destination's mode (hosted, network or island), the source then freeing its objects by the shred's phases 1 to 6, which no hold stops, and keeping `moved` as its tombstone for the store's life in phase 7's place; its keys live on in the destination's slots. Before the first of phase 5's deletes the frees write `begun` into `repo/`, and their final pass writes `done`: a repo that moves back meanwhile gets 429 BUSY until `done`, so it arrives either with every head, log page and index entry it left or with none, and it waits for no hold: what a hold covers of phase 5's families is copied into `held/<repo>/<migration>/` before it is deleted, and the copies go once no hold covers the repo. No route serves them and no count takes them. Its records in shared batches go with the frees (11.13). A deleted repo moves deleted, its restore window running on, and a shredding one does not move. The migration routes, which the hosted services and a holder's service answer alike (11.20; §9.9 carries them on `evs/store`):
+
+**What a hold keeps moves aside (owner decision 1284; in the core, its tests not run yet, and moving home isn't switched on, 2026-12-25).** The removal of a repo that moved away doesn't stop at a preservation hold (§21.9). It copies each object that is left into `held/`, which no route serves and no quota counts, deletes the original and goes to its end. So a repo that moves back waits no longer than for any removal, where it once waited as long as the hold stood (owner decision 1279). Hourly evacuation puts the repo's last batch records there too. The copies are deleted when the hold ends. The last batch records of a held repo that was deleted for good are to go there as well. Until counsel has answered (§21.9) a setting that is off keeps them where they are, and such a batch, which holds other repos' records too, waits for the hold's end (owner decision 1293). *Not built yet, and needed before moving home is switched on:* where a repo leaves and comes back within about a day under a hold, the last batch records of the history that left aren't kept yet.
 
 ```text
 place     PUT /evs/v1/repos/<id>?migration=<migration_id> (admin, destination): places the repo arriving, with the
@@ -2693,7 +2792,8 @@ list      GET /evs/v1/repos/<id>/objects?after=<key> (admin, source): a page of 
 cut       POST /evs/v1/repos/<id>/move (admin, source) {migration_id, to: moving | moved | active}: the cut-over,
           the completion once the destination answers the repo active, or an abort back to active from moving;
           EvsMoveRequest also takes moved_to (3), the destination's mode, which a move to moved keeps and every
-          route's 409 MOVED names (QD-1714). At the destination of a whole move, moved with the source's mode gives back
+          route's 409 MOVED names (QD-1714), and which is refused until the mover's proof is whole (11.13.1's proof
+          row; POST .../move/proof). At the destination of a whole move, moved with the source's mode gives back
           the place of a repo that its migration left behind, and of no other migration's: what was copied is freed as a
           moved repo's is, and a later whole move can bring the repo
 store     on a local store only, for an Owner's consented device: GET /evs/v1/store/objects?after=<key>, a page of up
@@ -2719,7 +2819,7 @@ files      every file from both: each source path's newest version written into 
            the destination's files refuses the merge, whose clash is asked again without it, the source in use again;
            older versions stay with the source, which keep both or an export carries; a file a section gives its
            own merge follows it (§16.7's harness config)
-git        the source's git-lfs objects, refused outside the format2 gate, one the destination holds already touched
+git        the source's git-lfs objects, one the destination holds already touched
            where its newest version is LfsFreshAge old, so that the destination's own prune keeps it for the branch
            that needs it, one that prune took written again, and all of them looked at again where a same-id repo's
            replay brings a git ref; then its branches and tags imported
@@ -2738,13 +2838,14 @@ vault      the member's one vault: every entry from both, in time order, each so
            (11.13.1's boundary row), so a reader can tell a merged entry: it keeps the source's log_id, bytes,
            signature and writer's chain under a new key slot, its right judged with no pin check, and its stream ends
            at the EvsMoved; an entry the source erased stays erased (§16.8; RECORD.md section 4.1). One device
-           deposits, ingests and closes, so it keeps that ref in its own sealed store and evs holds none. The stream
-           is its owned ref ur/<sidecar_id>/merge/<migration_id>, whose first push seals that name into the head (11.8's
-           sealed_ref_name), by which readers find it, and whose last push files the EvsMoved as its one body
-           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream.
-           Another repo admin's vouch for it (11.13.1's vouch row, vaults) is that admin's own owned ref,
-           ur/<sidecar_id>/merge-vouch/<migration_id>/<the ingester's sidecar_id>, of one push with that one body
-           file, which `ur evs export` leaves out as it does the stream
+           deposits, ingests and closes, so it keeps the deposits in its own sealed store and evs holds none. The
+           stream is its owned ref ur/<sidecar_id>/merge/<migration_id>, which a reader finds by the log's merge
+           entries, its own migrations and what a close names. Its last push, whose id begins with a mark of the ref,
+           files one body file, s/<1>, with the EvsMoved and the keys of the writers vouched for, and names the head
+           before it; nothing that comes after it is read. Another repo admin's vouch for it (11.13.1's vouch row,
+           vaults) is that admin's own owned ref, ur/<sidecar_id>/merge-vouch/<migration_id>/<the ingester's
+           sidecar_id>, of one push in the same form, which `ur evs export` leaves out as it does the stream. A
+           program that registers no such merge offers skip alone where two vaults clash
 agents     the member's one agents repo: the union of both repos' paths, an agent whose name the destination holds
            for another agent_id taking DESIGN-COMPUTE.md §20.5's next free suffix, its card, status and summary
            moving to that name and its agent/<name> repo's label with them, its threads keeping their paths
@@ -2788,7 +2889,7 @@ address   a segment is addressed only by segment_id = SHA-256 of its bytes, neve
 inputs   §19.6's pushes and hints; one sidecar per Community network, 3 per Pro and 20 per Team (~28,000 in year
          one, ~150,000 in year two), Community's still counted though owner decision 816 keeps its storage off the
          clusters (11.13.1), so the mix overstates the hosted load by Community's share, a margin this sizing
-         keeps until §19.6 restates it; gkm commits from weekly self-updates and device changes; rotations from
+         keeps until §19.6 restates it; rotations from
          removals, holder expiries (1 h requested grants, not_after) and reaps of agents no Delegation covers, each
          followed by full checkpoints at files' next writes and a batched path epoch, at most one a repo a day,
          all measured at M2 (§22.8); ~2 projection changes a second (then ~20); a segment in 1 push of 5; 0.2 new
@@ -2881,13 +2982,11 @@ classes  P0, never queued, refused or paced, bounded only by its classes' own ra
          per uploader and group, which each gkm process counts for itself; §7.9's per-network append limits; 11.12's
          ERASE rate), never by the budget: rev/, proj/ and projrows/ (kinds revocation and log), hold/ (kind
          lifecycle), repo/ lifecycle (deletion, restore), shred steps, ERASE, CUT and CLOSURE pushes within that rate
-         and every slot rewrite, gkm Removes and REMOVE rotations, a staged delivery or claim of generation g+1 being
+         and every slot rewrite, gkm's REMOVE rotations, a staged delivery or claim of generation g+1 being
          P0 only while gkm's newest verified state shows a shrink, an authorization expiry or a compromise retirement
-         since gen/<g>'s auth pin and time (the causes of §10.9's REMOVE that gkm can see), and an MLS commit, which
-         gkm cannot read, counting as a Remove only while that state shows a holder dropped since the previous
-         epoch's auth pin and time (§10.6), else P1; P1, queued per network by evs: place/, a repo's creation writes
-         (repo/, its first head) and activate's CAS, per-sidecar gkm/, pushes, parts, gkm commits, Adds, Welcomes,
-         KeyPackages, ReaderKeys, LATE key deliveries (§10.6), GroupInfo, path maps; P2: folds, evacuation, packing,
+         since gen/<g>'s auth pin and time (the causes of §10.9's REMOVE that gkm can see), else P1; P1, queued per network by evs: place/, a repo's creation writes
+         (repo/, its first head) and activate's CAS, per-sidecar gkm/, pushes, parts, other rotations,
+         ReaderKeys, LATE key deliveries (§10.6), path maps; P2: folds, evacuation, packing,
          GC, copies, retention, fences, drop jobs and dry runs
 accounts every 5 s §19.6's loop publishes in {nvb_<set>} B and the allowance T: 5 s of r, times 1 while B is at least
          D / 2 and falling linearly to 0.2 as B falls to zero, less P0's measured writes of the last 5 s, and never
@@ -2990,7 +3089,9 @@ gc        folds keep up to four folded versions a path, and markers go in 11.7's
           below), and record-class repos follow §16's retention through an admin BASE that re-lists the live set and
           keeps every push statement (11.8's refs table), their expired ciphertext staying, keyless, until a later
           GC, which would delete, 7 d after a BASE, only segments that no entry of its live set and no later version
-          names, by a mark and verify like the drop job's, under holds (owner decision 246); a deposit's version is
+          names, by a mark and verify like the drop job's, under holds (owner decision 246), and that no BASE's word
+          alone may free while a key of theirs stands: a reader takes nothing from a BASE that a removed device signed
+          at a pin no longer retained and reads the files on (evs_base.go); a deposit's version is
           retained until a committed CONSUME removes it, and its segments go 7 d after that once no other version
           names them; no GC takes a segment a retained push introduced, history records included (11.7; owner
           decision 237); taskworker works from the log, the hourly
@@ -3000,16 +3101,16 @@ when      hourly (so each day everything older than 24 h leaves the batches; own
           batches leave NVMe within 26 h, and a small repo's history leaves its parcels within 7 d (move, below),
           except while P0 holds the write budget's bucket empty, when evacuation waits with every class but P0 and
           batches pass 26 h within the hour; it restarts as the P0 storm ends, oldest minute first, while the bucket
-          refills (owner decisions 186, 190; 11.21)
+          refills (owner decisions 186, 190; 11.21); a run passes over at most 1,440 minutes that wait, and a minute
+          that waits only for a preservation hold isn't one of them (owner decision 1279)
 resolve   per batch, GET it whole; per record, Resolve its push id on its ref (11.8): committed at this place ->
           keep; committed at another place -> drop; dead -> drop, deleting of the slots its record lists only
           those whose origin, read by a HEAD after the repo recheck, is that record's statement and whose
           LastModified is SlotSettleAge (2 s) old by the run's checked clock, each by a DELETE naming that
           LastModified (a 412: changed since the HEAD, kept), the only cleanup (11.8), a slot of another origin,
-          of none or of an unparseable one, an unsettled one and a held one staying, and only once
-          EvacuatorSettings.DeleteDeadSlots is on, off in the release that brings origins until one release after
-          every process writes them, a dead record's slots staying meanwhile, at most 8 KiB each (owner decision
-          399); pending -> raise the ref's fence (one head CAS, or for a ref with no head one placeholder head
+          of none or of an unparseable one, an unsettled one and a held one staying, and only on a storage build
+          that passed the suite and while the live switch format2.deletes (§19.11) is open, asked again as each
+          delete goes out; a kept slot is a leak of at most 8 KiB and loses nothing (owner decisions 399, 1593); pending -> raise the ref's fence (one head CAS, or for a ref with no head one placeholder head
           created with its fence raised, 11.8's first row), then Resolve again; parts follow their seal; a reseed
           record, a one-part push's, a re-seeded part's or a reseed seal's (re-seed, below), resolves by its
           statement as a push record does, the fence in place of the time clause: committed at this place -> keep,
@@ -3030,12 +3131,17 @@ move      per repo, the kept records, one pack or parcel per repo a run across a
           the next pass
 delete    once every repo of a minute directory is moved, DELETE each of its batches, whole (I-EVS-7)
 skip      every P2 write for a repo (folds, moves, packing, copies) rereads repo/ when issued, not when queued (cached
-          at most 5 s), and proceeds only while it shows active or deleted, or, for moves and packing, shredding
-          or moved (11.12's Migration) while a hold/ has the repo in scope (§21.9); so an unheld repo in shredding,
-          shredded or moved loses its batched records here, a moved one's standing at its destination, and no write
-          re-creates its objects after its shred or its move's frees; a deleted, restorable repo keeps them;
-          a held network's records, a shredding repo's included, are moved as usual and nothing deletes them while
-          the hold stands; phases 5-6 remove a shredding repo's once it ends (11.12)
+          at most 5 s), and proceeds only while it shows active or deleted, or, for moves and packing, a migration's
+          arrival or cut-over (11.12), or shredding or moved (11.12's Migration) while a hold/ has the repo in scope
+          (§21.9); so an unheld repo in shredding or shredded loses its batched records here, a moved one, whose
+          records stand at its destination, once its frees have begun on its history, its minutes waiting until then,
+          and no write re-creates its objects after its shred or its move's frees; a deleted, restorable
+          repo keeps them; a held network's records, a shredding repo's included, are moved as usual and nothing
+          deletes them while the hold stands; phases 5-6 remove a shredding repo's once it ends (11.12). Where a
+          held repo's removal has taken its history or may have, nothing tells what committed: a moved one's record,
+          its removal begun, goes to held/ as it stands (11.8), and its batch waits for no hold; a shredded one's,
+          or a shredding one's whose ref has no head any more, stays in its batch as long as the hold stands, and
+          minutes that wait for a hold alone end no run, so those after them are still taken
 index     pidx/<repo>/<ref>/<v_first>-<id> (v_first zero-padded to 20 digits, <id> the container's pack_id or
           parcel_id, the first 16 B of SHA-256 over its bytes; nothing extends it, and containers never share a
           key): {container kind, versions v_first..v_last with each record's kind, offset and length and the 20 B
@@ -3102,11 +3208,11 @@ sweep     evacuation, resolving each committed push or seal record that lists ca
           batches are deleted, so a lost queue or a failed delete leaves content at most ~26 h; it reports nothing,
           the nightly pass counting what it frees; when a hold ends, one pass rereads the repo's versions flagged
           from 26 h before its placement to its end (log pages, then their records) and deletes what the hold kept;
-          when §19.11's purge turns on from observe, one pass per admitted repo rereads its versions flagged with
-          window bit 4 since its migration and deletes what observe mode kept, as at a hold's end; the side that
+          when §19.11's purge turns on again after a time in observe, one pass per repo rereads its versions flagged
+          with window bit 4 and deletes what observe mode kept, as at a hold's end; the side that
           ends each condition queues its pass, both idempotent: AbuseHoldPass schedules EvsSweepHoldEndTaskRequest
           for each hold it ends, before it deletes the hold/ object, and `sidecarctl evs purge-turn-on`, run in the
-          runbook step that sets format2.purge to on, schedules EvsSweepTurnOnTaskRequest, a monitor row watching
+          runbook step that ends a time in observe, schedules EvsSweepTurnOnTaskRequest, a monitor row watching
           for observe's retained count staying flat while purge is on (owner decision 206), whose start reads the
           purge mode of the taskworker running it and, while that host reads anything but on, returns ErrSweepRetry
           for server/task's backoff, queueing one scan per metadata cluster only once it reads on, and each repo's
@@ -3137,7 +3243,12 @@ who       a job per repo, covering every drop whose start has passed, from drops
           at each checkpoint, and stops at once on a lost If-Match
 start     pending -> executing at the start CAS once not_before_ms + 25 min has passed (owner decision 183), with no
           cancel of the drop after it in its ref's history (read at the CAS); a lock then standing makes it refused
-          {locked}; pending -> cancelled when a cancel commits; neither deletes anything
+          {locked}; pending -> cancelled when a cancel commits; neither deletes anything. A DROP with a window that a
+          re-seed brought back starts only once re-seeding is off, and no sooner than 25 min after it came: its cancel
+          lies in a later version of its ref, comes after it, and can cancel only a pending drop. One that ran at once
+          (not_before_ms = time_ms) took no cancel, and waits for nothing. In a person's own store every pending drop
+          with a window waits so (seen_ms before not_before_ms): the store may have been a full copy, whose table is
+          the lost holder's and says nothing of a cancel after the copy. Its re-seed gate stands before its first job runs
 resolve   check each lineage's older entries against the map part or tail map_parts names, and each list against the
           ref's statements: the count and SHA-256 of every version with an entry_sha256 of the lineage's token paths,
           each in its epoch, below through_version, a removal never listed, itself the DROP's write or the standing
@@ -3148,7 +3259,8 @@ resolve   check each lineage's older entries against the map part or tail map_pa
           through kind-5 locators, and nothing else: the job never lists seg/ (owner decision 237; DESIGN-DETAILS.md
           section 10)
 table     drops/<repo>/_ holds fixed-size records within 64 KiB: a drop at most 128 B (ids, ref, push id, version,
-          place, not_before_ms, seen_ms (owner decision 397), state, phase, freed and held bytes, preview_id and
+          place, not_before_ms, seen_ms (owner decision 397), state, its high bit set where a cancel may still come
+          with the ref's history (the start row), phase, freed and held bytes, preview_id and
           ended_day, a UTC day number to 2149), a dry run at most 64 B, holding its run's lease in until_ms while it
           runs and its end after, the running job's 128 B record in the table's one job slot, and each held job's
           own 128 B record in the same layout after it, flags bit 0 set, a header count giving their number, a held
@@ -3229,7 +3341,7 @@ bound     one running job a repo, in the table's slot, held jobs keeping their o
           shredding ends it
 clock     an instance whose offset is unknown or over 50 ms starts and deletes nothing (§19.6); one whose lease is
           under 1 s away issues nothing, and it cancels each DELETE 50 ms before until_ms by its own clock
-observe   under §19.11's format2.drop: observe (D-TEST-18), executing ends after verify with D recorded and nothing
+observe   under §19.11's format2.drop: observe, which the live switch format2.deletes sets, executing ends after verify with D recorded and nothing
           deleted; when drop turns on, an observed drop runs again from mark
 preview   a dry run (11.20's preview route, admin) is P2, one at a time a repo and at most
           evs_drop_previews_per_day (20) a repo (§20.4): resolve and mark at a snapshot, reporting per path
@@ -3299,9 +3411,9 @@ limit     at the storage limit, and while the network is spent, evs refuses from
           PATH_EPOCH and its maps, DELETE, deletion and restore, EvsReseed), a CUT, whose one staged record only
           replaces its ref's erasure set (11.12), and re-seed uploads, an erasure's
           CLOSURE push with its payload and ?closure=1 uploads within 11.12's rekey bounds, its eraser's own
-          allowance and its turn of §20.7's pacing, a DROP push that uploads no segment (an inline kept checkpoint
-          within 11.12's rekey bound, a re-cited chunk set or a removed boundary; one needing an upload gets
-          QuotaRefusal) and a cancel, its index rewrites waiting as merges do, and config and mailcfg pushes within
+          allowance and its turn of §20.7's pacing, a DROP push (an inline kept checkpoint within 11.12's rekey bound, a
+          re-cited chunk set or a removed boundary; one needing an upload sends it ?drop=1, within §20.7's drops row)
+          and a cancel, its index rewrites waiting as merges do, and config and mailcfg pushes within
           §7.9's limits, so a full network can still change policy and erase, at the floor within the wait below, a
           record entry's `erasure` note waiting until the network is under the limit and not spent (11.12), and an
           index re-entry the erasure needs, which folds its listed run cards again and holds back no file of the
@@ -3344,7 +3456,18 @@ transfer  evs reports transfer and payload deltas in 60 s usage batches whose ba
           (§20.6), so a crash loses at most one window of one process's bytes: under-billing, never double-billing
 ```
 
-**Durability (owner decisions 89, 90, 94, 116, 136-139, 150).** Erasure coding survives two of four hosts for objects whose every shard exists (§19.6), on 8 × PM9A3 1.92 TB at EC:4 (~7.7 TB usable); with two down, writes get 503 until the cold spare returns one. A site loss loses server-held data (§19.10), so owner devices keep full mirrors of every record-class repo and the config, slots included, as the customer's own copies (no operator copy holds slots or wraps; owner decision 90): first the indexers designated for `mirror` (§3.6), the owner's for vaults and mailboxes and an admin's for team records and the config. A phone-only user, on iOS or Android, has no indexer (owner decisions 12, 197), so the app mirrors `mailcfg` and the mailbox's `vault/` and `i/` and head-reads `m/` bodies, which a site loss erases (§2.18, §15.16). Unconsumed deposits and unmirrored repos are lost. Community has no hosted durability (owner decision 816): a local store lives on its holder's one disk, with no erasure coding, no cold spare and no operator copy, so its holder's loss is a site loss for that store, recovered from an export, from a phone island's OS backup, which a switch leaves on by default, and from devices' mirrors and caches as far as they reach (11.13.1's backup row and lost holder), and lost beyond them; an island in browser storage goes when the browser clears it; the storage screen says plainly where the data lives, "Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on", offers the export and mentions that Pro and Team keep hosted copies; URnetwork backs no store up on its own, scheduled backups being Later (11.13.1).
+**Durability (owner decisions 89, 90, 94, 116, 136-139, 150).** Erasure coding survives two of four hosts for objects whose every shard exists (§19.6), on 8 × PM9A3 1.92 TB at EC:4 (~7.7 TB usable); with two down, writes get 503 until the cold spare returns one. A site loss loses server-held data (§19.10), so owner devices keep full mirrors of every record-class repo and the config, slots included, as the customer's own copies (no operator copy holds slots or wraps; owner decision 90): first the indexers designated for `mirror` (§3.6), the owner's for vaults and mailboxes and an admin's for team records and the config. A phone-only user, on iOS or Android, has no indexer (owner decisions 12, 197), so the app mirrors `mailcfg` and the mailbox's `vault/` and `i/` and head-reads `m/` bodies, which a site loss erases (§2.18, §15.16). Unconsumed deposits and unmirrored repos are lost. Community has no hosted durability (owner decision 816): a local store lives on its holder's one disk, with no erasure coding, no cold spare and no operator copy, so its holder's loss is a site loss for that store, recovered from a full copy (Who keeps one, below) or an export (11.13.1), from a phone island's OS backup, which a switch leaves on by default, and from devices' mirrors and caches as far as they reach (11.13.1's backup row and lost holder), and lost beyond them; an island in browser storage goes when the browser clears it; the storage screen says plainly where the data lives, "Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on", offers the export and mentions that compute plans and Team keep hosted copies; URnetwork backs no store up on its own, scheduled backups being Later (11.13.1).
+
+**Who keeps one (2026-12-27; in no release).** `ur indexer add` signs a designation for `mirror`, and that device's `ur daemon` then keeps a full mirror of each repo the designation covers: it syncs it, reads it again and hashes it. `ur status` gives each mirror's coverage, full or partial and why, and names each repo that no indexer keeps. A device that no designation names holds only what it has cached. How much disk a mirror may take, and what it counts against a store's quota, isn't decided, and nothing limits it. The block below is the design.
+
+**A full copy** (owner decision 1593). An Owner names another Owner's consented computer for a full copy of the storage, by a designation with the service `mirror` at network scope: the page Copies, `ur storage copies add`, `ur indexer add --copy`. That device reads the holder's snapshot (11.12's store row) object by object, each held to its hash and the log to what the device itself verified, into a directory of its own. It brings it up to date after each change of the log or every 15 min, more slowly for a large storage. A pass that is cut leaves the last whole copy. Every 7 days everything is read again, and what doesn't read is fetched again. What is deleted at the holder goes from the copy with the next pass. A copy that is named no more is deleted once the holder has all it holds. The devices speak about copies on their verified session, STORAGE_COPY and STORAGE_COPY_RESULT (§6), in JSON: `state` and `take_over` from an Owner's device alone, `part` and `brought` from any member's own device. Which repositories came short is answered to an Owner's device alone.
+
+- *A copy that is ahead.* Two copies of one storage are of two moments. Once the older one took the lost holder's place, the newer one holds what is lost elsewhere. So before a pass writes anything, each repository that stands in the log has to be in the storage in use, and each ref's head there at a later version of the same history, or at the same version with the same chain. The later head's window names the copy's newest pushes at their versions; where it begins after them, the ref's log page does, at log/ or in a container. What can't be found there counts as missing, and a repository of which the log at the storage in use has no row counts as standing, since that log's own newest entries may be what was lost. A copy that is ahead isn't changed and says so, and nothing deletes a copy without the same comparison.
+- *A copy of another storage.* Where the network uses a storage with another Genesis, the copy of the old one stays, since nobody may have brought its files along. It gets no pass, and no second copy begins beside it.
+- **What it has comes back** on "Bring files back", picked there in place of files on the copy's own device: the copy read as an export that this device signs, with no second copy of its objects on the disk. All that follows is an export's: the comparison, the choice, the 12 words where the copy is of another storage. Its log may have entries that the storage's lost with its holder; an export with such a log is refused, this device's own copy isn't, since the device replayed that log itself and only reads. The copy stays as it was. Who may read what comes back is judged by today's log only where that went on from the copy's. Where the two went apart, or where that can't be told any more, somebody new to the repository it comes into must have been able to read it in both logs. Else they are named and the line can't be chosen, so nobody whom a lost entry shut out reads what was written after it.
+- *Deleting one that is ahead* takes an Owner's yes on their own device, to a question of its own. A copy that a yes is about to put in the holder's place can't be deleted.
+- *After a move to the hosted storage* a copy goes once the network's log holds its end, it was not ahead, and no entry since names another device for the storage. Otherwise it stays, and the page keeps its row.
+- *What no page does:* bring what a copy that is ahead, or of another storage, holds into the storage in use.
 
 ```text
 contents  a full mirror holds every record and object a committed push names (statements, payloads, parts, segments,
@@ -3354,14 +3477,22 @@ contents  a full mirror holds every record and object a committed push names (st
           when the mirror applies the replacing push; a staged segment whose record carries it no more, since evs
           evacuated the record or took it by a re-seed or a store's move, from seg/ as any segment, and so on to the
           next store; for an executed drop's listed versions, only their statements
-          and served entry versions (11.11)
+          and served entry versions (11.11), and the DROP that took them, which a re-seed shows (below)
 status    `ur status` reports each repo's coverage: full when every ref is mirrored within 1 h of its head, objects
           and slots are complete, erasures are applied and a hash check ran within 7 days, the check streaming each
           segment and map part through its hash, never reading one whole (owner decision 815); otherwise partial,
-          naming what is missing; an unmirrored record-class repo is named, as is a network no indexer mirrors, and
-          each indexer is listed with its services and the newest sign of it this device holds (§3.6): the last
+          naming what is missing; the content that each version names counts, whichever ref's push brought it: what
+          evs doesn't serve is asked for again after 24 h, unless an executed drop explains it, and content
+          that a version came back without after a site loss, and that nothing explains, keeps its ref from full
+          and is named; an
+          unmirrored record-class repo is named, as is a network no indexer mirrors, and each indexer is listed
+          with its services and the newest sign of it this device holds (§3.6): the last
           HeadCheck exchange, or the time in the last statement it signed, never the time that statement was read
-erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12)
+erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12), but one
+          that nothing says a standing admin signed (its signer removed, and its auth pin older than the states the
+          config retains): the server dropped its keys, so the mirror may hold the last copy. It keeps it, judges
+          the ERASE again at each sync, and asks the person, whose answer stays on this device, as evs takes no
+          second ERASE of a key it dropped; a storage move's copy of its source keeps the same
 upkeep    `ur`'s daemon keeps the mirrors its designations ask for, a sync at once when a repo joins the plan, soon after
           a change its lease brings and at least every 20 min, and a hash check after the first sync and every 5 days;
           a personal network's one designation, network scope, covers its owner's repos too (§7.9). The device that
@@ -3377,9 +3508,9 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
           current head in version order, as reseed records, and last, after every ref's history, the slots; the
           route takes one EvsReseedRequest a call, {statement 1, payload 2, parts 3, slot_id 4, slot 5, part_number
-          6, part_places 7, drops 8}: a one-part push, one part of a push in parts (answered with its reseed
+          6, part_places 7, drops 8, end 9}: a one-part push, one part of a push in parts (answered with its reseed
           record's place),
-          that push's seal naming the places, one slot, or one Signed EvsReseed, so every request stays within the
+          that push's seal naming the places, one slot, one Signed EvsReseed, or the end of a ref alone, so every request stays within the
           lb's 16 MiB and evs holds one part at a time; evs runs steps 4 to 8 in a reseed mode that writes an
           EVS_BATCH_RESEED record per push and per part, a seal an EVS_BATCH_SEAL record naming its parts' reseed
           records, which every reader of a sealed push takes where a part record would be, the record type staying
@@ -3412,12 +3543,16 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           RepoDelete without now, under 7 d old, is placed with repo/ deleted{deletion_id, its entry's time} first,
           then takes its history, group and slots (11.12's re-seed exception), so access stays refused and restore
           and the timer resume); a version that a verified DROP later in the ref lists, its window passed and no
-          cancel after it, never comes back: the device sends its entry version as zeros of its length where it
-          holds inline content, also where its mirror still holds it whole, leaves out the segments and slots no
-          kept version names, and names each such DROP in drops {statement 1, body 2} on every call of the push,
-          and evs verifies the DROP's signature and its admin, that its base is at or past the version, and that
-          it lists each change it lets pass, refusing zeros or a missing segment no DROP covers; what stands for
-          the version from then on says only its hash and that it is gone;
+          cancel after it, comes back as far as the mirror still holds it: the device sends its entry version as
+          zeros of its length where its record holds zeros, goes without the segments and slots that are gone,
+          and names each such DROP in drops {statement 1, body 2} on every call of the push. What the mirror still
+          holds under a DROP goes back whole, since a mirror gives up its copies only once evs reported the DROP
+          done, so of any other the device can't know that no cancel came, and the DROP takes it at the new store in
+          its turn; only what a DROP done at that store itself took is held back; and evs verifies the DROP's
+          signature and its admin, that its base is at or past the version, and that
+          it lists each change it lets pass, refusing zeros or a missing kind-1 segment no DROP covers; what stands
+          for the version from then on says only its hash and that it is gone, and its record names what it came back
+          without (EvsReseedAbsent, below);
           where every surviving copy ends below a reader's pin, a repo admin's
           EvsReseed{repo, ref, version, C_v, incident} (11.6) lets that reader accept the shorter history, shown as
           a loss, the reader dropping each of that ref's read records whose entry was committed above the re-seeded
@@ -3429,12 +3564,30 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           a re-seeded replacement purges as a commit does, and re-seeds take only versions past the current head, so
           no stale mirror returns purged content; DROP pushes replay with the rest of history, and listed content a
           stale mirror still holds returns only until the re-seeded repo's drops, run again from their signed state
-          (not_before_ms, cancels), delete it, which §19.10's close report names
+          (not_before_ms, cancels), delete it
 ```
+
+**Re-seeding a version whose content its owner dropped (owner decision 1612; 2026-12-27; in no release).** A re-seed sends a ref's versions in order, and a mirror that has applied a DROP no longer holds what the listed versions name. evs takes such a version, keeps with it what it came without, and says at the end what is lost. The code is `evs_reseed_dropped.go` and `evs_reseed_lost.go` on the device, `evsservice/reseed_absent.go`, `read_absent.go` and `repo_lost.go` at evs.
+
+- **The mirror.** A full mirror applies a drop once evs reports it done: it deletes the segments and slots that evs no longer serves and that no other version it holds names, and writes its push records again without the small content of the listed versions. It keeps the DROP with its state, as what explains the content it lacks. A segment that a queued write of the device holds keeps the drop waiting.
+- **The call.** Every re-seed call of the push names in `drops` the DROPs that explain the absent content, each as its signed statement and its body. The version is sent whole, with its entries, and inline content that a DROP took comes as zeros of its length.
+- **Checked before the version commits.**
+  1. The DROP meets the rules of every re-seeded DROP: its signature at its own auth pin, an admin's right, and the owner's consent in an owner-bound repo. Where that pin is older than the state evs keeps, only the signature is checked, as for the rest of such a history.
+  2. The body hashes to the statement's `drop_sha256`, is a drop and not a cancel, is on the same repo and ref and comes after this version. Whether its window has passed is the device's to check, by its own clock. A cancel that follows is judged at the end (below).
+  3. The DROP lists every entry of the push that names an absent segment as kept content (kind 1), and every entry that comes as zeros. For one that it doesn't list, evs answers 409 SEGMENT_GONE. Versionless content (kind 5 or staged) may be absent under no DROP: it is marked.
+  4. A version may name a segment that an earlier version brought. Where that one came back without content, or evs can't tell, evs asks its store for the segment. An absent one that the version names as kept content needs a DROP in the call that lists the version, else evs answers 409 SEGMENT_GONE with the path. The device then sends the segment from its mirror, or the ref stops there and says why. An absent versionless one is marked. A new push of a person's own may name no segment that is absent so. evs refuses it alike, and its device writes the file whole.
+- **The mark.** The version's batch record ends with one more item, its `EvsReseedAbsent`: each absent segment, with the push id of the DROP that came for it, none where no DROP took it; the push ids of the DROPs that took entries sent as zeros; or `unlisted`, past 2,048 segments or the record's room, where evs asks its store instead. The item is written with the record, so it commits with the version or not at all, and packs and parcels keep it. The version's window entry carries bit 6, and the ref's head the first such version (`absent_from`), so a ref that lacks nothing costs no look.
+- **Provisional.** A signature doesn't show whether the owner cancelled the drop later. So the absent content reads `provisional` until its DROP commits at its place in the re-seeded history, where its `base_chain` shows that it was signed over exactly the history before it, and from then on `dropped`. Versionless content reads `provisional` until a later version of its path commits, and then `collected`. A reader waits for a provisional version and never takes it as gone.
+- **Lost.** When a device has sent all it holds of a ref, it says so: with the Signed EvsReseed where a reader's pin lies above, else with an `EvsReseedEnd`, which signs nothing. evs then judges every marked version of the ref. One is explained by a committed DROP after it that lists it, not cancelled and not refused; for versionless content, by a later version that writes or removes the path; or by the segment, which another device may have sent since. Every other one is lost, never dropped, and the answer names its version, its token path, its path version and why (`EvsLossReason`), at most 1,000 of them beside their count. Once the re-seed is over, a read of it answers `lost`: when the ref's EvsReseed names it or a later version, when re-seeding is off, or when the move that brought it has ended.
+- **A loss is never quiet.** The person hears of it on the device that sent the history: `ur evs reseed` names each file, its version and why, and doesn't call the ref whole, and `missing_segment` is raised for each file. `ur history` and every reader show such a version as lost. evs names the ref in `repo/` before the first version without content commits (`lost_ref_ids`, at most 64, then `lost_refs_more`) and clears it once a look finds nothing lost. So the close of the recovery (§19.10) finds it whatever becomes of the device, and writes it to the network's admin events as `restore.repo_content_lost`. A test holds this: a re-seeded version whose versionless content is absent, with no later version of its path and no DROP, is reported as lost to the person and in the audit record.
+- **What it costs to lose.** A lost version keeps its statement, its hash and its place in the history. It stops nothing: later versions return, a storage move goes on past it, and the next write of the file is whole.
+- **Counted as nothing.** The drop job, its dry run and the storage bill count an absent segment as nothing: a drop that deletes one that is gone frees no bytes, and the nightly count counts stored objects.
+- **A cancel that comes later.** A DROP and its cancel are two versions of a ref, up to seven days of writes apart, and may come back from two devices. So the drop job starts no returned DROP that had a window while re-seeding is on (the start row above), and the cancel finds it pending whenever it comes. Until then its versions read `dropped` once its window has passed, and their content is kept; they read again when the cancel has come.
+- **Known limits.** Once re-seeding is off, evs can't catch a mirror that ended after the DROP and left out a later cancel. A device whose pin lies past that point sees the history end too early, as with any shortened re-seed. And kept content (kind 1) lost under a DROP that never came or was cancelled still stops a second re-seed or a later move of its ref at check 3, since then no DROP lists it.
 
 #### 11.13.1 Local stores (owner decision 816)
 
-On Community and local Pro every current EVS repo of a network, its control repos (config, mailcfg, secret) included, and every object evs and gkm keep for it, deposits, drops, gkm's deliveries and the authorization log among them, lives only in local stores on the network's own devices, a cloud VM in the person's own account among them (owner decision 817), or on its indexer enclave's volume where an Owner makes the enclave its store indexer (enclave and cloud, below). Retained hosted copies follow §20.7. Compute plans and Team use hosted storage (owner decision 816, amended by CO-125 and CO-139). A **local store** is a network's store held by one device, its **holder**, whose **storage service**, evs's own code over a **local backend**, plays for that store every role a hosted component plays for the hosted store, keyless as evs is (I-1). With no store indexer each device's service holds that device's **island**, whose storage only it sees, though two islands may **pair** for reach (the pair row); once an Owner designates a **store indexer**, its store is the **network store**, which every device reaches. A device's **current store** is the hosted store for a hosted plan. In local mode it is the network store or, while there is none, the device's own island (D-EVS-72, D-EVS-73).
+On Community and local Pro every current EVS repo of a network, its control repos (config, mailcfg, secret) included, and every object evs and gkm keep for it, deposits, drops, gkm's deliveries and the authorization log among them, lives only in local stores on the network's own devices, a cloud VM in the person's own account among them (owner decision 817), or on its indexer enclave's volume where an Owner makes the enclave its store indexer (enclave and cloud, below). Retained hosted copies follow §20.7. Compute plans and Team use hosted storage (owner decision 816, amended by CO-125 and CO-139). A **local store** is a network's store held by one device, its **holder**, whose **storage service**, evs's own code over a **local backend**, plays for that store every role a hosted component plays for the hosted store, keyless as evs is (I-1). With no store indexer each device's service holds that device's **island**, whose storage only it sees, though two islands may **pair** for reach (the pair row); once an Owner designates a **store indexer**, its store is the **network store**, which every device reaches. A device's **current store** is the hosted store for a hosted plan. In local mode it is the network store or, while there is none, the device's own island (D-EVS-72, D-EVS-73). In this document a **hosted network** is one on a compute plan or a Team, and every other network is **local**. What a sentence says of Community's storage, its policy and its log holds for Pro without a compute plan too, unless it names both; what it says of a plan's limits, prices and features is that plan's alone. The devices follow this (`storageLimitsStoreLocal`); the servers' gates don't yet for Pro (8.10). So ur.io's Bot page says that a session follows the person from device to device “with a compute plan, on a team, or once your devices are paired” (owner decision 1163).
 
 **The storage service and the local backend** (D-EVS-72):
 
@@ -3446,11 +3599,11 @@ backend   a ServiceHost.Blobs (§4) of files on one disk that meets 11.13's stor
           metadata (11.7's entry states, a slot's origin) and SHA-256 sit in a header the backend strips; a write
           syncs its file and directory before it answers, so it lands whole or not at all across a crash or power
           cut, and one whose sync fails, or that the disk refuses (ENOSPC), commits nothing, while a directory sync
-          that fails after its rename poisons the store, every call failing until it is reopened (QD-1574); a LIST
-          is a directory
-          walk, whole or failing; one process holds the store, by a lock file a second process meets and refuses
-          to start on, and every key's lock, so §19.6's deadline and settle rules hold by construction; §22.8's
-          barrier sites sit at each write, sync and rename
+          that fails after its rename poisons the store, every call failing until it is reopened (QD-1574); a
+          browser can't sync a directory, so there a power cut may lose the names of the last moments (§18.8);
+          a LIST is a directory walk, whole or failing; one process holds the store, by a lock file a second
+          process meets and refuses to start on, and every key's lock, so §19.6's deadline and settle rules hold
+          by construction; §22.8's barrier sites sit at each write, sync and rename
 keyless   the service holds no key (I-1), not even the device's R_n: its files are the objects as evs stores them,
           content and names sealed by their writers, so a local store, its export and a hosted store hold the same
           bytes, and only the disk's own encryption, where the device has it, hides their metadata at rest; the
@@ -3459,7 +3612,7 @@ layout    <state>/store/<network_id>/<key>, the device's current store where it 
           families (repo/ head/ log/ pb/ idx/ slot/ hp/ pmap/ pidx/ spidx/ drops/ reseed/ seg/ pack/ dropscan/) and of
           §10.6's gkm/ objects, with what the first cluster holds for the network: place/, naming the store's one
           cluster; §7.9's proj/<network_id>/ and projrows/<network_id>/, the log (roles, below); and the per-sidecar
-          gkm/kp/, gkm/rk/, gkm/welcome/ and gkm/dkey/; 11.8's keys row, no key a path prefix of another, makes every
+          gkm/rk/ and gkm/dkey/; 11.8's keys row, no key a path prefix of another, makes every
           key a file path, spelled one way on every system: in each path part, a byte outside `a-z 0-9 . _ -`
           becomes `%` and two hex digits, as does a dot that starts or ends a part, and the first letter of a
           Windows device name; only a name spelled this way is an object, the walk skipping any other, and real
@@ -3505,7 +3658,9 @@ runs      `ur daemon` runs the service for its island or as the store indexer, a
 status    GET /evs/v1/store/status, which any sidecar the store admits may ask, answers the store's bytes and cap,
           its disk's size and free bytes, the reserve, and each migration running, so a device whose store another
           holds shows the holder's state (§18's Storage().Status): EvsStoreStatus, its free bytes
-          disk_free_byte_count and each migration's byte_count and moved_byte_count (QD-1714)
+          disk_free_byte_count and each migration's byte_count and moved_byte_count (QD-1714); an iPhone or iPad
+          leaves its disk's size and free bytes out, as Apple allows neither to be sent to another device, and the
+          other device's page shows nothing for them
 ```
 
 **Islands, the network store and holders** (D-EVS-73):
@@ -3545,7 +3700,9 @@ backup    a phone's island rides its iCloud or Google backup, its sealed objects
           keychain backup or §10.8's recovery binding, the restored objects staying unreadable without either, as
           the storage screen says; the backup holds encrypted copies with Apple or Google and nothing on
           URnetwork's servers, and the storage screen reads "Your data lives on your devices, and in your phone's
-          encrypted backup with Apple or Google if backup is on"
+          encrypted backup with Apple or Google if backup is on". No app does this yet, and Android's own backup
+          leaves the storage out, so until an app has put the island there and the system has confirmed it the
+          screen reads "Your data lives on your devices." and shows no switch (owner decision 1122)
 designate an Owner designates the store indexer from one of their devices, the designating device, by an IndexerSet
           with store (§7.9's Indexers paragraph) in that device's island's config; that island seeds the network
           store: it becomes it in place at once, under its own Genesis, the designating device holding it until the
@@ -3558,7 +3715,13 @@ designate an Owner designates the store indexer from one of their devices, the d
           step (join, below), one paired with the designating device with no second comparison, its pairing's standing
           for the join's, the rest by the safety number (§7.9's retire row); each island's pairings end as it moves
           in, its merge re-admitting none of the member devices it was paired with, which join by themselves (11.12's
-          config merge), and no device pairs while the network has a network store
+          config merge), and no device pairs while the network has a network store. A device designates itself, by
+          `ur indexer add --store`, or an Owner names another of the network's devices (storage.designate). The question
+          names each other device that has a storage of its own: those join the new store one by one with all they
+          hold (A device with files of its own, below), a pair among them ending when its device joins, and until then
+          a paired device doesn't reach the new store's services through the pairing. Any device may hold the store,
+          a phone, a tablet and a browser too: it answers the others while its app is open, which the app says before
+          the yes and for as long as it holds the storage (owner decision 1593)
 enclave   the indexer enclave (DESIGN-COMPUTE.md §11.10) may hold the store only on a persistent volume that outlives
           incarnations and is reattached to each new one, its admission carrying capability bit 4, persistent_disk,
           which the admitting device sets once the evidence verifies and without which readers refuse its designation
@@ -3598,7 +3761,20 @@ join      a device learns that its network has a network store, and its holder, 
           number over that store's Genesis on it and on a device of the store (§5.6's safety row), and acts on that
           store only once the admission and the store's signed designation verify; until then it keeps using its
           island, which shows the bar. It joins once it has read its own island's log since it started, so what the
-          island holds is recorded as waiting to move before the store in use changes
+          island holds is recorded as waiting to move before the store in use changes; as the join completes the move of what the island holds is recorded, but none
+          for an island that holds no more than a vault nobody wrote to (11.12), decided once the device's clients of
+          the island are retired and evs answered the writes they had sent, one request each and at most its 55 s,
+          which the join's status shows as finishing the last upload, a write still waiting here for its push counting
+          too, and an island that doesn't answer then being moved as known; a repo other than the vault that is made
+          during the join, after a move recorded early for the repos that stood, is not in that move's list;
+          while the device changes over it reaches neither store, so a read or a save that fails meanwhile answers
+          storage_switching beside its error, in the daemon's answer and to an app (StorageFailure), and
+          storage_switching_waits with the holder's sidecar_id once that has gone on for 60 s and the holder doesn't
+          answer: it goes on when the holder is online;
+          a read that fails while a device still starts, after an unlock, a set-up or a page's load, its log being read
+          and checked and its mail bound, says that too (StartOf, start beside the daemon's error): the screen goes on
+          loading and reads again as the device stands, and shows the failure where no connection holds the start up or
+          it gets no further for 30 s
 move      moving store to another indexer, or removing the store indexer, moves the whole store to the new indexer or
           to one chosen device, whose island it becomes, the wizard on an Owner's device signing the new designation
           or the retire. After removal to one device every other device has an unpaired island. Reach
@@ -3684,51 +3860,27 @@ refusal   at the cap, and while the disk's free space is under Storage.ReserveBy
           pushes naming a new segment or inline record, with §20.7's QuotaRefusal {limit_key store_cap, or store_disk
           at the reserve, limit, used, upgrade false} as 403 QUOTA_LIMIT, as at the storage limit and never a 429,
           which refuses nothing (11.8), with no Retry-After, since no purchase or window lifts it (QD-1534); it
-          accepts what that row accepts: maintenance pushes, a CUT, a DROP push that
-          uploads no segment and a cancel, config and mailcfg pushes within §7.9's limits, the log's entries,
+          accepts what that row accepts: maintenance pushes, a CUT, a DROP push, its kept checkpoints' uploads
+          within 256 MiB a UTC day of the holder's own, whatever api set, and a cancel, config and mailcfg pushes within §7.9's limits, the log's entries,
           deletions, a migration's reads and frees, and an erasure's CLOSURE and its ?closure=1 uploads within
           11.12's rekey bounds alone, with no per-eraser rate, allowance or pacing, which divide a hosted network's
           room among its erasers and pace drives networks share, so 11.13's wait row reaches no local store and an
-          erasure there runs at once (§15.7's Limits defers here); the apps say "Storage full on <device>", and
+          erasure there runs at once (§15.7's Limits defers here); an iPhone or iPad at its reserve names store_cap
+          with its store's own bytes, never its disk; the apps say "Storage full on <device>", and
           every rule that waits at the storage limit (11.12's erasure note, 11.14's merges and builds) waits at the
           cap and the reserve
 ```
 
-**Format 2** (owner decisions 163, 169, 174, 513, 816):
+**Format 2** (owner decisions 163, 169, 816, 1583, 1585):
 
 ```text
-who       the hosted store's format 2 (11.6), purge and drops (11.13) are turned on by an operator's edit of
-          sidecar.yml (§19.11), which reaches no held store. The person who holds one is its operator: they turn it
-          on, off until then, by `ur storage format2 on [--purge] [--drop]` on the holder, asked on /dev/tty and sent
-          confirmed, never by an agent, another device of the network or a release
-method    `storage.format2 {format2: on|off, purge, drop}`, beside 5.8's storage.cap and under its rules: a Confirm
-          method on the holder alone, never through MCP, a hook or the browser's native host, answering
-          STORAGE_NOT_DRIVER elsewhere and STORAGE_REFUSED on a hosted network
-deletes   on alone deletes nothing: the purge counts what it would delete and a drop runs through verify, as the hosted
-          modes observe. `--purge` has replaced content of a path whose versioning is off deleted as 11.13's purge
-          says, with a pass at once over what was kept before, and `--drop` has a removed history's content deleted
-          once its wait ends. Each command says the whole choice, so `on` alone turns both back to observing. The
-          question names each deletion as for good
-off       `ur storage format2 off` refuses new format-2 pushes and stops both deletions; what is written stays
-          readable, since nothing lowers a repo's format (11.6)
-kept      in the holder's storage.state, in force at once with no restart, one made while the store opens included. It
-          is that holder's alone, and that store's: a store that moves to another device starts there with format 2
-          off until that device's person turns it on, and a choice made for a device's island does not reach the
-          network's store it holds later, nor the other way. Off is taken as long as the store is open here, a move
-          away from it included, so a deletion can always be stopped
-history   a repo at format 2 comes into a held store whole with format 2 off there too: a move, a merge and a recovery
-          bring its history and its kind-5 uploads past the gate, which judges only new pushes, and it stays readable
-          at format 2. Into the hosted store it comes only once §19.11's gate admits the network, else 409 VERSIONING
-          (11.13's re-seed row), so `ur storage format2 on` says that such a repo can move there only then
-devices   every answer the holder's service gives a device its store admits carries X-Urnetwork-Store-Format2: `off`,
-          or `on` with `purge` and `drop` after it. A device writes format 2 to a held store from the first such
-          answer on, never on api's gates, and writes format 1 before one, after `off`, and to a holder of a release
-          that sends none. The header opens nothing: the holder's engine judges each push by its own gate. An answer
-          to a device not admitted yet carries none
-shown     `ur storage status` and the storage event say the format and which deletions run, on every device
-apps      an app that holds a store itself, a phone's island among them, has no terminal: its storage settings ask the
-          same question, naming each deletion, and take the same act (18.5's SidecarStorage.SetFormat2). Until an
-          app's settings offer it, its store stays at format 1
+who       a held store is of format 2 from its first write, as the hosted one is, and nobody turns it on or off
+deletes   its purge and its drops delete for real from its first start (`StorageGatesSettings.Format2Purge` and `Format2Drop`, on):
+          replaced content of a path whose versioning is off goes as 11.13's purge says, and a removed history's content
+          once its wait ends. sidecar.yml and the live switch `format2.deletes` (§19.11) reach no held store. A host
+          that sets no gates starts no deleting job
+history   a move, a merge and a recovery bring a repo's history and its kind-5 uploads whole, into a held store and into
+          the hosted one alike; a DROP that was pending or half run when its store moved ends at the store it moved to
 ```
 
 **Access over `evs/store`** (D-EVS-74):
@@ -3772,7 +3924,21 @@ moves     an island into the network store; a local store into the hosted one af
           the store, its log included, into a destination with no log, which verifies the log from its Genesis and
           continues it (§7.9's handoff row): the designating device's island, a store move, the first local store into
           an upgraded network's hosted store, a downgrade and an import into a new holder; a merge carries repos into
-          a destination with a log of its own (§7.9's merge row), asking each clash in turn (11.12's Migration)
+          a destination with a log of its own (§7.9's merge row), asking each clash in turn (11.12's Migration).
+          Home, to another device and to an enclave a move runs in one order: the destination fetches everything while
+          the source is in use and nothing has changed for anybody, and Cancel takes it back; the log changes over;
+          each repo closes, its last changes arrive and the copy is compared; the destination proves it to the source
+          (proof, below); only then does the source free its copy. Clients switch at the end. No enclave is offered as
+          a place while none can be pushed to: a plain computer in the person's cloud holds the store instead. In a
+          network of several people (owner decision 1619) the device that takes the storage gets no right to what
+          another member keeps, whichever way the storage goes: their vault, mailbox and secrets, and a folder that
+          only their devices administer. The person reads before the yes whose folders stay, and at the end again.
+          Each member's own device then brings its member's part by itself: one repo at a time closes, is copied,
+          compared, proven, opens at the new place and is freed at the old one. Nobody is asked, no log moves, and
+          our servers get no report. The old store stays open to exactly that until nothing in it is in use. Another
+          device of the same member goes on with a part whose device said nothing for a day. Until then such a repo
+          can't be read at the new place. A repo whose only administering devices were removed stays where it was,
+          which the page says before the yes
 driver    the wizard runs on an Owner's consented, not read_only device (§8.5) and drives the source holder's daemon,
           which does the moving, by a store route the mover's Sidecar answers to an admitted Owner's device, the
           engine exposing the driver's signed steps, which the driver performs against the destination itself
@@ -3798,7 +3964,7 @@ copy      per repo, the source's committed history in version order through the 
           is 11.13's re-seed mode taken for a repo placed arriving under the migration's id (11.12's Migration), with
           the quota gate kept: its group's GroupForm, ladder and RecoveryWraps first, through gkm's re-seed routes,
           a whole move carrying the store's gkm objects byte for byte by POST /gkm/repos/<id>/migrate, one object
-          a call, create-once while the repo is arriving, the per-sidecar kp, rk and welcome objects re-published
+          a call, create-once while the repo is arriving, the per-sidecar rk objects re-published
           by each device's upkeep (QD-1547),
           then its ERASEs, then statements, payloads, parts, segments and pack contents as reseed records, slots
           last; a version the source serves as zeros, or whose segments and slots it freed, moves as it is with the
@@ -3820,6 +3986,15 @@ verify    the destination checks every object as a re-seed does, statements by s
           freed), which is no part of the history; only once every object of a repo verifies does the
           destination activate it and the source move it to moved and free it (11.12's Migration); a mismatch stops
           that repo, naming the object, and leaves the source untouched; nothing a person skipped is freed
+proof     where the destination pulls, the source frees nothing on its word: POST /evs/v1/repos/<id>/move/proof
+          {migration_id, after, through, object_count, sha256, unnamed} says, for a run of the repo's keys, about
+          256 MiB of hashed objects, what the mover read back from the destination's own disk: a count and a digest
+          over key, size, version and chain of each. The source folds the same run of what it holds, without hashing
+          its own objects again, and keeps how far it is proven beside MOVING (move_proof 22). MOVED is refused until
+          the proof is whole and of this cut; keys that no version names and the destination lacks are listed as
+          unnamed. A merge that has a source cut needs none
+differs   a run whose digest differs changes nothing at the source. The copy is given up whole and made again under an
+          id of its own, three times at most; then the move stops and says so, everything still at the source
 resume    each migration's state, its id and each repo's phase and cursor, lives in the source store's migrate/
           record, a StorageMigrateRecord of the id, its state (§5.4's and §18's six) and each repo's phase,
           inventory, copy, cut, verify, free, done, skipped or failed, with its cursor, the last object key the
@@ -3854,7 +4029,14 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           destination pin is pruned before activation, the driver verifies the source's stopped head again and files
           a witness of that same head at a retained destination pin. Only the hidden arrival can replace it. The
           replacement's signed bytes are staged by SHA-256 and its prior ETag is reserved in repo/ until settled,
-          so activation and retry cannot change an active repo's witness. `ur evs log` marks the
+          so activation and retry cannot change an active repo's witness. Once the driver's device was removed, or a
+          reader's log no longer keeps the EvsMoved's pin, the log's merge entry judges instead (7.9's
+          HostedMergeRepo): it names per repo the root over the refs' moved heads, which the EvsMoved's refs_proof
+          leads to, and the hash of the form that carries the keys, both filed before the entry was signed. So what a
+          device brought in stays readable for the network's life, that device adds nothing to it, and one removed as
+          compromised from the entry or earlier vouches for nothing; evs opens a copy only as the entry names it
+          (decision 1439). An EvsMoved that is lost with the hosted store (§19.10) isn't filed again by anybody: the
+          history below it is then unreadable for a reader that needs the EvsMoved to judge it. `ur evs log` marks the
           boundary as moved from that store; a merged record-class singleton, a member's vault, takes its source's
           entries in a stream of its own that the ingester fills from the merge's ref and that EvsMoved closes, each
           entry keeping the source's log_id, bytes, signature and writer's chain, judged with no pin (11.12's vault
@@ -3922,11 +4104,14 @@ older     an import merges a store as old as its export, so a device that went o
           store numbers its ERASEs past its own export's, so after a second import a held one's version says nothing
           past where the lower of the two exports' erasure refs ended, and each past there goes again. A repo of more
           refs than one statement covers, 1 MiB of rows, some 18,000, comes in without one
-vouch     a device that starts at a newer base than an EvsMoved's pin takes it only while its signer stands as a repo
-          admin (11.9's judged row), so what a person moved in with a phone would be lost to them with the phone.
-          Before its signer stops being one, another repo admin's device signs the same boundary again: the same ref,
-          version, C_v, migration and source Genesis, at a pin it retains now. The reader's rule stays as it is, and
-          whoever could not sign a move into the repo now signs none again
+vouch     where the log has a merge entry of the source store, that entry judges an EvsMoved whose pin a device no
+          longer retains, or whose signer is no repo admin any more (11.6's boundary row; decision 1439). Where it has
+          none, such an EvsMoved counts only while its signer stands as a repo admin (11.9's judged row), so what a
+          person moved in with a phone would be lost to them with the phone. Before its signer stops being one, another
+          repo admin's device signs the same boundary again: the same ref, version, C_v, migration and source Genesis,
+          at a pin it retains now. One signed again counts while its new signer stands as a repo admin, and once its pin
+          is past what the reader retains, only over the very ref and head that the merge entry names, where the log has
+          one. Whoever could not sign a move into the repo now signs none again
           what      POST .../migrate takes it on an active repo, with no ?migration=, from the repo admin who signed
                     it, one in evs's newest state too, where it moves no boundary (409 BASE_STALE); If-Match leaves one
                     of two signed at once, one at an older pin changes nothing while the held one's signer stands, and a
@@ -4037,7 +4222,7 @@ source    once a device joins the network's store, no client uses the island it 
           still opens it, since its freeing goes on after the move. It closes at Lock, and before the same
           directory opens as the store in use
 keys      the migration's clients of a source this device holds start from the generations and pins of the device's
-          own keychain, one way, never its MLS state, and only for the same group; nothing the person cannot already
+          own keychain, one way, and only for the same group; nothing the person cannot already
           read becomes readable. Where the destination is the store this device uses, its clients start so from the
           config repo's keys, since after a recovery by the words no other device may live to deliver them
 fence     a merge reads its source's ladder with the source's GKM writes stopped, and reads it again in each copy
@@ -4325,6 +4510,9 @@ asked     on the device that will keep the store, by an Owner's confirmed act: `
           consented daemon: never a phone, an app's host, a paired device or an enclave
 refused   while a tagged server or agent stands in the store, for an island admits its person's devices alone; under a
           compute plan; and where the store's log asks for more than this one signature
+terminal  `ur storage home` (from our servers to this computer), `ur storage move [<device>]` (to another device; an
+          enclave is never offered) and `ur storage cancel` (while nothing has changed for anybody);
+          `ur storage status` and `ur storage migrate` show such a move too (owner decision 1593)
 review    `ur storage migrate` and the wizard say it in the same words (StoreRemovalNotice, the migration's notice):
           what moves and from where, that the old store stays until the keeper has checked every object, what each
           other device keeps and loses, the mail and record entries it could not send among them, which stay on it
@@ -4369,6 +4557,77 @@ back      by the ordinary pairing alone. An admission by an Admin gives a left d
 ```
 
 Not built, and refused as an incomplete migration: the first move of an island whole into the network's indexer enclave (§11.12), which pulls nothing and opens its volume only for a store that is the network's already.
+
+```proto
+// sidecar/protocol/evs.proto (11.13.1's proof row): what a mover proves before a source frees its copy
+message EvsMoveProof {                  // in EvsRepoObject, while the repo moves: how far it is proven
+  bytes migration_id = 1;
+  string through = 2;                   // the last key proven, in EvsMoveProofRequest's order
+  bool whole = 3;                       // every key of the repo is
+}
+message EvsMoveProofRequest {           // POST .../move/proof (admin, a source that is moving)
+  bytes migration_id = 1;
+  string after = 2;                     // the reply before's through; empty: from the first key
+  string through = 3;                   // the run's last key; empty: to the repo's end
+  uint64 object_count = 4;
+  bytes sha256 = 5;                     // over the run's rows of key, size, version and chain
+  repeated string unnamed = 6;          // keys of the run that no version names and the destination doesn't hold
+}
+message EvsMoveProofReply {
+  string through = 1;                   // how far the repo is proven now
+  bool whole = 2;
+  bool differs = 3;                     // the source holds other keys in the run than the mover: nothing changed
+}
+```
+
+**A device with files of its own** (owner decision 1593, which replaces owner decision 1473). A device that keeps a storage of its own can bring all of it into the network's:
+
+```text
+join      the device finds the network's store and compares the safety number, or needs no comparison where the two
+          devices know each other. The question says what comes along: repositories, logins, secrets and sessions, mail,
+          the record and programs, with counts and sizes. One yes joins the store and brings all of it
+readers   a repository goes to the readers it had. Where the store would let somebody read it who couldn't before, it
+          waits and the person is asked by name; the answer holds for the people that were shown, and anybody more is
+          asked about again. A no leaves it on the device
+names     nothing is overwritten. Two repositories of one name are both kept, the coming one as "name (device)", and
+          the page lists each that changed. The vault's entries, the mailbox and the record merge by their own ids,
+          both versions of a changed entry kept
+marks     a session's and a file's marks come along: tainted, who asked, from outside. A file without one is marked as
+          from outside
+stays     what the store doesn't take stays on the device, listed with its reason, and can be tried again. "Everything
+          is in your network's storage" is said only where nothing stayed, by one rule of the core that the page and
+          the storage row both read (SomeStays)
+end       the device's own store is kept until the store in use has each repository to the end that the device read,
+          and is then deleted by the move's own rule
+```
+
+**A copy takes the holder's place** (owner decision 1593). A full copy (11.13) becomes the network's storage when the device that held it is lost:
+
+```text
+when      the holder hasn't answered for 5 min, or was removed, and doesn't answer a last question
+question  it names the time the copy is from and each repository that isn't in it, or how many have no name on this
+          device, and says that they are gone. The yes carries a digest of exactly that; a copy that changed since asks
+          again
+who       an Owner's own device signs that the copy's device holds the network's storage and the lost one doesn't, with
+          a presence key where the network asks for one. The copy's device believes nothing of it: it checks the asker,
+          the holder's silence, the copy and the signatures by its own verified log
+log       the copy's log goes on with every entry that either device read, each under the log's own rules, and then
+          takes the signatures as from any holder. A log short of what the signer read, or another one, refuses, and
+          the copy stays what it was
+alone     of two copies that two Owners press at the same moment one goes on. A device that lists the log, serves it
+          and is named by it has taken it over: the asking device looks before its person signs, the copy's device
+          before its log takes anything. Then the copy's device asks each other device that keeps one: the one that
+          asked before goes first, else the smaller id; it asks once more after its own record says that it goes on,
+          and there the smaller id goes first. Two that can't reach each other can still both do it
+refusal   takes away what the taking over wrote into the copy's log, newest entry first
+after     the copy's directory becomes that device's store. Each other device that finds the holder silent and the same
+          log there, holding all that it read, goes over by itself. For up to 30 days every device sends what it has
+          past the copy. After all did, or after a day, an Owner's device signs what is still short as all there is,
+          for the repositories it administers. Until every device did, or the 30 days are over, no deletion of old
+          versions that had its window runs there, also after a restart: its cancel may be in what is still to come
+lost      the lost device is removed from the network, so that it can't serve its old store. Where that needs a key the
+          page keeps "Remove <device>" until it is done. Nothing here deletes any of the network's content
+```
 
 **A move whose mover is lost** (D-EVS-83; the owner, 2026-12-25; not built). The device that moves a store can be lost in the middle. Another Owner's device then finishes the move, or takes the old store into use again, after a wait and on that Owner's own confirmation there:
 
@@ -4523,7 +4782,42 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in �
 
 **Export and import** (D-EVS-79). `ur storage export <dir>`, or the storage screen's export, writes a store to a folder or disk: its objects as they are, content and names sealed by their writers, at their keys under `<dir>/ur-store-<network_id>-<export_id>/`, then a manifest, an `EvsStoreManifest` {format 1, network_id, the Genesis's SHA-256, export id, time, the log's tip (n, A_n), the repo list, per repo its id, kind and each ref's (version, C_v), and the SHA-256 and count of a separately written object list, one line per object, its key, size and SHA-256, sorted by key, which the importer streams and hashes (QD-1553)}: the folder holds `objects`, that list, one text line an object, `<key> <size> <sha256>\n`, the size in decimal and the hash in lowercase hex, sorted by the key's bytes, each key once, an index entry that has a state (evs-11: carried, fresh or removed while its head lists path-epoch sources) with that state after its hash, so an export taken while a removal's path epoch still moves restores whole and no removed path reads again from a source epoch, and `manifest` at its top beside the objects at their keys, the manifest's repos and each repo's refs going by id ascending (QD-1714); the manifest the exporting device signs (§6 Signed, purpose `store-export`) and whose format 1 freezes with evs's format 1 at M2 (D-PHASE-7). It reads every ref's head at its start and copies the history up to them, so the export is one consistent snapshot, and it resumes after a kill from the objects already written, a device its own unfinished export alone, since another's in the same folder may be running still; an export's own directory takes no other, whose files an import of the first would refuse as added to it; a device whose store another holds exports by reading the store through its holder, by the store routes (11.20). It adds no seal of its own: whoever holds it sees what 11.5 says a hosted server sees, and opens nothing without a device holding the keys or the member's recovery code, whose RecoveryWraps travel in it, so with every device lost a new one recovers the keys by that code (§10.8) and then imports. URnetwork makes no automatic backups of its own, a phone's OS backup aside (the backup row); scheduled backups are [Later](DESIGN-DEFER.md#evs-scheduled-local-backups). `ur storage import <dir>`, dir the folder that holds the export, the newest where it holds several, or the export's own directory under whatever name, checks the manifest's signature and every object's SHA-256, refusing before any write an export with a missing object, a mismatched hash or another network's id, then brings its store back: restored beside the store in use, as a new device's own (the paragraph on a new device below) or as what a merge into the network's store takes from (the paragraph after it). An export of the very log the device uses is checked and brought back nowhere, and the hosted store takes none. An import never changes the export it reads. An export keeps the keys an erasure after it destroyed, so at its import every device re-applies each ERASE it holds that the export predates (11.12's residual row), and the storage screen says that an export is a copy outside erasure's reach.
 
-**A lost holder** (D-EVS-81). A holder lost with its disk is a site loss for its store, recovered from the newest whole copy of it: an export, or, for a phone's island, the phone's OS backup, which restoring the phone brings back with it, readable once its keys return (the backup row). For a network store an Owner's device names a new holder in the wizard, another always-on indexer or one device, itself included, whose island the copy becomes as at a store indexer's removal (the move row), which takes that copy whole; an island's phone takes its own back. The holder then takes the log's later entries from devices' retained runs (§7.9's site-loss and restore rows) and each device's mirror and cache past the copy through 11.13's re-seed row, in §19.10's order, answering both as api and evs do there, and where the new holder is an indexer an Owner's device then files its IndexerSet with store. What no export, OS backup, mirror or cache holds is lost, as the storage screen says (R-EVS-33).
+**Take everything out (owner decision 1497; in the core, `ur`, the apps and ur.io, and in no release, 2026-12-27).** A copy that ordinary programs open, beside the sealed export and something else than it: nothing brings it back. Every app, ur.io and `ur takeout <folder>` make it, on every plan, on storage of any kind, and while a network can only be read.
+- *What is in it.* A folder for each part, with a README, and an index of every file. Files have their names and times. A git repository is one bundle, which `git clone` takes, with its large files beside it. Mail is one `.eml` a message, by address and folder, with a table of notes and categories. This device's drafts are there too, with their files and the addresses as they were typed. A session is there twice: to read, and whole as JSON lines, with what its tools were given and answered, which every other export of a session has as a hash alone (owner decision 1502). Programs are the files that Import takes. Notes and the settings that a person chose are text.
+- *What isn't,* which the index says with the number, and by name where the person may know it: older versions of files, folders this device can't open, calendars, which are only linked, passkeys, branches that single devices keep, groups that the person isn't in, and keys and passwords that were taken out of a program. No copy has the keys of a device, an agent's own storage or the drafts of other devices: the README always says so.
+- *Whole, or it says what is missing.* A copy ends as done only after a last look at everything. Whatever couldn't be read, a whole part, a folder or a single file, is named with its size, first in the README and on the page. A part that is only closed for the moment is waited for. What was copied of something that can't be read any more stays, and the README says how much of it couldn't be compared.
+- *Whose.* What this person may read here, by the reads that show it to them. In a Team its shared folders and repositories go into an Owner's copy, where that Owner can open them; the copy names those that no Owner can. A member's copy has what they made for themselves, and what they made for the Team and no Owner can open. It names the Team's others. What others keep to themselves is only counted. What is the Team's is read from its directory (§16), which the device brings up to date first; while it can't, the copy says that it doesn't know the Team's folders. A group's inbox goes to whoever may read it (§15).
+- *Saved logins* only where the person turns them on: names, passwords, one-time code keys and notes as CSV, plain, after the device's unlock. The page warns of it.
+- *Who may start it.* The person, by this device's unlock or, at ur.io, by their key in the key origin's own sheet, each time a copy begins or goes on. A computer that can't ask takes a typed word and gives no logins (owner decision 1500). An agent, a program and a tool are refused, also what was counted and where the copy is.
+- *Going on.* It stops at a full disk, a lock, a cancel or the process's end, and goes on in the same folder, later too, for the same member. It then compares first: what was removed, erased or taken from this person meanwhile leaves the copy. Something erased while it runs isn't in it, also where people go on working and the copy ends with files that have changed since: whatever lists many things, as the tables of logins and messages do, is written once more at the end. A program's file is made anew when a session of its history has lost text. ZIP files that a browser handed out can't be taken back: what changed goes into another one, and the README says so.
+- *Phones and ur.io* get ZIP files, each whole in itself, since they can't write a folder of loose files.
+- *It changes nothing* in the network, but for the note in the person's own record that a copy was made, which waits where it can't be filed (owner decision 1501).
+
+**Bringing an export back (owner decision 1593; in the core, the apps and `ur`, and in no release, 2026-12-27).** An export comes back into empty storage, for somebody who lost their only device (`ur storage restore`, below), and into a storage in use (`ur storage import`, below). It stays a copy that the person makes and keeps: no screen, page or sentence calls it a backup that runs by itself.
+
+**When a person's only device is lost (owner decisions 1158, 1162; built, in no released app, 2026-12-26).** On the free plan they go on with an export and their 12 recovery words, and the words are part of bringing the export back.
+- *The words are checked* against the recovery binding in the export's own log. The restore then adds the statement they sign to that log.
+- *This device alone at first.* An old export makes devices members again that were removed after it was written. So the restored store serves no other device and no peer until its log holds the entry that removes all other devices.
+- *72 hours.* The device that came in by the words reads and writes only after §7.9's 72 hours: until it is admitted its keys stay closed (owner decision 367). So the words are asked for twice, before the wait and after it.
+- *Before the person confirms,* the page shows the export's date, the devices in it and when the device will be able to read and write. The restore refuses an export of a network with other members, and one older than the words.
+- *Mail in between may be lost.* Nothing receives it during the wait, and senders give up after 14 hours to 5 days.
+- *Without an export the data is gone,* and the app says so before it can happen.
+- *Where.* Every app and `ur` can bring an export back with the words, not ur.io alone (owner decision 1271; a condition of the first release; in the core and the sdk, their tests not run yet, 2026-12-25).
+- *The person goes first* (written, not joined yet, its tests not run, 2026-12-25). In a desktop app that runs the services in its own process, a device that the app paired starts its own storage only when the person presses the button on the set-up page, as on a phone and a Mac. Otherwise it would start by itself, and no empty storage would be left to restore into. `ur`'s own daemon still starts by itself, and `ur storage restore <dir>` holds the new storage back when it signs in.
+- *Leaving the page* (written, not joined yet, its tests not run, 2026-12-25). A restore that has begun goes on when the page closes, except on ur.io, where the picked files go with the page. Before it begins, Stop hides the page and keeps the checked export, and Close lets go of the export's files. "Give up" removes only what the unfinished restore wrote, which it knows by a mark written before the first byte, and it asks once more, with the size.
+- *A device that comes after* (written, not joined yet, its tests not run, 2026-12-25). Somebody may lose the keychain of the device that restored, or sign it out and in again. The new device then finds the restored storage in its place, and joins it instead of taking an empty place. It takes that storage over with the same 12 words. Other words count as a try and change nothing. A restore that stopped halfway goes on under the new device, with the same words and the same export.
+- *The clock.* The 72 hours end at a tick that the store's holder makes (D-TEAM-34). No code makes these ticks yet.
+
+**When somebody deletes their account (owner decision 1167; built in the server, not joined yet, 2026-12-24).** Before that every app says what is lost. With hosted storage it is the mail, saved logins, sessions and files on URnetwork, deleted for good. With local storage it says what goes and what stays on the person's own devices. Every app says so in this release (owner decision 1307).
+- *When.* The account's deletion queues its hosted storage's in the same transaction (§19.4's `network.deleted_storage`). That starts 20 minutes later, when the last token a device could still show has run out. There is no restore window and no way back.
+- *In which order.* Each repo goes by 11.12's shred phases, so its keys go first. The authorization log and the devices' gkm objects follow. A log that doesn't read whole names no repo to trust: the job then deletes nothing by it and tries again.
+- *Under a preservation hold* the keys go on the same day, and the person sees nothing different. The hold keeps only the ciphertext, and the log and the devices' objects, until it ends (owner decisions 133, 184).
+- *Accounts deleted before this existed.* The operator first counts them, which changes nothing, and then deletes their storage by naming the exact number. Their devices' gkm objects stay, since the rows that named those devices are gone: public keys and sealed pointers, no content.
+- *On the person's devices (owner decisions 1170, 1172; §5.6; built, in no released app, 2026-12-26).* The device where the account was deleted erases that network's data and keys too, only once the server has confirmed the deletion. Its other networks stay. The person's other devices erase nothing by themselves: they say that the account is gone, and offer “Erase from this device”. No export is offered at this point, since an exported copy is sealed and its keys go with the account. The page says so before: “Save what you want to keep first. An exported copy stays encrypted, and nothing can open it once the account is gone.”
+- *When an Owner deletes a Team (owner decision 1181; built, in no released app, 2026-12-26)*, the device where they confirmed it erases that Team's data and keys, also only once the server has confirmed the deletion. Every other member's device erases nothing by itself. It shows “Your team was deleted” and offers “Erase from this device”.
+- *Every erasure on a device* goes through the core's `Logout`, `forgetNetwork` or `EraseDeletedNetwork` (§5.6). Before they remove anything they write to `workspaces.json` that the person erased this network here. So a start after a kill finishes the work, and the agents' folders there go with what isn't saved in them (owner decision 1177; DESIGN-COMPUTE.md §7.5).
+
+**A lost holder** (D-EVS-81). A holder lost with its disk is a site loss for its store, recovered from the newest whole copy of it: a full copy (11.13), an export, or, for a phone's island, the phone's OS backup, which restoring the phone brings back with it, readable once its keys return (the backup row). For a network store an Owner's device names a new holder in the wizard, another always-on indexer or one device, itself included, whose island the copy becomes as at a store indexer's removal (the move row), which takes that copy whole; an island's phone takes its own back. The holder then takes the log's later entries from devices' retained runs (§7.9's site-loss and restore rows) and each device's mirror and cache past the copy through 11.13's re-seed row, in §19.10's order, answering both as api and evs do there, and where the new holder is an indexer an Owner's device then files its IndexerSet with store. What no export, OS backup, mirror or cache holds is lost, as the storage screen says (R-EVS-33).
 
 **An export brought back on a new device** (D-EVS-79, D-EVS-81). With every device and store of a person gone, their new device signs in and founds an island of its own at its first use, a log of its own beside the lost one. `ur storage import <dir>`, or the storage screen's import, then brings the lost store back beside that island, and the 12 words take it into use:
 
@@ -4557,7 +4851,14 @@ give up   until the switch, `ur storage import --give-up` or the storage screen 
           first and storage.state's row last, with the words' unfinished statement. The export is never touched
 ```
 
-**An export read into the network's store** (D-EVS-79, D-EVS-81; DESIGN-UI ST16). A device whose clients use the network's store, its own or another device's, has a log and repos its other devices share, so an old store does not take that one's place: `ur storage import <dir>`, or the storage screen's import, restores it beside, the 12 words open it, and what it holds moves into the store in use with the wizard:
+**Bringing files back into the storage in use** (owner decision 1593; DESIGN-UI ST16). `ur storage import <folder>`, or the page "Bring files back", checks an export or a takeout whole, compares it with the storage in use and lists what is missing, what differs, what was deleted for good since, and what is there already. The person ticks what comes back; what was deleted for good is never ticked by itself. Nothing in the storage is overwritten.
+
+- *An export of this storage:* missing and differing files come into a repository of their own, named by the export's date.
+- *An export of another storage:* its 12 words, the wait of 72 hours and the device's own admission there, as the block below says, and then only the chosen repositories move in.
+- *A takeout:* files, bundles, mail and logins, all marked as from outside. The sessions' record, secrets, addresses, settings and a takeout's group mail stay out and are listed.
+- A repository that somebody new could read stays out, with that reason. The checked copy is deleted from the device once everything chosen came in, or when the person lets go of it. The person's own folder is never changed.
+
+**An export of another storage** (D-EVS-79, D-EVS-81). A device whose clients use the network's store, its own or another device's, has a log and repos its other devices share, so an old store does not take that one's place: `ur storage import <dir>`, or the storage screen's import, restores it beside, the 12 words open it, and what it holds moves into the store in use with the wizard:
 
 ```
 import    as above, into a directory of its own. Refused while another move of this device's is not done, since one held
@@ -4693,11 +4994,16 @@ companion git-mode refs hold no versionless file (11.7) and record-class streams
           repo's are indexed on one shared file-mode ref, ur/index (<root> = i1), by companion pushes (commit path,
           below); a document's key names its ref, so one root serves every branch and stream of the repo
 settings  <root>/settings, a versioned IndexSettings (files and format, below); a version counts only if one of
-          the repo's admins (§8.8) signed it, else devices alarm and use the newest version an admin signed; absent,
+          the repo's admins (§8.8) signed it, else devices alarm and use the newest version an admin signed,
+          however many versions or removals other writers wrote over it, only an admin's removal ending the
+          settings; a read goes at most EvsSettings.HistoryVersionCount versions down (1,000), the next going on
+          below them, and until one reaches an admin's version or the path's first the index is off and
+          `ur evs index status` says settings_unread, a device never taking the defaults for it; an admin's
+          version that doesn't read as settings is passed over, with index_malformed at each read; absent,
           the index is on, with 30-day windows; `ur evs index on|off|window <days>` writes every root's settings in
           a repo, and `ur evs index status|rebuild` reports coverage and sizes or rebuilds under the lock: a
           general repo's from the text at evs's head, a file-mode ref's own index or, for a git ref, ur/index
-          whole with every branch, inside §19.11's format2 gate; a mailbox's or group inbox's from its mail; a
+          whole with every branch; a mailbox's or group inbox's from its mail; a
           record log's and a directory's are their writers' own, and refuse, as do a repo with prefix rules
           (§8.8) and one with no ref the index covers
 files     every other index file is versionless, versioning 2 (11.7), whatever the repo's versioning rules say
@@ -5304,8 +5610,11 @@ coverage  a content version newer than the index's coverage is not yet searchabl
           opened document with its row; every writer of a ref writes its index, so an agent could otherwise hide a
           document or plant hits
 off       a ref with no index: hosts with the text scan it (exact, linear), phones and browsers match names and,
-          for mail, i/'s fields, and the result says "index off"; an index in a newer format turns search off for
-          that ref, status "update"; no search reaches a secret, config or mailcfg repo; an owner-bound repo's
+          for mail, i/'s fields, and the result says "index off"; mail is searched so on every host, by i/'s
+          entries of the messages the person's inbox lists, newest first and up to a bound, and the result says
+          what it left out: the text past a message's start, mail older than it got, mail it couldn't read; an
+          index in a newer format turns search off for that ref, status "update"; no search reaches a secret,
+          config or mailcfg repo; an owner-bound repo's
           reader that is not one of its owner's consented devices (an EvsShare subject, the audit reader) deposits
           §16.8's read receipt naming the index files before it decrypts them
 ```
@@ -5607,6 +5916,12 @@ erase     at a head at or after its CUT the eraser, which reads the erasure's pr
           was folded again, and each device that held the stream's entries when it applied the ERASE folds the card
           again 10 min after the CUT, a backfill's wait, unless the index already holds it above the list (owner
           decision 461)
+unchecked an ERASE or CUT of a removed device that no reader can vouch for (§16.8) must not become real through an
+          index: until a person has answered for that device, the buckets holding a document it names are neither
+          merged nor rolled up while every other goes on; that document's text is found by no search and handed to
+          no agent; and a run card with such a source waits by itself, the stream's pin going on past it. In
+          a mailbox such an ERASE hides nothing (§15), so its index goes on as if there were none. The record's
+          index isn't connected yet, and whoever connects it builds this first
 bound     an erasure's cost is the index file versions erase lists, not its document count: one message or entry with
           one version is one document per 1 MiB chunk of its text, each chunk in a writer's slot or a large entry,
           then a bucket shard, then all, and a backfill, a late companion push, an absorbed slot or a hold adds
@@ -5649,7 +5964,8 @@ drop      a DROP push also rewrites in place, without the listed versions, each 
           for an evs older than that rule; a DROP that carried rewrites and is refused for their upload, a bucket
           or all shard, with a QuotaRefusal at the storage limit or while spent, or 507 CLUSTER_FULL on a metadata
           cluster at §19.9's cohort limit, is sent again once without them, so a DROP, which frees storage, is
-          never blocked by its index, while a refusal of the DROP without rewrites, its kept head's own upload,
+          never blocked by its index; that send marks its uploads ?drop=1, its kept heads' own, which §20.7's
+          drops row takes at the limit within the network's day, while a refusal of them, past it or on a full cluster,
           goes to the person (limit, above; owner decision 620)
 off       an admin's settings version turns the index off (never the team directory's); that device, or an
           indexer, removes <root> but settings in one push listing each file, whose content the purge deletes,
@@ -5848,7 +6164,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-17 (proposed).** Owner devices, first the indexers designated for `mirror` (owner decision 150), mirror record-class repos and the config in full, slots included, and re-seed evs after a site loss, erasures first and slots last; a repo admin's EvsReseed lets readers accept a shorter history as a loss. *Why:* owner decisions 90 and 94 keep no operator copy; a slotless mirror cannot open unread entries; an indexer's mirror stays current while other devices sleep.
 
-**D-EVS-18 (proposed).** The write gate is the head CAS: a commit's authorization and generation pins pass §10.6's predicate against evs's newest authorization state, read within 5 s, and never fall below the head's; the clause that held a push creating a ref in a repo with prefix rules to the repo's newest rule set (owner decision 416) is [Later](DESIGN-DEFER.md#acl-prefix-write-rules) with the rules (owner decision 586). *Why:* owner decision 5 leaves no server transaction, and a separate gate object cannot fence the commit.
+**D-EVS-18 (proposed).** The write gate is the head CAS: a commit's authorization and generation pins pass §10.6's predicate against evs's newest authorization state, read within 5 s, and never fall below the head's; a push that creates or re-creates a shared ref carries an auth pin at or above the log position of the repo's newest rule set (owner decision 416). *Why:* owner decision 5 leaves no server transaction, and a separate gate object cannot fence the commit.
 
 **D-EVS-19 (proposed).** Deletion is a `repo/` state machine that follows the access log: RepoDelete or RepoRestore is filed first and the route, or taskworker's reconciler, applies it; restore and shred contend for one CAS, the timer waiting out api's 7-day RepoRestore window; terminal `shredding` precedes any key destruction, and deletion ids fence jobs. *Why:* owner decisions 82, 133; no restore returns a keyless repo, and no re-seed trusts a log that shows a deleted repo live.
 
@@ -5934,7 +6250,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-60 (proposed).** The phone merges per doc key, the newest version winning and, at one version, a remote verified state; in a repo the indexer verifies by text, a local possible or near hit no page returned collapses into a "not matched" row when it is newer than `checked_through_ms` and at least 10 min older than the pinned version; the phone's confirmed hits, ERASE masks and read checks always apply, and an opened hit is checked. *Why:* pages stream newest first, so only the checked span proves a candidate false; this bounds what a faulty indexer can hide.
 
-**D-EVS-61 (proposed).** The `directory` kind has one repo per team network, record-class: a shared file-mode `cards` ref, whose `d/`, `r/` and `q/` paths are versionless from its format 2 and checked by readers against their writers; per-writer streams; `ur/index`; and `erasure`, whose ERASE, CUT and CLOSURE take `admin`, as every repo's, held only by its consented, not-read-only admins, a repo owner's revocation erasing through §16.11's erasure runner. Its index is on by kind, with a 7-day window, and refuses `off`; its group seats readers under §7.9's leaves rule; its daemons read moved streams 64 to a request (11.9). *Why:* owner decision 171 gives this repo's index every announcement, specific beside owner decision 156; evs sees no path, so readers enforce writers, as Q-EVS-3's prefix rules, now Later, would, but a reader's check after a key is destroyed restores nothing, so erasure needs an authority evs checks first; owner decisions 177, 181, 182.
+**D-EVS-61 (proposed).** The `directory` kind has one repo per team network, record-class: a shared file-mode `cards` ref, whose `d/`, `r/` and `q/` paths are versionless from its format 2 and checked by readers against their writers; per-writer streams; `ur/index`; and `erasure`, whose ERASE, CUT and CLOSURE take `admin`, as every repo's, held only by its consented, not-read-only admins, a repo owner's revocation erasing through §16.11's erasure runner. Its index is on by kind, with a 7-day window, and refuses `off`; its daemons read moved streams 64 to a request (11.9). *Why:* owner decision 171 gives this repo's index every announcement, specific beside owner decision 156; evs sees no path, so readers enforce writers, as Q-EVS-3's prefix rules, now Later, would, but a reader's check after a key is destroyed restores nothing, so erasure needs an authority evs checks first; owner decisions 177, 181, 182.
 
 **D-EVS-62 (proposed).** A drop is a DROP push (flag 256) on the path's file-mode ref, signed by one repo admin (owner-bound: only a consented, not-read-only device of the owner; never MCP), listing per lineage every dropped version by entry hash and the version that stays; it waits 7 days, in which any repo admin may cancel, `now` skipping the window as RepoDelete's does, and a lock voids it; config and mailcfg repos, git-mode and creates-only refs, directory paths and versionless heads refuse it at evs, and the derived refs and paths it cannot see (ur/index, ur/lfs, .ur-index/) at clients and readers. The signed body says what is dropped; the lists are its signer's enumeration, proved against history by the job and by replaying readers and sent to no reader (owner decision 396). *Why:* owner decisions 126, 173 and 183; a push orders the drop with the path's versions and the head fences it.
 
@@ -5944,7 +6260,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-65 (proposed).** A hold defers a drop's deletions silently, the drop reading, listing and billing as finished; stored bytes fall as the job deletes; the DROP rewrites listed versions out of the index; mirrors apply it; compaction may later remove listed inline content, keeping every statement and every byte a live version needs. *Why:* owner decisions 93, 133, 159, 165 and 184.
 
-**D-EVS-66 (proposed).** An erasure's first push on each index ref of its documents is a CUT that rewrites the ref's erasure set, a versionless list of the documents pending erasure there, and moves the head's `index_epoch` to its own version; every other push creating or replacing an index file but a CLOSURE names that epoch at its head CAS, else 409 INDEX_EPOCH, and its builder has applied the set, so delayed, resealed and retried index work (fresh writer-head and large-entry paths, merges, roll-ups, builds, backfills, DROP rewrites and companion journals) cannot publish a listed document after the cut; the eraser lists index files only after it, so no watch follows the ERASE; an erasure resumes from the sets and its ERASE notes on its eraser's device, else after 25 h on another device of its member that may erase, else, once its eraser is revoked, on any such device. *Why:* the meta review's F09: path CAS fences only paths a CLOSURE rewrites, a hint is not a barrier and a network has no indexer by default (owner decision 177), so FI-19 needs a durable cut at the index's one commit point; evs enforces an opaque counter and the set stays sealed (owner directive); CLOSUREs stay outside the epoch so that no eraser's CUT voids another's paid uploads (owner decision 146).
+**D-EVS-66 (proposed).** An erasure's first push on each index ref of its documents is a CUT that rewrites the ref's erasure set, a versionless list of the documents pending erasure there, and moves the head's `index_epoch` to its own version; every other push creating or replacing an index file but a CLOSURE names that epoch at its head CAS, else 409 INDEX_EPOCH, and its builder has applied the set, so delayed, resealed and retried index work (fresh writer-head and large-entry paths, merges, roll-ups, builds, backfills, DROP rewrites and companion journals) cannot publish a listed document after the cut; the eraser lists index files only after it, so no watch follows the ERASE; an erasure resumes from the sets and its ERASE notes on its eraser's device, else after 25 h on another device of its member that may erase, else, once its eraser is revoked, on any such device. *Why:* the meta review's F09: path CAS fences only paths a CLOSURE rewrites, a hint is not a barrier and a network has no indexer by default (owner decision 177), so FI-19 needs a durable cut at the index's one commit point; evs enforces an opaque counter and the set stays sealed (owner directive); CLOSUREs stay outside the epoch so that no eraser's CUT voids another's paid uploads (owner decision 146). What is erased for good also leaves the read cache of the member's other devices, but never a write that still waits there (owner decision 1359; being built, 2026-12-25).
 
 **D-EVS-67 (proposed).** An erasure's wait is stated from its rekey objects, not per message: at the storage limit or while spent, with B closure bytes left when its allowance first refuses it and allowance A, its last pair commits after at most the ⌈B / (A - 1,088 KiB)⌉-th 00:00 UTC that follows plus one pacing turn per upload of that day; its CUT and its first ERASE, of the documents' own keys, land at once; the eraser's device reports each erasure's state, remaining objects and bytes, next try and finish (§5.4, §18.5). *Why:* the meta review's F19: one message is one document per 1 MiB chunk of its text, and backfills, absorbed slots and holds add copies, so the fixed next-day bound did not hold; owner decision 146 asks §11.13 and §15.7 to state the wait, and an estimate from the eraser's own allowance and turns is that statement.
 
@@ -5974,7 +6290,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-80 (proposed; its restore, a site loss in its grace and its lapse mail's cap decided by owner decision 816, answers 20, 21 and 22).** At an upgrade the first migration is a whole move that api adopts, api taking no base 1 for the network until then, and every later store merges; in an uncharged market grace the hosted store turns read-only, its log goes first to the destination's holder, which continues it, and the store moves down whole, mail first, within its grace, 30 days after a chosen downgrade and 90 after a lapse, whose hosted mail repos still accept mail deposits until they move, up to the storage limit the network had while paying; paying at any point restores everything, a holder that continued the log handing it back to api through the adopt route; a site loss keeps the grace running and re-seeds the hosted copies from the person's devices; after the grace taskworker shreds what is left as ordinary shreds, a hold stopping them (11.13.1). QD-1933 governs the separate local Pro transition. On credits the tier change starts no grace or deletion. Only suspension starts the clock (§20.7). *Why:* the owner's words and answers 7, 13, 14 and 20-22; one log stays unbroken through both directions, a base 1 at api before the adoption would fork the network's authority, and a lapsed address must not fill unbilled storage for 90 days.
 
-**D-EVS-81 (proposed).** A holder lost with its disk is a site loss for its store: a new holder, or for a phone's island the restored phone, takes the newest whole copy, an export or the phone's OS backup, then devices' retained log entries and their mirrors and caches through re-seed mode, and what none holds is lost, as the storage screen says (11.13.1). *Why:* answer 9 chose an export and plain words over URnetwork's own backups, and answer 16 lets a phone's island ride its OS backup, keys excluded; the re-seed path already restores a site from devices.
+**D-EVS-81 (proposed).** A holder lost with its disk is a site loss for its store: a new holder, or for a phone's island the restored phone, takes the newest whole copy, a device's full copy, an export or the phone's OS backup, then devices' retained log entries and their mirrors and caches through re-seed mode, and what none holds is lost, as the storage screen says (11.13.1). *Why:* answer 9 chose an export and plain words over URnetwork's own backups, and answer 16 lets a phone's island ride its OS backup, keys excluded; the re-seed path already restores a site from devices.
 
 **D-EVS-82 (proposed).** A merged repo's history keeps its statements, chains and signatures; the driver's EvsMoved per ref marks the boundary, at or below which readers check the chain and the rules no right excuses but judge no pin, a signer this store does not admit vouched for by the EvsMoved's repo admin, and above which every push is judged in the destination's log (11.6, 11.9, 11.13.1). Before its signer stops being a repo admin another one's device signs the same boundary again at a pin of its own (11.13.1's vouch row). *Why:* islands keep logs of their own (answer 1), so a merged history's pins name another log; re-signing would lose its signers, and carrying the source's log would keep a second log for the repo's life; and a history must outlive the device that moved it, without a reader taking the word of one that is gone.
 
@@ -5986,7 +6302,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **Q-EVS-2.** [X19] How does evs stay git-compatible? **Decided by owner 2026-11-03 (owner decision 24):** a local git tier over authenticated http and ssh plus `git-remote-ur`; only the sidecar talks to evs; owner decisions 84 and 130 set the bind, with only TLS or ssh beyond loopback (11.11). *Residual:* none.
 
-**Q-EVS-3 (closed 2026-11-03).** Separate repos for path prefixes in v0; in v1, prefix rules in the encrypted repo config, enforced by sidecars with an alarm; applied in §8 (D-ACL-11) and 11.22. **Amended by owner 2026-11-17 (owner decision 586):** the prefix rules move to [Later](DESIGN-DEFER.md#acl-prefix-write-rules), so launch keeps v0's answer, a repo per prefix, in every network, and the drafted rules stay dark behind one switch. *Residual:* none.
+**Q-EVS-3 (closed 2026-11-03).** Separate repos for path prefixes in v0; in v1, prefix rules in the encrypted repo config, enforced by sidecars with an alarm; applied in §8 (D-ACL-11) and 11.22. **Amended by owner 2026-12-27 (owner decision 1593):** in place of owner decision 586, the rules are in the launch; a repo per prefix stays the server's boundary. *Residual:* none.
 
 **Q-EVS-4.** How does PLAN.md:59's forced git identity apply to plaintext commits? **Decided by owner 2026-11-03 (owner decision 81):** signed pushes authenticate commits, and the local git server refuses new commits whose committer is not the pushing sidecar, except signed imports (11.11). *Residual:* none.
 
@@ -5994,7 +6310,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **Q-EVS-6.** Must a head reader that does not replay verify per-file freshness? **Closed by peer review 2026-11-04:** (c), made cheap: head readers replay signed statements, not payloads, from their pin, carried by the read response, and check the statement behind every entry they read (11.9), in D-EVS-24's format (statements of at most 1 KiB; for larger change lists, `changes_root` over sorted changes, so inclusion and adjacent-leaf proofs settle a path); phones keep durable pins and catch up by at most 4 MiB of statements and proofs, else re-pin and mark the gap. The sensitive classes (config, mailcfg, the mailbox's `vault/` and `i/`, approvals) are mirrored and replayed in full (11.13), and a head below a pin needs a verified EvsReseed. Disclosed limit (§2.8): for a path a head reader has never read or no longer remembers (owner decision 209), which writer-signed version is current as of its first pin, and, after a re-pin past that budget, for every path, rests on evs; HeadCheck confirms the pin, not those versions. (b), a Merkle root over the token tree, is rejected: a PUT per path level, root contention, d+1 GETs per read. *Residual:* that limit.
 
-**Q-EVS-7.** Cross-cutting (§11, §21). Does a preservation hold pause user-initiated shredding (`--now`, the 7-day timer, slot erasure)? **Decided by owner 2026-11-04 (owner decision 133):** (a) no: holds pause only the server's TTL sweeps and GC for in-scope records and, from M10, drops' deletions, silently (owner decision 184; §21.9), and user-initiated shredding always proceeds (11.12), if counsel confirms that deleting wrapped keys to ciphertext URnetwork cannot read is permitted (§21). A hold keeps only the ciphertext a shred leaves. *Residual:* none.
+**Q-EVS-7.** Cross-cutting (§11, §21). Does a preservation hold pause user-initiated shredding (`--now`, the 7-day timer, slot erasure)? **Decided by owner 2026-11-04 (owner decision 133):** (a) no: holds pause only the server's TTL sweeps and GC for in-scope records and, from M10, drops' deletions, silently (owner decision 184; §21.9), and user-initiated shredding always proceeds (11.12). Whether deleting wrapped keys to ciphertext URnetwork cannot read is permitted is for counsel, who reads it alongside (§21; owner decision 1196). A hold keeps only the ciphertext a shred leaves. *Residual:* none.
 
 **Q-EVS-8.** Cross-cutting (owner decisions 2, 24). On a shared git ref, disjoint landing (owner decision 2) leaves a tree no git commit has, so git compatibility and R-EVS-10's CAS cannot both hold. **Decided by owner 2026-11-04 (owner decision 141):** (a): git-mode refs commit only on their tip (D-EVS-22), and file-mode refs (vaults, mailboxes, records, the config) keep disjoint landing, so exact git oids and stock non-fast-forward errors hold; a loser pulls or merges, about 2% of merges in the twenty-agent test. **Amended by owner 2026-11-20 (owner decision 141):** a file-mode writer may sign an additional exact-head precondition. The stock ACL writer uses it for a confirmed policy preview (§7.9). *Residual:* none.
 
@@ -6042,17 +6358,17 @@ never     a query, which documents match it, or which trigrams documents share: 
 ### 11.20 Interfaces
 
 - **Provides:** `EvsClient` and `EvsRepo` (`evs_*.go`: `CreateRepo`, `ReadHead`, `List`, `History`, `Write`, `Deposit`, `Consume`, `Subscribe`, `Shred`, `PreviewFileErase`, `EraseFile`, `Erasures`, `Delete`, `Restore`, `Import`, `Export`, `Mount`, `PathEpochStatus` (a ref's epoch, sources, due and mapper state, which `ur status` prints), and v1's `IndexSettings`, `IndexStatus` and `IndexRebuild`; the mapper and its `EvsNameIndex` seam, every name of a ref at one replayed head, which a mirror or a listing gives it (11.6's map row); `EVS_PATH_EPOCH_DUE`, a retryable error for a creation that outwaits a mapper's block (11.6's block row); `Write` takes a versioning setting and, per path, the path version its caller read, `IfVersion` (none as before, 0 absent or removed), answering PATH_CONFLICT where they differ, so a write is a path CAS from the caller's read to the commit, §15.7's created-only-if-absent writes taking 0 (owner decision 407), and `List` and `History` report it and `collected`, 11.7), whose per-path version, signer and git oid answer §16.6's `Lookup(effect_key)` for an evs effect (D-MCP-11), and `WriteAtTip` takes each file as a reader and its size, never its bytes (owner decision 815); the index writer the push builder calls, its format (`evs_index_*.go`, `sidecar/protocol/evsindex.proto`) and the partitions §16.10's engine reads (11.14); remote search, asking and serving, in the root engine (`search_remote_*.go`, `sidecar/protocol/search.proto`; 11.14); ref modes (11.7); the drop-history engine behind `ur history` and `SidecarEvs`'s four drop calls (`DropHistoryPreview`, `DropHistory`, `CancelDrop`, `Drops`; 11.7, 11.13, §18.5); the `directory` kind (11.12); the sync engine, local git server, `git-remote-ur` and v1's git-lfs transfer agent and tip check (11.11), with `EvsLocalPublish`, the one builder of a git-mode push that the receive path, an owned ref's queue and an import share, `EvsRepo.Import(EvsImportArgs{Dir, Ref, Target, Cuts, Force, Abandon})`, `ur evs retry`, which releases an owned ref's held queue, and the receive path's `ng <ref>` reasons: `non-fast-forward`, `busy`, `remote outcome pending`, `committed remotely, local update pending`, `too slow`, `too large for one push: ur evs import`, `lfs objects missing`, `tag exists`, `tag of a non-commit`, `ref refused at version <u>`, `import helper` and an evs refusal's code; the `sidecar/evsservice` engine (owner decision 104); the push sequence that versions §6.8's `evs:<repo_id>`; `place/` and storage for `proj/`, `projrows/`, `rev/`, `hold/` and `gkm/`; 11.13's write budget, its classes, accounts and wallet, and fair share, shared with gkm, api and taskworker; §2.8's evs-1 to evs-26 and evs-28, and connect-5 (evs-10 is §19.6's, evs-27 §16.11's; evs-20 withdrawn). For Community (owner decision 816): the storage service and its local backend (the root's `storage_` files, as §4 names the prefix; 11.13.1), islands, the network store, the store's status and object routes, the cache's cap and eviction, the write queue's offline rules and `EVS_HOLDER_OFFLINE` (11.11), caps with their QuotaRefusal keys `store_cap` and `store_disk`, the migration engine with its routes, its states `arriving`, `moving` and `moved` and their 409 MOVING and MOVED, its clash rules and merges (11.12), `EvsMoved` (11.6), the store export and import with `EvsStoreManifest`, and `ur storage status | cap <size>|none | cache <size>|none | export <dir> | import <dir> | migrate [--resolve <clash> keep-both|merge|skip]`, which §18's `Sidecar.Storage()` and the `storage` SidecarEvent report and drive.
-- **Consumes:** §3.6's indexers; §5 `ServiceToken`, binding log, `git` hello, §5.9's index cache and served record; §6 hints, `Signed`, `HeadCheck` and `RefHead`, `PushReset`, §6.6's RPC and §6.4's control contracts; §7 token exchange and its re-seed mode, `rev/`, the authorization log and its `{acl_}e` cache, `AuthPin`, bootstrap, §7.9's `VersioningRules` and `IndexerSet`; §8 `RepoReaders`, writer sets, kind defaults, §8.5's consent (`consented`), `audit`, access logs (`RepoDelete`, `RepoRestore`, `RepoVersioning`), `EvsShare`, `OwnerConfirm`; §10 `GkmClient`, `DeriveKey`, `GenRotate`, the gate predicate, the `index` purpose; §12 `ResolveNetworkLabel`; §13 certificates; §16.11's path rules and fields; §18 wakes and §18.4's fetch policies and remote mode; §19 clusters, drive counters, `{nvb_<set>}` and §19.6's `{nvb_<cluster>}`, §19.11's `format2` gate and its `purge` and `drop` modes; §20 `ReportUsage`; §21.9 holds. For Community: §9.9's `evs/store` streams and §9's Community gate rule; §6.4's local-stores Hello rule; §6.8's Local stores and `POST /sidecar/hint`; §7.9's Local stores rows (island, network, routes, join, handoff, merge, upgrade with `POST /network/config/adopt`, downgrade, restore, pairing), `IndexerSet.store` and §9.6's listeners list; §10.5's LATE deliveries and REMOVE rotation and §10.8's recovery; §15.4's mail receiver and its remote mail; §20.5's `QuotaLimits` and §20.7's grace and warnings; DESIGN-COMPUTE.md §11.10's indexer enclave with §9.9's reserve and grace.
+- **Consumes:** §3.6's indexers; §5 `ServiceToken`, binding log, `git` hello, §5.9's index cache and served record; §6 hints, `Signed`, `HeadCheck` and `RefHead`, `PushReset`, §6.6's RPC and §6.4's control contracts; §7 token exchange and its re-seed mode, `rev/`, the authorization log and its `{acl_}e` cache, `AuthPin`, bootstrap, §7.9's `VersioningRules` and `IndexerSet`; §8 `RepoReaders`, writer sets, kind defaults, §8.5's consent (`consented`), `audit`, access logs (`RepoDelete`, `RepoRestore`, `RepoVersioning`), `EvsShare`, `OwnerConfirm`; §10 `GkmClient`, `DeriveKey`, `GenRotate`, the gate predicate, the `index` purpose; §12 `ResolveNetworkLabel`; §13 certificates; §16.11's path rules and fields; §18 wakes and §18.4's fetch policies and remote mode; §19 clusters, drive counters, `{nvb_<set>}` and §19.6's `{nvb_<cluster>}`, §19.11's `format2` line, its `purge` and `drop` modes; §20 `ReportUsage`; §21.9 holds. For Community: §9.9's `evs/store` streams and §9's Community gate rule; §6.4's local-stores Hello rule; §6.8's Local stores and `POST /sidecar/hint`; §7.9's Local stores rows (island, network, routes, join, handoff, merge, upgrade with `POST /network/config/adopt`, downgrade, restore, pairing), `IndexerSet.store` and §9.6's listeners list; §10.5's LATE deliveries and REMOVE rotation and §10.8's recovery; §15.4's mail receiver and its remote mail; §20.5's `QuotaLimits` and §20.7's grace and warnings; DESIGN-COMPUTE.md §11.10's indexer enclave with §9.9's reserve and grace.
 - **Subprotocol messages:** `EvsHeadChanged` (0x1401; server→client in §6 `PushHint`; a ref moved); `RefHead` inside §6's `HeadCheck` (compare ref pins); 0x1402-0x1403 stay reserved, never reused; `SearchRequest` in `SEARCH` (0x1404) and `SearchReply` in `SEARCH_RESULT` (0x1405) (app host to indexer and back over §6.6's RPC; remote search, 11.14; §6.11); DESIGN-COMPUTE.md's `EVIDENCE` (0x1406) and `EVIDENCE_RESULT` (0x1407), a member's device asking the indexer enclave for its evidence (owner decision 752; §6.11).
-- **API routes:** Client class, authorized by a service token with aud `evs`, specified in connect/api/bringyour.yml; on a local store the same routes over §9.9's `evs/store`, authorized by the stream's verified peer (11.13.1).
+- **API routes:** Client class, authorized by a service token with aud `evs`, specified in sidecar/api/sidecar.yml; on a local store the same routes over §9.9's `evs/store`, authorized by the stream's verified peer (11.13.1).
 
   ```text
   PUT|GET|DELETE /evs/v1/repos/<id>[?now=1];  POST /evs/v1/repos/<id>/restore (409 SHREDDING past deleted), /reseed
        (admin) EvsReseedRequest, one push, part, seal, slot or EvsReseed a call (11.13's re-seed row; owner
        decision 402);
        DELETE and restore answer 409 STATEMENT_MISSING without their projected RepoDelete or RepoRestore
-  PUT  /evs/v1/repos/<id>/segments/<sid>?push=<push_id>[&closure=1] (rw, deposit; closure: admin, the team
-       directory's included): 200 {EvsUploadReceipt}, or 409 SEGMENT_STALE, or 409 VERSIONING for a kind-5 header naming
+  PUT  /evs/v1/repos/<id>/segments/<sid>?push=<push_id>[&closure=1|&drop=1] (rw, deposit; closure and drop:
+       admin, the team directory's included; both at once INVALID): 200 {EvsUploadReceipt}, or 409 SEGMENT_STALE, or 409 VERSIONING for a kind-5 header naming
        another push, or 503 with Retry-After past the segment cluster's HDD share for the heaviest network
        (11.13's hdd row), or 507 CLUSTER_FULL while the repo's metadata cluster stands at §19.9's cohort limit;
        at the storage limit or while spent, §20.7's QuotaRefusal (402 with upgrade: true and no terms when a
@@ -6105,14 +6421,14 @@ never     a query, which documents match it, or which trigrams documents share: 
        before step 4 while evs's clock is unsure; reads of a dropped version's content: EVS_DROPPED
   ```
 - **Tables:** none; evs keeps only 11.8's objects (owner decision 2), plus Redis soft state: §6's hint keys, {evsl_} leases, the {evsq_} push sequence, the {evsh_} head cache and {evsd_} drop hints (owner decision 136); a local store keeps its objects as files and its soft state in its service's memory (11.13.1).
-- **Services and config:** `server/cli/evs` (staged, stateless) with 11.13's `streamable_paths`; the segment bucket and one bucket per metadata cluster (owner decisions 94, 145); limits in config/all/pro.yml (`<tier>.sidecar:` with `store_weight` and `evs_drops_per_day`, `sidecar_abuse:` with `evs_drop_previews_per_day`); the receipt keys; the `{nvb_<set>}` allowance, which taskworker publishes from §19.6's drive counters; GC, evacuation, path-epoch copies, drop jobs and dry runs, shredding and reconciliation in taskworker; §19.11's `format2` gate with its `purge` and `drop` modes; the system git where the local tier runs; for Community, the storage service in `ur daemon`, in an app's or a browser's sidecar role for its own island (§5.4's storage component) and in the indexer enclave where it holds the store, which runs all of taskworker's jobs for its store itself, with `Storage.ReserveByteCount` (1 GiB; §5.4's `SidecarStorageSettings`) and each device's cache cap (2 GiB by default on phones and browsers; 11.11, 11.13.1).
+- **Services and config:** `server/cli/evs` (staged, stateless) with 11.13's `streamable_paths`; the segment bucket and one bucket per metadata cluster (owner decisions 94, 145); limits in config/all/pro.yml (`<tier>.sidecar:` with `store_weight` and `evs_drops_per_day`, `sidecar_abuse:` with `evs_drop_previews_per_day`); the receipt keys; the `{nvb_<set>}` allowance, which taskworker publishes from §19.6's drive counters; GC, evacuation, path-epoch copies, drop jobs and dry runs, shredding and reconciliation in taskworker; §19.11's `format2` line with its `purge` and `drop` modes; the system git where the local tier runs; for Community, the storage service in `ur daemon`, in an app's or a browser's sidecar role for its own island (§5.4's storage component) and in the indexer enclave where it holds the store, which runs all of taskworker's jobs for its store itself, with `Storage.ReserveByteCount` (1 GiB; §5.4's `SidecarStorageSettings`) and each device's cache cap (2 GiB by default on phones and browsers; 11.11, 11.13.1).
 - **Assumptions about other sections:**
   - §2.8's evs rows follow 11.8's families (evs-8 and evs-24 in Redis; evs-21 to evs-23 `spidx/`, `pb/`, `hp/`; evs-25 `place/`; evs-28 `drops/`, `dropscan/` and `{evsd_}`; evs-20 withdrawn), evs-1 listing the `secret` kind, evs-3 a mapper's creation-block end (block_until_ms), an index ref's index_epoch, the time of the newest evacuation fence (fence_ms; GC raises none, owner decision 203), the refusal records (each a refused push id's first 8 bytes, its statement prefix, code and until) with the newest's time (refused_ms), for a refused push that would have created its ref a placeholder head holding only them (and for a ref evacuation fences before its first commit, one holding only its fence), and a marker collection's done, through and window end, evs-4 whether an upload was a closure upload, evs-11 a carried row's epoch, each removal's marker (the removing push id and version, the path's version) until collected and, while sources stand, each entry's state (carried, fresh or removed), evs-12 the CLOSURE and CUT flags and an index push's index_epoch, an ERASE's or CLOSURE's erased-list hash (a CLOSURE's equals its ERASE's, linking the re-keyed paths to that erasure), a PATH_EPOCH's tail hash with its tail moves (old and new token paths, linking created paths across epochs as evs-15's maps do) and the source-paths hash with each change's source token paths, evs-24 each cached head's time and the push sequence value each ref's last commit raised (GET .../refs?moved_after=), and the head-reader disclosure every path after a re-pin past 11.9's budget; §3.7's F2 follows 11.8's commit and 11.9's statement reads; §22.7's guard lists the families, `place/` included, and lets evs, gkm, api and taskworker write their `{nvb_<set>}` reports.
   - §8.5's kind defaults take the `secret` kind (§13.8's account keys) as `vault`, deposits aside; §8.8's RepoDelete and RepoRestore precede 11.12's routes; §7.9's append limits bound 11.13's P0 log writes; §20.7 states 11.12's rekey bounds, its {sq_} counting each eraser's closure uploads against its own 60 a minute, not the network's, and its closure bytes against its own `evs_closure_bytes_per_day`, never below `evs_closure_bytes_floor`, with 11.13's wait (owner decision 146).
   - §15 and §16 size directories by 11.7's 448 KiB of name table (EvsName rows of token, kind and sealed name with nonce and tag: 3,584 names under 64 B), not by the 4,096 count; evs sees each record entry's token, time and padded size; ingest ends in CONSUME, §16.8's taking only `read` entries from a receipt-only depositor (11.12); §15.7 re-keys an erased message's `i/` chains by CLOSURE pushes, and it and §8 make every device that erases a mailbox's or group repo's messages, the trash shred included, a repo admin, since ERASE, CLOSURE and closure uploads take `admin`; §16.8 holds a record entry's `erasure` entry while the network is at the storage limit or spent (11.12); §15.7 and §16.8 delete an erased entry's decrypted copies; §16.2's `evs_write` on a git-mode ref commits through the local tier at the tip.
   - §19.6 quotes 11.13's mix and drive writes (~670 and ~5,000 PUT/s; ~8.5 and ~69 MiB/s a drive, the latter 3.3 DWPD on one set at ~5 records a batch and 3.7-4.0 DWPD at a near-capacity set's ~1-1.6 records a batch), sets the store's 10 s request deadline, which a request's own earlier deadline shortens, sent with every request but a streamed segment or pack PUT as x-ur-deadline-ms, and D-OPS-20's settle rule (a request refused past its deadline, a PUT or DELETE taking effect before any later request on its key or never, a key held while a write that lacks a write quorum could still be read), which 11.7's stale and collect margins need instead of a measured lag, runs chrony on the evs, gkm, taskworker, Redis master and MinIO hosts within 50 ms of UTC, alarmed past 25 ms, a taskworker whose offset is unknown or over 50 ms raising no fence and GC deleting nothing (§19.10's clock row), exports drive counters, publishes B, T and 11.13's accounts (A_U, A1 and A2), keeps B and the wallet W across lease changes (19.6's budget row), exports 11.13's liabilities and P0 figures with their page (§19.8), tracks each cluster's cohort and its limit (§19.9's cohorts row) and provides the clusters and a conformance suite that refuses multi-pool metadata, and §19.9's triggers start each next cluster (owner decision 145), §19.9 sizing year two at five to six sets by 11.13's per-cluster batches; §19.10 re-seeds slots last and places a repo re-seeded as deleted in that state first; §10.6 keeps gkm's objects on the repo's cluster, acks in Redis; §21.9's api writes `hold/`, and §21 tracks counsel's confirmation for owner decision 133.
   - §22 holds this section's tests: a helper clone with no prior mount in §22.9's git row, a shred under a hold and 11.15's working-set tests of every path (owner decision 814) in §22.5's §11 row, placement in FS-63, and the rest in FS-1, FS-3 to FS-6, FS-9, FS-10, FS-30, FS-47, FS-58 to FS-62, FS-113, FS-114, FS-116 to FS-118 and §22.8's expiry and nvme rows (owner decision 551).
-  - §7.9 holds VersioningRules and §8.8 RepoVersioning, their types reserved at M2; the index writes its files with versioning 2 under its reserved paths and rewrites them in place at erasure, each within the closure upload bound; §15 and §16 add no versionless rule of their own beyond the index's and §15.7's `s/model`; §19's evs credentials include DELETE on the segment bucket, §19.11's format2 gate rolls format 2 out, Q-OPS-2's packing never takes kind-5 segments, and §19.8 exports the purge's metrics; §20.7 counts replaced versionless content until purged; §21.9's holds keep only content existing at placement.
+  - §7.9 holds VersioningRules and §8.8 RepoVersioning, their types reserved at M2; the index writes its files with versioning 2 under its reserved paths and rewrites them in place at erasure, each within the closure upload bound; §15 and §16 add no versionless rule of their own beyond the index's and §15.7's `s/model`; §19's evs credentials include DELETE on the segment bucket, every repo starts at format 2, Q-OPS-2's packing never takes kind-5 segments, and §19.8 exports the purge's metrics; §20.7 counts replaced versionless content until purged; §21.9's holds keep only content existing at placement.
   - v1's search index (11.14): §15.7 and §16.8 give their documents' and run cards' fields and names; §18.4 sets each device class's all-partition policy; §5.9 holds the sealed `search` cache and its version table (D-CORE-16); §7.9's IndexerSet names the indexers serving a repo; §2.8's evs-26 shows the index's shape and reads; §19.10 rebuilds an index no mirror holds; §20.7 counts it (owner decision 10); §22's index schedules run head slots against an eraser's CLOSURE, roll-ups killed at each step and raced by two runners, a differential run against a brute-force scan, byte-identical vectors on darwin/arm64, linux/amd64, android/arm64 and js/wasm, an erasure's CUT fencing every kind of delayed index push with no indexer (FS-111), an erasure at the floor committing within 11.13's wait for its closure bytes (FS-112), coverage and backfill, on, off, migration and holds, fresh-cache diff and deletion recovery after slot reuse and purges, large mutable-corpus masks and cold last-shard and no-hit downloads (FS-107 to FS-110); §23 ships it at M10 (owner decision 169), and M2 reserves `.ur-index/`, `ur/index` and `ur/lfs`.
   - Erasure (11.12, 11.14): §5.4's `erasure` SidecarEvent and §18.5's `Erasures` report each erasure's state, what is left and its estimate (11.13's wait); §15.7 and §16.8 order an erasure as its CUT and first ERASE, then CLOSURE and ERASE pairs; §16.11's readers apply a directory CUT's erasure set only from a signer that may erase its documents; §10.8 puts the CUT before the CLOSURE; §20.7 takes the CUT as maintenance and counts it with ERASE and CLOSURE pushes.
   - Remote search and the directory (11.12, 11.14): §7.9's `search` scopes are 11.14's; §6.4 carries Hello bits 0 (serves) and 1 (asks), §6.11 the SEARCH pair, whose contracts connect accounts like any peer's (owner decision 609); §18.4 owns the requester's mode, notice and states, §5.9 the served record; §16.11 owns the directory's paths, fields, announcements and requests, §7.5 its creation, §10.4 its group, and §7.8 mints its `rw` to every admitted sidecar not read_only and its `admin` only to its consented, not-read-only admins; §16.11's daemons read moved streams 64 to a request (11.9).
@@ -6123,13 +6439,13 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| A flaw in the format, token tree or commit protocol, unaudited and so disclosed (owner decisions 99, 119) | Medium | High | Peer review before format 1 freezes; vectors, fuzzing, a model check of 11.8 (§22) |
+| A flaw in the format, token tree or commit protocol, unaudited and so disclosed (owner decisions 99, 119) | Medium | High | Peer review, alongside (owner decision 1196); vectors, fuzzing, a model check of 11.8 (§22) |
 | The final MinIO build loses conditional-write or listing consistency | Low | High | One-object commit point; §22's suite gates every build |
 | A 1M-file ref's path epoch copies for ~17 h, while readers read both epochs; a cluster's copies share 250 operations a second, so refs whose live entries times epochs a day pass ~7.2M keep sources standing, and an epoch due on a ref holding two waits (EPOCH_SOURCES_FULL), a removed holder testing new names there meanwhile | Medium | Medium | Every due batched, at most one epoch a ref a day (owner decision 585); two sources read in one round; the copy speeds to 150 operations a second with two sources, and a cluster's to 1,000 while pushes leave room; refs holding the most sources copy first; an epoch waits while two sources stand, covering every removal and expiry due when it lands; §19.8's copy liability and drain time; §19.9 plans live entries per rotating ref; FS-118 |
 | P0 work runs at once whatever its volume (owner decision 186): safety work past the refill, legal within every rate, as from 100 large Teams on one cluster each shrinking every 5 minutes (~2.9 TiB a day a drive of rotations, about twice it), wears the cluster's drives past 0.8 DWPD and the PM9A3's 1 DWPD rating while it lasts, its excess forgiven and kept as wear (owner decision 190), ~0.23 drive-writes a 6-hour storm at that stress; every push there is shed, and folds and evacuation wait once P0 empties the bucket, so batches stay on NVMe past 26 h until the storm ends; the M2 sizing bounds wear only at the admitted mix | Low | High | Each uploader's, group's and network's rates (11.13's classes); pushes and evacuation restarting within one interval of the storm's end and ramping up as the bucket refills (11.13); the drives' lifetime writes passing the refill's only by the bucket's depth and each storm's forgiven excess, ~1,800 such storms fitting in the ~420 drive-writes that five years at the refill leave under the rating; §19.8's P0 bytes by kind, forgiven excess and wear projection, and its page within an hour of P0 passing the refill, with §19.10's runbook (capacity, place_new, the networks); FS-117; Q-EVS-24 |
 | No writer able to map is online when an epoch is due, so dropped holders keep testing names past due, new names among them, since no due holds creation (owner decision 585) | Low | Medium | Writers alarm 1 h past due_by_ms; `ur status` names the ref; any capable writer maps, a tail and a 2-min creation block landing it under steady creation |
 | A writer floods a ref with refusals, so others' refusals there answer 429 until a record lapses, at most about an hour for a seal's | Low | Low | 8 refusal records a ref, one added a second, each kept only until its statement's time bound plus 1 s; a refusal ends no other push's attempt, lease, part or seal; evs counts full lists; FS-1, FS-113 |
-| Counsel does not confirm owner decision 133's condition (shredding under a hold) | Low | High | §21's counsel item, before holds ship (M5) |
+| Counsel does not confirm owner decision 133's condition (shredding under a hold) | Low | High | §21's counsel item, which runs alongside (owner decision 1196) |
 | Site loss destroys repos no device mirrors | Low | Critical | Mirrors; coverage in `ur status`; re-seeding |
 | Read and subscription patterns leak more than 11.5 states | Medium | Medium | Whole small reads; 64 KiB alignment; publish the leak |
 | A client bug corrupts history, which the server cannot check | Low | High | Oid checks; replay; mirrors; export |
@@ -6150,15 +6466,15 @@ never     a query, which documents match it, or which trigrams documents share: 
 | A purge bug deletes content a retained version needs | Low | Critical | Kind 5 adopted only through CAS bases and its header's push; I-EVS-9 and I-EVS-10 model-checked; the purge's reread; §19.11's observe mode first |
 | Users lose content they expected to keep | Medium | Medium | Versioning stays on below 64 MiB; history written while on stays; listings and `ur status` show the setting; a repo lock |
 | A versionless file replaced mid-download makes a slow reader restart | Medium | Low | The 60 s allowance; all files change only at roll-ups and erasures |
-| Pre-v1 devices in a migrated repo cannot read versionless files or the index | Medium | Low | FORMAT_UNSUPPORTED, never misread; §19.11's format2 gate |
+| Pre-v1 devices in a migrated repo cannot read versionless files or the index | Medium | Low | FORMAT_UNSUPPORTED, never misread; none was released (owner decision 1583) |
 | A git-mode tip needs a git-lfs object ur/lfs lost or a prune is removing (a force push to a pruned ancestor, a new ref or tag at old history, an import, a skipped pre-push hook) | Medium | Medium | The tip check touches what a prune could take and refuses what is gone, naming the objects and `git lfs push --object-id` (11.11); a prune keeps every tip of its start read; FS-73 with stock clients |
 | Purges and sweeps add HDD DELETEs and HEADs | Low | Medium | ~1-4% of year two's drive operations; a rate per process; §22.8's hdd and trash rows |
 | An evs crash leaves queued purges for up to ~26 h | Medium | Low | A 70 s drain on stop; the sweep; §19.8's sweep metric |
-| A drop bug deletes content a live version needs | Low | Critical | The fence, two independent scans after evacuation's horizon, the horizon's age rule (owner decision 397), whole-object deletes only, I-EVS-15 model-checked, observe mode and its soak (D-TEST-18) |
+| A drop bug deletes content a live version needs | Low | Critical | The fence, two independent scans after evacuation's horizon, the horizon's age rule (owner decision 397), whole-object deletes only, I-EVS-15 model-checked, a second look right before each DELETE, the page and the live switch of D-TEST-18 |
 | A rogue or compromised admin destroys history | Low | High | The 7-day window, notices, any repo admin's cancel, a lock voiding it, owner-bound consent (owner decision 183); `now` as RepoDelete's (§2.18) |
 | Inline content outlives the drop in packs | Certain; no compaction is scheduled (owner decision 247) | Low | Never served again; slot-keyed repos shred it at once; disclosed |
 | Large repos' scans load the HDDs | Medium | Low | Rate caps, one job a cluster, the 50% pause, coalescing, dry-run marks reused |
-| A stale mirror returns dropped content at a site-loss re-seed | Low | Low | The re-seeded job deletes it again; §19.10's close report names it |
+| A stale mirror returns dropped content at a site-loss re-seed | Low | Low | Its drop runs again and deletes it: at once where it had no window, else once re-seeding is off; §19.10's close report says so |
 | A faulty or compromised indexer hides or invents a phone's hits | Low | Medium | Open and omission checks, the collapsed row, alarms naming the indexer (11.14's merge) |
 | A merge bug drops true local matches | Low | Medium | It only collapses, inside the checked span, never the phone's confirmed hits; FS-83 against the oracle |
 | Reader transfer binds the directory at 5,000 members | Medium | Medium | §16.11's polling policy, phones off the follow, heads reproduced from cards; a sharded cards ref if §22.8 binds |
@@ -6168,11 +6484,11 @@ never     a query, which documents match it, or which trigrams documents share: 
 | An erasure's CUT refuses every index push in flight on its ref but CLOSUREs, a mailbox's ingest included, each rebuilt and retried | Certain at each erasure | Low | One CUT a ref per erasure batch; a rebuild re-applies only pending entries; §22.8's index row counts the retries |
 | An erasure whose eraser's device is lost stays pending until another device that may erase it runs: masked and fenced, its derived fields openable to key holders | Low | Medium | Its CUTs' sets and ERASE notes keep it on evs; the member's other devices after 25 h, any eligible device once the eraser is revoked; status and the erasure event show it (11.12's reconcile row) |
 | A ref's pending erasures fill its 16,208 B erasure set (about 600 documents), so a bulk erasure at the floor cuts in batches | Low | Low | Complete erasures leave at the next CUT; below the limit erasures complete in minutes; bodies go at the first ERASE whatever the set holds |
-| A Community holder's disk fails, or an island's device is lost, taking what no export, OS backup, mirror or cache holds (owner decision 816) | Medium | High | The storage screen's plain words and its export; a phone island's OS backup, on by default; a new holder re-seeded from the newest copy and devices' mirrors, caches and retained log (11.13.1's lost holder); a store indexer whose devices mirror its record-class repos; [scheduled backups](DESIGN-DEFER.md#evs-scheduled-local-backups) Later |
+| A Community holder's disk fails, or an island's device is lost, taking what no export, OS backup, mirror or cache holds (owner decision 816) | Medium | High | The storage screen's plain words and its export, once one can be brought back (11.13.1); a phone island's OS backup, on by default; a new holder re-seeded from the newest copy and devices' mirrors, caches and retained log (11.13.1's lost holder); a store indexer whose devices mirror its record-class repos; [scheduled backups](DESIGN-DEFER.md#evs-scheduled-local-backups) Later |
 | Islands diverge: with no store indexer each device sees only its own storage, so a person's devices share no content, paired ones reaching only each other's services and the receiver's mail, and a later designation meets clashes | Certain without a store indexer | Medium | Pairing for reach and mail (11.13.1's pair row; §15.4); the apps offer a store indexer; the bar after a designation; the wizard's per-clash choices and merges by kind; the EvsMoved boundary keeps each history |
 | A pairing's number comparison is skipped, so an island admits a device the person did not mean to pair, which reaches its services under its policy | Low | Medium | Pairing admits for reach alone, never content or its keys; the person confirms the number on both devices; one unpairing revocation ends both directions; a store indexer retires every pairing |
 | A holder's disk fills, at its cap or past its free space | Medium | Medium | The cap and the 1 GiB reserve refuse payload first, keeping room for maintenance, config and erasure; `Storage full on <device>`; queued writes wait in their devices' queues, never evicted |
-| A browser clears the storage that holds its island | Medium | High | The storage screen says so before it happens; export; a store indexer, which no browser can be |
+| A browser clears the storage that holds its island, or somebody clears the site's data, and the keys go with it | Medium | High | The storage screen says so before it happens; an export, once one can be brought back (11.13.1); a store indexer, which no browser can be |
 | A provider or the person's cloud rolls back a store's volume or disk, or loses it after a stop | Low | High | Devices' verified heads and pins refuse a lower head with an alarm, HeadCheck comparing them; write queues deliver again; a provider enclave's grace, countdown and the wizard's move; a cloud VM's stop an outage the storage screen explains; no provider enclave holds a store until its volume qualifies (11.13.1's enclave and cloud rows; owner decision 817) |
 | A holder serves different logs or heads to different devices | Low | High | Devices compare pins as witnesses (§6.4's HeadCheck), a fork shown once two compare; readers' pins refuse any rollback |
 | A merged repo's EvsMoved lets a repo admin vouch for history no destination rule judged | Low | Medium | Only a repo admin in the destination signs it; every later push is judged; `ur evs log` marks the boundary; that admin could write the same content anew anyway |
@@ -6184,10 +6500,10 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 ### 11.22 Phasing
 
-- **v0a** (§23 M2): format 1 with 11.8's objects and protocols (parts, ref modes, the seal lease, batches, receipts, lazy folds with removal markers and their collection, placement); streams, deposits, slots and ERASE, and the owner-bound read-receipt budget, which an `EvsShare` reader needs before it reads (§16.8, D-MCP-18); subscriptions, Redis soft state, the verified head cache and reads of §7.9's `{acl_}e`; head mode; path epochs; the gate and HeadCheck's ref pins (§6.4); usage events, fair share and the write budget, with its classes, accounts and wallet (11.13); GC and hourly evacuation; mirrors and re-seeding; soft deletion; export; format 1's reservations for format 2 (11.6), refused as FORMAT_UNSUPPORTED (EvsPush flags 256 and 512, fields 33 and 34 and the read states `drop_pending` and `dropped` among them; window bits 4 and 5 and a head's index_epoch ignored, owner decision 235), and its reserved names, the `.ur-index/` directory on file-mode refs and the `ur/index` and `ur/lfs` refs, which format-1 clients refuse to write (11.14); the `directory` kind, known from M2 (11.12); the slot rule (11.8's 5h and step 6), which format 2 requires, checked by format 1 from M2 too, since it costs one NVMe HEAD on a rare slot 412 and hardens erasure, though M10 suffices for drops; `ur evs rekey`, re-checkpointing every file of a repo under the current generation (§10.16). Format 1's specification freezes at M2's entry review, after peer review of 11.5-11.8 and RECORD.md, and its bytes at M2's exit (D-PHASE-7), after §22.8's drive-write gate (owner decisions 25, 99, 140).
+- **v0a** (§23 M2): format 1 with 11.8's objects and protocols (parts, ref modes, the seal lease, batches, receipts, lazy folds with removal markers and their collection, placement); streams, deposits, slots and ERASE, and the owner-bound read-receipt budget, which an `EvsShare` reader needs before it reads (§16.8, D-MCP-18); subscriptions, Redis soft state, the verified head cache and reads of §7.9's `{acl_}e`; head mode; path epochs; the gate and HeadCheck's ref pins (§6.4); usage events, fair share and the write budget, with its classes, accounts and wallet (11.13); GC and hourly evacuation; mirrors and re-seeding; soft deletion; export; format 1's reservations for format 2 (11.6), refused as FORMAT_UNSUPPORTED (EvsPush flags 256 and 512, fields 33 and 34 and the read states `drop_pending` and `dropped` among them; window bits 4 and 5 and a head's index_epoch ignored, owner decision 235), and its reserved names, the `.ur-index/` directory on file-mode refs and the `ur/index` and `ur/lfs` refs, which format-1 clients refuse to write (11.14); the `directory` kind, known from M2 (11.12); the slot rule (11.8's 5h and step 6), which format 2 requires, checked by format 1 from M2 too, since it costs one NVMe HEAD on a rare slot 412 and hardens erasure, though M10 suffices for drops; `ur evs rekey`, re-checkpointing every file of a repo under the current generation (§10.16). Format 1's specification freezes at M2's entry, the peer review of 11.5-11.8 and RECORD.md running alongside (owner decision 1196), and its bytes at M2's exit (D-PHASE-7), after §22.8's drive-write gate (owner decisions 25, 99, 140).
 - **v0b** (§23 M2, with v0a; no format change): the local git server, `git-remote-ur`, the identity hook, the proc-receive journal and imports, the desktop sync engine, overlays and conflict branches, which M2's twenty-agent test uses (§3.15).
-- **v1:** retention as expiry, ERASE and BASE (owner decision 246); agent-subkey provenance; the `directory` kind at M6 on format 1's streams (11.12), with 11.9's streams read and moved listing; format 2 at §23's M10 (owner decision 169): versionless files with staging, the purge and its sweep, rules and the repo lock, migration and the git-lfs store with its tip check (11.7, 11.11, 11.13), the search index (11.14) with its erasure cut and erasure sets, each repo's index built at its migration, the directory's versionless cards and its index, the drop-history action behind §19.11's `format2.drop` gate, observe first (D-TEST-18), and remote search, its app-host cases at the later of M10's and M8's exits and its team-indexer cases at the later of M10's and M6's. Cross-network shares are §17.9's IP path at M6 (owner decision 86), for which evs builds nothing.
-- **Community's local stores** (owner decision 816's answer 17, D-PHASE-13): at §23's **M2** (Storage), the local backend and storage service, islands, caps, export and import with `EvsStoreManifest`, whose format 1 and the store layout's freeze with format 1 (D-PHASE-7), `ur storage`, and the migration engine between an island and the hosted store, each way, with its routes, states, clash rules, merges and CLI, beside gates' Community rule and Pro's hosted store as planned, `IndexerSet.store` reserved with §7.9's records; at **M5**, when §9's sockets land, the network store with its designation and §9.6's listeners list, pairing and its retirement at a designation (owner decision 816's answers 19 and 23), the `evs/store` routes, the cache and write queue (11.11), and migrations into or out of a network store; at **M8** (app hosts), the apps' migration bar, wizard, storage settings and sync status; at **M7 and M9**, the deliveries rule with the mail milestones; the store on a cloud indexer or a cloud enclave in the person's own account comes with the cloud setup wizard and the enclave platform at M8 (owner decision 817), and on a provider enclave only once a provider's persistent volume qualifies (11.13.1).
-- **Later:** [compaction](DESIGN-DEFER.md#evs-compaction) and [the reclaim of expired ciphertext](DESIGN-DEFER.md#evs-expired-ciphertext-reclaim) (owner decisions 246, 247); [working-tree sync](DESIGN-DEFER.md#evs-working-tree-sync), a git user updating a working tree with stock git meanwhile, and [derived shares](DESIGN-DEFER.md#evs-derived-shares) (owner decision 250); [Q-EVS-3's prefix rules](DESIGN-DEFER.md#acl-prefix-write-rules) (§8.8; owner decision 586); [full sync on mobile](DESIGN-DEFER.md#evs-mobile-full-sync); [a state commitment](DESIGN-DEFER.md#evs-state-commitment) if measurements show head readers need pre-pin freshness; [directory-resident children](DESIGN-DEFER.md#evs-directory-resident-children) for append-only record directories (the reserved `layout`), if §22.8 shows stream entries' index objects binding; [a tool moving placed repos between clusters](DESIGN-DEFER.md#evs-repo-move-tool) with one commit point (owner decision 145), built to land before the earliest cohort exhaustion §19.9's cohorts row projects; [a per-cluster batcher](DESIGN-DEFER.md#evs-per-cluster-batcher), two evs processes batching each cluster's records near ~5 a batch, if §22.8 shows it saves a set; [a segment placement](DESIGN-DEFER.md#ops-segment-placement) that keeps the receipt check and moves upload load, not only new repos, before any added HDD set, ordered by §19.9's hdd trigger, a tracked item (§23.7) whose design is Q-OPS-11's residual (owner decision 550); [a reverse citation index in `pidx/`](DESIGN-DEFER.md#evs-reverse-citation-index), if §22.8's `drop` row shows scans binding; for the index, [a word complement or semantic layer](DESIGN-DEFER.md#evs-index-semantic-layer) in the same buckets, [Elias-Fano key sets](DESIGN-DEFER.md#evs-index-elias-fano-key-sets), and [per-field postings](DESIGN-DEFER.md#evs-index-per-field-postings) if §22.8 shows field-scoped queries common.
+- **v1:** retention as expiry, ERASE and BASE (owner decision 246); agent-subkey provenance; the `directory` kind at M6 on format 1's streams (11.12), with 11.9's streams read and moved listing; format 2 at §23's M10 (owner decision 169): versionless files with staging, the purge and its sweep, rules and the repo lock, migration and the git-lfs store with its tip check (11.7, 11.11, 11.13), the search index (11.14) with its erasure cut and erasure sets, each repo's index built at its migration, the directory's versionless cards and its index, the drop-history action, deleting from the first day (D-TEST-18), and remote search, its app-host cases at the later of M10's and M8's exits and its team-indexer cases at the later of M10's and M6's. Cross-network shares are §17.9's IP path at M6 (owner decision 86), for which evs builds nothing.
+- **Community's local stores** (owner decision 816's answer 17, D-PHASE-13): at §23's **M2** (Storage), the local backend and storage service, islands, caps, export and import with `EvsStoreManifest`, whose format 1 and the store layout's freeze with format 1 (D-PHASE-7), `ur storage`, and the migration engine between an island and the hosted store, each way, with its routes, states, clash rules, merges and CLI, beside gates' Community rule and the hosted store as planned, which was Pro's and Team's then and is the compute plans' and Team's since CO-125, `IndexerSet.store` reserved with §7.9's records; at **M5**, when §9's sockets land, the network store with its designation and §9.6's listeners list, pairing and its retirement at a designation (owner decision 816's answers 19 and 23), the `evs/store` routes, the cache and write queue (11.11), and migrations into or out of a network store; at **M8** (app hosts), the apps' migration bar, wizard, storage settings and sync status; at **M7 and M9**, the deliveries rule with the mail milestones; the store on a cloud indexer or a cloud enclave in the person's own account comes with the cloud setup wizard and the enclave platform at M8 (owner decision 817), and on a provider enclave only once a provider's persistent volume qualifies (11.13.1).
+- **Later:** [compaction](DESIGN-DEFER.md#evs-compaction) and [the reclaim of expired ciphertext](DESIGN-DEFER.md#evs-expired-ciphertext-reclaim) (owner decisions 246, 247); [working-tree sync](DESIGN-DEFER.md#evs-working-tree-sync), a git user updating a working tree with stock git meanwhile, and [derived shares](DESIGN-DEFER.md#evs-derived-shares) (owner decision 250); [full sync on mobile](DESIGN-DEFER.md#evs-mobile-full-sync); [a state commitment](DESIGN-DEFER.md#evs-state-commitment) if measurements show head readers need pre-pin freshness; [directory-resident children](DESIGN-DEFER.md#evs-directory-resident-children) for append-only record directories (the reserved `layout`), if §22.8 shows stream entries' index objects binding; [a tool moving placed repos between clusters](DESIGN-DEFER.md#evs-repo-move-tool) with one commit point (owner decision 145), built to land before the earliest cohort exhaustion §19.9's cohorts row projects; [a per-cluster batcher](DESIGN-DEFER.md#evs-per-cluster-batcher), two evs processes batching each cluster's records near ~5 a batch, if §22.8 shows it saves a set; [a segment placement](DESIGN-DEFER.md#ops-segment-placement) that keeps the receipt check and moves upload load, not only new repos, before any added HDD set, ordered by §19.9's hdd trigger, a tracked item (§23.7) whose design is Q-OPS-11's residual (owner decision 550); [a reverse citation index in `pidx/`](DESIGN-DEFER.md#evs-reverse-citation-index), if §22.8's `drop` row shows scans binding; for the index, [a word complement or semantic layer](DESIGN-DEFER.md#evs-index-semantic-layer) in the same buckets, [Elias-Fano key sets](DESIGN-DEFER.md#evs-index-elias-fano-key-sets), and [per-field postings](DESIGN-DEFER.md#evs-index-per-field-postings) if §22.8 shows field-scoped queries common.
 - **Deferred:** DESIGN-DEFER.md holds an entry for each Later item, linked above, and for [this section's v1 set](DESIGN-DEFER.md#evs-v1), for [git's sha256 object format](DESIGN-DEFER.md#evs-sha256-object-format) (11.11) and for [the later pass over `slot/`](DESIGN-DEFER.md#evs-slot-orphan-pass) that 11.8's step 6 names (owner decision 587).
-- **Blocking:** §7's token exchange, `rev/`, authorization log and bootstrap, §8's projection, consent rule and access logs, and §10's objects block v0a; counsel's confirmation of owner decision 133's condition precedes holds (M5, §21); X13's clusters passing §22's suite and 11.13's benchmark block production storage.
+- **Blocking:** §7's token exchange, `rev/`, authorization log and bootstrap, §8's projection, consent rule and access logs, and §10's objects block v0a; X13's clusters passing §22's suite and 11.13's benchmark block production storage. Counsel's reading of owner decision 133's condition runs beside holds and blocks nothing (M5, §21; owner decision 1196).

@@ -16,6 +16,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 type testProfileVerifier struct{}
@@ -38,6 +40,12 @@ func TestProfileServesItsOwnKeyAndAudience(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// certs takes a certificate request for a P-384 key alone
+	if request, err := profile.TlsKey.CertificateRequest(profile.Name, nil); err != nil {
+		t.Fatal(err)
+	} else if parsed, err := x509.ParseCertificateRequest(request); err != nil || !sidecar.TlsKeyIsP384(parsed.PublicKey) {
+		t.Fatalf("the request's key isn't P-384: %v", err)
 	}
 	if profile.Name != "mcp.otter.ur.example" || profile.Resource != "https://mcp.otter.ur.example" {
 		t.Fatalf("profile %s, %s", profile.Name, profile.Resource)

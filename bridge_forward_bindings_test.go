@@ -460,9 +460,7 @@ func TestACompileDoesNotPutOffAHeldBindingsRefresh(t *testing.T) {
 	world.mark(forwarder)
 	second := world.pair("second", 2)
 	world.advance(forwarder, refresh/2)
-	if err := forwarder.SetNameZones([]string{"net.zone.example"}); err != nil {
-		t.Fatal(err)
-	}
+	forwarder.SetNameZones(&BridgeNameZones{Zones: []string{"net.zone.example"}})
 	world.settle(forwarder)
 	world.check("a compile between two refreshes", forwarder, 0, 1, first, first)
 	world.advance(forwarder, refresh-refresh/2-time.Millisecond)
@@ -508,9 +506,7 @@ func TestTheForwarderComesToEveryBindingItsCompileWaitsFor(t *testing.T) {
 	compile := func(forwarder *Forwarder) {
 		t.Helper()
 		compileCount += 1
-		if err := forwarder.SetNameZones([]string{fmt.Sprintf("net%d.zone.example", compileCount)}); err != nil {
-			t.Fatal(err)
-		}
+		forwarder.SetNameZones(&BridgeNameZones{Zones: []string{fmt.Sprintf("net%d.zone.example", compileCount)}})
 		world.settle(forwarder)
 	}
 
@@ -631,9 +627,7 @@ func TestACompilesFetchEndsAtTheFirstReadThatDoesNotReachApi(t *testing.T) {
 	world.stateLock.Lock()
 	away, reads = true, map[Id]int{}
 	world.stateLock.Unlock()
-	if err := forwarder.SetNameZones([]string{"net.zone.example"}); err != nil {
-		t.Fatal(err)
-	}
+	forwarder.SetNameZones(&BridgeNameZones{Zones: []string{"net.zone.example"}})
 	world.settle(forwarder)
 	check("a compile with api out of reach", 1, false)
 	setAway(false)
@@ -643,9 +637,7 @@ func TestACompilesFetchEndsAtTheFirstReadThatDoesNotReachApi(t *testing.T) {
 	check("the retry", len(waiting), true)
 
 	setAway(true)
-	if err := forwarder.SetNameZones([]string{"net.ur.example"}); err != nil {
-		t.Fatal(err)
-	}
+	forwarder.SetNameZones(&BridgeNameZones{Zones: []string{"net.ur.example"}})
 	world.settle(forwarder)
 	check("one more compile with api out of reach", 1, false)
 	forwarder.Close()

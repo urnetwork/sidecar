@@ -78,12 +78,15 @@ func TestDaemonStorageDesignateRefusesBeforeSigning(t *testing.T) {
 		}
 	}
 
-	// the tier first: not known, then Pro and Team
+	// where the store is first: not known, then hosted, a compute plan's, which api names pro, and a Team's
 	refusal("tier not known", &DaemonStorageDesignateParams{}, indexerStoreRefusedTierOpen)
 	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
-	refusal("pro", &DaemonStorageDesignateParams{}, indexerStoreRefusedTier)
+	refusal("compute plan", &DaemonStorageDesignateParams{}, indexerStoreRefusedTier)
 	sidecar.setStorageLimits(&QuotaLimits{Tier: "team"})
 	refusal("team", &DaemonStorageDesignateParams{}, indexerStoreRefusedTier)
+	// Pro without a compute plan keeps its own storage, as Community does, so only what comes next refuses
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro", Limits: map[string]int64{storageLimitsHostedKey: 0}})
+	refusal("local pro, no verified state", &DaemonStorageDesignateParams{}, indexerStoreRefusedState)
 	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 	refusal("no verified state", &DaemonStorageDesignateParams{}, indexerStoreRefusedState)
 
@@ -122,6 +125,173 @@ func TestDaemonStorageDesignateRefusesBeforeSigning(t *testing.T) {
 			t.Errorf("origin %v: %v", origin, err)
 		}
 	}
+}
+
+// This device isn't made the network's store while it's paired with a device that has one of its own, nor while api lists
+// another such device that the person wasn't shown: the refusal tells the caller which, and nothing is signed. A device
+// alone is asked nothing more, nor is one of a hosted network.
+func TestDaemonStorageDesignateRefusesBesideOtherStores(t *testing.T) {
+	net := newTestConfigNet(t)
+	paired := net.device("a paired laptop", net.ownerMemberId)
+	live := NewId()
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, net.owner.sidecarId)
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	authority := &storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: net.log.State()}
+	sidecar.InstallAuthority(authority)
+	listeners, failure := &SocketListeners{Listeners: []*SocketListenerInfo{
+		// this device's own, and a device that holds no store of its own
+		{SidecarId: net.owner.sidecarId, AppMode: SocketStoreAppModeIsland, Serving: true},
+		{SidecarId: NewId(), AppMode: SocketStoreAppModeNetwork, Serving: true},
+	}}, error(nil)
+	sidecar.setStorageJoinList(func(ctx context.Context) (*SocketListeners, error) { return listeners, failure })
+	// where the others' files can come along, none of them stands in the way (storage_join_page.go)
+	listeners.Listeners = append(listeners.Listeners, &SocketListenerInfo{SidecarId: live, AppMode: SocketStoreAppModeIsland})
+	if sidecar.StorageMigrations().bringsIslands() {
+		if err := sidecar.DesignateIndexerSidecar(t.Context(), &IndexerDesignation{Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true}, SidecarActConfirmed, nil); errors.Is(err, ErrIndexerStoreRefused) {
+			t.Errorf("a live store whose files can come along: %v", err)
+		}
+	} else {
+		t.Error("this device brings no island along")
+	}
+	listeners.Listeners = listeners.Listeners[:2]
+	installTestStorageNoMerge(t, sidecar)
+	designate := func(shown ...Id) error {
+		return sidecar.DesignateIndexerSidecar(t.Context(), &IndexerDesignation{Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true, BesideIds: shown}, SidecarActConfirmed, nil)
+	}
+	refused := func(when string, reason string, shown []Id, ids ...Id) {
+		t.Helper()
+		var elsewhere *IndexerStoreElsewhereError
+		err := designate(shown...)
+		if !errors.As(err, &elsewhere) || !errors.Is(err, ErrIndexerStoreRefused) || len(elsewhere.Stores) != len(ids) {
+			t.Fatalf("%s: %v", when, err)
+		}
+		for _, id := range ids {
+			if !slices.ContainsFunc(elsewhere.Stores, func(store *StoreElsewhere) bool {
+				return store.SidecarId == id && store.Paired == (id == paired.sidecarId)
+			}) {
+				t.Errorf("%s: a device isn't named", when)
+			}
+			if strings.Contains(err.Error(), id.String()) {
+				t.Errorf("%s: the refusal's text names an id", when)
+			}
+		}
+		if err := sidecar.DesignateStoreIndexer(t.Context(), &DaemonStorageDesignateParams{}, SidecarActConfirmed); !storageRefusalIs(err, reason) {
+			t.Errorf("%s, by storage.designate: %v", when, err)
+		}
+	}
+	allowed := func(when string, shown ...Id) {
+		t.Helper()
+		var elsewhere *IndexerStoreElsewhereError
+		if err := designate(shown...); errors.As(err, &elsewhere) {
+			t.Errorf("%s: %v", when, err)
+		}
+	}
+
+	allowed("a device alone")
+	listeners.Listeners = append(listeners.Listeners, &SocketListenerInfo{SidecarId: live, AppMode: SocketStoreAppModeIsland})
+	// storage.designate asked the person nothing, and says where they are asked
+	refused("a live store", indexerStoreRefusedUnasked, nil, live)
+	refused("a live store, and another that was shown", indexerStoreRefusedUnasked, []Id{NewId()}, live)
+	allowed("a live store that was shown", live)
+	net.admitDevice(net.owner, paired, configCapabilityPaired)
+	authority.setState(net.log.State())
+	refused("a live store and a pair", indexerStoreRefusedPaired, nil, live, paired.sidecarId)
+	refused("a pair that was shown", indexerStoreRefusedPaired, []Id{live, paired.sidecarId}, paired.sidecarId)
+	failure = errors.New("api doesn't answer")
+	listeners = nil
+	refused("a pair alone, with no list", indexerStoreRefusedPaired, nil, paired.sidecarId)
+
+	// the pair ended here, and the other device still listens for it
+	listeners, failure = &SocketListeners{Listeners: []*SocketListenerInfo{{SidecarId: paired.sidecarId, AppMode: SocketStoreAppModeIsland}}}, nil
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(paired, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
+	authority.setState(net.log.State())
+	if stores := sidecar.StoresElsewhere(t.Context()); len(stores) != 1 || stores[0].SidecarId != paired.sidecarId || stores[0].Paired {
+		t.Errorf("a device that is paired no more is listed as %+v", stores)
+	}
+	allowed("a device that is paired no more and was shown", paired.sidecarId)
+
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "team"})
+	if stores := sidecar.StoresElsewhere(t.Context()); len(stores) != 0 {
+		t.Errorf("a hosted network's device asks about %d stores", len(stores))
+	}
+}
+
+// An engine that brings what one store holds into another, in the place of sidecar's own.
+func installTestStorageMerge(t *testing.T, sidecar *Sidecar) {
+	t.Helper()
+	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{
+		Store: newTestMemoryStore(),
+		Client: func(ctx context.Context, ref StorageStoreRef) (*EvsClient, error) {
+			return nil, ErrStorageStoreUnreachable
+		},
+		MergeAccess: func(ctx context.Context, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationMergeAccess, error) {
+			return nil, ErrStorageStoreUnreachable
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	installDaemonStorageMigrateEngine(t, sidecar, engine)
+}
+
+// While nothing brings a device's files into another one's store, a device names no other one the network's store: an app
+// isn't offered it, and storage.designate and the mail setup refuse it before anything is signed, with the reason. Itself
+// it may name. With an engine that brings the files over, all of it goes on as before (owner decision 1473).
+func TestDaemonStorageDesignateNamesNoOtherDevice(t *testing.T) {
+	net := newTestConfigNet(t)
+	other := net.device("the network's NAS", net.ownerMemberId)
+	net.admitDevice(net.owner, other, 0)
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, net.owner.sidecarId)
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	authority := &storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: net.log.State()}
+	sidecar.InstallAuthority(authority)
+	sidecar.setStorageJoinList(func(ctx context.Context) (*SocketListeners, error) { return &SocketListeners{}, nil })
+	installTestStorageNoMerge(t, sidecar)
+	refused := func(when string, params *DaemonStorageDesignateParams, want bool) {
+		t.Helper()
+		if err := sidecar.DesignateStoreIndexer(t.Context(), params, SidecarActConfirmed); storageRefusalIs(err, indexerStoreRefusedElsewhere) != want {
+			t.Errorf("%s: %v", when, err)
+		}
+	}
+	nas := &DaemonStorageDesignateParams{Subject: other.sidecarId.String()}
+	refused("another device", nas, true)
+	refused("this device by its id", &DaemonStorageDesignateParams{Subject: net.owner.sidecarId.String()}, false)
+	refused("this device", &DaemonStorageDesignateParams{}, false)
+	if sidecar.CanSetUpMailStore() {
+		t.Error("the mail setup is offered")
+	}
+	if err := sidecar.DesignateMailStoreReceiver(t.Context(), other.sidecarId, SidecarActConfirmed, nil); !errors.Is(err, ErrMailRemoteRefused) {
+		t.Errorf("the mail setup's act: %v", err)
+	}
+
+	installTestStorageMerge(t, sidecar)
+	refused("another device, whose store takes the files", nas, false)
+	if !sidecar.CanSetUpMailStore() {
+		t.Error("the mail setup isn't offered to the Owner of an island whose files can move")
+	}
+
+	// the one that holds the network's store already may be confirmed by any engine
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(other))
+	authority.setState(net.log.State())
+	installTestStorageNoMerge(t, sidecar)
+	refused("the device that holds the store", nas, false)
+}
+
+// An engine that brings nothing from one store into another, in the place of sidecar's own.
+func installTestStorageNoMerge(t *testing.T, sidecar *Sidecar) {
+	t.Helper()
+	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{
+		Store: newTestMemoryStore(),
+		Client: func(ctx context.Context, ref StorageStoreRef) (*EvsClient, error) {
+			return nil, ErrStorageStoreUnreachable
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	installDaemonStorageMigrateEngine(t, sidecar, engine)
 }
 
 // Whether err is storage.designate's refusal with message.
@@ -231,6 +401,15 @@ func TestDaemonStorageDesignateEnclaveSubjects(t *testing.T) {
 	}
 	if subjectId, err := CheckStoreDesignation(state, net.owner.sidecarId, &IndexerDesignation{EnclaveId: &diskId, Scope: network, Store: true}, net.timeMs); err != nil || subjectId != disk.sidecarId {
 		t.Errorf("a disk: %v, %v", subjectId, err)
+	}
+	// the readers know such a holder, but no device signs a new one: an enclave administers no folder, so it pulls none
+	instance, _, _ := enrolledInstance(t)
+	owner := newTestStorageSidecar(t, instance, net.owner.sidecarId)
+	owner.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	owner.InstallAuthority(&storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: state})
+	if err := owner.DesignateIndexerSidecar(t.Context(), &IndexerDesignation{EnclaveId: &diskId, Scope: network, Store: true}, SidecarActConfirmed, nil); !errors.Is(err, ErrIndexerStoreRefused) ||
+		!strings.HasSuffix(err.Error(), indexerStoreRefusedPulls) {
+		t.Errorf("a disk, signed: %v", err)
 	}
 	if _, err := CheckStoreDesignation(state, net.owner.sidecarId, &IndexerDesignation{SidecarId: agents.sidecarId, Scope: network, Store: true}, net.timeMs); !errors.Is(err, ErrIndexerStoreRefused) ||
 		!strings.HasSuffix(err.Error(), indexerStoreRefusedServes) {

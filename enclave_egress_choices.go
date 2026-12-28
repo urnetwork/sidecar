@@ -33,6 +33,8 @@ type EnclaveEgressObservation struct {
 type EnclaveEgressHost interface {
 	DeviceEgress() *EnclaveEgress
 	ObserveEnclaveEgress(ctx context.Context, target EnclaveLifecycleTarget, choice string) (*EnclaveEgressObservation, error)
+	// What target's running incarnation says of itself now. Never nil: one that doesn't answer has said nothing.
+	AskEnclaveEgress(ctx context.Context, target EnclaveLifecycleTarget) *EnclaveEgressAnswer
 }
 
 // Display facts only. A kind 5 warning and a kind 20 decision cannot be
@@ -70,6 +72,12 @@ type EnclaveEgressChoices struct {
 	egress    *EnclaveEgress
 	host      EnclaveEgressHost
 	installed func() (*EnclaveLauncher, error)
+	// Registers kind 5's lookup where no bridge's filer holds it, again after one that did has gone. Nil in a test.
+	lookup func() func()
+	// Waits for the person's answer to a change's request, Sidecar.awaitApproval outside a test.
+	awaitApproval func(ctx context.Context, approvalId Id, ask func(ctx context.Context, approvalId Id, requestSha256 string) error) error
+	// Takes back the request of a change that nobody waits for any more, nil where the device can't.
+	withdraw func(approvalId Id) error
 }
 
 // Registers the lookups an egress choice's two acts need before device's gate reserves a use of either: kind 20's, and
@@ -84,6 +92,12 @@ func registerEnclaveEgressLookups(device *Sidecar, egress *EnclaveEgress, filer 
 		removeDirect()
 	}
 }
+
+// Why a choice waits for the incarnation's word, and why direct waits for another choice first.
+var (
+	errEnclaveEgressNoReport   = fmt.Errorf("%w: the daemon has no current input report", ErrEnclaveEgressRefused)
+	errEnclaveEgressAfterInput = fmt.Errorf("%w: the enclave took untrusted input while offline. Review an eligible bridge mode with its signed warning before requesting direct separately", ErrEnclaveEgressRefused)
+)
 
 // Nothing is proposed when the device does not have verified host evidence.
 func (self *Sidecar) EnclaveEgressChoices() (*EnclaveEgressChoices, error) {
@@ -123,8 +137,10 @@ func (self *EnclaveEgressReview) destination(facts *EnclaveEgressObservation) er
 // A device or network override takes precedence over the sponsor's tag.
 // Direct may not turn off a required default, nor open an enclave that such
 // an override holds at none. The indexer takes neither auto nor direct, which
-// its daemon never opens. On moving off direct the underlying bridge mode
-// takes effect first, including its none restriction.
+// its daemon never opens. On moving off direct what the settings file then
+// says takes effect first, before the new row is filed, including its none
+// restriction: the review states that mode, so the check after our own write
+// finds the same one.
 func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *EnclaveSettingsFile, facts *EnclaveEgressObservation) error {
 	id := self.Target.EnclaveId
 	spec := enclaveEgressSpecOf(specs, id, self.Target.SidecarId)
@@ -136,7 +152,15 @@ func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *Encla
 		return fmt.Errorf("%w: the network's indexer enclave leaves by an exit of the network alone; choose one, or none", ErrEnclaveEgressRefused)
 	}
 	effective := enclaveEgressStateIn(specs, id, self.Target.SidecarId, file)
-	underlying := enclaveEgressBridgeStateOf(spec, file)
+	underlying := effective
+	if effective.Mode == EnclaveEgressDirect {
+		off := *file
+		off.Egress, off.EgressOffEffectKey = "", ""
+		if self.Mode != EnclaveEgressDirect {
+			off.Egress = string(self.Mode)
+		}
+		underlying = enclaveEgressStateIn(specs, id, self.Target.SidecarId, &off)
+	}
 	self.Current, self.BridgeMode, self.BridgeExit = effective.Mode, underlying.Mode, underlying.Exit
 	if indexer && spec == nil {
 		// its daemon reads no settings file, and stays at none until a row names an exit
@@ -153,37 +177,33 @@ func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *Encla
 	}
 	if self.BridgeMode == EnclaveEgressNone && self.Mode != EnclaveEgressNone {
 		if !facts.InputKnown {
-			return fmt.Errorf("%w: the daemon has no current input report", ErrEnclaveEgressRefused)
+			return errEnclaveEgressNoReport
 		}
 		if facts.TookTainted {
 			if self.Mode == EnclaveEgressDirect {
-				return fmt.Errorf("%w: the enclave took untrusted input while offline. Review an eligible bridge mode with its signed warning before requesting direct separately", ErrEnclaveEgressRefused)
+				return errEnclaveEgressAfterInput
 			}
 			self.TookTainted = true
 			self.Warning = "This enclave received untrusted input while internet access was off. Changing the mode can let it send that data out."
 		}
 	}
 	if self.Mode == EnclaveEgressDirect {
-		self.Warning = "Direct uses the provider's address. The provider can observe connection metadata. This requires a separate signed approval."
+		self.Warning = "Direct reaches the internet from this computer's own address. The provider can observe connection metadata. This requires a separate signed approval."
 	}
 	return nil
 }
 
-// The state an enclave has or returns to without its direct: the spec's, or
-// the file's own word where no spec stands.
-func enclaveEgressBridgeStateOf(spec *BridgeLedgerEgress, file *EnclaveSettingsFile) *EnclaveEgressState {
-	if file != nil && EnclaveEgressMode(file.Egress) == EnclaveEgressDirect {
-		file = nil
-	}
-	return EnclaveEgressStateOf(spec, file)
+// The enclave that a choice is about, as this device's verified state has it.
+type enclaveEgressSubject struct {
+	read   *EnclaveSettingsRead
+	target EnclaveLifecycleTarget
+	actor  *EnclaveLaunchReview
+	state  *ConfigState
 }
 
-// Resolve the actor and guest from signed rows and require the exact running
-// incarnation. A stale or unreachable host is never proof of a clean input.
-func (self *EnclaveEgressChoices) Plan(ctx context.Context, id Id, choice string) (*EnclaveEgressReview, error) {
-	if !enclaveLaunchWord(choice) || id == (Id{}) {
-		return nil, ErrEnclaveEgressRefused
-	}
+// The enclave id, with its newest admitted incarnation. Refused for a member who isn't its sponsor and an incarnation that
+// doesn't stand.
+func (self *EnclaveEgressChoices) subject(ctx context.Context, id Id) (*enclaveEgressSubject, error) {
 	read, err := self.launch.store.Read(ctx, id)
 	if err != nil {
 		return nil, err
@@ -218,6 +238,20 @@ func (self *EnclaveEgressChoices) Plan(ctx context.Context, id Id, choice string
 		admission.Agents && admission.MemberId != actor.MemberId {
 		return nil, ErrSidecarGateDenied
 	}
+	return &enclaveEgressSubject{read: read, target: target, actor: actor, state: state}, nil
+}
+
+// Resolve the actor and guest from signed rows and require the exact running
+// incarnation. A stale or unreachable host is never proof of a clean input.
+func (self *EnclaveEgressChoices) Plan(ctx context.Context, id Id, choice string) (*EnclaveEgressReview, error) {
+	if !enclaveLaunchWord(choice) || id == (Id{}) {
+		return nil, ErrEnclaveEgressRefused
+	}
+	subject, err := self.subject(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	read, file, target, actor, state := subject.read, subject.read.File, subject.target, subject.actor, subject.state
 	pin := state.Pin()
 	facts, err := self.host.ObserveEnclaveEgress(ctx, target, choice)
 	if err != nil {
@@ -298,6 +332,9 @@ func (self *EnclaveEgressChoices) Confirm(ctx context.Context, review EnclaveEgr
 	}
 	if err := self.recheck(ctx, review, nil); err != nil {
 		return err
+	}
+	if self.lookup != nil {
+		self.lookup()
 	}
 	target := review.Target
 	if review.Mode == EnclaveEgressDirect {

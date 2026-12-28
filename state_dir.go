@@ -6,12 +6,15 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 )
 
 // The name of an instance when neither --instance nor UR_INSTANCE gives one (§5.9).
@@ -22,12 +25,45 @@ const sidecarInstanceEnvironmentName = "UR_INSTANCE"
 
 // §5.9's files. These are format values: every build of an instance reads the same tree.
 const (
-	stateJsonPath       = "sidecar.json"
+	stateJsonPath       = "sidecar.json" // beside it workspaces.json (state_workspaces.go)
 	unlockWrapPath      = "unlock.wrap"
 	networkTreeName     = "net"
+	storeTreeName       = "store"
 	keychainWrapName    = "keychain.wrap"
 	keychainRecordsName = "keychain.ur"
+	// the files a phone shares by link, each as it is, so outside net/, whose files are all sealed
+	sharedFilesTreeName = "shared"
 )
+
+// A place under store/ for one store of networkId's own: <network_id> for the first, <network_id>-<sidecar_id> for one that
+// a later device started beside it (SidecarNetworkRecord.StorePlaceId). An erase of the network takes each by its prefix.
+func storePlaceName(networkId Id, placeId Id) string {
+	if placeId == (Id{}) {
+		return networkId.String()
+	}
+	return networkId.String() + "-" + placeId.String()
+}
+
+// Which of names, directories under store/, are networkId's and not at inUse's places.
+func networkStoreNamesOf(names []string, networkId Id, inUse []Id) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		return name != networkId.String() && !strings.HasPrefix(name, networkId.String()+"-") ||
+			slices.ContainsFunc(inUse, func(placeId Id) bool { return name == storePlaceName(networkId, placeId) })
+	})
+}
+
+// What a browser keeps beside the stores of a network, in directories of the network's prefix: the files of an export, and
+// those of a takeout, a directory for each Worker, while they wait for the page. An erase takes them with the stores.
+const (
+	StorageExportRoomSuffix  = "-export"
+	StorageTakeoutRoomSuffix = "-takeout-"
+)
+
+// Whether name is one of those, which holds no store. Every other name of the network's may be one: a place of
+// storePlaceName's, or a move's second store (StorageStoreDirectoryName).
+func isStoreRoomName(name string, networkId Id) bool {
+	return name == networkId.String()+StorageExportRoomSuffix || strings.HasPrefix(name, networkId.String()+StorageTakeoutRoomSuffix)
+}
 
 // Inside net/<network_id>: the scratch directory, files no restart reads, a blob's chunks and a
 // push's parts in flight among them (state_store.go's scratch stores). They are sealed as any file
@@ -66,13 +102,30 @@ func isSidecarInstanceName(name string) bool {
 	return true
 }
 
-// The stable instance name for an app's network, using the same lowercase hex as its existing state directories.
+// The instance name of one person in one network, for an app that signs people in and out: 32 lowercase hex digits. A team
+// is one network of several people, whose keys, mail and sessions are each their own.
+func SidecarInstanceForMember(networkId Id, memberId Id) string {
+	hash := sha256.New()
+	hash.Write([]byte("urnetwork sidecar app instance"))
+	hash.Write(networkId[:])
+	hash.Write(memberId[:])
+	return hex.EncodeToString(hash.Sum(nil)[:len(Id{})])
+}
+
+// The instance name apps used before SidecarInstanceForMember, by the network alone. Such a state directory stays the
+// member's whose sidecar it holds (SidecarStateMember), and none is made anew.
 func SidecarInstanceForNetwork(networkId Id) string {
 	name := hex.EncodeToString(networkId[:])
 	if !isSidecarInstanceName(name) {
 		return ""
 	}
 	return name
+}
+
+// Whether name is one an app makes from ids, as the two functions above do, and not one a person chose.
+func isSidecarAppInstanceName(name string) bool {
+	decoded, err := hex.DecodeString(name)
+	return err == nil && len(decoded) == len(Id{})
 }
 
 // The instance a process runs as: flagValue if a host read --instance, else UR_INSTANCE, else
@@ -91,14 +144,30 @@ func SidecarInstanceName(flagValue string) (string, error) {
 	return name, nil
 }
 
+// Another daemon holds the instance's lock (daemon_lock_unix.go).
+var ErrDaemonRunning = errors.New("a daemon is already running for this instance")
+
 // <state> for instance on this desktop (§5.9). A mobile or page host names its own and never calls
 // this: an app has its StateDir, and the page Worker has no directory.
 func SidecarStateDirectory(instance string) (string, error) {
 	if !isSidecarInstanceName(instance) {
 		return "", errInvalidInstanceName
 	}
-	return sidecarStateDirectoryFor(instance, runtime.GOOS, os.Getenv, os.UserHomeDir)
+	return sidecarStateDirectoryFor(instance, runtime.GOOS, stateEnvironment, os.UserHomeDir)
 }
+
+// os.Getenv, with a Flatpak's name only in its sandbox: a shell that a Flatpak started outside of it may carry the name.
+func stateEnvironment(name string) string {
+	if name == flatpakIdEnvironmentName {
+		if _, err := os.Stat("/.flatpak-info"); err != nil {
+			return ""
+		}
+	}
+	return os.Getenv(name)
+}
+
+// The application's name in a Flatpak's sandbox.
+const flatpakIdEnvironmentName = "FLATPAK_ID"
 
 // The rule itself, so each platform's row is testable anywhere. getEnvironment and getHome are os's.
 func sidecarStateDirectoryFor(instance string, goos string, getEnvironment func(string) string,
@@ -123,6 +192,10 @@ func sidecarStateDirectoryFor(instance string, goos string, getEnvironment func(
 		home, err := getHome()
 		if err != nil {
 			return "", err
+		}
+		// Flatpak before 1.13 names no state folder, and anything else that the sandbox writes below home is gone at its end
+		if id := getEnvironment(flatpakIdEnvironmentName); id != "" && filepath.IsLocal(id) {
+			home = filepath.Join(home, ".var", "app", id)
 		}
 		base = filepath.Join(home, ".local", "state")
 	}

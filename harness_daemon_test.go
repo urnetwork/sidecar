@@ -124,9 +124,13 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		{name: "harness.respond_question", confirm: true},
 		{name: "harness.deadline", confirm: true},
 		{name: "harness.model_switch"},
-		{name: "harness.compact", confirm: true},
 		{name: "harness.close", confirm: true},
+		{name: "harness.stop_asking_away", confirm: true},
 		{name: "harness.console_session", confirm: true},
+		{name: "harness.agents"},
+		{name: "harness.compact", confirm: true},
+		{name: "harness.work.state"},
+		{name: "harness.work.items"},
 		{name: "threads.list"},
 		{name: "threads.watch"},
 		{name: "threads.preview"},
@@ -138,10 +142,24 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		{name: "threads.revoke", confirm: true},
 		{name: "threads.weekly", confirm: true},
 		{name: "threads.ack"},
+		{name: "harness.jobs", confirm: true},
+		{name: "harness.job_stop", confirm: true},
+		{name: "harness.take_back", confirm: true},
+		{name: "kept.list"},
+		{name: "kept.count"},
+		{name: "kept.delete", confirm: true},
+		{name: "kept.push"},
+		{name: "kept.send", confirm: true},
+		{name: "approvals.standing"},
+		{name: "approvals.take_back", confirm: true},
 	}
 	methods := HarnessDaemonMethods()
 	if len(methods) != len(want) {
-		t.Fatalf("got %d methods, want %d", len(methods), len(want))
+		names := []string{}
+		for _, method := range methods {
+			names = append(names, method.Name)
+		}
+		t.Fatalf("got %d methods, want %d: %q", len(methods), len(want), names)
 	}
 	for i, method := range methods {
 		if method.Name != want[i].name || !method.Network || method.Confirm != want[i].confirm {
@@ -152,7 +170,8 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		refusal := ErrComputeComponentUnavailable
 		if want[i].name == HarnessDaemonMethodReviewer {
 			refusal = ErrHarnessReviewPersonOnly
-		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") {
+		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") || strings.HasPrefix(want[i].name, "kept.") || strings.HasPrefix(want[i].name, "approvals.") || slices.Contains([]string{
+			HarnessDaemonMethodAgents, HarnessDaemonMethodWorkState, HarnessDaemonMethodWorkItems}, want[i].name) {
 			refusal = ErrHarnessPersonOnly
 		}
 		if !errors.Is(err, refusal) {
@@ -256,9 +275,7 @@ func TestHarnessDaemonWorkRecoversEmptyGap(t *testing.T) {
 		current.Activity == nil || current.Activity.Busy != AgentStateIdle {
 		t.Fatalf("caught-up read: %+v", current)
 	}
-	if err := agent.SteerAs(t.Context(), HarnessPersonOrigin(), "Look for duplicates."); err != nil {
-		t.Fatal(err)
-	}
+	agent.Steer("Look for duplicates.")
 	live := &HarnessEventsReply{}
 	if err := person.call(method, params, live); err != nil {
 		t.Fatal(err)
@@ -319,7 +336,7 @@ func TestHarnessDaemonWorkCloseRecoversUnobservedTerminal(t *testing.T) {
 	world, agent := newHarnessWorkEventWorld(t, nil)
 	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"Review entries","steps":[
 		{"id":"read","title":"Read entries","state":"done"},{"id":"review","title":"Review entries","state":"todo"}]}`})
-	if world.harness.view.Load() != nil || world.clock.TimerCount() != 0 {
+	if world.harness.view.Load().keepsAll || world.clock.TimerCount() != 0 {
 		t.Fatal("the quiet run already had a view or pending work event")
 	}
 	agentId, runId := agent.Id(), agent.Run().Id()
@@ -544,10 +561,14 @@ func testHarnessDaemonWorkEstimate(t *testing.T, withEvents bool) {
 	interval := 15 * time.Second
 	settings := DefaultHarnessSettings()
 	settings.DaemonViewWait = interval
-	starts := make(chan struct{}, 3)
+	// Every scripted call is held, so each one starts its message once and its wait for the model once, in either order.
+	starts, waits := make(chan struct{}, 3), make(chan struct{}, 3)
 	world, agent := newHarnessWorkEventWorld(t, &HarnessArgs{Settings: settings, Observer: func(_ Id, event *HarnessEvent) {
 		if event.Type == HarnessEventMessageStart && event.Message() != nil && event.Message().Role() == HarnessPiRoleAssistant {
 			starts <- struct{}{}
+		}
+		if wait := event.Wait(); wait != nil && wait.Row == "K-6" && wait.Phase == HarnessWaitPhaseStart {
+			waits <- struct{}{}
 		}
 	}})
 	world.harness.OpenView(agent.Id())
@@ -558,9 +579,11 @@ func testHarnessDaemonWorkEstimate(t *testing.T, withEvents bool) {
 		{"id":"a","title":"A","state":"done"},{"id":"b","title":"B","state":"done"},
 		{"id":"c","title":"C","state":"doing"},{"id":"d","title":"D","state":"todo"}]}`})
 	answer := &harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventEnd}}, release: make(chan struct{})}
-	report.release = make(chan struct{})
+	first.release, report.release = make(chan struct{}), make(chan struct{})
+	finishFirst := sync.OnceFunc(func() { close(first.release) })
 	finishReport := sync.OnceFunc(func() { close(report.release) })
 	finishAnswer := sync.OnceFunc(func() { close(answer.release) })
+	t.Cleanup(finishFirst)
 	t.Cleanup(finishReport)
 	t.Cleanup(finishAnswer)
 	world.router.script(first, report, answer)
@@ -569,20 +592,22 @@ func testHarnessDaemonWorkEstimate(t *testing.T, withEvents bool) {
 	}
 	waitStart := func() {
 		t.Helper()
-		select {
-		case <-starts:
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
+		for _, seen := range []<-chan struct{}{starts, waits} {
+			select {
+			case <-seen:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
 		}
 	}
 	waitStart()
+	finishFirst()
 	waitStart()
 	world.clock.Advance(45 * time.Second)
 	finishReport()
 	waitStart()
-	// The wait-only reply follows the last stamped event from this held call.
-	world.harness.emitLock.Lock()
-	world.harness.emitLock.Unlock()
+	// The held call's last event is one of the two. The wait-only reply follows its stamp.
+	world.harness.stamper.lockAgent(agent.Id())()
 	method := newTestHarnessDaemonMethods(world, nil)[HarnessDaemonMethodEvents]
 	pollsDone := make(chan struct{})
 	defer close(pollsDone)
@@ -1036,6 +1061,7 @@ func TestUrHarnessHarnessAncestorInputTaints(t *testing.T) {
 			caller.call(methods[HarnessDaemonMethodRespondUi], &HarnessRespondUiParams{Agent: agentReply.Agent,
 				Response: &HarnessUiResponse{Id: "x", Cancelled: true}}, nil),
 			caller.call(methods[HarnessDaemonMethodAgent], &HarnessAgentParams{Agent: agentReply.Agent, Model: harnessTestModel}, nil),
+			caller.call(methods[HarnessDaemonMethodAgent], &HarnessAgentParams{Model: harnessTestModel, GitRepositories: []string{"code.example/acme/app"}}, nil),
 		}
 		for i, err := range refused {
 			if !errors.Is(err, ErrHarnessPersonOnly) {

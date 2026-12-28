@@ -2,13 +2,17 @@
 
 *2026-12-24. For the developer who builds the Go toolchain, the wasm runner and the `ur` bridge. Changed the same day for CO-194 (each process gets its own device and sidecar), and for CO-203 and CO-204 (the last questions). The design is entry 4 of [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#4-go-apps-built-and-run-on-every-app-co-187), to become DESIGN-COMPUTE.md §55. No product code has changed. Line numbers are at 8441617e6, on the `sidecar` branch.*
 
+**Part of this release (2026-12-24).** This note was written to wait for the third pass. The same day the owner decided: "include go apps in the release" ([owner decision 1192](DESIGN.md#od-1192)). So the work starts now, and WASM-1 to WASM-18 gate the release.
+
+**The design is folded, and its numbers changed.** It is [DESIGN-COMPUTE.md §58](DESIGN-COMPUTE.md#58-go-apps-built-and-run-on-every-app) now. At the fold CO-187 became CO-193, CO-188 became CO-194, CO-189 became CO-195, CO-190 became CO-196, CO-191 became CO-197, CO-192 became CO-198, CO-193 became CO-199, CO-194 became CO-200, CO-195 became CO-201, and §55 became §58, since the old ones mean other work. The R-WASM, D-WASM, Q-WASM and WASM numbers stayed ([owner decision 1191](DESIGN.md#od-1191)). Below, the note keeps the numbers it was written with. Code cites section 58.
+
 ## In short
 
 A person writes Go in any app, builds it there to one `.wasm` file, and runs that file on any of their devices. **Each time it runs, the app makes it a new device and a new sidecar, joins them to it by a pipe in memory, and closes both when it ends.** The file's own `main()` publishes a name at the TLS edge, and reads and writes EVS, through them. It holds no key and has only the permissions the person gave that file.
 
 | Step | What | Design | Waits for |
 |---|---|---|---|
-| 1 | Prove the toolchain and one bridge call in a web view inside our iOS and Android apps, on real phones | §55.4, §55.14 | the third pass |
+| 1 | Prove the toolchain and one bridge call in a web view inside our iOS and Android apps, on real phones | §55.4, §55.14 | nothing: it starts now |
 | 2 | The bridge on a desktop: the pipe, the two remotes, a real device and sidecar for each process, measured connected. Then `ListenTls`, EVS with `Watch`, permissions, the record | §55.5, §55.6 | step 1's numbers |
 | 3 | `ur go build` and `ur go run`: the driver, modules, the toolchain in every app | §55.3 | step 2 |
 | 4 | Phones and ur.io | §55.4 | step 3 |
@@ -28,13 +32,13 @@ A person writes Go in any app, builds it there to one `.wasm` file, and runs tha
 - None of it goes in the network extension or Android's VPN service.
 - A Go app can follow an EVS folder and is told which files changed (`ur.Watch`, §55.5.1). It is in the first version.
 
-**Also decided (CO-203, CO-204):**
+**Also decided (CO-203, CO-204; CO-209 and CO-210 in the other documents):**
 
 - Modules come from Go's public proxy, through URnetwork, and are then kept in the person's EVS. The library ships prebuilt.
-- **The desktop compiler is inside `ur`,** not a file beside it. `ur` starts itself again with a hidden command for each call.
+- **The desktop compiler is inside `ur`,** not a file beside it. `ur` starts itself again with a hidden command for each call. The desktop apps ship no `ur`, so each has the compiler inside its own package ([owner decision 1352](DESIGN.md#od-1352)).
 - **`Watch` sends an app its own changes too,** marked `ev.Own`. What follows a folder is the process's device, and one device can hold many writers and readers. `ur.SkipOwn` leaves them out.
 - The app remembers where it left off. Its sidecar joins the network at its first need. Running Go apps show under their device.
-- **Apple isn't asked first.** Build it, and App Review sees it in a release. Give the iPhone's part a build switch, so that a refusal doesn't hold up the release.
+- **Apple isn't asked first** ([owner decision 1193](DESIGN.md#od-1193)). Build it, and App Review sees it in a release. Give the iPhone's part a build switch, so that a refusal doesn't hold up the release.
 
 Nothing is open.
 

@@ -1,10 +1,7 @@
 // A generation's deliveries (KEYS-M2-20; §10.5's Rotate, DESIGN-DETAILS 6.2.4): the set a rotation stages before
 // its claim, how it is staged, and the LATE deliveries a holder writes after it.
 //
-//	leaves       a leaf_wrap under KEK_e in the GenRotate only if the rotator is a leaf of its epoch e and tree(e)
-//	             lies within the holders (R5); else a ReaderWrap to each leaf of e among the holders; a rotator that
-//	             is no leaf wraps to every member device among the holders, since it sees no tree
-//	wrapped      config and directory groups: a ReaderWrap to each member device among the holders that tree(e) lacks
+//	devices      a ReaderWrap to each member device among the holders
 //	agents       a ReaderWrap to each agent among the holders, which no live Delegation there covers
 //	delegations  a DelegationWrap to each live Delegation among the holders, at its reader key
 //	forwarding   in the config, a DelegationWrap to each sidecar's live forwarding Delegation among the holders, at
@@ -31,16 +28,12 @@
 // among the holders at its own state and time (R6), to the key gkm serves for it, signed at that state; gkm's 409,
 // a newer generation or a key it no longer serves, refetches both and tries once more. KF2 and KF3's granting
 // device waits none: the holder that signed the recipient's admission, a grant or share in the repo's access log
-// naming it, or the Delegation it names (gkmGrantingSigner). Hints are lossy, so in KeyDelivery mode each sync
+// naming it, or the Delegation it names (gkmGrantingSigner). Hints are lossy, so each sync
 // answers too (answerLateInFlow): a writer, or the signer of a holder's admission in the config and directory
 // groups, writes a LATE delivery to each holder the newest generation's own state did not hold, once a generation,
 // so a holder offline at a hint delivers at its next resync. At a pending hint, gkm's wake after a holder change,
 // the granting device answers at once and every other holder after PendingCommitWait (KeyDeliveryPending), whose
 // PUT then meets the granting device's delivery.
-//
-// A reading: in a data repo a rotator that is no leaf wraps to every member device among the holders, a device
-// waiting for a seat included, since only a leaf sees which devices are seated; each is a key holder, so nothing
-// reaches a non-reader.
 
 package sidecar
 
@@ -52,6 +45,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -89,18 +83,12 @@ type gkmDeliveryTarget struct {
 	bindingAt        uint64
 }
 
-// §10.5's delivery set of a rotation at a state and time: holders is KeyHolders there, roster the rotator's epoch's
-// leaves when it is a leaf and nil otherwise, and leafWrapped whether the GenRotate carries a leaf_wrap for that
-// epoch. ErrGkmKeyMissing when a member's recovery key cannot be read, which refuses the rotation.
-func (self *gkmGroupManager) deliverySet(ctx context.Context, state GkmAuthView, holders GkmHolders, at time.Time, roster []MlsMember, leafWrapped bool) ([]*gkmDeliveryTarget, error) {
+// §10.5's delivery set of a rotation at a state and time: holders is KeyHolders there. ErrGkmKeyMissing when a member's
+// recovery key cannot be read, which refuses the rotation.
+func (self *gkmGroupManager) deliverySet(ctx context.Context, state GkmAuthView, holders GkmHolders, at time.Time) ([]*gkmDeliveryTarget, error) {
 	client := self.client
-	repo := state.Repo(self.repoId)
-	if repo == nil {
+	if state.Repo(self.repoId) == nil {
 		return nil, fmt.Errorf("%w: repo %s", ErrGkmNoRepo, self.repoId)
-	}
-	inTree := map[Id]bool{}
-	for _, member := range roster {
-		inTree[member.SidecarId] = true
 	}
 	readerIds := []Id{}
 	targets := []*gkmDeliveryTarget{}
@@ -118,16 +106,6 @@ func (self *gkmGroupManager) deliverySet(ctx context.Context, state GkmAuthView,
 			}
 			if sidecarId == client.args.SidecarId {
 				continue
-			}
-			if holder.Kind == GkmHolderLeaf && roster != nil {
-				switch {
-				case inTree[sidecarId] && leafWrapped:
-					// the leaf_wrap serves it
-					continue
-				case !inTree[sidecarId] && !gkmGroupLeafRanked(repo):
-					// a data repo's reader with no seat waits keyless (§8.12)
-					continue
-				}
 			}
 			if err := self.auditWrapAllowed(state, sidecarId, at); err != nil {
 				// never ahead of the reader list (gkm_audit.go): it gets this generation by a late delivery
@@ -656,6 +634,11 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 		return 0, err
 	}
 	if late == nil {
+		if late, err = manager.openedLateDeliveryInFlow(ctx); err != nil {
+			return 0, err
+		}
+	}
+	if late == nil {
 		return waits("this device holds no key of the generation that it may hand on")
 	}
 	held := false
@@ -805,10 +788,14 @@ const (
 )
 
 // The deliverer's row of the late delivery: nil, with no error, when this device may not hand the newest generation
-// on: it holds none with its key, or it poisoned it, or it is not standing, is read_only, or is neither a holder nor
-// covered at its state. ErrGkmAuthAhead while its state is below gen/<g>'s pin (R2).
+// on: it holds none with its key, or it poisoned it, or it is of another log than its state (gkm_log.go), or it is not
+// standing, is read_only, or is neither a holder nor covered at its state, or while a fork stops the log behind its
+// state. ErrGkmAuthAhead while its state is below gen/<g>'s pin (R2).
 func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 	client := self.client
+	if client.authForked() {
+		return nil, nil
+	}
 	state, err := client.currentState()
 	if err != nil {
 		return nil, err
@@ -825,6 +812,12 @@ func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 		// nothing this device may hand on
 		return nil, nil
 	}
+	if err := self.checkRecordsLog(state); errors.Is(err, errGkmOtherLog) {
+		// nor a key of another log than the holders are of
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
 	rotate := top.generation.Rotate
 	// R2: signed at or past the claim's pin, or, for a moved repo's ladder generation, whose pin lies in the source
 	// store's log, at or past the form's pin (gkm_rotate.go's movedFloor)
@@ -836,6 +829,9 @@ func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 	}
 	if state.Pin().GetVersion() < floor.GetVersion() {
 		return nil, gkmPinAhead(floor.GetVersion(), "this state is below gen/%d's pin", rotate.GetGeneration())
+	}
+	if errors.Is(gkmPinStanding(state, floor), ErrGkmAuthOffChain) {
+		return nil, nil
 	}
 	at := client.clock.Now()
 	if generationTime := time.UnixMilli(rotate.GetTimeMs()); at.Before(generationTime) {
@@ -852,6 +848,35 @@ func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 		return nil, nil
 	}
 	return &gkmLateDelivery{state: state, pins: pins, top: top, at: at, holders: holders}, nil
+}
+
+// lateDeliveryInFlow once more, where the newest generation is held without its key: this device's own client may have made
+// it a moment before this one saw it (GkmGroupClientArgs.OwnKey), or its delivery came since.
+func (self *gkmGroupManager) openedLateDeliveryInFlow(ctx context.Context) (*gkmLateDelivery, error) {
+	client := self.client
+	state, err := client.currentState()
+	if err != nil {
+		return nil, err
+	}
+	pins, err := client.repoPins(self.repoId)
+	if err != nil {
+		return nil, err
+	}
+	top, err := client.newestHeldGeneration(self.repoId)
+	if err != nil {
+		return nil, err
+	}
+	if top.key != nil || top.poisoned || client.authForked() || self.checkRecordsLog(state) != nil {
+		return nil, nil
+	}
+	if err := self.openHeldGenerationInFlow(ctx, state, pins.groupId, top); err != nil {
+		return nil, err
+	}
+	late, err := self.lateDeliveryInFlow()
+	if errors.Is(err, ErrGkmAuthAhead) {
+		return nil, nil
+	}
+	return late, err
 }
 
 // DeliverLate, with the group's flow held.
@@ -1233,10 +1258,16 @@ func (self *gkmGroupManager) rotationPendingInFlow(state GkmAuthView) (bool, err
 // claim's pin and time where this device retains that state; else, the claim being before its previous base, whether
 // the holder's row stood at the claim's position, a sidecar admitted and live by then and a Delegation filed by then,
 // a forwarding holder's by its live Delegation's row. An error for a claim this state cannot place: ahead of it, or
-// off its chain, which the generation's own checks alarm.
+// off its chain, which the generation's own checks alarm. Never one that this device left out of the claim at a fork
+// (gkm_rotate_fork.go).
 func (self *gkmGroupManager) stagedHoldersInFlow(late *gkmLateDelivery) (func(holder GkmHolder) bool, error) {
 	rotate := late.top.generation.Rotate
-	claimState, err := late.state.At(rotate.GetAuth())
+	return self.stagedHoldersAt(late.state, rotate, rotate.GetAuth())
+}
+
+// stagedHoldersInFlow's answer for the claim of rotate made at auth, by the log alone.
+func (self *gkmGroupManager) claimHoldersAt(state GkmAuthView, rotate *protocol.GenRotate, auth *bridge.AuthPin) (func(holder GkmHolder) bool, error) {
+	claimState, err := state.At(auth)
 	if err == nil {
 		staged, err := KeyHolders(claimState, self.repoId, time.UnixMilli(rotate.GetTimeMs()))
 		if err != nil {
@@ -1256,7 +1287,7 @@ func (self *gkmGroupManager) stagedHoldersInFlow(late *gkmLateDelivery) (func(ho
 	if !errors.Is(err, ErrGkmAuthNotRetained) {
 		return nil, fmt.Errorf("gen/%d's state: %w", rotate.GetGeneration(), err)
 	}
-	return gkmStagedByRows(late.state, rotate.GetAuth().GetVersion()), nil
+	return gkmStagedByRows(state, auth.GetVersion()), nil
 }
 
 // Whether a holder at state is one a claim at claimVersion, a position state no longer retains, staged for, by its row
@@ -1299,8 +1330,13 @@ func gkmLateAnsweredRecordName(repoId Id) string {
 
 // The recipients the keychain records as answered for generation of the repo.
 func (self *GkmGroupClient) lateAnswered(repoId Id, generation uint64) (map[string]bool, error) {
+	return self.recordedRecipients(gkmLateAnsweredRecordName(repoId), generation)
+}
+
+// The recipients that a record in gkmLateAnsweredRecordName's form names for generation, none for another's.
+func (self *GkmGroupClient) recordedRecipients(name string, generation uint64) (map[string]bool, error) {
 	answered := map[string]bool{}
-	encoded, err := self.getRecord(gkmLateAnsweredRecordName(repoId))
+	encoded, err := self.getRecord(name)
 	if errors.Is(err, ErrGkmKeyMissing) {
 		return answered, nil
 	}
@@ -1335,18 +1371,19 @@ func (self *GkmGroupClient) noteLateAnswered(repoId Id, generation uint64, recip
 	for _, recipient := range recipients {
 		answered[recipient] = true
 	}
-	sorted := make([]string, 0, len(answered))
-	for recipient := range answered {
-		sorted = append(sorted, recipient)
-	}
-	slices.Sort(sorted)
+	return self.recordRecipients(gkmLateAnsweredRecordName(repoId), generation, slices.Collect(maps.Keys(answered)))
+}
+
+// Writes a record in gkmLateAnsweredRecordName's form, over the one before it.
+func (self *GkmGroupClient) recordRecipients(name string, generation uint64, recipients []string) error {
+	sorted := slices.Sorted(slices.Values(recipients))
 	encoded := []byte{gkmRecordVersion}
 	encoded = binary.BigEndian.AppendUint64(encoded, generation)
 	for _, recipient := range sorted {
 		encoded = binary.BigEndian.AppendUint16(encoded, uint16(len(recipient)))
 		encoded = append(encoded, recipient...)
 	}
-	return self.args.Secrets.Put(gkmLateAnsweredRecordName(repoId), encoded)
+	return self.args.Secrets.Put(name, encoded)
 }
 
 // Judges the delivery that holds a late delivery's path in groupId, as any member judges one it reads when it

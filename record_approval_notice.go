@@ -243,7 +243,7 @@ type approvalNoticeRequest struct {
 	approved bool
 }
 
-// Says by auth which denials and cancels close the request, as its approvers' lists do (recordAnswerCloses): a log holds
+// Says by auth which denials and cancels close the request, as its approvers' lists do (recordAnswerStops): a log holds
 // whatever its writers file, and one that closes nothing leaves the request its pending notice, which wakes the phones.
 func (self *approvalNoticeRequest) judge(auth RecordAuthView) {
 	defer self.dropCopies()
@@ -256,7 +256,7 @@ func (self *approvalNoticeRequest) judge(auth RecordAuthView) {
 		return
 	}
 	for _, answer := range self.closings {
-		if !recordAnswerCloses(auth, request, answer) {
+		if !recordAnswerStops(auth, request, answer) {
 			continue
 		}
 		if answer.Kind() == RecordKindApprovalCancel {
@@ -321,7 +321,7 @@ func (self *RecordReader) approvalNoticeRequests(logId Id) (map[Id]*approvalNoti
 			stored[approvalId] = entry.Body
 		}
 	}
-	for _, entry := range entries {
+	for _, entry := range log.shownWithLock() {
 		approvalNoticeTakeAnswer(requests, entry)
 	}
 	for approvalId, request := range requests {
@@ -377,7 +377,7 @@ func approvalNoticeTakeAnswer(requests map[Id]*approvalNoticeRequest, entry *Rec
 		request.approved = true
 		return
 	}
-	request.closings = append(request.closings, &RecordReadEntry{Header: entry.Header, Body: bytes.Clone(entry.Body)})
+	request.closings = append(request.closings, &RecordReadEntry{Header: entry.Header, Body: bytes.Clone(entry.Body), Right: entry.Right})
 }
 
 // Whether the rules take file as request's notice (the file header's rules row), and the notice it holds.
@@ -991,8 +991,7 @@ func (self *ApprovalNotices) Check(ctx context.Context, vaultId Id) (*ApprovalNo
 }
 
 // ApprovalNoticeVault over one repo's main ref through its EvsClient: reads verified, writes as one push each, held to
-// the version read by path CAS, versionless once the network admits format 2 (§19.11's format2 gate), else versioned
-// as any format-1 file.
+// the version read by path CAS, versionless.
 type ApprovalNoticeEvsVault struct {
 	repo *EvsRepo
 }
@@ -1068,21 +1067,13 @@ func (self *ApprovalNoticeEvsVault) ListNotices(ctx context.Context, maxCount in
 	return files, nil
 }
 
-// The versioning a notice's write asks for: off where the network admits format 2, else the path's own.
-func (self *ApprovalNoticeEvsVault) versioning() string {
-	if self.repo.Client().Format2Admitted() {
-		return EvsVersioningOff
-	}
-	return EvsVersioningKeepSetting
-}
-
 // One push writing content at path, held to ifVersion.
 func (self *ApprovalNoticeEvsVault) PutNotice(ctx context.Context, path string, ifVersion uint64, content []byte) (uint64, error) {
 	result, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
 		Path:      path,
 		Content:   bytes.NewReader(content),
 		IfVersion: &ifVersion,
-		Options:   &EvsWriteOptions{Versioning: self.versioning()},
+		Options:   &EvsWriteOptions{Versioning: EvsVersioningOff},
 	}}})
 	if err != nil {
 		return 0, approvalNoticeWriteError(err)

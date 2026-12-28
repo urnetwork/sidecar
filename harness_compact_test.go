@@ -263,7 +263,7 @@ func TestHarnessCompactionRecordsALongRun(t *testing.T) {
 		}
 		point := agent.turnPoint()
 		lead := harnessCompactionLeadOf(agent.harness.settings, point.nodes, 1<<20)
-		if _, err := agent.compactByBranch(t.Context(), point.nodes, lead, len(point.nodes), "Every box is blue.", point.leaf, point.system); err != nil {
+		if _, _, err := agent.compactByBranch(t.Context(), point.nodes, lead, len(point.nodes), "Every box is blue.", point.leaf, point.system); err != nil {
 			t.Fatalf("%d messages: %v", count, err)
 		}
 		if held := agent.turnPoint().nodes; len(held) != lead.pinned+1 {

@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-func TestFsKeysHintsAnIdleWriterIsToldPendingAtAnUnchangedEpoch(t *testing.T) {
+func TestFsKeysHintsAnIdleWriterIsToldPendingAtAnUnchangedGeneration(t *testing.T) {
 	FsKeysScheduleIdleWriterHint(t, FsKeysT2(t))
 }
 
-func TestFsKeysHintsARotationWithoutACommitRaisesTheGroupTopic(t *testing.T) {
+func TestFsKeysHintsARotationRaisesTheGroupTopicAtItsGeneration(t *testing.T) {
 	FsKeysScheduleRotationGroupHint(t, FsKeysT2(t))
 }
 
@@ -19,14 +19,6 @@ func TestFsKeysHintsALateAskIsToldWrapPendingAndAnswered(t *testing.T) {
 	FsKeysScheduleLateAsk(t, FsKeysT2(t))
 }
 
-func TestFsKeysHintsLostAcksDeleteNoEpochForThirtyDays(t *testing.T) {
-	FsKeysScheduleLostAcks(t, FsKeysT2(t))
-}
-
-func TestFsKeysHintsPendingRepeatsWhileADroppedLeafStandsAndStopsPastIt(t *testing.T) {
+func TestFsKeysHintsPendingRepeatsWhileADroppedHolderOpensTheNewestGeneration(t *testing.T) {
 	FsKeysScheduleDroppedHolderHint(t, FsKeysT2(t))
-}
-
-func TestFsKeysHintsAWaitingLeafsWantRaisesWrapPending(t *testing.T) {
-	FsKeysScheduleWaitingLeafWant(t, FsKeysT2(t))
 }

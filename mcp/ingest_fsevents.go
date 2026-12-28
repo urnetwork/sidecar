@@ -4,18 +4,21 @@
 // so attribution sees smaller windows, and each is recorded as a file_event entry, source observed (RECORD.md's row
 // 51), its Coverage naming file_events among its sources.
 //
-// A worktree a run's restore point holds is watched through IngestArgs.FileWatch, the daemon's (cli's fsnotify), once
-// however many runs work in it. Each change of a path there runs, for each live run on the worktree whose harness names
-// its tool calls before they run (Claude Code's and Codex's PreToolUse) and that has none in flight, a scan of the
-// run's point then and there. Such a scan's interval holds no edit hook of the run, since none has come since its
-// last scan, so its changes are shell or foreign by §16.7's rows and never edit: only an edit hook's hashes make a
-// change the run's edit. A run with a tool in flight takes no file-event scan, since the change may be that tool's,
-// which its PostToolUse attributes; a Cursor run takes none, since Cursor names no call before it runs and its
-// afterFileEdit comes after the write.
+// A worktree a run's restore point holds is watched through IngestArgs.WorktreeWatch, the daemon's (cli's fsnotify), once
+// however many runs work in it, from the first of them to the end of the last. The watch gathers what changed until the
+// worktree is quiet, and reports it together: for each live run on the worktree whose harness names its tool calls
+// before they run (Claude Code's and Codex's PreToolUse) and that has none in flight, one scan of the run's point then
+// and there. Such a scan's interval holds no edit hook of the run, since none has come since its last scan, so its
+// changes are shell or foreign by §16.7's rows and never edit: only an edit hook's hashes make a change the run's edit.
+// A run with a tool in flight takes no file-event scan, since the change may be that tool's, which its PostToolUse
+// attributes; a Cursor run takes none, since Cursor names no call before it runs and its afterFileEdit comes after the
+// write.
 //
-// A watch the daemon could not keep, past Ingest.FileEventDirectoryCount directories or one whose watcher reports
-// lost events, is a coverage gap, missed_event, on the worktree's runs, which reads their next interval foreign. Off
-// unless Ingest.FileEvents is set and the daemon gives a watch: M6's capture, off by default.
+//	ignored   what git ignores is neither watched nor recorded, as no scan reads it: a build's output, node_modules
+//	unwatched a worktree the daemon can't watch, past Ingest.FileEventDirectoryCount directories or what the computer
+//	          has left for a watch, is captured by its runs' hooks alone, its Coverage naming no file_events
+//	lost      a watch that lost events is a truncation gap on the worktree's runs. It hides no change from the
+//	          attribution: the next scan finds it, in the interval the hooks alone would have given it
 
 package mcp
 
@@ -23,6 +26,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -44,18 +48,42 @@ type IngestFileChange struct {
 	Op   IngestFileOp
 }
 
-// Where a worktree's watch reports: each change, and that it lost some.
+// A worktree to watch, and where its watch reports. Changed and Lost are called one at a time, never once stop returned.
+type IngestWorktreeWatchArgs struct {
+	// The worktree's top level.
+	Root string
+	// Past this many directories the worktree is not watched: Ingest.FileEventDirectoryCount.
+	DirectoryCount int
+	// How the changes gather: Ingest.FileEventQuiet and FileEventInterval.
+	Quiet    time.Duration
+	Interval time.Duration
+	// The directories git ignores at or under directory, "" for the whole worktree, each relative to Root with / between
+	// segments. None of them is watched, nor anything in them.
+	Ignored func(directory string) (map[string]bool, error)
+	// What changed since the last call, one change a path.
+	Changed func(changes []*IngestFileChange)
+	// The watch lost some.
+	Lost func()
+}
+
+// Watches the worktree at args.Root, every directory under it but git's own, those git ignores and other worktrees',
+// until stop. It fails for a worktree it cannot watch whole. The daemon's is cli's, over fsnotify; a test's reports
+// what the test says.
+type IngestWorktreeWatch func(args *IngestWorktreeWatchArgs) (stop func(), err error)
+
+// Where a watch that gathers nothing reports: each change, and that it lost some.
 type IngestFileWatchSink struct {
 	Change func(change *IngestFileChange)
 	Lost   func()
 }
 
-// Watches root, a worktree's top level, and every directory under it but .git, until stop; past directoryCount
-// directories it fails. The daemon's is cli's, over fsnotify; a test's reports what the test says.
+// Watches root and every directory under it but .git, until stop; past directoryCount directories it fails: what a
+// person's own folder is followed with (ingest_links.go), the daemon's cli's, over fsnotify.
 type IngestFileWatch func(root string, directoryCount int, sink *IngestFileWatchSink) (stop func(), err error)
 
 // One worktree's watch and the runs working in it.
 type ingestRootWatch struct {
+	// nil for a worktree that isn't watched
 	stop func()
 	runs []restorePointKey
 }
@@ -66,9 +94,11 @@ type ingestFileEvents struct {
 	rootWatches map[string]*ingestRootWatch
 }
 
-// Starts watching the worktree run's point holds, where file events are on, and joins the run to it.
-func (self *Ingest) watchRunRoot(ctx context.Context, run *ingestRun) {
-	if self.fileWatch == nil || !self.settings.FileEvents || self.restore == nil {
+// Starts watching the worktree run's point holds, where file events are on, and joins the run to it. The run's lock is
+// held.
+func (self *Ingest) watchRunRoot(run *ingestRun) {
+	if self.worktreeWatch == nil || !self.settings.FileEvents || self.restore == nil || !mcpHarnesses[run.state.Harness].holdsPaths ||
+		run.state.EndedMillis != 0 {
 		return
 	}
 	point, ok := self.restore.Point(run.networkId, run.runId)
@@ -97,18 +127,46 @@ func (self *Ingest) watchRunRoot(ctx context.Context, run *ingestRun) {
 	if !started {
 		return
 	}
-	stop, err := self.fileWatch(root, self.settings.FileEventDirectoryCount, &IngestFileWatchSink{
-		Change: func(change *IngestFileChange) { self.fileChanged(context.Background(), root, change) },
-		Lost:   func() { self.fileEventsLost(context.Background(), root) },
+	stop, err := self.worktreeWatch(&IngestWorktreeWatchArgs{
+		Root:           root,
+		DirectoryCount: self.settings.FileEventDirectoryCount,
+		Quiet:          self.settings.FileEventQuiet,
+		Interval:       self.settings.FileEventInterval,
+		Ignored: func(directory string) (map[string]bool, error) {
+			return self.restore.ignoredDirectories(context.Background(), root, directory)
+		},
+		Changed: func(changes []*IngestFileChange) { self.filesChanged(context.Background(), root, changes) },
+		Lost:    func() { self.fileEventsLost(context.Background(), root) },
 	})
 	if err != nil {
-		self.log.Warningf("[ingest]a worktree is not watched: %s", err)
-		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapMissedEvent)
+		// the hooks' scans capture the run, as they do in a worktree with no watch
+		self.log.Infof("[ingest]a worktree is not watched: %s", err)
 		return
 	}
 	self.fileEvents.stateLock.Lock()
 	defer self.fileEvents.stateLock.Unlock()
 	watch.stop = stop
+}
+
+// Takes a run that ended off its worktree's watch, which stops with the last of them. The run's lock is held.
+func (self *Ingest) unwatchRunRoot(run *ingestRun) {
+	key := restorePointKey{networkId: run.networkId, runId: run.runId}
+	self.fileEvents.stateLock.Lock()
+	defer self.fileEvents.stateLock.Unlock()
+	for root, watch := range self.fileEvents.rootWatches {
+		at := slices.Index(watch.runs, key)
+		if at < 0 {
+			continue
+		}
+		watch.runs = slices.Delete(watch.runs, at, at+1)
+		if len(watch.runs) == 0 {
+			delete(self.fileEvents.rootWatches, root)
+			if watch.stop != nil {
+				// it waits for a report under way, which may wait for this run's lock
+				go watch.stop()
+			}
+		}
+	}
 }
 
 // The live runs working in root.
@@ -133,11 +191,12 @@ func (self *Ingest) rootRuns(root string) []*ingestRun {
 	return runs
 }
 
-// One change in root: for each of its runs that names its calls before they run and has none in flight, a scan now,
-// its changes captured as a hook's scan's are, and the file_event entry.
-func (self *Ingest) fileChanged(ctx context.Context, root string, change *IngestFileChange) {
-	if restoreHiddenPath(change.Path) {
-		// the apply's own names
+// What changed in root: for each of its runs that names its calls before they run and has none in flight, a scan now,
+// its changes captured as a hook's scan's are, and a file_event entry for each reported path the scan found changed.
+func (self *Ingest) filesChanged(ctx context.Context, root string, changes []*IngestFileChange) {
+	// the apply's own names are no change of the worktree's
+	changes = slices.DeleteFunc(slices.Clone(changes), func(change *IngestFileChange) bool { return restoreHiddenPath(change.Path) })
+	if len(changes) == 0 {
 		return
 	}
 	for _, run := range self.rootRuns(root) {
@@ -145,12 +204,7 @@ func (self *Ingest) fileChanged(ctx context.Context, root string, change *Ingest
 			run.runLock.Lock()
 			defer run.runLock.Unlock()
 			defer self.saveRunWithLock(run)
-			// a harness that names its calls before they run (holdsPaths), so a file event between its hooks is no
-			// call's of its
-			if !mcpHarnesses[run.state.Harness].holdsPaths || run.state.EndedMillis != 0 {
-				return
-			}
-			if self.restore.ToolInFlight(run.networkId, run.runId) {
+			if run.state.EndedMillis != 0 || self.restore.ToolInFlight(run.networkId, run.runId) {
 				return
 			}
 			redactor, err := self.redactor(run.network)
@@ -165,24 +219,42 @@ func (self *Ingest) fileChanged(ctx context.Context, root string, change *Ingest
 				return
 			}
 			sealedAfters := self.captureScanResultWithLock(ctx, run, redactor, scan)
-			// the path's change row's after: the bytes as sealed, never their own hash (RECORD.md section 5)
-			body := &protocol.FileEventBody{Path: change.Path, Op: uint32(change.Op), Millis: self.clock.Now().UnixMilli(), AfterSha256: sealedAfters[change.Path]}
-			self.appendWithLock(ctx, run, &ingestEntry{
-				kind:           sidecar.RecordKindFileEvent,
-				source:         sidecar.RecordSourceObserved,
-				body:           body,
-				coverageSource: sidecar.RecordCoverageSourceFileEvents,
-			})
+			entryCount := 0
+			for _, change := range changes {
+				// a path the scan found as it was, or git ignores, is no change
+				afterSha256, ok := sealedAfters[change.Path]
+				if !ok {
+					continue
+				}
+				if self.settings.FileEventEntryCount <= entryCount {
+					self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapTruncation)
+					break
+				}
+				entryCount += 1
+				self.appendWithLock(ctx, run, &ingestEntry{
+					kind:   sidecar.RecordKindFileEvent,
+					source: sidecar.RecordSourceObserved,
+					body: &protocol.FileEventBody{
+						// as the change row names it, redacted
+						Path:   self.cardPathWithLock(ctx, run, redactor, change.Path),
+						Op:     uint32(change.Op),
+						Millis: self.clock.Now().UnixMilli(),
+						// the change row's after: the bytes as sealed, never their own hash (RECORD.md section 5)
+						AfterSha256: afterSha256,
+					},
+					coverageSource: sidecar.RecordCoverageSourceFileEvents,
+				})
+			}
 		}()
 		// the scan's change entry moves the run's card (ingest_runcard.go)
 		self.deliverCardDues(ctx, run)
 	}
 }
 
-// A watch lost events: a missed_event gap on each of root's runs, which reads its next interval foreign.
+// A watch lost events: a truncation gap on each of root's runs.
 func (self *Ingest) fileEventsLost(ctx context.Context, root string) {
 	for _, run := range self.rootRuns(root) {
-		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapMissedEvent)
+		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapTruncation)
 	}
 }
 

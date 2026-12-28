@@ -71,7 +71,7 @@ func TestClockAllowsTheListedExceptionTestsAndUnboundPackages(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.write("id.go", "package sidecar\n\nimport \"time\"\n\nfunc planted() int64 {\n\treturn time.Now().UnixMilli()\n}\n")
 	fixture.write("planted_test.go", "package sidecar\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestPlanted(t *testing.T) {\n\ttime.Sleep(time.Millisecond)\n}\n")
-	fixture.write("cli/planted.go", "package main\n\nimport \"time\"\n\nvar plantedStart = time.Now()\n")
+	fixture.write("cli/planted.go", "package cli\n\nimport \"time\"\n\nvar plantedStart = time.Now()\n")
 	fixture.write("sidecartest/planted.go", "package sidecartest\n\nimport \"time\"\n\nvar plantedStart = time.Now()\n")
 	wantFindings(t, fixture.open().wallClockFindings(t))
 }

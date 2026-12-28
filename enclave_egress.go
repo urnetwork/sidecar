@@ -94,6 +94,9 @@ type EnclaveEgressSettings struct {
 	// Where the kernel's settings live, the tun's forwarding among them, which a container's replies through the tun
 	// need (enclave_egress_linux.go).
 	ProcSysPath string
+	// Where the kernel lists its IPv4 routes, whose default one's interfaces forward under direct: the reading thread's own
+	// list. /proc/net is the first thread's, which may be in a container's network just then (enclaveContainerInNetns).
+	RoutesPath string
 }
 
 // The design's values.
@@ -106,6 +109,7 @@ func DefaultEnclaveEgressSettings() *EnclaveEgressSettings {
 		AutoOpenInterval:   2 * time.Second,
 		InputReportTimeout: 15 * time.Second,
 		ProcSysPath:        "/proc/sys",
+		RoutesPath:         "/proc/thread-self/net/route",
 	}
 }
 
@@ -183,14 +187,20 @@ func enclaveEgressOverridden(spec *BridgeLedgerEgress) error {
 
 // The enclave's egress among specs, the ledger's, with file, the sponsor's settings (nil for none): EnclaveEgressStateOf
 // of the spec in force, a direct that the specs bar read as if the file held none, and default egress required where the
-// spec in force or the one before any incarnation's requires it. What the incarnation's daemon applies and the sponsor's
+// spec in force or the one before any incarnation's requires it. A none that the sponsor chose stands before every row but
+// the enclave's own, which its sponsor's own later approval filed. What the incarnation's daemon applies and the sponsor's
 // device shows alike.
 func enclaveEgressStateIn(specs []*BridgeLedgerEgress, enclaveId Id, incarnationId Id, file *EnclaveSettingsFile) *EnclaveEgressState {
+	inForce := enclaveEgressSpecOf(specs, enclaveId, incarnationId)
+	closed := file != nil && EnclaveEgressMode(file.Egress) == EnclaveEgressNone && (inForce == nil || inForce.Subject != EnclaveIdTagAtom(enclaveId))
 	if enclaveEgressDirectBar(specs, enclaveId, incarnationId) != nil {
 		// a bar is a row's, and the mode is the row's then
 		file = nil
 	}
-	state := EnclaveEgressStateOf(enclaveEgressSpecOf(specs, enclaveId, incarnationId), file)
+	state := EnclaveEgressStateOf(inForce, file)
+	if closed {
+		state.Mode, state.Exit = EnclaveEgressNone, ""
+	}
 	if spec := enclaveEgressSpecOf(specs, enclaveId, Id{}); spec != nil && spec.RequireDefaultEgress {
 		state.RequireDefaultEgress = true
 	}
@@ -283,6 +293,7 @@ type EnclaveEgressGate interface {
 type EnclaveEgressFiler interface {
 	SetEgress(ctx context.Context, origin *BridgeFileOrigin, request *BridgeEgressRequest) (*BridgeFiling, error)
 	EgressSpecs(ctx context.Context) ([]*BridgeLedgerEgress, error)
+	EgressExits(ctx context.Context, sidecarId Id) (*BridgeEgressExits, error)
 }
 
 // The sponsor's enclave settings file (*EnclaveSettingsStore).
@@ -417,11 +428,9 @@ func (self *EnclaveEgress) set(ctx context.Context, origin *BridgeFileOrigin, re
 	var narrowed *EnclaveSettingsRead
 	if current.Mode == EnclaveEgressDirect {
 		file := *read.File
-		// the bridge mode alone until the filing stands: closed at once on the way to none, else every subject's default
-		file.Egress, file.EgressOffEffectKey = string(EnclaveEgressAuto), ""
-		if request.Mode == EnclaveEgressNone {
-			file.Egress = string(EnclaveEgressNone)
-		}
+		// what the person chose at once, before its row is filed: closed on the way to none, and to exits that no row names
+		// yet; else every subject's default
+		file.Egress, file.EgressOffEffectKey = string(request.Mode), ""
 		if narrowed, err = self.args.Settings.Write(ctx, read, &file); err != nil {
 			return nil, err
 		}
@@ -504,9 +513,23 @@ func (self *EnclaveEgress) Direct(ctx context.Context, request *EnclaveEgressDir
 	return self.direct(ctx, request, nil)
 }
 
+// Refuses direct for an indexer. Its daemon reads no settings file (EnclaveEgressFollower), so the file would say direct
+// while the enclave stays closed.
+func enclaveEgressDirectRole(role string) error {
+	if role == "indexer" {
+		return fmt.Errorf("%w: an indexer can't use direct", ErrEnclaveEgressRefused)
+	}
+	return nil
+}
+
 // Device-specific policy has priority over a network or enclave tag. Under
 // none, only a verified current review can establish that no warning is due.
 func (self *EnclaveEgress) checkDirect(ctx context.Context, enclaveId Id, deviceId Id, file *EnclaveSettingsFile, reviewed bool) error {
+	if file != nil {
+		if err := enclaveEgressDirectRole(file.Role); err != nil {
+			return err
+		}
+	}
 	specs, err := self.args.Filer.EgressSpecs(ctx)
 	if err != nil {
 		return err
@@ -613,7 +636,21 @@ func (self *enclaveEgressDirectEffect) Run(ctx context.Context, effectKey []byte
 	return nil, fmt.Errorf("%w: the settings moved under every write", ErrSidecarEffectNotDone)
 }
 
-var _ SidecarEndedEffect = (*enclaveEgressDirectEffect)(nil)
+var (
+	_ SidecarEffectStanding = (*enclaveEgressDirectEffect)(nil)
+	_ SidecarEndedEffect    = (*enclaveEgressDirectEffect)(nil)
+)
+
+// See SidecarEffectStanding: the enclave's settings file still turns it direct under this use's key. A move off direct
+// clears both, and another use's direct is that use's.
+func (self *enclaveEgressDirectEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	read, err := self.egress.args.Settings.Read(ctx, self.enclaveId)
+	if err != nil {
+		return false, err
+	}
+	return read.File != nil && EnclaveEgressMode(read.File.Egress) == EnclaveEgressDirect &&
+		read.File.EgressOffEffectKey == hex.EncodeToString(effectKey), nil
+}
 
 // Whether the sponsor has moved the enclave off the direct a use set: asked again after, it is a new act, which takes a
 // kind 20 approval of its own.
@@ -756,11 +793,29 @@ func (self *EnclaveEgressPlan) Stands(state *EnclaveEgressState) bool {
 	if !ok || state == nil || *applied != *state {
 		return false
 	}
-	if installed, err := self.firewall.Installed(); err != nil || installed.Mode != state.Mode {
+	return self.holds(state.Mode)
+}
+
+// Whether the table and the tun hold mode now.
+func (self *EnclaveEgressPlan) holds(mode EnclaveEgressMode) bool {
+	if installed, err := self.firewall.Installed(); err != nil || installed.Mode != mode {
 		return false
 	}
 	modeTun, ok := self.tun.(EnclaveEgressModeTun)
-	return !ok || modeTun.EgressModeStands(state.Mode)
+	return !ok || modeTun.EgressModeStands(mode)
+}
+
+// The state that the table and the tun hold now, read back, false while they are between two or can't be read. It waits
+// for no application that runs. A plan with none in force holds none where both say so.
+func (self *EnclaveEgressPlan) Held() (*EnclaveEgressState, bool) {
+	held, ok := self.Applied()
+	if !ok {
+		held = &EnclaveEgressState{Mode: EnclaveEgressNone}
+	}
+	if !self.holds(held.Mode) {
+		return nil, false
+	}
+	return held, true
 }
 
 // The state in force, a copy, and false before the first application or after a failed one.

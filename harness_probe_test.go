@@ -12,23 +12,21 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A builder whose releases all read the probe, as a sitting turns it on.
+// A builder that holds probes back, and one with the defaults, which signs them.
 func testHarnessProbeBuilder(t *testing.T) (*ComputePolicyBuilder, *ComputePolicyBuilder, *testAttestKeys) {
 	t.Helper()
 	guarded, keys, clock := newTestAttestBuilder(t, false, testAttestNow)
+	guarded.settings.HarnessProbeSignable = false
 	settings := DefaultComputePolicyBuildSettings()
-	settings.HarnessProbeSignable = true
 	return guarded, NewComputePolicyBuilder(&ComputePolicyBuilderArgs{
-		Settings: settings, ReleaseKeys: []ssh.PublicKey{keys.release.PublicKey()}, Clock: clock,
+		Settings: settings, ReleaseKeys: keys.releaseKeys(), Clock: clock,
 	}), keys
 }
 
-// The default builder refuses a probe on a TEE row and on a direct one, at build and at signing, and an opted-in one
+// A builder with HarnessProbeSignable off refuses a probe on a TEE row and on a direct one, at build and at signing, and the default one
 // signs what a device's own verifier then reads.
 func TestPolicyProbeSignsOnceEveryReleaseReadsIt(t *testing.T) {
 	guarded, enabled, keys := testHarnessProbeBuilder(t)
@@ -46,7 +44,7 @@ func TestPolicyProbeSignsOnceEveryReleaseReadsIt(t *testing.T) {
 		}
 		_, err = guarded.CheckSignable(build.Document)
 		testAttestWantBuildRefused(t, "sign", err, errComputePolicyBuildProbe)
-		if _, err := keys.verifier(false).Verify(build.Document, testAttestSign(t, keys.policy, ComputePolicyNamespace, build.Document), testAttestNow); err != nil {
+		if _, err := keys.verifier(false).Verify(build.Document, testAttestSign(t, keys.release, ComputePolicyNamespace, build.Document), testAttestNow); err != nil {
 			t.Fatalf("a device's verifier: %v", err)
 		}
 	}

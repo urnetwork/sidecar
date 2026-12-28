@@ -1,6 +1,7 @@
 """Exercise the design assembler's citation inventory, including its named sources."""
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,7 @@ class TestDecisionCitations(unittest.TestCase):
         result = self.citations(source)
         self.assertEqual(result['uncited'], [])
         self.assertEqual(result['bad'], [])
-        self.assertEqual(set(map(int, result['cited'])), set(range(1, 823)) | set(range(901, 1096)))
+        self.assertEqual(set(map(int, result['cited'])), set(map(int, re.findall(r'^(\d{1,4})\. \*\*', (source / 'owner' / 'DECISIONS.md').read_text(), re.M))))
         self.assertEqual(result['sources']['935'], 'DESIGN-COMPUTE.md')
         self.assertEqual(result['sources']['1024'], 'DESIGN-UI.md')
         self.assertEqual(result['sources']['1093'], 'DESIGN §§11.12, 16.8, 20.4')

@@ -54,10 +54,12 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 		"1 enclave_id bytes", "2 incarnation uint64", "3 bootstrap_sha256 bytes", "4 payload_root_sha256 bytes",
 		"5 keys_sha256 bytes", "6 evidence_sha256 bytes", "7 ssh_keys_sha256 bytes",
 	},
-	"EnclaveEvidenceRequest": {"1 nonce bytes", "2 offline_input bool"},
+	"EnclaveEvidenceRequest": {"1 nonce bytes", "2 offline_input bool", "3 egress bool"},
+	"EnclaveEgressNow":       {"1 mode string", "2 exit string", "3 reason string"},
 	"EnclaveEvidenceResult": {
 		"1 answer EnclaveEvidenceAnswer", "2 bootstrap bytes", "3 mail_receiver_up bool", "4 search_up bool",
 		"5 harness_serving bool", "6 cards_taken_over bool", "7 offline_input EnclaveOfflineInput",
+		"9 mail_receiving bool", "10 egress EnclaveEgressNow",
 	},
 	"EnclaveSettingsRequest":  {"1 sealed_bundle bytes"},
 	"EnclaveSettingsResult":   {"1 sealed_bundle_sha256 bytes"},
@@ -88,6 +90,9 @@ var testEnclaveValues = map[protoreflect.Name][]string{
 	"EnclaveOfflineInput": {"0 ENCLAVE_OFFLINE_INPUT_UNSPECIFIED", "1 ENCLAVE_OFFLINE_INPUT_NONE", "2 ENCLAVE_OFFLINE_INPUT_TAKEN"},
 }
 
+// The one number each message keeps back: took_tainted's, whose word offline_input gives.
+var testEnclaveReservations = map[protoreflect.Name]protoreflect.FieldNumber{"EnclaveEvidenceResult": 8}
+
 // A field as listed: number, name, then its message's or enum's name or its kind, "repeated " first for a list.
 func testEnclaveFieldLine(field protoreflect.FieldDescriptor) string {
 	line := fmt.Sprintf("%d %s ", field.Number(), field.Name())
@@ -104,7 +109,7 @@ func testEnclaveFieldLine(field protoreflect.FieldDescriptor) string {
 }
 
 // The fields and values as listed, each at its number in the order written, nothing else in the file: no oneof, no
-// nested declaration, no reservation, no proto3 optional, every enum's zero its unspecified value, and no attach
+// nested declaration, no reservation but the one listed, no proto3 optional, every enum's zero its unspecified value, and no attach
 // origin, which harness.proto declares once (CONTRACTS C-46), and no record body, which record.proto does (C-26).
 func TestEnclaveProtoDescriptors(t *testing.T) {
 	file := testFile(t, testEnclaveProtoPath)
@@ -127,6 +132,9 @@ func TestEnclaveProtoDescriptors(t *testing.T) {
 			if field.HasPresence() && field.Message() == nil {
 				t.Errorf("%s.%s has explicit presence", message.Name(), field.Name())
 			}
+			if reserved := testEnclaveReservations[message.Name()]; reserved != 0 && previous+1 == reserved {
+				previous = reserved
+			}
 			if field.Number() != previous+1 {
 				t.Errorf("%s.%s is %d, after %d: numbers follow the order written", message.Name(), field.Name(), field.Number(), previous)
 			}
@@ -138,8 +146,16 @@ func TestEnclaveProtoDescriptors(t *testing.T) {
 		if message.Oneofs().Len() != 0 || message.Messages().Len() != 0 || message.Enums().Len() != 0 {
 			t.Errorf("%s holds a oneof or nests a declaration", message.Name())
 		}
-		if message.ReservedRanges().Len() != 0 || message.ReservedNames().Len() != 0 {
-			t.Errorf("%s reserves numbers", message.Name())
+		listedRanges := [][2]protoreflect.FieldNumber{}
+		if number := testEnclaveReservations[message.Name()]; number != 0 {
+			listedRanges = append(listedRanges, [2]protoreflect.FieldNumber{number, number + 1})
+		}
+		reservedRanges := [][2]protoreflect.FieldNumber{}
+		for j := range message.ReservedRanges().Len() {
+			reservedRanges = append(reservedRanges, message.ReservedRanges().Get(j))
+		}
+		if !slices.Equal(reservedRanges, listedRanges) || message.ReservedNames().Len() != 0 {
+			t.Errorf("%s reserves numbers that aren't listed", message.Name())
 		}
 	}
 	for _, name := range []protoreflect.Name{"AttachOrigin", "EnclaveAttachOrigin", "EnclaveRecordBody", "EnclaveEntryBody"} {

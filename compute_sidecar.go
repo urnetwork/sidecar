@@ -79,13 +79,18 @@ func newSidecarComputeRegistration[T any](
 // newSidecarComputeRegistration for construct and close. An empty name, a nil constructor or a name registered twice
 // is a build error, which panics as registerUrCommand does.
 func registerComputeComponent[T any](name string, construct func(sidecar *Sidecar) (*T, error), close func(component *T)) {
+	addComputeRegistration(newSidecarComputeRegistration(name, construct, close), construct != nil)
+}
+
+// What needs no component's type is one function for all of them: Go compiles a generic one again for each type.
+func addComputeRegistration(added *sidecarComputeRegistration, hasConstruct bool) {
 	registered := slices.ContainsFunc(sidecarComputeRegistrations, func(registration *sidecarComputeRegistration) bool {
-		return registration.name == name
+		return registration.name == added.name
 	})
-	if name == "" || construct == nil || registered {
-		panic(fmt.Sprintf("compute component %q registered twice or without a constructor", name))
+	if added.name == "" || !hasConstruct || registered {
+		panic(fmt.Sprintf("compute component %q registered twice or without a constructor", added.name))
 	}
-	sidecarComputeRegistrations = append(sidecarComputeRegistrations, newSidecarComputeRegistration(name, construct, close))
+	sidecarComputeRegistrations = append(sidecarComputeRegistrations, added)
 }
 
 // Compute components' listeners run on the follower's goroutine after the alarms. They must return promptly.
@@ -215,19 +220,29 @@ func (self *sidecarComputeComponents) close() {
 // that names it and says why: never a nil component with a nil error. Every compute surface reads its component
 // through this, and answers its error.
 func sidecarComputeComponent[T any](sidecar *Sidecar, name string) (*T, error) {
-	components, ok := sidecar.compute.Load().(*sidecarComputeComponents)
-	if !ok {
-		return nil, fmt.Errorf("%w: %s: the sidecar has not started", ErrComputeComponentUnavailable, name)
-	}
-	component, err := components.component(name)
+	component, err := sidecar.computeComponent(name)
 	if err != nil {
 		return nil, err
 	}
 	typed, ok := component.(*T)
 	if !ok {
-		return nil, fmt.Errorf("%w: %s is a %T, not a %T", ErrComputeComponentUnavailable, name, component, typed)
+		return nil, computeComponentTypeError(name, component, typed)
 	}
 	return typed, nil
+}
+
+// The component registered under name, ErrComputeComponentUnavailable before the start and for a name with none.
+func (self *Sidecar) computeComponent(name string) (any, error) {
+	components, ok := self.compute.Load().(*sidecarComputeComponents)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s: the sidecar has not started", ErrComputeComponentUnavailable, name)
+	}
+	return components.component(name)
+}
+
+// What a component of another type than its accessor wants is answered with.
+func computeComponentTypeError(name string, component any, wanted any) error {
+	return fmt.Errorf("%w: %s is a %T, not a %T", ErrComputeComponentUnavailable, name, component, wanted)
 }
 
 // Constructs this Sidecar's compute components from start, once, after the components its host added and before the

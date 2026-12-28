@@ -39,8 +39,7 @@
 //     FS-111's team-record cases, FS-83's team case and the app-host cases, whose T4 parts read open besides.
 //
 // DESIGN-DETAILS 16.6's versionless row, with SEARCH-M10-24's mask of an ignored version and SEARCH-M10-12's coverage of
-// an ignored push on its breach, is not here: it is a prefix-rules row, the rules moved to Later (QD-1032; DESIGN-DEFER's
-// client-checked prefix write rules) and TEST-M6-03 is held with them, which left this gate's needs.
+// an ignored push on its breach, is not here: it is a row of the folder rules, which M6 lists (gate_m6.go).
 //
 // Beside the rows, the items: §22.8's rules; every held case written, a builder registered on each tier it runs on,
 // which is fault.Missing at the held gate ending empty; the FI bindings; T3's store clock for the hold, card and FS-111

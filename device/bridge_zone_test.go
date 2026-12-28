@@ -1,6 +1,6 @@
 // Private names (bridge_zone.go): a name of the table owned and answering its address whatever its case or trailing
 // dot, under each zone, while the zone's apex, deeper names, other zones and published names pass; no zone before a
-// state; and a new state's names in force at once through the same LocalZone.
+// state; a new state's names in force at once through the same LocalZone; and the names that wait for a state.
 
 package device_test
 
@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/device"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -115,5 +117,145 @@ func TestBridgeLocalZoneFollowsTheState(t *testing.T) {
 	}
 	if status := bridgeBridge.Status(); status.NameCount != 2 {
 		t.Fatalf("status names %d", status.NameCount)
+	}
+}
+
+// Where the device knows the zones before a state, each name below one waits from the pending posture on, never owned; the
+// state's names then answer at once, one it doesn't name passes through again, a posture held pending has them wait
+// again, and a signed-out one has nothing wait. Other names, and the zone's own, pass all along.
+func TestBridgeLocalZoneWaitsForTheState(t *testing.T) {
+	log := device.NewBridgeLogFixtureForTest(t)
+	log.Base(true)
+	log.Tick()
+	zones := []string{}
+	settings := device.DefaultBridgeSettings()
+	settings.WaitingNameZones = func() ([]string, []string) { return zones, nil }
+	bridgeBridge, err := device.NewBridge(context.Background(), log.EmptyStore(), nil, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bridgeBridge.Close)
+	const client, published, alias = "laptop.acme.ur.example", "blog.acme.ur.example", "laptop.team.ur.example"
+	check := func(when string, want ...string) {
+		t.Helper()
+		zone, ok := bridgeBridge.LocalZone().(connect.WaitingLocalZone)
+		if !ok {
+			t.Fatalf("%s: no zone that can wait", when)
+		}
+		for _, name := range []string{client, published, alias, "Laptop.Acme.UR.example.", "acme.ur.example", "notacme.ur.example", "ur.example", "elsewhere.example"} {
+			addrs, _, owned, waits := zone.AnswerOrWait(name, 1)
+			if waits != slices.Contains(want, name) || waits && (owned || len(addrs) != 0) {
+				t.Errorf("%s: %s answered %v, owned %v, waits %v", when, name, addrs, owned, waits)
+			}
+		}
+	}
+	waiting := []string{client, published, alias, "Laptop.Acme.UR.example."}
+	if err := bridgeBridge.SetPending(log.Pending()); err != nil {
+		t.Fatal(err)
+	}
+	check("pending with no zone known")
+	zones = []string{"acme.ur.example", "Team.ur.example."}
+	check("pending", waiting...)
+
+	state, stateLog := log.State((&sidecartest.BridgeRulesFixture{Block: "100.80.0.0/16"}).Bytes(), true)
+	state.Names = map[string]uint32{"laptop": zoneTestAddress("100.80.1.4")}
+	state.NameZones = []string{"acme.ur.example"}
+	if err := bridgeBridge.SetState(state, stateLog); err != nil {
+		t.Fatal(err)
+	}
+	check("with a state")
+	if _, _, owned := bridgeBridge.LocalZone().Answer(client, 1); !owned {
+		t.Error("the state's name is not owned")
+	}
+	if _, _, owned := bridgeBridge.LocalZone().Answer(published, 1); owned {
+		t.Error("a published name is owned")
+	}
+	if err := bridgeBridge.SetFork(true); err != nil {
+		t.Fatal(err)
+	}
+	check("held pending", waiting...)
+	if err := bridgeBridge.SetFork(false); err != nil {
+		t.Fatal(err)
+	}
+	check("let go")
+}
+
+// A pending bridge under two zones whose network publishes publishedNames, and whether name waits there.
+func testWaitingNames(t *testing.T, publishedNames []string) func(name string) bool {
+	t.Helper()
+	log := device.NewBridgeLogFixtureForTest(t)
+	log.Base(true)
+	settings := device.DefaultBridgeSettings()
+	settings.WaitingNameZones = func() ([]string, []string) {
+		return []string{"acme.ur.example", "team.ur.example"}, publishedNames
+	}
+	bridgeBridge, err := device.NewBridge(context.Background(), log.EmptyStore(), nil, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bridgeBridge.Close)
+	if err := bridgeBridge.SetPending(log.Pending()); err != nil {
+		t.Fatal(err)
+	}
+	return func(name string) bool {
+		t.Helper()
+		zone, ok := bridgeBridge.LocalZone().(connect.WaitingLocalZone)
+		if !ok {
+			t.Fatal("no zone that can wait")
+		}
+		_, _, owned, waits := zone.AnswerOrWait(name, 1)
+		if owned {
+			t.Fatalf("%s is owned with no state", name)
+		}
+		return waits
+	}
+}
+
+// Before the rules a name that the network's zone publishes passes through as it does with them: under the network's
+// zone and its alias, whatever its case, and with what is below it.
+func TestBridgeLocalZonePassesAPublishedNameBeforeTheState(t *testing.T) {
+	waits := testWaitingNames(t, []string{"blog", "Shop."})
+	for _, name := range []string{"blog.acme.ur.example", "blog.team.ur.example", "BLOG.acme.ur.example.", "shop.acme.ur.example", "www.blog.acme.ur.example"} {
+		if waits(name) {
+			t.Errorf("%s waits, and it is published", name)
+		}
+	}
+}
+
+// Every other name below a zone waits, one that only holds or resembles a published label among them.
+func TestBridgeLocalZoneHoldsAnUnpublishedNameBeforeTheState(t *testing.T) {
+	waits := testWaitingNames(t, []string{"blog"})
+	for _, name := range []string{"laptop.acme.ur.example", "laptop.team.ur.example", "blog2.acme.ur.example", "my-blog.acme.ur.example", "blog.laptop.acme.ur.example"} {
+		if !waits(name) {
+			t.Errorf("%s passes through, and it is not published", name)
+		}
+	}
+}
+
+// While it isn't known what the zone publishes, everything below it waits.
+func TestBridgeLocalZoneHoldsEveryNameWhilePublishedOnesAreUnknown(t *testing.T) {
+	waits := testWaitingNames(t, nil)
+	for _, name := range []string{"blog.acme.ur.example", "blog.team.ur.example", "laptop.acme.ur.example", "www.blog.acme.ur.example"} {
+		if !waits(name) {
+			t.Errorf("%s passes through, and it isn't known whether it is published", name)
+		}
+	}
+}
+
+// Zones known before any posture hold nothing back: a device of no network asks as it always did.
+func TestBridgeLocalZoneWaitsForNothingWhileLegacy(t *testing.T) {
+	settings := device.DefaultBridgeSettings()
+	settings.WaitingNameZones = func() ([]string, []string) { return []string{"acme.ur.example"}, nil }
+	bridgeBridge, err := device.NewBridge(context.Background(), device.NewBridgeLogFixtureForTest(t).EmptyStore(), nil, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bridgeBridge.Close)
+	zone, ok := bridgeBridge.LocalZone().(connect.WaitingLocalZone)
+	if !ok {
+		t.Fatal("no zone that can wait")
+	}
+	if _, _, owned, waits := zone.AnswerOrWait("laptop.acme.ur.example", 1); owned || waits {
+		t.Fatalf("owned %v, waits %v", owned, waits)
 	}
 }

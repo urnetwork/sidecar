@@ -63,9 +63,9 @@ func TestMcpReadFloorOnAGatewayHarness(t *testing.T) {
 	env.tools.setReadFloor("", harness, grant, errors.New("unreadable"))
 	wantMcpError(t, read(), McpCodeRefused, "cannot verify")
 	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
-	wantMcpError(t, read(), McpCodeRefused, "turn TEE only off")
+	wantMcpError(t, read(), McpCodeRefused, "turn Not private on")
 	lines := env.server.ReadRefusals(context.Background(), env.networkId)
-	if len(lines) != 1 || !strings.Contains(lines[0], "claude relay") || !strings.Contains(lines[0], "turn TEE only off") || strings.Contains(lines[0], "private result") {
+	if len(lines) != 1 || !strings.Contains(lines[0], "claude relay") || !strings.Contains(lines[0], "turn Not private on") || strings.Contains(lines[0], "private result") {
 		t.Fatalf("missing or unsafe refusal %v", lines)
 	}
 	reused := harness
@@ -208,7 +208,7 @@ func TestMcpReadFloorKeepsMailAndSearchPrivate(t *testing.T) {
 	}
 	process := mail.claude.Process().Identity
 	mail.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, process, sidecar.Id{}, nil)
-	wantMcpError(t, mailRead(), McpCodeRefused, "TEE only is on. Start it with ur claude")
+	wantMcpError(t, mailRead(), McpCodeRefused, "Not private is off. Start it with ur claude")
 	mail.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, process, sidecar.NewId(), nil)
 	if response := mailRead(); response.Error != nil || !bytes.Contains(response.Result, []byte("synthetic mail")) {
 		t.Fatal("the gateway message was unavailable")
@@ -257,7 +257,7 @@ func TestMcpFloorHoldsAnEnclaveCommandsOutput(t *testing.T) {
 	isolated := sidecar.HumanBashParams{Command: "cat notes.md"}
 	for _, args := range []any{isolated, map[string]any{"name": "studio", "command": "cat notes.md"}} {
 		env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
-		wantMcpError(t, env.callTool(conn, version, "enclave_exec", args), McpCodeRefused, "turn TEE only off")
+		wantMcpError(t, env.callTool(conn, version, "enclave_exec", args), McpCodeRefused, "turn Not private on")
 		env.tools.setReadFloor(sidecar.ComputeModelRuleFloor, harness, sidecar.Id{}, nil)
 		wantMcpError(t, env.callTool(conn, version, "enclave_exec", args), McpCodeRefused, "Your team")
 		env.tools.setReadFloor("", harness, sidecar.NewId(), errors.New("unreadable"))
@@ -325,7 +325,7 @@ func TestMcpFloorHoldsAServicesAnswer(t *testing.T) {
 	harness := env.claude.Process().Identity
 	read := map[string]any{"connection": "personal", "method": "GET", "path": "/calendar/v3/users/me/calendarList"}
 	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
-	wantMcpError(t, env.callTool(conn, version, sidecar.ServiceToolCall, read), McpCodeRefused, "turn TEE only off")
+	wantMcpError(t, env.callTool(conn, version, sidecar.ServiceToolCall, read), McpCodeRefused, "turn Not private on")
 	if tools.readCount != 0 || env.network.runs.Tainted(env.runId) {
 		t.Fatalf("a refused read was made %d times", tools.readCount)
 	}
@@ -441,7 +441,7 @@ func TestMcpFloorHoldsEveryReadToolAndResource(t *testing.T) {
 	for _, floor := range []struct {
 		rule sidecar.ComputeModelRule
 		why  string
-	}{{sidecar.ComputeModelRuleTeeOnly, "TEE only is on"}, {sidecar.ComputeModelRuleFloor, "Your team allows models in a TEE or on your device"}} {
+	}{{sidecar.ComputeModelRuleTeeOnly, "Not private is off"}, {sidecar.ComputeModelRuleFloor, "Your team allows models in a TEE or on your device"}} {
 		env.tools.setReadFloor(floor.rule, process, sidecar.Id{}, nil)
 		released := []string{}
 		for _, tool := range catalog.sorted() {

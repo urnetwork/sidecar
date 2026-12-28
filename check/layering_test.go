@@ -56,8 +56,9 @@ func (self *repository) boundFiles(t testing.TB) []*sourceFile {
 	return boundFiles
 }
 
-// §4.4: the root imports only protocol and protocol/bridge of this repository. Internal tests are
-// the package and obey it; connect/CODESTYLE.md:30-37.
+// §4.4: the root imports only protocol, protocol/bridge, protocol/wire and fill of this repository. protocol/wire is what a
+// Go app and its app say to each other (DESIGN-COMPUTE §58.5), and fill the rules of filling a login (§15.8). Internal tests are the package and obey it;
+// connect/CODESTYLE.md:30-37.
 func (self *repository) rootImportFindings(t testing.TB) []string {
 	t.Helper()
 	findings := []string{}
@@ -67,8 +68,61 @@ func (self *repository) rootImportFindings(t testing.TB) []string {
 		}
 		for _, site := range file.imports() {
 			relative, ours := repositoryRelative(site.importPath)
-			if ours && relative != "protocol" && relative != "protocol/bridge" {
+			if ours && !slices.Contains(rootImportPackages, relative) {
 				findings = append(findings, findingf("%s:%d: the root imports %s", self.displayPath(file.path), site.line, site.importPath))
+			}
+		}
+	}
+	return findings
+}
+
+var rootImportPackages = []string{"protocol", "protocol/bridge", goAppWirePackage, fillPackage}
+
+// The package that the bridge of a Go app is written in, at both of its ends. Every Go app carries it, so it imports the
+// standard library alone.
+const goAppWirePackage = "protocol/wire"
+
+// The ur package, which Go apps call sidecar with, and what it imports of this repository.
+const goAppCallerPackage = "ur"
+
+// Holds both ends' shared packages to what a Go app may carry.
+func (self *repository) goAppWireImportFindings(t testing.TB) []string {
+	t.Helper()
+	stdPackages := self.stdPackages(t)
+	findings := []string{}
+	for _, file := range self.boundFiles(t) {
+		isWire := underPath(file.packageName, goAppWirePackage)
+		if !isWire && !underPath(file.packageName, goAppCallerPackage) {
+			continue
+		}
+		for _, site := range file.imports() {
+			relative, ours := repositoryRelative(site.importPath)
+			if !stdPackages[site.importPath] && (isWire || !ours || relative != goAppWirePackage) {
+				findings = append(findings, findingf("%s:%d: %s imports %s, which every Go app would carry", self.displayPath(file.path), site.line, file.packageName, site.importPath))
+			}
+		}
+	}
+	return findings
+}
+
+// The rules of filling a login into another program. Apple's AutoFill extension carries it under a hard bound on its
+// memory, so it imports nothing of this repository, and of others only the two packages that say what a site is.
+const fillPackage = "fill"
+
+var fillImportPackages = []string{"golang.org/x/net/idna", "golang.org/x/net/publicsuffix"}
+
+// Holds fill to what the extension may carry.
+func (self *repository) fillImportFindings(t testing.TB) []string {
+	t.Helper()
+	stdPackages := self.stdPackages(t)
+	findings := []string{}
+	for _, file := range self.boundFiles(t) {
+		if !underPath(file.packageName, fillPackage) {
+			continue
+		}
+		for _, site := range file.imports() {
+			if !stdPackages[site.importPath] && !slices.Contains(fillImportPackages, site.importPath) {
+				findings = append(findings, findingf("%s:%d: %s imports %s, which Apple's AutoFill extension would carry", self.displayPath(file.path), site.line, file.packageName, site.importPath))
 			}
 		}
 	}
@@ -105,13 +159,14 @@ func (self *repository) protocolImportFindings(t testing.TB) []string {
 	return findings
 }
 
-// §4.4's one client that links engines (D-REPO-10, D-CORE-21; storage-service): the daemon's storage service runs a
-// held store's evs and gkm in process, which cli's storage engines file builds, and only it, from these packages alone.
-const cliStorageEnginesFile = "cli/storage_engines.go"
+// §4.4's one client that links engines (D-REPO-10, D-CORE-21; storage-service): a device's storage service runs a held
+// store's evs and gkm in process, on a daemon, a phone or ur.io's page Worker alike, which this package builds, and only
+// it, from these packages alone.
+const storageEnginesPackage = "storageengines"
 
-var cliStorageEnginePackages = []string{"evsservice", "evsservice/dropverify", "gkmservice"}
+var storageEnginePackages = []string{"evsservice", "evsservice/dropverify", "gkmservice"}
 
-// §4.4: no client package imports a <svc>service; only server does, and cli's storage engines file its three.
+// §4.4: no client package imports a <svc>service; only server does, and the storage engines package its three.
 func (self *repository) clientEngineImportFindings(t testing.TB) []string {
 	t.Helper()
 	findings := []string{}
@@ -119,10 +174,10 @@ func (self *repository) clientEngineImportFindings(t testing.TB) []string {
 		if clientRuleExempt(file.packageName) {
 			continue
 		}
-		storageEngines := file.packageName == "cli" && self.displayPath(file.path) == cliStorageEnginesFile
+		storageEngines := file.packageName == storageEnginesPackage
 		for _, site := range file.imports() {
 			relative, ours := repositoryRelative(site.importPath)
-			if ours && isEnginePackage(relative) && !(storageEngines && slices.Contains(cliStorageEnginePackages, relative)) {
+			if ours && isEnginePackage(relative) && !(storageEngines && slices.Contains(storageEnginePackages, relative)) {
 				findings = append(findings, findingf("%s:%d: the client package %s imports %s", self.displayPath(file.path), site.line, file.packageName, site.importPath))
 			}
 		}
@@ -135,8 +190,8 @@ func (self *repository) clientEngineImportFindings(t testing.TB) []string {
 // and sidecartest's fakes reach no release, server's included, so an engine leg answers only for
 // that.
 //
-// A cli leg links the storage engines too, but only where nothing in its closure imports one except cli itself, whose
-// syntax rule above holds the import to its storage engines file, and the storage engines themselves.
+// A cli leg links the storage engines too, but only where nothing in its closure imports one except the storage engines
+// package, whose imports the syntax rule above holds to its three, and the three themselves.
 func (self *repository) legEngineFindings(t testing.TB) []string {
 	t.Helper()
 	findings := []string{}
@@ -153,7 +208,7 @@ func (self *repository) legEngineFindings(t testing.TB) []string {
 			if !ours || !clientRuleExempt(relative) {
 				continue
 			}
-			if leg.class == classCli && cliStorageEngineLinked(relative, importers[listed.ImportPath]) {
+			if leg.class == classCli && storageEngineLinked(relative, importers[listed.ImportPath]) {
 				continue
 			}
 			if leg.class != classEngine || !isEnginePackage(relative) {
@@ -190,6 +245,79 @@ func (self *repository) deviceImportFindings(t testing.TB) []string {
 	return findings
 }
 
+// The package that builds Go apps (DESIGN-COMPUTE §58.3).
+const goAppPackage = "goapp"
+
+// The package that gives it to a Sidecar.
+const goAppBuilderPackage = "goappbuilder"
+
+// The module that goapp reads go.mod files with.
+const goAppModModule = "golang.org/x/mod"
+
+// goapp, which an app may build into a program of its own such as ur.io's build Worker, imports std and x/mod alone.
+func (self *repository) goAppImportFindings(t testing.TB) []string {
+	t.Helper()
+	stdPackages := self.stdPackages(t)
+	findings := []string{}
+	for _, file := range self.boundFiles(t) {
+		if !underPath(file.packageName, goAppPackage) {
+			continue
+		}
+		for _, site := range file.imports() {
+			if !stdPackages[site.importPath] && !underPath(site.importPath, goAppModModule) {
+				findings = append(findings, findingf("%s:%d: goapp imports %s", self.displayPath(file.path), site.line, site.importPath))
+			}
+		}
+	}
+	return findings
+}
+
+// D-WASM-8, R-WASM-6: no network extension links any of what builds Go apps, and neither do ur.io's page Worker and the
+// extension's Worker, which hold keys or are over their size goal (§58.3, §58.4). A leg is told by its tag, so a new leg
+// of either kind is held too.
+func (self *repository) goAppLegFindings(t testing.TB) []string {
+	t.Helper()
+	findings := []string{}
+	for _, leg := range self.legs {
+		if !leg.hasTag(iosExtensionTag) && !leg.hasTag(sidecarHttpTag) && !leg.hasTag(sidecarPageTag) {
+			continue
+		}
+		for _, listed := range self.closure(t, leg) {
+			relative, ours := repositoryRelative(listed.ImportPath)
+			if (ours && (underPath(relative, goAppPackage) || underPath(relative, goAppBuilderPackage))) || underPath(listed.ImportPath, goAppModModule) {
+				findings = append(findings, findingf("%s links %s, which builds Go apps", leg.name, listed.ImportPath))
+			}
+		}
+	}
+	slices.Sort(findings)
+	return findings
+}
+
+// The package that runs Go apps on desktops and cloud computers, and the module it does it with (DESIGN-COMPUTE §58.2).
+const goAppEnginePackage = "goappengine"
+const goAppEngineModule = "github.com/tetratelabs/wazero"
+
+// D-WASM-2, D-WASM-8: a phone, a page and a network extension link nothing of what runs Go apps on a desktop. The first
+// two run them in the browser engine that the device has, and the last runs none.
+func (self *repository) goAppEngineLegFindings(t testing.TB) []string {
+	t.Helper()
+	findings := []string{}
+	for _, leg := range self.legs {
+		phone := leg.goos == "android" || leg.goos == "ios" && !leg.hasTag(gomobileMacosTag)
+		if !phone && leg.goos != "js" && !leg.hasTag(iosExtensionTag) && !leg.hasTag(sidecarHttpTag) && !leg.hasTag(sidecarPageTag) {
+			continue
+		}
+		for _, listed := range self.closure(t, leg) {
+			relative, ours := repositoryRelative(listed.ImportPath)
+			if ours && underPath(relative, goAppEnginePackage) || underPath(listed.ImportPath, goAppEngineModule) {
+				findings = append(findings, findingf("%s links %s, which runs Go apps on desktops alone", leg.name, listed.ImportPath))
+			}
+		}
+	}
+	slices.Sort(findings)
+	return findings
+}
+
 // R-REPO-5: no parent package imports a child, connect/CODESTYLE.md:26. §4.4's one exception is the
 // root over protocol, and protocol over protocol/bridge (owner decision 52), which the rules above
 // bound; the root rule covers the rest of the root.
@@ -223,14 +351,15 @@ func (self *repository) protoHomeFindings(t testing.TB) []string {
 	return findings
 }
 
-// Whether a cli leg links relative only as a storage engine: one of the three, imported by cli and the three alone.
-func cliStorageEngineLinked(relative string, importers []string) bool {
-	if !slices.Contains(cliStorageEnginePackages, relative) || len(importers) == 0 {
+// Whether a cli leg links relative only as a storage engine: one of the three, imported by the storage engines package
+// and the three alone.
+func storageEngineLinked(relative string, importers []string) bool {
+	if !slices.Contains(storageEnginePackages, relative) || len(importers) == 0 {
 		return false
 	}
 	for _, importer := range importers {
 		importerRelative, ours := repositoryRelative(importer)
-		if !ours || (importerRelative != "cli" && !slices.Contains(cliStorageEnginePackages, importerRelative)) {
+		if !ours || (importerRelative != storageEnginesPackage && !slices.Contains(storageEnginePackages, importerRelative)) {
 			return false
 		}
 	}

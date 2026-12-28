@@ -30,6 +30,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -183,17 +184,19 @@ func (self *ComputePriceListSource) PriceList(ctx context.Context) (*model.Compu
 	if err != nil {
 		return nil, fmt.Errorf("compute price list: the shapes did not read: %w", err)
 	}
-	search, err := computeSearchCatalogPrice(answer)
+	// none where the version lists no search
+	searches, err := computeSearchCatalogPrices(answer)
 	if err != nil {
-		search = 0
+		searches = nil
 	}
 	return model.ComputePriceListOf(&model.ComputePriceListArgs{
 		Catalog:        answer,
-		SearchNanoUsd:  search,
+		SearchNanoUsd:  searches,
 		Shapes:         offers,
 		CacheUse:       cacheUse,
 		CommunityBuild: communityBuild,
 		Local:          self.args.Local,
+		Policy:         view.verified,
 		Ledger:         self.settings.ledger(),
 		Settings:       self.sourceSettings.List,
 	})
@@ -236,9 +239,26 @@ func computePriceListStoreOffers(ctx context.Context, registry *ComputeProviderR
 			}
 			continue
 		}
+		if !renewal {
+			reads = computePriceListWithRoom(reads)
+		}
 		offers = append(offers, computePriceListReadOffers(reads, since)...)
 	}
 	return offers, nil
+}
+
+// The reads without the machines whose newest one says that the seller has none left: a create of one is refused, so no
+// list offers it. A renewal reads them, since the machine that runs stays.
+func computePriceListWithRoom(reads []*ComputeProviderPriceRead) []*ComputeProviderPriceRead {
+	newest := map[string]*ComputeProviderPriceRead{}
+	for _, read := range reads {
+		if read != nil && read.Item == ComputeProviderPriceItemShape && (newest[read.ItemId] == nil || newest[read.ItemId].ReadTime.Before(read.ReadTime)) {
+			newest[read.ItemId] = read
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(reads), func(read *ComputeProviderPriceRead) bool {
+		return read != nil && read.Item == ComputeProviderPriceItemShape && newest[read.ItemId].CapacityKnown && newest[read.ItemId].Capacity <= 0
+	})
 }
 
 // One provider's offers from its stored reads: each shape's newest read at or after since, its hourly price turned

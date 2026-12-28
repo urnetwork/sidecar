@@ -1,7 +1,7 @@
 //go:build !sidecar_http
 
 // The team directory's group on the fake gkm (KEYS-M6-01; §22.7's seats row, §10.9's Directory group rows): the
-// unhinted writers' random wait before a rotation, which a covering generation ends, the committers' order, and what
+// unhinted writers' random wait before a rotation, which a covering generation ends, the signers' order, and what
 // waits for nothing.
 
 package sidecar_test
@@ -9,6 +9,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -55,18 +56,18 @@ func (self *gkmFlowWorld) stillWaits(label string, done chan *gkmDirectoryPush) 
 }
 
 // TestUnhintedDirectoryWritersWaitAndOneRotates: §22.7's seats row. x is revoked, and the revocation's signer and
-// the config writers are offline, so no hint reaches anyone. Three writers push and the gate refuses each: b, a
-// leaf, c, a leaf, and d, a wrapped member device, each wait their own random time and stage nothing meanwhile. b's
-// wait ends first: it rotates alone with cause REMOVE, by wraps, since the tree still holds x, and the gate reopens
-// within DirectoryRotateWait of the first refused push. c is told of the rotation on the group's topic: its sync
-// takes the covering generation, which ends its wait, and it adopts it and stages nothing. d's hint is lost: it
-// waits its whole time, then finds the covering generation at gkm and stages nothing either. Nobody committed.
+// the config writers are offline, so no hint reaches anyone. Three writers push and the gate refuses each: b, c and d
+// each wait their own random time and stage nothing meanwhile. b's wait ends first: it rotates alone with cause REMOVE,
+// with a wrap to every other device but x, and the gate reopens within DirectoryRotateWait of the first refused push. c
+// is told of the rotation on the group's topic: its sync takes the covering generation, which ends its wait, and it
+// adopts it and stages nothing. d's hint is lost: it waits its whole time, then finds the covering generation at gkm
+// and stages nothing either.
 func TestUnhintedDirectoryWritersWaitAndOneRotates(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_DIRECTORY)
 	world.grant(true, world.c)
-	wrapped := world.admit("d")
-	world.grant(true, wrapped)
-	d := world.hold(wrapped, world.gen1)
+	fourth := world.admit("d")
+	world.grant(true, fourth)
+	d := world.hold(fourth, world.gen1)
 	world.revoke(world.x)
 	second := world.stateFor()
 	b, c := world.flows[world.b], world.flows[world.c]
@@ -95,8 +96,8 @@ func TestUnhintedDirectoryWritersWaitAndOneRotates(t *testing.T) {
 		t.Fatalf("b seals to generation %d, cause %d", push.key.Generation(), push.key.Cause())
 	}
 	generation2 := world.storedGeneration(second, 2)
-	if generation2.SignerId != world.b.id || generation2.Rotate.GetLeafWrap() != nil {
-		t.Errorf("generation 2 is not b's rotation by wraps over the tree that holds x")
+	if generation2.SignerId != world.b.id {
+		t.Errorf("generation 2 is not b's rotation")
 	}
 	if !sidecar.GkmGatePasses(second, world.repoId, generation2.Rotate.GetAuth(), time.UnixMilli(generation2.Rotate.GetTimeMs()), world.clock.Now()) {
 		t.Errorf("the gate stays closed at b's generation")
@@ -105,13 +106,11 @@ func TestUnhintedDirectoryWritersWaitAndOneRotates(t *testing.T) {
 		t.Errorf("the gate reopened %s after the first refused push", reopened)
 	}
 	recipients := world.deliveryRecipients(2)
-	if _, wrapped := recipients["s:x"]; wrapped {
-		t.Errorf("b's rotation wrapped to the revoked device")
+	want := map[string]sidecar.GkmDeliveryKind{
+		"s:a": sidecar.GkmDeliveryStaged, "s:c": sidecar.GkmDeliveryStaged, "s:d": sidecar.GkmDeliveryStaged, "s:p": sidecar.GkmDeliveryStaged,
 	}
-	for _, label := range []string{"s:a", "s:c", "s:d"} {
-		if _, wrapped := recipients[label]; !wrapped {
-			t.Errorf("b's rotation holds no wrap to %s: %v", label, recipients)
-		}
+	if !maps.Equal(recipients, want) {
+		t.Errorf("the deliveries of b's rotation: %v", recipients)
 	}
 	claims, uploads, wraps := world.store.callCount("ClaimGeneration"), world.store.callCount("UploadWraps"), len(world.store.wrapPaths(world.groupId, 2))
 	if claims != 1 {
@@ -140,44 +139,36 @@ func TestUnhintedDirectoryWritersWaitAndOneRotates(t *testing.T) {
 	if world.store.newestGeneration(world.groupId) != 2 {
 		t.Errorf("gkm holds generation %d", world.store.newestGeneration(world.groupId))
 	}
-	if world.store.callCount("CommitEpoch") != 0 {
-		t.Errorf("an unhinted writer committed from its write")
-	}
 }
 
-// TestTheDirectoryGroupsSignersCommitAtOnce: the committers' order. The device that signed an admission is the
-// granting device and waits nothing before it seats its subject, where any other writer leaf waits PendingCommitDelay
-// plus jitter; the revocation's signer, run by its hint, commits the leaf target's Remove and then rotates, on the
-// clean tree by its leaf_wrap.
-func TestTheDirectoryGroupsSignersCommitAtOnce(t *testing.T) {
+// The signers' order. The device that signed an admission is the granting device and waits nothing before it gives its
+// subject the key, where any other writer waits PendingCommitDelay plus jitter; the revocation's signer, run by its
+// hint, rotates once with cause REMOVE, and the subject of the admission is among its recipients.
+func TestTheDirectoryGroupsSignersActAtOnce(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_DIRECTORY)
 	a, b := world.flows[world.a], world.flows[world.b]
-	joiner := world.admitReader("d", 1)
+	joiner := world.admitReader("d")
 	joiner.row.AdmissionSigners = [][]byte{world.a.id.Bytes()}
 	world.revoke(world.x)
 	second := world.stateFor()
 	settings := sidecar.DefaultGkmSettings()
 
-	if _, granting, err := a.client.Pending(world.ctx, world.repoId); err != nil || !granting || a.client.PendingCommitWait(granting) != 0 {
+	if pending, granting, err := a.client.KeyDeliveryPending(world.ctx, world.repoId); err != nil || !pending || !granting || a.client.PendingCommitWait(granting) != 0 {
 		t.Errorf("the admission's signer does not act at once: %v", err)
 	}
-	if _, granting, err := b.client.Pending(world.ctx, world.repoId); err != nil || granting || b.client.PendingCommitWait(granting) != settings.PendingCommitDelay {
-		t.Errorf("another writer leaf does not wait PendingCommitDelay: %v", err)
+	if pending, granting, err := b.client.KeyDeliveryPending(world.ctx, world.repoId); err != nil || !pending || granting || b.client.PendingCommitWait(granting) != settings.PendingCommitDelay {
+		t.Errorf("another writer does not wait PendingCommitDelay: %v", err)
 	}
 	if err := a.client.RunPending(world.ctx, world.repoId); err != nil {
 		t.Fatalf("the signer's pending run: %v", err)
 	}
-	if world.store.callCount("CommitEpoch") != 1 || world.store.callCount("ClaimGeneration") != 1 {
-		t.Fatalf("%d commits and %d claims for one Remove with its Add", world.store.callCount("CommitEpoch"), world.store.callCount("ClaimGeneration"))
-	}
-	firstCommit, _ := world.store.callSpan("CommitEpoch")
-	firstClaim, _ := world.store.callSpan("ClaimGeneration")
-	if firstClaim < firstCommit {
-		t.Errorf("the rotation was claimed before the Remove was committed")
+	if world.store.callCount("ClaimGeneration") != 1 {
+		t.Fatalf("%d claims for one removal", world.store.callCount("ClaimGeneration"))
 	}
 	generation2 := world.storedGeneration(second, 2)
-	if sidecar.GkmCause(generation2.Rotate.GetCause()) != sidecar.GkmCauseRemove || generation2.Rotate.GetLeafWrap() == nil {
-		t.Errorf("the signer's rotation past its Remove: cause %d, leaf_wrap %v", generation2.Rotate.GetCause(), generation2.Rotate.GetLeafWrap() != nil)
+	recipients := world.deliveryRecipients(2)
+	if sidecar.GkmCause(generation2.Rotate.GetCause()) != sidecar.GkmCauseRemove || recipients["s:d"] != sidecar.GkmDeliveryStaged || recipients["s:x"] != 0 {
+		t.Errorf("the signer's rotation: cause %d, deliveries %v", generation2.Rotate.GetCause(), recipients)
 	}
 }
 

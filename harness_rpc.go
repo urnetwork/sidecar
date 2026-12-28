@@ -91,6 +91,10 @@ const (
 	HarnessRpcLaunchAgent     = "ur_launch_agent"
 	HarnessRpcManageSubscribe = "ur_subscribe"
 	HarnessRpcContinue        = "ur_continue"
+	HarnessRpcTune            = "ur_tune"
+	HarnessRpcStopAsking      = "ur_stop_asking"
+	HarnessRpcNames           = "ur_names"
+	HarnessRpcRunAct          = "ur_run_act"
 	HarnessRpcAnswerQuestion  = "ur_answer_question"
 	HarnessRpcDeadline        = "ur_deadline"
 	HarnessRpcQuestions       = "ur_questions"
@@ -105,6 +109,9 @@ const (
 	harnessRpcParseCommand = "parse"
 )
 
+// How the refusal of a command begins that the receiver has never heard of, as one from before the command says it.
+const harnessRpcUnknownCommand = "Unknown command: "
+
 // The commands each mode takes, beside the hello; in manage, Pi's that name their agent.
 var (
 	harnessRpcSessionCommands = []string{
@@ -117,8 +124,8 @@ var (
 		HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread,
 	}
 	harnessRpcManageCommands = append(slices.Clone(harnessRpcManageAgentCommands),
-		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue,
-		HarnessRpcAnswerQuestion, HarnessRpcModels, HarnessRpcThreadWork)
+		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue, HarnessRpcTune,
+		HarnessRpcStopAsking, HarnessRpcNames, HarnessRpcAnswerQuestion, HarnessRpcModels, HarnessRpcThreadWork, HarnessRpcRunAct)
 )
 
 var (
@@ -240,8 +247,9 @@ func ParseHarnessRpcCommand(line []byte) (*HarnessRpcCommand, json.RawMessage, e
 		return nil, nil, fmt.Errorf("%w: no type", ErrHarnessRpcMalformed)
 	}
 	switch command.Type {
-	case HarnessRpcLaunchAgent, HarnessRpcContinue, HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread, HarnessRpcModels, HarnessRpcThreadWork:
-		// A launch, a continuation or a person's own act cannot inherit Pi's last-value rule for repeated fields.
+	case HarnessRpcLaunchAgent, HarnessRpcContinue, HarnessRpcTune, HarnessRpcStopAsking, HarnessRpcNames, HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread,
+		HarnessRpcModels, HarnessRpcThreadWork, HarnessRpcRunAct:
+		// A launch, a continuation, what a tuning is asked, a public name or a person's own act or word cannot inherit Pi's last-value rule for repeated fields.
 		if _, err := CanonicalJson(line); err != nil {
 			return nil, nil, ErrHarnessRpcMalformed
 		}
@@ -322,6 +330,9 @@ type HarnessRpcHelloArgs struct {
 	Pi      string         `json:"pi"`
 	Mode    HarnessRpcMode `json:"mode"`
 	Harness string         `json:"harness"`
+	// The calling end takes the end of a dialog among a watch's events. A build before this one says nothing of it, and ends
+	// a watch that brings one. Not compared: the other end, of whatever build, reads past what it doesn't know.
+	DialogEnds bool `json:"dialog_ends,omitempty"`
 }
 
 // This build's handshake for mode and harness.
@@ -508,8 +519,10 @@ type HarnessRpcCodec struct {
 	// the session's mode once the handshake passed, empty before
 	mode    HarnessRpcMode
 	harness string
-	ended   error
-	nextId  uint64
+	// what the calling end said it takes (HarnessRpcHelloArgs.DialogEnds)
+	peerTakesDialogEnds bool
+	ended               error
+	nextId              uint64
 }
 
 // A codec for role over link, its line bound settings' RpcLineByteCount.
@@ -535,6 +548,13 @@ func (self *HarnessRpcCodec) Mode() HarnessRpcMode {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.mode
+}
+
+// Whether the calling end takes the end of a dialog among a watch's events, as it said in the handshake.
+func (self *HarnessRpcCodec) takesDialogEnds() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.peerTakesDialogEnds
 }
 
 // Ends the session with err, closing the link; the first error stands.
@@ -700,7 +720,7 @@ func (self *HarnessRpcCodec) AcceptHello(own *HarnessRpcHelloArgs) (*HarnessRpcH
 		return nil, self.end(fmt.Errorf("%w: %w", ErrHarnessRpcHandshake, err))
 	}
 	self.stateLock.Lock()
-	self.mode, self.harness = own.Mode, own.Harness
+	self.mode, self.harness, self.peerTakesDialogEnds = own.Mode, own.Harness, theirs.DialogEnds
 	self.stateLock.Unlock()
 	return theirs, nil
 }
@@ -716,6 +736,9 @@ func (self *HarnessRpcCodec) Hello(own *HarnessRpcHelloArgs) (*HarnessRpcHelloAr
 	command.SetField("pi", own.Pi)
 	command.SetField("mode", own.Mode)
 	command.SetField("harness", own.Harness)
+	if own.DialogEnds {
+		command.SetField("dialog_ends", true)
+	}
 	encoded, err := command.MarshalJSON()
 	if err != nil {
 		return nil, err
@@ -821,14 +844,14 @@ func harnessRpcCommandFault(mode HarnessRpcMode, command *HarnessRpcCommand) str
 			if slices.Contains(harnessRpcManageCommands, command.Type) {
 				return command.Type + " is not a session command"
 			}
-			return "Unknown command: " + command.Type
+			return harnessRpcUnknownCommand + command.Type
 		}
 	case HarnessRpcModeManage:
 		if !slices.Contains(harnessRpcManageCommands, command.Type) {
 			if slices.Contains(harnessRpcSessionCommands, command.Type) {
 				return command.Type + " stays in the session mode"
 			}
-			return "Unknown command: " + command.Type
+			return harnessRpcUnknownCommand + command.Type
 		}
 		if (slices.Contains(harnessRpcManageAgentCommands, command.Type) || command.Type == HarnessRpcUiResponse ||
 			command.Type == HarnessRpcAnswerQuestion) &&

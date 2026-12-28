@@ -79,7 +79,8 @@ func TestFileRemovedVersions(t *testing.T) {
 	}
 }
 
-// OPEN-2. A mention's address that names no ref tells when the main ref lost the file, as one that names it does.
+// OPEN-2. A mention's address that names no ref tells when the main ref lost the file, as one that names it does. Who
+// wrote it last isn't known here, so the card names nobody, and no device's id.
 func TestFileRemovedMentionWithoutARefIsMain(t *testing.T) {
 	writer := newEvsTestWriter(t)
 	for _, content := range [][]byte{[]byte("one\n"), []byte("one\ntwo\n"), nil} {
@@ -103,7 +104,7 @@ func TestFileRemovedMentionWithoutARefIsMain(t *testing.T) {
 			t.Fatalf("the file removed at the ref %q has no card: %v", ref, err)
 		}
 		if card.Path != "ur://acme/app/notes/123.md" || card.Version != last.Version || card.DeletedSeconds != removal.Time.Unix() ||
-			card.ChangedSeconds != last.Time.Unix() || card.Why == "" || card.Preview != "" {
+			card.ChangedSeconds != last.Time.Unix() || card.Why == "" || card.Preview != "" || card.ChangedBy != "" || card.Writer != "" {
 			t.Errorf("the card of the file removed at the ref %q is %+v", ref, card)
 		}
 	}

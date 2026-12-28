@@ -88,13 +88,20 @@ type EnclaveAdminCommandRunner interface {
 	RunAdminCommand(ctx context.Context, command *AdminCommand) ([]byte, error)
 }
 
+// Mints the one auth key of an indexer's incarnation, with the enclave's two tags. The server finds for itself that an Owner
+// or Admin approved that enclave and let that incarnation in, so nothing but its names is sent.
+type EnclaveIndexerKeyMinter interface {
+	MintIndexerKey(ctx context.Context, enclaveId Id, incarnation uint64, lifetime time.Duration) (*AuthKey, error)
+}
+
 // What an admitter runs on.
 type EnclaveAdmitterArgs struct {
 	// The device that verified the evidence: it signs the admission as an act.
 	Sidecar *Sidecar
 	// The newest verified config state; an error admits nothing.
 	State func() (*ConfigState, error)
-	// The admin command runner for the auth key; nil mints none.
+	// The admin command runner for the auth key; nil mints none. One that is an EnclaveIndexerKeyMinter too mints an
+	// indexer's key itself.
 	AdminCommands EnclaveAdminCommandRunner
 	// Nil is DefaultEnclaveSettings.
 	Settings *EnclaveSettings
@@ -358,20 +365,6 @@ func (self *enclaveAuthKeyRequest) lifetime() time.Duration {
 	return time.Duration(self.DurationSeconds) * time.Second
 }
 
-// The own tag of the indexer enclave the key is asked for, false for one with any tags but an indexer's two.
-func (self *enclaveAuthKeyRequest) indexerTagId() (Id, bool) {
-	allTag := EnclaveTagAtom()
-	if len(self.Tags) != 2 || self.Tags[0] != hex.EncodeToString(allTag[:]) {
-		return Id{}, false
-	}
-	data, err := hex.DecodeString(self.Tags[1])
-	if err != nil || hex.EncodeToString(data) != self.Tags[1] {
-		return Id{}, false
-	}
-	tagId, err := IdFromBytes(data)
-	return tagId, err == nil && tagId != (Id{}) && tagId != allTag
-}
-
 // api's answer to POST /network/auth-keys, as model.CreateAuthKeyResult writes it.
 type enclaveAuthKeyResult struct {
 	AuthKey string `json:"auth_key"`
@@ -389,6 +382,14 @@ func (self *EnclaveAdmitter) MintAuthKey(ctx context.Context, bootstrapBytes []b
 	}
 	if self.args.AdminCommands == nil {
 		return nil, fmt.Errorf("%w: no admin command runner", ErrEnclaveAuthKey)
+	}
+	if minter, ok := enclaveIndexerKeyMinterOf(self.args.AdminCommands); ok && place.bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+		authKey, err := minter.MintIndexerKey(ctx, place.enclaveId, place.bootstrap.GetIncarnation(), max(self.settings.AuthKeyDuration, 0))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrEnclaveAuthKey, err)
+		}
+		testHookSecret("enclave_auth_key", []byte(authKey.Bearer()))
+		return authKey, nil
 	}
 	command, err := self.authKeyCommand(place)
 	if err != nil {
@@ -414,6 +415,15 @@ func (self *EnclaveAdmitter) MintAuthKey(ctx context.Context, bootstrapBytes []b
 	}
 	testHookSecret("enclave_auth_key", []byte(authKey.Bearer()))
 	return authKey, nil
+}
+
+// The runner as what mints an indexer's key, or the source that it wraps.
+func enclaveIndexerKeyMinterOf(runner EnclaveAdminCommandRunner) (EnclaveIndexerKeyMinter, bool) {
+	if source, ok := runner.(EnclaveProvisionSource); ok {
+		return enclaveProvisionSourceAs[EnclaveIndexerKeyMinter](source)
+	}
+	minter, ok := runner.(EnclaveIndexerKeyMinter)
+	return minter, ok
 }
 
 // What SealBundle seals.

@@ -104,6 +104,9 @@ var (
 // EVS_HOLDER_OFFLINE, the code of an *EvsHolderOfflineError as a tool, the sdk and the cli name it (§11.20).
 const EvsHolderOfflineCode = "EVS_HOLDER_OFFLINE"
 
+// The holder could not be reached: no listener, or no ACCEPT in time. The link redials on its own.
+var ErrStorageHolderOffline = errors.New("storage holder offline")
+
 // The store's holder is another device and could not be reached: what errors.Is matches an *EvsHolderOfflineError by.
 var ErrEvsHolderOffline = errors.New("evs: the store's holder is offline")
 
@@ -374,14 +377,23 @@ func (self *EvsError) noWindowLocalCapacity() bool {
 	}
 }
 
-// Whether a held store refused for want of room, at its cap or its disk's reserve (§11.13.1's refusal row): the same
-// request lands once its holder has room.
+// The day's limit of what a network's drops upload themselves, which host_quota_keys.go's rules name too: a const here, as
+// that file is on neither the page Worker's leg nor the iPhone extension's.
+const quotaLimitKeyDropUploadBytesPerDay = "evs_drop_upload_bytes_per_day"
+
+// Whether the network's day of a drop's own uploads is used up, which goes on at the next 00:00 UTC and no retry before.
+func (self *EvsError) dropUploadsSpent() bool {
+	return self.Status == http.StatusTooManyRequests && self.Quota.GetLimitKey() == quotaLimitKeyDropUploadBytesPerDay
+}
+
+// Whether a held store refused for want of room, at its cap or its disk's reserve (§11.13.1's refusal row). It holds
+// nothing of what it refused, and the same request lands once its holder has room.
 func (self *EvsError) storeFull() bool {
 	if self.OutcomeUnknown {
 		return false
 	}
 	switch self.Quota.GetLimitKey() {
-	case "store_cap", "store_disk":
+	case QuotaLimitKeyStoreCap, QuotaLimitKeyStoreDisk:
 		return true
 	default:
 		return false
@@ -465,6 +477,10 @@ type evsCall struct {
 // A file write is reading its plan before it sends a push. Each planning
 // request can use the push retry count when the service is unavailable.
 type evsWritePlanningKey struct{}
+
+// The function a caller others wait beside is told by that evs is answering: called at a call's 200 and at each read
+// that brings some of its body.
+type evsCallHeardKey struct{}
 
 // The caller keeps what it could not write and says so, as the person's editor does ("Waits for the store"), so a
 // store that does not serve is its answer: its planning requests go again as often as a read's alone.
@@ -617,6 +633,8 @@ type evsHttp struct {
 	forgetServiceToken EvsForgetServiceTokenFunction
 	settings           *EvsSettings
 	clock              Clock
+	// EvsClientArgs.RepoEnded, nil for none
+	repoEnded func(repoId Id)
 	// the store handle's endpoint where one was set (SetStoreEndpoint), which replaces the four fields above whole;
 	// nil sends as the fields say, as every hosted client did before the handle
 	endpoint atomic.Pointer[evsHttpEndpoint]
@@ -624,6 +642,10 @@ type evsHttp struct {
 	stateLock sync.Mutex
 	// closed and dropped at each setEndpoint, made at the first endpointUntilSwapped; nil while nothing waits
 	swapped chan struct{}
+	// the requests under way that may write, by the caller's role, and what is closed once there is none: nil while
+	// nothing waits
+	writeCount  int
+	writesEnded chan struct{}
 	// the requests go through a browser's fetch, which answers one error for every loss (answerLost)
 	fetches bool
 	// whether that browser says its device has no network, where no read is asked for again
@@ -640,6 +662,8 @@ type evsHttpEndpoint struct {
 	peerAuthenticated bool
 	// The selection that sent the attempt receives any typed move refusal.
 	observeStoreMove func(error)
+	// The repos of this store that are with the hosted store by now, nil for a store that none leaves.
+	repoRoute storageRepoRoute
 	// The same of a repo that stands stopped for a move.
 	observeStoreStop func(repoId Id)
 	// nil but for the hosted store of a device that followed a move there
@@ -697,22 +721,29 @@ type storageFollowingTransport interface {
 
 // Swaps the endpoint every later attempt takes. A hosted endpoint sends exactly as the fields do.
 func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
+	inUse := evsHttpEndpointOf(endpoint)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	// under the lock with the close below, so endpointUntilSwapped never pairs the new endpoint with the old channel
+	self.endpoint.Store(inUse)
+	if self.swapped != nil {
+		close(self.swapped)
+		self.swapped = nil
+	}
+}
+
+// A store's endpoint as the client calls it. One whose peer isn't proved by its address goes through the sidecar api's
+// checks.
+func evsHttpEndpointOf(endpoint StorageEndpoint) *evsHttpEndpoint {
 	transport := endpoint.Transport
 	following, _ := transport.(storageFollowingTransport)
 	if !endpoint.PeerAuthenticated {
 		transport = wrapSidecarApiTransport(transport)
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	// under the lock with the close below, so endpointUntilSwapped never pairs the new endpoint with the old channel
-	self.endpoint.Store(&evsHttpEndpoint{
+	return &evsHttpEndpoint{
 		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
-		peerAuthenticated: endpoint.PeerAuthenticated, observeStoreMove: endpoint.observeStoreMove,
+		peerAuthenticated: endpoint.PeerAuthenticated, observeStoreMove: endpoint.observeStoreMove, repoRoute: endpoint.repoRoute,
 		observeStoreStop: endpoint.observeStoreStop, following: following,
-	})
-	if self.swapped != nil {
-		close(self.swapped)
-		self.swapped = nil
 	}
 }
 
@@ -734,6 +765,36 @@ func (self *evsHttp) endpointUntilSwapped() (*evsHttpEndpoint, <-chan struct{}) 
 	return self.currentEndpoint(), self.swapped
 }
 
+// Counts a request that may write from before it takes its endpoint until its answer: the function ends it.
+func (self *evsHttp) beginWrite() func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.writeCount += 1
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.writeCount -= 1
+		if self.writeCount == 0 && self.writesEnded != nil {
+			close(self.writesEnded)
+			self.writesEnded = nil
+		}
+	}
+}
+
+// Closed once no request that may write is under way, nil where none is. After a setEndpoint, none that began before it
+// is left then: each is answered, or has failed at its caller, which still holds what it sent.
+func (self *evsHttp) writesUnderWay() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.writeCount == 0 {
+		return nil
+	}
+	if self.writesEnded == nil {
+		self.writesEnded = make(chan struct{})
+	}
+	return self.writesEnded
+}
+
 // The endpoint an attempt takes now.
 func (self *evsHttp) currentEndpoint() *evsHttpEndpoint {
 	if endpoint := self.endpoint.Load(); endpoint != nil {
@@ -747,6 +808,16 @@ func (self *evsHttp) defaultEndpoint() *evsHttpEndpoint {
 	return &evsHttpEndpoint{
 		baseUrl: self.baseUrl, transport: self.transport, serviceToken: self.serviceToken, forgetServiceToken: self.forgetServiceToken,
 	}
+}
+
+// What tells work on one store from work on another: the endpoint configured when ctx's operation selected its own, with
+// the client that did, or the one configured now, and no client, where ctx selected none and each request takes the
+// endpoint of its time. A nil endpoint is the client's default route.
+func (self *evsHttp) selection(ctx context.Context) (*evsHttp, *evsHttpEndpoint) {
+	if selected, ok := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint); ok {
+		return selected.owner, selected.configured
+	}
+	return nil, self.endpoint.Load()
 }
 
 // Whether the client went over to another store since it took from, its endpoint then. Every store that a device holds has
@@ -1005,6 +1076,7 @@ func (self *evsHttp) sendCounted(ctx context.Context, call *evsCall, attempts *i
 		if err == nil {
 			return response, nil
 		}
+		noteStoreAnswer(ctx, err)
 		if self.asksAgain(call, err, attempt) {
 			if err := self.awaitRetry(ctx, self.settings.ReadRetryWait); err != nil {
 				return nil, err
@@ -1057,14 +1129,56 @@ func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall, endpoi
 	return response, err
 }
 
-// One attempt. A raw body goes as a fresh reader of its source, its count stated, and a local failure reading it is
-// the attempt's answer whatever came back (the file's comment); its readers close with the attempt but for a 200's,
-// which close themselves once read.
+// One attempt at the store that the call's repo is in. The answer names the endpoint that was selected, whichever store
+// gave it: the queue, the journals and the cache go by the store in use.
 func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
+	if call.role != evsScopeRead {
+		defer self.beginWrite()()
+	}
 	endpoint, err := self.endpointFor(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if endpoint.repoRoute == nil || !endpoint.repoRoute.follows() {
+		return self.sendTo(ctx, call, endpoint)
+	}
+	response, err := sendByRepo(ctx, endpoint.repoRoute, call.repoId, func(hosted bool) (*evsHttpResponse, error) {
+		if hosted {
+			return self.sendHosted(ctx, call, endpoint.repoRoute)
+		}
+		return self.sendTo(ctx, call, endpoint)
+	})
+	if response != nil {
+		response.endpoint = endpoint
+	}
+	return response, err
+}
+
+// One attempt at the hosted store beside the one in use, and once more under a new token where the first was refused.
+func (self *evsHttp) sendHosted(ctx context.Context, call *evsCall, route storageRepoRoute) (*evsHttpResponse, error) {
+	hosted, err := route.hostedEvs()
+	if err != nil {
+		return nil, err
+	}
+	endpoint := evsHttpEndpointOf(hosted)
+	response, err := self.sendTo(ctx, call, endpoint)
+	if !errors.Is(err, ErrEvsUnauthorized) {
+		return response, err
+	}
+	if endpoint.forgetServiceToken != nil {
+		endpoint.forgetServiceToken(endpoint.baseUrl, evsCallScopes(ctx, call))
+	}
+	response, err = self.sendTo(ctx, call, endpoint)
+	if errors.Is(err, errEvsNoServiceToken) {
+		return nil, fmt.Errorf("%w, and no new one: %w", ErrEvsUnauthorized, err)
+	}
+	return response, err
+}
+
+// One attempt at endpoint. A raw body goes as a fresh reader of its source, its count stated, and a local failure
+// reading it is the attempt's answer whatever came back (the file's comment); its readers close with the attempt but
+// for a 200's, which close themselves once read.
+func (self *evsHttp) sendTo(ctx context.Context, call *evsCall, endpoint *evsHttpEndpoint) (*evsHttpResponse, error) {
 	var body []byte
 	if call.body != nil {
 		var err error
@@ -1154,7 +1268,19 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	}
 	if response.StatusCode == http.StatusOK || (call.accepted && response.StatusCode == http.StatusAccepted) {
 		// the body's reader ends the deadline once it is closed
-		response.Body = &evsHttpBody{ReadCloser: response.Body, done: func() { stop(); cancel() }}
+		heard, _ := ctx.Value(evsCallHeardKey{}).(func())
+		progressed := workProgressed(ctx)
+		if heard == nil {
+			heard = progressed
+		} else {
+			told := heard
+			heard = func() {
+				told()
+				progressed()
+			}
+		}
+		heard()
+		response.Body = &evsHttpBody{ReadCloser: response.Body, heard: heard, done: func() { stop(); cancel() }}
 		return &evsHttpResponse{Response: response, endpoint: endpoint}, nil
 	}
 	defer func() {
@@ -1197,13 +1323,27 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 			endpoint.observeStoreStop(call.repoId)
 		}
 	}
+	if readErr == nil && !more && self.repoEnded != nil && !endpoint.peerAuthenticated && call.repoId != (Id{}) &&
+		refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING {
+		self.repoEnded(call.repoId)
+	}
 	return nil, refusal
 }
 
 // A 200's body, which ends the call's deadline when closed.
 type evsHttpBody struct {
 	io.ReadCloser
-	done func()
+	heard func()
+	done  func()
+}
+
+// The answer's next bytes. Each that comes is told to the read's joined callers, so a slow answer is not taken for a silent one.
+func (self *evsHttpBody) Read(data []byte) (int, error) {
+	count, err := self.ReadCloser.Read(data)
+	if 0 < count {
+		self.heard()
+	}
+	return count, err
 }
 
 // Closes the body and ends the call's deadline.

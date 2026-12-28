@@ -207,6 +207,13 @@ func TestMailOneTimeCodesMergesBothSourcesNewestFirst(t *testing.T) {
 		}
 	}
 
+	// what an app shows with no unlock has none that the vault makes
+	mailed, err := world.client.MailedOneTimeCodes(ctx, time.UnixMilli(int64(testMailIngestReceiveMillis)))
+	if err != nil || len(mailed) != 2 || mailed[0].Code != "905118" || mailed[1].Code != "482913" ||
+		mailed[0].Source != MailOneTimeCodeMail || mailed[1].Source != MailOneTimeCodeMail {
+		t.Fatalf("the mailed codes %+v, %v", mailed, err)
+	}
+
 	// since past the first message leaves it out
 	since := time.UnixMilli(int64(testMailIngestReceiveMillis) + 30*time.Minute.Milliseconds())
 	codes, err = world.client.OneTimeCodes(ctx, since)

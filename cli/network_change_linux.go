@@ -4,7 +4,7 @@
 // the host's own stand, by their metrics. A table of another program's, as a VPN's or the exits' of ur tun, is reached by
 // that program's rules and holds none of the host's.
 
-package main
+package cli
 
 import (
 	"net/netip"

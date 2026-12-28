@@ -29,13 +29,10 @@ var (
 // The first entry's time, ms since the epoch.
 const testConfigStartMs = int64(1_800_000_000_000)
 
-// The defaults with a logger that keeps refusals and forks out of the test's output, and with the client-checked prefix
-// rules on, which launch keeps dark (QD-1032): every test net and every reader it starts runs them alike, so the rules'
-// own tests run on the log as written. The launch tests (acl_prefix_settings_test.go) run DefaultConfigLogSettings'.
+// The defaults with a logger that keeps refusals and forks out of the test's output.
 func testConfigLogSettings() *ConfigLogSettings {
 	settings := DefaultConfigLogSettings()
 	settings.Log = NewNoopLogger()
-	settings.AclPrefix = testAclPrefixSettingsOn()
 	// every test log keeps the keys it applies in one store, as api answers any key of the network by its hash
 	// (GET /sidecar/signing-key), so a reader started at a base finds the keys its rows name by hash
 	settings.SigningKeys = testConfigSigningKeys
@@ -151,6 +148,9 @@ type testConfigNet struct {
 	verdicts map[uint64]ConfigVerdict
 	// the presence key each device registered last, which countersigns its next covered statement in a helper
 	presenceKeys map[Id]*testPresenceKey
+	// how many of its bases a new device started at, and whether a test made the rows of one by hand (newDeviceStarts)
+	startCount int
+	rowsByHand bool
 }
 
 // A network at base 1: its owner a member with role OWNER and its first device the genesis device, base 1 signed by
@@ -164,8 +164,7 @@ func newTestConfigNetOf(t testing.TB, networkLabel string) *testConfigNet {
 	return newTestConfigNetWith(t, networkLabel, testConfigLogSettings())
 }
 
-// newTestConfigNetOf's network whose reader under test runs a log of settings: the prefix rules' tests, say, which run
-// the log with the rules on (acl_prefix_dark_test.go).
+// newTestConfigNetOf's network whose reader under test runs a log of settings.
 func newTestConfigNetWith(t testing.TB, networkLabel string, settings *ConfigLogSettings) *testConfigNet {
 	return newTestConfigNetAt(t, networkLabel, settings, testConfigStartMs)
 }
@@ -285,12 +284,14 @@ func (self *testConfigNet) push(entryBytes []byte) ConfigVerdict {
 	}
 	self.n, self.chain, self.timeMs = entry.GetN(), chain, entry.GetTimeMs()
 	self.entries = append(self.entries, entryBytes)
+	self.noteRowsByHand(entry)
 	verdict, err := self.log.Apply(entryBytes, self.source)
 	if err != nil {
 		self.t.Fatalf("entry %d: %v", entry.GetN(), err)
 	}
 	self.statesAt[entry.GetN()] = self.log.State()
 	self.verdicts[entry.GetN()] = verdict
+	self.newDeviceStarts(entry)
 	return verdict
 }
 
@@ -350,10 +351,17 @@ func testConfigHeadSha256(configVersion uint64) []byte {
 // The entry of a base over rows at the tip's next position, without moving the tip, its rows published. The rows
 // carry the settings the head's ServiceSettings compile to, as a writer's do (DESIGN-DETAILS 5.2.3), and the header
 // the repos its own change shrinks at the entry's time, as the reader under test computes them standing at the tip
-// (QD-746); a header that reader cannot build a state from carries none.
+// (QD-746); a header that reader cannot build a state from carries none. An acl whose lists are out of a
+// compile's order, by id, is put in it, which a reader that opens no head holds the repos to; any other keeps its bytes.
 func (self *testConfigNet) makeBase(signer testConfigDevice, rows *bridge.ProjectionRows, foldedThrough uint64, configVersion uint64, threshold uint32) []byte {
 	rows = proto.Clone(rows).(*bridge.ProjectionRows)
 	rows.Settings = ConfigProjectionSettings(self.source.settings[[sha256.Size]byte(testConfigHeadSha256(configVersion))])
+	if acl, err := configRowsAcl(rows); err == nil {
+		sorted := proto.CloneOf(acl)
+		if aclSortRows(sorted); !proto.Equal(sorted, acl) {
+			rows.Acl = testConfigMarshal(self.t, sorted)
+		}
+	}
 	rowsBytes := testConfigMarshal(self.t, rows)
 	rowsSha256 := sha256.Sum256(rowsBytes)
 	self.source.rows[rowsSha256] = rowsBytes
@@ -368,6 +376,7 @@ func (self *testConfigNet) makeBase(signer testConfigDevice, rows *bridge.Projec
 		RowsByteCount:    uint32(len(rowsBytes)),
 		Threshold:        threshold,
 		TailVerdicts:     self.tailVerdicts(foldedThrough),
+		AuthFeatures:     configHeaderAuthFeatures(AuthFeature(rows.Settings.GetAuthFeatures())),
 	}
 	if self.log.Fork() == nil && self.log.State().n == self.n {
 		if shrunkRepoIds, err := self.log.BaseShrunkRepoIds(header, rowsBytes, self.timeMs+1000); err == nil {
@@ -390,7 +399,21 @@ func (self *testConfigNet) fold(signer testConfigDevice, foldedThrough uint64, c
 	if folded == nil {
 		self.t.Fatalf("no state at %d", foldedThrough)
 	}
-	return self.pushBase(signer, folded.Rows(), foldedThrough, configVersion, folded.threshold)
+	rows := folded.Rows()
+	rows.Acl = testConfigCompiledAcl(self.t, folded.aclRows)
+	return self.pushBase(signer, rows, foldedThrough, configVersion, folded.threshold)
+}
+
+// The acl of a base's rows in the order that a compile writes, which a reader that opens no head holds them to. A state
+// has its repos as the log made them.
+func testConfigCompiledAcl(t testing.TB, aclRows *protocol.AclRows) []byte {
+	t.Helper()
+	if aclRows == nil {
+		return nil
+	}
+	aclRows = proto.Clone(aclRows).(*protocol.AclRows)
+	aclSortRows(aclRows)
+	return testConfigMarshal(t, aclRows)
 }
 
 // A new device of a member, not admitted yet.
@@ -724,7 +747,7 @@ func (self *testConfigNet) withTagOwner(tagId Id, member Id) {
 	rows := state.Rows()
 	aclRows := proto.Clone(state.aclRows).(*protocol.AclRows)
 	aclRows.Atoms = append(aclRows.Atoms, &protocol.AclAtom{Atom: tagId.Bytes(), TagOwnerMemberIds: [][]byte{member.Bytes()}})
-	rows.Acl = testConfigMarshal(self.t, aclRows)
+	rows.Acl = testConfigCompiledAcl(self.t, aclRows)
 	configVersion := state.Base().GetConfigVersion() + 1
 	verdict := self.pushBase(self.owner, rows, self.n, configVersion, state.threshold)
 	if !verdict.Accepted() {

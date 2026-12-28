@@ -113,6 +113,9 @@ type HarnessWait struct {
 	// When an external session has no local readiness channel, the
 	// next observation still belongs to this one wait and deadline.
 	sessionPoll *harnessSessionPoll
+	// The run's own time limit doesn't end it: whoever sets this moves the limit once the wait is over
+	// (resumeDeadline).
+	pausesRun bool
 	// Asked each time ready closes, before the wait begins too, on the waiting goroutine. The channel it
 	// answers goes on with this same wait, and nil ends it. A queue that
 	// wakes every waiter thus shows each of them one wait, not one per wake.
@@ -330,7 +333,7 @@ func (self harnessWaitRow) allows(holds HarnessWaitHolds) bool {
 	switch self.row {
 	case "K-1":
 		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
-	case "K-13", "K-16", "K-38", "K-39", "K-47", "K-84", "K-85", "K-96", "K-130", "K-137":
+	case "K-13", "K-16", "K-38", "K-39", "K-47", "K-84", "K-85", "K-96", "K-137":
 		return holds == HarnessWaitHoldsRun
 	case "K-5", "K-24", "K-6", "K-7", "K-8", "K-11", "K-17", "K-18", "K-25", "K-32", "K-33", "K-90", "K-92", "K-124":
 		return holds == HarnessWaitHoldsAgent

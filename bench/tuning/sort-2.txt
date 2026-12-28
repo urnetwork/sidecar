@@ -1,0 +1,64 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: sort-2
+kind: sort
+date: 2026-12-23
+license: MPL-2.0
+csv: titles.csv
+
+`shelf.csv` lists every single book we own. Make a list of titles from it: `titles.csv` with `title,author,copies,worn`, where `copies` is how many we have and `worn` how many of them are worn.
+
+Some titles were typed in capitals. They are the same book, and the list has the normal spelling. Sort by title, but don't count "The", "A" or "An" at the start of a title: "The Glass Hill" stands under G.
+-- before/shelf.csv --
+title,author,state,place
+An Island Year,Sato,worn,Attic
+The Long Tide,Mori,good,Hall
+Ordinary Maps,Quist,good,Hall
+Paper Boats,Verne,good,Hall
+The Last Orchard,Abel,good,Attic
+A WINTER GARDEN,Lind,worn,Hall
+Night Ferry,Mori,good,Hall
+Of Small Rivers,Okafor,good,Hall
+The Long Tide,Mori,good,Hall
+The Long Tide,Mori,worn,Hall
+PAPER BOATS,Verne,worn,Hall
+Paper Boats,Verne,good,Hall
+Stone Fruit,Lind,good,Hall
+Salt and Iron,Okafor,good,Hall
+The Glass Hill,Abel,good,Hall
+A Winter Garden,Lind,good,Hall
+The Last Orchard,Abel,good,Hall
+The Last Orchard,Abel,worn,Attic
+Salt and Iron,Okafor,good,Hall
+The Glass Hill,Abel,worn,Hall
+An Island Year,Sato,good,Hall
+A Winter Garden,Lind,worn,Hall
+The Glass Hill,Abel,worn,Hall
+Salt and Iron,Okafor,good,Hall
+-- after/titles.csv --
+title,author,copies,worn
+The Glass Hill,Abel,3,2
+An Island Year,Sato,2,1
+The Last Orchard,Abel,3,1
+The Long Tide,Mori,3,1
+Night Ferry,Mori,1,0
+Of Small Rivers,Okafor,1,0
+Ordinary Maps,Quist,1,0
+Paper Boats,Verne,3,1
+Salt and Iron,Okafor,3,0
+Stone Fruit,Lind,1,0
+A Winter Garden,Lind,3,2
+-- wrong/titles.csv --
+title,author,copies,worn
+A WINTER GARDEN,Lind,1,1
+A Winter Garden,Lind,2,1
+An Island Year,Sato,2,1
+Night Ferry,Mori,1,0
+Of Small Rivers,Okafor,1,0
+Ordinary Maps,Quist,1,0
+PAPER BOATS,Verne,1,1
+Paper Boats,Verne,2,0
+Salt and Iron,Okafor,3,0
+Stone Fruit,Lind,1,0
+The Glass Hill,Abel,3,2
+The Last Orchard,Abel,3,1
+The Long Tide,Mori,3,1

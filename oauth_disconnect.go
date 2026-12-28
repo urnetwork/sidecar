@@ -29,7 +29,9 @@
 //	            sub are the record's, else account_mismatch with nothing written. A token that could not be ended ends
 //	            nothing after it: the sign-in is closed, for the person to try again, the tokens ended before it taken out.
 //	            On an Android phone's Google connection, every token the record holds ended and taken out, then
-//	            revokeAccess() and AuthorizationClient again, the account's sub checked
+//	            revokeAccess() and AuthorizationClient again, the account's sub checked. A sign-in that fails or is left once
+//	            the old ones ended says so with its reason (ErrConnectionReplaceEnded), since the connection works nowhere
+//	            until the person signs in again
 //	offers      kept in this device's own state until the person replaces, disconnects or dismisses here, or
 //	            ReplaceOfferKeepTimeout passes. Under a strict rotation a token written anew has spent the one the lost device
 //	            held, which ends the offer; under any other a token written anew leaves the old one working, as adding a
@@ -58,6 +60,8 @@ var (
 	ErrConnectionDisconnectChanged = errors.New("a calendar link or a login that was not shown would go too")
 	// A token of the connection was not ended at its provider.
 	ErrConnectionNotRevoked = errors.New("a token of the connection was not ended at its provider")
+	// A Replace ended every old sign-in at the provider, and the new one did not come about: joined with why it did not.
+	ErrConnectionReplaceEnded = errors.New("the connection's old sign-ins have ended, and nobody signed in again")
 )
 
 // How one of a connection's tokens ends, as a plan shows it: identifiers.
@@ -174,6 +178,12 @@ func connectionRevokePages(definition *ServiceDefinition) []*ServiceRevocationPa
 		pages = append(pages, &ServiceRevocationPage{Accounts: page.Accounts, Url: page.Url})
 	}
 	return pages
+}
+
+// Whether definition's provider ends no single token, which works until the person removes the app there: one with a page
+// for that, or a person's own service that names no revocation.
+func connectionKeepsOld(definition *ServiceDefinition) bool {
+	return definition != nil && definition.Revocation.Kind == ServiceRevocationNone
 }
 
 // The definition's android client where its sign-in is AuthorizationClient's; nil for any other.
@@ -467,11 +477,19 @@ type ConnectionReplaceOffer struct {
 	// Where the person removes the app at a provider that ends no single token; read as the offers are listed, and kept
 	// empty.
 	Pages []*ServiceRevocationPage `json:"pages,omitempty"`
+	// The provider ends no single token, whether or not a page is known; read as the offers are listed, and kept false.
+	KeepsOld bool `json:"keeps_old,omitempty"`
+	// The service's name, empty where the policy lists it no more, and whether Begin can sign in again on this device; read
+	// as the offers are listed, and kept empty and false.
+	ServiceName string `json:"service_name,omitempty"`
+	Here        bool   `json:"here,omitempty"`
 }
 
 // What a ConnectionReplace is built on, each read at use.
 type connectionReplaceArgs struct {
-	Client   func() (*ConnectionClient, error)
+	Client func() (*ConnectionClient, error)
+	// The member's calendar links; nil offers none.
+	Links    func() (ConnectionCalendarLinks, error)
 	Notes    *connectionNotes
 	Settings *OauthSettings
 	Clock    Clock
@@ -481,6 +499,7 @@ type connectionReplaceArgs struct {
 // The offers and the person's Replace on one device: see the file header.
 type ConnectionReplace struct {
 	client   func() (*ConnectionClient, error)
+	links    func() (ConnectionCalendarLinks, error)
 	notes    *connectionNotes
 	settings *OauthSettings
 	clock    Clock
@@ -499,7 +518,7 @@ func newConnectionReplace(args *connectionReplaceArgs) (*ConnectionReplace, erro
 	if log == nil {
 		log = NewNoopLogger()
 	}
-	return &ConnectionReplace{client: args.Client, notes: args.Notes, settings: args.Settings, clock: clockOrReal(args.Clock), log: log}, nil
+	return &ConnectionReplace{client: args.Client, links: args.Links, notes: args.Notes, settings: args.Settings, clock: clockOrReal(args.Clock), log: log}, nil
 }
 
 // The name an offer is kept under.
@@ -589,6 +608,10 @@ func (self *ConnectionReplace) Offers(ctx context.Context) ([]*ConnectionReplace
 	if err != nil {
 		return nil, err
 	}
+	me, _, err := store.member(false)
+	if err != nil {
+		return nil, err
+	}
 	self.changeLock.Lock()
 	defer self.changeLock.Unlock()
 	names, err := self.notes.names(connectionOfferPrefix)
@@ -623,6 +646,11 @@ func (self *ConnectionReplace) Offers(ctx context.Context) ([]*ConnectionReplace
 		}
 		offer.Renewed = connectionOfferRenewed(offer, connection)
 		offer.Pages = connectionRevokePages(definition)
+		offer.KeepsOld = connectionKeepsOld(definition)
+		offer.Here = connectionReplacedHere(connection, definition, me.Platform)
+		if definition != nil {
+			offer.ServiceName = definition.Name
+		}
 		offers = append(offers, offer)
 	}
 	slices.SortStableFunc(offers, func(a *ConnectionReplaceOffer, b *ConnectionReplaceOffer) int {
@@ -634,23 +662,25 @@ func (self *ConnectionReplace) Offers(ctx context.Context) ([]*ConnectionReplace
 	return offers, nil
 }
 
-// Drops every offer of repoId's connection.
+// Drops every offer of repoId's connection or calendar.
 func (self *ConnectionReplace) drop(repoId Id) error {
 	self.changeLock.Lock()
 	defer self.changeLock.Unlock()
-	names, err := self.notes.names(connectionOfferPrefix + repoId.String() + "-")
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if err := self.notes.remove(name); err != nil {
+	for _, prefix := range []string{connectionOfferPrefix, calendarOfferPrefix} {
+		names, err := self.notes.names(prefix + repoId.String() + "-")
+		if err != nil {
 			return err
+		}
+		for _, name := range names {
+			if err := self.notes.remove(name); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// The person's answer that repoId's connection need not be replaced: its offers go from this device.
+// The person's answer that repoId's connection or calendar need not be replaced: its offers go from this device.
 func (self *ConnectionReplace) Dismiss(ctx context.Context, origin SidecarActOrigin, repoId Id) error {
 	if origin != SidecarActConfirmed {
 		return ErrConnectRefused
@@ -663,6 +693,8 @@ type ConnectionReplaceArgs struct {
 	// The person's confirmation of the act: SidecarActConfirmed alone.
 	Origin SidecarActOrigin
 	RepoId Id
+	// The member the app is signed in as (ConnectArgs.MemberId): another's device ends and begins nothing. Nil names none.
+	MemberId *Id
 	// Android: the definition's private-use scheme in place of its App Link (ConnectArgs.AndroidScheme).
 	AndroidScheme bool
 }
@@ -672,6 +704,8 @@ type ConnectionReplacing struct {
 	// Each token the record held, ended at the provider, and on an Android phone AuthorizationClient's grant; none where
 	// the provider ends no single token.
 	Revoked []*ConnectionTokenRevocation
+	// Every old sign-in has ended at the provider; false where it ends no single token.
+	Ended bool
 	// Where the person removes the app before signing in again, at a provider that ends no single token.
 	Pages []*ServiceRevocationPage
 	// The sign-in as the same account, which the caller opens and waits on or completes as any (oauth_flow.go), and
@@ -681,7 +715,9 @@ type ConnectionReplacing struct {
 	Usable bool
 }
 
-// Begins a Replace of repoId's connection, the person's act: see the file header.
+// Begins a Replace of repoId's connection, the person's act: see the file header. ErrConnectionReplaceEnded with why, where
+// every old sign-in ended and the new one could not begin or, on an Android phone's Google connection, was not made;
+// ErrConnectionNotRevoked where one was not ended, others perhaps having been.
 func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplaceArgs) (*ConnectionReplacing, error) {
 	if args == nil {
 		return nil, ErrConnectRefused
@@ -693,6 +729,9 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 	connector := client.connector
 	store, err := connector.store()
 	if err != nil {
+		return nil, err
+	}
+	if err := connector.forMember(args.Origin, store, args.MemberId); err != nil {
 		return nil, err
 	}
 	me, memberId, err := connector.who(args.Origin, store)
@@ -727,6 +766,10 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 		}
 		revoked, err := self.end(ctx, client, store, revokeArgs, definition, "")
 		if err != nil {
+			if !errors.Is(err, ErrConnectionNotRevoked) {
+				// the tokens ended, and AuthorizationClient's grant, which a lost phone has too, still stands
+				err = fmt.Errorf("%w: %w", ErrConnectionNotRevoked, err)
+			}
 			return nil, err
 		}
 		grant := &ConnectionTokenRevocation{Platform: DeviceSealPlatformAndroid}
@@ -738,13 +781,13 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 		client.drop(args.RepoId)
 		used, err := client.UseHere(ctx, &ConnectionUseHereArgs{Origin: args.Origin, RepoId: args.RepoId})
 		if err != nil {
-			return nil, err
+			return nil, connectionReplaceEnded(err)
 		}
 		if err := self.drop(args.RepoId); err != nil {
 			self.log.Warningf("[connections]a replaced connection's offers stay: %s", err)
 		}
 		connector.emit(NewConnectionEvent(ConnectionEventReplaced, connection))
-		return &ConnectionReplacing{Revoked: revoked, Usable: used.Usable}, nil
+		return &ConnectionReplacing{Revoked: revoked, Ended: true, Usable: used.Usable}, nil
 	}
 	// any consented device replaces the connection, whichever platform made it (D-CONN-12, QD-1659): with no token of this
 	// platform to write over, every token ends and leaves the record, and the sign-in writes this platform's first
@@ -752,16 +795,23 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 	if token := connection.TokenFor(me.Platform); token != nil {
 		keep = token.ClientId
 	}
-	flow, err := connector.Begin(ctx, &ConnectArgs{Origin: args.Origin, Purpose: ConnectPurposeReplace, RepoId: args.RepoId, AndroidScheme: args.AndroidScheme})
+	flow, err := connector.Begin(ctx, &ConnectArgs{Origin: args.Origin, Purpose: ConnectPurposeReplace, RepoId: args.RepoId, MemberId: args.MemberId, AndroidScheme: args.AndroidScheme})
 	if err != nil {
 		return nil, err
 	}
 	replacing := &ConnectionReplacing{Revoked: []*ConnectionTokenRevocation{}, Flow: flow}
-	if definition.Revocation.Kind == ServiceRevocationNone {
+	if connectionKeepsOld(definition) {
 		replacing.Pages = connectionRevokePages(definition)
-	} else if replacing.Revoked, err = self.end(ctx, client, store, revokeArgs, definition, keep); err != nil {
-		flow.Close()
-		return nil, err
+	} else {
+		replacing.Revoked, err = self.end(ctx, client, store, revokeArgs, definition, keep)
+		if err != nil {
+			flow.Close()
+			if !errors.Is(err, ErrConnectionNotRevoked) {
+				err = connectionReplaceEnded(err)
+			}
+			return nil, err
+		}
+		replacing.Ended = true
 	}
 	// the sign-in's write is what ends this device's offers
 	flow.written = func() {
@@ -772,9 +822,15 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 	return replacing, nil
 }
 
+// err as why a Replace that ended every old sign-in did not sign in again.
+func connectionReplaceEnded(err error) error {
+	return fmt.Errorf("%w: %w", ErrConnectionReplaceEnded, err)
+}
+
 // Ends every token of args' connection at the provider, the device holding each (QD-1659), keep's client's last, and
 // takes each but keep's, every one where keep is empty, out of the record (see the file header's Replace row): what came of
-// each, up to one that was not ended, ErrConnectionNotRevoked then, those ended before it taken out all the same.
+// each, up to one that was not ended, ErrConnectionNotRevoked then, those ended before it taken out all the same. Any other
+// error is of a record that could not be written once every token had ended.
 func (self *ConnectionReplace) end(ctx context.Context, client *ConnectionClient, store *ConnectionStore, args *connectionRevokeArgs, definition *ServiceDefinition, keep string) ([]*ConnectionTokenRevocation, error) {
 	tokens := slices.Clone(args.Connection.Tokens)
 	slices.SortStableFunc(tokens, func(a *ConnectionTokenEntry, b *ConnectionTokenEntry) int {

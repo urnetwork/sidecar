@@ -50,7 +50,7 @@ func TestFsKeysLastStepSendsEveryQueuedHintBeforeTheWorldsClose(t *testing.T) {
 		world.Advance()
 		world.Publish()
 		world.Create(a)
-		world.AddPending(a)
+		world.DeliverPending(a)
 	}); err != nil {
 		t.Fatal(err)
 	}

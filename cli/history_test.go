@@ -4,11 +4,12 @@
 // them; and the dry run's, the drop's and the listing's lines. What the drop does against evs is the root's
 // (evs_drop_push_test.go).
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,17 +67,38 @@ func TestHistoryLines(t *testing.T) {
 	preview := &sidecar.EvsDropPreview{
 		Lineages: []*sidecar.EvsDropLineage{
 			{Path: "notes/plan.md", DropPath: &protocol.EvsDropPath{Boundary: sidecar.EvsDropBoundaryWritten, Count: 5}},
-			{Path: "old.txt", DropPath: &protocol.EvsDropPath{Boundary: sidecar.EvsDropBoundaryRemoved, Count: 3}},
+			{Path: "old.txt", LaterPath: "notes/plan.md", DropPath: &protocol.EvsDropPath{Boundary: sidecar.EvsDropBoundaryRemoved, Count: 3}},
 		},
 		Batches:    []*sidecar.EvsDropPreviewBatch{{}, {}},
 		FreedBytes: 4096, SharedBytes: 512, InlineBytes: 100, PackedBytes: 7, YoungBytes: 9,
 	}
 	lines := strings.Join(urHistoryPreviewLines(preview), "\n")
-	for _, want := range []string{"notes/plan.md: 5 older version(s) dropped, its head stays", "old.txt: 3 older version(s) dropped, removed",
+	for _, want := range []string{"notes/plan.md: 5 older version(s) dropped, its head stays", "old.txt: 3 older version(s) dropped, removed; its removal stays (an earlier path of notes/plan.md)",
 		"frees 4096 bytes", "512 bytes stay shared", "in 2 DROP pushes"} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("the dry run does not show %q:\n%s", want, lines)
 		}
+	}
+	if strings.Contains(lines, "compaction") || !strings.Contains(lines, "100 bytes stay in small files") {
+		t.Errorf("the dry run of content held inline:\n%s", lines)
+	}
+	if strings.Contains(lines, "never stored") {
+		t.Errorf("the dry run names changes that this device doesn't hold:\n%s", lines)
+	}
+	preview.FullCopies, preview.UnsentCount = sidecar.EvsDropFullCopies, 2
+	shown := urHistoryPreviewLines(preview)
+	if lines := strings.Join(shown, "\n"); !strings.Contains(lines, "2 change(s) of deleted files, written on this device and never stored, go too") {
+		t.Errorf("the dry run doesn't say that this device's own changes go:\n%s", lines)
+	}
+	stays := []string{sidecar.EvsDropSmallFiles, sidecar.EvsDropFullCopies, sidecar.EvsDropOfflineDevices, sidecar.EvsDropRestorePoints}
+	if len(shown) < len(stays) || !slices.Equal(shown[len(shown)-len(stays):], stays) {
+		t.Errorf("the dry run ends with %q, want %q", shown, stays)
+	}
+	preview.Follow = true
+	preview.LeftOut = []*sidecar.EvsDropLeftOut{{Path: "used.txt", LaterPath: "old.txt", Reason: sidecar.EvsDropLeftOutReused}}
+	if lines := strings.Join(urHistoryPreviewLines(preview), "\n"); !strings.Contains(lines, "used.txt, an earlier path of old.txt: "+sidecar.EvsDropLeftOutReused) ||
+		!strings.Contains(lines, sidecar.EvsDropFollowMoved) {
+		t.Errorf("the dry run doesn't name what it leaves out:\n%s", lines)
 	}
 	dropId := sidecar.NewId()
 	notBefore := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
@@ -85,14 +107,33 @@ func TestHistoryLines(t *testing.T) {
 	if !strings.Contains(dropped, "at ref version 9, pending until 2026-11-25 12:00:00Z") || !strings.Contains(dropped, "left to the backfill") {
 		t.Errorf("the drop shows:\n%s", dropped)
 	}
+	if strings.Contains(dropped, "Small files") {
+		t.Errorf("a drop of no content held inline says that some stays:\n%s", dropped)
+	}
+	result.InlineBytes = 100
+	if shown := urHistoryDropLines(result); shown[len(shown)-1] != sidecar.EvsDropSmallFilesStay {
+		t.Errorf("the drop ends with %q, want %q", shown[len(shown)-1], sidecar.EvsDropSmallFilesStay)
+	}
 	drops := []*sidecar.EvsDrop{
 		{Status: &protocol.EvsDropStatus{DropId: dropId.Bytes(), Version: 9, State: protocol.EvsDropState_EVS_DROP_PENDING, NotBeforeMs: notBefore.UnixMilli()}, Paths: []string{"notes/plan.md"}},
 		{Status: &protocol.EvsDropStatus{DropId: sidecar.NewId().Bytes(), Version: 4, State: protocol.EvsDropState_EVS_DROP_OBSERVED}},
 	}
 	listed, listedLines := urHistoryDropsOf(drops)
 	text := strings.Join(listedLines, "\n")
-	if len(listed) != 2 || listed[1].State != string(sidecar.SidecarDropDone) || !strings.Contains(text, "pending, until 2026-11-25") || !strings.Contains(text, "  notes/plan.md") {
+	if len(listed) != 2 || listed[1].State != string(sidecar.SidecarDropExecuting) || !strings.Contains(text, "checked, not deleted yet") ||
+		!strings.Contains(text, "pending, until 2026-11-25") || !strings.Contains(text, "  notes/plan.md") {
 		t.Errorf("the listing:\n%s", text)
+	}
+	waiting := &sidecar.EvsDrop{Status: &protocol.EvsDropStatus{
+		DropId: dropId.Bytes(), Version: 9, State: protocol.EvsDropState_EVS_DROP_PENDING, NotBeforeMs: notBefore.UnixMilli(),
+		Reason: protocol.EvsDropRefusal_EVS_DROP_REFUSAL_UNPROVEN,
+	}}
+	listed, listedLines = urHistoryDropsOf([]*sidecar.EvsDrop{waiting})
+	if text := strings.Join(listedLines, "\n"); listed[0].Wait != waiting.WaitText() || !strings.Contains(text, "can't tell whether this drop already ran") {
+		t.Errorf("a drop evs can't tell of:\n%s", text)
+	}
+	if text := drops[0].WaitText(); text != "" || listed[0].State != string(sidecar.SidecarDropPending) {
+		t.Errorf("a drop in its window waits for %q", text)
 	}
 	if _, empty := urHistoryDropsOf(nil); len(empty) != 1 || empty[0] != "no drops" {
 		t.Errorf("an empty listing %v", empty)

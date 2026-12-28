@@ -12,11 +12,17 @@
 //	devices.revoke.begin, .finish     RevokeDevice of a previewed plan (daemon_devices.go)
 //	devices.cosign.begin, .finish     the cosign of an open revocation proposal (daemon_devices.go)
 //	approvals.decide.begin, .finish   Decide: an admission, an OwnerConfirm, a RecoveryVeto, an alarm's revoke answer
-//	                                  and the cleanup's revoke, each as the core's DecideApproval signs it
+//	                                  and the cleanup's revoke, each as the core's DecideApproval signs it. A yes that
+//	                                  lets in a device, where the log asks for no presence key, takes this computer's
+//	                                  unlock in the first call (person_unlock_device.go; owner decision 1489), whose
+//	                                  refusal is the code unlock_ and the reason
 //	keys.presence.begin, .prove, .finish
 //	                                  the app's own KeyRegister: the first call answers the bytes the app's new key
 //	                                  proves itself over (QD-086), the second takes that proof and answers the act's
-//	                                  countersigned bytes as a first call does, and the third signs
+//	                                  countersigned bytes as a first call does, and the third signs. This device's first
+//	                                  key, where the log asks for no other, takes this computer's unlock in the first
+//	                                  call, refused as above: the key could let in devices from then on. ur keys
+//	                                  add-presence takes none, since the host's authenticator asks the person itself
 //
 // The act runs on a goroutine of its own, held where the act runner gives a hold (identity_act.go's sidecarActHold):
 // built, its bytes known, nothing signed. Every rule of the core runs before the hold as it does for the one confirmed
@@ -81,12 +87,6 @@ const (
 	daemonPresenceKindKeysPresence    = "keys.presence"
 )
 
-// §16.6's profile names as the keys methods carry a key's algorithm.
-const (
-	DaemonPresenceAlgWebAuthnEs256   = "webauthn-es256"
-	DaemonPresenceAlgEcdsaP256Sha256 = "ecdsa-p256-sha256"
-)
-
 var (
 	// No held act has that id for this call: it finished, lapsed, was superseded or never began, or another
 	// network's, session's or family's call began it. This call signed nothing.
@@ -142,6 +142,9 @@ type DaemonApprovalsDecideParams struct {
 	ApprovalId Id     `json:"approval_id"`
 	// approve, deny or revoke.
 	Decision string `json:"decision"`
+	// The browsers that the person was shown as signed out by it (WithSignsOutShown), empty for none; absent, it signs out
+	// nobody.
+	SignsOut *[]Id `json:"signs_out,omitempty"`
 }
 
 // approvals.decide.finish's reply.
@@ -162,9 +165,9 @@ type DaemonKeysPresenceBeginParams struct {
 	Network string `json:"network,omitempty"`
 	// The authenticator's name for it, at most 64 bytes.
 	KeyId []byte `json:"key_id"`
-	// webauthn-es256 or ecdsa-p256-sha256.
+	// webauthn-es256, webauthn-rs256 or ecdsa-p256-sha256.
 	Alg string `json:"alg"`
-	// A SEC 1 uncompressed point, 65 bytes.
+	// A SEC 1 uncompressed point, 65 bytes, or for webauthn-rs256 the RSA modulus.
 	PublicKey []byte `json:"public_key"`
 }
 
@@ -174,6 +177,8 @@ type DaemonKeysPresenceBeginReply struct {
 	// The key-proof signed bytes of the KeyRegister before its field 9 (QD-086), which the new key signs by
 	// SignWithPresence.
 	Proof []byte `json:"proof,omitempty"`
+	// §5.6's refusal, for a first key the unlock that wasn't given.
+	Refusal *DaemonDeviceRefusal `json:"refusal,omitempty"`
 }
 
 // keys.presence.finish's reply.
@@ -551,8 +556,8 @@ func (self *daemonPresenceActs) next(ctx context.Context, call *DaemonCall, kind
 	act, completed, err := func() (*daemonPresenceAct, bool, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		act := self.actIdActs[actId]
-		if act == nil || act.kind != kind || act.networkId != call.NetworkId || act.session != call.SessionDone || act.driving {
+		act := self.waitingActWithLock(call, kind, actId)
+		if act == nil {
 			return nil, false, ErrDaemonPresenceActUnknown
 		}
 		if act.completed {
@@ -591,6 +596,36 @@ func (self *daemonPresenceActs) next(ctx context.Context, call *DaemonCall, kind
 	// the run waits at its hold for exactly this, and the buffer holds it
 	act.answers <- answer
 	return self.await(ctx, act, false), nil
+}
+
+// The act of kind that call may drive on: one of its network and its own session, which no other call drives. Nil for
+// none.
+func (self *daemonPresenceActs) waitingActWithLock(call *DaemonCall, kind string, actId Id) *daemonPresenceAct {
+	act := self.actIdActs[actId]
+	if act == nil || act.kind != kind || act.networkId != call.NetworkId || act.session != call.SessionDone || act.driving {
+		return nil
+	}
+	return act
+}
+
+// Ends act actId unsigned with cause, for a next call of kind that finds the act may not be done any more. It answers
+// ErrDaemonPresenceActUnknown for an act that next would not know.
+func (self *daemonPresenceActs) refuse(call *DaemonCall, kind string, actId Id, cause error) error {
+	act := func() *daemonPresenceAct {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		act := self.waitingActWithLock(call, kind, actId)
+		if act != nil {
+			// no other call takes it before it ends
+			act.driving = true
+		}
+		return act
+	}()
+	if act == nil {
+		return ErrDaemonPresenceActUnknown
+	}
+	act.end(cause)
+	return nil
 }
 
 // Waits, within ctx, for act's next hold or its run's end. A hold leaves the act waiting for its next call, its lapse
@@ -641,9 +676,12 @@ func (self *daemonPresenceActs) await(ctx context.Context, act *daemonPresenceAc
 }
 
 // §5.6's refusal in err, as a next call's reply carries it: a revocation's own code, REVOKE_CANCELLED for a check
-// that failed, was refused or sent no evidence, and REVOKE_REFUSED for a statement api refused. Nil for any other
-// error.
+// that failed, was refused or sent no evidence, and REVOKE_REFUSED for a statement api refused. An unlock of this
+// computer that wasn't given is DaemonRecoveryUnlockPrefix's code. Nil for any other error.
 func daemonPresenceRefusal(err error) *DaemonDeviceRefusal {
+	if code := daemonRecoveryUnlockCode(err); code != "" {
+		return &DaemonDeviceRefusal{Code: code}
+	}
 	if refusal := daemonDeviceRefusal(err); refusal != nil {
 		return refusal
 	}
@@ -726,17 +764,6 @@ func (self *daemonAppPresenceProvider) Remove(keyId []byte) error {
 	return nil
 }
 
-// The key algorithm a keys call names.
-func daemonPresenceKeyAlg(name string) (bridge.KeyAlg, bool) {
-	switch name {
-	case DaemonPresenceAlgWebAuthnEs256:
-		return bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, true
-	case DaemonPresenceAlgEcdsaP256Sha256:
-		return bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, true
-	}
-	return 0, false
-}
-
 // A finished KeyRegister as keys.presence.finish answers it.
 func newDaemonKeysPresenceReply(result any, err error) (*DaemonKeysPresenceReply, error) {
 	reply := &DaemonKeysPresenceReply{}
@@ -786,11 +813,15 @@ func DaemonApprovalsMethods(daemon *Daemon) []*DaemonMethod {
 				if params.ApprovalId == (Id{}) || params.Decision == "" {
 					return nil, errDaemonDevicesParams
 				}
-				running := call.Sidecar
+				// the run's own context outlives the call, and the prompt of a yes that lets in a device must not
+				running, callCtx := call.Sidecar, ctx
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindApprovalsDecide, "approval/"+params.ApprovalId.String(),
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
 						// Confirm let only a confirmed control call here; the origin says so to the act, which checks it again
-						return running.DecideApprovalCleanup(ctx, params.ApprovalId, params.Decision, SidecarActConfirmed, act.check())
+						if params.SignsOut != nil {
+							ctx = WithSignsOutShown(ctx, *params.SignsOut)
+						}
+						return running.DecideApprovalCleanup(call.WithDeviceUnlock(ctx, callCtx), params.ApprovalId, params.Decision, SidecarActConfirmed, act.check())
 					})
 				if err != nil {
 					return nil, err
@@ -836,9 +867,14 @@ func DaemonApprovalsMethods(daemon *Daemon) []*DaemonMethod {
 					Alg:       alg,
 					PublicKey: bytes.Clone(params.PublicKey),
 				}
-				running := call.Sidecar
+				// as for approvals.decide.begin
+				running, callCtx := call.Sidecar, ctx
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindKeysPresence, fmt.Sprintf("key/%x", params.KeyId),
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
+						ctx, err := running.beforeOwnKey(call.WithDeviceUnlock(ctx, callCtx))
+						if err != nil {
+							return nil, err
+						}
 						return running.RegisterPresenceKey(ctx, &daemonAppPresenceProvider{handle: handle, act: act}, SidecarActConfirmed, act.check())
 					})
 				if err != nil {
@@ -847,6 +883,9 @@ func DaemonApprovalsMethods(daemon *Daemon) []*DaemonMethod {
 				if step.hold == nil || !step.hold.proof {
 					// every registration asks the new key's proof first: one that did not refused before it
 					act.end(errDaemonPresenceActFinished)
+					if refusal := daemonPresenceRefusal(step.err); refusal != nil {
+						return &DaemonKeysPresenceBeginReply{Refusal: refusal}, nil
+					}
 					if step.err != nil {
 						return nil, step.err
 					}
@@ -934,4 +973,21 @@ func (self *DaemonClient) CallPresenceAct(ctx context.Context, network string, b
 		finish.Evidence = evidence
 	}
 	return nil, self.Call(ctx, finishMethod, finish, true, result)
+}
+
+// ctx for registering a presence key that a program brought to this device, once a caller's asker was asked where the log
+// asks for no other key of this device's. It asks before the key proves itself, and what signs asks again only where this
+// device's last key went meanwhile.
+func (self *Sidecar) beforeOwnKey(ctx context.Context) (context.Context, error) {
+	authority, identity, _, err := self.presenceStanding()
+	if err != nil {
+		return nil, err
+	}
+	ctx = self.letsInDevice(ctx, sidecarLetIn{deviceId: identity.SidecarId, key: true}, nil)
+	if len(authority.LiveKeys(identity.SidecarId)) == 0 {
+		if err := askActUnlock(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return ctx, nil
 }

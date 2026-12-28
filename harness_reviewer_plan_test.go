@@ -99,9 +99,9 @@ func TestHarnessReviewPlanChoice(t *testing.T) {
 		func(c *harnessReviewChoice) { c.Reviewer.On = false },
 		func(c *harnessReviewChoice) { c.Reviewer.Model = "auto"; c.Disclosure = nil },
 		func(c *harnessReviewChoice) {
-			c.Reviewer.Model = "google-model-off"
+			c.Reviewer.Model = "other-model-off"
 			c.Disclosure.Model = c.Reviewer.Model
-			c.Disclosure.Id = "plan:google"
+			c.Disclosure.Id = "plan:other"
 		},
 	} {
 		invalid := choice
@@ -128,7 +128,6 @@ func TestHarnessReviewPlanWorker(t *testing.T) {
 	definition := definitions.Get(PlanIdGrok)
 	policy := &ComputePolicy{Version: testPlanPolicyVersion, Plans: raw}
 	path := &planPath{settings: DefaultPlanSettings(), infer: DefaultInferSettings()}
-	path.settings.SignInOn = true
 	selection := &planSelection{path: path, repoId: NewId(), version: policy.Version}
 	plan := &PlanLogin{Id: PlanIdGrok, ModelsAtMs: 1, Models: []planListedModel{
 		{Id: "Plain", Visible: true, ContextWindow: 8192},
@@ -194,7 +193,7 @@ func TestHarnessReviewPlanWorker(t *testing.T) {
 		func(r *InferPickerRow) { r.Mentor = model },
 		func(r *InferPickerRow) { r.Disabled = "floor" },
 		func(r *InferPickerRow) { r.Worker.Unavailable = "policy" },
-		func(r *InferPickerRow) { r.Worker.Provider = PlanIdGoogle },
+		func(r *InferPickerRow) { r.Worker.Provider = "other" },
 		func(r *InferPickerRow) { r.WholeTask = true },
 	} {
 		copy, entry := *row, *row.Worker

@@ -34,7 +34,8 @@ func (self *HarnessRemoteSession) LaunchAgent(ctx context.Context, spec *Harness
 	}
 	cmd := NewHarnessRpcCommand(NewId().String(), HarnessRpcLaunchAgent)
 	if cmd.SetField("name", spec.Name) != nil || cmd.SetField("model", spec.Model) != nil || cmd.SetField("instructions", spec.Instructions) != nil ||
-		spec.Tools != nil && cmd.SetField("tools", spec.Tools) != nil || spec.Budget != nil && cmd.SetField("budget", spec.Budget) != nil {
+		spec.Tools != nil && cmd.SetField("tools", spec.Tools) != nil || spec.Budget != nil && cmd.SetField("budget", spec.Budget) != nil ||
+		0 < len(spec.GitHostRepositories) && cmd.SetField("git_repositories", spec.GitHostRepositories) != nil {
 		return Id{}, ErrHarnessRpcRefused
 	}
 	response, err := self.call(ctx, cmd, HarnessRpcLaunchAgent)

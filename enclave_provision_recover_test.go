@@ -528,9 +528,12 @@ func TestEnclaveRoomIsAskedForAgainOnlyUnanswered(t *testing.T) {
 		client.shapes = testEnclaveShapes{{Provider: EnclaveProviderReference, ShapeId: request.Shape}}
 		asks := len(c.answers)
 		var made *protocol.EnclaveView
-		var err error
+		launch, err := client.roomLaunch(t.Context(), request, "synthetic-effect-key", false)
+		if err != nil {
+			t.Fatal(err)
+		}
 		testEnclaveWaits(clock, settings.ReadinessPollInterval, func() {
-			made, err = client.askRoom(t.Context(), request, "synthetic-effect-key", false, clock, settings)
+			made, err = client.askRoom(t.Context(), launch, clock, settings)
 		})
 		var refusal *ComputeServiceError
 		errors.As(err, &refusal)

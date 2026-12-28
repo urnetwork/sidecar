@@ -89,12 +89,6 @@ const AclTlsEndpointsLimitKey = "tls_endpoints"
 // A tls/ socket name, tls/<port>/<host>, names one endpoint: a (host, port).
 const aclTlsEndpointPrefix = "tls/"
 
-// The endpoint a custom host is served at, given the host of the network's zone it maps to (§12.8): port 443's. The two
-// are one endpoint reached by two names, so the custom host's unit pays for both (CO-130).
-func AclCustomHostEndpoint(ownerHost string) string {
-	return aclTlsEndpointPrefix + "443/" + ownerHost
-}
-
 // The (host, port) endpoints with a publish grant active at state at timeMs (§13.9's endpoint): each tls/<port>/<host>
 // target of a rule that allows publish and has not expired, an activated grant's and a standing publish's alike.
 // Custom-domain aliases are tls/ names like any other, so they count; listeners and certificates are no rule, and
@@ -109,12 +103,19 @@ func aclActiveTlsEndpoints(state *AclState, timeMs int64) map[string]bool {
 			continue
 		}
 		for _, target := range rule.GetTargets() {
-			if name := target.GetPublicName(); strings.HasPrefix(name, aclTlsEndpointPrefix) {
+			if name := target.GetPublicName(); aclCountsTlsEndpoint(name) {
 				endpoints[name] = true
 			}
 		}
 	}
 	return endpoints
+}
+
+// Whether a public name is one of the plan's: every tls/ name but an address for assistants, which a person's own computer
+// has without one (acl_assistant_publish.go).
+func aclCountsTlsEndpoint(name string) bool {
+	host, tls := strings.CutPrefix(name, aclTlsEndpointPrefix+"443/")
+	return strings.HasPrefix(name, aclTlsEndpointPrefix) && !(tls && AssistantLabelReserved(host))
 }
 
 // A GrantActivate's ask, read from its canonical action as CheckGrantActivate reads it.
@@ -130,23 +131,30 @@ func AclGrantActivateAsk(activate *protocol.GrantActivate) (*AclGrantAsk, error)
 // grant publishes that no active grant holds takes a unit, and past limit the activation is refused with a
 // QuotaRefusal whose Used is the endpoints active. A grant that publishes nothing, or only endpoints already active,
 // takes no unit. A negative limit has none, and zero refuses any new endpoint. Only the activation is judged: a grant
-// already active keeps running through a downgrade until it expires, and an expired one frees its unit. paidNames are
-// the endpoints whose unit the caller counts elsewhere, a custom host's for the one it maps to: they take none here.
-func AclCheckTlsEndpoints(state *AclState, ask *AclGrantAsk, timeMs int64, limit int64, upgrade bool, paidNames ...string) *QuotaRefusal {
+// already active keeps running through a downgrade until it expires, and an expired one frees its unit.
+//
+// hostNames are the endpoints that hosts on the network's own domains lead to, where they count beside its names, under
+// its standing's cap alone (owner decisions 1509, 1544): each takes one unit whether or not a grant publishes it, so a
+// page and its own host are one.
+func AclCheckTlsEndpoints(state *AclState, ask *AclGrantAsk, timeMs int64, limit int64, upgrade bool, hostNames ...string) *QuotaRefusal {
 	if !slices.Contains(ask.Allow, protocol.AclAction_ACL_ACTION_PUBLISH) {
 		return nil
 	}
 	active := aclActiveTlsEndpoints(state, timeMs)
-	for _, name := range paidNames {
-		delete(active, name)
-	}
 	added := map[string]bool{}
 	for _, target := range ask.Dst {
-		if name := target.GetPublicName(); strings.HasPrefix(name, aclTlsEndpointPrefix) && !active[name] && !slices.Contains(paidNames, name) {
+		if name := target.GetPublicName(); aclCountsTlsEndpoint(name) && !active[name] {
 			added[name] = true
 		}
 	}
-	if len(added) == 0 || limit < 0 || int64(len(active)+len(added)) <= limit {
+	if len(added) == 0 || limit < 0 {
+		return nil
+	}
+	for _, name := range hostNames {
+		active[name] = true
+		delete(added, name)
+	}
+	if int64(len(active)+len(added)) <= limit {
 		return nil
 	}
 	return &QuotaRefusal{
@@ -158,9 +166,9 @@ func AclCheckTlsEndpoints(state *AclState, ask *AclGrantAsk, timeMs int64, limit
 }
 
 // The writer's tls_endpoints check before it signs a GrantActivate at state, the position it files at, timeMs its
-// time: limits as GET /sidecar/limits gave them, a key they lack reading 0, which refuses, so a limit this build
-// does not know fails closed, as nil limits, an answer that did not come, do. The check applies the limit only while
-// the answer's enforced is true, so while enforce_sidecar_limits is off the writer signs what api's verifier then
+// time: limits as GET /sidecar/limits gave them. An answer that did not come, nil, or lacks the key refuses nothing
+// here, since api's verifier counts again (quotaLocalPlanLimit; owner decision 1496). The check applies the limit only
+// while the answer's enforced is true, so while enforce_sidecar_limits is off the writer signs what api's verifier then
 // passes, its refusal dark as the verifier's is (§20.5; owner decision 520). An activation whose canonical action
 // does not read is an error whatever the switch says.
 func AclCheckGrantActivateQuota(state *AclState, activate *protocol.GrantActivate, timeMs int64, limits *QuotaLimits) (*QuotaRefusal, error) {
@@ -172,5 +180,5 @@ func AclCheckGrantActivateQuota(state *AclState, activate *protocol.GrantActivat
 	if limits != nil {
 		upgrade = limits.Tier != "team"
 	}
-	return AclCheckTlsEndpoints(state, ask, timeMs, quotaLocalLimit(limits, AclTlsEndpointsLimitKey), upgrade), nil
+	return AclCheckTlsEndpoints(state, ask, timeMs, quotaLocalPlanLimit(limits, AclTlsEndpointsLimitKey), upgrade), nil
 }

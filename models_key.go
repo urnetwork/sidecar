@@ -6,11 +6,14 @@
 //	default       a canonical name (§6.3, INFER's parser), the model a run takes where it names none
 //	allow         globs within canonical names, `*` matching any run inside a name and never read as a label; absent
 //	              is every model (Q-CACL-3's (a)), [] is none
-//	tee_only      the person's own floor of AP, off by default (Q-CACL-3's (a))
+//	tiers         the privacy tiers that may be used, of enterprise, light and not_private; absent is every one (§59.5)
+//	tee_only      what tiers replaced, read as Not private off; nothing writes it on any more
 //	sign_in_mail  withhold, the default, or allow (§23.4)
 //	mcp_mail      true, the default, or false: whether MCP sessions read mail and calendars, which the daemon refuses
 //	              every MCP session's mail_list, mail_read, calendar_list and ur://mail while it is false (QD-1658,
 //	              S-REACH-4; mcp/tools_mail_switch.go)
+//	search_engine the one engine the person's web searches may ask, brave or parallel; absent, or auto, is the signed
+//	              list's order (decision 1498). An engine this build doesn't know reads, and no search asks another
 //	harness       codex's tier model; claude's tiers opus, sonnet and haiku: each a canonical name (§8.8)
 //	egress        default and per-provider choices for remote calls (§30.8)
 //	agents        <label>.default: an agent's default model, its label an agent label (SidecarAgentLabelSettings)
@@ -48,11 +51,13 @@ const (
 	harnessModelsFieldPicks      = "picks"
 	harnessModelsFieldAlternates = "alternates"
 	harnessModelsFieldAllow      = "allow"
+	harnessModelsFieldTiers      = "tiers"
 	harnessModelsFieldTeeOnly    = "tee_only"
 	harnessModelsFieldResidency  = "residency"
 	harnessModelsFieldAnySeller  = "any_seller"
 	harnessModelsFieldSignInMail = "sign_in_mail"
 	harnessModelsFieldMcpMail    = "mcp_mail"
+	harnessModelsFieldSearch     = "search_engine"
 	harnessModelsFieldHarness    = "harness"
 	harnessModelsFieldAgents     = "agents"
 	harnessModelsFieldEgress     = "egress"
@@ -95,7 +100,7 @@ type HarnessModelsAgent struct {
 	Default string
 }
 
-// The person's models key (§16.4). The zero value is the defaults: every model, tee_only off, sign_in_mail withhold,
+// The person's models key (§16.4). The zero value is the defaults: every model and tier, sign_in_mail withhold,
 // mcp_mail on.
 type HarnessModelsKey struct {
 	// Canonical worker or paired ids selected explicitly, by task type.
@@ -106,7 +111,9 @@ type HarnessModelsKey struct {
 	Alternates map[string][]string
 	// The globs every model a call runs must match one of; nil is every model, empty is none.
 	Allow []string
-	// The person's floor of AP: no remote model below it.
+	// The privacy tiers that are on; nil is every one. Read through TiersOn, which holds TeeOnly too.
+	Tiers []ModelTier
+	// The setting Tiers replaced: Not private is off.
 	TeeOnly bool
 	// This member's additional restriction on where work may run.
 	Residency ComputeResidency
@@ -116,6 +123,8 @@ type HarnessModelsKey struct {
 	SignInMail HarnessSignInMail
 	// Whether MCP sessions may read mail and calendars (QD-1658); nil reads as true, the default.
 	McpMail *bool
+	// The one engine web searches may ask, one of WebSearchEngines; empty for the signed list's order.
+	SearchEngine string
 	// Each harness's tiers, harness to tier to canonical name; nil for none.
 	Harness map[string]map[string]string
 	// Each agent's entry, by its label; nil for none.
@@ -137,9 +146,22 @@ func (self *HarnessModelsKey) McpMailOn() bool {
 	return self.McpMail == nil || *self.McpMail
 }
 
+// The tiers that are on, in the pills' order. Not private is on only where both settings say so.
+func (self *HarnessModelsKey) TiersOn() []ModelTier {
+	if self == nil {
+		return ModelTiersAll()
+	}
+	var older []ModelTier
+	if self.TeeOnly {
+		older = []ModelTier{ModelTierEnterprise, ModelTierLight}
+	}
+	return modelTiersOnOf(self.Tiers, older)
+}
+
 // A copy sharing nothing.
 func (self *HarnessModelsKey) Clone() *HarnessModelsKey {
 	clone := *self
+	clone.Tiers = slices.Clone(self.Tiers)
 	clone.Picks = maps.Clone(self.Picks)
 	clone.AnySeller = slices.Clone(self.AnySeller)
 	clone.Egress = maps.Clone(self.Egress)
@@ -176,6 +198,11 @@ type HarnessModelsKeyRead struct {
 	Key *HarnessModelsKey
 	// The key does not read: the gate refuses every model, the closed reading, and Gap is config_unreadable.
 	Unreadable bool
+	// The key is Unreadable only until the person confirms it: Key holds the strictest of what was read, for them to
+	// change or keep, and an older version nobody read may allow less.
+	ToConfirm bool
+	// Only how calls leave this device waits for the answer, so a model on it runs.
+	LocalRuns bool
 	// config_unreadable where the file or the key does not read.
 	Gap string
 	// Why it does not read, naming no value of it.
@@ -236,6 +263,10 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 			if key.Residency, err = readComputeResidency(value(member)); err != nil {
 				return nil, nil, fmt.Errorf("%w: invalid residency", ErrModelsKeyInvalid)
 			}
+		case harnessModelsFieldTiers:
+			if key.Tiers, err = limits.tiers(value(member), &warnings); err != nil {
+				return nil, nil, err
+			}
 		case harnessModelsFieldTeeOnly:
 			if err := harnessModelsDecode(value(member), &key.TeeOnly, "tee_only"); err != nil {
 				return nil, nil, err
@@ -255,6 +286,15 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 				return nil, nil, err
 			}
 			key.McpMail = &on
+		case harnessModelsFieldSearch:
+			if err := harnessModelsDecode(value(member), &key.SearchEngine, "search_engine"); err != nil {
+				return nil, nil, err
+			}
+			if key.SearchEngine == WebSearchEngineAuto {
+				key.SearchEngine = ""
+			} else if !inferValidProvider(key.SearchEngine) || strict && !slices.Contains(WebSearchEngines, key.SearchEngine) {
+				return nil, nil, fmt.Errorf("%w: search_engine is auto, %s", ErrModelsKeyInvalid, strings.Join(WebSearchEngines, " or "))
+			}
 		case harnessModelsFieldHarness:
 			if key.Harness, err = limits.harness(value(member), &warnings); err != nil {
 				return nil, nil, err
@@ -274,7 +314,36 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 			warnings = append(warnings, fmt.Sprintf("models.%s is not known to this build", member.key))
 		}
 	}
+	if len(key.TiersOn()) == 0 {
+		return nil, nil, fmt.Errorf("%w: every tier is off", ErrModelsKeyInvalid)
+	}
 	return key, warnings, nil
+}
+
+// The tiers a list has on. A word this build doesn't know turns nothing on, and a list with none it knows is refused,
+// which leaves the whole key unread: the closed reading.
+func (self *harnessModelsLimits) tiers(value []byte, warnings *[]string) ([]ModelTier, error) {
+	words := []ModelTier{}
+	if err := harnessModelsDecode(value, &words, "tiers"); err != nil {
+		return nil, err
+	}
+	tiers := []ModelTier{}
+	for i, tier := range words {
+		switch {
+		case slices.Contains(words[:i], tier):
+			return nil, fmt.Errorf("%w: tiers names a tier twice", ErrModelsKeyInvalid)
+		case tier.Valid():
+			tiers = append(tiers, tier)
+		case self.strict:
+			return nil, fmt.Errorf("%w: tiers names an unknown tier", ErrModelsKeyInvalid)
+		default:
+			*warnings = append(*warnings, "a tier of models.tiers is not known to this build")
+		}
+	}
+	if len(tiers) == 0 {
+		return nil, fmt.Errorf("%w: tiers leaves none on", ErrModelsKeyInvalid)
+	}
+	return tiers, nil
 }
 
 // value decoded into target, or ErrModelsKeyInvalid naming field.
@@ -561,7 +630,12 @@ func harnessModelsKeyJson(key *HarnessModelsKey) json.RawMessage {
 	if key.Allow != nil {
 		add(harnessModelsFieldAllow, harnessModelsJson(key.Allow))
 	}
-	add(harnessModelsFieldTeeOnly, harnessModelsJson(key.TeeOnly))
+	if key.Tiers != nil {
+		add(harnessModelsFieldTiers, harnessModelsJson(key.Tiers))
+	}
+	if key.TeeOnly || key.Tiers == nil {
+		add(harnessModelsFieldTeeOnly, harnessModelsJson(key.TeeOnly))
+	}
 	if len(key.AnySeller) > 0 {
 		add(harnessModelsFieldAnySeller, harnessModelsJson(key.AnySeller))
 	}
@@ -573,6 +647,9 @@ func harnessModelsKeyJson(key *HarnessModelsKey) json.RawMessage {
 	}
 	if key.McpMail != nil {
 		add(harnessModelsFieldMcpMail, harnessModelsJson(*key.McpMail))
+	}
+	if key.SearchEngine != "" {
+		add(harnessModelsFieldSearch, harnessModelsJson(key.SearchEngine))
 	}
 	if len(key.Egress) != 0 {
 		add(harnessModelsFieldEgress, harnessModelsJson(key.Egress))
@@ -644,6 +721,13 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 			set([]byte(now.Residency), harnessModelsFieldResidency)
 		}
 	}
+	if (was.Tiers == nil) != (now.Tiers == nil) || !slices.Equal(was.Tiers, now.Tiers) {
+		if now.Tiers == nil {
+			set(nil, harnessModelsFieldTiers)
+		} else {
+			set(harnessModelsJson(now.Tiers), harnessModelsFieldTiers)
+		}
+	}
 	if was.TeeOnly != now.TeeOnly {
 		set(harnessModelsJson(now.TeeOnly), harnessModelsFieldTeeOnly)
 	}
@@ -659,6 +743,13 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 			set(nil, harnessModelsFieldMcpMail)
 		} else {
 			set(harnessModelsJson(*now.McpMail), harnessModelsFieldMcpMail)
+		}
+	}
+	if was.SearchEngine != now.SearchEngine {
+		if now.SearchEngine == "" {
+			set(nil, harnessModelsFieldSearch)
+		} else {
+			set(harnessModelsJson(now.SearchEngine), harnessModelsFieldSearch)
 		}
 	}
 	if !maps.Equal(was.Egress, now.Egress) {
@@ -725,6 +816,16 @@ func readHarnessModelsKey(config *MemberHarnessConfigRead, settings *ModelsKeySe
 		read.Unreadable, read.Gap, read.Reason = true, config.Gap, config.Reason
 		return read
 	}
+	if config.isAsked(harnessModelsKeyName) {
+		read.Unreadable, read.ToConfirm, read.Gap = true, true, MemberHarnessConfigGapUnreadable
+		read.Reason = "your model settings were last changed on a device you removed, and older changes weren't all read: check them and confirm them"
+		if read.LocalRuns = !slices.ContainsFunc(config.Unconfirmed, func(entry *MemberHarnessConfigUnconfirmed) bool {
+			path := strings.Split(entry.Name, ".")
+			return entry.Ask && isPathWithin(path, []string{harnessModelsKeyName}) && !isPathWithin(path, []string{harnessModelsKeyName, harnessModelsFieldEgress})
+		}); read.LocalRuns {
+			read.Reason = "a device you removed had set another way for model calls to leave your devices: say which one you want"
+		}
+	}
 	raw, held := config.Key(harnessModelsKeyName)
 	if !held {
 		return read
@@ -749,6 +850,8 @@ type sidecarModels struct {
 	infer    *InferSettings
 	// the store, which keeps only which versions it alarmed on across calls
 	store *MemberHarnessConfig
+	// That the vault's store was silent lately, which a start's steps share (models_member_held.go).
+	silence *storeSilence
 	// The same member's enclave settings, with a separate alarm record.
 	enclaves *EnclaveSettingsStore
 	// one filing of the member's vault at a time
@@ -770,7 +873,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 	if infer == nil {
 		infer = DefaultInferSettings()
 	}
-	self := &sidecarModels{sidecar: sidecar, settings: settings, infer: infer}
+	self := &sidecarModels{sidecar: sidecar, settings: settings, infer: infer, silence: &storeSilence{}}
 	store, err := NewMemberHarnessConfig(&MemberHarnessConfigArgs{
 		Self: func() (Id, error) {
 			identity := sidecar.Identity()
@@ -780,6 +883,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			return identity.SidecarId, nil
 		},
 		Authority: self.authority,
+		Covered:   self.coveredAuthority,
 		Vault: func(repoId Id) MemberHarnessConfigVault {
 			client := sidecar.EvsClient()
 			if client == nil {
@@ -798,6 +902,40 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 		Lifetime: sidecar.ctx,
 		Clock:    sidecar.clock,
 		Settings: settings,
+		held: &memberHarnessConfigHeld{
+			clock: clockOrReal(sidecar.clock),
+			store: func() (SidecarStore, error) {
+				return sidecar.LocalStore().Directory(sidecarModelsComponentName, sidecarModelsComponentName)
+			},
+			storeId: func() string {
+				client := sidecar.EvsClient()
+				if client == nil {
+					return ""
+				}
+				return client.storeIdentity()
+			},
+			newest: func(ctx context.Context, repoId Id) (uint64, error) {
+				client := sidecar.EvsClient()
+				if client == nil {
+					return 0, ErrHarnessConfigUnavailable
+				}
+				refId, err := client.Repo(repoId).resolveRefId(ctx, nil, nil)
+				if err != nil {
+					return 0, err
+				}
+				record, ok, err := client.pins.ReadRecord(repoId, refId, MemberHarnessConfigPath)
+				if err != nil || !ok {
+					return 0, err
+				}
+				return record.EntryVersion, nil
+			},
+			offlineAfter: settings.ConfigOfflineAfter,
+			silence:      self.silence, silenceTimeout: settings.ConfigSilenceTimeout,
+			failed: func(err error) {
+				sidecar.log.Warningf("[models]the settings were not kept for offline use: %v", err)
+			},
+		},
+		Saver: sidecar,
 	})
 	if err != nil {
 		return nil, err
@@ -820,6 +958,25 @@ func (self *sidecarModels) authority() (MemberHarnessConfigAuthority, error) {
 		return nil, fmt.Errorf("%w: no config follower", ErrHarnessConfigUnavailable)
 	}
 	return NewMemberHarnessConfigAuthority(authority.client.State())
+}
+
+// The store's judgments at a state that covers the network's whole log: the standing one where the last follow covered
+// it, else after one follow now. An error where this device can't tell whether its state is the newest.
+func (self *sidecarModels) coveredAuthority(ctx context.Context) (MemberHarnessConfigAuthority, error) {
+	authority, ok := self.sidecar.authority().(*ConfigAuthority)
+	if !ok {
+		return nil, fmt.Errorf("%w: no config follower", ErrHarnessConfigUnavailable)
+	}
+	state := authority.client.CoveredState()
+	if state == nil {
+		if err := authority.CatchUp(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnavailable, err)
+		}
+		if state = authority.client.CoveredState(); state == nil {
+			return nil, fmt.Errorf("%w: the network's newest state isn't known", ErrHarnessConfigUnavailable)
+		}
+	}
+	return NewMemberHarnessConfigAuthority(state)
 }
 
 // What files the vault's statements for a change the person confirmed where the evs client has no poster, as a daemon's
@@ -925,9 +1082,10 @@ func (self *Sidecar) MemberHarnessConfig() (*MemberHarnessConfig, error) {
 
 // The person's models key as this device reads it now (§16.4): the defaults on a sidecar that reads no vault and where
 // no file or key stands, an unreadable key where the file or the key does not read. An error reads nothing: no
-// verified state or evs client, or a read of the vault that failed. A run reads it for each prompt and model call, so
-// while the store is away or slow it is the key as last read here (MemberHarnessConfig.ReadKept). An agents' enclave
-// keeps none: it reads its sponsor's key from the vault each time (readModelEnclaveConfig).
+// verified state or evs client, or a read of the vault that failed. A run reads it for each prompt and model call, and
+// a remote model stays refused without a fresh read (owner decision 1142); for one on this device ModelsKeyOnDevice
+// goes on with the key as last read here. An agents' enclave reads its sponsor's key from the vault each time
+// (readModelEnclaveConfig).
 func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
 	if source := self.enclaveInferenceSponsor(); source != nil {
 		config, err := source.sponsorConfig(ctx)
@@ -950,9 +1108,26 @@ func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, erro
 	return ReadHarnessModelsKey(ctx, models.store, models.settings, models.infer)
 }
 
+// The person's models key for a model on this device: as ModelsKey reads it, or where the store doesn't answer as this device last read it
+// (models_member_held.go). Never for a remote model.
+func (self *Sidecar) ModelsKeyOnDevice(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	if self.enclaveInferenceSponsor() != nil || self.webFetchEnclave() {
+		return self.ModelsKey(ctx)
+	}
+	models, err := self.models()
+	if err != nil {
+		return nil, err
+	}
+	config, err := models.store.ReadOnDevice(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return readHarnessModelsKey(config, models.settings, models.infer), nil
+}
+
 // The models key store holds now, as Sidecar.ModelsKey reads it.
 func ReadHarnessModelsKey(ctx context.Context, store *MemberHarnessConfig, settings *ModelsKeySettings, infer *InferSettings) (*HarnessModelsKeyRead, error) {
-	config, err := store.ReadKept(ctx)
+	config, err := store.Read(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -985,6 +1160,15 @@ func SetHarnessModelsKey(ctx context.Context, store *MemberHarnessConfig, settin
 		return nil, fmt.Errorf("%w: no change", ErrModelsKeyInvalid)
 	}
 	var written *HarnessModelsKey
+	if args != nil && args.saving != nil {
+		saving := *args.saving
+		// a key that holds what the defaults hold already chooses no other model
+		saving.needed = func(config *MemberHarnessConfigRead) bool {
+			read := readHarnessModelsKey(config, settings, infer)
+			return read.Unreadable || len(harnessModelsKeyEdits(read.Key, written)) != 0
+		}
+		args = args.of(&saving)
+	}
 	_, err := store.Update(ctx, args, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return harnessModelsKeyChange(config, settings, infer, change, &written)
 	})
@@ -1008,7 +1192,7 @@ func harnessModelsKeyChange(config *MemberHarnessConfigRead, settings *ModelsKey
 		return nil, err
 	}
 	*written = now.Clone()
-	if !held || read.Unreadable {
+	if !held && len(config.Unconfirmed) == 0 || read.Unreadable && !read.ToConfirm {
 		return []*MemberHarnessConfigEdit{{Path: []string{harnessModelsKeyName}, Value: harnessModelsKeyJson(now)}}, nil
 	}
 	return harnessModelsKeyEdits(was, now), nil

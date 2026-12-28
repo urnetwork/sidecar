@@ -94,9 +94,15 @@ type ApprovalSpend struct {
 	Decisions [][]byte
 	// The action the decisions hash, as stored: the use's own, or the template it falls inside.
 	Action []byte
+	// The request they decide, as stored, which another device needs to hold them to it (git_host_device.go).
+	Request []byte
 	// What the approved request binds beside its action, the socket name, local port, weight and ALPNs every decision's
 	// request_sha256 covers (QD-740, QD-772), which the effect applies; nil for none.
 	Detail *SidecarActionDetail
+	// The effect ran before under this use, so what it finds done or half done may be its own.
+	Retry bool
+	// No run of the effect follows: its Lookup's answer is the use's last.
+	Last bool
 }
 
 // The context key of an ApprovalSpend.
@@ -104,7 +110,7 @@ type approvalSpendContextKey struct{}
 
 // ctx carrying spend, a copy.
 func withApprovalSpend(ctx context.Context, spend *ApprovalSpend) context.Context {
-	copied := &ApprovalSpend{ApprovalId: spend.ApprovalId, Action: bytes.Clone(spend.Action), Detail: spend.Detail.clone()}
+	copied := &ApprovalSpend{ApprovalId: spend.ApprovalId, Action: bytes.Clone(spend.Action), Request: bytes.Clone(spend.Request), Detail: spend.Detail.clone(), Retry: spend.Retry, Last: spend.Last}
 	for _, decision := range spend.Decisions {
 		copied.Decisions = append(copied.Decisions, bytes.Clone(decision))
 	}

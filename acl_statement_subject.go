@@ -56,7 +56,7 @@ func AclDerivedAtom(kind byte, value []byte) Id {
 // The active rule a grant_id names, an activated grant's, or nil.
 func (self *AclState) grantRule(grantId []byte) *aclRule {
 	for i := range self.rules {
-		if bytes.Equal(self.rules[i].row.GetRuleId(), grantId) {
+		if !self.rules[i].mailEnclave && bytes.Equal(self.rules[i].row.GetRuleId(), grantId) {
 			return &self.rules[i]
 		}
 	}
@@ -116,35 +116,33 @@ func (self *AclState) grantSubject(rule *aclRule) (Id, bool) {
 // the rule's approvers name for the grant's subject and destinations at this state (§8.6). A grant whose requests
 // rule this head deleted has no approver.
 func (self *AclState) grantApprover(rule *aclRule, signer *aclSidecarState, timeMs int64) bool {
-	if !self.ApprovalCapable(signer.id) || len(rule.row.GetSourceRuleId()) == 0 {
+	if !self.sidecarLogSigner(signer) || len(rule.row.GetSourceRuleId()) == 0 {
 		return false
 	}
 	subjectId, ok := self.grantSubject(rule)
 	if !ok {
 		return false
 	}
-	for _, request := range self.rows.GetRequests() {
-		if !bytes.Equal(request.GetRuleId(), rule.row.GetSourceRuleId()) {
-			continue
-		}
-		ask := &AclGrantAsk{Subject: subjectId, Dst: rule.row.GetTargets()}
-		if rule.allows(protocol.AclAction_ACL_ACTION_SSH) {
-			ask.Allow = []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH}
-		}
-		approvers := self.grantApprovers(request, ask, aclTime(timeMs))
-		return self.Approves(approvers, signer.memberId)
+	request := aclRequestRuleOf(self.rows, rule.row.GetSourceRuleId())
+	if request == nil {
+		return false
 	}
-	return false
+	ask := &AclGrantAsk{Subject: subjectId, Dst: rule.row.GetTargets()}
+	if rule.allows(protocol.AclAction_ACL_ACTION_SSH) {
+		ask.Allow = []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH}
+	}
+	approvers := self.grantApprovers(request, ask, aclTime(timeMs))
+	return self.Approves(approvers, signer.memberId)
 }
 
 // GrantRevoke{grant_id}: the subject, an approver, or an admin, for a grant an active rule carries; an admin alone for
 // an id no active rule carries, spent or never activated (§8.8). A revocation repeats harmlessly.
 func (self *AclState) checkGrantRevoke(statement *AclStatement, revoke *bridge.GrantRevoke) (*AclStatementVerdict, error) {
-	signer, err := self.statementSigner(statement)
+	grantId := revoke.GetGrantId()
+	signer, err := self.grantSigner(statement, func(sidecarId Id) bool { return self.ownPublishGrant(grantId, sidecarId) })
 	if err != nil {
 		return nil, err
 	}
-	grantId := revoke.GetGrantId()
 	if len(grantId) != sha256.Size {
 		return nil, fmt.Errorf("%w: a grant_id of %d bytes", ErrConfigRule, len(grantId))
 	}

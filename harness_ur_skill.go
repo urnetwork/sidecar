@@ -6,13 +6,12 @@
 package sidecar
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 )
 
 // A tool name is an entire identifier. Never replace prose such as "find", "search" or "open".
-var harnessSkillToolName = regexp.MustCompile(`\b[a-z]+_[a-z_]+\b`)
+var harnessSkillToolName = &lazyRegexp{expression: `\b[a-z]+_[a-z_]+\b`}
 
 // Rewrite only the core's status paragraph and commands which actually have a ur spelling.
 // A typed boundary such as agent_send or calendar_add keeps its declared tool name.

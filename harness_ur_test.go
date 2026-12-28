@@ -34,6 +34,15 @@ func TestHarnessUrArguments(t *testing.T) {
 	}
 }
 
+// What a person does with the team's sessions is not for an agent, a read of them neither.
+func TestHarnessUrRefusesTheTeamsSessions(t *testing.T) {
+	for _, word := range []string{"team", "ask", "asked", "answer", "answers", "use", "share", "end"} {
+		if err := harnessUrRefusal([]string{"agents", word, "x"}); err == nil || !strings.Contains(err.Error(), "Only the person") {
+			t.Errorf("ur agents %s: %v", word, err)
+		}
+	}
+}
+
 // A live weak run can use its allowed file commands and help. Person-only commands and boundary tools
 // are refused with the right advice. The model receives a ur result even for a native handler.
 func TestHarnessUrCommandThroughRun(t *testing.T) {
@@ -50,6 +59,7 @@ func TestHarnessUrCommandThroughRun(t *testing.T) {
 		{"list", harnessToolUr, `{"command":"ls"}`},
 		{"boundary", harnessToolUr, `{"command":"agents send"}`},
 		{"person", harnessToolUr, `{"command":"models set"}`},
+		{"settings", harnessToolUr, `{"command":"ur settings confirm models.tee_only"}`},
 		{"values", harnessToolUr, `{"command":"redactions keep 0123456789ab"}`},
 		{"shell", harnessToolUr, `{"command":"ls; bash"}`},
 		{"input", harnessToolUr, `{"command":"ls","stdin":"⟦secret:key⟧"}`},
@@ -60,7 +70,8 @@ func TestHarnessUrCommandThroughRun(t *testing.T) {
 		failed       bool
 	}{
 		{id: "h", contains: "ur ls", failed: false}, {id: "list", contains: "", failed: false}, {id: "boundary", contains: "agent_send", failed: true},
-		{id: "person", contains: "person", failed: true}, {id: "values", contains: "Only the person", failed: true}, {id: "shell", contains: "shell", failed: true}, {id: "input", contains: "stand-in", failed: true},
+		{id: "person", contains: "person", failed: true}, {id: "settings", contains: "Only the person", failed: true}, {id: "values", contains: "Only the person", failed: true},
+		{id: "shell", contains: "shell", failed: true}, {id: "input", contains: "stand-in", failed: true},
 	} {
 		result := harnessToolsLoadResult(t, world, agent, row.id)
 		if result.ToolName() != harnessToolUr || result.IsError() != row.failed || !strings.Contains(result.Text(), row.contains) {

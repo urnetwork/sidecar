@@ -159,6 +159,15 @@ type fakeQuotaNetwork struct {
 	spentRefusal      *sidecar.QuotaRefusal
 	// a downgrade's grace (§20.7): Limits carries its kind and end, OverLimit lists it whatever the switch says
 	grace *sidecar.QuotaGrace
+	// a Team's paid seats, nil for a network held to no number of them
+	teamSeats *FakeTeamSeats
+}
+
+// A Team's paid seats as GET /sidecar/limits answers them where team_seats asks: those that renew, and the members that
+// hold one.
+type FakeTeamSeats struct {
+	Limit int64 `json:"limit"`
+	Used  int64 `json:"used"`
 }
 
 // See the file header.
@@ -212,7 +221,7 @@ func (self *FakeQuota) networkWithLock(networkId connect.Id) *fakeQuotaNetwork {
 	if !ok {
 		limits := &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{}}
 		if self.defaultLimits != nil {
-			limits = &sidecar.QuotaLimits{Tier: self.defaultLimits.Tier, Limits: maps.Clone(self.defaultLimits.Limits)}
+			limits = &sidecar.QuotaLimits{Tier: self.defaultLimits.Tier, Limits: maps.Clone(self.defaultLimits.Limits), StorageHosted: self.defaultLimits.StorageHosted, StorageRule: self.defaultLimits.StorageRule, StorageIncluded: self.defaultLimits.StorageIncluded, Move: self.defaultLimits.Move, BilledOutsideEeaUk: self.defaultLimits.BilledOutsideEeaUk, StorageMoveOpen: self.defaultLimits.StorageMoveOpen}
 		}
 		network = &fakeQuotaNetwork{
 			limits:          limits,
@@ -232,7 +241,7 @@ func (self *FakeQuota) networkWithLock(networkId connect.Id) *fakeQuotaNetwork {
 func (self *FakeQuota) SetDefaultLimits(limits *sidecar.QuotaLimits) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.defaultLimits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits)}
+	self.defaultLimits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), StorageHosted: limits.StorageHosted, StorageRule: limits.StorageRule, StorageIncluded: limits.StorageIncluded, Move: limits.Move, BilledOutsideEeaUk: limits.BilledOutsideEeaUk, StorageMoveOpen: limits.StorageMoveOpen}
 }
 
 // What Limits answers. A key not set here reads 0, not included, as §20.5 defines it. limits' Enforced is
@@ -240,7 +249,22 @@ func (self *FakeQuota) SetDefaultLimits(limits *sidecar.QuotaLimits) {
 func (self *FakeQuota) SetLimits(networkId connect.Id, limits *sidecar.QuotaLimits) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.networkWithLock(networkId).limits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits)}
+	self.networkWithLock(networkId).limits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), StorageHosted: limits.StorageHosted, StorageRule: limits.StorageRule, StorageIncluded: limits.StorageIncluded, Move: limits.Move, BilledOutsideEeaUk: limits.BilledOutsideEeaUk, StorageMoveOpen: limits.StorageMoveOpen}
+}
+
+// The Team's paid seats from now on; nil for a network held to no number of them, as every one is until this. Nothing here
+// counts members.
+func (self *FakeQuota) SetTeamSeats(networkId connect.Id, seats *FakeTeamSeats) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.networkWithLock(networkId).teamSeats = seats
+}
+
+// SetTeamSeats' last for the network, nil for none.
+func (self *FakeQuota) TeamSeats(networkId connect.Id) *FakeTeamSeats {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.networkWithLock(networkId).teamSeats
 }
 
 // Turns enforce_sidecar_limits on or off for every network, as pro.yml's switch does: on until set. See the
@@ -418,7 +442,10 @@ func (self *FakeQuota) Limits(ctx context.Context, networkId connect.Id) (*sidec
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		network := self.networkWithLock(networkId)
-		limits = &sidecar.QuotaLimits{Tier: network.limits.Tier, Limits: maps.Clone(network.limits.Limits), Enforced: self.enforced}
+		limits = &sidecar.QuotaLimits{
+			Tier: network.limits.Tier, Limits: maps.Clone(network.limits.Limits), Enforced: self.enforced, StorageHosted: network.limits.StorageHosted, StorageRule: network.limits.StorageRule,
+			BilledOutsideEeaUk: network.limits.BilledOutsideEeaUk, StorageMoveOpen: network.limits.StorageMoveOpen,
+		}
 		if grace := network.grace; grace != nil {
 			// a kind not known yet reads as a lapse (QD-1549)
 			limits.GraceKind = grace.Kind

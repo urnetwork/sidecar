@@ -204,7 +204,7 @@ func TestMcpCatalogHasNoStorageOrCloudTool(t *testing.T) {
 	plantedMethods := []string{
 		"SetStorageCap", "SetCacheCap", "ExportStore", "ImportArchive", "MigrateStore", "ResolveMigration", "PairIsland",
 		"UnpairIsland", "DesignateIndexer", "CloudWizard", "ClearCache", "MoveStore", "RetireIsland", "SetHolder",
-		"StartPairing", "SetStorageFormat2",
+		"StartPairing",
 	}
 	findings = testStorageMcpMethodFindings(plantedMethods)
 	for _, name := range plantedMethods {

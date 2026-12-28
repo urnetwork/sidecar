@@ -21,7 +21,7 @@ const (
 )
 
 // What support.logs refuses to a caller under a harness: a bundle is the person's to read, never an agent's (§28.7).
-var ErrDaemonSupportUnderHarness = errors.New("the support log's bundle is shown to a person at a terminal, never under a harness (§28.7)")
+var ErrDaemonSupportUnderHarness = errors.New("only a person sees the logs for support, at their own terminal, not a program that an agent started")
 
 // support.logs' params.
 type DaemonSupportLogsParams struct {
@@ -50,18 +50,10 @@ type DaemonSupportExportReply struct {
 	Archive []byte `json:"archive"`
 }
 
-// Whether the call's process has a harness process of a hosted network's runs among its ancestors. True too where the
-// daemon cannot name the caller, the closed reading (record_disclose_ancestor.go).
+// Whether the call's process runs under a harness (Daemon.HarnessAncestor), with no network hosted too. True too where
+// the daemon cannot name the caller, the closed reading (record_disclose_ancestor.go).
 func DaemonSupportUnderHarness(ctx context.Context, daemon *Daemon, call *DaemonCall) bool {
-	if call.Hello == nil || call.Hello.PeerPid <= 0 {
-		return true
-	}
-	for _, hosted := range daemon.Sidecars() {
-		if hosted.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid)) {
-			return true
-		}
-	}
-	return false
+	return call.Hello == nil || call.Hello.PeerPid <= 0 || daemon.HarnessAncestor(ctx, int(call.Hello.PeerPid))
 }
 
 // What this ur says of itself in a bundle's header: its version; the Harness's and the gateway's once they run here.

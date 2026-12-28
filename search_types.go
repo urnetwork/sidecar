@@ -65,6 +65,8 @@ const (
 	SearchExcludedReceipt = "receipt"
 	// The index is in a newer format or normalizer than this build reads: status update.
 	SearchExcludedUpdate = "update"
+	// An admin's index settings were not reached yet under other writers' versions, so the index counts as off.
+	SearchExcludedSettingsUnread = "settings_unread"
 )
 
 // One repo or ref a search left out, and why.
@@ -73,6 +75,8 @@ type SearchExclusion struct {
 	// The ref, where one ref of the repo is left out; nil for the whole repo.
 	RefId  *Id
 	Reason string
+	// A mailbox or a group inbox.
+	Mail bool
 }
 
 // One ref's coverage in a search (§16.10's coverage row): a gap is reported, never hidden.
@@ -86,6 +90,8 @@ type SearchRepoCoverage struct {
 	// The ref's pushes past the index that this device holds no text of, and one for each index file gone from its cache
 	// until a round brings it again: changes not yet searchable here.
 	Uncovered int
+	// The pushes were counted, so a 0 says that every one is searchable here.
+	UncoveredCounted bool
 	// The start of the oldest bucket held: what the buckets alone cover from.
 	LatestFrom time.Time
 	// all's state: "current", "stale" (held, not usable), "absent", or "fetching" with AllSearched of AllTotal shards.
@@ -94,6 +100,8 @@ type SearchRepoCoverage struct {
 	AllTotal    int
 	// searchCoverageSearched, or one of the exclusion reasons for a ref outside the search.
 	State string
+	// What a search without its index left out of the ref; nil for nothing, and where nothing is known of it.
+	LeftOut *SearchLeftOut
 }
 
 // A record row's field 7, its writer's sidecar_id (§16.10's records doc table): a field number.
@@ -139,13 +147,14 @@ func searchHitOf(hit *searchRankedHit) SearchHit {
 		result.Partition = SearchPartitionAll
 	}
 	result.PartitionName = searchPartitionName(hit.partition, hit.scanned)
-	result.DocKey = hit.key
+	result.DocKey, result.mailEntry = hit.key, hit.mailEntry
 	if hit.row != nil {
 		result.Path = hit.row.locator
 		result.DocKind = int(hit.row.docKind)
 		result.Tainted = hit.row.flags&indexRowTainted != 0
 		result.Outside = hit.row.flags&indexRowOutside != 0
-		result.Cut = hit.row.flags&indexRowInexact != 0
+		result.inexact = hit.row.flags&indexRowInexact != 0
+		result.Cut = result.inexact
 		for field := indexFieldSubject; field <= indexFieldLast; field += 1 {
 			result.Cut = result.Cut || hit.row.flags&indexRowCutFlag(field) != 0
 		}

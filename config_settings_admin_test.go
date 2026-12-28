@@ -129,7 +129,7 @@ func TestSaveServiceSettingsRefusesAMembersDevice(t *testing.T) {
 		}
 	}
 	honored, err := owner.TeamSettings()
-	if err != nil || *honored != (ConfigTeamSettings{Known: true, RecordCost: true}) {
+	if err != nil || *honored != (ConfigTeamSettings{Known: true, RecordCost: true, GoApps: true, DirectLinks: true}) {
 		t.Errorf("the settings as the Owner's device honors them: %+v %v", honored, err)
 	}
 }

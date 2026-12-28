@@ -8,6 +8,12 @@
 //	POST /sidecar/bind                      Client: the bearer's own binding, under plan-CORE-binding-wire's rules
 //	GET  /sidecar/identity/<sidecar_id>     Client: a sidecar of the caller's network, with a page of its bindings
 //	GET  /sidecar/identity?client_id=<id>   Client: the sidecar a client of any generation binds
+//	POST /sidecar/let-in                    Client: who a home log let in, and presence keys (fake_api_let_in.go)
+//	POST /network/member-invite-join        Client: the join proof of the bearer's own bound sidecar
+//	                                        (fake_api_invite_join.go)
+//	GET  /network/member-invite-joins       Client: the joins of the devices the test gave a member, a page at a time
+//	POST /sidecar/removal-preview           Client: what a removal signs out (fake_api_removal_preview.go)
+//	POST /sidecar/waiting-refuse            Client: ends the client of a device that waits (fake_api_waiting_refuse.go)
 //	GET  /auth/refresh                      Client, with the ClientKey's proof: a new token, same client and device
 //
 // Each copies server's route step for step where server has one (server/controller/sidecar_identity_controller.go,
@@ -62,6 +68,7 @@ const (
 	fakeApiCodeBindingInvalid     = "binding_invalid"
 	fakeApiCodeGenerationConflict = "generation_conflict"
 	fakeApiCodeClientBound        = "client_bound"
+	fakeApiCodeTeamUnpaid         = "team_unpaid"
 	// D-TRUST-3's preview refusal: CORE-M1-09's reading, open in questions/core-m1-08-enroll-preview-code.md
 	fakeApiCodeNotPreview = "not_preview"
 	// §7.8: a tagged or ephemeral enrollment before base 1
@@ -138,6 +145,8 @@ type fakeApiCoreState struct {
 	tokenKey   []byte
 	authKeys   map[string]*fakeApiAuthKey
 	identities map[sidecar.Id]*fakeApiIdentity
+	// what is answered of an identity in place of it, by sidecar
+	identityLies map[sidecar.Id]*FakeApiIdentityLie
 	// client_id to its binding, across sidecars
 	clientBindings map[sidecar.Id]*fakeApiClientBinding
 	// the key each enrollment recorded, network_client_owner.client_public_key's (plan-TEAM-enroll-client-key), and
@@ -149,10 +158,14 @@ type fakeApiCoreState struct {
 	forwardClients map[fakeApiForwardKey]*fakeApiClient
 	// clients whose session api ended: every route 401s them with session_revoked
 	endedSessionClientIds map[sidecar.Id]bool
+	// networks whose account was deleted: every route 401s their clients' tokens with network_deleted, expired or not
+	deletedNetworkIds map[sidecar.Id]bool
 	// clients whose refresh api refuses with a bare 401
 	refusedRefreshClientIds map[sidecar.Id]bool
 	// D-TRUST-3's preview_networks; nil while stage 2 is live, so every network enrolls
 	previewNetworkIds map[sidecar.Id]bool
+	// Teams that nobody has paid for, whose first device's bind is refused with team_unpaid
+	unpaidTeamIds map[sidecar.Id]bool
 	// how many requests each route has served, by method and pattern
 	routeCounts map[string]int
 	// each client's newest token's iat and exp, and every token it has had, oldest first
@@ -162,6 +175,14 @@ type fakeApiCoreState struct {
 	dropEnrollMarks bool
 	// networks whose log is in a local store (SetLocalStore)
 	localStoreNetworkIds map[sidecar.Id]bool
+	// each device's newest join, by sidecar (fake_api_invite_join.go)
+	inviteJoins map[sidecar.Id]*FakeApiInviteJoin
+	// what every refusal of a waiting device is answered with (RefuseWaitingWith)
+	waitingRefuseCode string
+	// the devices that a home log let in, as they told api (fake_api_let_in.go)
+	letIn map[sidecar.Id]*sidecar.LetInDevice
+	// what parked them, and what lifted that
+	letInParks map[sidecar.Id]*fakeApiLetInPark
 }
 
 // A forwarding client's source client and key.
@@ -185,6 +206,7 @@ func newFakeApiCoreState() fakeApiCoreState {
 		tokenKey:                tokenKey,
 		authKeys:                map[string]*fakeApiAuthKey{},
 		identities:              map[sidecar.Id]*fakeApiIdentity{},
+		identityLies:            map[sidecar.Id]*FakeApiIdentityLie{},
 		clientBindings:          map[sidecar.Id]*fakeApiClientBinding{},
 		enrollClientKeys:        map[sidecar.Id]ed25519.PublicKey{},
 		enrollAuthKeys:          map[sidecar.Id]string{},
@@ -198,6 +220,8 @@ func newFakeApiCoreState() fakeApiCoreState {
 		pageSigners:             map[sidecar.Id]sidecar.Id{},
 		clientTokens:            map[sidecar.Id][]string{},
 		localStoreNetworkIds:    map[sidecar.Id]bool{},
+		letIn:                   map[sidecar.Id]*sidecar.LetInDevice{},
+		letInParks:              map[sidecar.Id]*fakeApiLetInPark{},
 	}
 }
 
@@ -272,8 +296,13 @@ func (self *FakeApi) addCoreRoutes() {
 	self.mux.HandleFunc("POST /network/auth-client", self.counted("POST /network/auth-client", self.handleAuthClient))
 	self.mux.HandleFunc("POST /network/remove-client", self.counted("POST /network/remove-client", self.handleRemoveClient))
 	self.mux.HandleFunc("POST /sidecar/bind", self.counted("POST /sidecar/bind", self.handleBind))
+	self.mux.HandleFunc(FakeApiLetInRoute, self.counted(FakeApiLetInRoute, self.handleLetIn))
 	self.mux.HandleFunc("GET /sidecar/identity/{sidecarId}", self.counted("GET /sidecar/identity/<sidecar_id>", self.handleIdentity))
 	self.mux.HandleFunc("GET /sidecar/identity", self.counted("GET /sidecar/identity", self.handleIdentityByClient))
+	self.mux.HandleFunc(fakeApiInviteJoinRoute, self.counted(fakeApiInviteJoinRoute, self.handleInviteJoin))
+	self.mux.HandleFunc(FakeApiInviteJoinsRoute, self.counted(FakeApiInviteJoinsRoute, self.handleInviteJoins))
+	self.mux.HandleFunc(FakeApiRemovalPreviewRoute, self.counted(FakeApiRemovalPreviewRoute, self.handleRemovalPreview))
+	self.mux.HandleFunc(FakeApiWaitingRefuseRoute, self.counted(FakeApiWaitingRefuseRoute, self.handleWaitingRefuse))
 	self.mux.HandleFunc("GET /auth/refresh", self.counted("GET /auth/refresh", self.handleRefresh))
 }
 
@@ -331,6 +360,16 @@ func (self *FakeApi) SetTeamOwner(networkId sidecar.Id, userId sidecar.Id, membe
 	self.core.teamMemberIds[networkId] = memberId
 }
 
+// Makes networkId a Team that nobody has paid for, whose first device can't be set up, or a paid one.
+func (self *FakeApi) SetTeamUnpaid(networkId sidecar.Id, unpaid bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.core.unpaidTeamIds == nil {
+		self.core.unpaidTeamIds = map[sidecar.Id]bool{}
+	}
+	self.core.unpaidTeamIds[networkId] = unpaid
+}
+
 // Mints client's token, as server signs a by_jwt: client_id, device_id, session_id, network_id, create_time,
 // strict_exp and admin_refused when client carries the mark (owner decision 291), iat, exp and a random jti. exp is
 // ClientTokenTimeout from now, §7.4's 7 days. The token maps to a copy of client.
@@ -353,6 +392,9 @@ func (self *FakeApi) mintClientToken(client *fakeApiClient) string {
 	ownerId := self.core.ownerUserIds[minted.networkId]
 	memberId := self.core.teamMemberIds[minted.networkId]
 	self.stateLock.Unlock()
+	if minted.userId != (sidecar.Id{}) {
+		ownerId, memberId = minted.userId, minted.memberId
+	}
 	if ownerId != (sidecar.Id{}) {
 		claims["user_id"] = ownerId.String()
 	}
@@ -443,6 +485,17 @@ func (self *FakeApi) EndSession(clientId sidecar.Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.core.endedSessionClientIds[clientId] = true
+}
+
+// Deletes the network's account, as far as its clients' tokens tell: every route answers each token that api signed for
+// it, an expired one too, 401 with network_deleted, and anything else the plain 401.
+func (self *FakeApi) DeleteNetwork(networkId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.core.deletedNetworkIds == nil {
+		self.core.deletedNetworkIds = map[sidecar.Id]bool{}
+	}
+	self.core.deletedNetworkIds[networkId] = true
 }
 
 // Makes the client's refresh a refused credential: 401 with no code, which ends the generation as refused.
@@ -675,11 +728,6 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 		self.core.enrollAuthKeys[clientId] = args.AuthKey
 		return args.AdminRefused && !self.core.dropEnrollMarks
 	}()
-	closeCapability := ""
-	if authKey.ephemeral {
-		// an ephemeral mint's, returned only here (§7.7)
-		closeCapability = fakeApiAuthKeyEncoding.EncodeToString(sidecar.NewId().Bytes())
-	}
 	token := self.mintClientToken(&fakeApiClient{
 		networkId:    authKey.networkId,
 		clientId:     clientId,
@@ -687,14 +735,21 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 		sessionId:    sessionId,
 		strictExp:    args.StrictExp,
 		adminRefused: adminRefused,
+		tagged:       authKey.tagged,
+		ephemeral:    authKey.ephemeral,
 		createTime:   now,
 	})
+	closeCode := ""
+	if authKey.ephemeral {
+		// what an ephemeral device ends itself with, returned only here (§7.7); no other device's answer has one
+		closeCode = "synthetic-close-" + clientId.String()
+	}
 	fakeApiWriteJson(writer, http.StatusOK, &fakeApiEnrollResult{
 		ByClientJwt:   token,
 		ClientId:      clientId,
 		ApprovalState: "pending",
 		AdminRefused:  adminRefused,
-		Close:         closeCapability,
+		Close:         closeCode,
 	})
 }
 
@@ -709,16 +764,20 @@ type fakeApiAuthClientArgs struct {
 	StrictExp        bool        `json:"strict_exp"`
 	ForwardOnly      bool        `json:"forward_only,omitempty"`
 	ClientPublicKey  []byte      `json:"client_public_key,omitempty"`
+	Ephemeral        bool        `json:"ephemeral,omitempty"`
 }
 
 // POST /network/auth-client's answer, its refusals in a 200's error object as connect/api/bringyour.yml has them.
 type fakeApiAuthClientResult struct {
-	ByClientJwt  string                    `json:"by_client_jwt,omitempty"`
-	ClientId     *sidecar.Id               `json:"client_id,omitempty"`
-	AdminRefused bool                      `json:"admin_refused,omitempty"`
-	StrictExp    bool                      `json:"strict_exp,omitempty"`
-	ForwardOnly  bool                      `json:"forward_only,omitempty"`
-	Error        *fakeApiAuthClientRefusal `json:"error,omitempty"`
+	ByClientJwt  string      `json:"by_client_jwt,omitempty"`
+	ClientId     *sidecar.Id `json:"client_id,omitempty"`
+	AdminRefused bool        `json:"admin_refused,omitempty"`
+	StrictExp    bool        `json:"strict_exp,omitempty"`
+	// the mark that server's owner row holds, a parent's or this mint's
+	DeclaresNoEgress bool                      `json:"declares_no_egress,omitempty"`
+	ForwardOnly      bool                      `json:"forward_only,omitempty"`
+	Close            string                    `json:"close,omitempty"`
+	Error            *fakeApiAuthClientRefusal `json:"error,omitempty"`
 }
 
 type fakeApiAuthClientRefusal struct {
@@ -733,6 +792,7 @@ const (
 	fakeApiForwardOnlyUnboundMessage  = "A forwarding client's source must be a bound sidecar client."
 	fakeApiClientPublicKeyMarkMessage = "A client_public_key is taken only for a new forwarding client."
 	fakeApiClientPublicKeyMismatch    = "The client_public_key is not the client's."
+	fakeApiEphemeralNewMessage        = "Only a new top-level client, or a sidecar's own child that provides no egress, can be ephemeral."
 )
 
 // POST /network/auth-client (§7.4): with the ClientKey's proof, reissues a token for the bearer's own client, or
@@ -745,6 +805,10 @@ const (
 // checked against, from a bound source alone, and a repeat for the same key reissues the F it made; F's own children,
 // its window clients, inherit the mark and take no key; and a client_public_key comes with no other mint. The answer
 // confirms forward_only. The forwarding allowlist F's tokens pass is not modeled here.
+//
+// A child asked for as ephemeral, a Go app's run's, answers a close capability, as server's ephemeralMintAdmitted has it:
+// the bearer's own new child, with both marks and no egress declared, and no forwarding client's. When it is reaped is
+// not modeled here either.
 func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.Request) {
 	client, bearer := self.requireClient(writer, request)
 	if client == nil {
@@ -762,6 +826,11 @@ func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.
 	}
 	if !args.ForwardOnly && args.ClientPublicKey != nil {
 		refuse(fakeApiClientPublicKeyMarkMessage)
+		return
+	}
+	if args.Ephemeral && (args.ClientId != nil || args.SourceClientId == nil || *args.SourceClientId != client.clientId || !client.strictExp || client.forwardOnly ||
+		!args.AdminRefused || !args.StrictExp || !args.DeclaresNoEgress || args.ForwardOnly) {
+		refuse(fakeApiEphemeralNewMessage)
 		return
 	}
 	now := self.clock.Now()
@@ -784,7 +853,8 @@ func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.
 		token := self.mintClientToken(&reissued)
 		clientId := client.clientId
 		fakeApiWriteJson(writer, http.StatusOK, &fakeApiAuthClientResult{
-			ByClientJwt: token, ClientId: &clientId, AdminRefused: client.adminRefused, StrictExp: client.strictExp, ForwardOnly: client.forwardOnly,
+			ByClientJwt: token, ClientId: &clientId, AdminRefused: client.adminRefused, StrictExp: client.strictExp,
+			DeclaresNoEgress: client.declaresNoEgress, ForwardOnly: client.forwardOnly,
 		})
 	case args.SourceClientId != nil:
 		if *args.SourceClientId != client.clientId {
@@ -844,15 +914,18 @@ func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.
 			}
 		}
 		child := &fakeApiClient{
-			networkId:      client.networkId,
-			clientId:       sidecar.NewId(),
-			deviceId:       client.deviceId,
-			sessionId:      sidecar.NewId(),
-			strictExp:      strictExp,
-			adminRefused:   true,
-			forwardOnly:    forwardOnly,
-			sourceClientId: client.clientId,
-			createTime:     now,
+			networkId:        client.networkId,
+			clientId:         sidecar.NewId(),
+			deviceId:         client.deviceId,
+			sessionId:        sidecar.NewId(),
+			strictExp:        strictExp,
+			adminRefused:     true,
+			declaresNoEgress: client.declaresNoEgress || args.DeclaresNoEgress,
+			forwardOnly:      forwardOnly,
+			sourceClientId:   client.clientId,
+			createTime:       now,
+			userId:           client.userId,
+			memberId:         client.memberId,
 		}
 		if forwardKey != nil {
 			func() {
@@ -865,7 +938,12 @@ func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.
 		}
 		token := self.mintClientToken(child)
 		childId := child.clientId
-		fakeApiWriteJson(writer, http.StatusOK, &fakeApiAuthClientResult{ByClientJwt: token, ClientId: &childId, AdminRefused: true, StrictExp: strictExp, ForwardOnly: forwardOnly})
+		result := &fakeApiAuthClientResult{ByClientJwt: token, ClientId: &childId, AdminRefused: true, StrictExp: strictExp,
+			DeclaresNoEgress: child.declaresNoEgress, ForwardOnly: forwardOnly}
+		if args.Ephemeral {
+			result.Close = "synthetic-close-" + childId.String()
+		}
+		fakeApiWriteJson(writer, http.StatusOK, result)
 	default:
 		refuse("A sidecar reissues its own client or mints a child of it.")
 	}
@@ -919,8 +997,9 @@ func (self *FakeApi) handleRemoveClient(writer http.ResponseWriter, request *htt
 // naming the caller's network and its subject a sidecar of that network, and never reason unpaired, which leaves the
 // device a client (D-ACL-29). It turns the subject's identity revoked and removes every client bound to it, and their
 // children, at once. Server's rule that the subject is of the caller's member or the caller an Owner, Admin or IT admin
-// by api's rows is server's (question storage-plan-remove-client-signed); this api holds no member rows. Answers the
-// refusal's message, "" when it removed.
+// by api's rows is server's (question storage-plan-remove-client-signed); this api holds no member rows. So are its rule
+// on a caller that came by an auth key, and what else a removal ends of the subject's sign-in (owner decision 1592): this
+// api holds no sign-ins. Answers the refusal's message, "" when it removed.
 func (self *FakeApi) removeSigned(client *fakeApiClient, signedBytes []byte) string {
 	if !self.LocalStore(client.networkId) {
 		return "A signed removal is taken only for a network whose log is in a local store."
@@ -1058,6 +1137,9 @@ func (self *FakeApi) handleBind(writer http.ResponseWriter, request *http.Reques
 			return fakeApiCodeClientBound, 0
 		}
 		identity := self.core.identities[binding.SidecarId]
+		if identity == nil && binding.Generation == 1 && self.core.unpaidTeamIds[binding.NetworkId] {
+			return fakeApiCodeTeamUnpaid, 0
+		}
 		if identity == nil {
 			// a first binding, or a re-registration after a restore, which the seam admits at M1
 			identity = &fakeApiIdentity{
@@ -1102,6 +1184,8 @@ func (self *FakeApi) handleBind(writer http.ResponseWriter, request *http.Reques
 		fakeApiRefuse(writer, http.StatusForbidden, code, "The sidecar is revoked.", nil)
 	case fakeApiCodeClientBound:
 		fakeApiRefuse(writer, http.StatusConflict, code, "The client is bound already.", nil)
+	case fakeApiCodeTeamUnpaid:
+		fakeApiRefuse(writer, http.StatusConflict, code, "The team has no plan.", nil)
 	default:
 		fakeApiRefuse(writer, http.StatusConflict, code, "The binding is not the next generation of its identity.", nil)
 	}
@@ -1150,6 +1234,26 @@ func (self *FakeApi) identityResult(callerNetworkId sidecar.Id, sidecarId sideca
 	return result
 }
 
+// What an api that lies answers of a sidecar's identity: another's key, another's bindings, or both.
+type FakeApiIdentityLie struct {
+	FromId  sidecar.Id
+	Key     bool
+	Binding bool
+}
+
+// A fixture: api answers sidecarId's identity with lie from now on, nil for the truth.
+func (self *FakeApi) SetIdentityLie(sidecarId sidecar.Id, lie *FakeApiIdentityLie) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.core.identityLies[sidecarId] = lie
+}
+
+func (self *FakeApi) identityLie(sidecarId sidecar.Id) *FakeApiIdentityLie {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.core.identityLies[sidecarId]
+}
+
 // GET /sidecar/identity/<sidecar_id>[?before_generation=<g>]: a sidecar of the caller's network, 404 otherwise.
 func (self *FakeApi) handleIdentity(writer http.ResponseWriter, request *http.Request) {
 	client, _ := self.requireClient(writer, request)
@@ -1170,6 +1274,16 @@ func (self *FakeApi) handleIdentity(writer http.ResponseWriter, request *http.Re
 		}
 	}
 	result := self.identityResult(client.networkId, sidecarId, nil, beforeGeneration)
+	if lie := self.identityLie(sidecarId); result != nil && lie != nil {
+		if from := self.identityResult(client.networkId, lie.FromId, nil, beforeGeneration); from != nil {
+			if lie.Key {
+				result.IdentityPublicKey = from.IdentityPublicKey
+			}
+			if lie.Binding {
+				result.Binding, result.Bindings = from.Binding, from.Bindings
+			}
+		}
+	}
 	if mode := request.URL.Query().Get("browser_admission"); mode != "" {
 		if mode != "page" || result == nil || !self.ownPageCandidate(client, result) {
 			result = nil

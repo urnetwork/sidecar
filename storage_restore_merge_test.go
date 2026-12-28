@@ -255,26 +255,33 @@ func testImportedStoreIsItsMovesSource(t *testing.T, holds bool) {
 	}
 }
 
-// A device on the hosted store takes no export of another log, and keeps nothing of it.
-func TestTheHostedStoreTakesNoExportOfAnotherLog(t *testing.T) {
+// A device on the hosted store takes an export of another log in beside it, for its words to open, and the hosted store of
+// the log that this device follows is where its repos go.
+func TestTheHostedStoreTakesAnExportOfAnotherLog(t *testing.T) {
 	loss := newStorageRestoreTestLoss(t)
 	nasId := NewId()
 	phone := newStorageRestoreTestPhoneAt(t, loss, &nasId)
+	hosted := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: storageJoinTestGenesis(phone.own)}
 	tracker := phone.sidecar.storeTracker()
 	tracker.stateLock.Lock()
 	// read, as after a run's first read of the store in use: until then storage.state's record of it answers
-	tracker.initialized, tracker.inUse = true, StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: storageJoinTestGenesis(phone.own)}
+	tracker.initialized, tracker.inUse = true, hosted
 	tracker.stateLock.Unlock()
-	offer, err := phone.sidecar.StorageImport(t.Context(), loss.folder, SidecarActConfirmed)
-	if err == nil {
-		err = phone.sidecar.StorageRestoreExport(t.Context(), offer, SidecarActConfirmed)
-		offer.Reader.Close()
+	if err := phone.importExport(t.Context(), loss.folder); err != nil {
+		t.Fatal(err)
 	}
-	// the check already holds the export to the log in use, of which it is no copy
-	if !errors.Is(err, ErrStorageRestoreElsewhere) && !errors.Is(err, ErrStorageExportInvalid) {
-		t.Errorf("an import on the hosted store: %v", err)
+	phone.expectRestored("beside the hosted store", StorageRestoredWords)
+	record, err := phone.sidecar.storageStateRecord()
+	if err != nil {
+		t.Fatal(err)
 	}
-	phone.expectRestored("on the hosted store", "")
+	if inUse := phone.sidecar.storageKeptInUse(record); !storageMoveSameRef(inUse, hosted) {
+		t.Errorf("the store in use is %+v", inUse)
+	}
+	if destination, err := phone.sidecar.importDestination(); err != nil || !storageRefHosted(destination) ||
+		!bytes.Equal(destination.GenesisSha256, hosted.GenesisSha256) {
+		t.Errorf("the import's repos go to %+v, %v", destination, err)
+	}
 }
 
 // A device the export's log admits already files nothing there: the words are held to its member's binding, and the
@@ -445,7 +452,7 @@ func TestAnImportOpenedWithTheDevicesKeysIsHeldToTheWords(t *testing.T) {
 	handle := phone.sidecar.StoreHandle(*source)
 	awaitPin := func(ctx context.Context, n uint64) error { return nil }
 	gkm, err := phone.sidecar.storageMigrationGroupClient(
-		handle.Gkm(), clients.driver, [32]byte(source.GenesisSha256), configRepoId, storageMigrationScopeDigest(*source), awaitPin, recovery,
+		handle.Gkm(), clients.driver, [32]byte(source.GenesisSha256), configRepoId, storageMigrationScopeDigest(*source), nil, awaitPin, recovery,
 	)
 	if err != nil {
 		t.Fatal(err)

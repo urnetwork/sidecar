@@ -4,6 +4,7 @@
 // harness and the hosted `mcp.bringyour.com` serve the same tool names and schemas, both generated from this package's
 // catalog. A tool a mode can't serve yet is listed and answers what it needs, never missing:
 //
+//	hosted, person     catalog_account.go's: a tool that URnetwork's own server serves, and one that only a person does
 //	not_available_yet  the tool's owner has not landed it here, or its gate is closed: the answer names its milestone
 //	                   or gate
 //	needs_enclave      the tool needs the network's content keys, which on the hosted address only the network's MCP
@@ -31,6 +32,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -97,6 +99,8 @@ type McpCatalogAnswerData struct {
 	Gate      string `json:"gate,omitempty"`
 	NextTool  string `json:"next_tool,omitempty"`
 	Install   string `json:"install,omitempty"`
+	// the server that serves the tool, for hosted
+	Address string `json:"address,omitempty"`
 }
 
 // One row of the catalog, with its definition and what each mode does with it.
@@ -112,7 +116,7 @@ type McpCatalogEntry struct {
 	Milestone string `json:"milestone,omitempty"`
 	// the gate outside the build it waits on, where it has one
 	Gate string `json:"gate,omitempty"`
-	// served, not_available_yet or needs_enclave
+	// served, hosted, person, not_available_yet or needs_enclave
 	Local string `json:"local"`
 	// control_plane or needs_enclave: what `mcp.bringyour.com` does before the network has an MCP enclave; in the
 	// enclave, which runs the daemon, every tool is as Local says
@@ -140,7 +144,6 @@ var mcpCatalogControlPlane = map[string]string{
 	"providerLocations": "server main",
 	"proxy_create":      "server main",
 	"proxy_release":     "server main",
-	"compute_balance":   "M12a",
 	"buy":               "M4",
 	"usage":             "M12a",
 	"enclave_create":    "M14",
@@ -217,13 +220,12 @@ var mcpCatalogAgentRows = []*mcpCatalogAgentRow{
 		}, "proxy_id"),
 	},
 	{
-		name: "buy", title: "Buy with x402", tier: McpTierOutward, group: "control_plane", milestone: "M4",
-		description: "Buy one x402 SKU for this network, within the agent key's payment cap: called without payment, " +
-			"it answers the SKU's x402 terms; called again with the signed payment, it settles and applies the purchase.",
+		name: "buy", title: "How to buy", tier: McpTierRead, group: "control_plane", milestone: "M4",
+		description: "How something is bought for this network. No tool pays: it buys nothing, and says where the person " +
+			"buys it themself, or where an agent-only network's agent pays with its own wallet.",
 		input: mcpCatalogObject(map[string]*jsonschema.Schema{
-			"sku":     mcpCatalogString("the SKU's id, as GET /x402/skus lists it"),
-			"payment": mcpCatalogString("the signed x402 payment payload, base64, for the terms an earlier call answered"),
-		}, "sku"),
+			"sku": mcpCatalogString("what to buy, as GET /x402/skus lists it"),
+		}),
 	},
 	{
 		name: "usage", title: "Usage per key per day", tier: McpTierRead, group: "control_plane", milestone: "M12a",
@@ -246,19 +248,16 @@ var mcpCatalogAgentRows = []*mcpCatalogAgentRow{
 		}, "args"),
 	},
 	{
-		name: "disclosure_ack", title: "Acknowledge a disclosure", tier: McpTierOutward, group: "agent_only", milestone: "M14", agentOnly: true,
-		description: "In an agent-only network only, the agent's own signed acknowledgment of a disclosure: called " +
-			"without version, it returns the disclosure's whole text and version; called with that version, it " +
-			"acknowledges it. Nothing is acknowledged by any other call.",
-		input: mcpCatalogObject(map[string]*jsonschema.Schema{
-			"disclosure": mcpCatalogString("the disclosure's id, as disclosure_required named it, e.g. enclave:cathedral"),
-			"version":    mcpCatalogString("the version the earlier call returned with the whole text"),
-		}, "disclosure"),
+		name: "disclosure_ack", title: "Read a disclosure to acknowledge", tier: McpTierRead, group: "disclosures", milestone: "M14",
+		description: "What a service or provider can see, whole, with the version that is acknowledged. It acknowledges " +
+			"nothing: the person does that on their own device, and the answer says how.",
+		input: mcpCatalogDisclosureInput(),
 	},
 	{
 		name: "approval_answer", title: "Answer a run's approval", tier: McpTierOutward, group: "agent_only", milestone: "M14", agentOnly: true,
-		description: "In an agent-only network only, the agent's answer to an approval its own run asked for " +
-			"(approval_pending), recorded in the audit.",
+		description: "Answers an approval that a run asked for (approval_pending). In a network with a person only the " +
+			"person answers it, on a device of theirs, and this says so. In an agent-only network, at its enclave, the agent " +
+			"answers its own run's, which the audit records.",
 		input: mcpCatalogObject(map[string]*jsonschema.Schema{
 			"approval": mcpCatalogString("the approval's id, as approval_pending named it"),
 			"answer":   {Type: "string", Enum: []any{"allow", "deny"}, Description: "allow or deny"},
@@ -336,7 +335,10 @@ func mcpCatalogGroupOf(name string) string {
 	return "other"
 }
 
-var mcpCatalogMilestonePattern = regexp.MustCompile(`-M([0-9]+[a-z]?)-`)
+// Compiled at its first use.
+var mcpCatalogMilestonePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`-M([0-9]+[a-z]?)-`)
+})
 
 // The milestone of the second pass's work (DESIGN-SECOND-PASS.md), whose tasks' ids (AU-62) name none.
 const mcpCatalogSecondPassMilestone = "M11"
@@ -348,7 +350,7 @@ func mcpCatalogMilestoneOf(design *mcpCatalogDesignTool) (milestone string, gate
 		// registered only once the release's support switch is on (DESIGN-COMPUTE §28.21)
 		return "", "G-SUP-service"
 	}
-	if match := mcpCatalogMilestonePattern.FindStringSubmatch(design.owner); match != nil {
+	if match := mcpCatalogMilestonePattern().FindStringSubmatch(design.owner); match != nil {
 		return "M" + match[1], ""
 	}
 	if strings.HasPrefix(design.owner, "AU-") {
@@ -462,8 +464,10 @@ func McpCatalogDocumentOf(catalog *McpCatalog) *McpCatalogDocument {
 		case name == "ur":
 			// served only at the MCP enclave's own address (§51.7)
 			entry.Local = McpAvailabilityNeedsEnclave
-		case isRegistered:
+		case isRegistered, mcpCatalogLocalServed[name] != nil:
 			entry.Local = McpAvailabilityServed
+		case mcpCatalogLocalAnswers[name].availability != "":
+			entry.Local = mcpCatalogLocalAnswers[name].availability
 		default:
 			entry.Local = McpAvailabilityNotAvailableYet
 		}
@@ -532,14 +536,19 @@ func McpCatalogAnswerError(entry *McpCatalogEntry, answer string) *jsonrpc.Error
 	return &jsonrpc.Error{Code: McpCatalogAnswerCode, Message: message, Data: encoded}
 }
 
-// Lists every row catalog doesn't register on server's go-sdk Servers, each answering its local mode's answer, so the
+// Lists every row catalog doesn't register on server's go-sdk Servers, each served by catalog_account.go or answering its
+// local mode's answer, so the
 // daemon's tools/list is the whole catalog (§51.4: "never missing"). Call after catalog.Install(server).
 func InstallMcpCatalogPlaceholders(catalog *McpCatalog, server *McpServer) {
 	document := McpCatalogDocumentOf(catalog)
+	registered := map[string]bool{}
+	for _, name := range catalog.Names() {
+		registered[name] = true
+	}
 	placeholders := []*gomcp.Tool{}
 	answers := map[string]*jsonrpc.Error{}
 	for _, entry := range document.Tools {
-		if entry.Local == McpAvailabilityServed {
+		if registered[entry.Name] {
 			continue
 		}
 		tool, err := mcpCatalogToolOf(entry)
@@ -547,10 +556,21 @@ func InstallMcpCatalogPlaceholders(catalog *McpCatalog, server *McpServer) {
 			panic(fmt.Sprintf("mcp catalog %q: %v", entry.Name, err))
 		}
 		placeholders = append(placeholders, tool)
-		answers[entry.Name] = McpCatalogAnswerError(entry, entry.Local)
+		if answer, ok := mcpCatalogLocalAnswers[entry.Name]; ok {
+			answers[entry.Name] = mcpCatalogLocalError(entry.Name, answer)
+		} else if mcpCatalogLocalServed[entry.Name] == nil {
+			answers[entry.Name] = McpCatalogAnswerError(entry, entry.Local)
+		}
 	}
+	self := server
 	server.Install(func(server *gomcp.Server) {
 		for _, tool := range placeholders {
+			if serve := mcpCatalogLocalServed[tool.Name]; serve != nil {
+				server.AddTool(tool, func(ctx context.Context, request *gomcp.CallToolRequest) (*gomcp.CallToolResult, error) {
+					return mcpCatalogResult(serve(self, ctx, request))
+				})
+				continue
+			}
 			answer := answers[tool.Name]
 			server.AddTool(tool, func(ctx context.Context, request *gomcp.CallToolRequest) (*gomcp.CallToolResult, error) {
 				return nil, answer

@@ -54,15 +54,15 @@ type fileNamesStore struct {
 // Refuse mixed heads even if the two versions carry an identical manifest.
 func (self *fileNamesStore) List(ctx context.Context, version uint64) (*indexListing, error) {
 	paths := indexNewPaths(self.companion, indexRootNumber)
-	files, head, err := self.fileVersions(ctx, self.refId, []string{paths.settings(), indexErasureSetPath(self.companion), paths.namesManifest()})
+	listing, err := self.fileVersions(ctx, self.refId, []string{paths.settings(), indexErasureSetPath(self.companion), paths.namesManifest()})
 	if err != nil {
 		return nil, err
 	}
+	head := listing.head
 	if head.version != version {
 		return nil, errEvsIndexMoved
 	}
-	listing := &indexListing{head: head, files: files}
-	for _, file := range files {
+	for _, file := range listing.files {
 		if file.path != paths.namesManifest() {
 			continue
 		}
@@ -80,14 +80,14 @@ func (self *fileNamesStore) List(ctx context.Context, version uint64) (*indexLis
 			names = append(names, paths.namesShard(shard.N))
 		}
 		for batch := range slices.Chunk(names, DefaultEvsFormatSettings().ReadMaxPathCount) {
-			versions, held, err := self.fileVersions(ctx, self.refId, batch)
+			shards, err := self.fileVersions(ctx, self.refId, batch)
 			if err != nil {
 				return nil, err
 			}
-			if held.version != version || held.chain != head.chain {
+			if shards.head.version != version || shards.head.chain != head.chain {
 				return nil, errEvsIndexMoved
 			}
-			listing.files = append(listing.files, versions...)
+			listing.files = append(listing.files, shards.files...)
 		}
 		if self.companion && 0 < self.repo.client.settings.NameCoverageBucketCount {
 			rows, err := self.coverageFiles(ctx, head)
@@ -128,14 +128,14 @@ func (self *fileNamesStore) coverageFiles(ctx context.Context, head *indexRefHea
 	}
 	newest := map[string]*indexFileVersion{}
 	for batch := range slices.Chunk(directories, DefaultEvsFormatSettings().ReadMaxPathCount) {
-		versions, held, err := self.fileVersions(ctx, self.refId, batch)
+		versions, err := self.fileVersions(ctx, self.refId, batch)
 		if err != nil {
 			return nil, err
 		}
-		if held.version != head.version || held.chain != head.chain {
+		if versions.head.version != head.version || versions.head.chain != head.chain {
 			return nil, errEvsIndexMoved
 		}
-		for _, file := range versions {
+		for _, file := range versions.files {
 			parsed, ok := indexParsePath(file.path, self.companion)
 			if !ok || parsed.kind != indexPathSlot {
 				continue
@@ -535,7 +535,7 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 				// The path names one file, which a find for it answers by its whole name.
 				under = ""
 			}
-			rows = append(rows, &fileCandidate{file: file, folded: fileFoldName(file.Path)})
+			rows = append(rows, &fileCandidate{file: file, folded: fileFoldName(file.Path), repo: repo})
 		}
 		set := newFileNameSet(fileScope{where: 1, repoId: snapshot.RepoId, refId: snapshot.RefId}, remote+"/", rows...)
 		if under != "" {
@@ -641,7 +641,7 @@ func (self *Sidecar) FindFiles(ctx context.Context, args FileFindArgs, taint fun
 	if err != nil {
 		return nil, err
 	}
-	for _, match := range out.Files {
+	for _, match := range slices.Concat(out.Files, out.Deleted) {
 		if matcher([]byte(match.Path)) || matcher([]byte(match.Why)) {
 			return nil, errHarnessDesignNotAllowed
 		}

@@ -202,7 +202,7 @@ func TestEvsQueueOfALeftDeviceGoesOnWhileABranchComes(t *testing.T) {
 // A branch whose files need a git-lfs object that neither this device nor the island holds stays, as no later pass
 // would find it, and holds up nothing.
 func TestEvsQueueOfALeftDeviceKeepsABranchWhoseLfsObjectIsNowhere(t *testing.T) {
-	importing := newEvsTestLfsImport(t, 0)
+	importing := newEvsTestLfsImport(t)
 	pointer, _ := evsTestLfsPointerOf(importing.content)
 	left := newEvsTestLeftPush(t, map[string]string{".gitattributes": "*.bin filter=lfs\n", "big.bin": pointer}, importing.publisher)
 	left.leave(t)
@@ -272,7 +272,7 @@ func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
 	} {
 		// no configuration of whoever runs the test
 		t.Setenv("HOME", t.TempDir())
-		importing := newEvsTestLfsImport(t, 0)
+		importing := newEvsTestLfsImport(t)
 		pointer, oid := evsTestLfsPointerOf(importing.content)
 		left := newEvsTestLeftPush(t, map[string]string{".gitattributes": "*.bin filter=lfs\n", "big.bin": pointer}, importing.publisher)
 		left.leave(t)

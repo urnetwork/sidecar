@@ -1,17 +1,19 @@
-// §7.9's presence row (owner decisions 185, 187, 189, 192; D-TEAM-32): a statement the row covers, signed by a sidecar
+// §7.9's presence row (owner decisions 185, 187, 189, 192, 1611; D-TEAM-32): a statement the row covers, signed by a sidecar
 // that registered a live presence key, carries that key's countersignature in §6.9's Signed.webauthn, and api, evs,
 // gkm and every member device run this one function, so they refuse alike:
 //
 //	covers    a SidecarRevoke{reason: compromise}, and every other SidecarRevoke of another sidecar; a presence key's
 //	            KeyRegister or KeyRevoke; every Suspend of another sidecar and every RecoveryVeto; a DelegationRevoke
 //	            with since_n (owner decision 192); a SidecarAdmit, AdmissionConfirm or OwnerConfirm of an untagged
-//	            sidecar; an AdminSet, a MemberRevoke, a RecoveryBind and a RecoveryRebind; and an AuthorityProposal
-//	            carrying one of these, or a cosign of such a proposal, by its own signer's key
+//	            sidecar; an AdminSet, a MemberRevoke, a RoleRights, a RoleFollow, a RecoveryBind and a RecoveryRebind; the
+//	            Delegation of an auth key that lets devices in without a question (owner decision 1611), and neither a
+//	            forwarding one nor a Go app's; and an AuthorityProposal carrying one of these, or a cosign of such a proposal, by its own signer's key
 //	required  of a signer with a live presence key (config_keys.go's livePresenceKeysAt at the carrying entry's time)
 //	verify    the countersignature names one of the signer's live keys and passes §16.6's countersign check from that
 //	            key's row (VerifyPresenceCountersignature): its leaf through its act's path to the root, the
 //	            countersigned bytes naming the signer, UV set, signCount not compared; the statement's nonce and the
-//	            replay row refuse a reuse
+//	            replay row refuse a reuse. One by a browser counts only where ur.io's key origin asked for it, beside its
+//	            own words of what is approved (VerifyBrowserPresenceCountersignature; owner decision 1441)
 //
 // A countersignature the row does not require is ignored; a device's own sign-out and a recovery key's statements need
 // none, and a Delegation's key registers none. What cannot be told apart counts as covered. The act itself, its root,
@@ -60,7 +62,7 @@ func configPresenceCheck(state *ConfigState, statement *configStatement) error {
 		if key == nil {
 			return fmt.Errorf("%w: %s needs a countersignature by a live presence key of its signer", ErrConfigPresence, statement.signedType)
 		}
-		if err := VerifyPresenceCountersignature(statement.signed, statement.purpose, key); err != nil {
+		if err := verifyPresenceCountersignatureOf(state.browser(signer.SidecarId), statement.signed, statement.purpose, key); err != nil {
 			return fmt.Errorf("%w: %w", ErrConfigPresence, err)
 		}
 	}
@@ -89,8 +91,10 @@ func configPresenceCovers(state *ConfigState, signedType bridge.SignedType, body
 		return key == nil || key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE
 	case *bridge.Suspend:
 		return !bytes.Equal(message.GetSubject(), signerId.Bytes())
-	case *protocol.RecoveryVeto, *protocol.AdminSet, *bridge.MemberRevoke, *protocol.RecoveryBind, *protocol.RecoveryRebind:
+	case *protocol.RecoveryVeto, *protocol.AdminSet, *bridge.MemberRevoke, *bridge.RoleRights, *bridge.RoleFollow, *protocol.RecoveryBind, *protocol.RecoveryRebind:
 		return true
+	case *protocol.Delegation:
+		return message.GetForward() == nil && len(message.GetGoApp()) == 0
 	case *protocol.DelegationRevoke:
 		return message.GetSinceN() != 0
 	case *protocol.SidecarAdmit:

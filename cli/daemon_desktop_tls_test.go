@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/tlsacme"
 )
 
 // A device that joins its network's own store publishes on over the follower that stands then (REC-2 on a NAS's store).
@@ -23,12 +24,18 @@ func TestDesktopTlsPublishesOverTheFollowerThatReplacedItsOwn(t *testing.T) {
 	running := world.host(network, nil)
 	world.standing(running, network)
 	previous := running.ConfigFollower()
-	settings := urDesktopTlsSettings()
+	settings := tlsacme.Settings()
 	settings.DirectoryUrl, settings.IdlePollInterval = "", 10*time.Millisecond
-	service := startUrDesktopTls(world.ctx, running, previous, "", &urDaemonNetwork{tlsSettings: settings}, sidecar.NewNoopLogger())
-	if service == nil {
-		t.Fatal("the device runs no TLS service")
-	}
+	var served *sidecar.SidecarConfigFollower
+	parts := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {
+		remove := startUrDesktopTls(world.ctx, running, follower, "", &urDaemonNetwork{tlsSettings: settings}, sidecar.NewNoopLogger())
+		if remove == nil {
+			t.Error("the device runs no TLS service")
+		}
+		served = follower
+		return remove
+	}}
+	parts.follow(previous)
 	// a publish gets past its host's check, which reads the client names of the verified config
 	awaitChecked := func(when string) {
 		t.Helper()
@@ -48,14 +55,14 @@ func TestDesktopTlsPublishesOverTheFollowerThatReplacedItsOwn(t *testing.T) {
 	awaitChecked("at first")
 
 	previous.Close()
-	start, err := urConfigFollowerArgs(running, service.follow, sidecar.NewNoopLogger()).PrepareStoreJoin()
+	start, err := urConfigFollowerArgs(running, sidecar.NewNoopLogger(), parts.follow).PrepareStoreJoin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := start(); err != nil {
 		t.Fatal(err)
 	}
-	if follower, _ := service.following(); follower == previous || follower != running.ConfigFollower() {
+	if served == previous || served != running.ConfigFollower() {
 		t.Fatal("the TLS service still follows the closed follower")
 	}
 	awaitChecked("over the follower that replaced the first")
@@ -75,7 +82,7 @@ func (self *testDesktopTlsLog) Warningf(format string, args ...any) {
 }
 
 // A serve that panics is said and leaves the daemon: the service serves again after IdlePollInterval with no other
-// follower, goes on to the follower that comes next, and ends as it is closed.
+// follower, and ends as it is closed, at once however long the interval is. So does the one over the follower after it.
 func TestDesktopTlsServeThatPanicsLeavesTheDaemon(t *testing.T) {
 	for _, interval := range []time.Duration{time.Millisecond, time.Hour} {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -83,7 +90,7 @@ func TestDesktopTlsServeThatPanicsLeavesTheDaemon(t *testing.T) {
 		settings := sidecar.DefaultTlsCustomSettings()
 		settings.IdlePollInterval = interval
 		// no follower stands, which a serve does not expect
-		service := &urDesktopTls{network: &urDaemonNetwork{tlsSettings: settings}, cancel: cancel, done: make(chan struct{}), replaced: make(chan struct{})}
+		service := &urDesktopTls{network: &urDaemonNetwork{tlsSettings: settings}, cancel: cancel, done: make(chan struct{})}
 		go service.run(ctx, log)
 		awaitWarning := func(when string) {
 			t.Helper()
@@ -100,9 +107,15 @@ func TestDesktopTlsServeThatPanicsLeavesTheDaemon(t *testing.T) {
 		if interval < time.Hour {
 			awaitWarning("the serve after it, over the same follower")
 		}
-		service.follow(&sidecar.SidecarConfigFollower{})
-		awaitWarning("the serve over the follower after it")
 		service.Close()
+		for 0 < len(log.warned) {
+			<-log.warned
+		}
+		nextCtx, cancelNext := context.WithCancel(t.Context())
+		next := &urDesktopTls{follower: &sidecar.SidecarConfigFollower{}, network: &urDaemonNetwork{tlsSettings: settings}, cancel: cancelNext, done: make(chan struct{})}
+		go next.run(nextCtx, log)
+		awaitWarning("the serve over the follower after it")
+		next.Close()
 	}
 }
 

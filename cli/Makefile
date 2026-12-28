@@ -9,21 +9,35 @@
 GO ?= go
 OUT ?= build
 TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
-# ur-engine, the local engine's helper (DESIGN-COMPUTE §6.5, D-INFER-2; QD-1401): this package built with the ur_engine
-# tag, which selects main_ur_engine.go's main, for the four targets with an engine build; macOS on Intel and Windows on
-# arm64 get remote models only. `make engine OUT=<directory>` lands each at <directory>/<os>/<arch>/ur-engine, .exe on
-# windows, beside that target's ur.
-ENGINE_TARGETS ?= darwin/arm64 linux/amd64 linux/arm64 windows/amd64
+# ur-engine, the local engine's helper (DESIGN-COMPUTE §6.5, D-INFER-2; QD-1401), built with the ur_engine tag, which
+# selects the root's engine files, for the same six targets. `make engine OUT=<directory>` lands each at
+# <directory>/<os>/<arch>/ur-engine, .exe on windows, beside that target's ur.
+ENGINE_TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-.PHONY: build engine
+# What apps and ur build Go apps with (DESIGN-COMPUTE §58.3; Q-WASM-9): `make go-apps OUT=<directory>` makes the toolchain
+# in <directory>/go-apps, a folder that isn't there yet, which the apps and ur.io take go-tool.wasm and the library from.
+# It also has go-build.wasm, the driver as a program for ur.io (cmd/goappbuild). `make build GO_APPS=<directory>` puts the
+# same compiler and library inside every ur (gotool), so nothing lies beside ur for it: it writes an overlay for go build
+# to <OUT>/ur-overlay first, anew each time. That names files by their paths in this checkout, so it belongs to build and
+# not to go-apps, whose folder may come from anywhere. A release's ur always has both, so build stops without GO_APPS;
+# GO_APPS=none builds a ur that builds no Go apps, as an enclave's is. All of it comes from the pinned Go release, ur/ and
+# goapp/, and what is Go's own is held to toolchain.sum. The root module is above this one in development and in v2026/
+# beside it on a release branch (§4.9).
+GO_APPS ?=
+GO_APPS_ROOT ?= $(patsubst %/cmd/gotoolchain/main.go,%,$(firstword $(wildcard ../v*/cmd/gotoolchain/main.go ../cmd/gotoolchain/main.go)))
+.PHONY: build engine enclave go-apps
 
 build:
+	@test -n "$(GO_APPS)" || { echo "make build: name the OUT of make go-apps in GO_APPS, or GO_APPS=none" >&2; exit 2; }
+	$(if $(filter none,$(GO_APPS)),,rm -rf "$(abspath $(OUT))/ur-overlay" && cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain embed \
+		-toolchain "$(abspath $(GO_APPS))/go-apps" -into "$(CURDIR)/gotool" -out "$(abspath $(OUT))/ur-overlay")
 	@set -e; for target in $(TARGETS); do \
 		os=$${target%/*}; arch=$${target#*/}; suffix=; \
 		if [ "$$os" = windows ]; then suffix=.exe; fi; \
 		echo "ur $$os/$$arch"; \
 		env GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch GOEXPERIMENT=greenteagc \
-			$(GO) build -trimpath -ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur$$suffix" . ; \
+			$(GO) build -trimpath $(if $(filter none,$(GO_APPS)),,-overlay "$(abspath $(OUT))/ur-overlay/overlay.json") \
+			-ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur$$suffix" ./ur ; \
 	done
 
 engine:
@@ -32,5 +46,15 @@ engine:
 		if [ "$$os" = windows ]; then suffix=.exe; fi; \
 		echo "ur-engine $$os/$$arch"; \
 		env GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch GOEXPERIMENT=greenteagc \
-			$(GO) build -trimpath -tags ur_engine -ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur-engine$$suffix" . ; \
+			$(GO) build -trimpath -tags ur_engine -ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur-engine$$suffix" ./ur-engine ; \
 	done
+
+# The enclave image's ur (enclave/image/README.md), with the tag that puts the daemon's guest in it, at
+# <directory>/linux/amd64/ur-enclave. It builds no Go apps. build/enclave/inputs.sh runs it.
+enclave:
+	env GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOEXPERIMENT=greenteagc \
+		$(GO) build -trimpath -tags ur_enclave -ldflags "-w -s" -o "$(OUT)/linux/amd64/ur-enclave" ./ur
+
+go-apps:
+	cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain build \
+		-bridge ur -driver cmd/goappbuild -out "$(abspath $(OUT))/go-apps"

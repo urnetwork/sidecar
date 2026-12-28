@@ -1,5 +1,5 @@
 // The question ur models set asks for a pick.
-package main
+package cli
 
 import (
 	"slices"

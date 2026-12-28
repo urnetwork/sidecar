@@ -2,11 +2,11 @@
 // the version's record is and enough of its statement to check it and to filter by path. An entry is push_id 16 |
 // statement_sha256[0:16] | place 20 | paths_digest u64 | flags u32 (plan-EVS1-format-bytes#7). The flags' bits are
 // EvsWindowFlag's: 0 the push creates a path, 1 its change list is in the payload under changes_root, 2 PATH_EPOCH, 3
-// FORCE, DELETE, BASE or ERASE; 4 and 5 are format 2's, which format 1 ignores on read; 6 to 15 are none, and a reader
+// FORCE, DELETE, BASE or ERASE; 4 to 6 are format 2's, which format 1 ignores on read; 7 to 15 are none, and a reader
 // refuses them; 16 to 31 hold the change count, saturating. In format 2, bit 4 marks a push that replaces or removes a
 // versionless version, its record listing the purge's candidates or marked, which evs sets as it lists them, and bit
 // 5 a DROP push, a cancel included, set from the statement's flag; a reader takes both as hints, the statement
-// deciding.
+// deciding. Bit 6 marks a version a re-seed brought back without content its record's EvsReseedAbsent names (11.13).
 //
 // A place, where a batch record's bytes are, packs to 20 bytes: minute, instance, seq, offset and length, each u32.
 // A log page holds its versions' entries the same way, so readers check statements against them.
@@ -32,7 +32,7 @@ const (
 	EvsWindowMaxEntryCount = 255
 	// the flag bits format 1 neither writes nor refuses
 	evsWindowIgnoredFlags = uint32(protocol.EvsWindowFlag_EVS_WINDOW_VERSIONLESS_REPLACED) |
-		uint32(protocol.EvsWindowFlag_EVS_WINDOW_DROP)
+		uint32(protocol.EvsWindowFlag_EVS_WINDOW_DROP) | uint32(protocol.EvsWindowFlag_EVS_WINDOW_CONTENT_ABSENT)
 	// the bits format 1 writes
 	evsWindowKnownFlags = uint32(protocol.EvsWindowFlag_EVS_WINDOW_CREATES_PATH) |
 		uint32(protocol.EvsWindowFlag_EVS_WINDOW_CHANGES_IN_PAYLOAD) | uint32(protocol.EvsWindowFlag_EVS_WINDOW_PATH_EPOCH) |
@@ -156,6 +156,16 @@ func (self *EvsWindowEntry) Drop() bool {
 	return self.Flags&uint32(protocol.EvsWindowFlag_EVS_WINDOW_DROP) != 0
 }
 
+// Whether the version came back without content, which its record's EvsReseedAbsent names: format 2's bit 6.
+func (self *EvsWindowEntry) ContentAbsent() bool {
+	return self.Flags&uint32(protocol.EvsWindowFlag_EVS_WINDOW_CONTENT_ABSENT) != 0
+}
+
+// Sets bit 6, which evs does for a re-seeded push whose record names absent content.
+func (self *EvsWindowEntry) SetContentAbsent() {
+	self.Flags |= uint32(protocol.EvsWindowFlag_EVS_WINDOW_CONTENT_ABSENT)
+}
+
 // Its change count, saturating at 65,535.
 func (self *EvsWindowEntry) ChangeCount() uint32 {
 	return self.Flags >> evsWindowChangeCountShift
@@ -166,7 +176,7 @@ func (self *EvsWindowEntry) Names(pushId Id, statementSha256 [sha256.Size]byte) 
 	return self.PushId == pushId && self.StatementPrefix == [16]byte(statementSha256[:16])
 }
 
-// One entry from its 64 bytes. Bits 4 and 5 are kept as read and mean nothing to format 1; any of bits 6 to 15 is
+// One entry from its 64 bytes. Bits 4 to 6 are kept as read and mean nothing to format 1; any of bits 7 to 15 is
 // refused.
 func DecodeEvsWindowEntry(encoded []byte) (*EvsWindowEntry, error) {
 	if len(encoded) != EvsWindowEntryByteCount {

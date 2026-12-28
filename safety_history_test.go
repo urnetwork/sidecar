@@ -19,7 +19,7 @@ func testSafetyVerdictBody(t *testing.T, request *StoredApprovalRequest, verdict
 	t.Helper()
 	body := &protocol.AutoVerdictBody{
 		ApprovalId: request.Request.GetApprovalId(), ActionId: request.Request.GetActionId(),
-		Verdict: verdict, Reason: reason, Score: 120, Threshold: 2000, Model: SafetyModelPromptGuard86M,
+		Verdict: verdict, Reason: reason, Score: 120, Threshold: 2000, Model: SafetyModelGuardBase,
 		Payload: &protocol.AutoInput{Sha256: make([]byte, sha256.Size), Size: 23, Score: 90, Held: 1},
 	}
 	for i, how := range held {
@@ -48,7 +48,7 @@ func testSafetyAutoDecision(t *testing.T, request *StoredApprovalRequest, device
 		RequesterSidecarId: request.Request.GetRequesterSidecarId(), AuthPin: &bridge.AuthPin{}, Version: 3,
 		EvidenceSha256: evidence, Auto: true,
 		AutoVerdict: &protocol.AutoVerdict{
-			Verdict: 1, Reason: 1, Score: 120, Threshold: 2000, Model: SafetyModelPromptGuard86M, ModelSha256: digest[:],
+			Verdict: 1, Reason: 1, Score: 120, Threshold: 2000, Model: SafetyModelGuardBase, ModelSha256: digest[:],
 			InputsSha256: digest[:], Windows: 2, RunCount: 2, DayCount: 7,
 		},
 	}
@@ -111,7 +111,7 @@ func TestSafetyHistoryNamesTheDeviceNeverThePerson(t *testing.T) {
 		t.Fatalf("the history: complete %t, summary %q, %d items", history.Complete, history.Summary, len(history.Items))
 	}
 	for _, item := range history.Items {
-		if item.Note == nil || item.Note.Text != SafetyAutoDecisionText || item.Note.Model != SafetyModelPromptGuard86M ||
+		if item.Note == nil || item.Note.Text != SafetyAutoDecisionText || item.Note.Model != SafetyModelGuardBase ||
 			item.Note.Reason != "clean" || item.Note.ScoreBasisPoints != 120 || item.Note.ThresholdBasisPoints != 2000 {
 			t.Fatalf("item %s's note %+v", item.ApprovalId, item.Note)
 		}
@@ -166,6 +166,37 @@ func TestSafetyHistoryNamesTheDeviceNeverThePerson(t *testing.T) {
 	}
 	if _, err := ReadSafetyHistory(t.Context(), nil, nil, "", nil); err == nil {
 		t.Fatal("a history without a vault")
+	}
+}
+
+// A vault that keeps entries apart whose writer's right was not judged.
+type testSafetyApartReader struct {
+	*testSafetyVaultReader
+	apart []*RecordReadEntry
+}
+
+func (self *testSafetyApartReader) EntriesApart(logId Id) []*RecordReadEntry { return self.apart }
+
+// The automatic decisions a removed device wrote are none of the history's items, and it says how many there are.
+func TestSafetyHistoryCountsTheDecisionsItCouldNotCheck(t *testing.T) {
+	judged, removed := &testSafetyVaultReader{logId: NewId()}, &testSafetyVaultReader{}
+	reader := &testSafetyApartReader{testSafetyVaultReader: judged}
+	vault := &SafetyVault{Reader: reader, LogId: judged.logId, MemberId: NewId()}
+	add := func(reader *testSafetyVaultReader, millis int64) {
+		_, _, request := testSafetyFetchRequest(t, "docs.example")
+		reader.add(RecordKindApprovalDecision, millis, true, testSafetyAutoDecision(t, request, NewId(), vault.MemberId, make([]byte, sha256.Size)))
+	}
+	add(judged, 1000)
+	add(removed, 1001)
+	add(removed, 1002)
+	_, _, person := testSafetyFetchRequest(t, "person.example")
+	removed.add(RecordKindApprovalDecision, 1003, true, testSafetyDecision(t, person, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE))
+	reader.apart = removed.entries
+	for since, want := range map[int64][2]int{0: {1, 2}, 1002: {0, 1}} {
+		history, err := ReadSafetyHistory(t.Context(), vault, &SafetyHistoryArgs{SinceMillis: since}, "", nil)
+		if err != nil || len(history.Items) != want[0] || history.UncheckedCount != want[1] {
+			t.Errorf("since %d: %+v, %v", since, history, err)
+		}
 	}
 }
 

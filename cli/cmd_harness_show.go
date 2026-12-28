@@ -9,7 +9,7 @@
 // run's text goes only to a terminal: off one, the daemon answers stubs alone, each node's place, type and size with
 // no text, so an agent's shell that runs ur reads none of it.
 
-package main
+package cli
 
 import (
 	"context"
@@ -83,7 +83,23 @@ func (self *urDaemonNetwork) harnessShowTaint(ctx context.Context, network strin
 	if err != nil {
 		return err
 	}
-	return running.TaintAncestorRuns(ctx, pid)
+	return urHarnessTaintError(running.TaintAncestorRuns(ctx, pid))
+}
+
+// What ur harness show and export say where the daemon can't tell what runs them: its process has ended or is not named,
+// or a program above it does not read, so a run may be above it that nobody would taint.
+var errUrHarnessCallerUntold = errors.New("ur can't tell which program started this command, so it gives out nothing of a session: run it in a terminal window you opened yourself")
+
+// A taint's err as the two commands say it, nil for none.
+func urHarnessTaintError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, sidecar.ErrProcessUnknown) || errors.Is(err, sidecar.ErrProcessAncestryUntold):
+		return errUrHarnessCallerUntold
+	default:
+		return fmt.Errorf("the runs of the harness this command runs under could not be tainted: %w", err)
+	}
 }
 
 // The run's tree, or a call's rebuilt context, from the member's vault.
@@ -143,6 +159,9 @@ func printUrHarnessShow(cli *urCli, reply *urHarnessShowReply) {
 	}
 	if line := urHarnessSettingsLine(reply.Settings); line != "" {
 		cli.printf("%s\n", line)
+	}
+	if reply.Personal != nil {
+		cli.printf("yours of these: %s\n", strings.Join(reply.Personal.Fields(), ", "))
 	}
 	if reply.Call == nil {
 		cli.printf("run %s: %d nodes, %d model calls\n", reply.RunId, len(reply.Nodes), reply.CallCount)

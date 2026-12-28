@@ -189,7 +189,7 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 		Name:         spec.Name,
 		Description:  spec.Description,
 		InputSchema:  inSchema,
-		OutputSchema: mcpEnvelopeSchema(outSchema, nullableMeter),
+		OutputSchema: mcpEnvelopeSchema(outSchema, nullableMeter, openWorld),
 		Annotations: &gomcp.ToolAnnotations{
 			ReadOnlyHint:  spec.Tier == McpTierRead,
 			OpenWorldHint: &openWorld,
@@ -229,13 +229,13 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 }
 
 // The outputSchema every tool declares: the envelope, its data the handler's output, either form validating
-// (result.go).
-func mcpEnvelopeSchema(data *jsonschema.Schema, nullableMeter bool) *jsonschema.Schema {
+// (result.go). acts says that the tool can pass the gate, which done_before is of.
+func mcpEnvelopeSchema(data *jsonschema.Schema, nullableMeter bool, acts bool) *jsonschema.Schema {
 	count := &jsonschema.Schema{Type: "integer", Minimum: jsonschema.Ptr(0.0)}
 	if nullableMeter {
 		count = &jsonschema.Schema{AnyOf: []*jsonschema.Schema{count, {Type: "null"}}}
 	}
-	return &jsonschema.Schema{
+	envelope := &jsonschema.Schema{
 		Type: "object",
 		Properties: map[string]*jsonschema.Schema{
 			"trust":         {Type: "string", Enum: []any{string(McpTrustOwn), string(McpTrustMember), string(McpTrustUntrusted)}},
@@ -258,6 +258,13 @@ func mcpEnvelopeSchema(data *jsonschema.Schema, nullableMeter bool) *jsonschema.
 		},
 		Required: []string{"trust", "source", "metered_bytes"},
 	}
+	if acts {
+		envelope.Properties["done_before"] = &jsonschema.Schema{
+			Type:        "string",
+			Description: "when this call's approved action was already done, before this call: it was not done again",
+		}
+	}
+	return envelope
 }
 
 // A request's arguments as sent, {} for none.

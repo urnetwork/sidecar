@@ -7,7 +7,8 @@
 //
 //	device    the world's device verifies an incarnation's evidence with an EnclaveVerifier of its own over the
 //	          caller's ATTEST front door and policy (CloudWorldEnclaves; the policy stands in for the device's
-//	          PolicyCurrent, whose production release key no test policy is signed by), admits it through an
+//	          PolicyCurrent, whose production release key no test policy is signed by) and against the image's signed
+//	          release, read and checked as in production but for whose keys signed it, admits it through an
 //	          EnclaveAdmitter over its own follower's verified state, and its wizard takes the CloudEnclaveProvider
 //	          over both, so B, the nonce, Verify, Admit with bit 4, the settings sealed to P and the designation are
 //	          the product's. Each verification's outcome goes to the world's support log (CloudWorld.EnclaveOutcomes),
@@ -52,6 +53,8 @@ import (
 
 	"github.com/google/go-tpm/tpm2/transport"
 
+	"github.com/urnetwork/connect/releasesig"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -72,12 +75,15 @@ type CloudWorldEnclaves struct {
 	Attest *sidecar.AttestVerifier
 	// The newest verified policy, which the verifier, B's image and the admission's not_after read. Required.
 	Policy func() (*sidecar.ComputePolicy, error)
+	// What the device holds the evidence to beside the policy (sidecar's cloud_enclave_release.go): where it reads the
+	// image's signed release and Google's endorsements, the keys the release is checked under in place of the built-in
+	// ones, and the vendors' collateral past any cache. Required.
+	Release     sidecar.CloudEnclaveReleaseSource
+	ReleaseKeys *releasesig.Keys
+	Collateral  *sidecar.AttestCollateralClient
 	// The vTPM of a Google Cloud VM as its boot left it, asked once for each VM; nil gives every VM none, as a TDX
 	// VM's evidence needs none.
 	Vtpm func(stackId sidecar.Id) (transport.TPM, error)
-	// The client with no cache that evidence held to a signed release is checked through, where the world's cloud
-	// settings name a release source (sidecar.CloudEnclaveSettings.Release); nil is the provider's own.
-	Collateral *sidecar.AttestCollateralClient
 }
 
 // The tun interface the guest's host firewall names, as the image's unit sets it.
@@ -198,8 +204,9 @@ func (self *cloudWorldSupportLog) events() []sidecar.SupportLogCode {
 // creation, which the fixture's genesis predates).
 func (self *CloudWorld) startEnclaves(enclaves *CloudWorldEnclaves) {
 	self.t.Helper()
-	if enclaves.Tee == nil || enclaves.Attest == nil || enclaves.Policy == nil {
-		self.t.Fatal("the world's enclaves need a TEE, an attestation verifier and a policy")
+	if enclaves.Tee == nil || enclaves.Attest == nil || enclaves.Policy == nil || enclaves.Release == nil ||
+		enclaves.ReleaseKeys == nil || enclaves.Collateral == nil {
+		self.t.Fatal("the world's enclaves need a TEE, an attestation verifier, a policy, a release with its keys, and collateral")
 	}
 	state := &cloudWorldEnclaveState{settings: enclaves, supportLog: &cloudWorldSupportLog{}, guests: map[cloudWorldVmKey]*cloudWorldEnclaveGuest{}}
 	device := self.Host.Sidecar.Sidecar()
@@ -222,10 +229,10 @@ func (self *CloudWorld) startEnclaves(enclaves *CloudWorldEnclaves) {
 	}
 	providerArgs := &sidecar.CloudEnclaveProviderArgs{
 		Sidecar: device, Verifier: verifier, Admitter: admitter, Policy: enclaves.Policy, Settings: self.cloudSettings.Enclave,
-		Clock: self.net.Clock(),
-	}
-	if enclaves.Collateral != nil {
-		providerArgs.Collateral = enclaves.Collateral
+		Release: enclaves.Release, ReleaseKeys: enclaves.ReleaseKeys, Collateral: enclaves.Collateral, Clock: self.net.Clock(),
+		// some of the wizard's machines can't pass yet by what they are; the world's TEE gives each a sound report or quote,
+		// which is judged against the release as any
+		ReleaseMissing: func(cloud string) string { return "" },
 	}
 	state.provider, err = sidecar.NewCloudEnclaveProvider(providerArgs)
 	if err != nil {
@@ -593,7 +600,7 @@ func (self *CloudWorld) followEnclaveVm(guest *cloudWorldEnclaveGuest) error {
 	if err != nil {
 		return err
 	}
-	restore := guest.vm.Sidecar().InstallAuthority(fs98Authority{ConfigAuthority: follower.Authority()})
+	restore := guest.vm.Sidecar().InstallAuthority(follower.Authority())
 	guest.stateLock.Lock()
 	defer guest.stateLock.Unlock()
 	guest.follower = follower

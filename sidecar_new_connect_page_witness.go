@@ -18,8 +18,10 @@
 //	         which writes only online, and a local store, whose holder a promotion or a move may change, wait for the
 //	         dispatcher instead
 //	wakes    a native device that needs a witness summons its member's silent devices by POST /sidecar/wake (§6.4's
-//	         Bound, rpc_headcheck_wake.go): any of them but itself may be a phone, and api pushes only to one that holds
-//	         a wake token. The page Worker, open only while a person looks at it, summons no one
+//	         Bound, rpc_headcheck_wake.go). No state says which device is a phone, so each of the member's own that isn't
+//	         an indexer, which never sleeps, is asked for, and api wakes only one whose app gave it a wake token: never a
+//	         desktop. A phone that a wake alone lets run summons no other, nor does the page Worker, open only while a
+//	         person looks at it
 //
 // Safe for concurrent use. Nothing is called out while stateLock is held; startLock, which only the stop state's start
 // takes, is held while that start reads its store.
@@ -62,9 +64,7 @@ type pageWitnessSources struct {
 	// The authorization log's side, nil for none standing.
 	auth func() HeadCheckAuthSource
 	gens func() HeadCheckGenSource
-	// The epoch pins, whose client holds them with the generations'.
-	groups func() HeadCheckGroupSource
-	refs   func() HeadCheckRefSource
+	refs func() HeadCheckRefSource
 	// The newest verified state, nil for none.
 	state func() *ConfigState
 	// How that state holds a sidecar.
@@ -122,9 +122,9 @@ func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef)
 		if group == nil {
 			return Id{}, false
 		}
-		_, repoIds, heads := group.heads()
-		for index, head := range heads {
-			if head.pins.groupId == groupId {
+		_, repoIds, pins := group.heads()
+		for index, held := range pins {
+			if held.groupId == groupId {
 				return repoIds[index], true
 			}
 		}
@@ -143,12 +143,6 @@ func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef)
 			return config
 		},
 		gens: func() HeadCheckGenSource {
-			if group, _ := clients(); group != nil {
-				return group
-			}
-			return nil
-		},
-		groups: func() HeadCheckGroupSource {
 			if group, _ := clients(); group != nil {
 				return group
 			}
@@ -309,7 +303,6 @@ var (
 	_ HeadCheckAuthSource  = (*pageWitnessSources)(nil)
 	_ HeadCheckVetoOrigins = (*pageWitnessSources)(nil)
 	_ HeadCheckGenSource   = (*pageWitnessSources)(nil)
-	_ HeadCheckGroupSource = (*pageWitnessSources)(nil)
 	_ HeadCheckRefSource   = (*pageWitnessSources)(nil)
 	_ HeadCheckPeerState   = (*pageWitnessSources)(nil)
 )
@@ -420,22 +413,6 @@ func (self *pageWitnessSources) CatchUpGen(ctx context.Context, through *protoco
 	return HeadCheckCatchUpUnserved, errPageWitnessNoReplica
 }
 
-// See HeadCheckGroupSource.
-func (self *pageWitnessSources) GroupHeads(peerSidecarId Id) []*protocol.GroupHead {
-	if groups := self.groups(); groups != nil {
-		return groups.GroupHeads(peerSidecarId)
-	}
-	return nil
-}
-
-// See HeadCheckGroupSource.
-func (self *pageWitnessSources) GroupHead(groupId Id) (*protocol.GroupHead, bool) {
-	if groups := self.groups(); groups != nil {
-		return groups.GroupHead(groupId)
-	}
-	return nil, false
-}
-
 // See HeadCheckRefSource.
 func (self *pageWitnessSources) RefHeads(peerSidecarId Id) []*protocol.RefHead {
 	if refs := self.refs(); refs != nil {
@@ -535,6 +512,22 @@ func pageWitnessCandidates(state *ConfigState, selfId Id) []HeadCheckCandidate {
 		})
 	}
 	return candidates
+}
+
+// Whether sidecarId may be a phone of this device's member, whose app sleeps while it is closed: an admitted device of the
+// member's own, neither an agent, a browser session that ends nor another island's, and no indexer, which is an always-on
+// daemon.
+func pageWitnessMaySleep(state *ConfigState, selfId Id, sidecarId Id) bool {
+	if state == nil || sidecarId == selfId || !headCheckStanding(pageWitnessPeer(state, sidecarId)) {
+		return false
+	}
+	row := state.SidecarRow(sidecarId)
+	selfMemberId, selfKnown := pageWitnessMember(state, selfId)
+	memberId, known := configRowMember(row)
+	if !selfKnown || !known || memberId != selfMemberId || !configRowMemberDevice(row) {
+		return false
+	}
+	return !slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool { return indexer.SidecarId == sidecarId })
 }
 
 // Whether a repo's readers hold another member's device, which makes its group shared (§6.4's stops row). A group
@@ -756,8 +749,7 @@ func (self *pageWitness) attachCurrentStore(env *SidecarEnv, storeRef StorageSto
 	if self.native {
 		headCheckEnv.Wake = api.WakeSidecar
 		headCheckEnv.AppHost = func(sidecarId Id) bool {
-			state := self.sources.state()
-			return state != nil && slices.Contains(state.otherMemberDevices(selfId, self.sidecar.clock.Now().UnixMilli()), sidecarId)
+			return !self.sidecar.onlyWoken() && pageWitnessMaySleep(self.sources.state(), selfId, sidecarId)
 		}
 	}
 	detach, err := env.Subprotocol.AttachHeadCheck(headCheckEnv)
@@ -848,11 +840,10 @@ func (self *pageWitness) openStop(identity *SidecarIdentity, storeRef StorageSto
 		SidecarId: selfId,
 		NetworkId: networkId,
 		Sources: &HeadCheckSources{
-			Auth:   sources,
-			Gens:   sources,
-			Groups: sources,
-			Refs:   sources,
-			Peers:  sources,
+			Auth:  sources,
+			Gens:  sources,
+			Refs:  sources,
+			Peers: sources,
 			SharesGen: func(peerSidecarId Id, groupId Id) bool {
 				repoId, known := sources.groupRepo(groupId)
 				return known && pageWitnessBothRead(sources.state(), selfId, peerSidecarId, repoId, self.sidecar.clock.Now(), true)
@@ -977,12 +968,26 @@ func (self *pageWitness) currentStop() (stop *HeadStopState, pending bool) {
 	return stop, self.sources.storeRef != nil && !ready
 }
 
+// Whether this witness checks the selected store's log. One whose connection is away still does, once it is back.
+func (self *pageWitness) runsHeadCheck() bool {
+	stop, pending := self.currentStop()
+	return stop != nil || pending
+}
+
 // The newest consistent witness for the selected store.
 func (self *pageWitness) WitnessedAt() time.Time {
 	if stop, _ := self.currentStop(); stop != nil {
 		return stop.WitnessedAt()
 	}
 	return time.Time{}
+}
+
+// The removals this device signed that no other device of the selected store has been seen to hold.
+func (self *pageWitness) UnwitnessedRevocations() []uint64 {
+	if stop, _ := self.currentStop(); stop != nil {
+		return stop.UnwitnessedRevocations()
+	}
+	return nil
 }
 
 // The selected store's unverified auth pins.
@@ -1037,14 +1042,6 @@ func (self *pageWitness) TrackRevocation(position uint64) {
 	if stop, _ := self.sealStop(); stop != nil {
 		stop.TrackRevocation(position)
 	}
-}
-
-// The revocations this device signed that no other device has been seen to hold.
-func (self *pageWitness) UnwitnessedRevocations() []uint64 {
-	if stop, _ := self.currentStop(); stop != nil {
-		return stop.UnwitnessedRevocations()
-	}
-	return nil
 }
 
 // Asks for the round the device slept past (HeadStopState.CheckClock), as Sidecar.CheckClock has it do.

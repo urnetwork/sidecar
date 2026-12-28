@@ -102,7 +102,7 @@ func TestServiceGateWritesNeedTheGateOpen(t *testing.T) {
 // Only exactly `on` deletes.
 func TestFormat2ModesDeleteOnlyWhenOn(t *testing.T) {
 	for mode, want := range map[string]Format2Mode{"on": Format2On, "On": Format2Observe, "ON": Format2Observe, "true": Format2Observe, "": Format2Observe, "observe": Format2Observe} {
-		gate := NewFormat2Gate(ServiceGate{}, mode, mode)
+		gate := NewFormat2Gate(mode, mode)
 		if gate.Purge() != want || gate.Drop() != want {
 			t.Errorf("%q reads purge %s drop %s, want %s", mode, gate.Purge(), gate.Drop(), want)
 		}
@@ -116,7 +116,7 @@ func TestFormat2ModesDeleteOnlyWhenOn(t *testing.T) {
 func TestAHostWithNoGatesIsClosed(t *testing.T) {
 	gates := (&ServiceHost{}).GatesOrClosed()
 	networkId := connect.NewId()
-	if gates.Service(ServiceGateEvs).Admits(networkId) || gates.Format2().Admits(networkId) || gates.Switch(GateSwitchPush) ||
+	if gates.Service(ServiceGateEvs).Admits(networkId) || gates.Format2().Purge() != Format2Observe || gates.Format2().Drop() != Format2Observe || gates.Switch(GateSwitchPush) ||
 		gates.Reseed() || gates.PlaceNew() != "" || len(gates.Drained()) != 0 || gates.FileCluster("meta-1") != (FileClusterGate{}) {
 		t.Fatal("a host with no gates opens one")
 	}

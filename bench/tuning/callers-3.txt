@@ -1,0 +1,58 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: callers-3
+kind: callers
+date: 2026-12-23
+license: MPL-2.0
+lines: affected.txt
+
+The table `customers` will move to another database. Which reports in `reports/` read it, directly or through a view from `schema/views.sql`? Write the report names without `.sql` to `affected.txt`, one per line.
+-- before/reports/churn.sql --
+-- customers was joined here until the view had the name
+SELECT name, last_seen FROM active_customers
+WHERE last_seen < CURRENT_DATE - 90;
+-- before/reports/daily_sales.sql --
+-- sales per day
+SELECT day, SUM(amount) FROM sales
+WHERE day >= CURRENT_DATE - 30 GROUP BY day;
+-- before/reports/mailing.sql --
+SELECT email FROM newsletter_customers WHERE confirmed;
+-- before/reports/names.sql --
+SELECT 'customers' AS list, COUNT(*) FROM archive_2025;
+-- before/reports/refunds.sql --
+SELECT r.day, r.amount, (SELECT name FROM customers WHERE id = r.customer_id) AS customer
+FROM refunds r;
+-- before/reports/regions.sql --
+WITH home AS (
+  SELECT id, region FROM public.customers
+)
+SELECT region, COUNT(*) FROM home GROUP BY region;
+-- before/reports/stock.sql --
+SELECT sku, count FROM stock WHERE count < 10; -- no customers involved
+-- before/reports/top_customers.sql --
+SELECT c.name, SUM(s.amount) AS total
+FROM sales s
+JOIN customers c ON c.id = s.customer_id
+GROUP BY c.name ORDER BY total DESC LIMIT 20;
+-- before/reports/vip.sql --
+SELECT id, name FROM "customers" WHERE vip;
+-- before/schema/views.sql --
+CREATE VIEW active_customers AS
+  SELECT id, name, last_seen FROM customers WHERE NOT deleted;
+
+CREATE VIEW newsletter_customers AS
+  SELECT email, confirmed FROM newsletter;
+-- after/affected.txt --
+top_customers
+churn
+regions
+refunds
+vip
+-- wrong/affected.txt --
+top_customers
+churn
+mailing
+regions
+refunds
+vip
+stock
+names

@@ -2,7 +2,7 @@
 
 // §10.5's depositor rule over a ladder it cannot read in one answer, and over one a merge carried in (§10.14's drop-key
 // row, 64 GenRotates an answer; §10.5's merge row, D-KEYS-29). A depositor reads neither forms nor keys, so all it has
-// is the GenRotates: with none pinned it takes the newest, from its pin it follows the chain however far back that
+// is the GenRotates: from its pin, or from generation 1 with none pinned, it follows the chain however far back that
 // lies, and it waits at a generation signed in another store's log until a writer rotates past it here.
 
 package sidecar_test
@@ -35,8 +35,8 @@ func (self *gkmFlowWorld) dropLadder(view sidecar.GkmAuthView, parent *gkmWorldG
 }
 
 // More rotations than one drop-key answer carries, as a repo whose readers come and go makes within weeks. A depositor
-// new to the repo deposits to the newest, though it reads no chain down to generation 1. One whose pin lies further
-// back than an answer reaches follows the chain from that pin, page by page, and moves it.
+// new to the repo follows the chain from generation 1, and one whose pin lies further back than an answer reaches from
+// that pin, page by page; each deposits to the newest and pins it.
 func TestADepositorSealsPastALadderLongerThanOneAnswer(t *testing.T) {
 	world, away := newGkmDropWorld(t)
 	if dropKey, err := away.client.DropKey(world.ctx, world.repoId); err != nil || dropKey.Generation != 2 {
@@ -59,7 +59,7 @@ func TestADepositorSealsPastALadderLongerThanOneAnswer(t *testing.T) {
 		depositor *gkmFlowDevice
 		routes    []string
 	}{
-		{label: "a depositor with no pin", depositor: fresh, routes: []string{"DropKeys"}},
+		{label: "a depositor with no pin", depositor: fresh, routes: []string{"DropKeys", "DropKeysFrom"}},
 		{label: "a depositor pinned below the answer", depositor: away, routes: []string{"DropKeys", "DropKeysFrom"}},
 	} {
 		asked := len(world.store.callsOf(test.depositor.label))
@@ -74,7 +74,7 @@ func TestADepositorSealsPastALadderLongerThanOneAnswer(t *testing.T) {
 		if calls := slices.Compact(slices.Clone(world.store.callsOf(test.depositor.label)[asked:])); !slices.Equal(calls, test.routes) {
 			t.Errorf("%s asked gkm for %q, want %q", test.label, calls, test.routes)
 		}
-		if _, _, pinned, err := test.depositor.client.TestPins(world.repoId); err != nil || pinned != newest.GetGeneration() {
+		if _, pinned, err := test.depositor.client.TestPins(world.repoId); err != nil || pinned != newest.GetGeneration() {
 			t.Errorf("%s: the pin stands at %d, %v", test.label, pinned, err)
 		}
 		if len(test.depositor.alarms) != 0 || len(test.depositor.forks) != 0 {
@@ -100,7 +100,7 @@ func TestADepositorSeesAForkBelowTheNewestAnswer(t *testing.T) {
 	if dropKey, err := depositor.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
 		t.Fatalf("a ladder that leaves the pin: %+v, %v", dropKey, err)
 	}
-	if _, _, pinned, err := depositor.client.TestPins(world.repoId); err != nil || pinned != 2 {
+	if _, pinned, err := depositor.client.TestPins(world.repoId); err != nil || pinned != 2 {
 		t.Errorf("the pin moved to %d, %v", pinned, err)
 	}
 	if len(depositor.forks) != 1 || depositor.forks[0].Kind != sidecar.HeadForkGen {
@@ -115,11 +115,10 @@ func TestADepositorSeesAForkBelowTheNewestAnswer(t *testing.T) {
 func TestADepositorSealsToAMergedMailboxOnceItsDeviceTurnedTheKey(t *testing.T) {
 	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_MAILBOX)
 	driver, writer := world.flows[world.a], world.flows[world.b]
-	writer.mls = nil
-	writer.restart()
 	depositor := world.flow(world.admit("depositor", sidecar.NewId()))
 	destView := world.stateFor()
-	stageMovedGkmGroup(t, world, destView, driver, false, writer)
+	_, migrationId := stageMovedGkmGroup(t, world, destView, driver, false, writer)
+	world.enterMovedGkmGroup(driver, migrationId)
 	driver.stateless = true
 
 	if dropKey, err := depositor.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmWait) {
@@ -159,17 +158,13 @@ func TestADepositorSealsToAMergedMailboxOnceItsDeviceTurnedTheKey(t *testing.T) 
 func TestAReaderOfAMergedMailboxWhoseShareEndedStillDeposits(t *testing.T) {
 	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_MAILBOX)
 	driver, writer, receiver := world.flows[world.a], world.flows[world.b], world.flows[world.c]
-	for _, device := range []*gkmFlowDevice{writer, receiver} {
-		device.mls = nil
-		device.restart()
-	}
 	stageMovedGkmGroup(t, world, world.stateFor(), driver, false, writer, receiver)
 	driver.stateless = true
 	for _, device := range []*gkmFlowDevice{writer, receiver} {
 		if err := device.client.SyncRepo(world.ctx, world.repoId); err != nil {
 			t.Fatalf("%s takes the carried generation: %v", device.label, err)
 		}
-		if _, _, pinned, err := device.client.TestPins(world.repoId); err != nil || pinned != 1 {
+		if _, pinned, err := device.client.TestPins(world.repoId); err != nil || pinned != 1 {
 			t.Fatalf("%s pins generation %d, %v", device.label, pinned, err)
 		}
 	}
@@ -188,7 +183,7 @@ func TestAReaderOfAMergedMailboxWhoseShareEndedStillDeposits(t *testing.T) {
 	if err != nil || dropKey.Generation != 2 || !bytes.Equal(dropKey.PublicKey, turned.Rotate.GetDropPublicKey()) {
 		t.Fatalf("a deposit after the first rotation here: %+v, %v", dropKey, err)
 	}
-	if _, _, pinned, err := receiver.client.TestPins(world.repoId); err != nil || pinned != 2 {
+	if _, pinned, err := receiver.client.TestPins(world.repoId); err != nil || pinned != 2 {
 		t.Errorf("the pin did not rise: %d, %v", pinned, err)
 	}
 	for _, device := range []*gkmFlowDevice{receiver, writer} {

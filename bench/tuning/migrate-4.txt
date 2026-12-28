@@ -1,0 +1,544 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: migrate-4
+kind: migrate
+date: 2026-12-23
+license: MPL-2.0
+json: accounts/alba.json
+json: accounts/boris.json
+json: accounts/chen.json
+json: accounts/dara.json
+json: accounts/emil.json
+json: accounts/farah.json
+json: accounts/goran.json
+json: accounts/hana.json
+json: accounts/ivo.json
+json: accounts/jun.json
+
+Please convert the account files in `accounts/` to format 2, following CONVERT.md.
+-- before/CONVERT.md --
+# Account files, format 2
+
+```json
+{
+  "format": 2,
+  "user": "example",
+  "status": "active",
+  "quota_mb": 2000,
+  "roles": [ { "project": "blog", "role": "viewer" } ]
+}
+```
+
+1. Old files have no `format`. A file that has one is converted already: leave it.
+2. `access` becomes `roles`, one entry for each project, in alphabetical order of the project. `r` is `viewer`, `w` and `rw` are `editor`, `a` is `admin`.
+3. `active` 1 is the status `active`, 0 is `suspended`.
+4. `quota` becomes a number of megabytes. We count 1 GB as 1000 MB.
+-- before/accounts/alba.json --
+{
+  "user": "alba",
+  "access": {
+    "wiki": "a",
+    "blog": "a"
+  },
+  "active": 1,
+  "quota": "2GB"
+}
+-- before/accounts/boris.json --
+{
+  "user": "boris",
+  "access": {
+    "crm": "rw"
+  },
+  "active": 0,
+  "quota": "2GB"
+}
+-- before/accounts/chen.json --
+{
+  "user": "chen",
+  "access": {
+    "lab": "rw",
+    "wiki": "w"
+  },
+  "active": 0,
+  "quota": "10GB"
+}
+-- before/accounts/dara.json --
+{
+  "user": "dara",
+  "access": {
+    "blog": "rw",
+    "wiki": "w"
+  },
+  "active": 1,
+  "quota": "10GB"
+}
+-- before/accounts/emil.json --
+{
+  "user": "emil",
+  "access": {
+    "blog": "a",
+    "wiki": "w",
+    "crm": "w"
+  },
+  "active": 1,
+  "quota": "10GB"
+}
+-- before/accounts/farah.json --
+{
+  "user": "farah",
+  "access": {
+    "lab": "rw"
+  },
+  "active": 1,
+  "quota": "10GB"
+}
+-- before/accounts/goran.json --
+{
+  "user": "goran",
+  "access": {
+    "lab": "a",
+    "shop": "rw",
+    "crm": "a"
+  },
+  "active": 1,
+  "quota": "500MB"
+}
+-- before/accounts/hana.json --
+{
+  "user": "hana",
+  "access": {
+    "wiki": "r",
+    "blog": "a",
+    "crm": "rw"
+  },
+  "active": 1,
+  "quota": "750MB"
+}
+-- before/accounts/ivo.json --
+{
+  "user": "ivo",
+  "access": {
+    "shop": "a",
+    "lab": "w",
+    "blog": "a"
+  },
+  "active": 1,
+  "quota": "10GB"
+}
+-- before/accounts/jun.json --
+{
+  "user": "jun",
+  "access": {
+    "lab": "rw",
+    "wiki": "r",
+    "crm": "r",
+    "blog": "w"
+  },
+  "active": 1,
+  "quota": "500MB"
+}
+-- before/accounts/kim.json --
+{
+  "format": 2,
+  "user": "kim",
+  "status": "active",
+  "quota_mb": 2048,
+  "roles": [
+    {
+      "project": "wiki",
+      "role": "viewer"
+    },
+    {
+      "project": "blog",
+      "role": "admin"
+    }
+  ]
+}
+-- after/accounts/alba.json --
+{
+  "format": 2,
+  "user": "alba",
+  "status": "active",
+  "quota_mb": 2000,
+  "roles": [
+    {
+      "project": "blog",
+      "role": "admin"
+    },
+    {
+      "project": "wiki",
+      "role": "admin"
+    }
+  ]
+}
+-- after/accounts/boris.json --
+{
+  "format": 2,
+  "user": "boris",
+  "status": "suspended",
+  "quota_mb": 2000,
+  "roles": [
+    {
+      "project": "crm",
+      "role": "editor"
+    }
+  ]
+}
+-- after/accounts/chen.json --
+{
+  "format": 2,
+  "user": "chen",
+  "status": "suspended",
+  "quota_mb": 10000,
+  "roles": [
+    {
+      "project": "lab",
+      "role": "editor"
+    },
+    {
+      "project": "wiki",
+      "role": "editor"
+    }
+  ]
+}
+-- after/accounts/dara.json --
+{
+  "format": 2,
+  "user": "dara",
+  "status": "active",
+  "quota_mb": 10000,
+  "roles": [
+    {
+      "project": "blog",
+      "role": "editor"
+    },
+    {
+      "project": "wiki",
+      "role": "editor"
+    }
+  ]
+}
+-- after/accounts/emil.json --
+{
+  "format": 2,
+  "user": "emil",
+  "status": "active",
+  "quota_mb": 10000,
+  "roles": [
+    {
+      "project": "blog",
+      "role": "admin"
+    },
+    {
+      "project": "crm",
+      "role": "editor"
+    },
+    {
+      "project": "wiki",
+      "role": "editor"
+    }
+  ]
+}
+-- after/accounts/farah.json --
+{
+  "format": 2,
+  "user": "farah",
+  "status": "active",
+  "quota_mb": 10000,
+  "roles": [
+    {
+      "project": "lab",
+      "role": "editor"
+    }
+  ]
+}
+-- after/accounts/goran.json --
+{
+  "format": 2,
+  "user": "goran",
+  "status": "active",
+  "quota_mb": 500,
+  "roles": [
+    {
+      "project": "crm",
+      "role": "admin"
+    },
+    {
+      "project": "lab",
+      "role": "admin"
+    },
+    {
+      "project": "shop",
+      "role": "editor"
+    }
+  ]
+}
+-- after/accounts/hana.json --
+{
+  "format": 2,
+  "user": "hana",
+  "status": "active",
+  "quota_mb": 750,
+  "roles": [
+    {
+      "project": "blog",
+      "role": "admin"
+    },
+    {
+      "project": "crm",
+      "role": "editor"
+    },
+    {
+      "project": "wiki",
+      "role": "viewer"
+    }
+  ]
+}
+-- after/accounts/ivo.json --
+{
+  "format": 2,
+  "user": "ivo",
+  "status": "active",
+  "quota_mb": 10000,
+  "roles": [
+    {
+      "project": "blog",
+      "role": "admin"
+    },
+    {
+      "project": "lab",
+      "role": "editor"
+    },
+    {
+      "project": "shop",
+      "role": "admin"
+    }
+  ]
+}
+-- after/accounts/jun.json --
+{
+  "format": 2,
+  "user": "jun",
+  "status": "active",
+  "quota_mb": 500,
+  "roles": [
+    {
+      "project": "blog",
+      "role": "editor"
+    },
+    {
+      "project": "crm",
+      "role": "viewer"
+    },
+    {
+      "project": "lab",
+      "role": "editor"
+    },
+    {
+      "project": "wiki",
+      "role": "viewer"
+    }
+  ]
+}
+-- wrong/accounts/alba.json --
+{
+  "format": 2,
+  "user": "alba",
+  "status": "active",
+  "quota_mb": 2048,
+  "roles": [
+    {
+      "project": "blog",
+      "role": "admin"
+    },
+    {
+      "project": "wiki",
+      "role": "admin"
+    }
+  ]
+}
+-- wrong/accounts/boris.json --
+{
+  "format": 2,
+  "user": "boris",
+  "status": "suspended",
+  "quota_mb": 2048,
+  "roles": [
+    {
+      "project": "crm",
+      "role": "editor"
+    }
+  ]
+}
+-- wrong/accounts/chen.json --
+{
+  "format": 2,
+  "user": "chen",
+  "status": "suspended",
+  "quota_mb": 10240,
+  "roles": [
+    {
+      "project": "lab",
+      "role": "editor"
+    },
+    {
+      "project": "wiki",
+      "role": "editor"
+    }
+  ]
+}
+-- wrong/accounts/dara.json --
+{
+  "format": 2,
+  "user": "dara",
+  "status": "active",
+  "quota_mb": 10240,
+  "roles": [
+    {
+      "project": "blog",
+      "role": "editor"
+    },
+    {
+      "project": "wiki",
+      "role": "editor"
+    }
+  ]
+}
+-- wrong/accounts/emil.json --
+{
+  "format": 2,
+  "user": "emil",
+  "status": "active",
+  "quota_mb": 10240,
+  "roles": [
+    {
+      "project": "blog",
+      "role": "admin"
+    },
+    {
+      "project": "crm",
+      "role": "editor"
+    },
+    {
+      "project": "wiki",
+      "role": "editor"
+    }
+  ]
+}
+-- wrong/accounts/farah.json --
+{
+  "format": 2,
+  "user": "farah",
+  "status": "active",
+  "quota_mb": 10240,
+  "roles": [
+    {
+      "project": "lab",
+      "role": "editor"
+    }
+  ]
+}
+-- wrong/accounts/goran.json --
+{
+  "format": 2,
+  "user": "goran",
+  "status": "active",
+  "quota_mb": 500,
+  "roles": [
+    {
+      "project": "crm",
+      "role": "admin"
+    },
+    {
+      "project": "lab",
+      "role": "admin"
+    },
+    {
+      "project": "shop",
+      "role": "editor"
+    }
+  ]
+}
+-- wrong/accounts/hana.json --
+{
+  "format": 2,
+  "user": "hana",
+  "status": "active",
+  "quota_mb": 750,
+  "roles": [
+    {
+      "project": "blog",
+      "role": "admin"
+    },
+    {
+      "project": "crm",
+      "role": "editor"
+    },
+    {
+      "project": "wiki",
+      "role": "viewer"
+    }
+  ]
+}
+-- wrong/accounts/ivo.json --
+{
+  "format": 2,
+  "user": "ivo",
+  "status": "active",
+  "quota_mb": 10240,
+  "roles": [
+    {
+      "project": "blog",
+      "role": "admin"
+    },
+    {
+      "project": "lab",
+      "role": "editor"
+    },
+    {
+      "project": "shop",
+      "role": "admin"
+    }
+  ]
+}
+-- wrong/accounts/jun.json --
+{
+  "format": 2,
+  "user": "jun",
+  "status": "active",
+  "quota_mb": 500,
+  "roles": [
+    {
+      "project": "blog",
+      "role": "editor"
+    },
+    {
+      "project": "crm",
+      "role": "viewer"
+    },
+    {
+      "project": "lab",
+      "role": "editor"
+    },
+    {
+      "project": "wiki",
+      "role": "viewer"
+    }
+  ]
+}
+-- wrong/accounts/kim.json --
+{
+  "format": 2,
+  "user": "kim",
+  "status": "active",
+  "quota_mb": 2048,
+  "roles": [
+    {
+      "project": "wiki",
+      "role": "viewer"
+    },
+    {
+      "project": "blog",
+      "role": "admin"
+    }
+  ]
+}

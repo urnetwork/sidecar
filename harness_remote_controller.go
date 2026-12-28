@@ -29,6 +29,8 @@ type RemoteHarnessHost struct {
 	// hears of each link to a target that opened, whatever a probe met before
 	opened func(RemoteHarnessTarget)
 	launch func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
+	// Whether a device can be reached at all, by a connection that says nothing. Nil where only a launch can tell.
+	answers func(context.Context, RemoteHarnessTarget) error
 	// An agent can request current identifiers through this read-only source. It never opens a person's session.
 	ListAgents func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)
 	Manage     func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)
@@ -67,7 +69,19 @@ func (self *Sidecar) ManageRemoteHarness(ctx context.Context, name string) (*Har
 // The host binds the transport to the current target and admission. A
 // detached binding must not authorize a later operation.
 func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, sessionId Id) (*HarnessRemoteSession, error) {
-	list, targets, host, err := self.remoteHarnessTargets(ctx, name)
+	return self.openRemoteHarnessAs(ctx, nil, name, sessionId)
+}
+
+// openRemoteHarness by permit, nil for an app's own over its member replica.
+func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLinkPermit, name string, sessionId Id) (*HarnessRemoteSession, error) {
+	capture := memberTeamScopeCapture(self.CaptureMemberTeamScope)
+	if permit != nil {
+		if !permit.current() {
+			return nil, ErrHarnessRpcRefused
+		}
+		capture = permit.capture
+	}
+	list, targets, host, err := self.remoteHarnessTargetsFor(ctx, capture, name, Id{})
 	if err != nil {
 		return nil, err
 	}
@@ -80,12 +94,23 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 		}
 	}
 	rowIndex := slices.IndexFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool { return row.Id == name })
-	if rowIndex < 0 || !list.Harnesses[rowIndex].openable(targets[name]) {
-		return nil, ErrRemoteHarnessUnavailable
+	if rowIndex < 0 {
+		return nil, self.harnessAbsence(ctx, capture, list, name)
 	}
-	opened, err := self.openRemoteHarnessTarget(ctx, host, targets[name], sessionId)
+	if err := list.Harnesses[rowIndex].refusal(targets[name]); err != nil {
+		return nil, err
+	}
+	target := targets[name]
+	target.personOnly = permit != nil
+	opened, err := self.openRemoteHarnessTarget(ctx, host, target, sessionId)
 	if err != nil {
 		return nil, err
+	}
+	if permit != nil {
+		if err := permit.opened(opened); err != nil {
+			opened.Close()
+			return nil, err
+		}
 	}
 	if joining {
 		// Keep event delivery bound to the identifier selected in T9. The
@@ -100,12 +125,23 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 // is then read under the new one. So does a lock other work holds for a moment,
 // which is waited for.
 func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
-	return self.remoteHarnessTargetsFor(ctx, name, Id{})
+	return self.remoteHarnessTargetsFor(ctx, self.CaptureMemberTeamScope, name, Id{})
 }
 
 // Open only an authorized and answering target.
 func (self *RemoteHarnessListEntry) available() bool {
 	return self.Reach == "allowed" && (self.State == "reachable" || self.State == "running")
+}
+
+// Why the row's target can't be opened, nil where opening may dial it.
+func (self *RemoteHarnessListEntry) refusal(target RemoteHarnessTarget) error {
+	switch {
+	case self.DeniedBy != "":
+		return &HarnessLinkRefusal{Reason: self.DeniedBy}
+	case !self.openable(target):
+		return ErrRemoteHarnessUnavailable
+	}
+	return nil
 }
 
 // Whether opening may dial target, the row's own. The roster asks a host at
@@ -197,6 +233,10 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 	if sessionId == (Id{}) {
 		return newHarnessRemoteEndpoint(ctx, &options, HarnessRpcCaller, HarnessRpcModeManage)
 	}
+	if target.personOnly {
+		// the two registrations below are the whole process's: under ur daemon any caller could use them
+		return NewHarnessRemoteSession(ctx, &options)
+	}
 	if editor, ok := any(self).(remoteHarnessFileHost); ok {
 		register := options.OnOpen
 		options.OnOpen = func(session *HarnessRemoteSession) (func(), error) {
@@ -257,12 +297,12 @@ func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, 
 	if enclave != "" {
 		selected = self.namedRemoteHarness(ctx, "enclave:"+enclave)
 	}
-	return self.remoteHarnessSnapshot(ctx, selected, live)
+	return self.remoteHarnessSnapshot(ctx, self.CaptureMemberTeamScope, selected, live)
 }
 
 // Apply a verified filter before any observation or live read.
-func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, selected string, live bool) (*RemoteHarnessList, error) {
-	list, targets, host, err := self.remoteHarnessTargets(ctx, selected)
+func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, capture memberTeamScopeCapture, selected string, live bool) (*RemoteHarnessList, error) {
+	list, targets, host, err := self.remoteHarnessTargetsFor(ctx, capture, selected, Id{})
 	if err != nil {
 		return nil, err
 	}

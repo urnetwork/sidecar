@@ -39,16 +39,9 @@ var (
 	errConfigHandoffRun = errors.New("the held config log has no whole run to hand over")
 )
 
-// Who sequences a stopped log now.
-type ConfigSequencerMoved struct {
-	// The new holder's sidecar_id, the zero id for api.
-	Holder Id `json:"holder"`
-	// The tip the log stopped at.
-	Tip *bridge.AuthPin `json:"tip"`
-	// The new holder's own tip where it holds this log's start already, so it is handed what follows alone; nil for a
-	// holder that takes the whole log.
-	From *bridge.AuthPin `json:"from,omitempty"`
-}
+// Who sequences a stopped log now: the one record of a log that went to another holder, by either way it can go
+// (storage_log_handoff.go).
+type ConfigSequencerMoved = ConfigSequencerHandoff
 
 // The refusal of a stopped log, nil for one that stands.
 func (self ConfigSequencerCheckpoint) movedRefusal() error {
@@ -56,7 +49,7 @@ func (self ConfigSequencerCheckpoint) movedRefusal() error {
 		return nil
 	}
 	return &ConfigSequencerError{
-		Status: http.StatusConflict, Code: storageLogMovedCode, Tip: self.Moved.Tip, Holder: self.Moved.Holder, Err: ErrConfigLogMoved,
+		Status: http.StatusConflict, Code: storageLogMovedCode, Tip: self.Moved.Tip, Holder: self.Moved.HolderId, Err: ErrConfigLogMoved,
 	}
 }
 
@@ -94,7 +87,7 @@ func (self *ConfigSequencer) StopMovedPast(ctx context.Context, id Id, holder Id
 		return nil, configSequencerRestoreRequired()
 	}
 	if checkpoint.Moved != nil {
-		if checkpoint.Moved.Holder != holder {
+		if checkpoint.Moved.HolderId != holder {
 			return nil, checkpoint.movedRefusal()
 		}
 		return checkpoint.Moved.clone(), nil
@@ -109,10 +102,18 @@ func (self *ConfigSequencer) StopMovedPast(ctx context.Context, id Id, holder Id
 	if !validConfigAdoptionPin(tip) {
 		return nil, errConfigHandoffRun
 	}
-	if from != nil && (!validConfigAdoptionPin(from) || !network.log.State().OnChain(from)) {
-		return nil, fmt.Errorf("%w: the new holder's log is not this one's start", ErrConfigAdoptDisagrees)
+	if from != nil {
+		starts := false
+		if validConfigAdoptionPin(from) {
+			if starts, err = self.logStartsAt(ctx, id, network.log.State(), from); err != nil {
+				return nil, configSequencerUnavailable(tip, err)
+			}
+		}
+		if !starts {
+			return nil, fmt.Errorf("%w: the new holder's log is not this one's start", ErrConfigAdoptDisagrees)
+		}
 	}
-	checkpoint.Moved = (&ConfigSequencerMoved{Holder: holder, Tip: tip, From: from}).clone()
+	checkpoint.Moved = (&ConfigSequencerMoved{HolderId: holder, Tip: tip, From: from}).clone()
 	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
 		return nil, err
 	}
@@ -145,7 +146,7 @@ func (self *ConfigSequencer) ReleaseMoved(ctx context.Context, id Id, holder Id,
 		return nil, configSequencerRefused(nil, errConfigHandoffRun)
 	}
 	if checkpoint.Moved != nil {
-		if checkpoint.Moved.Holder != holder {
+		if checkpoint.Moved.HolderId != holder {
 			return nil, checkpoint.movedRefusal()
 		}
 		return checkpoint.Moved.clone().Tip, nil
@@ -156,7 +157,7 @@ func (self *ConfigSequencer) ReleaseMoved(ctx context.Context, id Id, holder Id,
 	if !equalConfigAdoptionPin(network.log.Pin(), tip) {
 		return nil, configSequencerRefused(network.log.Pin(), ErrConfigTipMoved)
 	}
-	checkpoint.Moved = (&ConfigSequencerMoved{Holder: holder, Tip: tip}).clone()
+	checkpoint.Moved = (&ConfigSequencerMoved{HolderId: holder, Tip: tip}).clone()
 	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
 		return nil, configSequencerUnavailable(nil, err)
 	}
@@ -165,7 +166,9 @@ func (self *ConfigSequencer) ReleaseMoved(ctx context.Context, id Id, holder Id,
 
 // A copy that shares no pin.
 func (self *ConfigSequencerMoved) clone() *ConfigSequencerMoved {
-	moved := &ConfigSequencerMoved{Holder: self.Holder, Tip: proto.Clone(self.Tip).(*bridge.AuthPin)}
+	copied := *self
+	moved := &copied
+	moved.Tip = proto.Clone(self.Tip).(*bridge.AuthPin)
 	if self.From != nil {
 		moved.From = proto.Clone(self.From).(*bridge.AuthPin)
 	}

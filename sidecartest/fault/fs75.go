@@ -130,7 +130,7 @@ func (self *fs75RollUp) check() Invariant {
 
 // See the file header.
 func Fs75RollUpKilledOnEvs(net *Net) *Schedule {
-	world := NewEvsWorld(net, fs74EvsWorldSettings())
+	world := NewEvsWorld(net, DefaultEvsWorldSettings())
 	written := newFs74Written(world)
 	rollUp := &fs75RollUp{written: written}
 	notes := []struct {

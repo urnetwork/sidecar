@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur directory's person acts (cmd_directory_confirm.go): a Confirm method goes only after a yes on /dev/tty, never
 // with no terminal or a no, and a wider claims value takes the person's yes before its confirming call.
@@ -118,11 +118,11 @@ func TestDirectoryDecisionTakesTheHostsPresenceCheck(t *testing.T) {
 	network := &urDaemonNetwork{daemon: daemon}
 	asked := &sidecar.DirectoryDecideArgs{RequestId: sidecar.NewId(), Approve: true, Note: "seen"}
 	running := &sidecar.Sidecar{}
-	if checked := network.checkedDirectoryDecision(running, asked); checked.Check != nil {
+	if checked := network.checkedDirectoryDecision(t.Context(), running, asked); checked.Check != nil {
 		t.Error("a host with no authenticator gave a presence check")
 	}
 	daemon.SetPresenceProvider(&testUrKeylessPresence{})
-	checked := network.checkedDirectoryDecision(running, asked)
+	checked := network.checkedDirectoryDecision(t.Context(), running, asked)
 	if checked.Check == nil {
 		t.Fatal("the decision takes no presence check")
 	}

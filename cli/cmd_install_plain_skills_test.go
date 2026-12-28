@@ -1,6 +1,6 @@
 // Legacy Codex install consent for a config seal migration and for a plain skill edit.
 
-package main
+package cli
 
 import (
 	"bytes"

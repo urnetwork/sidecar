@@ -2,10 +2,11 @@
 // a daemon with no client logs in first, and one with no ur-cli says how to enroll; each phase prints what it waits on;
 // a stop exits non-zero; a recovered device is offered a new code; and recovery.recover is a Confirm method.
 
-package main
+package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -22,8 +23,54 @@ type testUrRecoverTarget struct {
 	err      error
 }
 
-func (self *testUrRecoverTarget) recoverWithCode(ctx context.Context, network string, words []byte) (*sidecar.SidecarRecovery, error) {
-	self.words = append(self.words, string(words))
+func (self *testUrRecoverTarget) recoveryMethods() []*sidecar.DaemonMethod {
+	return testUrRecoveryMethods(self)
+}
+
+// The recovery methods over target, each telling named which network a call names before it runs.
+func testUrNamedRecoveryMethods(target sidecar.DaemonRecoveryTarget, named func(call string, network string)) []*sidecar.DaemonMethod {
+	calls := map[string]string{
+		sidecar.DaemonMethodRecoveryAnchor: "recovery anchor", sidecar.DaemonMethodRecoveryBind: "recovery bind", sidecar.DaemonMethodRecoveryRecover: "recover",
+	}
+	methods := testUrRecoveryMethods(target)
+	for _, method := range methods {
+		handler := method.Handler
+		method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			params := &urNetworkParams{}
+			if err := json.Unmarshal(call.Params, params); err != nil {
+				return nil, err
+			}
+			named(calls[method.Name], params.Network)
+			return handler(ctx, call)
+		}
+	}
+	return methods
+}
+
+func (self *testUrRecoverTarget) Enrollment() sidecar.SidecarEnrollment {
+	return sidecar.SidecarEnrollment{}
+}
+
+func (self *testUrRecoverTarget) RecoveryAnchor() (sidecar.Id, []byte, error) {
+	return sidecar.Id{}, nil, sidecar.ErrRecoveryBindingNotReady
+}
+
+func (self *testUrRecoverTarget) IslandRecoveryBindOffer() (bool, error) {
+	return false, nil
+}
+
+func (self *testUrRecoverTarget) BindRecovery(ctx context.Context, binding *sidecar.RecoveryBinding, compromise bool, origin sidecar.SidecarActOrigin,
+	check sidecar.SidecarPresenceCheck) (*sidecar.RecoveryRotation, error) {
+	return nil, sidecar.ErrRecoveryBindingNotReady
+}
+
+func (self *testUrRecoverTarget) RecoverWithCode(ctx context.Context, code *sidecar.RecoveryCode, origin sidecar.SidecarActOrigin) (*sidecar.SidecarRecovery, error) {
+	words, err := code.Words()
+	code.Erase()
+	if err != nil || origin != sidecar.SidecarActConfirmed {
+		return nil, sidecar.ErrSidecarActMode
+	}
+	self.words = append(self.words, strings.Join(words, " "))
 	return self.recovery, self.err
 }
 
@@ -53,7 +100,7 @@ func TestLoginRecoverReadsTheCodeFromTheTerminalAlone(t *testing.T) {
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, stdout, _ := newTestUrCli(daemon.socketPath)
 	loginCount := 0
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		loginCount += 1
 		return "", nil, errors.New("no login in this test")
 	}
@@ -104,7 +151,7 @@ func TestLoginRecoverLogsInFirstWhenUnenrolled(t *testing.T) {
 		t.Fatal("a code was read with no client to recover")
 	}
 	dropped := false
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		return "ur-authkey-synthetic", func() { dropped = true }, nil
 	}
 	if code := cli.main(context.Background(), []string{"ur", "login", "--recover"}); code != urExitOk {
@@ -121,7 +168,7 @@ func TestLoginRecoverOffersANewCodeAndReportsAStop(t *testing.T) {
 		testUrDaemonTarget: testUrDaemonTarget{statusValue: sidecar.SidecarStatus{State: sidecar.SidecarStateOnline, Generation: 1}},
 		recovery: &sidecar.SidecarRecovery{
 			Phase: sidecar.SidecarRecoveryAnchored, OfferRotate: true,
-			Repos: []*sidecar.GkmRecoveryRepo{{RepoId: sidecar.NewId(), Waiting: errors.New("a GroupInfo above 16 leaves")}},
+			Repos: []*sidecar.GkmRecoveryRepo{{RepoId: sidecar.NewId(), Waiting: errors.New("the key of this repo is on its way")}},
 		},
 	}
 	daemon := startTestControlDaemon(t, target, nil)
@@ -131,7 +178,7 @@ func TestLoginRecoverOffersANewCodeAndReportsAStop(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "login", "--recover"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
-	if !strings.Contains(stdout.String(), "recovered") || !strings.Contains(stdout.String(), "a GroupInfo above 16 leaves") ||
+	if !strings.Contains(stdout.String(), "recovered") || !strings.Contains(stdout.String(), "the key of this repo is on its way") ||
 		!strings.Contains(stdout.String(), "ur keychain recovery-rotate") || !strings.Contains(tty.written.String(), "set a new recovery code now?") {
 		t.Errorf("stdout %q, terminal %q", stdout.String(), tty.written.String())
 	}
@@ -181,11 +228,19 @@ func TestLoginRecoverSaysWhatAVoidedCodeLeaves(t *testing.T) {
 
 // recovery.recover is a Confirm method: only a confirmed control call runs it, never MCP or an unconfirmed call.
 func TestRecoveryRecoverIsConfirmOnly(t *testing.T) {
-	methods := urLoginRecoverMethods(&testUrRecoverTarget{})
-	if len(methods) != 1 || methods[0].Name != urMethodRecoveryRecover || !methods[0].Confirm {
-		t.Fatalf("methods %+v", methods)
+	found := false
+	for _, method := range urRecoveryMethods(&testUrRecoverTarget{}) {
+		if method.Name == sidecar.DaemonMethodRecoveryRecover {
+			found = true
+			if !method.Confirm {
+				t.Error("recovery.recover runs unconfirmed")
+			}
+		}
 	}
-	if methods := urLoginRecoverMethods(&testUrDaemonTarget{}); len(methods) != 0 {
+	if !found {
+		t.Error("ur serves no recovery.recover")
+	}
+	if methods := urRecoveryMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Error("a target with no Sidecar serves recovery.recover")
 	}
 }

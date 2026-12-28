@@ -1171,9 +1171,20 @@ func TestAgentConfigWriteIsOutward(t *testing.T) {
 		return nil
 	}
 	done := &mcpEvsWriteOut{}
-	testViewData(t, env.callTool(conn, "2025-11-25", "evs_delete", map[string]any{"repo": env.general.String(), "path": "AGENTS.md", "base_version": 1}), done)
-	if done.Status != "written" || done.Version != 2 || env.evs.actions[1].Kind != sidecar.SidecarActionAgentConfigDelete {
-		t.Errorf("an agent-config delete: %+v", done)
+	remove := map[string]any{"repo": env.general.String(), "path": "AGENTS.md", "base_version": 1}
+	envelope := testViewData(t, env.callTool(conn, "2025-11-25", "evs_delete", remove), done)
+	if done.Status != "written" || done.Version != 2 || envelope.DoneBefore != "" || env.evs.actions[1].Kind != sidecar.SidecarActionAgentConfigDelete {
+		t.Errorf("an agent-config delete: %+v, done before %q", done, envelope.DoneBefore)
+	}
+	// the same delete answered from the approval's record says when it was done
+	env.evs.authorize = func(action *sidecar.SidecarAction) error {
+		action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeDone, EffectRef: sidecar.EvsEffectRef(sidecar.NewId(), 2),
+			RecordedTime: time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)}
+		return nil
+	}
+	envelope = testViewData(t, env.callTool(conn, "2025-11-25", "evs_delete", remove), done)
+	if done.Status != "written" || envelope.DoneBefore != "2026-12-26T15:04:05Z" {
+		t.Errorf("an agent-config delete done before: %+v, done before %q", done, envelope.DoneBefore)
 	}
 	// the effect is held to the push the call names, and by the number where it names none
 	if first, second := env.evs.effects[0], env.evs.effects[1]; first.BasePushId != nil || second.BasePushId != nil {

@@ -37,10 +37,8 @@
 //	                format 1 folds the lock and skips its rules (D-PHASE-9)
 //	RepoPrefixRules a repo admin or a config writer, by RepoVersioning's test, only in a general repo that is not
 //	                deleted; sealed_rules 48 B and a positive multiple of 256 B, at most SealedMaxByteCount, read by
-//	                its length alone; fewer than SetMaxCount sets in the repo's rows (DESIGN-DETAILS 16.2.2). Code
-//	                from M2 checks it and folds its row (D-PHASE-9; QD-212). Deferred to Later (QD-1032): the log
-//	                refuses it at its position before this rule is asked while its prefix rules are dark, the launch
-//	                default (acl_statement.go), and the rule stays here for their return
+//	                its length alone; fewer than SetMaxCount sets in the repo's rows (DESIGN-DETAILS 16.2.2). The
+//	                log folds its row, and readers enforce the rules (evs_prefix.go)
 //
 // A repo admin counts while it stands, and in an owner-bound repo while it is a consented device of the owner, in
 // the directory while it is consented, either way not read_only. In the listeners repo the config writers alone are
@@ -187,6 +185,12 @@ func (self *AclState) repoAdminSigner(repo *aclRepoState, signer *aclSidecarStat
 // Whether a rule in force gives the sidecar admin on the repo or on evs:*, within §8.6's ceiling: what lets a tagged
 // or ephemeral sidecar create a general or record repo (plan-ACL-small-readings #4).
 func (self *AclState) ruleGrantsRepoAdmin(sidecar *aclSidecarState, repoId Id, nowMs int64) bool {
+	if state, ok := self.view.(*ConfigState); ok {
+		if unrecorded := state.asksUnrecorded(); unrecorded != nil {
+			// no record holds the policy: whether the repo came to be, the base being checked says
+			return unrecorded.lets(func(base *ConfigState) bool { return true })
+		}
+	}
 	explicit := self.repoRules[repoId]
 	for w := 0; w < self.ruleWordCount; w += 1 {
 		word := self.wildcardRepoRules[w]
@@ -471,7 +475,7 @@ func (self *AclState) checkRepoAdmin(statement *AclStatement, admin *protocol.Re
 			return nil, fmt.Errorf("%w: a RepoAdmin add on a deleted repo", ErrConfigRule)
 		}
 		added := self.sidecarState(sidecarId)
-		if added == nil || added.hardDeny(statement.TimeMs) != 0 {
+		if added == nil || self.logDeny(added, statement.TimeMs) != 0 {
 			return nil, fmt.Errorf("%w: a RepoAdmin add of a sidecar that does not stand", ErrConfigRule)
 		}
 		if repo.ownerBound() {

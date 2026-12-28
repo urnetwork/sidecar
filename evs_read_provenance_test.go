@@ -134,9 +134,9 @@ func TestEvsReadGivesTheWritingRunsTaint(t *testing.T) {
 	if newest.Provenance == nil || newest.Provenance.Tainted || older.Provenance == nil || !older.Provenance.Tainted {
 		t.Fatalf("history's provenance: newest %+v, older %+v", newest.Provenance, older.Provenance)
 	}
-	// the older version's push was read above, and its checked answer kept
+	// the older version's push was read for the reads above, and its sealed metadata kept (evs_read_shared.go)
 	if pushReads.pushReads() != before+1 {
-		t.Errorf("%d push reads for one version new to the reader", pushReads.pushReads()-before)
+		t.Errorf("%d push reads for two versions, one of them read before", pushReads.pushReads()-before)
 	}
 	plain, err := repo.History(ctx, &EvsReadArgs{Path: "notes.md"})
 	if err != nil || len(plain.Versions) != 2 || plain.Versions[0].Provenance != nil || plain.Versions[1].Provenance != nil {
@@ -158,7 +158,7 @@ func TestEvsReadGivesTheWritingRunsTaint(t *testing.T) {
 }
 
 // Opening every file of one push reads the push's record once, however many the push brought; another push's files are
-// their own push's still, and a client past its count of kept answers reads again rather than guess.
+// their own push's still, and a client that keeps nothing (evs_read_shared.go's memory row) reads again rather than guess.
 func TestEvsProvenanceOfOnePushIsReadOnce(t *testing.T) {
 	writer := newEvsTestWriter(t)
 	ctx := context.Background()
@@ -200,13 +200,14 @@ func TestEvsProvenanceOfOnePushIsReadOnce(t *testing.T) {
 		t.Fatalf("%d push reads for the files of two pushes", count)
 	}
 
-	reader.client.settings.ProvenanceCacheCount = 1
+	reader.client.settings.ReadShareValueByteCount = 1
+	reader.client.sharing = newEvsReadSharing(reader.client)
 	writes(false, "a.md")
 	open("a.md", false)
 	open("b.md", true)
 	open("mine.md", false)
 	if count := pushReads.pushReads(); count != 5 {
-		t.Fatalf("%d push reads, wanted one more for each of three pushes with one answer kept", count)
+		t.Fatalf("%d push reads, wanted one more for each of three reads with none kept", count)
 	}
 }
 
@@ -379,5 +380,44 @@ func TestEvsTaintedWriteShowsEvsNothing(t *testing.T) {
 	}
 	if len(cleanFields) != len(taintedFields) {
 		t.Errorf("fields set: %d clean, %d tainted", len(cleanFields), len(taintedFields))
+	}
+}
+
+// A push that wrote a small file beside another whose version was dropped still says who wrote what is left: evs's
+// record of it holds zeros in the dropped entry's place, and a read that asks for the provenance, as each agent's does,
+// reads the content and the tainted bit, by ReadHead, ReadVersion and History, and a repair still marks what it wrote
+// over.
+func TestEvsReadGivesTheTaintOfAPushWithADroppedEntry(t *testing.T) {
+	writer, server, _ := newEvsTestDropPusher(t)
+	writer.server.know("notes.md", "beside.md")
+	if _, err := writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Tainted: true, Writes: []*EvsPathWrite{
+		{Path: "notes.md", Content: strings.NewReader("notes 1")}, {Path: "beside.md", Content: strings.NewReader("words an injected page chose")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	writer.writeBeside(t, 0, map[string]string{"notes.md": "notes 2"})
+	writer.drop(t, server, "notes.md", true)
+	writer.world.elides(t, "notes.md", writer.newest("notes.md"))
+
+	reader := writer.provenanceReader(t, "a reader after the drop")
+	repo := reader.client.Repo(writer.world.repoId)
+	for _, version := range []uint64{0, 1} {
+		out := &bytes.Buffer{}
+		args := &EvsReadArgs{Path: "beside.md", Version: version, Provenance: true}
+		read := repo.ReadHead
+		if version != 0 {
+			read = repo.ReadVersion
+		}
+		info, err := read(t.Context(), args, out)
+		if err != nil || info.Provenance == nil || !info.Provenance.Tainted || out.String() != "words an injected page chose" {
+			t.Fatalf("version %d of a file whose push also wrote a dropped one: %+v, %v", version, info, err)
+		}
+	}
+	history, err := repo.History(t.Context(), &EvsReadArgs{Path: "beside.md", Provenance: true})
+	if err != nil || len(history.Versions) != 1 || history.Versions[0].Provenance == nil || !history.Versions[0].Provenance.Tainted {
+		t.Fatalf("its history: %+v, %v", history, err)
+	}
+	if provenance, err := repo.Provenance(t.Context(), &EvsReadArgs{Path: "beside.md"}); err != nil || !provenance.Tainted {
+		t.Fatalf("its provenance: %+v, %v", provenance, err)
 	}
 }

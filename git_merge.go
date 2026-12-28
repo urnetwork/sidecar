@@ -365,8 +365,9 @@ func (self *GitRepository) refExists(name string) bool {
 
 // Merges a commit into HEAD: see the file header.
 func (self *GitRepository) Merge(ctx context.Context, args *GitMergeArgs) (*GitMergeResult, error) {
-	if args.Committer == nil || args.Committer.ClientId == (Id{}) {
-		return nil, ErrGitCommitNoCommitter
+	commits, err := self.committerOf(args.Committer)
+	if err != nil {
+		return nil, err
 	}
 	if gitMergeInProgress(self.fileSystem) {
 		index, err := self.worktree.ReadIndex()
@@ -556,7 +557,7 @@ func (self *GitRepository) Merge(ctx context.Context, args *GitMergeArgs) (*GitM
 		if message == "" {
 			message = self.mergeDefaultMessage(rev, name, branch)
 		}
-		commit, err := self.writeMergeCommit(tree, []EvsGitOid{*tip, merged}, message, args.Committer)
+		commit, err := self.writeMergeCommit(tree, []EvsGitOid{*tip, merged}, message, commits)
 		if err != nil {
 			return nil, err
 		}
@@ -589,11 +590,9 @@ func (self *GitRepository) writeMergeCommit(tree EvsGitOid, parents []EvsGitOid,
 	if err != nil {
 		return EvsGitOid{}, fmt.Errorf("%w: an agent name git takes as no committer name", ErrGitCommitNoCommitter)
 	}
-	author := committerIdent
-	if self.userName != "" && self.userEmail != "" {
-		if author, err = (&EvsGitIdent{Name: []byte(self.userName), Email: []byte(self.userEmail), TimeSeconds: now, TimeZone: "+0000"}).Encode(); err != nil {
-			return EvsGitOid{}, err
-		}
+	author, err := self.authorIdent(committer, committerIdent, now)
+	if err != nil {
+		return EvsGitOid{}, err
 	}
 	cleaned := gitCleanMessage([]string{message})
 	if cleaned == "" {

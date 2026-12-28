@@ -560,7 +560,7 @@ func programResultFollows(previous, next *protocol.ProgramScheduleBody) bool {
 		if !same {
 			return len(has) == 0
 		}
-	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
+	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
 		if same && len(had) == 0 && next.GetLastOutcome() != previous.GetLastOutcome() {
 			return true
 		}

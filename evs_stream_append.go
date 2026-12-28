@@ -66,12 +66,10 @@ type EvsStreamFile struct {
 type EvsStreamPushArgs struct {
 	// The stream's ref name bytes, this sidecar's own.
 	RefName []byte
-	// The push that makes the ref seals its name into the head, for readers that cannot derive it, as a merge stream's
-	// (record_evs_merge.go).
-	SealRefName bool
 	// Drawn by the caller per statement: a rebuilt push takes another.
 	PushId Id
-	// The caller's slot object's id, drawn as PushId is; zero with nil SlotKeys for a push that brings no slot.
+	// The caller's slot object's id, drawn as PushId is; zero, with nil SlotKeys, for a push that brings no slot, as one of
+	// files whose keys another push's slot holds.
 	SlotId Id
 	// The slot object's keys under fek, the generation the push seals to, in ascending key_index: at least one, at
 	// most §11.8's 64, each of fek's generation.
@@ -185,9 +183,6 @@ func (self *EvsRepo) BuildStreamPush(ctx context.Context, args *EvsStreamPushArg
 	}
 	// its diffs' blobs, which nothing reads once it is sealed
 	defer plan.closeContents()
-	if args.SealRefName {
-		plan.sealedRefName = args.RefName
-	}
 	if !plan.slotKeyed {
 		return nil, fmt.Errorf("%w: a stream outside a record-class repo", ErrEvsWriteInvalid)
 	}

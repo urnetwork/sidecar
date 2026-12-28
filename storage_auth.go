@@ -116,6 +116,9 @@ type StorageAuthenticator struct {
 	clock      Clock
 	settings   *StorageAuthSettings
 
+	// the repos that a peer finds at the hosted store alone (storage_service_moved.go), nil for none
+	moved func(peer *StoragePeer) map[Id]bool
+
 	stateLock sync.Mutex
 	scopes    map[storageAuthScopesKey]*storageAuthScopes
 	// what scopes counts together
@@ -184,6 +187,9 @@ func (self *StorageAuthenticator) Authenticate(ctx context.Context, audience str
 		if memberId := storageSidecarMember(state, peer.SidecarId); memberId != nil {
 			member := connect.Id(*memberId)
 			principal.MemberId = &member
+		}
+		if self.moved != nil {
+			scopes = storageScopesWithout(scopes, self.moved(peer))
 		}
 		principal.Scopes = scopes
 	case StoragePeerUnadmitted:

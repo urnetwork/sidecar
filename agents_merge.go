@@ -43,26 +43,38 @@
 //	          summary none of whose versions its readers take, a status or summary of a card that is not carried, a
 //	          message withheld, unreadable or refused, anything else under inbox/, and the search index (.ur-index/),
 //	          which the destination's indexer builds over what lands
+//	whole     where a device gives its whole store over (StorageMergeArgs.LeaveBehind; decisions 1339 and 1347), what
+//	          would refuse the merge is left out alone and named for the person: another sidecar's agent, whose repo
+//	          and files stay with the source, an agent with no free suffix or whose repo has no target or label, a
+//	          message or a file with versions nobody can judge. The names go by what the destination's log and cards
+//	          gave an agent already, for all of them first, then the first free suffix, so a name is the same after
+//	          any cut (AgentsMergeLabel). What is damaged or lost with no erasure naming it (storageMergeUnreadable)
+//	          is named the same way, a status or summary by its agent. A copy is written only where its path never
+//	          stood, so an agent, a message or a file taken away in the destination stays away, with everything of
+//	          that agent. A file both hold with other content goes beside the destination's under the source's
+//	          suffix, "notes (Pixel).md", once. A card whose parent stays behind names none
+//	compare   with StorageMergeArgs.Compare the same plan is made, the destination read at its holder, and nothing is
+//	          written or bound: each card, status, summary, message and file whose path the destination never held is
+//	          missing
 //	memory    the plan keeps source versions and any edits for cards, statuses and summaries; their file contents
 //	          are read one at a time within the skill's read bounds. Other files stream through a Blob (blob.go).
 //	          Ordering threads keeps one timestamp per thread beside the inbox listing
 //
 // Registered for agents repos in the process's registry, its seams at their defaults: the driver identity and the
 // verified config states of the two repo clients, the destination's K_label, and its log's labels as they stand.
-// NewAgentsMerge takes other seams, and Plan answers what a merge would carry, for the engine's join step.
+// NewAgentsMerge takes other seams, and Plan answers what a merge would carry. The step that brings an agent's own repo
+// files its RepoCreate with the label AgentsMergeLabel answers, before the merge (storage_migrate_agents.go,
+// storage_second_enter.go): the default labels bind only one that the destination's log holds already.
 //
-// Incomplete: the engine's join step, which files each moved repo's RepoCreate in the destination's log, is not built
-// (storage_migrate_copy.go), so the default labels bind only a label the log holds already, and a carried agent with
-// a repo refuses until it lands. Another sidecar's agent, an enclave's or a paired device's, refuses the merge, though
-// D-SKILL-13 moves every agent's card: §20.4's readers take a card only from its own sidecar, so only that sidecar can
-// write it again in the destination. A carried status and summary age from the merge, as evs keeps no older push time
-// for a copy; a summary's older versions, its history, stay with the source; a renamed agent's messages keep its old
-// name in their from and to, a message being never rewritten. What stays behind is counted nowhere:
-// StorageMergeResult has no field for it. The registry's merge reads DefaultSkillSettings, since the engine's args
-// carry no skill settings; a host's own reach the merge only through NewAgentsMerge. The current directory listing
-// cannot discover an ordinary path hidden by a refused removal when no later version makes it visible again. The
-// merge's Blob path still needs a child-process working-set test, as does the files merge's. The EVS reads and writes
-// they stream through have their own probes.
+// Incomplete: another sidecar's agent, an enclave's or a paired device's, does not come over, though D-SKILL-13 moves
+// every agent's card: §20.4's readers take a card only from its own sidecar, so only that sidecar can write it again
+// in the destination. A carried status and summary age from the merge, as evs keeps no older push time for a copy; a
+// summary's older versions, its history, stay with the source; a renamed agent's messages keep its old name in their
+// from and to, a message being never rewritten. What no reader takes stays behind uncounted. The registry's merge
+// reads DefaultSkillSettings, since the engine's args carry no skill settings; a host's own reach the merge only
+// through NewAgentsMerge. The current directory listing cannot discover an ordinary path hidden by a refused removal
+// when no later version makes it visible again. The merge's Blob path still needs a child-process working-set test, as
+// does the files merge's. The EVS reads and writes they stream through have their own probes.
 //
 // On the compute legs. Safe for concurrent use: a merge holds nothing between calls.
 
@@ -73,6 +85,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -107,7 +121,7 @@ type AgentsMergeArgs struct {
 
 // One agent repo's label in the destination: the repo the agent's card names there, and the label of the name the
 // destination holds the agent by.
-type AgentsMergeLabel struct {
+type AgentsMergeRepoLabel struct {
 	MigrationId Id
 	// The agent repo as the destination holds it: the source's id, or the repo it merged into.
 	RepoId Id
@@ -121,22 +135,22 @@ type AgentsMergeLabel struct {
 // log binds it so, a rerun's included; an error wrapping ErrStorageMergeRefused where it cannot, which refuses the
 // merge before it writes; any other error fails the merge's run. Safe for concurrent use.
 type AgentsMergeLabels interface {
-	Label(ctx context.Context, label *AgentsMergeLabel) error
+	Label(ctx context.Context, label *AgentsMergeRepoLabel) error
 }
 
-// The labels the destination's log holds as it stands (AclState.MemberAgentRepoLabeled): no join step files one
-// (see the file header's incomplete), so a label binds only where the log folded it already, a same-id repo's.
+// The labels the destination's log holds as it stands (AclState.MemberAgentRepoLabeled): the repo's own step filed its
+// label before, so one that the log doesn't hold binds nothing.
 type agentsMergeLogLabels struct {
 	authority AgentsAuthority
 	memberId  Id
 }
 
 // Nil where the destination's log binds the repo to the label, else a refusal.
-func (self *agentsMergeLogLabels) Label(ctx context.Context, label *AgentsMergeLabel) error {
+func (self *agentsMergeLogLabels) Label(ctx context.Context, label *AgentsMergeRepoLabel) error {
 	if self.authority.MemberAgentRepoLabeled(self.memberId, label.RepoId, label.LabelMac) {
 		return nil
 	}
-	return fmt.Errorf("%w: the destination's log does not bind %s's agent repo to its label, and no join step files it there",
+	return fmt.Errorf("%w: the destination's log does not bind %s's agent repo to its label, so its repo didn't come before it",
 		ErrStorageMergeRefused, label.Name)
 }
 
@@ -155,12 +169,14 @@ type AgentsMergeAgent struct {
 	Joined bool
 	// Its repo's label at To in the destination, which Merge asks AgentsMergeLabels for. Nil for a card with no repo
 	// and for a joined card whose existing repo and label have already been verified.
-	Label *AgentsMergeLabel
+	Label *AgentsMergeRepoLabel
 
 	identity agentsMergeIdentity
 	repoId   Id
 	// The destination card's newest version at planning, zero for a name the merge plans to create.
 	joinedVersion uint64
+	// the run wrote its card itself
+	landed bool
 	// when the source pushed the card version its readers take, the order the cards are written in
 	cardTime time.Time
 	// what the merge writes for it, nil for none
@@ -259,9 +275,15 @@ type agentsMergeRun struct {
 	destinationAuthority AgentsAuthority
 	labels               AgentsMergeLabels
 	labelKey             func(ctx context.Context) (*AgentRepoLabelKey, error)
+	heldKey              *AgentRepoLabelKey
 	alarmSourcePath      func(version *EvsHistoryVersion)
 	settings             *SkillSettings
 	now                  time.Time
+	// what the run did, and what it left out
+	result *StorageMergeResult
+	// the names of the destination directory asked for last (holds)
+	heldDirectory string
+	heldNames     map[string]bool
 }
 
 // merge's two repos as this device reaches them, with the seams at merge's defaults.
@@ -345,7 +367,10 @@ func (self *AgentsMerge) over(merge *StorageMergeArgs, source, destination agent
 	run := &agentsMergeRun{
 		merge: merge, source: source, destination: destination, driverId: driverId, memberId: sourceMemberId,
 		sourceAuthority: sourceAuthority, destinationAuthority: destinationAuthority,
-		labels: self.args.Labels, settings: self.args.Settings, now: self.args.Clock.Now(),
+		labels: self.args.Labels, settings: self.args.Settings, now: self.args.Clock.Now(), result: &StorageMergeResult{},
+	}
+	if merge.Compare {
+		run.destination = &agentsMergeAtHolder{AgentsRepoAccess: destination}
 	}
 	if run.labels == nil {
 		run.labels = &agentsMergeLogLabels{authority: destinationAuthority, memberId: destinationMemberId}
@@ -380,6 +405,193 @@ func (self *AgentsMerge) Merge(ctx context.Context, merge *StorageMergeArgs) (*S
 	return run.run(ctx)
 }
 
+// The name that the member's agent with the repo agentRepoId takes in args' destination, and that repo's label there
+// (label_mac of agent/<name> under the destination's K_label), for the step that files the repo's RepoCreate in the
+// destination's log before the merge runs. It reads both agents repos and writes nothing, and answers the same after
+// any cut: the name the log gives the repo already, else the one the destination holds the agent by, else the first
+// free one, "notes-2", which no other agent of the source is given. An error wrapping ErrStorageMergeRefused where no
+// card this device can carry names the repo, whose agent the merge leaves out.
+func AgentsMergeLabel(ctx context.Context, args *StorageMergeArgs, agentRepoId Id) (string, []byte, error) {
+	return NewAgentsMerge(nil).label(ctx, args, agentRepoId)
+}
+
+// AgentsMergeLabel over the merge's own seams.
+func (self *AgentsMerge) label(ctx context.Context, merge *StorageMergeArgs, agentRepoId Id) (string, []byte, error) {
+	if merge == nil {
+		return "", nil, fmt.Errorf("%w: an agents merge reads two repos", ErrStorageMergeRefused)
+	}
+	// named as the merge that leaves out what it can't carry names them, whatever the caller asks of it
+	whole := *merge
+	whole.LeaveBehind = true
+	run, err := self.resolve(ctx, &whole)
+	if err != nil {
+		return "", nil, err
+	}
+	return run.label(ctx, agentRepoId)
+}
+
+// The destination's K_label, asked for once a run.
+func (self *agentsMergeRun) key(ctx context.Context) (*AgentRepoLabelKey, error) {
+	if self.heldKey == nil {
+		labelKey, err := self.labelKey(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if labelKey == nil {
+			return nil, ErrAgentRepoLabelKey
+		}
+		self.heldKey = labelKey
+	}
+	return self.heldKey, nil
+}
+
+// See AgentsMergeLabel.
+func (self *agentsMergeRun) label(ctx context.Context, agentRepoId Id) (string, []byte, error) {
+	named, err := self.named(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, next := range named {
+		if agentRepoId == (Id{}) || next.read.Card.AgentRepo != agentRepoId || next.agent.To == "" {
+			continue
+		}
+		labelKey, err := self.key(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		return string(next.agent.To), labelKey.Mac(next.agent.To), nil
+	}
+	return "", nil, fmt.Errorf("%w: no card this device carries names the agent repo", ErrStorageMergeRefused)
+}
+
+// A repo read at its holder alone, never this device's cache or a waiting change: a comparing pass's destination.
+type agentsMergeAtHolder struct {
+	AgentsRepoAccess
+}
+
+// The same read, asked of the holder and not of what this device has cached.
+func (self *agentsMergeAtHolder) fresh(args *EvsReadArgs) *EvsReadArgs {
+	fresh := *args
+	fresh.Fresh = true
+	return &fresh
+}
+
+// See AgentsRepoAccess.
+func (self *agentsMergeAtHolder) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	return self.AgentsRepoAccess.History(ctx, self.fresh(args))
+}
+
+// See AgentsRepoAccess.
+func (self *agentsMergeAtHolder) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	return self.AgentsRepoAccess.ReadHead(ctx, self.fresh(args), out)
+}
+
+// See AgentsRepoAccess. It doesn't wait for a holder that is away.
+func (self *agentsMergeAtHolder) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	fresh := self.fresh(args)
+	fresh.NoWait = true
+	listing, err := self.AgentsRepoAccess.List(ctx, fresh)
+	if err != nil {
+		return nil, err
+	}
+	if offline := listing.Offline; offline != nil {
+		return nil, &EvsHolderOfflineError{HolderId: offline.HolderId, Holder: offline.Holder, Since: offline.Since}
+	}
+	return listing, nil
+}
+
+// A comparing pass writes nothing, whatever asks it to.
+func (self *agentsMergeAtHolder) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
+	return nil, fmt.Errorf("%w: a comparing pass writes nothing", ErrEvsWriteInvalid)
+}
+
+// Leaves one agent or file out by its name and goes on, or answers err where the merge may leave nothing out or err
+// is no refusal: a transport's error, which a later run may not meet, is never what stays behind.
+func (self *agentsMergeRun) leaveOut(name string, err error) error {
+	if !self.merge.LeaveBehind || !errors.Is(err, ErrStorageMergeRefused) && !errors.Is(err, ErrStorageMigrationIncomplete) &&
+		!errors.Is(err, ErrAgentCardUnfinished) && !storageMergeUnreadable(err) {
+		return err
+	}
+	self.result.leaveBehind(name)
+	return nil
+}
+
+// leaveOut for a file that goes to filePath, counted kept where the destination has or had one there.
+func (self *agentsMergeRun) leaveOutAt(ctx context.Context, name string, filePath string, err error) error {
+	if !self.merge.LeaveBehind {
+		return err
+	}
+	stood, stoodErr := self.stood(ctx, filePath)
+	if stoodErr != nil {
+		return stoodErr
+	}
+	if stood {
+		self.result.Kept += 1
+		return nil
+	}
+	return self.leaveOut(name, err)
+}
+
+// Whether filePath stands in the destination, by its directory's listing, or ever stood there: one removed since
+// stays removed.
+func (self *agentsMergeRun) holds(ctx context.Context, filePath string) (stands bool, stood bool, err error) {
+	directory, name := path.Split(filePath)
+	directory = strings.TrimSuffix(directory, "/")
+	if self.heldNames == nil || self.heldDirectory != directory {
+		names := map[string]bool{}
+		listing, err := self.destination.List(ctx, &EvsReadArgs{Path: directory})
+		if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
+			return false, false, err
+		}
+		if err == nil {
+			for _, entry := range listing.Entries {
+				names[string(entry.Name)] = true
+			}
+		}
+		self.heldDirectory, self.heldNames = directory, names
+	}
+	if self.heldNames[name] {
+		return true, true, nil
+	}
+	stood, err = self.stood(ctx, filePath)
+	return false, stood, err
+}
+
+// Whether filePath has a version in the destination, a removal among them.
+func (self *agentsMergeRun) stood(ctx context.Context, filePath string) (bool, error) {
+	_, err := self.destination.History(ctx, &EvsReadArgs{Path: filePath, VersionCount: 1})
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Writes file and counts it, or with Compare counts it by whether the destination has ever held its path.
+func (self *agentsMergeRun) carry(ctx context.Context, file *agentsMergeCopy, content *agentsMergeContent) (bool, error) {
+	if self.merge.Compare {
+		_, stood, err := self.holds(ctx, file.path)
+		if err != nil {
+			return false, err
+		}
+		if stood {
+			self.result.Kept += 1
+		} else {
+			self.result.Missing += 1
+		}
+		return stood, nil
+	}
+	landed, err := self.write(ctx, file, content)
+	if err != nil {
+		return false, err
+	}
+	if landed {
+		self.result.Written += 1
+	} else {
+		self.result.Kept += 1
+	}
+	return landed, nil
+}
+
 // The plan, the labels bound, then the cards with their statuses and summaries, then every other file in path order,
 // then the inbox's threads (see the file header's order row).
 func (self *agentsMergeRun) run(ctx context.Context) (*StorageMergeResult, error) {
@@ -387,32 +599,32 @@ func (self *agentsMergeRun) run(ctx context.Context) (*StorageMergeResult, error
 	if err != nil {
 		return nil, err
 	}
+	agents := []*AgentsMergeAgent{}
 	for _, agent := range plan.Agents {
-		if agent.Label == nil {
-			continue
+		if agent.Label != nil && !self.merge.Compare {
+			if err := self.labels.Label(ctx, agent.Label); err != nil {
+				if err := self.leaveOut(string(agent.From), err); err != nil {
+					return nil, err
+				}
+				continue
+			}
 		}
-		if err := self.labels.Label(ctx, agent.Label); err != nil {
-			return nil, err
-		}
-	}
-	result := &StorageMergeResult{}
-	count := func(landed bool) {
-		if landed {
-			result.Written += 1
-		} else {
-			result.Kept += 1
-		}
+		agents = append(agents, agent)
 	}
 	// the cards in the order the source pushed them, each with its status and summary
-	agents := slices.Clone(plan.Agents)
 	slices.SortStableFunc(agents, func(a *AgentsMergeAgent, b *AgentsMergeAgent) int { return a.cardTime.Compare(b.cardTime) })
 	for _, agent := range agents {
-		if agent.card != nil {
-			landed, err := self.write(ctx, agent.card, nil)
+		if agent.card == nil {
+			self.result.Kept += 1
+		} else {
+			landed, err := self.carry(ctx, agent.card, nil)
 			if err != nil {
 				return nil, err
 			}
-			if !landed {
+			if self.merge.Compare && landed {
+				return nil, fmt.Errorf("%w: %s's destination card changed while the merge was comparing", ErrStorageMergeConflict, agent.To)
+			}
+			if !landed && !self.merge.Compare {
 				removed, err := self.brought(ctx, agent.card, nil)
 				if err != nil {
 					return nil, err
@@ -420,29 +632,24 @@ func (self *agentsMergeRun) run(ctx context.Context) (*StorageMergeResult, error
 				if removed {
 					// an agent that an earlier run brought and the destination's people removed since: it stays removed,
 					// with its status and its summary
-					count(false)
+					self.result.Kept += 1
 					continue
 				}
-				if err := self.checkDestinationCard(ctx, agent); err != nil {
-					return nil, err
-				}
 			}
-			count(landed)
-		} else {
+			agent.landed = landed
+		}
+		if !agent.landed && !self.merge.Compare {
 			if err := self.checkDestinationCard(ctx, agent); err != nil {
 				return nil, err
 			}
-			count(false)
 		}
 		for _, file := range []*agentsMergeCopy{agent.status, agent.summary} {
 			if file == nil {
 				continue
 			}
-			landed, err := self.write(ctx, file, nil)
-			if err != nil {
+			if _, err := self.carry(ctx, file, nil); err != nil {
 				return nil, err
 			}
-			count(landed)
 		}
 	}
 	passOver := func(directory string) bool {
@@ -463,22 +670,18 @@ func (self *agentsMergeRun) run(ctx context.Context) (*StorageMergeResult, error
 		if evsVersioningRuleExempt(EvsMainRefName, filePath) {
 			return nil
 		}
-		landed, err := self.other(ctx, filePath)
-		if err != nil {
-			return err
-		}
-		if landed != nil {
-			count(*landed)
+		if err := self.other(ctx, filePath); err != nil {
+			return self.leaveOut(filePath, err)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := self.threads(ctx, count); err != nil {
+	if err := self.threads(ctx); err != nil {
 		return nil, err
 	}
-	return result, nil
+	return self.result, nil
 }
 
 // Rechecks a card before copying its status and summary when the merge did not create the card itself.
@@ -500,7 +703,7 @@ func (self *agentsMergeRun) checkDestinationCard(ctx context.Context, agent *Age
 // Copies the inbox's messages a thread at a time, the threads in the order of each one's newest message in the source
 // (see the file header's order row): a first pass reads each message's history for the time of its first version, as
 // its readers take one, and the second copies them. A file directly under inbox/ is no message, and stays behind.
-func (self *agentsMergeRun) threads(ctx context.Context, count func(landed bool)) error {
+func (self *agentsMergeRun) threads(ctx context.Context) error {
 	listing, err := self.source.List(ctx, &EvsReadArgs{Path: agentInboxDirectory})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil
@@ -522,17 +725,15 @@ func (self *agentsMergeRun) threads(ctx context.Context, count func(landed bool)
 	slices.SortFunc(threads, func(a *thread, b *thread) int { return strings.Compare(a.directory, b.directory) })
 	for _, next := range threads {
 		err := self.walk(ctx, next.directory, nil, func(filePath string) error {
-			history, err := self.source.History(ctx, &EvsReadArgs{Path: filePath})
-			if errors.Is(err, ErrEvsPathAbsent) {
-				return nil
-			}
-			if err != nil {
+			first, err := self.first(ctx, filePath)
+			if err != nil && (!self.merge.LeaveBehind || !errors.Is(err, ErrStorageMergeRefused)) {
 				return err
 			}
-			if !history.Whole || len(history.Versions) == 0 || self.settings.MessageHistoryMaxCount < len(history.Versions) {
+			if err != nil || first == nil {
+				// the second pass names one that stays behind
 				return nil
 			}
-			if first := history.Versions[len(history.Versions)-1]; !first.Removed && !first.Ignored && next.newest.Before(first.Time) {
+			if !first.Removed && !first.Ignored && next.newest.Before(first.Time) {
 				next.newest = first.Time
 			}
 			return nil
@@ -544,16 +745,25 @@ func (self *agentsMergeRun) threads(ctx context.Context, count func(landed bool)
 	slices.SortStableFunc(threads, func(a *thread, b *thread) int { return a.newest.Compare(b.newest) })
 	for _, next := range threads {
 		err := self.walk(ctx, next.directory, nil, func(filePath string) error {
+			if self.merge.LeaveBehind || self.merge.Compare {
+				_, stood, err := self.holds(ctx, filePath)
+				if err != nil {
+					return err
+				}
+				if stood {
+					self.result.Kept += 1
+					return nil
+				}
+			}
 			file, err := self.message(ctx, filePath)
-			if err != nil || file == nil {
-				return err
-			}
-			landed, err := self.write(ctx, file, nil)
 			if err != nil {
-				return err
+				return self.leaveOut(filePath, err)
 			}
-			count(landed)
-			return nil
+			if file == nil {
+				return nil
+			}
+			_, err = self.carry(ctx, file, nil)
+			return err
 		})
 		if err != nil {
 			return err
@@ -562,45 +772,58 @@ func (self *agentsMergeRun) threads(ctx context.Context, count func(landed bool)
 	return nil
 }
 
-// The plan: every card of the source as its readers take it, each one this device's copy of which the destination's
-// readers would take, under the name the destination holds it by, with its status, summary and label. A card the
-// readers take that this device cannot carry refuses the merge.
-func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) {
-	settings := self.settings
-	// the card names a repo holds, a file a name, each held to the name's grammar
-	cardNames := func(repo AgentsRepoAccess, maxCount int) ([]AgentName, map[AgentName]bool, error) {
-		names := []AgentName{}
-		held := map[AgentName]bool{}
-		listing, err := repo.List(ctx, &EvsReadArgs{Path: agentCardDirectory})
-		if errors.Is(err, ErrEvsPathAbsent) {
-			return names, held, nil
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, entry := range listing.Entries {
-			text, ok := strings.CutSuffix(string(entry.Name), agentCardFileSuffix)
-			if !ok || entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE {
-				continue
-			}
-			name, err := ParseAgentName(text, settings)
-			if err != nil {
-				continue
-			}
-			names = append(names, name)
-			held[name] = true
-		}
-		if 0 < maxCount && maxCount < len(names) {
-			return nil, nil, fmt.Errorf("%w: more than %d cards, past what the readers list", ErrStorageMergeRefused, maxCount)
-		}
-		slices.Sort(names)
+// One card of the source that the merge can take: the agent as the destination names it, and the card as its readers
+// take it.
+type agentsMergeNamed struct {
+	agent *AgentsMergeAgent
+	read  *AgentCardRead
+	// the destination's card at the agent's name where it holds the agent already
+	joined *agentsMergeDestination
+	// the destination held the agent and it was removed there since: nothing of it is carried
+	isGone bool
+}
+
+// The card names a repo holds, a file a name, each held to the name's grammar, refused past maxCount.
+func (self *agentsMergeRun) cardNames(ctx context.Context, repo AgentsRepoAccess, maxCount int) ([]AgentName, map[AgentName]bool, error) {
+	names := []AgentName{}
+	held := map[AgentName]bool{}
+	listing, err := repo.List(ctx, &EvsReadArgs{Path: agentCardDirectory})
+	if errors.Is(err, ErrEvsPathAbsent) {
 		return names, held, nil
 	}
-	sourceNames, sourceHeld, err := cardNames(self.source, settings.CardListMaxCount)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, entry := range listing.Entries {
+		text, ok := strings.CutSuffix(string(entry.Name), agentCardFileSuffix)
+		if !ok || entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE {
+			continue
+		}
+		name, err := ParseAgentName(text, self.settings)
+		if err != nil {
+			continue
+		}
+		names = append(names, name)
+		held[name] = true
+	}
+	if 0 < maxCount && maxCount < len(names) {
+		return nil, nil, fmt.Errorf("%w: more than %d cards, past what the readers list", ErrStorageMergeRefused, maxCount)
+	}
+	slices.Sort(names)
+	return names, held, nil
+}
+
+// Every card of the source as its readers take it, each one this device's copy of which the destination's readers
+// would take, with the name the destination holds it by: one it has already first, for every agent, then the first
+// free one for each of the rest, so no two agents get one name whatever an earlier run gave (the file header's names
+// row). A card the readers take that this device cannot carry refuses the merge, or is left out and named.
+func (self *agentsMergeRun) named(ctx context.Context) ([]*agentsMergeNamed, error) {
+	settings := self.settings
+	sourceNames, sourceHeld, err := self.cardNames(ctx, self.source, settings.CardListMaxCount)
 	if err != nil {
 		return nil, err
 	}
-	_, destinationHeld, err := cardNames(self.destination, 0)
+	_, destinationHeld, err := self.cardNames(ctx, self.destination, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -627,109 +850,277 @@ func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) 
 		destinationAgents[name] = card
 		return card, nil
 	}
-	// whether the destination lacks name, or holds this agent there
-	place := func(name AgentName, identity agentsMergeIdentity) (bool, *agentsMergeDestination, error) {
-		if !destinationHeld[name] {
-			return true, nil, nil
-		}
+	// whether the destination's card at name is this agent's, standing there or removed since
+	isAgent := func(name AgentName, identity agentsMergeIdentity) (*agentsMergeDestination, error) {
 		held, err := destinationAgent(name)
-		if err != nil {
-			return false, nil, err
+		if err != nil || held == nil || identity.id == (Id{}) || held.identity != identity {
+			return nil, err
 		}
-		if held != nil && identity.id != (Id{}) && held.identity == identity {
-			return false, held, nil
-		}
-		return false, nil, nil
+		return held, nil
 	}
-	plan := &AgentsMergePlan{Agents: []*AgentsMergeAgent{}}
-	sourceCards := map[AgentName]*AgentCardRead{}
-	chosen := map[AgentName]bool{}
+	// whether a name that no card stands at had one, read once a name. A merge that refuses instead of leaving things
+	// out asks for none: its writes hold to paths where nothing stands.
+	stoodNames := map[AgentName]bool{}
+	stood := func(name AgentName) (bool, error) {
+		if !self.merge.LeaveBehind && !self.merge.Compare {
+			return false, nil
+		}
+		if isStood, found := stoodNames[name]; found {
+			return isStood, nil
+		}
+		isStood, err := self.stood(ctx, AgentCardPath(name))
+		if err != nil {
+			return false, err
+		}
+		stoodNames[name] = isStood
+		return isStood, nil
+	}
+	named := []*agentsMergeNamed{}
 	for _, name := range sourceNames {
 		read, err := agentsReaderCheck(ctx, self.source, self.sourceAuthority, self.memberId, name, settings, nil)
 		if errors.Is(err, ErrAgentCardWithheld) {
-			return nil, fmt.Errorf("%w: %s's card has versions its readers cannot judge", ErrStorageMergeRefused, name)
+			err = fmt.Errorf("%w: %s's card has versions its readers cannot judge", ErrStorageMergeRefused, name)
 		}
-		if err != nil {
-			return nil, err
-		}
-		if read.Card == nil {
+		if err == nil && read.Card == nil {
 			// no version its readers take: it stays behind
 			continue
 		}
-		if !agentCardWriter(self.destinationAuthority, self.memberId, read.Card, self.driverId) {
-			return nil, fmt.Errorf("%w: the destination does not authorize this device to write %s's card",
-				ErrStorageMergeRefused, name)
+		if err == nil && !agentCardWriter(self.destinationAuthority, self.memberId, read.Card, self.driverId) {
+			err = fmt.Errorf("%w: the destination does not authorize this device to write %s's card", ErrStorageMergeRefused, name)
 		}
-		identity := agentsMergeIdentityOf(read.Card)
-		agent := &AgentsMergeAgent{From: name, identity: identity, cardTime: read.Time}
-		free, joined, err := place(name, identity)
 		if err != nil {
-			return nil, err
-		}
-		if free || joined != nil {
-			agent.To = name
-		}
-		// Keep the first free name in reserve while looking for a card already carried by an earlier attempt.
-		for suffix := 2; suffix <= settings.NameSuffixMax && len(destinationHeld) != 0 && joined == nil; suffix += 1 {
-			candidate := AgentNameWithSuffix(name, suffix, settings)
-			if sourceHeld[candidate] || chosen[candidate] || (agent.To != "" && !destinationHeld[candidate]) {
-				continue
+			if err := self.leaveOut(string(name), err); err != nil {
+				return nil, err
 			}
-			free, joined, err = place(candidate, identity)
+			continue
+		}
+		read.PassedOver = nil
+		named = append(named, &agentsMergeNamed{
+			agent: &AgentsMergeAgent{From: name, identity: agentsMergeIdentityOf(read.Card), cardTime: read.Time}, read: read,
+		})
+	}
+	// the agents that the destination names already
+	chosen := map[AgentName]bool{}
+	for _, next := range named {
+		agent := next.agent
+		candidates := []AgentName{agent.From}
+		for suffix := 2; suffix <= settings.NameSuffixMax; suffix += 1 {
+			candidate := AgentNameWithSuffix(agent.From, suffix, settings)
+			if !sourceHeld[candidate] {
+				candidates = append(candidates, candidate)
+			}
+		}
+		if repoId := next.read.Card.AgentRepo; repoId != (Id{}) && self.merge.LeaveBehind {
+			if target, found := self.merge.Targets[repoId]; found {
+				repoId = target
+			}
+			labelKey, err := self.key(ctx)
 			if err != nil {
 				return nil, err
 			}
-			if joined != nil || (free && agent.To == "") {
+			for _, candidate := range candidates {
+				if self.destinationAuthority.MemberAgentRepoLabeled(self.memberId, repoId, labelKey.Mac(candidate)) {
+					// the log says which name the repo has: no other fits it
+					agent.To = candidate
+					candidates = []AgentName{candidate}
+					break
+				}
+			}
+		}
+		for _, candidate := range candidates {
+			if !destinationHeld[candidate] || chosen[candidate] {
+				continue
+			}
+			if next.joined, err = isAgent(candidate, agent.identity); err != nil {
+				return nil, err
+			}
+			if next.joined != nil {
+				agent.To = candidate
+				break
+			}
+		}
+		if next.joined == nil {
+			for _, candidate := range candidates {
+				if destinationHeld[candidate] {
+					continue
+				}
+				isStood, err := stood(candidate)
+				if err != nil {
+					return nil, err
+				}
+				if !isStood {
+					// no run gives an agent a name past the first that nothing ever had
+					break
+				}
+				removed, err := isAgent(candidate, agent.identity)
+				if err != nil {
+					return nil, err
+				}
+				if removed != nil {
+					agent.To, next.isGone = candidate, true
+					break
+				}
+			}
+		}
+		if agent.To != "" {
+			chosen[agent.To] = true
+		}
+	}
+	taken := []*agentsMergeNamed{}
+	for _, next := range named {
+		agent := next.agent
+		if next.isGone {
+			taken = append(taken, next)
+			continue
+		}
+		if next.joined != nil {
+			if !next.joined.writable {
+				err := fmt.Errorf("%w: this device cannot verify a current writable card for %s in the destination",
+					ErrStorageMergeRefused, agent.To)
+				if err := self.leaveOut(string(agent.From), err); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			agent.Joined, agent.joinedVersion, agent.repoId = true, next.joined.version, next.joined.repoId
+			taken = append(taken, next)
+			continue
+		}
+		isBound := agent.To != ""
+		isFree := func(name AgentName) (bool, error) {
+			if destinationHeld[name] || !isBound && chosen[name] {
+				return false, nil
+			}
+			isStood, err := stood(name)
+			return !isStood, err
+		}
+		if isBound {
+			free, err := isFree(agent.To)
+			if err != nil {
+				return nil, err
+			}
+			if !free {
+				err := fmt.Errorf("%w: the destination's log names %s's agent repo by a name another agent has", ErrStorageMergeRefused, agent.From)
+				if err := self.leaveOut(string(agent.From), err); err != nil {
+					return nil, err
+				}
+				continue
+			}
+		}
+		for suffix := 1; suffix <= settings.NameSuffixMax && agent.To == ""; suffix += 1 {
+			candidate := agent.From
+			if 1 < suffix {
+				if candidate = AgentNameWithSuffix(agent.From, suffix, settings); sourceHeld[candidate] {
+					continue
+				}
+			}
+			free, err := isFree(candidate)
+			if err != nil {
+				return nil, err
+			}
+			if free {
 				agent.To = candidate
 			}
 		}
 		if agent.To == "" {
-			return nil, fmt.Errorf("%w: %s has no free suffix up to %d in the destination", ErrStorageMergeRefused, name, settings.NameSuffixMax)
-		}
-		if joined != nil {
-			if !joined.writable {
-				return nil, fmt.Errorf("%w: this device cannot verify a current writable card for %s in the destination",
-					ErrStorageMergeRefused, agent.To)
+			err := fmt.Errorf("%w: %s has no free suffix up to %d in the destination", ErrStorageMergeRefused, agent.From, settings.NameSuffixMax)
+			if err := self.leaveOut(string(agent.From), err); err != nil {
+				return nil, err
 			}
-			agent.Joined, agent.joinedVersion, agent.repoId = true, joined.version, joined.repoId
+			continue
 		}
 		chosen[agent.To] = true
-		read.PassedOver = nil
-		sourceCards[name] = read
-		plan.Agents = append(plan.Agents, agent)
+		taken = append(taken, next)
 	}
-	renamed := map[AgentName]AgentName{}
-	for _, agent := range plan.Agents {
-		if agent.To != agent.From {
-			renamed[agent.From] = agent.To
+	return taken, nil
+}
+
+// Where next's agent repo ends in the destination and the label it takes there, zero and nil for a card with none: a
+// refusal where it has no target, would move away from the destination's card, or takes a label that is another's.
+func (self *agentsMergeRun) bind(ctx context.Context, next *agentsMergeNamed, labelNames map[Id]AgentName) error {
+	agent := next.agent
+	target, moving := next.read.Card.AgentRepo, next.read.Card.AgentRepo != (Id{})
+	if moving && self.merge.Targets != nil {
+		target, moving = self.merge.Targets[target]
+	}
+	switch {
+	case agent.Joined:
+		if moving && (target == (Id{}) || target != agent.repoId) {
+			return fmt.Errorf("%w: %s's agent repo would move away from its destination card",
+				ErrStorageMergeRefused, agent.From)
+		}
+	case next.read.Card.AgentRepo != (Id{}):
+		if !moving || target == (Id{}) {
+			return fmt.Errorf("%w: %s's agent repo has no migration target", ErrStorageMergeRefused, agent.From)
+		}
+		agent.repoId = target
+	}
+	if agent.repoId == (Id{}) {
+		return nil
+	}
+	if name, found := labelNames[agent.repoId]; found && name != agent.To {
+		return fmt.Errorf("%w: %s's and %s's agent repos have the same destination", ErrStorageMergeRefused, name, agent.To)
+	}
+	labelKey, err := self.key(ctx)
+	if err != nil && self.merge.LeaveBehind {
+		// a key this device may have at its next run: no agent stays behind for it
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("%w: no label key for %s's agent repo: %w", ErrStorageMergeRefused, agent.To, err)
+	}
+	labelMac := labelKey.Mac(agent.To)
+	if agent.Joined {
+		if !self.destinationAuthority.MemberAgentRepoLabeled(self.memberId, agent.repoId, labelMac) {
+			return fmt.Errorf("%w: the destination does not bind the joined card's repo to agent/%s",
+				ErrStorageMergeRefused, agent.To)
+		}
+	} else {
+		agent.Label = &AgentsMergeRepoLabel{
+			MigrationId: self.merge.MigrationId, RepoId: agent.repoId, Name: agent.To, LabelMac: labelMac,
 		}
 	}
-	var labelKey *AgentRepoLabelKey
+	labelNames[agent.repoId] = agent.To
+	return nil
+}
+
+// The plan: each card the merge can take (named), with its repo's label (bind), its rewrite, status and summary. What
+// it cannot carry refuses the merge, or is left out and named.
+func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) {
+	settings := self.settings
+	named, err := self.named(ctx)
+	if err != nil {
+		return nil, err
+	}
+	plan := &AgentsMergePlan{Agents: []*AgentsMergeAgent{}}
+	sourceCards := map[AgentName]*AgentCardRead{}
+	carried := map[AgentName]AgentName{}
 	labelNames := map[Id]AgentName{}
-	for _, agent := range plan.Agents {
+	for _, next := range named {
+		if next.isGone {
+			continue
+		}
+		if err := self.bind(ctx, next, labelNames); err != nil {
+			if err := self.leaveOut(string(next.agent.From), err); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		sourceCards[next.agent.From] = next.read
+		carried[next.agent.From] = next.agent.To
+		plan.Agents = append(plan.Agents, next.agent)
+	}
+	for _, agent := range slices.Clone(plan.Agents) {
 		read := sourceCards[agent.From]
 		card := *read.Card
-		target, moving := card.AgentRepo, card.AgentRepo != (Id{})
-		if moving && self.merge.Targets != nil {
-			target, moving = self.merge.Targets[card.AgentRepo]
-		}
-		if agent.Joined {
-			if moving && (target == (Id{}) || target != agent.repoId) {
-				return nil, fmt.Errorf("%w: %s's agent repo would move away from its destination card",
-					ErrStorageMergeRefused, agent.From)
-			}
-		} else {
-			card.Name = agent.To
-			if parent, found := renamed[card.Parent]; found {
+		if !agent.Joined {
+			card.Name, card.AgentRepo = agent.To, agent.repoId
+			if parent, found := carried[card.Parent]; found {
 				card.Parent = parent
+			} else if self.merge.LeaveBehind && card.Parent != AgentNameMe {
+				// its parent stays behind, and the name may be another agent's in the destination
+				card.Parent = ""
 			}
-			if card.AgentRepo != (Id{}) {
-				if !moving || target == (Id{}) {
-					return nil, fmt.Errorf("%w: %s's agent repo has no migration target", ErrStorageMergeRefused, agent.From)
-				}
-				card.AgentRepo = target
-			}
-			agent.repoId = card.AgentRepo
 			agent.card = &agentsMergeCopy{
 				path: AgentCardPath(agent.To), versioning: EvsVersioningKeepSetting,
 				source: &agentsMergeSource{
@@ -740,34 +1131,14 @@ func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) 
 			}
 			if card.Name != read.Card.Name || card.Parent != read.Card.Parent || card.AgentRepo != read.Card.AgentRepo {
 				if _, err := EncodeAgentCard(&card, settings); err != nil {
-					return nil, fmt.Errorf("%w: %s's card does not take its new name: %w", ErrStorageMergeRefused, agent.From, err)
+					err = fmt.Errorf("%w: %s's card does not take its new name: %w", ErrStorageMergeRefused, agent.From, err)
+					if err := self.leaveOut(string(agent.From), err); err != nil {
+						return nil, err
+					}
+					plan.Agents = slices.DeleteFunc(plan.Agents, func(planned *AgentsMergeAgent) bool { return planned == agent })
+					continue
 				}
 				agent.card.card = &agentsMergeCardRewrite{name: card.Name, parent: card.Parent, repoId: card.AgentRepo}
-			}
-		}
-		if agent.repoId != (Id{}) {
-			if name, found := labelNames[agent.repoId]; found && name != agent.To {
-				return nil, fmt.Errorf("%w: %s's and %s's agent repos have the same destination", ErrStorageMergeRefused, name, agent.To)
-			}
-			labelNames[agent.repoId] = agent.To
-			if labelKey == nil {
-				if labelKey, err = self.labelKey(ctx); err != nil {
-					return nil, fmt.Errorf("%w: no label key for %s's agent repo: %w", ErrStorageMergeRefused, agent.To, err)
-				}
-				if labelKey == nil {
-					return nil, fmt.Errorf("%w: no label key for %s's agent repo", ErrStorageMergeRefused, agent.To)
-				}
-			}
-			labelMac := labelKey.Mac(agent.To)
-			if agent.Joined {
-				if !self.destinationAuthority.MemberAgentRepoLabeled(self.memberId, agent.repoId, labelMac) {
-					return nil, fmt.Errorf("%w: the destination does not bind the joined card's repo to agent/%s",
-						ErrStorageMergeRefused, agent.To)
-				}
-			} else {
-				agent.Label = &AgentsMergeLabel{
-					MigrationId: self.merge.MigrationId, RepoId: agent.repoId, Name: agent.To, LabelMac: labelMac,
-				}
 			}
 		}
 		if card.Person() {
@@ -776,12 +1147,17 @@ func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) 
 		}
 		status, err := agentsReadStatus(ctx, self.source, self.sourceAuthority, self.memberId, read.Card,
 			settings, self.now, nil)
-		if err != nil {
+		if storageMergeUnreadable(err) {
+			if err := self.leaveOutAt(ctx, string(agent.From), agentStatusPath(agent.To), err); err != nil {
+				return nil, err
+			}
+			status = &AgentStatusRead{}
+		} else if err != nil {
 			return nil, err
 		}
 		if status.Status != nil {
 			agent.status = &agentsMergeCopy{
-				path: agentStatusPath(agent.To), versioning: agentStatusVersioning(self.destination),
+				path: agentStatusPath(agent.To), versioning: EvsVersioningOff,
 				source: &agentsMergeSource{
 					path: agentStatusPath(agent.From), version: status.Version, maxByteCount: agentStatusReadByteCount(settings),
 				},
@@ -793,13 +1169,23 @@ func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) 
 				offline := *status.Status
 				offline.State = status.State
 				if _, err := EncodeAgentStatus(&offline, settings); err != nil {
-					return nil, fmt.Errorf("%w: %s's status: %w", ErrStorageMergeRefused, agent.From, err)
+					err = fmt.Errorf("%w: %s's status: %w", ErrStorageMergeRefused, agent.From, err)
+					if err := self.leaveOut(string(agent.From), err); err != nil {
+						return nil, err
+					}
+					agent.status = nil
+				} else {
+					agent.status.status = status.State
 				}
-				agent.status.status = status.State
 			}
 		}
 		summary, err := agentsReadSummary(ctx, self.source, self.sourceAuthority, self.memberId, read.Card, settings, nil)
-		if err != nil {
+		if storageMergeUnreadable(err) {
+			if err := self.leaveOutAt(ctx, string(agent.From), AgentSummaryPath(agent.To), err); err != nil {
+				return nil, err
+			}
+			summary = &AgentSummaryRead{}
+		} else if err != nil {
 			return nil, err
 		}
 		if summary.Summary != nil {
@@ -867,6 +1253,25 @@ func (self *agentsMergeRun) ownClean(signerId Id, provenance *EvsPushProvenance)
 	return signerId == self.driverId && self.textTrusted(signerId, provenance) && provenance.AgentId == nil
 }
 
+// The first version of the source's message at filePath, nil where its readers have none: refused past agentsWalkReadMaxCount
+// times MessageHistoryMaxCount versions written over it, since the copy would leave the message behind.
+func (self *agentsMergeRun) first(ctx context.Context, filePath string) (*EvsHistoryVersion, error) {
+	walks := newAgentsWalks()
+	for range agentsWalkReadMaxCount {
+		first, _, err := walks.readMessage(ctx, self.source, Id{}, filePath, self.settings.MessageHistoryMaxCount)
+		switch {
+		case errors.Is(err, errAgentMessageUnfinished):
+		case errors.Is(err, errAgentMessageWithheld) && self.merge.LeaveBehind:
+			return nil, fmt.Errorf("%w: a message has versions its readers cannot judge: %s", ErrStorageMergeRefused, filePath)
+		case errors.Is(err, errAgentMessageWithheld), errors.Is(err, ErrEvsPathAbsent):
+			return nil, nil
+		default:
+			return first, err
+		}
+	}
+	return nil, fmt.Errorf("%w: a message has more versions than the merge reads: %s", ErrStorageMergeRefused, filePath)
+}
+
 // The copy of the message at filePath as its readers take it (readMessageFirst, agents_trust.go's support row): nil
 // for a file under inbox/ that no reader takes, which stays behind.
 func (self *agentsMergeRun) message(ctx context.Context, filePath string) (*agentsMergeCopy, error) {
@@ -875,24 +1280,17 @@ func (self *agentsMergeRun) message(ctx context.Context, filePath string) (*agen
 	if !ok {
 		return nil, nil
 	}
-	history, err := self.source.History(ctx, &EvsReadArgs{Path: filePath})
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return nil, nil
-	}
+	first, err := self.first(ctx, filePath)
 	if err != nil {
 		return nil, err
 	}
-	if !history.Whole || len(history.Versions) == 0 || settings.MessageHistoryMaxCount < len(history.Versions) {
+	if first == nil || first.Removed || first.Ignored {
 		// withheld from its readers
-		return nil, nil
-	}
-	first := history.Versions[len(history.Versions)-1]
-	if first.Removed || first.Ignored {
 		return nil, nil
 	}
 	buffer := &agentCardBuffer{maxByteCount: settings.MessageMaxByteCount}
 	info, err := self.source.ReadHead(ctx, &EvsReadArgs{Path: filePath, Version: first.Version, Provenance: true}, buffer)
-	if errors.Is(err, errAgentCardOversize) || errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsCollected) {
+	if errors.Is(err, errAgentCardOversize) || errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsCollected) || errors.Is(err, ErrEvsContentLost) {
 		return nil, nil
 	}
 	if err != nil {
@@ -923,68 +1321,178 @@ func (self *agentsMergeRun) message(ctx context.Context, filePath string) (*agen
 }
 
 // Carries the newest permitted version of a listed file outside §20.4's layout, through a Blob. A removal ends the
-// search only when its signer is allowed to write the path. Nil where none stands to carry.
-func (self *agentsMergeRun) other(ctx context.Context, filePath string) (*bool, error) {
-	history, err := self.source.History(ctx, &EvsReadArgs{Path: filePath})
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
+// search only when its signer is allowed to write the path. Where the merge leaves out what it can't carry
+// (StorageMergeArgs.LeaveBehind) and the destination holds the path with other content that the source's never was,
+// the source's goes beside it under its suffixed name, "notes (Pixel).md".
+func (self *agentsMergeRun) other(ctx context.Context, filePath string) error {
+	walk := &agentPathWalk{path: filePath}
 	var version *EvsHistoryVersion
-	for _, candidate := range history.Versions {
+	for count := 0; version == nil; count += 1 {
+		if agentsWalkReadMaxCount*self.settings.MessageHistoryMaxCount <= count {
+			return fmt.Errorf("%w: a file has more versions of devices that don't count than the merge reads: %s", ErrStorageMigrationIncomplete, filePath)
+		}
+		candidate, err := walk.next(ctx, self.source)
+		if errors.Is(err, ErrEvsPathAbsent) {
+			return nil
+		}
+		if errors.Is(err, ErrAgentCardWithheld) {
+			return fmt.Errorf("%w: the ordinary path's authorized history is incomplete", ErrStorageMigrationIncomplete)
+		}
+		if err != nil {
+			return err
+		}
+		if candidate == nil {
+			return nil
+		}
 		if candidate.Ignored {
 			continue
 		}
 		if !self.sourceAuthority.UntaggedConsented(candidate.SignerSidecarId, self.memberId) {
-			if self.alarmSourcePath != nil {
+			if self.alarmSourcePath != nil && count < self.settings.MessageHistoryMaxCount {
 				self.alarmSourcePath(candidate)
 			}
 			continue
 		}
 		version = candidate
-		break
-	}
-	if version == nil {
-		if !history.Whole {
-			return nil, fmt.Errorf("%w: the ordinary path's authorized history is incomplete", ErrStorageMigrationIncomplete)
-		}
-		return nil, nil
 	}
 	if version.Removed {
-		return nil, nil
+		return nil
+	}
+	beside := ""
+	if self.merge.LeaveBehind || self.merge.Compare {
+		stands, stood, err := self.holds(ctx, filePath)
+		if err != nil {
+			return err
+		}
+		if stood {
+			if stands && self.merge.LeaveBehind {
+				if beside, err = self.beside(ctx, filePath, version); err != nil {
+					return err
+				}
+			}
+			if beside == "" {
+				self.result.Kept += 1
+				return nil
+			}
+		}
 	}
 	writer := NewBlobWriter(self.merge.Store, nil)
 	info, err := self.source.ReadHead(ctx, &EvsReadArgs{Path: filePath, Version: version.Version, Provenance: true}, writer)
 	if err != nil {
 		writer.Abort()
+		if errors.Is(err, ErrEvsErased) {
+			// erased in the source: it stays so
+			return nil
+		}
 		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsCollected) {
-			return nil, fmt.Errorf("%w: the ordinary path's authorized version is unavailable: %w",
+			return fmt.Errorf("%w: the ordinary path's authorized version is unavailable: %w",
 				ErrStorageMigrationIncomplete, err)
 		}
-		return nil, err
+		return err
 	}
 	if info == nil || info.Version != version.Version || info.PushId != version.PushId ||
 		info.SignerSidecarId != version.SignerSidecarId {
 		writer.Abort()
-		return nil, fmt.Errorf("%w: the source path read differs from its verified history", ErrEvsEntryRefused)
+		return fmt.Errorf("%w: the source path read differs from its verified history", ErrEvsEntryRefused)
 	}
 	blob, err := writer.Blob()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer blob.Close()
 	provenance := info.Provenance
-	landed, err := self.write(ctx, &agentsMergeCopy{
+	file := &agentsMergeCopy{
 		path: filePath, versioning: EvsVersioningKeepSetting,
 		tainted:    !self.ownClean(version.SignerSidecarId, provenance),
 		limitedUse: provenance != nil && provenance.LimitedUse,
-	}, &agentsMergeContent{blob: blob, mode: info.Mode, oid: info.GitOid})
-	if err != nil {
-		return nil, err
 	}
-	return &landed, nil
+	content := &agentsMergeContent{blob: blob, mode: info.Mode, oid: info.GitOid}
+	if beside == "" {
+		_, err := self.carry(ctx, file, content)
+		return err
+	}
+	file.path = beside
+	if self.merge.Compare {
+		self.result.Missing += 1
+		return nil
+	}
+	landed, err := self.write(ctx, file, content)
+	if err != nil {
+		return err
+	}
+	if !landed {
+		return fmt.Errorf("%w: another file took the kept copy's name", ErrStorageMergeConflict)
+	}
+	self.result.Beside += 1
+	return nil
+}
+
+// Where the source's version of filePath goes beside the file the destination holds there: "" where the destination
+// holds that content already, at the path, in a version there that this device brought and a later one replaced, or
+// beside it, or held it beside once and removed it. A refusal where another file has the kept copy's name.
+func (self *agentsMergeRun) beside(ctx context.Context, filePath string, version *EvsHistoryVersion) (string, error) {
+	source, err := self.source.ReadHead(ctx, &EvsReadArgs{Path: filePath, Version: version.Version}, io.Discard)
+	if storageMergeGone(err) {
+		// erased or taken away in the source: nothing goes beside
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	// whether one of the path's versions in the destination has the source's content
+	hasContent := func(heldPath string) (bool, error) {
+		walk := &agentPathWalk{path: heldPath}
+		for count := 0; count < agentsWalkReadMaxCount*self.settings.MessageHistoryMaxCount; count += 1 {
+			held, err := walk.next(ctx, self.destination)
+			if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrAgentCardWithheld) || errors.Is(err, ErrAgentCardUnfinished) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			if held == nil {
+				return false, nil
+			}
+			if held.Removed || count != 0 && held.SignerSidecarId != self.driverId {
+				// only the newest may be another device's: the same change on both sides
+				continue
+			}
+			info, err := self.destination.ReadHead(ctx, &EvsReadArgs{Path: heldPath, Version: held.Version}, io.Discard)
+			if mailBodyGone(err) || errors.Is(err, ErrEvsCollected) {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			if info.GitOid == source.GitOid && info.Mode == source.Mode {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	same, err := hasContent(filePath)
+	if err != nil || same {
+		return "", err
+	}
+	if self.merge.SourceLabel == "" {
+		return "", fmt.Errorf("%w: the source has no name to suffix a kept copy with", ErrStorageMergeRefused)
+	}
+	besidePath := StorageMergeBesideName(filePath, self.merge.SourceLabel)
+	stands, stood, err := self.holds(ctx, besidePath)
+	if err != nil {
+		return "", err
+	}
+	if !stood {
+		return besidePath, nil
+	}
+	if same, err = hasContent(besidePath); err != nil || same {
+		return "", err
+	}
+	if !stands {
+		// a kept copy's name that another file had and left: this device can't tell it from one removed since
+		return "", fmt.Errorf("%w: the kept copy's name was another file's", ErrStorageMergeRefused)
+	}
+	return "", fmt.Errorf("%w: the kept copy's name is another file's", ErrStorageMergeRefused)
 }
 
 // A copy's content where its bytes are no slice: a Blob, its git mode and its blob's oid.
@@ -1020,6 +1528,10 @@ func (self *agentsMergeRun) write(ctx context.Context, file *agentsMergeCopy, co
 	}
 	absent := uint64(0)
 	write := &EvsPathWrite{Path: file.path, IfVersion: &absent, Options: &EvsWriteOptions{Versioning: file.versioning}}
+	if self.merge.LeaveBehind {
+		// where the path never stood, no removal's either: what was taken away in the destination stays away
+		write.IfBaseVersion = &absent
+	}
 	if content != nil {
 		write.Content, write.Mode = content.blob, content.mode
 	} else {

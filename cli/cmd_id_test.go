@@ -2,7 +2,7 @@
 // printing ur approve and exiting 1, group-create and group-add only after a yes on the terminal and only through a
 // confirmed call, enable and status with §15.6's prompt, and the methods served only by a target that runs mail.
 
-package main
+package cli
 
 import (
 	"context"
@@ -32,20 +32,34 @@ type testUrMailClient struct {
 	displayNames []string
 	members      []string
 	enables      int
-	// the enables that chose this device as the receiver
-	chosen   int
-	disables int
+	// what turning mail on answers, while set
+	enableErr error
+	// what the person had replaced, each with a repo's id. It ends enableErr, or answers overErrs, one each
+	overs    []sidecar.Id
+	overErrs []error
+	// how often this device was chosen to receive, and what that answers, which ends enableErr where it is nil
+	chosen    int
+	chosenErr error
 	// what filed the last enable's statements
 	filed sidecar.EvsFileStatementFunction
 	// an approval every create and remove waits on, while set
 	pending *sidecar.Id
-	status  *sidecar.MailClientStatus
+	// that approval is given, and this many calls more don't see it yet
+	unseen int
+	// what Status answers once Enable ran, one after another and then the last; none leaves it empty
+	enabledStatuses []*sidecar.MailClientStatus
+	nextStatuses    []*sidecar.MailClientStatus
+	status          *sidecar.MailClientStatus
 }
 
 func (self *testUrMailClient) EnableFiledBy(ctx context.Context, fileStatement sidecar.EvsFileStatementFunction) (*sidecar.MailEnabled, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.enableErr != nil {
+		return nil, self.enableErr
+	}
 	self.enables += 1
+	self.nextStatuses = self.enabledStatuses
 	self.filed = fileStatement
 	return &sidecar.MailEnabled{EnabledTime: time.Date(2026, time.November, 14, 9, 0, 0, 0, time.UTC)}, nil
 }
@@ -54,22 +68,41 @@ func (self *testUrMailClient) ChooseReceiverFiledBy(ctx context.Context, origin 
 	if origin != sidecar.SidecarActConfirmed {
 		return nil, sidecar.ErrMailReceiverChoice
 	}
-	self.stateLock.Lock()
-	self.chosen += 1
-	self.stateLock.Unlock()
+	err := func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.chosen += 1
+		self.enableErr = self.chosenErr
+		return self.chosenErr
+	}()
+	if err != nil {
+		return nil, err
+	}
 	return self.EnableFiledBy(ctx, fileStatement)
 }
 
-func (self *testUrMailClient) Disable(ctx context.Context) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.disables += 1
-	return nil
+func (self *testUrMailClient) EnableOverFiledBy(ctx context.Context, repoId sidecar.Id, origin sidecar.SidecarActOrigin, fileStatement sidecar.EvsFileStatementFunction) (*sidecar.MailEnabled, error) {
+	if origin != sidecar.SidecarActConfirmed {
+		return nil, sidecar.ErrSidecarActMode
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.overs = append(self.overs, repoId)
+		self.enableErr = nil
+		if 0 < len(self.overErrs) {
+			self.enableErr = self.overErrs[0]
+			self.overErrs = self.overErrs[1:]
+		}
+	}()
+	return self.EnableFiledBy(ctx, fileStatement)
 }
-
 func (self *testUrMailClient) Status(ctx context.Context) (*sidecar.MailClientStatus, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if 0 < len(self.nextStatuses) {
+		self.status, self.nextStatuses = self.nextStatuses[0], self.nextStatuses[1:]
+	}
 	if self.status == nil {
 		return &sidecar.MailClientStatus{}, nil
 	}
@@ -86,11 +119,18 @@ func (self *testUrMailClient) Aliases(ctx context.Context) ([]*sidecar.MailAddre
 func (self *testUrMailClient) CreateAlias(ctx context.Context, args *sidecar.MailAliasCreateArgs) (*sidecar.MailAddressLookup, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.pending != nil {
-		return nil, &sidecar.ApprovalPendingError{ApprovalId: *self.pending}
+	if approvalId := self.pending; approvalId != nil {
+		if self.unseen == 1 {
+			self.pending = nil
+		}
+		self.unseen = max(0, self.unseen-1)
+		return nil, &sidecar.ApprovalPendingError{ApprovalId: *approvalId}
 	}
 	self.created = append(self.created, args.LocalPart)
 	lookup := &sidecar.MailAddressLookup{Known: true, Kind: protocol.MailAddressKind_MAIL_ADDRESS_ID, Address: args.LocalPart + "@acme.root.example"}
+	if args.Agent {
+		lookup.Kind = protocol.MailAddressKind_MAIL_ADDRESS_AGENT
+	}
 	self.addresses = append(self.addresses, lookup)
 	return lookup, nil
 }
@@ -159,6 +199,20 @@ func TestUrIdCreateListAndRemove(t *testing.T) {
 	}
 }
 
+// With --agent the address is an agent's, and lists as one.
+func TestUrIdCreateAgentAddress(t *testing.T) {
+	target := &testUrMailTarget{client: &testUrMailClient{}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	if code := testUrRun(cli, "id", "create", "fixer", "--agent"); code != urExitOk || !strings.Contains(stdout.String(), "fixer@acme.root.example") {
+		t.Fatalf("create: exit %d: %s", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := testUrRun(cli, "id", "ls"); code != urExitOk || !strings.Contains(stdout.String(), "agent   fixer@acme.root.example") {
+		t.Fatalf("ls: exit %d: %q", code, stdout.String())
+	}
+}
+
 // An address action waiting on a person prints ur approve <id> and exits 1, and runs nothing.
 func TestUrIdCreateWaitingOnApprovalPrintsUrApprove(t *testing.T) {
 	approvalId := sidecar.NewId()
@@ -198,7 +252,7 @@ func TestUrIdGroupCommandsAreConfirmedOnTheTerminal(t *testing.T) {
 	}
 	for _, method := range urIdMethods(target) {
 		switch method.Name {
-		case urMethodIdGroupCreate, urMethodIdGroupAdd, urMethodIdGroupRemove:
+		case urMethodIdGroupCreate, urMethodIdGroupAdd, urMethodIdGroupRemove, urMethodIdRemove:
 			if !method.Confirm {
 				t.Errorf("%s runs unconfirmed", method.Name)
 			}
@@ -229,7 +283,7 @@ func TestUrIdGroupCommandsFileByThePersonsYes(t *testing.T) {
 		}
 	}
 	mail := &sidecar.MailClient{}
-	statements, err := target.mailStatements("acme")
+	statements, err := target.mailStatements(t.Context(), "acme")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,8 +304,17 @@ func TestUrMailEnableAndStatus(t *testing.T) {
 		Receiver: sidecar.MailClientReceiverStatus{Running: true, ApprovalId: &approvalId, OlderTlsSessionCount: 3},
 		Prompt:   sidecar.MailIndexerPrompt,
 	}}
-	target := &testUrMailTarget{client: client}
-	daemon := startTestControlDaemon(t, target, nil)
+	target, outbox := &testUrMailTarget{client: client}, &testUrMailOutbox{}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range outbox.methods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
 	cli, stdout, _ := newTestUrCli(daemon.socketPath)
 	ctx := context.Background()
 	if code := cli.main(ctx, []string{"ur", "mail", "enable"}); code == urExitOk || client.enables != 0 {
@@ -267,8 +330,8 @@ func TestUrMailEnableAndStatus(t *testing.T) {
 		stdout.Reset()
 		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{answer}}, nil }
 		if code := cli.main(ctx, []string{"ur", "mail", "disable"}); code != urExitOk || client.enables != 1 ||
-			(client.disables == 1) != (answer == "yes") || strings.Contains(stdout.String(), "mail is off") != (answer == "yes") {
-			t.Fatalf("disable answered %s: exit %d, %d disables, printed %q", answer, code, client.disables, stdout.String())
+			slices.Equal(outbox.took(), []string{"disable"}) != (answer == "yes") || strings.Contains(stdout.String(), "mail is off") != (answer == "yes") {
+			t.Fatalf("disable answered %s: exit %d, took %q, printed %q", answer, code, outbox.took(), stdout.String())
 		}
 	}
 	stdout.Reset()
@@ -280,7 +343,7 @@ func TestUrMailEnableAndStatus(t *testing.T) {
 		!strings.Contains(out, "older TLS:  3 deliveries") {
 		t.Fatalf("status printed %q", out)
 	}
-	if lines := strings.Join(formatUrMailStatus(&urMailStatusReply{Enabled: true}), "\n"); strings.Contains(lines, "older TLS") {
+	if lines := strings.Join(formatUrMailStatus(&urMailStatusReply{Enabled: true}, ""), "\n"); strings.Contains(lines, "older TLS") {
 		t.Fatalf("a receiver that took no such delivery printed %q", lines)
 	}
 }
@@ -293,7 +356,7 @@ type testUrMailStatementTarget struct {
 	confirmedOn []string
 }
 
-func (self *testUrMailStatementTarget) mailStatements(network string) (sidecar.EvsFileStatementFunction, error) {
+func (self *testUrMailStatementTarget) mailStatements(ctx context.Context, network string) (sidecar.EvsFileStatementFunction, error) {
 	self.confirmedOn = append(self.confirmedOn, network)
 	return func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		self.filedOn = append(self.filedOn, network)
@@ -301,7 +364,7 @@ func (self *testUrMailStatementTarget) mailStatements(network string) (sidecar.E
 	}, nil
 }
 
-// mail.enable and mail.disable are Confirm methods, and an enable brings the poster of its person's yes, since a daemon's
+// mail.enable is a Confirm method, and an enable brings the poster of its person's yes, since a daemon's
 // evs client files nothing.
 func TestUrMailEnableFilesByThePersonsYes(t *testing.T) {
 	client := &testUrMailClient{}

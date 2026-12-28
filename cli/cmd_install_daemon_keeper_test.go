@@ -1,6 +1,6 @@
 // What ur uninstall-daemon and ur indexer rm say and end where this computer keeps an enclave, over a control socket.
 // The daemon's own part is sidecar's (daemon_enclave_kept_test.go).
-package main
+package cli
 
 import (
 	"context"

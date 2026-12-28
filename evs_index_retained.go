@@ -72,6 +72,8 @@ func (self *indexEvsStore) retainedFileWrites(ctx context.Context, head *EvsVeri
 		if !touches {
 			continue
 		}
+		// a DROP's push holds its paths' kept heads beside the index files it rewrites, and evs withholds those after a
+		// later drop of the same path
 		payload, err := self.repo.pushContentDropped(ctx, head, statement, drops)
 		if err != nil {
 			return nil, err

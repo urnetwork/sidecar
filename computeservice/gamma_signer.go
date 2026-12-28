@@ -133,9 +133,10 @@ func (self GammaSignerRefusal) Error() string {
 	}
 }
 
-// Implements the broker's btauth/1 seam (GAMMA-M12-03, QD-1636). The backend owns K_P.
-// The broker owns admission and nonce replay protection. The signer checks the exact policy-pinned method,
-// target and receiver before passing a canonical message to the backend. Safe for concurrent use.
+// Signs for the broker's btauth/1 seam (GAMMA-M12-03, QD-1636), whose limits a host keeps before it
+// (ComputeHotkeySigner). The backend owns K_P. The broker owns admission and nonce replay protection. The signer
+// checks the exact policy-pinned method, target and receiver before passing a canonical message to the backend. Safe
+// for concurrent use.
 type GammaHotkeySigner struct {
 	policy              func() *sidecar.ComputePolicy
 	clock               sidecar.Clock
@@ -144,8 +145,6 @@ type GammaHotkeySigner struct {
 	providers           map[ComputeProviderId]*gammaBtauthProvider
 	refusals            [gammaSignerRefusalCount]atomic.Uint64
 }
-
-var _ ComputeHotkeySigner = (*GammaHotkeySigner)(nil)
 
 type gammaBtauthProvider struct {
 	binding GammaBtauthBinding

@@ -2,7 +2,7 @@
 // before the question, a no sends no activation, and a yes sends the one review that was shown, confirmed. The daemon asks
 // again only while it has no verified head.
 
-package main
+package cli
 
 import (
 	"bytes"

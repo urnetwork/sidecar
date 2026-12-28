@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // D-TEE-11. A region comparison is a display read in the person's own
 // cloud. It cannot select the cloud, alter a plan or authorize a launch.

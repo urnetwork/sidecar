@@ -5,20 +5,16 @@
 
 package sidecar
 
-import (
-	"testing"
+import "testing"
 
-	"golang.org/x/crypto/ssh"
-)
-
-// The default builder refuses a marked model at build, at signing and at a reissue. An opted-in one signs it, and the
+// A builder with CommunityBuildSignable off refuses a marked model at build, at signing and at a reissue. The default one signs it, and the
 // mark stays on the same pin until a change says otherwise and never follows onto another model.
 func TestPolicyCommunityBuildIsSignedAndFollowsThePin(t *testing.T) {
 	guarded, keys, clock := newTestAttestBuilder(t, false, testAttestNow)
+	guarded.settings.CommunityBuildSignable = false
 	settings := DefaultComputePolicyBuildSettings()
-	settings.CommunityBuildSignable = true
 	enabled := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{
-		Settings: settings, ReleaseKeys: []ssh.PublicKey{keys.release.PublicKey()}, Clock: clock,
+		Settings: settings, ReleaseKeys: keys.releaseKeys(), Clock: clock,
 	})
 	changes := testAttestFirstChanges()
 	model := changes.Providers[0].Models[0]
@@ -26,7 +22,7 @@ func TestPolicyCommunityBuildIsSignedAndFollowsThePin(t *testing.T) {
 	refused, err := guarded.Build(&ComputePolicyBuildArgs{Changes: changes})
 	testAttestWantBuildRefused(t, "build", err, errComputePolicyBuildCommunity)
 	if refused != nil {
-		t.Fatal("the default builder returned a marked policy")
+		t.Fatal("the holding builder returned a marked policy")
 	}
 	first, err := enabled.Build(&ComputePolicyBuildArgs{Changes: changes})
 	if err != nil {
@@ -40,7 +36,7 @@ func TestPolicyCommunityBuildIsSignedAndFollowsThePin(t *testing.T) {
 	if first.Policy.CommunityBuild("teetest", model.ProviderModelId) {
 		t.Fatal("an unsigned policy marks a community build")
 	}
-	verified, err := enabled.Verify(first.Document, testAttestSign(t, keys.policy, ComputePolicyNamespace, first.Document), testAttestCertificateOf(t, keys.policy))
+	verified, err := enabled.Verify(first.Document, testAttestSign(t, keys.release, ComputePolicyNamespace, first.Document))
 	if err != nil {
 		t.Fatal(err)
 	}

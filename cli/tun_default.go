@@ -25,7 +25,7 @@
 // Each sync plans again (tun_device.go), so a change of either choice, a destination that appears or goes, or a
 // requirement that comes or is lifted, puts the default routes on or takes them off with no restart of the tun.
 
-package main
+package cli
 
 import (
 	"encoding/json"

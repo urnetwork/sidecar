@@ -4,7 +4,7 @@ package sidecar
 // the owner's second device there, installs its ConfigClient's authority, reads config_admissions from a scripted GET
 // /sidecar/limits, and posts what it signs to the net, which judges and sequences it. From 90% of the cap the device
 // raises admissions_near_cap with one cleanup item; the list shows each member's page Workers but its newest, oldest
-// first, each with its admission time from the rows and its leaf's last change from the group view; a revoke signs
+// first, each with its admission time from the rows and when it last ran; a revoke signs
 // SidecarRevoke{removed} of exactly what was shown, and refuses as stale a list it did not show; below 90% the item
 // closes. A last test, on the act authority, puts the whole revoke under one presence check.
 
@@ -275,7 +275,7 @@ func (self *testCleanupWorld) admitted(device testConfigDevice) bool {
 
 // From 90% of config_admissions the admin device lists, per member in id order, its page Workers but its newest, oldest
 // first, each with its admission position and its entry's time from the rows, never this device's clock, and its
-// leaf's last change where a group of this device shows one; a member with one Worker is left out. The revoke signs
+// newest ReaderKey's time where this device reads one; a member with one Worker is left out. The revoke signs
 // SidecarRevoke{removed} of exactly those, one statement each in the list's order, all landing, and the newest Worker of
 // each member stands.
 func TestCleanupListsAllButNewest(t *testing.T) {
@@ -288,11 +288,10 @@ func TestCleanupListsAllButNewest(t *testing.T) {
 		memberN, laptopN, workersN, atN = world.memberWithWorkers("n", 1)
 		_, _, workersO, _ = world.memberWithWorkers("o", 1)
 	})
-	// a group of this device shows one of m's Workers' leaves
-	view := newTestStaleGroupView()
-	groupId := NewId()
-	view.set(groupId, workersM[0].sidecarId, SidecarStaleLeafLive, true)
-	t.Cleanup(world.sidecar.InstallStaleGroupView(view))
+	// this device reads when one of m's Workers last ran
+	view := newTestWorkerUseView()
+	view.set(workersM[0].sidecarId, false)
+	t.Cleanup(world.sidecar.InstallWorkerUseView(view))
 	world.refreshCap()
 	if count := world.net.log.State().AdmissionCount(); count != 10 || 0 < len(world.cleanupItems()) {
 		t.Fatalf("count %d before n's second Worker", count)

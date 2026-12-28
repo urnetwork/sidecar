@@ -1,7 +1,7 @@
 // What ur install says of the harnesses it left out, planned again or was stopped before (DESIGN-COMPUTE §38.6, §38.11):
 // the line a file doesn't parse at, a program's link to a file that is gone, a file that changed under the preview and
 // the harnesses set up before an interrupt.
-package main
+package cli
 
 import (
 	"bytes"

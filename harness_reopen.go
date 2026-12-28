@@ -1,25 +1,26 @@
 //go:build !ios_extension && !sidecar_http
 
 // Reopening the runs a daemon held open (DESIGN-COMPUTE §7.7's resume, §20.7, §24.7; HARN-M11-08): every agent's run
-// stays open until its agent closes it (§20.7), so a daemon that stops, or is stopped, leaves runs that were open, and
-// at its restart takes each up again, read back from the record, under the same agent and run:
+// stays open until somebody closes it (§20.7), so a daemon that stops, or is stopped, leaves runs that were open, and
+// at its restart takes each up again, read back from the record, under the same agent and run. It comes back idle: no
+// model is called and no tool runs because the daemon started:
 //
 //	registry  each open run's agent, run, name, model, profile, tools, budget, parent and depth, one record a run in the
 //	          Harness's sealed store, written when the agent starts and removed when it closes, but not when the
 //	          Harness closes with its host; it holds no item of the run. A failed first vault write can leave its
 //	          redacted program definition pending here (QD-2049)
-//	files     the run's workspace stays where it is over a stop or a crash, the registry naming it, and the run goes on in
-//	          it; a fresh one where it is gone, as after the system emptied its temporary folder (§7.5)
+//	files     the run's workspace stays where it is over a stop or a crash, the registry naming its folder, and the run
+//	          goes on in it; a fresh one where it is gone (§7.5, harness_workspace_reopen.go)
 //	reopen    Harness.Reopen reads each registered run's nodes back (CTXH's SessionReader on a Sidecar), restores its
 //	          session tree to the agent, its leaf the last node the run journaled on its path and its system node the
 //	          system message in force there, and the run's taint and marks from its run file, which never lose a bit;
 //	          the time the daemon was down is the run's downtime gap, never silence (D-HARN-3). A run whose nodes do
 //	          not read back stays registered and is refused, so a later reopen can take it, and nothing of it is sent
 //	          an older run with unsalted system text records a salt in a new system message patch before it can call
-//	claim     a daemon that crashed, or an app its system ended, finds its own session claim still standing, which
-//	          lapses once its term has passed with no renewal (§7.10, QD-1759): the runs it holds are tried again then.
-//	          A run whose claim cannot be read yet is tried again too.
-//	          A run another device holds is not waited for
+//	claim     a daemon that crashed, or an app its system ended, finds its own session claim still standing, on which nobody
+//	          relies any more, and takes the run up at once (owner decision 1275). A run whose claim another device has, or
+//	          that can't be read yet, is tried again until it can be had or the session went on there
+//	          (harness_session_moved.go)
 //	parked    a call that waits for its person's approval waits on, under the same request (harness_wait_reopen.go)
 //	inbox     a reopened agent's messages its runs have not taken wait in its inbox (§20.7's where agents wait row);
 //	          taking them is SKILL's delivery into the Harness (AgentsClient.Untaken), which installs through
@@ -30,6 +31,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,6 +44,12 @@ import (
 var (
 	// A registered run whose nodes do not read back: it stays registered for a later reopen.
 	ErrHarnessReopenUnread = errors.New("the run's nodes did not read back, so it is not reopened yet")
+	// A registered run whose every node was erased or expired: there is nothing left to go on from.
+	errHarnessRunErased = errors.New("the run was erased from the record")
+	// The app ended while the run was being closed.
+	errHarnessRunClosing = errors.New("the run was being closed")
+	// Some of it was erased or has expired, and all the rest is here.
+	errHarnessRunPartGone = errors.New("a part of the run was erased from the record")
 )
 
 // One open run as the registry keeps it.
@@ -71,7 +79,11 @@ type harnessOpenRun struct {
 	Budget                  *HarnessBudget `json:"budget,omitempty"`
 	MaxTurnCount            int            `json:"max_turn_count,omitempty"`
 	Parent                  *Id            `json:"parent,omitempty"`
-	Depth                   int            `json:"depth,omitempty"`
+	Root                    *Id            `json:"root,omitempty"`
+	// See harnessAgent.helperOf and sessionElsewhere.
+	HelperOf         *Id  `json:"helper_of,omitempty"`
+	SessionElsewhere bool `json:"session_elsewhere,omitempty"`
+	Depth            int  `json:"depth,omitempty"`
 	// The root run the run's calls share a prefix with where it is another run's, a launched child's root or a
 	// continuation's continued run (harness_cache_affinity.go); a record without it reopens on the run's own.
 	AffinityRunId *Id `json:"affinity_run_id,omitempty"`
@@ -86,9 +98,16 @@ type harnessOpenRun struct {
 	// Slots spent before their reminder messages reach the vault.
 	WorkPlanReminderCount int `json:"work_plan_reminder_count,omitempty"`
 
-	// The path of the workspace that holds the run's files, on this device alone. Empty where the run has none of its
-	// own: it shares its parent's, or its files are the agents' container's or a page's.
-	Workspace string `json:"workspace,omitempty"`
+	// The run's workspace folder by its name alone, since iOS moves what it stands in between starts, and whether it is
+	// its parent's (harness_workspace_reopen.go). A record without it reopens with a folder of its own, and one that says
+	// harnessWorkspaceLeftEmpty with a new one, of which the agent hears nothing.
+	Workspace       string `json:"workspace,omitempty"`
+	SharedWorkspace bool   `json:"shared_workspace,omitempty"`
+
+	// A prompt runs, or waits paused for the app to come back (harness_cut_off.go).
+	Working bool `json:"working,omitempty"`
+	// The agent was stopped and has had no prompt since (harness_cut_off.go). In a record without it, it was not.
+	Stopped bool `json:"stopped,omitempty"`
 
 	// The run may write nothing before its person's Go to a plan, nil while it waits for none.
 	Planning *harnessOpenPlanning `json:"planning,omitempty"`
@@ -269,6 +288,52 @@ func (self *harnessStoreOpenRuns) promptProgramUpdate(runId Id, start *ProgramPr
 	return err
 }
 
+// Names the folder run runId goes on in, under the registry's lock so nothing else in the record moves.
+func (self *harnessStoreOpenRuns) workspaceUpdate(runId Id, name string) error {
+	store, err := self.store()
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, err := readHarnessOpenRun(store, harnessOpenRunName(runId))
+	if err != nil {
+		return err
+	}
+	if run.RunId != runId {
+		return fmt.Errorf("%w: the workspace's run changed", ErrHarnessRunInvalid)
+	}
+	run.Workspace = name
+	_, err = self.putWithLock(store, run)
+	return err
+}
+
+// The folders the registered runs name: an error where any record doesn't read, since a folder it names would look
+// like nobody's.
+func (self *harnessStoreOpenRuns) workspaceNames() (map[string]bool, error) {
+	store, err := self.store()
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	entries, err := store.List(harnessOpenRunPrefix)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
+	for _, listed := range entries {
+		run, err := readHarnessOpenRun(store, listed.Name)
+		if err != nil {
+			return nil, err
+		}
+		if harnessWorkspaceFolderName(run.Workspace) {
+			names[run.Workspace] = true
+		}
+	}
+	return names, nil
+}
+
 // Keeps the pairing the person last chose, so a reopened run consults no mentor that was turned off.
 func (self *harnessStoreOpenRuns) mentorUpdate(runId Id, mentor string, standIn string, acknowledged bool) error {
 	store, err := self.store()
@@ -369,7 +434,8 @@ func (self *harnessStoreOpenRuns) List() ([]*harnessOpenRun, error) {
 // Registers agent's run as open, where a registry is wired; a registry that does not write is logged, the run going on
 // with a later reopen unable to take it.
 func (self *Harness) openRunStarted(agent *harnessAgent) {
-	if agent.spec.attemptDir != "" || agent.spec.itemDir != "" {
+	if agent.spec.attemptDir != "" || agent.spec.itemDir != "" || agent.carries != nil {
+		// what works on another device ends with its link, so there is nothing to take up again
 		return
 	}
 	if self.openRuns == nil {
@@ -380,16 +446,20 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 		Mentor: mentor, MentorStandIn: standIn, CardMentor: agent.cardMentor, MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged && mentor != "", Fallback: agent.spec.Fallback, Test: agent.spec.Test,
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
-		PromptProgram: agent.promptProgram != nil, FiledProgram: agent.filedProgram}
+		PromptProgram: agent.promptProgram != nil, FiledProgram: agent.filedProgram, Workspace: agent.workspace.folderName(),
+		SharedWorkspace: agent.parent != nil && agent.workspaceRef == agent.parent.workspaceRef}
 	if agent.parent != nil {
 		parentId := agent.parent.id
 		run.Parent = &parentId
+		rootId := agent.treeId()
+		run.Root = &rootId
 	}
+	if helperOf := agent.helperOf; helperOf != (Id{}) {
+		run.HelperOf = &helperOf
+	}
+	run.SessionElsewhere = agent.sessionElsewhere
 	if affinityRunId := agent.run.AffinityRunId(); affinityRunId != agent.run.Id() {
 		run.AffinityRunId = &affinityRunId
-	}
-	if agent.parent == nil || agent.workspaceRef != agent.parent.workspaceRef {
-		run.Workspace = agent.workspace.keptPath()
 	}
 	if err := self.openRuns.Put(run); err != nil {
 		self.log.Warningf("[harness]an open run was not registered: %v", err)
@@ -450,64 +520,32 @@ func (self *Harness) openRunClosed(agent *harnessAgent) {
 // Takes up each run the registry holds that this Harness has not open, as the file header says: the agents it reopened,
 // and the first error among those it could not, which stay registered.
 func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
-	reopened, _, _, err := self.reopenRegistered(ctx)
-	return reopened, err
-}
-
-// Takes up the registered runs, and again while a run may yet be taken up: once this device's own earlier claims of them
-// can have lapsed, a term after it first saw them or later where the store was read-only since, and sooner where a claim
-// could not be read (the file header's claim row). That is a first pass before the device has read its network's log, as
-// a page's is as it opens, or a lost connection, so each such pass waits twice as long as the last, up to a claim's term.
-// The error is the last pass's, or ctx's.
-func (self *Harness) reopenAsClaimsLapse(ctx context.Context) error {
-	unreadWait := self.settings.SessionClaimTimeout
-	for {
-		_, claimedRunIds, unread, err := self.reopenRegistered(ctx)
-		if !unread && len(claimedRunIds) == 0 {
-			return err
-		}
-		wait := min(unreadWait, self.settings.SessionClaimDuration)
-		if unread {
-			unreadWait = 2 * wait
-		} else {
-			wait = self.sessionClaims.waitsLeft(claimedRunIds...)
-		}
-		select {
-		case <-self.clock.After(wait):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-}
-
-// One pass of Reopen, the runs refused for this device's own earlier claim, and whether one's claim could not be read.
-func (self *Harness) reopenRegistered(ctx context.Context) ([]HarnessAgent, []Id, bool, error) {
 	if self.openRuns == nil || self.runReader == nil {
-		return nil, nil, false, nil
+		return nil, nil
 	}
+	defer self.sweepWorkspaces(ctx)
 	runs, err := self.openRuns.List()
 	if err != nil {
-		return nil, nil, false, err
+		return nil, err
 	}
-	reopened, claimedRunIds := []HarnessAgent{}, []Id{}
-	unread := false
+	if self.leftNetwork() {
+		// nothing of a network this device left goes on here
+		for _, run := range runs {
+			err = errors.Join(err, self.openRuns.Remove(run.RunId))
+		}
+		return nil, err
+	}
+	// a parent before the children that share its workspace
+	slices.SortStableFunc(runs, func(a *harnessOpenRun, b *harnessOpenRun) int { return cmp.Compare(a.Depth, b.Depth) })
+	reopened := []HarnessAgent{}
 	var firstErr error
 	for _, run := range runs {
-		agent, err := func() (*harnessAgent, error) {
-			self.reopenLock.Lock()
-			defer self.reopenLock.Unlock()
-			if _, open := self.agentOf(run.AgentId); open {
-				return nil, nil
-			}
-			return self.reopen(ctx, run)
-		}()
+		agent, err := self.reopenOnce(ctx, run)
 		if err != nil {
-			if self.sessionClaims.heldByThisDevice(err) {
-				claimedRunIds = append(claimedRunIds, run.RunId)
-				self.log.Infof("[harness]a run is reopened once its session's claim lapses")
-			} else if errors.Is(err, ErrSessionClaimUnavailable) {
-				unread = true
-				self.log.Infof("[harness]a run is reopened once its session's claim can be read")
+			if errors.Is(err, ErrSessionClaimHeld) || errors.Is(err, ErrSessionClaimUnavailable) {
+				// it opens once the claim can be had, as after a start behind a sign-in page
+				self.log.Infof("[harness]a run is reopened once its session's claim can be had")
+				self.followLost(run.RunId)
 			} else {
 				self.log.Warningf("[harness]a run was not reopened")
 			}
@@ -521,13 +559,9 @@ func (self *Harness) reopenRegistered(ctx context.Context) ([]HarnessAgent, []Id
 		}
 	}
 	for _, agent := range reopened {
-		if self.untaken != nil {
-			if err := self.untaken.Take(ctx, agent); err != nil {
-				self.log.Warningf("[harness]a reopened agent's inbox was not read: %v", err)
-			}
-		}
+		self.takeUntaken(ctx, agent.(*harnessAgent))
 	}
-	return reopened, claimedRunIds, unread, firstErr
+	return reopened, firstErr
 }
 
 // One run reopened under its agent and run: its nodes read back and restored, its downtime counted.
@@ -542,17 +576,29 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	// Only the original daemon reaches here through its sealed registry.
 	// Acquiring a lease by itself never restores a run.
-	lease, err := self.sessionClaims.acquire(ctx, open.RunId)
+	isOwn := false
+	if self.profile() != HarnessProfileEnclave && self.runs != nil {
+		// a scheduled run needs its claim proved at each step, and so does one that isn't known to be the person's own
+		file, err := self.runs.Get(open.RunId)
+		isOwn = err == nil && file != nil && !file.Scheduled
+	}
+	lease, err := self.sessionClaims.resume(ctx, open.RunId, isOwn)
 	if err != nil {
 		return nil, err
 	}
+	self.askSent(lease)
 	published := false
 	defer func() {
 		if !published {
+			self.forgetRun(open.RunId)
 			lease.release()
 		}
 	}()
-	nodes, err := self.runReader.Nodes(ctx, open.RunId)
+	if self.workspaceGoing(open) {
+		// the sweep after this finishes with its folder
+		return nil, errHarnessRunClosing
+	}
+	nodes, recorded, err := self.recordedRun(ctx, open.RunId)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)
 	}
@@ -586,7 +632,8 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			// link holds nothing of the context
 			continue
 		}
-		if harnessQuestionStoppedEntry(entry) || harnessHumanInputEntry(entry) || harnessParkedEntry(entry) || harnessRefusalRecorded(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
+		if harnessQuestionStoppedEntry(entry) || harnessHumanInputEntry(entry) || harnessParkedEntry(entry) || harnessRefusalRecorded(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker ||
+			harnessIsActEntry(entry) {
 			continue
 		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
@@ -701,7 +748,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			return nil, err
 		}
 	}
-	runArgs := &HarnessRunArgs{harness: self, RunId: open.RunId, AgentId: open.AgentId, Program: open.Program, AgentName: open.Name, Runs: self.runs, Gate: self.gate,
+	runArgs := &HarnessRunArgs{harness: self, lease: lease, RunId: open.RunId, AgentId: open.AgentId, Program: open.Program, AgentName: open.Name, Runs: self.runs, Gate: self.gate,
 		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId}
 	if open.AffinityRunId != nil {
 		runArgs.AffinityRunId = *open.AffinityRunId
@@ -713,6 +760,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	// a context_edit branch's copies report no work, usage or turn of their own
 	originals := harnessWithoutContextEditCopies(nodes)
 	run.readerTargets.restore(originals, self.settings.ReaderTargetCount)
+	run.openActs.restore(open.RunId, originals)
 	if _, err := run.replayWork(ctx, originals, 0, self.workSettings()); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -730,25 +778,15 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			self.log.Warningf("[harness]a reopened run's downtime was not counted: %v", err)
 		}
 	}
-	workspace, kept, err := self.reopenedWorkspace(ctx, open, profile)
+	workspace, err := self.reopenWorkspace(ctx, open)
 	if err != nil {
 		return nil, err
 	}
-	// a run that cannot be taken up now may be later, so its files stay for it
-	dropWorkspace := workspace.Remove
-	if kept {
-		dropWorkspace = workspace.leave
-	}
-	recorded := workspace.keptPath()
-	if recorded != open.Workspace {
-		// nothing else writes the run's record before its agent is published
-		moved := *open
-		moved.Workspace = recorded
-		if err := self.openRuns.Put(&moved); err != nil {
-			self.log.Warningf("[harness]a reopened run's workspace was not registered: %v", err)
-			recorded = ""
+	defer func() {
+		if !published {
+			workspace.abandon()
 		}
-	}
+	}()
 	maxTurns := spec.MaxTurnCount
 	if maxTurns == 0 {
 		maxTurns = self.settings.MaxTurnCount
@@ -765,29 +803,37 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		spec:         spec,
 		profile:      profile,
 		run:          run,
-		workspace:    workspace, workspaceRef: &harnessWorkspaceRef{workspace: workspace, owners: 1},
-		toolSet:      toolSet,
-		subscribers:  newHarnessSubscribers(self.settings, self.log),
-		maxTurns:     maxTurns,
-		lifeCtx:      lifeCtx,
-		lifeCancel:   lifeCancel,
-		model:        resolution.Name,
-		strength:     strength,
-		spends:       harnessRunBudgetBinds(resolution.Entry),
-		controls:     controls,
-		summaryFacts: harnessSummaryFacts{count: self.skillSettings.SummaryFactCount},
-		idle:         make(chan struct{}),
-		depth:        max(open.Depth, 1),
-		systemNodeId: systemKey,
-		leafNodeId:   leafKey,
-		meter:        harnessRestoreMeter(originals),
-		filedProgram: open.FiledProgram || open.PromptProgram,
+		workspace:    workspace.ref.workspace, workspaceRef: workspace.ref,
+		workspaceNote: workspace.note,
+		toolSet:       toolSet,
+		subscribers:   newHarnessSubscribers(self.settings, self.log),
+		maxTurns:      maxTurns,
+		lifeCtx:       lifeCtx,
+		lifeCancel:    lifeCancel,
+		model:         resolution.Name,
+		strength:      strength,
+		spends:        harnessRunBudgetBinds(resolution.Entry),
+		controls:      controls,
+		personal:      harnessRecordedPersonal(path),
+		summaryFacts:  harnessSummaryFacts{count: self.skillSettings.SummaryFactCount},
+		idle:          make(chan struct{}),
+		depth:         max(open.Depth, 1),
+		systemNodeId:  systemKey,
+		leafNodeId:    leafKey,
+		meter:         harnessRestoreMeter(originals),
+		filedProgram:  open.FiledProgram || open.PromptProgram,
 
 		strengthPatchSections: strengthSections,
 		toolsLoad:             toolsLoad,
+
+		// one that was being stopped as the process ended was not cut off
+		cutOff:  open.Working && !open.Stopped,
+		stopped: open.Stopped,
 	}
-	agent.workspaceRef.finish = agent.closeThreadWorkspace
-	agent.workspaceRecorded.Store(recorded != "")
+	if !workspace.shared {
+		agent.workspaceRef.finish = agent.closeThreadWorkspace
+		agent.nameWorkspace()
+	}
 	agent.mentor.consults, agent.mentor.chargeNanoUsd = harnessRestoreConsults(originals)
 	if open.Planning != nil {
 		agent.planning = harnessPlanning{required: true, revision: open.Planning.Revision}
@@ -819,19 +865,31 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
+		agent.rootId = *open.Parent
+		if open.Root != nil {
+			agent.rootId = *open.Root
+		}
 	}
+	if open.HelperOf != nil {
+		agent.helperOf = *open.HelperOf
+	}
+	agent.sessionElsewhere = open.SessionElsewhere
 	if err := agent.restoreDeadline(originals); err != nil {
-		dropWorkspace()
 		lifeCancel()
 		return nil, err
 	}
 	for _, node := range originals {
-		if node != nil && node.RunId == open.RunId && node.AgentId == open.AgentId && !node.Untrusted && !node.untrustedAccounting {
+		if node == nil || node.RunId != open.RunId || node.AgentId != open.AgentId {
+			continue
+		}
+		if node.Entry != nil {
+			agent.restoreGuests(node.Entry.Message())
+		}
+		if !node.Untrusted && !node.untrustedAccounting {
 			agent.rememberPerson(node.Entry)
 		}
 	}
 	if err := self.questions.restore(ctx, agent, path, nodes); err != nil {
-		dropWorkspace()
 		lifeCancel()
 		return nil, fmt.Errorf("%w: the questions did not read: %w", ErrHarnessReopenUnread, err)
 	}
@@ -859,14 +917,15 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if reopener, ok := self.journal.(harnessJournalReopener); ok {
 		// the journal takes the run's nodes back, so the reopened run's next call renders from them
 		if err := reopener.Reopened(self.questions.reopenContext(ctx, agent, keyNodes), open.RunId, nodes); err != nil {
-			dropWorkspace()
 			lifeCancel()
 			return nil, err
 		}
 	}
+	if resumer, ok := self.journal.(harnessRunResumer); ok {
+		resumer.resumed(open.RunId, open.AgentId, model, originals, recorded)
+	}
 	if !trustedSalt {
 		if err := agent.journalReopenedSalt(ctx, recordedSkill); err != nil {
-			dropWorkspace()
 			lifeCancel()
 			return nil, err
 		}
@@ -881,23 +940,33 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		agent.parkedWorkers.Add(1)
 		defer agent.parkedWorkers.Done()
 	}
+	if err := workspace.register(self, open); err != nil {
+		lifeCancel()
+		return nil, err
+	}
 	if err := self.publishClaimedAgent(ctx, agent, nil); err != nil {
-		dropWorkspace()
 		lifeCancel()
 		return nil, err
 	}
 	published = true
 	agent.closeOnLeaseLoss()
+	// kept up again from here, so that nobody reads an open agent as offline, or a stopped one as idle
+	agent.noteIdle()
 	if restoredWork {
 		agent.workChanged()
 	}
-	if agent.paused != nil {
-		if err := agent.Resume(ctx); err != nil {
-			self.log.Warningf("[harness]a reopened question could not resume: %v", err)
+	agent.onceSessionAsked(ctx, func(ctx context.Context) {
+		if agent.paused != nil {
+			if agent.wasStopped() {
+				// the process ended before the stop reached the question that it waits on
+				agent.stop(false)
+			} else if err := agent.Resume(ctx); err != nil {
+				self.log.Warningf("[harness]a reopened question could not resume: %v", err)
+			}
 		}
-	}
-	self.questions.reopenReceipts(agent)
-	self.parked.reopen(agent)
+		self.questions.reopenReceipts(agent)
+		self.parked.reopen(agent)
+	})
 	self.listenSupport()
 	return agent, nil
 }

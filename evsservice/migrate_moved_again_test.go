@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -49,9 +51,16 @@ func (self *movedAgainFixture) requireActivated() {
 func (self *movedAgainFixture) sign(key ed25519.PrivateKey, signerId sidecar.Id, versionsOn uint64) []byte {
 	self.t.Helper()
 	held, _ := movedWitnessesOf(self.t, self.first)
+	return self.signProvenBy(key, signerId, versionsOn, held.GetRefsProof())
+}
+
+// sign with a proof of the test's choice.
+func (self *movedAgainFixture) signProvenBy(key ed25519.PrivateKey, signerId sidecar.Id, versionsOn uint64, proof *protocol.EvsMerkleProof) []byte {
+	self.t.Helper()
+	held, _ := movedWitnessesOf(self.t, self.first)
 	signed, err := sidecar.SignEvsMoved(sidecar.EvsMovedSign(checkTestSign(key, signerId)), &sidecar.EvsMovedArgs{
 		RepoId: self.check.repoId, RefId: self.check.refId, Version: held.GetVersion() + versionsOn, Chain: [sha256.Size]byte(held.GetChain()),
-		MigrationId: self.migrationId, SourceGenesisSha256: self.genesis[:], Auth: self.check.auth.Pin(),
+		MigrationId: self.migrationId, SourceGenesisSha256: self.genesis[:], Auth: self.check.auth.Pin(), RefsProof: proof,
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -97,6 +106,19 @@ func TestMovedIsSignedAgainByAnotherAdminAlone(t *testing.T) {
 	requireRefusal(t, world.call(world.token, http.MethodPost, "/migrate", &protocol.EvsMigrateRequest{Moved: world.sign(otherKey, otherId, 0)}),
 		http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	world.requireServed("another head and another caller", world.first)
+
+	// without the held one's proof the log's merge entry would vouch for the history no more
+	held, _ := movedWitnessesOf(t, world.first)
+	if held.GetRefsProof() == nil {
+		t.Fatal("the boundary of the move carries no proof")
+	}
+	other := proto.Clone(held.GetRefsProof()).(*protocol.EvsMerkleProof)
+	other.Size += 1
+	for name, proof := range map[string]*protocol.EvsMerkleProof{"no proof": nil, "another proof": other} {
+		requireRefusal(t, world.call(world.otherToken, http.MethodPost, "/migrate", &protocol.EvsMigrateRequest{Moved: world.signProvenBy(otherKey, otherId, 0, proof)}),
+			http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		world.requireServed(name, world.first)
+	}
 
 	again := world.sign(otherKey, otherId, 0)
 	for range 2 {

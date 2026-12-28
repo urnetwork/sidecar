@@ -3,6 +3,11 @@
 // A plan's HTTPS requests share one automatic provider per login (§30.8).
 // Discovery starts the pin before a first sign-in creates the login. Another
 // device reads it with the login. A losing writer sends nothing.
+//
+// The login holds the person's choice as they made it, one for all their
+// devices. Each device reads it for its own leg (ModelEgress.onLeg): a page
+// takes auto for device and writes nothing over it but the provider it keeps,
+// which a device that leaves by itself ignores.
 package sidecar
 
 import (
@@ -218,9 +223,9 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 	return response, nil
 }
 
-// The person's choice, as their login keeps it. A newly synced selection also
-// applies to a login with an unexpired shared token. An unreadable key never
-// falls back to the previous route.
+// The person's choice, as their login keeps it, which stays device in a page.
+// A newly synced selection also applies to a login with an unexpired shared
+// token. An unreadable key never falls back to the previous route.
 func (self *Sidecar) modelPlanChoice(ctx context.Context, planId string) (ModelEgress, error) {
 	read, err := self.ModelsKey(ctx)
 	if err != nil {

@@ -1,8 +1,7 @@
 package sidecar
 
 // CORE-M4-01: a read_only sidecar's Sign refuses at once what every verifier refuses from it (§7.9's read_only row), and
-// signs what D-TEAM-24 leaves it: its own sign-out, ReaderKeys and KeyPackage credentials, `read` entries and their
-// receipt deposits.
+// signs what D-TEAM-24 leaves it: its own sign-out, ReaderKeys, `read` entries and their receipt deposits.
 
 import (
 	"context"
@@ -59,13 +58,13 @@ func testReadOnlySigns(t *testing.T, sidecarId Id) []testReadOnlySign {
 	return []testReadOnlySign{
 		{name: "its own sign-out", signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE, body: testReadOnlyBody(t, &bridge.SidecarRevoke{SidecarId: sidecarId.Bytes()}), allowed: true},
 		{name: "its ReaderKey", signedType: bridge.SignedType_SIGNED_READER_KEY, body: []byte("reader-key"), allowed: true},
-		{name: "a KeyPackage's credential", signedType: bridge.SignedType_SIGNED_UR_MLS_CREDENTIAL, body: []byte("credential"), allowed: true},
 		{name: "a read entry", signedType: bridge.SignedType_SIGNED_RECORD_HEADER, body: testReadOnlyBody(t, &protocol.RecordHeader{
 			Kind: uint32(RecordKindRead), WriterSidecarId: sidecarId.Bytes()}), allowed: true},
 		{name: "a receipt deposit", signedType: bridge.SignedType_SIGNED_EVS_PUSH, body: testReadOnlyBody(t, &protocol.EvsPush{
 			RefKind: uint32(protocol.EvsRefKind_EVS_REF_DEPOSIT), OwnerSidecarId: sidecarId.Bytes(), SignerSidecarId: sidecarId.Bytes()}), allowed: true},
 		{name: "another's revocation", signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE, body: testReadOnlyBody(t, &bridge.SidecarRevoke{SidecarId: other.Bytes()}), allowed: false},
-		{name: "an admission", signedType: bridge.SignedType_SIGNED_SIDECAR_ADMIT, body: testReadOnlyBody(t, &protocol.SidecarAdmit{SidecarId: other.Bytes()}), allowed: false},
+		// for a while, since a member's own first device needs its invite's proof (identity_first_device.go)
+		{name: "an admission", signedType: bridge.SignedType_SIGNED_SIDECAR_ADMIT, body: testReadOnlyBody(t, &protocol.SidecarAdmit{SidecarId: other.Bytes(), Ephemeral: true}), allowed: false},
 		{name: "an OwnerConfirm", signedType: bridge.SignedType_SIGNED_OWNER_CONFIRM, body: testReadOnlyBody(t, &protocol.OwnerConfirm{SidecarId: other.Bytes()}), allowed: false},
 		{name: "an EvsShare", signedType: bridge.SignedType_SIGNED_EVS_SHARE, body: []byte("share"), allowed: false},
 		{name: "a KeyRegister", signedType: bridge.SignedType_SIGNED_KEY_REGISTER, body: []byte("key"), allowed: false},

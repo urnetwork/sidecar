@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"math"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -24,6 +25,9 @@ func fileSessionBoundCommand(command *HarnessRpcCommand, settings *FileEditorSet
 		return nil
 	}
 	var text string
+	if command.Field("text_encoding") != nil {
+		return ErrHarnessRpcLineTooLong
+	}
 	if command.Type != HarnessRpcFileSave || !command.Decode("text", &text) || len(text) > settings.EditByteCount {
 		return ErrHarnessRpcLineTooLong
 	}
@@ -44,7 +48,7 @@ func fileSessionBoundCommand(command *HarnessRpcCommand, settings *FileEditorSet
 }
 
 // Only a complete, canonical value can be offered to the workspace.
-func fileSessionSaveText(command *HarnessRpcCommand, settings *FileEditorSettings) ([]byte, error) {
+func fileSessionSaveText(command *HarnessRpcCommand, name string, settings *FileEditorSettings) ([]byte, error) {
 	var text string
 	if string(command.Field("text")) == "null" || string(command.Field("base")) == "null" || !command.Decode("text", &text) {
 		return nil, ErrHarnessRpcMalformed
@@ -59,12 +63,17 @@ func fileSessionSaveText(command *HarnessRpcCommand, settings *FileEditorSetting
 	case 4:
 		var encoding string
 		if !command.Decode("text_encoding", &encoding) || encoding != "base64" ||
-			len(text) > base64.StdEncoding.EncodedLen(settings.EditByteCount) {
+			len(text) > base64.StdEncoding.EncodedLen(fileDocumentByteCount) {
 			return nil, ErrHarnessRpcMalformed
 		}
 		raw, err := base64.StdEncoding.Strict().DecodeString(text)
 		if err != nil || base64.StdEncoding.EncodeToString(raw) != text {
 			return nil, ErrHarnessRpcMalformed
+		}
+		if !utf8.Valid(raw) {
+			// JSON has no other form for them
+			data = raw
+			break
 		}
 		// Refuse an alternate spelling where the normal command fits.
 		ordinary := NewHarnessRpcCommand(command.Id, command.Type)
@@ -80,7 +89,7 @@ func fileSessionSaveText(command *HarnessRpcCommand, settings *FileEditorSetting
 	default:
 		return nil, ErrHarnessRpcMalformed
 	}
-	if fileEditorDecode(data, settings).reason != "" {
+	if settings.refusal(name, data) != "" {
 		return nil, ErrFileEditorReadOnly
 	}
 	return data, nil
@@ -132,7 +141,8 @@ func (self *fileSessionVersion) fits(command *HarnessRpcCommand, limit int) bool
 // A read that fits still has the old single-response representation.
 // A continued read always repeats the full identity and size.
 func fileSessionReply(command *HarnessRpcCommand, version *fileEditorVersion, offset int, settings *FileEditorSettings) (*HarnessRpcResponse, int, error) {
-	wire := &fileSessionVersion{Name: version.path, File: version.link, Bytes: version.data, ChangedSeconds: version.changedSeconds, Writer: version.writer, ReadOnly: version.viewOnly}
+	change := version.changedBy()
+	wire := &fileSessionVersion{Name: version.path, File: version.link, Bytes: version.data, ChangedSeconds: version.changedSeconds, ChangedBy: change.by, Writer: change.writer, WriterDevice: change.device, ReadOnly: version.viewOnly}
 	if len(version.data) > settings.ReadByteCount || offset < 0 || offset != 0 && offset >= len(version.data) {
 		return nil, 0, ErrHarnessRpcMalformed
 	}
@@ -177,7 +187,7 @@ func (self *fileRemoteTarget) completeRead(ctx context.Context, first *fileSessi
 		}
 		if part.Name != first.Name || !proto.Equal(part.File, first.File) || part.Total != first.Total ||
 			part.Offset == nil || *part.Offset != len(data) || len(part.Bytes) != min(chunk, first.Total-len(data)) ||
-			part.ReadOnly != first.ReadOnly || part.Writer != first.Writer || part.ChangedSeconds != first.ChangedSeconds {
+			part.ReadOnly != first.ReadOnly || part.ChangedSeconds != first.ChangedSeconds {
 			return ErrHarnessRpcMalformed
 		}
 		data = append(data, part.Bytes...)

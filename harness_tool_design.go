@@ -77,8 +77,6 @@ type harnessDesignNetwork interface {
 	EvsRepo(repoId Id) harnessEvsRepo
 	// The effect of an outward write or delete in repoId: the EvsWriteEffect over its repo, nil with no client.
 	EvsWriteEffect(repoId Id, effect *EvsWriteEffect) SidecarEffect
-	// Whether the network's evs client is inside §19.11's format2 gate.
-	EvsFormat2Admitted() bool
 	// Whether the installed state holds repoId locked; true while no state is installed.
 	EvsRepoLocked(repoId Id) bool
 	// Whether a general repo's inbox/ takes messages only (§20.4): true where the network cannot say.
@@ -424,6 +422,14 @@ type harnessSidecarNetwork struct {
 }
 
 var _ harnessDesignNetwork = (*harnessSidecarNetwork)(nil)
+var _ harnessGitStoreLeaver = (*harnessSidecarNetwork)(nil)
+
+// Empties the outside repositories' stores no worktree stands on, where the client that holds them runs.
+func (self *harnessSidecarNetwork) leaveGitHostStores(ctx context.Context) {
+	if client := self.sidecar.EvsClient(); client != nil {
+		client.leaveGitHostStores(ctx)
+	}
+}
 
 // The standing policy, nil before one installs.
 func (self *harnessSidecarNetwork) engine() *AclEngine {
@@ -494,12 +500,6 @@ func (self *harnessSidecarNetwork) EvsWriteEffect(repoId Id, effect *EvsWriteEff
 	}
 	effect.Repo = client.Repo(repoId)
 	return effect
-}
-
-// Whether the evs client is inside §19.11's format2 gate.
-func (self *harnessSidecarNetwork) EvsFormat2Admitted() bool {
-	client := self.sidecar.EvsClient()
-	return client != nil && client.Format2Admitted()
 }
 
 // Whether the installed state holds repoId locked; true while none is installed.

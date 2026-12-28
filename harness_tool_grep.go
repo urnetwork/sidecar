@@ -409,6 +409,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 	}
 	var coverage []string
 	var withHistory func(context.Context, func([]*fileTurn) error) (string, error)
+	var mail fileMailFound
 	if strings.HasPrefix(find.Path, "ur://") || find.Everywhere || find.Query != "" && find.Path == "" && self.harness != nil && self.harness.network != nil {
 		remote, missing, err := self.repoNames(ctx, options)
 		if err != nil {
@@ -418,13 +419,17 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		sets = append(sets, remote...)
 		coverage = missing
 		if network, ok := self.harness.network.(*harnessSidecarNetwork); ok && find.Query != "" {
+			options.Mail = harnessFindMail(ctx, call, network.sidecar)
+			var missing []string
+			mail, missing = network.sidecar.matchFileMail(ctx, options, settings, now, sets)
+			coverage = append(coverage, missing...)
 			withHistory = network.sidecar.rankWithHistory
 		}
 	}
 	var found *FileFindResult
 	rank := func(said []*fileTurn) error {
 		var err error
-		found, err = findFileNames(ctx, options, settings, now, sets, &fileFindAccess{turns: slices.Concat(turns, said), untrusted: include})
+		found, err = findFileNames(ctx, options, settings, now, sets, &fileFindAccess{turns: slices.Concat(turns, said), untrusted: include, mail: mail})
 		return err
 	}
 	if withHistory == nil {
@@ -440,7 +445,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		if call == nil || call.Run() == nil {
 			return nil, errHarnessDesignNoRun
 		}
-		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+		if err := call.mark(ctx, HarnessMarkPrivate); err != nil {
 			return nil, err
 		}
 	}

@@ -6,14 +6,13 @@
 package sidecar
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 )
 
 // A table's header, and a key of one line with its value.
-var templateTomlTable = regexp.MustCompile(`^\s*\[\s*([A-Za-z0-9_.-]+)\s*\]\s*(?:#.*)?$`)
-var templateTomlKey = regexp.MustCompile(`^\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*$`)
+var templateTomlTable = &lazyRegexp{expression: `^\s*\[\s*([A-Za-z0-9_.-]+)\s*\]\s*(?:#.*)?$`}
+var templateTomlKey = &lazyRegexp{expression: `^\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*$`}
 
 // One table of the release's own file, with its keys in their order.
 type templateTomlSection struct {

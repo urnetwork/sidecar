@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -56,7 +57,7 @@ func TestTermsAnswerCarriesTheClauseWhoAndWhen(t *testing.T) {
 		bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN: false,
 		bridge.MemberRole_MEMBER_ROLE_MEMBER:        false,
 	} {
-		encoded, err := json.Marshal(computeTermsAnswerOf(view, testComputeMemberDevice(role)))
+		encoded, err := json.Marshal(computeTermsAnswerOf(view, testComputeMemberDevice(role), false))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,9 +80,41 @@ func TestTermsAnswerCarriesTheClauseWhoAndWhen(t *testing.T) {
 	}
 	view.WebSearchClause = nil
 	view.Accepted = []*model.ComputeTerms{}
-	encoded, _ := json.Marshal(computeTermsAnswerOf(view, testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)))
-	if string(encoded) != `{"terms_version":1,"web_search_clause":null,"accepted":[],"may_accept":true}` {
+	encoded, _ := json.Marshal(computeTermsAnswerOf(view, testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER), false))
+	if string(encoded) != `{"terms_version":1,"web_search_clause":null,"accepted":[],"may_accept":true,"search_open":false}` {
 		t.Errorf("no clause published answers %s", encoded)
+	}
+}
+
+// The broker's word is asked, and answered, only for a network that accepted the clause published now: with none
+// published, none accepted or an older version accepted, searches are not open, and nobody is asked.
+func TestTermsSayWhetherSearchIsOpen(t *testing.T) {
+	networkId := operator.Id(sidecar.NewId())
+	accepted := func(version int64) []*model.ComputeTerms {
+		return []*model.ComputeTerms{{Clause: model.ComputeTermsClauseWebSearch, TermsVersion: version, UserId: operator.Id(sidecar.NewId())}}
+	}
+	for label, test := range map[string]struct {
+		clause   *model.ComputeTermsClauseText
+		accepted []*model.ComputeTerms
+		broker   bool
+		asked    int
+		open     bool
+	}{
+		"none published":           {accepted: accepted(3), broker: true},
+		"none accepted":            {clause: testComputeTermsClause(3)(), broker: true},
+		"an older one accepted":    {clause: testComputeTermsClause(3)(), accepted: accepted(2), broker: true},
+		"accepted, the broker no":  {clause: testComputeTermsClause(3)(), accepted: accepted(3), asked: 1},
+		"accepted, the broker yes": {clause: testComputeTermsClause(3)(), accepted: accepted(3), broker: true, asked: 1, open: true},
+	} {
+		asked := 0
+		open := computeTermsSearchOpen(func(_ operator.Env, _ context.Context, id operator.Id) bool {
+			asked += 1
+			return id == networkId && test.broker
+		})
+		view := &controller.ComputeTermsView{TermsVersion: 1, WebSearchClause: test.clause, Accepted: test.accepted}
+		if got := open.of(nil, t.Context(), networkId, view); got != test.open || asked != test.asked {
+			t.Errorf("%s: open %t after %d questions, want %t after %d", label, got, asked, test.open, test.asked)
+		}
 	}
 }
 
@@ -124,10 +157,15 @@ func TestAcceptTermsRefusesAStaleVersion(t *testing.T) {
 	if refused := refusal(err); refused.Status != http.StatusForbidden || refused.Code != ComputeApiRefusalRoleRequired {
 		t.Errorf("a caller naming no member: %+v", refused)
 	}
-	// through the frame, the build's own handler: an Owner's acceptance while no clause is published
+	// through the frame, the build's own handler: an Owner's acceptance while this build publishes no clause, or, once
+	// the release's text is in, of a version nobody was shown
+	version, want := int64(1), ComputeApiRefusalTermsUnpublished
+	if clause := model.ComputeTermsWebSearchClause(); clause != nil {
+		version, want = clause.Version+1, ComputeApiRefusalTermsChanged
+	}
 	route := testComputeApiRoute(t, http.MethodPost, "/compute/terms")
-	served := route.Serve(context.Background(), owner, nil, []byte(`{"clause":"web_search","version":1}`))
-	if code, _ := testComputeApiCode(t, served); served.Status != http.StatusConflict || code != ComputeApiRefusalTermsUnpublished {
-		t.Errorf("the registered route answers %d %s", served.Status, code)
+	served := route.Serve(context.Background(), owner, nil, fmt.Appendf(nil, `{"clause":"web_search","version":%d}`, version))
+	if code, _ := testComputeApiCode(t, served); served.Status != http.StatusConflict || code != want {
+		t.Errorf("the registered route answers %d %s, want %s", served.Status, code, want)
 	}
 }

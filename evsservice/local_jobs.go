@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -78,7 +79,14 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 	walkRetry := settings.ReconcileRetryInterval
 	jobs := []localEvsJob{
 		{name: EvsEvacuateTaskName, first: EvsEvacuateStartTaskRequest(now), run: func(ctx context.Context, args []byte) error {
-			_, err := RunEvacuation(ctx, host, evacuator, args)
+			// the sample before the sweep's DELETEs is one a repo for each check, so each run has its own
+			observe, err := NewPurgeObserveCheck(host, &PurgeObserveDeps{EvsSettings: self.settings, Log: deps.Log})
+			if err != nil {
+				return err
+			}
+			run := *evacuator
+			run.Observe = observe
+			_, err = RunEvacuation(ctx, host, &run, args)
 			return err
 		}},
 		{name: EvsNightlyTaskName, first: EvsNightlyStartTaskRequest(now), run: func(ctx context.Context, args []byte) error {
@@ -137,9 +145,7 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		if err != nil {
 			return err
 		}
-		// The turn-on's own wait is for a hosted worker, which reads its gates again. A held store that observes at open
-		// has none to run, and one would only wake the device to say so: PurgeTurnedOn queues it when its person turns
-		// the purge on.
+		// Each open sweeps once what a lost queue left. A store whose gates observe, as a test's may, has none to run.
 		var turnOn *sidecar.TaskRequest
 		if self.format2.PurgeMode() == sidecar.Format2On {
 			turnOn = EvsSweepTurnOnTaskRequest()
@@ -150,7 +156,7 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 			localEvsJob{name: EvsSweepTaskName, first: turnOn, run: func(ctx context.Context, args []byte) error {
 				_, err := RunSweepTask(ctx, host, sweep, args)
 				if errors.Is(err, errSweepPurgeOff) {
-					// turned off since its start: PurgeTurnedOn queues another once it is on again
+					// a store whose gates observe: nothing to delete
 					return nil
 				}
 				if !errors.Is(err, errSweepClockUnsure) {
@@ -183,6 +189,16 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		}
 		self.stopDropWatch = stop
 	}
+	// The reconciler judges no repo before the network's state is loaded, and a store opens with none: its first run would
+	// leave every shred that the last close cut off to the next day's, which an app that is never open that long has not.
+	var firstLoad sync.Once
+	self.gate.AddInstallCallback(func(networkId sidecar.Id, snapshot *sidecar.AclGateSnapshot) {
+		firstLoad.Do(func() {
+			if err := host.Tasks.Schedule(self.ctx, localEvsJobStart(EvsReconcileTaskName, clock.Now())); err != nil && deps.Log != nil {
+				deps.Log.Infof("[evs]the reconciler runs again only in %v: %s", settings.ReconcileInterval, err)
+			}
+		})
+	})
 	for _, job := range jobs {
 		host.Tasks.Register(job.name, func(ctx context.Context, args []byte) error {
 			if self.ctx.Err() != nil {
@@ -196,17 +212,6 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		})
 	}
 	return nil
-}
-
-var _ sidecar.StorageFormat2Engine = (*LocalEvs)(nil)
-
-// Queues the pass that deletes what the purge kept while it observed, as the person who holds the store turns the purge
-// on (sidecar.StorageFormat2Engine). An instance that runs as format 1 has no such pass.
-func (self *LocalEvs) PurgeTurnedOn(ctx context.Context) error {
-	if self.settings.InstanceFormat != sidecar.EvsRepoFormat2 {
-		return nil
-	}
-	return self.host.Tasks.Schedule(ctx, EvsSweepTurnOnTaskRequest())
 }
 
 func localEvsJobStart(name string, runAt time.Time) *sidecar.TaskRequest {
@@ -277,7 +282,7 @@ func (self *LocalEvs) localDropTask(host *sidecar.ServiceHost, scanInterval time
 	jobDeps := &DropJobDeps{
 		Resolver: resolver, Marker: marker, Verifier: deps.DropVerifier, Deleter: deleter,
 		Locks: NewAclDropLocks(self.gate), Format2: self.format2, Holds: self.holds,
-		SegmentClusterBusy: segmentBusy, Settings: dropSettings, EvsSettings: self.settings, Log: deps.Log,
+		SegmentClusterBusy: segmentBusy, OwnStore: true, Settings: dropSettings, EvsSettings: self.settings, Log: deps.Log,
 	}
 	previews, err := NewDropPreviews(host, &DropPreviewDeps{Resolver: resolver, Marker: marker, EvsSettings: self.settings, Log: deps.Log})
 	if err != nil {

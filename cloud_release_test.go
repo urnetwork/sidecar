@@ -2,56 +2,42 @@
 
 // A cloud enclave's release (cloud_release.go; DESIGN-COMPUTE §11.3, FS-145, FI-35; STORAGE-814 T70): SHA256SUMS under
 // both release keys, the manifest the sums list, and the manifest's own format as cloud-images' manifest tool writes it
-// (build/cloud/manifest, format 1), on test keys: an SSH test key standing in for the RSA release key and an ML-DSA-87
-// key made here. The admission itself, on the SEV-SNP and TDX test worlds, is cloud_release_admit_test.go's.
+// (build/cloud/manifest, format 1), on an Ed25519 and an ML-DSA-87 key made here. The admission itself, on the SEV-SNP
+// and TDX test worlds, is cloud_release_admit_test.go's.
 
 package sidecar
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
-	"golang.org/x/crypto/ssh"
+	"github.com/urnetwork/connect/releasesig"
 )
 
 // The opaque payload from build/all/ursums' additional artifact fixture.
 const testCloudReleaseManifest = "{\"fixture\":true}\n"
 
-// The SSH-signed sums cover the manifest's exact bytes under its own name, beside other artifacts.
-func TestCloudReleaseManifestSshCoversExactArtifact(t *testing.T) {
-	key := testAttestKey(t, "cloud release")
+// The sums cover the manifest's exact bytes under its own name, beside other artifacts.
+func TestCloudReleaseManifestSumCoversExactArtifact(t *testing.T) {
 	manifest := []byte(testCloudReleaseManifest)
 	hash := sha256.Sum256(manifest)
 	sums := fmt.Appendf(nil, "%x  copy.json\n%x  ur-cloud-images.json\n%x  ur-release.json\n",
 		hash, hash, sha256.Sum256([]byte("release inventory")))
-	signature := testAttestSign(t, key, computeReleaseNamespace, sums)
-	if err := verifyCloudReleaseManifestSsh(sums, signature, manifest, []ssh.PublicKey{key.PublicKey()}); err != nil {
+	if err := cloudReleaseSumsHold(sums, cloudReleaseManifestName, manifest); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// Sums with no signature, sums the key did not sign, and no pinned key each refuse.
-func TestCloudReleaseManifestSshRefusesUnsignedOrChangedSums(t *testing.T) {
-	key := testAttestKey(t, "cloud release")
-	manifest := []byte(testCloudReleaseManifest)
-	sums := fmt.Appendf(nil, "%x  ur-cloud-images.json\n", sha256.Sum256(manifest))
-	signature := testAttestSign(t, key, computeReleaseNamespace, sums)
-	changed := fmt.Appendf(nil, "%x  ur-release.json\n", sha256.Sum256(manifest))
-	pins := []ssh.PublicKey{key.PublicKey()}
-	testComputeReleaseWantRefused(t, verifyCloudReleaseManifestSsh(sums, nil, manifest, pins), errComputeSshsigFormat)
-	testComputeReleaseWantRefused(t, verifyCloudReleaseManifestSsh(changed, signature, manifest, pins), errComputeReleaseSignature)
-	testComputeReleaseWantRefused(t, verifyCloudReleaseManifestSsh(sums, signature, manifest, nil), ErrComputeReleaseKeyAbsent)
-}
-
 // The manifest's digest under another name, other bytes under its name, and an empty manifest each refuse.
-func TestCloudReleaseManifestSshRefusesMissingOrChangedArtifact(t *testing.T) {
-	key := testAttestKey(t, "cloud release")
+func TestCloudReleaseManifestSumRefusesMissingOrChangedArtifact(t *testing.T) {
 	manifest := []byte(testCloudReleaseManifest)
 	manifestHash := sha256.Sum256(manifest)
 	for _, test := range []struct {
@@ -63,8 +49,7 @@ func TestCloudReleaseManifestSshRefusesMissingOrChangedArtifact(t *testing.T) {
 		{name: "same name with different bytes", sums: fmt.Appendf(nil, "%x  ur-cloud-images.json\n", manifestHash), manifest: []byte("other bytes")},
 		{name: "empty artifact", sums: fmt.Appendf(nil, "%x  ur-cloud-images.json\n", sha256.Sum256(nil)), manifest: nil},
 	} {
-		signature := testAttestSign(t, key, computeReleaseNamespace, test.sums)
-		if err := verifyCloudReleaseManifestSsh(test.sums, signature, test.manifest, []ssh.PublicKey{key.PublicKey()}); !errors.Is(err, errCloudReleaseManifestHash) {
+		if err := cloudReleaseSumsHold(test.sums, cloudReleaseManifestName, test.manifest); !errors.Is(err, errCloudReleaseManifestHash) {
 			t.Errorf("%s: got %v, want manifest checksum refusal", test.name, err)
 		}
 	}
@@ -72,8 +57,7 @@ func TestCloudReleaseManifestSshRefusesMissingOrChangedArtifact(t *testing.T) {
 
 // Sums outside ursums' form refuse: a row twice, no final newline, one space, an uppercase digest, a path, rows out
 // of order.
-func TestCloudReleaseManifestSshRefusesMalformedInventory(t *testing.T) {
-	key := testAttestKey(t, "cloud release")
+func TestCloudReleaseManifestSumRefusesMalformedInventory(t *testing.T) {
 	manifest := []byte(testCloudReleaseManifest)
 	manifestHash := sha256.Sum256(manifest)
 	line := fmt.Sprintf("%x  ur-cloud-images.json\n", manifestHash)
@@ -88,9 +72,7 @@ func TestCloudReleaseManifestSshRefusesMalformedInventory(t *testing.T) {
 		{name: "noncanonical artifact name", sums: line + fmt.Sprintf("%x  ../ur-release.json\n", manifestHash)},
 		{name: "out of order", sums: fmt.Sprintf("%x  ur-release.json\n", manifestHash) + line},
 	} {
-		sums := []byte(test.sums)
-		signature := testAttestSign(t, key, computeReleaseNamespace, sums)
-		if err := verifyCloudReleaseManifestSsh(sums, signature, manifest, []ssh.PublicKey{key.PublicKey()}); !errors.Is(err, errCloudReleaseManifestHash) {
+		if err := cloudReleaseSumsHold([]byte(test.sums), cloudReleaseManifestName, manifest); !errors.Is(err, errCloudReleaseManifestHash) {
 			t.Errorf("%s: got %v, want manifest checksum refusal", test.name, err)
 		}
 	}
@@ -200,33 +182,69 @@ func testCloudReleaseManifestText(measurement string) string {
 `
 }
 
-// A release signed by both test keys: the sums listing the manifest and one more artifact, ursums' order.
+// A release signed by both test keys: the sums listing the manifest, ur's Linux archive and one more artifact, in
+// ursums' order.
 type testCloudRelease struct {
-	sshKey   ssh.Signer
-	mldsaKey *mldsa.PrivateKey
-	files    *CloudReleaseFiles
-	keys     *CloudReleaseKeys
+	version    string
+	ed25519Key ed25519.PrivateKey
+	mldsaKey   *mldsa.PrivateKey
+	files      *CloudReleaseFiles
+	keys       *releasesig.Keys
 }
 
-// The SHA256SUMS.mldsa line of key over message.
-func testCloudReleaseMldsaLine(t testing.TB, key *mldsa.PrivateKey, message []byte) []byte {
+// The SHA256SUMS.sigs lines of the keys that are given over message, the ML-DSA-87 one under context.
+func testCloudReleaseSigs(t testing.TB, ed25519Key ed25519.PrivateKey, mldsaKey *mldsa.PrivateKey, context string, message []byte) []byte {
 	t.Helper()
-	signature, err := key.Sign(nil, message, &mldsa.Options{Context: computeReleaseNamespace})
-	if err != nil {
-		t.Fatal(err)
+	lines := []releasesig.SigLine{}
+	if ed25519Key != nil {
+		lines = append(lines, releasesig.SigLine{
+			Name:      releasesig.Ed25519Name,
+			KeyId:     releasesig.KeyId(releasesig.Ed25519Name, ed25519Key.Public().(ed25519.PublicKey)),
+			Signature: ed25519.Sign(ed25519Key, message),
+		})
 	}
-	return []byte("ml-dsa-87 ur-release " + base64.StdEncoding.EncodeToString(signature) + "\n")
+	if mldsaKey != nil {
+		signature, err := mldsaKey.Sign(nil, message, &mldsa.Options{Context: context})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, releasesig.SigLine{
+			Name:      releasesig.MlDsa87Name,
+			KeyId:     releasesig.KeyId(releasesig.MlDsa87Name, mldsaKey.PublicKey().Bytes()),
+			Signature: signature,
+		})
+	}
+	return releasesig.RenderSigs(lines)
+}
+
+// The SHA256SUMS.sig of key over message.
+func testCloudReleaseSig(key ed25519.PrivateKey, message []byte) []byte {
+	return []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(key, message)) + "\n")
 }
 
 // A release whose manifest is manifest, the sums signed by both keys.
 func newTestCloudRelease(t testing.TB, manifest string) *testCloudRelease {
 	t.Helper()
+	return newTestCloudReleaseOf(t, testCloudReleaseVersion, manifest)
+}
+
+// newTestCloudRelease's release as version's.
+func newTestCloudReleaseOf(t testing.TB, version string, manifest string) *testCloudRelease {
+	t.Helper()
+	ed25519Public, ed25519Key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := &testCloudRelease{sshKey: testAttestKey(t, "cloud release"), mldsaKey: mldsaKey}
-	release.keys = &CloudReleaseKeys{Ssh: []ssh.PublicKey{release.sshKey.PublicKey()}, Mldsa: mldsaKey.PublicKey()}
+	release := &testCloudRelease{
+		version:    version,
+		ed25519Key: ed25519Key,
+		mldsaKey:   mldsaKey,
+		keys:       &releasesig.Keys{Ed25519: []ed25519.PublicKey{ed25519Public}, MlDsa87: []*mldsa.PublicKey{mldsaKey.PublicKey()}},
+	}
 	release.sign(t, []byte(manifest))
 	return release
 }
@@ -244,20 +262,63 @@ func (self *testCloudRelease) signWith(t testing.TB, manifest []byte, measuremen
 	if measurements != nil {
 		sums = fmt.Appendf(sums, "%x  enclave-measurements.json\n", sha256.Sum256(measurements))
 	}
-	sums = fmt.Appendf(sums, "%x  ur-cloud-images.json\n%x  ur_%s_amd64.deb\n", sha256.Sum256(manifest), sha256.Sum256([]byte("deb")), testCloudReleaseVersion)
-	self.files = &CloudReleaseFiles{
-		Sums:           sums,
-		SshSignature:   testAttestSign(t, self.sshKey, computeReleaseNamespace, sums),
-		MldsaSignature: testCloudReleaseMldsaLine(t, self.mldsaKey, sums),
-		Manifest:       manifest,
-		Measurements:   measurements,
+	sums = fmt.Appendf(sums, "%x  ur-%s-linux-amd64.tar.gz\n%x  ur-cloud-images.json\n%x  ur_%s_amd64.deb\n",
+		sha256.Sum256([]byte("archive")), self.version, sha256.Sum256(manifest), sha256.Sum256([]byte("deb")), self.version)
+	self.files = self.signed(t, sums, manifest)
+	self.files.Measurements = measurements
+}
+
+// testCloudReleaseManifestText as release version's.
+func testCloudReleaseManifestOf(version string, measurement string) string {
+	return strings.ReplaceAll(testCloudReleaseManifestText(measurement), testCloudReleaseVersion, version)
+}
+
+// enclave-measurements.json of that release: Google's enclave image measured on machineType at vcpus, with exactly what
+// profile pins.
+func testCloudReleaseMeasurements(t testing.TB, version string, profile *ComputePolicyProfile, machineType string, vcpus uint32) []byte {
+	t.Helper()
+	encoded, err := json.Marshal(&CloudReleaseMeasurements{
+		Format: cloudReleaseMeasurementsFormat, Version: version, SidecarCommit: strings.Repeat("c", 40),
+		Gcp: &CloudReleaseGcpMeasurements{
+			ImageSha256: strings.Repeat("2", 64), PayloadRootSha256: profile.PayloadRootSha256,
+			Machines: []*CloudReleaseGcpMachine{{
+				MachineType: machineType, Vcpus: vcpus, Cpu: profile.Cpu, Replayed: profile.Replayed,
+				Rtmr0: profile.Rtmr0, Rtmr1: profile.Rtmr1, Rtmr2: profile.Rtmr2, Rtmr3: profile.Rtmr3,
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+// The signed files, under release's own keys, of the release whose version profile's guest is of, measured as
+// testCloudReleaseMeasurements has it.
+func (self *testCloudRelease) filesOf(t testing.TB, profile *ComputePolicyProfile, machineType string, vcpus uint32) *CloudReleaseFiles {
+	t.Helper()
+	release := *self
+	release.version = profile.GuestVersion
+	release.signWith(t, []byte(testCloudReleaseManifestOf(release.version, strings.Repeat("55", 48))),
+		testCloudReleaseMeasurements(t, release.version, profile, machineType, vcpus))
+	return release.files
+}
+
+// The files of manifest and sums, whatever they list, signed by both keys.
+func (self *testCloudRelease) signed(t testing.TB, sums []byte, manifest []byte) *CloudReleaseFiles {
+	t.Helper()
+	return &CloudReleaseFiles{
+		Sums:       sums,
+		Signature:  testCloudReleaseSig(self.ed25519Key, sums),
+		Signatures: testCloudReleaseSigs(t, self.ed25519Key, self.mldsaKey, releasesig.ReleaseContext, sums),
+		Manifest:   manifest,
 	}
 }
 
 // The release verifies under both keys and reads its manifest; it is refused, and nothing read, when either signature
-// is missing, made by another key, over other sums or under another context, when the ML-DSA key is not ML-DSA-87, when
-// the sums do not list the manifest's bytes, when a file is absent or past its bound, and when the manifest is another
-// release's.
+// is missing, made by another key, over other sums or under another context, when a key is not given or of another
+// kind, when both keys signed another app's sums or another version's, when the sums do not list the manifest's bytes,
+// when a file is absent or past its bound, and when the manifest is another release's.
 func TestCloudReleaseRefusesUnsignedOrMissing(t *testing.T) {
 	measurement := strings.Repeat("55", 48)
 	release := newTestCloudRelease(t, testCloudReleaseManifestText(measurement))
@@ -271,43 +332,49 @@ func TestCloudReleaseRefusesUnsignedOrMissing(t *testing.T) {
 		t.Fatalf("the manifest read %+v", manifest)
 	}
 
-	otherMldsa, err := mldsa.GenerateKey(mldsa.MLDSA87())
-	if err != nil {
-		t.Fatal(err)
-	}
+	other := newTestCloudRelease(t, testCloudReleaseManifestText(measurement))
 	weakMldsa, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherSums := append(bytes.Clone(release.files.Sums), []byte("0000000000000000000000000000000000000000000000000000000000000000  zz.txt\n")...)
-	otherContext, err := release.mldsaKey.Sign(nil, release.files.Sums, &mldsa.Options{Context: ComputePolicyNamespace})
-	if err != nil {
-		t.Fatal(err)
+	sums := release.files.Sums
+	otherSums := append(bytes.Clone(sums), []byte("0000000000000000000000000000000000000000000000000000000000000000  zz.txt\n")...)
+	sigs := func(ed25519Key ed25519.PrivateKey, mldsaKey *mldsa.PrivateKey, context string, message []byte) func(*CloudReleaseFiles, *releasesig.Keys) {
+		return func(files *CloudReleaseFiles, keys *releasesig.Keys) {
+			files.Signatures = testCloudReleaseSigs(t, ed25519Key, mldsaKey, context, message)
+		}
 	}
-	for label, edit := range map[string]func(files *CloudReleaseFiles, keys *CloudReleaseKeys){
-		"no ML-DSA-87 signature":  func(files *CloudReleaseFiles, keys *CloudReleaseKeys) { files.MldsaSignature = nil },
-		"no SSH signature":        func(files *CloudReleaseFiles, keys *CloudReleaseKeys) { files.SshSignature = nil },
-		"no ML-DSA-87 key pinned": func(files *CloudReleaseFiles, keys *CloudReleaseKeys) { keys.Mldsa = nil },
-		"no SSH key pinned":       func(files *CloudReleaseFiles, keys *CloudReleaseKeys) { keys.Ssh = nil },
-		"an ML-DSA-65 key":        func(files *CloudReleaseFiles, keys *CloudReleaseKeys) { keys.Mldsa = weakMldsa.PublicKey() },
-		"an ML-DSA signature by another key": func(files *CloudReleaseFiles, keys *CloudReleaseKeys) {
-			files.MldsaSignature = testCloudReleaseMldsaLine(t, otherMldsa, files.Sums)
+	for label, edit := range map[string]func(files *CloudReleaseFiles, keys *releasesig.Keys){
+		"no SHA256SUMS.sigs":     func(files *CloudReleaseFiles, keys *releasesig.Keys) { files.Signatures = nil },
+		"no SHA256SUMS.sig":      func(files *CloudReleaseFiles, keys *releasesig.Keys) { files.Signature = nil },
+		"no ML-DSA-87 key":       func(files *CloudReleaseFiles, keys *releasesig.Keys) { keys.MlDsa87 = nil },
+		"no Ed25519 key":         func(files *CloudReleaseFiles, keys *releasesig.Keys) { keys.Ed25519 = nil },
+		"no ML-DSA-87 signature": sigs(release.ed25519Key, nil, "", sums),
+		"an ML-DSA-65 key": func(files *CloudReleaseFiles, keys *releasesig.Keys) {
+			keys.MlDsa87 = []*mldsa.PublicKey{weakMldsa.PublicKey()}
 		},
-		"an ML-DSA signature over other sums": func(files *CloudReleaseFiles, keys *CloudReleaseKeys) {
-			files.MldsaSignature = testCloudReleaseMldsaLine(t, release.mldsaKey, otherSums)
+		"an unreadable .sigs":       func(files *CloudReleaseFiles, keys *releasesig.Keys) { files.Signatures = []byte("signed\n") },
+		"another ML-DSA key's":      sigs(release.ed25519Key, other.mldsaKey, releasesig.ReleaseContext, sums),
+		"ML-DSA over other sums":    sigs(release.ed25519Key, release.mldsaKey, releasesig.ReleaseContext, otherSums),
+		"ML-DSA in a wrong context": sigs(release.ed25519Key, release.mldsaKey, computeReleaseNamespace, sums),
+		"another Ed25519 key's": func(files *CloudReleaseFiles, keys *releasesig.Keys) {
+			files.Signature = testCloudReleaseSig(other.ed25519Key, sums)
 		},
-		"an ML-DSA signature under another context": func(files *CloudReleaseFiles, keys *CloudReleaseKeys) {
-			files.MldsaSignature = []byte("ml-dsa-87 ur-release " + base64.StdEncoding.EncodeToString(otherContext) + "\n")
+		"Ed25519 over other sums": func(files *CloudReleaseFiles, keys *releasesig.Keys) {
+			files.Signature = testCloudReleaseSig(release.ed25519Key, otherSums)
 		},
-		"an ML-DSA line naming another context": func(files *CloudReleaseFiles, keys *CloudReleaseKeys) {
-			files.MldsaSignature = bytes.Replace(files.MldsaSignature, []byte(" ur-release "), []byte(" ur-compute-policy "), 1)
+		"another app's sums": func(files *CloudReleaseFiles, keys *releasesig.Keys) {
+			*files = *release.signed(t, fmt.Appendf(nil, "%x  ur-cloud-images.json\n%x  urnetwork-%s.dmg\n", sha256.Sum256(files.Manifest), sha256.Sum256(nil), testCloudReleaseVersion), files.Manifest)
 		},
-		"sums both keys did not sign": func(files *CloudReleaseFiles, keys *CloudReleaseKeys) { files.Sums = otherSums },
-		"a manifest the sums do not list": func(files *CloudReleaseFiles, keys *CloudReleaseKeys) {
+		"another version's sums": func(files *CloudReleaseFiles, keys *releasesig.Keys) {
+			*files = *release.signed(t, bytes.ReplaceAll(sums, []byte(testCloudReleaseVersion), []byte("2026.12.17-1")), files.Manifest)
+		},
+		"sums both keys did not sign": func(files *CloudReleaseFiles, keys *releasesig.Keys) { files.Sums = otherSums },
+		"a manifest the sums do not list": func(files *CloudReleaseFiles, keys *releasesig.Keys) {
 			files.Manifest = []byte(testCloudReleaseManifestText(strings.Repeat("66", 48)))
 		},
-		"no manifest": func(files *CloudReleaseFiles, keys *CloudReleaseKeys) { files.Manifest = nil },
-		"sums past their bound": func(files *CloudReleaseFiles, keys *CloudReleaseKeys) {
+		"no manifest": func(files *CloudReleaseFiles, keys *releasesig.Keys) { files.Manifest = nil },
+		"sums past their bound": func(files *CloudReleaseFiles, keys *releasesig.Keys) {
 			files.Sums = bytes.Repeat([]byte{'0'}, DefaultAttestSettings().CloudReleaseSumsMaxByteCount+1)
 		},
 	} {
@@ -318,7 +385,11 @@ func TestCloudReleaseRefusesUnsignedOrMissing(t *testing.T) {
 			t.Errorf("%s: %v, %v", label, manifest, err)
 		}
 	}
-	if _, err := VerifyCloudRelease(release.files, release.keys, "2026.12.17-1", nil); !errors.Is(err, errCloudReleaseManifest) {
+	if _, err := VerifyCloudRelease(release.files, release.keys, "2026.12.17-1", nil); !errors.Is(err, errCloudReleaseSignature) {
+		t.Errorf("another release's sums: %v", err)
+	}
+	later := release.signed(t, bytes.ReplaceAll(sums, []byte(testCloudReleaseVersion), []byte("2026.12.17-1")), release.files.Manifest)
+	if _, err := VerifyCloudRelease(later, release.keys, "2026.12.17-1", nil); !errors.Is(err, errCloudReleaseManifest) {
 		t.Errorf("another release's manifest: %v", err)
 	}
 }

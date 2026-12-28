@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The owner's half of imports in enclaves (§43.7 to §43.9): what an enrolled provision source needs to host them. It
 // wraps the source that launches the person's enclaves and adds an import's reservation, its setup, its snapshot, its
@@ -465,7 +465,7 @@ func (self *programImportRoomClient) setup(ctx context.Context, request *Program
 	defer reader.Close()
 	result := &programImportSetupResult{}
 	err := self.rooms.call(ctx, self.target, programImportOpSetup, &programImportSetupArgs{
-		Script: request.Script, Hosts: request.Network.allowed, Environment: request.Environment, Tools: tools,
+		Package: request.harness, Script: request.Script, Hosts: request.Network.allowed, Environment: request.Environment, Tools: tools,
 	}, reader, nil, 0, result)
 	// the setup's own log, whether it finished or not
 	var refusal *programImportRoomRefusal

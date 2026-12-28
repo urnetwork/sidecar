@@ -29,10 +29,13 @@ type FakeAclView struct {
 	members   map[sidecar.Id]*bridge.MemberRow
 	parked    map[sidecar.Id]bool
 	sponsors  map[sidecar.Id]sidecar.Id
-	position  uint64
+	// the device that each Go app's sidecar runs on
+	goApps   map[sidecar.Id]sidecar.Id
+	position uint64
 }
 
 var _ sidecar.AclAuthView = (*FakeAclView)(nil)
+var _ sidecar.AclGoAppView = (*FakeAclView)(nil)
 
 // A view at position 1, holding nothing and no genesis.
 func NewFakeAclView() *FakeAclView {
@@ -42,6 +45,7 @@ func NewFakeAclView() *FakeAclView {
 		members:  map[sidecar.Id]*bridge.MemberRow{},
 		parked:   map[sidecar.Id]bool{},
 		sponsors: map[sidecar.Id]sidecar.Id{},
+		goApps:   map[sidecar.Id]sidecar.Id{},
 		position: 1,
 	}
 }
@@ -85,6 +89,41 @@ func (self *FakeAclView) AddAgent(sponsorId sidecar.Id, tagIds ...sidecar.Id) si
 	}
 	self.sponsors[sidecarId] = sponsorId
 	return sidecarId
+}
+
+// The ephemeral sidecar of a Go app that runs on deviceId, with the Go app's tag.
+func (self *FakeAclView) AddGoApp(deviceId sidecar.Id) (sidecarId sidecar.Id, tagId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	sidecarId = sidecar.NewId()
+	tagId = sidecar.GoAppTagAtom(self.sidecars[deviceId].MemberId, sidecarId.Bytes())
+	self.sidecars[sidecarId] = &sidecar.AclSidecar{
+		Row: &bridge.SidecarRow{SidecarId: sidecarId.Bytes(), AdmittedAt: self.nextWithLock(), Ephemeral: true,
+			DelegationId: append(sidecarId.Bytes(), sidecarId.Bytes()...), TagIds: [][]byte{tagId.Bytes()}},
+		TagIds:    []sidecar.Id{tagId},
+		Ephemeral: true,
+	}
+	self.goApps[sidecarId] = deviceId
+	return sidecarId, tagId
+}
+
+// Whether AddGoApp made it.
+func (self *FakeAclView) GoAppAdmitted(sidecarId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	_, found := self.goApps[sidecarId]
+	return found
+}
+
+// What AddGoApp made it with.
+func (self *FakeAclView) GoAppOf(sidecarId sidecar.Id) (sidecar.Id, sidecar.Id, sidecar.Id, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	deviceId, found := self.goApps[sidecarId]
+	if !found {
+		return sidecar.Id{}, sidecar.Id{}, sidecar.Id{}, false
+	}
+	return deviceId, self.sidecars[deviceId].MemberId, self.sidecars[sidecarId].TagIds[0], true
 }
 
 // Revokes a sidecar at the next position.

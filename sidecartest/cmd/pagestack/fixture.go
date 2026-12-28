@@ -407,7 +407,7 @@ func (self *pagestackFixture) placeVault(view *sidecartest.FakeGkmAuthView) erro
 	}
 	if err := put(gkmservice.GkmEvsRepoKey(self.vaultRepoId), &protocol.EvsRepoObject{
 		RepoId: self.vaultRepoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: self.memberId.Bytes(),
-		State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat1, NetworkId: self.networkId.Bytes(),
+		State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat2, NetworkId: self.networkId.Bytes(),
 	}); err != nil {
 		return err
 	}
@@ -615,7 +615,6 @@ func (self *pagestackGkmAuthState) Sidecar(principal *sidecar.Principal, sidecar
 		Revoked:           row.GetRevokedAt() != 0,
 		Parked:            row.GetParkedAt() != 0,
 		ReadOnly:          row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) != 0,
-		MemberDevice:      len(row.GetTagIds()) == 0 && !row.GetEphemeral() && len(row.GetMemberId()) == len(sidecar.Id{}),
 	}
 	if memberId, err := sidecar.IdFromBytes(row.GetMemberId()); err == nil {
 		facts.MemberId = &memberId
@@ -638,19 +637,6 @@ func (self *pagestackGkmAuthState) Reads(principal *sidecar.Principal, repoId si
 		return gkmservice.GkmAuthUnknown
 	}
 	return pagestackGkmAnswer(slices.Contains(view.RepoReadersAt(repoId, now), sidecarId))
-}
-
-// The vault, when sidecarId reads it, with its writers.
-func (self *pagestackGkmAuthState) PendingTargets(principal *sidecar.Principal, sidecarId sidecar.Id, now time.Time) ([]*gkmservice.GkmPendingTarget, gkmservice.GkmAuthAnswer) {
-	view := self.fixture.viewOf(principal)
-	if view == nil {
-		return nil, gkmservice.GkmAuthUnknown
-	}
-	repoId := self.fixture.vaultRepoId
-	if !slices.Contains(view.RepoReadersAt(repoId, now), sidecarId) {
-		return nil, gkmservice.GkmAuthAllowed
-	}
-	return []*gkmservice.GkmPendingTarget{{RepoId: repoId, SidecarIds: view.RepoWriters(repoId)}}, gkmservice.GkmAuthAllowed
 }
 
 func (self *pagestackGkmAuthState) RepoReaders(principal *sidecar.Principal, repoId sidecar.Id, now time.Time) ([]sidecar.Id, gkmservice.GkmAuthAnswer) {
@@ -784,7 +770,6 @@ func newPagestackEvsHost(ctx context.Context, host *sidecar.ServiceHost, fixture
 	evsHost.closers = append(evsHost.closers, hdd.Close)
 	uploads.Hdd = hdd
 	settings := evsservice.DefaultEvsSettings()
-	settings.InstanceFormat = sidecar.EvsRepoFormat1
 	// a push's batch flushes at once: a browser's writes arrive one at a time, and nothing here waits on a batch timer
 	settings.BatchFlushDelay = 0
 	evsHost.engine, err = evsservice.NewEvsEngine(ctx, host, settings, &evsservice.EvsEngineDeps{

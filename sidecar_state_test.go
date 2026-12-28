@@ -137,6 +137,7 @@ func TestReasonsBelongToTheirState(t *testing.T) {
 		SidecarReasonRefused,
 		SidecarReasonParentLost,
 		SidecarReasonSessionEnded,
+		SidecarReasonNetworkDeleted,
 		SidecarReasonKeystoreLost,
 	}
 	for _, reason := range unenrolled {

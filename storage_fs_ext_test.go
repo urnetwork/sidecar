@@ -1,7 +1,8 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // StorageFs's contract (storage_fs.go; sidecartest/storagefssuite), run the same on sidecartest's FakeFs and on this
-// system's disk, so the fake that stands for a disk in every other test behaves as one (D-TEST-2).
+// system's disk, so the fake that stands for a disk in every other test behaves as one (D-TEST-2), and what this system's
+// disk alone has: links and modes.
 
 package sidecar_test
 
@@ -16,17 +17,29 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/storagefssuite"
 )
 
-// The contract, on each kind of disk.
+// Everything storagefssuite asks of a disk.
+func TestStorageBackendDiskConforms(t *testing.T) {
+	storagefssuite.Run(t, func() sidecar.StorageFs { return sidecartest.NewFakeFs(nil, nil) })
+	storagefssuite.Run(t, func() sidecar.StorageFs {
+		osFs, err := sidecar.NewStorageOsFs(filepath.Join(t.TempDir(), "state", "store"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return osFs
+	})
+}
+
+// The contract on a disk that is there once, each check in a store of its own beside the others'.
 func TestStorageBackendDiskContract(t *testing.T) {
 	osFs, err := sidecar.NewStorageOsFs(filepath.Join(t.TempDir(), "state", "store"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	storagefssuite.Run(t, "fake", sidecartest.NewFakeFs(nil, nil))
-	storagefssuite.Run(t, "system", osFs)
+	storagefssuite.RunNamed(t, "fake", sidecartest.NewFakeFs(nil, nil))
+	storagefssuite.RunNamed(t, "system", osFs)
 }
 
-// No name and no link leads out of a store.
+// No name and no link leads out of a store on this system's disk.
 func TestStorageBackendDiskKeepsToItsStore(t *testing.T) {
 	directory := t.TempDir()
 	storageFs, err := sidecar.NewStorageOsFs(directory)

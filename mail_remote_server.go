@@ -20,8 +20,8 @@
 //	sends    an outward send, an internet recipient or a tainted run's, carries the mail_send use's key the paired
 //	         device's gate reserved, and runs as that device's act through this device's own Send or Reply under it,
 //	         this device's gate asked nothing (owner decision 816's answer 25; STORAGE-814.md T77). Its route is
-//	         mailRemoteSendModeFor's alone, from whether this device proves (provesSends) and whether the paired one
-//	         does: receiver_outbox, send, queues an o/ entry this device signs; paired_proves, file_sent, keeps the
+//	         mailRemoteSendModeFor's alone, from whether this device proves (provesSends) and stays on, and whether the
+//	         paired one proves: receiver_outbox, send, queues an o/ entry this device signs; paired_proves, file_sent, keeps the
 //	         sent copy and deposits the member part as any send does, files or/ queued under the key naming the send,
 //	         and answers the message as it leaves for the paired desktop to prove, which then files each outcome
 //	         (file_outcomes) and DSN (file_dsn) for that key alone, never an o/ entry's. A send whose route is no
@@ -120,7 +120,7 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge, statements EvsFileS
 		}
 		recordPoll()
 		if closer, ok := replyBody.(io.Closer); ok {
-			// a proved send's message, kept in a blob until it has gone
+			// a proved send's message or a message's file, kept in a blob until it has gone
 			defer closer.Close()
 		}
 		writeMailRemoteReply(w, payload, replyBody)
@@ -158,17 +158,8 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.Address != "" {
 			return nil, nil, ErrMailClientInvalid
 		}
+		// this device's own ListSelected: its burners' chains and its member's All inboxes selection
 		page, err := self.ListSelected(ctx, request.selection(), request.args())
-		if err != nil {
-			return nil, nil, err
-		}
-		return mailRemoteServeJson(page, nil)
-	case MailRemoteCallSearch:
-		request := &mailRemoteSearchRequest{}
-		if err := mailRemoteUnjsonRequest(body, request); err != nil {
-			return nil, nil, ErrMailClientInvalid
-		}
-		page, err := self.SearchMessages(ctx, request.args())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -199,6 +190,94 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		text := read.Text
 		read.Text = ""
 		return mailRemoteServeJson(read, strings.NewReader(text))
+	case MailRemoteCallReadSent:
+		request := &mailRemoteMessageRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		message, err := self.ReadSent(ctx, MailMessageRef{Month: request.Month, Id: request.Id})
+		if err != nil {
+			return nil, nil, err
+		}
+		// its blocks as the body, since a long message passes what a reply's JSON holds
+		sent, err := mailRemoteJson(message)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(struct{}{}, bytes.NewReader(sent))
+	case MailRemoteCallReadSentPicture:
+		request := &mailRemoteSentPictureRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		image, err := self.ReadSentPicture(ctx, MailMessageRef{Month: request.Month, Id: request.Id}, request.Picture)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(image, bytes.NewReader(image.Data))
+	case MailRemoteCallLoadPictures:
+		request := &mailRemoteMessageRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		load, err := self.LoadSentPictures(ctx, MailMessageRef{Month: request.Month, Id: request.Id})
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(&mailRemoteLoadReply{Load: load}, nil)
+	case MailRemoteCallReadLoadedPicture:
+		request := &mailRemoteLoadedPictureRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		image, err := self.ReadLoadedPicture(ctx, MailMessageRef{Month: request.Month, Id: request.Id}, request.Load, request.Picture)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(image, bytes.NewReader(image.Data))
+	case MailRemoteCallOpenFile:
+		request := &mailRemoteFileRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		opened, err := self.OpenFile(ctx, MailMessageRef{Month: request.Month, Id: request.Id}, request.File)
+		if err != nil {
+			return nil, nil, err
+		}
+		payload, _, err := mailRemoteServeJson(opened, nil)
+		if err != nil {
+			opened.Close()
+			return nil, nil, err
+		}
+		return payload, &mailRemoteBlobBody{reader: opened.Bytes.Reader(), blob: opened.Bytes}, nil
+	case MailRemoteCallErased:
+		request := &mailRemoteErasedRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || self.draftSettings().MaxCount < len(request.Refs) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		refs := []MailMessageRef{}
+		for _, ref := range request.Refs {
+			if ref == nil {
+				return nil, nil, ErrMailClientInvalid
+			}
+			refs = append(refs, MailMessageRef{Month: ref.Month, Id: ref.Id})
+		}
+		erased, err := self.MessagesErased(ctx, refs)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(&mailRemoteErasedReply{Erased: erased}, nil)
+	case MailRemoteCallFind:
+		args := &MailFindArgs{}
+		if err := mailRemoteUnjsonRequest(body, args); err != nil || !self.findSettings().argsValid(args) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		// this device's own engine and its member's mail, whatever is asked: it passes no search on
+		result, err := self.findHere(ctx, args)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(result, nil)
 	case MailRemoteCallAttachment:
 		request := &mailRemoteAttachmentRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil {
@@ -258,7 +337,7 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, ErrMailClientInvalid
 		}
 		act := &mailRemoteAct{kind: SidecarActionAliasCreate, effectKey: request.EffectKey}
-		lookup, err := self.CreateAlias(withMailRemoteAct(ctx, act), &MailAliasCreateArgs{LocalPart: request.LocalPart, Group: request.Group})
+		lookup, err := self.CreateAlias(withMailRemoteAct(ctx, act), &MailAliasCreateArgs{LocalPart: request.LocalPart, Group: request.Group, Agent: request.Agent})
 		self.noteRemoteServed()
 		if err != nil {
 			return nil, nil, err
@@ -417,7 +496,7 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 			return nil, nil, ErrMailClientInvalid
 		}
 		act := &mailRemoteAct{kind: SidecarActionAliasCreate, effectKey: request.EffectKey}
-		created, err := self.CreateBurner(withMailRemoteAct(ctx, act), &MailBurnerCreateArgs{Site: request.Site})
+		created, err := self.CreateBurner(withMailRemoteAct(ctx, act), &MailBurnerCreateArgs{Site: request.Site, Spare: request.Spare})
 		self.noteRemoteServed()
 		reply := &mailRemoteBurnerCreated{EffectRef: act.effectRef()}
 		switch {
@@ -450,6 +529,22 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(struct{}{}, nil)
+	case MailRemoteCallForward, MailRemoteCallForwardPut:
+		answer, err := self.serveRemoteForward(ctx, call, body)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(answer, nil)
+	case MailRemoteCallBurnerRotate:
+		request := &mailRemoteBurnerRotateRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		rotated, err := self.serveRemoteRotate(ctx, request)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(rotated, nil)
 	case MailRemoteCallStoreCandidate:
 		request := &mailStoreCandidateRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil {
@@ -488,6 +583,11 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(answer, nil)
+	case MailRemoteCallFillCopy, MailRemoteCallFillSave:
+		if err := self.remotePeerConsented(ctx); err != nil {
+			return nil, nil, err
+		}
+		return self.serveRemoteFill(ctx, call, body)
 	case MailRemoteCallVaultEntries:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
 			return nil, nil, ErrMailClientInvalid
@@ -540,6 +640,32 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(struct{}{}, nil)
+	case MailRemoteCallLoginEnd:
+		request := &mailRemoteLoginEndRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		if err := self.remotePeerConsented(ctx); err != nil {
+			return nil, nil, err
+		}
+		answer, err := self.serveLoginEnd(ctx, request)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(answer, nil)
+	case MailRemoteCallUnchecked:
+		request := &mailRemoteUncheckedRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		if err := self.remotePeerConsented(ctx); err != nil {
+			return nil, nil, err
+		}
+		answer, err := self.serveUnchecked(ctx, request)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(answer, nil)
 	case MailRemoteCallVaultPut, MailRemoteCallVaultUpdate:
 		var entry *protocol.VaultEntry
 		var err error
@@ -588,7 +714,7 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 		if consented != nil && !errors.Is(consented, ErrMailVaultNotConsented) {
 			return nil, nil, consented
 		}
-		codes, err := self.oneTimeCodes(ctx, time.UnixMilli(request.SinceMillis), consented == nil)
+		codes, err := self.oneTimeCodes(ctx, time.UnixMilli(request.SinceMillis), consented == nil && !request.MailedOnly)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -687,11 +813,8 @@ func (self *MailConfig) remoteAliasRecord(ctx context.Context, localPart string,
 	if expectedGroupRepoId != nil && !replay.matchesGroup(*expectedGroupRepoId) {
 		return nil, ErrMailConfigGroupChanged
 	}
-	if replay.record == nil || !replay.record.lifeHonored {
-		return nil, ErrMailConfigAddressAbsent
-	}
-	if !self.mayChange(replay.record.mailboxRepoId) {
-		return nil, ErrMailConfigNotOwner
+	if err := self.removalRefusal(name, replay); err != nil {
+		return nil, err
 	}
 	return &mailRemoteAliasRecord{RepoId: self.store.RepoId().Bytes(), Path: name.path, Alias: name.alias, BaseVersion: replay.headVersion}, nil
 }
@@ -724,15 +847,11 @@ func (self *mailRemoteAct) effectRef() []byte {
 // (receiver_outbox), else the paired desktop's proving (paired_proves). A route mailRemoteSendModeFor no longer
 // answers is refused with ErrMailRemoteSendModeChanged before anything is kept or deposited.
 func (self *MailClient) serveRemoteSend(ctx context.Context, request *mailRemoteSendRequest, filing *mailRemoteFiling) (*MailSendResult, error) {
-	args := request.args()
-	label := ""
-	if request.Reply {
-		var err error
-		if label, err = self.replyBurner(ctx, args.From); err != nil {
-			return nil, err
-		}
+	args, err := self.remoteSendArgs(ctx, request)
+	if err != nil {
+		return nil, err
 	}
-	plan, err := self.planSendDraft(ctx, args, label)
+	plan, err := self.planSend(ctx, args)
 	if err != nil {
 		return nil, err
 	}
@@ -751,7 +870,7 @@ func (self *MailClient) serveRemoteSend(ctx context.Context, request *mailRemote
 			return nil, fmt.Errorf("%w: a proved send with no internet recipient", ErrMailClientInvalid)
 		}
 		if 0 < len(outside) {
-			mode, err := mailRemoteSendModeFor(self.provesSends(), filing != nil)
+			mode, err := self.remoteSendMode(filing != nil)
 			want := MailRemoteSendReceiverOutbox
 			if filing != nil {
 				want = MailRemoteSendPairedProves
@@ -781,16 +900,34 @@ func (self *MailClient) serveRemoteSend(ctx context.Context, request *mailRemote
 		}
 		ctx = withMailRemoteAct(ctx, act)
 	}
-	var sent *MailSendResult
-	if request.Reply {
-		sent, err = self.Reply(ctx, &MailReplyArgs{
-			From: args.From, To: args.To, Cc: args.Cc, Bcc: args.Bcc, Subject: args.Subject, Text: args.Text, InReplyTo: args.InReplyTo,
-		})
-	} else {
-		sent, err = self.Send(ctx, args)
+	sent, err := self.Send(ctx, args)
+	if err == nil {
+		self.dropRemoteFiles(args)
 	}
 	self.noteRemoteServed()
 	return sent, err
+}
+
+// Whether the person took back the very mail that request would send (sendTakenBackAt), for the paired device's own gate.
+func (self *MailClient) serveRemoteTakenBack(ctx context.Context, request *mailRemoteSendRequest) (*mailRemoteTakenBackResult, error) {
+	args := request.args()
+	label := ""
+	if request.Reply {
+		var err error
+		if label, err = self.replyBurner(ctx, args.From); err != nil {
+			return nil, err
+		}
+	}
+	plan, err := self.planSendDraft(ctx, args, label)
+	if err != nil {
+		return nil, err
+	}
+	takenBack, at := self.sendTakenBackAt(ctx, plan, args)
+	result := &mailRemoteTakenBackResult{TakenBack: takenBack}
+	if !at.IsZero() {
+		result.Millis = at.UnixMilli()
+	}
+	return result, nil
 }
 
 // Notes an act served to a paired device, which moves the revision changes answers.
@@ -822,7 +959,7 @@ func (self *MailClient) remoteKept(ctx context.Context, messages []*mailRemoteKe
 		if err != nil && !absent {
 			return nil, err
 		}
-		if absent || mailRemoteKeptState(entry.Flags, entry.Spam) != kept.State {
+		if absent || kept.State != mailRemoteStateNone && mailRemoteKeptState(entry.Flags, entry.Spam) != kept.State {
 			result.Gone = append(result.Gone, kept.Message)
 		}
 	}
@@ -841,7 +978,7 @@ func (self *MailClient) remoteRevision() uint64 {
 
 // Mounts remote mail on service, the island this device holds, answered by this Sidecar's mail client as it stands at
 // each call. A network store mounts none: with a store indexer every device reads the mail itself (§15.4).
-func (self *Sidecar) mountMailRemote(service *StorageService, network bool) error {
+func (self *Sidecar) mountMailRemote(service StorageListenService, network bool) error {
 	if service == nil || network {
 		return nil
 	}
@@ -883,9 +1020,13 @@ func (self *Sidecar) judgeMailRemote(ctx context.Context, peer *StoragePeer, cal
 	return ErrMailRemoteRefused
 }
 
+// The route of a paired device's internet send with this device as the receiver.
+func (self *MailClient) remoteSendMode(pairedProves bool) (MailRemoteSendMode, error) {
+	return mailRemoteSendModeFor(self.provesSends(), !self.Profile().ForegroundOnly(), pairedProves)
+}
+
 // Whether this device proves internet mail itself, the input mailRemoteSendModeFor reads of the receiver: a sender is
-// bound (MailBinding.Sender, a prover host's composition), or its host injects a prover (a desktop). A phone does
-// neither, so a paired desktop proves its sends (QD-1683).
+// bound (MailBinding.Sender, a prover host's composition), or its host injects a prover.
 func (self *MailClient) provesSends() bool {
 	if binding, _, err := self.bound(); err == nil && binding.Sender != nil {
 		return true
@@ -898,19 +1039,29 @@ func (self *MailClient) provesSends() bool {
 // leaves, which the handler closes once written.
 func (self *MailClient) serveRemoteSendCall(ctx context.Context, call string, body []byte) ([]byte, io.Reader, error) {
 	switch call {
+	case MailRemoteCallSendFile:
+		request := &mailRemoteSendFileRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		held, err := self.serveRemoteSendFile(ctx, request)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(held, nil)
 	case MailRemoteCallSendMode:
 		request := &mailRemoteSendModeRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil {
 			return nil, nil, ErrMailClientInvalid
 		}
-		mode, err := mailRemoteSendModeFor(self.provesSends(), request.Proves)
+		mode, err := self.remoteSendMode(request.Proves)
 		if err != nil {
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(&mailRemoteSendModeResult{Mode: mode}, nil)
 	case MailRemoteCallCheckSend:
 		request := &mailRemoteSendRequest{}
-		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.Reply || len(request.EffectKey) != 0 {
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || len(request.EffectKey) != 0 {
 			return nil, nil, ErrMailClientInvalid
 		}
 		check, err := self.CheckSend(ctx, request.args())
@@ -918,12 +1069,26 @@ func (self *MailClient) serveRemoteSendCall(ctx context.Context, call string, bo
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(check, nil)
-	case MailRemoteCallSendResult:
+	case MailRemoteCallTakenBack:
+		request := &mailRemoteSendRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || len(request.EffectKey) != 0 {
+			return nil, nil, ErrMailClientInvalid
+		}
+		result, err := self.serveRemoteTakenBack(ctx, request)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(result, nil)
+	case MailRemoteCallSendResult, MailRemoteCallCancelSend:
 		request := &mailRemoteSendResultRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.SendId == (Id{}) {
 			return nil, nil, ErrMailClientInvalid
 		}
-		result, err := self.SendResult(ctx, request.SendId)
+		answer := self.SendResult
+		if call == MailRemoteCallCancelSend {
+			answer = self.CancelSend
+		}
+		result, err := answer(ctx, request.SendId)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -135,7 +135,12 @@ func (self *fs133Seam) SignConfig(ctx context.Context, destination *sidecar.EvsR
 		return errors.New("a sign over another policy than the config's")
 	}
 	self.signed = append(self.signed, &sidecar.StorageConfigState{Policy: bytes.Clone(policy), Names: slices.Clone(names)})
-	self.configs[destination.RepoId()] = &sidecar.StorageConfigState{Policy: bytes.Clone(policy), Names: append(slices.Clone(config.Names), names...)}
+	names = append(slices.Clone(config.Names), names...)
+	if policy == nil {
+		// the destination's as it stands
+		policy = config.Policy
+	}
+	self.configs[destination.RepoId()] = &sidecar.StorageConfigState{Policy: bytes.Clone(policy), Names: names}
 	return nil
 }
 

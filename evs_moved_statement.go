@@ -14,8 +14,15 @@
 //	         says
 //	whole    a whole move needs none: its pins lie in the log it carries (D-EVS-82)
 //
-// A legacy EvsMoved without a signed pin is still judged at the newest state, and so is one a reader is served whose pin
-// lies before what the reader retains.
+//	later    a signer that is no admin any more, and a pin that the reader no longer retains, as every one is to a device
+//	         that joined at a later base: then the log's merge entry of the source store judges, by the exact ref and head
+//	         that refs_proof leads to (evs_moved_refs.go; decision 1439). So a person's files outlive the device that
+//	         brought them, and that device can add nothing. Where the log has no entry for the source, only a signer that
+//	         is an admin still counts, since it could sign the same today
+//	again    a boundary that another repo admin signed again (evs_moved_again.go) counts while that admin stands, and past
+//	         retention only over what the entry names too, where the log has one
+//
+// A legacy EvsMoved without a signed pin is still judged at the newest state.
 //
 // The migrate route verifies the driver's boundary against the destination's staged head and migration.
 
@@ -67,6 +74,8 @@ type EvsMovedBoundary struct {
 	SourceGenesisSha256 []byte
 	// The destination authorization position signed by the driver. Nil in earlier boundaries.
 	Auth *bridge.AuthPin
+	// The way from this ref and head to the root over the repo's moved refs (EvsMovedRefs). Nil in earlier boundaries.
+	RefsProof *protocol.EvsMerkleProof
 	// The repo admin in the destination that signed it, who vouches for the history at or below it.
 	SignerId Id
 	// The Signed EvsMoved, byte for byte.
@@ -84,6 +93,7 @@ type EvsMovedArgs struct {
 	MigrationId         Id
 	SourceGenesisSha256 []byte
 	Auth                *bridge.AuthPin
+	RefsProof           *protocol.EvsMerkleProof
 }
 
 // The EvsMoved body of args.
@@ -105,6 +115,7 @@ func NewEvsMovedBody(args *EvsMovedArgs) ([]byte, error) {
 		MigrationId:         args.MigrationId.Bytes(),
 		SourceGenesisSha256: bytes.Clone(args.SourceGenesisSha256),
 		Auth:                args.Auth,
+		RefsProof:           args.RefsProof,
 	})
 }
 
@@ -157,6 +168,10 @@ type EvsMovedFiled struct {
 	Signed []byte
 	// Why the destination did not take it; nil when it did.
 	Refused error
+	// The versions the ref holds without their content with nothing to explain it, as the destination answered: what its
+	// source had lost before (evs_reseed_lost.go).
+	Lost      []*EvsReseedLost
+	LostCount uint64
 }
 
 // Whether every ref's EvsMoved was taken.
@@ -203,6 +218,11 @@ func (self *EvsRepo) FileMoved(ctx context.Context, args *EvsMovedFileArgs) ([]*
 		}
 		return a.RefId.Cmp(b.RefId)
 	})
+	byId := slices.SortedFunc(slices.Values(refs), func(a *EvsMirrorRef, b *EvsMirrorRef) int { return a.RefId.Cmp(b.RefId) })
+	moved := NewEvsMovedRefs(self.repoId)
+	for _, ref := range byId {
+		moved.Add(ref.RefId, ref.Version, ref.Chain)
+	}
 	filed := []*EvsMovedFiled{}
 	for _, ref := range refs {
 		if ref.Version == 0 {
@@ -212,7 +232,7 @@ func (self *EvsRepo) FileMoved(ctx context.Context, args *EvsMovedFileArgs) ([]*
 		if err := ctx.Err(); err != nil {
 			return filed, err
 		}
-		entry, err := self.signMovedRef(args, auth, ref)
+		entry, err := self.signMovedRef(args, auth, moved, ref)
 		if err != nil {
 			return filed, err
 		}
@@ -238,11 +258,15 @@ func (self *EvsRepo) movedFilingPin() (*bridge.AuthPin, error) {
 	return auth, nil
 }
 
-// Signs one ref's exact verified head for filing in the destination.
-func (self *EvsRepo) signMovedRef(args *EvsMovedFileArgs, auth *bridge.AuthPin, ref *EvsMirrorRef) (*EvsMovedFiled, error) {
+// Signs one ref's exact verified head, one of refs, for filing in the destination.
+func (self *EvsRepo) signMovedRef(args *EvsMovedFileArgs, auth *bridge.AuthPin, refs *EvsMovedRefs, ref *EvsMirrorRef) (*EvsMovedFiled, error) {
+	proof, ok := refs.Proof(ref.RefId)
+	if !ok {
+		return nil, fmt.Errorf("%w: ref %s isn't among the refs that move", ErrEvsStatementRefused, ref.RefId)
+	}
 	signed, err := SignEvsMoved(EvsMovedSign(self.client.args.Sign), &EvsMovedArgs{
 		RepoId: self.repoId, RefId: ref.RefId, Version: ref.Version, Chain: ref.Chain,
-		MigrationId: args.MigrationId, SourceGenesisSha256: args.SourceGenesisSha256, Auth: auth,
+		MigrationId: args.MigrationId, SourceGenesisSha256: args.SourceGenesisSha256, Auth: auth, RefsProof: proof,
 	})
 	if err != nil {
 		return nil, err
@@ -270,7 +294,7 @@ func (self *EvsRepo) fileMoved(ctx context.Context, entry *EvsMovedFiled) error 
 	if version := reply.GetVersion(); version != entry.Version {
 		return fmt.Errorf("%w: at %d, signed over %d", ErrEvsMovedHead, version, entry.Version)
 	}
-	return nil
+	return self.takeMovedLosses(ctx, entry, reply)
 }
 
 // Whether signedBytes carry the Signed EvsMoved type, which a read's reseed frame may carry in place of an EvsReseed.
@@ -307,7 +331,8 @@ func parseEvsMoved(signedBytes []byte) (*bridge.Signed, *EvsMovedBoundary, error
 	}
 	return signed, &EvsMovedBoundary{
 		RepoId: repoId, RefId: refId, Version: moved.GetVersion(), Chain: chain, MigrationId: migrationId,
-		SourceGenesisSha256: bytes.Clone(moved.GetSourceGenesisSha256()), Auth: auth, SignerId: signerId, Signed: bytes.Clone(signedBytes),
+		SourceGenesisSha256: bytes.Clone(moved.GetSourceGenesisSha256()), Auth: auth, RefsProof: moved.GetRefsProof(),
+		SignerId: signerId, Signed: bytes.Clone(signedBytes),
 	}, nil
 }
 
@@ -338,6 +363,9 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 	}
 	if boundary.Auth != nil {
 		at, err := state.At(boundary.Auth)
+		if errors.Is(err, ErrGkmAuthNotRetained) {
+			return verifyEvsMovedPastRetention(state, signed, boundary, err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: an EvsMoved's destination authorization: %w", ErrEvsStatementRefused, err)
 		}
@@ -356,6 +384,9 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 		if !admin {
 			return nil, fmt.Errorf("%w: an EvsMoved by a non-admin at its pin", ErrEvsStatementRefused)
 		}
+		if err := checkEvsMovedSignerNow(state, boundary, true); err != nil {
+			return nil, err
+		}
 		state = at
 	} else if !EvsRepoAdminIn(state, repoId, boundary.SignerId) || !EvsRepoAdminStands(state, repoId, boundary.SignerId) {
 		return nil, fmt.Errorf("%w: an EvsMoved by a non-admin", ErrEvsStatementRefused)
@@ -366,41 +397,68 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 	return boundary, nil
 }
 
-// The boundary of an EvsMoved that VerifyEvsMoved refused for its pin alone, which lies before what state retains. The
-// merge was judged at that pin when it filed the EvsMoved, and a reader keeps a boundary in memory alone, so after a
-// start past a new base the merged history would be refused as a fork for good. The signer vouches for it while it
-// administers the repo now, the question a retained pin is asked: that admin could sign one at a retained pin. One whose device is
-// revoked could not, though the repo's rows go on naming it, so another repo admin signs it again (evs_moved_again.go).
-func verifyEvsMovedPruned(state GkmAuthView, signedBytes []byte, refId Id) (*EvsMovedBoundary, error) {
-	signed, boundary, err := parseEvsMoved(signedBytes)
+// Whether a boundary whose signer had the right at its pin still counts. retained is whether state holds that pin's state.
+// A signer that is an admin of the repo still could sign the same today. For any other, which could sign under a date before
+// its removal, and past retention, the merge entry of the store that the boundary names judges by the exact content
+// (decision 1439). A boundary that needs an entry and has none is refused.
+func checkEvsMovedSignerNow(state GkmAuthView, boundary *EvsMovedBoundary, retained bool) error {
+	entry, given := hostedMergeEntryIn(state, [sha256.Size]byte(boundary.SourceGenesisSha256))
+	giverId := boundary.SignerId
+	if retained || !given || !entry.GivesOver(boundary.SignerId) {
+		admin, err := evsAdminStands(state, boundary.RepoId, boundary.SignerId)
+		switch {
+		case err != nil:
+			return fmt.Errorf("%w: the EvsMoved's destination policy: %w", ErrEvsNoConfig, err)
+		case admin && (retained || !given):
+			return nil
+		case !given:
+			return fmt.Errorf("%w: an EvsMoved by a signer that is no admin any more: %w", ErrEvsStatementRefused, errMergeEntryVouchesNot)
+		case admin:
+			// signed again (evs_moved_again.go): held to what the store's own device brought
+			giverId = entry.SidecarId
+		}
+	}
+	return checkEvsMovedByEntry(state, entry, boundary, giverId)
+}
+
+// Whether the log's merge entry names this very ref and head as what giverId's move brought (evs_moved_refs.go).
+func checkEvsMovedByEntry(state GkmAuthView, entry ConfigHostedMerge, boundary *EvsMovedBoundary, giverId Id) error {
+	brought, err := hostedMergeBrought(state, entry, boundary.RepoId, giverId, boundary.MigrationId)
+	if err != nil {
+		return fmt.Errorf("%w: an EvsMoved: %w", ErrEvsStatementRefused, err)
+	}
+	if !boundary.amongRefs(brought.RefsSha256) {
+		return fmt.Errorf("%w: an EvsMoved: %w: another ref or head", ErrEvsStatementRefused, errMergeEntryVouchesNot)
+	}
+	return nil
+}
+
+// Whether sidecarId administers repoId in state, standing there now.
+func evsAdminStands(state GkmAuthView, repoId Id, sidecarId Id) (bool, error) {
+	row := state.SidecarRow(sidecarId)
+	if row == nil || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 {
+		return false, nil
+	}
+	if view, ok := state.(evsMovedAdminView); ok {
+		return view.EvsAdminAtPin(repoId, sidecarId)
+	}
+	return EvsRepoAdminIn(state, repoId, sidecarId), nil
+}
+
+// An EvsMoved signed at a pin before what state retains (notRetained; the file header's later row). In each case its
+// signer is one that this log had admitted at that pin.
+func verifyEvsMovedPastRetention(state GkmAuthView, signed *bridge.Signed, boundary *EvsMovedBoundary, notRetained error) (*EvsMovedBoundary, error) {
+	if err := checkEvsMovedSignerNow(state, boundary, false); err != nil {
+		return nil, fmt.Errorf("%w: %w", err, notRetained)
+	}
+	identityKey, err := evsUnjudgedSignerKey(state, boundary.SignerId, boundary.Auth)
 	if err != nil {
 		return nil, err
 	}
-	if boundary.RefId != refId {
-		return nil, fmt.Errorf("%w: an EvsMoved of another ref", ErrEvsStatementRefused)
-	}
-	if !EvsRepoAdminStands(state, boundary.RepoId, boundary.SignerId) {
-		return nil, fmt.Errorf("%w: an EvsMoved pinned before what the reader retains, by one that is no repo admin now", ErrEvsStatementRefused)
-	}
-	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, state.IdentityKey(boundary.SignerId)); err != nil {
+	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, identityKey); err != nil {
 		return nil, fmt.Errorf("%w: an EvsMoved's signature: %w", ErrEvsStatementRefused, err)
 	}
 	return boundary, nil
-}
-
-// VerifyEvsMovedInRepo for the store that a whole move carries an earlier merge's EvsMoved into, unchanged and on the same
-// log: one pinned before what state retains is taken as a reader takes it (verifyEvsMovedPruned), while its signer
-// administers the repo now. Bases pass every pin in time, and nobody signs a boundary again whose signer stands.
-func VerifyEvsMovedCarried(state GkmAuthView, signedBytes []byte, repoId Id) (*EvsMovedBoundary, error) {
-	boundary, err := VerifyEvsMovedInRepo(state, signedBytes, repoId)
-	if !errors.Is(err, ErrGkmAuthNotRetained) {
-		return boundary, err
-	}
-	_, carried, err := parseEvsMoved(signedBytes)
-	if err != nil {
-		return nil, err
-	}
-	return verifyEvsMovedPruned(state, signedBytes, carried.RefId)
 }
 
 // Checks a served Signed EvsMoved against the reader's verified authorization log and keeps its boundary on the client,
@@ -412,9 +470,6 @@ func (self *EvsVerifier) AcceptMoved(signedBytes []byte, repoId Id, refId Id) (*
 		return nil, err
 	}
 	boundary, err := VerifyEvsMoved(state, signedBytes, repoId, refId)
-	if errors.Is(err, ErrGkmAuthNotRetained) {
-		boundary, err = verifyEvsMovedPruned(state, signedBytes, refId)
-	}
 	if err != nil {
 		return nil, err
 	}

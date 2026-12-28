@@ -23,8 +23,8 @@ import (
 	"slices"
 )
 
-// How many member devices are leaf-entitled in the config group and the team directory's: MLS's 1,000 leaves
-// (D-KEYS-2), a protocol constant every reader holds alike.
+// How many member devices are leaf-entitled in the config group and the team directory's (D-KEYS-2), a protocol
+// constant every reader holds alike.
 const configLeafEntitledCount = 1000
 
 // §7.9's leaves rank of this state: every live member device by (live_since, sidecar_id).
@@ -44,7 +44,7 @@ func (self *ConfigState) leafLive(sidecarId Id, acl *AclState) bool {
 	if memberId, _ := configRowMember(row); self.members[memberId] == nil {
 		return false
 	}
-	return acl == nil || !acl.Suspended(sidecarId)
+	return acl == nil || !acl.suspendNames(sidecarId)
 }
 
 // The rank, built once.

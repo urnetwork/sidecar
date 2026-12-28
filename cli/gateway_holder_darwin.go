@@ -1,7 +1,7 @@
 // The gateway port's holder on macOS (gateway_holder.go): lsof's listing of the listening socket, which names this
 // user's own processes; another user's shows nothing, and so names none.
 
-package main
+package cli
 
 import (
 	"bufio"

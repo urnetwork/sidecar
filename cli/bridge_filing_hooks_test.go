@@ -3,7 +3,7 @@
 // What the daemon's builder gives the bridge of a standing network, each part asked of the bridge it built: a part the
 // builder leaves out refuses nothing and logs nothing, and the bridge runs on without it.
 
-package main
+package cli
 
 import (
 	"context"
@@ -36,8 +36,9 @@ func testUrBuiltBridge(world *testUrFollowWorld, network *sidecartest.AdmissionN
 	return built
 }
 
-// The filer refuses a map on the port the bridge keeps for ur ssh, holds the ShareKeys a renewal signs with, and says
-// both changes a forward rechecks its rule at: the rules', and those of the details the rules wait for.
+// The filer refuses a map on the port the bridge keeps for ur ssh, and says both changes a forward rechecks its rule at:
+// the rules', and those of the details the rules wait for. The network's filer has the keys that a renewal of a share
+// signs with, which TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare holds as a whole.
 func TestBuiltBridgeFilerKnowsItsHost(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
 	network := world.networks[0]
@@ -52,8 +53,8 @@ func TestBuiltBridgeFilerKnowsItsHost(t *testing.T) {
 	if !errors.Is(err, sidecar.ErrBridgeFileRefused) || !strings.Contains(err.Error(), "is its daemon's own") {
 		t.Errorf("a map on the port ur ssh reaches: %v", err)
 	}
-	if _, err := built.config.Filer.(*sidecar.BridgeFiler).ShareSignerRenewer(nil); err != nil {
-		t.Errorf("the filer renews no share signer: %v", err)
+	if shares, err := running.BridgeShareFilerArgs(); err != nil || shares.Keys == nil {
+		t.Errorf("the network's filer renews no share signer: %v, %v", shares, err)
 	}
 
 	state, detail := built.config.rulesChanged()
@@ -117,20 +118,12 @@ func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
-	store, err := running.LocalStore().Directory(urBridgeShareKeysDirectory, urBridgeShareKeysClass)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shareKeys, err := sidecar.NewBridgeShareKeyLocalStore(store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyring, err := sidecar.NewBridgeShareKeyring(&sidecar.BridgeShareKeyringArgs{Store: shareKeys})
+	shareArgs, err := running.BridgeShareFilerArgs()
 	if err != nil {
 		t.Fatal(err)
 	}
 	shareId := network.Id("accepted share")
-	if _, err := keyring.Create(ctx, shareId); err != nil {
+	if _, err := shareArgs.Keys.Create(ctx, shareId); err != nil {
 		t.Fatal(err)
 	}
 

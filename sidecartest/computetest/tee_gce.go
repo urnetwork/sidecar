@@ -13,7 +13,7 @@
 //	             in its PCRs, as the VM's guest finds it
 //	policy       Roots, SnpProfile and TdxProfile: the two test roots a gcp line pins, and an image's profile, whose
 //	             firmware the endorsement gives in place of a measurement
-//	release      Release: SHA256SUMS under both test release keys (release_keys.go), ur-cloud-images.json and
+//	release      Release: SHA256SUMS under two test keys as cloud_release.go's, ur-cloud-images.json and
 //	             enclave-measurements.json, holding what the caller's profiles measure per machine type
 //	collateral   CollateralClient: a device's client with no cache, which reaches the fake's vendors and this host
 //	             through an egress of its own (FakeTeeEgress)
@@ -46,8 +46,9 @@ import (
 	"time"
 
 	sevtestkeys "github.com/google/go-sev-guest/testing/data"
-	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/urnetwork/connect/releasesig"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest/shieldedvtpm"
@@ -338,7 +339,7 @@ func (self *FakeGce) Vtpm(name string, image string) (*shieldedvtpm.Vtpm, error)
 }
 
 // One machine type a release lists its enclave image for.
-type FakeCloudReleaseMachine struct {
+type FakeGceReleaseMachine struct {
 	// sidecar.CloudReleaseCloudGcp or CloudReleaseCloudAws.
 	Cloud       string
 	MachineType string
@@ -348,35 +349,50 @@ type FakeCloudReleaseMachine struct {
 }
 
 // What Release signs.
-type FakeCloudReleaseArgs struct {
+type FakeGceReleaseArgs struct {
 	// The image's version, which B names.
 	Version  string
-	Machines []*FakeCloudReleaseMachine
-	// The pair both signatures are made with; nil is pair 1 of FakeReleaseSeed.
-	Pair *FakeReleasePair
+	Machines []*FakeGceReleaseMachine
 	// Leaves out enclave-measurements.json, as every release published so far does.
 	NoMeasurements bool
 }
 
 // A release's signed files and the keys a device checks them under.
-type FakeCloudRelease struct {
+type FakeGceRelease struct {
 	Files *sidecar.CloudReleaseFiles
-	Keys  *sidecar.CloudReleaseKeys
+	Keys  *releasesig.Keys
+
+	gce     *FakeGce
+	version string
 }
 
-// The source a cloud provider's settings name (sidecar.CloudEnclaveSettings.Release): this release under its own
-// version, and no other.
-func (self *FakeCloudRelease) Source(version string) sidecar.CloudReleaseSource {
-	return func(ctx context.Context, asked string) (*sidecar.CloudReleaseFiles, *sidecar.CloudReleaseKeys, error) {
-		if asked != version {
-			return nil, nil, fmt.Errorf("%w: no release %q", ErrFakeGceArgs, asked)
-		}
-		return self.Files, self.Keys, nil
+// Where a device reads this release (sidecar.CloudEnclaveProviderArgs.Release): its files under its own version and no
+// other, and Google's endorsements at the fake's host, through an egress of its own.
+func (self *FakeGceRelease) Source() (sidecar.CloudEnclaveReleaseSource, error) {
+	source, err := sidecar.NewCloudEnclaveReleaseSource(&sidecar.CloudEnclaveReleaseSourceArgs{
+		Egress: self.gce.tee.Egress(), RootCAs: self.gce.tee.RootCAs(), Settings: self.gce.AttestSettings(),
+	})
+	if err != nil {
+		return nil, err
 	}
+	return &fakeGceReleaseSource{CloudEnclaveReleaseSource: source, release: self}, nil
+}
+
+type fakeGceReleaseSource struct {
+	sidecar.CloudEnclaveReleaseSource
+	release *FakeGceRelease
+}
+
+// See sidecar.CloudEnclaveReleaseSource.
+func (self *fakeGceReleaseSource) ReleaseFiles(ctx context.Context, version string) (*sidecar.CloudReleaseFiles, error) {
+	if version != self.release.version {
+		return nil, fmt.Errorf("%w: no release %q", ErrFakeGceArgs, version)
+	}
+	return self.release.Files, nil
 }
 
 // The release args describe, signed.
-func (self *FakeGce) Release(args *FakeCloudReleaseArgs) (*FakeCloudRelease, error) {
+func (self *FakeGce) Release(args *FakeGceReleaseArgs) (*FakeGceRelease, error) {
 	if args == nil || args.Version == "" {
 		return nil, fmt.Errorf("%w: a release of no version", ErrFakeGceArgs)
 	}
@@ -422,27 +438,21 @@ func (self *FakeGce) Release(args *FakeCloudReleaseArgs) (*FakeCloudRelease, err
 	if err != nil {
 		return nil, err
 	}
-	release := &FakeCloudRelease{Files: &sidecar.CloudReleaseFiles{Manifest: manifest}}
-	// SHA256SUMS in its own order, by name
-	sums := []byte{}
+	var measured []byte
 	if !args.NoMeasurements {
-		if release.Files.Measurements, err = json.Marshal(measurements); err != nil {
-			return nil, err
-		}
-		sums = fmt.Appendf(sums, "%x  %s\n", sha256.Sum256(release.Files.Measurements), fakeCloudReleaseMeasurementsName)
-	}
-	release.Files.Sums = fmt.Appendf(sums, "%x  %s\n", sha256.Sum256(manifest), fakeCloudReleaseManifestName)
-	pair := args.Pair
-	if pair == nil {
-		if pair, err = NewFakeReleasePair("", 1); err != nil {
+		if measured, err = json.Marshal(measurements); err != nil {
 			return nil, err
 		}
 	}
-	if release.Files.SshSignature, release.Files.MldsaSignature, err = pair.Sign(release.Files.Sums); err != nil {
+	signer, err := newFakeCloudReleaseSigner(self.tee.seed + " gce")
+	if err != nil {
 		return nil, err
 	}
-	release.Keys = &sidecar.CloudReleaseKeys{Ssh: []ssh.PublicKey{pair.signer.PublicKey()}, Mldsa: pair.MldsaKey.PublicKey()}
-	return release, nil
+	files, err := signer.files(args.Version, manifest, measured, false)
+	if err != nil {
+		return nil, err
+	}
+	return &FakeGceRelease{Files: files, Keys: signer.keys(), gce: self, version: args.Version}, nil
 }
 
 // A copy of the fake's AttestSettings (FakeTeeEvidence.AttestSettings) that asks this host for Google's endorsements.

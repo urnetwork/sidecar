@@ -279,38 +279,6 @@ type storageRemoteStore struct {
 	announcing   bool
 	// what the holder last reported of the store, and its reading (storage_holder_status.go)
 	report storageHolderReport
-	// the store's format 2 as the holder's newest answer said it, nil before one (storage_format2.go)
-	heldFormat2 *StorageFormat2
-}
-
-// The store's format 2 as the holder's newest answer said it, known once one answered.
-func (self *storageRemoteStore) format2() (format2 StorageFormat2, known bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.heldFormat2 == nil {
-		return StorageFormat2{}, false
-	}
-	return *self.heldFormat2, true
-}
-
-// Takes what one of the holder's answers says of format 2, raising the storage event where it moved. An answer the
-// service refused before it judged this device says nothing.
-func (self *storageRemoteStore) noteFormat2(response *http.Response) {
-	values := response.Header.Values(StorageFormat2Header)
-	if len(values) == 0 && http.StatusBadRequest <= response.StatusCode {
-		return
-	}
-	format2 := parseStorageFormat2Header(values)
-	changed := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		before := self.heldFormat2
-		self.heldFormat2 = &format2
-		return before == nil && format2.On || before != nil && *before != format2
-	}()
-	if changed {
-		self.announce()
-	}
 }
 
 // A store dialing holder, through dial where a test gives one and else through sidecar's socket.
@@ -705,7 +673,6 @@ func (self *storageRemoteTransport) RoundTrip(request *http.Request) (*http.Resp
 			return nil, self.store.unanswered(request.Context(), err)
 		}
 		self.store.noteHeard()
-		self.store.noteFormat2(response)
 		return response, nil
 	}
 	response, err := self.transport.RoundTrip(request)
@@ -713,7 +680,6 @@ func (self *storageRemoteTransport) RoundTrip(request *http.Request) (*http.Resp
 		return nil, self.store.unanswered(request.Context(), err)
 	}
 	self.store.noteHeard()
-	self.store.noteFormat2(response)
 	if storageAnswerMayBeFull(request, response) {
 		self.store.askReport()
 	}

@@ -117,7 +117,7 @@ func dropTestState() *DropTableState {
 		entry := &DropTableEntry{
 			DropId: testId("drop-" + string(rune('a'+i))), RefId: testId("ref"), PushId: testId("push"), Version: uint64(10 + i),
 			Place: place, NotBeforeMs: int64(1000 + i), SeenMs: int64(2000 + i), State: dropState, FreedByteCount: uint64(i),
-			HeldByteCount: uint64(2 * i), PreviewId: testId("preview"),
+			HeldByteCount: uint64(2 * i), PreviewId: testId("preview"), CancelMayCome: i%2 == 0,
 		}
 		if dropState == DropStateExecuting {
 			entry.Phase = protocol.EvsDropPhase_EVS_DROP_MARK
@@ -153,6 +153,11 @@ func TestDropTableRoundTrip(t *testing.T) {
 	if !proto.Equal(decoded.Drops[3].Place, state.Drops[3].Place) || *decoded.Job != *state.Job || len(decoded.Drops) != 9 ||
 		*decoded.Voids[1] != *state.Voids[1] || *decoded.Previews[0] != *state.Previews[0] {
 		t.Fatal("a decoded table differs from the one encoded")
+	}
+	for i, entry := range decoded.Drops {
+		if entry.State != state.Drops[i].State || entry.CancelMayCome != state.Drops[i].CancelMayCome {
+			t.Errorf("drop %d decoded as %+v", i, entry)
+		}
 	}
 	if len(decoded.HeldJobs) != 2 || *decoded.HeldJobs[0] != *state.HeldJobs[0] || *decoded.HeldJobs[1] != *state.HeldJobs[1] {
 		t.Fatalf("the held jobs decoded as %d records", len(decoded.HeldJobs))
@@ -403,8 +408,8 @@ func TestDropSinkCancels(t *testing.T) {
 	}
 }
 
-// QD-179's rule 4: an entry absent with no void record means executed, so an append older than the eviction guard
-// adds nothing, while evacuation's append within 26 h does.
+// QD-179's rule 4: an entry absent with no void record means executed where a job's snap-0 names the drop, so an append
+// older than the eviction guard adds nothing, while evacuation's append within 26 h does.
 func TestDropSinkSkipsAnExecutedDropPastTheGuard(t *testing.T) {
 	world := newDropTestWorld(t)
 	commit := world.dropCommit("drop-1", 5, world.clock.Now())
@@ -417,6 +422,11 @@ func TestDropSinkSkipsAnExecutedDropPastTheGuard(t *testing.T) {
 	}
 	old := world.dropCommit("drop-2", 6, world.clock.Now())
 	world.clock.Advance(28 * time.Hour)
+	jobId := testId("drop-2's job")
+	covered := EncodeDropCoveredFile(world.repoId, jobId, []*DropCovered{{DropId: testId("drop-2"), RefId: world.refId, Version: 6}}, DropListedShape{})
+	if err := NewDropFiles(world.segmentCluster, world.repoId, jobId, DefaultDropSettings()).Put(world.paidCtx, DropFileSnap, 0, covered); err != nil {
+		t.Fatal(err)
+	}
 	if err := world.table.Append(world.paidCtx, old, world.clock.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}

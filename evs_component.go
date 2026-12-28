@@ -6,20 +6,22 @@
 // (D-CORE-3), and ends with it.
 //
 // Hints arrive through the generation's Subprotocol.Subscribe on the evs: family (§6.8): a notice carrying an
-// EvsHeadChanged goes to ReceiveHint, and a reset's notice to ReceiveResync, each through the generation's queue, and
-// the client's subscriptions read what they call for (evs_hint.go). Hints carry no authority either way: every read
-// verifies whatever it finds. A hint's work on the queue does no I/O: the mapper's tick it asks for runs on the
-// mapper's loop (runMapper), since a tick reads the head fresh and may build, upload and commit a map, which on the
-// queue would hold every later hint behind it until the bounded queue dropped them, each a commit no subscriber
-// heard of until a later hint or the hourly resync. Whichever call raises the pin first, the tick's read or the
-// subscriber's, the subscriptions raise the changes it passed (evs_subscribe.go's marks row).
+// EvsHeadChanged goes to ReceiveHint, and a reset's notice to receiveResync, each through the generation's queue, and
+// the client's subscriptions read what they call for (evs_hint.go). What every read relies on of a notice is taken as it
+// arrives, before the queue and before any other subscriber of the feed hears of it (subscribeFirst), since what that
+// one wakes may read the ref at once; a reconnect, a new generation and a holder's stream that opens are taken so too,
+// for the notices lost before them. Hints carry no authority either way: every read verifies whatever it finds. A
+// hint's work on the queue does no I/O: the mapper's tick it asks for runs on the mapper's loop (runMapper), since a
+// tick reads the head fresh and may build, upload and commit a map, which on the queue would hold every later hint
+// behind it until the bounded queue dropped them, each a commit no subscriber heard of until a later hint or the hourly
+// resync. Whichever call raises the pin first, the tick's read or the subscriber's, the subscriptions raise the changes
+// it passed (evs_subscribe.go's marks row).
 //
 // The repo's prefix write rules (EVS1-M6-04, EVS1-M6-05): each generation runs the prefix timer, which on a device
 // whose composition repairs passes the repair runner and the owed pin pushes every RepairPassInterval; the Sidecar
-// files a next rule set through `ur evs rules` (FilePrefixRules), reading the subjects it names against its verified
-// state and config head, and sends the filer's pin pushes once its log holds the set. All of it is dark at launch
-// (QD-1032): with the client's prefix settings off, the defaults, no timer runs and FilePrefixRules files nothing,
-// answering ErrAclPrefixRulesDeferred.
+// files a next rule set through `ur evs rules` and the apps' page (FilePrefixRules), reading the subjects it names against
+// its verified state and config head, and sends the filer's pin pushes once its log holds the set. A device that may file
+// for a repo also files its roles' people again when they changed (evs_prefix_roles.go).
 //
 // A store a device holds raises its own hints (§6.8's Local stores, §9.9's kind 2; STORAGE-814 T43): where the
 // transport the client reaches its store over carries a hints stream (StorageHintSource: the holder's evs/store, or
@@ -37,6 +39,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,6 +47,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -72,10 +76,9 @@ type evsComponentAttachment struct {
 
 // The component of client, which AddComponent or NewSidecar attaches. A client the composition did not enable the
 // repo's prefix write rules on is enabled here with the defaults (EVS1-M6-04; DESIGN-DETAILS 16.2.5): a ruled repo is
-// read through the judge on every composition that runs evs once the rules run, and the defaults keep them dark
-// (QD-1032). A judge a composition installed stays as it was, its settings and repairs with it.
+// read through the judge on every composition that runs evs. A judge a composition installed stays as it was, its settings and repairs with it.
 func NewEvsComponent(client *EvsClient) *EvsComponent {
-	if client.installedPrefixJudge() == nil {
+	if client.prefixJudge() == nil {
 		client.EnablePrefixRules(nil)
 	}
 	component := &EvsComponent{client: client}
@@ -109,11 +112,7 @@ func (self *EvsComponent) Client() *EvsClient {
 // the network's EVS client. Clients without the host binding keep their
 // explicit lookup registrations.
 func (self *EvsComponent) bindSidecar(running *Sidecar) error {
-	owner := func() *Sidecar {
-		self.client.stateLock.Lock()
-		defer self.client.stateLock.Unlock()
-		return self.client.effectLookupSidecar
-	}()
+	owner := self.client.lookupSidecar()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closed || self.removeEffectLookups != nil {
@@ -155,6 +154,42 @@ func (self *Sidecar) EvsClient() *EvsClient {
 	return nil
 }
 
+// Tells the client of repos that came to the hosted service, so that it asks there next.
+func init() {
+	sidecarHostedReposCame = func(sidecar *Sidecar) {
+		if client := sidecar.EvsClient(); client != nil {
+			client.renewLeases()
+		}
+	}
+}
+
+// Has the next round lease every subscription again where its repo's store holds none, and read each repo fresh. A lease
+// still owed is in no listing's comparison and is asked for at once too (evs_holder_hints.go's holderHintsOpened).
+func (self *EvsClient) renewLeases() {
+	self.notices.noteAll()
+	subscriber := self.subscriber
+	owed := func() bool {
+		subscriber.stateLock.Lock()
+		defer subscriber.stateLock.Unlock()
+		if len(subscriber.subscriptions) == 0 {
+			return false
+		}
+		now := self.clock.Now()
+		for _, state := range subscriber.subscriptions {
+			if state.leasedAt.IsZero() {
+				state.leaseDueAt = time.Time{}
+			}
+		}
+		if subscriber.resetResyncAt.IsZero() || now.Before(subscriber.resetResyncAt) {
+			subscriber.resetResyncAt = now
+		}
+		return true
+	}()
+	if owed {
+		subscriber.wakeRounds()
+	}
+}
+
 // Follows one generation: subscribes to its push feed's evs: family, whose hints its queue carries until env.Ctx
 // ends, and which first tells of each repo it saw move before this ran. A generation whose dispatcher has no push
 // client yet attaches without hints.
@@ -167,17 +202,25 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	}()
 	remove := func() {}
 	if env.Subprotocol != nil {
-		if unsubscribe, err := env.Subprotocol.subscribeCaughtUp(PushTopicEvsPrefix, func(notice PushNotice) {
+		receive := func(notice PushNotice) {
 			switch {
-			case notice.Kind == uint32(protocol.MessageType_EVS_HEAD_CHANGED) && 0 < len(notice.Hint):
+			case notice.Kind == uint32(protocol.MessageType_EVS_HEAD_CHANGED):
 				self.ReceiveHint(notice.Topic, notice.Version, notice.Hint)
 			case notice.Resync:
 				self.receiveResync(notice.Topic, notice.Version)
 			}
-		}); err == nil {
+		}
+		// told ahead of every other subscriber, and then of what the feed applied before this ran, whose own
+		// subscription ends at once
+		if unsubscribe, err := env.Subprotocol.subscribeFirst(PushTopicEvsPrefix, receive, self.client.notices.noteAll); err == nil {
 			remove = unsubscribe
+			if caughtUp, err := env.Subprotocol.subscribeCaughtUp(PushTopicEvsPrefix, receive); err == nil {
+				caughtUp()
+			}
 		}
 	}
+	// what came between the last generation's feed and this one's was heard by neither
+	self.client.notices.noteAll()
 	// the subscriptions' rounds, once for the network: a reconnect starts nothing again, and renews nothing
 	if err := self.client.StartSubscriptions(); err != nil {
 		self.client.log.Warningf("[evs]subscriptions did not start: %v", err)
@@ -185,10 +228,20 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	go self.runMapper(env.Ctx)
 	// the hints of a store a device holds, into this generation's push feed
 	go self.client.runHolderHints(env.Ctx, env.Subprotocol)
-	// the prefix rules' repairs and owed pin pushes, on a device whose composition repairs (DESIGN-DETAILS 16.2.8)
+	// the prefix rules' repairs, owed pin pushes and roles (DESIGN-DETAILS 16.2.8, 16.2.9)
 	go self.runPrefixRepair(env.Ctx)
 	// the write queue's delivery, where a store another device holds is reached (evs_queue_deliver.go)
 	go self.client.runQueue(env.Ctx)
+	// what the network's ERASEs name, out of this device's cache (evs_mirror_cache_erased.go)
+	go self.client.runCacheErasures(env.Ctx)
+	// the packing and pruning of the bundled git's stores (git_store_directory.go)
+	go self.client.runGitStores(env.Ctx)
+	// a cap the person chose while no component of this client was there to hear it, or that couldn't be read then
+	go func() {
+		if err := self.client.followCacheCap(); err != nil {
+			self.client.log.Warningf("[evs]the cache's cap: %v", err)
+		}
+	}()
 	// this device's file erasures cut off part way (evs_file_erase_journal.go)
 	go self.client.runFileErasures(env.Ctx)
 	// a Team's directory and team record, which its first Owner device files (team_repos.go)
@@ -247,9 +300,9 @@ func (self *EvsComponent) Close() {
 	self.client.Close()
 }
 
-// A reset's notice on evs:<repo_id>: handed to the running generation's queue without waiting, as a hint is, false
-// when there is none or the topic is not an evs repo's. One on evs: alone says that any repo may have moved, and every
-// subscribed one is read.
+// A reset's notice on evs:<repo_id>: counted at once (evs_hint.go's joined row), then handed to the running
+// generation's queue without waiting, as a hint is, false when there is none or the topic is not an evs repo's. One on
+// evs: alone says that any repo may have moved, and every subscribed one is read.
 func (self *EvsComponent) receiveResync(topic string, version uint64) bool {
 	if topic == PushTopicEvsPrefix {
 		self.client.NoteIncompleteReset()
@@ -263,8 +316,9 @@ func (self *EvsComponent) receiveResync(topic string, version uint64) bool {
 	if err != nil || repoId.String() != idText {
 		return false
 	}
+	self.client.notices.noteRepo(repoId)
 	return self.enqueueNotice(0, func() {
-		self.client.ReceiveResync(repoId, version)
+		self.client.subscriber.noteResync(repoId, version)
 	})
 }
 
@@ -295,9 +349,10 @@ func (self *EvsComponent) enqueueNotice(byteCount int, run func()) bool {
 	return taken
 }
 
-// A hint on evs:<repo_id>: topic, PushHint.version and its delta. Hands it to the running generation's queue without
-// waiting, false when there is none, the topic is not an evs repo's, or the queue is full, in which case it is dropped
-// and counted there, and every subscribed repo is read (enqueueNotice; §11.10's gap row).
+// A hint on evs:<repo_id>: topic, PushHint.version and its delta. Takes what reads rely on of it at once
+// (EvsClient.takeHint), then hands it to the running generation's queue without waiting, false when there is none, the
+// topic is not an evs repo's, or the queue is full, in which case it is dropped and counted there, and every subscribed
+// repo is read (enqueueNotice; §11.10's gap row).
 func (self *EvsComponent) ReceiveHint(topic string, version uint64, delta []byte) bool {
 	idText, found := strings.CutPrefix(topic, PushTopicEvsPrefix)
 	if !found {
@@ -307,9 +362,12 @@ func (self *EvsComponent) ReceiveHint(topic string, version uint64, delta []byte
 	if err != nil || repoId.String() != idText {
 		return false
 	}
+	refId, named := self.client.takeHint(repoId, delta)
 	deltaCopy := append([]byte{}, delta...)
 	return self.enqueueNotice(len(deltaCopy), func() {
-		self.client.ReceiveHint(repoId, version, deltaCopy)
+		if named {
+			self.client.followHint(repoId, version, refId)
+		}
 		self.askMapper(repoId, deltaCopy)
 	})
 }
@@ -364,23 +422,26 @@ func (self *MemberReplica) SetPresenceCheck(check SidecarPresenceCheck) {
 	self.presence = check
 }
 
-// A native lifecycle call files the signed act at the installed authority, then waits for the
-// following client to observe it before the EVS route or a subsequent create step consumes it.
+// Files this device's repo statements as the person's: an app's calls are made in its UI.
 func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {
-	args.FileStatement = func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
-		self.presenceLock.Lock()
-		check := self.presence
-		self.presenceLock.Unlock()
-		return self.running.fileConfirmedStatement(ctx, self.Config(), check, kind, body)
-	}
+	args.FileStatement = self.running.StatementPoster(&StatementPosterArgs{
+		Config: self.Config,
+		Origin: func(ctx context.Context) SidecarActOrigin { return SidecarActConfirmed },
+		Presence: func() SidecarPresenceCheck {
+			self.presenceLock.Lock()
+			defer self.presenceLock.Unlock()
+			return self.presence
+		},
+	})
 }
 
 // Files the statements of one act a person confirmed, as a daemon's command does for `ur mount add` and `ur evs
 // delete`: each signed at the installed authority and followed to before it answers. check is the presence prompt an
-// act takes where the verified policy asks for one. A daemon's EvsClient holds no poster of its own, so nothing its
-// components do unasked files a statement, but the RepoCreate of an agent's registration (fileAgentRepo), those of a
-// Team's directory and team record (fileTeamRepoCreate), those of the repos an island starts with (fileLeftRepo), and
-// this device's RepoAdmin of its member's mailbox (fileMailboxAdmin).
+// act takes where the verified policy asks for one. A daemon's EvsClient files each as whoever asked for it
+// (evs_statement_poster.go), so nothing its components do unasked files a statement, but that file's upkeep, the
+// RepoCreate of an agent's registration (fileAgentRepo), those of a Team's directory and team record
+// (fileTeamRepoCreate), those of the repos an island starts with (fileLeftRepo), and this device's RepoAdmin of its
+// member's mailbox (fileMailboxAdmin).
 func (self *Sidecar) ConfirmedStatements(check SidecarPresenceCheck) EvsFileStatementFunction {
 	return func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		return self.fileConfirmedStatement(ctx, self.followedConfigClient(), check, kind, body)
@@ -431,7 +492,7 @@ func (self *Sidecar) fileMovedAdmin(ctx context.Context, kind bridge.SignedType,
 // Files this device's own RepoAdmin{add} of a repo, in the act that mark marks as such a filing, and files it once. Who
 // asks judged by a state that may lag the log, and a generation may have ended while the post of one was on its way. So
 // one this device signed that has not landed yet is posted again first, the same bytes, since one that met the store's
-// holder away is posted by nothing else before the next start (sidecarPostGoesAgain): ErrSidecarActPending while it
+// holder away may wait long for its next post (retryPendingStatements): ErrSidecarActPending while it
 // still waits, and one past its not_after is over. Nothing is filed where the log's newest state holds this device's
 // row already, nor in a mailbox whose member took the row away since, which only an act of theirs puts back.
 func (self *Sidecar) fileOwnAdmin(ctx context.Context, mark func(act *sidecarAct), kind bridge.SignedType, body proto.Message) error {
@@ -563,7 +624,8 @@ func runStatementAct(ctx context.Context, client *ConfigClient, act *sidecarAct,
 
 // A native host can file the protected private marker when a repo is created, and keeps a write queue where its store
 // is another device's (evs_queue.go): its changes raise the quiet sync status, a revocation this device signed goes
-// ahead of it, and its count joins the storage status.
+// ahead of it, and its count joins the storage status. Its cache is held to the person's cap. A repo that evs deleted for
+// good leaves the log (evs_repo_ended.go).
 func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.fileAgentRepo = self.fileAgentRepo
 	args.runTeamRepos = self.runTeamRepos
@@ -577,13 +639,25 @@ func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	}
 	args.QueueFirst = self.postQueuedRevocations
 	args.RegisterStatus = self.RegisterStorageStatusSource
-	args.CacheCap = func() (int64, error) {
-		record, err := self.storageStateRecord()
-		if err != nil {
-			return 0, err
-		}
-		return record.cacheByteCount(self.storageSettings()), nil
+	args.CacheCap = self.storageCacheCap
+	args.Metered = self.meteredForMoves
+	args.RepoEnded = self.noteEndedRepo
+}
+
+// Has the evs component's client take the cache cap in force, evicting at once what a lower one has no room for. Found by
+// the component and not by EvsClient, which answers none while the clients change stores.
+func (self *Sidecar) applyStorageCache() error {
+	leg, ok := self.leg.(*sidecarConnectLeg)
+	if !ok {
+		return nil
 	}
+	var applyErr error
+	for _, component := range leg.componentList() {
+		if evs, ok := component.(*EvsComponent); ok {
+			applyErr = errors.Join(applyErr, evs.client.followCacheCap())
+		}
+	}
+	return applyErr
 }
 
 // What a prefix rule subject's text is read against: the verified state's members and rows, and the names the
@@ -630,45 +704,16 @@ type EvsPrefixRulesFiling struct {
 	Refs []*EvsPrefixRef
 }
 
-// Files the repo's next prefix rule set as the person confirmed it (origin; never MCP or a hook) through
-// AclPrefixRulesFiler, sealed under client's current repo key and built from the sets client holds, then sends the
+// Files the repo's next prefix rule set as the person confirmed it (origin; never MCP or a hook), then sends the
 // filer's pin push to each shared ref of the repo once this device's log holds the set (EvsClient.PinPushRules). A
 // pin push that fails stays owed in the journal, and the filing stands: its error is the ref's, not the filing's.
-// While client's prefix rules are dark, the launch default, nothing is filed: ErrAclPrefixRulesDeferred (QD-1032).
-func (self *Sidecar) FilePrefixRules(ctx context.Context, client *EvsClient, request *AclPrefixRulesRequest, origin SidecarActOrigin) (*EvsPrefixRulesFiling, error) {
-	if !client.PrefixRulesEnabled() {
-		return nil, ErrAclPrefixRulesDeferred
-	}
-	follower := self.ConfigFollower()
-	if follower == nil || follower.Client() == nil {
-		return nil, ErrSidecarActNoAuthority
-	}
-	judge := client.prefixJudge()
-	if judge == nil {
-		return nil, &EvsPrefixRuleError{Detail: EvsPrefixDetailPending}
-	}
-	config := follower.Client()
-	firstSet := false
-	if state := config.State(); state != nil {
-		if repo := state.Repo(request.RepoId); repo != nil {
-			firstSet = len(repo.GetPrefixRules()) == 0
-		}
-	}
-	filer := NewAclPrefixRulesFiler(&AclPrefixRulesFilerArgs{
-		Sidecar: self,
-		Config:  config,
-		RepoKey: client.args.Gkm.CurrentRepoKey,
-		Sets: func(ctx context.Context, state *ConfigState, repoId Id) ([]*AclPrefixRuleSet, error) {
-			return judge.setsOf(ctx, repoId, state)
-		},
-		Settings: judge.settings,
-	})
-	filed, err := filer.File(ctx, request, origin, nil)
+// check is the person's key where the log asks for it, nil for a caller that has none.
+func (self *Sidecar) FilePrefixRules(ctx context.Context, client *EvsClient, request *AclPrefixRulesRequest, origin SidecarActOrigin, check SidecarPresenceCheck) (*EvsPrefixRulesFiling, error) {
+	filing, err := self.filePrefixRules(ctx, client, request, origin, check)
 	if err != nil {
 		return nil, err
 	}
-	filing := &EvsPrefixRulesFiling{Filed: filed, FirstSet: firstSet}
-	refs, err := client.PinPushRules(ctx, request.RepoId, filed.Pin.GetVersion())
+	refs, err := client.PinPushRules(ctx, request.RepoId, filing.Filed.Pin.GetVersion())
 	if err != nil {
 		self.log.Warningf("[evs]the pin pushes after a prefix rule set on repo %s: %v", request.RepoId, err)
 	}
@@ -677,14 +722,14 @@ func (self *Sidecar) FilePrefixRules(ctx context.Context, client *EvsClient, req
 }
 
 // The prefix rules' loop until ctx ends (DESIGN-DETAILS 16.2.8, 16.2.9): every RepairPassInterval, on a device whose
-// composition repairs, one pass of the repair runner over each repo whose mirror journalled an ignored event, and the
-// pin pushes the journal owes. What a pass leaves waits for the next. None runs while the client's rules are dark
-// (QD-1032), since prefixJudge answers no judge. No pass starts once ctx has ended, the interval's end taken as it
+// composition repairs, one pass of the repair runner over each repo with a journalled ignored event, then on every device
+// the pin pushes that it owes and the rules of roles whose people changed (evs_prefix_roles.go). What a pass leaves waits
+// for the next. No pass starts once ctx has ended, the interval's end taken as it
 // ended included, since a pass removes from the sealed journal what it settles with no read, whatever its reads meet,
 // and an ended ctx asks the clock for nothing.
 func (self *EvsComponent) runPrefixRepair(ctx context.Context) {
 	judge := self.client.prefixJudge()
-	if judge == nil || !judge.args.Repair || judge.settings.RepairPassInterval <= 0 {
+	if judge == nil || judge.settings.RepairPassInterval <= 0 {
 		return
 	}
 	for ctx.Err() == nil {
@@ -697,5 +742,38 @@ func (self *EvsComponent) runPrefixRepair(ctx context.Context) {
 			return
 		}
 		self.client.passPrefixRepair(ctx)
+		if running := self.client.lookupSidecar(); running != nil {
+			running.passPrefixRoles(ctx, self.client)
+		}
 	}
+}
+
+// One erasure that isn't done, in its repo.
+type SidecarStandingErasure struct {
+	RepoId  Id
+	Erasure *SidecarErasure
+}
+
+// The erasures of the network's repos that this process ran or tried and that aren't done, as their last try left them,
+// by repo and erasure id: none after a restart until the first try.
+func (self *Sidecar) StandingErasures() []*SidecarStandingErasure {
+	client := self.EvsClient()
+	if client == nil {
+		return nil
+	}
+	standing := []*SidecarStandingErasure{}
+	func() {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		for repoId, erasures := range client.standingErasures {
+			for _, erasure := range erasures {
+				copied := *erasure
+				standing = append(standing, &SidecarStandingErasure{RepoId: repoId, Erasure: &copied})
+			}
+		}
+	}()
+	slices.SortFunc(standing, func(a *SidecarStandingErasure, b *SidecarStandingErasure) int {
+		return cmp.Or(bytes.Compare(a.RepoId[:], b.RepoId[:]), bytes.Compare(a.Erasure.ErasureId[:], b.Erasure.ErasureId[:]))
+	})
+	return standing
 }

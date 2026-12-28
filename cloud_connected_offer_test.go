@@ -76,6 +76,7 @@ func TestCloudConnectedCatalog(t *testing.T) {
 	world := newTestCloudWizardWorld(t)
 	adapter := &testConnectedCatalog{testCloudAdapter: world.adapter}
 	world.rebuild(t, adapter)
+	world.releaseEnclaves()
 	wizard := world.wizard
 	now := wizard.args.Now()
 	ask := CloudPlanArgs{Cloud: CloudGcp, Kind: CloudKindAgentsEnclave, Shape: "cpu-2", Region: "us-central1", DataDiskGiB: 10}

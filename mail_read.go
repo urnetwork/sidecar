@@ -30,6 +30,7 @@ import (
 	"io"
 	"mime"
 	"net/textproto"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -45,6 +46,14 @@ const (
 	// A same-network deposit whose signer may send as its From (D-MAIL-8).
 	MailTrustMember MailTrust = "member"
 )
+
+// The trust a mail receiver gave: one this device does not know is outside mail's.
+func (self MailTrust) received() MailTrust {
+	if self == MailTrustMember {
+		return MailTrustMember
+	}
+	return MailTrustUntrusted
+}
 
 // The header fields Read returns, in this order, each as often as the message carries it.
 var mailReadHeaderNames = []string{
@@ -230,32 +239,34 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 		}
 		return remote.readMessage(ctx, args)
 	}
-	view, err := self.readView()
+	viewEntry, err := self.readEntry(ctx, args)
 	if err != nil {
 		return nil, err
 	}
-	binding, parts, err := self.bound()
+	message, err := self.readMessage(ctx, viewEntry.RepoId, args, nil)
+	if err != nil {
+		return nil, err
+	}
+	return self.readResult(args, viewEntry, message)
+}
+
+// The message's entry as the mailbox has it now, the repo's erasures read afresh, or as it waits in a read-only one
+// (mail_grace_list.go). What is kept of a message the mailbox no longer holds is let go.
+func (self *MailClient) readEntry(ctx context.Context, args *MailReadArgs) (*MailViewEntry, error) {
+	view, err := self.readView()
 	if err != nil {
 		return nil, err
 	}
 	viewEntry, err := view.Entry(ctx, args.Month, args.Id)
 	if errors.Is(err, ErrMailViewEntryAbsent) {
-		waiting, waitingErr := self.readWaitingMessage(ctx, binding, args)
-		if errors.Is(waitingErr, ErrMailViewEntryAbsent) {
-			// the month's own word, which says whether all of it was read
-			return nil, err
+		waiting, waitingErr := self.waitingEntry(ctx, args)
+		if !errors.Is(waitingErr, ErrMailViewEntryAbsent) {
+			return waiting, waitingErr
 		}
-		return waiting, waitingErr
+		// err is the month's own word, which says whether all of it was read
+		self.messageReads().forget(args.Month, args.Id)
 	}
-	if err != nil {
-		return nil, err
-	}
-	content, _, err := mailShownStore(parts.store(viewEntry.RepoId)).ReadBlob(ctx, MailMessagePath(args.Month, args.Id), int64(self.settings.ReadMaxByteCount))
-	if err != nil {
-		return nil, err
-	}
-	defer content.Close()
-	return self.readResult(binding, viewEntry, args, func() io.ReadCloser { return content.Reader() })
+	return viewEntry, err
 }
 
 // The repo one message stands in now, as List and Read would find it, for what asks only whether it still stands: nothing
@@ -273,16 +284,12 @@ func (self *MailClient) messageRepo(ctx context.Context, month MailYearMonth, id
 	if err != nil {
 		return Id{}, err
 	}
-	binding, _, err := self.bound()
-	if err != nil {
-		return Id{}, err
-	}
 	repoId, err := view.entryRepo(ctx, month, id, seenIn)
 	if !errors.Is(err, ErrMailViewEntryAbsent) {
 		return repoId, err
 	}
 	// one that waits in a read-only mailbox is in no month before it is filed
-	waiting, waitingErr := self.readWaitingMessage(ctx, binding, &MailReadArgs{Month: month, Id: id})
+	waiting, waitingErr := self.waitingEntry(ctx, &MailReadArgs{Month: month, Id: id})
 	switch {
 	case waitingErr == nil:
 		return waiting.RepoId, nil
@@ -292,21 +299,80 @@ func (self *MailClient) messageRepo(ctx context.Context, month MailYearMonth, id
 	return Id{}, waitingErr
 }
 
-// The message viewEntry shows, of its m/ file's content, which open answers a new reader of each time.
-func (self *MailClient) readResult(binding *MailBinding, viewEntry *MailViewEntry, args *MailReadArgs, open func() io.ReadCloser) (*MailReadResult, error) {
-	parseSettings := self.settings.Ingest.Parse
-	if parseSettings == nil {
-		parseSettings = DefaultMailParseSettings()
+// The messages kept for agents' reads.
+func (self *MailClient) messageReads() *mailKeptReads {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.keptReads
+}
+
+// What the message's content gives a read: read once, into a blob, and parsed from there. more, nil for none, reads it
+// too, from its start, and adds to what is read.
+func (self *MailClient) readMessage(ctx context.Context, repoId Id, args *MailReadArgs, more func(message *mailParseSource, read *mailMessageRead)) (*mailMessageRead, error) {
+	_, parts, err := self.bound()
+	if err != nil {
+		return nil, err
 	}
+	content, _, err := mailShownStore(parts.store(repoId)).ReadBlob(ctx, MailMessagePath(args.Month, args.Id), int64(self.settings.ReadMaxByteCount))
+	if errors.Is(err, ErrEvsPathAbsent) {
+		// one that waits in a read-only mailbox has no file yet, and is read from its deposit
+		var read *mailMessageRead
+		waitingErr := self.readWaiting(ctx, args, func(_ *MailWaiting, content BlobSource) (err error) {
+			read, err = self.readContent(func() io.ReadCloser { return NewBlobReader(content) }, more)
+			return err
+		})
+		if errors.Is(waitingErr, ErrMailViewEntryAbsent) {
+			return nil, err
+		}
+		return read, waitingErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer content.Close()
+	return self.readContent(func() io.ReadCloser { return content.Reader() }, more)
+}
+
+// readMessage of an m/ file's content, which open answers a new reader of each time.
+func (self *MailClient) readContent(open func() io.ReadCloser, more func(message *mailParseSource, read *mailMessageRead)) (read *mailMessageRead, err error) {
+	parseSettings := self.parseSettings()
+	read = &mailMessageRead{}
 	parseReader := open()
-	parsed, err := MailParseMessage(parseReader, parseSettings)
+	read.parsed, err = MailParseMessage(parseReader, parseSettings)
 	parseReader.Close()
 	if err != nil {
 		return nil, err
 	}
 	headerReader := open()
-	headers, listMail, err := mailReadHeaders(headerReader, parseSettings.HeaderMaxByteCount, self.settings.ReadHeaderMaxCount, self.settings.ReadHeaderValueMaxByteCount)
+	read.headers, read.listMail, err = mailReadHeaders(headerReader, parseSettings.HeaderMaxByteCount, self.settings.ReadHeaderMaxCount, self.settings.ReadHeaderValueMaxByteCount)
 	headerReader.Close()
+	if err != nil {
+		return nil, err
+	}
+	if more != nil {
+		moreReader := open()
+		source := &mailParseSource{reader: moreReader}
+		more(source, read)
+		moreReader.Close()
+		if source.err != nil {
+			return nil, source.err
+		}
+	}
+	return read, nil
+}
+
+// The parse's bounds.
+func (self *MailClient) parseSettings() *MailParseSettings {
+	if self.settings.Ingest == nil || self.settings.Ingest.Parse == nil {
+		return DefaultMailParseSettings()
+	}
+	return self.settings.Ingest.Parse
+}
+
+// A read of the message viewEntry names, of what its content gave: the caller's own to change, but for the header
+// fields, which a caller replaces.
+func (self *MailClient) readResult(args *MailReadArgs, viewEntry *MailViewEntry, message *mailMessageRead) (*MailReadResult, error) {
+	binding, _, err := self.bound()
 	if err != nil {
 		return nil, err
 	}
@@ -317,16 +383,16 @@ func (self *MailClient) readResult(binding *MailBinding, viewEntry *MailViewEntr
 		Flags:           viewEntry.Flags,
 		Spam:            viewEntry.Spam,
 		Waiting:         viewEntry.Waiting,
-		Text:            parsed.Text,
-		Headers:         headers,
-		listMail:        listMail,
-		AttachmentCount: parsed.AttachmentCount,
+		Text:            message.parsed.Text,
+		Headers:         slices.Clone(message.headers),
+		listMail:        message.listMail,
+		AttachmentCount: message.parsed.AttachmentCount,
 		Trust:           MailTrustMember,
 	}
 	if MailEntryUntrusted(entry) {
 		result.Trust = MailTrustUntrusted
 	}
-	for index, attachment := range parsed.Attachments {
+	for index, attachment := range message.parsed.Attachments {
 		result.Attachments = append(result.Attachments, &MailReadAttachment{
 			Index:     index,
 			Name:      attachment.GetName(),

@@ -237,39 +237,12 @@ func TestInferPickerAgentModelList(t *testing.T) {
 	t.Fatal("the router's worker was not listed")
 }
 
-// Hosts offering the same model get separate rows, even if their display names match.
-func TestInferPickerWholeTaskMachines(t *testing.T) {
-	const model = "google-gemini-high"
-	entry := &InferModelsEntry{Name: model, Provider: "google", Kind: "plan", Signed: true}
-	first, second := NewId().String(), NewId().String()
-	view := &InferPicker{Task: PickerFiles}
-	view.addWholeTask(entry, first, "Desktop", false)
-	if len(view.Rows) != 0 {
-		t.Fatal("a managed session appeared as an ordinary model")
-	}
-	for _, machine := range []string{first, second, first} {
-		view.addWholeTask(entry, machine, "Desktop", true)
-	}
-	if len(view.Rows) != 2 || view.Entry(model) != nil {
-		t.Fatalf("unexpected managed choices %+v", view.Rows)
-	}
-	for _, machine := range []string{first, second} {
-		id := model + "@" + machine
-		row := view.Entry(id)
-		if row == nil || row.Worker.Name != model || row.Name != model+" on Desktop" || !row.WholeTask ||
-			row.Disabled == "" || row.Mentor != nil || row.Tag.Display != "" || row.Tag.Combination != id {
-			t.Fatalf("invalid whole-task row %+v", row)
-		}
-	}
-}
-
 // A matching name alone cannot make a host offer a benchmarked model or a mentor.
 func TestInferPickerWholeTaskAndAttachedNames(t *testing.T) {
 	const worker = "chutes-qwen3.8-27b-tee-high"
 	const offer = "google-gemini-high"
 	table := testPickerTable(t, worker, offer)
 	for _, candidate := range []*InferModelsEntry{
-		{Name: offer, Provider: "google", Kind: "plan", Signed: true},
 		{Name: offer, Provider: "attached", Kind: "harness", Signed: true},
 		{Name: offer, Provider: "unverified", Kind: InferCatalogKindDirect},
 	} {
@@ -284,15 +257,6 @@ func TestInferPickerWholeTaskAndAttachedNames(t *testing.T) {
 		row := view.Entry(offer)
 		if len(view.Rows) != 2 || row == nil || row.Tag.Display != "" || row.Tag.Recommended || row.SuggestedMentor != nil {
 			t.Fatalf("unexpected offers for %s: %+v", candidate.Provider, row)
-		}
-		if candidate.Provider == "google" {
-			if !row.WholeTask || row.Disabled == "" || row.Group != "Your plans" || row.Price != "On your Google AI plan" {
-				t.Fatalf("missing managed-plan explanation %+v", row)
-			}
-			listing.Picker = view
-			if _, err := inferTaskSpec(&HarnessAgentSpec{Task: "files"}, &InferModelsSettings{Picks: map[string]string{"files": offer}}, listing); !errors.Is(err, ErrInferPickRequired) {
-				t.Fatalf("accepted a managed session for ordinary inference: %v", err)
-			}
 		}
 	}
 }
@@ -632,7 +596,7 @@ func TestInferPickerRefusals(t *testing.T) {
 		"local-gemma-4-26b-a4b-off":     "Needs 48 GiB of memory; this phone has 8",
 		"engy-glm-5.2-high":             "Your team doesn't allow engy",
 		"chatgpt-gpt-6-luna-high":       "Your team allows models in a TEE or on your device",
-		"chatgpt-gpt-6.2-sol-high":      "TEE only is on",
+		"chatgpt-gpt-6.2-sol-high":      "Not private is off",
 		"grok-grok-4.7-high":            "Your team doesn't allow Grok",
 		"chutes-qwen3.8-27b-tee-high":   "no glob of allow matches it",
 	} {

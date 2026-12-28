@@ -67,6 +67,14 @@ type testComputeFencePlacement struct {
 var testComputeFencePlacements = map[string]testComputeFencePlacement{
 	// §5.8, ATTEST-M11-01
 	"AttestationResult": {path: "protocol/attest.proto"},
+	// §57.9, an agents' enclave's ask about git on an outside host
+	"GitHostRequest":  {path: "protocol/git_host.proto"},
+	"GitHostRead":     {path: "protocol/git_host.proto"},
+	"GitHostSign":     {path: "protocol/git_host.proto"},
+	"GitHostAllow":    {path: "protocol/git_host.proto"},
+	"GitHostApproval": {path: "protocol/git_host.proto"},
+	"GitHostResult":   {path: "protocol/git_host.proto"},
+	"GitHostSetUp":    {path: "protocol/git_host.proto"},
 	// §6.6's header, INFER's (C-36)
 	"ComputeInferHeader": {path: "protocol/infer.proto"},
 	// §6.6.1, the catalog and its published tiers (QD-2125).
@@ -80,6 +88,7 @@ var testComputeFencePlacements = map[string]testComputeFencePlacement{
 	"ComputeSearchAuthorizeRequest": {path: "protocol/websearch.proto"},
 	"SearchPayee":                   {path: "protocol/websearch.proto"},
 	"SearchOutcomes":                {path: "protocol/websearch.proto"},
+	"SearchEngineOutcomes":          {path: "protocol/websearch.proto"},
 	"ComputeSearchAuthorization":    {path: "protocol/websearch.proto"},
 	// §24.4's session entries and ModelCallBody's context, CTXH-M11-01's (C-26)
 	"SessionEntryBody": {path: "protocol/record.proto"},
@@ -1420,13 +1429,13 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 			},
 		},
 		{
-			name: "fenced LeafWrap moved out of gkm.proto",
-			want: "LeafWrap is in protocol/evs.proto, and its fence puts it in protocol/gkm.proto",
+			name: "fenced KeyDelivery moved out of gkm.proto",
+			want: "KeyDelivery is in protocol/evs.proto, and its fence puts it in protocol/gkm.proto",
 			mutate: func(fileProtos testFileProtos) {
 				gkmFile, evsFile := fileProtos[gkm], fileProtos[evs]
-				evsFile.MessageType = append(evsFile.MessageType, testPlantedMessage(t, fileProtos, gkm, "LeafWrap"))
+				evsFile.MessageType = append(evsFile.MessageType, testPlantedMessage(t, fileProtos, gkm, "KeyDelivery"))
 				gkmFile.MessageType = slices.DeleteFunc(gkmFile.MessageType, func(message *descriptorpb.DescriptorProto) bool {
-					return message.GetName() == "LeafWrap"
+					return message.GetName() == "KeyDelivery"
 				})
 				gkmFile.Dependency = append(gkmFile.Dependency, evs)
 			},
@@ -1529,6 +1538,8 @@ func TestWrittenFieldListsMatchTheirMessages(t *testing.T) {
 		name   string
 		list   string
 		fields []string
+		// the fields' numbers where they don't count from 1 without a gap
+		numbers []protoreflect.FieldNumber
 	}{
 		{
 			name:   "ReaderKey",
@@ -1537,8 +1548,10 @@ func TestWrittenFieldListsMatchTheirMessages(t *testing.T) {
 		},
 		{
 			name:   "GkmHint",
-			list:   "GkmHint{group_id, epoch, kind, recipient}",
-			fields: []string{"group_id", "epoch", "kind", "recipient"},
+			list:   "GkmHint{group_id, kind, recipient}",
+			fields: []string{"group_id", "kind", "recipient"},
+			// 2 was an MLS group's epoch (owner decision 1598)
+			numbers: []protoreflect.FieldNumber{1, 3, 4},
 		},
 		{
 			name:   "EvsHeadChanged",
@@ -1556,8 +1569,12 @@ func TestWrittenFieldListsMatchTheirMessages(t *testing.T) {
 			continue
 		}
 		for i, want := range c.fields {
-			if field := fields.ByNumber(protoreflect.FieldNumber(i + 1)); field == nil || string(field.Name()) != want {
-				t.Errorf("%s's field %d should be %s, the order the design writes", c.name, i+1, want)
+			number := protoreflect.FieldNumber(i + 1)
+			if c.numbers != nil {
+				number = c.numbers[i]
+			}
+			if field := fields.ByNumber(number); field == nil || string(field.Name()) != want {
+				t.Errorf("%s's field %d should be %s, the order the design writes", c.name, number, want)
 			}
 		}
 	}

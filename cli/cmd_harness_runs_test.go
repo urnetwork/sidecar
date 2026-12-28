@@ -2,7 +2,7 @@
 // history's totals and the caps' warning with the largest runs; --size asks largest first and --agent one agent; the
 // one tap and the switch ask on the terminal and call the daemon confirmed, nothing before a yes.
 
-package main
+package cli
 
 import (
 	"context"
@@ -179,7 +179,7 @@ func TestUrHarnessRunsSearchRefusesHookAndHarnessBeforeReading(t *testing.T) {
 
 // A confirmed native app call reaches the selected member's Sidecar and searches a held run.
 func TestUrHarnessRunsSearchReadsSelectedMemberVault(t *testing.T) {
-	world, running, _, record, vault, _ := hostedRecordNote(t, false)
+	world, running, _, record, vault, _ := hostedRecordNote(t)
 	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	runs, err := running.Runs()
 	if err != nil {

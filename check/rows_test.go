@@ -157,6 +157,31 @@ var failsOnRows = []failsOnRow{
 		},
 	},
 	{
+		row: "layering", item: "goapp beyond std and golang.org/x/mod (DESIGN-COMPUTE §58.3)",
+		rule:         (*repository).goAppImportFindings,
+		plantedTests: []string{"TestLayeringFailsOnGoappImportingTheRoot"},
+	},
+	{
+		row: "layering", item: "protocol/wire beyond std, or ur beyond std and protocol/wire (DESIGN-COMPUTE §58.5)",
+		rule:         (*repository).goAppWireImportFindings,
+		plantedTests: []string{"TestLayeringFailsOnWhatEveryGoAppWouldCarry"},
+	},
+	{
+		row: "layering", item: "fill beyond std and x/net's idna and publicsuffix (§15.8)",
+		rule:         (*repository).fillImportFindings,
+		plantedTests: []string{"TestLayeringFailsOnWhatTheAutoFillExtensionWouldCarry"},
+	},
+	{
+		row: "layering", item: "a network extension's or a Worker's leg linking what builds Go apps (DESIGN-COMPUTE §58.3; D-WASM-8)",
+		rule:         (*repository).goAppLegFindings,
+		plantedTests: []string{"TestLayeringFailsOnTheExtensionLinkingGoapp", "TestLayeringFailsOnThePageWorkerLinkingGoapp"},
+	},
+	{
+		row: "layering", item: "a phone's, a page's or a network extension's leg linking the desktops' engine for Go apps (DESIGN-COMPUTE §58.2; D-WASM-2, D-WASM-8)",
+		rule:         (*repository).goAppEngineLegFindings,
+		plantedTests: []string{"TestLayeringFailsOnAPhoneLinkingTheGoAppEngine"},
+	},
+	{
 		row: "layering", item: "a parent importing its child (R-REPO-5)",
 		rule:         (*repository).parentImportFindings,
 		plantedTests: []string{"TestLayeringFailsOnAParentImportingItsChild"},
@@ -239,10 +264,11 @@ var failsOnRows = []failsOnRow{
 		},
 	},
 	{
-		row: "legs", item: "from M13a, the sidecar_page js leg linking a server engine's host (host_*.go) or anything else that cannot run in a page, but for the storage service's, which it compiles as the apps' js leg does, and its closure without the full connect client (§18.10; owner decisions 794, 816)",
-		rule: (*repository).pageLegHostFindings,
+		row: "legs", item: "the sidecar_page js leg without a file of the storage service or of the engines' host (storage_*.go, host_*.go) that the apps' js leg compiles, with a server engine's host (host_*.go) that leg does not compile, its root linking a server engine, and its closure without the full connect client (§18.8, §18.10; owner decisions 794 and 816)",
+		rule: (*repository).pageLegStoreFindings,
 		plantedTests: []string{
-			"TestLegsFailsOnAStorageServiceUnlikeTheAppsOnThePageLeg", "TestLegsFailsOnAnEngineOnThePageLeg", "TestLegsFailsOnAPageLegWithoutConnect",
+			"TestLegsFailsOnAStoreFileOffThePageLeg", "TestLegsFailsOnAStorageServiceUnlikeTheAppsOnThePageLeg",
+			"TestLegsFailsOnAnEngineOnThePageLeg", "TestLegsFailsOnAPageLegWithoutConnect",
 		},
 	},
 	{
@@ -342,10 +368,10 @@ var failsOnRows = []failsOnRow{
 		plantedTests: []string{"TestHygieneFailsOnAGoWorkFile"},
 	},
 	{
-		row: "hygiene", item: "a package beside cli's or mlsinterop's own, or a file naming one, which the release's rewrite would break (§4.9)",
+		row: "hygiene", item: "a package beside mlsinterop's own, or a file naming mlsinterop or cli so that the release's rewrite would break it (§4.9)",
 		rule: (*repository).untaggedSubpackageFindings,
 		plantedTests: []string{
-			"TestHygieneFailsOnASubpackageOfCli", "TestHygieneFailsOnASubpackageOfMlsinterop",
+			"TestHygieneAllowsASubpackageOfCli", "TestHygieneFailsOnASubpackageOfMlsinterop", "TestHygieneAllowsACommandBesideMlsinterop",
 			"TestHygieneFailsOnAnExternalTestImportingMlsinterop", "TestHygieneFailsOnAQuotedPathOfCliOutsideAnImport",
 			"TestHygieneFailsOnAnEscapedQuotedPathOfCli",
 		},
@@ -613,9 +639,9 @@ var failsOnRows = []failsOnRow{
 		plantedTests: []string{"TestSizeFailsOnSidecarHttpOverItsGoal", "TestSizeFailsOnSidecarHttpOverItsMissGate"},
 	},
 	{
-		row: "size", item: "from M13a, the sidecar_page js leg past its gate, the size spike's measured stripped size plus 10% (§18.10; owner decision 794)",
-		checkoutTest: "TestPageLegGateIsTheSpikePlusItsMargin",
-		plantedTests: []string{"TestSizeFailsOnSidecarPageOverItsGate"},
+		row: "size", item: "from M13a, the sidecar_page js leg, or the program that runs in its place, past the owner's limit of 200 MB (§18.10; owner decision 1492), or a program that ur.io loads beside it past its own, or with the code of such a program in it, or with more data segments than a browser takes",
+		checkoutTest: "TestPageLegLimitIsTheOwners",
+		plantedTests: []string{"TestSizeFailsOnSidecarPageOverItsGate", "TestSizeFailsOnAPageProgramOverItsGate", "TestSizeFailsOnCodeOfAnotherProgramInTheMain", "TestSizeFailsOnSidecarPageWithTooManySegments"},
 	},
 }
 

@@ -11,6 +11,7 @@ package sidecar
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -116,7 +117,7 @@ func TestListenersMergeKeepsTheDestinationsOwnFile(t *testing.T) {
 
 	empty, _ := newListenersMergeTest(t)
 	posted := empty.posted()
-	if result, err := storageMergeListeners(t.Context(), empty.args); err != nil || *result != (StorageMergeResult{}) || empty.posted() != posted {
+	if result, err := storageMergeListeners(t.Context(), empty.args); err != nil || !reflect.DeepEqual(result, &StorageMergeResult{}) || empty.posted() != posted {
 		t.Fatalf("an empty source: %+v, %v", result, err)
 	}
 }
@@ -295,5 +296,38 @@ func TestListenersMergeSameIdExtensionAtCommonHead(t *testing.T) {
 				t.Fatalf("extension retry: %+v, %v", result, err)
 			}
 		}(t)
+	}
+}
+
+// A device that gives its whole store over brings no listeners (decision 1347): it files its own anew, so nothing is
+// written or missing, and only a path that is no device's file is left out by name. Another merge's comparing pass
+// misses this device's file until the destination holds one.
+func TestListenersMergeWholeLeavesTheListToTheDestination(t *testing.T) {
+	test, me := newListenersMergeTest(t)
+	test.write(test.source, ListenersFilePath(me), listenersMergeTestFile(t, me, 5432))
+	posted := test.posted()
+	compare := *test.args
+	compare.Compare = true
+	if result, err := storageMergeListeners(t.Context(), &compare); err != nil || result.Missing != 1 || result.Written != 0 {
+		t.Fatalf("the comparing pass: %+v, %v", result, err)
+	}
+	whole := *test.args
+	whole.LeaveBehind = true
+	if result, err := storageMergeListeners(t.Context(), &whole); err != nil || !reflect.DeepEqual(result, &StorageMergeResult{}) {
+		t.Fatalf("the merge: %+v, %v", result, err)
+	}
+	test.write(test.source, "notes.txt", []byte("not a device's file"))
+	for _, isComparing := range []bool{false, true} {
+		whole.Compare = isComparing
+		if result, err := storageMergeListeners(t.Context(), &whole); err != nil || result.Behind != 1 || result.Missing != 0 || !slices.Equal(result.BehindNames, []string{"notes.txt"}) {
+			t.Fatalf("no device's file: %+v, %v", result, err)
+		}
+	}
+	if test.posted() != posted {
+		t.Fatal("a merge that brings no listeners wrote")
+	}
+	test.write(test.destination, ListenersFilePath(me), listenersMergeTestFile(t, me, 6543))
+	if result, err := storageMergeListeners(t.Context(), &compare); err == nil && result.Missing != 0 {
+		t.Fatalf("held: %+v", result)
 	}
 }

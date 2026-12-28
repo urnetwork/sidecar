@@ -114,3 +114,12 @@ func (self *FeedLoop) IdleForTest(root string) (loopIdle bool, loopChanged chan 
 func (self *DnsApi) ParkedForTest() (int, chan struct{}) {
 	return self.parkedCount.Get()
 }
+
+// Every route of the block's table, as the pattern its mux holds.
+func (self *DnsApi) RoutePatterns() []string {
+	patterns := []string{}
+	for _, route := range self.routes() {
+		patterns = append(patterns, route.method+" "+route.path)
+	}
+	return patterns
+}

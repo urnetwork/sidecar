@@ -9,24 +9,29 @@
 //	                                  QD-1380), a change of today's no-task search, which a search flag still asks for
 //	ur agents send|broadcast|inbox|reply
 //	                                  cmd_agents_send.go
-//	ur agents revoke <name>           ends the agent's registration on this device: cmd_agents_revoke.go
+//	ur agents revoke <name>           ends one agent of this device's for good (the root's agents_end.go), once the person
+//	                                  confirms it on /dev/tty; never from under a harness
+//	ur agents team|ask|asked|answer|answers|use|share|end
+//	                                  cmd_agents_team.go: the sessions that people show to their team
 //	ur agents <task>                  search_agents through the daemon's control method search.agents, its groups by
 //	                                  (network, sidecar, agent label) with their runs and claims, active groups first,
-//	                                  in ur search's formats (search_format.go); ls, send, broadcast, inbox, reply and revoke are
-//	                                  subcommands, never a task
+//	                                  in ur search's formats (search_format.go); a subcommand's word is never
+//	                                  a task. --scope all asks every network this device is in, each group naming its
+//	                                  own, from a person's terminal alone; --more also reads the older index, fetching
+//	                                  what this device lacks of it, back to the start or to --since
 //
 // The search: --since and --until take what ur search's do; the daemon's search_agents looks back 30 d where no
 // --since is given. Untrusted text is withheld off a terminal unless --untrusted include is given, and asking for it
 // taints first each run whose harness process is an ancestor of this ur process, as ur search's does. The exit codes
-// are ur search's. --scope takes network or repo, which names its --repo; --scope all, --network's fan-out and --more
-// are refused as not built yet, since the daemon's search_agents takes neither.
+// are ur search's. --scope takes network, repo, which names its --repo, or all.
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,6 +43,7 @@ import (
 )
 
 func init() {
+	maps.Copy(urAgentsSubcommands, urAgentsTeamSubcommands)
 	registerUrCommand(&urCommand{
 		name: "agents",
 		usage: strings.Join([]string{
@@ -48,9 +54,10 @@ func init() {
 			"  ur agents inbox [--thread=<thread>] [--untrusted=<untrusted>] [--json] [--network=<network>]",
 			"  ur agents reply <thread> <text> [--to=<name>] [--json] [--network=<network>]",
 			"  ur agents revoke <name> [--json] [--network=<network>]",
+			strings.Join(urAgentsTeamUsage, "\n"),
 			"  ur agents [<task>] [--scope=<scope>] [--repo=<repo>]... [--network=<network>] [--since=<time>] [--until=<time>] [--more] [--untrusted=<untrusted>] [--limit=<n>] [--wait=<duration>] [--format=<format>]",
 		}, "\n"),
-		summary: "your agents: what they are doing, messages to them and their replies, ending one's registration, or which agents work on a task",
+		summary: "your agents: what they are doing, messages to them and their replies, which agents work on a task, or the end of one; and the sessions your team shares",
 		run:     runUrAgents,
 	})
 }
@@ -102,12 +109,12 @@ func runUrAgents(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	return runUrAgentsSearch(ctx, cli, options)
 }
 
-var errUrAgentsMore = errors.New("ur agents --more is not built yet: the daemon's search_agents takes no all set")
-
 // search.agents' control params.
 type urAgentsParams struct {
 	sidecar.SearchAgentsToolArgs
 	Network string `json:"network,omitempty"`
+	// all, or empty for one network.
+	Scope string `json:"scope,omitempty"`
 }
 
 // Runs ur agents <task>: search_agents.
@@ -180,7 +187,9 @@ func runUrAgentsSearch(ctx context.Context, cli *urCli, options docopt.Opts) err
 			}
 		}
 		state := "complete"
-		if partial := urSearchPartialReasons(result); 0 < len(partial) {
+		if partial := urSearchPartialReasons(result); params.More && !reply.Complete {
+			state = urAgentsPartial(params.More)
+		} else if 0 < len(partial) {
 			state = "partial: " + strings.Join(partial, ", ")
 		}
 		cli.printf("%s\n", urSearchSafe(fmt.Sprintf("-- %d groups; %d untrusted withheld; %s", len(reply.Groups), reply.Counts.UntrustedWithheld, state)))
@@ -203,15 +212,16 @@ func urAgentsParamsOf(cli *urCli, options docopt.Opts) (*urAgentsParams, string,
 		return nil, "", err
 	}
 	args.Repos = urOptionStrings(options, "--repo")
+	if err := urSearchScopeAll(scope, params.Network, args.Repos, ""); err != nil {
+		return nil, "", err
+	}
 	switch {
 	case scope == "all":
-		return nil, "", sidecar.ErrSearchToolUnbuilt
+		params.Scope = scope
 	case scope == "repo" && len(args.Repos) == 0:
 		return nil, "", errors.New("--scope repo names a --repo")
 	}
-	if urOptionBool(options, "--more") {
-		return nil, "", errUrAgentsMore
-	}
+	args.More = urOptionBool(options, "--more")
 	if args.Since, err = urSearchTime("--since", urOptionString(options, "--since"), now); err != nil {
 		return nil, "", err
 	}
@@ -226,7 +236,7 @@ func urAgentsParamsOf(cli *urCli, options docopt.Opts) (*urAgentsParams, string,
 			return nil, "", errors.New("--limit takes a positive count")
 		}
 	}
-	if args.WaitMs, err = urSearchWaitMs(cli, urOptionString(options, "--wait")); err != nil {
+	if args.WaitMs, err = urAgentsWaitMs(cli, urOptionString(options, "--wait"), args.More); err != nil {
 		return nil, "", err
 	}
 	format, err := urSearchChoice("--format", urOptionString(options, "--format"), urSearchFormatText, urSearchFormatJson, urSearchFormatJsonl, urSearchFormatIds)
@@ -257,7 +267,7 @@ func runUrAgentsLs(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		_, err = cli.stdout.Write(encoded)
 		return err
 	}
-	if len(list.Agents) == 0 {
+	if len(list.Agents) == 0 && list.NotRead == 0 {
 		cli.printf("no agents are registered in your member's agents repo\n")
 		return nil
 	}
@@ -265,6 +275,9 @@ func runUrAgentsLs(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		for _, line := range urAgentsLsLines(agent) {
 			cli.printf("%s\n", urSearchSafe(line))
 		}
+	}
+	if 0 < list.NotRead {
+		cli.printf("%s\n", urSearchSafe("-- "+list.NotReadNote()))
 	}
 	if 0 < list.UntrustedWithheld {
 		cli.printf("%s\n", urSearchSafe(fmt.Sprintf("-- %d agents' text withheld: untrusted writers wrote it; --untrusted include shows it", list.UntrustedWithheld)))
@@ -287,6 +300,10 @@ func urAgentsLsLines(agent *sidecar.AgentListEntry) []string {
 		head += fmt.Sprintf("  %s %s", agent.State, time.Duration(agent.StatusAge)*time.Second)
 	} else if !agent.Person {
 		head += "  no status yet"
+	}
+	if agent.Stopped {
+		// until its next prompt
+		head += "  stopped"
 	}
 	if agent.Host != "" {
 		head += "  on " + agent.Host
@@ -321,6 +338,44 @@ func urAgentsLsLines(agent *sidecar.AgentListEntry) []string {
 		for _, line := range strings.Split(agent.Summary, "\n") {
 			lines = append(lines, "    "+line)
 		}
+	} else if agent.SummaryNotRead {
+		lines = append(lines, "  summary: not found yet under many versions of other writers, the next list reads on")
 	}
 	return lines
+}
+
+// ur agents revoke <name>.
+func runUrAgentsRevoke(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	name := urOptionString(options, "<name>")
+	confirmed, err := confirmOnTty(cli, "End the agent "+urSearchSafe(name)+" on this device for good? What it does in sidecar now stops, its key is "+
+		"deleted, its leave to write to support without asking you ends, and messages it has not sent yet are dropped. Its files and its record stay. "+
+		"A session that starts under the name later is a new agent.")
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		return errors.New("nothing was ended")
+	}
+	end := &sidecar.AgentEnd{}
+	params := &sidecar.DaemonAgentsRevokeParams{Network: urOptionString(options, "--network"), Name: name}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodAgentsRevoke, params, true, end); err != nil {
+		return err
+	}
+	if urOptionBool(options, "--json") {
+		encoded, err := urSearchJson(end)
+		if err != nil {
+			return err
+		}
+		_, err = cli.stdout.Write(encoded)
+		return err
+	}
+	line := string(end.Name) + " has ended"
+	if 0 < end.Stopped {
+		line += ", and what it was doing is stopped"
+	}
+	if !end.Retired {
+		line += "; it leaves your list when the network can be reached"
+	}
+	cli.printf("%s\n", urSearchSafe(line))
+	return nil
 }

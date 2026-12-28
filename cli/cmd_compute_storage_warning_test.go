@@ -1,7 +1,7 @@
 // The status display gives the operator a choice. Neither option runs
 // until the operator invokes a separate command.
 
-package main
+package cli
 
 import (
 	"slices"

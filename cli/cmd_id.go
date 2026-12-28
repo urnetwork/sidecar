@@ -1,6 +1,7 @@
 // ur id (§15.8, R-MAIL-3; MAIL-M7-17): a network's mail addresses, thin over the daemon's MailClient.
 //
-//	ur id create <name> [--network=<net>]                <name>@<net>.<root>, delivering to this member's mailbox
+//	ur id create <name> [--agent] [--network=<net>]      <name>@<net>.<root>, delivering to this member's mailbox;
+//	                                                     with --agent the address of this member's agent of that name
 //	ur id admin-create [--network=<net>]                 the network's admin@, postmaster@ and abuse@: made, finished, moved
 //	                                                     to its Team or repaired, confirmed on the terminal
 //	ur id group-create <name> [--private] [--network=<net>]
@@ -14,8 +15,8 @@
 //	ur id rm <name> [--network=<net>]                    an address's record removed
 //
 // Creating and removing an address are outward actions (I-8): each goes through §5.4's gate, and while a person's
-// decision is awaited the command prints ur approve <id> for another approval-capable device and exits 1, the action
-// running once it is run again after the approval. §15.8 gives create, group-create with --private and group-add;
+// decision is awaited the command asks for it on its own terminal (approve_here.go) and goes on. Where this computer
+// can't ask, it prints ur approve <id> with where to run it and exits 1, the action running once it is run again. §15.8 gives create, group-create with --private and group-add;
 // the rest of these spellings and flags are proposals until cli/UI.md exists (plan-CORE-cli-ui-missing), as
 // cli/UI.md records. Addresses are printed to the person's own terminal and logged nowhere (I-13).
 //
@@ -23,7 +24,7 @@
 // manages it, a plain read a remote-mode app's Burner calls for its groups (B1, B16; sdk-mail-wiring); no command
 // prints it yet. The group writes can take expected_repo_id from that list, and id.group_create returns the repo id.
 
-package main
+package cli
 
 import (
 	"context"
@@ -50,7 +51,7 @@ const (
 func init() {
 	registerUrCommand(&urCommand{
 		name: "id",
-		usage: "  ur id create <name> [--network=<net>]\n" +
+		usage: "  ur id create <name> [--agent] [--network=<net>]\n" +
 			"  ur id admin-create [--network=<net>]\n" +
 			"  ur id group-create <name> [--private] [--network=<net>]\n" +
 			"  ur id group-add <group> <member_id> [--network=<net>]\n" +
@@ -69,9 +70,11 @@ type urIdParams struct {
 	Name    string `json:"name,omitempty"`
 	// group_create's: the name a team network's directory announces the group's repo under, which an app's Burner
 	// names it by; the group's name where none is given, as ur id group-create gives none.
-	DisplayName string      `json:"display_name,omitempty"`
-	Private     bool        `json:"private,omitempty"`
-	MemberId    *sidecar.Id `json:"member_id,omitempty"`
+	DisplayName string `json:"display_name,omitempty"`
+	Private     bool   `json:"private,omitempty"`
+	// create's: the address is the agent's of that name.
+	Agent    bool        `json:"agent,omitempty"`
+	MemberId *sidecar.Id `json:"member_id,omitempty"`
 }
 
 // A group member write or address removal may identify the selected group.
@@ -109,6 +112,8 @@ type urIdReply struct {
 	Address    *urIdAddress `json:"address,omitempty"`
 	RepoId     *sidecar.Id  `json:"repo_id,omitempty"`
 	ApprovalId *sidecar.Id  `json:"approval_id,omitempty"`
+	// where to give that approval, once ur tried on this computer (callUrIdApproved)
+	approveWhere string
 }
 
 // id.ls's reply.
@@ -236,8 +241,8 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return client, params, err
 	}
 	// the client for a confirmed group command, whose person's yes files what its writes sign
-	confirmed := func(client urMailClient, network string) (urMailClient, error) {
-		statements, err := urMailStatements(target, network)
+	confirmed := func(ctx context.Context, client urMailClient, network string) (urMailClient, error) {
+		statements, err := urMailStatements(ctx, target, network)
 		if err != nil {
 			return nil, err
 		}
@@ -251,7 +256,7 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				lookup, err := client.CreateAlias(ctx, &sidecar.MailAliasCreateArgs{LocalPart: params.Name})
+				lookup, err := client.CreateAlias(ctx, &sidecar.MailAliasCreateArgs{LocalPart: params.Name, Agent: params.Agent})
 				if err != nil {
 					return urIdPending(err)
 				}
@@ -266,7 +271,7 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				if client, err = confirmed(client, params.Network); err != nil {
+				if client, err = confirmed(ctx, client, params.Network); err != nil {
 					return nil, err
 				}
 				displayName := params.DisplayName
@@ -296,7 +301,7 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				if client, err = confirmed(client, params.Network); err != nil {
+				if client, err = confirmed(ctx, client, params.Network); err != nil {
 					return nil, err
 				}
 				if params.MemberId == nil {
@@ -324,7 +329,7 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				if client, err = confirmed(client, params.Network); err != nil {
+				if client, err = confirmed(ctx, client, params.Network); err != nil {
 					return nil, err
 				}
 				if params.MemberId == nil {
@@ -391,7 +396,8 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
-			Name: urMethodIdRemove,
+			Name:    urMethodIdRemove,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				client, params, err := groupWriteClient(call)
 				if err != nil {
@@ -416,24 +422,31 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 }
 
 // Prints the approval the action waits on and exits 1, or nothing for a reply that waits on none.
-func urIdWaiting(cli *urCli, reply *urIdReply) error {
+func urIdWaiting(ctx context.Context, cli *urCli, reply *urIdReply) error {
 	if reply.ApprovalId == nil {
 		return nil
 	}
-	cli.printf("approval pending: run ur approve %s on another approval-capable device, then run this command again\n", reply.ApprovalId)
+	where := reply.approveWhere
+	if where == "" {
+		where = urApproveWhere(ctx, cli, *reply.ApprovalId)
+	}
+	cli.printf("approval pending: run %s, then run this command again\n", where)
 	return &urExitError{code: urExitFailed, err: errors.New("the action waits on that approval")}
 }
 
 func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	cli.waitsForMail = true
+	defer func() { cli.waitsForMail = false }()
 	params := &urIdParams{Network: urOptionString(options, "--network")}
 	switch {
 	case options["create"] == true:
 		params.Name = urOptionString(options, "<name>")
-		reply := &urIdReply{}
-		if err := cli.callDaemon(ctx, urMethodIdCreate, params, false, reply); err != nil {
+		params.Agent, _ = options.Bool("--agent")
+		reply, err := callUrIdApproved(ctx, cli, urMethodIdCreate, params, false)
+		if err != nil {
 			return err
 		}
-		if err := urIdWaiting(cli, reply); err != nil {
+		if err := urIdWaiting(ctx, cli, reply); err != nil {
 			return err
 		}
 		if reply.Address != nil {
@@ -453,7 +466,7 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if err := cli.callDaemon(ctx, urMethodIdAdminCreate, &urNetworkParams{Network: params.Network}, true, reply); err != nil {
 			return err
 		}
-		if err := urIdWaiting(cli, reply); err != nil {
+		if err := urIdWaiting(ctx, cli, reply); err != nil {
 			return err
 		}
 		if reply.Address != nil {
@@ -475,11 +488,11 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("nothing changed\n")
 			return nil
 		}
-		reply := &urIdReply{}
-		if err := cli.callDaemon(ctx, urMethodIdGroupCreate, params, true, reply); err != nil {
+		reply, err := callUrIdApproved(ctx, cli, urMethodIdGroupCreate, params, true)
+		if err != nil {
 			return err
 		}
-		if err := urIdWaiting(cli, reply); err != nil {
+		if err := urIdWaiting(ctx, cli, reply); err != nil {
 			return err
 		}
 		cli.printf("the group %s is created; ur id group-add adds its members\n", params.Name)
@@ -499,11 +512,11 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("nothing changed\n")
 			return nil
 		}
-		reply := &urIdReply{}
-		if err := cli.callDaemon(ctx, urMethodIdGroupAdd, params, true, reply); err != nil {
+		reply, err := callUrIdApproved(ctx, cli, urMethodIdGroupAdd, params, true)
+		if err != nil {
 			return err
 		}
-		if err := urIdWaiting(cli, reply); err != nil {
+		if err := urIdWaiting(ctx, cli, reply); err != nil {
 			return err
 		}
 		cli.printf("member %s is in the group %s\n", memberId, params.Name)
@@ -543,11 +556,11 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	case options["rm"] == true:
 		params.Name = urOptionString(options, "<name>")
-		reply := &urIdReply{}
-		if err := cli.callDaemon(ctx, urMethodIdRemove, params, false, reply); err != nil {
+		reply, err := callUrIdApproved(ctx, cli, urMethodIdRemove, params, true)
+		if err != nil {
 			return err
 		}
-		if err := urIdWaiting(cli, reply); err != nil {
+		if err := urIdWaiting(ctx, cli, reply); err != nil {
 			return err
 		}
 		cli.printf("%s is removed\n", params.Name)

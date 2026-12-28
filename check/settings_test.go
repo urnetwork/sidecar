@@ -32,8 +32,8 @@ type rowSwitches struct {
 	iosExtensionSizeGate bool
 	// §18.10 and §4.18, from M2: make size holds the sidecar_http js leg to its goal and miss rule.
 	sidecarHttpSizeGate bool
-	// §18.10 and §4.7, from M13a: make size holds the sidecar_page js leg, ur.io's page Worker's main, to its gate, the
-	// size spike's measured stripped size plus its margin (owner decision 794). Held since HARN-M13-01 measured it.
+	// §18.10 and §4.7, from M13a: make size holds the sidecar_page js leg, ur.io's page Worker's main, to the owner's limit
+	// (decision 1492). Held since HARN-M13-01 measured it.
 	sidecarPageSizeGate bool
 	// §18.10 and §22.5's §18 row, from M10: the ios_extension legs compile no index or search file and neither
 	// evsindex.pb.go nor search.pb.go (SEARCH-M10-41). Held since QD-988's split (sdk-m10-01-ios-leg-links-index-code)
@@ -90,20 +90,23 @@ type checkSettings struct {
 	// the linker flags both of make size's ios_extension builds take: sdk/build/Makefile's ios_extension bind ships
 	// stripped, and sdk/build/check_apple_size.sh's ceilings read that binary
 	iosExtensionLinkerFlags string
-	// §18.10, owner decision 22: the sidecar_http js leg's goal, unstripped, in bytes
+	// §18.10, owner decision 22: the sidecar_http js leg's goal, in bytes, stripped and packed as sidecarPageMaxByteCount is
 	sidecarHttpGoalByteCount int64
 	// §18.10's miss rule: the sdk.wasm gate the leg ships under if it still exceeds the goal at
 	// M4's entry, in bytes, which no recorded slip goes past
 	sidecarHttpMissByteCount int64
-	// set when a Gn-in has recorded the sidecar_http leg's slip past its goal (§18.10)
+	// set when a Gn-in has recorded the sidecar_http leg's slip past its goal (§18.10): decision 1309 does
 	sidecarHttpGoalSlipRecorded bool
-	// §18.10 (owner decision 794): the sidecar_page js leg's gate, its main's stripped size in bytes, which is the size
-	// spike's measured stripped size (sidecarPageSpikePath) plus sidecarPageGateMarginPercent, rounded up; the spike's
-	// own record holds it (TestPageLegGateIsTheSpikePlusItsMargin). sidecarHttpMissByteCount stays the extension's
-	// Worker's.
+	// §18.10 (owner decision 1492): the most that the sidecar_page js leg's main may weigh as a release serves it, stripped
+	// and packed (sdk's js/cmd/packwasm) and not compressed, and the same for a program that runs in its place. Only the
+	// owner raises it. sidecarHttpMissByteCount stays the extension's Worker's.
 	sidecarPageMaxByteCount int64
-	// §18.10: how far past the spike's measured stripped size the gate sits, in percent of it
+	// how many data segments a browser takes, the same in V8, SpiderMonkey and JavaScriptCore
+	sidecarPageMaxSegmentCount int
+	// §18.10: how far past its measured size the gate of a program beside the main sits, in percent of it
 	sidecarPageGateMarginPercent int64
+	// the programs that ur.io loads beside that main, or in its place, once it needs them
+	sidecarPagePrograms []*sidecarPageProgram
 	// the linker flags the page leg's gate and its spike build its main with, stripped as §18.10 measures it
 	sidecarPageLinkerFlags string
 	// the size spike's record (HARN-M13-01), from the root module, which make page-leg-spike writes
@@ -246,6 +249,9 @@ func defaultCheckSettings() *checkSettings {
 		thirdPartyCgoFiles: map[string]string{
 			"github.com/wlynxg/anet/android_api_level_cgo.go": "reads the Android API level; " +
 				"through connect's pion stack on the gomobile android leg, which needs CGO_ENABLED=1 anyway",
+			"github.com/ebitengine/purego/internal/cgo/dlfcn_cgo_unix.go": "opens the local engine's library, which the " +
+				"Android app carries (infer_engine_litert.go): purego has no way to dlopen on Android without cgo. It holds " +
+				"dlopen, dlsym, dlclose and dlerror alone, on the gomobile android legs, which need CGO_ENABLED=1 anyway",
 		},
 		govulncheckVersion:            "v1.9.0",
 		vulnDatabase:                  "https://vuln.go.dev",
@@ -255,12 +261,41 @@ func defaultCheckSettings() *checkSettings {
 		iosExtensionLinkerFlags:       "-s -w",
 		sidecarHttpGoalByteCount:      40 * 1024 * 1024,
 		sidecarHttpMissByteCount:      74965628,
-		sidecarHttpGoalSlipRecorded:   false,
+		sidecarHttpGoalSlipRecorded:   true,
 		iosMinimumVersion:             "16.0",
 
-		// Full ur.io page Worker measured after integration (§18.10, owner decision 794, QD-2252).
-		sidecarPageMaxByteCount:       151136471,
-		sidecarPageGateMarginPercent:  10,
+		// 200 MB (§18.10, owner decision 1492)
+		sidecarPageMaxByteCount:      200_000_000,
+		sidecarPageMaxSegmentCount:   100000,
+		sidecarPageGateMarginPercent: 10,
+		sidecarPagePrograms: []*sidecarPageProgram{
+			{name: "sidecar-store.wasm", target: "build_sidecar_store_wasm", measuredByteCount: 39088098, ownFunctions: []string{
+				sidecarBasePath + "/storageengines.",
+				sidecarBasePath + "/evsservice.",
+				sidecarBasePath + "/gkmservice.",
+			}},
+			{name: "sidecar-proof.wasm", target: "build_sidecar_proof_wasm", measuredByteCount: 3837930, ownFunctions: []string{
+				sidecarBasePath + "/smtpproof.ProveEncodedPart",
+				sidecarBasePath + "/zk/vole.Prove",
+			}},
+			{name: "sidecar-tuning.wasm", target: "build_sidecar_tuning_wasm", measuredByteCount: 19992994, ownFunctions: []string{
+				sidecarBasePath + "/tuning.NewTuner",
+				sidecarBasePath + "/tuning.CheckClaim",
+				sidecarBasePath + "/tuning.ServeProgram",
+				sidecarBasePath + "/bench.Check",
+			}},
+			{name: "sidecar-cloud.wasm", target: "build_sidecar_cloud_wasm", measuredByteCount: 32116314, ownFunctions: []string{
+				// not its constructor, whose name begins the one of the page's own side of it, NewCloudProgramPage
+				sidecarBasePath + ".(*CloudProgram).",
+				sidecarBasePath + ".(*CloudGcpAdapter).",
+				sidecarBasePath + ".(*cloudAwsAdapter).",
+			}},
+			{name: "sidecar-whole.wasm", target: "build_sidecar_whole_wasm", measuredByteCount: 156366077, replacesMain: true, ownFunctions: []string{
+				"github.com/urnetwork/sidecar/storageengines.",
+				"github.com/urnetwork/sidecar/evsservice.",
+				"github.com/urnetwork/sidecar/gkmservice.",
+			}},
+		},
 		sidecarPageLinkerFlags:        "-s -w",
 		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",
 		sidecarPageSpikeStartRunCount: 5,
@@ -368,9 +403,205 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-25",
 				why:   "as cmd_evs_repo_test.go: a request that waits past urSettings.CallTimeout, which stands still meanwhile",
 			},
+			"cli/app_daemon_e2e_test.go time.After": {
+				since: "2026-12-25",
+				why:   "waits for a file that a child process writes, which no barrier of this process can say; its end only takes the next look",
+			},
+			"cli/cmd_admin_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a person who takes longer at the computer's prompt than a call may take, whose limit is the real connection's own; a call that doesn't wait for them ends first and fails the test",
+			},
+			"cli/cmd_devices_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a person who takes longer at the computer's prompt than a call may take, whose limit is the real connection's own; a call that doesn't wait for them ends first and fails the test",
+			},
+			"cli/cmd_keys_ssh_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a person who takes longer at the computer's prompt than a call may take, whose limit is the real connection's own; a call that doesn't wait for them ends first and fails the test",
+			},
+			"cli/cmd_mail_address_test.go time.After": {
+				since: "2026-12-25",
+				why:   "answers after half of the time that a call may take, which is the real connection's own",
+			},
+			"cli/cmd_status_standing_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside a daemon at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/cmd_storage_move_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a person who takes longer at the computer's prompt than a call may take, whose limit is the real connection's own; a call that doesn't wait for them ends first and fails the test",
+			},
+			"cli/daemon_go_apps_join_test.go time.After": {
+				since: "2026-12-26",
+				why:   "asks a daemon and a second device over their real sockets again, neither of which says when it is done, and a spin would take the processor from them; its end only takes the next look, and the test's own deadline fails it",
+			},
+			"cli/daemon_harness_websearch_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside a search over the daemon's real socket, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/in_app_e2e_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "kills a child process at a moment of its work that chance picks, and holds what is on its disk to be whole after every one; the wait's end proves nothing",
+			},
+			"cli/in_app_process_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the guard of a wait on a child process, whose end answers that it came too late, which fails the test that asked",
+			},
+			"cli/in_app_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"cli/logout_island_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside storage engines at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/phone_island_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside storage engines at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/presence_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in for a person who takes 2 s at the prompt, longer than a call may take, whose time is the real connection's own",
+			},
+			"cli/record_vault_member_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside daemons at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/storage_second_whole_hooks_test.go time.After": {
+				since: "2026-12-25",
+				why:   "looks again at storage engines at work on a real disk, and a spin would take the processor from them; its end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/storage_upgrade_whole_hooks_test.go time.After": {
+				since: "2026-12-25",
+				why:   "looks again at storage engines at work on a real disk, and a spin would take the processor from them; its end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/ur_process_test.go time.After": {
+				since: "2026-12-25",
+				why:   "tries again for a lock that another process holds, which no barrier of this process can say; its end only takes the next look",
+			},
+			"evs_read_slow_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"evs_read_slow_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"git_fs_pipe_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the guard of an open that must not wait on a pipe, whose end answers false, which fails the caller, and the pause between two openings of the pipe's other end",
+			},
+			"git_host_open_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"git_host_open_test.go time.AfterFunc": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"go_app_world_test.go time.NewTimer": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on where nothing changed for 20 ms, since a timer of the core's may be what the test waits for; its end proves nothing, and the test's own guard fails it",
+			},
+			"goapp/tool_process_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in tool's process whose whole work is to stay, so that only its starter's end can end it; the sleep's end clears a leftover and proves nothing",
+			},
+			"goappengine/engine_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "the engine times a program's slow turn by the real clock (SlowTurnTimeout), which the loop must outlast before it is stopped",
+			},
+			"goappengine/program_test.go time.AfterFunc": {
+				since: "2026-12-25",
+				why:   "ends a load a moment into its compile, which has no hook inside; the load must answer the same wherever the end meets it",
+			},
+			"harness_many_export_test.go time.NewTicker": {
+				since: "2026-12-25",
+				why:   "the probe of many agents at work runs beside real programs and a real disk for a length of real time; a tick sends the next piece of a stand-in model's answer and proves nothing",
+			},
+			"harness_many_export_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "the probe of many agents at work runs beside real programs and a real disk for a length of real time; the pause only comes before the next look, and what is missing after 30 s is counted against it",
+			},
+			"harness_many_test.go time.NewTicker": {
+				since: "2026-12-25",
+				why:   "the probe of many agents at work runs beside real programs and a real disk for a length of real time; a tick sets the record's clock to the system's and proves nothing",
+			},
+			"infer_engine_litert_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in library call that takes a millisecond, so that one that doesn't wait for it meets it and fails the test; its end proves nothing",
+			},
+			"mail_on_approval_daemon_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"oauth_daemon_connect_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "pauses between two tries at a real loopback port, each of which uses up a port of the system's; and leaves the daemon the time to see a real connection end",
+			},
+			"smtpedgeservice/proof_stream_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in check that takes 2 ms, so that a check past the limit meets it and fails the test; its end proves nothing",
+			},
+			"smtpproof/measure_vole_test.go time.NewTicker": {
+				since: "2026-12-25",
+				why:   "the measurement reads the memory held at each tick of real time; the firing only takes the next sample and proves nothing",
+			},
+			"smtpproof/mx_fixture_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "holds a part back a moment after the MX's late record came, so that a sender that doesn't wait for the part goes past it and fails the test; its end proves nothing",
+			},
+			"smtpproof/proofprocess/process_linux_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in proof process whose whole work is to stay, so that only its starter's end can end it; the sleep's end clears a leftover and proves nothing",
+			},
+			"smtpproof/send_world_test.go time.NewTicker": {
+				since: "2026-12-25",
+				why:   "the engine's clock follows the real one, so that its waits and limits run beside real proofs as they do in service; a tick proves nothing",
+			},
+			"storage_move_run_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"storageengines/first_repository_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside storage engines at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"storageengines/memory_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the memory probe reads the heap every so often in real time; the firing only takes the next sample and proves nothing",
+			},
+			"storageengines/restore_alone_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside storage engines at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"storageengines/restore_alone_whole_test.go time.After": {
+				since: "2026-12-25",
+				why:   "asks again whether the mail comes on, which storage engines at work on a real disk decide, and a spin would take the processor from them; its end proves nothing, and the test's own deadline fails it",
+			},
+			"work_join_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"work_join_test.go time.AfterFunc": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"work_join_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"infer_engine_end_windows_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in helper process whose whole work is to stay, so that only its starter's end can end it; the sleep's end clears a leftover and proves nothing",
+			},
 			"evs_heap_probe_test.go time.After": {
 				since: "2026-12-02",
 				why:   "the heap probe waits a millisecond of real time between two stopped-world collections, so the call it measures runs between its samples; the firing only takes the next sample and proves nothing",
+			},
+			"sidecartest/gkmschedule/recovery_retry_test.go time.After": {
+				since: "2026-12-26",
+				why:   "asks again for keys that two devices' key services wrap on their own, neither of which says when it is done, and a spin would take the processor from them; its end only takes the next look, and the test's own deadline fails it",
 			},
 			"sidecartest/localstack/stack_test.go time.Sleep": {
 				since: "2026-11-09",
@@ -398,6 +629,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-23",
 				why:   "the upper half of the IPv4 space, a /1 the wideness rule refuses, as device/bridge_table_test.go's; no host",
 			},
+			"attest_policy_release_embed_test.go apt.ur.io": {
+				since: "2026-12-25",
+				why:   "the build pins the compute policy's serving path at apt.ur.io (attest_policy_pin.go), which the test holds the build to; nothing is fetched",
+			},
 			"check/fixture_test.go mozilla.org": {
 				since: "2026-11-09",
 				why:   "the MPL's own notice, which names its URL, in a fixture license",
@@ -410,6 +645,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-09",
 				why:   "a vulnerability report's link as govulncheck prints it, planted",
 			},
+			"cli/cmd_account_test.go ur.io": {
+				since: "2026-12-25",
+				why:   "ur account prints ur.io's account pages, whose host the test holds; none is opened",
+			},
 			"cli/cmd_compute_sign_in_test.go checkout.stripe.com": {
 				since: "2026-12-23",
 				why:   "ur opens a checkout only on ComputeClientSettings.CheckoutHosts, Stripe's own host, which nothing here dials",
@@ -418,9 +657,17 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-14",
 				why:   "OpenSSH's algorithm names, ssh-mldsa44-ed25519@openssh.com among them, which the SSH wire format fixes; no host",
 			},
+			"cli/cmd_update_release_test.go github.com": {
+				since: "2026-12-25",
+				why:   "ur's releases come from github.com/urnetwork/sidecar (owner decision 1149), whose addresses the test holds as they are written; nothing is fetched",
+			},
 			"cli/harness_console_skills_test.go github.com": {
 				since: "2026-12-19",
 				why:   "§43.15 names the featured obra/superpowers repository. The console must show its GitHub URL before consent.",
+			},
+			"cli/presence_webauthn_test.go ur.io": {
+				since: "2026-12-25",
+				why:   "§16.6 fixes the relying party ur.io and its origin, which each ceremony signs",
 			},
 			"cloud_aws_sigv4_test.go example.amazonaws.com": {
 				since: "2026-12-16",
@@ -433,6 +680,10 @@ func defaultCheckSettings() *checkSettings {
 			"cloud_aws_template_test.go rolesanywhere.amazonaws.com": {
 				since: "2026-12-16",
 				why:   "the IAM service principal the AWS template's role must trust (§11.3), a format constant and no host dialed",
+			},
+			"computeservice/provider_chutes_catalog_test.go llm.chutes.ai": {
+				since: "2026-12-25",
+				why:   "provider_chutes_catalog.go pins the host of Chutes' catalog, which the test holds the request to; its own transport answers",
 			},
 			"daemon_ssh_key_test.go openssh.com": {
 				since: "2026-12-14",
@@ -494,6 +745,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-15",
 				why:   "§12.7's A rules refuse documentation space, so a direct MX's accepted AAAA address needs a routable one",
 			},
+			"enclave_image_test.go github.com": {
+				since: "2026-12-23",
+				why:   "the image's jj comes from its project's own release downloads (DESIGN-THIRD-PASS.md 52.3), and the test holds enclave/image/jj.lock to that source; no host is dialed",
+			},
 			"enclave_image_test.go snapshot\\.debian\\.org": {
 				since: "2026-12-14",
 				why:   "the pattern the image's snapshot.conf must match: §11.5 builds ur-enclave from pinned snapshot.debian.org timestamps, which the release pipeline fetches; the test reads the file and dials nothing",
@@ -501,6 +756,50 @@ func defaultCheckSettings() *checkSettings {
 			"enclave_stream_rpc_test.go ur.io": {
 				since: "2026-12-19",
 				why:   "QD-2165 (D-TEE-15) fixes the SSH request names origin@ur.io and origin-shaped-v1@ur.io for ordinary and verified enclave connections. The suffix identifies the request type and is never dialed.",
+			},
+			"git_host_open_test.go openssh.com": {
+				since: "2026-12-25",
+				why:   "OpenSSH's channel and request names, auth-agent@openssh.com and hostkeys-00@openssh.com, which its protocol fixes; no host",
+			},
+			"go_app_dial_test.go 2606:4700::1111": {
+				since: "2026-12-25",
+				why:   "the dial takes public addresses alone and refuses 2001:db8::/32 with every other range that isn't one; nothing is dialed",
+			},
+			"go_app_dial_test.go 2607:f8b0:1:2::1": {
+				since: "2026-12-25",
+				why:   "the dial takes public addresses alone and refuses 2001:db8::/32 with every other range that isn't one; nothing is dialed",
+			},
+			"go_app_dial_test.go 2607:f8b0:1:2::9": {
+				since: "2026-12-25",
+				why:   "the dial takes public addresses alone and refuses 2001:db8::/32 with every other range that isn't one; nothing is dialed",
+			},
+			"go_app_dial_test.go 2607:f8b0:3::1": {
+				since: "2026-12-25",
+				why:   "the dial takes public addresses alone and refuses 2001:db8::/32 with every other range that isn't one; nothing is dialed",
+			},
+			"go_app_dial_test.go api.bringyour.com": {
+				since: "2026-12-25",
+				why:   "the dial refuses our own services by name, whose names the test holds as they are; nothing is dialed",
+			},
+			"go_app_dial_test.go ur.io": {
+				since: "2026-12-25",
+				why:   "the dial refuses our own services by name, whose names the test holds as they are; nothing is dialed",
+			},
+			"go_app_test.go device.info": {
+				since: "2026-12-25",
+				why:   "a method of a Go app's pipe, device.info, and no host",
+			},
+			"mail_page_doh_test.go cloudflare-dns.com": {
+				since: "2026-12-25",
+				why:   "mail_page_doh.go pins the resolvers that a page asks, which the test holds the list to; none is asked",
+			},
+			"mail_page_doh_test.go dns10.quad9.net": {
+				since: "2026-12-25",
+				why:   "mail_page_doh.go pins the resolvers that a page asks, which the test holds the list to; none is asked",
+			},
+			"infer_manifest_test.go huggingface.co": {
+				since: "2026-12-25",
+				why:   "the release's own manifest names where each model file came from, and the test holds that to this publisher and one commit; nothing asks the host",
 			},
 			"mxedgeservice/caps_test.go 203.0.114.1": {
 				since: "2026-11-09",
@@ -585,6 +884,106 @@ func defaultCheckSettings() *checkSettings {
 			"program_import_public_test.go gitlab.com": {
 				since: "2026-12-19",
 				why:   "§43.6 accepts GitLab pages. Its archive stays on GitLab and names the pinned commit in both directory and filename.",
+			},
+			"provider_key_address_test.go 192.175.48.1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (192.175.48.0/24, AS112), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 192.31.196.1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (192.31.196.0/24, AS112), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 192.52.193.1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (192.52.193.0/24, AMT), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 192.88.99.1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (192.88.99.0/24, 6to4 relays), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2001:0:4136:e378:8000:63bf:3fff:fdd2": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2001::/32, Teredo), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2001:0:a00:1::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2001::/32, Teredo), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2001:10::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2001:10::/28, ORCHID), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2001:1::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2001:1::1/128, Port Control Protocol), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2001:20::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2001:20::/28, ORCHIDv2), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2002:0808:0808::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2002::/16, 6to4), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2002:0a00:0001::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2002::/16, 6to4), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2002:7f00:0001::": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2002::/16, 6to4), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2002:c0a8:0101::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2002::/16, 6to4), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2606:4700:4700::1111": {
+				since: "2026-12-25",
+				why:   "the check of a provider's address must take a public IPv6 address, and it refuses documentation space; only the check reads it",
+			},
+			"provider_key_address_test.go 2a00:1450:4001:82a::200e": {
+				since: "2026-12-25",
+				why:   "the check of a provider's address must take a public IPv6 address, and it refuses documentation space; only the check reads it",
+			},
+			"provider_key_address_test.go a.bringyour.com": {
+				since: "2026-12-25",
+				why:   "provider_key_address.go refuses URnetwork's own names as a person's provider, by this list; the test reads the refusal and dials nothing",
+			},
+			"provider_key_address_test.go api.x.ai": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go lists the provider's domains, at which an address is refused for the provider itself; the test reads the refusal and dials nothing",
+			},
+			"provider_key_address_test.go chatgpt.com": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go lists the provider's domains, at which an address is refused for the provider itself; the test reads the refusal and dials nothing",
+			},
+			"provider_key_address_test.go notanthropic.com": {
+				since: "2026-12-25",
+				why:   "a name that only ends as a listed provider's domain does, which the check must take for another host; nothing is dialed",
+			},
+			"provider_key_address_test.go ur.io": {
+				since: "2026-12-25",
+				why:   "provider_key_address.go refuses URnetwork's own names as a person's provider, by this list; the test reads the refusal and dials nothing",
+			},
+			"provider_key_fixture_test.go api.anthropic.com": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go pins the host that a person's key goes to; the tests' own internet answers at it, so nothing is dialed",
+			},
+			"provider_key_fixture_test.go api.grok.com": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go pins the host that a person's key goes to; the tests' own internet answers at it, so nothing is dialed",
+			},
+			"provider_key_fixture_test.go api.openai.com": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go pins the host that a person's key goes to; the tests' own internet answers at it, so nothing is dialed",
+			},
+			"provider_key_fixture_test.go generativelanguage.googleapis.com": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go pins the host that a person's key goes to; the tests' own internet answers at it, so nothing is dialed",
+			},
+			"provider_key_fixture_test.go openrouter.ai": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go pins the host that a person's key goes to; the tests' own internet answers at it, so nothing is dialed",
 			},
 			"program_import_words_test.go github.com": {
 				since: "2026-12-23",

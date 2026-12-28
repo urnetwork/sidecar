@@ -35,7 +35,7 @@ import (
 func TestPushSlotTwoRetokensOfOneStatementOneTakesOverTheOtherIsRefused(t *testing.T) {
 	takeover := newTakeoverCase(t, "two retokens", true, nil)
 	fixture := takeover.fixture
-	evacuation := &evacuateFixture{pushFixture: fixture, settings: DefaultEvacuatorSettings()}
+	evacuation := &evacuateFixture{pushFixture: fixture, settings: DefaultEvacuatorSettings(), format2: &testFormat2Gate{purge: sidecar.Format2On}}
 	evacuation.settings.SpoolDirectory = t.TempDir()
 	evacuation.settings.DeleteDeadSlots = true
 	firstBody, _ := fixture.bodyAndOrigin(takeover.retoken("s"))

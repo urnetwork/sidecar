@@ -316,6 +316,32 @@ func TestApprovalNoticeRemovedAtDecisionAndCancel(t *testing.T) {
 		t.Fatalf("the cancelled request's notice stands: %+v", notice)
 	}
 
+	// one its requester takes back is removed by the requester
+	withdrawn := testApprovalNoticeRequest(t, world, requester, "198.51.100.10")
+	if _, err := requesterRecord.Approvals().FileRequest(withdrawn); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []func() error{
+		func() error { return nil },
+		func() error {
+			_, err := requesterRecord.Approvals().FileWithdrawal(withdrawn, requester.cancel(withdrawn))
+			return err
+		},
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+		if err := requesterRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if passed, err := requesterNotices.Pass(t.Context()); err != nil || passed.Written+passed.Removed != 1 {
+			t.Fatalf("the requester's pass: %+v, %v", passed, err)
+		}
+	}
+	if notice, _ := testApprovalNoticeAt(t, vault, withdrawn.ApprovalId()); notice != nil {
+		t.Fatalf("the withdrawn request's notice stands: %+v", notice)
+	}
+
 	// a decision on a request whose notice never landed writes none
 	silent := testApprovalNoticeRequest(t, world, requester, "198.51.100.9")
 	if _, err := requesterRecord.Approvals().FileRequest(silent); err != nil {
@@ -411,6 +437,53 @@ func TestApprovalNoticeRepairedAfterCrashBetweenEntryAndNotice(t *testing.T) {
 	}
 	if notice, _ := testApprovalNoticeAt(t, vault, request.ApprovalId()); notice != nil {
 		t.Fatal("a notice past its grace stands")
+	}
+}
+
+// A request, and then its cancel, that waited in the spool while this device was locked: the notice is written, and
+// removed, once the drain sealed them and they landed, not only at the next repair.
+func TestApprovalNoticeOfWhatWaitedInTheSpool(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester := world.device(true)
+	vault := newTestApprovalNoticeVault()
+	record, notices := testApprovalNoticeRecord(requester, vault)
+	if passed, err := notices.Pass(t.Context()); err != nil || passed.Repaired == nil {
+		t.Fatalf("the first pass, which repairs: %+v, %v", passed, err)
+	}
+	request := testApprovalNoticeRequest(t, world, requester, "198.51.100.7")
+	cancel := requester.cancel(request)
+	// files while the device is locked, unlocks it and lands what the drain seals, then runs one pass
+	afterDrain := func(file func() (*sidecar.RecordEntryRef, error)) *sidecar.ApprovalNoticesPassed {
+		t.Helper()
+		requester.setLocked(true)
+		if ref, err := file(); err != nil || !ref.Spooled {
+			t.Fatalf("filed while locked: %+v, %v", ref, err)
+		}
+		requester.setLocked(false)
+		if err := record.DrainSpool(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		passed, err := notices.Pass(t.Context())
+		if err != nil || passed.Repaired != nil {
+			t.Fatalf("the pass after the drain: %+v, %v", passed, err)
+		}
+		return passed
+	}
+	if passed := afterDrain(func() (*sidecar.RecordEntryRef, error) { return record.Approvals().FileRequest(request) }); passed.Written != 1 || passed.Owed != 0 {
+		t.Fatalf("the request's notice: %+v", passed)
+	}
+	if notice, file := testApprovalNoticeAt(t, vault, request.ApprovalId()); notice == nil || file.signerId != requester.sidecarId ||
+		sidecar.ApprovalNoticeState(notice.GetState()) != sidecar.ApprovalNoticeStatePending {
+		t.Fatalf("the notice: %+v", notice)
+	}
+	if passed := afterDrain(func() (*sidecar.RecordEntryRef, error) { return record.Approvals().FileWithdrawal(request, cancel) }); passed.Removed != 1 || passed.Owed != 0 {
+		t.Fatalf("the cancelled request's notice: %+v", passed)
+	}
+	if notice, _ := testApprovalNoticeAt(t, vault, request.ApprovalId()); notice != nil {
+		t.Fatal("the notice of a cancelled request stands")
 	}
 }
 

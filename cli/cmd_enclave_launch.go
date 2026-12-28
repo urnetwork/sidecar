@@ -2,7 +2,7 @@
 // current terms and checks the member. An acknowledgment and confirmation on
 // the terminal precede the request for a separate signed approval.
 
-package main
+package cli
 
 import (
 	"context"
@@ -27,12 +27,12 @@ const (
 func init() {
 	registerUrEnclaveSubcommand(&urEnclaveSubcommand{
 		words: []string{"create"},
-		usage: "  ur enclave create --machines [--network=<net>]\n  ur enclave create <name> [--shape=<s>] [--provider=<provider>] [--egress=<mode>] [--role=<role>] [--store] [--reserve-month | --no-reserve-month] [--device] [--network=<net>]",
+		usage: "  ur enclave create --machines [--network=<net>]\n  ur enclave create <name> [--shape=<s>] [--provider=<provider>] [--egress=<mode>] [--role=<role>] [--store] [--reserve-month | --no-reserve-month] [--network=<net>]",
 		run:   runUrEnclaveLaunch,
 	})
 	registerUrEnclaveSubcommand(&urEnclaveSubcommand{
 		words: []string{"start"},
-		usage: "  ur enclave start <name> [--reserve-month | --no-reserve-month] [--device] [--network=<net>]",
+		usage: "  ur enclave start <name> [--reserve-month | --no-reserve-month] [--network=<net>]",
 		run:   runUrEnclaveLaunch,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEnclaveLaunchMethods)
@@ -69,7 +69,22 @@ func (self *urDaemonNetwork) enclaveLauncher(ctx context.Context, call *sidecar.
 	if pid <= 0 || running.HarnessAncestor(ctx, pid) {
 		return nil, sidecar.ErrHarnessPersonOnly
 	}
-	return running.EnclaveLauncher()
+	launcher, err := running.EnclaveLauncher()
+	if err != nil {
+		return nil, err
+	}
+	return &urEnclavePresenceLauncher{EnclaveLauncher: launcher, check: self.daemon.PresencePromptWithin(ctx, running)}, nil
+}
+
+// The device's own launcher, with this computer's presence prompt for the revocation a next start may have to sign.
+type urEnclavePresenceLauncher struct {
+	*sidecar.EnclaveLauncher
+	check sidecar.SidecarPresenceCheck
+}
+
+// Launches as EnclaveLauncher's, with the prompt at hand.
+func (self *urEnclavePresenceLauncher) Launch(ctx context.Context, spec sidecar.EnclaveLaunchSpec, review sidecar.EnclaveLaunchReview, origin sidecar.SidecarActOrigin) error {
+	return self.EnclaveLauncher.Launch(sidecar.WithEnclavePresence(ctx, self.check), spec, review, origin)
 }
 
 // The preview has no effects. A Confirm call never chooses a different id
@@ -143,9 +158,6 @@ func urEnclaveLaunchMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				if err := urEnclaveAwaitKeyStand(ctx, target, call, params); err != nil {
-					return nil, err
-				}
 				if err := launcher.Launch(ctx, params.Spec, *params.Review, sidecar.SidecarActConfirmed); err != nil {
 					return nil, err
 				}
@@ -166,6 +178,12 @@ func urEnclaveAskDisclosure(ctx context.Context, cli *urCli, network string, pro
 		return err
 	}
 	view := urDisclosureView(list, "enclave:"+provider)
+	if view != nil && view.OnPage {
+		if view.Version != version {
+			return sidecar.ErrDisclosureChanged
+		}
+		return urAcceptModelTiers(ctx, cli, network)
+	}
 	if view == nil || !view.Asks || view.Version != version || view.Scope != sidecar.ComputeDisclosureScopePerson {
 		return sidecar.ErrDisclosureChanged
 	}
@@ -220,7 +238,7 @@ func urEnclaveLaunchTerms(spec sidecar.EnclaveLaunchSpec, review *sidecar.Enclav
 		return sidecar.ErrEnclaveLaunchChanged
 	}
 	if spec.StartId != (sidecar.Id{}) {
-		if review.EnclaveId != spec.StartId || review.Incarnation < 2 {
+		if review.EnclaveId != spec.StartId || review.Incarnation == 0 {
 			return sidecar.ErrEnclaveLaunchChanged
 		}
 	} else if review.Shape != spec.Shape || review.Store != spec.Store || review.Incarnation != 1 ||
@@ -362,15 +380,7 @@ func runUrEnclaveLaunch(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	params.Review = review
 	reply := &urEnclaveResolveReply{}
-	launch := func(ctx context.Context) error {
-		return cli.awaitDaemon(ctx, urEnclaveLaunchMethod, params, true, reply)
-	}
-	if review.NeedsKey {
-		err = urEnclaveLaunchWithKey(ctx, cli, options, params.Network, review.NetworkId, review.EnclaveId, launch)
-	} else {
-		err = launch(ctx)
-	}
-	if err != nil {
+	if err := cli.awaitDaemon(ctx, urEnclaveLaunchMethod, params, true, reply); err != nil {
 		return err
 	}
 	if reply.EnclaveId != review.EnclaveId.String() {

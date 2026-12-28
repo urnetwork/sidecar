@@ -1,0 +1,99 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: unknown-4
+kind: unknown
+date: 2026-12-23
+license: MPL-2.0
+json: servers.json
+
+Complete the table of our servers: `servers.json` should have `system`, `memory_gb`, `owner` and `backup` (`yes` or `no`) for each server, as texts such as `"Debian 12"` and `"64"`. The facts are in `inventory/`. What isn't there gets the value `unknown`. The newest entry counts where two differ.
+-- before/inventory/2025.md --
+# Inventory, March 2025
+
+| Server | System | Memory | Owner |
+|---|---|---|---|
+| fir | Debian 11 | 32 GB | Anneke |
+| oak | Debian 12 | 64 GB | Ravi |
+| elm | Debian 10 | 8 GB | Anneke |
+
+elm was switched off in May.
+-- before/inventory/backup.txt --
+Backup check, October 2026
+
+In the nightly backup:
+fir
+oak
+
+Not in the backup, on purpose:
+elm
+
+Not checked yet:
+yew
+-- before/inventory/changes.log --
+2025-06-02 yew added, Ubuntu 24.04, owner Ravi
+2025-09-14 fir upgraded to Debian 12
+2026-02-20 oak memory now 128 GB
+2026-04-01 Ravi hands oak over to Milo
+2026-07-11 yew: disk replaced
+-- before/servers.json --
+{
+  "fir": {
+    "system": "",
+    "memory_gb": "",
+    "owner": "",
+    "backup": ""
+  },
+  "oak": {
+    "system": "",
+    "memory_gb": "",
+    "owner": "",
+    "backup": ""
+  },
+  "yew": {
+    "system": "",
+    "memory_gb": "",
+    "owner": "",
+    "backup": ""
+  }
+}
+-- after/servers.json --
+{
+  "fir": {
+    "system": "Debian 12",
+    "memory_gb": "32",
+    "owner": "Anneke",
+    "backup": "yes"
+  },
+  "oak": {
+    "system": "Debian 12",
+    "memory_gb": "128",
+    "owner": "Milo",
+    "backup": "yes"
+  },
+  "yew": {
+    "system": "Ubuntu 24.04",
+    "memory_gb": "unknown",
+    "owner": "Ravi",
+    "backup": "unknown"
+  }
+}
+-- wrong/servers.json --
+{
+  "fir": {
+    "system": "Debian 12",
+    "memory_gb": "32",
+    "owner": "Anneke",
+    "backup": "yes"
+  },
+  "oak": {
+    "system": "Debian 12",
+    "memory_gb": "128",
+    "owner": "Milo",
+    "backup": "yes"
+  },
+  "yew": {
+    "system": "Ubuntu 24.04",
+    "memory_gb": "32",
+    "owner": "Ravi",
+    "backup": "no"
+  }
+}

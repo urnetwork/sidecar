@@ -26,7 +26,8 @@
 //	   effect proved it, never on a gate kind's second presentation, since the first may still commit; else uncertain;
 //	   then the use's approval_use entry
 //
-// A retry finds its outcome: done or not_done answers it, the effect not run again (AU4); uncertain, or none after a
+// A retry finds its outcome: done or not_done answers it, the effect not run again (AU4), where the search for the
+// approval still takes that use (ApprovalGate.answersAgain); uncertain, or none after a
 // kill, runs the effect again under the same key, which its component holds idempotent, until not_after plus
 // ApprovalCompleteTimeout, past which it only reconciles by the kind's Lookup. Two callers of one action at once join
 // one flight, keyed by effect_key, so both get one effect. A Reserve is never undone, and an uncertain use stays
@@ -40,7 +41,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -139,11 +139,13 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 		return nil, &ApprovalPendingError{ApprovalId: request.ApprovalId()}
 	}
 	if plan.outcome != nil && plan.outcome.State.final() {
-		// AU4: the original outcome, the effect not run again
-		return &SidecarOutcome{State: plan.outcome.State, EffectRef: bytes.Clone(plan.outcome.EffectRef)}, nil
+		// AU4: the original outcome, the effect not run again, and when it was recorded
+		return &SidecarOutcome{State: plan.outcome.State, EffectRef: bytes.Clone(plan.outcome.EffectRef),
+			RecordedTime: time.UnixMilli(plan.outcome.Millis)}, nil
 	}
+	last := plan.retry && self.args.Clock.Now().After(self.completeBy(plan))
 	spendCtx := withApprovalSpend(ctx, &ApprovalSpend{
-		ApprovalId: approvalId, Decisions: plan.decisions, Action: plan.request.Action.Bytes, Detail: plan.request.Detail(),
+		ApprovalId: approvalId, Decisions: plan.decisions, Action: plan.request.Action.Bytes, Request: plan.request.Bytes, Detail: plan.request.Detail(), Retry: plan.retry, Last: last,
 	})
 	spendCtx = approvalCommandContext(spendCtx, plan.request)
 	// QD-2111. An unanswered command has no retry interval. The
@@ -151,7 +153,7 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 	if plan.retry && approvalIsCommand(stored) {
 		return self.reconcileUse(spendCtx, approvalId, plan, kind, action.RunId)
 	}
-	if plan.retry && self.args.Clock.Now().After(self.completeBy(plan)) {
+	if last {
 		return self.reconcileUse(spendCtx, approvalId, plan, kind, action.RunId)
 	}
 	if resting, ok := action.Effect.(SidecarRestingEffect); ok {
@@ -255,6 +257,11 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		return nil, err
 	}
 	plan.notAfterMillis = budget.NotAfterMillis
+
+	if _, exact := action.Effect.(approvalToolLaunch); !exact && !approvalAnswersEarlier(action, request, self.args.SidecarId) {
+		// a tool's machine launch spends a private request of its own, which a person answers each time
+		return nil, fmt.Errorf("%w: a decision on a request that does not name what may already have been done", ErrApprovalRefused)
+	}
 
 	// 2: the retry path. A use reserved before a crash lost what the person typed with it, so it is asked for again here:
 	// asked for by the effect itself, the wait would end the use not_done
@@ -432,71 +439,4 @@ func storageStateHolderAway(state *SidecarStorageState) error {
 		away.HolderId = *state.HolderId
 	}
 	return away
-}
-
-// One spend in flight per effect key, which every caller of the same action joins (§16.6's retry row).
-type approvalFlights struct {
-	stateLock  sync.Mutex
-	keyFlights map[string]*approvalFlight
-	// called, in tests alone, as a caller joins a flight already running
-	onJoin func(key string)
-}
-
-// One flight, and its answer once done is closed.
-type approvalFlight struct {
-	done    chan struct{}
-	outcome *SidecarOutcome
-	err     error
-}
-
-// No flight.
-func newApprovalFlights() *approvalFlights {
-	return &approvalFlights{keyFlights: map[string]*approvalFlight{}}
-}
-
-// Runs run once for key while callers wait on it: the first caller runs it, each that comes while it runs waits for
-// its answer or its own ctx, and a caller after it ends runs it again, which finds the recorded outcome. Each caller
-// gets its own copy of the outcome.
-func (self *approvalFlights) do(ctx context.Context, key string, run func() (*SidecarOutcome, error)) (*SidecarOutcome, error) {
-	flight, leader, onJoin := func() (*approvalFlight, bool, func(string)) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if flight, ok := self.keyFlights[key]; ok {
-			return flight, false, self.onJoin
-		}
-		flight := &approvalFlight{done: make(chan struct{}), err: errors.New("the spend ended without an answer")}
-		self.keyFlights[key] = flight
-		return flight, true, nil
-	}()
-	if leader {
-		func() {
-			defer func() {
-				func() {
-					self.stateLock.Lock()
-					defer self.stateLock.Unlock()
-					delete(self.keyFlights, key)
-				}()
-				close(flight.done)
-			}()
-			flight.outcome, flight.err = run()
-		}()
-	} else {
-		if onJoin != nil {
-			onJoin(key)
-		}
-		select {
-		case <-flight.done:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	if flight.outcome == nil {
-		return nil, flight.err
-	}
-	outcome := *flight.outcome
-	if !leader {
-		outcome.automatic = nil
-	}
-	outcome.EffectRef = bytes.Clone(flight.outcome.EffectRef)
-	return &outcome, flight.err
 }

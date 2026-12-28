@@ -5,7 +5,7 @@
 // hands the value to the daemon, which asks for the person's presence on this device before the call has it; Escape
 // leaves the call parked and its row in the pill. Over SSH the person is not at this device, so no field opens and the
 // console names the device to answer at.
-package main
+package cli
 
 import (
 	"bytes"

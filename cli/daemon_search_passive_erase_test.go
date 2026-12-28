@@ -1,6 +1,6 @@
 //go:build sidecar_e2e && sidecar_testhooks
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -53,13 +53,13 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		},
 	})
 	if err := net.Fakes().Gates.Set(fmt.Sprintf(
-		"sidecar:\n  evs: {enabled: true, networks: [%q]}\n  gkm: {enabled: true, networks: [%q]}\n  format2: {enabled: false}\n",
+		"sidecar:\n  evs: {enabled: true, networks: [%q]}\n  gkm: {enabled: true, networks: [%q]}\n",
 		networkId.String(), networkId.String())); err != nil {
 		t.Fatal(err)
 	}
 
-	// Both devices stand before the vault is created so its first generation
-	// can wrap to the reader's verified, already-published key.
+	// Both devices stand before the writer's vault is read, whose key the
+	// reader gets with the first generation or by a late delivery.
 	instance, err := net.StartInstance("passive-vault-reader", &sidecartest.TestInstanceArgs{Settings: settings})
 	if err != nil {
 		t.Fatal(err)
@@ -87,10 +87,6 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	if readerIdentity.SidecarId == writerId || readerIdentity.ClientId == writer.Identity().ClientId {
 		t.Fatal("the reader is not an independent enrolled device")
 	}
-	keys, err := urDaemonGkmClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
 	readerClients := testUrClientsOf(reader)
 	if _, err := readerClients.groupClient(); err != nil {
 		t.Fatal(err)
@@ -106,20 +102,11 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		return len(upkeep.CurrentReaderKeySha256()) != 0, nil
 	})
 
-	vault, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{
-		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	vault := world.awaitVault(engines, writer)
 	writerEvs, err := urDaemonEvsClient(writer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	awaitPassiveVault(t, ctx, "format 1 writer admission", func(context.Context) (bool, error) {
-		admitted, known := writerEvs.Format2Gate()
-		return known && !admitted, nil
-	})
 	writerRepo := writerEvs.Repo(vault)
 	writerRefName := sidecar.RecordStreamRefName(writerId)
 	record, err := writer.Record()

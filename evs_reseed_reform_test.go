@@ -5,11 +5,10 @@
 // sidecar.EvsRepo.ReseedPlace, its key client re-forming the group. The test's evs places repo/ keying, as a recovery
 // does for a repo its projection lists live, and activates it once gkm holds the repo's newest GroupForm and its
 // group's gen/1. gkm refuses the device's writes that gkmservice's route table takes for an active repo/ alone, the
-// generation claim, the KeyPackage claims, the commits, the Welcomes, GroupInfo and a member's own RecoveryWrap, while
-// repo/ reads anything else, as its checks row does; the form, the ladder and the deliveries' wraps, which it takes
-// while keying too, pass. The step activates between the ladder and the rotation, and every member returns by its
-// Welcome. The whole re-form the step sent before activate under its old order is refused at its claim, and the step
-// run again finishes it from the keychain's record.
+// generation claim and a member's own RecoveryWrap, while repo/ reads anything else, as its checks row does; the form,
+// the ladder and the deliveries' wraps, which it takes while keying too, pass. The step activates between the ladder
+// and the rotation, and every member returns by the rotation's wrap of its own. The whole re-form the step sent before
+// activate under its old order is refused at its claim, and the step run again finishes it from the keychain's record.
 
 package sidecar_test
 
@@ -21,7 +20,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -139,7 +137,7 @@ func newEvsReseedReformTest(t *testing.T) *evsReseedReformTest {
 func (self *evsReseedReformTest) gateActiveWrites() {
 	store := self.world.store
 	label := self.world.a.label
-	for _, route := range []string{"ClaimGeneration", "ClaimKeyPackage", "CommitEpoch", "UploadWelcome", "UploadGroupInfo", "UploadRecoveryWrap"} {
+	for _, route := range []string{"ClaimGeneration", "UploadRecoveryWrap"} {
 		var gate func()
 		gate = func() {
 			store.plantHook(label, route, gate)
@@ -252,8 +250,8 @@ func (self *evsReseedReformTest) serve(writer http.ResponseWriter, request *http
 	writer.WriteHeader(http.StatusOK)
 }
 
-// Each member device syncs, follows the form to the re-formed group, joins it by its Welcome at epoch 1 and
-// generation 3, and reads every generation, raising no alarm.
+// Each member device's sync follows the form to the re-formed group and takes generation 3 there, and it reads every
+// generation, raising no alarm.
 func (self *evsReseedReformTest) requireMembersBack(newGroupId sidecar.Id, devices ...*gkmWorldDevice) {
 	self.t.Helper()
 	world := self.world
@@ -262,13 +260,8 @@ func (self *evsReseedReformTest) requireMembersBack(newGroupId sidecar.Id, devic
 		if err := flow.client.SyncRepo(world.ctx, world.repoId); err != nil {
 			self.t.Fatalf("%s syncs after the re-form: %v", device.label, err)
 		}
-		joined, err := flow.client.JoinWelcomes(world.ctx)
-		if err != nil || !slices.Contains(joined, world.repoId) {
-			self.t.Fatalf("%s joins the re-formed group: %v %v", device.label, joined, err)
-		}
-		groupId, epoch, generation, err := flow.client.TestPins(world.repoId)
-		if err != nil || groupId != newGroupId || epoch != 1 || generation != 3 {
-			self.t.Errorf("%s in the re-formed group: epoch %d, generation %d, %v", device.label, epoch, generation, err)
+		if groupId, generation, err := flow.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 3 {
+			self.t.Errorf("%s in the re-formed group: generation %d, %v", device.label, generation, err)
 		}
 		for number := uint64(1); number <= 3; number += 1 {
 			if key, err := flow.client.RepoKey(world.ctx, world.repoId, number); err != nil || key.Generation() != number {
@@ -283,9 +276,9 @@ func (self *evsReseedReformTest) requireMembersBack(newGroupId sidecar.Id, devic
 
 // The step for a live repo, its re-form GkmGroupClient's (QD-1076): repo/ goes active after the form and the ladder
 // land and before any write of the rotation, nothing gkm takes for an active repo/ alone is sent before then, so
-// nothing is refused; the new group's ladder is the old one byte for byte, generation 3 names the new group, epoch 1
-// adds every reader, a member that reads by its recovery code keeps generation 3's RecoveryWrap, and every member
-// returns by its Welcome.
+// nothing is refused; the new group's ladder is the old one byte for byte, generation 3 names the new group
+// and is wrapped to every reader, a member that reads by its recovery code keeps generation 3's RecoveryWrap, and every
+// member returns.
 func TestEvsReseedPlaceActivatesALiveRepoBetweenItsLadderAndItsRotation(t *testing.T) {
 	test := newEvsReseedReformTest(t)
 	world := test.world
@@ -307,7 +300,7 @@ func TestEvsReseedPlaceActivatesALiveRepoBetweenItsLadderAndItsRotation(t *testi
 			t.Errorf("%s does not come before activate alone: %v, then %v", route, before, after)
 		}
 	}
-	for _, route := range []string{"UploadRecoveryWraps", "ClaimGeneration", "ClaimKeyPackage", "CommitEpoch", "UploadWelcome"} {
+	for _, route := range []string{"UploadWraps", "UploadRecoveryWraps", "ClaimGeneration"} {
 		if slices.Contains(before, label+route) || !slices.Contains(after, label+route) {
 			t.Errorf("%s does not come after activate alone: %v, then %v", route, before, after)
 		}
@@ -327,11 +320,8 @@ func TestEvsReseedPlaceActivatesALiveRepoBetweenItsLadderAndItsRotation(t *testi
 	if err := proto.Unmarshal(statements[2].GetBody(), gen3); err != nil || !bytes.Equal(gen3.GetGroupId(), newGroupId.Bytes()) {
 		t.Errorf("generation 3 does not name the new group: %v", err)
 	}
-	if epochs := world.store.groupEpochs[newGroupId]; len(epochs) != 2 || epochs[1].GetHeader().GetGeneration() != 3 {
-		t.Fatalf("the new group's epochs: %d", len(epochs))
-	}
-	if labels := world.rosterLabels(world.engineGroup2(world.a, newGroupId)); strings.Join(labels, "") != "abcpx" {
-		t.Errorf("the new tree: %v", labels)
+	if recipients := world.deliveryRecipientsIn(newGroupId, 3); len(recipients) != 4 {
+		t.Errorf("generation 3's deliveries: %v", recipients)
 	}
 	reply, err := world.flows[world.a].api.RecoveryWraps(world.ctx, world.sharedId, false)
 	if err != nil || len(reply.GetWraps()) != 1 || reply.GetWraps()[0].GetGeneration() != 3 {
@@ -344,7 +334,7 @@ func TestEvsReseedPlaceActivatesALiveRepoBetweenItsLadderAndItsRotation(t *testi
 // that drops Reseed sends it, lands the form, the ladder and the rotation's wraps while repo/ reads keying, and gkm
 // refuses the rotation's claim, so the step's error is the re-form's and nothing activates. The step run again in its
 // own order resumes the re-form from the keychain's record, posting no second form or ladder: its first call answers
-// at once, activate takes repo/ to active, and its second call claims generation 3 and adds every reader, who return.
+// at once, activate takes repo/ to active, and its second call claims generation 3, by which every reader returns.
 func TestEvsReseedPlaceFinishesTheWholeReFormItsOldOrderLeftKeying(t *testing.T) {
 	test := newEvsReseedReformTest(t)
 	world := test.world

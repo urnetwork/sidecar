@@ -86,8 +86,8 @@ import (
 
 // §9.9's dial settings. A zero AcceptTimeout takes SidecarSocketSettings.DialAcceptTimeout, 5 s.
 type SocketDialSettings struct {
-	// §9.7's filter: "" and 0 ask nothing, and no ALPN ids match every listener. The service applies them once sock-2
-	// names them (plan-SOCK-metadata-rows); meanwhile a claim of another protocol fails the dialer's own check.
+	// §9.7's filter: "" and 0 ask nothing, and no ALPN ids match every listener. The service applies them, and a claim
+	// of another protocol fails the dialer's own check too.
 	Protocol   string
 	MinVersion int
 	Alpn       []string
@@ -95,6 +95,8 @@ type SocketDialSettings struct {
 	AffinityKey []byte
 	// How long each ticket's open waits for its listener's accept, Hello included.
 	AcceptTimeout time.Duration
+	// The Go app that dials an application name, which the listener's side is told (socket_go_app.go); nil for none.
+	GoApp *SocketGoApp
 }
 
 // What a dialer opens streams through: §6's dispatcher (subprotocolSocketOpener), or a test's pipe.
@@ -416,9 +418,14 @@ func (self *socketDialer) attempt(ctx context.Context, target *socketDialTarget,
 		}
 	}
 
+	metadata, err := settings.GoApp.metadata()
+	if err != nil {
+		return &socketAttempt{kind: socketAttemptRefused}
+	}
 	stream, err := self.opener.open(attemptCtx, listenerClientId, &StreamOpenRequest{
-		Target: target.streamTarget,
-		Ticket: findTicket.Ticket,
+		Target:   target.streamTarget,
+		Metadata: metadata,
+		Ticket:   findTicket.Ticket,
 	})
 	return self.openAttempt(ctx, attemptCtx, stream, err, target, listenerClientId, ticket)
 }
@@ -601,6 +608,9 @@ func (self *socketDialer) busyBackoff(busyCount int, retryAfter time.Duration) t
 
 // One Dial: Finds and tickets, as the file header orders them.
 func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, settings *SocketDialSettings, allowShare bool) (*SocketConn, error) {
+	if err := self.settings.Names.checkDial(address); err != nil {
+		return nil, err
+	}
 	if settings == nil {
 		settings = &SocketDialSettings{}
 	}
@@ -785,7 +795,7 @@ func (self *SocketComponent) offline() bool {
 
 // A Dial on this component; allowShare lets share/ through for `ur share get` (SOCK-M5-15).
 func (self *SocketComponent) dial(ctx context.Context, address *SocketAddress, settings *SocketDialSettings, allowShare bool) (*SocketConn, error) {
-	if err := self.checkNotStoreDialOnly(); err != nil {
+	if err := self.settings.Names.checkDial(address); err != nil {
 		return nil, err
 	}
 	_, namespace, parseErr := ParseSocketName(address.Name)
@@ -817,7 +827,7 @@ func (self *SocketComponent) dial(ctx context.Context, address *SocketAddress, s
 // listenerSidecarId, the link's, refused before OPEN as a failed ticket (§9.9). A sharer on an island this one is paired
 // with is dialed by the token path its reach answer gives, with no listen grant asked, as DialPinned does.
 func (self *SocketComponent) dialShare(ctx context.Context, address *SocketAddress, listenerSidecarId Id) (*SocketConn, error) {
-	if err := self.checkNotStoreDialOnly(); err != nil {
+	if err := self.settings.Names.checkDial(address); err != nil {
 		return nil, err
 	}
 	if err := self.prepareSocketNetwork(ctx, address.NetworkLabel); err != nil {
@@ -904,7 +914,7 @@ func (self *SocketComponent) dialStore(ctx context.Context, holder *StorageHolde
 // Pairing's reach (storage-pair-route): a Dial of address to sidecarId's listener alone, asking no listen grant. See the
 // file header.
 func (self *SocketComponent) dialPinned(ctx context.Context, address *SocketAddress, sidecarId Id, settings *SocketDialSettings) (*SocketConn, error) {
-	if err := self.checkNotStoreDialOnly(); err != nil {
+	if err := self.settings.Names.checkDial(address); err != nil {
 		return nil, err
 	}
 	_, namespace, err := ParseSocketName(address.Name)

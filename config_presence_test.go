@@ -11,6 +11,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -61,7 +62,11 @@ func (self *testConfigNet) pushSigned(signed *bridge.Signed) ConfigVerdict {
 // FS-124: the laptop's covered revocation of the phone is refused without its countersignature and with every wrong
 // one, and lands with its own key's; the device's own sign-out needs none, and a countersignature on it is ignored.
 func TestACoveredStatementNeedsItsSignersPresenceCountersignature(t *testing.T) {
-	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256} {
+	for _, alg := range []bridge.KeyAlg{
+		bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256,
+		bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256,
+		bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256,
+	} {
 		net := newTestConfigPresenceNet(t, alg)
 		revoke := func() []byte {
 			return net.sign(net.laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
@@ -128,7 +133,11 @@ func TestARevokedOrExpiredKeyCountersignsNothing(t *testing.T) {
 
 // §7.9's act: five statements countersigned once verify each alone, landing in any order, and an act of one too.
 func TestAFiveStatementActVerifiesInAnyOrder(t *testing.T) {
-	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256} {
+	for _, alg := range []bridge.KeyAlg{
+		bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256,
+		bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256,
+		bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256,
+	} {
 		net := newTestConfigPresenceNet(t, alg)
 		devices := []testConfigDevice{}
 		for _, label := range []string{"a", "b", "c", "d", "e"} {
@@ -161,6 +170,9 @@ func TestAThiefWithoutThePresenceKeyGetsNothingCovered(t *testing.T) {
 	net := newTestConfigPresenceNet(t, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
 	thiefKey := newTestPresenceKey(t, "the thief's key", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
 	register := net.presenceRegisterBody(net.member, thiefKey, thiefKey, net.timeMs+30*24*testConfigHourMs)
+	tagId := testConfigId("tag thief")
+	net.withTagOwner(tagId, net.member)
+	letsIn, _ := net.delegationStatement("thief", []Id{tagId}, 9, net.timeMs+24*testConfigHourMs)
 	attempts := []struct {
 		name   string
 		signed []byte
@@ -169,6 +181,7 @@ func TestAThiefWithoutThePresenceKeyGetsNothingCovered(t *testing.T) {
 		{name: "a revocation", signed: net.sign(net.laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.tablet, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))},
 		{name: "a compromise", signed: net.sign(net.laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(net.tablet, 1))},
 		{name: "a device", signed: net.sign(net.laptop, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device("thief's device", net.member), nil, false, 0, 0))},
+		{name: "a key that lets devices in", signed: net.sign(net.laptop, bridge.SignedType_SIGNED_DELEGATION, letsIn)},
 		{name: "a rebind", signed: net.sign(net.laptop, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(testConfigRecovery(net.member, "thief")))},
 	}
 	for _, attempt := range attempts {
@@ -184,6 +197,68 @@ func TestAThiefWithoutThePresenceKeyGetsNothingCovered(t *testing.T) {
 		Body: testConfigMarshal(t, net.revocation(net.tablet, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))}) {
 		t.Error("PresenceRequired asks it of a signer with no live key")
 	}
+	net.everyReaderAgrees()
+}
+
+// Owner decision 1611: whoever has the key of an auth key's Delegation brings devices in, so a device with a live presence
+// key declares one with that key alone, at every reader, whoever made the statement. A device without one signs on its
+// person's confirmation, and a forwarding Delegation and a Go app's, which let in no device of another's, take none.
+func TestAKeyThatLetsDevicesInNeedsItsSignersPresenceCountersignature(t *testing.T) {
+	net, ci, _ := newTestConfigTagNet(t)
+	day := int64(24 * testConfigHourMs)
+	before := net.delegate(net.owner, "before the owner's device has a key", []Id{ci}, 1, net.timeMs+day)
+	key, unregistered := newTestPresenceKey(t, "the owner's key", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256), newTestPresenceKey(t, "never registered", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+	if verdict := net.registerPresenceKey(net.owner, key); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	if row := net.log.State().Delegation(before.id); row == nil || row.GetEndedAt() != 0 {
+		t.Errorf("a key made before it: %v", row)
+	}
+	count := 0
+	declare := func() []byte {
+		count += 1
+		statement, _ := net.delegationStatement(fmt.Sprintf("runners %d", count), []Id{ci}, 3, net.timeMs+day)
+		return net.sign(net.owner, bridge.SignedType_SIGNED_DELEGATION, statement)
+	}
+	for name, signed := range map[string]*bridge.Signed{
+		"no countersignature": testConfigActStatement(t, declare()).signed,
+		"another key's":       testConfigAct(t, unregistered, net.owner, declare())[0].signed,
+	} {
+		if verdict := net.pushSigned(signed); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigPresence) {
+			t.Errorf("%s: %v", name, verdict.Refusal)
+		}
+	}
+	landed := net.pushSigned(testConfigAct(t, key, net.owner, declare())[0].signed)
+	if !landed.Accepted() || net.log.State().Delegation(landed.StatementId[:]).GetMaxAdmits() != 3 {
+		t.Fatalf("with its own key's: %v", landed.Refusal)
+	}
+
+	state := net.log.State()
+	forwarding, _ := net.forwardingStatement(net.owner, "owner")
+	goApp, _ := net.goAppStatement("shop", net.ownerMemberId, 2)
+	letsIn, _ := net.delegationStatement("asked", []Id{ci}, 1, net.timeMs+day)
+	member, laptop := net.consentedMember("m")
+	for _, c := range []struct {
+		name     string
+		signerId Id
+		body     *protocol.Delegation
+		want     bool
+	}{
+		{name: "an auth key's", signerId: net.owner.sidecarId, body: letsIn, want: true},
+		{name: "an auth key's, with no approval key", signerId: laptop.sidecarId, body: letsIn},
+		{name: "a forwarding one", signerId: net.owner.sidecarId, body: forwarding},
+		{name: "a Go app's", signerId: net.owner.sidecarId, body: goApp},
+	} {
+		statement := &SidecarStatement{SignerId: c.signerId, Type: bridge.SignedType_SIGNED_DELEGATION, Body: testConfigMarshal(t, c.body)}
+		if asked := state.PresenceRequired(statement); asked != c.want {
+			t.Errorf("%s of %s: asked %t", c.name, member, asked)
+		}
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_DELEGATION, func() *protocol.Delegation {
+		statement, _ := net.forwardingStatement(net.owner, "owner")
+		return statement
+	}())
+	net.allowGoApp(net.owner, "shop", net.ownerMemberId, 2)
 	net.everyReaderAgrees()
 }
 

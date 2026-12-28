@@ -24,13 +24,22 @@
 //	         excepted, which no admission carries before the enclaves feature) taints the run, fsynced, through the
 //	         caller's GitFetchTaint, before the first object, the worktree's first byte and the answer. A fetch that meets
 //	         such a push with no taint to call is refused, failing closed. A member's own untainted push taints nothing
+//	store    where the device keeps a store of the repo (git_borrow.go), what the fetch brings goes there, a blob
+//	         standing there is not read again, and the worktree's tips are registered before its refs move; a ref whose
+//	         history the store lacks (git_borrow.go's refill) is replayed from its first version; every
+//	         push's statement, record and provenance are read and judged all the same, and what stands in the store
+//	         but not in the worktree's judged history is not held
 //	refs     each fetched branch's tip lands in refs/remotes/origin/<branch>, by compare-and-swap; the local branches are
 //	         the porcelain's (clone, merge, pull)
-//	journal  what a push left journaled is resolved first, before anything is replayed (git_journal.go, GIT-M13-03)
+//	full     a full disk before the first of those refs moves is said in the same words on every system
+//	         (gitNothingAdded); past it, some branches have moved, and the error says no more than it knows
+//	journal  what a push left journaled is resolved first, before anything is replayed, and leaves the journal last, once the
+//	         refs stand (git_journal.go, GIT-M13-03)
 //
 // The remote is ur:// alone (Q-GIT-2): any other answers "not supported by ur git" before anything is read or written.
 // Which branches a bare `fetch` follows: the worktree's upstreams and remote-tracking refs; discovering a branch the
-// worktree has never named waits on reading refs' sealed names from a listing, which is GIT-M13-05's.
+// worktree has never named waits on reading refs' sealed names from a listing, which is GIT-M13-05's. ur jj's reads them
+// (listedBranches), since jj fetches every branch.
 //
 // A GitRepository is one command's: not safe for concurrent use.
 
@@ -81,6 +90,11 @@ type GitEvsArgs struct {
 	Taint GitFetchTaint
 	// The judge of a push's provenance; nil judges by the client's verified config (GitFetchTrustOf).
 	Trust GitFetchTrust
+	// The worktree's directory on this host, absolute, under which it borrows the device's store for its repo
+	// (git_borrow.go); "" keeps every object in the worktree.
+	Directory string
+	// Whether that directory goes with an agent's workspace.
+	Temporary bool
 }
 
 // The judge IC-12 gives a reader on client's verified config: a push is trusted only where its provenance reads,
@@ -188,15 +202,16 @@ func (self *gitFetchGate) see(ctx context.Context, refId Id, statement *EvsState
 // Connects the repository to its remote's evs for this command's fetches and lazy blobs, the caller having resolved
 // the remote's <net> to args.Evs; refuses a remote that is not ur:// (Q-GIT-2).
 func (self *GitRepository) Connect(args *GitEvsArgs) error {
-	if _, err := ParseGitRemoteUrl(self.state.Remote); err != nil {
-		return err
-	}
 	if args == nil || args.Evs == nil {
 		return ErrGitNotConnected
 	}
+	remote, err := ParseGitRemoteUrl(self.state.Remote)
+	if err != nil {
+		return err
+	}
 	// a new connection judges and taints by its own args from here on
 	self.evs, self.fetchGate = args, nil
-	return nil
+	return self.connectStore(args, remote.RepoId)
 }
 
 // The repository's evs client and its remote's repo.
@@ -208,7 +223,11 @@ func (self *GitRepository) connected() (*GitEvsArgs, *EvsRepo, error) {
 	if self.evs == nil {
 		return nil, nil, ErrGitNotConnected
 	}
-	return self.evs, self.evs.Evs.Repo(remote.RepoId), nil
+	repo := self.evs.Evs.Repo(remote.RepoId)
+	if err := repo.checkMailboxGit(); err != nil {
+		return nil, nil, err
+	}
+	return self.evs, repo, nil
 }
 
 // The branches a bare fetch follows: each upstream's, then each remote-tracking ref's, by name.
@@ -231,18 +250,114 @@ func (self *GitRepository) followedBranches() ([]string, error) {
 	return branches, nil
 }
 
+// Every branch evs has, for a fetch that brings them all, as ur jj's does: those a bare fetch follows, then each other
+// one listed, by the name its head seals for the repo's readers. A name that does not open, or that git takes for no
+// branch, is passed over, so that one odd ref keeps nobody from the rest.
+func (self *GitRepository) listedBranches(ctx context.Context) ([]string, error) {
+	branches, err := self.followedBranches()
+	if err != nil {
+		return nil, err
+	}
+	evsArgs, repo, err := self.connected()
+	if err != nil {
+		return nil, err
+	}
+	followed := map[Id]bool{}
+	for _, branch := range branches {
+		refId, err := repo.RefIdOf(ctx, []byte(branch))
+		if err != nil {
+			return nil, err
+		}
+		followed[refId] = true
+	}
+	listing, err := repo.ListRefs(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, summary := range listing.Refs {
+		refId, err := IdFromBytes(summary.GetRefId())
+		if err != nil {
+			return nil, err
+		}
+		if followed[refId] {
+			continue
+		}
+		name, err := self.listedBranch(ctx, evsArgs, repo, refId)
+		if err != nil {
+			return nil, err
+		}
+		if name != "" {
+			branches = append(branches, name)
+		}
+	}
+	return branches, nil
+}
+
+// The branch a listed ref is, "" for one that is none.
+func (self *GitRepository) listedBranch(ctx context.Context, evsArgs *GitEvsArgs, repo *EvsRepo, refId Id) (string, error) {
+	done := evsArgs.Evs.pins.beginRead(repo.repoId, refId)
+	defer done()
+	head, err := repo.pinnedHead(ctx, refId)
+	if err != nil {
+		return "", err
+	}
+	if head.Version == 0 || head.Head.GetDeleted() || head.Head.GetRefMode() != protocol.EvsRefMode_EVS_REF_GIT {
+		return "", nil
+	}
+	name, err := repo.prefixRefName(ctx, refId)
+	if errors.Is(err, ErrEvsSealInvalid) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	named, err := repo.RefIdOf(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	if named != refId || strings.HasPrefix(string(name), "refs/") || GitCheckRefName(GitBranchPrefix+string(name)) != nil {
+		return "", nil
+	}
+	return string(name), nil
+}
+
 // Reads every branch named (nil: those the worktree follows) from evs into the store, from where the last fetch of
 // each stopped: see the file header.
 func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFetchResult, error) {
+	if gitHostRemote(self.state.Remote) {
+		return self.fetchHost(ctx, branches)
+	}
+	return self.fetch(ctx, branches, nil)
+}
+
+// Fetch from evs, where resolved is what a push found of the journal's attempts already: nil has it judge them.
+func (self *GitRepository) fetch(ctx context.Context, branches []string, resolved []*GitJournalResolution) (result *GitFetchResult, err error) {
+	moved := false
+	defer func() {
+		if !moved {
+			err = gitNothingAdded(err)
+		}
+	}()
 	evsArgs, repo, err := self.connected()
 	if err != nil {
 		return nil, err
 	}
 	// what a push left journaled is resolved first, against the history this fetch then replays (git_journal.go)
-	resolved, err := self.resolveJournal(ctx)
+	if resolved == nil {
+		if resolved, err = self.judgeJournal(ctx); err != nil {
+			return nil, err
+		}
+	}
+	// a worktree made before the store, or one with objects a push left, goes to the store first, so what the fetch
+	// brings stands there on whole history
+	if err := self.settle(ctx); err != nil {
+		return nil, err
+	}
+	borrows, release, err := self.holdStore(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	if branches == nil {
 		if branches, err = self.followedBranches(); err != nil {
 			return nil, err
@@ -264,18 +379,34 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 	// chain. Container fetches walk again from the beginning.
 	gate := self.gate(evsArgs, repo.repoId)
 	options := &evsGitReplayOptions{
-		resume: states,
+		keepsTaints: true,
+		resume:      states,
 		provenance: func(ctx context.Context, refId Id, statement *EvsVerifiedStatement, metadata *protocol.EvsSealedMetadata) error {
 			return gate.see(ctx, refId, statement.Statement, metadata)
 		},
 	}
 	if self.state.Lazy {
-		options.deferBlob = self.promisorTable().record
+		options.deferBlob = self.promises.record
 	}
-	replayer := newEvsGitReplayerWith(repo, self.objects, options)
+	sink := evsGitReplayStore(self.objects)
+	var writer *gitStoreWriter
+	if borrows {
+		if writer, err = self.objects.lent.writer(); err != nil {
+			return nil, err
+		}
+		defer writer.Abort()
+		shared := &gitReplayObjects{objects: self.objects, writer: writer, lazy: self.state.Lazy}
+		sink, options.carried = shared, shared.carried
+		if options.deferBlob != nil {
+			options.deferBlob = shared.deferred(options.deferBlob)
+		}
+		// a ref whose history the store lacks is replayed from its first version, and what stands is not read again
+		options.resume = gitStatesWithout(states, self.borrow.state.Refill)
+	}
+	replayer := newEvsGitReplayerWith(repo, sink, options)
 	defer replayer.release()
 	client := evsArgs.Evs
-	result := &GitFetchResult{Resolved: resolved}
+	result = &GitFetchResult{Resolved: resolved}
 	for _, branch := range branches {
 		refName := []byte(branch)
 		refId, err := repo.RefIdOf(ctx, refName)
@@ -327,7 +458,30 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 	if err := replayer.finishSources(ctx); err != nil {
 		return nil, gitFetchError(err)
 	}
-	for _, ref := range replayer.refs {
+	if borrows {
+		// the objects stand, then the worktree's tips are registered, then its states and refs name them
+		if err := writer.Finish(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if err := self.promises.finish(self.objects.here); err != nil {
+		return nil, err
+	}
+	if borrows {
+		if err := self.registerPushed(ctx, gitReplayedTips(replayer, options.resume)); err != nil {
+			return nil, err
+		}
+		testHookBarrier("git.fetch_registered", "")
+	}
+	refilled := []string{}
+	for refId, ref := range replayer.refs {
+		if borrows && slices.Contains(self.borrow.state.Refill, refId.String()) {
+			if kept := states[refId]; ref.applied < ref.head.Version && (kept == nil || ref.applied < kept.Passed) {
+				// another's source, replayed only as far as that one names it: its own fetch brings the rest
+				continue
+			}
+			refilled = append(refilled, refId.String())
+		}
 		if err := self.writeReplayState(ref.kept()); err != nil {
 			return nil, err
 		}
@@ -338,17 +492,46 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 			continue
 		}
 		name := GitRemotePrefix + fetched.Branch
+		refilled = append(refilled, name)
 		switch {
 		case fetched.Tip == nil && fetched.OldTip != nil:
 			err = self.refs.Delete(name, fetched.OldTip)
 		case fetched.Tip != nil && !gitOidEqual(fetched.Tip, fetched.OldTip):
 			err = self.refs.Update(name, *fetched.Tip, fetched.OldTip)
+		default:
+			continue
 		}
 		if err != nil {
 			return nil, err
 		}
+		moved = true
+	}
+	if err := self.journal().settle(resolved); err != nil {
+		return nil, err
+	}
+	if borrows {
+		if err := self.refilled(refilled); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
+}
+
+// The tips the replay moved its refs to, past those the states it resumed from held.
+func gitReplayedTips(replayer *evsGitExport, resumed map[Id]*EvsGitReplayState) []EvsGitOid {
+	tips := []EvsGitOid{}
+	for refId, ref := range replayer.refs {
+		passed := uint64(0)
+		if kept := resumed[refId]; kept != nil {
+			passed = kept.Passed
+		}
+		for _, moved := range ref.tips {
+			if passed < moved.version && moved.tip != nil && !slices.Contains(tips, *moved.tip) {
+				tips = append(tips, *moved.tip)
+			}
+		}
+	}
+	return tips
 }
 
 // A replay's error as the fetch answers it: one that stands on a history evs lost, whether the ref's fetched or a
@@ -372,6 +555,8 @@ type gitReplayStateFile struct {
 	Kind      int32       `json:"kind"`
 	StoppedAt uint64      `json:"stopped_at,omitempty"`
 	Stopped   [][2]uint64 `json:"stopped,omitempty"`
+	// what the stopped versions changed
+	Tainted []EvsTaintedPath `json:"tainted,omitempty"`
 	// each tip move, `<version> <hex>`, the hex empty for none
 	Tips []string `json:"tips,omitempty"`
 }
@@ -403,6 +588,7 @@ func (self *GitRepository) writeReplayState(state *EvsGitReplayState) error {
 		RefId: state.RefId.String(), Name: hex.EncodeToString(state.Name), Passed: state.Passed,
 		Chain: hex.EncodeToString(state.Chain[:]), Tip: gitOidHex(state.Tip), Exists: state.Exists,
 		LastTip: gitOidHex(state.LastTip), Kind: int32(state.Kind), StoppedAt: state.StoppedAt, Stopped: state.Stopped,
+		Tainted: state.Tainted,
 	}
 	for _, moved := range state.Tips {
 		file.Tips = append(file.Tips, fmt.Sprintf("%d %s", moved.Version, gitOidHex(moved.Tip)))
@@ -466,6 +652,7 @@ func gitParseReplayState(content []byte) (*EvsGitReplayState, error) {
 	state := &EvsGitReplayState{
 		RefId: refId, Name: name, Passed: file.Passed, Chain: [32]byte(chain), Exists: file.Exists,
 		Kind: protocol.EvsRefKind(file.Kind), StoppedAt: file.StoppedAt, Stopped: file.Stopped,
+		Tainted: file.Tainted,
 	}
 	if state.Tip, err = gitOidFromHex(file.Tip); err != nil {
 		return nil, refused

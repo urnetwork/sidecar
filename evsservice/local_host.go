@@ -41,8 +41,8 @@ func LocalEvsSettings(memoryByteCount int64) *LocalEvsHostSettings {
 	gate := sidecar.DefaultAclGateSettings()
 	gate.LoadConcurrency = 1
 	gate.UnloadedCount = 1
-	// a failed load read this device's own disk, and a new store's gate is asked before its log has a first entry, whose
-	// append then waits out the backoff
+	// it reads this device's own disk, and the first load of a new store fails, since gkm asks before there is a log:
+	// the network's start and its log's first append wait for this pause (storage_service.go's follow)
 	gate.FailureBackoff = 250 * time.Millisecond
 	if memoryByteCount > 0 {
 		gate.ByteBudget = min(gate.ByteBudget, memoryByteCount)
@@ -85,8 +85,8 @@ var _ sidecar.HttpEngine = (*LocalEvs)(nil)
 
 // Starts the holder's engine and registers its maintenance jobs. The caller owns the shared host and task queue.
 func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *LocalEvsHostSettings, deps LocalEvsDeps) (*LocalEvs, error) {
-	if host == nil || host.Blobs == nil || host.Redis == nil || host.Quota == nil || host.Budget == nil || host.Tasks == nil || host.Metrics == nil {
-		return nil, errors.New("local evs needs a store, soft state, quota, write order, tasks, and metrics")
+	if host == nil || host.Blobs == nil || host.Redis == nil || host.Quota == nil || host.Budget == nil || host.Tasks == nil || host.Metrics == nil || host.Gates == nil {
+		return nil, errors.New("local evs needs a store, soft state, quota, write order, tasks, metrics, and gates")
 	}
 	if settings == nil {
 		settings = LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)

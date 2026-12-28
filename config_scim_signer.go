@@ -207,24 +207,28 @@ func (self *ConfigScimSigner) Pass(ctx context.Context) (*ConfigScimSignerPass, 
 		case member == nil:
 			pass.Gone = append(pass.Gone, memberId)
 			continue
-		case configRoleInAdminSet(member.GetRole()):
+		case state.memberManages(memberId):
 			pass.AdminSet = append(pass.AdminSet, memberId)
 			continue
 		}
-		// api ended the member's credentials already, so no device of theirs can hand a key on, and nobody is here to
-		// ask: the removal goes on, and what it may lose is told
-		if plan, err := self.sidecar.PlanMemberRevoke(memberId); err == nil {
-			inboxes, err := self.sidecar.inboxKeysAfter(ctx, state, plan.DeviceIds, &memberId, 0)
+		var plan *MemberRevokePlan
+		if plan, err = self.sidecar.PlanMemberRevoke(memberId); err == nil {
+			// api ended the member's credentials already, so no device of theirs can hand a key on, and nobody is here to
+			// ask: the removal goes on, and what it may lose is told
+			inboxes, inboxErr := self.sidecar.inboxKeysAfter(ctx, state, plan.DeviceIds, &memberId, 0)
 			for _, inbox := range inboxes {
-				if err == nil && inbox.Holds() {
+				if inboxErr == nil && inbox.Holds() {
 					self.sidecar.log.Warningf("[config]the MemberRevoke of %s may lose something: %s", memberId, inbox.Notice())
 				}
 			}
-			if err := self.sidecar.signMovedAgainBefore(ctx, state, state.movedRemoval(plan.DeviceIds, &memberId)); err != nil {
-				self.sidecar.log.Warningf("[config]the MemberRevoke of %s goes before what they moved in is signed for: %v", memberId, err)
+			if movedErr := self.sidecar.signMovedAgainBefore(ctx, state, state.movedRemoval(plan.DeviceIds, &memberId)); movedErr != nil {
+				self.sidecar.log.Warningf("[config]the MemberRevoke of %s goes before what they moved in is signed for: %v", memberId, movedErr)
+			}
+			// the log may have gone on meanwhile
+			if plan, err = self.sidecar.PlanMemberRevoke(memberId); err == nil {
+				_, err = self.sidecar.signMemberRevoke(ctx, plan, nil)
 			}
 		}
-		_, err = self.sidecar.signMemberRevoke(ctx, memberId, nil)
 		switch {
 		case errors.Is(err, ErrSidecarActPresence):
 			pass.PresenceNeeded = true
@@ -246,13 +250,20 @@ func (self *ConfigState) ScimSignerStanding(sidecarId Id, at time.Time) bool {
 	return configScimSignerSigns(self, []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}}, at.UnixMilli())
 }
 
-// The members this state holds outside the AdminSet, in id order: those whose MemberRevoke the scim_signer may sign at
+// Whether api tells this sidecar of the groups at the sign-in provider (GET /sidecar/directory-groups): a standing device
+// of an Owner or Admin, whose signature counts, or the scim_signer.
+func (self *ConfigState) DirectoryGroupsReader(sidecarId Id, at time.Time) bool {
+	return self.ScimSignerStanding(sidecarId, at) ||
+		len(self.countedAt([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}}, ConfigTargets{}, at.UnixMilli())) == 1
+}
+
+// The members this state holds outside the AdminSet and without a right that changes the network, in id order: those whose MemberRevoke the scim_signer may sign at
 // once (D-TEAM-25), and so the members whose queued SCIM removals GET /sidecar/scim-changes answers (QD-829). A member
 // the state no longer holds, removed already or never admitted, is none of them.
 func (self *ConfigState) ScimSignerMemberIds() []Id {
 	memberIds := []Id{}
 	for _, memberId := range self.MemberIds() {
-		if !configRoleInAdminSet(self.members[memberId].GetRole()) {
+		if !self.memberManages(memberId) {
 			memberIds = append(memberIds, memberId)
 		}
 	}

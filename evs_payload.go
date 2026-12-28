@@ -356,8 +356,8 @@ type EvsCheckedChange struct {
 	EntryVersion []byte
 	SourcePaths  [][]byte
 	// Its entry version came as zeros, as the store sends one a drop took (evsPayloadCheck.elided): EntryVersion is
-	// nil, and only a DROP on the ref makes that no alarm (evs_push_dropped.go). In a record a store reads back of its
-	// own, EntryVersion is what stands in for it (evs_elided_entry.go).
+	// nil, and only a DROP on the ref makes that no alarm (evs_push_dropped.go, evs_drop_elided.go). In a record a store
+	// reads back of its own, EntryVersion is what stands in for it (evs_elided_entry.go).
 	Elided bool
 }
 
@@ -945,7 +945,8 @@ type evsPayloadCheck struct {
 	checkTail func([]byte) error
 }
 
-// A one-part push's checks, of either format, over a push as received or, stored, a record as kept.
+// A one-part push's checks, of either format, over a push as received or, stored, a record as kept. Every check that does
+// not read an elided entry holds, and the caller holds each to a DROP (EvsCheckedChange.Elided).
 func evsCheckPayloadOf(statement *EvsStatement, payloadBytes []byte, check *evsPayloadCheck) (*EvsCheckedPayload, error) {
 	format2 := check.format2
 	push := statement.Push
@@ -1293,7 +1294,9 @@ type evsSealChecker struct {
 	keepParts  bool
 	// A stored seal's parts as evs serves them to a reader that takes a dropped entry version as elided
 	// (evsPayloadCheck.elided), and whether a part held one. Its bytes are then not the ones parts_sha256 covers: the
-	// change list, every other entry version and every section still hash to the statement's own fields.
+	// change list, every other entry version and every section still hash to the statement's own fields: what that hash
+	// binds beside the entries is bound as a one-part push's is, by changes_root, which each change's entry hash is under,
+	// and the sections' own hashes.
 	elided      bool
 	holdsElided bool
 	// where the changes and section 6's slices go, nil for the payload
@@ -1355,8 +1358,8 @@ func (self *evsSealChecker) add(partBytes []byte, stagedBytes []byte) error {
 	var checkedPart *EvsCheckedPart
 	var err error
 	switch {
-	case self.stored:
-		checkedPart, err = evsCheckPartOf(statement, partBytes, true, self.elided)
+	case self.stored, self.record && self.elided:
+		checkedPart, err = evsCheckPartOf(statement, partBytes, self.format2, self.elided)
 	case self.format2:
 		checkedPart, err = EvsCheckPartFormat2(statement, partBytes, stagedBytes)
 	default:

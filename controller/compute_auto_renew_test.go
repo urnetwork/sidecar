@@ -176,99 +176,30 @@ func TestComputeAutoRenewRecordsRefuseWhatTheyCannotTake(t *testing.T) {
 	}
 }
 
-// A store subscription's report takes the network's monthly row where no plan renews or the row stands for it (or for
-// the one it replaced), turning it on or off as it renews; leaves a renewing plan the row's, but for a Play
-// subscription over an App Store one; and never records a stopped subscription the row does not stand for.
-func TestComputeStoreReportKeepsOnePlanAndPrefersPlayOverTheAppStore(t *testing.T) {
+// A store's plan on the network's monthly row, as its report names it: its subscription, the credits of the tier that
+// renews next, on or off as it renews, and nothing of the Stripe plan that stood there before, whose late webhook then
+// finds no row. Which report the row is written for is TestComputeStoreReportKeepsTheNewestPlan's.
+func TestComputeStoreReportRowKeepsNoCard(t *testing.T) {
 	networkId := sidecar.NewId()
-	ref := func(text string) *string {
-		return &text
-	}
-	credits := func(count int64) *int64 {
-		return &count
-	}
-	stripe := &model.ComputeAutoRenew{
-		NetworkId: networkId, Mode: model.ComputeAutoRenewModeMonthly, Enabled: true, Market: model.ComputeMarketStripe,
-		MonthlyCredits: credits(50), PayerMemberId: &networkId, StripeCustomerId: ref("cus_x"), StripeSubscriptionId: ref("sub_x"),
-	}
-	apple := &model.ComputeAutoRenew{
-		NetworkId: networkId, Mode: model.ComputeAutoRenewModeMonthly, Enabled: true, Market: model.ComputeMarketAppStore,
-		MonthlyCredits: credits(25), StoreRef: ref("1000"),
-	}
-	play := &model.ComputeAutoRenew{
-		NetworkId: networkId, Mode: model.ComputeAutoRenewModeMonthly, Enabled: true, Market: model.ComputeMarketGooglePlay,
-		MonthlyCredits: credits(25), StoreRef: ref("token-a"),
-	}
-	clone := func(row *model.ComputeAutoRenew, enabled bool) *model.ComputeAutoRenew {
-		copied := *row
-		copied.Enabled = enabled
-		return &copied
-	}
-	// each report's plan, the credits of the tier that renews next, which ComputeMonthlyStoreReport reads from its
-	// NextTier
-	plans := map[*ComputeStoreSubscriptionReport]int64{}
-	report := func(market model.ComputeMarket, storeRef string, replaces string, plan int64, renews bool) *ComputeStoreSubscriptionReport {
-		made := &ComputeStoreSubscriptionReport{NetworkId: networkId, Market: market, StoreRef: storeRef, ReplacesStoreRef: replaces, Renews: renews}
-		plans[made] = plan
-		return made
-	}
-	type want struct {
-		recorded   bool
-		concurrent bool
-		// the row written: its store, subscription, plan and whether it renews
-		market  model.ComputeMarket
-		ref     string
-		credits int64
-		enabled bool
-	}
-	for name, c := range map[string]struct {
-		monthly *model.ComputeAutoRenew
-		report  *ComputeStoreSubscriptionReport
-		want    want
-	}{
-		"no row, a plan that renews": {nil, report(model.ComputeMarketAppStore, "1000", "", 25, true),
-			want{recorded: true, market: model.ComputeMarketAppStore, ref: "1000", credits: 25, enabled: true}},
-		"no row, a stopped plan": {nil, report(model.ComputeMarketAppStore, "1000", "", 25, false), want{}},
-		"its own row turned off": {apple, report(model.ComputeMarketAppStore, "1000", "", 25, false),
-			want{recorded: true, market: model.ComputeMarketAppStore, ref: "1000", credits: 25, enabled: false}},
-		"its own row downgraded": {apple, report(model.ComputeMarketAppStore, "1000", "", 10, true),
-			want{recorded: true, market: model.ComputeMarketAppStore, ref: "1000", credits: 10, enabled: true}},
-		"a Play replacement": {play, report(model.ComputeMarketGooglePlay, "token-b", "token-a", 50, true),
-			want{recorded: true, market: model.ComputeMarketGooglePlay, ref: "token-b", credits: 50, enabled: true}},
-		"over an ended Stripe plan": {clone(stripe, false), report(model.ComputeMarketGooglePlay, "token-a", "", 25, true),
-			want{recorded: true, market: model.ComputeMarketGooglePlay, ref: "token-a", credits: 25, enabled: true}},
-		"over a running Stripe plan":    {stripe, report(model.ComputeMarketGooglePlay, "token-a", "", 25, true), want{concurrent: true}},
-		"a second App Store plan":       {apple, report(model.ComputeMarketAppStore, "2000", "", 25, true), want{concurrent: true}},
-		"an App Store plan over Play's": {play, report(model.ComputeMarketAppStore, "1000", "", 25, true), want{concurrent: true}},
-		"a second Play plan":            {play, report(model.ComputeMarketGooglePlay, "token-c", "", 25, true), want{concurrent: true}},
-		"another subscription stops":    {apple, report(model.ComputeMarketAppStore, "2000", "", 25, false), want{}},
-		"another store's plan over one off": {clone(apple, false), report(model.ComputeMarketGooglePlay, "token-a", "", 25, true),
-			want{recorded: true, market: model.ComputeMarketGooglePlay, ref: "token-a", credits: 25, enabled: true}},
-		"Play's over the App Store's": {apple, report(model.ComputeMarketGooglePlay, "token-a", "", 50, true),
-			want{recorded: true, concurrent: true, market: model.ComputeMarketGooglePlay, ref: "token-a", credits: 50, enabled: true}},
-	} {
-		var monthly *model.ComputeAutoRenew
-		if c.monthly != nil {
-			monthly = clone(c.monthly, c.monthly.Enabled)
+	stripeRow := func() *model.ComputeAutoRenew {
+		credits, customer, card, subscription, reason := int64(50), "cus_x", "pm_x", "sub_x", model.ComputeAutoRenewOffFailed
+		return &model.ComputeAutoRenew{
+			NetworkId: networkId, Mode: model.ComputeAutoRenewModeMonthly, Market: model.ComputeMarketStripe, MonthlyCredits: &credits,
+			PayerMemberId: &networkId, StripeCustomerId: &customer, StripePaymentMethodId: &card, StripeSubscriptionId: &subscription, OffReason: &reason,
 		}
-		row, answer := computeStoreReportRow(monthly, c.report, plans[c.report])
-		if answer.Recorded != c.want.recorded || answer.Concurrent != c.want.concurrent || answer.Closed {
-			t.Errorf("%s: %+v", name, answer)
-			continue
-		}
-		if !c.want.recorded {
-			if row != nil {
-				t.Errorf("%s: wrote %+v", name, row)
+	}
+	for _, market := range []model.ComputeMarket{model.ComputeMarketAppStore, model.ComputeMarketGooglePlay} {
+		for _, renews := range []bool{false, true} {
+			for name, monthly := range map[string]*model.ComputeAutoRenew{"no row": nil, "a Stripe plan's row": stripeRow()} {
+				row := computeStoreReportRow(monthly, &ComputeStoreSubscriptionReport{NetworkId: networkId, Market: market, StoreRef: "1000", Renews: renews}, 25)
+				if row.NetworkId != networkId || row.Mode != model.ComputeAutoRenewModeMonthly || row.Market != market || row.Enabled != renews ||
+					row.StoreRef == nil || *row.StoreRef != "1000" || row.MonthlyCredits == nil || *row.MonthlyCredits != 25 || row.OffReason != nil {
+					t.Errorf("%s: wrote %+v", name, row)
+				}
+				if row.PayerMemberId != nil || row.StripeCustomerId != nil || row.StripePaymentMethodId != nil || row.StripeSubscriptionId != nil {
+					t.Errorf("%s: a store's plan keeps a card or a Stripe subscription: %+v", name, row)
+				}
 			}
-			continue
-		}
-		if row == nil || row.Market != c.want.market || row.StoreRef == nil || *row.StoreRef != c.want.ref || row.MonthlyCredits == nil ||
-			*row.MonthlyCredits != c.want.credits || row.Enabled != c.want.enabled || row.Mode != model.ComputeAutoRenewModeMonthly {
-			t.Errorf("%s: wrote %+v", name, row)
-			continue
-		}
-		if row.PayerMemberId != nil || row.StripeCustomerId != nil || row.StripePaymentMethodId != nil || row.StripeSubscriptionId != nil {
-			t.Errorf("%s: a store's plan keeps a card or a Stripe subscription: %+v", name, row)
 		}
 	}
 }
@@ -306,6 +237,33 @@ func TestComputeAutoRenewIsOffOnceAStripePlanEnds(t *testing.T) {
 		state := computeAutoRenewStateOf(settings, nil, c.monthly, c.tier, time.Now()).Monthly
 		if state.On != c.want || state.Credits != credits || state.Market != stripe {
 			t.Errorf("%s: %+v, want on %t with its %d credits on Stripe", name, state, c.want, credits)
+		}
+	}
+}
+
+// A store's month makes its subscription the network's plan with its credit (ComputeCreditTierPeriod), so the report that
+// follows finds its own plan in the tier, with no monthly row or an ended plan's, and never another plan beside itself,
+// whose days the network would be owed twice.
+func TestComputeStoreReportFindsThePlanItsCreditMade(t *testing.T) {
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	end, now := start.AddDate(0, 1, 0), start.AddDate(0, 0, 1)
+	period := &ComputeTierChange{Tier: sidecar.ComputeTierMini, PeriodStart: start, PeriodEnd: end, State: model.ComputeTierStateActive}
+	report := func(ref string, replaces string) *ComputeStoreSubscriptionReport {
+		return &ComputeStoreSubscriptionReport{Market: model.ComputeMarketGooglePlay, StoreRef: ref, ReplacesStoreRef: replaces, NextTier: sidecar.ComputeTierMini, Renews: true}
+	}
+	credited := testPlanRows(model.ComputeMarketGooglePlay, "token-a", true, start, end)
+	ended := testPlanRows(model.ComputeMarketStripe, "sub_a", false, start, end)
+	for name, c := range map[string]struct {
+		monthly *model.ComputeAutoRenew
+		report  *ComputeStoreSubscriptionReport
+	}{
+		"the first plan":            {nil, report("token-a", "")},
+		"after an ended plan":       {ended.monthly, report("token-a", "")},
+		"changed before its report": {nil, report("token-b", "token-a")},
+	} {
+		rows := &computePlanRows{monthly: c.monthly, tier: credited.tier}
+		if got := computeStoreReportPlace(rows, period, c.report, now); got != computeStoreReportOwn {
+			t.Errorf("%s: %d, want the plan's own", name, got)
 		}
 	}
 }

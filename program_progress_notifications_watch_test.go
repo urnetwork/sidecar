@@ -39,6 +39,7 @@ func TestProgramFinishObservesOnlyProgramEntries(t *testing.T) {
 		outcome AgentWorkOutcome
 	}{
 		{stop: HarnessStopAborted, outcome: AgentWorkOutcomeStopped},
+		{stop: HarnessStopLostCall, outcome: AgentWorkOutcomeStopped},
 		{stop: HarnessStopError, outcome: AgentWorkOutcomeFailed},
 		{stop: HarnessStopDisclosureRequired, outcome: AgentWorkOutcomeFailed},
 		{stop: HarnessStopEnded},

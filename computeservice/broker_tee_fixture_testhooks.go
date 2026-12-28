@@ -9,11 +9,13 @@ package computeservice
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
 )
 
 // One synthetic provider's endpoints and clear billing read.
@@ -37,6 +39,9 @@ type ComputeTeeFixture struct {
 	decision    *computeTeeOutcome
 	paid        bool
 	finished    bool
+	// whether the request may be claimed again, since nothing ran for it, and the nonces it spent
+	reopened bool
+	spent    []computeTeePick
 }
 
 // Attach one synthetic Chutes deployment before the engine starts. Supplying no
@@ -144,12 +149,27 @@ func (self *ComputeTeeFixture) issue(ctx context.Context, grants []computeTeeGra
 	return ctx.Err()
 }
 
+// Lets the request be claimed again under a grant it did not spend.
+func (self *ComputeTeeFixture) reopen(ctx context.Context, op computeTeeOperation, outcome computeTeeOutcome) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if op != self.op || !self.finished || self.decision == nil || *self.decision != outcome || !outcome.release {
+		return errComputeTeePending
+	}
+	self.reopened = true
+	return ctx.Err()
+}
+
 // Only one claimant of the matching grant can establish a hold.
 func (self *ComputeTeeFixture) consumeAndHold(ctx context.Context, pick computeTeePick, hold int64, check func(computeTeeGrant, time.Time) bool) (computeTeeOperation, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, grant := range self.grants {
-		if self.op == (computeTeeOperation{}) && grant.pick == pick && check(grant, self.args.Clock.Now()) {
+		if (self.op == (computeTeeOperation{}) || self.reopened) && !slices.Contains(self.spent, pick) && grant.pick == pick &&
+			check(grant, self.args.Clock.Now()) {
+			self.spent = append(self.spent, pick)
+			self.reservation, self.dispatched, self.decision = computeTeeReservation{}, false, nil
+			self.paid, self.finished, self.reopened = false, false, false
 			self.op = computeTeeOperation{grant: grant, opKey: sidecar.NewId(), lookupId: "fixture", holdNanoUsd: hold}
 			return self.op, ctx.Err()
 		}
@@ -202,7 +222,7 @@ func (self *ComputeTeeFixture) finish(ctx context.Context, op computeTeeOperatio
 
 // The fixture starts with one hundred prepaid units.
 func (self *ComputeTeeFixture) reserve(ctx context.Context, account computeUsdcAccountRef, key operator.Id, units computeUsdcUnits,
-	check func(*computeUsdcBalance, computeUsdcExposure) error) error {
+	share *model.ComputeUsdcNetworkShare, check func(*computeUsdcBalance, computeUsdcExposure) error) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if key != self.op.opKey || self.reservation != (computeTeeReservation{}) {
@@ -213,6 +233,12 @@ func (self *ComputeTeeFixture) reserve(ctx context.Context, account computeUsdcA
 	}
 	self.reservation = computeTeeReservation{account: account, requestId: key, reserveUnits: units, state: computeTeeReservationHeld}
 	return ctx.Err()
+}
+
+// The fixture makes one call, which no share holds.
+func (self *ComputeTeeFixture) networkFull(ctx context.Context, account computeUsdcAccountRef, share *model.ComputeUsdcNetworkShare,
+	units computeUsdcUnits) (bool, error) {
+	return false, ctx.Err()
 }
 
 // Reconcile the provider billing id before moving the account.

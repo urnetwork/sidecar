@@ -7,7 +7,7 @@
 //
 // A person's, confirmed on /dev/tty, since each spends one of the certificates the network may order.
 
-package main
+package cli
 
 import (
 	"context"

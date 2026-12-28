@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // What an import's owner and its enclave say to each other (§43.7 to §43.11): one data-class stream for each call,
 // opened by the person's own device to the enclave's daemon, never by the enclave and never to the container. The
@@ -44,6 +44,8 @@ var (
 	ErrProgramImportLink = errors.New("a link among the import's settings leads to a folder that no seal can cover")
 	// This release's enclave cannot run the harness the import is set to.
 	ErrProgramImportNoDriver = errors.New("this enclave's release cannot run an import's harness")
+	// The package of Claude Code or Codex could not be fetched whole, or is not the one the release pins.
+	ErrProgramImportPackage = errors.New("the import's harness could not be downloaded and checked")
 )
 
 // The kinds of frame.
@@ -100,6 +102,7 @@ func programImportRoomErrors() []struct {
 		err    error
 		reason bool
 	}{
+		{code: "package", err: ErrProgramImportPackage},
 		{code: "setup_failed", err: ErrProgramImportSetupFailed},
 		{code: "install_failed", err: ErrProgramImportInstallFailed},
 		{code: "snapshot_size", err: ErrProgramImportSnapshotSize},

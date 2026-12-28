@@ -15,7 +15,7 @@ Status values: `pending`, `in progress`, `complete (date)`, or `complete pending
 | 3 | Zero-knowledge proofs of TLS delivery for outbound mail (smtpproof; §14.5) | 5 | complete (2026-11-11); folded into DESIGN.md 2026-11-17 (dr4-details-e) |
 | 4 | Forwarding in the apps' VPN component: key, verification and size (owner decision 197) | 40 | complete (2026-11-10); folded into DESIGN.md 2026-11-17 (dr4-details-d) |
 | 5 | Authorization-log verdicts across folds (§7.9) | 13 | complete (2026-11-09; amended 2026-11-13, section 16); folded into DESIGN.md 2026-11-17 (dr4-details-d) |
-| 6 | MLS group key management (§10) | 13 | complete (2026-11-10); folded into DESIGN.md 2026-11-17 (dr4-details-d), but for its MLS rules, which wait with QD-1040's deferral of MLS |
+| 6 | Group key management (§10) | 13 | complete (2026-11-10); folded into DESIGN.md 2026-11-17 (dr4-details-d); rewritten 2026-12-27 for deliveries alone, its MLS rules gone (owner decision 1598) |
 | 7 | Remote search across designated indexers (§11.14, §18.4) | 3 | complete (2026-11-11); folded into DESIGN.md 2026-11-18 (dr4-details-e), but for the warm pairs and what rests on C19's windows, which wait for QD-1038's fold |
 | 8 | Git and evs in both directions | 3 | complete (2026-11-10; amended 2026-11-13, section 16, QD-801 and QD-803); folded into DESIGN.md 2026-11-17 (dr4-details-c) |
 | 9 | Client path epochs and re-tokenizing | 3 | complete (2026-11-10); folded into DESIGN.md 2026-11-17 (dr4-details-c) |
@@ -25,7 +25,7 @@ Status values: `pending`, `in progress`, `complete (date)`, or `complete pending
 | 13 | Smaller scheduling problems: closure pacing, quota leases, socket registration | 4 | complete (2026-11-10); folded into DESIGN.md 2026-11-17 (dr4-details-e) |
 | 14 | Slot objects that a dead record and a committed push both list (§11.6, §11.8, §11.13) | 0 | complete (2026-11-12; amended 2026-11-16, QD-870); folded into DESIGN.md 2026-11-17 (dr4-details-b) |
 | 15 | Index erasure and derived documents under section 1's rules (§11.12, §11.14, §16.8, §16.10) | 2 | complete (2026-11-12; §22.8 row added 2026-11-13); folded into DESIGN.md 2026-11-17 (dr4-details-a) |
-| 16 | Client-checked prefix write rules (§8.8, §8.12, §11.7, §11.9) | 0 | complete (2026-11-13; amendments 16-A to 16-D written 2026-11-13; amended 2026-11-13, QD-801, QD-802 and QD-803); Later (owner decision 586, QD-1032, 2026-11-17): not folded, documented in DESIGN-DEFER.md |
+| 16 | Client-checked prefix write rules (§8.8, §8.12, §11.7, §11.9) | 0 | complete (2026-11-13; amendments 16-A to 16-D written 2026-11-13; amended 2026-11-13, QD-801, QD-802 and QD-803); in the launch (owner decision 1593, 2026-12-27), amended by owner decision 1595 |
 | 17 | Team custom-domain certificates: one ACME account, several ordering desktops, a certificate per device (§13.8, §13.15, §12.8) | 1 | complete (2026-11-13; §22.8 row added 2026-11-13); folded into DESIGN.md 2026-11-17 (dr4-details-e), but for 17.2.8's replay, the design agent's open item, where DESIGN.md carries owner decision 571 |
 
 ## 1. Search index merges, roll-ups and the journal (§11.14)
@@ -1909,7 +1909,7 @@ Section 14 answers `evsb-m2-11-dead-record-shared-slot` (14.9), with none of its
 
 ## 3. Zero-knowledge proofs of TLS delivery for outbound mail (smtpproof; §14.5)
 
-Status: complete (2026-11-11)
+Status: complete (2026-11-11). **Replaced (DESIGN.md [owner decision 1214](DESIGN.md#od-1214), 2026-12-25):** the proof is VOLE-in-the-head, on phones, in browsers and on computers. The problem (3.1), the parts, the gate over them and their order stand. The Groth16 circuits, the Pedersen commitments, the shapes, the key sets, the ceremony and every measured time and size here are the first design's, and nothing in the code has them any more. DESIGN.md §14.5 and `smtpproof/SPEC.md` say what took their place.
 
 Tasks held until complete: SMTP-M9-07, SMTP-M9-08, SMTP-M9-09, SMTP-M9-13, SMTP-M9-32.
 
@@ -2693,7 +2693,7 @@ What stays a constant, as identifiers and cryptographic facts: the proof's 164 o
 - **SMTP-M9-38, the gate over bound parts** (M). 3.2.5, fence by fence, and the twins' tests.
 - **SMTP-M9-39, the prover over step parts** (M). The planner, groups, `split`, the suite order, the loader with its dumps and its accounting, `Measure`.
 - **SMTP-M9-40, key set 2** (M). `keyset.json` 2, one phase 1, `EnsureKeys`, the cache, the fetch, `-extend`, pins, several sets at the verifier; smtp-7's row before the fetch is enabled.
-- **OPS-M9-02, the key set's public path and the edge's key sets** (S). The static path under ur.io, `SmtpProofKeysUrl` in §18.9's table, `smtpedge.yml`'s `proof_key_sets` and the directory that holds each set's `keyset.json` and verifying keys. Running a production ceremony is outside this run.
+- **OPS-M9-02, the key set's public path and the edge's key sets** (S). The static path under ur.io, `SmtpProofKeysUrl` in §18.9's table, `smtpedge.yml`'s `proof_key_sets` and the directory that holds each set's `keyset.json` and verifying keys. Running a production ceremony is outside this run. It has not been run (2026-12-23), so no key set exists and nobody can send mail to an address outside URnetwork yet (DESIGN.md §14.5).
 
 **The drafted tasks that change.** SMTP-M9-04: `SmtpWireMessage.render` writes X-UR-Ref, Feedback-ID, From, Message-ID and, on a BULK message, List-Unsubscribe-Post first, then the fixed signature, then the full signature, then the message's other fields in their order; assembly refuses when those fields and the fixed signature's first line pass `HeaderHeadMaxByteCount`; the block bound becomes a setting. Every length stays fixed before the preamble, so `ByteCount` is unchanged. SMTP-M9-28: the checker takes 3.2.3 and 3.2.4, still importing nothing from the prover tree. SMTP-M9-29 and SMTP-M9-30: 3.6's new cells and rows. SMTP-M9-33: SPEC.md draft 3. SMTP-M9-27's remaining work is SMTP-M9-40's.
 
@@ -2945,7 +2945,7 @@ links in the leg      sidecar/device and sidecar/protocol/bridge, as today
                         bridge_forward*.go (BRIDGE-M8-05) and the compiler, 269 of 428 root files today
                       sidecar/protocol, 15 of its 17 generated files (mail.pb.go and socket.pb.go leave)
                       sdk's device_sidecar*.go, which name the root only through the Forwarder
-leaves, by tag        every other root file: all 32 mail_, 22 mls_, 16 host_ and 5 search_ files, 15 of 17
+leaves, by tag        every other root file: all 32 mail_, 16 host_ and 5 search_ files, 15 of 17
                         smtp_, 8 of 10 socket_, 28 of 82 evs_ (evs_index_, evs_export, evs_git_), and the
                         rest of the 159, each under //go:build !ios_extension
 leaves, by module     mox, adns, go-smtp, go-message, go-imap, miekg/dns, acmez, pebble, the MCP sdk, brotli,
@@ -2970,7 +2970,7 @@ seams                 the closure's reviewed registration seams, each with its r
 
 **Protobuf.** The leg keeps `google.golang.org/protobuf` and the generated code: the runtime is in the extension already through connect (it adds 80 B), and `protocol`'s linked symbols are 338,076 B. A hand-written decoder for the leg would save under half a megabyte and fork every format the judge reads; the one streaming scan that exists, the posture's pass over rows, stays. `protoc-gen-go` emits no build constraint, so protocol/Makefile adds `//go:build !ios_extension` to `mail.pb.go` and `socket.pb.go` after generation.
 
-**Crypto.** Everything the leg needs is in the Go standard library and already linked by connect: Ed25519 (`crypto/ed25519`) to verify statements and sign delegations and DPoP proofs; HPKE-XWing (`crypto/hpke`, KEM 0x647a, over `crypto/mlkem` and X25519) to open DelegationWraps, open only; AES-128-GCM inside HPKE and AES-256-GCM for the store; ChaCha20-Poly1305 (`x/crypto`, linked by connect) for sealed config bodies and evs; SHA-256 and HKDF. Measured, the leg adds 13,296 B of crypto symbols, all Argon2 and BLAKE2b reached through `keys_unlock.go`, which forwarding never calls and a later cut removes. No MLS: no `mls_` file is in the closure, since a forwarding Delegation reads by wraps and is never a leaf. No third-party post-quantum library.
+**Crypto.** Everything the leg needs is in the Go standard library and already linked by connect: Ed25519 (`crypto/ed25519`) to verify statements and sign delegations and DPoP proofs; HPKE-XWing (`crypto/hpke`, KEM 0x647a, over `crypto/mlkem` and X25519) to open DelegationWraps, open only; AES-128-GCM inside HPKE and AES-256-GCM for the store; ChaCha20-Poly1305 (`x/crypto`, linked by connect) for sealed config bodies and evs; SHA-256 and HKDF. Measured, the leg adds 13,296 B of crypto symbols, all Argon2 and BLAKE2b reached through `keys_unlock.go`, which forwarding never calls and a later cut removes. No third-party post-quantum library.
 
 **Sizes**, ios/arm64, a probe that keeps alive connect's whole exported surface (the baseline `make size` uses) plus what each row names:
 
@@ -3482,7 +3482,7 @@ Each entry is in the area plans' format with one line added, `Change:`, which sa
 - Needs: BRIDGE-M4-16; BRIDGE-M8-04; TEAM-M2-11: the rows-only `ConfigLog`; TEAM-M2-08: `OpenConfigBody`, `NewConfigHead`; ACL-M2-02: `NewAclState`; KEYS-M2-20: `ParseGkmDelivery`, `OpenGkmDelivery`, `OpenGkmLadder`; KEYS-M8-01; TEAM-M8-01; TEAM-M8-02; EVS1's `EvsRepo.ReadHead` on the config repo; REPO-M4-01: the leg's list
 - Provides: `Forwarder` (`NewForwarder(ctx, *ForwarderArgs)`), with `ReceiveHint(position)`, `Witness(pin, fork)`, `Status()`, `Close()`; `ForwarderSettings` and `DefaultForwarderSettings(hostClass)`; `ForwarderStore` and `ForwarderKeys`, the interfaces sdk implements; `ForwardingSigner.SignWindowDelegation`; `ForwarderSink`, which `device.Bridge` satisfies through sdk (`SetPending`, `SetState(state, log)`, `ApplyDeltas(log)`, `SetFork(fork)`, `Decision()`); `bridge_alarm` reasons `compile_over_budget`, `compile_deferred`, `config_key_waiting`, `forward_client_lapsed`, `narrowing_overdue` (the posture's `PostureAlarmCompileOverdue`, with the entry's position and age; the Forwarder's timer wakes at the decision's next alarm time)
 - Files: sidecar/bridge_forward.go, sidecar/bridge_forward_follow.go, sidecar/bridge_forward_compile.go, sidecar/bridge_forward_keys.go, sidecar/bridge_forward_sign.go, sidecar/bridge_forward_test.go, sidecar/bridge_forward_follow_test.go, sidecar/bridge_forward_compile_test.go, sidecar/bridge_forward_keys_test.go, sidecar/bridge_forward_sign_test.go
-- Build: DESIGN-DETAILS 4.2.5's `Follow` and `Compile`, in root files on REPO-M4-01's list, naming no type outside it. No state stays in memory between compiles but the pin, the timers and the settings: `Follow` hands each page to the sink's `ApplyDeltas` and schedules a compile when 4.2.5's table says; `Compile` runs the admission rule (estimate = 5 x rows_byte_count + 2 x head byte count + the newest base's tail bytes + 1 MiB, against `CompileMemoryMaxByteCount`, and with the process's heap in use against `CompileHeapCeilingByteCount`), restores a rows-only `ConfigLog` from the store at its newest base and applies the entries after it through `ApplyRun` 256 at a time, opens the generations it needs by DelegationWrap under the forwarding reader key, reads a head it has not cached, builds `AclState`, calls `CompileBridgeState` for S, hands the state with its log run to the sink, commits, drops every reference and, on mobile host classes, calls `debug.FreeOSMemory`. It is single-flight per network, coalesces for `CompileDelay` and never starts within `CompileMinInterval` of the last. It never signs a statement and holds no identity key. The signer signs only its sidecar's delegations: subject S, `signer_id` the Delegation's id, `key_id` the SHA-256 of the forwarding public key, `not_after_ms` at most the window client's `strict_exp`; on a share link the share's current ShareSigner from the compiled state while its cert is unexpired. `Witness` fetches up to the app's pin and raises `head_alarm` on a pin off its chain; `fork = true` calls the sink's `SetFork`, which forces pending until a later witness clears it. Trap: an error anywhere in a compile changes nothing: the sink is called only with a whole state. Trap: no import of an `mls_`, `mail_`, `search_` or any file outside the leg's list, which `make check` fails.
+- Build: DESIGN-DETAILS 4.2.5's `Follow` and `Compile`, in root files on REPO-M4-01's list, naming no type outside it. No state stays in memory between compiles but the pin, the timers and the settings: `Follow` hands each page to the sink's `ApplyDeltas` and schedules a compile when 4.2.5's table says; `Compile` runs the admission rule (estimate = 5 x rows_byte_count + 2 x head byte count + the newest base's tail bytes + 1 MiB, against `CompileMemoryMaxByteCount`, and with the process's heap in use against `CompileHeapCeilingByteCount`), restores a rows-only `ConfigLog` from the store at its newest base and applies the entries after it through `ApplyRun` 256 at a time, opens the generations it needs by DelegationWrap under the forwarding reader key, reads a head it has not cached, builds `AclState`, calls `CompileBridgeState` for S, hands the state with its log run to the sink, commits, drops every reference and, on mobile host classes, calls `debug.FreeOSMemory`. It is single-flight per network, coalesces for `CompileDelay` and never starts within `CompileMinInterval` of the last. It never signs a statement and holds no identity key. The signer signs only its sidecar's delegations: subject S, `signer_id` the Delegation's id, `key_id` the SHA-256 of the forwarding public key, `not_after_ms` at most the window client's `strict_exp`; on a share link the share's current ShareSigner from the compiled state while its cert is unexpired. `Witness` fetches up to the app's pin and raises `head_alarm` on a pin off its chain; `fork = true` calls the sink's `SetFork`, which forces pending until a later witness clears it. Trap: an error anywhere in a compile changes nothing: the sink is called only with a whole state. Trap: no import of a `mail_`, `search_` or any file outside the leg's list, which `make check` fails.
 - Tests: on `sidecartest`'s fakes, with no sidecar role running: a new grant and a revocation reach the sink within §8.9's targets; a pure revocation reaches it with no compile; an Unsuspend reaches it only by a compile; a config rotation's DelegationWrap opens the new generation and a missing one alarms `config_key_waiting` while older bodies still compile; a superseded key set stops opening after the next rotation; the signer refuses another subject; a share's new signer re-signs live links; `Witness` reports a pin off its chain; the admission rule refuses a 5,000-device fixture at the iOS settings and compiles a 3,000-device one, heap sampled; two hints during a compile make one more compile; a kill at each step of `Compile` leaves the store loadable and the state unchanged.
 
 ##### BRIDGE-M8-06: Forwarding's setup in the sidecar role
@@ -3573,7 +3573,7 @@ Each entry is in the area plans' format with one line added, `Change:`, which sa
 - Provides: `DeviceLocal.NewBridgeLink`
 - Files: sdk/device_sidecar_host.go, sdk/device_sidecar_host_test.go
 - Build: `DeviceLocal.NewBridgeLink` implements `device.BridgeHost` on `device.BridgeLinkMultiClientSettings` and `device.NewBridgeLinkGenerator`. The generator's `ClientCredentials` are the forwarding client F's for the link's network, so each window client is F's child, inherits `forward_only` and `strict_exp`, and is sealed by C13 as S's client (D-ACL-3). `sign` is the network's `ForwardingSigner.SignWindowDelegation`, in process, so no link waits on the app; when a compile brings a new `BridgeShareSigner` the host calls `sign` again for each live window client of that share (§17.10). With no current key set, or F lapsed, `sign` errors and the link fails closed. This replaces QD-184's mint over the device channel on app hosts.
-- Tests: `TestNewBridgeLinkSettings`; a window client minted under F seals S's client as subject; a sign error opens zero contracts; `TestNotAfterCapped`; `TestExpiredShareCertRefused`; a new share signer re-signs live links; the app's process stopped throughout.
+- Tests: `TestNewBridgeLinkSettings`; a window client minted under F seals S's client as subject; a sign error opens zero contracts; `TestNotAfterCapped`; `TestExpiredShareCertRefused`, which refuses a share with no usable signer; `TestAnAppsOwnCoreUsesAShare` (core); a new share signer re-signs live links; the app's process stopped throughout.
 
 ##### SDK-M8-15: T4's surrogate cells and app-host suites
 - Change: changed (open)
@@ -3669,7 +3669,7 @@ No landed code ran a sidecar feature other than forwarding in a VPN component, a
 
 **BRIDGE-M4-22 (M4-out).** Unchanged. FS-38's sender and host rows run on identity-key delegations at M4; the forwarding-key rows are BRIDGE-M8-07's. `sidecartest.BridgeNet` should take the delegation's signer as a parameter now, so M8 adds a signer rather than a second harness.
 
-**BRIDGE-M6-05, -06, -07, -08 (shares, `ur tun` on macOS and Windows, reach receipts, M6-out).** Unchanged. On an app, a share link's delegation is signed in the VPN component with the share's current `BridgeShareSigner`, which the compile reads from the head into the state it hands the posture, so -05's host side sees the same `ShareCert`-signed delegations whoever built the link. The ShareKey itself never enters a VPN component: `BridgeShareSigner` files are re-certified by the ShareKey holder's sidecar role (§17.9), which an app runs only while open, so a share whose only holder is a phone can lapse after 7 days closed; -07's receipts are written by the sidecar role and coalesce what the component's status mirror counted.
+**BRIDGE-M6-05, -06, -07, -08 (shares, `ur tun` on macOS and Windows, reach receipts, M6-out).** Unchanged. A share link's delegation is signed by the share's ShareSigner, never by the forwarding key: the Forwarder reads it from the head it compiled, as the sidecar role does, writes the newest generation used into its sealed store before it signs, and signs only for a host that the state in force links to over that share. No record holds a signer, and the cache of bindings keeps none of another network, so after a restart share links open once a compile has read the signer and the host's binding was fetched again. A new signer has the live links signed again. The Forwarder fetches the binding of a share's host under the network and key that the alias pinned. So -05's host side sees the same `ShareCert`-signed delegations whoever built the link. The ShareKey itself never enters a VPN component: `BridgeShareSigner` files are re-certified by the ShareKey holder's sidecar role (§17.9), which an app runs only while open, so a share whose only holder is a phone can lapse after 7 days closed; -07's receipts are written by the sidecar role and coalesce what the component's status mirror counted.
 
 **BRIDGE-M8-01, -02, -03.** Changed, as listed.
 
@@ -3948,6 +3948,9 @@ ApplyBase(V, base e at n)                        -- a verifier already standing 
       if e_k is a BASE: require bits[k] = 0                                                       else FORK
       else if V holds V[k]: require bits[k] = V[k]                                                else FORK
       require bits[k] = 2 only on an AuthorityProposal or AuthorityCosign                         else FORK
+  require the log part of rows = LogPart(ft) as V holds it, and the threshold that counts after e = the log's
+          (every V, api included; section 7.9's What a base must hold)
+                                                                                                  else FORK
   if V is a full reader:
       L := LogPart(ft = prev.folded_through ? prev.rows : StateAt(ft))
       require CheckHead(head(h.config_head_sha256), prev, L, rows): genesis, descent, records (BASEs included),
@@ -3970,6 +3973,10 @@ StartAtBase(V, b)                                -- a new device, a cold gate, o
               recompute A_1..A_{r(b)-1} from the genesis through the head's records, BASEs included, and require
               the result to equal entry r(b)'s prev_chain                                         else head_alarm
       settings in rows equal the head's ServiceSettings
+      unless V has checked b before: replay the head's records from the genesis, then the held entries to b-1;
+              every base's signer a config writer at the position before it, and rows(b), the threshold and
+              tail_verdicts the replay's, but where an older base's settings or policy decided (section 7.9's
+              A base with no log before it; owner decision 1174; not in the code yet)             else FORK
   S := Load(rows(b)); S.base := h; bits := decode(h.tail_verdicts)
   for k in ft+1..b-1: S := Reapply(S, e_k, bits[k]); V[k] := bits[k]
   ring := rows.ring + {applied tail ids}; retentionPoint := r(b); held := r(b)
@@ -4100,6 +4107,10 @@ a lying or diverged writer     a base whose bits, rows or fold disagree with a p
                                split; recovery is the revocation of the writer for compromise from the base's
                                position, whose cascade parks what it admitted, and a base from another writer, which
                                forked verifiers apply once the log reverses the lie (7.9's precedence row)
+a refused base, after a        the refusal is stored, never the base: authlog/ keeps
+restart                        {n, chain, signer_id, reason} and the rows of the base before, so the start stands there,
+                               judges the refused base again and stops again; one that could only begin past it stops
+                               too (section 7.9's What a base must hold)
 a tail over the cap            api refuses the base; a writer folds through the tip and publishes again; a base
                                appended past the cap forks every reader, as a bad base does
 a writer with no state at ft   a writer that started at the previous base holds its rows and StateAt from there;
@@ -4294,93 +4305,57 @@ Neither question blocked the held tasks: both are additive before M2's freeze, a
 
 **details-5-model-recovery-cosign** (raised by the team-m2-04 track; **answered: QD-628, option 1**, fix the model). §7.9 holds a statement with a recovery-key signature pending until a tick 72 h after its newest such signature, and TEAM-M2-05's code does. `AuthLog.tla` completed a recovery-signed proposal at the device cosign that brought it to k, with no window, and `WindowHolds` looked only at activated proposals, so no design run saw it. The model now returns 1 for a cosign of a recovery row and leaves its completion to the tick, `WindowHolds` also denies a recovery row that closed as completed, and the recovery cosign, `rcosign`, which only two twins' runs took, is in every run's alphabet. 5.3 records the runs. No code waited on it.
 
-## 6. MLS group key management (§10)
+## 6. Group key management (§10)
 
-Status: complete (2026-11-10)
+Status: complete (2026-11-10); rewritten 2026-12-27 for key deliveries alone (owner decisions 610 and 1598)
 
-Amended 2026-11-10 for the owner's answers: QD-641 (6.4's memory row), QD-642 (6.2.4's Recovery, steps 1 and 2) and QD-644 (the poison rule in `Gkm.tla`: 6.3's model and runs, 6.6's twin). 6.9 records every answer, QD-613 to QD-618 and these three.
+The first version of this section settled the rules of an MLS group beside the generations. MLS is out of the design and the code, so its roster rule, its commits, Welcomes, KeyPackages, acks and resyncs, and the hints that woke leaves for them, are gone. What it settled for generations, deliveries, recovery and re-forms stands here under the numbers that the code's comments name.
 
-Tasks held until complete: KEYS-M2-19, KEYS-M2-20, KEYS-M2-21, KEYS-M2-22, KEYS-M2-23, KEYS-M2-24, KEYS-M2-25, KEYS-M2-26, KEYS-M2-27, KEYS-M2-28, KEYS-M2-29, KEYS-M2-31, KEYS-M4-01.
-
-Model: `sidecar/sidecartest/model/details/Gkm.tla`, its configurations (`Gkm*.cfg`, `GkmTwin-*.cfg`) and `run-gkm.sh` beside it. Questions filed: `.stack/questions/details-6-last-resort-extension.md`, `.stack/questions/details-6-welcome-pointer-key.md`, `.stack/questions/details-6-group-owner-marker.md`, `.stack/questions/details-6-claim-key-prefix.md`, `.stack/questions/details-6-ladder-aad-widths.md`, `.stack/questions/details-6-reform-epoch-zero-floor.md`.
+Model: `sidecar/sidecartest/model/details/Gkm.tla`, its configurations and `run-gkm.sh` beside it (6.3).
 
 ### 6.1 The problem
 
-§10 keeps one MLS group per repo and, above it, one key generation chain. Three things move it: commits, which make epoch n from epoch n-1 by one If-None-Match create of `epoch/<n>`; rotations, which make generation g+1 from g by one If-None-Match create of `gen/<g+1>` after every delivery of RK_{g+1} is staged; and the authorization log, which every device reads at its own pace and which decides, at each position, who holds the key (`KeyHolders`, D-KEYS-16). Several devices of several members commit and rotate at once; a device's log position (its tip), its MLS epoch and its newest generation each lag the others' by hours or weeks; deliveries are written by whoever is online and read whenever the recipient returns; devices lose their state and come back by resync or by the member's recovery code. The requirement is fourfold: every member device converges on one group state per repo and epoch; no removed member reads a later generation or anything sealed after its removal; no device loses access it is entitled to; and every refusal is safe and recoverable.
+§10 keeps one chain of key generations per repo. Two things move what a device may do with it: rotations, which make generation g+1 from g by one If-None-Match create of `gen/<g+1>` after every delivery of RK_{g+1} is staged; and the authorization log, which every device reads at its own pace and which decides, at each position, who holds the key (`KeyHolders`, D-KEYS-16). Several devices of several members rotate at once; a device's log position (its tip) and its newest generation each lag the others' by hours or weeks; deliveries are written by whoever is online and read whenever the recipient returns; devices lose their state and come back by the member's recovery code. Every holder must end at one key per generation, a dropped holder must open nothing sealed after its drop, a holder must reach the newest generation whoever is online, and a kill at any step must cost nothing.
 
-The text as written is close, and most of it stands. Four places are wrong or open, each with a scenario, and three choices wait on the owner:
+**A GroupForm can name another repo's group (question keys-m2-12-groupform-names-anothers-group).** A member who reads repo A and administers repo B learns A's group id from A's heads and files a GroupForm for B naming it. If a form bound a group to its repo, B's `rw` would reach A's group and could occupy `gen/<g+1>` with a claim that A's members refuse, which wedges A's rotations and so its write gate until a re-form. 6.2.2's owner marker ends that.
 
-**A last-resort KeyPackage's Welcomes collide (question keys-m2-13-last-resort-welcome-pointer).** `gkm/welcome/<sidecar_id>/<ref>` keys a Welcome pointer by the KeyPackageRef the Add used. A one-time KeyPackage serves one claim, so its ref names one Welcome; the last-resort KeyPackage serves every claim once the one-time ones are gone (§10.6: "never deleted") and is the only one a device with 128 claims outstanding, or a device offline past its refill, has left. Device E, its one-time KeyPackages exhausted, is added to repo B on Monday and to repo A on Tuesday, both through its last-resort KeyPackage, before it comes online. Both Adds write a pointer at `gkm/welcome/E/<lr-ref>`: with If-None-Match the second is refused and A's Welcome is unreachable; with an overwrite B's is. The committer cannot tell, and E never joins that group: §10.6's "a writer leaf removes and re-adds the joiner after 10 minutes" fires only when the uploader crashed before writing the Welcome, and here the Welcome exists. E, an entitled reader, reads nothing of that repo until some unrelated Remove and re-Add happens. The landed `gkmservice/welcomes.go` keeps the standing pointer and alarms, which is the right interim, and the model's `GkmTwin-PointerByRef` reaches the lost Welcome in five steps.
-
-**A GroupForm can name another repo's group (question keys-m2-12-groupform-names-anothers-group).** gkm ties a group to its repo only through `gkm/repo/<repo_id>/<seq>`, and a group route names only the group, which gkm resolves to the repo among the token's scopes whose newest form names it. A member who reads repo A (r) and administers repo B (admin) learns A's group id from A's heads, files a GroupForm for B naming it, and B's `rw` now reaches A's group: it can occupy `gen/<g+1>` with a claim A's members refuse (§10.9), which wedges A's rotations and so its write gate until a re-form, and it can post commits to A's epochs. Nothing leaks (every object there is ciphertext), but a reader holds a write position in another repo's group, and which repo a process resolves depends on which forms it read first. The landed `groups.go` refuses a form naming a group that already has objects, one LIST per form; that still leaves the race between A's form and A's `epoch/0`, in which B's form lands first and the resolver sees two newest forms naming one group. `GkmTwin-FormsUnchecked` shows the claim by a non-writer.
-
-**A commit can carry the REMOVE generation into a tree that still holds the removed leaf.** §10.5 lets a wrapped writer rotate for a removed leaf X "by ReaderWraps to every remaining leaf" while no leaf has committed the Remove, so that no repo stays gated while every leaf is offline; §10.6's epoch PUT check makes every commit carry `GenWrap_n` of gkm's newest generation; and §10.4 has every leaf, read_only ones included, commit a path-only self-update every 7 days (30 above 50 leaves). Put together: agent D rotates to g+1 after member device X is revoked, wrapping RK_{g+1} to leaves A and C; the tree at epoch e still holds X; C, a read_only page Worker whose self-update is due, commits a path-only commit at e+1 carrying GenWrap_{e+1} = seal(KEK_{e+1}, RK_{g+1}). X's leaf is in e+1's tree, so X derives KEK_{e+1} from the commit (which gkm serves to any reader token, and which a copy of the ciphertext serves to anyone) and opens RK_{g+1}: the generation that exists to exclude X. §10.9's roster row ("every commit's roster lies within the key holders at its auth pin") forbids the commit, and §10.6's leaf row forbids C the Remove it would need, but nothing tells C to wait, and the two readings a builder is left with are a leak (C commits, members adopt) or a stall (members refuse C's commit, which then stands at `epoch/<e+1>` as the epoch every later commit must build on). The same shape blocks every resync (an external commit "removes at most its own old leaf") while a dropped leaf stands. `GkmTwin-GenWrapIgnoresRoster` reaches the leak in five steps.
-
-**A re-formed group's epoch 0 has no auth pin (question keys-wire-reform-epoch-zero).** A re-form's generations arrive after its form, through the ladder, so `POST /gkm/repos/<id>/forms` has no GenRotate to read epoch 0's pin from, and the landed `epochs.go` refuses every commit onto a pinless epoch. A re-formed group takes no commit at all until this is settled, which blocks KEYS-M2-25 and FS-6's re-seed.
-
-The three choices the brief names are settled in 6.2.2: which extension marks a last-resort KeyPackage (keys-m2-07-last-resort), which Welcome a device gets when two share a last-resort KeyPackage's pointer key (the first failure above), and group-id uniqueness across repos (the second). Beside them, 6.2.2 fixes what else the tasks would otherwise have to decide: the ladder's AAD widths and generation 1's cause (keys-ladder-aad-widths), the claim key's prefix (keys-m2-13-claim-key-prefix), the data each flow persists and the names of every new object, field and setting.
-
-Three further rules that the text states but spreads over four places, each of which the model shows a violation without, are gathered in 6.2.3: a claim's auth pin never falls below its parent's (§10.6's claim checks), a LATE delivery is signed at a state at or past its generation's pin (§10.9's late row), and a leaf_wrap uses only an epoch whose tree holds holders alone (§10.5's remove row). `GkmTwin-ClaimBelowParent`, `GkmTwin-LateBelowClaimPin` and `GkmTwin-LeafWrapDirtyTree` each break one and reach a removed leaf reading the generation that excludes it; `GkmTwin-NoGate` seals past a shrink; `GkmTwin-SelfJoinCarriesGenWrap` lets a recovered device's self-join hand the lost device's leaf the next generation.
+Two rules that the text of §10 spreads over several places, each of which the model shows a violation without, are gathered in 6.2.3: a claim's auth pin never falls below its parent's (§10.6's claim checks), and a LATE delivery is signed at a state at or past its generation's pin (§10.9's late row).
 
 ### 6.2 The design
 
 #### 6.2.1 The principle
 
-**Every secret of a generation reaches a party by exactly one of four paths, and each path is fenced by one object that a verifier can judge at its own pin.** RK_g reaches a leaf through a GenWrap in an epoch object, through a leaf_wrap in `gen/<g>`, through a STAGED delivery written before `gen/<g>`'s claim, or through a LATE delivery written after it; a non-leaf only through the last two, and a member's recovery code through its RecoveryWraps. The four fences are: (1) *the roster rule*, that every commit's new tree lies within `KeyHolders` at the commit's auth pin, which the committer checks before it commits and every member checks before it adopts, so that no epoch object ever wraps a generation to a tree holding a party that generation excludes; (2) *the claim chain*, that `gen/<g+1>`'s auth pin and time are at or past `gen/<g>`'s, so that holders only ever shrink along the chain; (3) *the delivery pin*, that a STAGED delivery is judged at its claim's holder set and a LATE one at its signer's state, which is at or past the claim's; and (4) *the leaf_wrap condition*, that a leaf_wrap's epoch holds holders alone. With these, "removed reads nothing new" is a property of the store, whatever any honest device's timing, and the model's `RemovedReadsNothingNew` checks exactly that over the reach a removed party has when it fetches everything.
+**Every secret of a generation reaches a party by exactly one of three paths, and each is fenced by one object that a verifier can judge at its own pin.** RK_g reaches a holder through a STAGED delivery written before `gen/<g>`'s claim or through a LATE delivery written after it, and a member's recovery code through its RecoveryWraps. The fences are: (1) *the claim chain*, that `gen/<g+1>`'s auth pin and time are at or past `gen/<g>`'s, so that holders only ever shrink along the chain; (2) *the delivery checks*, that a STAGED delivery's recipient is in the claim's holder set and a LATE one's a holder at the signer's state, which is at or past the claim's; and (3) *the gate*, that content is sealed only to a generation that covers every shrink its sealer and evs know.
 
-Two consequences shape the flows. A leaf that may not commit a Remove (a read_only leaf; any external commit) **waits** while its tree holds a dropped leaf, and a hint keeps writer leaves awake until one commits it. And every refusal a member makes of a commit is a refusal to *adopt*, never a fork: the object stands at gkm, members alarm, and the group is repaired by a Remove of the committer and a rotation, or by a re-form, as §10.9 says; so the committer-side check must be the one that normally runs, and the member-side one the backstop.
+A refusal that a member makes of a generation is a refusal to *seal to it*, never a fork: the object stands at gkm, members alarm, and the next rotation, with cause REMOVE, repairs it (§10.9's poisoned row).
 
-Convergence needs no new mechanism: `epoch/<n>` and `gen/<g>` are each one If-None-Match create chained on its predecessor, every member adopts its own commit only on gkm's 200 and another's only from the stored object, and the generation pin and epoch pin never fall at any device. What this section adds is the set of preconditions under which a device *makes* each object, so that honest devices never write one that others must refuse.
+Convergence needs no other mechanism: `gen/<g>` is one If-None-Match create chained on its predecessor, every member adopts its own claim only on gkm's 201 and another's only from the stored object, and the generation pin never falls at any device.
 
 #### 6.2.2 Formats settled
 
-Each is a format change before M2's freeze (owner decision 194), with its §2.8 line where a server reads it; 6.8 gives the lines and 6.9 the questions.
+**A group belongs to one repo from its first byte.** The first write of a creation or a re-form is the group's owner marker, `gkm/<group_id>/owner`, created If-None-Match, holding `GkmGroupOwner{bytes repo_id = 1; bytes network_id = 2}`, written by gkm from the token; a marker that exists with other bytes answers 409 and nothing else of the request is written; equal bytes resume a crashed request. Only then come the form and, for a creation, `gen/1`. gkm resolves every group route through the marker: `GET gkm/<group_id>/owner` (immutable, cached for the process's life), the repo it names must be among the token's scopes, and that repo's newest form must name the group; a token naming no such repo is refused whatever its other scopes. The shred deletes the marker with the group's other objects, and a re-seed's form in §19.10's deleted mode writes it again. Group ids are 16 random bytes. gkm-1's §2.8 row, which already shows (repo_id, group_id) pairs, names the marker; it discloses nothing new. (question details-6-group-owner-marker.)
 
-**Last-resort KeyPackages** carry draft-ietf-mls-extensions' `last_resort` extension, type 0x000A, empty `extension_data`, in `KeyPackage.extensions` only, and every leaf lists 0x000A and 0xF553 (`ur_group`) in `capabilities.extensions`. gkm reads the flag from the KeyPackage it stores (`MlsKeyPackageInfo.LastResort`), never from the route. Two rules RFC 9420 §16.8 implies become ours: a device that joined through its last-resort KeyPackage commits a path-only self-update at its first opportunity after the join (the leaf's HPKE key is shared with every other Welcome that package serves until then), and replaces the last-resort KeyPackage at its next upkeep pass; and a device takes its last-resort KeyPackage's Welcomes under I-16's rule alone (no join at or below the newest epoch it reached of the group), which `mls_engine.go` already keeps. As built in `mls_extension.go` (keys-m2-07-last-resort option 1; question details-6-last-resort-extension).
+**The ladder's AAD widths** are as built: `u64be(g)` wherever §10.5 writes g, one byte for `cause`, so GenLink's AAD is `repo_id || u64be(g) || u8(cause)` (25 B); `gen/1` carries cause REQUEST (2), and a reader refuses REMOVE there. `testdata/gkm/ladder.json` pins the bytes. (question details-6-ladder-aad-widths.)
 
-**Welcome pointers** are keyed by group and epoch, never by ref: `gkm/welcome/<sidecar_id>/<group_id>/<n>`, n 20 digits as every epoch number, group_id 32 lowercase hex (QD-442). `GkmWelcomePointer` gains `bytes key_package_ref = 3`, the ref the Add used, so a joiner opens the Welcome with the KeyPackage that ref names and the reader needs no other lookup. One Welcome, one key, whatever KeyPackage it used. `GET /gkm/welcomes` lists the prefix `gkm/welcome/<sidecar_id>/` as it does now and answers each pointer with its Welcome; a device holding several pointers for one group takes the one with the highest n above the newest epoch it reached and skips the rest, since a lower one names a leaf a later Remove took out (the 10-minute re-add) or an epoch below its pin. The reconciler deletes a pointer at its recipient's first ack past n, at most 90 days, as it does today. (keys-m2-13-last-resort-welcome-pointer option 1; question details-6-welcome-pointer-key.)
+**Key prefixes.** §11.8's "no key prefixes another" means a *path* prefix (an existing key followed by `/` at the new key's next byte, or the reverse), MinIO's real constraint, which `sidecartest/fake_blobs.go` checks. (question details-6-claim-key-prefix.)
 
-**A group belongs to one repo from its first byte.** The first write of a creation or a re-form is the group's owner marker, `gkm/<group_id>/owner`, created If-None-Match, holding `GkmGroupOwner{bytes repo_id = 1; bytes network_id = 2}`, written by gkm from the token; a marker that exists with other bytes answers 409 and nothing else of the request is written; equal bytes resume a crashed request. Only then come the form, `epoch/0` and, for a creation, `gen/1`. gkm resolves every group route through the marker: `GET gkm/<group_id>/owner` (immutable, cached for the process's life), the repo it names must be among the token's scopes, and that repo's newest form must name the group; a token naming no such repo is refused whatever its other scopes. The shred deletes the marker with the group's other objects, and a re-seed's form in §19.10's deleted mode writes it again. The LIST the landed `groups.go` makes before a form goes. Group ids stay 16 random bytes (plan-KEYS-reform-ladder's rule 1 stands). gkm-1's §2.8 row, which already shows (repo_id, group_id) pairs, gains the marker in words; it discloses nothing new. (keys-m2-12 option 1's intent, made race-free; question details-6-group-owner-marker.)
+**A re-formed group's first claim** is judged against its form's generation: the ladder carries `gen/<form.generation>` up before the group takes any claim, and the claim check's floor is that generation's auth and time.
 
-**The ladder's AAD widths** are as built: `u64be(g)` and `u64be(e)` wherever §10.5 writes g or e, one byte for `cause`, so GenLink's AAD is `repo_id || u64be(g) || u8(cause)` (25 B), GenWrap's and LeafWrap's `group_id || u64be(e) || u64be(g)` (32 B) and GroupInfo's `group_id || u64be(e)` (24 B); `gen/1` carries cause REQUEST (2), and a reader refuses REMOVE there. `testdata/gkm/ladder.json` pins the bytes. (keys-ladder-aad-widths option 1; question details-6-ladder-aad-widths.)
+**Names.** Settings in `GkmSettings` (client): `PendingCommitDelay` (15 s plus jitter, KF2's and KF3's other writers), `LateAskInterval` (1 min), `UnplacedRetryInterval` (6 s and then twice as long each time, a repo that gkm answers 404 for since its creator has not placed it, or placed it within the 5 s for which gkm keeps that answer, §11.8), `LateDeliverJitter` (0-15 s), `ScheduleInterval` (30 d), `RotateBatchSize` (256) and `RotateBatchConcurrency` (4). In `GkmServiceSettings`: `PendingHintInterval` (60 s). Keychain items in `keychain.ur` (§5.9): `gkm/<repo_id>/gen/<g>` (RK_g and the Signed GenRotate), `gkm/<repo_id>/draft` (a rotation's RK' and GenRotate draft), `gkm/<repo_id>/pins` (6.2.6) and `gkm/<repo_id>/pending` (what a creation, a recovery or a re-form still has to do).
 
-**The claim key** `gkm/kp/<sidecar_id>/<ref>.claim` stands, and §11.8's "no key prefixes another" means a *path* prefix (an existing key followed by `/` at the new key's next byte, or the reverse), MinIO's real constraint; `sidecartest/fake_blobs.go` checks that, and KEYS-M2-13's filter of the one byte-prefix report goes once it does. (keys-m2-13-claim-key-prefix option 1; question details-6-claim-key-prefix.)
-
-**A re-form's epoch 0 carries no auth pin**, as `GkmGroupReformRequest` landed; gkm gives epoch 1's pin its floor from `gen/<form.generation>`'s auth, which the ladder must have written before the group takes any commit (plan-KEYS-reform-ladder rule 5), so the epoch PUT check reads "never below the previous epoch's pin, or, for epoch 1 of a re-formed group, below gen/<the form's generation>'s". (keys-wire-reform-epoch-zero option 1; question details-6-reform-epoch-zero-floor.)
-
-**Names.** New settings in `GkmSettings` (client): `PendingCommitDelay` (15 s plus jitter, KF2/KF3's other writers), `WelcomeTimeout` (10 min, the re-add), `LateAskInterval` (1 min), `UnplacedRetryInterval` (6 s and then twice as long each time, a repo that gkm answers 404 for since its creator has not placed it, or placed it within the 5 s for which gkm keeps that answer, §11.8), `LateDeliverJitter` (0-15 s), `SelfUpdateInterval` (7 d) and `SelfUpdateIntervalLarge` (30 d, above `LargeGroupLeafCount` 50), `ScheduleInterval` (30 d), `ResyncReplayMax` (100 epochs), `RotateBatchSize` (256) and `RotateBatchConcurrency` (4), `SeatCount` (1,000). In `GkmServiceSettings`: `PendingHintInterval` (60 s), `DroppedLeafHintInterval` (60 s, 6.2.3's hint), `GroupInfoPointerLagCount` (16). Keychain items in `keychain.ur` (§5.9): `gkm/<repo_id>/gen/<g>` (RK_g and the Signed GenRotate, per plan-KEYS-reform-ladder rule 2), `gkm/<repo_id>/draft` (a rotation's RK' and GenRotate draft), `gkm/<repo_id>/pins` (6.2.6), `gkm/<repo_id>/pending` (6.2.4's pending-change record), and the MLS state files KEYS-M2-09 keeps.
 #### 6.2.3 The rules
 
-Notation: `S` this device's newest verified state at tip `n`; `H(n, t) = KeyHolders(R, S(n), t)`; `tree(e)` the leaves of epoch e; `g*` gkm's newest generation and `gen/<g>.auth`, `.time` its claim's pin and time; `shrunk(n)` = `holders_shrunk_at` at `S(n)`; `expiry(t)` the newest holder expiry at or before `t`; `covers(g, n, t)` = `gen/<g>.auth.version >= shrunk(n)` with the pin on my chain and `gen/<g>.time >= expiry(t)` (§7.9's coverage, as `GkmGenerationCovers` has it).
+Notation: `S` this device's newest verified state at tip `n`; `H(n, t) = KeyHolders(R, S(n), t)`; `g*` gkm's newest generation and `gen/<g>.auth`, `.time` its claim's pin and time; `shrunk(n)` = `holders_shrunk_at` at `S(n)`; `expiry(t)` the newest holder expiry at or before `t`; `covers(g, n, t)` = `gen/<g>.auth.version >= shrunk(n)` with the pin on my chain and `gen/<g>.time >= expiry(t)` (§7.9's coverage, as `GkmGenerationCovers` has it).
 
 ```text
-R1 judged pins    a device judges a commit at its header's auth, a claim at its auth and a STAGED delivery at
-                  its claim's, a LATE one at its own auth (§10.9's judged row); one above n waits (never a
-                  refusal), one off the chain is a fork alarm, one before my previous base is not judged
-                  and counts against no one; a device builds nothing on an object it has not judged: it
-                  commits only at the newest epoch it adopted, rotates only from a generation it holds and
+R1 judged pins    a device judges a claim at its auth, a STAGED delivery at its claim's and a LATE one at its
+                  own (§10.9's judged row); one above n waits (never a refusal), one off the chain is a fork
+                  alarm, one before my previous base is not judged and counts against no one; a device builds
+                  nothing on an object it has not judged: it rotates only from a generation it holds and
                   judged, and delivers only a generation it holds and judged
-R2 pin floors     a commit's auth is at or past the previous epoch's and the carried generation's; a claim's
-                  auth and time are at or past its parent's; a LATE delivery's auth is at or past its
-                  generation's; gkm refuses what it can see of these (the epoch PUT and claim checks, the
-                  wrap checks' late row), members refuse the rest; so holders only shrink along each chain
-R3 roster         every commit's new tree lies within H(auth, time) at its own header, but a recovery self-join
-                  with generation 0, which may leave the lost devices' leaves; the committer checks this
-                  before it commits, and carries every Remove it may commit that the rule needs (the pending
-                  engine, 6.2.4); a member refuses a commit whose tree breaks it and never adopts or
-                  encrypts to its epoch, raising refused (plan reading 7), and the group repairs as §10.9's
-                  "a bad commit can stall" says; a leaf that may not commit a Remove (read_only; an external
-                  commit, which removes only its own old leaf) waits while its tree holds a dropped leaf,
-                  self-updates and resyncs included, and hint H1 keeps a writer leaf awake until it commits
-                  the Remove
-R4 GenWrap        a commit's GenWrap wraps g*, which the committer holds and judged, under the new epoch's
-                  KEK; with R3 that epoch's tree holds holders of g* alone (g*'s holders are H at its claim,
-                  and the commit's auth is at or past it by R2); the one exception is the generation-0
-                  self-join, which carries none
-R5 leaf_wrap      a rotator uses a leaf_wrap under KEK_e only if it is a leaf of e and tree(e) ⊆ H at its
-                  state; else every leaf of e in H gets a ReaderWrap, as every agent does; an epoch whose
-                  tree holds a dropped leaf never carries a leaf_wrap, and no later epoch wraps g+1 into
-                  that tree (R3, R4)
+R2 pin floors     a claim's auth and time are at or past its parent's; a LATE delivery's auth is at or past
+                  its generation's; gkm refuses what it can see of these (the claim checks, the wrap checks'
+                  late row), members refuse the rest; so holders only shrink along the chain
 R6 delivery       a STAGED delivery's recipient is in the claim's holder set, and a LATE one's in H at the
                   signer's auth and time, the signer a holder that is not read_only and whose auth is at or
                   past gen/<g*>'s; a LATE delivery names a key the recipient published and gkm serves; a
@@ -4389,102 +4364,46 @@ R7 gate           a writer seals to the newest generation it holds only while th
                   shrunk(n) and expiry(now) at its state, and evs passes the push only while it covers them
                   at evs's state (§10.6, §11.8); EnsureWritable rotates first when it does not; a depositor
                   seals to a drop key under the same coverage (D-KEYS-17)
-R8 one tree       a device adopts its own commit only on gkm's 200 and another's only from epoch/<n> as
-                  stored; its epoch pin (group_id, n, epoch_authenticator) and generation pin (g, C_g) never
-                  fall, and no join, Welcome or external, takes it to an epoch at or below the newest it
-                  reached (I-16); HeadCheck compares both pins (6.2.6)
+R8 one chain      a device adopts its own claim only on gkm's 201 and another's only from gen/<g> as stored;
+                  its generation pin (g, C_g) never falls (I-16); HeadCheck compares it (6.2.6)
 ```
 
-Why R3 is checked by the committer and not only by members: a bad commit leaks the moment it stands at `epoch/<n>`, since the removed leaf, or anyone holding the ciphertext, derives KEK_n from it whatever honest members do; a member's refusal contains the damage (it treats the carried generation as poisoned: never seals to it again, rotates at once with cause REMOVE, and the next leaf commit removes the committer, §10.9's poisoned row) but cannot undo it. Every honest leaf therefore runs the same check before it commits, and the model's twin shows what the text's self-update interval alone would do.
+R3, R4 and R5 held for commits and their trees; the numbers are not used again.
 
-Hints (§10.6's duties, extended):
+A poisoned generation is one whose staged or late delivery a holder's checks refuse, or whose claim they refuse. Whoever judged it so never seals to it, rotates at once with cause REMOVE, and alarms with the signer's name; what another writer sealed to it before is accepted, and its files are checkpointed anew at their next write (owner decision 369; §11.7).
+
+Hints (§10.6's duties):
 
 ```text
-H1 dropped leaf   the reconciler hints pending every DroppedLeafHintInterval to a repo's writers while gkm's
-                  newest verified state shows a holder dropped since the newest epoch's auth pin and time, as
-                  it already does while the gate is closed; gkm cannot see whether the dropped holder was a
-                  leaf, so the hint is sent either way and costs one wake a minute per affected group; it
-                  stops at the first epoch whose pin passes the drop
-H2 waiting leaf   a leaf that waits under R3 asks GET .../group-info?want=<e+1> at most once a LateAskInterval,
-                  which hints wrap-pending to the writers as an older want does (KF5); a writer so hinted
-                  runs EnsureWritable's commit step
-H3 pending        as today: pending to the writers, the statement's signer first, at each holder change,
-                  every PendingHintInterval while the gate is closed; in the directory group to the signer
-                  and the config writers only (D-KEYS-23)
+H3 pending        pending to the writers, the statement's signer first, at each holder change, every
+                  PendingHintInterval while the gate is closed; in the directory group to the signer and the
+                  config writers only (D-KEYS-23)
+wrap-pending      a holder that finds no delivery to a key it holds asks for one; gkm hints the writers, at most
+                  once a LateAskInterval for one recipient (6.2.4's Late delivery)
 ```
 
 #### 6.2.4 The flows as state machines
 
-Each flow is a machine per (device, repo); every transition names the object it writes and the check that fences it. `persist` means a keychain write under §5.9's AEAD before the next step, so a kill resumes from it. Pseudocode is the implementer's: Go names from the plan (`gkm_*.go`), fields from `protocol/gkm.proto`.
+Each flow is a machine per (device, repo); every transition names the object it writes and the check that fences it. `persist` means a keychain write under §5.9's AEAD before the next step, so a kill resumes from it.
 
-**The pending engine** (KEYS-M2-21), one per group, single-flight, drives every membership change. Its input is the log applier's `AuthAdvanced(S)` and gkm's hints; its state is derived, never stored but for the Welcomes it owes:
+**The pending engine** (`gkm_members.go`), one per group, single-flight, drives every change. Its input is the log applier's `AuthAdvanced(S)` and gkm's hints; its state is derived, never stored:
 
 ```text
-Pending(S, e) for a leaf of epoch e, tree(e), H = H(n, now):
-  removes   = tree(e) \ H                                    (every dropped leaf; R3)
-            ∪ {x ∈ tree(e) : x not leaf-entitled at S}        (config and directory groups: §7.9's move)
-            ∪ {x ∈ tree(e) : stale(x)}                        (§10.9's stale row, KEYS-M2-19's one function)
-  adds      = {d ∈ H ∩ member devices : d ∉ tree(e), d leaf-entitled (config, directory) or seated
-              (data: earliest-admitted first up to SeatCount), d has a KeyPackage gkm serves, d consented
-              where the kind is owner-bound (§8.5), d anchored if a restored binding admitted it (§10.8)}
-  welcomes  = Welcomes this device committed whose pointer it has not yet written
+Pending(S):
+  deliver   = {d ∈ H : a statement this device signed or gkm hinted names d, and d has no delivery of g*}
   rotate    = ¬covers(g*, n, now) ∨ gen/<g*>.time + ScheduleInterval < now ∨ a request is pending
 
-may(c)      c commits removes and adds iff c is a writer leaf (not read_only, not wrapped); the admission's or
-            revocation's signer may in the config and directory groups (owner decisions 128, 182); the
-            granting device first, other writer leaves after PendingCommitDelay; a wrapped writer commits
-            nothing and rotates (6.2.4's Rotate) or writes first wraps (KF2)
+may(c)      c delivers iff it holds g* and is not read_only; c rotates iff it is a writer; an agents' enclave
+            does neither (DESIGN-COMPUTE.md §16.6); in the config and directory groups the admission's or revocation's signer may do either (owner decisions 128, 182);
+            the granting device first, others after PendingCommitDelay
 
 Run(c):     while Pending ≠ ∅ and may(c):
-  1  if removes ∪ adds ≠ ∅: Commit(removes, adds)             one commit carries all of them (R3)
-  2  write each owed Welcome and pointer                       welcome/<n>, then welcome/<d>/<group>/<n>
-  3  if rotate: Rotate()                                       6.2.4's Rotate
-  4  refetch S and gkm's newest epoch and generation; loop
+  1  if deliver ≠ ∅: Late delivery to each
+  2  if rotate: Rotate()
+  3  refetch S and gkm's newest generation; loop
 ```
 
-**Commit** (any leaf; the engine's step 1, a self-update, a resync's or self-join's external commit):
-
-```text
-states   Idle → Staged(commit, e+1) → Uploading → Adopted | Discarded
-pre      at the newest epoch e I adopted; tip n ≥ epoch/<e>.auth and ≥ gen/<g*>.auth; I hold RK_{g*} (R1);
-         new tree ⊆ H(n, now) (R3), or the self-join exception; path = true for every commit but an Add-only
-         one; read_only: path only, no proposal; an external commit: ExternalInit, my old leaf's Remove, a path
-stage    engine.Commit(args) → staged; header {generation g*, auth (n, A_n)} in authenticated_data; seal
-         GenWrap_{e+1} = seal(KEK_{e+1}, RK_{g*}; group_id || u64be(e+1) || u64be(g*)) and, at ≤ 16 leaves,
-         GroupInfo_{e+1} under K_groupinfo of g*, group_info_generation = g*; persist nothing (a staged commit
-         that dies is remade)
-upload   POST epochs/<e+1> {commit, gen_wrap, sealed_group_info, group_info_generation}
-         200   Adopt; pins ← (e+1, epoch_authenticator), (g*, C_{g*}); if Adds: owe the Welcome (persist
-               welcomes owed with the Welcome bytes and recipients, keyed by (group, e+1)); hint commit rides
-         409   Discard; Process(winner) as any received commit; rerun Pending (KF6)
-         403   refused by gkm's checks (rate, pin, header): alarm refused if my checks passed; wait for S
-         unknown  GET epoch/<e+1>: mine (same commit bytes) = 200; another = 409; 404 = repeat the POST
-welcome  POST welcome/<e+1> {welcome, recipients [(sidecar_id, ref)]}; gkm writes welcome/<n> If-None-Match,
-         then a pointer per recipient If-None-Match, equal bytes answering success; a crash before this step
-         leaves joiners waiting: a writer leaf that sees no welcome/<e+1> after WelcomeTimeout removes and
-         re-adds them (the engine's removes gain "added at e+1 with no Welcome after WelcomeTimeout")
-```
-
-**Process** (a received commit, from `GET epochs?after=` or a commit hint):
-
-```text
-pre      epoch/<e+1> stored; tip n ≥ its header's auth (else wait: R1)
-check    engine.Process(bytes) stages it (signature, proposals, path, confirmation tag: mls_group.go); then
-         §10.9's committer and check rows at the header's auth: the committer may make it (Add: a writer leaf
-         or the signer; Remove: a writer leaf or the signer, never the target; path-only: any leaf; external:
-         the sidecar itself, resync or self-join); each Add's credential admitted, pinned, consented, seated
-         or entitled; each Remove's input (a revocation, park, Suspend, grant end, entitlement loss, or a
-         stale leaf by the credential's not_after rule); the new tree ⊆ H at the header (R3) but a
-         generation-0 self-join; header.generation = the previous epoch's or newer, and its GenWrap opens to
-         RK matching gen/<g>'s C_g (or none at generation 0)
-adopt    Adopt(); pins forward; if removed: leave the group (at ← none), keep every RK_g held, read on by
-         wraps if still a holder (a stale-removed or wrapped device), else by nothing new
-refuse   alarm refused naming the committer and epoch; never adopt; keep processing nothing of this group
-         until a later epoch's chain shows the group repaired (a Remove of the committer and a rotation, or a
-         GroupForm); seal nothing to the generation its GenWrap carried (poisoned, §10.9)
-```
-
-**Rotate** (KEYS-M2-20; §10.5's five steps, with every fence named):
+**Rotate** (`gkm_rotate.go`; §10.5's five steps, with every fence named):
 
 ```text
 states   Idle → Drafted(RK', GenRotate) → Staging(k of W) → Claiming → Done | Lost(winner)
@@ -4496,39 +4415,36 @@ pre      I am a writer (or the statement's signer, config group), a holder or co
          or a poisoned parent), else REQUEST or SCHEDULE; holders_sha256 over H's identities; drop key if the
          kind takes deposits (drop_not_after_ms = time_ms + DropKeyLifetime); persist draft {RK', GenRotate}
 2 set    W = deliveries:
-           leaves      if I am a leaf of my epoch e and tree(e) ⊆ H: leaf_wrap {e, seal(KEK_e, RK')} in the
-                       GenRotate (R5); else a ReaderWrap to each leaf of e in H, to the ReaderKey gkm serves
-                       for it if 10.5's readerkey check passes (time_ms < not_after ≤ time_ms + 7 d + 10 min)
-           wrapped     config and directory groups: each member device in H outside tree(e): a ReaderWrap
-           agents      each agent in H not covered by a live Delegation in H: a ReaderWrap
+           readers     each member device in H, and each agent in H not covered by a live Delegation in H: a
+                       ReaderWrap to the ReaderKey gkm serves for it, if 10.5's readerkey check passes
+                       (time_ms < not_after ≤ time_ms + 7 d + 10 min)
            delegations each live Delegation in H: a DelegationWrap to its reader key
            recovery    each member reading R with a current binding: a RecoveryWrap at its b8
          wrap_count = |W|; every delivery STAGED at wrap/<g*+1>/<c8>/<recipient>/<k8> and recovery/.., in
-         batches of RotateBatchSize, RotateBatchConcurrency at once (QD-066); a 412 with equal bytes is
-         success, with other bytes an alarm (another rotator with my C', impossible unless RK' leaked); a 0
-         item is sent again; persist nothing between batches: a restart re-stages (If-None-Match makes it
-         safe) and stale staged objects of a lost claim are GC'd after 24 h
+         batches of RotateBatchSize, RotateBatchConcurrency at once; a 412 with equal bytes is success, with
+         other bytes an alarm (another rotator with my C', impossible unless RK' leaked); a 0 item is sent
+         again; persist nothing between batches: a restart re-stages (If-None-Match makes it safe), and
+         staged objects of a lost claim are deleted after 24 h
 3 claim  POST gen/<g*+1> (the Signed GenRotate), the linearization point; testHookBarrier around it
          201   Done; keychain gen/<g*+1> ← {RK', bytes}; pin (g*+1, C') forward; delete the draft; seal to
                g*+1 from now
          412   winner = the stored GenRotate: judge it (§10.9's rotation checks at its auth: signer, chain,
                holders recomputed at its pin and time, each STAGED delivery I can read, cause, time);
-               if it passes and covers(g*+1, n, now) and I have a delivery or leaf_wrap to open: adopt it
-               (keychain, pin), delete the draft, Done; if it passes but does not cover what I rotate for:
-               fetch my key of it (a late ask if none), then go to 1 at g*+2; if it fails: poisoned (alarm,
-               never seal to it, rotate at g*+2 at once with cause REMOVE, and the admins revoke its signer)
+               if it passes and covers(g*+1, n, now) and I have a delivery to open: adopt it (keychain, pin),
+               delete the draft, Done; if it passes but does not cover what I rotate for: fetch my key of it
+               (a late ask if none), then go to 1 at g*+2; if it fails: poisoned (alarm, never seal to it,
+               rotate at g*+2 at once with cause REMOVE, and the admins revoke its signer)
          403   my state is behind gkm's (signer, auth or time check): refetch S and retry at 1; a time
                refusal waits for my clock
          unknown  GET gen/<g*+1>: my C' = 201; another = 412; 404 = repeat the POST with the same bytes
 ```
 
-**Late delivery** (KEYS-M2-20, the deliverer; KEYS-M2-22, the asker):
+**Late delivery** (`gkm_deliver.go`, `gkm_late_ask.go`):
 
 ```text
 asker    a holder whose GET wraps/<g*>?recipient=&want=<my k8> finds no delivery of g* to a key it holds: ask
          with since = first ask, at most once a LateAskInterval; a device none of whose keys opens anything
-         publishes a fresh ReaderKey first (upkeep); meanwhile it reads with what it holds, and a leaf keeps
-         processing epochs (a GenWrap of g* in any epoch it adopts also serves)
+         publishes a fresh ReaderKey first (upkeep); meanwhile it reads with what it holds
 deliver  on wrap-pending naming recipient x: wait LateDeliverJitter; require: I am a holder (or covered), not
          read_only, hold RK_{g*} and judged gen/<g*>, tip n ≥ gen/<g*>.auth (R2), x ∈ H(n, now) (R6); GET
          reader-key/<x> (or the Delegation's key): 10.5's readerkey check; PUT one LATE KeyDelivery at
@@ -4537,82 +4453,55 @@ deliver  on wrap-pending naming recipient x: wait LateDeliverJitter; require: I 
          retry once; unknown: repeat the PUT (If-None-Match)
 ```
 
-**KF1, create** (KEYS-M2-21):
+**KF1, create** (`gkm_create.go`):
 
 ```text
-states   Filed(RepoCreate) → Placed(keying) → Owner → Form → Epoch0 → Gen1 → Staged(k of W) → Active → FirstAdd
+states   Filed(RepoCreate) → Placed(keying) → Owner → Form → Gen1 → Staged(k of W) → Active
 1        file RepoCreate (§8.8); evs creates repo/<id> keying and place/<id> (§11.8); persist nothing yet
 2        draw group_id (16 random bytes), RK_1, GenRotate_1 {generation 1, no parent, cause REQUEST, auth (n,
-         A_n), holders_sha256 over H(n, now), wrap_count}; engine.CreateGroup(group_id, ur_group {network,
-         repo, kind, owner}); seal GenWrap_0 and GroupInfo_0 under RK_1; persist draft {group_id, RK_1,
-         GenRotate_1, MLS state}
-3        POST /gkm/groups {form, gen_rotate, gen_wrap, sealed_group_info, cipher_suite}: gkm writes owner,
-         form, epoch/0, gen/1 in that order, each If-None-Match, equal bytes resuming (QD-464); 409 on
-         other bytes at the owner marker: the id is taken, draw another at 2
-4        stage generation 1's deliveries as Rotate's step 2 (ReaderWraps to agents and, in the config and
-         directory groups, to member devices in H; DelegationWraps; RecoveryWraps); while the repo is keying
-         gkm accepts STAGED deliveries of generation 1 by gen/1's signer (§10.6's wrap checks)
-5        POST /evs/v1/repos/<id>/activate (RESOLUTIONS plan-EVS1-repo-activate-route): only after 4, so no
-         content predates its recovery wraps (D-KEYS-18); then delete the draft, keep gen/1 in the keychain
-6        the engine's first run adds every pending member device in one Add commit (KF2)
+         A_n), holders_sha256 over H(n, now), wrap_count}; persist draft {group_id, RK_1, GenRotate_1}
+3        POST /gkm/groups {form, gen_rotate}: gkm writes owner, form, gen/1 in that order, each If-None-Match,
+         equal bytes resuming (QD-464); 409 on other bytes at the owner marker: the id is taken, draw another
+         at 2
+4        stage generation 1's deliveries as Rotate's step 2; while the repo is keying gkm accepts STAGED
+         deliveries of generation 1 by gen/1's signer (§10.6's wrap checks)
+5        POST /evs/v1/repos/<id>/activate: only after 4, so no content predates its recovery wraps
+         (D-KEYS-27); then delete the draft, keep gen/1 in the keychain
 crash    before 3: resume from the draft (same bytes); between 3 and 5: resume at 4 (the repo is still
          keying, the group exists); the creator's only device lost before 5: the repo stays keying forever
          (FS-20), and a repo admin's device may re-form it or delete it
 ```
 
-**KF2, add a device D; KF3, add a member** (the engine's adds):
+**KF2, add a device D; KF3, add a member** (the engine's `deliver`):
 
 ```text
-D        enrolls; SidecarAdmit lands at n_a; uploads ReaderKey and, as a member device, KeyPackages (a device
-         a restored binding admitted: ReaderKey only until anchored); gkm hints pending at its first upload
-         and at each state that lists D as a reader
-leaf     a writer leaf (the granting device first; the signer in the config and directory groups) claims a
-         KeyPackage (POST key-packages/claim; 404: D has none yet, D reads by first wrap where the group
-         wraps, else waits) and commits the Add with every other pending change; the Welcome and pointer
-         follow; D joins: JoinWelcome, open GenWrap_n for RK_{g*} against gen/<g*>'s C_g, open GroupInfo_n
-         under K_groupinfo of group_info_generation, Complete; walk the ladder down to generation 1; pins
-         start at (n, epoch_authenticator) and (g*, C_{g*}); D acks
-wrapped  an agent, or in the config and directory groups a member device that is wrapped or has no
-         KeyPackage: a LATE ReaderWrap of g* from any holder but a read_only one, hinted writers first, signed
-         at a state listing D (R6); a covered agent reads at once through its Delegation's wrap
-seat     data repos: at most SeatCount leaves; the engine fills a free seat with the earliest-admitted waiting
-         device that has a KeyPackage (§8.12); the 1,001st waits keyless, named in the writer's preview
-consent  owner-bound kinds: an unconsented D is parked (no Add, no wrap) and raises approval_pending (§8.5)
+D        enrolls; SidecarAdmit lands at n_a; uploads its ReaderKey; gkm hints pending at its first upload and at
+         each state that lists D as a reader
+first    a LATE ReaderWrap of g* from any holder but a read_only one, the admission's signer first and at once,
+         hinted writers next, signed at a state listing D (R6); a covered agent reads at once through its
+         Delegation's wrap; D opens it against gen/<g*>'s C_g and walks the ladder down to generation 1; its pin
+         starts at (g*, C_{g*})
+consent  owner-bound kinds: an unconsented D is parked (no delivery) and raises approval_pending (§8.5)
 member N a grant or EvsShare for N lands; KF2 runs for each of N's devices
 ```
 
-**KF4, remove X** (the engine's removes, then Rotate):
+**KF4, remove X:**
 
 ```text
 1  entry n' revokes X (or a grant ends, a park, a Suspend, an expiry at T_e): holders_shrunk_at = n' (or
    expiry(T_e)); evs refuses pushes whose generation does not cover it (412 GATE_CLOSED), gkm hints pending
-2  a writer leaf, the revoking device first, commits Remove(X) with a path (R3) at auth ≥ n'; a wrapped
-   revoker (config, directory) skips to 3 and the next leaf commit removes X (H1 keeps leaves awake)
-3  any writer rotates: a leaf whose tree is clean by leaf_wrap under KEK_{e+1}; a wrapped writer, or a leaf
-   whose tree still holds X, by ReaderWraps to every remaining leaf and agent (R5); cause REMOVE
-4  the gate reopens for writes declaring g+1 (R7); EnsureWritable runs 2 and 3 for a writer before its next
-   write, so reaps and expiries batch (D-KEYS-6)
-5  §11.7's next write of each file is a full checkpoint, and a path epoch is due (§11.6)
+2  any writer rotates, the revoking device first: a ReaderWrap to every remaining holder; cause REMOVE
+3  the gate reopens for writes declaring g+1 (R7); EnsureWritable runs 2 for a writer before its next write, so
+   reaps and expiries batch (D-KEYS-6)
+4  §11.7's next write of each file is a full checkpoint, and a path epoch is due (§11.6)
 ```
 
-**KF5, catch-up and resync** (KEYS-M2-23):
+**KF5, come back:** a device behind reads `gen?since=` and its deliveries of the newest generation, and the ladder opens every older one; one with no delivery to a key it holds publishes a fresh ReaderKey and asks. No other device has to be awake but the one that delivers. **KF6, two at once:** two rotations race only at `gen/<g+1>` (Rotate's 412). **KF7, gkm unavailable:** `CurrentRepoKey` and `RepoKey` answer from the keychain, `DropKey` from the newest GenRotate held if it still covers at my state (R7), writes continue while every shrink is covered (evs checks the gate from the log) and stop at the first uncovered one until gkm returns; rotations and deliveries wait and retry on the hint intake's resync.
+
+**Recovery** (`gkm_recovery.go`; §10.8 with its order made explicit):
 
 ```text
-behind   ≤ ResyncReplayMax epochs: Process each in order (the Adopt chain)
-resync   further behind, or commits pruned, processing failed, or my leaf was removed as stale: open the
-         current sealed GroupInfo (inline at ≤ 16 leaves, probing epoch/<pointer+1>.. to a 404; above, the
-         group-info object, a ?want= hinting a leaf to write it) with K_groupinfo of the generation it names,
-         which I hold or ask for late; then an external commit at g* (R1-R4: tip ≥ epoch/<e>.auth and ≥
-         gen/<g*>.auth; tree(e) \ {my old leaf} ⊆ H, else wait under R3 and ask H2); else await a re-add or
-         use the recovery code
-```
-
-**KF6, concurrent commits:** the 409 loser discards its staged commit, having written no Welcome, processes the winner (Process) and reruns Pending; two rotations race only at `gen/<g+1>` (Rotate's 412). **KF7, gkm unavailable:** `CurrentRepoKey` and `RepoKey` answer from the keychain, `DropKey` from the newest GenRotate held if it still covers at my state (R7), writes continue while every shrink is covered (evs checks the gate from the log) and stop at the first uncovered one until gkm returns; joins, catch-up, rotations and deliveries wait and retry on the hint intake's resync.
-
-**Recovery** (KEYS-M2-24; §10.8 with its order made explicit):
-
-```text
-states   Fetching → Admitted → Anchored → SelfJoined(config) → Joined(others) → Revoking → Rotated
+states   Fetching → Admitted → Anchored → Revoking → Rotated
 1        under recovery:<member_id>, GET recovery/<member_id>/wraps: fetch the newest per group whose b8 is my
          binding's and keep each in the keychain, unopened: a wrap opens only against gen/<g>'s C_g, all 32
          bytes of which its AAD holds, the reply carries 8 of them, and this scope reaches no gen/ route;
@@ -4620,24 +4509,19 @@ states   Fetching → Admitted → Anchored → SelfJoined(config) → Joined(ot
 2        admitted (§7.9's table), so gen/<g> reaches me: open the config group's RecoveryWrap against
          gen/<g>'s C_g, then §7.9's anchor on its RK_g: head_alarm (fork) and stop on failure; only then open
          every other group's wrap the same way, judge its generation and walk its ladder
-3        self-join the config group and every group M writes by external commit: if tree(e) ⊆ H at my tip,
-         generation g* with its GenWrap (an ordinary resync); else generation 0 with no GenWrap (R4's
-         exception), the lost devices' leaves staying; join the others through KF2 (upload KeyPackages)
-4        revoke M's lost devices (§5.6's calls); then, as a writer leaf, the engine's next Commit removes
-         every dropped leaf (R3), then Rotate (cause REMOVE); the self-join's epoch gave them nothing, and no
-         generation after their revocation is wrapped into a tree holding them
-restored a binding a void restored: ReaderKey, no KeyPackage, the late ReaderWrap of the config group's
-         current generation (KF2's wrapped row), the anchor on its RK_g, only then 3 and 4 (§7.9's restored)
+3        revoke M's lost devices (§5.6's calls); then Rotate (cause REMOVE) as KF4
+restored a binding a void restored: ReaderKey, the late ReaderWrap of the config group's current generation, the
+         anchor on its RK_g, only then 3 (§7.9's restored)
 rebind   ur keychain recovery-rotate: re-wrap each group's current generation to the new binding at its own b8,
          delete the old binding's wraps only once every new one exists, request a REQUEST rotation, or REMOVE
          for a compromise, which also starts a path epoch at once
 ```
 
-**Drop** (a holder leaving: §10.5's table): a shrink (revocation, park, Suspend, grant end, Delegation end or key drop, compromise retirement) closes the gate at its entry; an expiry closes it at T_e with no entry; the reconciler hints pending; the engine's next run removes the leaf (if any) and rotates with cause REMOVE; a Delegation's key drop excludes the Delegation's wrap and every parked agent; an unsuspended agent returns by a late ReaderWrap of its own. A ReaderKey lapse or replacement, a move between leaf and wrap, a covered agent's reap and a newer forwarding Delegation drop nothing and rotate nothing (§10.6's never list).
+**Drop** (a holder leaving: §10.5's table): a shrink (revocation, park, Suspend, grant end, Delegation end or key drop, compromise retirement) closes the gate at its entry; an expiry closes it at T_e with no entry; the reconciler hints pending; the engine's next run rotates with cause REMOVE; a Delegation's key drop excludes the Delegation's wrap and every parked agent; an unsuspended agent returns by a late ReaderWrap of its own. A ReaderKey lapse or replacement, a covered agent's reap and a newer forwarding Delegation drop nothing and rotate nothing (§10.6's never list).
 
-**Re-form** (KEYS-M2-25; plan-KEYS-reform-ladder's rules 1-9): owner marker (6.2.2), form naming previous_group_id and the newest generation held, epoch/0 with no pin, the ladder route in ascending batches of 64, then the group takes commits from epoch 1 with its pin floor at gen/<form.generation>'s auth; readers re-add by KF2 and late wraps; members check the form's signer by §10.6's rule, each C_k against their cache, and judge each GenRotate's signature only where their retained log reaches.
+**Re-form** (`gkm_reform.go`): the owner marker (6.2.2), the form naming previous_group_id and the newest generation held, the ladder route in ascending batches of 64, then the group takes claims, the first with its floor at gen/<form.generation>'s auth and time; readers get late wraps of the newest generation; a GroupForm carries its signer's auth pin, and members judge the signer at that pin (QD-643), check each C_k against their cache, and judge each GenRotate's signature only where their retained log reaches.
 
-#### 6.2.5 Key access (KEYS-M2-22)
+#### 6.2.5 Key access
 
 ```text
 CurrentRepoKey(repo)  the newest generation held and judged: EvsRepoKey{RK_g, C_g, cause, auth, time};
@@ -4646,393 +4530,142 @@ CurrentRepoKey(repo)  the newest generation held and judged: EvsRepoKey{RK_g, C_
 RepoKey(repo, g)      from the keychain, or the ladder walked down from the newest held through the Signed
                       GenRotates (GET gen?since= for any missing; each verified at its pin where my log
                       reaches, by C_g chain always); a key that is not there is refused, never defaulted
-EnsureWritable(repo)  1 require writer at S (ErrGkmNotWriter); 2 Run(c) the pending engine for the changes
-                      this device may commit (as a leaf: removes and adds; as a wrapped writer: nothing but
-                      first wraps); 3 if ¬covers(g*, n, now) or SCHEDULE due: Rotate (6.2.4), a wrapped
-                      writer or a dirty tree by ReaderWraps (R5); 4 refuse (ErrGkmWait) while the newest
-                      generation still does not cover at S, even with evs's gate off (the writers' own rule,
-                      §8.12), and while a non-holder leaf stands in a tree that wrapped it (R3's poisoned
-                      case); 5 return CurrentRepoKey; the witness stop never holds 2 or 3 (owner decision 129)
+EnsureWritable(repo)  1 require writer at S (ErrGkmNotWriter); 2 Run(c) the pending engine for the deliveries
+                      this device owes; 3 if ¬covers(g*, n, now) or SCHEDULE due: Rotate (6.2.4); 4 refuse
+                      (ErrGkmWait) while the newest generation still does not cover at S, even with evs's gate
+                      off (the writers' own rule, §8.12), and while it is poisoned; 5 return CurrentRepoKey; the
+                      witness stop never holds 2 or 3 (owner decision 129)
+EnsureSealable(config) EnsureWritable for a statement's sealed body: 1 require a device that isn't read_only, though it
+                      writes no config head, since every member's device files statements and may rotate this group. A tagged
+                      device or an agents' enclave rotates nothing here: it seals to the newest generation that
+                      covers, and waits (ErrGkmWait) for a member's device where none does
 DropKey(repo)         §10.5's depositor rule: the newest GenRotate gkm serves (GET repos/<id>/drop-key?since=),
                       verified; covers(g, n, now) at my state; now < drop_not_after_ms ≤ time_ms +
                       DropKeyLifetime + 10 min; g not below my pin, which then rises; else ErrGkmWait, and a
-                      writer rotates on the renewal hint (plan-KEYS-drop-key-lifetime)
+                      writer rotates on the renewal hint
 RotateRepo(repo)      ur keys rotate: Rotate with cause REQUEST (never REMOVE unless one is due)
-ForgetRepo(repo)      §11.12's shred: drop RK_g, GenRotates, MLS state, pins and pending records
+ForgetRepo(repo)      §11.12's shred: drop RK_g, GenRotates, pins and pending records
 ```
 
-#### 6.2.6 Group sync, pins and HeadCheck (KEYS-M2-23)
+#### 6.2.6 Group sync, pins and HeadCheck
 
-Each device keeps, per repo, `pins{epoch: (group_id, e, epoch_authenticator), gen: (group_id, g, C_g)}` in the keychain, advanced only forward: a commit adopted, a Welcome completed, a generation claimed, opened or adopted. A lower or conflicting value from any source (a push's sealed epoch pin, a head's generation pin, a GenRotate, a HeadCheck peer) is `head_alarm` (fork) with both values; the device stops sealing in that repo until the chain extends its pin. `GroupHead` and `GenHead` for §6's HeadCheck are these pins, GroupHeads only for groups both peers are leaves of, GenHeads for repos both read, 16 of each a round, rotating by group id. §6.4's rules apply: same epoch, same epoch_authenticator else FORK; same g, same C_g else FORK; the lower side reads `gen?since=` or `epochs?after=` up to the higher, checking the chain, and a chain that does not extend its pin is a FORK. After a re-form, a GenHead's group_id differs: the lower side resolves the repo's newest GroupForm (plan-KEYS-reform-ladder rule 8) and compares (g, C_g) along the form chain. Self-updates: a leaf that committed no path for `SelfUpdateInterval` (`SelfUpdateIntervalLarge` above `LargeGroupLeafCount` leaves) commits a path-only commit under R1-R4, read_only leaves included (D-KEYS-26), and defers it under R3 while its tree holds a dropped leaf. Acks: daily, the newest adopted epoch, per group.
+Each device keeps, per repo, `pins{gen: (group_id, g, C_g)}` in the keychain, advanced only forward: a generation claimed, opened or adopted. A lower or conflicting value from any source (a head's generation pin, a GenRotate, a HeadCheck peer) is `head_alarm` (fork) with both values; the device stops sealing in that repo until the chain extends its pin. `GenHead` for §6's HeadCheck is this pin, for repos both read, 16 a round, rotating by group id. §6.4's rules apply: same g, same C_g else FORK; the lower side reads `gen?since=` up to the higher, checking the chain, and a chain that does not extend its pin is a FORK. After a re-form, a GenHead's group_id differs: the lower side resolves the repo's newest GroupForm and compares (g, C_g) along the form chain.
+
 ### 6.3 Invariants and why they hold
 
 ```text
 RemovedReadsNothingNew  for every generation g and party s neither among gen/<g>'s holders nor admitted after
                         its claim (a joiner takes the history down the ladder), s opens nothing at or above g,
                         however much of the store s fetches
-                        why: s reaches RK_g only by a GenWrap in an epoch whose tree holds s (R3, R4 keep
-                        every epoch wrapping g within g's holders), a leaf_wrap under an epoch whose tree
-                        holds s (R5), a STAGED delivery (gen/<g>'s holders) or a LATE one (R6: at a state
-                        at or past g's pin, where s is a holder only if it was at g's pin, since holders
-                        shrink along the chain by R2); the ladder opens downward only
+                        why: s reaches RK_g only by a STAGED delivery (gen/<g>'s holders) or a LATE one (R6: at
+                        a state at or past g's pin, where s is a holder only if it was at g's pin, since
+                        holders shrink along the chain by R2); the ladder opens downward only
 NoContentToDropped      no content sealed at state n opens to a party dropped at n
                         why: R7 seals only to a generation covering shrunk(n) and expiry(now), whose holder
                         set excludes the dropped party, and RemovedReadsNothingNew keeps it there
-RosterWithinHolders     every epoch's tree lies within the holders at its commit's pin, but a generation-0
-                        self-join's; why: R3 at the committer, backed by every member's refusal
-NoContentPastRefusal    what a member's refusal buys, when a hostile leaf commits what R3 forbids: nothing a
-                        device seals after it refused that commit opens to a party dropped at the seal's
-                        state
-                        why: the refusing device holds the generation the commit's GenWrap carried as
-                        poisoned and never seals to it again (R3, §10.9); it is a leaf of the commit's tree,
-                        so the newest generation it can open is that one or a later one, and a later one was
-                        claimed at a state at or past the first's pin, where the dropped party is no holder
-                        (R2), staged to holders alone (R6) and wrapped under no tree that holds the party
-                        (R5); R7's coverage does the rest. The three invariants above do not survive such a
-                        commit, which leaks the moment it stands (6.2.3)
+NoContentPastRefusal    nothing a device seals after it refused a generation goes to that generation
+                        why: the refuser holds it as poisoned and never seals to it again (6.2.3); a later one was
+                        claimed at a state at or past its pin (R2) and staged to holders alone (R6)
 GenerationsFromWriters  every gen/<g> is claimed by a writer of the repo that holds the key at its pin
                         why: §10.6's claim checks (scope, signer) resolved through the owner marker (6.2.2),
                         so no other repo's scope reaches the group
-WelcomesReachable       every Welcome has a pointer its recipient can read; why: one pointer key per (device,
-                        group, epoch), created If-None-Match, never shared by two Welcomes
-ChainsMonotone          auth pins never fall along the epoch chain or the generation chain; why: R2 at gkm
-                        (the epoch PUT and claim checks) and at every member
-Convergence             every member at epoch n holds the same tree and epoch_authenticator, and every holder
-                        of generation g the same RK_g; why: one If-None-Match object per index, R8's adopt
-                        rule, MLS's confirmation tag and C_g; the model keeps the store as the one copy, so
-                        this is R8's action structure rather than a checked formula
+ChainsMonotone          auth pins never fall along the generation chain; why: R2 at gkm (the claim checks) and
+                        at every member
+Convergence             every holder of generation g holds the same RK_g; why: one If-None-Match object per
+                        index, R8's adopt rule and C_g
 HoldersReach (liveness) once the log and the rotations stop, every holder of the newest generation holds
-                        it; why: a leaf through its epoch's GenWrap or a leaf_wrap, an agent through its
-                        staged delivery, a holder whose key lapsed or who joined after the claim through a
-                        LATE delivery by any holder that is not read_only (fair), a member device not yet
-                        in a data repo's tree through its Add (fair at a writer leaf)
+                        it; why: through its staged delivery, or, where its key lapsed or it joined after the
+                        claim, through a LATE delivery by any holder that is not read_only (fair)
 ```
 
-**The model.** `sidecartest/model/details/Gkm.tla` keeps one repo A's store as the shared state: the epoch chain (committer, tree, carried generation, pin, time, kind), the generation chain (rotator, holders, pin, time, staged recipients, leaf_wrap epoch), LATE deliveries, Welcomes with their pointer keys, each member device's one-time KeyPackage count, the content sealed (generation, state) and repo B's Welcomes. Each sidecar keeps its tip, the epoch it adopted and the newest it ever reached (I-16). The log is a sequence of admissions, a recovery admission, revocations and an agent's grant expiry; its position is the clock, and an expiry is seen by clock while a revocation is seen by tip, which is how a device with a stale state but a current clock behaves. What a party can open, `Reach`, is derived from the store alone: every GenWrap of an epoch whose tree holds its leaf, every leaf_wrap under such an epoch, every delivery to it, its recovery wraps, and the ladder below; so a removed device that fetches the whole store, or colludes with the server, is the adversary. Five sidecars: a the creator and a writer leaf, b a writer leaf, c a read_only leaf, d an agent that rotates and delivers but never commits, e the device a member's recovery code admits, which the squat twin casts as a reader of A and admin of B. Actions: an entry, a device's advance, a member's processing of the next epoch, a leaf's commit (Add, Remove, path-only, a stale Remove) carrying every pending Remove it may, a Welcome join, an Add in B, a rotation, a LATE delivery, a resync by external commit, the recovered device's self-join, a lost state, a content seal under the gate, and under the squat twin the form and claim. It leaves out ReaderKey lapses and replacements (a delivery to a holder is a delivery to a key it holds), Delegations and their covered agents (an agent holds its own wrap), the leaf rank of the config group, GroupInfo availability, the 412 loser's adoption (two rotations are two claims), gkm's rate limits and the write budget, and the server's forks (HeadCheck's domain, §6). `Losers` names the devices that may lose their state, `StaleTargets` the leaves a writer may remove as stale, `WithB` whether repo B adds devices and `Hostile` the leaves that may inject a commit, so a configuration's bounds are its constants.
-
-The poison rule (QD-644). Where `Hostile` names a leaf, `Inject` lets it commit, once in a behavior, what no honest leaf does: at the newest epoch, a commit whose tree holds a party dropped at the commit's own header, carrying the newest generation, at any pin gkm's epoch PUT check takes. gkm cannot refuse it, since the commit is a PrivateMessage and its sender holds a writer's token and the generation. Each device keeps `poisoned`, the generations it refused a commit for: a member that processes the injected commit never adopts its epoch and adds the generation its GenWrap carried, and `Seal` takes no generation its sealer holds as poisoned. A seal records whether its sealer had refused, and `NoContentPastRefusal` is over those seals. The store invariants are not checked in these configurations: they fall at the injection itself, which is 6.2.3's "a bad commit leaks the moment it stands". Nor does the invariant speak for a writer that has not processed the commit: a wrapped writer, which reads no commit, seals to the carried generation until the REMOVE rotation's delivery reaches it, and so does a leaf whose seal races the injection. That window is the leak's own, and a refusal cannot close it; the refusing member's rotation at once is what ends it. The model leaves the group's repair to the actions it has: the recovered device's generation-0 self-join over the bad epoch, its Remove, and the resyncs that follow. `Twin` selects a rule to break; `Story` fixes each twin's actions so TLC reaches its violation directly; the design runs with no story. `run-gkm.sh <track>` runs every configuration (`Gkm`, `Gkm-Epochs`, `Gkm-Live`, `Gkm-Wide`, `Gkm-Deep`, `Gkm-Poison`, `Gkm-PoisonWide`, the twins and the reach configuration) through `.stack/tools/tlc` and prints a verdict line per run; it stops a run whose state directory passes 8 GB on the shared disk and deletes every run's state directory when it ends, so a run is bounded on disk as it is in states.
-
-Runs, TLC at the owner's jar (master d8fb231), all run again on 2026-11-10 on the model with the poison rule, on a machine carrying four build lanes: `Gkm`, `Gkm-Epochs`, `Gkm-Live` and `Gkm-Poison` breadth-first over every reachable state at their bounds, `Gkm-Wide`, `Gkm-Deep` and `Gkm-PoisonWide` by TLC's random simulation, a fixed number of traces of a fixed depth from a fixed seed, since their complete graphs pass the disk a shared build machine can give a run (the breadth-first search at MaxLog 2, MaxEpochs 4 and MaxGens 3 held 62 GB of state after 3.5 h without finishing on 2026-11-09 and was stopped); a simulation shows only that the behaviors it drew kept every invariant:
-
-```text
-configuration                 Twin                    bounds (MaxSeals 1; ReadOnly {c}; Agents {d}; Recovered e; Squatter e)
-                                                      result                                   distinct states  depth  time
-Gkm                           none                    MaxLog 1, MaxEpochs 3, MaxGens 2; readers a, c, d, leaves a, c, writers a, d, e;
-                                                      no lost state, no stale Remove; breadth-first
-                                                      pass, every invariant                      419,200        17     16 s
-Gkm-Epochs                    none                    the same at MaxEpochs 4
-                                                      pass, every invariant                      4,864,888      20     5 min 10 s
-Gkm-Live                      none                    Gkm's bounds under LiveSpec's fairness, the property Live
-                                                      pass, Live and every invariant             419,200        17     1 min 15 s
-Gkm-Wide                      none                    MaxLog 3, MaxEpochs 4, MaxGens 3; readers a, b, c, d, leaves a, b, c, writers
-                                                      a, b, d, e; b may lose its state, c may be removed as stale; by random
-                                                      simulation, 200,000 traces of up to 12 steps from seed 1
-                                                      pass, every invariant on those traces      36,538,695 generated   5 min 7 s
-Gkm-Deep                      none                    MaxLog 2, MaxEpochs 5, MaxGens 3, the same devices; 100,000 traces of up to
-                                                      16 steps from seed 2
-                                                      pass, every invariant on those traces      25,299,525 generated   4 min 38 s
-Gkm-Poison                    none                    MaxLog 1, MaxEpochs 3, MaxGens 2; readers a, b, c, d, leaves a, b, c, writers
-                                                      a, d, e; Hostile {c}; breadth-first; NoContentPastRefusal with
-                                                      GenerationsFromWriters, WelcomesReachable and ChainsMonotone
-                                                      pass, those four                           5,547,336      21     3 min 40 s
-Gkm-PoisonWide                none                    MaxLog 3, MaxEpochs 5, MaxGens 4, MaxSeals 2; Gkm-Wide's devices; Hostile
-                                                      {b, c}; the same four invariants; by random simulation, 200,000 traces of
-                                                      up to 16 steps from seed 3
-                                                      pass, those four on those traces           49,251,637 generated   15 min 20 s
-GkmTwin-PointerByRef          PointerByRef            StoryPointer, WithB   WelcomesReachable violated, 6-state trace      6     6
-GkmTwin-FormsUnchecked        FormsUnchecked          StorySquat, e a reader of A, not a writer
-                                                                            GenerationsFromWriters violated, 5 states    5     5
-GkmTwin-GenWrapIgnoresRoster  GenWrapIgnoresRoster    StoryGenWrap          RemovedReadsNothingNew violated, 6 states    6     6
-GkmTwin-SelfJoinCarriesGenWrap SelfJoinCarriesGenWrap StorySelfJoin         RemovedReadsNothingNew violated, 8 states    8     8
-GkmTwin-LateBelowClaimPin     LateBelowClaimPin       StoryLate             RemovedReadsNothingNew violated, 5 states    5     5
-GkmTwin-ClaimBelowParent      ClaimBelowParent        StoryClaim            RemovedReadsNothingNew violated, 5 states    5     5
-GkmTwin-LeafWrapDirtyTree     LeafWrapDirtyTree       StoryLeafWrap         RemovedReadsNothingNew violated, 4 states    4     4
-GkmTwin-NoGate                NoGate                  StoryGate             NoContentToDropped violated, 3 states        3     3
-GkmTwin-MembersSkipRosterCheck MembersSkipRosterCheck StoryPoison, Hostile {c}
-                                                                            NoContentPastRefusal violated, 8 states      8     8
-GkmReach-SealsPastRefusal     none                    the design at MaxLog 1, MaxEpochs 3, MaxGens 3, readers and leaves a, b, c,
-                                                      Hostile {c}, with "no seal is made after a refusal" denied
-                                                                            NeverSealedPastRefusal violated, a 7-state trace
-```
-
-The poison runs. `GkmTwin-MembersSkipRosterCheck`'s trace is the leak a refusal contains: b is revoked; the agent rotates to generation 2, which excludes b; the hostile leaf c commits a path with b's leaf standing, carrying generation 2, so b opens it; a processes that commit and, under the twin, adopts it and seals to generation 2, which b reads. In the design a refuses, and `Gkm-Poison` holds over every behavior at its bounds that nothing a refuser then seals opens to a dropped party. It is bounded at two generations: with a third its complete graph passed 16 million states with the queue still growing and was stopped inside the disk rule. Two generations hold both cases: a commit that carries generation 1, refused, after which the refuser rotates and seals to generation 2; and a commit that carries the REMOVE generation 2, refused, after which the refuser seals nothing, there being no generation left to rotate to. A rotation past a leaked REMOVE generation is in `Gkm-PoisonWide`'s traces, with a second hostile leaf, a lost state and a stale Remove, and in the reach configuration, which shows the design does get past a refusal: its trace ends in a seal by the refuser to the generation its own rotation made. The simulation is not idle on the point: with the reach invariant in place of the four, the same seed meets a seal after a refusal within its first 30,000 states. The twelve earlier twins, the eight above and the four the tasks added (`AddWithoutRemove`, `StagedToNonHolder`, `AdoptNonCoveringWinner`, `FormWithoutMarker`), were run again on this model and each ends on its invariant with the trace it had.
-
-Each twin run took about a second, and its distinct-state count is its trace, since the story leaves TLC one path; a depth counts TLC's initial state. The twins run at MaxLog 3, MaxEpochs 5 and MaxGens 3 with every device, so their stories are reachable at the design's wider bounds. The breadth-first runs explore every behavior their constants allow, and `Gkm-Epochs`, one commit deeper, took ten times `Gkm`'s states; a run with one more entry, device or generation passes the shared disk's bound, so those bounds run by simulation, whose seeds and trace counts are fixed in `run-gkm.sh` and repeat. Every run deleted its state directory on exit and stayed under 2 GB on disk. The design's five earlier runs explore the graphs they did: `Hostile` is empty there, the new variable never moves, and the three breadth-first counts are the ones first recorded; the simulations' counts differ a little, since a new action changes the order the same seed draws in. The three failures of §10 as written (6.1) appear in `GkmTwin-PointerByRef` (the second Welcome of a last-resort KeyPackage has no pointer), `GkmTwin-FormsUnchecked` (a reader of A claims A's next generation under B's scope) and `GkmTwin-GenWrapIgnoresRoster` (the read_only leaf's self-update hands the removed leaf the REMOVE generation), and are gone in the design: the design runs hold every invariant at the same and larger bounds, with the same log alphabet, devices at every combination of tips, concurrent commits and rotations from every leaf and the agent, deliveries in every order, lost state, resyncs and the recovery self-join. The five design-rule twins show what each fence is for: without R2 at the claim (`ClaimBelowParent`), R6's pin (`LateBelowClaimPin`), R5 (`LeafWrapDirtyTree`), R4's exception (`SelfJoinCarriesGenWrap`) or R7 (`NoGate`), a removed leaf reads what the design keeps from it.
+**The model.** `sidecartest/model/details/Gkm.tla` was written on 2026-11-10 for commits and generations together, and still describes both; its runs of that day passed, and no test of the build runs it. What it checks of the generations' chain holds here: its twins `ClaimBelowParent`, `LateBelowClaimPin`, `NoGate`, `FormsUnchecked` and `StagedToNonHolder` each break R2, R6, R7, 6.2.2's marker or R6 again, and each reaches its violation. A model of deliveries alone is a step of its own.
 
 ### 6.4 Cost
 
-Against D-KEYS-14's table, which §22.8's `groups` benchmark (KEYS-M2-31) measures; RFC 9420's structures on suite 0x0010, X-Wing public key 1,216 B and ciphertext 1,120 B, Ed25519 32 B and 64 B, credential 207 B:
-
 ```text
-tree          leaf 1.54-1.57 KB (X-Wing encryption key 1,216, signature key 32, credential 207, capabilities
-              and extensions ~50, signature 64); parent 1.25 KB plus 4 B an unmerged leaf; so 10 leaves
-              16-27 KB, 100 leaves 158-282 KB, 1,000 leaves 1.58-2.83 MB (parents blank .. full), which is
-              D-KEYS-14's 2.83 MB and stands: nothing here adds a node
-commit        a path commit updates log2(leaves) levels, each a new X-Wing key and one ciphertext (1,120 B
-              plus a 48 B sealed path secret) per node of its copath resolution: every parent full, ~2.4 KB
-              a level, 26 KB at 1,000 leaves; every parent blank, the top level's resolution is ~500 leaves,
-              1.18 MB; an Add-only commit 0.2 KB plus 2.85 KB a joiner; a PrivateMessage adds ~100 B of
-              framing; the GkmCommitHeader 50 B; GenWrap 72 B; the inline GroupInfo at ≤ 16 leaves under
-              50 KB
-Welcome       0.4 KB plus 1.2 KB a joiner (one X-Wing ciphertext each), no tree: the joiner takes the tree
-              from the sealed GroupInfo (0.7 MB at 1,000 leaves, one GET)
-pointer       GkmWelcomePointer grows by the 32 B ref; one object per (recipient, group, epoch) as before
 owner marker  one 40 B object per group, written once; one GET per group per gkm process, then cached
-rotation      GenRotate ~0.5 KB (1.7 KB with a drop key); ReaderWrap ~1.37 KB staged, ~1.42 KB late;
-              RecoveryWrap 1.17 KB; a leaf rotator with a clean tree stages one 72 B leaf_wrap for every leaf
-              and a wrap per agent, Delegation and recovery binding; a wrapped rotator, or a leaf whose tree
-              holds a dropped leaf, a ReaderWrap per leaf: 1,000 leaves cost ~1.37 MB of staged objects,
-              ~45 batched requests (QD-066) and ~9 KiB a drive per object (§11.13); the config and directory
-              groups at a 5,000-admission Team: ~6,000 objects, ~7.5 MB, as §10.15 sizes it
-memory        measured, not estimated (question keys-m2-23-large-group-memory, QD-641): KEYS-M2-31's harness
-              (sidecartest/bench_groups.go, darwin/arm64, a Go memory limit of the step's start plus 32 MiB)
-              samples the heap's rise over one step of a 1,000-leaf group: a Welcome join 27.5 MB, a path
-              commit with every parent blank 45.9 to 50.1 MB, a resync by external commit 62.6 MB; at 100
-              leaves 3.7, 7.8 and 7.5 MB, at 10 leaves 0.4, 0.8 and 1.2 MB. Every size above holds at each
-              count; the heap is three to six times this row's first estimate of "under ~10 MB", which is
-              withdrawn. The figures count garbage not yet freed and a 64-bit leg's pointers, so the ios32
-              cell will read lower, and its own run of the harness is the number §22.8's groups row is held
-              to. No profile was taken; what is known is what each step does: the engine holds the tree
-              whole in RAM (2.83 MB encoded; KEYS-M2-06 logged 3.6 MB allocated to decode a 2.6 MB tree), a
-              path commit clones the tree and the key schedule before it stages (mls_group.go) and holds its
-              whole output (1.18 MB in the blank-parent case), and a resync decodes and validates the
-              GroupInfo's tree twice (GroupInfoRoster, then JoinExternal).
-              The owner's direction (BRIEF.md, 2026-11-10): the SDK keeps bulk state on storage and RAM as a
-              working set. For the engine, in the review phase, in KEYS-M2-06's, -08's and -09's files: the
-              ratchet tree stays on disk in the sections mls_state.go already writes a node at a time, and
-              is hashed, validated and encoded by streaming them; a path is sealed and written a node at a
-              time, never held whole; a resync decodes its tree once; and a commit copies its own path on
-              write, in place of cloning the tree. No format or flow changes. Until then the harness
-              reports the peaks and fails nothing on them; if the ios32 cell still reads over §18.4's
-              budget after that work, bounding the roles of a 32 MiB leg is raised as its own question.
-              Unchanged: the pending engine's record and pins are under 1 KB a repo, and a 1,000-generation
-              ladder is ~0.5 MB of Signed GenRotates beside 32 KB of keys, both on disk
-store         per §10.6's table, unchanged for commits (4 GETs and a PUT), rotations (1 GET, W PUTs, 1
-requests      claim), Adds (claim, delete, Welcome, pointer, group-info) and late wraps; plus: creation and
-              re-form +1 PUT (the marker); group resolution +1 GET per group per process (was a form read
-              per 5 s); H1 adds at most one hint a minute per group with a dropped holder, on Redis only;
-              H2 one GET a minute per waiting leaf; a self-update after a last-resort join is one commit
-              more per such join
-time          a 1,000-leaf path commit: ~10 X-Wing encapsulations and ~10 decapsulations a member in the
-              full-parent case (under 1 ms each on a 2020 phone core), ~500 at the top level in the blank
-              case (~0.5 s, which the js/wasm leg yields across, KEYS-M4-01); a 1,000-leaf tree hash ~1 ms
+rotation      GenRotate ~0.5 KB (1.7 KB with a drop key); a delivery ~1.37 KB staged, ~1.42 KB late, since it
+              carries X-Wing's 1,120 B ciphertext; a RecoveryWrap 1.17 KB; so 1,000 holders cost ~1.37 MB of
+              staged objects in 4 batches of 256, and ~9 KiB a drive per object (§11.13); the config and
+              directory groups of a 5,000-admission Team ~6,000 objects, ~7.5 MB (§10.15)
+memory        a rotation seals its deliveries a batch at a time; the engine's record and pins are under 1 KB a
+              repo, and a 1,000-generation ladder is ~0.5 MB of Signed GenRotates beside 32 KB of keys, both on
+              disk
+requests      §10.6's table: a rotation 1 GET, its deliveries' PUTs and 1 claim; a creation or re-form 1 PUT more
+              for the marker; group resolution 1 GET per group per process
 ```
+
+§22.8's `groups` row measures these at 10, 100 and 1,000 holders.
 
 ### 6.5 Failure modes and recovery
 
 ```text
-a commit a member refuses   the object stands; the member alarms (refused, naming committer and epoch), adopts
-                            nothing, seals nothing to the generation it carried; honest committers never make
-                            one (R3 at the committer), so this is a bug or a compromised leaf; repair: a writer
-                            leaf's Remove of the committer, a REMOVE rotation (6.2.4), and the refusing
-                            members process on from the repaired chain, or an admin re-forms the group
-                            (KEYS-M2-25); content sealed to the poisoned generation re-checkpoints at its
-                            next write (§11.7)
-a dropped leaf stands       (a wrapped writer rotated; every leaf offline or read_only) reads continue, the
-                            gate is open, read_only self-updates and every resync wait (R3); H1 hints the
-                            writer leaves each minute until one commits the Remove; a read_only leaf whose
-                            self-update waits past stale_leaf_days is removed as stale and returns by resync,
-                            which waits on the same Remove; no leak, since no epoch wraps the new generation
-                            into that tree
-a lost Welcome              the uploader crashed between epoch/<n> and welcome/<n>: a writer leaf sees no
-                            Welcome after WelcomeTimeout, removes and re-adds the joiner; a slow uploader's
-                            late Welcome lands at its own pointer key and the joiner takes the newer one
-a lost claim                staged objects with no gen/<g>: GC after 24 h; the rotator resumes from its draft
-                            with the same bytes, or finds another's claim and judges it
+a lost claim                staged objects with no gen/<g>: deleted after 24 h; the rotator resumes from its
+                            draft with the same bytes, or finds another's claim and judges it
 a 412 that does not cover   the loser fetches its delivery of the winner (a late ask if it has none), then
                             rotates again at g+2 for what the winner left uncovered
 a rotator ahead of gkm      403 at the claim (auth gkm's state has not reached): retry when gkm's state
                             arrives (§8.9's 5 s), a time refusal when the clock moves
+a poisoned generation       the refuser alarms, seals nothing to it and rotates with cause REMOVE; admins revoke
+                            its signer; what was sealed to it is checkpointed anew at its next write (§11.7)
 a generation no holder can  every delivery to a lapsed key: the holder publishes a new ReaderKey and asks; any
-open                        holder but a read_only one delivers (15 min, then 64 others); a leaf also takes
-                            the next GenWrap; nothing is lost, since the ladder opens downward from any later
-                            generation it gets
-gkm down (KF7)              reads and deposits from the keychain; writes while covered; joins, rotations,
+open                        holder but a read_only one delivers; nothing is lost, since the ladder opens
+                            downward from any later generation it gets
+gkm down (KF7)              reads and deposits from the keychain; writes while covered; rotations and
                             deliveries wait on the hint intake's resync
-a device far behind         KF5's resync from the newest GroupInfo under the generation it names, which a late
-                            delivery gives; above 16 leaves, one leaf online writes the GroupInfo on the ?want=
-                            hint
-a device with lost state    resync (its leaf stands) or, with the keychain gone, the member's recovery code
-                            (6.2.4's Recovery), or an admin's re-add after revocation
+a device with lost state    the member's recovery code (6.2.4's Recovery), or a new admission after revocation
 a group-id collision        409 at the owner marker: the creator draws another id; a re-form naming a taken id
                             is refused and the admin re-forms with a fresh one
 a squatting form            refused at the marker (409); nothing written
-a re-formed group's first   refused until gen/<form.generation> exists (plan-KEYS-reform-ladder rule 5); the
-commit                      re-former uploads the ladder first, then commits
+a re-formed group's first   refused until gen/<form.generation> exists; the re-former uploads the ladder first,
+claim                       then claims
 site loss                   D-KEYS-13: a repo admin's device re-forms from its keychain (RK_g and the Signed
-                            GenRotates), the marker and form first; readers re-add by KF2 and late wraps
-a fork at any pin           head_alarm (fork) with both values; sealing stops in that repo until the chain
+                            GenRotates), the marker and form first; readers get late wraps
+a fork at a pin             head_alarm (fork) with both values; sealing stops in that repo until the chain
                             extends the pin; §6.4's HeadCheck relays it
 ```
+
 ### 6.6 The test plan
 
-Unit tests (sidecar root, each a top-level `func TestXxx`, on `FakeMls` then the real subset, fake clocks and barriers only, `testHookSecret` at every key and `testHookBarrier` at every claim and epoch PUT):
+Unit tests in the sidecar root and `gkmservice`, on fake clocks and barriers, `testHookSecret` at every key and `testHookBarrier` at every claim:
 
 ```text
-TestACommitCarriesEveryPendingRemove             a writer leaf at a state past two revocations commits one Remove of
-                                                 both with its Add; a member refuses the same commit made without
-                                                 them (R3) and alarms refused naming the committer
-TestAReadOnlyLeafWaitsWhileADroppedLeafStands    after a wrapped rotation the read_only leaf's due self-update
-                                                 waits, asks H2, and commits once a writer leaf's Remove lands; the
-                                                 twin's commit, injected, is refused by every member
-TestAResyncWaitsWhileADroppedLeafStands          KF5's external commit waits under R3 and lands after the Remove
-TestNoEpochWrapsAGenerationToANonHolder          over generated runs (revocations, rotations by leaves and the agent,
-                                                 commits from every leaf, resyncs, the self-join), every stored
-                                                 epoch's tree lies within the holders of the generation its GenWrap
-                                                 carries, and Reach of each removed device, computed as the model
-                                                 does from the fake store, stays below the first generation after
-                                                 its drop
-TestARotationsClaimNeverFallsBelowItsParent      a rotator at a stale tip refuses to claim (ErrGkmAuthAhead) and
-                                                 gkm refuses a claim whose auth is below gen/<g>'s
-TestALateDeliveryIsSignedAtOrPastTheClaimsPin    a holder behind the claim does not deliver; one at the pin does; a
-                                                 LATE delivery below the pin, injected, is refused by gkm and
-                                                 judged invalid by members
-TestALeafWrapNeedsACleanTree                     a leaf whose tree holds a dropped leaf rotates by ReaderWraps to
-                                                 every leaf; with a clean tree one leaf_wrap; the removed leaf opens
-                                                 neither
-TestARecoverySelfJoinCarriesNoGenWrapOverLostLeaves
-                                                 generation 0 while the lost devices' leaves stand, generation g*
-                                                 with a clean tree; the recovered device's next commit removes them
-                                                 and the rotation after is the first new generation (FS-20)
-TestAWelcomePointerIsKeyedByGroupAndEpoch        a device whose last-resort KeyPackage served two Adds in two groups
-                                                 holds two pointers and joins both; two Adds of one device in one
-                                                 group (the 10-minute re-add) leave two pointers and it joins the
-                                                 newer; a pointer at or below its reached epoch is skipped
-TestALastResortJoinSelfUpdatesAtOnce             the joiner's first commit after a last-resort join is a path-only
-                                                 commit, and its next upkeep pass replaces the last-resort
-                                                 KeyPackage
-TestAGroupBelongsToOneRepo                       a form for B naming A's group answers 409 at the marker and writes
-                                                 nothing; a B-scoped token reaches none of A's routes; equal bytes
-                                                 resume a crashed creation; the shred deletes the marker and a
-                                                 re-seed's form writes it again
-TestAReformsFirstCommitFloorsAtTheFormsGeneration
-                                                 epoch 1 of a re-formed group is refused below gen/<form.generation>'s
-                                                 auth and before the ladder reaches that generation
-TestEnsureWritableCommitsThenRotatesThenRefuses  the four steps in order on a fake clock: pending changes committed,
-                                                 a REMOVE rotation when uncovered, SCHEDULE at 30 days, ErrGkmWait
-                                                 while uncovered at my state with evs's gate off
-TestKeyAccessWalksTheLadderFromAnyHeldGeneration RepoKey(g) from a newest held generation through cached and fetched
-                                                 GenRotates; a wrong C_g, GenLink, AAD width or cause refused; gen/1
-                                                 with cause REMOVE refused
-TestPinsNeverFall                                a lower or conflicting epoch or generation pin from a push, a head,
-                                                 a GenRotate or a HeadCheck peer raises head_alarm (fork) and stops
-                                                 sealing; the chain extending the pin resumes it
-TestDropKeyFollowsTheDepositorRule               FS-23's M2 half as a unit: an older unexpired GenRotate after a
-                                                 removal refused with evs's gate off; a lapsed drop key waits
-TestTheLadderAadWidthsArePinned                  testdata/gkm/ladder.json byte-equal on every leg (exists; gains the
-                                                 gen/1 cause row)
+rotation    a rotator at a stale tip refuses to claim (ErrGkmAuthAhead), and gkm refuses a claim whose auth is
+            below gen/<g>'s; a refused rotation is poisoned and rotated past; a kill before and after each step
+            resumes from the draft
+delivery    a holder behind the claim does not deliver, one at the pin does; a LATE delivery below the pin,
+            injected, is refused by gkm and judged invalid by members; a late delivery reaches only a holder, at
+            a key it published
+groups      a form for B naming A's group answers 409 at the marker and writes nothing; a B-scoped token reaches
+            none of A's routes; equal bytes resume a crashed creation; the shred deletes the marker and a
+            re-seed's form writes it again; a re-formed group's first claim floors at the form's generation
+key access  RepoKey(g) from a newest held generation through cached and fetched GenRotates; a wrong C_g, GenLink,
+            AAD width or cause refused; gen/1 with cause REMOVE refused; EnsureWritable delivers, rotates, then
+            refuses
+pins        a lower or conflicting generation pin from a head, a GenRotate or a HeadCheck peer raises head_alarm
+            (fork) and stops sealing; the chain extending the pin resumes it
+drop keys   an older unexpired GenRotate after a removal refused with evs's gate off; a lapsed drop key waits
+removed     over generated runs of revocations and rotations, what each removed device can open, computed from the
+            fake store, stays below the first generation after its drop
 ```
 
-Schedule rows (KEYS-M2-27 to -29, KEYS-M4-01), each with its success twin and `ApplyThenDrop` where a write is involved: FS-15 gains "a wrapped rotation while a leaf stands, then the read_only leaf's self-update waits under R3, the writer leaf's Remove releases it, and the removed leaf opens nothing of g+1", "a resync waiting on the same Remove", "a claim at a stale tip refused" and "two Adds of one device through its last-resort KeyPackage in two groups, both joined"; FS-20 gains "the self-join's generation 0 only while the lost leaves stand" and "a kill between the owner marker and the form, then the form and epoch/0, resumed with equal bytes"; FS-24 gains "H1's pending hint while a dropped holder precedes the newest epoch's pin, stopping at the first commit past it" and "H2's want from a waiting leaf"; FS-103 gains "a LATE delivery whose signer's state trails the claim refused, and one at the pin accepted"; FS-104 gains the twin's injected commit "refused by every member and the oracle, the carried generation poisoned"; FS-6 and FS-41 gain the marker (deleted at a shred, written by a re-seed's form, refused for another repo); FS-97's leaf legs gain "a stale Remove of a page Worker whose tree holds a dropped leaf carries that Remove too". §22.7's committers block gains "a squatting form refused" and "a last-resort join's immediate self-update".
+The schedules are §22.8's: FS-15 has "a claim at a stale tip refused"; FS-20 "a kill between the owner marker and the form, then the form and gen/1, resumed with equal bytes"; FS-103 "a LATE delivery whose signer's state trails the claim refused, and one at the pin accepted"; FS-104 the poisoned generation; FS-6 and FS-41 the marker, deleted at a shred and written by a re-seed. `mlsinterop/`, a second implementation of the ladder, derives GenLink's AAD, `gen/1`'s cause byte included, and KeyDelivery's wrap_aad on its own.
 
-Model twins the tasks add to `Gkm.tla` (new twin values and stories; the file's own tests are the configurations in `run-gkm.sh`): `MembersSkipRosterCheck`, which this list gave KEYS-M2-19, is in the model as the owner's answer has it (question keys-m2-19-members-skip-roster-twin, option 1; QD-644), added by this section's own track: a hostile leaf's `Inject`, each device's `poisoned` set, `Seal`'s refusal of a poisoned generation and the invariant `NoContentPastRefusal`, which the twin breaks by having members adopt the injected commit and seal on to the generation it carried (6.3 records the runs). It could not be the twin first asked for, a break of `RemovedReadsNothingNew`: that invariant falls at the injection itself, whatever members do. KEYS-M2-19's Go tests of the member side stand (`TestAMemberNeverAdoptsACommitThatLeavesADroppedLeaf`, `TestAReadOnlyLeafWaitsWhileADroppedLeafStands`); KEYS-M2-20 adds `StagedToNonHolder` (a rotation stages a delivery to a party outside its holder set, `RemovedReadsNothingNew`) and `AdoptNonCoveringWinner` (the 412 loser adopts and seals to a winner that does not cover its shrink, `NoContentToDropped`); KEYS-M2-21 adds `AddWithoutRemove` (an Add commit that leaves a dropped leaf, `RosterWithinHolders`); KEYS-M2-24 adds `RecoverBeforeAnchor` as a story under a lying-store flag if one is added, else a unit test; KEYS-M2-25 adds `FormWithoutMarker` (`GenerationsFromWriters`). Each twin names the invariant it breaks, as the configurations here do.
+### 6.7 Where it stands in the code
 
-mlsinterop vectors (KEYS-M2-11's artifact, §22.10's ladder row): `ladder_test.go` gains the gen/1 cause byte (REQUEST, 0x02) in GenLink's AAD and a GenWrap of a generation-0 self-join's epoch (none: the row records that epoch's GenWrap is empty and its GroupInfo seals under `group_info_generation`); `testdata/gkm/wrap_paths.json` gains `gkm/welcome/<sidecar_id>/<group_id>/<n>` and `gkm/<group_id>/owner`; the stacks row's lifecycle gains a join through a last-resort KeyPackage (tmc/mls sends `last_resort` 0x000A) followed by the joiner's path commit, so both stacks agree on the extension's number and placement; and a GroupInfo with `ratchet_tree` from a tree holding a last-resort leaf.
+`gkm_group.go` (one `gkmGroupManager` per repo), `gkm_members.go` (the pending engine), `gkm_rotate.go`, `gkm_deliver.go` and `gkm_late_ask.go`, `gkm_create.go`, `gkm_reform.go`, `gkm_recovery.go`, `gkm_access.go` with `gkm_ladder.go` and `gkm_dropkey.go`, `gkm_pins.go`, `gkm_directory.go`, and the checks in `gkm_verify_rotation.go`, `gkm_verify_delivery.go` and `gkm_verify_credential.go`; at gkm, `gkmservice/groups.go` (the marker), `generations.go`, `wraps.go`, `reform.go` and `reconciler.go`. A recovery keeps its phase in `gkm/<repo_id>/pending`.
 
-### 6.7 Implementation notes, task by task
+**A browser's last use** (KEYS-M4-01) is its newest ReaderKey's age (`GkmGroupClient.WorkerUses`, `identity_worker_use.go`): a browser that is open signs one every 6 days, gkm keeps the last one for 400 days, and §7.10's stale row counts from it.
 
-Order: the formats first (KEYS-M2-19's branch carries the proto and path changes, since every later task reads them), then member checks (-19), rotation and deliveries (-20), the engine and flows (-21), key access (-22), sync and pins (-23), recovery (-24), re-form (-25), the commands (-26), then the schedules (-27 to -29), sizes (-31) and the page Worker (M4-01).
+**Which device keys an agent's repo:** a tagged agent that creates a repo runs KF1 itself and delivers generation 1 to every reader (owner decision 610). The group of a repo that an agents' enclave creates is formed by a device of its sponsor, which gkm's pending hint reaches (QD-638; DESIGN-COMPUTE.md §16.6).
 
-**Landed code that must change** (sidecar root unless said):
+### 6.8 Its text in DESIGN.md
 
-```text
-protocol/gkm.proto             GkmWelcomePointer.key_package_ref = 3; new GkmGroupOwner{repo_id = 1; network_id = 2};
-                               the GkmEpochObject comment at epoch 0 of a re-form: "no auth; epoch 1's floor is
-                               gen/<form.generation>'s"; testdata/gkm/metadata_rows.yml rows for both (gkm-1, gkm-5)
-gkm_paths.go                   GkmWelcomePointerPath(sidecarId, groupId, epoch), GkmGroupOwnerPath(groupId); the
-                               wrap_paths.json vectors gain both
-gkmservice/welcomes.go         pointers at the new key; the collision count and alarm go; the Welcomes listing reads
-                               the ref from the pointer
-gkmservice/groups.go           the owner marker as the first write of a creation and a re-form, 409 on other bytes;
-                               the LIST goes; GET /gkm/groups/<id> and every group route resolve through the marker
-                               (a new gkmGroupOwners cache, immutable entries); the re-form's epoch 0 unchanged
-gkmservice/epochs.go           the epoch PUT check's floor for epoch 1 of a re-formed group: gen/<form.generation>'s
-                               auth, read through generations.go's accessor; the fail-closed refusal of a pinless
-                               previous epoch narrows to that case
-gkmservice/reconciler.go       H1: pending hints while a holder dropped since the newest epoch's pin and time, from
-                               the same state watch; H2's want is groupinfo.go's existing hint
-gkmservice/shred.go            deletes gkm/<group_id>/owner with the group's objects
-gkmservice/objects.go          the owner family in the key inventory
-sidecartest/fake_blobs.go      path-prefix rule (EVSB's file: raise with the question, not an edit; until then
-                               KEYS-M2-13's filter stays)
-sidecartest/fake_gkm.go        FakeGkm gains the roster rule's effect for FakeMls trees: a client's rotation uses a
-                               leaf_wrap only on a clean tree, and EnsureWritable's step 2 runs the pending engine
-                               (KEYS-M2-21's seam) before it rotates
-gkm_upkeep.go                  after a last-resort join: replace the last-resort KeyPackage at the next pass
-                               (KEYS-M2-23 reports the join to upkeep through GkmUpkeepRole)
-mls_extension.go, gkm_keys.go  unchanged: 0x000A and the widths stand as built
-```
-
-**KEYS-M2-19 (member checks).** Build first, with the format changes above on its branch. `CheckCommit(view, group, staged, header)` runs §10.9's committer and check rows at `header.auth` (`GkmAuthView.At`, waiting with `ErrGkmAuthAhead`, fork on `ErrGkmAuthOffChain`), then R3: `staged.Added()`, `Removed()` and the new roster against `KeyHolders(view.At(header.auth), repo, header.time)`, the generation-0 external-commit exception for a recovery-admitted uploader only; then R4: `header.generation` at or past the previous epoch's and its GenWrap opening to `gen/<g>`'s `C_g`. Stale Removes by the owner's rule (`UrMlsCredential.not_after - 90 d + stale_leaf_days <= my clock + 60 s`, read from the prior epoch's tree), in one function `gkmStaleRemoveValid`. `CheckRotation` is §10.9's rotation checks with R2 (auth and time at or past the parent's); `CheckDelivery` the delivery checks with R6, judged at the delivery's own state. The poison verdict: a type `GkmVerdict{Refused bool; Poisoned uint64 (generation); Reason}` the engine and sync read. Tests: one refusal and one success per row, the R3 cases above, S3's forged admission, KeyPackage and ReaderKey; the oracle (KEYS-M2-29) stays separate code.
-
-**KEYS-M2-20 (Rotate and late deliveries).** 6.2.4's Rotate as one code path for every cause and rotator, `persist draft` through the keychain's `gkm/<repo_id>/draft` item, batched staging through `GkmApi.UploadWraps` and `UploadRecoveryWraps`, the claim through `ClaimGeneration` with `testHookBarrier` around it, and the 412 branch with `CheckRotation` and the cover test (`GkmGenerationCovers` against what this rotation rotates for). R5's leaf case from `MlsGroup.Roster()` against H. `drop_public_key` and `drop_not_after_ms` for kinds that take deposits or an inbox (RESOLUTIONS plan-KEYS-drop-key-lifetime and plan-MAIL-group-inbox). Late deliveries as 6.2.4's deliver, with R2's `tip >= gen/<g*>.auth` precondition and the readerkey check; `dwraps` for a Delegation's signer. Tests: KEYS.md's list plus 6.6's rotation rows; a kill before and after each step resuming from the draft.
-
-**KEYS-M2-21 (membership flows).** The pending engine as 6.2.4 (one `gkmGroupManager` per group, single-flight, inputs `AuthAdvanced` and the hint intake's `pending`, `welcome` and `wrap-pending` handlers), with `Pending(S, e)` as a pure function (`gkm_members.go`) the tests and the oracle can call, `may(c)` from §10.9's committers, seats from §8.12 (`gkm_seats.go`, reusing §7.9's leaves rule for the config and directory groups), KF1 as the state machine with its keychain draft and the `activate` call after the deliveries, KF2/KF3 through the engine, KF4 through the engine then `Rotate`, KF6's loser path, the `WelcomeTimeout` re-add, and the owed-Welcome record. `GkmClient.CreateGroup` and `AuthAdvanced` land here; `EnsureWritable`'s step 2 calls `Run(c)`. Tests: §22.5's KF1 to KF4 and KF6 on `FakeMls` then the real subset, the engine's R3 cases, a kill at each KF1 step, a repo never activated before its recovery wraps exist, the two-group last-resort join.
-
-**KEYS-M2-22 (key access).** 6.2.5 as written, over the keychain's `gkm/<repo_id>/gen/<g>` items (RK_g with the Signed GenRotate bytes, plan-KEYS-reform-ladder rule 2), `gkm_ladder.go` walking down through cached or fetched GenRotates with `OpenGkmLadder`, `EnsureWritable`'s four steps, `DropKey` over `GkmApi.DropKeys`, `ForgetRepo`, and the late ask (`GkmLateAsks`, landed in gkm_api.go) driven from a `wraps` fetch that finds nothing for a held key. The checkpoint signal is `EvsRepoKey.Cause()` (landed). Tests: 6.6's key-access rows; FS-23's half; a pin that never falls.
-
-**KEYS-M2-23 (sync, pins, HeadCheck).** 6.2.6: KF5 with R1-R4's preconditions and the R3 wait with H2; self-updates with the wait; `gkm_pins.go` keeping `gkm/<repo_id>/pins` and answering `GroupHead` and `GenHead` to PROTO-M2-02's HeadCheck (its `SealAllowed` and `ReportFork` seams, PROTO-M2-04); the commit-hint handler (fetch `epochs?after=`, Process each); acks through upkeep's `AckGroups`; the last-resort join's immediate self-update and its report to upkeep. Tests: KEYS.md's list plus 6.6's pin and wait rows; replay at 100 and 101 epochs; a fork at one epoch alarming.
-
-**KEYS-M2-24 (recovery).** 6.2.4's Recovery with its states persisted (`gkm/<repo_id>/pending` carries the recovery phase), the generation-0 self-join exactly when the tree holds a non-holder at the device's tip, the ordinary external join otherwise, the next commit's removes through the engine, then `Rotate`; the restored order; the rebind's re-wrap and delete order. Tests: §22.7's recovery rows and 6.6's self-join row; FS-20's and FS-22's cases run in -27 and -28.
-
-**KEYS-M2-25 (re-form and re-seed).** No longer blocked: plan-KEYS-reform-ladder is decided and 6.2.2 settles epoch 0's floor and the marker. Build `gkm_reform.go` (the re-former's form, marker, epoch 0, ladder upload in ascending batches of 64, re-adds and wraps) and `gkmservice/reform.go`'s ladder route (QD-074's checks) and the floor rule. Tests: FS-6's gkm legs, a re-form refused from a non-admin device, a member refusing a mismatched C_g, a re-form naming a taken group id refused at the marker, FS-41's group legs on T3.
-
-**KEYS-M2-26 (`ur keys rotate`, `ur evs rekey`).** Unchanged in scope; `RotateRepo` is `Rotate` with cause REQUEST, REMOVE only if one is due (`GkmRotationRemoveRequired`).
-
-**KEYS-M2-27, -28, -29 (schedules).** As the plan has them, plus 6.6's added rows; -29's `DeliveryOracle` judges from the log and the fake store alone and, for FS-104's new case, computes `Reach` as the model does; FS-15's wrapped-rotation-then-read_only-self-update case is the schedule that shows the leak twin refused on real code.
-
-**KEYS-M2-31 (sizes).** As the plan has it; the table gains the owner marker and the new pointer, and the memory row measures the join, path-commit and resync peaks 6.4 records (a sampled peak on the ios32 surrogate, not allocation totals), reports them, and fails nothing on them until the review phase's storage-backed engine lands (QD-641).
-
-**KEYS-M4-01 (page Worker and stale leaves).** The group view §7.10's stale row needs (`SidecarStaleGroupView`'s real implementation over the engine's `Pending` and the credential `not_after` rule), the yield points, and the read_only leaf's R3 wait: a Worker whose self-update or resync waits must not count as stale for that reason alone (its leaf's credential is what the stale rule reads, so a Worker that cannot commit because a dropped leaf stands is removed only after stale_leaf_days, as any quiet leaf, and returns by resync once the Remove lands). FS-97's leaf legs as 6.6 adds them.
-
-Scope changes: KEYS-M2-25 loses its "blocked on the question" clause; KEYS-M2-19 gains the proto and path changes; KEYS-M2-21 gains the pending engine's R3 and the WelcomeTimeout re-add as named parts; KEYS-M2-23 gains the R3 wait and H2; no held task loses scope.
-### 6.8 Proposed DESIGN.md text
-
-For the design-records track, section by section; each replaces the sentence or row named.
-
-**§10.4, the credential block.** Add: "A last-resort KeyPackage carries draft-ietf-mls-extensions' `last_resort` extension, type 0x000A with empty extension_data, in its own extensions, and every leaf lists 0x000A and 0xF553 in its capabilities; a device that joined through it commits a path-only self-update at its first opportunity and replaces it at its next upkeep pass."
-
-**§10.5, the hierarchy block.** After `GroupInfo_e` add the widths: "GenLink's AAD is repo_id || u64be(g) || u8(cause_g), GenWrap's and LeafWrap's group_id || u64be(e) || u64be(g), GroupInfo's group_id || u64be(e); gen/1 carries cause REQUEST." In Rotate's step 3 `leaves` row, after "else a ReaderWrap to each leaf's ReaderKey" add "(a leaf_wrap never uses an epoch whose tree holds a non-holder)".
-
-**§10.6, the object table.** Replace the `gkm/welcome/<sidecar_id>/<ref>` row with `gkm/welcome/<sidecar_id>/<group_id>/<n>`, "with the Welcome; pointer {group_id, n, key_package_ref}; one per Welcome, so a last-resort KeyPackage's Welcomes never share a key; a device holding several for one group takes the highest n above the newest epoch it reached". Add a row `gkm/<group_id>/owner`, "If-None-Match, the first write of a creation or re-form; {repo_id, network_id}, written by gkm from the token; the only binding of a group to its repo, through which every group route resolves; deleted by the shred". In the checks row replace "whose newest GroupForm names the group" with "which gkm/<group_id>/owner names, among the token's scopes, and whose newest GroupForm names the group". In the Welcomes row replace "joiners get a pointer and a welcome hint" with "joiners get a pointer, keyed by group and epoch, and a welcome hint". In the epoch PUT check add: "never below the previous epoch's, or, for epoch 1 of a re-formed group, below gen/<the form's generation>'s auth, since a re-form's epoch 0 carries none". Add to the pending changes row: "and every 60 s while its newest verified state shows a holder dropped since the group's newest epoch's auth pin and time, so a leaf commits the Remove a wrapped rotation left".
-
-**§10.6, the keys rule.** In the object table's note add: "§11.8's 'no key prefixes another' is a path prefix, so `<ref>` beside `<ref>.claim` stands."
-
-**§10.7, KF2.** After "a committer per 10.9 claims a KeyPackage and commits the Add with other pending changes" add "(every Remove it may commit among them, so the new tree lies within the key holders at its pin)". KF5: after "resyncs by external commit" add "once its tree holds no dropped leaf but its own old one, waiting otherwise for a writer leaf's Remove, which gkm hints".
-
-**§10.9, the roster row.** Replace with: "roster: every commit's new tree lies within the key holders at its auth pin, and in the config and directory groups within the leaf-entitled devices (§7.9), except a recovery self-join's revoked leaves (10.8), whose generation-0 epoch has no GenWrap; a committer checks this before it commits and carries every Remove it may, a leaf that may not commit one (read_only; an external commit) waits while its tree holds a dropped leaf, and a member refuses a commit that breaks it, never adopting its epoch and treating the generation its GenWrap carried as poisoned; so no epoch wraps a generation to a tree holding a party that generation excludes, and no leaf wrap uses such an epoch". Self-update row: add "deferred while the leaf's tree holds a dropped leaf it may not remove". External commit row: add "and waits under the roster row while its tree holds another dropped leaf".
-
-**§10.11.** D-KEYS-18 gains "KF1 writes the group's owner marker before its form"; D-KEYS-24 gains "a Welcome pointer is keyed by (recipient, group, epoch)"; new **D-KEYS-27 (proposed):** "Every commit's new tree lies within the key holders at its pin, checked by the committer, which carries every Remove it may, and by every member; a leaf that may not commit a Remove waits while its tree holds a dropped leaf, and gkm hints writer leaves meanwhile. *Why:* an epoch that wraps a generation to a tree holding a removed leaf hands it the generation that excludes it, whatever honest members then do." New **D-KEYS-28 (proposed):** "A group belongs to one repo from its first byte: gkm/<group_id>/owner, created If-None-Match before the GroupForm, names the repo through which alone gkm resolves the group. *Why:* a form naming another repo's group would give a reader a write position there."
-
-**§10.14, routes.** `POST /gkm/groups` and `/forms` gain "writes the owner marker first; 409 when it names a taken group id". The object list in Provides gains the marker and the pointer's key.
-
-**§2.8.** gkm-1's `sees` gains "and each group's owner marker (repo_id, network_id)"; gkm-5's gains "pointers keyed by recipient, group and epoch, naming the KeyPackageRef the Add used".
-
-**§22.7 and the FS rows.** The cases 6.6 names: FS-15, FS-20, FS-24, FS-103, FS-104, FS-6, FS-41, FS-97 and the committers block.
-
-**§23.8.** No change: the fields freeze with the gkm wire at M2's exit (D-KEYS-10), these among them.
+Folded: §10.5 to §10.9, §10.11 (D-KEYS-24, D-KEYS-27), §10.14, §2.8's gkm rows and §22.7 and §22.8's rows.
 
 ### 6.9 Owner questions
 
-Each is filed under `.stack/questions/` in the brief's format, and the section was built on the recommendation in every case. The owner answered all six on 2026-11-10, each on its recommendation. Each answer follows its question, with its ledger id.
-
-**details-6-last-resort-extension** (keys-m2-07-last-resort restated). Which extension marks a last-resort KeyPackage? Options: (1) draft-ietf-mls-extensions' `last_resort`, 0x000A, empty, as built; (2) a private-use type beside ur_group, 0xF554; (3) no extension, the route or key says. Costs: (1) a draft's number, moved by D-KEYS-12's migration if IANA changes it, and the one value OpenMLS sends; (2) stable, read by no other stack; (3) changes QD-526's accepted request and gkm-4. Recommendation: (1). **Answered: QD-616, option 1**, `last_resort` at 0x000A, as built.
-
-**details-6-welcome-pointer-key** (keys-m2-13-last-resort-welcome-pointer restated). Options: (1) key pointers by group and epoch, `gkm/welcome/<sidecar_id>/<group_id>/<n>`, the ref inside the pointer; (2) `<ref>` for one-time and `<ref>/<group_id>` for last-resort KeyPackages; (3) keep the key, overwrite, and re-add after 10 minutes. Costs: (1) one key-form change, one proto field, gkm-5's wording; (2) two key forms and a path-prefix pair; (3) a lost Welcome per collision and a 10-minute delay. Recommendation: (1). **Answered: QD-618, option 1**, pointers keyed by group and epoch; KEYS-M2-19 carries the format change.
-
-**details-6-group-owner-marker** (keys-m2-12-groupform-names-anothers-group, widened). Options: (1) an owner marker `gkm/<group_id>/owner` written If-None-Match before the form, the only binding gkm resolves by; (2) the question's option 1, a LIST before the form; (3) accept the reach. Costs: (1) one 40 B object per group, a §2.8 line under gkm-1 (no new value: the pair is already shown), one GET per group per process, and the landed LIST goes; (2) a LIST per form and a race between a repo's form and its epoch/0 in which two newest forms name one group and the resolver must refuse both; (3) any reader can wedge another repo's rotations. Recommendation: (1). **Answered: QD-614, option 1**, the owner marker; KEYS-M2-19, -21 and -25 landed it.
-
-**details-6-claim-key-prefix** (keys-m2-13-claim-key-prefix restated). Options: (1) §11.8's rule means a path prefix and `sidecartest/fake_blobs.go` checks that; (2) move claims to `gkm/kpc/`; (3) exempt `.claim` in the fake. Costs: (1) one change in EVSB's file and a sentence in §11.8; (2) a key-form change and QD-442; (3) a special case. Recommendation: (1); until answered KEYS-M2-13's filter of the one report stays. **Answered: QD-613, option 1**, the rule means path prefixes. The fake's change and the filter's removal are a task in `.stack/plan/proposals/owner-answers-tasks.md`.
-
-**details-6-ladder-aad-widths** (keys-ladder-aad-widths restated). Options: (1) as built, u64be for g and e, u8 for cause, gen/1 REQUEST; (2) u32be for cause; (3) gen/1's cause free. Costs: (1) text only; (2) one line and regenerated vectors; (3) a reader rule for two shapes. Recommendation: (1). **Answered: QD-615, option 1**, the widths as built.
-
-**details-6-reform-epoch-zero-floor** (keys-wire-reform-epoch-zero restated). Options: (1) as landed, no auth at a re-form's epoch 0, epoch 1's floor from gen/<form.generation>'s auth; (2) a Signed GenRotate in the reform request; (3) epoch 0 through the epochs route after the ladder. Costs: (1) one sentence in the epoch PUT check; (2) the same bytes twice and a ladder check; (3) a special case on the epochs route and a third route in deleted mode. Recommendation: (1). **Answered: QD-617, option 1**, epoch 1's floor from the form's generation; KEYS-M2-25 landed it.
-
-None blocked the held tasks: every one is additive before M2's freeze, and each task above was built on the recommendation.
-
-Three questions the build tracks raised against this section were answered the same day, and the section now carries them. **keys-m2-23-large-group-memory: QD-641, option 1**, with the owner's direction that the SDK keep bulk state on storage: the engine is brought under the phone budget in the review phase by a tree held on disk and streamed, and 6.4's memory row gives the measurement in place of its estimate. **keys-m2-24-recovery-wrap-opens-before-admission: QD-642, option 1**: a code-only device fetches its recovery wraps before admission and opens them once admitted, in 6.2.4's Recovery. **keys-m2-19-members-skip-roster-twin: QD-644, option 1**: the poison rule is in `Gkm.tla` (6.3, 6.6).
-
-Three more answers add rules in this area that this section does not restate. Each is a KEYS task in `owner-answers-tasks.md`, with its §10 text left to design-records. QD-638 (keys-m2-19-agent-created-repo-group, option 2): the group of a repo an agent creates is formed by the first member device that gkm's pending hint reaches, which runs KF1's steps 2 to 4 and wraps generation 1 to the agent. QD-643 (keys-m2-25-groupform-signer-judged-at, option 1): a GroupForm carries the signer's auth pin, and members judge its signer at that pin, which refines the Re-form paragraph's "members check the form's signer by §10.6's rule". QD-637 (keys-m8-01-delegation-key-batch-read, option 1): a batched read of forwarding Delegations' reader keys, at M8.
+The owner answered this section's questions on 2026-11-10. These still hold: **details-6-group-owner-marker** (QD-614, option 1: an owner marker written before the form, the only binding gkm resolves by), **details-6-claim-key-prefix** (QD-613, option 1: the rule means path prefixes), **details-6-ladder-aad-widths** (QD-615, option 1: u64be for g, u8 for cause, `gen/1` REQUEST), **keys-m2-24-recovery-wrap-opens-before-admission** (QD-642, option 1: a code-only device fetches its recovery wraps before admission and opens them once admitted), **keys-m2-25-groupform-signer-judged-at** (QD-643, option 1) and **keys-m8-01-delegation-key-batch-read** (QD-637, option 1: a batched read of forwarding Delegations' reader keys). The answers on last-resort KeyPackages (QD-616), a re-form's first epoch (QD-617), Welcome pointers (QD-618), the engine's memory (QD-641) and the twin of the roster rule (QD-644) ended with MLS (owner decision 1598).
 
 ## 7. Remote search across designated indexers (§11.14, §18.4)
 
@@ -6179,7 +5812,7 @@ ImportStepUploadTime       18 h     and one whose content would take longer to u
 ImportHelperCount          64       helper refs one import may make
 ImportHelperDepth          8        helper refs nested one inside another
 ConflictBranchCount        64       conflict branches a ref may have before its sync stops
-GcMinInterval              24 h     between two git gc runs of one mount
+GcMinInterval              24 h     between two upkeep runs of one mount's store (8.2.11)
 ```
 
 #### 8.2.3 What a push carries
@@ -6735,6 +6368,9 @@ receive(r, old, new):                                  // a shared ref; an owned
         it refuses a new shared ref (amended 2026-11-13,      delete the update; nothing planned, sealed or sent:
           QD-801): a branch measured from nothing             `ng <r> prefix rule: no shared base: <path>`
           a tag with no proof                                 `ng <r> prefix rule: not a shared branch's tip: <path>`
+        the refused path came with a merge                    `ng <r> prefix rule: a merge brings <path> into this branch:
+                                                              push it as a new branch or to a branch of your own, or
+                                                              merge this branch into main` (detail merge)
         the set is pending, or newer than this device reads,  delete the update; `ng <r> prefix rule: pending`,
           at step 3 or where a 409's replay waits (8.2.7)     or `prefix rule: update`
         tip moved (409, the history does not hold the push)   delete the update; `ng <r> non-fast-forward`
@@ -6839,7 +6475,7 @@ P_r   the publish lock of ref r (per mount, in memory): held by whoever builds a
       device's pushes to one ref take turns, so the second of two sibling pushes answers from the local ref
 L_r   the apply lock of ref r (EvsRefLocks, as landed): held for local state only: EvsGitRef, the journal file,
       the tips log and `git update-ref`; never across a request to evs or a wait
-M     the mount's upkeep lock: shared by every receive session, replay flush and publish; exclusive for git gc
+M     the mount's upkeep lock: shared by every receive session, replay flush and publish; exclusive for the store's upkeep (8.2.11)
 order M (shared), then P_r, then L_r; L_r is never held while taking P_r or waiting on evs;
       two refs' locks are never held together: a transaction touches one ref
 sync  takes L_r only, so it never waits on a push, and a push never waits on sync but for one local write
@@ -6935,7 +6571,7 @@ stopped   went on: until then a writer may re-create it at a pin below the set a
 
 #### 8.2.11 The bare repository's upkeep
 
-`EvsMounts.Add` sets, beside what it sets today: `transfer.hideRefs refs/ur`, `gc.auto 0`, `receive.autogc false`, `transfer.fsckObjects false`, `receive.denyNonFastForwards false`, `receive.denyDeletes false`, `core.logAllRefUpdates false`, `core.fsync objects,reference`, `core.fsyncMethod` `batch` on macOS and Windows and `fsync` elsewhere; a start sets the last two in a mount that lacks them. Force and delete are evs's to judge, by §11.8's table. The daemon runs `git gc --quiet --prune=2.weeks.ago` itself, holding M exclusively, at most once per `GcMinInterval`, when `git count-objects -v` shows over 2,000 loose objects or 50 packs. What must outlive a prune is reachable: evs's tips through `refs/ur/evs/`, queued commits through their local refs, conflict branches, an import's source through `refs/ur/import/`. What is not, the objects of a push that was refused or of a replay that stopped, is younger than two weeks or is fetched again. At a start, with no git child alive, the daemon deletes every `*.lock` under the bare repository's `refs/` and its `packed-refs.lock`, `HEAD.lock` and `config.lock`, and `EvsMounts.Add` does first where the repo is not mounted yet, for a stop during an earlier Add leaves no mount to start; while running, a lock older than `GitCommandTimeout` plus a minute is deleted before a retry.
+`EvsMounts.Add` sets, beside what it sets today: `transfer.hideRefs refs/ur`, `gc.auto 0`, `receive.autogc false`, `transfer.fsckObjects false`, `receive.denyNonFastForwards false`, `receive.denyDeletes false`, `core.logAllRefUpdates false`, `core.fsync objects,reference`, `core.fsyncMethod` `batch` on macOS and Windows and `fsync` elsewhere; a start sets the last two in a mount that lacks them. Force and delete are evs's to judge, by §11.8's table. The bare repository is the device's store of its repo, which `ur git` worktrees borrow (DESIGN-COMPUTE §52.2), so the daemon never runs `git gc` on it: git's own prune knows nothing of those worktrees. The daemon runs the store's upkeep instead, holding M exclusively, at most once per `GcMinInterval`, when `git count-objects -v` shows over 2,000 loose objects or 50 packs, or when two or more packs are of 4 MiB or more, as a large clone leaves them. For large packs alone it joins them and drops nothing. The upkeep packs with the system git's `pack-objects`, and drops an object older than two weeks only when no ref here and no root of a registered worktree reaches it. If it can't read one of those roots, it drops nothing. It ends with `git pack-refs --all --prune`. A store another process holds is left for the next turn. What must outlive a prune is reachable: evs's tips through `refs/ur/evs/`, queued commits through their local refs, conflict branches, an import's source through `refs/ur/import/`. What is not, the objects of a push that was refused or of a replay that stopped, is younger than two weeks or is fetched again. At a start, with no git child alive, the daemon deletes every `*.lock` under the bare repository's `refs/` and its `packed-refs.lock`, `HEAD.lock` and `config.lock`, and `EvsMounts.Add` does first where the repo is not mounted yet, for a stop during an earlier Add leaves no mount to start; while running, a lock older than `GitCommandTimeout` plus a minute is deleted before a retry.
 
 ### 8.3 Invariants and why they hold
 
@@ -7067,7 +6703,7 @@ evs                   entry folds for about 100,000 to 300,000 paths in all (eac
 
 The same history in git's own pack is about a tenth of that: evs seals records uncompressed (§11.6), so its bytes are the diffs' and the first versions' plaintext. That ratio is format 1's and not this section's to change.
 
-On the reading side a device's first sync of that ref fetches the same 8.2 GiB, rebuilds about ten trees a commit, and writes undeltified packs: by estimate 13 GiB in the bare repository before its first `git gc` and 2 GiB after. Its memory is 8.2.7's: the tree cache, the pending chunk and one commit's changes.
+On the reading side a device's first sync of that ref fetches the same 8.2 GiB, rebuilds about ten trees a commit, and writes undeltified packs: by estimate 13 GiB in the bare repository before its first upkeep (8.2.11) and 2 GiB after. Its memory is 8.2.7's: the tree cache, the pending chunk and one commit's changes.
 
 A push's hard limits, checked before anything is sent: 1,024 parts; 1,048,576 entry writes; 16 sources; §11.19's directory bounds on the tip's tree. A history with one first-parent step past a push's bounds, about a million commits merged at once, is imported through a helper ref the import makes for the merged side (8.2.6; QD-604).
 
@@ -7146,6 +6782,10 @@ evs's ref was re-seeded below the version     not a version applied in order: on
                                               still holds is kept, and can be pushed again
 an owned ref diverged (restored state)        a conflict branch, published; evs_conflict; the local ref follows evs
 the queue's push is refused for good          a hold with the code; `ur status`; the commits stay on the local ref
+the bare repository was deleted, or `ur git`  the next replay, push or git session makes it again and replays every ref
+  made one with no hooks in its place         from its first version; no alarm. A waiting push whose commits evs doesn't
+                                              hold is over: `ur status` says so, or its queued change ends refused,
+                                              and what waited behind it goes on. No ref is deleted by it
 a source ref cannot be replayed               the dependent ref waits (`waiting_source` in `ur status`), no alarm on it
 an import step is oversized                   the import makes a helper ref for the largest merged side and repeats
                                               until the step fits (8.2.6); nothing of the step is sent before it does
@@ -7186,8 +6826,9 @@ a blob of a git-mode ref that a committed     (amended 2026-11-21, QD-1156; owne
                                               <token path hex> <entry hash hex>`; a history blob so erased, which names
                                               no token path for a stub, still ends the export with ErrEvsErased
 a version breaks the repo's prefix rules      (amended 2026-11-13, section 16; QD-793) the row above, with reason
-                                              prefix_rule naming the signer and the path; recovery as below, by a
-                                              device the set names for every path
+                                              prefix_rule naming the signer and the path; recovery by the
+                                              admin's one act (16.2.6), or as below, by a device the set
+                                              names for every path
 a version's rule set is pending, or newer     the ref waits before it (`held` or `update` in `ur status`), no alarm on
   than this device reads                      it, as for a source that cannot be replayed; receive answers
                                               `ng <ref> prefix rule: pending`, or `update`
@@ -7363,7 +7004,7 @@ locks     a publish lock per ref serializes one device's pushes to it and is hel
           lock, so receive-pack and sync never race on a ref and neither waits on evs for the other
 ```
 
-**§11.11, after "Refs".** Add: "The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon keeps each ref's tip as evs holds it, and runs no automatic gc: the daemon runs `git gc` itself, at most daily."
+**§11.11, after "Refs".** Add: "The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon keeps each ref's tip as evs holds it, and runs no automatic gc." The daemon's own upkeep is 8.2.11's (DESIGN-COMPUTE §52.2).
 
 **§11.12, Export.** After "git-mode refs with their original oids" add: "rebuilt from each push's sealed commits, raw trees, tags and history blobs, replaying a push's sources first; a version a replaying reader refuses is reported and skipped to the ref's next DELETE".
 
@@ -7543,6 +7184,10 @@ Settings, in the client's `EvsSettings` unless marked evs:
 EpochFreshFor            5 s     a new name is tokenized only on a head verified this recently
 ReadEpochCount           8       token paths per path in one read request
 ListingCacheCount        2,048
+ReadShareByteCount       16 MiB  verified files and push records kept in memory for a client's later reads, in all, 0
+                                 for none (2 MiB on mobile, as iOS and Android builds set, 4 MiB on a browser Worker;
+                                 DESIGN-COMPUTE §53.4)
+ReadShareValueByteCount  1 MiB   the largest file kept, or read once for many callers (256 KiB on mobile)
 MapperSpread             10 min  the random delay of a mapper that did not rotate
 MapperBatchedLead        2 h     a batched epoch is mapped this long before due_by_ms
 MapPartFillByteCount     7 MiB   a part is closed at this size (1 MiB on mobile, as iOS and Android builds set,
@@ -8378,6 +8023,7 @@ The drop table's entry (QD-179's fixed record of at most 128 B) gains one field,
 ```text
 drop entry    drop_id 16 | ref_id 16 | push_id 16 | version u64 | place 20 | not_before_ms i64 | seen_ms i64 |
               state u8 | phase u8 | freed u64 | held u64 | preview_id 16: 126 B
+              state's high bit: a re-seed brought the DROP and it had a window, so a cancel may still come (F1)
               seen_ms: its appender's checked clock, read after the answer that showed it the DROP committed:
               step 7's 200 for the committing process, a cluster read of the ref's head for any other appender
 header        "URdt" | format u8 (1) | 1 zero byte | held job count u16 | drop count u16 | void count u16 |
@@ -8657,6 +8303,9 @@ F0  gate     ClockCheck.Sure(); SettlePassed() on the repo's metadata cluster an
              phase and every DELETE; any false: nothing is issued, the phase waits
 F1  window   per drop, at the start CAS: not_before_ms + DropStartDelay has passed; a cluster read of its ref's
              head, and the statements from u_d to it, show no cancel of it; no lock stands. Owner decision 183
+             A DROP with a window that a re-seed brought also waits until reseed is off, and DropStartDelay from
+             seen_ms: its cancel lies in a later version, which may still come (11.13). In a person's own store
+             every pending drop with seen_ms < not_before_ms does, since the store may have been a full copy
 F2  exact    resolve: every lineage link found in a committed map or tail, and every list equal to BodyCover.
              The candidates are what the listed versions' chains name (G11): C
 F3  seen     fence_ms := the largest seen_ms of the covered drops, each at least s_d
@@ -8826,9 +8475,9 @@ records    in any range of a push's or part's record that evs serves, by path, b
            other entry version and every section still hash to the statement's own fields. An export writes the
            drop's stub, 100644 where the replay holds no mode for the path. Zeros no DROP covers refuse the record
            A re-seed and a store's move send the zeros on with the DROPs that prove them (EvsReseedRequest.drops,
-           11.13's re-seed row). A re-seed from a mirror that still holds a dropped version whole zeroes its inline
-           entry itself and withholds each segment and slot no kept version of a ref names, once the mirror holds
-           every ref to its head. evs stores such a change as its entry's hash alone, folds it as an elided version,
+           11.13's re-seed row). A re-seed from a mirror that still holds a dropped version whole sends it whole,
+           unless the store it goes to reports the DROP done: then it zeroes the inline entry itself and withholds
+           each segment and slot no kept version of a ref names, once the mirror holds every ref to its head. evs stores such a change as its entry's hash alone, folds it as an elided version,
            and answers a read of it with the DROP's state. A record evs serves for a push so stored is the same
            bytes, so a second move, a mirror and a check read it as the first store's
 ```
@@ -13348,7 +12997,7 @@ Each is filed under `.stack/questions/` and the section is built on its recommen
 
 ## 16. Client-checked prefix write rules (§8.8, §8.12, §11.7, §11.9)
 
-**Later (owner decision 586; QD-1032, 2026-11-17).** The owner moved the client-checked prefix write rules to Later, past launch. Launch uses a repo per prefix (D-ACL-11) as the write boundary, and what the build drafted of this section stays on the branches, dark behind one switch, `AclPrefixSettings.Enabled`, off. This section is not folded into DESIGN.md, and while the deferral stands it governs no task: it is the design the rules return with. [DESIGN-DEFER.md](DESIGN-DEFER.md#acl-prefix-write-rules) says what is deferred, why, what launch does instead, what is lost, what is dark in code and held, and what bringing the rules back would take.
+**In the launch (owner decisions 1593, 1595; 2026-12-27).** The rules are on in every repo that has a set, on every device, with no switch. DESIGN.md §8.8's statement and §11.7's rows carry what 1595 changed; 16.2.2, 16.2.6, 16.2.8, 16.2.9 and 16.2.11 follow them. No release without the rules was ever out, so nobody is told about older devices.
 
 Status: complete (2026-11-13; its amendments 16-A to 16-D were written into sections 5, 8 and 10 on 2026-11-13, as 16.7 lists; amended 2026-11-13, QD-801: 16.2.4, 16.2.6, 16.2.7, 16.2.9, 16.2.13, 16.3, 16.4, 16.5, 16.6, 16.7, 16.8 and 16.9, each place marked; amended 2026-11-13, QD-803: 16.1, 16.2.1, 16.2.4, 16.2.9, 16.2.12, 16.2.13, 16.3, 16.4, 16.5, 16.6, 16.7, 16.8 and 16.9, each place marked; amended 2026-11-13, amendment 6: 16.1, 16.2.9, 16.3, 16.6, 16.7 and 16.8, each place marked)
 
@@ -13431,7 +13080,7 @@ signer   a repo admin at the entry's position, or a config writer: checkRepoVers
 repo     in the rows, of kind general, not deleted (16.9, small reading 1)
 body     sealed_rules is 48 B and a positive multiple of 256 B, at most SealedMaxByteCount (64 KiB): config_seal's
          u64be(g), 24 B nonce, the padded plaintext and its 16 B tag
-count    the repo's rows hold fewer than SetMaxCount (256) sets; the next is refused naming the limit
+count    the repo's rows hold fewer than SetMaxCount (1,024) sets; the next is refused naming the limit
 effect   {signer, at} appended to AclRepo.prefix_rules, and nothing else: no right, holder or key changes, so
          holders_shrunk_at does not move and no generation is asked for
 ```
@@ -13442,7 +13091,7 @@ What an opened body is, by rules every reader applies to the same bytes:
 
 ```text
 opened   the AEAD and the padding pass; the message parses with no unknown field; every action is WRITE; at most
-         RuleMaxCount (256) rules, ascending by (subject bytes, then the path's components compared in order as
+         RuleMaxCount (4,096) rules, each path and each person of a role counted as one, ascending by (subject bytes, then the path's components compared in order as
          bytes, a shorter path first), none equal to its neighbour; each subject 16 B; each path at most the token
          path's 32 components (EvsFormatSettings), each component a name §11.6 takes (not empty, no slash, no NUL)
 newer    it parses, and holds an unknown field or an action above WRITE: a later release's set (D-PHASE-9)
@@ -13614,7 +13263,7 @@ prefix rules   u is outside the rules (16.2.4's line 1), or no set is in force a
                signer; a set that is pending or newer leaves the replay waiting at u, as an unreachable source does
 ```
 
-Directory changes are not judged here: a git-mode ref's directories follow from its files, `check` already holds the change list to the exact net change between two trees, and a tree cannot keep an empty directory, so a writer that removes its last file under `agents/build/` must be able to drop `agents/` with it. A push that fails the line is refused whole like any push that fails `check`: `evs_alarm` with reason `prefix_rule` in place of `version_rule`, `EvsGitRef.stuck_at = u`, nothing past u - 1 applied, the local ref left alone. Recovery is 8.5's and unchanged: an admin deletes the ref and pushes it again, and the push that re-creates it writes or removes every tainted token path. Every replaying device reaches the same verdict on u, a new one included (16.3's P1), so every mount stops at the same version.
+Directory changes are not judged here: a git-mode ref's directories follow from its files, `check` already holds the change list to the exact net change between two trees, and a tree cannot keep an empty directory, so a writer that removes its last file under `agents/build/` must be able to drop `agents/` with it. A push that fails the line is refused whole like any push that fails `check`: `evs_alarm` with reason `prefix_rule` in place of `version_rule`, `EvsGitRef.stuck_at = u`, nothing past u - 1 applied, the local ref left alone. Recovery is an admin's one act, `ur evs rules reset <branch>` or the app's: it deletes the ref and makes it again at the last tip that the rules allow, as this device's own replay says, and the push that re-creates it writes or removes every tainted token path. A device with a mount does it through its receive path, every other in a store of the bundled git made for the act. The good tip is noted before the deletion, so an act that was cut in between goes on; a branch whose first push was refused has none and is deleted. Every replaying device reaches the same verdict on u, a new one included (16.3's P1), so every mount stops at the same version.
 
 This gives a breaching writer nothing it did not hold: any writer of a git-mode ref can stop it today with one push whose tree does not hash. Skipping the push and going on would need every later push to rest on the tip before u while evs's entries hold u's changes, which is 8.5's taint rule on every push forever; the question is filed with the recommendation to stop (`details-16-git-mode-stop`).
 
@@ -13676,8 +13325,9 @@ The first allowed version after an ignored one is therefore a full copy, under t
 A repair is the repair form with no edit: the effective state written back so that evs's newest is an allowed version again.
 
 ```text
-who      a desktop or the daemon that mirrors the ref, holds rw, and is allowed every path the repair writes
-         (AllowPrefixWrite): an admin's device for any path, since the set names it for all, and any other
+who      on its own a desktop or the daemon that mirrors the ref; on its person's word any device that isn't
+         ephemeral and holds the breach in its journal, from its mirror or from a read. It holds rw, and is allowed
+         every path the repair writes (AllowPrefixWrite): an admin's device for any path, since the set names it for all, and any other
          writer's for paths under its prefixes
 when     RepairDelay (5 min) after the device journalled the ignored event, plus a share of RepairJitter (5 min)
          by SHA-256(sidecar_id || push id), so two candidates rarely send at once; one that loses 5g's CAS reads
@@ -13699,7 +13349,7 @@ Whether repair is automatic is the owner's (`details-16-repair`); the section re
 
 #### 16.2.9 Filing, and when a set binds
 
-`ur evs rules <repo> show | allow <subject> <path>... | deny <subject> | set <file> | lift` on an admin's device, with the daemon's control method behind it and the apps' repo settings over that. `show` prints the set in force and, with `--history`, each row's position, signer and state. The others build the next set from the one in force, add a rule {`sidecar:<id>`, no path} for each standing admin of the repo that it lacks, sort it, and file one `RepoPrefixRules`; `set` with `--as-written` files the file's rules alone and says which admins it leaves unable to write. The command that adds a repo admin offers to file the set again with it. A subject is `sidecar:<id>`, `user:<email>`, `tag:<name>`, or `autogroup:sidecar`, `autogroup:member`, `autogroup:tagged` or `autogroup:ephemeral`; `group:<name>` is refused with the list of its members' `user:` subjects to file instead. `lift` files the set that binds nobody.
+`ur evs rules <repo> show | limit <subject> <path>... | allow <subject> [<path>...] | free <subject> | others on|off | roles | set <file> | lift | reset <branch>` on an admin's device (`limit` replaces the subject's folders, `allow` adds to them, `free` takes its rules away), with the daemon's control method behind it and the apps' repo settings over that. `show` prints the set in force and, with `--history`, each row's position, signer and state. The others build the next set from the one in force, add a rule {`sidecar:<id>`, no path} for each standing admin of the repo who couldn't write otherwise, sort it, and file one `RepoPrefixRules`; `set` with `--as-written` files the file's rules alone and says which admins it leaves unable to write. The command that adds a repo admin offers to file the set again with it. A subject is `sidecar:<id>`, `user:<email>`, `tag:<name>`, or `autogroup:sidecar`, `autogroup:member`, `autogroup:tagged` or `autogroup:ephemeral`; `group:<name>`, `autogroup:owner`, `admin` and `auditor` name a role, whose people the filer writes in. `lift` files the set that binds nobody.
 
 A set is in the log from its entry. It binds a ref from the first push on that ref whose pin is at or above it, since readers judge at the pin and evs holds every later push's pin at or above the head's (G). The filer makes that push itself:
 
@@ -13707,7 +13357,8 @@ A set is in the log from its entry. It binds a ref from the first push on that r
 after the statement's 200:
    for each shared ref of the repo (GET .../refs, EVS1-M6-01; the mounts' refs until then):
        a push of no change at the filer's tip, which is at or above the set: on a file-mode ref a statement with
-       no change; on a git-mode ref an UPDATE whose new tip is its old tip, with no commit and no change
+       no change; on a git-mode ref an UPDATE whose new tip is its old tip, with no commit and no change, also
+       from a device without a mount
    a ref whose pin push fails is retried with the device's journal; `ur evs rules show` says which refs the set
        binds yet, comparing each head's auth pin with the set's position
 ```
@@ -13819,8 +13470,8 @@ One event per (repo, ref, signer) in `AlarmInterval` (1 min), carrying the first
 
 ```text
 SealedMaxByteCount     65,536     the longest sealed_rules; id level
-SetMaxCount            256        rule sets in a repo's rows; id level
-RuleMaxCount           256        rules in a set, the admins' among them
+SetMaxCount            1,024      rule sets in a repo's rows; id level
+RuleMaxCount           4,096      rules in a set, each path and each person of a role as one
 GenerationFormGrace    1 h        a set sealed to a generation signed later than this after its entry is void
 PendingVoidMargin      30 min     past the grace before a reader voids a set whose generation gkm does not name
 WalkBackVersionCount   64         ignored versions a read walks under before it answers EVS_PREFIX_RULE
@@ -13830,13 +13481,18 @@ RepairDepth            8          ignored versions over a versioned file before 
 RepairPushCount        60 / h     per repo and device
 RepairByteCount        1 GiB / d  per repo and device
 AlarmInterval          1 min      one event per (repo, ref, signer)
+RoleRefileDelay        15 min     from a change of a role's people to the set filed again
+RoleRefileJitter       15 min     spread across the admins' devices
+RoleRefileSetMaxCount  960        sets from which on a person files it
 ```
 
 A component's length and a path's depth are §11.6's, in `EvsFormatSettings`.
 
-#### 16.2.12 Releases that do not enforce
+#### 16.2.12 Roles, and agents' cloud computers
 
-The statement's number, the `AclRepo` field and the id-level rule land at M2 with the rule table (ACL-M2-18, 16.7), so that every verifier built from M2 on judges a `RepoPrefixRules` entry alike and folds its row, and no base forks on one (D-PHASE-9; QD-212's "reserve before M2's Gn-in"). A device built before M6 folds the row and enforces nothing: it reads the ref as evs has it. Rows carry no build, so the filer cannot list such devices; `ur evs rules` says once, at a repo's first set, that devices older than the release that carries this section do not follow the rules. evs formats 1 and 2 are untouched, and a repo of either takes rules. (amended 2026-11-13, QD-803) evs's clause (16.2.9) holds such a device's creating pushes as it holds any: the device pins its installed state, which passes whenever its log is at the set. It lacks the follow before a rebuild, so while its log is behind a set it is refused 412 GATE_CLOSED on a new shared ref until its own follower catches up, within the hour at worst.
+A role's rule is filed again by an admin's device on its own (§8.8's roles row). A device whose person was removed, demoted or suspended can file nothing, whatever pin it writes: the log judges the statement at its own place, as of a repo admin or config writer at that moment. While somebody is still an admin, their device can file any set, exactly as they can by hand: "the people of the role and nothing else changed" is what an honest device keeps to, the log doesn't check it and others can't tell the two apart, and the page's history says whose device filed each set. A set that landed before the demotion stays in force until somebody files the next one. Between a change of the role and the next filing, 15 to 30 min with an admin's device awake and longer without, somebody new in the role isn't held so far where others_write is set, and somebody who left still is; without others_write, somebody who left can still write in the role's folders. Whoever leaves the Team loses everything at once, by the removal itself. A deleted role keeps the people it had, and the page marks it as gone.
+
+An agents' cloud computer counts as its sponsor. The entry that removes the person revokes their enclaves too, so such a computer pushes nothing after it; what it pushed before is judged by the rules of then, since the row of a removed enclave keeps its sponsor. Where the sponsor's role changes, the enclave is held as the person's own devices are, by the same member id, from the same set on. No SponsorSet may name such an enclave, so nobody can make it count as somebody else later. Every other device with a tag is held as its tag, and a rule for a person says so.
 
 #### 16.2.13 What the rules do not stop
 
@@ -15157,6 +14813,8 @@ Step 4 is why a row with an order recorded never simply fails. A holder that sta
 a crash after 2: the next run finds a file with no URI and asks acme.NewAccount(key, onlyReturnExisting),
 which returns the account the key already made
 ```
+
+A public name with an own address (DESIGN.md §13.10) makes the account by the same steps on the computer that serves it, an Owner's or Admin's: the person agreed to the terms as they published it, and the page shows the CAA record in the command's place. In the strong mode steps 1 to 3 (`PrepareAccount`) run before the host is mapped, because the record needs the URI and the mapping needs the record, and step 4 once the host is active.
 
 A key file that stands in the repo already is gone on from while the CA takes one of its keys, since it may hold the only keys of the domain's account. Step 1 writes a new one only where the repo was read and holds none, or the CA refused both keys of the one it holds. A repo that does not read, its store's holder away say, a local copy that does not, the keychain locked say, a CA that does not answer and a file of a format this build does not know end the run with nothing written. Where the repo holds none of use, or one with no URI, whose account no CAA record can name, the desktop's local copy (17.2.3) is gone on from in the same way and put in the repo first. The holders of the repo it stood in before know its key, a removed owner among them, and nothing shrinks in the new repo to say so: it is put there with a `next`, so its key change is due from the start.
 

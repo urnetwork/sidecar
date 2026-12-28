@@ -41,8 +41,7 @@ func TestPlanLoginHasTheDeviceFetchPolicies(t *testing.T) {
 		t.Fatal("policy.json has no deadline to rewrite")
 	}
 	document = bytes.Replace(document, held, fmt.Appendf(nil, `"not_after_ms": %d`, now.Add(90*24*time.Hour).UnixMilli()), 1)
-	signer, namespace := attest.signer()
-	signature := testAttestSign(t, signer, namespace, document)
+	signature := testAttestSign(t, attest.keys.release, attest.verifier.Namespace(), document)
 	asked := &testPlanAskedSource{testAttestMemorySource: &testAttestMemorySource{policies: map[uint64][2][]byte{4: {document, signature}}}, asked: make(chan uint64, 4)}
 	fetcher := attest.fetcher(t, asked)
 	fetching, stop := context.WithCancel(ctx)
@@ -65,7 +64,6 @@ func TestPlanLoginHasTheDeviceFetchPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := DefaultPlanSettings()
-	settings.SignInOn = true
 	path := &planPath{settings: settings, infer: DefaultInferSettings(), clock: attest.clock, store: func() (*PlanStore, error) { return expired, nil }}
 
 	path.join(ctx, &InferCatalog{}, "")
@@ -107,7 +105,6 @@ func TestPlanSigninHasTheDeviceFetchPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := DefaultPlanSettings()
-	settings.SignInOn = true
 	signin := &PlanSignin{store: plans, settings: settings, clock: attest.clock, approvalCapable: func() (bool, error) { return true, nil }}
 	wanted := func() bool {
 		select {

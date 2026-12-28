@@ -42,7 +42,7 @@ func TestSearchSignerApiRoutes(t *testing.T) {
 	nonce := testSearchSignerNonce("one")
 	sealed, key := world.seal(payTo, nonce, 10_000)
 	recorder := world.serve(http.MethodPost, SearchSignerSignPath, testSearchSignerMarshal(t, &protocol.SearchSignRequest{
-		Ticket: testSearchSignerTicket("one"), Amount: 10_000, MinuteS: world.minuteS(), SealedPayee: sealed,
+		Ticket: testSearchSignerTicket("one"), Amount: 10_000, MinuteS: world.minuteS(), SealedPayee: sealed, Engine: sidecar.WebSearchEngineParallel,
 	}))
 	if recorder.Code != http.StatusOK || recorder.Header().Get("Content-Type") != searchSignerContentType {
 		t.Fatalf("sign answered %d %q", recorder.Code, recorder.Header().Get("Content-Type"))
@@ -77,8 +77,8 @@ func TestSearchSignerApiRoutes(t *testing.T) {
 func TestSearchSignerApiRefusals(t *testing.T) {
 	world := newTestSearchSignerWorld(t, nil)
 	sealed, _ := world.seal(testSearchSignerAddress("payee"), testSearchSignerNonce("one"), 10_000)
-	shortTicket := testSearchSignerMarshal(t, &protocol.SearchSignRequest{Ticket: make([]byte, 31), Amount: 10_000, MinuteS: world.minuteS(), SealedPayee: sealed})
-	offMinute := testSearchSignerMarshal(t, &protocol.SearchSignRequest{Ticket: testSearchSignerTicket("one"), Amount: 10_000, MinuteS: world.minuteS() + 1, SealedPayee: sealed})
+	shortTicket := testSearchSignerMarshal(t, &protocol.SearchSignRequest{Ticket: make([]byte, 31), Amount: 10_000, MinuteS: world.minuteS(), SealedPayee: sealed, Engine: sidecar.WebSearchEngineParallel})
+	offMinute := testSearchSignerMarshal(t, &protocol.SearchSignRequest{Ticket: testSearchSignerTicket("one"), Amount: 10_000, MinuteS: world.minuteS() + 1, SealedPayee: sealed, Engine: sidecar.WebSearchEngineParallel})
 	cases := []struct {
 		method string
 		path   string

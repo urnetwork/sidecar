@@ -122,9 +122,11 @@ func gitTestDrawEdit(random *rand.Rand, base string) string {
 	return strings.Join(lines, "")
 }
 
-// Texts drawn from a fixed seed merge alike in stock git's merge-file (diff3, histogram) and here.
+// Texts drawn from a fixed seed merge alike in stock git's merge-file (diff3, histogram) and here, where the host's git
+// is 2.44 or later, the first whose merge-file takes the algorithm.
 func TestMergeTextAgainstStockGit(t *testing.T) {
 	gitPath := gitTestStockGit(t)
+	gitTestNeedsGit(t, gitPath, 2, 44, "merge-file --diff-algorithm")
 	dir := t.TempDir()
 	// the bundled git's algorithm, which an older git's merge-file cannot be asked for (2.34's and 2.43's cannot)
 	if usage, _ := exec.Command(gitPath, "merge-file", "-h").CombinedOutput(); !strings.Contains(string(usage), "diff-algorithm") {

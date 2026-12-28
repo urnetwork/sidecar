@@ -58,6 +58,8 @@ type templateHistoryCommit struct {
 type templateHistory struct {
 	read     templateObjectReader
 	settings *ProgramSettings
+	// Which merged changes may be an evaluation's tasks, nil for any (program_template_teach_library.go).
+	only func(commit *templateHistoryCommit) bool
 }
 
 var _ EvsGitObjectSource = (*templateHistory)(nil)

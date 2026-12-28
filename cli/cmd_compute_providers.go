@@ -1,6 +1,6 @@
 // The same filtered provider questions appear in ur status and ur compute.
 // A decision goes to a confirmed daemon method after a personal terminal act.
-package main
+package cli
 
 import (
 	"context"

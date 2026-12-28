@@ -397,8 +397,8 @@ func (self *mailWorldIngestAuthority) DepositorClass(repoId sidecar.Id, deposito
 	return sidecar.MailDepositorNone
 }
 
-func (self *mailWorldIngestAuthority) MaySendAs(signerSidecarId sidecar.Id, fromAddress string) bool {
-	return false
+func (self *mailWorldIngestAuthority) MaySendAs(ctx context.Context, signerSidecarId sidecar.Id, fromAddress string) (bool, error) {
+	return false, nil
 }
 
 // The router's side of a stream, and the receiver's: two io.Pipes, each end recording what crossed it.
@@ -702,7 +702,7 @@ func (self *MailWorld) putRepo(repoId sidecar.Id, kind protocol.RepoKind, ownerM
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: repoId.Bytes(), Kind: kind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: self.NetworkId.Bytes(), OwnerMemberId: ownerMemberIdBytes,
+		Format: sidecar.EvsRepoFormat2, NetworkId: self.NetworkId.Bytes(), OwnerMemberId: ownerMemberIdBytes,
 	})
 	if err != nil {
 		t.Fatal(err)

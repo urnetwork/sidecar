@@ -402,7 +402,7 @@ func newFormat2World(t *testing.T) *format2World {
 		format1Log: &format2Log{},
 	}
 	network := connect.Id(world.networkId).String()
-	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q]}\n", network, network)
+	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n", network)
 	if err := host.Gates.Set(gates); err != nil {
 		t.Fatal(err)
 	}
@@ -640,8 +640,6 @@ func (self *format2World) device(signer *FakeGkmSigner) *format2Device {
 	}
 	self.t.Cleanup(client.Close)
 	if self.heldToFormat1 {
-		client.SetFormat2Source(func() bool { return true })
-		client.EnableFormat2Reader()
 	}
 	device.client = client
 	return device
@@ -1749,7 +1747,7 @@ func format2ReadWindowBits(world *format2World) *format2ReaderCase {
 		world.t.Fatalf("the window after a format-1 commit: %v, %v", window, err)
 	}
 	return &format2ReaderCase{path: "kept.txt", content: format2KeptContent, sibling: "after.txt", siblingContent: []byte("after"), twin: func() {
-		world.rewriteHead(func(head *protocol.EvsHead) { setWindowFlags(head, 64) })
+		world.rewriteHead(func(head *protocol.EvsHead) { setWindowFlags(head, 128) })
 	}}
 
 }

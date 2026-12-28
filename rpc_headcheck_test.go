@@ -131,7 +131,7 @@ func newTestHeadCheckSourceDevice(sidecarId Id, networkId Id, api *testHeadCheck
 
 func (self *testHeadCheckSourceDevice) sources() *HeadCheckSources {
 	return &HeadCheckSources{
-		Auth: self, Gens: self, Groups: self, Refs: self, Peers: self,
+		Auth: self, Gens: self, Refs: self, Peers: self,
 		SharesGen: testHeadShared, SharesRepo: testHeadShared,
 	}
 }
@@ -669,7 +669,6 @@ func TestHeadCheckAtItsCapsIsTwoEnvelopes(t *testing.T) {
 		Proven:    testMainChain.pin(1001),
 	}
 	for i := 0; i < HeadCheckMaxListCount; i += 1 {
-		message.Groups = append(message.Groups, &protocol.GroupHead{GroupId: NewId().Bytes(), Epoch: 1 << 40, EpochAuthenticator: bytes.Repeat([]byte{0xa1}, headCheckMaxAuthenticatorByteCount)})
 		message.Gens = append(message.Gens, &protocol.GenHead{GroupId: NewId().Bytes(), Generation: 1 << 40, Commitment: testHeadDigest("gen", uint64(i))})
 		message.Refs = append(message.Refs, &protocol.RefHead{RepoId: NewId().Bytes(), RefId: NewId().Bytes(), Version: 1 << 40, Chain: testHeadDigest("ref", uint64(i))})
 	}

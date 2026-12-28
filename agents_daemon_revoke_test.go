@@ -17,14 +17,14 @@ func TestAgentsRevokeIsThePersons(t *testing.T) {
 		t.Fatal(err)
 	}
 	caller := &testDaemonAgentsCaller{underHarness: true}
-	revoke := func(agent string, confirmed bool) (*DaemonAgentsRevokeReply, error) {
-		call := testDaemonAgentsCall(t, &DaemonAgentsRevokeParams{Agent: agent}, confirmed, "")
+	revoke := func(agent string, confirmed bool) (*AgentEnd, error) {
+		call := testDaemonAgentsCall(t, &DaemonAgentsRevokeParams{Name: agent}, confirmed, "")
 		call.Sidecar = core
 		reply, err := testDaemonAgentsMethod(t, caller.methods(nil), DaemonMethodAgentsRevoke).Handler(t.Context(), call)
 		if err != nil {
 			return nil, err
 		}
-		return reply.(*DaemonAgentsRevokeReply), nil
+		return reply.(*AgentEnd), nil
 	}
 	if !testDaemonAgentsMethod(t, caller.methods(nil), DaemonMethodAgentsRevoke).Confirm {
 		t.Fatal("the daemon runs agents.revoke without a person's confirmation")
@@ -40,7 +40,7 @@ func TestAgentsRevokeIsThePersons(t *testing.T) {
 		t.Fatalf("a refused revocation moved the registration: %s, %v", standing, err)
 	}
 
-	if reply, err := revoke("fix", true); err != nil || reply.Agent != "fix" || reply.AgentId != agentId.String() {
+	if reply, err := revoke("fix", true); err != nil || reply.Name != "fix" {
 		t.Fatalf("the person's revocation: %+v, %v", reply, err)
 	}
 	if revoked, err := core.AgentRevoked(agentId); err != nil || !revoked {
@@ -50,7 +50,7 @@ func TestAgentsRevokeIsThePersons(t *testing.T) {
 		t.Fatalf("the ended registration signed: %v", err)
 	}
 	for _, name := range []string{"fix", "never-seen"} {
-		if _, err := revoke(name, true); !errors.Is(err, ErrAgentUnregistered) {
+		if _, err := revoke(name, true); !errors.Is(err, ErrAgentNotHere) {
 			t.Fatalf("revoking %s, which holds none: %v", name, err)
 		}
 		if _, err := core.resolveAgentId(name, false); !errors.Is(err, ErrSidecarStoreAbsent) {
@@ -60,7 +60,7 @@ func TestAgentsRevokeIsThePersons(t *testing.T) {
 	if next, err := core.ResolveAgentId("fix"); err != nil || next == agentId {
 		t.Fatalf("the name's next session is %s: %v", next, err)
 	}
-	if _, err := revoke("not a label", true); !errors.Is(err, ErrSidecarAgentLabel) {
+	if _, err := revoke("not a label", true); !errors.Is(err, ErrAgentNameInvalid) {
 		t.Fatalf("a name that is none: %v", err)
 	}
 }

@@ -1,0 +1,12 @@
+--- a/runtime/netpoll_wasip1.go
++++ b/runtime/netpoll_wasip1.go
+@@ -199,7 +199,8 @@
+ 		pollsubs = subs[1:]
+ 	}
+ 
+-	if len(pollsubs) == 0 {
++	// sidecar: without a file to ask about only the clock is left, and the host wakes the timers itself (host_wasip1.go)
++	if len(pollsubs) == 0 || islibrary && len(subs) == 1 {
+ 		unlock(&mtx)
+ 		return gList{}, 0
+ 	}

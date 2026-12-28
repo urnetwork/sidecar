@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Exercises the Unix Console guard with test-owned controlling terminals.
-package main
+package cli
 
 import (
 	"bytes"
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"github.com/urnetwork/sidecar"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
@@ -343,7 +344,8 @@ func testUrHarnessConsoleUnixStart(t *testing.T, master, slave *os.File, scenari
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(ctx, executable, "-test.run=^"+t.Name()+"$")
-	cmd.Env = append(os.Environ(),
+	// the child is the person's own ur in their terminal, whoever started the tests
+	cmd.Env = append(sidecar.EnvironmentWithoutAgentMarks(os.Environ()),
 		testUrHarnessConsoleUnixPty+"="+slave.Name(),
 		testUrHarnessConsoleUnixCase+"="+scenario,
 	)

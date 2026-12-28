@@ -65,6 +65,9 @@ type EvsDeposit struct {
 	EntryVersion uint64
 	Size         uint64
 	SlotId       Id
+	// Whether a merge brought it in with its ref (storage_migrate_boundary.go): AuthPin then lies in the log that its store
+	// left, which nothing here judges.
+	movedUnjudged bool
 }
 
 // A standing deposit that did not open, so its visit never ran: which one, by its id and the version its push
@@ -304,11 +307,19 @@ func (self *EvsRepo) standingDeposits(ctx context.Context, depositorId Id) ([]*e
 // A CONSUME with an unknown outcome goes again first. A failed open names the deposit in an EvsDepositOpenError, unless
 // another reader consumed it meanwhile: that one is read past.
 func (self *EvsRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVersion uint64, visit func(deposit *EvsDeposit, body io.Reader) error) error {
+	return self.readDeposits(ctx, depositorId, afterVersion, nil, visit)
+}
+
+// ReadDeposits, passing over a deposit opens leaves, asked with what the walk kept of its push: nothing of one is
+// fetched. A nil opens leaves none.
+func (self *EvsRepo) readDeposits(ctx context.Context, depositorId Id, afterVersion uint64, opens func(deposit *EvsDeposit) bool, visit func(deposit *EvsDeposit, body io.Reader) error) error {
 	refId := EvsDepositRefId(self.repoId, depositorId)
 	deposits, err := self.standingDeposits(ctx, depositorId)
 	if err != nil {
 		return err
 	}
+	// the head read above took the ref's boundary
+	boundary := self.client.MovedBoundary(self.repoId, refId)
 	for _, standing := range deposits {
 		if standing.Version <= afterVersion {
 			continue
@@ -316,6 +327,10 @@ func (self *EvsRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVers
 		deposit, err := standing.deposit()
 		if err != nil {
 			return err
+		}
+		deposit.movedUnjudged = boundary != nil && deposit.Version <= boundary.Version
+		if opens != nil && !opens(deposit) {
+			continue
 		}
 		visited := false
 		err = self.openDeposit(ctx, refId, deposit, func(deposit *EvsDeposit, body io.Reader) error {
@@ -391,6 +406,11 @@ func (self *EvsRepo) openDeposit(ctx context.Context, refId Id, deposit *EvsDepo
 	if verified.Entry == nil {
 		// consumed since the walk
 		return nil
+	}
+	if verified.Lacking != nil {
+		// a deposit a re-seed brought back without its content (evs_read_lacking.go): lost, it stands as one that does
+		// not open; provisional, the read waits for it
+		return self.lackingError(result, verified)
 	}
 	entry := verified.Entry
 	if len(entry.GetSlotIds()) != 1 || entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {

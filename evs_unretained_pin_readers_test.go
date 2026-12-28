@@ -30,14 +30,12 @@ func TestEvsFormat2VersionlessVersionWrittenBeforeTwoBasesReads(t *testing.T) {
 	retained.push(&evsTestChange{path: "big.bin", content: []byte("one"), segment: true,
 		format2: evsTestVersionless(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS, "one")})
 	device := retained.follower(t, "format 2 device")
-	device.client.EnableFormat2Reader()
 	if _, err := evsTestVerifiedPath(t, device, retained.world, nil, "big.bin", 0); err != nil {
 		t.Fatal(err)
 	}
 
 	retained.foldPast(t, written)
 	newDevice, _ := retained.started(t, "new format 2 device")
-	newDevice.client.EnableFormat2Reader()
 	for label, reader := range map[string]*evsTestClient{"the device that read it": device, "the new device": newDevice} {
 		verified, err := evsTestVerifiedPath(t, reader, retained.world, nil, "big.bin", 0)
 		if err != nil {
@@ -152,6 +150,28 @@ func TestEvsGitKeysOfAPushPinnedBeforeTwoBases(t *testing.T) {
 	verifier := reader.client.verifier
 	if _, err := verifier.verifyImport(importOf(writerSigner), retained.repoId, push); !errors.Is(err, ErrEvsStatementRefused) {
 		t.Errorf("an import by no repo admin at a retained pin: %v", err)
+	}
+
+	// one that a merge brought in is pinned in another log: taken under the key that this log admits its signer with
+	leftLog := &bridge.AuthPin{Version: written.GetVersion(), Chain: bytes.Repeat([]byte{7}, 32)}
+	moved := evsTestRetainedStatement(t, retained, "a merged push", retained.repoId, leftLog, writerSigner)
+	if _, err := verifier.verifyImport(importOf(writerSigner), retained.repoId, moved); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("an import off this log that no merge brought: %v", err)
+	}
+	moved.movedUnjudged = true
+	if _, err := verifier.verifyImport(importOf(writerSigner), retained.repoId, moved); err != nil {
+		t.Errorf("a merged import: %v", err)
+	}
+	if _, err := verifier.verifyImport(importOf(&evsTestSigner{sidecarId: writerSigner.sidecarId, privateKey: newEvsTestSigner("stranger").privateKey}), retained.repoId, moved); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("a forged merged import: %v", err)
+	}
+	// no key of this log checks one by a signer that it never admitted: the EvsMoved's admin vouches for it with the push
+	// (D-EVS-82), and for no push that a merge didn't bring in
+	if _, err := verifier.verifyImport(importOf(newEvsTestSigner("stranger")), retained.repoId, moved); err != nil {
+		t.Errorf("a merged import by a signer that this log never admitted: %v", err)
+	}
+	if _, err := verifier.verifyImport(importOf(newEvsTestSigner("stranger")), retained.repoId, push); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("a stranger's import that no merge brought: %v", err)
 	}
 
 	retained.foldPast(t, written)

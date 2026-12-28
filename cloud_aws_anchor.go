@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A stack's trust anchors in IAM Roles Anywhere (D-ENC-21; DESIGN-COMPUTE.md §11.3's scope): one per device, its
 // source that device's own CA certificate, tagged ur:stack=<stack id>, so the stack's role, which trusts its issuer's
@@ -19,14 +19,14 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 )
 
 // A trust anchor's ARN: its region, its account and its id.
-var cloudAwsTrustAnchorArnPattern = regexp.MustCompile(
-	`^arn:aws:rolesanywhere:([a-z]{2}(?:-[a-z]+)+-[0-9]):([0-9]{12}):trust-anchor/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
+var cloudAwsTrustAnchorArnPattern = &lazyRegexp{
+	expression: `^arn:aws:rolesanywhere:([a-z]{2}(?:-[a-z]+)+-[0-9]):([0-9]{12}):trust-anchor/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`,
+}
 
 // A trust anchor as Roles Anywhere answers it: its ARN, whether it is enabled, and the SHA-256 of its one certificate.
 type cloudAwsTrustAnchor struct {

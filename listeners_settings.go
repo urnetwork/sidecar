@@ -128,6 +128,12 @@ type ListenersSettings struct {
 	// 15 s, proposed, §6.6's default call timeout, within which a host's dump at once and its build answer. Positive, and
 	// within §6.6's call cap, MaxCallTimeout (55 s), past which a call is refused.
 	AskTimeout time.Duration
+	// Asking a device whose list is past half of OfflineAge whether it is there (listeners_ask.go's seen row): the least
+	// time between two asks of one device, 5 min; the most devices one List asks, 64, the newest lists first; and the
+	// longest a list with no view open waits for the answers, 5 s. Proposed. Positive.
+	SeenAskInterval time.Duration
+	SeenAskMaxCount int
+	SeenAskWait     time.Duration
 	// The longest a live ask waits first for the lists the network's store holds, which tell a list written before the
 	// answer from a later one of the same minute: 2 s, proposed. Past it, or with the store out of reach, the ask goes on
 	// with those the viewer has taken. Positive.
@@ -200,6 +206,9 @@ func DefaultListenersSettings() *ListenersSettings {
 		ViewReadTimeout:      1 * time.Minute,
 		ViewSubnetMaxCount:   512,
 		AskTimeout:           15 * time.Second,
+		SeenAskInterval:      5 * time.Minute,
+		SeenAskMaxCount:      64,
+		SeenAskWait:          5 * time.Second,
 		AskStoredReadTimeout: 2 * time.Second,
 		MapTimeout:           11 * time.Minute,
 		DaemonWatchWait:      25 * time.Second,
@@ -238,6 +247,8 @@ func (self *ListenersSettings) validate() error {
 		{name: "ViewLeaseWait", value: self.ViewLeaseWait},
 		{name: "ViewReadTimeout", value: self.ViewReadTimeout},
 		{name: "AskTimeout", value: self.AskTimeout},
+		{name: "SeenAskInterval", value: self.SeenAskInterval},
+		{name: "SeenAskWait", value: self.SeenAskWait},
 		{name: "AskStoredReadTimeout", value: self.AskStoredReadTimeout},
 		{name: "MapTimeout", value: self.MapTimeout},
 		{name: "DaemonWatchWait", value: self.DaemonWatchWait},
@@ -261,6 +272,7 @@ func (self *ListenersSettings) validate() error {
 		{name: "FieldMaxByteCount", value: self.FieldMaxByteCount},
 		{name: "FileMaxByteCount", value: self.FileMaxByteCount},
 		{name: "LabelMaxCount", value: self.LabelMaxCount},
+		{name: "SeenAskMaxCount", value: self.SeenAskMaxCount},
 		{name: "ModelTokenMaxCharCount", value: self.ModelTokenMaxCharCount},
 		{name: "ModelDescriptionMaxByteCount", value: self.ModelDescriptionMaxByteCount},
 		{name: "RulePlanMaxCount", value: self.RulePlanMaxCount},

@@ -82,7 +82,6 @@ func evsTestVersionRuleAlarms(t *testing.T, reader *evsTestClient, signerId Id) 
 func evsTestFormat2Reader(t *testing.T, world *evsTestWorld) *evsTestClient {
 	t.Helper()
 	reader := world.reader(t, evsTestId("reader"))
-	reader.client.EnableFormat2Reader()
 	return reader
 }
 
@@ -90,7 +89,6 @@ func evsTestFormat2Reader(t *testing.T, world *evsTestWorld) *evsTestClient {
 func evsTestFormat1Readers(t *testing.T, world *evsTestWorld) map[string]*evsTestClient {
 	t.Helper()
 	held := world.reader(t, evsTestId("format 1 reader"))
-	held.client.EnableFormat2Reader()
 	held.client.settings.MaxFormat = 1
 	return map[string]*evsTestClient{
 		"no format-2 reader": world.reader(t, evsTestId("plain reader")),
@@ -739,7 +737,6 @@ func BenchmarkEvsFormat2Walk100Versions(b *testing.B) {
 	client := &EvsClient{
 		args: &EvsClientArgs{Config: func() GkmAuthView { return world.config }}, settings: DefaultEvsSettings(), log: NewNoopLogger(),
 	}
-	client.EnableFormat2Reader()
 	verifier := newEvsVerifier(client)
 	start := EvsChainStart(world.repoId, world.refId)
 	b.ResetTimer()

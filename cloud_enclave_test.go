@@ -105,8 +105,8 @@ func (self *testCloudEnclaveVm) counts() (int, int) {
 }
 
 // One cloud incarnation of role: B naming gcp and no broker, made by the admit world's device; the TDX world whose
-// policy lists gcp with ur-enclave's profile for B; the sidecar the VM enrolled as, whose keys the evidence binds; and
-// the provider over them.
+// policy lists gcp with ur-enclave's profile for B, and the release and endorsement beside it; the sidecar the VM
+// enrolled as, whose keys the evidence binds; and the provider over them.
 type testCloudEnclaveWorld struct {
 	admit     *testEnclaveAdmitWorld
 	verify    *testEnclaveVerifyWorld
@@ -121,6 +121,8 @@ type testCloudEnclaveWorld struct {
 	clock        *testCloudEnclaveClock
 	settings     *CloudEnclaveSettings
 	provider     *CloudEnclaveProvider
+	// what the device holds the evidence to beside the policy
+	release *testCloudEnclaveRelease
 }
 
 // The device's authority, whose verified state is the net's own at each read.
@@ -136,7 +138,12 @@ func (self *testCloudEnclaveAuthority) configVerifiedState() *ConfigState {
 
 func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testCloudEnclaveWorld {
 	t.Helper()
-	admit := newTestEnclaveAdmitWorld(t, role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, 0)
+	return newTestCloudEnclaveWorldOn(t, role, newTestEnclaveAdmitWorld(t, role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, 0))
+}
+
+// newTestCloudEnclaveWorld's over admit.
+func newTestCloudEnclaveWorldOn(t *testing.T, role protocol.EnclaveRole, admit *testEnclaveAdmitWorld) *testCloudEnclaveWorld {
+	t.Helper()
 	t.Cleanup(admit.sidecar.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: admit.net}))
 	identity := admit.sidecar.currentIdentity()
 	world := &testCloudEnclaveWorld{
@@ -155,6 +162,7 @@ func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testClou
 	world.bootstrap = bootstrap
 	world.verify = newTestEnclaveVerifyWorldOf(t, ComputePolicyCpuTdx, bootstrap)
 	world.verify.provider.Id = EnclaveProviderGcp
+	world.release = newTestCloudEnclaveRelease(t, world.verify)
 	world.expiresMs = max(world.verify.tdx.clock.Now().UnixMilli(), admit.net.timeMs) + 30*24*60*60*1000
 	world.verify.profile.ExpiresMs = world.expiresMs
 
@@ -165,6 +173,9 @@ func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testClou
 		Verifier: world.verify.verifier,
 		Admitter: admit.admitter,
 		Policy:   func() (*ComputePolicy, error) { return world.verify.policy, nil },
+		Release:  world.release, ReleaseKeys: world.release.release.keys, Collateral: world.release.collateral,
+		// what a device itself answers here is TestCloudEnclaveReleaseMissing's
+		ReleaseMissing: func(cloud string) string { return "" },
 		Identity: func(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error) {
 			if 0 < len(world.identityErrs) {
 				err := world.identityErrs[0]
@@ -250,12 +261,13 @@ func (self *testCloudEnclaveWorld) frame(t *testing.T, encoded []byte) []byte {
 // What the device verifies the world's incarnation under, its VM vm.
 func (self *testCloudEnclaveWorld) args(vm CloudEnclaveVm) *CloudEnclaveVerifyArgs {
 	return &CloudEnclaveVerifyArgs{
-		Approved:  &protocol.EnclaveFields{EnclaveId: self.enclaveId.Bytes(), Provider: EnclaveProviderGcp, Region: "us-central1"},
-		Region:    "us-central1",
-		Bootstrap: self.bootstrap,
-		Nonce:     slices.Clone(self.verify.nonce),
-		Enrolled:  self.enrolled,
-		Vm:        vm,
+		Approved:    &protocol.EnclaveFields{EnclaveId: self.enclaveId.Bytes(), Provider: EnclaveProviderGcp, Region: "us-central1"},
+		Region:      "us-central1",
+		MachineType: "c3-standard-4",
+		Bootstrap:   self.bootstrap,
+		Nonce:       slices.Clone(self.verify.nonce),
+		Enrolled:    self.enrolled,
+		Vm:          vm,
 	}
 }
 

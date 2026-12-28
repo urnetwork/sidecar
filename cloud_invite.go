@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http
 
 // The VM's single-use invite (D-CORE-26, D-TEAM-40; question storage-plan-cloud-invite-mint, QD-1539): one auth key,
 // single use, expiring at most 15 minutes after it is minted, never pre-approved, on the caller's own membership. Its
@@ -38,8 +38,8 @@ type CloudInviteMinter interface {
 	MintCloudInvite(ctx context.Context, lifetime time.Duration) (*AuthKey, error)
 }
 
-// Additional authority for the network's indexer enclave. Its two tags come from the approved enclave id.
-// A device with only ordinary member authority cannot implement this with its client token.
+// Additional authority for the network's indexer enclave. Its two tags come from the approved enclave id. An ordinary
+// member's device has none: the server gives such a key to an Owner's or Admin's alone (cloudDeviceInviteMinter).
 type CloudIndexerInviteMinter interface {
 	MintCloudIndexerInvite(ctx context.Context, lifetime time.Duration, enclaveId Id) (*AuthKey, error)
 }

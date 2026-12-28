@@ -43,8 +43,8 @@ func (self *harnessAgent) localStandIn(catalog *InferCatalog) string {
 	return name
 }
 
-// Which priced models may stand in for the run's mentor. A price list shows no label, so it offers only what the person's
-// pairing already lets read the run.
+// Which priced models may stand in for the run's mentor. The question asks for no word on who reads the run, so it offers
+// only what a consult then takes: a model of the worker's label and tier, or any where the pairing or the page allows it.
 func (self *harnessAgent) paidStandIns(ctx context.Context) (func(name string, entry *InferCatalogEntry) bool, error) {
 	worker, err := self.harness.modelEntry(ctx, self.currentModel())
 	if err != nil {
@@ -52,7 +52,8 @@ func (self *harnessAgent) paidStandIns(ctx context.Context) (func(name string, e
 	}
 	limited := self.pairedMentor()
 	return func(name string, entry *InferCatalogEntry) bool {
-		return name != worker.Name && name != limited && (entry.Label == worker.Entry.Label || self.spec.MentorLabelAcknowledged)
+		return name != worker.Name && name != limited && (self.spec.MentorLabelAcknowledged || self.harness.tiersPage() ||
+			!harnessMentorElsewhere(&InferCatalogResolution{Name: name, Entry: entry}, worker))
 	}, nil
 }
 
@@ -62,9 +63,9 @@ type harnessMentorAsk struct {
 	done   chan struct{}
 }
 
-// Takes a plan's refusal of a consult, told once for each reset. It never holds the caller.
+// Takes a plan's refusal of a consult, told once for each time at which it may answer again. It never holds the caller.
 func (self *harnessAgent) mentorLimited(failure *InferError, delivery bool) {
-	limit := &PlanLimit{Plan: failure.Reason, ResetAtMs: failure.RetryAtMs, Wait: failure.planWait}
+	limit := failure.planLimitOf()
 	told := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -72,8 +73,8 @@ func (self *harnessAgent) mentorLimited(failure *InferError, delivery bool) {
 		if delivery {
 			self.mentor.delivered = false
 		}
-		told := self.mentor.limitedUntilMs == limit.ResetAtMs
-		self.mentor.limitedUntilMs = limit.ResetAtMs
+		told := self.mentor.limitedUntilMs == limit.RetryAtMs
+		self.mentor.limitedUntilMs = limit.RetryAtMs
 		return told
 	}()
 	if told {
@@ -89,7 +90,7 @@ func (self *harnessAgent) mentorLimited(failure *InferError, delivery bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		// the prompt may have ended, or another limit's question be open
-		if self.mentor.ask != nil || self.mentor.limitedUntilMs != limit.ResetAtMs {
+		if self.mentor.ask != nil || self.mentor.limitedUntilMs != limit.RetryAtMs {
 			return nil, nil
 		}
 		ctx, cancel := context.WithCancel(self.workContext(self.lifeCtx))
@@ -162,7 +163,7 @@ func (self *harnessAgent) standInMentor(ctx context.Context, name string, failur
 		return errors.New("the worker cannot be its own mentor")
 	}
 	request := &InferRequest{Model: mentor.Name}
-	self.run.bindInferRequest(request)
+	self.bindRun(request)
 	err = self.harness.router.Check(ctx, request)
 	switch InferErrorCodeOf(err) {
 	case InferErrorModelRefused, InferErrorHarnessModel, InferErrorServiceModel, InferErrorTeeUnverified:
@@ -174,7 +175,7 @@ func (self *harnessAgent) standInMentor(ctx context.Context, name string, failur
 		self.mentor.standIn = mentor.Name
 	}()
 	self.harness.openRunMentorUpdate(self)
-	stood := newHarnessMentorLimitEvent(&PlanLimit{Plan: failure.Reason, ResetAtMs: failure.RetryAtMs}, []string{})
+	stood := newHarnessMentorLimitEvent(&PlanLimit{Plan: failure.Reason, ResetAtMs: failure.planLimitOf().ResetAtMs, RetryAtMs: failure.RetryAtMs}, []string{})
 	stood.fields.set("standIn", mentor.Name)
 	self.emit(stood)
 	return nil

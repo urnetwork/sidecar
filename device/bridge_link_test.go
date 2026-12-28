@@ -749,7 +749,50 @@ func TestBridgeLinkCountIsNoCap(t *testing.T) {
 	}
 }
 
-// LinkCountMax 0, the iOS tunnel's setting, builds no link, and neither does a bridge with no signer or fetch: each
+// LinkMemoryMax bounds the links of a process that the system ends past a fixed size, busy ones too: one more is
+// refused while all are in use, and then takes the place of the one quiet longest (owner decision 1625).
+func TestBridgeLinkMemoryMaxGivesTheQuietestLinksPlaceAndNoBusyOnes(t *testing.T) {
+	test := newLinkTest(t, func(settings *device.BridgeSettings) {
+		settings.LinkCountMax = 2
+		settings.LinkMemoryMax = 3
+	})
+	seeds := []byte{4, 5, 6, 7}
+	links := []device.BridgeLinkId{}
+	for i, seed := range seeds {
+		test.setBinding(seed, linkTestBinding(t, seed))
+		others := append(append([]byte(nil), seeds[:i]...), seeds[i+1:]...)
+		links = append(links, test.retainedLink(seed, others...))
+	}
+	clients := []*sidecartest.FakeBridgeLink{test.open(links[0]), test.open(links[1]), test.open(links[2])}
+	refused := func() bool {
+		_, route := test.manager.RouteForTest(links[3])
+		return route == "reject"
+	}
+	test.await("the refusal of a fourth link", refused)
+	if count := test.host.BuildCount(linkTestTarget(7).ClientId); count != 0 {
+		t.Fatalf("%d builds of the refused link", count)
+	}
+	for i, client := range clients {
+		if client.Closed() {
+			t.Fatalf("busy link %d closed for the refused one", i)
+		}
+	}
+
+	// the first is quiet for 8 s, the second for 6 s, and the third is in use
+	test.clock.Advance(2 * time.Second)
+	test.manager.RouteForTest(links[1])
+	test.clock.Advance(6 * time.Second)
+	test.manager.RouteForTest(links[2])
+	fourth := test.open(links[3])
+	if !clients[0].Closed() || clients[1].Closed() || clients[2].Closed() || fourth.Closed() {
+		t.Fatalf("closed: quietest %v, quiet %v, busy %v, new %v", clients[0].Closed(), clients[1].Closed(), clients[2].Closed(), fourth.Closed())
+	}
+	if openCount, _ := test.manager.CountsForTest(); openCount != 3 {
+		t.Fatalf("%d links open, want 3", openCount)
+	}
+}
+
+// LinkCountMax 0, builds no link, and neither does a bridge with no signer or fetch: each
 // link rejects, which fails closed.
 func TestBridgeLinkBuildsNothingWithoutWhatABuildNeeds(t *testing.T) {
 	edits := map[string]func(settings *device.BridgeSettings){
@@ -812,7 +855,8 @@ func TestBridgeLinkCloseJoinsEverything(t *testing.T) {
 // The settings both hosts build from: one fixed window client, Required, relayed, ICMP on, the target alone, no parked
 // identity; and the guard refuses DefaultMultiClientSettings.
 func TestBridgeLinkSettings(t *testing.T) {
-	settings := device.DefaultBridgeSettings()
+	// what a link the rules let nothing go direct on is built with
+	settings := device.BridgeLinkBuildSettings(context.Background(), nil)
 	multiClientSettings := device.BridgeLinkMultiClientSettings(settings)
 	if err := device.CheckBridgeLinkMultiClientSettings(multiClientSettings, false); err != nil {
 		t.Fatal(err)
@@ -828,7 +872,9 @@ func TestBridgeLinkSettings(t *testing.T) {
 		t.Fatalf("the guard took DefaultMultiClientSettings: %v", err)
 	}
 	direct := device.DefaultBridgeSettings()
-	direct.LinkAllowDirect = true
+	if !direct.LinkAllowDirect || device.AppLinkBridgeSettings().LinkAllowDirect {
+		t.Fatal("a host's links may not go direct, or an app's dedicated ones may")
+	}
 	if err := device.CheckBridgeLinkMultiClientSettings(device.BridgeLinkMultiClientSettings(direct), false); err == nil {
 		t.Fatal("the guard took direct mode where the bridge sets it off")
 	}

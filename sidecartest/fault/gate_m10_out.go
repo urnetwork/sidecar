@@ -9,8 +9,8 @@
 // Each keeps the convention (gate.go) but where its tests run elsewhere, by the rules M6's sweep set out:
 //
 //   - A case with a registered schedule whose T3 run is in another server package is named there, under the
-//     convention's tags (QD-1081): evshost's FS-68, FS-72's migration and rollback cases, FS-89, FS-91, FS-94 and
-//     FS-95; and the root package's FS-74, FS-75, FS-83, FS-107, FS-108 and FS-111. A T2+T3 case keeps its T2 test,
+//     convention's tags (QD-1081): evshost's FS-64 to FS-66, FS-68, FS-72's migration and rollback cases, FS-89, FS-91,
+//     FS-94 and FS-95; and the root package's FS-74, FS-75, FS-83, FS-107, FS-108 and FS-111. A T2+T3 case keeps its T2 test,
 //     and no test moves.
 //   - A case whose thin T2 test carries another name than the convention's is named by it: FS-74's and FS-75's
 //     TestFs74OnEvs and TestFs75OnEvs.
@@ -24,11 +24,11 @@
 //     r-file case's TestFs101File; and beside the convention's entries, the tests MAIL-M10-04 and SEARCH-M10-37 wrote
 //     of the mailbox cases and FS-78's hold case, which no builder answers.
 //
-// Every case's registered clauses run with it by the convention (QD-1084): FS-68's, FS-89's, FS-94's and FS-95's,
+// Every case's registered clauses run with it by the convention (QD-1084): FS-64's to FS-67's, FS-68's, FS-89's, FS-94's and FS-95's,
 // FS-72's migration killed at each step, and the hold cases', each on T3 in the package its clause names. Every other
 // case keeps the convention, so a case nobody registered a builder for reads missing, whatever clause or world tests
-// of it exist, since a clause counts only beside a registered case: FS-64, FS-65, FS-66, FS-67, FS-70, FS-71,
-// FS-79, FS-81, FS-90, FS-93 and FS-96, and the later-of cases no owner wrote a test of. Three rows carry tests under
+// of it exist, since a clause counts only beside a registered case: FS-70, FS-71, FS-79,
+// FS-81, FS-90, FS-93 and FS-96, and the later-of cases no owner wrote a test of. Three rows carry tests under
 // the convention's T2 names that run no registered builder, FS-76's, FS-78's and FS-112's, and read missing on their
 // unwritten T3 runs; the written item names them, so none passes on a test §22.8's rules never ran. FS-125 is held
 // with C19's windows (owner decision 609; QD-1038), and an item says why its cases read missing.
@@ -37,17 +37,17 @@
 // with every write's lost answer over the unknown list (FS-65, FS-72, FS-75); each case written, its schedule naming
 // what it checks; the FI bindings; the store clock; TLC on EvsCommit's every mode, the drop extension's among them
 // (QD-1116, QD-1119), and on IndexRollup; testdata/index/ byte-equal on every leg (D-TEST-15); D-TEST-13's projection,
-// computed and never measured; D-TEST-12's observe evidence, whose T3 run is missing; purge and drops in observe by
-// default; D-TEST-18's verify and soak; a migration of a format-1 repo and a rollback (FS-72), and a migrated repo's
+// computed and never measured; D-TEST-12's observe evidence, whose T3 run is missing; purge and drops deleting only
+// where the file says on; D-TEST-18's verify and soak; a migration of a format-1 repo and a rollback (FS-72), and a migrated repo's
 // first build searched against the oracle (D-TEST-14), each with what no run joins yet; format 2's fuzz seeds; §2.8's
 // M10 rows; the schema guard and the leak leg; §22.7's assertions and S11 and S12 through their registries; the
 // CROSSSLOT lints and the three ledgers; the search, phone, remote, index, directory and drop benchmark rows; the hdd
 // row with purges; D-OPS-21's drop job bounds; T4's search cells; and what production and people owe. FS-55 and FS-54
 // ride along as every Gn-out's, which the tool adds.
 //
-// Two traps the items hold to: purge and drops stay in observe, and deletes on is a production soak's and then the
-// owner's (D-TEST-12, D-TEST-18), so an item asserts deletes are off by default in the engine, the host and the
-// checked-in config; and D-TEST-13's projection is computed, never measured, so with no price table from M2's nvme run
+// Two traps the items hold to: purge and drops delete from the release on (owner decision 1585), with no production soak
+// before it, so an item asserts that a host that cannot read its file, or reads anything but on, deletes nothing, and
+// the soaks' item names what stands in their place; and D-TEST-13's projection is computed, never measured, so with no price table from M2's nvme run
 // it reads open, which holds format 2's freeze.
 //
 // An item that is no go test is a command whose last line says its outcome, as server's gate tool reads it
@@ -113,6 +113,9 @@ func gateM10Cases(catalog *Catalog) map[string][]*GateTest {
 		packagePath string
 		names       []string
 	}{
+		{rowId: "FS-64", packagePath: "./evshost"},
+		{rowId: "FS-65", packagePath: "./evshost"},
+		{rowId: "FS-66", packagePath: "./evshost"},
 		{rowId: "FS-68", packagePath: "./evshost"},
 		{rowId: "FS-72", caseName: "migration", packagePath: "./evshost"},
 		{rowId: "FS-72", caseName: "rollback", packagePath: "./evshost"},
@@ -379,7 +382,7 @@ func gateM10OutEvidenceItems() []*GateItem {
 					"TestProjectionReadsOpenWithoutM2sChoice", "TestProjectionJudgesTheBlockSizeM2Chose", "TestProjectionModeExitsByItsVerdict",
 				}},
 			},
-			External: "hardware and production: M2's nvme run on the production hosts' PM9A3 set (D-TEST-11), whose measured price table the projection multiplies, and the index row's run on T3's clusters, which this report does not start; after the freeze, production's measured over priced bytes within 10% while §19.11's format2 gate holds format 2 to internal networks and design partners",
+			External: "hardware and production: M2's nvme run on the production hosts' PM9A3 set (D-TEST-11), whose measured price table the projection multiplies, and the index row's run on T3's clusters, which this report does not start; after the freeze, production's measured over priced bytes within 10%, read in the release's first days, since every network writes format 2 from the start (owner decision 1583)",
 		},
 		{
 			Item: "D-TEST-12's observe check: under purge: observe every candidate is kept and checked against every retained version that could name it, a candidate a later version names caught and paged, and taskworker's soak counts and sidecarctl's evs observe report saying when a threshold is unmet (EVS2-M10-33)",
@@ -394,9 +397,9 @@ func gateM10OutEvidenceItems() []*GateItem {
 			Item: "D-TEST-12's observe evidence on T3 (§22.10's format 2 row): the observe check run at evacuation's sweep on T3's stores under purge: observe, finding no retained version naming a candidate; no T3 run of it is written (EVS2-M10-33's report), so no test shows it yet",
 		},
 		{
-			Item: "purge and drops stay in observe by default, deletes on being a production soak's and then the owner's (§19.11's format2 gate; D-TEST-12, D-TEST-18; TEST-M10-05's trap): the engine's gate and the host's read an absent file, an absent block, a file that does not parse and any mode but exactly on as observe, a host with no gates is closed, and every checked-in config/<env>/sidecar.yml keeps format2 closed with purge and drop in observe",
+			Item: "purge and drops delete only where sidecar.yml says exactly on (§19.11's format2 line): the engine and the host read an absent file, an absent line, a file that does not parse and any other mode as observe, and a host with no gates observes",
 			Tests: []*GateTest{
-				{Repo: "sidecar", Package: "./evsservice", Names: []string{"TestFormat2GateTable", "TestFormat2GateFollowsTheHostAndFailsClosed"}},
+				{Repo: "sidecar", Package: "./evsservice", Names: []string{"TestFormat2ModesTable", "TestFormat2ModesFollowTheHostAndFailClosed"}},
 				{Repo: "server", Package: "./evshost", Names: []string{"TestHostFormat2GateReadsServersSidecarYml", "TestHostFormat2GateWithoutGatesIsClosed"}},
 				{Repo: "server", Package: ".", Names: []string{"TestSidecarConfigFilesAreDark"}},
 			},
@@ -555,8 +558,8 @@ func gateM10OutLedgerItems() []*GateItem {
 			External: "people: the owner, should C19's windows return",
 		},
 		{
-			Item:     "D-TEST-12's and D-TEST-18's production soaks before deletes turn on: at least 14 days and 10,000 candidates with none a retained version names before purge: on, and at least 30 days and 200 jobs, half on repos with renames and cross-ref copies, with no delete-set member a retained version names before drop: on",
-			External: "production: internal networks and design partners after format 2's final freeze, then the owner",
+			Item:     "in the place of D-TEST-12's and D-TEST-18's production soaks, which owner decision 1585 leaves out, since the purge and drops delete from the first start: FS-64 to FS-71 and FS-89 to FS-96 above, FI-16 and FI-27 judging every delete after every step, the sweep's own check of a sample, the switch back to observe and the alarm on more deleted than was replaced",
+			External: "production: our own test networks run with real deletion, and what they show is read, before the first person's storage (RELEASE-ORDER.md)",
 		},
 		{
 			Item:     "format 2's bytes freeze at M10's Gn-out (§23.8, §22.10's format 2 row; D-PHASE-7, D-PHASE-10, owner decision 169): the owner's approval of this report and the merge of sidecar into main in §23.9's order, production only after, dark first, where D-TEST-13 confirms the projection (owner decision 174)",

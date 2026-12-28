@@ -142,6 +142,8 @@ type SidecarSettings struct {
 	Budget *BudgetSettings
 	// §16.4's models key (models_settings.go).
 	ModelsKey *ModelsKeySettings
+	// Files that aren't plain text, for the editor and the agents' tools: filedoc.NewTools. nil changes only plain text.
+	FileDocuments FileDocuments `settings:"zero"`
 	// §16's compute policy and its enforcement (acl_compute_settings.go).
 	ComputePolicy *ComputePolicySettings
 	// §9's compute client: the balance, purchases, auto-renew and the spend view (compute_client_settings.go).
@@ -214,6 +216,9 @@ type SidecarSettings struct {
 	// answer: 1 min, §7.4's window, since api takes no request whose proof reads its clock further off. Without it, the
 	// first statement after such a step is dated past the 7 days and refused. Zero leaves nothing.
 	StatementClockMargin time.Duration
+	// How long a change of the admins' roles waits for their signatures (identity_role_change.go), at most
+	// StatementTimeout: 3 days.
+	RoleChangeTimeout time.Duration
 	// How long a person's act on their keys waits, once it landed, for this device's own log to hold it, so the list
 	// they read next shows it: 10 s, a reading. A log that takes longer, its store out of reach say, follows on its
 	// own, and the act stands. Non-positive is the default.
@@ -221,6 +226,17 @@ type SidecarSettings struct {
 	// How long a Community revocation's pending remove-client waits before it goes to api again, after a post api did
 	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
 	PendingRemoveRetryInterval time.Duration
+	// How often a device that waits to be let in sends its join again (identity_member_invite.go): 6 h after one api
+	// took. api takes 20 a day of a person, a new invite's among them, and counts none it refuses. Non-positive is the
+	// default.
+	MemberJoinInterval time.Duration
+	// The same after a join that api did not take: 1 min, which doubles up to 1 h while nobody looks (JoinState).
+	// Non-positive is the default.
+	MemberJoinRetryInterval time.Duration
+	// How often a device that its network's number of connected devices holds off asks whether there is room again
+	// (sidecar_device_limit.go): 1 min.
+	DeviceLimitRoomInterval time.Duration
+
 	// How long one removal of a client a re-enrollment replaced waits for api's answer, and all of them together at a
 	// sign-out (§5.6; identity_remove_api.go): 10 s, a third of the 30 s a daemon's call has, so the sign-out has the
 	// rest. The removal is kept and goes again after it. Non-positive is the default.
@@ -233,15 +249,12 @@ type SidecarSettings struct {
 	// the default.
 	PendingBindingRetryInterval time.Duration
 	// How long a signed statement whose post's answer was lost, or that api could not take, waits before its post goes
-	// again (§5.6's sign row; identity_pending.go): 30 s. Non-positive is the default.
+	// again (§5.6's sign row; identity_pending.go): 30 s, doubled after each round that leaves one, to at most ten times
+	// it. Non-positive is the default.
 	PendingStatementRetryInterval time.Duration
 	// The most devices of one of api's answers that are looked at as waiting for their member to let them in (§5.6;
 	// identity_waiting_devices.go): 16, as many as api names. Non-positive is the default.
 	WaitingDeviceCount int
-	// How long past an invite's end the device that issued it keeps its join secret (§5.6; member_invite_join.go): 30
-	// days, as long as api names a device that waits, since a person may accept on the invite's last day. Non-positive is
-	// the default.
-	MemberInviteJoinAge time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
 	RecoveryBindings bool
 
@@ -278,14 +291,27 @@ type SidecarAlarmSettings struct {
 	// reading (QD-250 names the route and no cadence; a tier changes the cap rarely, and every cleanup preview and
 	// revoke reads it afresh). Zero reads it at no entry, leaving those and RefreshAdmissionCap to read it.
 	AdmissionCapTimeout time.Duration `settings:"zero"`
+	// How long a list of what waits holds for the names its waiting devices gave themselves (AdmissionClaims): 2 s, a
+	// person's patience, after which the list is shown without them.
+	AdmissionNameTimeout time.Duration
+	// How long after a name that didn't come, or is empty, it is asked for again: 1 min.
+	AdmissionNameRetryTimeout time.Duration
+	// How long a read of when a member's browsers last ran stands before a list of the devices has it read again
+	// (identity_worker_use.go): 1 h, since a browser becomes stale over days.
+	WorkerUseReadInterval time.Duration
+	// How long one such read may take: 30 s. The list doesn't wait for it.
+	WorkerUseReadTimeout time.Duration
 }
 
 // §8.8's save on a config writer (acl_writer_subjects.go): the bounds it holds a document to where GET /sidecar/limits
-// names no key.
+// names no key, which a public name is held to before anybody is asked (Sidecar.publishPlanLongest).
 type SidecarAclWriterSettings struct {
 	// The longest a publish request may last on Community, §13.9's 7 days (owner decision 41), which the limits route
 	// names no key for. Positive.
 	CommunityPublishMaxExpiry time.Duration
+	// The longest one may last on every plan while the limits route says that the network's first days still run (§21.7):
+	// 24 hours. Positive.
+	FirstDaysPublishMaxExpiry time.Duration
 }
 
 // The alarm settings, DefaultSidecarSettings' where a host left them out.
@@ -348,6 +374,23 @@ type SidecarKeychainSettings struct {
 	// the owner sets it, and the same bound as IdleExitTimeout. Zero never locks, which a host running
 	// a daemon that must keep serving with no person present sets on purpose.
 	AutoLockTimeout time.Duration `settings:"zero"`
+	// On a phone the idle time runs from the person's last touch or request (SidecarInstance.Use), so what the core reads by
+	// itself, as mail does every few minutes, doesn't prolong it. Zero lets every read prolong it, as elsewhere.
+	AutoLockIgnoresReads bool `settings:"zero"`
+	// How long work that a person started and watches keeps an unlocked keychain open without getting on: 10 min. The
+	// idle time begins then, or a copy whose other device went away would keep the keys in memory for days.
+	HoldProgressTimeout time.Duration
+	// How much a network's log of durable writes holds before its files are synced and it is cut (DESIGN-COMPUTE
+	// §53.2): 16 MiB, a reading. A larger log syncs each file less often and takes longer to replay at a start.
+	LogCheckpointByteCount int64
+	// How many times one writer appends to that log while other writers' syncs keep failing under it, past which the store
+	// is said to have failed: 8, a reading.
+	LogAppendRounds int
+	// When a document kept with its changes beside it is written whole again (state_document.go): once the changes pass
+	// both its own size and 64 KiB, or are DocumentChangeCount files.
+	DocumentChangeByteCount int64
+	// The most change files a document keeps beside it before it is written whole again: 256. A start reads every one.
+	DocumentChangeCount int
 	// How long after a key store was locked or failed before the daemon, or a request to it, reads the key store again:
 	// 5 s, soon after a person unlocks it, and seldom enough that a store that answers slowly holds up few requests.
 	StoreRetryInterval time.Duration
@@ -361,12 +404,19 @@ type SidecarLocalSettings struct {
 	// One more app-group socket for a sandboxed desktop app (§5.9), served beside the ones the daemon finds in the
 	// app-group containers ur claims on macOS (daemon_pair.go): a host's own container path. Empty: none more.
 	AppGroupSocketPath string
+	// How often a daemon looks for an app-group container made since it started (daemon_pair.go): 1 min, so an app
+	// installed while ur runs finds it soon after its first start. Zero never looks again.
+	AppGroupLookInterval time.Duration `settings:"zero"`
 	// How long an auto-spawned daemon with nothing to serve waits before it exits: 10 min, so a run
 	// of `ur` commands reuses one daemon. Zero never exits. A unit-run daemon and one that mail,
 	// sockets, bridge or an indexer keeps busy never idle out (§5.8).
 	IdleExitTimeout time.Duration `settings:"zero"`
-	// The most one local request may hold: 4 MiB, above §16.7's 1 MiB body once JSON escapes it. A
-	// larger one closes its session.
+	// How long an enclave made in the person's own cloud, verified and waiting to be admitted, holds off a restart for an
+	// update, which would lose it (Sidecar.EndingLosesEnclave): 24 h, so an Owner or Admin has a day to answer and no
+	// older release runs on for good. Zero never holds one off. The idle exit waits for as long as it takes.
+	UnfinishedEnclaveHold time.Duration `settings:"zero"`
+	// The most one local request may hold: 24 MiB, above a file of 16 MiB that another app changed, as base64
+	// (fileDocumentByteCount), and §16.7's 1 MiB body once JSON escapes it. A larger one closes its session.
 	RequestByteCount int64
 	// How long a local request may run: 30 s, §16.4's call timeout.
 	RequestTimeout time.Duration
@@ -688,10 +738,18 @@ type SidecarDirectorySettings struct {
 	// evs drops a lease this long after its last renewal, so a phone that held one this long reads its path again:
 	// 7 d (§11.10's renew row).
 	PhoneLeaseExpiry time.Duration
-	// Whether sessions read §16.11's instructions as they are from M10: <tool> is search_agents and a personal
-	// network's session takes its text. False, the default until M10's rollout reaches a deployment, keeps M6's texts,
-	// whose tool is directory_list.
-	SearchInstructions bool
+	// Whether a device announces to its team what nobody chose to show there: each agent run as it starts (§16.11's start
+	// row, `claims` auto) and each repo made before the directory (its default row). False, the default until the owner
+	// turns it on: a run stays off, whatever its session's claims value, and a repo is announced by a person's act alone.
+	// No release may have it on that doesn't read the notes of git_repository_unshown.go: it would announce, from one of
+	// the person's devices, what they kept from the team on another. None has had it on.
+	AnnounceUnasked bool
+	// Whether members ask each other for access to a repository or a session through the directory (§16.11's requests).
+	// It is the one switch over asking, answering and the unattended filing of a team's first directory. True by default
+	// (owner decision 1490). While it is false no full core starts the directory, no request is bound, and a new repo is
+	// offered to no team that has none. A repo is made all the same, and that the team isn't shown it is noted
+	// (git_repository_unshown.go).
+	AccessRequests bool
 }
 
 // §13.8's device key and the self-signed leaf a device presents until §13 issues it (§15.5, §11.11). The
@@ -801,11 +859,6 @@ type SidecarAgentSubkeySettings struct {
 	// A subkey with less than this left is replaced by a new one, under a new certificate, at its next use: 1 day, a
 	// reading, so a run that spans the old one's end never signs with it past its not_after.
 	RenewBefore time.Duration
-	// Whether this sidecar's record seals an entry an agent filed as RecordEntry.version 3, the agent's subkey
-	// signing its body's SHA-256 inside its body (RECORD.md section 5.3's agent key row; D-RECORD-17): false until
-	// M6's rollout sets it. False seals every entry version 1, whose agent is the writer's word; a reader opens 1, 2
-	// and 3 whatever this says.
-	SignRecordEntries bool
 }
 
 // §6.9's keys row (signing_keys.go; owner decision 821; D-TEAM-44): a reader's copy of the signing keys it has used,
@@ -899,9 +952,8 @@ type GkmSettings struct {
 	// How many values that do not extend a repo's pin raise head_alarm (fork) while the pin stands where it is, each once
 	// (gkm_pins.go): 16, as EvsSettings.HeadForkAlarmCount. Non-positive bounds nothing.
 	HeadForkAlarmCount int
-	// The most one answer may hold: 16 MiB, past an epochs page carrying a 1,000-leaf group's sealed GroupInfo of
-	// about 2.8 MB (§10.6's sizes), and past the dark MLS code's, about 8 MB with QD-1733's credential carrying the
-	// whole double key, and past a reader-keys answer of 256 Signed ReaderKeys of 4.7 KB (owner decision 821).
+	// The most one answer may hold: 16 MiB, past a reader-keys answer of 256 Signed ReaderKeys of 4.7 KB (owner
+	// decision 821).
 	ReplyMaxByteCount int64
 	// The reply bound for one page of signed generations while a migration carries or verifies a ladder.
 	MovedLadderReplyMaxByteCount int64
@@ -920,7 +972,7 @@ type GkmSettings struct {
 	// process serves a repo's forms from a cache up to that old, so a look that met another process's list from before
 	// the form meets the new one. Non-positive looks once.
 	HintedGroupRecheckWait time.Duration
-	// How often key upkeep checks what is due: 1 h, besides each resync and each refill a hint asks for.
+	// How often key upkeep checks what is due: 1 h, besides each resync.
 	UpkeepInterval time.Duration
 	// D-KEYS-25: a ReaderKey is replaced by a fresh pair once it is this old: 6 days.
 	ReaderKeyReplaceAge time.Duration
@@ -952,23 +1004,12 @@ type GkmSettings struct {
 	// its ReaderKey is not held past the pace it asks at, and a device gkm keeps refusing, a parked one, makes about
 	// one more call a minute until a try or a pass lands. At least ReaderKeyRetryWait.
 	ReaderKeyRetryMaxWait time.Duration
-	// §10.6's KeyPackages row: the one-time KeyPackages a full set holds at gkm, 128.
-	KeyPackageCount int
-	// The same row's refill point: 32, below which gkm hints key-packages-low and a refill brings the set back to
-	// KeyPackageCount.
-	KeyPackageLowCount int
-	// A full set of one-time KeyPackages goes up again this long after the last upload: 90 days, a KeyPackage's
-	// life, so every one uploaded before has lapsed and gkm takes the whole set.
-	KeyPackageRenewAge time.Duration
-	// A new last-resort KeyPackage goes up this long after the last: 60 days, well inside its 90, so one is always
-	// valid.
-	KeyPackageLastResortRenewAge time.Duration
-	// A renewal gkm refused past its count is tried again this much later: 1 h.
-	KeyPackageRetryInterval time.Duration
-	// §10.6's ack row: a leaf acks a group at most this often: 24 h.
-	AckInterval time.Duration
 	// §10.6's late wraps: a recipient asks for a late delivery of one generation at most this often: 1 min.
 	LateAskInterval time.Duration
+	// How long after a failed try the wraps of a recovery code in effect are tried again: 5 s, about what gkm takes to
+	// read of a new code. Each failed try in a row waits twice as long, up to ResyncInterval, from when the resyncs
+	// alone try. Non-positive leaves every try to a wake.
+	RecoveryRetryInterval time.Duration
 	// A repo this device holds nothing of, and that gkm has no placement of or gave no answer about, is asked for again
 	// this much later, and then each time twice as long after the last, until the resyncs ask: 6 s, just past the 5 s for
 	// which gkm keeps the answer it read before the repo's creator placed it (§11.8). Non-positive leaves it to what next
@@ -982,30 +1023,15 @@ type GkmSettings struct {
 	// How many pages of gen/ one refresh, first wrap or drop-key read takes before it gives up for this pass: 1,024.
 	// gkm answers in pages, and a device asks again after the last until none comes.
 	GenerationPageMaxCount int
-	// KF2 and KF3 (DESIGN-DETAILS 6.2.2): a writer leaf that did not sign the statement a pending change answers
-	// waits this long before it commits it, so the granting device normally commits alone: 15 s.
+	// A writer that did not sign the statement a pending change answers waits this long before it does the change's
+	// work, so the granting device normally does it alone: 15 s.
 	PendingCommitDelay time.Duration
-	// The most a writer adds to PendingCommitDelay, drawn uniformly, so the others do not all commit at once: 5 s.
+	// The most a writer adds to PendingCommitDelay, drawn uniformly, so the others do not all start at once: 5 s.
 	PendingCommitJitter time.Duration
 	// §10.9's Directory group: a writer of the team directory that no hint reached waits a random time of up to
 	// this, which a covering generation ends, before it rotates for a push the gate refused: 15 s. Non-positive
 	// rotates at once.
 	DirectoryRotateWait time.Duration
-	// §10.6's re-add: a joiner whose Welcome has not appeared this long after its epoch is removed and added again
-	// by a writer leaf: 10 min. A writer leaf that adopted the Add from another leaf's commit asks gkm once, this
-	// long after the epoch, whether the Welcome stands (QD-747). Non-positive asks at the next run of the engine.
-	WelcomeTimeout time.Duration
-	// QD-747: the most Adds of other leaves' commits whose Welcomes a device watches for at once, per repo: 64, far
-	// past the Adds ten minutes bring one group. Past it the oldest is dropped unasked, which leaves its joiners
-	// waiting on their uploader; non-positive watches none.
-	WelcomeWatchMaxCount int
-	// A writer leaf commits a stale Remove only this long past §10.9's stale rule (plan-KEYS-stale-remove-evidence):
-	// 24 h, so two clocks a minute apart do not disagree on it. Every committer follows it alike, so a deployment
-	// never changes it on one device alone.
-	StaleRemoveMargin time.Duration
-	// §10.6: at most this many leaves, an epoch's object carries its sealed GroupInfo inline, and above, group-info
-	// holds it: 16, the protocol's value, which gkm's EpochGroupInfoMaxByteCount is sized to.
-	GroupInfoInlineLeafCount int
 	// §10.14's bound on one POST /gkm/reader-keys (QD-066): 256 ids, the protocol's value, which gkm holds too.
 	// Below 1 sends one id a request.
 	ReaderKeysBatchCount int
@@ -1023,16 +1049,8 @@ type GkmSettings struct {
 	// §10.14's bound on one POST /gkm/groups/<id>/wraps/<g>/<c8> (QD-066): 256 deliveries, the protocol's value, which
 	// gkm holds too. A staging batch is RotateBatchSize, never past this.
 	WrapBatchMaxCount int
-	// §10.4: a leaf that committed no path this long commits a path-only self-update: 7 days.
-	SelfUpdateInterval time.Duration
-	// The same above LargeGroupLeafCount leaves: 30 days.
-	SelfUpdateIntervalLarge time.Duration
-	// The leaf count above which SelfUpdateIntervalLarge applies: 50.
-	LargeGroupLeafCount int
 	// §10.5's SCHEDULE: a writer rotates a generation older than this: 30 days.
 	ScheduleInterval time.Duration
-	// KF5: a device at most this many epochs behind processes each in order, and one further behind resyncs: 100.
-	ResyncReplayMax int
 	// QD-066: the deliveries one staging request carries: 256, gkm's bound.
 	RotateBatchSize int
 	// How many staging requests of one rotation run at once: 4.
@@ -1054,19 +1072,14 @@ type GkmSettings struct {
 	// fresh draft would carry, else it draws afresh, nothing of the draft standing at gen/: gkm's claim check refuses a
 	// time_ms more than its 10 minutes of skew (GkmClockSkew) off its clock (§10.6), so a draft past it never lands, and
 	// a claim gkm refused, or one a kill cut short, tried again later would be refused at every try: 5 min, so a device
-	// clock a few minutes off still lands the claim. Non-positive resumes no draft.
+	// clock a few minutes off still lands the claim. Non-positive resumes no draft. A repo's first group, whose request holds
+	// gen/1, is signed again past it too (gkm_create.go).
 	RotateDraftMaxAge time.Duration
 	// How long a key call waits for this device's authorization log to reach the entry a key was made at, before it ends
 	// with GkmLogBehindError (gkm_pin_wait.go; §10.9's judged row): one follow's bound, 60 s, as a reader's wait for a
 	// statement's pin has it (EvsSettings.AuthPinWaitTimeout). Non-positive waits for nothing.
 	AuthPinWaitTimeout time.Duration
-	// §8.12: the most leaves a committer seats in a data repo's tree: 1,000, never past MLS's bound
-	// (GkmSeatCount), which every member holds alike.
-	SeatCount int
-	// How many times one run of the pending engine commits again after losing an epoch to another's commit (KF6), or
-	// after gkm refused a header a newer generation outran, which it then took (QD-956): 4.
-	PendingPassCount int
-	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3.
+	// How many times a re-form, or a group's creation, whose answer was lost is sent again with the same bytes: 3.
 	CommitSendCount int
 	// How many times a group's creation, a generation's staged deliveries and its claim are each sent while gkm
 	// sheds them: 6, over 25 s. While others' writes take all of the write budget (§11.13) an idle gkm process has no
@@ -1095,6 +1108,10 @@ type GkmSettings struct {
 	// form and ladder carry it: 3. Past it the call waits (ErrGkmWait), its draft dropped; non-positive drafts none
 	// again.
 	ReformRedraftCount int
+	// How long the rows must go on naming no other device that held the key of a person's vault before the reason says
+	// so (ErrRecordVaultKeyNoDevice), from the first look that found none: 30 s, past the moments between a vault's
+	// making and its maker's own filing as its admin, which end by themselves. ErrRecordVaultKeyWaiting till then.
+	VaultKeyNoDeviceWait time.Duration
 }
 
 // The desktop daemon's gkm settings, the only source of their defaults.
@@ -1120,13 +1137,8 @@ func DefaultGkmSettings() *GkmSettings {
 		ReaderKeyRetryWait:           1 * time.Second,
 		ReaderKeyRetryFactor:         2,
 		ReaderKeyRetryMaxWait:        1 * time.Minute,
-		KeyPackageCount:              128,
-		KeyPackageLowCount:           32,
-		KeyPackageRenewAge:           90 * 24 * time.Hour,
-		KeyPackageLastResortRenewAge: 60 * 24 * time.Hour,
-		KeyPackageRetryInterval:      1 * time.Hour,
-		AckInterval:                  24 * time.Hour,
 		LateAskInterval:              1 * time.Minute,
+		RecoveryRetryInterval:        5 * time.Second,
 		UnplacedRetryInterval:        6 * time.Second,
 		DropKeyLifetime:              90 * 24 * time.Hour,
 		DropKeyRenewBefore:           7 * 24 * time.Hour,
@@ -1134,20 +1146,12 @@ func DefaultGkmSettings() *GkmSettings {
 		PendingCommitDelay:           15 * time.Second,
 		PendingCommitJitter:          5 * time.Second,
 		DirectoryRotateWait:          15 * time.Second,
-		WelcomeTimeout:               10 * time.Minute,
-		WelcomeWatchMaxCount:         64,
-		StaleRemoveMargin:            24 * time.Hour,
-		GroupInfoInlineLeafCount:     16,
 		ReaderKeysBatchCount:         256,
 		DelegationKeysBatchCount:     256,
 		LateDeliverJitter:            15 * time.Second,
 		ResyncLateDeliverMaxCount:    64,
 		WrapBatchMaxCount:            256,
-		SelfUpdateInterval:           7 * 24 * time.Hour,
-		SelfUpdateIntervalLarge:      30 * 24 * time.Hour,
-		LargeGroupLeafCount:          50,
 		ScheduleInterval:             30 * 24 * time.Hour,
-		ResyncReplayMax:              100,
 		RotateBatchSize:              256,
 		RotateBatchConcurrency:       4,
 		RotateStageSendCount:         3,
@@ -1156,8 +1160,6 @@ func DefaultGkmSettings() *GkmSettings {
 		RotatePassCount:              4,
 		RotateDraftMaxAge:            5 * time.Minute,
 		AuthPinWaitTimeout:           DefaultConfigClientSettings().FollowTimeout,
-		SeatCount:                    1000,
-		PendingPassCount:             4,
 		CommitSendCount:              3,
 		ShedSendCount:                6,
 		CreateGroupDrawCount:         4,
@@ -1169,6 +1171,7 @@ func DefaultGkmSettings() *GkmSettings {
 		GroupReplyMaxByteCount:       4*1024*1024 + 5,
 		ReformResumeInterval:         15 * time.Minute,
 		ReformRedraftCount:           3,
+		VaultKeyNoDeviceWait:         30 * time.Second,
 	}
 }
 
@@ -1179,15 +1182,9 @@ func DefaultGkmSettings() *GkmSettings {
 func (self *GkmSettings) validate() error {
 	switch {
 	case GkmReaderKeyLifetime < self.ReaderKeyLifetime || self.ReaderKeyLifetime <= self.ReaderKeyReplaceAge:
-		return fmt.Errorf("%w: Gkm.ReaderKeyLifetime past §10.5's bound or not past its replacement", errInvalidSettings)
+		return fmt.Errorf("%w: Gkm.ReaderKeyLifetime past its bound or not past its replacement", errInvalidSettings)
 	case 0 < self.ReaderKeyRetryWait && (self.ReaderKeyRetryFactor < 1 || self.ReaderKeyRetryMaxWait < self.ReaderKeyRetryWait):
 		return fmt.Errorf("%w: Gkm.ReaderKeyRetryFactor below 1 or ReaderKeyRetryMaxWait below its first wait", errInvalidSettings)
-	case self.KeyPackageCount < self.KeyPackageLowCount:
-		return fmt.Errorf("%w: Gkm.KeyPackageLowCount past the full count", errInvalidSettings)
-	case self.KeyPackageRenewAge <= self.KeyPackageLastResortRenewAge:
-		return fmt.Errorf("%w: Gkm.KeyPackageLastResortRenewAge not before the set's renewal", errInvalidSettings)
-	case GkmSeatCount < self.SeatCount:
-		return fmt.Errorf("%w: Gkm.SeatCount past a tree's 1,000 leaves", errInvalidSettings)
 	case self.WrapBatchMaxCount < self.RotateBatchSize:
 		return fmt.Errorf("%w: Gkm.RotateBatchSize past gkm's WrapBatchMaxCount a request", errInvalidSettings)
 	case GkmClockSkew <= self.RotateDraftMaxAge:
@@ -1272,6 +1269,17 @@ type SidecarSocketSettings struct {
 	Share *SidecarShareSettings
 	// The listeners list (§9.6, D-SOCK-22; socket_listeners.go). nil takes DefaultSidecarSocketListenersSettings.
 	Listeners *SidecarSocketListenersSettings
+	// The names this device keeps to, whatever the network's policy would allow it (socket_names_held.go): ur.io's
+	// page's. Zero (nil) holds the device to none, and a page's Worker is refused with it (validate).
+	Names *SidecarSocketNamesSettings `settings:"zero"`
+}
+
+// The names a device keeps to on §9's sockets, each canonical and in its own network, or the platform's.
+type SidecarSocketNamesSettings struct {
+	// What it listens on.
+	Listen []string
+	// What it dials.
+	Dial []string
 }
 
 // The daemon's socket forwards (§9.9; daemon_socket.go): a listen forward's local target, which sets serving, and the
@@ -1335,7 +1343,7 @@ type SidecarShareSettings struct {
 
 // The desktop daemon's registrar settings, the only source of their defaults.
 func DefaultSidecarSocketSettings() *SidecarSocketSettings {
-	return &SidecarSocketSettings{
+	settings := &SidecarSocketSettings{
 		HeartbeatInterval:       15 * time.Second,
 		Jitter:                  0.2,
 		EagerReportInterval:     2 * time.Second,
@@ -1372,6 +1380,14 @@ func DefaultSidecarSocketSettings() *SidecarSocketSettings {
 		},
 		Listeners: DefaultSidecarSocketListenersSettings(),
 	}
+	if sidecarSettingsLeg == sidecarLegWorker {
+		// a browser has the sockets for its mail and its network's store (owner decisions 1150 and 1440)
+		settings.Names = &SidecarSocketNamesSettings{
+			Listen: []string{"smtp/25/mx"},
+			Dial:   []string{"ur/smtpedge", "evs/store"},
+		}
+	}
+	return settings
 }
 
 // What the walk of numbers cannot hold: a jitter that never takes a wait to zero, a move fraction no larger than the
@@ -1388,6 +1404,9 @@ func (self *SidecarSocketSettings) validate() error {
 		return fmt.Errorf("%w: Sockets.DialBusyBackoff is past DialBusyBackoffMax", errInvalidSettings)
 	case self.Share != nil && self.Share.ExpiresMax < self.Share.ExpiresDefault:
 		return fmt.Errorf("%w: Sockets.Share.ExpiresDefault is past ExpiresMax", errInvalidSettings)
+	case sidecarSettingsLeg == sidecarLegWorker && self.Names == nil:
+		// a page never runs held to no names, whoever made its settings
+		return fmt.Errorf("%w: Sockets.Names is nil in a page's Worker", errInvalidSettings)
 	}
 	return nil
 }
@@ -1457,11 +1476,20 @@ func DefaultSidecarSettings() *SidecarSettings {
 			PassAttemptCount:      5,
 			PassAttemptInterval:   10 * time.Minute,
 			AutoLockTimeout:       10 * time.Minute,
-			StoreRetryInterval:    5 * time.Second,
+			AutoLockIgnoresReads:  sidecarPhoneLeg,
+			HoldProgressTimeout:   10 * time.Minute,
+
+			LogCheckpointByteCount:  16 * 1024 * 1024,
+			LogAppendRounds:         8,
+			DocumentChangeByteCount: 64 * 1024,
+			DocumentChangeCount:     256,
+			StoreRetryInterval:      5 * time.Second,
 		},
 		LocalSettings: &SidecarLocalSettings{
+			AppGroupLookInterval:   time.Minute,
 			IdleExitTimeout:        10 * time.Minute,
-			RequestByteCount:       4 * 1024 * 1024,
+			UnfinishedEnclaveHold:  24 * time.Hour,
+			RequestByteCount:       24 * 1024 * 1024,
 			RequestTimeout:         30 * time.Second,
 			FirstPort:              17000,
 			AcceptRetryDelay:       100 * time.Millisecond,
@@ -1574,6 +1602,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			RenewJitter:           5 * time.Minute,
 			PhoneLeaseRenewAge:    24 * time.Hour,
 			PhoneLeaseExpiry:      7 * 24 * time.Hour,
+			AccessRequests:        true,
 		},
 		Evs:          DefaultEvsSettings(),
 		EvsMirrors:   DefaultEvsMirrorHostSettings(),
@@ -1592,9 +1621,15 @@ func DefaultSidecarSettings() *SidecarSettings {
 			ProposalLapseRetryInterval: 10 * time.Minute,
 			EndedProposalMaxCount:      32,
 			AdmissionCapTimeout:        1 * time.Hour,
+
+			AdmissionNameTimeout:      2 * time.Second,
+			AdmissionNameRetryTimeout: 1 * time.Minute,
+			WorkerUseReadInterval:     1 * time.Hour,
+			WorkerUseReadTimeout:      30 * time.Second,
 		},
 		AclWriter: &SidecarAclWriterSettings{
 			CommunityPublishMaxExpiry: 7 * 24 * time.Hour,
+			FirstDaysPublishMaxExpiry: 24 * time.Hour,
 		},
 		Storage: DefaultSidecarStorageSettings(),
 
@@ -1632,14 +1667,17 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ApiClockRetryShift:            5 * time.Second,
 		StatementTimeout:              7 * 24 * time.Hour,
 		StatementClockMargin:          time.Minute,
+		RoleChangeTimeout:             3 * 24 * time.Hour,
 		ActFollowTimeout:              10 * time.Second,
 		PendingRemoveRetryInterval:    30 * time.Second,
+		MemberJoinInterval:            6 * time.Hour,
+		MemberJoinRetryInterval:       1 * time.Minute,
+		DeviceLimitRoomInterval:       1 * time.Minute,
 		ReplacedRemoveTimeout:         10 * time.Second,
 		PendingBindingTimeout:         10 * time.Second,
 		PendingBindingRetryInterval:   30 * time.Second,
 		PendingStatementRetryInterval: 30 * time.Second,
 		WaitingDeviceCount:            16,
-		MemberInviteJoinAge:           30 * 24 * time.Hour,
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid:

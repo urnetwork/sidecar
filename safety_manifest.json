@@ -1,6 +1,138 @@
 {
   "version": 1,
-  "release": "",
-  "runtimes": [],
-  "models": []
+  "release": "2026.12.27-safety.1",
+  "confusables": {
+    "name": "confusables-17.0.0.txt",
+    "url": "https://www.unicode.org/Public/17.0.0/security/confusables.txt",
+    "byte_count": 745683,
+    "sha256": "091c7f82fc39ef208faf8f94d29c244de99254675e09de163160c810d13ef22a",
+    "index_sha256": "c270b5840f891d011f2d266eba10b72928d5763604db1723771310828bbe54f8"
+  },
+  "runtimes": [
+    {
+      "platform": "darwin/amd64",
+      "version": "1.23.2",
+      "api_version": 23,
+      "library": {
+        "name": "onnxruntime-1.23.2-darwin-amd64.dylib",
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-osx-x86_64-1.23.2.tgz",
+        "byte_count": 39742608,
+        "sha256": "8c9c78de65ea3786f987c0d980e9c1b13a3a5fbc6b3e2965ba05b450e6e4c054",
+        "index_sha256": "514cde7b89c9d574a511e835427d47f79abe233fd573633dfb874732b93e6732"
+      }
+    },
+    {
+      "platform": "darwin/arm64",
+      "version": "1.23.2",
+      "api_version": 23,
+      "library": {
+        "name": "onnxruntime-1.23.2-darwin-arm64.dylib",
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-osx-arm64-1.23.2.tgz",
+        "byte_count": 35138784,
+        "sha256": "d306d2bc768540766c7ed8a1e0ff05d2870c77a934ebeee4a7bafa1b732ef299",
+        "index_sha256": "78e7807a000bba8878c56fad06cb6522e6a91171bd09cdd8fb8375338986f687"
+      }
+    },
+    {
+      "platform": "linux/amd64",
+      "version": "1.23.2",
+      "api_version": 23,
+      "library": {
+        "name": "onnxruntime-1.23.2-linux-amd64.so",
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-x64-1.23.2.tgz",
+        "byte_count": 22326072,
+        "sha256": "13ab8084954fa4a47c777880180b90810d6020f021441395712b48a75b74c68b",
+        "index_sha256": "99377ee541b1cc25aca6666c32bc67d656cd9590e06a49a0d9f8ecee7fe81dfd"
+      }
+    },
+    {
+      "platform": "linux/arm64",
+      "version": "1.23.2",
+      "api_version": 23,
+      "library": {
+        "name": "onnxruntime-1.23.2-linux-arm64.so",
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-aarch64-1.23.2.tgz",
+        "byte_count": 18693384,
+        "sha256": "648ffa64fbe027ae27139109410900cf776a030dec2dbbac51053318cc44c286",
+        "index_sha256": "8577a9eab498eeafc0082cbe9cd85800bb5a77875283228f86cc43a6db8079c2"
+      }
+    },
+    {
+      "platform": "windows/amd64",
+      "version": "1.23.2",
+      "api_version": 23,
+      "library": {
+        "name": "onnxruntime-1.23.2-windows-amd64.dll",
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-win-x64-1.23.2.zip",
+        "byte_count": 14186016,
+        "sha256": "dec964ab1ee36cc9b0ae247d13b376627992fc57dec0454354017ab8fd84f1ea",
+        "index_sha256": "205493af4495cfd67348a0e582873a30ee230d0a6c918bbc140a4712bf57e117"
+      }
+    },
+    {
+      "platform": "windows/arm64",
+      "version": "1.23.2",
+      "api_version": 23,
+      "library": {
+        "name": "onnxruntime-1.23.2-windows-arm64.dll",
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-win-arm64-1.23.2.zip",
+        "byte_count": 14868512,
+        "sha256": "99a11bb077f723a81d100fd98099f332e4178bbb7025ac10fd40699a0b82c2f0",
+        "index_sha256": "2b75f290e293f0fed3b2c9de412034e3e33debeef9b4123c55dcd310c94c86cd"
+      }
+    }
+  ],
+  "models": [
+    {
+      "name": "prompt-injection-guard-small",
+      "publisher": "Horizon Labs",
+      "license": "Apache-2.0",
+      "device_classes": [
+        "phone"
+      ],
+      "memory_min_byte_count": 4294967296,
+      "threshold_basis_points": 2513,
+      "auto": true,
+      "model": {
+        "name": "prompt-injection-guard-small-2.7.2-int8.onnx",
+        "url": "https://huggingface.co/Horizon-Labs/prompt-injection-guard-small/resolve/e06f9626dc214338093993e1ac7a6bc687b1a555/onnx/model_quantized.onnx",
+        "byte_count": 268409234,
+        "sha256": "5e4511b71f5010358ea714c3dd829187f3c11f3dbbf7f59bf5746b74ed804ef7",
+        "index_sha256": "40dd08cf14cb4244e76a5ce364f58d964647d1b475241c4528fbb151cc424305"
+      },
+      "vocabulary": {
+        "name": "prompt-injection-guard.vocabulary",
+        "url": "https://huggingface.co/Horizon-Labs/prompt-injection-guard-small/resolve/e06f9626dc214338093993e1ac7a6bc687b1a555/tokenizer.json",
+        "byte_count": 4236937,
+        "sha256": "6c0aaba667d6445f544ca4cae2e6466c771c00d203158a15da9ee4526ea3b2f0",
+        "index_sha256": "2e211776efb7fe488167bba3c4a92e59aa51231da9e7a1255193e64e641fc289"
+      }
+    },
+    {
+      "name": "prompt-injection-guard-base",
+      "publisher": "Horizon Labs",
+      "license": "Apache-2.0",
+      "device_classes": [
+        "laptop",
+        "desktop"
+      ],
+      "memory_min_byte_count": 8589934592,
+      "threshold_basis_points": 3657,
+      "auto": true,
+      "model": {
+        "name": "prompt-injection-guard-base-2.3-int8.onnx",
+        "url": "https://huggingface.co/Horizon-Labs/prompt-injection-guard-base/resolve/ada120c45cc8b32ef3e692b84f9cb3810bb3ed89/onnx/model_quantized.onnx",
+        "byte_count": 641125912,
+        "sha256": "2a54630d9292ab0b08f9bceebae997aff1247440128957323af6f4a83f147d59",
+        "index_sha256": "256240db16aa1b70d7aba9e71a519e86419baa9fe7b7aa380579f26cf49d0a1b"
+      },
+      "vocabulary": {
+        "name": "prompt-injection-guard.vocabulary",
+        "url": "https://huggingface.co/Horizon-Labs/prompt-injection-guard-small/resolve/e06f9626dc214338093993e1ac7a6bc687b1a555/tokenizer.json",
+        "byte_count": 4236937,
+        "sha256": "6c0aaba667d6445f544ca4cae2e6466c771c00d203158a15da9ee4526ea3b2f0",
+        "index_sha256": "2e211776efb7fe488167bba3c4a92e59aa51231da9e7a1255193e64e641fc289"
+      }
+    }
+  ]
 }

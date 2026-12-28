@@ -563,8 +563,8 @@ func TestListenersPublishFailedWriteKeepsAdditionsOut(t *testing.T) {
 	}
 }
 
-// A write that cannot land for what the device itself knows to be missing, its verified state in its first second or a
-// store that takes no versionless file, is not tried: none begins, none is counted or warned of, and the log says once
+// A write that cannot land for what the device itself knows to be missing, as its verified state in its first second,
+// is not tried: none begins, none is counted or warned of, and the log says once
 // what the list waits for. The publisher looks again PublishDelay later on its own timer, and writes at the first look
 // that finds nothing missing, not PublishMinInterval after a try that had to fail.
 func TestListenersPublishWaitsForWhatIsMissing(t *testing.T) {

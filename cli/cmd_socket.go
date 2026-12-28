@@ -27,7 +27,7 @@
 // still arriving, and the far side's end ends the relay. Nothing here logs an address or a name (I-13). The daemon's
 // socket and share methods register from here (C-21), and the daemon's shares resume with them.
 
-package main
+package cli
 
 import (
 	"context"
@@ -164,13 +164,18 @@ func runUrSocketListen(ctx context.Context, cli *urCli, address string, target s
 	if err != nil {
 		return err
 	}
-	reply := &sidecar.DaemonSocketListenReply{}
+	var reply *sidecar.DaemonSocketListenReply
 	params := &sidecar.DaemonSocketListenParams{Network: network, Address: address, Target: target, ExpiresMs: expires.Milliseconds()}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodSocketListen, params, false, reply); err != nil {
+	where, err := callUrApproved(ctx, cli, func() (*sidecar.Id, error) {
+		reply = &sidecar.DaemonSocketListenReply{}
+		err := cli.callDaemon(ctx, sidecar.DaemonMethodSocketListen, params, true, reply)
+		return reply.ApprovalId, err
+	})
+	if err != nil {
 		return cli.unansweredError(ctx, err, fmt.Sprintf("ur socket shows whether it listens, and ur socket drain %s ends it", address))
 	}
-	if reply.ApprovalId != nil {
-		cli.printf("approval pending: run ur approve %s on another approval-capable device, then run this listen again\n", reply.ApprovalId)
+	if where != "" {
+		cli.printf("approval pending: run %s, then run this listen again\n", where)
 		return &urExitError{code: urExitFailed, err: errors.New("the listen waits on that approval")}
 	}
 	if reply.Status != nil {
@@ -191,7 +196,7 @@ func runUrSocketDialForward(ctx context.Context, cli *urCli, address string, loc
 	}
 	status := &sidecar.DaemonSocketStatus{}
 	params := &sidecar.DaemonSocketDialParams{Network: network, Address: address, Listen: local}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodSocketDial, params, false, status); err != nil {
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodSocketDial, params, true, status); err != nil {
 		return cli.unansweredError(ctx, err, fmt.Sprintf("ur socket shows whether it forwards, and ur socket drain %s ends it", address))
 	}
 	cli.printf("%s\n", formatUrSocketStatus(status))

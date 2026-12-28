@@ -255,7 +255,6 @@ func TestDirectoryCardCarrierKeepsTheLineAcrossARestart(t *testing.T) {
 	writer := world.memberWriter(memberId)
 	world.publish()
 	device := world.device(writer)
-	device.client.BindFormat2Gate(func() bool { return true })
 	world.cards.RaiseFormat(world.directoryId)
 	device.mustSync(t)
 	start := func(client *sidecar.DirectoryClient, title string) sidecar.Id {
@@ -306,7 +305,6 @@ func TestDirectoryCardCarrierKeepsTheLineAcrossARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted.BindFormat2Gate(func() bool { return true })
 	if err := restarted.Sync(t.Context()); err != nil {
 		t.Fatal(err)
 	}

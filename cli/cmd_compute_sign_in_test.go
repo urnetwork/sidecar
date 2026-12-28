@@ -1,8 +1,9 @@
-package main
+package cli
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -59,6 +60,9 @@ func TestUrComputeViewsReadWithTheCommunityOwnersSignIn(t *testing.T) {
 		if run.command.Method != "GET" || run.command.Path != c.path || string(run.command.Body) != c.body || run.device != (c.args[0] == "charges") {
 			t.Errorf("ur compute %s ran %s %s %s, device %v", c.args[0], run.command.Method, run.command.Path, run.command.Body, run.device)
 		}
+		if run.network == nil || run.network.networkId != networkId {
+			t.Errorf("ur compute %s takes a sign-in to %+v", c.args[0], run.network)
+		}
 		calls, _, params := stand.recorded()
 		handed := &struct {
 			Answer json.RawMessage `json:"answer"`
@@ -70,7 +74,7 @@ func TestUrComputeViewsReadWithTheCommunityOwnersSignIn(t *testing.T) {
 		if text := output.stdout.String(); !strings.Contains(text, c.prints) || strings.Contains(text, "sign-in") {
 			t.Errorf("ur compute %s printed %q", c.args[0], text)
 		}
-		if !strings.Contains(output.stderr.String(), "your own sign-in, for this one read") {
+		if said := output.stderr.String(); !strings.Contains(said, "your own sign-in, for this one read") || !strings.Contains(said, "the server can't tell whose device this is") {
 			t.Errorf("ur compute %s says nothing of the sign-in: %q", c.args[0], output.stderr.String())
 		}
 	}
@@ -92,12 +96,18 @@ func TestUrComputeViewsAskNoSignInOffCommunity(t *testing.T) {
 		{name: "a failure", code: "internal", ownerSignIn: true},
 	} {
 		installTestUrComputeSignIn(t, c.underHarness)
-		stand := newTestUrComputeStand()
-		stand.replies[sidecar.DaemonMethodComputeTiers] = []any{&sidecar.ComputeTiers{NetworkId: &networkId, NetworkPlan: "community", OwnerSignIn: c.ownerSignIn}}
-		stand.replies[sidecar.DaemonMethodComputeSpend] = []any{&sidecar.DaemonComputeRefusalReply{Refusal: &sidecar.DaemonComputeRefusal{Code: c.code}}}
-		cli, output := testUrComputeCli(t, stand)
-		if code := cli.main(t.Context(), []string{"ur", "compute", "spend"}); code == urExitOk || !strings.Contains(output.stderr.String(), "refused: "+c.code) {
-			t.Errorf("%s: exit %d, %q", c.name, code, output.stderr.String())
+		for method, args := range map[string][]string{
+			sidecar.DaemonMethodComputeSpend:     {"spend"},
+			sidecar.DaemonMethodComputeCharges:   {"charges"},
+			sidecar.DaemonMethodComputeStatement: {"statement", "--month=2026-11"},
+		} {
+			stand := newTestUrComputeStand()
+			stand.replies[sidecar.DaemonMethodComputeTiers] = []any{&sidecar.ComputeTiers{NetworkId: &networkId, NetworkPlan: "community", OwnerSignIn: c.ownerSignIn}}
+			stand.replies[method] = []any{&sidecar.DaemonComputeRefusalReply{Refusal: &sidecar.DaemonComputeRefusal{Code: c.code}}}
+			cli, output := testUrComputeCli(t, stand)
+			if code := cli.main(t.Context(), append([]string{"ur", "compute"}, args...)); code == urExitOk || !strings.Contains(output.stderr.String(), "refused: "+c.code) {
+				t.Errorf("%s, ur compute %s: exit %d, %q", c.name, args[0], code, output.stderr.String())
+			}
 		}
 	}
 	// a plan that cannot be read is said beside the refusal
@@ -119,6 +129,7 @@ func TestUrComputeViewsAskNoSignInOffCommunity(t *testing.T) {
 type testUrComputeActRun struct {
 	command *sidecar.AdminCommand
 	beside  http.Header
+	network *urAdminNetwork
 	device  bool
 }
 
@@ -127,8 +138,11 @@ func installTestUrComputeAct(t *testing.T, answer func(command *sidecar.AdminCom
 	t.Helper()
 	runs := &[]testUrComputeActRun{}
 	previous := urComputeRunAct
-	urComputeRunAct = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, device bool) ([]byte, error) {
-		*runs = append(*runs, testUrComputeActRun{command: command, beside: beside, device: device})
+	urComputeRunAct = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, network *urAdminNetwork, device bool, sign urAdminSign) ([]byte, error) {
+		if sign != nil {
+			t.Errorf("%s: a compute act carries a device's statement", command.Path)
+		}
+		*runs = append(*runs, testUrComputeActRun{command: command, beside: beside, network: network, device: device})
 		body, err := answer(command)
 		return []byte(body), err
 	}
@@ -197,6 +211,9 @@ func TestUrComputeActsRunWithTheOwnersSignIn(t *testing.T) {
 		if run.command.Method != "POST" || run.command.Path != c.path || c.body != "" && string(run.command.Body) != c.body || run.device != slices.Contains(c.args, "--device") {
 			t.Errorf("ur compute %v ran %s %s %s, device %v", c.args, run.command.Method, run.command.Path, run.command.Body, run.device)
 		}
+		if run.network == nil || run.network.networkId != networkId {
+			t.Errorf("ur compute %v takes a sign-in to %+v", c.args, run.network)
+		}
 		act, err := sidecar.ParseComputeActCommand(run.command.Path, run.command.Body)
 		if err != nil {
 			t.Fatalf("no consent shows %s: %v", run.command.Body, err)
@@ -219,7 +236,8 @@ func TestUrComputeActsRunWithTheOwnersSignIn(t *testing.T) {
 }
 
 // No sign-in is asked for an act a person did not confirm, under a harness process, or on a network whose log api holds,
-// where the refusal stands; and a refused or lost act says so and prints no success.
+// where the refusal stands; and a refused or lost act says so and prints no success. A plan whose answer was lost may have
+// been changed and charged, which ur says.
 func TestUrComputeActsRefuse(t *testing.T) {
 	networkId, lotId := sidecar.NewId(), sidecar.NewId()
 	var answered error
@@ -254,18 +272,29 @@ func TestUrComputeActsRefuse(t *testing.T) {
 	if len(*runs) != 0 {
 		t.Fatalf("asked for %d sign-ins", len(*runs))
 	}
+	signedIn := &urAdminNetworkMismatchError{signedIn: lotId, network: &urAdminNetwork{networkId: networkId}}
 	for _, c := range []struct {
 		answered error
 		says     string
 	}{
+		{answered: signedIn, says: "nothing was done: you signed in to the network " + lotId.String()},
 		{answered: &urcliHttpError{Status: 403, Code: "credential_refused"}, says: "signed in as the owner of this device's network; nothing was done"},
 		{answered: &urcliHttpError{Status: 403, Code: "access_denied"}, says: "access_denied"},
 		{answered: &urcliHttpError{Status: 409, Code: "plan_changed"}, says: "nothing was charged"},
-		{answered: fmt.Errorf("lost: %w", &urcliHttpError{Status: 503}), says: "look at `ur compute status` before you run it again"},
 	} {
 		answered = c.answered
 		for _, args := range acts {
 			refuse(c.says, args, newTestUrComputeOwnerStand(networkId), nil, c.says)
+		}
+	}
+	for _, lost := range []error{fmt.Errorf("lost: %w", &urcliHttpError{Status: 503}), fmt.Errorf("%w 3 times: %w", errUrcliAnswerLost, errors.New("reset"))} {
+		answered = lost
+		for _, args := range acts {
+			says := "look at `ur compute status` before you run it again"
+			if args[0] == "plan" {
+				says = "the card may have been charged: run `ur compute plan` to see it before you try again"
+			}
+			refuse(lost.Error(), args, newTestUrComputeOwnerStand(networkId), nil, says)
 		}
 	}
 }

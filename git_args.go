@@ -4,9 +4,9 @@
 // tool and ur git take, read before anything is opened, so a refused command writes nothing:
 //
 //	commands  §13.5's: init, clone, status, diff, add, rm, mv, commit, log, show, branch, switch, checkout, restore,
-//	          reset, merge, fetch, pull, push, stash, tag and grep. Anything else, §13.5's unsupported row among it
-//	          (rebase, which Q-GIT-1's answer keeps out at launch, QD-1304; cherry-pick, revert, bisect, blame,
-//	          submodule, worktree, lfs, config), answers "not supported by ur git; supported: …" with the commands, so
+//	          reset, merge, fetch, pull, push, stash, tag, grep and worktree. Anything else, §13.5's unsupported row
+//	          among it (rebase, which Q-GIT-1's answer keeps out at launch, QD-1304; cherry-pick, revert, bisect,
+//	          blame, submodule, lfs, config), answers "not supported by ur git; supported: …" with the commands, so
 //	          an agent changes approach instead of retrying
 //	flags     each command's flags as §13.5 names them and the porcelain (GitRun) parses them; any other answers "not
 //	          supported by ur git; supported: …" with the command's own forms, and is never passed on to a default.
@@ -140,7 +140,8 @@ var gitArgsCommands = map[string]*gitArgsCommand{
 	"merge": {usage: []string{"merge [<commit>]", "merge --abort"}, flags: []gitArgsFlag{{names: []string{"--abort"}}}},
 	"fetch": {usage: []string{"fetch [origin] [<branch>...]"}},
 	"pull":  {usage: []string{"pull [origin] [<branch>]"}},
-	"push":  {usage: []string{"push [-u] [origin] [<branch>[:<remote branch>]]"}, flags: []gitArgsFlag{{names: []string{"-u", "--set-upstream"}}}},
+	"push": {usage: []string{"push [-u] [origin] [<branch>[:<remote branch>]]", "push [--force] [--delete] [origin] <branch or tag>... (outside hosts)"},
+		flags: []gitArgsFlag{{names: []string{"-u", "--set-upstream"}}, {names: []string{"-f", "--force"}}, {names: []string{"-d", "--delete"}}}},
 	"stash": {usage: []string{"stash [push]", "stash pop", "stash list", "stash drop"}, readForms: []string{"list"}},
 	"tag": {
 		usage:     []string{"tag [-l]", "tag <name> [<commit>]", "tag -a <name> -m <message> [<commit>]"},
@@ -156,6 +157,13 @@ var gitArgsCommands = map[string]*gitArgsCommand{
 		},
 		noOps: []string{"--no-color"},
 		reads: true,
+	},
+	"worktree": {
+		usage: []string{"worktree add [-b <branch> | --detach] <path> [<commit>]", "worktree list [--porcelain]", "worktree remove [--force] <path>"},
+		flags: []gitArgsFlag{
+			{names: []string{"-b"}, value: true}, {names: []string{"--detach"}}, {names: []string{"--porcelain"}}, {names: []string{"-f", "--force"}},
+		},
+		readForms: []string{"list"},
 	},
 }
 
@@ -179,30 +187,40 @@ type GitUnsupportedError struct {
 	Supported []string
 	// What does the job instead, "" for nothing to say.
 	Hint string
+	// The tool that answers: "" for git, "jj" for ur jj (jj_args.go).
+	tool string
 }
 
 // The answer, one line, and the hint on its own.
 func (self *GitUnsupportedError) Error() string {
+	tool, phrase := "git", gitUnsupportedPhrase
+	if self.tool != "" {
+		tool, phrase = self.tool, "not supported by ur "+self.tool+"; supported: "
+	}
 	what := ""
 	switch {
 	case self.Command == "" && self.Flag == "":
-		what = "git: a command is needed, which is "
+		what = tool + ": a command is needed, which is "
 	case self.Command == "":
-		what = fmt.Sprintf("git: '%s' is ", self.Flag)
+		what = fmt.Sprintf("%s: '%s' is ", tool, self.Flag)
 	case self.Flag == "":
-		what = fmt.Sprintf("git: '%s' is ", self.Command)
+		what = fmt.Sprintf("%s: '%s' is ", tool, self.Command)
 	default:
-		what = fmt.Sprintf("git %s: '%s' is ", self.Command, self.Flag)
+		what = fmt.Sprintf("%s %s: '%s' is ", tool, self.Command, self.Flag)
 	}
-	text := what + gitUnsupportedPhrase + strings.Join(self.Supported, "; ")
+	text := what + phrase + strings.Join(self.Supported, "; ")
 	if self.Hint != "" {
 		text += "\nhint: " + self.Hint
 	}
 	return text
 }
 
-// The exit status the answer carries: git's for a command it does not know (1), its parse-options' for a flag (129).
+// The exit status the answer carries: git's for a command it does not know (1), its parse-options' for a flag (129),
+// jj's for either (2).
 func (self *GitUnsupportedError) ExitCode() int {
+	if self.tool != "" {
+		return 2
+	}
 	if self.Flag == "" {
 		return 1
 	}
@@ -219,6 +237,20 @@ type GitParsedArgs struct {
 	Args []string
 	// Whether the command writes nothing.
 	Reads bool
+	// The argv is ur jj's, which GitRun reads itself.
+	jj bool
+}
+
+// Reads argv as the front end a call takes: git's, or ur jj's (jj_args.go).
+func gitParseFront(jj bool, argv []string) (*GitParsedArgs, error) {
+	if !jj {
+		return gitParseArgs(argv)
+	}
+	parsed, err := jjParseArgs(argv)
+	if err != nil {
+		return nil, err
+	}
+	return &GitParsedArgs{Dir: parsed.Dir, Command: parsed.Command, Args: argv, Reads: parsed.Reads, jj: true}, nil
 }
 
 // Reads argv after `git`: see the file header. A refusal is a *GitUnsupportedError.
@@ -496,4 +528,20 @@ func (self *GitUnsupportedCounts) Read() ([]*GitUnsupportedCount, error) {
 		return strings.Compare(a.Name, b.Name)
 	})
 	return out, nil
+}
+
+// The git tool's arguments that do not read as argv.
+var errGitToolArgs = errors.New("the git tool takes args, an array of strings: git's argv after git")
+
+// The git tool's arguments as argv.
+func gitToolArgv(args []byte) ([]string, error) {
+	in := &struct {
+		Args []string `json:"args"`
+	}{}
+	decoder := json.NewDecoder(strings.NewReader(string(args)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(in); err != nil || in.Args == nil {
+		return nil, errGitToolArgs
+	}
+	return in.Args, nil
 }

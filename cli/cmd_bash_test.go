@@ -1,6 +1,6 @@
 // The native command forwards the stand-in verbatim. It never reads
 // the attached session's terminal or the caller's standard input.
-package main
+package cli
 
 import (
 	"context"

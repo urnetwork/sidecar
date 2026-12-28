@@ -5,7 +5,7 @@
 // the answer itself and --device one device; ur status names the wait; and the wiring adapts the device role's listed
 // set and reach.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -469,7 +469,7 @@ func TestUrListenersWiringAdaptsTheBridge(t *testing.T) {
 	if reach.Verdict != sidecar.ListenersReachBlocked {
 		t.Errorf("no state reads %v", reach.Verdict)
 	}
-	// a claim is wired only where ur tun ip auto may claim, beside the network's discovery
+	// a claim is wired only where nobody has to ask for one, beside the network's discovery
 	args := &urBridgeBuildArgs{}
 	wire := &urBridgeWire{args: &urBridgeWireArgs{NetworkId: sidecar.NewId()}}
 	network := &urBridgeNetwork{componentSettings: sidecar.DefaultBridgeComponentSettings(), config: &urBridgeConfig{Filer: &sidecar.BridgeFiler{}}}
@@ -478,7 +478,7 @@ func TestUrListenersWiringAdaptsTheBridge(t *testing.T) {
 	}
 	network.componentSettings.AutoAddressEnabled = true
 	if built := args.listenersArgs(wire, network, nil); built.Claimer == nil {
-		t.Error("no claim where ur tun ip auto may claim")
+		t.Error("no claim where nobody has to ask for one")
 	}
 }
 

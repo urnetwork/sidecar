@@ -1,39 +1,31 @@
 // The reconciler's sweeps (§10.6's retention and staged GC rows, §2.8's TTLs; Q-KEYS-11, D-KEYS-20, FI-6): a taskworker
 // job that walks each metadata cluster's gkm/ keys from a cursor the task framework keeps between runs, a page of
 // units a run, so the work one run examines is bounded however large gkm grows (connect/CODESTYLE.md's load rules).
-// A unit is one group's objects, one sidecar's KeyPackages, ReaderKey or Welcome pointers, or one member's recovery
-// wraps. In each:
+// A unit is one group's objects, one sidecar's ReaderKey, or one member's recovery wraps. In each:
 //
-//	epochs     epoch/<n> goes once it is EpochRetention (30 d) old and every ack written in the last 30 d has passed
-//	           n, never the newest, and only while {gka_<group_id>} has existed 30 d, so a lost family deletes
-//	           nothing for 30 d; before the epoch group-info names goes, the pointer moves to the newest epoch that
-//	           carries a GroupInfo, or the epoch stays
 //	staged     a delivery or recovery wrap whose c8 is not gen/<g>'s, or of a g gen/ never claimed, goes once 24 h
 //	           old (a lost claim's)
 //	wraps      a generation's deliveries go once gen/<g+1> exists, whose deliveries all precede its claim (gkm-7); a
 //	           recipient's delivery of g to an older key goes 30 d after one to a newer key
-//	Welcomes   a group's welcome/<n> goes at 90 d (gkm-5); a pointer once its recipient's ack has passed n, or at 90 d
-//	KeyPackages a KeyPackage or claim goes at 90 d (gkm-4), a revoked sidecar's KeyPackages at once (§10.4), and a
-//	           claimed one-time KeyPackage a failed delete left beside its claim
-//	ReaderKeys a ReaderKey goes once past its not_after (gkm-4)
+//	ReaderKeys a ReaderKey goes 400 d past its not_after, a removed sidecar's at its not_after (gkm-4): a device's
+//	           newest key's age is how long it has not run
 //
 // A preservation hold covering a unit's repo, or its network for a sidecar's or member's objects, pauses every
 // deletion in it (§21.9, owner decision 133), and so does anything whose network or repo the sweep cannot tell:
 // every doubt keeps data. A user's shred is not a sweep and no hold pauses it (shred.go).
 //
-// Every delete and the pointer's move is §11.13's unfunded P2 (budget.go): epoch retention, the pointer and §2.8's
-// TTLs at rank retention, a lost claim's staged deliveries and recovery wraps at rank GC. Each waits for its turn in
-// the budget within the run's MaxTime, and when its turn comes it checks the unit's hold again (WriteP2Work.Recheck),
-// so a hold placed while it waited still pauses it. Every hold check reads hold/ held to its bound as it returns
+// A group's gen/ objects, its owner marker, its closing marker and its closings' verdicts are in no row: they live until
+// the repo's shred (shred.go).
+//
+// Every delete is §11.13's unfunded P2 (budget.go): gkm-7's deliveries and §2.8's TTLs at rank retention, a lost
+// claim's staged deliveries and recovery wraps at rank GC. Each waits for its turn in the budget within the run's
+// MaxTime, and when its turn comes it checks the unit's hold again (WriteP2Work.Recheck), so a hold placed while it
+// waited still pauses it. Every hold check reads hold/ held to its bound as it returns
 // (HoldSet.CoveringAtDelete; owner decision 629), and the recheck is the last request before the DELETE: a read of
 // hold/ that came back already past the bound keeps the unit, as one that failed does. While a page runs it declares
 // SweepBacklogByteCount as its unfunded backlog on each metadata cluster, so the governor shares the unfunded
 // allowance with it; the sweep cannot know its real backlog before it lists, so this is an estimate, cleared when
 // the page ends.
-//
-// What this does not do yet: delete a Welcome before 90 d once every recipient has acked it, since gkm keeps no list
-// of a Welcome's recipients beside their pointers (gkm-5's "until every recipient has acked"); pointers do go at their
-// recipient's ack.
 
 package gkmservice
 
@@ -42,7 +34,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -174,25 +165,16 @@ func (self *GkmReconciler) sweepUnit(ctx context.Context, cluster sidecar.BlobCl
 	idText, _, _ := strings.Cut(tail, "/")
 	now := self.clock.Now()
 	switch family {
-	case "kp", "welcome", "rk":
+	case "rk":
 		sidecarId, err := parseGkmHexId(idText)
 		if err != nil {
 			return key, nil
 		}
-		if !firstCluster || family != "rk" && !self.settings.Service.DraftMls {
-			// per-sidecar objects live on the first cluster alone
-			return gkmKeyPrefix + family + "/" + idText + "/" + gkmKeyPastSuffix, nil
+		if !firstCluster {
+			// ReaderKeys live on the first cluster alone
+			return key, nil
 		}
-		switch family {
-		case "kp":
-			err = self.sweepKeyPackages(ctx, cluster, sidecarId, now)
-		case "welcome":
-			err = self.sweepWelcomePointers(ctx, cluster, sidecarId, now)
-		default:
-			err = self.sweepReaderKey(ctx, cluster, sidecarId, now)
-			return key, err
-		}
-		return gkmKeyPrefix + family + "/" + idText + "/" + gkmKeyPastSuffix, err
+		return key, self.sweepReaderKey(ctx, cluster, sidecarId, now)
 	case "recovery":
 		memberId, err := parseGkmHexId(idText)
 		if err != nil {
@@ -293,17 +275,10 @@ func (self *GkmReconciler) deleteKey(ctx context.Context, cluster sidecar.BlobCl
 	return deleteGkmObject(grant.Context(), cluster, key)
 }
 
-// One group's objects as a LIST found them.
+// The objects of one group its sweep judges, as a LIST found them.
 type gkmGroupListing struct {
-	epochs      []*gkmListedEpoch
 	generations map[uint64]bool
 	wraps       []*gkmListedWrap
-	welcomes    []*sidecar.BlobInfo
-}
-
-type gkmListedEpoch struct {
-	epoch uint64
-	info  *sidecar.BlobInfo
 }
 
 type gkmListedWrap struct {
@@ -313,7 +288,7 @@ type gkmListedWrap struct {
 	info       *sidecar.BlobInfo
 }
 
-// A group's keys, sorted into families. A key in no form gkm writes is left alone.
+// A group's deliveries and generations. Any other key of the group is left alone.
 func (self *GkmReconciler) listGroup(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id) (*gkmGroupListing, error) {
 	prefix := GkmGroupPrefix(groupId)
 	infos, err := listGkmKeys(ctx, cluster, prefix, self.settings.Service.ListPageCount, self.settings.UnitKeyMaxCount)
@@ -323,17 +298,11 @@ func (self *GkmReconciler) listGroup(ctx context.Context, cluster sidecar.BlobCl
 	listing := &gkmGroupListing{generations: map[uint64]bool{}}
 	for _, info := range infos {
 		parts := strings.Split(strings.TrimPrefix(info.Key, prefix), "/")
-		switch {
-		case len(parts) == 2 && parts[0] == "epoch":
-			if epoch, ok := parseGkmKeyNumber(parts[1]); ok {
-				listing.epochs = append(listing.epochs, &gkmListedEpoch{epoch: epoch, info: info})
-			}
-		case len(parts) == 2 && parts[0] == "welcome":
-			listing.welcomes = append(listing.welcomes, info)
-		case len(parts) == 5 && parts[0] == "wrap":
-			if generation, ok := parseGkmKeyNumber(parts[1]); ok && gkmHexPrefixForm(parts[2]) {
-				listing.wraps = append(listing.wraps, &gkmListedWrap{generation: generation, c8: parts[2], recipient: parts[3], info: info})
-			}
+		if len(parts) != 5 || parts[0] != "wrap" {
+			continue
+		}
+		if generation, ok := parseGkmKeyNumber(parts[1]); ok && gkmHexPrefixForm(parts[2]) {
+			listing.wraps = append(listing.wraps, &gkmListedWrap{generation: generation, c8: parts[2], recipient: parts[3], info: info})
 		}
 	}
 	// gen/ through its one accessor, which a gen pack's fallback extends (§10.16)
@@ -347,7 +316,7 @@ func (self *GkmReconciler) listGroup(ctx context.Context, cluster sidecar.BlobCl
 	return listing, nil
 }
 
-// One group's unit: retention, staged GC, gkm-7's wraps and gkm-5's Welcomes, unless a hold covers its repo.
+// One group's unit: gkm-7's wraps and staged GC, unless a hold covers its repo.
 func (self *GkmReconciler) sweepGroup(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, now time.Time) error {
 	listing, err := self.listGroup(ctx, cluster, groupId)
 	if err != nil {
@@ -370,23 +339,7 @@ func (self *GkmReconciler) sweepGroup(ctx context.Context, cluster sidecar.BlobC
 		return nil
 	}
 	ctx = withGkmSweepHeld(ctx, func(ctx context.Context) bool { return self.repoHeld(ctx, cluster, repoId) })
-	if err := self.collectWraps(ctx, cluster, groupId, listing, now); err != nil {
-		return err
-	}
-	if !self.settings.Service.DraftMls {
-		return nil
-	}
-	if err := self.retainEpochs(ctx, cluster, groupId, listing.epochs, now); err != nil {
-		return err
-	}
-	for _, info := range listing.welcomes {
-		if self.settings.WelcomeLifetime <= now.Sub(info.LastModified) {
-			if err := self.deleteKey(ctx, cluster, info.Key, sidecar.WriteP2RankRetention); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return self.collectWraps(ctx, cluster, groupId, listing, now)
 }
 
 // gen/<g>'s facts on cluster, through the one gen accessor.
@@ -396,112 +349,6 @@ func (self *GkmReconciler) generationFacts(ctx context.Context, cluster sidecar.
 		return nil, err
 	}
 	return parseGkmGenerationFacts(objectBytes)
-}
-
-// §10.6's retention of a group's epochs by its acks. A Redis that does not answer, a family younger than
-// EpochRetention or lost, or an ack out of form deletes nothing.
-func (self *GkmReconciler) retainEpochs(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, epochs []*gkmListedEpoch, now time.Time) error {
-	redis := self.host.Redis
-	if redis == nil || len(epochs) < 2 {
-		return nil
-	}
-	fieldValues, err := redis.HashGetAll(ctx, GkmAckRedisKey(groupId))
-	if err != nil {
-		return nil
-	}
-	since, ok := parseGkmAckSince(fieldValues[gkmAckSinceField])
-	if !ok || now.Sub(since) < self.settings.EpochRetention {
-		return nil
-	}
-	floor := ^uint64(0)
-	for field, value := range fieldValues {
-		if field == gkmAckSinceField {
-			continue
-		}
-		epoch, at, ok := parseGkmAckValue(value)
-		if !ok {
-			return nil
-		}
-		if now.Sub(at) <= self.settings.EpochRetention {
-			floor = min(floor, epoch)
-		}
-	}
-	newest := epochs[len(epochs)-1].epoch
-	deletable := map[uint64]*gkmListedEpoch{}
-	for _, listed := range epochs {
-		if listed.epoch < newest && listed.epoch <= floor && self.settings.EpochRetention <= now.Sub(listed.info.LastModified) {
-			deletable[listed.epoch] = listed
-		}
-	}
-	if len(deletable) == 0 {
-		return nil
-	}
-	pointerBytes, info, err := readGkmObject(ctx, cluster, GkmGroupInfoKey(groupId), self.settings.Service.ObjectMaxByteCount)
-	switch {
-	case errors.Is(err, sidecar.ErrBlobNotFound):
-	case err != nil:
-		return err
-	default:
-		pointer, err := parseGkmGroupInfoObject(pointerBytes)
-		if err != nil {
-			return nil
-		}
-		if _, named := deletable[pointer.GetEpoch()]; named && len(pointer.GetSealedGroupInfo()) == 0 {
-			// before the epoch the pointer names goes, the pointer moves to the newest epoch carrying a GroupInfo,
-			// which then stays however old it is
-			moved, ok := self.movePointer(ctx, cluster, groupId, epochs, info.Etag)
-			if ok {
-				delete(deletable, moved)
-			} else {
-				delete(deletable, pointer.GetEpoch())
-			}
-		}
-	}
-	epochNumbers := []uint64{}
-	for epoch := range deletable {
-		epochNumbers = append(epochNumbers, epoch)
-	}
-	slices.Sort(epochNumbers)
-	for _, epoch := range epochNumbers {
-		if err := self.deleteKey(ctx, cluster, deletable[epoch].info.Key, sidecar.WriteP2RankRetention); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// Rewrites a group's pointer, If-Match on etag, to the newest of epochs whose object carries a sealed GroupInfo, and
-// answers that epoch. false when none does, or the write did not land, so the epoch the pointer names stays.
-func (self *GkmReconciler) movePointer(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, epochs []*gkmListedEpoch, etag string) (uint64, bool) {
-	for i := len(epochs) - 1; 0 <= i; i -= 1 {
-		objectBytes, _, err := readGkmObject(ctx, cluster, epochs[i].info.Key, self.settings.Service.ObjectMaxByteCount)
-		if err != nil {
-			return 0, false
-		}
-		object, err := parseGkmEpochObject(objectBytes)
-		if err != nil {
-			return 0, false
-		}
-		if len(object.GetSealedGroupInfo()) == 0 {
-			continue
-		}
-		pointerBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.GkmGroupInfoObject{Epoch: epochs[i].epoch})
-		if err != nil {
-			return 0, false
-		}
-		// retention's own work, priced as an overwrite
-		grant, err := self.acquireSweepWrite(ctx, cluster, sidecar.WriteP2RankRetention, self.settings.Service.Prices.overwrite(len(pointerBytes)))
-		if err != nil {
-			return 0, false
-		}
-		defer grant.Close()
-		barrierKey := gkmBarrierGroupKey(groupId)
-		testHookBarrier(BarrierPointerPutBefore, barrierKey)
-		err = replaceGkmObject(grant.Context(), cluster, GkmGroupInfoKey(groupId), etag, pointerBytes)
-		testHookBarrier(BarrierPointerPutAfter, barrierKey)
-		return epochs[i].epoch, err == nil
-	}
-	return 0, false
 }
 
 // gkm-7's deliveries and §10.6's staged GC for one group.
@@ -608,52 +455,6 @@ func (self *GkmReconciler) sweepRecoveryWraps(ctx context.Context, cluster sidec
 	return nil
 }
 
-// One sidecar's KeyPackages and claims (gkm-4, §10.4).
-func (self *GkmReconciler) sweepKeyPackages(ctx context.Context, cluster sidecar.BlobCluster, sidecarId sidecar.Id, now time.Time) error {
-	prefix := GkmKeyPackagePrefix(sidecarId)
-	infos, err := listGkmKeys(ctx, cluster, prefix, self.settings.Service.ListPageCount, self.settings.UnitKeyMaxCount)
-	if err != nil {
-		return err
-	}
-	held, revoked, err := self.sidecarHeld(ctx, sidecarId)
-	if err != nil {
-		return err
-	}
-	if held {
-		return nil
-	}
-	ctx = withGkmSweepHeld(ctx, func(ctx context.Context) bool { return self.sidecarHeldNow(ctx, sidecarId) })
-	claimedRefs := map[string]bool{}
-	for _, info := range infos {
-		if ref, claim, ok := parseGkmKeyPackageListKey(prefix, info.Key); ok && claim {
-			claimedRefs[string(ref)] = true
-		}
-	}
-	for _, info := range infos {
-		ref, claim, ok := parseGkmKeyPackageListKey(prefix, info.Key)
-		if !ok {
-			continue
-		}
-		expired := self.settings.KeyPackageLifetime <= now.Sub(info.LastModified)
-		remove := expired || (!claim && revoked)
-		if !remove && !claim && claimedRefs[string(ref)] {
-			// a claimed one-time KeyPackage whose delete failed; the last-resort one stays beside its claim
-			objectBytes, _, err := readGkmObject(ctx, cluster, info.Key, self.settings.Service.ObjectMaxByteCount)
-			if err == nil {
-				if keyPackage, err := sidecar.ParseMlsKeyPackage(objectBytes); err == nil && !keyPackage.LastResort {
-					remove = true
-				}
-			}
-		}
-		if remove {
-			if err := self.deleteKey(ctx, cluster, info.Key, sidecar.WriteP2RankRetention); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 // Whether a hold covers a sidecar's network now, or anything about it cannot be told: the recheck of its unit's
 // deletes.
 func (self *GkmReconciler) sidecarHeldNow(ctx context.Context, sidecarId sidecar.Id) bool {
@@ -661,7 +462,7 @@ func (self *GkmReconciler) sidecarHeldNow(ctx context.Context, sidecarId sidecar
 	return err != nil || held
 }
 
-// One sidecar's ReaderKey, which goes once past its not_after (gkm-4).
+// One sidecar's ReaderKey, which goes ReaderKeyRetention past its not_after, and a removed sidecar's once past it (gkm-4).
 func (self *GkmReconciler) sweepReaderKey(ctx context.Context, cluster sidecar.BlobCluster, sidecarId sidecar.Id, now time.Time) error {
 	key := GkmReaderKeyKey(sidecarId)
 	objectBytes, _, err := readGkmObject(ctx, cluster, key, self.settings.Service.readerKeySignedMaxByteCount())
@@ -677,59 +478,16 @@ func (self *GkmReconciler) sweepReaderKey(ctx context.Context, cluster sidecar.B
 		// a record gkm cannot read: kept, as every doubt is
 		return nil
 	}
-	if now.Before(time.UnixMilli(body.GetNotAfter())) {
+	lapsedAt := time.UnixMilli(body.GetNotAfter())
+	if now.Before(lapsedAt) {
 		return nil
 	}
-	held, _, err := self.sidecarHeld(ctx, sidecarId)
-	if err != nil || held {
+	held, revoked, err := self.sidecarHeld(ctx, sidecarId)
+	if err != nil || held || !revoked && now.Before(lapsedAt.Add(self.settings.ReaderKeyRetention)) {
 		return err
 	}
 	ctx = withGkmSweepHeld(ctx, func(ctx context.Context) bool { return self.sidecarHeldNow(ctx, sidecarId) })
 	return self.deleteKey(ctx, cluster, key, sidecar.WriteP2RankRetention)
-}
-
-// One sidecar's Welcome pointers: one goes once its recipient's ack has passed its epoch, or at 90 d (gkm-5).
-func (self *GkmReconciler) sweepWelcomePointers(ctx context.Context, cluster sidecar.BlobCluster, sidecarId sidecar.Id, now time.Time) error {
-	prefix := GkmWelcomePointerPrefix(sidecarId)
-	infos, err := listGkmKeys(ctx, cluster, prefix, self.settings.Service.ListPageCount, self.settings.UnitKeyMaxCount)
-	if err != nil {
-		return err
-	}
-	held, _, err := self.sidecarHeld(ctx, sidecarId)
-	if err != nil || held {
-		return err
-	}
-	ctx = withGkmSweepHeld(ctx, func(ctx context.Context) bool { return self.sidecarHeldNow(ctx, sidecarId) })
-	field := sidecar.EvsKeyId(sidecarId)
-	for _, info := range infos {
-		remove := self.settings.WelcomeLifetime <= now.Sub(info.LastModified)
-		if !remove && self.host.Redis != nil {
-			pointerBytes, _, err := readGkmObject(ctx, cluster, info.Key, self.settings.Service.ObjectMaxByteCount)
-			if err != nil {
-				continue
-			}
-			pointer := &protocol.GkmWelcomePointer{}
-			if proto.Unmarshal(pointerBytes, pointer) != nil {
-				continue
-			}
-			groupId, err := sidecar.IdFromBytes(pointer.GetGroupId())
-			if err != nil {
-				continue
-			}
-			value, found, err := self.host.Redis.HashGet(ctx, GkmAckRedisKey(groupId), field)
-			if err == nil && found {
-				if epoch, _, ok := parseGkmAckValue(value); ok && pointer.GetEpoch() <= epoch {
-					remove = true
-				}
-			}
-		}
-		if remove {
-			if err := self.deleteKey(ctx, cluster, info.Key, sidecar.WriteP2RankRetention); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // A cursor's text, for logs: ids and positions only.

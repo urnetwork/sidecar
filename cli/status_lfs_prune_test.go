@@ -1,7 +1,7 @@
 // `ur status`'s git-lfs prune lines: each hosted network's as the daemon gives them, and nothing for a network with none
 // or a daemon that does not answer.
 
-package main
+package cli
 
 import (
 	"context"

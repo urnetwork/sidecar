@@ -4,8 +4,11 @@
 // The handlers stay native-only. A browser cannot run a command without its registered handler.
 package sidecar
 
-// The tool's name.
-const HarnessToolGit = "git"
+// The tools' names: git, and jj in its place where the person chose it (git_front.go).
+const (
+	HarnessToolGit = "git"
+	HarnessToolJj  = "jj"
+)
 
 // The tools' names (§7.5, §15.2).
 const (
@@ -34,6 +37,7 @@ type inferModelsListEntry struct {
 	Session         string                            `json:"session,omitempty"`
 	PlanName        string                            `json:"plan_name,omitempty"`
 	ModelsAtMs      int64                             `json:"models_at_ms,omitempty"`
+	OwnKey          bool                              `json:"own_key,omitempty"`
 	Local           bool                              `json:"local"`
 	Free            bool                              `json:"free"`
 	Tags            map[PickerTask]inferModelsListTag `json:"tags"`

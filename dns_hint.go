@@ -145,7 +145,7 @@ func (self *NetworkLabelTable) SetZoneLabel(zone *DnsZone) error {
 	if zone == nil || zone.Label == "" {
 		return nil
 	}
-	row, err := networkLabelAnswerRow(NetworkLabelRow{Root: zone.Root, NetworkId: zone.NetworkId, Label: zone.Label, Alias: zone.Alias}, zone.RetiringAliases)
+	row, err := networkLabelAnswerRow(NetworkLabelRow{Root: zone.Root, NetworkId: zone.NetworkId, Label: zone.Label, Alias: zone.Alias, AliasNoMail: zone.AliasNoMail}, zone.RetiringAliases)
 	if err != nil {
 		return err
 	}

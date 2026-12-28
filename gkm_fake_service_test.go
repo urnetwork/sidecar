@@ -31,6 +31,8 @@ import (
 type gkmFakeSecrets struct {
 	stateLock  sync.Mutex
 	nameValues map[string][]byte
+	// a kill before a write, where it answers an error; nil for none
+	beforePut func(name string) error
 }
 
 func newGkmFakeSecrets() *gkmFakeSecrets {
@@ -50,6 +52,11 @@ func (self *gkmFakeSecrets) Get(name string) ([]byte, error) {
 func (self *gkmFakeSecrets) Put(name string, value []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.beforePut != nil {
+		if err := self.beforePut(name); err != nil {
+			return err
+		}
+	}
 	self.nameValues[name] = bytes.Clone(value)
 	return nil
 }
@@ -72,11 +79,6 @@ func (self *gkmFakeSecrets) List(prefix string) ([]string, error) {
 	}
 	slices.Sort(names)
 	return names, nil
-}
-
-// One stored epoch.
-type gkmFakeEpoch struct {
-	object *protocol.GkmEpochObject
 }
 
 // Everything gkm holds in a test.
@@ -112,27 +114,20 @@ type gkmFakeStore struct {
 	// what a test runs once just before the next call of a route acts, with no lock held: another device's flow, so
 	// two race at one object in the order the test chose
 	routeHooks map[string]func()
+	// what a test reads of each creation as it is sent, before anything planted answers it; nil for none
+	onCreate func(request *protocol.GkmGroupCreateRequest)
 
 	groupOwnerRepoIds map[sidecar.Id]sidecar.Id
 	repoForms         map[sidecar.Id][]*bridge.Signed
 	groupGenerations  map[sidecar.Id][]*bridge.Signed
-	groupEpochs       map[sidecar.Id][]*protocol.GkmEpochObject
 	pathWraps         map[string][]byte
 	pathRecoveryWraps map[string][]byte
 	readerKeys        map[sidecar.Id]*bridge.Signed
-	keyPackages       map[sidecar.Id][]*sidecar.MlsKeyPackage
-	groupWelcomes     map[string][]byte
-	groupInfos        map[sidecar.Id]*protocol.GkmGroupInfoObject
-	welcomeEntries    map[sidecar.Id][]*protocol.GkmWelcomeEntry
 	// each forwarding Delegation's reader key object, by delegation_id, as a test planted it: gkm's checks of its
 	// upload are gkmservice's tests'
 	delegationKeys map[string][]byte
 	// every late ask: "<recipient>:<g>"
 	lateAsks []string
-	// every group-info want, by the epoch asked for, in order
-	groupInfoWants []uint64
-	// epochs below this are pruned: Epochs serves none of them
-	prunedBelowEpoch uint64
 }
 
 func newGkmFakeStore(t *testing.T, clock sidecar.Clock) *gkmFakeStore {
@@ -146,19 +141,14 @@ func newGkmFakeStore(t *testing.T, clock sidecar.Clock) *gkmFakeStore {
 		routeRefusals:      map[string]int{},
 		routeRefusalCounts: map[string]int{},
 		itemRefusals:       map[string]int{},
-		groupInfos:         map[sidecar.Id]*protocol.GkmGroupInfoObject{},
 		routeHooks:         map[string]func(){},
 		groupOwnerRepoIds:  map[sidecar.Id]sidecar.Id{},
 		repoForms:          map[sidecar.Id][]*bridge.Signed{},
 		groupGenerations:   map[sidecar.Id][]*bridge.Signed{},
-		groupEpochs:        map[sidecar.Id][]*protocol.GkmEpochObject{},
 		pathWraps:          map[string][]byte{},
 		pathRecoveryWraps:  map[string][]byte{},
 		readerKeys:         map[sidecar.Id]*bridge.Signed{},
-		keyPackages:        map[sidecar.Id][]*sidecar.MlsKeyPackage{},
 		delegationKeys:     map[string][]byte{},
-		groupWelcomes:      map[string][]byte{},
-		welcomeEntries:     map[sidecar.Id][]*protocol.GkmWelcomeEntry{},
 	}
 }
 
@@ -262,14 +252,6 @@ func (self *gkmFakeStore) newestGeneration(groupId sidecar.Id) uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return uint64(len(self.groupGenerations[groupId]))
-}
-
-// The newest epoch a group holds; false for a group with none.
-func (self *gkmFakeStore) newestEpoch(groupId sidecar.Id) (uint64, bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	epochs := self.groupEpochs[groupId]
-	return uint64(len(epochs)) - 1, 0 < len(epochs)
 }
 
 // The wrap paths a group holds for one generation, sorted.
@@ -388,6 +370,9 @@ func gkmFakeRefusal(status int, winner proto.Message) error {
 }
 
 func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, request *protocol.GkmGroupCreateRequest) error {
+	if self.store.onCreate != nil {
+		self.store.onCreate(request)
+	}
 	return self.call("CreateGroup", func() error {
 		store := self.store
 		form := &protocol.GroupForm{}
@@ -414,20 +399,6 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 			store.repoForms[repoId] = []*bridge.Signed{request.GetForm()}
 		} else if !proto.Equal(forms[0], request.GetForm()) {
 			return gkmFakeRefusal(http.StatusConflict, forms[0])
-		}
-		epochZero := &protocol.GkmEpochObject{
-			Header:              &protocol.GkmCommitHeader{Generation: 1, Auth: rotate.GetAuth()},
-			Uploader:            self.sidecarId.Bytes(),
-			TimeMs:              store.clock.Now().UnixMilli(),
-			GenWrap:             request.GetGenWrap(),
-			SealedGroupInfo:     request.GetSealedGroupInfo(),
-			GroupInfoGeneration: 1,
-			CipherSuite:         request.GetCipherSuite(),
-		}
-		if epochs := store.groupEpochs[groupId]; len(epochs) == 0 {
-			store.groupEpochs[groupId] = []*protocol.GkmEpochObject{epochZero}
-		} else if !bytes.Equal(epochs[0].GetGenWrap(), epochZero.GetGenWrap()) || !bytes.Equal(epochs[0].GetSealedGroupInfo(), epochZero.GetSealedGroupInfo()) {
-			return gkmFakeRefusal(http.StatusConflict, epochs[0])
 		}
 		if len(generations) == 0 {
 			store.groupGenerations[groupId] = []*bridge.Signed{request.GetGenRotate()}
@@ -459,53 +430,6 @@ func (self *gkmFakeApi) LatestMigrationForm(ctx context.Context, repoId sidecar.
 		return nil
 	})
 	return latest, err
-}
-
-func (self *gkmFakeApi) Epochs(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, after uint64) (*protocol.GkmEpochsReply, error) {
-	reply := &protocol.GkmEpochsReply{}
-	err := self.call("Epochs", func() error {
-		for epoch, object := range self.store.groupEpochs[groupId] {
-			if after < uint64(epoch) && self.store.prunedBelowEpoch <= uint64(epoch) {
-				reply.Epochs = append(reply.Epochs, &protocol.GkmEpochEntry{Epoch: uint64(epoch), Object: object})
-			}
-		}
-		return nil
-	})
-	return reply, err
-}
-
-func (self *gkmFakeApi) CommitEpoch(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, epoch uint64, request *protocol.GkmEpochRequest) error {
-	return self.call("CommitEpoch", func() error {
-		store := self.store
-		epochs := store.groupEpochs[groupId]
-		switch {
-		case uint64(len(epochs)) < epoch || epoch == 0:
-			return gkmFakeRefusal(http.StatusForbidden, nil)
-		case epoch < uint64(len(epochs)):
-			if bytes.Equal(epochs[epoch].GetCommit(), request.GetCommit()) {
-				return nil
-			}
-			return gkmFakeRefusal(http.StatusConflict, epochs[epoch])
-		}
-		// gkm's copy of the header, where the commit's clear framing shows one
-		var header *protocol.GkmCommitHeader
-		if parsed, err := sidecar.ParseMlsHeader(request.GetCommit()); err == nil {
-			header = &protocol.GkmCommitHeader{}
-			if err := proto.Unmarshal(parsed.AuthenticatedData, header); err != nil {
-				header = nil
-			}
-		}
-		store.groupEpochs[groupId] = append(epochs, &protocol.GkmEpochObject{
-			Commit:              request.GetCommit(),
-			Header:              header,
-			Uploader:            self.sidecarId.Bytes(),
-			TimeMs:              store.clock.Now().UnixMilli(),
-			GenWrap:             request.GetGenWrap(),
-			SealedGroupInfo:     request.GetSealedGroupInfo(),
-			GroupInfoGeneration: request.GetGroupInfoGeneration(),
-		})
-		return nil
-	})
 }
 
 func (self *gkmFakeApi) Generations(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
@@ -554,16 +478,6 @@ func (self *gkmFakeApi) PinnedGenerations(ctx context.Context, repoId sidecar.Id
 	var reply *protocol.GkmGenerationsReply
 	err := self.pinned("PinnedGenerations", func() (err error) {
 		reply, err = self.MovedLadderPage(ctx, repoId, groupId, since)
-		return err
-	})
-	return reply, err
-}
-
-// The epochs at the pin.
-func (self *gkmFakeApi) PinnedEpochs(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, after uint64) (*protocol.GkmEpochsReply, error) {
-	var reply *protocol.GkmEpochsReply
-	err := self.pinned("PinnedEpochs", func() (err error) {
-		reply, err = self.Epochs(ctx, repoId, groupId, after)
 		return err
 	})
 	return reply, err
@@ -789,107 +703,6 @@ func (self *gkmFakeApi) DelegationKeys(ctx context.Context, configRepoId sidecar
 	return keys, nil
 }
 
-func (self *gkmFakeApi) ClaimKeyPackage(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, target sidecar.Id) (*protocol.GkmKeyPackageClaimReply, error) {
-	reply := &protocol.GkmKeyPackageClaimReply{}
-	err := self.call("ClaimKeyPackage", func() error {
-		store := self.store
-		keyPackages := store.keyPackages[target]
-		// a one-time KeyPackage first, then the last-resort one, which is never deleted
-		index := slices.IndexFunc(keyPackages, func(keyPackage *sidecar.MlsKeyPackage) bool { return !keyPackage.LastResort })
-		if index < 0 {
-			index = slices.IndexFunc(keyPackages, func(keyPackage *sidecar.MlsKeyPackage) bool { return keyPackage.LastResort })
-		}
-		if index < 0 {
-			return gkmFakeRefusal(http.StatusNotFound, nil)
-		}
-		keyPackage := keyPackages[index]
-		reply.KeyPackageRef = keyPackage.Ref
-		reply.KeyPackage = keyPackage.Encoded
-		if !keyPackage.LastResort {
-			store.keyPackages[target] = slices.Delete(slices.Clone(keyPackages), index, index+1)
-		}
-		return nil
-	})
-	return reply, err
-}
-
-func (self *gkmFakeApi) UploadWelcome(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, epoch uint64, request *protocol.GkmWelcomeRequest) error {
-	return self.call("UploadWelcome", func() error {
-		store := self.store
-		epochs := store.groupEpochs[groupId]
-		if uint64(len(epochs)) <= epoch {
-			return gkmFakeRefusal(http.StatusNotFound, nil)
-		}
-		if !bytes.Equal(epochs[epoch].GetUploader(), self.sidecarId.Bytes()) {
-			return gkmFakeRefusal(http.StatusForbidden, nil)
-		}
-		key := fmt.Sprintf("%s/%d", hex.EncodeToString(groupId.Bytes()), epoch)
-		if held, ok := store.groupWelcomes[key]; ok && !bytes.Equal(held, request.GetWelcome()) {
-			return gkmFakeRefusal(http.StatusConflict, nil)
-		}
-		store.groupWelcomes[key] = bytes.Clone(request.GetWelcome())
-		for _, recipient := range request.GetRecipients() {
-			recipientId := sidecar.Id(recipient.GetSidecarId())
-			pointer := &protocol.GkmWelcomePointer{GroupId: groupId.Bytes(), Epoch: epoch, KeyPackageRef: recipient.GetKeyPackageRef()}
-			// one pointer per (recipient, group, epoch), whatever KeyPackage the Add used
-			if slices.ContainsFunc(store.welcomeEntries[recipientId], func(entry *protocol.GkmWelcomeEntry) bool {
-				return bytes.Equal(entry.GetPointer().GetGroupId(), groupId.Bytes()) && entry.GetPointer().GetEpoch() == epoch
-			}) {
-				continue
-			}
-			store.welcomeEntries[recipientId] = append(store.welcomeEntries[recipientId], &protocol.GkmWelcomeEntry{
-				KeyPackageRef: recipient.GetKeyPackageRef(), Pointer: pointer, Welcome: bytes.Clone(request.GetWelcome()),
-			})
-		}
-		return nil
-	})
-}
-
-func (self *gkmFakeApi) WelcomeStands(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, epoch uint64) (bool, error) {
-	stands := false
-	err := self.call("WelcomeStands", func() error {
-		_, stands = self.store.groupWelcomes[fmt.Sprintf("%s/%d", hex.EncodeToString(groupId.Bytes()), epoch)]
-		return nil
-	})
-	return stands && err == nil, err
-}
-
-func (self *gkmFakeApi) Welcomes(ctx context.Context) ([]*protocol.GkmWelcomeEntry, error) {
-	entries := []*protocol.GkmWelcomeEntry{}
-	err := self.call("Welcomes", func() error {
-		entries = slices.Clone(self.store.welcomeEntries[self.sidecarId])
-		return nil
-	})
-	return entries, err
-}
-
-func (self *gkmFakeApi) GroupInfo(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, want *uint64) (*protocol.GkmGroupInfoObject, error) {
-	var object *protocol.GkmGroupInfoObject
-	err := self.call("GroupInfo", func() error {
-		if want != nil {
-			self.store.groupInfoWants = append(self.store.groupInfoWants, *want)
-		}
-		held, ok := self.store.groupInfos[groupId]
-		if !ok {
-			return gkmFakeRefusal(http.StatusNotFound, nil)
-		}
-		object = held
-		return nil
-	})
-	return object, err
-}
-
-func (self *gkmFakeApi) UploadGroupInfo(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, object *protocol.GkmGroupInfoObject) error {
-	return self.call("UploadGroupInfo", func() error {
-		// it rises at each write
-		if held, ok := self.store.groupInfos[groupId]; ok && object.GetEpoch() <= held.GetEpoch() {
-			return gkmFakeRefusal(http.StatusConflict, held)
-		}
-		self.store.groupInfos[groupId] = object
-		return nil
-	})
-}
-
 // The most GenRotates one drop-key answer carries (§10.14).
 const gkmFakeDropKeyMaxCount = 64
 
@@ -930,37 +743,4 @@ func (self *gkmFakeApi) dropKeys(route string, repoId sidecar.Id, since uint64, 
 		return nil
 	})
 	return reply, err
-}
-
-// Publishes KeyPackages of a device at gkm, as its upkeep would: count one-time ones, and its last-resort one when
-// asked.
-func (self *gkmFakeStore) publishKeyPackages(device *gkmWorldDevice, count int, lastResort bool) {
-	self.t.Helper()
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	for index := 0; index < count; index += 1 {
-		keyPackage, err := device.mls.CreateKeyPackage(false)
-		if err != nil {
-			self.t.Fatal(err)
-		}
-		self.keyPackages[device.id] = append(self.keyPackages[device.id], keyPackage)
-	}
-	if lastResort {
-		keyPackage, err := device.mls.CreateKeyPackage(true)
-		if err != nil {
-			self.t.Fatal(err)
-		}
-		self.keyPackages[device.id] = append(self.keyPackages[device.id], keyPackage)
-	}
-}
-
-// The Welcome pointers gkm holds for a device, as epochs in order.
-func (self *gkmFakeStore) welcomeEpochs(device *gkmWorldDevice) []uint64 {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	epochs := []uint64{}
-	for _, entry := range self.welcomeEntries[device.id] {
-		epochs = append(epochs, entry.GetPointer().GetEpoch())
-	}
-	return epochs
 }

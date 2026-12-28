@@ -211,18 +211,23 @@ func humanInputDeviceName(devices []Id, names map[Id]string, keysOf func(Id) []*
 // Read authority after the dialog and verify again at use.
 func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
 	if request == nil || request.RequestId == (Id{}) || request.RunId == (Id{}) || len(request.Fields) == 0 ||
-		self.dialog == nil || self.check == nil || ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= request.NotAfterMs {
+		ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= request.NotAfterMs {
 		return nil, ErrHumanInputUnavailable
+	}
+	if self.dialog == nil || self.check == nil {
+		return nil, ErrHumanInputNotHere
 	}
 	authority, identity, own, err := self.standing(request.DeviceId)
 	if err != nil {
-		return nil, ErrHumanInputUnavailable
+		return nil, ErrHumanInputNotHere
 	}
-	if humanInputPresenceKey(authority.LiveKeys(identity.SidecarId), own.MemberId) == nil {
-		return nil, ErrHumanInputUnavailable
+	usable := humanInputPresenceKey(authority.LiveKeys(identity.SidecarId), own.MemberId) != nil
+	if !usable && request.seen {
+		return nil, ErrHumanInputNotHere
 	}
 	shown := *request
 	shown.Fields = slices.Clone(request.Fields)
+	shown.NoPresence = !usable
 	answer, err := self.dialog(ctx, &shown)
 	ok := false
 	defer func() {
@@ -230,6 +235,11 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 			answer.clear()
 		}
 	}()
+	// Before anything the dialog says: closing one that could not be answered declines nothing, and as a decline it
+	// would count against the field on a device that can (HumanInputSettings.DeclineCount)
+	if !usable {
+		return nil, ErrHumanInputNotHere
+	}
 	if err != nil || ctx.Err() != nil {
 		return nil, ErrHumanInputDeclined
 	}
@@ -251,7 +261,7 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 		return nil, ErrHumanInputUnavailable
 	}
 	signed, err := self.owner.signPresenceCountersigned(humanInputPurpose, bridge.SignedType_SIGNED_HUMAN_INPUT, body,
-		self.check, approverPresenceKey(authority, now, member))
+		self.check, approverPresenceKey(authority, now, member), nil)
 	if ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= request.NotAfterMs {
 		return nil, ErrHumanInputDeclined
 	}
@@ -312,6 +322,7 @@ func (self *humanInputDevice) Verify(ctx context.Context, deviceId Id, transcrip
 	}
 	key := approverPresenceKey(authority, identity, own)(signed.GetWebauthn().GetKeyId())
 	if VerifyPresenceSigned(signed, humanInputPurpose, bridge.SignedType_SIGNED_HUMAN_INPUT, identity.IdentityPublicKey, key) != nil ||
+		authorityBrowser(authority, identity.SidecarId) && VerifyBrowserPresenceCountersignature(signed, humanInputPurpose, key) != nil ||
 		ctx.Err() != nil || issued.ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= issued.untilMs {
 		return ErrHumanInputUnavailable
 	}

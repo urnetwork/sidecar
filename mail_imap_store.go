@@ -778,7 +778,7 @@ func (self *MailClient) ImapStore() (*MailImapStore, error) {
 		Groups: func(ctx context.Context, repoId Id) (mailStore, error) {
 			return parts.store(repoId), nil
 		},
-		Hlc:       NewMailHlc(self.clock),
+		Hlc:       NewMailHlc(self.flagClock(mailboxId)),
 		SidecarId: self.sidecarId,
 		Flagged: func(months []MailYearMonth) {
 			for _, month := range months {

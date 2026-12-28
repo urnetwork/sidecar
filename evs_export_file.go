@@ -87,39 +87,78 @@ type evsExportFolderSet struct {
 	infos     []os.FileInfo
 }
 
-// Makes the folder at dir where there is none, and takes it for one export: what gives it back, or ErrEvsExport while
-// another export writes there.
-func (self *evsExportFolderSet) enter(dir string) (leave func(), err error) {
+// Makes the folder at dir where there is none, which made says, and takes it for one export: what gives it back, or
+// ErrEvsExport while another export writes there.
+func (self *evsExportFolderSet) enter(dir string) (made bool, leave func(), err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		made = true
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
+		return false, nil, err
 	}
 	info, err := os.Stat(dir)
 	if err != nil {
-		return nil, err
+		return false, nil, err
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	if slices.ContainsFunc(self.infos, func(taken os.FileInfo) bool { return os.SameFile(taken, info) }) {
-		return nil, fmt.Errorf("%w: another export writes into this folder, which has to end first", ErrEvsExport)
+		return false, nil, fmt.Errorf("%w: another export writes into this folder, which has to end first", ErrEvsExport)
 	}
 	self.infos = append(self.infos, info)
-	return func() {
+	return made, func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.infos = slices.DeleteFunc(self.infos, func(taken os.FileInfo) bool { return taken == info })
 	}, nil
 }
 
-// Writes git's loose objects and refs into a bare repository. It keeps nothing per object: the repository's files
-// answer what it holds, so an export's memory does not grow with its history (DESIGN-DETAILS 8.2.7).
+// Writes git's objects and refs into a repository. It keeps nothing per object: the repository's files answer what it
+// holds, so an export's memory does not grow with its history (DESIGN-DETAILS 8.2.7).
+type evsGitObjectWriter struct {
+	files evsGitObjectFiles
+	// the directory the repository is in, "" for one in a scratch store
+	dir string
+}
+
+// Where the objects and refs of an export's repository stand: a directory (evsGitDirectoryFiles), or a sealed scratch
+// store of this device, for an export that leaves it as one file (evs_export_bundle.go). Each object is a loose
+// object's bytes, zlib's stream of its header and content.
+type evsGitObjectFiles interface {
+	// A new object, whose oid is known once it is written.
+	create() (evsGitObjectFile, error)
+	// An object's bytes; ErrEvsGitObjectMissing for one that isn't there.
+	open(oid EvsGitOid) (io.ReadCloser, error)
+	has(oid EvsGitOid) bool
+	setRef(gitRef string, oid EvsGitOid) error
+	// Makes what was written a repository.
+	finish() error
+	// Takes away what an export that didn't end wrote.
+	discard()
+	// An empty place for objects that the export takes away before it ends, and what removes it whole.
+	beside() (files evsGitObjectFiles, remove func() error, err error)
+}
+
+// An object on its way in.
+type evsGitObjectFile interface {
+	io.Writer
+	// Puts it in under oid, its pack type and its content's size told with it. An object that stands there already
+	// stays.
+	commit(oid EvsGitOid, packType byte, size int64) error
+	// Drops it. After commit it does nothing.
+	abort()
+}
+
+// A bare repository in a directory of this system's, its objects loose.
 //
 // An export stopped part way must never pass for a whole one: git takes a folder with no HEAD for no repository, so HEAD
 // is written last, after every object and every ref. The refs go together into packed-refs, where two branches whose
 // names differ only in case stay two on a disk that tells no case apart. Before HEAD, everything else is on the disk to
 // stay, and HEAD is before the export ends: a person may delete the repo on an export's word, and a power failure must
 // leave neither a repository of empty files nor, once it ended, a folder that git takes for none.
-type evsGitObjectWriter struct {
-	dir      string
+type evsGitDirectoryFiles struct {
+	dir string
+	// each ref's oid, written together at finish
 	refsOids map[string]EvsGitOid
 	// evsExportSyncFile and evsExportSyncFolder
 	syncFile   func(file *os.File) error
@@ -130,6 +169,15 @@ type evsGitObjectWriter struct {
 // stopped part way left, which goes first, since something may have been erased from the repo since; it is refused where
 // it holds a repository, or a file of anybody's under a name an export writes.
 func newEvsGitObjectWriter(dir string) (*evsGitObjectWriter, error) {
+	files, err := newEvsGitDirectoryFiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &evsGitObjectWriter{files: files, dir: dir}, nil
+}
+
+// See newEvsGitObjectWriter.
+func newEvsGitDirectoryFiles(dir string) (*evsGitDirectoryFiles, error) {
 	if _, err := os.Lstat(filepath.Join(dir, "HEAD")); err == nil {
 		return nil, fmt.Errorf("%w: the target holds a repository already", ErrEvsExport)
 	}
@@ -151,25 +199,31 @@ func newEvsGitObjectWriter(dir string) (*evsGitObjectWriter, error) {
 			return nil, err
 		}
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	files := &evsGitDirectoryFiles{dir: dir, refsOids: map[string]EvsGitOid{}, syncFile: evsExportSyncFile, syncFolder: evsExportSyncFolder}
+	if err := files.begin(); err != nil {
+		files.discard()
 		return nil, err
+	}
+	return files, nil
+}
+
+// Makes the folder an unfinished export's.
+func (self *evsGitDirectoryFiles) begin() error {
+	if err := os.MkdirAll(self.dir, 0o755); err != nil {
+		return err
 	}
 	const words = "This export has not finished, and git does not take this folder for a repository.\n" +
 		"Run the same ur evs export again to make it anew.\n"
-	if err := os.WriteFile(unfinished, []byte(words), 0o644); err != nil {
-		return nil, err
+	if err := os.WriteFile(filepath.Join(self.dir, evsExportUnfinishedName), []byte(words), 0o644); err != nil {
+		return err
 	}
 	for _, sub := range []string{"objects", "refs/heads", "refs/tags", "refs/notes"} {
-		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
-			return nil, err
+		if err := os.MkdirAll(filepath.Join(self.dir, sub), 0o755); err != nil {
+			return err
 		}
 	}
 	config := "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
-	writer := &evsGitObjectWriter{dir: dir, refsOids: map[string]EvsGitOid{}, syncFile: evsExportSyncFile, syncFolder: evsExportSyncFolder}
-	if err := evsExportWriteFile(filepath.Join(dir, "config"), []byte(config), writer.syncFile); err != nil {
-		return nil, err
-	}
-	return writer, nil
+	return evsExportWriteFile(filepath.Join(self.dir, "config"), []byte(config), self.syncFile)
 }
 
 // Writes data as the file at path and has sync take it to the disk.
@@ -187,7 +241,7 @@ func evsExportWriteFile(path string, data []byte, sync func(file *os.File) error
 
 // Makes the folder a repository: its refs, then HEAD, naming main, which the file that said it was unfinished becomes in
 // one step, so no stop leaves a folder that is both or neither.
-func (self *evsGitObjectWriter) finish() error {
+func (self *evsGitDirectoryFiles) finish() error {
 	packed := &bytes.Buffer{}
 	for _, gitRef := range slices.Sorted(maps.Keys(self.refsOids)) {
 		oid := self.refsOids[gitRef]
@@ -216,6 +270,111 @@ func (self *evsGitObjectWriter) finish() error {
 	return nil
 }
 
+// Takes away what an export that didn't end wrote, so that another may go to its place: only what this writer made,
+// since none of an export's names stood there before it. What says that it is unfinished goes last, so a stop in between
+// leaves what the next export makes anew.
+func (self *evsGitDirectoryFiles) discard() {
+	var failed error
+	for _, name := range slices.Backward(evsExportNames) {
+		failed = errors.Join(failed, os.RemoveAll(filepath.Join(self.dir, name)))
+	}
+	if failed != nil {
+		return
+	}
+	os.Remove(filepath.Join(self.dir, evsExportUnfinishedName))
+}
+
+// See evsGitObjectFiles.
+func (self *evsGitDirectoryFiles) create() (evsGitObjectFile, error) {
+	temp, err := os.CreateTemp(filepath.Join(self.dir, "objects"), "tmp-")
+	if err != nil {
+		return nil, err
+	}
+	return &evsGitDirectoryFile{files: self, temp: temp}, nil
+}
+
+// See evsGitObjectFiles.
+func (self *evsGitDirectoryFiles) open(oid EvsGitOid) (io.ReadCloser, error) {
+	file, err := os.Open(self.path(oid))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrEvsGitObjectMissing
+	}
+	return file, err
+}
+
+// See evsGitObjectFiles.
+func (self *evsGitDirectoryFiles) has(oid EvsGitOid) bool {
+	_, err := os.Stat(self.path(oid))
+	return err == nil
+}
+
+// See evsGitObjectFiles: written with the others at finish.
+func (self *evsGitDirectoryFiles) setRef(gitRef string, oid EvsGitOid) error {
+	self.refsOids[gitRef] = oid
+	return nil
+}
+
+// In the export's folder, so what a stop leaves of it goes with the rest at the next run; the export takes it away before
+// finish, so nothing of it is left in the repository.
+func (self *evsGitDirectoryFiles) beside() (evsGitObjectFiles, func() error, error) {
+	dir := filepath.Join(self.dir, evsExportOriginalsName)
+	files, err := newEvsGitDirectoryFiles(dir)
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, nil, err
+	}
+	return files, func() error { return os.RemoveAll(dir) }, nil
+}
+
+func (self *evsGitDirectoryFiles) path(oid EvsGitOid) string {
+	hexOid := hex.EncodeToString(oid[:])
+	return filepath.Join(self.dir, "objects", hexOid[:2], hexOid[2:])
+}
+
+// A loose object under a name of its own until its oid is known.
+type evsGitDirectoryFile struct {
+	files *evsGitDirectoryFiles
+	temp  *os.File
+}
+
+func (self *evsGitDirectoryFile) Write(p []byte) (int, error) {
+	return self.temp.Write(p)
+}
+
+// See evsGitObjectFile.
+func (self *evsGitDirectoryFile) commit(oid EvsGitOid, packType byte, size int64) error {
+	if self.files.has(oid) {
+		return nil
+	}
+	path := self.files.path(oid)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := self.files.syncFile(self.temp); err != nil {
+		return err
+	}
+	if err := self.temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(self.temp.Name(), path)
+}
+
+// See evsGitObjectFile.
+func (self *evsGitDirectoryFile) abort() {
+	self.temp.Close()
+	os.Remove(self.temp.Name())
+}
+
+// Makes what was written a repository.
+func (self *evsGitObjectWriter) finish() error {
+	return self.files.finish()
+}
+
+// Takes away what an export that didn't end wrote.
+func (self *evsGitObjectWriter) discard() {
+	self.files.discard()
+}
+
 // Writes an object of kind whose content is in memory, answering its oid.
 func (self *evsGitObjectWriter) write(kind string, content []byte) (EvsGitOid, error) {
 	return self.writeFrom(kind, bytes.NewReader(content), int64(len(content)))
@@ -224,13 +383,16 @@ func (self *evsGitObjectWriter) write(kind string, content []byte) (EvsGitOid, e
 // Writes an object of kind and size from content, streamed through zlib, answering its oid. An object already
 // written is not written again.
 func (self *evsGitObjectWriter) writeFrom(kind string, content io.Reader, size int64) (EvsGitOid, error) {
-	temp, err := os.CreateTemp(filepath.Join(self.dir, "objects"), "tmp-")
+	packType, err := evsGitPackType(kind)
 	if err != nil {
 		return EvsGitOid{}, err
 	}
-	defer os.Remove(temp.Name())
-	defer temp.Close()
-	compressor, release := evsGitCompressors.writer(temp)
+	file, err := self.files.create()
+	if err != nil {
+		return EvsGitOid{}, err
+	}
+	defer file.abort()
+	compressor, release := evsGitCompressors.writer(file)
 	defer release()
 	digest := sha1.New()
 	header := fmt.Appendf(nil, "%s %d\x00", kind, size)
@@ -247,24 +409,7 @@ func (self *evsGitObjectWriter) writeFrom(kind string, content io.Reader, size i
 		return EvsGitOid{}, err
 	}
 	oid := EvsGitOid(digest.Sum(nil))
-	if self.has(oid) {
-		return oid, nil
-	}
-	hexOid := hex.EncodeToString(oid[:])
-	objectDir := filepath.Join(self.dir, "objects", hexOid[:2])
-	if err := os.MkdirAll(objectDir, 0o755); err != nil {
-		return EvsGitOid{}, err
-	}
-	if err := self.syncFile(temp); err != nil {
-		return EvsGitOid{}, err
-	}
-	if err := temp.Close(); err != nil {
-		return EvsGitOid{}, err
-	}
-	if err := os.Rename(temp.Name(), filepath.Join(objectDir, hexOid[2:])); err != nil {
-		return EvsGitOid{}, err
-	}
-	return oid, nil
+	return oid, file.commit(oid, packType, size)
 }
 
 // export's object sink and source (EvsGitObjectSink, EvsGitObjectSource): loose objects, each readable once
@@ -296,11 +441,7 @@ func (self *evsGitObjectWriter) Flush(ctx context.Context) error {
 // A loose object's kind and bytes, its header and its hash checked: ErrEvsGitObjectMissing for one not written. It
 // holds the object whole, so a blob's content is read through CopyBlob.
 func (self *evsGitObjectWriter) ReadGitObject(ctx context.Context, oid EvsGitOid) (string, []byte, error) {
-	hexOid := hex.EncodeToString(oid[:])
-	file, err := os.Open(filepath.Join(self.dir, "objects", hexOid[:2], hexOid[2:]))
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil, ErrEvsGitObjectMissing
-	}
+	file, err := self.files.open(oid)
 	if err != nil {
 		return "", nil, err
 	}
@@ -328,11 +469,7 @@ func (self *evsGitObjectWriter) ReadGitObject(ctx context.Context, oid EvsGitOid
 // ErrEvsGitObjectInvalid for an object of another kind, ErrEvsExport for one that does not inflate or is not its oid,
 // and out's own error as it is; out may hold the bytes of an object that then fails its check, which the caller drops.
 func (self *evsGitObjectWriter) CopyBlob(ctx context.Context, oid EvsGitOid, out io.Writer) (int64, error) {
-	hexOid := hex.EncodeToString(oid[:])
-	file, err := os.Open(filepath.Join(self.dir, "objects", hexOid[:2], hexOid[2:]))
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, ErrEvsGitObjectMissing
-	}
+	file, err := self.files.open(oid)
 	if err != nil {
 		return 0, err
 	}
@@ -392,9 +529,7 @@ func (self *evsGitObjectWriter) CopyBlob(ctx context.Context, oid EvsGitOid, out
 
 // Whether an object is in the repository.
 func (self *evsGitObjectWriter) has(oid EvsGitOid) bool {
-	hexOid := hex.EncodeToString(oid[:])
-	_, err := os.Stat(filepath.Join(self.dir, "objects", hexOid[:2], hexOid[2:]))
-	return err == nil
+	return self.files.has(oid)
 }
 
 // Points a ref, refs/heads/<b>, refs/tags/<t> or refs/notes/ur, at oid, from finish on.
@@ -402,8 +537,7 @@ func (self *evsGitObjectWriter) setRef(gitRef string, oid EvsGitOid) error {
 	if !strings.HasPrefix(gitRef, "refs/") || !evsExportGitTakes(gitRef) {
 		return fmt.Errorf("%w: a ref of a name git does not take", ErrEvsExport)
 	}
-	self.refsOids[gitRef] = oid
-	return nil
+	return self.files.setRef(gitRef, oid)
 }
 
 // Writes the trees of a state, nested directories first, and answers the root tree's oid. Every blob it names must
@@ -507,6 +641,10 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 	if err != nil {
 		return nil, nil, err
 	}
+	logins, err := newEvsExportLogins(self)
+	if err != nil {
+		return nil, nil, err
+	}
 	keys := newEvsReadKeys(self)
 	state := evsExportState{}
 	// each standing path's names by its token path's bytes, the root's none, and its kind where a row gave one
@@ -544,17 +682,13 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 			names = map[string][][]byte{"": {}}
 			kinds = map[string]protocol.EvsEntryKind{}
 			ignoredNames = map[string][][]byte{}
+			logins.clear()
 			tip = nil
 			continue
 		}
 		// a one-part push's record, or a push in parts' every part, a re-seeded push's reseed records included
-		// (QD-818), its changes joined in part order as one push's
-		var payload *EvsCheckedPayload
-		if scan != nil {
-			payload, err = self.pushContentDropped(ctx, head, statement, scan.held)
-		} else {
-			payload, err = self.pushContent(ctx, head, statement)
-		}
+		// (QD-818), its changes joined in part order as one push's. The scan held each entry version evs withheld to a drop
+		payload, err := self.pushContentOf(ctx, head, statement, scan != nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -569,6 +703,10 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 		}
 		fieldsKey, err := keys.manifest(ctx, push.GetGeneration())
 		if err != nil {
+			return nil, nil, err
+		}
+		if err := logins.note(payload.Changes, pathKey, fieldsKey); err != nil {
+			self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
 			return nil, nil, err
 		}
 		ignoredCount := 0
@@ -619,19 +757,8 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 						delete(state, stateKey)
 					}
 				}
+				logins.remove(change.TokenPath)
 				forget(change.TokenPath)
-				continue
-			}
-			if change.Elided {
-				// a file's, as a drop takes no directory: its drop's stub, where its content would have exported
-				if changeIgnored || len(pathNames) == 0 || bytes.Equal(pathNames[0], []byte(evsExportSkippedDirectory)) {
-					continue
-				}
-				line, err := self.exportFormat2Elided(ctx, writer, scan, statement, change, pathNames, state)
-				if err != nil {
-					return nil, nil, err
-				}
-				noteLines = append(noteLines, line)
 				continue
 			}
 			entry := &protocol.EvsEntryVersion{}
@@ -668,14 +795,37 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 				continue
 			}
 			if changeIgnored {
+				if scan != nil {
+					// evs holds the version all the same, so a drop of its path lists it
+					scan.pass(statement, change, entry)
+				}
 				continue
 			}
 			if len(pathNames) == 0 || bytes.Equal(pathNames[0], []byte(evsExportSkippedDirectory)) {
 				continue
 			}
+			if err := self.admitContent(ctx, evsContentRead, string(bytes.Join(pathNames, []byte("/")))); err != nil {
+				return nil, nil, err
+			}
+			withheld, err := logins.take(change, pathNames, entry, fieldsKey)
+			if err != nil {
+				self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
+				return nil, nil, err
+			}
+			if withheld {
+				// a login that took a mail file's path leaves none of it there
+				delete(state, evsExportKey(pathNames))
+				if scan != nil {
+					scan.pass(statement, change, entry)
+				}
+				continue
+			}
 			// Keep archive names and bytes out of historical trees too, even after expiry.
 			if err := self.checkThreadArchive(ctx, string(bytes.Join(pathNames, []byte("/")))); err != nil {
 				if errors.Is(err, ErrEvsPathAbsent) {
+					if scan != nil {
+						scan.pass(statement, change, entry)
+					}
 					continue
 				}
 				return nil, nil, err
@@ -749,5 +899,12 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 	if err := writer.setRef(gitRef, *tip); err != nil {
 		return nil, nil, err
 	}
-	return &EvsExportedRef{GitRef: gitRef, Tip: *tip, Versions: head.Version, Ignored: ignored}, notes, nil
+	exported := &EvsExportedRef{GitRef: gitRef, Tip: *tip, Versions: head.Version, Ignored: ignored}
+	if scan != nil {
+		exported.UnknownModeCount = scan.unknownModeCount
+	}
+	if logins != nil {
+		exported.LoginsLeftOut, exported.Logins = logins.seen, len(logins.standing)
+	}
+	return exported, notes, nil
 }

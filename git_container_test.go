@@ -21,6 +21,12 @@ import (
 // synthetic byte stream. No guest, credentials, provider or listener.
 func testGitPipe(t *testing.T, dir string, run func(GitFileSystem)) {
 	t.Helper()
+	testGitPipeStores(t, dir, "", func(files *gitPipeFS) { run(files) })
+}
+
+// The same with the container's stores beneath storeRoot, "" for none.
+func testGitPipeStores(t *testing.T, dir string, storeRoot string, run func(files *gitPipeFS)) {
+	t.Helper()
 	worker, closeFiles, err := NewGitOsFileSystem(dir, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -31,9 +37,13 @@ func testGitPipe(t *testing.T, dir string, run func(GitFileSystem)) {
 	done := make(chan error, 1)
 	go func() {
 		defer server.Close()
-		done <- serveGitPipe(worker, server, server)
+		stores := gitContainerStores(storeRoot)
+		if storeRoot == "" {
+			stores = nil
+		}
+		done <- serveGitPipe(worker, stores, server, server)
 	}()
-	pipe := &gitPipeFS{in: client, out: client, ctx: context.Background(), fileCount: DefaultGitSettings().FileCount}
+	pipe := &gitPipeFS{in: client, out: client, ctx: context.Background(), fileCount: DefaultGitSettings().FileCount, storeRoot: storeRoot}
 	run(pipe)
 	if err := pipe.send(&gitPipeFrame{Op: "finish"}); err != nil {
 		t.Fatal(err)

@@ -66,7 +66,9 @@ type ConfigLogSettings struct {
 	// runs, a push's or a delivery's. 8. Non-positive keeps none.
 	StateAtCacheCount int
 	// §16.6's spend check, which each decision a GrantActivate carries must pass at every reader and at api (ACL-M2-07).
-	// Nil refuses every decision, so no GrantActivate takes effect until MCP-M3-03's check is installed here.
+	// The default is NewSpendCheck's on every leg that builds it, so no verifier of ours has to remember it. Nil, as on
+	// the ios_extension leg, refuses every decision and holds no verdict on it: the grant waits for the next base, whose
+	// tail_verdicts say what it came to, as a new device takes them (applyEntry).
 	AclSpendCheck AclSpendCheck
 	// What judges a bridge route's or map's sealed body where its entry lands, and checks a base's bridge ledger
 	// (bridge_ledger.go, DESIGN-DETAILS 12.2.3). Nil at every keyless verifier, which judges no body and checks no
@@ -78,11 +80,6 @@ type ConfigLogSettings struct {
 	// Maximum lifetime of a new ordinary Delegation from its entry time (§7.8). All readers of a log use the same
 	// value. A non-positive value uses the default of 90 days.
 	DelegationMaxLifetime time.Duration
-	// The client-checked prefix write rules' settings, whose Enabled says whether the log takes a RepoPrefixRules
-	// (acl_statement.go): off at launch, where the log refuses each at its position as a type whose rule this release
-	// does not carry (QD-1032). Every verifier of one network's log, api's included, must hold the same switch. Nil is
-	// DefaultAclPrefixSettings.
-	AclPrefix *AclPrefixSettings
 	// The network's signing keys by hash (signing_keys.go; §6.9's keys row; D-TEAM-44), which rows name by
 	// bridge.SigningKeyHash alone: IdentityKey and DelegationKey read a row's hash, then this store, and the log
 	// keeps here each key its Genesis, SidecarAdmits and Delegations carry. Nil gives the log a memory-only store of
@@ -103,7 +100,7 @@ func DefaultConfigLogSettings() *ConfigLogSettings {
 		StateAtCacheCount:         8,
 		Recovery:                  DefaultConfigRecoverySettings(),
 		DelegationMaxLifetime:     90 * 24 * time.Hour,
-		AclPrefix:                 DefaultAclPrefixSettings(),
+		AclSpendCheck:             defaultAclSpendCheck(),
 	}
 }
 
@@ -236,11 +233,22 @@ type ConfigState struct {
 	// writer's next head signs again once its signer no longer stands, whichever base carried it (WithBridgeBlock;
 	// QD-1205).
 	bridgeBlockRecordSha256 []byte
-	proposals               map[[sha256.Size]byte]*configProposal
+	// SHA-256 over the policy files of the base's config head (ConfigHead.policySha256), and over the bridge's that an
+	// admin alone changes (bridgeAdminSha256), whether readers hold its block or not; both nil where no head was opened.
+	// What the next base's head is compared with where its signer may change neither (config_base_changes.go).
+	headPolicySha256      []byte
+	headBridgeAdminSha256 []byte
+	proposals             map[[sha256.Size]byte]*configProposal
 	// the IndexerSet designations that hold, by subject and scope
 	indexers map[configIndexerKey]*bridge.IndexerRow
 	// each enclave tag's claim by its first admission, by tag id (DESIGN-COMPUTE §11.4; config_enclave.go)
 	tagClaims map[Id]*bridge.TagClaimRow
+	// what each of the network's own roles lets its people manage, by role id (config_rights.go)
+	roleRights map[Id]*bridge.RoleRightsRow
+	// which roles a RoleLeave may take people out of (config_role_follow.go)
+	roleFollows map[ConfigFollowRole]*bridge.RoleFollowRow
+	// each store given over to the hosted store, by its Genesis, for the network's life (config_hosted_merge.go)
+	hostedMerges map[[sha256.Size]byte]*bridge.HostedMergeRow
 	// §17.8's bridge statements that took effect since the newest base's folded_through, nil for none
 	// (bridge_statement.go). Rows carry none of them, so a base empties it and its tail re-applies.
 	bridge *BridgeLog
@@ -258,6 +266,13 @@ type ConfigState struct {
 	// the log's kept states, which StateAt reads; nil for a state no log made
 	history *configStateHistory
 
+	// set on the state a held log answers (config_held.go): the log's own state at n, which what was signed there is
+	// judged by, while this one holds nobody that the log removed since
+	judged *ConfigState
+	// the newest entry past n that removed somebody from this state (configRemovedThrough), and on the state of a walk past
+	// a hold the entry it read; 0 on every other
+	removedThrough uint64
+
 	aclOnce  sync.Once
 	acl      *AclState
 	aclError error
@@ -273,6 +288,10 @@ type ConfigState struct {
 	// the keys rows name by hash (ConfigLogSettings.SigningKeys), shared by every state of the log; nil for none,
 	// where every look-up fails closed
 	signingKeys *SigningKeyStore
+
+	// Set in a replay of a head's records alone, which hold neither the settings nor the policy at their positions
+	// (config_unrecorded.go). Nil for every other state.
+	unrecorded *configUnrecorded
 }
 
 // The network the log is of.
@@ -618,12 +637,61 @@ func configRowMember(row *bridge.SidecarRow) (Id, bool) {
 	return memberId, err == nil
 }
 
+// Whom an active Suspend stops at a sidecar's row: the sidecar itself, and the person whose untagged device it is. The
+// one rule for it: the config judges signatures by it (suspendedSidecar) and the acl every access (newSidecarState). A
+// tagged sidecar is stopped by a Suspend of its own alone, whoever owns or sponsors it.
+func configRowSuspended(sidecarId Id, row *bridge.SidecarRow, suspends func(subjectId Id) bool) (itself bool, person bool) {
+	memberId, untagged := configRowMember(row)
+	return suspends(sidecarId), untagged && suspends(memberId)
+}
+
+// The member this device is of, as the newest verified state admits it: false for a tagged sidecar, one that is revoked
+// or not admitted yet, and where no state reads.
+func (self *Sidecar) OwnMemberId() (Id, bool) {
+	identity := self.Identity()
+	state, err := self.configState()
+	if identity == nil || err != nil {
+		return Id{}, false
+	}
+	return state.deviceMember(identity.SidecarId)
+}
+
+// The person whose device sidecarId is, false for one that the log doesn't hold or that was removed.
+func (self *ConfigState) deviceMember(sidecarId Id) (Id, bool) {
+	row := self.SidecarRow(sidecarId)
+	if row.GetRevokedAt() != 0 {
+		return Id{}, false
+	}
+	return configRowMember(row)
+}
+
+// The session of the sign-in that this device works by, which the person's own list of sessions names: false for a token
+// that names none.
+func (self *Sidecar) OwnSessionId() (Id, bool) {
+	if self.sidecarApi == nil {
+		return Id{}, false
+	}
+	sessionId, err := ParseId(parseSidecarJwt(self.sidecarApi.currentByJwt()).stringClaim("session_id"))
+	if err != nil || sessionId == (Id{}) {
+		return Id{}, false
+	}
+	return sessionId, true
+}
+
 // Whether the row is a member device: untagged, not ephemeral and no paired admission (§7.9's leaves row). A paired
 // device (capability bit 5) is admitted for reach alone (D-TEAM-41, D-TEAM-42), so it is no member device at any reader:
 // no signer, leaf, live_since, consent, approval, directory writer or remote search requester.
 func configRowMemberDevice(row *bridge.SidecarRow) bool {
 	_, untagged := configRowMember(row)
 	return untagged && !row.GetEphemeral() && !configRowPaired(row)
+}
+
+// Whether the removal of the row's device as lost or as used by somebody else signs its app out of URnetwork too (owner
+// decision 1592): a person's device, which lives on their own sign-in. A server's, a quick burner's and one that an auth
+// key let in live on none.
+func configRowSignsOut(row *bridge.SidecarRow) bool {
+	_, untagged := configRowMember(row)
+	return untagged && !row.GetEphemeral() && len(row.GetDelegationId()) == 0
 }
 
 // Whether the row carries the read_only capability (D-TEAM-24).
@@ -678,9 +746,10 @@ func (self *ConfigState) otherMemberDevices(sidecarId Id, timeMs int64) []Id {
 	return devices
 }
 
-// Whether the sidecar writes config heads: an AdminSet member's member device that is not read_only and no agents'
-// enclave (configRowSigner, DESIGN-COMPUTE §16.6), standing (§7.9's Repo paragraph, §8.8). Before base 1 the genesis
-// owner's device alone, which signs base 1 (§7.9's bootstrap).
+// Whether the sidecar writes config heads: a member device, not read_only and no agents' enclave (configRowSigner,
+// DESIGN-COMPUTE §16.6), standing (§7.9's Repo paragraph, §8.8), of an AdminSet member or of one whom an own role gives
+// policy. A base changes only what its signer may change (config_base_changes.go). Before base 1 the genesis owner's
+// device alone, which signs base 1 (§7.9's bootstrap).
 func (self *ConfigState) IsConfigWriter(sidecarId Id) bool {
 	if self.base == nil {
 		return self.genesis != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes())
@@ -690,7 +759,7 @@ func (self *ConfigState) IsConfigWriter(sidecarId Id) bool {
 		return false
 	}
 	memberId, _ := configRowMember(row)
-	return configRoleInAdminSet(self.members[memberId].GetRole())
+	return configRoleInAdminSet(self.members[memberId].GetRole()) || self.GivenRights(memberId).Has(MemberRightPolicy)
 }
 
 // Whether §7.9's compromise cascade, or a leaked bundle's DelegationRevoke, parks the sidecar now, as its row's
@@ -773,16 +842,39 @@ func (self *ConfigState) ReposGrantedToAtoms(atoms []Id, at time.Time) []Id {
 	return acl.ReposGrantedToAtoms(atoms, at)
 }
 
-// Whether an active Suspend names the subject (§8.8), as the acl part folds them.
+// Whether an active Suspend stops the subject (§8.8), as the acl part folds them: one that names it, or for a person's
+// untagged device one that names the person.
 func (self *ConfigState) Suspended(subjectId Id) bool {
 	acl, err := self.Acl()
 	return err == nil && acl.Suspended(subjectId)
+}
+
+// Whether an active Suspend names the subject itself, which the log's checks ask (AclState.suspendNames).
+func (self *ConfigState) suspendNames(subjectId Id) bool {
+	acl, err := self.Acl()
+	return err == nil && acl.suspendNames(subjectId)
 }
 
 // The state's rows in ProjectionRows' form, each list in id order and acl deterministically encoded, so two states
 // that hold the same rows give the same bytes. Rows that compile a config head are TEAM-M2-08's
 // CompileProjectionRows; these are what this state holds.
 func (self *ConfigState) Rows() *bridge.ProjectionRows {
+	rows := self.logRows()
+	if self.aclRows != nil {
+		aclBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(self.aclRows)
+		if err == nil {
+			rows.Acl = aclBytes
+		}
+	}
+	rows.Settings = proto.Clone(self.Settings()).(*bridge.ProjectionSettings)
+	for _, scope := range self.teamScopes {
+		rows.TeamScopes = append(rows.TeamScopes, proto.Clone(scope).(*bridge.TeamScopeRow))
+	}
+	return rows
+}
+
+// The rows that the log alone gives (configLogPart), as Rows has them.
+func (self *ConfigState) logRows() *bridge.ProjectionRows {
 	rows := &bridge.ProjectionRows{}
 	for _, memberId := range self.MemberIds() {
 		rows.Members = append(rows.Members, proto.Clone(self.members[memberId]).(*bridge.MemberRow))
@@ -806,22 +898,15 @@ func (self *ConfigState) Rows() *bridge.ProjectionRows {
 	for _, keyId := range keyIds {
 		rows.RegisteredKeys = append(rows.RegisteredKeys, proto.Clone(self.keys[keyId]).(*bridge.KeyRow))
 	}
-	if self.aclRows != nil {
-		aclBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(self.aclRows)
-		if err == nil {
-			rows.Acl = aclBytes
-		}
-	}
-	rows.Settings = proto.Clone(self.Settings()).(*bridge.ProjectionSettings)
-	for _, scope := range self.teamScopes {
-		rows.TeamScopes = append(rows.TeamScopes, proto.Clone(scope).(*bridge.TeamScopeRow))
-	}
 	rows.Proposals = self.openProposalRows()
 	rows.Ring = self.ringRows()
 	for _, key := range self.indexerKeys() {
 		rows.Indexers = append(rows.Indexers, proto.Clone(self.indexers[key]).(*bridge.IndexerRow))
 	}
 	rows.TagClaims = self.tagClaimRows()
+	rows.RoleRights = self.roleRightsRows()
+	rows.RoleFollows = self.roleFollowRows()
+	rows.HostedMerges = self.hostedMergeRows()
 	return rows
 }
 
@@ -967,6 +1052,8 @@ type configStateBuilder struct {
 	proposalsOwned   bool
 	indexersOwned    bool
 	tagClaimsOwned   bool
+	roleRightsOwned  bool
+	roleFollowsOwned bool
 	// rows this builder already copied, so a second write changes the copy
 	membersCopied     configCopiedRows[Id]
 	sidecarsCopied    configCopiedRows[Id]
@@ -1002,6 +1089,9 @@ func configCopyState(state *ConfigState) *ConfigState {
 		proposals:           state.proposals,
 		indexers:            state.indexers,
 		tagClaims:           state.tagClaims,
+		roleRights:          state.roleRights,
+		roleFollows:         state.roleFollows,
+		hostedMerges:        state.hostedMerges,
 		bridge:              state.bridge,
 		ring:                state.ring,
 		chains:              state.chains,
@@ -1009,10 +1099,15 @@ func configCopyState(state *ConfigState) *ConfigState {
 		basePins:            state.basePins,
 		history:             state.history,
 		signingKeys:         state.signingKeys,
+		judged:              state.judged,
+		removedThrough:      state.removedThrough,
+		unrecorded:          state.unrecorded,
 
 		headSettingsRecordSha256:        state.headSettingsRecordSha256,
 		headVersioningRulesRecordSha256: state.headVersioningRulesRecordSha256,
 		bridgeBlockRecordSha256:         state.bridgeBlockRecordSha256,
+		headPolicySha256:                state.headPolicySha256,
+		headBridgeAdminSha256:           state.headBridgeAdminSha256,
 	}
 }
 
@@ -1031,6 +1126,8 @@ func (self *configStateBuilder) snapshot() *ConfigState {
 	self.membersOwned, self.sidecarsOwned, self.delegationsOwned, self.keysOwned, self.proposalsOwned = false, false, false, false, false
 	self.indexersOwned = false
 	self.tagClaimsOwned = false
+	self.roleRightsOwned = false
+	self.roleFollowsOwned = false
 	self.membersCopied.reset()
 	self.sidecarsCopied.reset()
 	self.delegationsCopied.reset()
@@ -1180,6 +1277,15 @@ func (self *configStateBuilder) putTagClaim(row *bridge.TagClaimRow) {
 	self.state.tagClaims[Id(row.GetTagId())] = row
 }
 
+// Sets an own role's rights, whole. The row is new or a copy, since earlier states hold the one before.
+func (self *configStateBuilder) putRoleRights(row *bridge.RoleRightsRow) {
+	if !self.roleRightsOwned {
+		self.state.roleRights = configCloneMap(self.state.roleRights)
+		self.roleRightsOwned = true
+	}
+	self.state.roleRights[Id(row.GetRoleId())] = row
+}
+
 // A proposal, open or closed, or nil.
 func (self *configStateBuilder) proposal(proposalId [sha256.Size]byte) *configProposal {
 	return self.state.proposals[proposalId]
@@ -1205,6 +1311,34 @@ func (self *configStateBuilder) closeProposal(proposalId [sha256.Size]byte, n ui
 	self.putProposal(&closed)
 }
 
+// Drops the proposals that dropped names.
+func (self *configStateBuilder) dropProposals(dropped func(proposal *configProposal) bool) {
+	for proposalId, proposal := range self.state.proposals {
+		if !dropped(proposal) {
+			continue
+		}
+		if !self.proposalsOwned {
+			self.state.proposals = configCloneMap(self.state.proposals)
+			self.proposalsOwned = true
+		}
+		delete(self.state.proposals, proposalId)
+	}
+}
+
+// Drops the Delegations that dropped names.
+func (self *configStateBuilder) dropDelegations(dropped func(row *bridge.DelegationRow) bool) {
+	for key, row := range self.state.delegations {
+		if !dropped(row) {
+			continue
+		}
+		if !self.delegationsOwned {
+			self.state.delegations = configCloneMap(self.state.delegations)
+			self.delegationsOwned = true
+		}
+		delete(self.state.delegations, key)
+	}
+}
+
 // Sets the AclRows, which ACL's statement rules write (configAclRules).
 func (self *configStateBuilder) setAclRows(rows *protocol.AclRows) {
 	self.state.aclRows = rows
@@ -1220,6 +1354,15 @@ func (self *configStateBuilder) addRing(n uint64, statementId [sha256.Size]byte)
 		dropCount += 1
 	}
 	self.state.ring = ring[dropCount:]
+}
+
+// Lets this builder write into the maps from made, which nothing reads any more but the state it began with. Copying
+// them for every entry would cost a long log the square of its length.
+func (self *configStateBuilder) takeMaps(from *configStateBuilder) {
+	self.membersOwned, self.sidecarsOwned, self.delegationsOwned, self.keysOwned = from.membersOwned, from.sidecarsOwned, from.delegationsOwned, from.keysOwned
+	self.proposalsOwned, self.indexersOwned, self.tagClaimsOwned = from.proposalsOwned, from.indexersOwned, from.tagClaimsOwned
+	self.roleRightsOwned = from.roleRightsOwned
+	self.roleFollowsOwned = from.roleFollowsOwned
 }
 
 // The built state, which the builder must not change afterward.

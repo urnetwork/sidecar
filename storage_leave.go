@@ -341,7 +341,7 @@ func (follower *SidecarConfigFollower) beginOwnIsland() error {
 	if projection == nil {
 		projection = &ConfigProjection{}
 	}
-	err = follower.trustFirstOwnerGenesis(ctx, source, projection.SignedGenesis, err)
+	err = follower.trustFirstOwnerGenesis(ctx, source, projection, err)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return ErrStorageStoreUnreachable
 	}
@@ -442,6 +442,7 @@ func (self *StorageMigrationEngine) carryMerges(leftSha256 []byte, island Storag
 // Whether migration, a merge, still has repos for the log of leftSha256, which island takes the place of.
 func storageMergeLeftBehind(migration *SidecarMigration, leftSha256 []byte, island StorageStoreRef) bool {
 	return !migration.Whole && len(migration.Destinations) == 1 && bytes.Equal(migration.Destinations[0].GenesisSha256, leftSha256) &&
+		!migration.Destinations[0].Equal(island) &&
 		storageMigrateCheckHolders(migration.Source, island) == nil && 0 < len(storageReposLeftBehind(migration))
 }
 

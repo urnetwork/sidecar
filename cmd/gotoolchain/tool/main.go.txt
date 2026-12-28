@@ -1,0 +1,13 @@
+// go-tool: Go's compiler and linker as a program of their own, for wasip1 alone (DESIGN-COMPUTE.md §58.3, CO-193). The
+// web engines and the desktop apps run it as wasm; ur links the same package tool instead (embed.go).
+package main
+
+import (
+	"os"
+
+	"urgotool/tool"
+)
+
+func main() {
+	tool.Main(os.Args[1:])
+}

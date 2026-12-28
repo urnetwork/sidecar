@@ -39,9 +39,9 @@
 // the export's store opens beside it, and its person's 12 words admit it there (storage_restore.go).
 //
 // Incomplete: the devices row's caller, so a network whose holder is lost while another of its devices lives: that
-// device's import is refused (daemonStorageRefusedImportNotBuilt), since its log is the export's and its own store is
-// the lost holder's; with it the wizard's half on the Owner's device, which names the new holder and drives it over
-// evs/store (storage_migrate_remote.go), and the IndexerSet's filing after the recovery, which the existing
+// device's import waits for the lost holder's store, to compare the export with (storage_bring_back.go); with it the
+// wizard's half on the Owner's device, which names the new holder and drives it over evs/store
+// (storage_migrate_remote.go), and the IndexerSet's filing after the recovery, which the existing
 // designation (DesignateStoreIndexer) makes once the lost holder is revoked; and a phone's island restored from its OS
 // backup, which restores no export.
 
@@ -105,6 +105,14 @@ type StorageRecoveryRecord struct {
 	FloorVersion uint64               `json:"floor_version"`
 	FloorChain   []byte               `json:"floor_chain"`
 	Phase        StorageRecoveryPhase `json:"phase"`
+	// The device that restored the store with no other device left (storage_recover_alone.go), nil where others carry
+	// the log.
+	Alone *StorageRecoverAlone `json:"alone,omitempty"`
+	// With Alone: the export held a recovery open by a code of the member's, so the store waits for a new code too. Kept
+	// here, since the restored log closes that recovery on the way.
+	CodeShared bool `json:"code_shared,omitempty"`
+	// When the export was made, which says which one goes on with a restore that stopped. 0 in a record without it.
+	ExportTimeMs int64 `json:"export_time_ms,omitempty"`
 	// The objects the restore's runs wrote, summed over them.
 	WrittenCount int64 `json:"written_count"`
 }
@@ -139,7 +147,8 @@ func readStorageRecovery(ctx context.Context, control storageRecoveryControl, ne
 	if err := json.Unmarshal(body, record); err != nil {
 		return nil, fmt.Errorf("%w: the recovery's record does not parse", ErrStorageDamaged)
 	}
-	if record.NetworkId != networkId || record.RecoveryId == (Id{}) || !validConfigAdoptionPin(record.Floor()) {
+	if record.NetworkId != networkId || record.RecoveryId == (Id{}) || !validConfigAdoptionPin(record.Floor()) ||
+		record.Alone != nil && (record.Alone.SidecarId == (Id{}) || record.Alone.MemberId == (Id{})) {
 		return nil, fmt.Errorf("%w: the recovery's record is not this store's", ErrStorageDamaged)
 	}
 	switch record.Phase {
@@ -168,7 +177,11 @@ type StorageRecoverRestoreArgs struct {
 	Offer *StorageImportOffer
 	// The recovery's id, which names it on every device and is the re-seeds' incident id.
 	RecoveryId Id
-	Origin     SidecarActOrigin
+	// Nil where another device is left, which carries the log past the copy. Set, the person has none: the log goes on
+	// from the export's tip by the code's statement, in a store that serves this device alone until nobody else stands
+	// (storage_recover_alone.go).
+	Alone  *StorageRecoverAlone
+	Origin SidecarActOrigin
 	// A test's barrier, nil in production: an error ends the run there as a kill would.
 	Barrier func(barrier StorageRecoverBarrier, recoveryId Id) error
 }
@@ -191,6 +204,11 @@ func RestoreStorageRecovery(ctx context.Context, args *StorageRecoverRestoreArgs
 	if err != nil || !validConfigAdoptionPin(manifest.GetTip()) {
 		return nil, fmt.Errorf("%w: the export names no id or no log tip", ErrStorageExportInvalid)
 	}
+	if args.Alone != nil {
+		if err := args.Offer.CheckAlone(args.Alone); err != nil {
+			return nil, err
+		}
+	}
 	networkId := reader.NetworkId()
 	barrier := func(at StorageRecoverBarrier) error {
 		if err := ctx.Err(); err != nil {
@@ -204,11 +222,17 @@ func RestoreStorageRecovery(ctx context.Context, args *StorageRecoverRestoreArgs
 	record, err := readStorageRecovery(ctx, args.Backend, networkId)
 	switch {
 	case errors.Is(err, ErrStorageRecoveryAbsent):
+		if args.Alone != nil {
+			if err := checkStorageRecoverEmpty(ctx, args.Backend); err != nil {
+				return nil, err
+			}
+		}
 		tip := manifest.GetTip()
 		record = &StorageRecoveryRecord{
 			RecoveryId: args.RecoveryId, NetworkId: networkId, ExportId: exportId,
 			GenesisSha256: bytes.Clone(manifest.GetGenesisSha256()),
 			FloorVersion:  tip.GetVersion(), FloorChain: bytes.Clone(tip.GetChain()), Phase: StorageRecoveryRestoring,
+			Alone: args.Alone, CodeShared: args.Alone != nil && args.Offer.codeShared(), ExportTimeMs: manifest.GetTimeMs(),
 		}
 		// before the first object, so a kill mid-restore leaves a store that refuses to serve
 		if err := writeStorageRecovery(ctx, args.Backend, record); err != nil {
@@ -220,6 +244,14 @@ func RestoreStorageRecovery(ctx context.Context, args *StorageRecoverRestoreArgs
 	case err != nil:
 		return nil, err
 	case record.RecoveryId != args.RecoveryId || record.ExportId != exportId:
+		return nil, ErrStorageRecoveryOther
+	case record.Phase == StorageRecoveryRestoring && record.Alone.sameWords(args.Alone) && !record.Alone.equal(args.Alone):
+		// the person signed in anew since it stopped, which makes this another device, and the store is to be this one's
+		record.Alone = args.Alone
+		if err := writeStorageRecovery(ctx, args.Backend, record); err != nil {
+			return nil, err
+		}
+	case !record.Alone.equal(args.Alone):
 		return nil, ErrStorageRecoveryOther
 	}
 	if record.Phase == StorageRecoveryRestored {
@@ -275,6 +307,10 @@ func ResumeStorageRecovery(ctx context.Context, host StorageRecoverHost, network
 	}
 	if record.Phase != StorageRecoveryRestored {
 		return nil, ErrStorageRecoveryUnfinished
+	}
+	if record.Alone != nil {
+		// no device carries this log: the service locks the store down instead (storage_recover_alone.go)
+		return nil, ErrStorageRecoveryAbsent
 	}
 	sequencer := host.ConfigSequencer()
 	// the restore wrote the log's objects under a sequencer that may have read the store empty
@@ -473,9 +509,14 @@ type StorageRecoverDeviceRepo struct {
 	Err error
 }
 
-// Whether the repo was placed and re-seeded whole.
+// Whether the repo was placed and re-seeded whole, nothing of it lost.
 func (self *StorageRecoverDeviceRepo) Whole() bool {
 	return self.Err == nil && self.Reseeded != nil && self.Reseeded.Whole()
+}
+
+// Whether the repo was placed and everything this device holds of it went, whatever of it evs reports lost.
+func (self *StorageRecoverDeviceRepo) Returned() bool {
+	return self.Err == nil && self.Reseeded != nil && self.Reseeded.Returned()
 }
 
 // What a device's part did.

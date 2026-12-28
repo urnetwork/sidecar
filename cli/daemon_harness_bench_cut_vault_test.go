@@ -1,7 +1,7 @@
 //go:build sidecar_e2e && sidecar_testhooks && !ios_extension && !sidecar_http && (darwin || linux)
 
 // An independent device reads bounded Harness evidence from the native signed vault over the in-process test network.
-package main
+package cli
 
 import (
 	"bytes"
@@ -80,17 +80,7 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 		}
 	}()
 	writerId, readerId := writer.Identity().SidecarId, reader.Identity().SidecarId
-	memberId := world.networks[0].Owner().MemberId
-	keys, err := urDaemonGkmClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	vaultId, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &memberId,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	vaultId := world.awaitVault(engines, writer, reader)
 	writerConfig, readerConfig := writer.ConfigFollower().Client(), reader.ConfigFollower().Client()
 	if _, err := readerConfig.WaitFor(world.ctx, writerConfig.Pin().GetVersion()); err != nil {
 		t.Fatal(err)
@@ -285,12 +275,10 @@ func newDaemonHarnessBenchWorld(t *testing.T, appVersion string) (*testUrFollowW
 	network := world.networks[0]
 	networkId := network.NetworkId()
 	testUrHostedTier(world, networkId)
-	engineSettings := testUrHostedEnginesSettings()
-	engineSettings.EvsInstanceFormat = sidecar.EvsRepoFormat2
-	engines := enginenet.NewEngines(t, world.net, engineSettings)
+	engines := enginenet.NewEngines(t, world.net, testUrHostedEnginesSettings())
 	engines.OpenNetwork(networkId)
 	id := networkId.String()
-	if err := world.net.Fakes().Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  gkm: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q]}\n", id, id, id)); err != nil {
+	if err := world.net.Fakes().Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  gkm: {enabled: true, networks: [%q]}\n", id, id)); err != nil {
 		t.Fatal(err)
 	}
 	instance, err := world.net.StartInstance("bench-cut-reader", &sidecartest.TestInstanceArgs{

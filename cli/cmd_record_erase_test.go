@@ -2,7 +2,7 @@
 // --dry-run asks nothing and erases nothing, a run with no terminal erases nothing, and only the erase method is a
 // Confirm one.
 
-package main
+package cli
 
 import (
 	"context"
@@ -19,6 +19,8 @@ type testUrRecordEraseTarget struct {
 	plans     []*urRecordEraseParams
 	erasures  []*urRecordEraseParams
 	confirmed []bool
+	// what each erasure says is left
+	pendingCount int
 }
 
 func (self *testUrRecordEraseTarget) recordErasePlan(ctx context.Context, params *urRecordEraseParams, pid int) (*urRecordEraseReply, error) {
@@ -42,7 +44,7 @@ func (self *testUrRecordEraseTarget) recordErase(ctx context.Context, params *ur
 	self.erasures = append(self.erasures, params)
 	self.confirmed = append(self.confirmed, confirmed)
 	erasureId := sidecar.NewId()
-	return &urRecordEraseReply{LogId: sidecar.NewId(), ErasureId: &erasureId, Erased: params.Entries, KeyCount: len(params.Entries)}, nil
+	return &urRecordEraseReply{LogId: sidecar.NewId(), ErasureId: &erasureId, Erased: params.Entries, KeyCount: len(params.Entries), PendingCount: self.pendingCount}, nil
 }
 
 func TestRecordEraseAsksOnTheTerminal(t *testing.T) {

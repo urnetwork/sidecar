@@ -29,6 +29,7 @@ import (
 	"github.com/urnetwork/connect"
 	connectprotocol "github.com/urnetwork/connect/protocol"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -460,6 +461,7 @@ type testPageOverlayNetwork struct {
 	links     []*bridge.BridgeRuleEntry
 	dedicated []*bridge.BridgeRuleEntry
 	targets   []Id
+	names     map[string]uint32
 	err       error
 	changed   []func()
 }
@@ -497,7 +499,7 @@ func (self *testPageOverlayNetwork) Compile(ctx context.Context, sidecarId Id) (
 	if err != nil {
 		return nil, err
 	}
-	return &BridgeCompiled{State: &bridge.BridgeState{Rules: rules}, LinkTargets: slices.Clone(self.targets)}, nil
+	return &BridgeCompiled{State: &bridge.BridgeState{Rules: rules, Names: self.names}, LinkTargets: slices.Clone(self.targets)}, nil
 }
 
 func (self *testPageOverlayNetwork) Binding(ctx context.Context, sidecarId Id, clientId Id) ([]byte, error) {
@@ -1013,7 +1015,6 @@ func TestPageHeadCheckReplies(t *testing.T) {
 	sources := &pageWitnessSources{
 		auth:      func() HeadCheckAuthSource { return stands },
 		gens:      func() HeadCheckGenSource { return source },
-		groups:    func() HeadCheckGroupSource { return source },
 		refs:      func() HeadCheckRefSource { return source },
 		state:     func() *ConfigState { return nil },
 		peer:      source.HeadCheckPeer,
@@ -1104,7 +1105,6 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 	sources := &pageWitnessSources{
 		auth:      func() HeadCheckAuthSource { return nil },
 		gens:      func() HeadCheckGenSource { return nil },
-		groups:    func() HeadCheckGroupSource { return nil },
 		refs:      func() HeadCheckRefSource { return nil },
 		state:     func() *ConfigState { return nil },
 		peer:      func(sidecarId Id) HeadCheckPeer { return HeadCheckPeer{} },
@@ -1123,7 +1123,7 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 		t.Errorf("after a fork: %v", err)
 	}
 	// with none standing every source answers nothing
-	if sources.Pin() != nil || sources.Vetoes() != nil || sources.GenHeads(NewId()) != nil || sources.GroupHeads(NewId()) != nil || sources.RefHeads(NewId()) != nil {
+	if sources.Pin() != nil || sources.Vetoes() != nil || sources.GenHeads(NewId()) != nil || sources.RefHeads(NewId()) != nil {
 		t.Error("a page with no replica answered a pin")
 	}
 	if own, peers := sources.VetoOrigins(); own != nil || peers != nil {
@@ -1167,7 +1167,6 @@ func TestPageWitnessReadsTakeNoReplicaLock(t *testing.T) {
 		sources.Pin()
 		sources.Vetoes()
 		sources.GenHeads(NewId())
-		sources.GroupHeads(NewId())
 		sources.RefHeads(NewId())
 		sources.HeadCheckPeer(NewId())
 		sources.groupRepo(NewId())
@@ -1244,5 +1243,42 @@ func TestPageWitnessReadsTheState(t *testing.T) {
 	// a repo nobody else reads is this member's own
 	if pageWitnessShared(state, net.owner.sidecarId, NewId(), true) {
 		t.Error("a repo no one reads is shared")
+	}
+}
+
+// Which device a wake is asked for: this member's own standing ones, and never this device, another member's, a revoked
+// one, one the state doesn't hold, or an indexer, which is an always-on daemon.
+func TestPageWitnessNamesAPhoneThatMaySleep(t *testing.T) {
+	net := newTestConfigNet(t)
+	phone := net.device("phone", net.ownerMemberId)
+	net.admitDevice(net.owner, phone, 0)
+	daemon := net.device("always-on daemon", net.ownerMemberId)
+	net.admitDevice(net.owner, daemon, 0)
+	otherDevice := net.admitMemberDevice("another")
+	revoked := net.device("revoked device", net.ownerMemberId)
+	net.admitDevice(net.owner, revoked, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(revoked, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	if !pageWitnessMaySleep(net.log.State(), net.owner.sidecarId, daemon.sidecarId) {
+		t.Error("a device that is no indexer yet is left asleep")
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(daemon, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false))
+	state := net.log.State()
+	for _, c := range []struct {
+		name      string
+		state     *ConfigState
+		sidecarId Id
+		want      bool
+	}{
+		{name: "the member's phone", state: state, sidecarId: phone.sidecarId, want: true},
+		{name: "this device", state: state, sidecarId: net.owner.sidecarId},
+		{name: "the indexer", state: state, sidecarId: daemon.sidecarId},
+		{name: "another member's device", state: state, sidecarId: otherDevice.sidecarId},
+		{name: "a revoked device", state: state, sidecarId: revoked.sidecarId},
+		{name: "a device never admitted", state: state, sidecarId: NewId()},
+		{name: "no state", state: nil, sidecarId: phone.sidecarId},
+	} {
+		if got := pageWitnessMaySleep(c.state, net.owner.sidecarId, c.sidecarId); got != c.want {
+			t.Errorf("%s: a wake asked for %v", c.name, got)
+		}
 	}
 }

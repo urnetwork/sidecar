@@ -1,8 +1,7 @@
 //go:build !sidecar_http
 
-// The flows' world: the member checks' world with a fake clock, the fake gkm every device's api shares, and for each
-// device a GkmGroupClient over its own keychain, holding generation 1 and, for a leaf, epoch 1, as a join leaves a
-// device.
+// The flows' world: the repo world with a fake clock, the fake gkm every device's api shares, and for each device a
+// GkmGroupClient over its own keychain, holding generation 1 as its first delivery leaves a device.
 
 package sidecar_test
 
@@ -46,6 +45,15 @@ type gkmFlowDevice struct {
 	// whether a restart hands the client the log's tip as a joining device's follower does before it stands,
 	// unconfirmed, the world's repo its config repo (QD-817), rather than as a verified state
 	unconfirmed bool
+	// the fork its log stopped at, nil while it follows
+	authFork error
+	// A_0 of the log it enrolled in, nil where none is recorded, and the error reading it answers
+	enrolledLog    []byte
+	enrolledLogErr error
+	// its own identity key, the signer's where nil
+	identityPublicKey []byte
+	// what it verified of the logs it followed before, nil for nothing
+	sourceAuth func(genesisSha256 []byte) sidecar.GkmAuthView
 	// checks of gkm's copy of the ReaderKey its client asked for
 	readerKeyCheckCount int
 	// what its client asks its log with for a key made at a later entry, from its next restart: nil waits for none
@@ -53,7 +61,7 @@ type gkmFlowDevice struct {
 }
 
 type gkmFlowWorld struct {
-	*gkmCommitWorld
+	*gkmRepoWorld
 	ctx   context.Context
 	clock *sidecartest.FakeClock
 	store *gkmFakeStore
@@ -64,50 +72,22 @@ type gkmFlowWorld struct {
 	jitter time.Duration
 	// what every client runs under from its next restart, nil for the defaults
 	settings *sidecar.GkmSettings
-	// epoch 1's header, encoded
-	headerBytes []byte
 }
 
-// A world with the commit world's devices admitted and granted at the log's first position, and no group yet: what
-// KF1 starts from.
+// A world with the repo world's devices admitted and granted at the log's first position, and no group: what KF1 starts
+// from.
 func newGkmBareFlowWorld(t *testing.T, kind protocol.RepoKind) *gkmFlowWorld {
-	commitWorld := &gkmCommitWorld{gkmWorld: newGkmWorld(t, kind)}
-	commitWorld.a = commitWorld.admit("a")
-	commitWorld.b = commitWorld.admit("b")
-	commitWorld.c = commitWorld.admit("c")
-	commitWorld.p = commitWorld.admit("p")
-	commitWorld.p.row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
-	commitWorld.x = commitWorld.admit("x")
-	commitWorld.grant(true, commitWorld.a, commitWorld.b)
-	commitWorld.grant(false, commitWorld.c, commitWorld.p, commitWorld.x)
-	commitWorld.first = commitWorld.state()
-	world := &gkmFlowWorld{
-		gkmCommitWorld: commitWorld,
-		ctx:            context.Background(),
-		clock:          sidecartest.NewFakeClock(commitWorld.now),
-		flows:          map[*gkmWorldDevice]*gkmFlowDevice{},
-		recoveryKeys:   map[sidecar.Id]*sidecar.GkmRecoveryKey{},
-	}
-	world.store = newGkmFakeStore(t, world.clock)
+	world := newGkmFlowWorldOver(t, newGkmBareRepoWorld(t, kind))
 	for _, device := range world.devices {
 		world.flow(device)
 	}
 	return world
 }
 
-// The commit world at epoch 1 and generation 1, as gkm holds it and as every device holds it.
+// The repo world at generation 1, as gkm holds it.
 func newGkmFlowWorld(t *testing.T, kind protocol.RepoKind) *gkmFlowWorld {
-	commitWorld := newGkmCommitWorld(t, kind)
-	world := &gkmFlowWorld{
-		gkmCommitWorld: commitWorld,
-		ctx:            context.Background(),
-		clock:          sidecartest.NewFakeClock(commitWorld.now),
-		flows:          map[*gkmWorldDevice]*gkmFlowDevice{},
-		recoveryKeys:   map[sidecar.Id]*sidecar.GkmRecoveryKey{},
-	}
-	world.store = newGkmFakeStore(t, world.clock)
-	world.headerBytes = gkmWorldHeader(t, 1, world.first.Pin())
-	// gkm's side of the group: its owner, its form, gen/1, and epochs 0 and 1
+	world := newGkmFlowWorldOver(t, newGkmRepoWorld(t, kind))
+	// gkm's side of the group: its owner, its form and gen/1
 	world.store.groupOwnerRepoIds[world.groupId] = world.repoId
 	formBody, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.GroupForm{RepoId: world.repoId.Bytes(), GroupId: world.groupId.Bytes(), Generation: 1})
 	if err != nil {
@@ -119,13 +99,22 @@ func newGkmFlowWorld(t *testing.T, kind protocol.RepoKind) *gkmFlowWorld {
 	}
 	world.store.repoForms[world.repoId] = []*bridge.Signed{form}
 	world.store.groupGenerations[world.groupId] = []*bridge.Signed{world.gen1.signed}
-	world.store.groupEpochs[world.groupId] = []*protocol.GkmEpochObject{
-		{Header: world.header, Uploader: world.a.id.Bytes(), GroupInfoGeneration: 1},
-		{Header: world.header, Uploader: world.a.id.Bytes(), GroupInfoGeneration: 1},
-	}
 	for _, device := range world.devices {
 		world.flow(device)
 	}
+	return world
+}
+
+// A flow world over repoWorld with an empty gkm and no device's flows made.
+func newGkmFlowWorldOver(t *testing.T, repoWorld *gkmRepoWorld) *gkmFlowWorld {
+	world := &gkmFlowWorld{
+		gkmRepoWorld: repoWorld,
+		ctx:          context.Background(),
+		clock:        sidecartest.NewFakeClock(repoWorld.now),
+		flows:        map[*gkmWorldDevice]*gkmFlowDevice{},
+		recoveryKeys: map[sidecar.Id]*sidecar.GkmRecoveryKey{},
+	}
+	world.store = newGkmFakeStore(t, world.clock)
 	return world
 }
 
@@ -149,6 +138,10 @@ func (self *gkmFlowDevice) publishReaderKey() {
 func (self *gkmFlowDevice) restart() {
 	self.world.t.Helper()
 	world := self.world
+	identityPublicKey := self.identityPublicKey
+	if identityPublicKey == nil {
+		identityPublicKey = self.signer.PublicKey()
+	}
 	args := &sidecar.GkmGroupClientArgs{
 		SidecarId: self.id,
 		Api:       self.api,
@@ -181,15 +174,22 @@ func (self *gkmFlowDevice) restart() {
 			}
 			return self.sealAllowed(groupId)
 		},
-		ReportFork: func(fork sidecar.HeadFork) { self.forks = append(self.forks, fork) },
-		AwaitPin:   self.awaitPin,
-		HoldsState: func() bool { return !self.stateless },
-		Jitter:     func(max time.Duration) time.Duration { return min(world.jitter, max) },
-		Settings:   world.settings,
-		Clock:      world.clock,
-	}
-	if len(self.row.GetTagIds()) == 0 && self.mls != nil {
-		args.Mls = self.mls
+		ReportFork:  func(fork sidecar.HeadFork) { self.forks = append(self.forks, fork) },
+		AuthFork:    func() error { return self.authFork },
+		AwaitPin:    self.awaitPin,
+		HoldsState:  func() bool { return !self.stateless },
+		EnrolledLog: func() ([]byte, error) { return self.enrolledLog, self.enrolledLogErr },
+		SourceAuth: func(genesisSha256 []byte) sidecar.GkmAuthView {
+			if self.sourceAuth == nil {
+				return nil
+			}
+			return self.sourceAuth(genesisSha256)
+		},
+		Jitter:   func(max time.Duration) time.Duration { return min(world.jitter, max) },
+		Settings: world.settings,
+		Clock:    world.clock,
+
+		IdentityPublicKey: identityPublicKey,
 	}
 	if self.groupApi != nil {
 		args.Api = self.groupApi
@@ -208,8 +208,7 @@ func (self *gkmFlowDevice) restart() {
 	}
 }
 
-// A device's flows, made at first use: its api, keychain, ReaderKey and client, holding generation 1 if it reads
-// the repo and epoch 1 if it is a leaf.
+// A device's flows, made at first use: its api, keychain, ReaderKey and client, which holds no generation.
 func (self *gkmFlowWorld) flow(device *gkmWorldDevice) *gkmFlowDevice {
 	self.t.Helper()
 	if flow, ok := self.flows[device]; ok {
@@ -228,17 +227,12 @@ func (self *gkmFlowWorld) flow(device *gkmWorldDevice) *gkmFlowDevice {
 	return flow
 }
 
-// Gives a device generation 1 as a join or a first wrap would, and epoch 1 if it is a leaf.
+// Gives a device generations as their deliveries would.
 func (self *gkmFlowWorld) hold(device *gkmWorldDevice, generations ...*gkmWorldGeneration) *gkmFlowDevice {
 	self.t.Helper()
 	flow := self.flow(device)
 	for _, generation := range generations {
 		if err := flow.client.TestHoldGeneration(self.repoId, self.groupId, generation.generation, generation.key); err != nil {
-			self.t.Fatal(err)
-		}
-	}
-	if device.group != nil {
-		if err := flow.client.TestHoldEpoch(self.repoId, device.group, self.headerBytes); err != nil {
 			self.t.Fatal(err)
 		}
 	}
@@ -249,7 +243,7 @@ func (self *gkmFlowWorld) hold(device *gkmWorldDevice, generations ...*gkmWorldG
 func (self *gkmFlowWorld) holdAll() {
 	self.t.Helper()
 	for _, device := range self.devices {
-		if device.group != nil {
+		if slices.Contains(self.readers, device.id) {
 			self.hold(device, self.gen1)
 		}
 	}
@@ -289,12 +283,32 @@ func (self *gkmFlowWorld) storedGeneration(view sidecar.GkmAuthView, generation 
 	return parsed
 }
 
+// Has gkm hold a delivery at its path, as its signer's upload would leave it.
+func (self *gkmFlowWorld) putDelivery(delivery *sidecar.GkmDelivery) {
+	self.t.Helper()
+	path, err := sidecar.GkmDeliveryPath(self.groupId, delivery)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(delivery.Signed)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.store.pathWraps[path] = encoded
+}
+
 // The recipients of the deliveries gkm holds of one generation, by wrap path form: s:<label> or d:delegation, with
 // each one's kind.
 func (self *gkmFlowWorld) deliveryRecipients(generation uint64) map[string]sidecar.GkmDeliveryKind {
 	self.t.Helper()
+	return self.deliveryRecipientsIn(self.groupId, generation)
+}
+
+// The same in another group of the repo.
+func (self *gkmFlowWorld) deliveryRecipientsIn(groupId sidecar.Id, generation uint64) map[string]sidecar.GkmDeliveryKind {
+	self.t.Helper()
 	recipients := map[string]sidecar.GkmDeliveryKind{}
-	for _, path := range self.store.wrapPaths(self.groupId, generation) {
+	for _, path := range self.store.wrapPaths(groupId, generation) {
 		body, wrapType, _, err := gkmFakeDeliveryBody(self.store.pathWraps[path])
 		if err != nil {
 			self.t.Fatal(err)
@@ -311,47 +325,4 @@ func (self *gkmFlowWorld) deliveryRecipients(generation uint64) map[string]sidec
 		recipients[name] = sidecar.GkmDeliveryKind(body.GetDeliveryKind())
 	}
 	return recipients
-}
-
-// Appends a commit to gkm as its committer staged it, past every check of the client's: what a twin's or a hostile
-// leaf's upload leaves standing at epoch/<n>.
-func (self *gkmFlowWorld) inject(committer *gkmWorldDevice, staged sidecar.MlsStagedCommit, generation *gkmWorldGeneration) {
-	self.t.Helper()
-	header := &protocol.GkmCommitHeader{}
-	if err := proto.Unmarshal(staged.AuthenticatedData(), header); err != nil {
-		self.t.Fatal(err)
-	}
-	object := &protocol.GkmEpochObject{
-		Commit:   staged.Message(),
-		Header:   header,
-		Uploader: committer.id.Bytes(),
-		TimeMs:   self.clock.Now().UnixMilli(),
-	}
-	if generation != nil {
-		object.GenWrap = self.genWrap(staged, generation)
-	}
-	self.store.groupEpochs[self.groupId] = append(self.store.groupEpochs[self.groupId], object)
-}
-
-// The leaves of a device's group, by label, sorted.
-func (self *gkmFlowWorld) rosterLabels(group sidecar.MlsGroup) []string {
-	labels := []string{}
-	for _, member := range group.Roster() {
-		for _, device := range self.devices {
-			if device.id == member.SidecarId {
-				labels = append(labels, device.label)
-			}
-		}
-	}
-	slices.Sort(labels)
-	return labels
-}
-
-// A device's group as its engine holds it now, nil for none.
-func (self *gkmFlowWorld) engineGroup(device *gkmWorldDevice) sidecar.MlsGroup {
-	group, err := device.mls.LoadGroup(self.groupId)
-	if err != nil {
-		return nil
-	}
-	return group
 }

@@ -763,3 +763,46 @@ func TestEvsLocalImportStatusListsLeftoverHelpers(t *testing.T) {
 		t.Fatalf("status %+v %v", status, err)
 	}
 }
+
+// An import cut between its pushes, whose source commits went with the repository, fetches them again on a rerun, though
+// the source's branch moved on; a source that no longer has them says what to do.
+func TestEvsLocalImportResumesWithoutItsSourceRef(t *testing.T) {
+	for _, has := range []bool{true, false} {
+		publisher, _ := newEvsTestImporter(t)
+		tip := publisher.foreignLine(40, "lib.c", nil)
+		dir := publisher.sourceRepository(tip)
+		evsImportKillHook = func(point string) error {
+			if point == "step_sent" {
+				return errors.New("killed")
+			}
+			return nil
+		}
+		t.Cleanup(func() { evsImportKillHook = nil })
+		if _, err := publisher.writer.repo.Import(t.Context(), &EvsImportArgs{Dir: dir}); err == nil {
+			t.Fatal("the import was not cut")
+		}
+		evsImportKillHook = nil
+		records, err := evsImportRecords(publisher.writer.test.client.args.Store, publisher.writer.world.repoId)
+		if err != nil || len(records) != 1 {
+			t.Fatalf("the records %+v, %v", records, err)
+		}
+		sourceTipRef := evsLocalImportRefPrefix + records[0].ImportId
+		evsTestGit(t, publisher.mount.repo.BareDir, "update-ref", "-d", sourceTipRef)
+		evsTestGit(t, publisher.mount.repo.BareDir, "gc", "--quiet", "--prune=now")
+		other := publisher.foreignLine(1, "other.c", nil)
+		moved := publisher.sourceRepository(other)
+		evsTestGit(t, dir, "fetch", "--quiet", "--update-head-ok", moved, "+refs/heads/main:refs/heads/main")
+		if !has {
+			evsTestGit(t, dir, "reflog", "expire", "--expire=now", "--all")
+			evsTestGit(t, dir, "gc", "--quiet", "--prune=now")
+		}
+		result, err := publisher.writer.repo.Import(t.Context(), &EvsImportArgs{Dir: dir})
+		if has {
+			if err != nil || result.Tip != tip || len(result.PushIds) != 2 {
+				t.Fatalf("the rerun %+v, %v", result, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "Abandon the import") {
+			t.Fatalf("the rerun without its commits: %v", err)
+		}
+	}
+}

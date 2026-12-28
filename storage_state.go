@@ -1,8 +1,10 @@
 // §5.9's storage.state: the person's storage choices for one network, sealed at net/<network_id>/storage/storage.state
 // under the class "storage", which no file class takes (sidecar_component.go's reserved names). It holds the person's
-// cap (storage.cap), cache choice (storage.cache), the phone's backup switch, whether the store this device holds takes
-// format 2 (storage.format2), and the last mode and holder api's limits gave, which an offline start reads (StorageMode). The confirmed store in use is kept separately so a tier change
-// cannot change the store after a restart.
+// cap (storage.cap), cache choice (storage.cache), the phone's backup switch, and the last mode and holder api's limits
+// gave, which an offline start reads (StorageMode).
+// The confirmed store in use is kept separately so a tier change cannot change the store after a restart. So is the mark of
+// this device's own store's merge into the hosted store (storage_merge_home.go), which says whether the store may take
+// writes.
 //
 // A file that is not there reads as no choice made. A file that fails to open or to decode reads Failed, never Absent:
 // nothing is written over it, and the component holds no store on it, so a fault cannot drop a person's cap.
@@ -56,12 +58,6 @@ type StorageStateRecord struct {
 	CacheByteCount int64  `json:"cache_byte_count,omitempty"`
 	// The phone's backup switch: nil keeps the settings' OsBackup.
 	Backup *bool `json:"backup,omitempty"`
-	// What the person chose for storage format 2 in the store this device holds: nil keeps the settings' Format2, Purge
-	// and Drop. It is this holder's alone and never moves with the store to another one.
-	Format2 *StorageFormat2 `json:"format2,omitempty"`
-	// Whether that choice was made for the network's store, else for this device's island. The other one, whose content
-	// the question never spoke of, starts as the settings have it.
-	Format2Network bool `json:"format2_network,omitempty"`
 	// The mode and holder the newest limits gave, for an offline start.
 	LastMode     string `json:"last_mode,omitempty"`
 	LastHolderId *Id    `json:"last_holder_id,omitempty"`
@@ -72,9 +68,18 @@ type StorageStateRecord struct {
 	StoreInUse *storageStateStoreRef `json:"store_in_use,omitempty"`
 	// Named switches are blocked while this device's durable migration is open or paused.
 	StoreMoveOpen bool `json:"store_move_open,omitempty"`
+	// What this device did and saw of its own store's merge into the hosted store (storage_merge_home.go), nil for none.
+	StoreMerge *storageMergeMark `json:"store_merge,omitempty"`
+	// The Genesis of this device's own store that takes no new repo any more (storage_service_new_repos.go).
+	NewReposAtHosted []byte `json:"new_repos_at_hosted,omitempty"`
 	// The store of this device's own that an open move down is bringing the network's store into, from the move's claim
 	// until its clients switch: it stays open whatever the tier names meanwhile (storage_migrate_whole_down.go).
 	StoreArriving *storageStateStoreRef `json:"store_arriving,omitempty"`
+	// The store that the person's own choice brings the network's storage into on this device, from their yes to the end
+	// of the move or its taking back (storage_home_mover.go), and whether this device holds the network's store by such a
+	// choice, which an app or a browser does by no other (owner decision 1593).
+	StoreHome *storageStateStoreRef `json:"store_home,omitempty"`
+	StoreHere bool                  `json:"store_here,omitempty"`
 	// The store an export brought back to this device, from before its first object: beside the store in use until its
 	// log admits this device, and the one in use from then on, at a directory of its own (storage_restore.go).
 	StoreRestored *storageStateRestored `json:"store_restored,omitempty"`
@@ -102,6 +107,9 @@ type StorageStateRecord struct {
 	// hosted one, or the hosted store had a repo move down there. False for a device that joined while the store moved up;
 	// nil where neither was kept (storage_follow.go's own row).
 	NetworkStoreUsed *bool `json:"network_store_used,omitempty"`
+	// The stores of this network that this device's clients left for the one of a device, the newest last, until nothing of
+	// its member's is left there (storage_own_part.go).
+	StoresLeft []storageStateStoreLeft `json:"stores_left,omitempty"`
 	// The network store this device held and moved up whole, and when its own clients left it: until MovedAnswerTime later it
 	// answers the Owner's other devices how that move ended (storage_follow.go).
 	StoreMovedUp *storageStateMovedUp `json:"store_moved_up,omitempty"`
@@ -133,6 +141,12 @@ func (self *storageStatePin) pin() *bridge.AuthPin {
 	return &bridge.AuthPin{Version: self.Version, Chain: bytes.Clone(self.Chain)}
 }
 
+// A store that this device's clients left for another one of the same network, and when.
+type storageStateStoreLeft struct {
+	Store  storageStateStoreRef `json:"store"`
+	LeftMs int64                `json:"left_ms"`
+}
+
 // A holder's device name. It stands apart from the store refs, which are compared by their names: a name learned or
 // changed is no other store.
 type storageStateHolderName struct {
@@ -150,6 +164,9 @@ type storageStateOwnStore struct {
 	LeftSha256 []byte `json:"left_sha256,omitempty"`
 	// This device held that store before it went to another: it opens as a source, whose jobs free what went.
 	LeftHeld bool `json:"left_held,omitempty"`
+	// It is no island: this device's full copy of the network's store, which took the lost holder's place
+	// (storage_take_over.go).
+	Copied bool `json:"copied,omitempty"`
 }
 
 // The island of this device's own whose Genesis is still to be made, nil for none.
@@ -164,7 +181,7 @@ func (self *StorageStateRecord) ownStoreBegun() *storageStateOwnStore {
 // whichever name its person has it now.
 func (self *StorageStateRecord) beganOwnStore(genesisSha256 []byte) bool {
 	return self != nil && len(genesisSha256) == sha256.Size && slices.ContainsFunc(self.StoresOwn, func(own storageStateOwnStore) bool {
-		return bytes.Equal(own.GenesisSha256, genesisSha256)
+		return !own.Copied && bytes.Equal(own.GenesisSha256, genesisSha256)
 	})
 }
 
@@ -269,6 +286,7 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	}
 	record.StoreInUse = self.StoreInUse.clone()
 	record.StoreArriving = self.StoreArriving.clone()
+	record.StoreHome = self.StoreHome.clone()
 	record.StoreFollowed = self.StoreFollowed.clone()
 	record.StoreFollowOver = self.StoreFollowOver.clone()
 	if self.NetworkStoreUsed != nil {
@@ -276,6 +294,10 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 		record.NetworkStoreUsed = &used
 	}
 	record.StoreMovedUp = self.StoreMovedUp.clone()
+	record.StoresLeft = nil
+	for _, left := range self.StoresLeft {
+		record.StoresLeft = append(record.StoresLeft, storageStateStoreLeft{Store: *left.Store.clone(), LeftMs: left.LeftMs})
+	}
 	record.StoreRestored = self.StoreRestored.clone()
 	if self.HostedLogClaim != nil {
 		record.HostedLogClaim = newStorageStatePin(self.HostedLogClaim.pin())
@@ -288,13 +310,13 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	for _, own := range self.StoresOwn {
 		record.StoresOwn = append(record.StoresOwn, storageStateOwnStore{
 			Directory: bytes.Clone(own.Directory), GenesisSha256: bytes.Clone(own.GenesisSha256), LeftSha256: bytes.Clone(own.LeftSha256),
-			LeftHeld: own.LeftHeld,
+			LeftHeld: own.LeftHeld, Copied: own.Copied,
 		})
 	}
-	if self.Format2 != nil {
-		format2 := *self.Format2
-		record.Format2 = &format2
+	if self.StoreMerge != nil {
+		record.StoreMerge = self.StoreMerge.clone()
 	}
+	record.NewReposAtHosted = bytes.Clone(self.NewReposAtHosted)
 	return &record
 }
 
@@ -351,15 +373,6 @@ func (self *StorageStateRecord) cacheByteCount(settings *SidecarStorageSettings)
 	}
 }
 
-// Storage format 2 in the store this device holds, the network's or its island: the person's choice for that one, else
-// settings'.
-func (self *StorageStateRecord) format2(settings *SidecarStorageSettings, network bool) StorageFormat2 {
-	if self.Format2 != nil && self.Format2Network == network {
-		return self.Format2.normalized()
-	}
-	return StorageFormat2{On: settings.Format2, Purge: settings.Format2Purge, Drop: settings.Format2Drop}.normalized()
-}
-
 // The cache of the record, by network.
 type storageStateCache struct {
 	// guarded by sidecarStorageDevice.stateLock
@@ -387,9 +400,11 @@ func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
 	}
 	record := &StorageStateRecord{}
 	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion ||
-		(record.StoreInUse != nil && !record.StoreInUse.valid()) ||
+		(record.StoreInUse != nil && !record.StoreInUse.valid()) || (record.StoreMerge != nil && !record.StoreMerge.valid()) ||
+		(len(record.NewReposAtHosted) != 0 && len(record.NewReposAtHosted) != sha256.Size) ||
 		(record.StoreFollowed != nil && !record.StoreFollowed.valid()) || (record.StoreFollowOver != nil && !record.StoreFollowOver.valid()) ||
 		(record.StoreMovedUp != nil && !record.StoreMovedUp.Store.valid()) || (record.StoreRestored != nil && !record.StoreRestored.valid()) ||
+		slices.ContainsFunc(record.StoresLeft, func(left storageStateStoreLeft) bool { return !left.Store.valid() }) ||
 		slices.ContainsFunc(record.StoresBeside, func(genesisSha256 []byte) bool { return len(genesisSha256) != sha256.Size }) ||
 		slices.ContainsFunc(record.StoresOwn, func(own storageStateOwnStore) bool {
 			return len(own.Directory) != sha256.Size || len(own.GenesisSha256) != 0 && len(own.GenesisSha256) != sha256.Size
@@ -497,6 +512,15 @@ func (self *Sidecar) forgetStorageStateRecord() {
 	self.storage.stateLock.Lock()
 	self.storage.record = storageStateCache{}
 	self.storage.stateLock.Unlock()
+}
+
+// The cache cap in force on this device now: the person's, else settings'. 0 is unbounded.
+func (self *Sidecar) storageCacheCap() (int64, error) {
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return 0, err
+	}
+	return record.cacheByteCount(self.storageSettings()), nil
 }
 
 // The phone's backup switch: the person's, else settings'.

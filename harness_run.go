@@ -49,6 +49,8 @@ var _ HarnessRunStore = (*RunStore)(nil)
 // What a run is built on.
 type HarnessRunArgs struct {
 	harness *Harness
+	// The claim of the run's session, which its outward actions need.
+	lease   *harnessSessionLease
 	RunId   Id
 	AgentId Id
 	// The program the run is of and its agent's name in the definition, which its run file keeps. Nil for none.
@@ -77,6 +79,8 @@ type HarnessRunArgs struct {
 	// The root run whose calls the run's share a prefix with (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-8,
 	// D-CACHE-9): a launched child's root, a continuation's continued run; zero for the run's own.
 	AffinityRunId Id
+	// The outside git repositories the run starts with (harness_git_host.go), nil for none.
+	gitHosts *RunGitHostStart
 	// The connected harness's session a subagent's run was asked by, which its run file names (harness_subagent.go).
 	Asker *RunAsker
 }
@@ -84,9 +88,12 @@ type HarnessRunArgs struct {
 // One agent's run.
 type HarnessRun struct {
 	readerTargets harnessReaderTargets
+	// the outward acts that may already have been done (harness_act_mark.go)
+	openActs harnessOpenActs
 	// Serialize the private and container transitions on a measured guest.
 	crossingLock harnessCrossingLock
 	harness      *Harness
+	lease        *harnessSessionLease
 	// Set only from the local scheduler after a durable claim.
 	schedule *programScheduledRun
 	// A resumed file can retain the restriction without authority to proceed.
@@ -113,6 +120,10 @@ type HarnessRun struct {
 	humanInput atomic.Pointer[HumanInput]
 	// the row and deadline its parked calls wait under, nil for their kinds' (harness_wait_park.go)
 	parkPolicy atomic.Pointer[harnessParkPolicy]
+
+	cardLock sync.Mutex
+	// the approvals whose cards are open in the thread (harness_approval.go)
+	cardIds map[Id]bool
 	// The person's own messages to the run as they entered its context, each kept as the URLs it holds, one a line:
 	// what §22.5's listed-URL rule reads of them (fetch_listed.go).
 	personLock   sync.Mutex
@@ -126,6 +137,7 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	}
 	run := &HarnessRun{
 		harness:        args.harness,
+		lease:          args.lease,
 		runId:          args.RunId,
 		agentId:        args.AgentId,
 		billingAgentId: args.billingAgentId,
@@ -164,6 +176,11 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	}
 	if args.Marks != 0 {
 		if err := run.Mark(ctx, args.Marks); err != nil {
+			return nil, err
+		}
+	}
+	if args.gitHosts != nil {
+		if err := run.startGitHosts(ctx, args.gitHosts); err != nil {
 			return nil, err
 		}
 	}
@@ -212,6 +229,7 @@ func (self *HarnessRun) bindInferRequest(request *InferRequest) {
 	request.AgentId = &agentId
 	request.billingAgentId = self.billingAgentId
 	request.affinity = &InferAffinity{RunId: self.affinityRunId}
+	request.planWork = &planWork{background: self.schedule != nil || self.scheduleRestricted}
 }
 
 // Counts a prompt the agent starts on: one sent while it was idle, or a follow-up taken up once no work remained.

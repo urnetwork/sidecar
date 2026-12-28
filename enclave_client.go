@@ -101,8 +101,28 @@ var enclaveRefusalCommonCodes = []string{"invalid", "unauthenticated", "scope", 
 var enclaveRefusalRouteCodes = map[string][]string{
 	enclaveCreateRoute: {
 		"idempotency_key_required", "capacity", "held", "insufficient_quota", "disclosure_required", "rate_limited",
-		"suspended", "region_refused", "approval_refused", "spent",
+		"suspended", "region_refused", "approval_refused", "spent", enclaveDeviceLimitCode,
 	},
+}
+
+// The broker's refusal of a create or start that would connect one device more than the plan lets connect at once, since a
+// cloud computer counts as one device (owner decision 1515). It comes before a room or a hold, so nothing was made or
+// paid. Its body holds limit and used, both of
+// devices, and its status is 402 where a bigger plan has more, else 409. A start takes its predecessor's place and isn't refused by it.
+const enclaveDeviceLimitCode = "device_limit"
+
+// The plan's devices are all in use (enclaveDeviceLimitCode).
+type EnclaveDeviceLimitError struct {
+	// 0 where nobody said how many
+	Limit int64
+	Used  int64
+}
+
+func (self *EnclaveDeviceLimitError) Error() string {
+	if self.Limit <= 0 {
+		return "a cloud computer counts as a device, and as many as your plan allows at once are in use: disconnect one, or change your plan"
+	}
+	return fmt.Sprintf("a cloud computer counts as a device, and your plan allows %d at once, all in use: disconnect one, or change your plan", self.Limit)
 }
 
 // The codes that carry a reason from a closed set (the broker's ComputeRefusal.Reason); the others carry none.
@@ -115,10 +135,23 @@ var enclaveRefusalRetryCodes = []string{"unavailable", "held", "rate_limited"}
 // Lium's, the three CO-28 chose. Identifiers.
 var enclaveProviderGates = []string{"G-PROV-hippius", "G-PROV-cathedral", "G-PROV-lium"}
 
+// What the daemon answers for ErrEnclaveOwnStorage. It stands with the error, since an app without a daemon of its own reads it too.
+const DaemonReasonOwnStorage = "own_storage"
+
+// What the daemon answers for ErrEnclaveCreditFirst.
+const DaemonReasonCreditFirst = "credit_first"
+
+// What the daemon answers for an *EnclaveDeviceLimitError, with DaemonRpcErrorData.Limit and Used.
+const DaemonReasonDeviceLimit = enclaveDeviceLimitCode
+
 var (
 	// The catalog offers no enclave shape: no provider has passed its gate (§11.3), so a create has nowhere to go. An
 	// *EnclaveNoProviderError names the gates; its word is no_enclave_provider.
 	ErrEnclaveNoProvider = errors.New("no_enclave_provider")
+	// The network keeps its log on its own devices, as a free one does, so no server of ours can check the approval that
+	// a cloud computer of ours needs, and none is rented to it (owner decision 1213). The refusal names no other way to
+	// one: one in the person's own cloud needs no such check, and the app's page lists it where this build can make it.
+	ErrEnclaveOwnStorage = errors.New("own_storage: URnetwork rents no cloud computer to a free network, since the approvals stay on your own devices")
 	// The catalog offers enclave shapes, but none of the shape and providers asked.
 	ErrEnclaveShapeUnoffered = errors.New("enclave: the catalog offers no such shape")
 	// A broker that did not answer: the transport's own error, which may name a url or upstream text, kept private.
@@ -168,15 +201,12 @@ func (self enclaveCatalogShapes) EnclaveShapes(ctx context.Context) ([]*EnclaveS
 
 // The client's settings (QD-702).
 type EnclaveClientSettings struct {
-	// A native host may bind verified provider, approval, overlay and
-	// lifecycle services at first use: `ur daemon` and the sdk give
-	// EnclaveBrokerProvision (enclave_broker_source.go). The factory must
-	// not call the launcher. Nil, the default, offers no provider.
+	// A host may bind verified provider, approval, overlay and
+	// lifecycle services at first use: `ur daemon`, a cloud computer's own
+	// daemon, the sdk and ur.io's page give EnclaveBrokerProvision
+	// (enclave_broker_source.go). The factory must not call the launcher.
+	// Nil, the default, offers no provider.
 	Provision func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error) `json:"-"`
-	// What has the signed-in Owner or Admin make the key of the network's indexer enclave, which
-	// EnclaveBrokerProvision's source needs for one: an EnclaveKeyRelay to the process they signed in to. It is asked
-	// for POST /network/auth-keys with that enclave's two tags alone. Nil, the default, launches agents' enclaves alone.
-	IndexerKeys EnclaveAdminCommandRunner `json:"-"`
 	// The largest evidence answer read, in bytes: 4 MiB, room for the evidence, its event log and certificate table at
 	// the formats' 1 MiB each, and the keys. GPU shapes (M15) raise it.
 	EvidenceAnswerMaxByteCount int
@@ -316,6 +346,33 @@ func (self *EnclaveClient) Create(ctx context.Context, request *protocol.Enclave
 // Starts must invoke the distinct route for this id. Kind 19 and the
 // independent personal/keeper forms cannot be mixed.
 func (self *EnclaveClient) launchRoom(ctx context.Context, request *protocol.EnclaveCreateRequest, idempotencyKey string, start bool) (*protocol.EnclaveView, error) {
+	launch, err := self.roomLaunch(ctx, request, idempotencyKey, start)
+	if err != nil {
+		return nil, err
+	}
+	return self.sendRoom(ctx, launch)
+}
+
+// A create or start whose request is checked and written, and which nobody was asked for yet.
+type enclaveRoomLaunch struct {
+	enclaveId      Id
+	path           string
+	idempotencyKey string
+	body           []byte
+}
+
+// Asks the broker once for launch's room. A *ComputeServiceError is the broker's own no; after any other error it may still
+// take the request.
+func (self *EnclaveClient) sendRoom(ctx context.Context, launch *enclaveRoomLaunch) (*protocol.EnclaveView, error) {
+	answer, err := self.send(ctx, enclaveCreateRoute, http.MethodPost, launch.path, nil, launch.idempotencyKey, launch.body, 0)
+	if err != nil {
+		return nil, err
+	}
+	return parseEnclaveView(launch.enclaveId, answer)
+}
+
+// The request of launchRoom, refused where this device can tell that it would be, with nothing sent.
+func (self *EnclaveClient) roomLaunch(ctx context.Context, request *protocol.EnclaveCreateRequest, idempotencyKey string, start bool) (*enclaveRoomLaunch, error) {
 	if request == nil || idempotencyKey == "" || !enclaveNoUnknownFields(request) {
 		return nil, ErrComputeServiceRequest
 	}
@@ -361,11 +418,7 @@ func (self *EnclaveClient) launchRoom(ctx context.Context, request *protocol.Enc
 			return nil, ErrComputeServiceRequest
 		}
 	}
-	answer, err := self.send(ctx, enclaveCreateRoute, http.MethodPost, path, nil, idempotencyKey, body, 0)
-	if err != nil {
-		return nil, err
-	}
-	return parseEnclaveView(enclaveId, answer)
+	return &enclaveRoomLaunch{enclaveId: enclaveId, path: path, idempotencyKey: idempotencyKey, body: body}, nil
 }
 
 // The compute service client, or why there is none.
@@ -435,6 +488,7 @@ func (self *EnclaveClient) send(ctx context.Context, route string, method string
 			return nil, ErrComputeServiceAnswer
 		}
 		if renewed || refusal.Code != "unauthenticated" {
+			compute.noteBalanceRefused(refusal)
 			return nil, refusal
 		}
 		compute.credentials.forget()
@@ -494,14 +548,23 @@ func enclaveRefusal(route string, status int, body []byte, wordMaxByteCount int)
 		Code         string         `json:"code"`
 		Reason       jsontext.Value `json:"reason"`
 		RetryAfterMs jsontext.Value `json:"retry_after_ms"`
+		Limit        int64          `json:"limit"`
+		Used         int64          `json:"used"`
 	}
 	if err := jsonv2.Unmarshal(body, &refusal, jsonv2.RejectUnknownMembers(true)); err != nil {
+		return nil
+	}
+	if refusal.Limit < 0 || refusal.Used < 0 || refusal.Code != enclaveDeviceLimitCode && (refusal.Limit != 0 || refusal.Used != 0) {
 		return nil
 	}
 	if !slices.Contains(enclaveRefusalCommonCodes, refusal.Code) && !slices.Contains(enclaveRefusalRouteCodes[route], refusal.Code) {
 		return nil
 	}
-	if expectedStatus, ok := enclaveRefusalStatuses[refusal.Code]; !ok || status != expectedStatus {
+	if refusal.Code == enclaveDeviceLimitCode {
+		if status != http.StatusPaymentRequired && status != http.StatusConflict {
+			return nil
+		}
+	} else if expectedStatus, ok := enclaveRefusalStatuses[refusal.Code]; !ok || status != expectedStatus {
 		return nil
 	}
 	reason := ""
@@ -525,6 +588,9 @@ func enclaveRefusal(route string, status int, body []byte, wordMaxByteCount int)
 		Code:       refusal.Code,
 		Reason:     reason,
 		RetryAfter: retryAfter,
+
+		DeviceLimit: refusal.Limit,
+		DevicesUsed: refusal.Used,
 	}
 }
 

@@ -1,23 +1,21 @@
-// The api's model routes (DESIGN-COMPUTE §14.3, §6.5, §14.8; CO-49; R-INFER-10, D-INFER-12): a local model file's
-// chunk index and its chunks, from the api's mirror of the files the signed manifest pins, for every platform's
-// downloader. Server mounts them on api (server/api/compute_models_mount.go):
+// The api's model routes (DESIGN-COMPUTE §14.3, §6.5, §14.8; CO-49; R-INFER-10; owner, 1278): a local model file's
+// chunk index and its chunks, from the files the api's config holds, for every platform's downloader. Server mounts
+// them on api (server/api/compute_models_mount.go):
 //
-//	GET|HEAD /compute/models/{sha256}/index        the index's bytes as the release tooling stored them
+//	GET|HEAD /compute/models/{sha256}/index        the index's bytes as config holds them
 //	GET|HEAD /compute/models/{sha256}/chunks/{n}   chunk n's bytes, n decimal from 0
 //
 // Public, and read with no credential: the routes take no token and read none, no Authorization header and no
 // cookie, so the api learns a file and an address and never a member (§2's api line). Neither the api nor a cache
 // between is trusted for a byte: the device checks the index against the manifest's pin and each chunk against the
-// index (§6.5). So these routes check only that what they answer is what the mirror served: the index's bytes against
-// the pin the mirror's Serve checked them against, which the file's state records, and each chunk's length against
-// the index.
+// index (§6.5). So these routes check only that what they answer is what the store holds: the index's bytes against
+// the pin the store gives with it, and each chunk's length against the index.
 //
-// The mirror keeps each file under its SHA-256 (compute-plan-model-mirror-store, QD-1409; metadata row compute-12):
-// its index, its chunks and its state, written last, which server's ComputeModelBlobStore holds over the api's blob
-// store. A file answers only once its state is served, after Serve checked every chunk against the index and the
-// index against the signed manifest's pin (CSRV-M11-02): a file the mirror is still writing, copied or indexed, answers
-// 404 as one it does not have, so no chunk is ever answered while the mirror writes it. A served file's index and its
-// chunks' hashes are kept in memory for ServedFileCacheTimeout, so a chunk's answer reads only its own object.
+// The store is server's ComputeModelConfigStore, over every version of the models config holds, a file named by its
+// SHA-256 alone, so an older app's file stays served beside a newer one. A file answers only once the store checked
+// it: one the store does not have answers 404, which a device says as a model that is not available yet, and one it is
+// still checking 503. A served file's index and its chunks' hashes are kept in memory for ServedFileCacheTimeout, so a
+// chunk's answer reads only its own bytes.
 //
 // Every answer is immutable and cacheable: Cache-Control public, max-age and immutable, a strong ETag of the index's
 // or the chunk's SHA-256, Content-Length, no cookie (the router drops them) and no Vary; an If-None-Match naming the
@@ -26,7 +24,7 @@
 // no-store, so no cache keeps a 404 for a file about to be served: 400 for a SHA-256 that is not 64 lowercase hex
 // digits, a chunk number that is not a decimal from 0, or a query string, which would only split the caches' keys;
 // 404 for a file not served and a chunk past the last; 429 with Retry-After past the caller address's limit; 503 with
-// Retry-After where the store or the count did not answer; 500 where the mirror's objects disagree, which is logged.
+// Retry-After where the store or the count did not answer; 500 where the store's objects disagree, which is logged.
 //
 // Each request is counted against its caller address's limit before anything is read, the index route's and the
 // chunk route's apart, through a ComputeModelLimiter: server's counts the address's peppered /29 or /56 hash, never the
@@ -53,7 +51,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/model"
 )
 
 // The two routes, by the limit each counts under.
@@ -62,31 +59,15 @@ const (
 	ComputeModelRouteChunk = "chunk"
 )
 
-// A file's state in the mirror (compute-plan-model-mirror-store, QD-1409), as its state object records it: the
-// mirror's own, model's, which writes it (CSRV-M11-02), so one store serves the routes and the mirror alike.
-type ComputeModelFileState = model.ComputeModelFileState
+// An object the store does not hold: a file it has no checked copy of, or a missing index or chunk.
+var ErrComputeModelObjectAbsent = errors.New("compute models: no such object")
 
-const (
-	// compute_model_mirror copied the file's chunks from Hugging Face at its pinned commit (§14.5)
-	ComputeModelFileStateCopied = model.ComputeModelFileStateCopied
-	// the release tooling computed the file's index from the copied chunks (§6.5's mirror row)
-	ComputeModelFileStateIndexed = model.ComputeModelFileStateIndexed
-	// Serve checked every chunk against the index and the index against the signed manifest's pin: the one state the
-	// routes answer
-	ComputeModelFileStateServed = model.ComputeModelFileStateServed
-)
-
-// What a file's state object records: the mirror's record, model's.
-type ComputeModelFileRecord = model.ComputeModelFileRecord
-
-// An object the mirror does not hold: a file with no state, or a missing index or chunk. The mirror's, model's.
-var ErrComputeModelObjectAbsent = model.ErrComputeModelObjectAbsent
-
-// The mirror's objects as the routes read them; server's ComputeModelBlobStore over its blob store. An opened reader
-// streams its object rather than holding it whole, and its caller closes it. Safe for concurrent use.
+// The model files as the routes read them: server's ComputeModelConfigStore over config. An opened reader streams its
+// object rather than holding it whole, and its caller closes it. Safe for concurrent use.
 type ComputeModelStore interface {
-	// The file's state, or ErrComputeModelObjectAbsent for a file with none.
-	FileRecord(ctx context.Context, sha256 string) (*ComputeModelFileRecord, error)
+	// The SHA-256 of the file's index, or ErrComputeModelObjectAbsent for a file that is not served. Any other error is
+	// a store that cannot answer now, as while it checks the file.
+	IndexSha256(ctx context.Context, sha256 string) (string, error)
 	// The index's bytes, or ErrComputeModelObjectAbsent.
 	OpenIndex(ctx context.Context, sha256 string) (io.ReadCloser, error)
 	// Chunk n's bytes, or ErrComputeModelObjectAbsent.
@@ -128,8 +109,8 @@ const (
 	computeModelRefusalMalformed   = "A model route takes a file's SHA-256, 64 lowercase hex digits, a chunk number from 0, and no query."
 	computeModelRefusalNotServed   = "No such model file or chunk is served."
 	computeModelRefusalLimited     = "Too many model requests from this address; retry after Retry-After."
-	computeModelRefusalUnavailable = "The model mirror is unavailable; retry after Retry-After."
-	computeModelRefusalInternal    = "The model mirror's objects do not agree."
+	computeModelRefusalUnavailable = "The model files are unavailable; retry after Retry-After."
+	computeModelRefusalInternal    = "The model file's parts do not agree."
 	computeModelRefusalMethod      = "A model route answers GET and HEAD."
 )
 
@@ -253,14 +234,14 @@ func (self *ComputeModelRoutes) ServeChunk(w http.ResponseWriter, r *http.Reques
 
 	reader, err := self.store.OpenChunk(ctx, sha256Text, n)
 	if errors.Is(err, ErrComputeModelObjectAbsent) {
-		// a file no longer served has its chunks taken away; one still served without a chunk is the mirror's fault
+		// a file no longer served has no chunks; one still served without a chunk is the store's fault
 		self.forget(sha256Text)
-		record, recordErr := self.store.FileRecord(ctx, sha256Text)
+		_, err := self.store.IndexSha256(ctx, sha256Text)
 		switch {
-		case errors.Is(recordErr, ErrComputeModelObjectAbsent) || (recordErr == nil && (record == nil || record.State != ComputeModelFileStateServed)):
+		case errors.Is(err, ErrComputeModelObjectAbsent):
 			self.refuse(w, http.StatusNotFound, computeModelRefusalNotServed)
-		case recordErr != nil:
-			self.refuseUnavailable(w, recordErr)
+		case err != nil:
+			self.refuseUnavailable(w, err)
 		default:
 			self.log.Errorf("[compute-models]%s is served without its chunk %d\n", sha256Text, n)
 			self.refuse(w, http.StatusInternalServerError, computeModelRefusalInternal)
@@ -331,22 +312,20 @@ func (self *ComputeModelRoutes) admit(w http.ResponseWriter, r *http.Request, li
 }
 
 // The file's served form: kept, or read from the store and kept. Otherwise nil, with the status that answers it: 404
-// for a file the mirror does not serve, 503 for a store that did not answer, 500 for objects that disagree.
+// for a file the store does not serve, 503 for a store that did not answer, 500 for objects that disagree.
 func (self *ComputeModelRoutes) servedFile(ctx context.Context, sha256Text string) (*computeModelServedFile, int) {
 	now := self.clock.Now()
 	if file := self.keptFile(sha256Text, now); file != nil {
 		return file, http.StatusOK
 	}
-	record, err := self.store.FileRecord(ctx, sha256Text)
+	indexSha256, err := self.store.IndexSha256(ctx, sha256Text)
 	switch {
 	case errors.Is(err, ErrComputeModelObjectAbsent):
 		return nil, http.StatusNotFound
 	case err != nil:
 		self.logUnavailable(err)
 		return nil, http.StatusServiceUnavailable
-	case record == nil || record.State != ComputeModelFileStateServed:
-		return nil, http.StatusNotFound
-	case !computeModelSha256Valid(record.IndexSha256):
+	case !computeModelSha256Valid(indexSha256):
 		self.log.Errorf("[compute-models]%s is served with no index pin\n", sha256Text)
 		return nil, http.StatusInternalServerError
 	}
@@ -371,8 +350,8 @@ func (self *ComputeModelRoutes) servedFile(ctx context.Context, sha256Text strin
 		return nil, http.StatusInternalServerError
 	}
 	indexDigest := sha256.Sum256(indexBytes)
-	if hex.EncodeToString(indexDigest[:]) != record.IndexSha256 {
-		self.log.Errorf("[compute-models]%s's index is not the one its state pins\n", sha256Text)
+	if hex.EncodeToString(indexDigest[:]) != indexSha256 {
+		self.log.Errorf("[compute-models]%s's index is not the one the store pins\n", sha256Text)
 		return nil, http.StatusInternalServerError
 	}
 	document, err := computeModelReadIndex(indexBytes, sha256Text, self.settings)
@@ -382,7 +361,7 @@ func (self *ComputeModelRoutes) servedFile(ctx context.Context, sha256Text strin
 	}
 	file := &computeModelServedFile{
 		indexBytes:     indexBytes,
-		indexSha256:    record.IndexSha256,
+		indexSha256:    indexSha256,
 		byteCount:      document.ByteCount,
 		chunkByteCount: document.ChunkByteCount,
 		chunkSha256s:   document.Chunks,
@@ -502,7 +481,7 @@ func (self *ComputeModelRoutes) logUnavailable(err error) {
 // What the routes read of a served index (compute-plan-model-index-format, QD-1408: RFC 8785 canonical JSON of the
 // file's byte count, the chunk size, each chunk's lowercase hex SHA-256 in order, the file's SHA-256 and the version).
 // The device holds the index to the signed manifest's pin and parses it strictly (INFER-M11-10's ParseInferModelIndex);
-// the mirror's Serve did the same before it served the file. This reads only what the routes answer from, each chunk's
+// the store did the same before it served the file. This reads only what the routes answer from, each chunk's
 // hash and length, and refuses an index that is not the route's file's or that names chunks its sizes do not give.
 type computeModelIndexDocument struct {
 	ByteCount      int64    `json:"byte_count"`

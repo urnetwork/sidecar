@@ -2,9 +2,9 @@
 Stage: Later
 - **Deferred:** The browser extension running the sidecar itself as a web worker, with its streams over §4.6's C4 and the platform's admission of the extensions' ids and scheme, and socket dials from a browser (owner decision 26; R-CTX-5, R-ARCH-4; §4.6, §5.17, §18.4, §18.8, §18.17, §22.17, §23.4). C4 itself comes forward to M13a for ur.io's page Worker alone (owner decision 794). §22's rows for it wait with it.
 - **Why:** Owner decision 26: HTTPS-only first, and connect streams follow C4, which owner decision 794 brings forward to M13a for ur.io's page Worker alone. The extension's Worker also waits on §18.10's size spike and C17.
-- **Launch instead:** The extension uses a desktop `ur daemon` over native messaging, `ur native-host`, where one exists; without one it is alarms-only. ur.io pages use the page Worker, read-only until M13a and a full member device from then (owner decision 794).
-- **Lost:** An extension with no desktop daemon beside it has no sidecar: no vault, no approvals of its own, and `PreviewRevokeDevice` and `RevokeDevice` answer `REVOKE_NOT_CAPABLE`.
-- **Dark in code:** On js, `NewSidecarLocal` answers unsupported and `NewSidecarRemote` runs over a host-supplied `ur native-host` port (sdk/sidecar.go, sdk/sidecar_types_js.go). `ur native-host` relays no call that §5.8 signs only on confirmation.
+- **Launch instead:** The extension uses the desktop app or `ur` on the same computer over native messaging (§18.8, "The browser asks the computer"), and fills passwords, codes, new addresses and passkeys from Burner. On the Mac the app answers it itself. Without either it does what it did before. ur.io pages use the page Worker, read-only until M13a and a full member device from then (owner decision 794).
+- **Lost:** An extension with no app or `ur` beside it has no Burner, no vault and no approvals of its own, and `PreviewRevokeDevice` and `RevokeDevice` answer `REVOKE_NOT_CAPABLE`.
+- **Dark in code:** On js, `NewSidecarLocal` answers unsupported and `NewSidecarRemote` runs over a host-supplied `ur native-host` port (sdk/sidecar.go, sdk/sidecar_types_js.go). `ur native-host` relays no call that §5.8 signs only on confirmation, and of the vault only the browser's own calls, each secret behind an unlock.
 - **Held:** Nothing: no task or track waits on it.
 - **To bring back:** C4's admission of the extensions' ids and scheme, C4 being on connect's `sidecar` branch from M13a, and C17 if the spike asks for it; a Worker main within `sidecar.wasm`'s size gate; the rule that the Worker accepts only its own extension pages' ports; and §22's extension rows.
 
@@ -41,7 +41,7 @@ Stage: v1 (M6, M10)
 ### sdk-browser-island-pairing: Pairing a browser island
 Stage: Later
 - **Deferred:** Pairing for browser devices, ur.io's page Worker and the extension: a browser's Community island pairing with another island of its network for reach alone (D-SDK-40, D-TEAM-42; §7.9, §18.4, §18.5).
-- **Why:** A page Worker never listens, so it can neither keep its island registered on `evs/store` nor answer the pairing route, and a device paired with it would reach nothing of it. It waits for browser listening (owner decision 816's answer 19).
+- **Why:** A page Worker listens for nothing but mail (owner decision 1150), so it can neither keep its island registered on `evs/store` nor answer the pairing route, and a device paired with it would reach nothing of it. It waits for browser listening (owner decision 816's answer 19).
 - **Launch instead:** A browser island pairs with none. The person reaches the network's other devices from an app or `ur daemon`, or designates a store indexer, which a browser device joins as any device does.
 - **Lost:** A browser device reaches no other island's services by pairing, and no island reaches it.
 - **Dark in code:** Nothing is built: the browser legs carry no pairing route.

@@ -15,10 +15,9 @@ import (
 )
 
 func TestSidecarSupportNetworkReadsVerifiedComputePolicy(t *testing.T) {
+	// the network's settings are read whatever the release's switch says
 	settings := validSidecarSettings()
-	if settings.Support.ServiceEnabled {
-		t.Fatal("the release switch is on")
-	}
+	settings.Support.ServiceEnabled = false
 	core := newSidecarBase(nil, settings)
 	client, err := newSidecarSupportClient(core)
 	if err != nil {

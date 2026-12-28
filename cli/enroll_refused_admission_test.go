@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-package main
+package cli
 
 import (
 	"context"
@@ -98,6 +98,10 @@ func TestADaemonHostsADeviceWhoseAdmissionWasRefused(t *testing.T) {
 	statuses := target.networkStatuses()
 	if len(statuses) != 1 || statuses[0].NetworkId != net.DefaultNetworkId() {
 		t.Fatalf("the daemon hosts %+v", statuses)
+	}
+	// the pages that say where the device stands say why it waits
+	if state, err := device.Sidecar().JoinState(ctx); err != nil || !state.KeyRefused || state.LetIn {
+		t.Errorf("a device whose key was refused stands as %+v, %v", state, err)
 	}
 	if _, err := target.furtherSidecar(); err == nil || started != 2 {
 		t.Errorf("a further network's enrollment took the enrolled Sidecar: %v, %d started", err, started)

@@ -5,13 +5,21 @@
 //
 //	host        what an approver's device signs, and on which channel
 //	  daemon      ur daemon: ur approve <id> confirmed on /dev/tty signs other sidecars' requests by device, and this
-//	              sidecar's own by presence through the daemon's prompt; harness_ok's decisions are the gate's
-//	              (record_harness.go). The approver side's default
+//	              sidecar's own by presence through the daemon's prompt, or by unlock where its person has no
+//	              presence key here; harness_ok's decisions are the gate's (record_harness.go). The approver side's
+//	              default
 //	  app local   an iOS or Android app in local mode (SidecarApprovals): others' requests by device, its own by
 //	              presence through the app's SidecarPresenceSigner
 //	  app remote  a desktop app in remote mode, over its daemon's app methods (daemon_approvals_app.go): other sidecars'
-//	              requests by device, after the app's confirmation; never the daemon's own, which it lists with no
-//	              decision, for ur approve or the daemon's prompt (D-SDK-9)
+//	              requests by device, after the app's confirmation; the daemon's own by unlock, which ur daemon asks
+//	              the person at the computer for itself, never on the app's word: one act, or what lasts and that
+//	              person started here (owner decisions 1151, 1472; record_approval_unlock.go). Two kinds take presence where a key is held here, which the
+//	              core asks for after the unlock (record_approval_key.go): one whose yes lasts, is listed on every
+//	              device and can be taken back (owner decisions 1272, 1277), and one act where the network's policy
+//	              takes no unlock (owner decision 1288). Any other it lists for the person to refuse, or to approve
+//	              on another device (D-SDK-9)
+//	  every host  the person's no to the sidecar's own request takes no unlock and no key, and lasts in its ledger as
+//	              an approver's denial does (ApprovalApprover.refuseOwn)
 //	  nothing     a page Worker, quick burner, tagged, ephemeral or cloud sidecar: no host of it signs, as the
 //	              approver's standing refuses every device that is not approval-capable (D-MCP-14)
 //	templates   an app's Decide carries no uses (§18.5), and a template's approval takes 2 or more (D-MCP-11): the
@@ -35,11 +43,12 @@
 //	            listener reads GetPending again; a notice is a hint alone, read from the log, and one no request entry
 //	            backs is ignored and alarmed. Close releases nothing: evs keeps each lease until it lapses, so a closed
 //	            app is still woken, and the next process takes them again. A device that is no approval-capable device
-//	            of its member leases nothing and raises nothing. FollowApprovalNotices (record_approval_follow.go) is
-//	            the host's side: it binds the part over the app's evs client and runs those resyncs. Where the member
-//	            has no vault yet, a Resync asks the app's record to make it: a request of `ur` waits for the vault it
-//	            goes to, and a daemon files no RepoCreate unasked (§16.6's control mode), so the person would be asked
-//	            nothing on any device
+//	            of its member leases nothing and raises nothing. While the app is open, FollowApprovalNotices
+//	            (record_approval_follow.go) is the host's side: it binds the part over the app's evs client and runs
+//	            those resyncs. Sidecar.HoldWakeLeases (sidecar_wake_leases.go) binds it so that each lease outlives the
+//	            app, once a day and at each wake. Where the member has no vault yet, a Resync asks the app's record to
+//	            make it: a request of `ur` waits for the vault it goes to, and a daemon files no RepoCreate unasked
+//	            (§16.6's control mode), so the person would be asked nothing on any device
 //
 // An approver log that does not say which of its logs is a vault, one a test installs, is leased whole, as every log
 // was before M11 (QD-1009's interim, which D-CTXH-10 ends for the record's own log).
@@ -49,6 +58,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -58,6 +68,7 @@ import (
 	"sync"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Which row of §16.6's host table an approver's device decides as (see the file's comment). The zero value is the
@@ -74,15 +85,18 @@ const (
 )
 
 var (
-	// A remote-mode app signs no decision on its daemon's own request (D-SDK-9): the member's presence key does, by ur
-	// approve or the daemon's prompt.
-	ErrApprovalRemoteOwnRequest = fmt.Errorf("%w: a remote-mode app signs no decision on its daemon's own request, which the member's presence key approves by ur approve or the daemon's prompt", ErrSidecarApprovalNotEligible)
+	// A remote-mode app signs no decision on its daemon's own request (D-SDK-9): the computer's unlock approves one that
+	// is over once it ran, and the member's presence key or another device any.
+	ErrApprovalRemoteOwnRequest = fmt.Errorf("%w: a remote-mode app signs no decision on its daemon's own request, which another device or the member's presence key approves", ErrSidecarApprovalNotEligible)
+	// This computer's own request is approved with its own unlock, which ur daemon asks for (approvals.unlock).
+	ErrApprovalTakesUnlock = errors.New("this request is approved with the computer's own unlock")
 	// The phone's approval part was closed.
 	ErrApprovalPhoneClosed = errors.New("the phone's approval part is closed")
 )
 
 // The channel host signs a request on, own being this sidecar's own request: device for another sidecar's; for its own,
-// presence where host takes it, else none, as for a host this table does not know.
+// presence where host takes it, else none, as for a host this table does not know. A computer's own unlock is not in
+// it: whether one approves an own request depends on the request (ApprovalApprover.channel).
 func ApprovalHostChannel(host ApprovalHost, own bool) protocol.ApprovalChannel {
 	switch host {
 	case ApprovalHostDaemon, ApprovalHostAppLocal:
@@ -99,13 +113,15 @@ func ApprovalHostChannel(host ApprovalHost, own bool) protocol.ApprovalChannel {
 	return protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED
 }
 
-// A channel's name as ur and the apps show it: device, presence or harness; empty for none.
+// A channel's name as ur and the apps show it: device, presence, unlock or harness; empty for none.
 func approvalChannelName(channel protocol.ApprovalChannel) string {
 	switch channel {
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
 		return "device"
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
 		return "presence"
+	case ApprovalChannelUnlock:
+		return "unlock"
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
 		return "harness"
 	}
@@ -115,6 +131,49 @@ func approvalChannelName(channel protocol.ApprovalChannel) string {
 // Whether host is an app's, whose Decide carries no uses.
 func approvalHostApp(host ApprovalHost) bool {
 	return host == ApprovalHostAppLocal || host == ApprovalHostAppRemote
+}
+
+// The channel this device signs waiting on, and what it may answer: the host table's (approverChannel), and for this
+// computer's own request the computer's unlock, in a desktop app and in ur's terminal where its person has no presence
+// key on this device. In a desktop app a key held here approves some of what the unlock can't (keyTakes), and what neither
+// approves the person may still refuse.
+func (self *ApprovalApprover) channel(waiting *RecordPendingApproval, identity *SidecarIdentity, own *AclSidecar) (protocol.ApprovalChannel, []string) {
+	channel, decisions := approverChannel(self.host, waiting.Request, identity, own)
+	if recordIdOf(waiting.Request.Request.GetRequesterSidecarId()) != identity.SidecarId || !approvalRequestNames(waiting.Request, own.MemberId) {
+		return channel, decisions
+	}
+	switch self.host {
+	case ApprovalHostAppRemote:
+	case ApprovalHostDaemon:
+		if approvalHoldsPresenceKey(self.sidecar.authority(), identity, own) {
+			return channel, decisions
+		}
+	default:
+		return channel, decisions
+	}
+	if self.unlockTakes(waiting, identity, own) == nil {
+		return ApprovalChannelUnlock, []string{SidecarDecisionApprove, SidecarDecisionDeny}
+	}
+	if self.host == ApprovalHostDaemon {
+		return channel, decisions
+	}
+	if self.keyTakes(waiting, identity, own) == nil {
+		return protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, []string{SidecarDecisionApprove, SidecarDecisionDeny}
+	}
+	return protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED, []string{SidecarDecisionDeny}
+}
+
+// Whether channel is a desktop app's for its computer's own request that a key held here approves, after the unlock
+// (record_approval_key.go).
+func (self *ApprovalApprover) asksKey(channel protocol.ApprovalChannel) bool {
+	return self.host == ApprovalHostAppRemote && channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE
+}
+
+// Whether own's member has a presence key that is registered on this device and live.
+func approvalHoldsPresenceKey(authority SidecarAuthority, identity *SidecarIdentity, own *AclSidecar) bool {
+	return authority != nil && slices.ContainsFunc(authority.LiveKeys(identity.SidecarId), func(key *bridge.KeyRow) bool {
+		return bytes.Equal(key.GetMemberId(), own.MemberId.Bytes())
+	})
 }
 
 // What host may answer a request it signs on a channel: approve and deny; deny alone on an app host for a request
@@ -146,6 +205,8 @@ type sidecarApprovalApps struct {
 	// raised at each install and removal, so a removal of a log another install replaced does nothing
 	changes uint64
 	phone   *ApprovalPhone
+	// the codes of the requests an unlock would approve (record_approval_unlock.go)
+	codes approvalCodes
 }
 
 // This Sidecar's approval parts.
@@ -236,7 +297,7 @@ type ApprovalPhoneLog struct {
 // What a phone's approval part leases through (§11.10's lease row): a lease, a hint calling callback, with no lock
 // held, at each commit that changes a path under it, until release, which drops this callback, and the lease with its
 // last. Leasing again renews it. evs keeps a lease until it lapses unrenewed, whether or not a process holds a
-// callback on it, and hints the client then by §18.7's wake. approvalPhoneSubscriptions serves it over EvsRepo.Subscribe;
+// callback on it, and hints the client then by §18.7's wake. approvalPhoneEvsLeaser serves it over EvsRepo.Subscribe;
 // sidecartest's FakeApprovalPhone is T4's surrogate. Safe for concurrent use.
 type ApprovalPhoneLeaser interface {
 	Lease(lease ApprovalPhoneLease, callback func(lease ApprovalPhoneLease)) (release func(), err error)
@@ -263,6 +324,8 @@ type ApprovalPhoneArgs struct {
 
 // What one Resync did.
 type ApprovalPhoneResynced struct {
+	// How many leases this device is to hold. Leased names fewer where one couldn't be taken.
+	LeasesWanted int
 	// Leases taken where this process held none, renewed once ApprovalPhoneLeaseRenewAge old, and released.
 	LeasesTaken    int
 	LeasesRenewed  int
@@ -475,6 +538,7 @@ func (self *ApprovalPhone) Resync(ctx context.Context) (*ApprovalPhoneResynced, 
 	} else if !errors.Is(err, ErrSidecarApprovalNotEligible) {
 		return nil, err
 	}
+	resynced.LeasesWanted = len(wanted)
 	self.holdLeases(args.Leaser, wanted, resynced)
 
 	// what is due now is read now; a hint during the reads stays due for the next Resync

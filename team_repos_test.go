@@ -83,7 +83,8 @@ func newTestTeamRepoDevice(t *testing.T, net *testConfigNet, device testConfigDe
 			self.looked += 1
 			return !self.unfinished, self.standsErr
 		},
-		lock: func(ctx context.Context) (func(), error) { return func() {}, ctx.Err() },
+		lock:  func(ctx context.Context) (func(), error) { return func() {}, ctx.Err() },
+		await: func(ctx context.Context) error { return ctx.Err() },
 	}
 	return self
 }
@@ -139,6 +140,54 @@ func TestTeamsFirstDeviceFilesItsDirectoryAndRecordOnce(t *testing.T) {
 		t.Errorf("the other device asked evs %d times more", other.looked-2+again.looked)
 	}
 	team.everyReaderAgrees()
+}
+
+// With the directory's switch off its device files the team record alone, and finishes a directory that stands filed (owner
+// decision 1490); with it on again the next look files the directory.
+func TestTeamsDeviceFilesNoDirectoryWithTheSwitchOff(t *testing.T) {
+	directory, record := []protocol.RepoKind{protocol.RepoKind_REPO_KIND_DIRECTORY}, []protocol.RepoKind{protocol.RepoKind_REPO_KIND_TEAM_RECORD}
+	team := newTestConfigTeam(t)
+	owner := newTestTeamRepoDevice(t, team.testConfigNet, team.owner, newEvsTestStore(t))
+	owner.filer.noDirectory = true
+	owner.requirePass(t, "switched off", quotaTierTeam, 0, record, record)
+	owner.requirePass(t, "a later look", quotaTierTeam, 0, record, record)
+	owner.filer.noDirectory = false
+	owner.requirePass(t, "switched on", quotaTierTeam, 0, slices.Concat(record, directory), slices.Concat(record, directory))
+
+	team = newTestConfigTeam(t)
+	store := newEvsTestStore(t)
+	owner = newTestTeamRepoDevice(t, team.testConfigNet, team.owner, store)
+	owner.createErrors[protocol.RepoKind_REPO_KIND_DIRECTORY] = errors.New("evs does not answer")
+	owner.requirePass(t, "a directory filed and not made", quotaTierTeam, owner.filer.settings.TeamRepoRetryWait, directory, nil)
+	restarted := newTestTeamRepoDevice(t, team.testConfigNet, team.owner, store)
+	restarted.filer.noDirectory = true
+	restarted.requirePass(t, "switched off since", quotaTierTeam, 0, record, testTeamRepoKinds)
+	team.everyReaderAgrees()
+}
+
+// On a phone whose app may not file now, a look files nothing and holds nothing that a person's own command asks for. It
+// goes on once the app may.
+func TestTeamReposWaitUntilTheAppMayFile(t *testing.T) {
+	team := newTestConfigTeam(t)
+	owner := newTestTeamRepoDevice(t, team.testConfigNet, team.owner, newEvsTestStore(t))
+	waiting, may := make(chan struct{}), make(chan struct{})
+	locked := false
+	owner.filer.lock = func(ctx context.Context) (func(), error) { locked = true; return func() {}, ctx.Err() }
+	owner.filer.await = func(ctx context.Context) error {
+		close(waiting)
+		<-may
+		return ctx.Err()
+	}
+	looked := make(chan time.Duration, 1)
+	go func() { looked <- owner.filer.pass(t.Context(), quotaTierTeam) }()
+	<-waiting
+	if locked || len(owner.filed) != 0 {
+		t.Errorf("before the app may file: the filing is held %t, and %v is filed", locked, owner.filed)
+	}
+	close(may)
+	if wait := <-looked; wait != 0 || !equalRepoKinds(owner.filed, testTeamRepoKinds) {
+		t.Fatalf("once the app may file: %v is filed, and the next look is in %s", owner.filed, wait)
+	}
 }
 
 // A team of an Owner's device, an Admin's and a network admin's, each consented.

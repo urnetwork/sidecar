@@ -11,7 +11,7 @@
 //	           so a head that moved after the person read it is refused and nothing is signed. The daemon refuses a
 //	           caller with a harness process among its ancestors, and no MCP tool reaches either method
 
-package main
+package cli
 
 import (
 	"context"

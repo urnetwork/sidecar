@@ -442,14 +442,61 @@ func (self *EvsMirrorStore) protectContents() {
 	self.keepContents = true
 }
 
+// Makes this a full mirror's store for good (EvsMirror).
+func (self *EvsMirrorStore) keepFull() {
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	self.full = true
+}
+
+// Whether this is a full mirror's store: one an EvsMirror opened, or one that holds a ref, which is all a re-seed walks
+// (evs_reseed.go). Every other store is a partial mirror, whose versions no re-seed sends.
+func (self *EvsMirrorStore) isFullWithLock() (bool, error) {
+	if self.full {
+		return true, nil
+	}
+	refs, err := self.store.List(evsMirrorRefDirectory + "/")
+	return len(refs) != 0, err
+}
+
+// A queued write holds a segment that a drop takes from a full mirror, so the drop waits for the write.
+var ErrEvsMirrorSegmentQueued = errors.New("evs: a queued write holds a segment the drop takes")
+
+// Takes away an object an executed drop's listed versions alone name, false where a queued write holds the segment. In
+// a full mirror, which evicts nothing, that is ErrEvsMirrorSegmentQueued, and the drop is applied again at a later
+// sync. The caller proved the drop over every version the store holds.
+func (self *EvsMirrorStore) RemoveDropped(key EvsMirrorKey) (bool, error) {
+	name, err := key.Name()
+	if err != nil {
+		return false, err
+	}
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	if key.Family == EvsMirrorSegments {
+		holds, err := self.store.List(evsMirrorCacheHoldPrefix([sha256.Size]byte(key.ObjectId)))
+		if err != nil {
+			return false, err
+		}
+		if len(holds) != 0 {
+			full, err := self.isFullWithLock()
+			if err == nil && full {
+				err = ErrEvsMirrorSegmentQueued
+			}
+			return false, err
+		}
+		self.cacheRevision++
+	}
+	return true, self.store.Remove(name)
+}
+
 // Rechecks disk ownership before evicting an idle candidate. A full mirror,
 // offline pin or an outstanding write's hold protects it across restarts.
 func (self *EvsMirrorStore) evictCachedSegmentWithLock(segmentId [sha256.Size]byte) (bool, error) {
 	if self.keepContents {
 		return false, nil
 	}
-	refs, err := self.store.List(evsMirrorRefDirectory + "/")
-	if err != nil || len(refs) != 0 {
+	full, err := self.isFullWithLock()
+	if err != nil || full {
 		return false, err
 	}
 	pinned, err := evsMirrorCacheFileExists(self.store, evsMirrorCachePinName)

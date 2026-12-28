@@ -189,7 +189,7 @@ func (self *ListenersComponent) ToolList(ctx context.Context, args *ListenersToo
 			return nil, fmt.Errorf("%w: %w", ErrListenersToolTaintFirst, err)
 		}
 	}
-	view, err := viewer.List(ctx)
+	view, err := viewer.ListSeen(ctx)
 	if err != nil {
 		return nil, err
 	}

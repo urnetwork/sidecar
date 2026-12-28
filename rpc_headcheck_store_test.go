@@ -31,24 +31,21 @@ import (
 var testHeadOtherStore = HeadCheckPeer{Admitted: true, OtherStore: true}
 
 // What an island's device sends: its own log's pin at 10, which leaves this device's after 3, a proven pin
-// ahead, an unverified copy, a veto, the shared group at this device's epoch with another authenticator,
-// the shared gen at this device's generation with another commitment, and the shared ref past this
-// device's version.
+// ahead, an unverified copy, a veto, the shared gen at this device's generation with another commitment, and the shared
+// ref past this device's version.
 func testHeadOtherLogMessage(device *testHeadCheckDevice) *protocol.HeadCheck {
 	message := device.message(testForkChain(3).pin(10))
 	message.Proven = testForkChain(3).pin(12)
 	message.Unverified = []*protocol.UnverifiedPin{{Pin: testForkChain(3).pin(11), Path: [][]byte{testHeadPeerC.Bytes()}}}
 	message.Vetoes = [][]byte{[]byte("an island's veto")}
-	message.Groups = []*protocol.GroupHead{{GroupId: testHeadGroup.Bytes(), Epoch: 3, EpochAuthenticator: testHeadDigest("island epoch", 3)}}
 	message.Gens = []*protocol.GenHead{{GroupId: testHeadGroup.Bytes(), Generation: 4, Commitment: testHeadDigest("island gen", 4)}}
 	message.Refs = []*protocol.RefHead{{RepoId: testHeadRepo.Bytes(), RefId: testHeadRef.Bytes(), Version: 7, Chain: testHeadDigest("ref", 7)}}
 	return message
 }
 
-// A device on main at 10 holding the shared group's epoch 3, its gen at 4 and its ref at 5.
+// A device on main at 10 holding the shared group's gen at 4 and its ref at 5.
 func newTestHeadStoreDevice() *testHeadCheckDevice {
 	device := newTestHeadCheckWorld()
-	device.groups[testHeadGroup] = &protocol.GroupHead{GroupId: testHeadGroup.Bytes(), Epoch: 3, EpochAuthenticator: testHeadDigest("epoch", 3)}
 	device.gens[testHeadGroup] = &protocol.GenHead{GroupId: testHeadGroup.Bytes(), Generation: 4, Commitment: testHeadDigest("gen", 4)}
 	device.refs[[2]Id{testHeadRepo, testHeadRef}] = HeadCheckRef{
 		Head:    &protocol.RefHead{RepoId: testHeadRepo.Bytes(), RefId: testHeadRef.Bytes(), Version: 5, Chain: testHeadDigest("ref", 5)},
@@ -67,7 +64,7 @@ func testHeadForkKinds(step headCheckStep) []HeadForkKind {
 }
 
 // From an island's device the gens and refs rows alone run: the gen fork and the ref's forward read, and
-// nothing of its log, epoch, proven, unverified or veto. Its twin, the same message from a peer of this
+// nothing of its log, proven, unverified or veto. Its twin, the same message from a peer of this
 // store, runs every row.
 func TestHeadCheckOtherStoreComparesGensAndRefsAlone(t *testing.T) {
 	device := newTestHeadStoreDevice()
@@ -84,10 +81,10 @@ func TestHeadCheckOtherStoreComparesGensAndRefsAlone(t *testing.T) {
 		t.Fatalf("the island's log moved this device's state: %+v", state)
 	}
 
-	// the twin: the same message from a peer of this store forks the log and the epoch, fetches the proven
-	// pin, holds the copy and takes the veto
+	// the twin: the same message from a peer of this store forks the log, fetches the proven pin,
+	// holds the copy and takes the veto
 	twinState, twinStep := testReconcile(t, device, headCheckState{}, testHeadPeerB, message, testHeadStart)
-	if kinds := testHeadForkKinds(twinStep); !slices.Equal(kinds, []HeadForkKind{HeadForkAuth, HeadForkGen, HeadForkGroup}) {
+	if kinds := testHeadForkKinds(twinStep); !slices.Equal(kinds, []HeadForkKind{HeadForkAuth, HeadForkGen}) {
 		t.Errorf("one store's forks of kinds %v", kinds)
 	}
 	if len(testActs(twinStep, headCheckActHoldVeto)) != 1 || len(testActs(twinStep, headCheckActFetch)) == 0 {
@@ -357,7 +354,7 @@ func testHeadPair(world *testHeadCheckWorld, sides ...*testHeadCheckSide) {
 	}
 }
 
-// Two devices, each on its own island's log, a veto and the shared group's epoch held, and a ref both
+// Two devices, each on its own island's log, a veto and another shared group's generation held, and a ref both
 // read forked at one version: what a paired exchange and its twin of one store compare.
 func testHeadTwoLogs(t *testing.T) (*testHeadCheckWorld, *testHeadCheckSide, *testHeadCheckSide, Id, Id) {
 	world := newTestHeadCheckWorldOf(t, 10)
@@ -367,7 +364,7 @@ func testHeadTwoLogs(t *testing.T) (*testHeadCheckWorld, *testHeadCheckSide, *te
 	repoId, refId := NewId(), NewId()
 	for i, side := range []*testHeadCheckSide{a, b} {
 		side.source.vetoes = [][]byte{[]byte("a held veto")}
-		side.source.groups[otherGroupId] = &protocol.GroupHead{GroupId: otherGroupId.Bytes(), Epoch: 2, EpochAuthenticator: testHeadDigest("epoch", 2)}
+		side.source.gens[otherGroupId] = &protocol.GenHead{GroupId: otherGroupId.Bytes(), Generation: 2, Commitment: testHeadDigest("gen", 2)}
 		chain := testHeadDigest("ref", 6)
 		if i == 1 {
 			chain = testHeadDigest("forked ref", 6)
@@ -381,11 +378,11 @@ func testHeadTwoLogs(t *testing.T) (*testHeadCheckWorld, *testHeadCheckSide, *te
 }
 
 // Two paired devices of two islands, whose logs share a network_id and part after 3, hold an ordinary
-// session: their HeadCheck carries no auth pin, veto, epoch, proven or unverified pin, so neither log
+// session: their HeadCheck carries no auth pin, veto, proven or unverified pin, so neither log
 // forks the other, nothing is witnessed, no veto is taken, and the ref both read, forked, still alarms
 // and stops its group alone. The pins come from the sessions' bit-5 admissions; the states hold the
 // peers of this store, as a store not yet told of the pairing would.
-func TestHeadCheckPairedDevicesOfTwoStoresCompareRefsAlone(t *testing.T) {
+func TestHeadCheckPairedDevicesOfTwoStoresCompareGensAndRefsAlone(t *testing.T) {
 	world, a, b, refGroupId, otherGroupId := testHeadTwoLogs(t)
 	testHeadPair(world, a, b)
 	witnessed, err := a.subprotocol.HeadCheckNow(t.Context(), Id(b.clientId))
@@ -398,11 +395,11 @@ func TestHeadCheckPairedDevicesOfTwoStoresCompareRefsAlone(t *testing.T) {
 		t.Fatalf("%d HeadChecks sent", len(sent))
 	}
 	message := sent[0]
-	if message.Auth != nil || len(message.Vetoes) != 0 || message.Proven != nil || len(message.Unverified) != 0 || len(message.Groups) != 0 {
+	if message.Auth != nil || len(message.Vetoes) != 0 || message.Proven != nil || len(message.Unverified) != 0 {
 		t.Errorf("a paired device was sent its peer's log: %v", message)
 	}
-	if len(message.Refs) != 1 || !bytes.Equal(message.NetworkId, world.pair.networkId.Bytes()) {
-		t.Errorf("a paired device was not sent the ref both read: %v", message)
+	if len(message.Gens) != 1 || len(message.Refs) != 1 || !bytes.Equal(message.NetworkId, world.pair.networkId.Bytes()) {
+		t.Errorf("a paired device was not sent the gen and the ref both read: %v", message)
 	}
 	for _, side := range []*testHeadCheckSide{a, b} {
 		forks := side.alarmsOf(SidecarHeadAlarmFork)
@@ -439,7 +436,7 @@ func TestHeadCheckOneStoreTwinForksTheLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.awaitExchanges(1)
-	if message := a.sentHeadChecks(t)[0]; message.Auth == nil || len(message.Vetoes) != 1 || len(message.Groups) != 1 {
+	if message := a.sentHeadChecks(t)[0]; message.Auth == nil || len(message.Vetoes) != 1 || len(message.Gens) != 1 {
 		t.Errorf("one store's HeadCheck left out its log: %v", message)
 	}
 	for _, side := range []*testHeadCheckSide{a, b} {
@@ -612,19 +609,174 @@ func TestHeadCheckNativeStoreClientsFollowVerifiedConfig(t *testing.T) {
 	}
 	running.configFollower.Store(follower)
 	sources := newPageWitnessSourcesAtStore(running, &storeRef)
-	if sources.auth() != client || sources.refs() != evs || sources.gens() != nil || sources.groups() != nil {
+	if sources.auth() != client || sources.refs() != evs || sources.gens() != nil {
 		t.Fatal("the native witness disclosed a key head judged by a former log")
 	}
 	group.state = current.log.State()
-	if sources.gens() != group || sources.groups() != group {
+	if sources.gens() != group {
 		t.Fatal("the native witness did not use the current log's key client")
+	}
+}
+
+// A device alone writes on in its own store, however long nobody confirms its log, also after a restart: its groups are its
+// own as soon as its key client says which repo each one is of. A group nothing is known of, and one that another member's
+// device reads, stop at the limit as before.
+func TestADeviceAloneSealsOnAfterARestart(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		shared bool
+		// whether the keychain shows the device's groups at its start
+		reads bool
+		stops bool
+	}{
+		{name: "its own", reads: true},
+		{name: "one the keychain doesn't show", stops: true},
+		{name: "one another member's device reads", shared: true, reads: true, stops: true},
+	} {
+		net := newTestConfigNet(t)
+		if c.shared {
+			net.admitMemberDevice("another")
+		}
+		state := net.log.State()
+		configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+		enrollTestInstanceIn(t, instance, net.networkId)
+		identity := &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId}
+		clock := newTestHeadStopClock()
+		groupId := NewId()
+		secrets := instance.secrets(net.networkId, gkmUpkeepSecretsNamespace)
+		if c.reads {
+			pins := &gkmRepoPins{groupId: groupId, generation: 1, commitment: bytes.Repeat([]byte{7}, 32)}
+			if err := secrets.Put(gkmRepoRecordName(configRepoId, "pins"), pins.encode()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, start := range []string{"the first start", "a restart"} {
+			settings := testDefaultSettings()
+			settings.Log = NewNoopLogger()
+			settings.Clock = clock
+			running := newSidecarBase(&testSidecarHost{}, settings)
+			running.instance = instance
+			storeRef := StorageStoreRef{Mode: StorageModeIsland, HolderId: &identity.SidecarId, GenesisSha256: state.genesisChain[:]}
+			running.storeTracker().inUse = storeRef
+			ctx, cancel := context.WithCancel(t.Context())
+			group, err := NewGkmGroupClient(&GkmGroupClientArgs{
+				SidecarId: identity.SidecarId, NetworkId: net.networkId, Api: &GkmApi{}, Secrets: secrets, Store: instance.Store(&net.networkId),
+				Sign:  func(string, bridge.SignedType, []byte, *Id) (*bridge.Signed, error) { return nil, ErrSidecarClosed },
+				Clock: clock, Log: settings.Log,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hints, err := NewGkmHints(ctx, &GkmHintsArgs{Clock: clock})
+			if err != nil {
+				t.Fatal(err)
+			}
+			group.AttachHints(ctx, hints)
+			group.AuthAdvanced(state)
+			client := &ConfigClient{}
+			client.configLog.Store(net.log)
+			running.configFollower.Store(&SidecarConfigFollower{
+				args: &SidecarConfigFollowerArgs{
+					HeadCheckClients: func() (*GkmGroupClient, *EvsClient) { return group, nil },
+				},
+				state:      NewMonitorValue(SidecarConfigFollowerStanding),
+				client:     client,
+				projection: &sidecarConfigFollowerProjection{source: storeRef},
+			})
+			witness := newPageWitness(ctx, running, newPageWitnessSources(running), DefaultPageWitnessSettings())
+			// what the witness asks once the generation's transport stands, which none does here
+			stops, err := witness.stopState(&SidecarEnv{Identity: identity}, storeRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := stops.SealAllowed(groupId); err != nil && start == "the first start" {
+				t.Fatalf("%s, %s: %v", c.name, start, err)
+			}
+			clock.Advance(73 * time.Hour)
+			err = stops.SealAllowed(groupId)
+			if stop := (&HeadStopError{}); c.stops != errors.As(err, &stop) || c.stops && stop.Cause != HeadStopUnwitnessed || !c.stops && err != nil {
+				t.Fatalf("%s, 73 hours after %s: %v", c.name, start, err)
+			}
+			witness.close()
+			hints.Close()
+			cancel()
+		}
+	}
+}
+
+// Secrets that don't read while unread is set, as a locked keychain's.
+type testUnreadSecrets struct {
+	SidecarSecrets
+	unread atomic.Bool
+}
+
+func (self *testUnreadSecrets) Get(name string) ([]byte, error) {
+	if self.unread.Load() {
+		return nil, ErrSidecarClosed
+	}
+	return self.SidecarSecrets.Get(name)
+}
+
+func (self *testUnreadSecrets) List(prefix string) ([]string, error) {
+	if self.unread.Load() {
+		return nil, ErrSidecarClosed
+	}
+	return self.SidecarSecrets.List(prefix)
+}
+
+// A keychain that doesn't read as a device starts is read again soon, not first at the next hourly resync, and one that
+// doesn't read later takes no group from what the device knows.
+func TestHeadsThatDoNotReadAtTheStartAreReadAgain(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	secrets := &testUnreadSecrets{SidecarSecrets: instance.secrets(enrollment.networkId, gkmUpkeepSecretsNamespace)}
+	groupId, clock := NewId(), newTestHeadStopClock()
+	pins := &gkmRepoPins{groupId: groupId, generation: 1, commitment: bytes.Repeat([]byte{7}, 32)}
+	if err := secrets.Put(gkmRepoRecordName(NewId(), "pins"), pins.encode()); err != nil {
+		t.Fatal(err)
+	}
+	group, err := NewGkmGroupClient(&GkmGroupClientArgs{
+		SidecarId: enrollment.sidecarId, NetworkId: enrollment.networkId, Api: &GkmApi{}, Secrets: secrets,
+		Sign:  func(string, bridge.SignedType, []byte, *Id) (*bridge.Signed, error) { return nil, ErrSidecarClosed },
+		Clock: clock, Log: NewNoopLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hints, err := NewGkmHints(t.Context(), &GkmHintsArgs{Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hints.Close()
+	secrets.unread.Store(true)
+	group.AttachHints(t.Context(), hints)
+	if _, held := group.GenHead(groupId); held {
+		t.Fatal("a group nothing was read of is held")
+	}
+	secrets.unread.Store(false)
+	// the next try is a pause away, and not an hour
+	testAwaitParked(t, "select", "(*GkmGroupClient).loadHeadsAgain")
+	clock.Advance(gkmHeadsRetryTimeout)
+	testAwaitDone(t, "what the device holds to be read again", func() bool {
+		_, held := group.GenHead(groupId)
+		return held
+	})
+	secrets.unread.Store(true)
+	if err := group.LoadHeads(); !errors.Is(err, ErrSidecarClosed) {
+		t.Fatalf("a load that reads nothing: %v", err)
+	}
+	if _, held := group.GenHead(groupId); !held {
+		t.Fatal("a load that read nothing took a group from memory")
 	}
 }
 
 // A new store has its own persisted stops. Returning to the first store picks up its earlier stop again.
 func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 	instance, enrollment := newTestEnrolledInstance(t)
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	settings.Log = NewNoopLogger()
 	running := newSidecarBase(&testSidecarHost{}, settings)
 	running.instance = instance
@@ -1024,7 +1176,7 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 		func(t *testing.T) {
 			instance, enrollment := newTestEnrolledInstance(t)
 			log := &testHeadCheckOpenLog{Logger: NewNoopLogger(), errors: make(chan error, 1)}
-			settings := DefaultSidecarSettings()
+			settings := testDefaultSettings()
 			settings.Log = log
 			running := newSidecarBase(&testSidecarHost{}, settings)
 			running.instance = instance
@@ -1122,7 +1274,7 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 
 func TestHeadCheckStoreReopensAfterCoalescedSelections(t *testing.T) {
 	instance, enrollment := newTestEnrolledInstance(t)
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	settings.Log = NewNoopLogger()
 	running := newSidecarBase(&testSidecarHost{}, settings)
 	running.instance = instance

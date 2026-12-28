@@ -64,7 +64,7 @@ func (self *sshDeviceGrant) requestAllowed(acl *AclState, dst AclSubject, now ti
 	} else if acl.harnessDeviceMember(dst, now.UnixMilli()) == (Id{}) {
 		return false
 	}
-	id := acl.requestedHarnessGrant(self.source, dst, now, self.requested)
+	id := acl.requestedManagement(self.source, dst, now, self.requested)
 	if id == nil {
 		return false
 	}
@@ -79,6 +79,32 @@ func (self *sshDeviceGrant) requestAllowed(acl *AclState, dst AclSubject, now ti
 func sshRequestedManagement(link HarnessAttachLink) bool {
 	device, ok := link.(*sshDeviceLink)
 	return ok && device != nil && device.grant != nil && len(device.grant.requested) != 0
+}
+
+// Whether the person at the other end may reach this agent now: to see whether it works, and with instruct also to
+// prompt, steer and stop it. It asks for the agent's own grant at each use, so an end or a taking back counts at the next
+// one, and answers that grant. For a grant of every agent there, or a person's own link, there is none and all may.
+func sshRequestedAgent(link HarnessAttachLink, agentId Id, instruct bool) (*aclAgentGrant, bool) {
+	if !sshRequestedManagement(link) {
+		return nil, true
+	}
+	grant := link.(*sshDeviceLink).grant
+	if !bytes.Equal(grant.requested, aclGrantsOfSingleAgents) {
+		return nil, true
+	}
+	if grant.local == nil {
+		return nil, false
+	}
+	state, at := grant.local.registry.current()
+	if state == nil {
+		return nil, false
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, false
+	}
+	one := acl.requestedAgentGrant(grant.source, AclSidecarSubject(grant.target), agentId, time.UnixMilli(at), nil)
+	return one, one != nil && (!instruct || one.level == protocol.AclAgentLevel_ACL_AGENT_LEVEL_PROMPT)
 }
 
 // Build one request over the caller's registered identity and an absolute
@@ -154,7 +180,7 @@ func (self *Sidecar) requestedDeviceManagement(ctx context.Context, name string)
 		return nil, true, ErrHarnessRpcRefused
 	}
 	from := AclSidecarSubject(local.device)
-	grant := acl.requestedHarnessGrant(from, AclSidecarSubject(id), time.UnixMilli(at), nil)
+	grant := acl.requestedManagement(from, AclSidecarSubject(id), time.UnixMilli(at), nil)
 	if grant == nil {
 		return nil, false, nil
 	}

@@ -73,7 +73,7 @@ func harnessIsCompactionBranch(entry *HarnessPiEntry, parent func() *HarnessPiEn
 
 var (
 	// No message can be compacted: the context is all kept.
-	errHarnessNothingToCompact = errors.New("nothing to compact")
+	ErrHarnessNothingToCompact = errors.New("nothing to compact")
 	// A stop came before the summary was in place, so it is not taken.
 	errHarnessCompactionStopped = errors.New("the summary was stopped, and the conversation stays as it was")
 )
@@ -197,7 +197,7 @@ func (self *harnessAgent) compactIfDue(ctx context.Context) error {
 		return nil
 	}
 	err = self.compactWithSelection(ctx, HarnessCompactionThreshold, "", resolution)
-	if errors.Is(err, errHarnessNothingToCompact) {
+	if errors.Is(err, ErrHarnessNothingToCompact) {
 		return nil
 	}
 	if err == nil {
@@ -237,9 +237,15 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 	if err != nil {
 		return err
 	}
+	if reason == HarnessCompactionManual {
+		// the person asks for it
+		self.lostSummary = nil
+	} else if self.lostSummary != nil {
+		return self.lostSummary
+	}
 	if reason == HarnessCompactionOverflow && self.ahead != nil {
 		threshold, _ := harnessWorkingBudget(self.harness.settings, resolution.Entry)
-		if err := self.compactAhead(ctx, resolution, threshold, true); !errors.Is(err, errHarnessNothingToCompact) {
+		if err := self.compactAhead(ctx, resolution, threshold, true); !errors.Is(err, ErrHarnessNothingToCompact) {
 			return err
 		}
 	}
@@ -266,7 +272,7 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 	lead := harnessCompactionLeadOf(self.harness.settings, nodes, threshold)
 	cut := harnessCompactionCut(nodes, keep)
 	if cut <= lead.pinned || reason == HarnessCompactionManual && harnessNothingSinceSummary(nodes) {
-		return errHarnessNothingToCompact
+		return ErrHarnessNothingToCompact
 	}
 	tokensBefore := self.contextTokens()
 	self.emit(NewHarnessCompactionStartEvent(reason))
@@ -276,7 +282,9 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 	summary := self.summaryMade(leaf, instruction)
 	var err error
 	if summary == "" {
-		summary, err = self.summarize(ctx, instruction, resolution)
+		if summary, err = self.summarize(ctx, instruction, resolution); err != nil {
+			self.lostSummary = inferMaybeChargedOf(err)
+		}
 	}
 	if ctx.Err() != nil {
 		// also where the answer came whole beside the stop
@@ -295,9 +303,9 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 func (self *harnessAgent) installSummary(ctx context.Context, reason string, nodes []*harnessContextNode, lead *harnessCompactionLead,
 	cut int, summary string, leaf string, system string, branchable bool, tokensBefore int64) error {
 	var err error
-	firstKept := ""
+	firstKept, entryId := "", ""
 	if branchable {
-		firstKept, err = self.compactByBranch(ctx, nodes, lead, cut, summary, leaf, system)
+		firstKept, entryId, err = self.compactByBranch(ctx, nodes, lead, cut, summary, leaf, system)
 		if err != nil && !errors.Is(err, errHarnessCompactionNoBranch) {
 			self.emit(NewHarnessCompactionEndEvent(reason, nil, false, false, err.Error()))
 			return err
@@ -305,7 +313,7 @@ func (self *harnessAgent) installSummary(ctx context.Context, reason string, nod
 		branchable = err == nil
 	}
 	if !branchable {
-		firstKept, err = self.compactByEntry(ctx, nodes, cut, summary, tokensBefore)
+		firstKept, entryId, err = self.compactByEntry(ctx, nodes, cut, summary, tokensBefore)
 		if err != nil {
 			self.emit(NewHarnessCompactionEndEvent(reason, nil, false, false, err.Error()))
 			return err
@@ -314,15 +322,14 @@ func (self *harnessAgent) installSummary(ctx context.Context, reason string, nod
 	self.amplifier.rotation.compactions++
 	tokensAfter := self.contextTokens()
 	self.emit(NewHarnessCompactionEndEvent(reason, &HarnessCompactionResult{Summary: summary, FirstKeptEntryId: firstKept,
-		TokensBefore: tokensBefore, EstimatedTokensAfter: tokensAfter}, false, false, ""))
+		TokensBefore: tokensBefore, EstimatedTokensAfter: tokensAfter, EntryId: entryId}, false, false, ""))
 	return nil
 }
 
 // Pi's compaction entry at the leaf (the file header's last paragraph): the context gives way to the summary up to
 // nodes[cut], and the openings it replaced are written again after it. Answers the first kept entry's id, the entry's
-// own where nothing is kept.
-func (self *harnessAgent) compactByEntry(ctx context.Context, nodes []*harnessContextNode, cut int, summary string, tokensBefore int64) (string, error) {
-	firstKept := ""
+// own where nothing is kept, and the entry's id.
+func (self *harnessAgent) compactByEntry(ctx context.Context, nodes []*harnessContextNode, cut int, summary string, tokensBefore int64) (firstKept string, entryId string, err error) {
 	if cut < len(nodes) {
 		firstKept = nodes[cut].entry.Id()
 	}
@@ -331,14 +338,14 @@ func (self *harnessAgent) compactByEntry(ctx context.Context, nodes []*harnessCo
 		defer self.stateLock.Unlock()
 		return self.leafNodeId
 	}()
-	entryId := NewHarnessPiEntryId()
+	entryId = NewHarnessPiEntryId()
 	if firstKept == "" {
 		// a retain-none compaction names itself, as Pi's does
 		firstKept = entryId
 	}
 	entry := NewHarnessPiCompactionEntry(entryId, leaf, self.harness.clock.Now(), summary, firstKept, tokensBefore)
 	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
-		return "", err
+		return "", "", err
 	}
 	summaryNode := &harnessContextNode{entry: entry, tokens: self.entryTokens(entry)}
 	func() {
@@ -351,10 +358,10 @@ func (self *harnessAgent) compactByEntry(ctx context.Context, nodes []*harnessCo
 	}()
 	for _, text := range harnessOpeningTexts(nodes[:cut]) {
 		if err := self.journalOpeningText(ctx, text); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
-	return firstKept, nil
+	return firstKept, entryId, nil
 }
 
 // Summarizes the agent's context under selection, the model's selection its call is admitted under, with instruction
@@ -399,7 +406,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		return "", ErrHarnessApprovalRefused
 	}
 	journal := func(ctx context.Context, entry *HarnessPiEntry) error {
-		return self.harness.journal.Journal(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry,
+		return self.appendNode(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry,
 			Tainted: trial != nil || self.run.Tainted(), Marks: marks})
 	}
 	if err := journal(ctx, request); err != nil {
@@ -509,7 +516,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		asked, end = self.consultScope(ctx)
 		defer end()
 	}
-	err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), engine.observing(func(event *InferEvent) {
+	receive := engine.observing(func(event *InferEvent) {
 		if event.requestId != (Id{}) {
 			requestId = event.requestId
 		}
@@ -541,7 +548,38 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		case InferEventError:
 			failure = event.Error
 		}
-	}), observed)
+	})
+	// a run at a seller it chose keeps its cache there, so its summary goes there too
+	picked, seller := selection, self.keptSeller(ctx, rendered, selection)
+	if seller != nil {
+		var held bool
+		if hold, held = self.holdAtSeller(seller, hold); !held {
+			seller.leave()
+			seller = nil
+			if hold, refused = self.admitRunBudget(picked); refused != nil {
+				return "", refused
+			}
+		}
+	}
+	if seller != nil {
+		selection, model = seller.selection, seller.selection.Name
+		rendered.alternate = seller.alternate()
+	}
+	err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), receive, observed)
+	// an error in place of a stream is the router's own refusal, before anything was sent
+	if seller != nil && asked.Err() == nil && !started && usage == nil {
+		switch {
+		case err != nil || harnessSellerCannot(failure):
+			seller.leave()
+			selection, model, failure = picked, picked.Name, nil
+			rendered.alternate = nil
+			// what the seller said of the call it refused is not the next one's
+			attestation, requestId = nil, Id{}
+			err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), receive, observed)
+		case harnessSellerLost(failure):
+			seller.leave()
+		}
+	}
 	if failure == nil && usage != nil && usage.outputCut {
 		// half a summary would stand for the work it replaces, and half a review for a whole one
 		failure = newInferError(InferErrorEngineFailed, "the answer reached its output limit")

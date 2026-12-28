@@ -20,6 +20,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -174,7 +175,7 @@ func (self *programTemplateSandbox) openRoom(ctx context.Context, guest Id, slot
 	}
 	room := &programTemplateRoom{guest: guest, root: self.root, work: path.Clean(self.settings.TemplateWorkDirectory), name: fmt.Sprintf("room-%d", number), userId: first + slot}
 	home, temporary := path.Join(room.root, room.name, "home"), path.Join(room.root, room.name, "tmp")
-	room.env = []string{"PATH=" + path.Join(self.root, "bin") + ":" + self.searchPath, "HOME=" + home, "TMPDIR=" + temporary}
+	room.env = []string{"PATH=" + self.roomSearchPath(), "HOME=" + home, "TMPDIR=" + temporary}
 	for _, name := range slices.Sorted(maps.Keys(env)) {
 		room.env = append(room.env, name+"="+env[name])
 	}
@@ -216,6 +217,21 @@ func (self *programTemplateSandbox) writeRoom(ctx context.Context, room *program
 	}
 	_, err := self.must(ctx, command)
 	return err
+}
+
+// Runs one command line in a room, as a measured agent's own would run, with its errors among its output. What it leaves
+// running ends with it, since the room's processes do.
+func (self *programTemplateSandbox) runRoom(ctx context.Context, room *programTemplateRoom, command string) (output string, exit int, timedOut bool, err error) {
+	limited, cancel := context.WithTimeout(ctx, self.settings.templateEval().DraftCommandTimeout)
+	defer cancel()
+	outcome, err := self.exec(limited, &programTemplateCommand{room: room, argv: []string{"sh", "-c", `exec "$@" 2>&1`, "sh", "bash", "-c", command}, limit: self.settings.TemplateOutputMaxByteCount})
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, errHarnessEnclaveProcessIncomplete) {
+		return "", 0, true, nil
+	}
+	if err != nil {
+		return "", 0, false, err
+	}
+	return outcome.stdout, outcome.exitCode, false, nil
 }
 
 // The tree a room's agent left, and the room gone with all it holds.

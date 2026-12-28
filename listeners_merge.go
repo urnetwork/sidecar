@@ -18,10 +18,14 @@
 //	          device's own file is carried only where its newest version's signer is this device and it parses for it
 //	          within the format's bound (ListenersSettings.FileMaxByteCount), so the merge launders nothing a reader
 //	          would refuse; one that does not is left behind, its publisher writing a fresh one
+//	whole     where a device gives its whole store over (StorageMergeArgs.LeaveBehind; decision 1347) nothing is carried
+//	          and nothing is missing: the destination's list counts, and this device files its own file there anew. A
+//	          path that is no device's file is left behind and named
+//	compare   with Compare nothing is written: this device's own file is missing where the destination holds none
 //	same id   a diverged same-id repo takes the same union. A proven extension updates the mover's own path only
 //	          when it changed after the fork and the destination has not since changed it. An identical retry is
-//	          kept. A file is versionless (§26.6), so older versions are no list, and replay would put this device's
-//	          signature on other devices' files
+//	          kept. Only a file's newest version is a list (§26.6), and replay would put this device's signature on
+//	          other devices' files
 //
 // The format's bound is the default settings', as the agents merge's card bound is
 // (DefaultSkillSettings): a merge is given the storage settings alone, and a format's limits are alike on every device.
@@ -51,15 +55,20 @@ func storageMergeListeners(ctx context.Context, args *StorageMergeArgs) (*Storag
 	}
 	writer := identity.SidecarId
 	settings := DefaultListenersSettings()
+	result := &StorageMergeResult{}
 	var own []byte
 	var source *EvsFileInfo
 	err := storageMergeWalkBy(ctx, args.Source.listenersSlotList, EvsMainRefName, func(filePath string) error {
 		sidecarId, ok := listenersFilePathSidecar(filePath)
+		if !ok && args.LeaveBehind {
+			result.leaveBehind(filePath)
+			return nil
+		}
 		if !ok {
 			return fmt.Errorf("%w: a listeners path that is no device's file", ErrStorageMergeRefused)
 		}
-		if sidecarId != writer {
-			// another device's own, which it writes into the destination itself
+		if sidecarId != writer || args.LeaveBehind {
+			// a device's own, which it writes into the destination itself
 			return nil
 		}
 		content := &listenersCappedBuffer{max: settings.FileMaxByteCount}
@@ -83,15 +92,24 @@ func storageMergeListeners(ctx context.Context, args *StorageMergeArgs) (*Storag
 	if err != nil {
 		return nil, err
 	}
-	result := &StorageMergeResult{}
 	if own == nil {
 		return result, nil
 	}
-	// as the publisher writes it (listenersSidecarFiles.WriteListenersFile): versionless where the store takes format 2
-	versioning := EvsVersioningKeepSetting
-	if args.Destination.Client().Format2Admitted() {
-		versioning = EvsVersioningOff
+	if args.Compare {
+		held := &listenersCappedBuffer{max: settings.FileMaxByteCount}
+		_, err := args.Destination.ReadHead(ctx, &EvsReadArgs{
+			RefName: EvsMainRefName, Path: ListenersFilePath(writer), Fresh: true, MaxByteCount: int64(settings.FileMaxByteCount),
+		}, held)
+		switch {
+		case errors.Is(err, ErrEvsPathAbsent):
+			result.Missing = 1
+		case err != nil && !held.refused && !errors.Is(err, ErrEvsReadTooLarge):
+			return nil, err
+		}
+		return result, nil
 	}
+	// versionless, as the publisher writes it (listenersSidecarFiles.WriteListenersFile)
+	versioning := EvsVersioningOff
 	var outcome storageMergeOutcome
 	if args.Source.RepoId() == args.Destination.RepoId() && !args.KeepBoth {
 		outcome, err = listenersMergeExtension(ctx, args, source, own, versioning, settings)

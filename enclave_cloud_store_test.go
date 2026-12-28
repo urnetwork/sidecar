@@ -148,6 +148,11 @@ func TestEnclaveCloudStoreAuthority(t *testing.T) {
 	}
 	world.running.storage.limits.limits = &QuotaLimits{Tier: storageTierCommunity}
 	require(true)
+	// Pro without a compute plan keeps its store with its indexer as Community does, and a compute plan's is hosted
+	world.running.storage.limits.limits = &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: -1}}
+	require(false)
+	world.running.storage.limits.limits = &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}
+	require(true)
 	observed = filepath.Dir(directory)
 	require(false)
 	observed = directory

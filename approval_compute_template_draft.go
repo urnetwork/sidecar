@@ -50,8 +50,12 @@ func (self *ProgramTemplateDraftQuote) check(template, model string, settings *P
 }
 
 // Every approving device reconstructs this line from the signed body.
-func (self *ProgramTemplateDraftQuote) line() string {
+func (self *ProgramTemplateDraftQuote) line(library string) string {
 	line := fmt.Sprintf("Drafts use %s (%s). Two private sessions and comparisons add up to %s per run.", self.Model, self.Label, approvalComputeUsd(self.ExtraNanoUsd))
+	if library != "" {
+		line = fmt.Sprintf("Teaches the agents %s: %s (%s) writes one skill from its source and failed runs, for up to %s per run. A skill that helps is proposed as a pull request and waits for you.",
+			library, self.Model, self.Label, approvalComputeUsd(self.ExtraNanoUsd))
+	}
 	if self.DisclosureId != "" {
 		line += fmt.Sprintf(" This acknowledges disclosure %s version %d for these drafts alone.", self.DisclosureId, self.DisclosureVersion)
 	}

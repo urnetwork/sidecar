@@ -226,6 +226,22 @@ func TestStoreMoveJoinsItsOwnMembersReposAlone(t *testing.T) {
 	if repo := listed(generalId); repo.Own || !repo.Admin && !repo.Joins {
 		t.Fatalf("a repo of the network's: %+v", repo)
 	}
+	// brought home from our servers after the plan's end: their log takes that statement as long as it can go home
+	instance, _, _ := enrolledInstance(t)
+	home := newTestStorageSidecar(t, instance, across.next.sidecarId)
+	tracker := home.storeTracker()
+	tracker.initialized, tracker.inUse = true, StorageStoreRef{Mode: StorageModeHosted}
+	for _, open := range []bool{false, true} {
+		home.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity, StorageHomeOpen: open})
+		repos, err := home.storageWholeReposOf(net.log.State(), across.next.sidecarId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(repos, func(repo *SidecarMigrationRepo) bool { return repo.RepoId == vaultId })
+		if index < 0 || repos[index].JoinsAdmins() != open {
+			t.Fatalf("the vault of another of the person's devices, the log can go home %t: %+v", open, repos)
+		}
+	}
 	net.mustPost(across.next, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
 		Header: net.header(), RepoId: vaultId.Bytes(), SidecarId: across.next.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
 	})
@@ -362,7 +378,7 @@ func TestConfigReleaseAnswersTheDeviceTheLogNamesAlone(t *testing.T) {
 	if status, code := release(peer(across.next)); status != http.StatusOK {
 		t.Fatalf("the device the log names: %d %s", status, code)
 	}
-	if moved, err := sequencer.MovedTo(ctx, net.networkId); err != nil || moved == nil || moved.Holder != across.next.sidecarId {
+	if moved, err := sequencer.MovedTo(ctx, net.networkId); err != nil || moved == nil || moved.HolderId != across.next.sidecarId {
 		t.Fatalf("the stop: %+v, %v", moved, err)
 	}
 	if status, code := release(peer(across.next)); status != http.StatusOK {

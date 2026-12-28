@@ -120,7 +120,7 @@ func openDaemonRgSparse(ctx context.Context, backends *DaemonGitBackends, call *
 				return nil, fmt.Errorf("%w: %w", errGitDaemonUntrusted, err)
 			}
 		}
-		args, err := gitDaemonConnection(network, pid, fileSystem)
+		args, err := gitDaemonConnection(ctx, call, network, remote, "", fileSystem)
 		if err != nil {
 			return nil, err
 		}

@@ -22,13 +22,19 @@ type ModelsKeySettings struct {
 	// and writer of the file shares: a version past it reads as unreadable, defaults and a config_unreadable gap, and
 	// a write that would pass it is refused with nothing written. Must be positive.
 	ConfigMaxByteCount int
-	// The most versions of the file one read walks back past versions it takes nothing from, an enclave's or a
-	// tagged sidecar's (DESIGN-COMPUTE §16.6's reading row): 32. A read that finds no version it takes within them
-	// reads as unreadable, defaults and a gap, never an older copy. Must be positive.
+	// The most versions of the file one read passes over, a removed device's, an enclave's or a tagged sidecar's
+	// (DESIGN-COMPUTE §16.6's reading row), each a round with evs: 256. The next read goes on from there, and until one
+	// reaches the end the file is not read to its end, never an older copy. Must be positive.
 	ConfigReadVersionMaxCount int
+	// The most devices the file names whose versions count no longer: 16. Must be positive.
+	ConfigPassedOverMaxCount int
 	// How many times one write tries, reading the file again and applying its change again each time another write
 	// landed first: 4, past which ErrHarnessConfigConflict and nothing written. Must be positive.
 	ConfigWriteAttemptCount int
+	// How long a read of the file for a start or for a model on this device waits before the store counts as silent, 3 s, and how long
+	// the steps after it then take the device's own copy without waiting again, 10 s (models_member_held.go).
+	ConfigOfflineAfter   time.Duration
+	ConfigSilenceTimeout time.Duration
 	// How many times one read of the standing instructions tries, starting over each time the network's config moved on
 	// while it read: 4, past which ErrHarnessConfigUnavailable. An agents' enclave reads its sponsor's file as often,
 	// starting over each time the vault's other writers overtook it, past which the read's own error, and so does a
@@ -80,8 +86,11 @@ type ModelsKeySettings struct {
 func DefaultModelsKeySettings() *ModelsKeySettings {
 	return &ModelsKeySettings{
 		ConfigMaxByteCount:        64 * 1024,
-		ConfigReadVersionMaxCount: 32,
+		ConfigReadVersionMaxCount: 256,
+		ConfigPassedOverMaxCount:  16,
 		ConfigWriteAttemptCount:   4,
+		ConfigOfflineAfter:        3 * time.Second,
+		ConfigSilenceTimeout:      10 * time.Second,
 		ConfigReadAttemptCount:    4,
 		ConfigWriteMovedTimeout:   20 * time.Second,
 		ConfigWriteMovedInterval:  50 * time.Millisecond,

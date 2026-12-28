@@ -58,6 +58,8 @@ type dropIndexClientWorld struct {
 	view   sidecar.GkmAuthView
 	// the dry run's answer for each path
 	resolver *fakeDropResolver
+	// the site is a person's own store, whose drop job is told so
+	ownStore bool
 
 	stateLock  sync.Mutex
 	clientArgs *sidecar.EvsClientArgs
@@ -112,7 +114,7 @@ func dropIndexClientWorldOf(t *testing.T, lost *dropIndexClientWorld) *dropIndex
 		resolver: &fakeDropResolver{events: &dropJobEvents{}},
 	}
 	network := connect.Id(world.networkId).String()
-	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q]}\n", network, network)
+	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n", network)
 	if lost != nil {
 		gates += "  reseed: true\n"
 	}
@@ -282,8 +284,6 @@ func (self *dropIndexClientWorld) newClient(t *testing.T) *sidecar.EvsClient {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
-	client.SetFormat2Source(func() bool { return true })
-	client.EnableFormat2Reader()
 	return client
 }
 

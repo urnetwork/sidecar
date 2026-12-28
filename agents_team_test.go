@@ -394,7 +394,7 @@ func TestATeamFindSaysThatItsSearchHadAGap(t *testing.T) {
 		want bool
 	}{
 		{row: &SearchToolCoverage{RepoId: repo, State: "searched"}, want: true},
-		{row: &SearchToolCoverage{RepoId: repo, State: "searched", Uncovered: 1}},
+		{row: &SearchToolCoverage{RepoId: repo, State: "searched", Uncovered: searchToolUncoveredOf(1)}},
 		{row: &SearchToolCoverage{RepoId: repo, State: SearchExcludedUnbuilt}},
 		{row: &SearchToolCoverage{RepoId: repo, State: SearchExcludedNoIndex}, want: true},
 	} {

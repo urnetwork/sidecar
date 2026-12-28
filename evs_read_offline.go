@@ -7,14 +7,15 @@
 //
 //	cache    the version comes from the cache (evs_mirror_cache.go) as verified when it was fetched and as of this
 //	         device's pins: the version the path's read record names, or the one asked by number, never one below
-//	         the record; and none read before an ERASE this device has since learned of (its erasure ref's pin moved),
-//	         none read before a DROP of the ref whose list this device has not applied yet
-//	         (evs_mirror_cache_destroyed.go), none read at a head a reseed lowered the ref's pin below, and none of a
-//	         repo under prefix rules, whose version is the rules' walk. Its chain's objects come from the cache and the
-//	         mirror's own families, and it is reconstructed and checked as an online read is, the receipt gate first, so
-//	         nothing but the holder's answer is taken on trust. A mail body is held to the erasures it was checked against as it was kept
-//	         (mail_read_erasure.go's cachedMailBodyChecked). EvsFileInfo.Offline names the holder and when the version was fetched. A Fresh
-//	         read asks for the holder's head, which no cache answers
+//	         the record; and none read before an ERASE this device has since learned of (its erasure ref's pin moved)
+//	         until the cache let go of all that ERASE names (evs_mirror_cache_erased.go), none read before a DROP of the
+//	         ref whose list this device has not applied yet (evs_mirror_cache_destroyed.go), none read at a head a reseed
+//	         lowered the ref's pin below, and none of a repo under prefix rules, whose version is the rules' walk. Its
+//	         chain's objects come from the cache and the mirror's own families, and it is reconstructed and checked as an
+//	         online read is, the receipt gate first, so nothing but the holder's answer is taken on trust. A mail body is
+//	         held to the erasures it was checked against as it was kept (mail_read_erasure.go's cachedMailBodyChecked).
+//	         EvsFileInfo.Offline names the holder and when the version was fetched. A Fresh read asks for the holder's
+//	         head, which no cache answers
 //	no wait  a caller that asks not to wait (EvsReadArgs.NoWait), an MCP tool among them, gets EVS_HOLDER_OFFLINE
 //	         naming the holder at once for content the cache lacks
 //	wait     any other waits for the holder, the apps showing it "on <holder>, offline" (EvsClient.OfflineWaits beside
@@ -48,6 +49,10 @@ func init() {
 	evsReadOffline = evsReadOfflineFile
 	evsObserveReadDrop = evsCacheObserveDrop
 	evsMirrorCachedDrops = evsCacheMirrorDropStore
+	evsReadFill = func(client *EvsClient, repoId Id, entry *protocol.EvsEntryVersion, objects *evsReadObjects) error {
+		_, _, err := client.cacheFill(repoId, entry, objects)
+		return err
+	}
 }
 
 // Uses one endpoint snapshot for both parts of the store identity.
@@ -142,7 +147,7 @@ func evsCacheBeginRead(repo *EvsRepo) evsReadCacheFunction {
 			}
 		}()
 		switch {
-		case verified.Entry == nil, verified.Statement == nil, verified.Drop != nil, verified.Collected,
+		case verified.Entry == nil, verified.Statement == nil, verified.Drop != nil, verified.Collected, verified.Lacking != nil,
 			result.head == nil, result.searchReceipt != nil, result.objects == nil:
 			return
 		}
@@ -211,7 +216,7 @@ func (self *EvsClient) holderChanged() <-chan struct{} {
 
 // The version a pass asks for from the cache: see the file header. false, and nothing written to out, where the cache
 // cannot answer it; an error only for the read's own refusal, which an online read would give too (a file past
-// MaxByteCount, the receipt gate's refusal, content that fails its checks).
+// MaxByteCount, a repo this device reads no more, the receipt gate's refusal, content that fails its checks).
 func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs, out io.Writer, mailSegment bool, offline *EvsHolderOfflineError) (*EvsFileInfo, bool, error) {
 	// Listener reads require the online version's path and signer checks.
 	// Existing cached data cannot supply the same current authorization.
@@ -247,7 +252,11 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 		if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
 			return nil, err
 		}
+		erased := cache.erasedThrough(self.repoId)
 		cached, _, err := cache.versionWithLock(self.repoId, refId, args.Path, version)
+		if cached != nil {
+			cached.erased = erased
+		}
 		return cached, err
 	}()
 	if err != nil {
@@ -257,6 +266,9 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	// Older records with no store identity can be replaced by the next verified online read.
 	if cached == nil || cached.store != store {
 		return nil, false, nil
+	}
+	if err := self.checkCachedRead(); err != nil {
+		return nil, false, err
 	}
 	switch {
 	case record != nil && record.CommitVersion != 0 && cached.commitVersion != 0 && record.CommitVersion != cached.commitVersion:
@@ -445,12 +457,7 @@ func (self *EvsRepo) cachedPinsMatchWithLock(refId Id, cached *evsCachedVersion,
 	if state == nil {
 		return false
 	}
-	// a pin at version 0 says what no pin does, that nothing is erased: the first mail read of a repo leaves one
-	if pin := state.refIdPins[EvsErasureRefId(self.repoId)]; pin != nil && 0 < pin.Version {
-		if cached.erasureVersion != pin.Version || cached.erasureChain == nil || *cached.erasureChain != pin.Chain {
-			return false
-		}
-	} else if cached.erasureVersion != 0 {
+	if !cached.matchesErasurePin(state.refIdPins[EvsErasureRefId(self.repoId)]) {
 		return false
 	}
 	pin := state.refIdPins[refId]

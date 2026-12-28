@@ -181,12 +181,18 @@ func newClusterLimitFixture(t *testing.T) *clusterLimitFixture {
 
 // One upload to repoId of byteCount bytes, closure or not, by sidecarId under role.
 func (self *clusterLimitFixture) upload(repoId sidecar.Id, sidecarId sidecar.Id, role string, byteCount int, fill byte, closure bool) *httptest.ResponseRecorder {
+	mark := ""
+	if closure {
+		mark = "&closure=1"
+	}
+	return self.uploadMarked(repoId, sidecarId, role, byteCount, fill, mark)
+}
+
+// One upload whose query ends with mark.
+func (self *clusterLimitFixture) uploadMarked(repoId sidecar.Id, sidecarId sidecar.Id, role string, byteCount int, fill byte, mark string) *httptest.ResponseRecorder {
 	segment := testSegment(repoId, byteCount, fill)
 	segmentId := sha256.Sum256(segment)
-	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "/segments/" + hex.EncodeToString(segmentId[:]) + "?push=" + sidecar.EvsKeyId(testId("push"))
-	if closure {
-		path += "&closure=1"
-	}
+	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "/segments/" + hex.EncodeToString(segmentId[:]) + "?push=" + sidecar.EvsKeyId(testId("push")) + mark
 	return self.serve(http.MethodPut, path, self.token(sidecarId, repoScope(repoId, role)), segment)
 }
 
@@ -220,6 +226,10 @@ func TestUploadAtTheClusterLimitAnswersClusterFull(t *testing.T) {
 		t.Fatalf("a closure upload at the cohort limit: %d (%s)", recorder.Code, refusalOf(t, recorder).GetCode())
 	}
 	requireRefusal(t, fixture.upload(fixture.firstRepo, fixture.admin, "admin", sidecar.QuotaClosureUploadMaxByteCount+1, 5, true),
+		http.StatusInsufficientStorage, protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL)
+
+	// a drop's own upload has no allowance on a full cluster
+	requireRefusal(t, fixture.uploadMarked(fixture.firstRepo, fixture.admin, "admin", 4096, 9, "&drop=1"),
 		http.StatusInsufficientStorage, protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL)
 
 	// a network at its own storage limit hears its QuotaRefusal first, as the route's order says
@@ -364,7 +374,7 @@ func TestPublishControlPlaneCountsTheFirstCluster(t *testing.T) {
 	put("meta-1", "place/"+sidecar.EvsKeyId(testId("p1"))+".e", 100)
 	put("meta-1", "rev/"+sidecar.EvsKeyId(testId("r1"))+".e", 50)
 	put("meta-1", "hold/"+sidecar.EvsKeyId(testId("h1"))+"/_", 25)
-	put("meta-1", "gkm/kp/"+sidecar.EvsKeyId(testId("k1"))+"/_", 10)
+	put("meta-1", "gkm/rk/"+sidecar.EvsKeyId(testId("k1"))+"/_", 10)
 	put("meta-1", "proj/"+sidecar.EvsKeyId(testId("n1"))+"/1/_", 5)
 	// a forwarding Delegation's reader key, keyed by its network (QD-763): gkm/dkey/ covers the family still
 	delegationId := sha256.Sum256([]byte("a forwarding Delegation"))

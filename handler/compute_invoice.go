@@ -14,11 +14,13 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// A member device must retain its checkout right at this request.
+// A member device must retain its checkout right at this request. Where the network keeps its own storage no device's
+// token names a member, and the person's own sign-in takes its place (§14.3).
 func computeApiInvoiceDevice(caller *ComputeApiCaller) *ComputeApiRefusal {
-	// an owner whose devices name no member asks with their own sign-in (§14.3)
-	ownerSignedIn := caller.Credential == ComputeApiCredentialNetwork && caller.CommunityOwnerSignedIn
-	if refusal := computeApiUntaggedMemberDevice(caller); refusal != nil && !ownerSignedIn {
+	if caller.Community && caller.Credential == ComputeApiCredentialNetwork {
+		return computeApiMayBuy(caller)
+	}
+	if refusal := computeApiUntaggedMemberDevice(caller); refusal != nil {
 		return refusal
 	}
 	return computeApiMayBuy(caller)

@@ -37,6 +37,8 @@ type programTemplateTools struct {
 	store func() SidecarStore
 	// The roots a tool's host chains to, the fetcher's own; nil for the system's.
 	roots func() *x509.CertPool
+	// Opens a tool that the enclave's image holds (program_template_native_image.go).
+	openTool templateToolOpener
 }
 
 // The tools of a sidecar's runs.
@@ -45,7 +47,7 @@ func newProgramTemplateTools(sidecar *Sidecar, settings *ProgramSettings) *progr
 	if sidecar.settings != nil && sidecar.settings.Fetch != nil {
 		fetch = sidecar.settings.Fetch
 	}
-	return &programTemplateTools{settings: settings, fetch: fetch, open: sidecar.fetchSessionOpener(nil), store: sidecar.LocalStore,
+	return &programTemplateTools{settings: settings, fetch: fetch, open: sidecar.fetchSessionOpener(nil), store: sidecar.LocalStore, openTool: openTemplateToolFile,
 		roots: func() *x509.CertPool {
 			client, err := sidecar.FetchClient()
 			if err != nil {
@@ -61,8 +63,11 @@ func (self *programTemplateTools) directory() (SidecarStore, error) {
 }
 
 // The verified artifact, from the store or from its address. Reading it is reading authenticated bytes: the store seals
-// what the digest passed.
+// what the digest passed. One of the enclave's image is held to its pin as it is read, by the last read.
 func (self *programTemplateTools) artifact(ctx context.Context, tool *ProgramTemplateTool) (io.ReadCloser, error) {
+	if tool.image != nil {
+		return self.imaged(tool)
+	}
 	digest, ok := tool.digest()
 	if !ok || !tool.valid() {
 		return nil, ErrProgramInvalid
@@ -248,6 +253,7 @@ func (self *programTemplateTools) lay(ctx context.Context, sandbox *programTempl
 			return err
 		}
 	}
+	sandbox.imaged, sandbox.checked = nil, nil
 	return sandbox.unpack(ctx, "", func(archive *tar.Writer) error {
 		made := map[string]bool{}
 		type laid struct {
@@ -368,6 +374,11 @@ func (self *programTemplateTools) unpack(ctx context.Context, archive *tar.Write
 		})
 	case ProgramTemplateToolTarGz:
 		err = templateReadToolTar(artifact, write)
+	case programTemplateToolTar:
+		if err = templateReadPlainToolTar(artifact, write); err == nil {
+			// to its last byte, which says whether it is the pinned one
+			_, err = io.Copy(io.Discard, artifact)
+		}
 	case ProgramTemplateToolZip:
 		err = self.spool(artifact, func(file *os.File, size int64) error { return templateReadToolZip(file, size, write) })
 	default:
@@ -403,7 +414,12 @@ func templateReadToolTar(reader io.Reader, write func(name string, size int64, e
 		return fmt.Errorf("%w: a tool's archive does not read", ErrProgramInvalid)
 	}
 	defer plain.Close()
-	archive := tar.NewReader(plain)
+	return templateReadPlainToolTar(plain, write)
+}
+
+// templateReadToolTar for a tar that isn't compressed.
+func templateReadPlainToolTar(reader io.Reader, write func(name string, size int64, executable bool, link string, content io.Reader) error) error {
+	archive := tar.NewReader(reader)
 	for {
 		header, err := archive.Next()
 		if err == io.EOF {

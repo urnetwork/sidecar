@@ -481,6 +481,9 @@ func TestHarnessContextEditJournalsCopiesWithoutNewToolCalls(t *testing.T) {
 		}
 		nodes = append(nodes, journalNode)
 	}
+	if err := world.recorder.wait(t.Context(), run.Id()); err != nil {
+		t.Fatal(err)
+	}
 	if after, _ := world.record.ofKind(RecordKindToolCall); len(toolCalls) == 0 || len(after) != len(toolCalls) {
 		t.Fatalf("copies wrote tool calls: %d before, %d after", len(toolCalls), len(after))
 	}

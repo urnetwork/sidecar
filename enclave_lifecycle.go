@@ -52,9 +52,14 @@ type EnclaveLifecycle struct {
 	// Waits for the signed deletion decision for these exact kind 22 bytes.
 	DecideRemoval func(context.Context, []byte) (*bridge.Signed, error)
 	Status        func(context.Context, EnclaveLifecycleTarget) (EnclaveRemovalStatus, error)
-	Revoke        func(context.Context, EnclaveLifecycleTarget, []byte) error
-	Destroy       func(context.Context, EnclaveLifecycleTarget, []byte) error
-	Retire        func(context.Context, EnclaveLifecycleTarget, []byte) error
+	// The removal's: every incarnation still admitted, and a mail indexer's designation.
+	Revoke func(context.Context, EnclaveLifecycleTarget, []byte) error
+	// A start's: the incarnations alone, whose designation the next one goes on under. Nil where Revoke does no more.
+	sweep   func(context.Context, EnclaveLifecycleTarget, []byte) error
+	Destroy func(context.Context, EnclaveLifecycleTarget, []byte) error
+	Retire  func(context.Context, EnclaveLifecycleTarget, []byte) error
+	// Revokes, as far as it can, what a person's stop ended without its own revocation. The provisioner sets it.
+	settleStopped func(context.Context, EnclaveLifecycleTarget)
 	// Only the installed provisioning host supplies these: what closes a launch cut off before its settings said that it
 	// ran, what revokes a guest whose room ended before it could itself, and what revokes one admitted after its enclave
 	// was removed, given the enclaves whose settings stand (enclave_provision_recover.go).
@@ -351,11 +356,18 @@ func (self *EnclaveLifecycle) Stop(ctx context.Context, target EnclaveLifecycleT
 	if err != nil {
 		return err
 	}
-	return self.stopReviewed(ctx, target, card, reason, nil)
+	if err := self.stopReviewed(ctx, target, card, reason, nil); err != nil {
+		return err
+	}
+	if self.settleStopped != nil {
+		self.settleStopped(ctx, target)
+	}
+	return nil
 }
 
 // The run path checks its own permission again immediately before
-// each effect. Only the admitted guest signs its own revocation.
+// each effect. It signs no revocation: the admitted guest does, or a
+// person's own device once the machine is gone.
 func (self *EnclaveLifecycle) stopReviewed(ctx context.Context, target EnclaveLifecycleTarget, card *EnclaveKeeperCard, reason EnclaveStopRecord, current func() bool) error {
 	if card == nil || card.Target != target || ctx.Err() != nil {
 		return ErrSidecarGateDenied
@@ -453,10 +465,13 @@ func (self *EnclaveLifecycle) change(ctx context.Context, id Id, remove bool) (*
 		return nil, nil, err
 	}
 	file := read.File
-	target, _, err := enclaveKeeperTarget(file, self.Store.settings)
-	if remove && file != nil && errors.Is(err, ErrEnclaveSettingsUnavailable) {
-		return self.changeUnran(ctx, file)
+	if remove && file != nil {
+		if _, _, err := enclaveKeeperTarget(file, self.Store.settings); errors.Is(err, ErrEnclaveSettingsUnavailable) {
+			return self.changeUnran(ctx, file)
+		}
 	}
+	// one that was admitted and never said that it runs may run all the same, and can be stopped
+	target, _, err := enclaveAdmittedTarget(file, self.Store.settings)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -119,8 +119,7 @@ type GatewayServerArgs struct {
 	Random io.Reader
 	// The process table a run handle's liveness reads: the system's when nil.
 	Processes ProcessTable
-	// The server's default budgets for an agent (§16.4), CACL's view; nil until it lands, and until then a grant names
-	// no budget of its own (gateway_grant.go).
+	// The server's default budgets for an agent (§16.4): nil is the network's own (GatewayBudgetNetwork).
 	BudgetDefaults func(ctx context.Context, network GatewayNetwork, agentId Id) (*GatewayBudgetCaps, error)
 	// Files kind 21 for a grant's raise (§16.3): nil is the network's compute client's RaiseBudget.
 	RaiseBudget func(ctx context.Context, network GatewayNetwork, args *ComputeBudgetRaiseArgs) (*ComputeBudgetRaiseResult, error)
@@ -172,6 +171,8 @@ type GatewayServer struct {
 	unboundLock sync.Mutex
 
 	stateLock sync.Mutex
+	// every route on the mux, as api/sidecar.yml documents them
+	patterns []string
 	// the state read last; nil where it did not read
 	state *GatewayState
 	// why the state did not read, "" where it did
@@ -250,6 +251,7 @@ func NewGatewayServer(args *GatewayServerArgs) *GatewayServer {
 		self.inheritedFiles = append(self.inheritedFiles, file)
 	}
 	self.mux.Handle(GatewayListenerPath, self.proof)
+	self.patterns = append(self.patterns, "GET "+GatewayListenerPath)
 	self.Handle("POST /v1/ur/compute/credits", self.credits)
 	return self
 }
@@ -496,7 +498,7 @@ func (self *GatewayServer) DaemonMethods() []*DaemonMethod {
 				if err := decodeGatewayParams(call, params); err != nil {
 					return nil, fmt.Errorf("%w: gateway.token's params do not read", ErrGatewayGrantInvalid)
 				}
-				return self.MintToken(ctx, call.Hello, params)
+				return self.mintToken(ctx, call.Hello, params, call.UnderHarness(ctx))
 			},
 		},
 		{

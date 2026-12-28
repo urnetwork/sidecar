@@ -1,7 +1,7 @@
 // SAFE-M13-09 and QD-1676. Exercise the spending daemon's registered gate. Synthetic signatures stand in
 // for issuance. The person's settings and acknowledgment (SAFE-M13-10) are outside this test.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -98,7 +98,7 @@ func TestDaemonBridgeApprovalAtVerifiedHead(t *testing.T) {
 	gather, proxy := urDiscoveryGathererOf, urDiscoveryProxyOf
 	urDiscoveryGathererOf, urDiscoveryProxyOf = nil, nil
 	t.Cleanup(func() { urDiscoveryGathererOf, urDiscoveryProxyOf = gather, proxy })
-	world, running, _, _, vault, _ := hostedRecordNote(t, false)
+	world, running, _, _, vault, _ := hostedRecordNote(t)
 	network := world.networks[0]
 	member := network.Owner().MemberId
 	network.Sync() // include the hosted vault's RepoCreate before the next signed head
@@ -332,34 +332,6 @@ func TestDaemonBridgeApprovalAtVerifiedHead(t *testing.T) {
 		human = pending("installed")
 	}
 	spend(human, human.byPhone(t, phone, member, deny), "")
-}
-
-// The kinds a network's lookups stand for.
-type testUrEffectLookups map[sidecar.SidecarActionKind]sidecar.SidecarEffectLookup
-
-func (self testUrEffectLookups) RegisterEffectLookup(kind sidecar.SidecarActionKind, lookup sidecar.SidecarEffectLookup) func() {
-	self[kind] = lookup
-	return func() { delete(self, kind) }
-}
-
-// A network that bridges settles its forwards and its person's requests to manage another member's agents, with or
-// without a team directory, until it closes.
-func TestUrGrantLookups(t *testing.T) {
-	lookups := testUrEffectLookups{}
-	remove := registerUrGrantLookups(lookups, sidecar.NewAclGrantFiler(nil, nil))
-	for _, kind := range []sidecar.SidecarActionKind{sidecar.SidecarActionForward, sidecar.SidecarActionAccessRequest} {
-		if lookups[kind] == nil {
-			t.Fatalf("kind %d is refused before its use", kind)
-		}
-	}
-	// an action that is no access request proves nothing of one
-	if outcome, err := lookups[sidecar.SidecarActionAccessRequest](t.Context(), []byte("no action"), nil); err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain {
-		t.Fatalf("a foreign action's outcome is %+v, %v", outcome, err)
-	}
-	remove()
-	if len(lookups) != 0 {
-		t.Fatalf("a closed network still settles %d kinds", len(lookups))
-	}
 }
 
 // A network whose team directory's host panics says so and runs on: the daemon, its bridge and its other networks do

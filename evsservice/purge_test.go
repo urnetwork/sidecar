@@ -19,14 +19,10 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A format2 gate whose purge mode a test sets.
+// The purge and drop modes, of which a test sets the purge's.
 type testFormat2Gate struct {
 	stateLock sync.Mutex
 	purge     sidecar.Format2Mode
-}
-
-func (self *testFormat2Gate) Admits(networkId sidecar.Id) bool {
-	return true
 }
 
 func (self *testFormat2Gate) PurgeMode() sidecar.Format2Mode {
@@ -299,6 +295,31 @@ func TestPurgerGatesDeleteNothing(t *testing.T) {
 	}
 	if fixture.newest.readCount != 0 {
 		t.Fatal("a gated purge reread the newest version")
+	}
+}
+
+// The switch back to observe stops a list under way (owner decision 1586): the DELETE that went stays counted, no other
+// goes, and what is left goes to the sweep. The deletes counter holds what the monitor compares with the replaced ids.
+func TestPurgerTurnedToObserveStopsTheListUnderWay(t *testing.T) {
+	fixture := newPurgeFixture(t, func(settings *PurgerSettings) { settings.DeleteRate = 1 })
+	path := checkTestPath("x")
+	ids := [][]byte{fixture.segment("p1", 10), fixture.segment("p2", 10), fixture.segment("p3", 10)}
+	// the wait of a second before the second DELETE is where the config push lands
+	fixture.purger.deps.wait = func(d time.Duration) {
+		fixture.clock.Advance(d)
+		fixture.gate.set(sidecar.Format2Observe)
+	}
+	fixture.purger.Certain(fixture.commit(path, fixture.clock.Now().Add(-time.Hour), ids, nil, nil))
+	fixture.clock.Advance(time.Minute)
+	fixture.purger.runDue()
+	if fixture.segmentStored(ids[0]) || !fixture.segmentStored(ids[1]) || !fixture.segmentStored(ids[2]) {
+		t.Fatalf("stored %v %v %v, want the first alone gone", fixture.segmentStored(ids[0]), fixture.segmentStored(ids[1]), fixture.segmentStored(ids[2]))
+	}
+	if stats := fixture.purger.Stats(); stats.DeletedCount != 1 || fixture.purger.QueuedIdCount() != 0 {
+		t.Fatalf("stats %+v", stats)
+	}
+	if got := fixture.host.Metrics.Value(versionlessPurgeDeletesMetricName); got != 1 {
+		t.Fatalf("%v deletes counted", got)
 	}
 }
 

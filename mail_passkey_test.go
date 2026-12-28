@@ -547,11 +547,17 @@ func TestMailPasskeyRefusesARequestOutOfShape(t *testing.T) {
 	entryId := testMailPasskeyEntry(t, device)
 	hash := sha256.Sum256([]byte("client data"))
 	for name, mutate := range map[string]func(args *MailPasskeyCreateArgs){
-		"no entry":                   func(args *MailPasskeyCreateArgs) { args.EntryId = Id{} },
-		"no rp id":                   func(args *MailPasskeyCreateArgs) { args.RpId = "" },
-		"an uppercase rp id":         func(args *MailPasskeyCreateArgs) { args.RpId = "Shop.example" },
-		"a public suffix":            func(args *MailPasskeyCreateArgs) { args.RpId = "example" },
-		"an address":                 func(args *MailPasskeyCreateArgs) { args.RpId = "192.0.2.1" },
+		"no entry":           func(args *MailPasskeyCreateArgs) { args.EntryId = Id{} },
+		"no rp id":           func(args *MailPasskeyCreateArgs) { args.RpId = "" },
+		"an uppercase rp id": func(args *MailPasskeyCreateArgs) { args.RpId = "Shop.example" },
+		"a public suffix":    func(args *MailPasskeyCreateArgs) { args.RpId = "example" },
+		"an address":         func(args *MailPasskeyCreateArgs) { args.RpId = "192.0.2.1" },
+		"an approval key": func(args *MailPasskeyCreateArgs) {
+			args.RpId, args.Client.Origin = "ur.io", "https://ur.io"
+		},
+		"an approval key of a name under it": func(args *MailPasskeyCreateArgs) {
+			args.RpId, args.Client.Origin = "sidecar.ur.io", "https://sidecar.ur.io"
+		},
 		"no user handle":             func(args *MailPasskeyCreateArgs) { args.UserHandle = nil },
 		"a long user handle":         func(args *MailPasskeyCreateArgs) { args.UserHandle = make([]byte, 65) },
 		"a user name not UTF-8":      func(args *MailPasskeyCreateArgs) { args.UserName = "\xff" },
@@ -576,6 +582,11 @@ func TestMailPasskeyRefusesARequestOutOfShape(t *testing.T) {
 		if device.store.readCount != reads || device.store.writeCount != writes {
 			t.Errorf("%s: reached the store", name)
 		}
+	}
+	approval := testMailPasskeyAssertionArgs(entryId)
+	approval.RpId, approval.Client.Origin = "ur.io", "https://ur.io"
+	if _, err := device.vault.PasskeyAssertion(ctx, approval); !errors.Is(err, ErrMailPasskeyInvalid) {
+		t.Errorf("a signature by an approval key: %v", err)
 	}
 	tooMany := testMailPasskeyAssertionArgs(entryId)
 	tooMany.AllowCredentialIds = make([][]byte, 65)
@@ -660,5 +671,95 @@ func TestMailPasskeyKeyReachesNoAnswer(t *testing.T) {
 	}
 	if len(entry.GetPasskey().GetCredentialId()) != 16 {
 		t.Fatal("the read lost the passkey's public part")
+	}
+}
+
+// The login a prompt names comes before each ceremony, which it refuses for what the ceremony would, and the ceremony
+// refuses an entry that is not that login any more: renamed, its passkey another's, or gone.
+func TestMailPasskeyTakesTheLoginAPromptNamed(t *testing.T) {
+	ctx := context.Background()
+	device := newMailVaultTestDevice(t, newMailVaultTestStore(), testMailVaultDeviceId, nil)
+	entryId := testMailPasskeyEntry(t, device)
+	create, assert := testMailPasskeyCreateArgs(entryId), testMailPasskeyAssertionArgs(entryId)
+
+	if _, err := device.vault.PasskeyAssertionLogin(ctx, assert); !errors.Is(err, ErrMailPasskeyAbsent) {
+		t.Fatalf("a sign-in with no passkey: %v", err)
+	}
+	other := testMailPasskeyCreateArgs(entryId)
+	other.RpId = "other.example"
+	if _, err := device.vault.PasskeyCreationLogin(ctx, other); err == nil {
+		t.Fatal("a passkey for another site has a prompt")
+	}
+	login, err := device.vault.PasskeyCreationLogin(ctx, create)
+	if err != nil || login.EntryId != entryId || login.PasskeySite != "" {
+		t.Fatalf("the creation's login %+v, %v", login, err)
+	}
+	create.Login = login
+	if _, err := device.vault.CreatePasskey(ctx, create); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := device.vault.PasskeyCreationLogin(ctx, testMailPasskeyCreateArgs(entryId)); !errors.Is(err, ErrMailPasskeyStands) {
+		t.Fatalf("a second passkey without the person's say: %v", err)
+	}
+
+	signing, err := device.vault.PasskeyAssertionLogin(ctx, assert)
+	if err != nil || signing.PasskeySite != testMailPasskeyRpId || signing.PasskeyAccount != create.UserName {
+		t.Fatalf("the sign-in's login %+v, %v", signing, err)
+	}
+	assert.Login = signing
+	if _, err := device.vault.PasskeyAssertion(ctx, assert); err != nil {
+		t.Fatal(err)
+	}
+	// the passkey is another one by the time the person answered
+	create.Login, create.Replace = nil, true
+	if _, err := device.vault.CreatePasskey(ctx, create); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := device.vault.PasskeyAssertion(ctx, assert); !errors.Is(err, ErrMailSecretChanged) {
+		t.Fatalf("a sign-in with another passkey than the prompt's: %v", err)
+	}
+	assert.Login = nil
+	if assert.Login, err = device.vault.PasskeyAssertionLogin(ctx, assert); err != nil {
+		t.Fatal(err)
+	}
+	if create.Login, err = device.vault.PasskeyCreationLogin(ctx, create); err != nil {
+		t.Fatal(err)
+	}
+	if err := device.vault.DeleteVaultEntry(ctx, entryId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := device.vault.PasskeyAssertion(ctx, assert); !errors.Is(err, ErrMailSecretChanged) {
+		t.Errorf("a sign-in of a login that is gone: %v", err)
+	}
+	if _, err := device.vault.CreatePasskey(ctx, create); !errors.Is(err, ErrMailSecretChanged) {
+		t.Errorf("a passkey for a login that is gone: %v", err)
+	}
+}
+
+// The unlock for one login makes and signs for no other, not even one with the same names.
+func TestMailPasskeyUnlockForOneLoginIsNoOthers(t *testing.T) {
+	ctx := context.Background()
+	device := newMailVaultTestDevice(t, newMailVaultTestStore(), testMailVaultDeviceId, nil)
+	first, second := testMailPasskeyEntry(t, device), testMailPasskeyEntry(t, device)
+	login, err := device.vault.PasskeyCreationLogin(ctx, testMailPasskeyCreateArgs(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := testMailPasskeyCreateArgs(second)
+	args.Login = login
+	if _, err := device.vault.CreatePasskey(ctx, args); !errors.Is(err, ErrMailSecretChanged) {
+		t.Fatalf("another login's passkey made under the first's unlock: %v", err)
+	}
+	for _, entryId := range []Id{first, second} {
+		if _, err := device.vault.CreatePasskey(ctx, testMailPasskeyCreateArgs(entryId)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signing := testMailPasskeyAssertionArgs(second)
+	if signing.Login, err = device.vault.PasskeyAssertionLogin(ctx, testMailPasskeyAssertionArgs(first)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := device.vault.PasskeyAssertion(ctx, signing); !errors.Is(err, ErrMailSecretChanged) {
+		t.Fatalf("another login's sign-in under the first's unlock: %v", err)
 	}
 }

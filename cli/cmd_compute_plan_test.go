@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"encoding/json"
@@ -63,6 +63,51 @@ func TestUrComputePlanPricesAndExpiry(t *testing.T) {
 	}
 }
 
+// A plan is free only where it is Community. One the server gave no price for says so, and
+// Team's seats are the answer's.
+func TestUrComputePlanPriceAndSeatsAreTheAnswers(t *testing.T) {
+	stand := newTestUrComputeStand()
+	tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
+	tiers.Plans = []*sidecar.ComputePlan{
+		{Plan: "community", Name: "Community"},
+		{Plan: "network_pro", Name: "Pro"},
+		{Plan: "team", Name: "Team", MonthNanoUsd: 11_000_000_000, IncludedSeats: 4, SeatMonthNanoUsd: 7_000_000_000},
+	}
+	lines := func() []string {
+		cli, out := testUrComputeCli(t, stand)
+		if code := cli.main(t.Context(), []string{"ur", "compute", "plan"}); code != urExitOk {
+			t.Fatalf("plan: %d %s", code, out.stderr.String())
+		}
+		return strings.Split(strings.TrimRight(out.stdout.String(), "\n"), "\n")
+	}
+	has := func(line string, phrases ...string) {
+		t.Helper()
+		for _, phrase := range phrases {
+			if !strings.Contains(line, phrase) {
+				t.Errorf("missing %q in %q", phrase, line)
+			}
+		}
+	}
+	rows := lines()
+	has(rows[0], "Community", "Free")
+	has(rows[1], "Pro", "Price not available")
+	has(rows[2], "Team", "$11.00 a month", "4 seats, roles and a shared balance, $7.00 a month for each further seat")
+	tiers.Plans[2].YearNanoUsd, tiers.Plans[2].SeatYearNanoUsd = 88_000_000_000, 56_000_000_000
+	has(lines()[2], "Team", "$11.00 a month or $88.00 a year", "$7.00 a month or $56.00 a year for each further seat")
+	tiers.Plans[2].SeatMonthNanoUsd = 0
+	has(lines()[2], "4 seats, roles and a shared balance, $56.00 a year for each further seat")
+	if text := strings.Join(lines(), "\n"); strings.Contains(text, "torage") {
+		t.Errorf("storage the answer lacks: %q", text)
+	}
+	tiers.Plans[1].StorageByteCount, tiers.Plans[2].StorageByteCount = 10_000_000_000, 12_500_000_000
+	has(lines()[1], "local islands, 10 GB of storage with URnetwork")
+	has(lines()[2], ", 12.5 GB of storage with URnetwork for each seat")
+	tiers.Plans[2].IncludedSeats, tiers.Plans[2].SeatYearNanoUsd, tiers.Plans[2].StorageByteCount = 0, 0, 0
+	if row := lines()[2]; strings.Contains(strings.ToLower(row), "seat") {
+		t.Errorf("seats the answer lacks: %q", row)
+	}
+}
+
 // Even the old buy spelling honors a subscription's current store.
 func TestUrComputePlanPreservesMarket(t *testing.T) {
 	stand := newTestUrComputeStand()
@@ -79,7 +124,7 @@ func TestUrComputePlanPreservesMarket(t *testing.T) {
 	}
 }
 
-// Q-TIER-34. No reads for 10 GB. Show both prices before a 40 GB
+// Q-TIER-34. No reads for 10 GB. Show both prices, in dollars, before a 40 GB
 // copy and ask for compute once if the balance cannot reserve it.
 func TestUrComputeStorageEstimate(t *testing.T) {
 	stand := newTestUrComputeStand()
@@ -92,7 +137,7 @@ func TestUrComputeStorageEstimate(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "insufficient_quota") {
 		t.Fatalf("large: %v", err)
 	}
-	if got := out.stdout.String(); got != "This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store\n" {
+	if got := out.stdout.String(); got != "This adds about 40 GB: $1.97 set aside for retention, and $2.00 a month to store\n" {
 		t.Fatalf("estimate %q", got)
 	}
 	calls, _, params := stand.recorded()
@@ -198,10 +243,12 @@ func TestUrComputePlanNamesTheRenewalOfASmallerPlan(t *testing.T) {
 }
 
 // A change of plan the server refuses after the person confirmed it says why and that nothing was charged, opens no
-// page, and fails: the plan is on already or another member pays for it, and a card that does not pay.
+// page, and fails: the plan is on already or another member pays for it, one was just paid for on another
+// page, and a card that does not pay.
 func TestUrComputePlanSaysWhyAChangeIsRefused(t *testing.T) {
 	for code, want := range map[string]string{
 		"monthly_on":    "refused: monthly_on: the network is on this plan already, or another member pays for its plan and changes it: nothing was charged\n",
+		"plan_paid":     "refused: plan_paid: a plan was just paid for on another page, so nothing more was charged; look at it with ur compute\n",
 		"card_declined": "refused: card_declined: the card your plan renews with was declined: nothing was charged and the plan stays as it was; check the card, then run it again\n",
 	} {
 		stand := newTestUrComputeStand()

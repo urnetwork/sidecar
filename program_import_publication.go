@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A current vault entry and an independent local receipt are both
 // required for use. Neither a preview nor a cached listing can publish.
@@ -225,7 +225,7 @@ func (self *programImportOwner) publishImport(ctx context.Context, previous *Pro
 	if !next.Import.Removed && (state.Seal == (ProgramSha256{}) || state.billingAgentId == (Id{}) || state.billingAgentId == next.Id) {
 		return ErrProgramImportChanged
 	}
-	args := &ProgramPutArgs{Program: next, Source: RecordSourceApprover, Confirmed: true, NoPending: true, expectedScope: &self.scope}
+	args := &ProgramPutArgs{Program: next, Source: RecordSourceApprover, Confirmed: true, NoPending: true, expectedScope: &self.scope, save: HarnessSaveProgram}
 	if previous != nil {
 		args.Replaces = &previous.EntryId
 	}

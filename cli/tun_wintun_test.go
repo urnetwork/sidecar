@@ -4,7 +4,7 @@
 // and an architecture with none refuses whatever it is given. tun_windows_test.go holds the rest of the load, on
 // Windows: the file held against writers, the signature after the hash, and no DLL where ur tun looks.
 
-package main
+package cli
 
 import (
 	"bytes"

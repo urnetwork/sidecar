@@ -66,6 +66,21 @@ type ProgramTemplateReportEvidence struct {
 	Drafts  []ProgramTemplateDraftEvidence
 	// The newest report of every rule, as the schedule's record names them.
 	Reports []ProgramTemplateEvalRef
+	// A skill's other files, which every arm with the skill had, and the harness that ran.
+	Files map[string]string
+	Form  SkillTranscriptForm
+	// Drafts given up before they were measured.
+	DroppedDrafts int
+	// Of a library's first skill alone.
+	Teach *ProgramTemplateTeachEvidence
+}
+
+// How far a library's first skill came, the tasks it was written from, where it would go, and its pull request.
+type ProgramTemplateTeachEvidence struct {
+	State  string
+	Source []ProgramEvalTask
+	Paths  []string
+	Pull   *ProgramTemplatePullStatus
 }
 
 // The personal comparison includes the held-out grades of this draft only.
@@ -146,8 +161,11 @@ func (self *ProgramTemplateReportEvidence) snapshot(scope ProgramTemplateReadSco
 	if self == nil || self.Scope != scope {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	plan := &templateEvalPlan{preview: self.Preview, tasks: slices.Clone(self.Tasks), arms: slices.Clone(self.Arms)}
-	detail := &templateEvalSnapshot{program: scope.ProgramId, entry: scope.EntryId, plan: plan, report: self.Report, removal: self.Removal, reports: slices.Clone(self.Reports)}
+	plan := &templateEvalPlan{preview: self.Preview, tasks: slices.Clone(self.Tasks), arms: slices.Clone(self.Arms), files: maps.Clone(self.Files), form: self.Form}
+	detail := &templateEvalSnapshot{program: scope.ProgramId, entry: scope.EntryId, plan: plan, report: self.Report, removal: self.Removal, dropped: self.DroppedDrafts, reports: slices.Clone(self.Reports)}
+	if teach := self.Teach; teach != nil {
+		detail.teach = &templateTeachResult{state: teach.State, source: slices.Clone(teach.Source), paths: slices.Clone(teach.Paths), pull: teach.Pull}
+	}
 	for _, draft := range self.Drafts {
 		detail.drafts = append(detail.drafts, templateDraftResult{draft: draft.Draft, grades: slices.Clone(draft.Grades), pull: draft.Pull})
 	}

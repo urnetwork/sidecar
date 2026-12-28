@@ -93,11 +93,11 @@ func TestMetadataListNamesSection22sFamilies(t *testing.T) {
 	}
 	kindNames := map[MetadataFamilyKind][]string{
 		MetadataFamilyRedis: {
-			"{evsq_}", "{evsl_}", "{evsh_}", "{gka_}", "{evsd_}", "{nvb_}", "{dpop_}", "{tcb_}", "{acl_}e",
+			"{evsq_}", "{evsl_}", "{evsh_}", "{evsd_}", "{nvb_}", "{dpop_}", "{tcb_}", "{acl_}e",
 		},
 		MetadataFamilyObject: {
 			"place/", "repo/", "head/", "log/", "pb/", "hp/", "idx/", "slot/", "pmap/", "pidx/", "spidx/",
-			"hold/", "seg/", "pack/", "proj/", "projrows/", "rev/", "gkm/", "drops/", "dropscan/",
+			"hold/", "held/", "seg/", "pack/", "proj/", "projrows/", "rev/", "gkm/", "drops/", "dropscan/",
 		},
 		MetadataFamilyTable:  {"network_client_lease", "mail_connection_record"},
 		MetadataFamilyColumn: {"helo_name"},

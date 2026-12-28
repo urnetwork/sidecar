@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The AWS adapter of the cloud setup wizard (owner decision 817; T67; DESIGN-COMPUTE.md §11.3, §11.7, D-ENC-20 to
 // D-ENC-22). It reaches AWS through its documented HTTPS APIs alone, signing each call itself
@@ -40,6 +40,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -128,7 +129,8 @@ type CloudAwsSettings struct {
 	// sign-in opens. No default either: until a release sets it, a device the stack does not trust is refused.
 	DeviceTemplateUrl string
 	// The app link the template's ReturnToApp output starts with, its outputs in the fragment alone; it must equal
-	// the template's (TestCloudAwsReturnUrlMatchesTemplate).
+	// the template's (TestCloudAwsReturnUrlMatchesTemplate). ur.io's page has ReturnToBrowser's instead, which starts with
+	// CloudSettings.BrowserReturnUrl.
 	ReturnUrl string
 	// Whether the stack's role conditions ec2:ModifyInstanceAttribute on ec2:Attribute/InstanceType for a resize and
 	// on ec2:Attribute/UserData for a restart's fresh invite (vendor detail 2; QD-1542). Off, the role omits the
@@ -154,6 +156,9 @@ type CloudAwsSettings struct {
 	StopPollInterval time.Duration
 	// The longest a VM may take to stop for new user data before the write is given up.
 	StopWaitTimeout time.Duration
+	// The pause between two looks at what a delete waits for, and the most looks at one thing (cloud_aws_erase.go).
+	ErasePollInterval time.Duration
+	ErasePollMaxCount int
 	// The release's dated price table (question storage-plan-cloud-prices, QD-1541), which each promoted release
 	// publishes and lists in its sums; the zero table, undated and empty, as in every build no release has set one in,
 	// shows no price.
@@ -178,7 +183,10 @@ func DefaultCloudAwsSettings() *CloudAwsSettings {
 		SessionRenewBefore:     time.Minute,
 		StopPollInterval:       5 * time.Second,
 		StopWaitTimeout:        5 * time.Minute,
+		ErasePollInterval:      5 * time.Second,
+		ErasePollMaxCount:      120,
 		SevSnpFeePercent:       10,
+		PriceTable:             *cloudAwsReleasePrices(),
 	}
 }
 
@@ -223,6 +231,8 @@ type CloudAwsAdapterArgs struct {
 	Client *http.Client
 	// The time the signatures and sessions read; nil is the system's.
 	Now func() time.Time
+	// The stack is made from ur.io's page, so its way back is Settings.BrowserReturnUrl.
+	Browser bool
 	// The wait between two reads of a stopping VM's state; nil waits real time.
 	Wait func(ctx context.Context, delay time.Duration) error
 	// Nil is DefaultCloudSettings.
@@ -269,6 +279,11 @@ func NewCloudAwsAdapter(args *CloudAwsAdapterArgs) (CloudAdapter, error) {
 	if err != nil {
 		return nil, err
 	}
+	if args.Browser {
+		own := *config.CloudAwsSettings
+		own.ReturnUrl = settings.BrowserReturnUrl
+		config.CloudAwsSettings = &own
+	}
 	client := args.Client
 	if client == nil {
 		client = &http.Client{Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true}}
@@ -285,31 +300,6 @@ func NewCloudAwsAdapter(args *CloudAwsAdapterArgs) (CloudAdapter, error) {
 		args: args, config: config, client: HttpClientWithoutRedirects(client), now: now, wait: wait, signInLifetime: settings.SignInLifetime,
 		sessions: map[Id]*cloudAwsCredentials{}, consoleCreates: map[Id]time.Time{},
 	}, nil
-}
-
-// The AWS adapter over this Sidecar's keychain, with hardware as its key store where the host has one: what ur's daemon
-// and the apps register for the wizard (cli/cloud_aws.go).
-func (self *Sidecar) NewCloudAwsAdapterOn(hardware CloudSigningKeyStore) (CloudAdapter, error) {
-	secrets := self.currentCoreSecrets()
-	if secrets == nil {
-		return nil, ErrSidecarNoIdentity
-	}
-	settings := self.settings.Cloud
-	keyring, err := NewCloudKeyring(&CloudKeyringArgs{Secrets: secrets, Hardware: hardware, Now: self.clock.Now, Settings: settings})
-	if err != nil {
-		return nil, err
-	}
-	return NewCloudAwsAdapter(&CloudAwsAdapterArgs{
-		Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), Client: cloudTestClient(settings.awsTransport),
-		Now: self.clock.Now, Settings: settings, Wait: func(ctx context.Context, delay time.Duration) error {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-self.clock.After(delay):
-				return nil
-			}
-		},
-	})
 }
 
 // A wizard's refusal for an AWS failure: its access removed, an offer AWS lacks, a Return to the app link refused, or
@@ -367,6 +357,35 @@ func (self *cloudAwsAdapter) Plan(ctx context.Context, args *CloudPlanArgs) (*Cl
 	}
 	plan.Price = price
 	return plan, nil
+}
+
+// See cloudAwsMissingToMake.
+func (self *cloudAwsAdapter) MissingToMake(kind string) string {
+	return cloudAwsMissingToMake(self.config)
+}
+
+// The release's template, which names its images. What an enclave's evidence still lacks is the provider's to say
+// (CloudEnclaveProvider.missingToMake).
+func cloudAwsMissingToMake(config *cloudAwsConfig) string {
+	if !cloudAwsNamesTemplate(config) {
+		return "no AWS template is named"
+	}
+	return ""
+}
+
+// The stack by its name in the region. Its account is the one the person signs in to in the console, which only the
+// finished stack tells.
+func (self *cloudAwsAdapter) PlanStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
+	return cloudAwsPlanStack(args)
+}
+
+// See cloudAwsAdapter.PlanStack.
+func cloudAwsPlanStack(args *CloudCreateArgs) (*CloudStackResources, error) {
+	if args == nil || args.StackId == (Id{}) || args.Plan == nil || args.Plan.Cloud != CloudAws {
+		return nil, cloudRefusal(CloudCodeInvalid, "no AWS stack to plan")
+	}
+	return &CloudStackResources{StackId: args.StackId, Cloud: CloudAws, Region: args.Plan.Region,
+		Names: map[string]string{cloudAwsNameStack: cloudAwsStackName(args.StackId)}}, nil
 }
 
 // Refuses: an AWS stack is made by the person in their console (BeginConsoleCreate), never by the device.
@@ -440,7 +459,7 @@ func (self *cloudAwsAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another stack's profile or role")
 	}
 	if scope := start.scope; scope != nil && scope.account != "" && identities.account != scope.account {
-		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another account")
+		return nil, cloudOtherAccount()
 	}
 	credential := &CloudCredential{
 		Cloud: CloudAws, StackId: state.stackId, Account: identities.account, Region: identities.region,
@@ -585,6 +604,67 @@ func (self *cloudAwsAdapter) FindStack(ctx context.Context, stackId Id) (*CloudS
 	return &CloudStackResources{StackId: stackId, Cloud: CloudAws, Account: credential.Account, Region: credential.Region, Names: names}, nil
 }
 
+// What AWS says of the stack's instance under this device's session, which only the device that made the stack has: the
+// one tagged with the stack, else the one claimed names, whose missing tag the facts then show.
+func (self *cloudAwsAdapter) StackFacts(ctx context.Context, stackId Id, claimed *CloudStackResources) (*CloudStackFacts, error) {
+	session, credential, err := self.session(ctx, stackId)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	now := self.now()
+	stackName := cloudAwsStackName(stackId)
+	stack, err := cloudAwsDescribeStack(ctx, self.client, self.config, session, credential.Region, stackName, now)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	instances, err := cloudAwsDescribeInstances(ctx, self.client, self.config, session, credential.Region, stackId, "", now)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	if len(instances) == 0 && claimed != nil && cloudAwsInstanceIdPattern.MatchString(claimed.Names[cloudAwsNameInstance]) {
+		instanceId := claimed.Names[cloudAwsNameInstance]
+		instances, err = cloudAwsListInstances(ctx, self.client, self.config, session, credential.Region, stackId, instanceId,
+			url.Values{"InstanceId.1": {instanceId}}, now)
+		if err != nil && !cloudAwsIsNotFound(err) {
+			return nil, cloudAwsRefusal(err)
+		}
+	}
+	if len(instances) == 0 {
+		return nil, nil
+	}
+	if 1 < len(instances) {
+		return nil, cloudRefusal(CloudCodeInvalid, "more than one instance carries the stack's tag: look at them in the AWS console")
+	}
+	instance := instances[0]
+	facts := &CloudStackFacts{Account: credential.Account, Region: credential.Region, Zone: instance.zone, Name: instance.instanceId,
+		State: cloudAwsVmState(instance.state), MachineType: instance.instanceType}
+	if stack != nil && !stack.created.IsZero() {
+		facts.CreatedMillis = stack.created.UnixMilli()
+	}
+	if !instance.isTagged {
+		return facts, nil
+	}
+	volumes, err := cloudAwsDescribeVolumes(ctx, self.client, self.config, session, credential.Region, stackId, "", now)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	names := map[string]string{cloudAwsNameStack: stackName, cloudAwsNameInstance: instance.instanceId}
+	if len(volumes) == 1 {
+		names[cloudAwsNameVolume], facts.DataDiskGiB = volumes[0].volumeId, volumes[0].sizeGiB
+	}
+	for role, value := range credential.Identifiers {
+		names[role] = value
+	}
+	facts.Label = cloudAwsStackTag + "=" + stackId.String()
+	facts.resources = &CloudStackResources{StackId: stackId, Cloud: CloudAws, Account: credential.Account, Region: credential.Region, Names: names}
+	return facts, nil
+}
+
+// The stack's page in the AWS console, where the person deletes it.
+func (self *cloudAwsAdapter) stackPage(stackId Id, region string) (string, error) {
+	return cloudAwsOutputsLink(self.config, cloudAwsStackName(stackId), region)
+}
+
 // The session for stack's resources, and the instance or volume name role names, refused where the resources are not
 // an AWS stack's or lack it.
 func (self *cloudAwsAdapter) resourceSession(ctx context.Context, stack *CloudStackResources, role string) (*cloudAwsCredentials, string, error) {
@@ -701,44 +781,13 @@ func cloudAwsOfferedMachineTypes(offer *CloudOfferSettings) []string {
 	return types
 }
 
-// Terminates the VM, deletes its data volume, and deletes each trust anchor the stack's resources name, this device's
-// last, which ends its access. What the role cannot delete stays: the stack's network, role and profile, which the
-// person deletes with the stack in the console. A volume still attached while the VM terminates is refused
-// CLOUD_CONFLICT, and a second delete goes on from there.
+// Deletes the stack whole, both halves of cloud_erase.go at once.
 func (self *cloudAwsAdapter) Delete(ctx context.Context, stack *CloudStackResources) error {
-	session, instanceId, err := self.resourceSession(ctx, stack, cloudAwsNameInstance)
-	if err != nil {
+	if err := self.ErasePaid(ctx, stack); err != nil {
 		return err
 	}
-	now := self.now()
-	if err := cloudAwsInstanceAct(ctx, self.client, self.config, session, stack.Region, "TerminateInstances", instanceId, now); err != nil &&
-		!cloudAwsIsNotFound(err) {
-		return cloudAwsRefusal(err)
-	}
-	if volumeId := stack.Names[cloudAwsNameVolume]; volumeId != "" {
-		if err := cloudAwsDeleteVolume(ctx, self.client, self.config, session, stack.Region, volumeId, now); err != nil && !cloudAwsIsNotFound(err) {
-			return cloudAwsRefusal(err)
-		}
-	}
-	anchors := []string{}
-	for role, arn := range stack.Names {
-		if strings.HasPrefix(role, cloudAwsNameTrustAnchor+"/") {
-			anchors = append(anchors, arn)
-		}
-	}
-	slices.Sort(anchors)
-	if arn := stack.Names[cloudAwsNameTrustAnchor]; arn != "" {
-		anchors = append(anchors, arn)
-	}
-	for _, arn := range anchors {
-		if _, err := cloudAwsDeleteTrustAnchor(ctx, self.client, self.config, session, stack.Region, arn, now); err != nil && !cloudAwsIsNotFound(err) {
-			return cloudAwsRefusal(err)
-		}
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	delete(self.sessions, stack.StackId)
-	return nil
+	_, err := self.EraseRest(ctx, stack, nil)
+	return err
 }
 
 // Adds a trust anchor for identity's CA, tagged with the stack, and keeps its ARN in stack.Names under

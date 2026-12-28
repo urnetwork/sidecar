@@ -8,7 +8,7 @@
 // not keep, and refuses to guess choices it cannot read; and ur tun passes and prints them. Every wait is on a
 // channel, bounded by urTestTimeout.
 
-package main
+package cli
 
 import (
 	"bytes"

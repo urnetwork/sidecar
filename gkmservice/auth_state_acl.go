@@ -8,11 +8,10 @@
 //	                 set, which it honors only whole (QD-975). No copy of it lives here. A token naming no sidecar,
 //	                 api's own deposit token (QD-1229), has no subject to ask it of: its deposit alone is honored, on a
 //	                 repo the state holds, standing, that takes deposits (D-KEYS-17)
-//	Reads            the same check for r of another sidecar: a KeyPackage claim's target, a late delivery's recipient
+//	Reads            the same check for r of another sidecar: a late delivery's recipient
 //	Sidecar          the row's standing as members read it (sidecar.GkmSidecarStandingAt), and the acl part's Suspend
 //	RepoReaders      §8.12's RepoReaders at now
 //	RepoWriters      the repo's writers at now, or in the directory group the config's (§10.9's directory row)
-//	PendingTargets   each repo the sidecar reads at now with those writers, and in the directory group its admission's signer first (§10.6's KeyPackages row)
 //	CheckPin         the pin on the state's chain within what it retains; above the state, not reached yet
 //	DelegationReads  sidecar.GkmDelegationHolds: a live Delegation whose reach holds the repo, or in the config a
 //	                 sidecar's live forwarding Delegation (owner decision 197)
@@ -144,9 +143,7 @@ func (self *AclGkmAuthState) Sidecar(principal *sidecar.Principal, sidecarId sid
 		Suspended:            snapshot.Acl.Suspended(sidecarId),
 		ReadOnly:             standing.ReadOnly,
 		Enclave:              standing.Enclave,
-		MemberDevice:         standing.MemberDevice,
 		MemberId:             standing.MemberId,
-		RecoveryAdmitted:     standing.RecoveryAdmitted,
 		CoveringDelegationId: standing.CoveringDelegationId,
 	}, GkmAuthAllowed
 }
@@ -231,24 +228,6 @@ func gkmAclHintWriters(snapshot *sidecar.AclGateSnapshot, repoId sidecar.Id, now
 		repoId = configRepoId
 	}
 	return snapshot.Acl.RepoWriters(repoId, now)
-}
-
-// See GkmAuthState. A first KeyPackage upload's hint asks this once, so it walks the network's repos.
-func (self *AclGkmAuthState) PendingTargets(principal *sidecar.Principal, sidecarId sidecar.Id, now time.Time) ([]*GkmPendingTarget, GkmAuthAnswer) {
-	snapshot, answer := self.snapshot(principal)
-	if answer != GkmAuthAllowed {
-		return nil, answer
-	}
-	targets := []*GkmPendingTarget{}
-	for _, repoId := range snapshot.Acl.RepoIds() {
-		if sidecar.AclHonorScope(snapshot.Acl, sidecarId, repoId, sidecar.AclEvsRead, sidecar.AclTokenAudienceGkm, now) != sidecar.AclScopeHonored {
-			continue
-		}
-		// in the directory group the uploader's admission's signer too (directory.go)
-		sidecarIds := GkmFirstUploadAudience(snapshot.Config, repoId, sidecarId, gkmAclHintWriters(snapshot, repoId, now), now)
-		targets = append(targets, &GkmPendingTarget{RepoId: repoId, SidecarIds: sidecarIds})
-	}
-	return targets, GkmAuthAllowed
 }
 
 // See GkmAuthState. Empty for a repo the state does not hold.
@@ -361,6 +340,18 @@ func (self *AclGkmAuthState) HoldersDropped(principal *sidecar.Principal, repoId
 		return GkmAuthUnknown
 	}
 	return gkmAclAnswer(dropped)
+}
+
+// See GkmOwnersDeviceState.
+func (self *AclGkmAuthState) OwnersOwnDevice(principal *sidecar.Principal, now time.Time) GkmAuthAnswer {
+	snapshot, answer := self.snapshot(principal)
+	if answer != GkmAuthAllowed {
+		return answer
+	}
+	if principal.SidecarId == nil {
+		return GkmAuthDenied
+	}
+	return gkmAclAnswer(snapshot.Config.OwnersOwnDevice(sidecar.Id(*principal.SidecarId), now))
 }
 
 // RecoveryCoverage reads the binding history and every repo where any of this member's devices makes the recovery

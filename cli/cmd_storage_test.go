@@ -4,7 +4,7 @@
 // relays storage's plain methods and refuses storage.cap before the daemon. export, import and migrate are tested in
 // cmd_storage_migrate_test.go, and the root's handlers in daemon_storage_test.go.
 
-package main
+package cli
 
 import (
 	"context"
@@ -37,7 +37,7 @@ func (self *testUrStorage) methods() []*sidecar.DaemonMethod {
 		return &sidecar.DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			self.calls = append(self.calls, &testUrStorageCall{method: name, confirmed: call.Confirmed, params: call.Params})
+			self.calls = append(self.calls, &testUrStorageCall{method: name, confirmed: call.Confirmed, params: append(json.RawMessage{}, call.Params...)})
 			return self.reply, nil
 		}}
 	}
@@ -45,7 +45,6 @@ func (self *testUrStorage) methods() []*sidecar.DaemonMethod {
 		method(sidecar.DaemonMethodStorageStatus, false),
 		method(sidecar.DaemonMethodStorageCache, false),
 		method(sidecar.DaemonMethodStorageCap, true),
-		method(sidecar.DaemonMethodStorageFormat2, true),
 	}
 }
 
@@ -180,7 +179,7 @@ func TestUrStorageStatusReadsTheIsland(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	out := stdout.String()
-	if !strings.HasPrefix(out, "Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on.\n"+
+	if !strings.HasPrefix(out, "Your data lives on your devices.\n"+
 		"On this device (desk).\n") ||
 		!strings.Contains(out, "mode:       island") || !strings.Contains(out, "holder:     this device (desk)") ||
 		!strings.Contains(out, "store:      3 MiB, no cap; disk 100 GiB, 40 GiB free") {
@@ -202,7 +201,7 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 		Queued: 12, Migrations: 1, Migration: "pending", MigrationBytes: 5 << 20,
 	})
 	for i, want := range []string{
-		"Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on.",
+		"Your data lives on your devices.",
 		"On nas, your store indexer.",
 		"mode:       network",
 		"holder:     nas " + indexerId.String() + ", offline",
@@ -218,6 +217,19 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 	}
 	if len(network) != 9 {
 		t.Errorf("network: %q", network)
+	}
+	// while this device changes over to that store, which is no lost connection
+	for want, state := range map[string]*sidecar.DaemonStorageState{
+		"Your storage is moving. Try again in a moment.":                 {},
+		"Your storage is moving. The last upload is being finished.":     {FinishingWrites: true},
+		"Your storage is still moving. It continues when nas is online.": {SwitchingWaits: true},
+	} {
+		state.Mode, state.Holder, state.HolderId, state.Switching = "network", "nas", &indexerId, true
+		lines := urStorageStatusLines(state)
+		offline := strings.HasSuffix(lines[3], ", offline")
+		if lines[4] != "moving:     "+want || offline != state.SwitchingWaits {
+			t.Errorf("while the storage moves: %q", lines)
+		}
 	}
 	// what waits for a store this device used before is not the network's to take
 	left := strings.Join(urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "network", Holder: "nas", Queued: 1, Left: 2}), "\n")
@@ -262,10 +274,31 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 	if this[1] != "On this device (nas), your store indexer." || strings.Contains(strings.Join(this, "\n"), "cache:") {
 		t.Errorf("this device's network store: %q", this)
 	}
+	// a device that goes on with its own storage says so here and in ur status, whatever its network's storage is
+	want := "This device keeps its own storage, so your other devices don't show its files. To bring them in: ur storage join"
+	for _, apart := range []string{sidecar.StorageApartKeeps, sidecar.StorageApartOutside} {
+		for _, mode := range []string{"island", "hosted"} {
+			state := &sidecar.DaemonStorageState{Mode: mode, HolderThis: mode == "island", Apart: apart}
+			if lines := urStorageStatusLines(state); !slices.Contains(lines, "apart:      "+want) {
+				t.Errorf("%s in %s storage: %q", apart, mode, lines)
+			}
+			if line := urStatusStorageLine(state); !strings.HasSuffix(line, "\n            "+want) {
+				t.Errorf("%s in %s storage, in ur status: %q", apart, mode, line)
+			}
+		}
+	}
 	hosted := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted"})
-	if len(hosted) != 2 || hosted[0] != "Your network's storage is hosted by URnetwork, encrypted so only your devices can read it." ||
+	if len(hosted) != 2 || hosted[0] != "Compute plans and Team keep a hosted copy of your storage, encrypted so only your devices can read it." ||
 		hosted[1] != "mode:       hosted" {
 		t.Errorf("hosted: %q", hosted)
+	}
+	// before api told the plan
+	unknown := urStorageStatusLines(&sidecar.DaemonStorageState{})
+	if !slices.Equal(unknown, []string{"Where your data lives is not known yet.", "mode:       not known yet"}) {
+		t.Errorf("no plan known: %q", unknown)
+	}
+	if line := urStatusStorageLine(&sidecar.DaemonStorageState{}); line != "storage:    not known yet" {
+		t.Errorf("no plan known, in ur status: %q", line)
 	}
 	// what a device keeps for a store it used before a plan began is on it alone there too, and so is what it has yet to send
 	kept := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Queued: 1, Left: 5, ImportKept: 3, ImportExportMs: 1700000000000})
@@ -366,64 +399,6 @@ func TestUrStorageCapNeedsATerminalAndShowsRefusals(t *testing.T) {
 	}
 }
 
-// ur storage format2 says what changes and what is deleted for good, sends nothing without a yes on a terminal, and
-// sends the whole choice confirmed.
-func TestUrStorageFormat2AsksBeforeItIsSent(t *testing.T) {
-	reply := testUrStorageIsland()
-	reply.Storage.Format2, reply.Storage.Format2Purge = true, true
-	storage := &testUrStorage{reply: reply}
-	daemon := startTestStorageDaemon(t, storage)
-
-	cli, _, stderr := newTestUrCli(daemon.socketPath)
-	if code := cli.main(t.Context(), []string{"ur", "storage", "format2", "on"}); code == urExitOk || !strings.Contains(stderr.String(), "terminal") {
-		t.Fatalf("no terminal: exit %d, %q", code, stderr.String())
-	}
-	for _, c := range []struct {
-		arguments []string
-		asks      []string
-		silent    []string
-	}{
-		{arguments: []string{"on"}, asks: []string{"never changes back"}, silent: []string{"deleted for good"}},
-		{arguments: []string{"on", "--purge"}, asks: []string{"versioning is off is deleted for good"}, silent: []string{"History"}},
-		{arguments: []string{"on", "--drop"}, asks: []string{"History that is removed is deleted for good"}, silent: []string{"replaced"}},
-		{arguments: []string{"off"}, asks: []string{"Turn off storage format 2", "stays readable"}},
-	} {
-		cli, stdout, _ := newTestUrCli(daemon.socketPath)
-		tty := &testTty{lines: []string{"n"}}
-		cli.openTty = func() (urTty, error) { return tty, nil }
-		if code := cli.main(t.Context(), append([]string{"ur", "storage", "format2"}, c.arguments...)); code != urExitOk || !strings.Contains(stdout.String(), "nothing changed") {
-			t.Fatalf("%v, a no: exit %d, %q", c.arguments, code, stdout.String())
-		}
-		for _, text := range c.asks {
-			if !strings.Contains(tty.written.String(), text) {
-				t.Errorf("%v asks %q, without %q", c.arguments, tty.written.String(), text)
-			}
-		}
-		for _, text := range c.silent {
-			if strings.Contains(tty.written.String(), text) {
-				t.Errorf("%v asks %q, which it does not do", c.arguments, tty.written.String())
-			}
-		}
-	}
-	if calls := storage.callsOf(sidecar.DaemonMethodStorageFormat2); len(calls) != 0 {
-		t.Fatalf("sent without a yes: %+v", calls)
-	}
-	cli, stdout, _ := newTestUrCli(daemon.socketPath)
-	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
-	if code := cli.main(t.Context(), []string{"ur", "storage", "format2", "on", "--purge"}); code != urExitOk {
-		t.Fatalf("exit %d", code)
-	}
-	calls := storage.callsOf(sidecar.DaemonMethodStorageFormat2)
-	if len(calls) != 1 || !calls[0].confirmed || string(calls[0].params) != `{"format2":"on","purge":true}` ||
-		!strings.Contains(stdout.String(), "storage format 2, deleting replaced content") {
-		t.Fatalf("a yes: %+v, %q", calls, stdout.String())
-	}
-	cli, stdout, _ = newTestUrCli(daemon.socketPath)
-	if code := cli.main(t.Context(), []string{"ur", "storage", "status"}); code != urExitOk || !strings.Contains(stdout.String(), "format:     storage format 2") {
-		t.Fatalf("status: exit %d, %q", code, stdout.String())
-	}
-}
-
 // ur storage cache goes at once, unconfirmed and with no terminal.
 func TestUrStorageCacheGoesAtOnce(t *testing.T) {
 	storage := &testUrStorage{reply: testUrStorageIsland()}
@@ -446,20 +421,19 @@ func TestUrStorageCacheGoesAtOnce(t *testing.T) {
 }
 
 // FS-141's CLI part: the extension's native host relays storage.status, whose state its bar shows, and refuses
-// storage.cap and storage.format2, the person's acts, before the daemon.
-func TestNativeHostRelaysStorageStatusAndRefusesThePersonsActs(t *testing.T) {
+// storage.cap, the person's act, before the daemon.
+func TestNativeHostRelaysStorageStatusAndRefusesThePersonsAct(t *testing.T) {
 	storage := &testUrStorage{reply: testUrStorageIsland()}
 	daemon := startTestStorageDaemon(t, storage)
 	stdout, _, code := runTestNativeHost(t, daemon.socketPath, nil, []string{"chrome-extension://" + testNativeHostChromeId + "/"},
 		`{"jsonrpc":"2.0","id":1,"method":"storage.status"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"storage.cap","params":{"cap":"none"}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"storage.format2","params":{"format2":"on","purge":true}}`,
 	)
 	if code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
 	replies := testNativeHostReplies(t, stdout)
-	if len(replies) != 3 {
+	if len(replies) != 2 {
 		t.Fatalf("%d replies", len(replies))
 	}
 	result, _ := replies[0]["result"].(map[string]any)
@@ -467,8 +441,8 @@ func TestNativeHostRelaysStorageStatusAndRefusesThePersonsActs(t *testing.T) {
 	if state["mode"] != "island" || state["holder_this"] != true {
 		t.Errorf("status relayed %v", replies[0])
 	}
-	for i, method := range []string{sidecar.DaemonMethodStorageCap, sidecar.DaemonMethodStorageFormat2} {
-		if code, message := testNativeHostError(replies[i+1]); code != -32601 || !strings.Contains(message, "does not relay") {
+	for _, method := range []string{sidecar.DaemonMethodStorageCap} {
+		if code, message := testNativeHostError(replies[1]); code != -32601 || !strings.Contains(message, "does not relay") {
 			t.Errorf("%s answered %d %q", method, code, message)
 		}
 		if len(storage.callsOf(method)) != 0 {

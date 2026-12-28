@@ -202,7 +202,7 @@ func (self *ProgramExport) Propose(ctx context.Context, args *ProgramEditorArgs,
 	tools.registered = func(ctx context.Context) bool { return self.editorRegistered(ctx, held) }
 	if tools.allowHistory {
 		if self.history == nil {
-			return nil, ErrProgramExportHistoryUnbuilt
+			return nil, ErrProgramExportHistoryUnavailable
 		}
 		history, err := self.history(ctx, held.parent)
 		if err != nil {
@@ -328,7 +328,7 @@ func (self *Sidecar) saveProgramEditor(ctx context.Context, program *Program, se
 	if err != nil {
 		return Id{}, err
 	}
-	args := &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, NoPending: true}
+	args := &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram}
 	if len(selected) != 0 {
 		receiver, ok := any(args).(interface{ programEditorSelections(map[string]string) })
 		if !ok {
@@ -409,7 +409,7 @@ func programEditorNeedsPlan(agent *ProgramAgent) bool {
 		return supports.programEditorPlan()
 	}
 	provider, model, ok := strings.Cut(agent.Spec.Model, "-")
-	return ok && model != "" && (provider == "chatgpt" || provider == "google" || provider == "grok")
+	return ok && model != "" && (provider == "chatgpt" || provider == "grok")
 }
 
 // Require one affirmative choice for each reviewed personal model. A general acceptance, a changed

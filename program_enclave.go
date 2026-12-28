@@ -169,20 +169,6 @@ func (self *Sidecar) hostEnclavePrograms(ctx context.Context, enclaveId Id, repo
 	}, nil
 }
 
-// An attended launch is the sponsor's own untagged person device.
-// Neither a container, another sponsor nor a sibling enclave qualifies.
-func (self programVaultScope) permitsEntry(auth RecordAuthView, peer Id) bool {
-	if auth == nil || peer == (Id{}) || self.memberId == (Id{}) || self.vaultId == (Id{}) {
-		return false
-	}
-	member, ok := auth.Member(peer)
-	if !ok || member != self.memberId {
-		return false
-	}
-	vault, ok := auth.Vault(member)
-	return ok && vault == self.vaultId && auth.Consented(vault, peer) && auth.Reads(vault, peer)
-}
-
 // Claim before starting. Losing a reply or crashing during a launch
 // must never permit a second run under the same key. The sealed local
 // file contains only the key, never inputs or the program definition.

@@ -24,10 +24,11 @@
 //
 // What follows enrollment is the daemon's enclave mode's (ENC-M14-15): the overlay address's claim, ur tun up with the
 // incarnation's settings, the SSH host key kept in the daemon, EVIDENCE answered through the guest, and the role's
-// services. It joins through urEnclaveBootJoin, which that task sets; until it does, the boot ends, failed, once
-// enrolled, so no incarnation runs half-joined and its device's readiness check fails it at joining's timeout (§11.6).
+// services. It joins through urEnclaveBootJoin, which cmd_enclave_daemon.go sets in a Linux build with the tag
+// ur_enclave, as the enclave image's ur has it. In any other build the boot ends, failed, once enrolled, so no
+// incarnation runs half-joined and its device's readiness check fails it at joining's timeout (§11.6).
 
-package main
+package cli
 
 import (
 	"context"
@@ -42,6 +43,7 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/filedoc"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -75,8 +77,8 @@ type urEnclaveBootState struct {
 }
 
 // The daemon's enclave mode's join (ENC-M14-15): claims the overlay address, brings ur tun up, keeps the SSH host key
-// and serves the role on state's Sidecar until ctx ends. Nil until that task sets it, and the boot then fails once
-// enrolled.
+// and serves the role on state's Sidecar until ctx ends. Nil in a build without the tag ur_enclave, whose boot fails
+// once enrolled.
 var urEnclaveBootJoin func(ctx context.Context, cli *urCli, state *urEnclaveBootState, joined *sidecar.EnclaveGuestJoined) error
 
 // Builds the incarnation's status reader once B is in and the Sidecar enrolled: its own row, read with the running
@@ -168,6 +170,7 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if err := settings.Harness.ReserveEnclaveProfile(); err != nil {
 		return err
 	}
+	settings.FileDocuments = filedoc.NewTools(nil)
 	importWrites, err := settings.Program.ReserveProgramImport(settings.ClockOrReal())
 	if err != nil {
 		return err
@@ -261,6 +264,8 @@ func urEnclaveBootSettings(cli *urCli, log sidecar.Logger) (*sidecar.SidecarSett
 	settings.Instance = cli.instance
 	settings.Log = log
 	settings.LocalSettings.EgressOnly = true
+	// its person's templates are installed and checked here, by the same offer as their devices show
+	settings.Enclave.Client.Provision = sidecar.EnclaveBrokerProvision
 	if err := cli.serviceUrls(settings); err != nil {
 		return nil, err
 	}

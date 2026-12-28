@@ -167,7 +167,7 @@ When:
 
 - **mmm (the ur.io site).**
   - The old `ur.io/recurd` page (`astro/src/pages/recurd/`) merges into ur.io/app's signed-out page: sign-in plus an install section.
-  - The release files are served under `ur.io/app/`, ahead of the web app's routes: the release tree, `release-key.pub`, `hosts/v1.json`, `install.sh` and the smtpproof keys.
+  - The release files are served under `ur.io/app/`, ahead of the web app's routes: the release tree, `release-key.pub`, `hosts/v1.json`, `install.sh` and the smtpproof keys, which won't be made any more (DESIGN.md owner decision 1214).
   - The phone refer-out rule exempts those static files.
   - Update `install.sh` and `ur-promote.zsh` for the new paths. `TestHostListMatchesPublished` skips until the hosts list is published.
 - **warp.** warpctl's copy of `dns_reserved_labels.txt` adds `sidecar` in the same landing, since a test holds the copy byte-equal. The ur.network root's redirect to `https://ur.io/app` lives there too.

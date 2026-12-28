@@ -2,7 +2,7 @@
 // CTXH-M11-06).
 //
 //	ur record erase --log=<log> --entry=<id>... [--reason=<reason>] [--dry-run] [--network=<network>]
-//	ur record erase --run=<id> [--context | --blobs-only] [--log=<log>] [--reason=<reason>] [--dry-run] [--network=<network>]
+//	ur record erase --run=<id> [--session] [--helpers] [--context | --blobs-only] [--log=<log>] [--reason=<reason>] [--dry-run] [--network=<network>]
 //
 // A log admin's erasure of entries by key destruction, which cannot be undone, so a person does it: the command lists
 // what it will destroy on the terminal and erases only on a yes there, and --dry-run prints the list and erases
@@ -13,13 +13,14 @@
 //
 // --run erases a run's context history (the root's record_erase_run.go): every entry of the run, its transcript,
 // context, tool call, model call and coverage entries among them; with --context its session entries and blobs; with
-// --blobs-only its blobs alone; in the author's vault unless --log names another. Erasing a session entry, by --entry
-// or --run, erases its parts' blobs too. The list then names what the erasure cuts beside the entries it takes: the
+// --blobs-only its blobs alone; in the author's vault unless --log names another. --session takes the runs that it goes on
+// from too, which the apps show with it as one session, and --helpers the runs of the helpers that worked for it. Erasing a
+// session entry, by --entry or --run, erases its parts' blobs too. The list then names what the erasure cuts beside the entries it takes: the
 // run's nodes left without their item (same_as), the model calls whose context it cuts, and the continued and forked
 // runs whose paths cross into it. What the person confirms is what is erased: the erasure takes the entries listed,
 // never those a live run journals after the list.
 
-package main
+package cli
 
 import (
 	"context"
@@ -43,7 +44,7 @@ func init() {
 		word: "erase",
 		usage: []string{
 			"  ur record erase --log=<log> --entry=<id>... [--reason=<reason>] [--dry-run] [--network=<network>]",
-			"  ur record erase --run=<id> [--context | --blobs-only] [--log=<log>] [--reason=<reason>] [--dry-run] [--network=<network>]",
+			"  ur record erase --run=<id> [--session] [--helpers] [--context | --blobs-only] [--log=<log>] [--reason=<reason>] [--dry-run] [--network=<network>]",
 		},
 		run: runUrRecordErase,
 	})
@@ -60,6 +61,9 @@ type urRecordEraseParams struct {
 	// erasure takes the entries the plan listed.
 	Run   *sidecar.Id `json:"run,omitempty"`
 	Scope string      `json:"scope,omitempty"`
+	// with Run, the runs that it goes on from and those of its helpers (SessionPruneSpec)
+	Session bool `json:"session,omitempty"`
+	Helpers bool `json:"helpers,omitempty"`
 	// person or moderation; empty is person
 	Reason string `json:"reason,omitempty"`
 }
@@ -74,6 +78,8 @@ type urRecordEraseItem struct {
 	// For a context entry in a format-2 log, the documents of its run's other entries that keep its agent label and
 	// session ids (RecordErasePlanItem.KeptContextCount).
 	KeptContextCount int `json:"kept_context_count,omitempty"`
+	// This device began to erase it, and goes on with that by itself (SessionPruneItem.Pending).
+	Pending bool `json:"pending,omitempty"`
 }
 
 // A plan, and once erased, the erasure.
@@ -82,14 +88,19 @@ type urRecordEraseReply struct {
 	Items   []*urRecordEraseItem `json:"items"`
 	Missing []sidecar.Id         `json:"missing,omitempty"`
 	// What erasing session history cuts beside its entries: nodes left without their item, model calls whose context
-	// it cuts, and runs that continue it.
-	SameAs []sidecar.Id `json:"same_as,omitempty"`
-	Calls  []sidecar.Id `json:"calls,omitempty"`
-	Runs   []sidecar.Id `json:"runs,omitempty"`
+	// it cuts, and runs that continue it. Helpers are the runs of its helpers, which it doesn't touch.
+	SameAs  []sidecar.Id `json:"same_as,omitempty"`
+	Calls   []sidecar.Id `json:"calls,omitempty"`
+	Runs    []sidecar.Id `json:"runs,omitempty"`
+	Helpers []sidecar.Id `json:"helpers,omitempty"`
+	// Entries that the daemon couldn't send now wait on this device, so the newest of a run may not be listed.
+	Unsent bool `json:"unsent,omitempty"`
 	// an erasure's; empty for a plan
 	ErasureId *sidecar.Id  `json:"erasure_id,omitempty"`
 	Erased    []sidecar.Id `json:"erased,omitempty"`
 	KeyCount  int          `json:"key_count,omitempty"`
+	// Of an erasure's entries, those with steps left: the daemon goes on with them by itself.
+	PendingCount int `json:"pending_count,omitempty"`
 }
 
 // What the erase methods act on: a daemon target that runs a Sidecar's record. pid is the caller's, as the daemon
@@ -101,13 +112,11 @@ type urRecordEraseTarget interface {
 
 // --reason's values: a person's own erasure, or a moderator's.
 func parseUrRecordEraseReason(text string) (sidecar.RecordErasureReason, error) {
-	switch text {
-	case "", "person":
-		return sidecar.RecordErasureReasonPerson, nil
-	case "moderation":
-		return sidecar.RecordErasureReasonModeration, nil
+	reason, err := sidecar.ParseRecordErasureReason(text)
+	if err != nil {
+		return reason, fmt.Errorf("--reason is person or moderation, not %q", text)
 	}
-	return sidecar.RecordErasureReasonUnspecified, fmt.Errorf("--reason is person or moderation, not %q", text)
+	return reason, nil
 }
 
 // The erasure request for params on the hosted record, with whether pid runs under a harness: its entries, a run's by
@@ -121,7 +130,8 @@ func (self *urDaemonNetwork) recordEraseArgs(ctx context.Context, params *urReco
 	if err != nil {
 		return nil, nil, err
 	}
-	spec := &sidecar.SessionPruneSpec{RunId: params.Run, Scope: sidecar.RecordEraseRunScope(params.Scope), EntryIds: params.Entries}
+	spec := &sidecar.SessionPruneSpec{RunId: params.Run, Scope: sidecar.RecordEraseRunScope(params.Scope),
+		Session: params.Session, Helpers: params.Helpers, EntryIds: params.Entries}
 	if params.Log != "" {
 		logId, err := record.ResolveLog(params.Log)
 		if err != nil {
@@ -133,15 +143,24 @@ func (self *urDaemonNetwork) recordEraseArgs(ctx context.Context, params *urReco
 	if err != nil {
 		return nil, nil, err
 	}
-	return record, &sidecar.RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: reason, HarnessAncestor: running.HarnessAncestor(ctx, pid), Statements: running.ConfirmedStatements(self.presenceCheck(running))}, nil
+	return record, &sidecar.RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: reason, HarnessAncestor: running.HarnessAncestor(ctx, pid), Statements: running.ConfirmedStatements(self.presenceCheck(ctx, running))}, nil
 }
 
 func (self *urDaemonNetwork) recordErasePlan(ctx context.Context, params *urRecordEraseParams, pid int) (*urRecordEraseReply, error) {
+	unsent := false
+	if params.Run != nil {
+		// what the daemon wrote and hasn't sent is in no list yet (SessionPrunePlanWithStatements)
+		_, record, err := self.standingRecordOf(ctx, params.Network)
+		if err != nil {
+			return nil, err
+		}
+		unsent = record.Flush(ctx) != nil
+	}
 	record, args, err := self.recordEraseArgs(ctx, params, pid)
 	if err != nil {
 		return nil, err
 	}
-	reply := &urRecordEraseReply{LogId: args.LogId, Items: []*urRecordEraseItem{}}
+	reply := &urRecordEraseReply{LogId: args.LogId, Items: []*urRecordEraseItem{}, Unsent: unsent}
 	if len(args.EntryIds) == 0 {
 		return reply, nil
 	}
@@ -150,17 +169,21 @@ func (self *urDaemonNetwork) recordErasePlan(ctx context.Context, params *urReco
 		return nil, err
 	}
 	reply.Missing = plan.Missing
+	unfinished, err := record.Eraser().Unfinished(args.LogId)
+	if err != nil {
+		return nil, err
+	}
 	for _, item := range plan.Items {
 		reply.Items = append(reply.Items, &urRecordEraseItem{
 			EntryId: item.EntryId, Kind: item.Kind.String(), TimeMillis: item.TimeMillis, CopyCount: item.CopyCount, Erased: item.Erased,
-			KeptContextCount: item.KeptContextCount,
+			KeptContextCount: item.KeptContextCount, Pending: unfinished[item.EntryId],
 		})
 	}
 	impact, err := record.Eraser().SessionImpact(ctx, args.LogId, args.EntryIds)
 	if err != nil {
 		return nil, err
 	}
-	reply.SameAs, reply.Calls, reply.Runs = impact.SameAs, impact.Calls, impact.Runs
+	reply.SameAs, reply.Calls, reply.Runs, reply.Helpers = impact.SameAs, impact.Calls, impact.Runs, impact.Helpers
 	return reply, nil
 }
 
@@ -185,6 +208,13 @@ func (self *urDaemonNetwork) recordErase(ctx context.Context, params *urRecordEr
 	}
 	if err != nil {
 		return nil, err
+	}
+	// what was erased is, whether or not the journals can be read
+	unfinished, _ := record.Eraser().Unfinished(args.LogId)
+	for _, entryId := range args.EntryIds {
+		if unfinished[entryId] {
+			reply.PendingCount += 1
+		}
 	}
 	return reply, nil
 }
@@ -236,6 +266,9 @@ func printUrRecordErasePlan(out interface{ Write([]byte) (int, error) }, reply *
 		if item.Erased {
 			state = "erased already"
 		}
+		if item.Pending {
+			state += ", being erased: the daemon goes on by itself"
+		}
 		fmt.Fprintf(out, "  %s  %s  %s  %s\n", item.EntryId, item.Kind, when, state)
 		if 0 < item.KeptContextCount {
 			// DESIGN-DETAILS 15.2.8 (QD-782): rows written before the erasure keep what this context gave them
@@ -253,6 +286,12 @@ func printUrRecordErasePlan(out interface{ Write([]byte) (int, error) }, reply *
 	}
 	for _, runId := range reply.Runs {
 		fmt.Fprintf(out, "  run %s continues or forks from this run: its path reads erased there\n", runId)
+	}
+	for _, runId := range reply.Helpers {
+		fmt.Fprintf(out, "  run %s is of a helper that worked for this run: it stays whole, and ur record erase --run=%s, or --helpers here, erases it\n", runId, runId)
+	}
+	if reply.Unsent {
+		fmt.Fprintf(out, "Some entries of this device aren't sent yet and may be missing here: run this again once they are.\n")
 	}
 	fmt.Fprintf(out, "Each body's key goes for good; headers and chains stay. Copies in other logs are not reached.\n")
 }
@@ -272,6 +311,7 @@ func runUrRecordErase(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			return err
 		}
 		params.Run = &runId
+		params.Session, params.Helpers = urOptionBool(options, "--session"), urOptionBool(options, "--helpers")
 		params.Scope = string(sidecar.RecordEraseRunAll)
 		switch {
 		case urOptionBool(options, "--context"):
@@ -324,6 +364,9 @@ func runUrRecordErase(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	cli.printf("erased %d entries of log %s by %d keys, erasure %s; its erasure entry follows in your stream there, and copies in other logs are not reached\n",
 		len(erased.Erased), erased.LogId, erased.KeyCount, erasure)
+	if 0 < erased.PendingCount {
+		cli.printf("%d of them still have work left, as in the search index: the daemon goes on by itself\n", erased.PendingCount)
+	}
 	for _, entryId := range erased.Missing {
 		cli.printf("not in this log: %s\n", entryId)
 	}

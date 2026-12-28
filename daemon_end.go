@@ -49,8 +49,9 @@ type DaemonEndArgs struct {
 	Working func() bool
 }
 
-// The control method that ends this daemon, now or once it is quiet. It needs no confirmation: any process of the
-// person's may end the daemon's process as well. A container's session is refused.
+// The control method that ends this daemon, now or once it is quiet. A container's session is refused. It is no Confirm
+// method, since a hand over needs none; what composes it asks the person's yes for an end for good (ur's
+// urDaemonEndOver).
 func (self *Daemon) EndMethod(args *DaemonEndArgs) *DaemonMethod {
 	var handOver sync.Once
 	return &DaemonMethod{

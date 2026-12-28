@@ -1,5 +1,5 @@
 // M2's entry review (TEST-M2-18; §22.10's left column for M2, §23.8's Gn-in, §23.6's M2 row; D-TEST-9, D-PHASE-7,
-// R-TEST-6): what freezes the specifications of §7.9's records, format 1, credential 0xF552, suite 0x0010 and
+// R-TEST-6): what freezes the specifications of §7.9's records, format 1 and
 // D-KEYS-10's delivery wire, each item with what shows it, so `sidecar-gate M2-in` reports each pass, fail, missing
 // or open:
 //
@@ -15,9 +15,7 @@
 //   - the vector schemas fixed: each M2 format's vector files and the tests that hold the code to them.
 //   - format 2's reserved numbers and format 1's refusal vectors, D-PHASE-9's list, which gains acl.proto's
 //     RepoPrefixRules (SignedType 0x1111) and AclRepo.prefix_rules (DESIGN-DETAILS 16.8's line for D-PHASE-9;
-//     QD-212). The client-checked prefix rules moved to Later (QD-1032), so the numbers stay reserved and launch holds
-//     the rules dark: every log refuses a RepoPrefixRules at its position and folds no set, which the item's tests
-//     show, and the rules' own tests, run with the switch on, are no longer what the gate expects.
+//     QD-212), which every log takes and folds (owner decision 1593), as the item's tests show.
 //   - people's work: peer review of the schemas and state machines, RECORD.md's review (owner decision 25), §23.6's
 //     design closure and §23.8's review of the changes since G0 and of §22's exit-test plan. Each reads open.
 //
@@ -106,7 +104,7 @@ func GateWrittenCase(catalog *Catalog, argument string) (*Case, error) {
 func gateM2InPeopleItems() []*GateItem {
 	return []*GateItem{
 		{
-			Item:     "peer review of the schemas and state machines of §7.9's records, format 1 (§11.5 to §11.8 included), credential 0xF552, suite 0x0010 and D-KEYS-10's delivery wire, by their owning sections (§22.10's M2 entry)",
+			Item:     "peer review of the schemas and state machines of §7.9's records, format 1 (§11.5 to §11.8 included) and D-KEYS-10's delivery wire, by their owning sections (§22.10's M2 entry)",
 			External: "people: the owning sections' reviewers read and sign the schemas and state machines (owner decision 99: no external review stands in)",
 		},
 		{
@@ -141,12 +139,12 @@ func gateM2InItems(catalog *Catalog) []*GateItem {
 	}
 	items = append(items,
 		&GateItem{
-			Item: "the vector schemas fixed: the vector files of §7.9's records, format 1, credential 0xF552, suite 0x0010 and the delivery wire, with the tests that hold the code to them byte for byte (§22.10's M2 entry)",
+			Item: "the vector schemas fixed: the vector files of §7.9's records, format 1 and the delivery wire, with the tests that hold the code to them byte for byte (§22.10's M2 entry)",
 			Tests: []*GateTest{
 				{Repo: "sidecar", Package: ".", Names: []string{
 					"TestEvsChainVectors", "TestEvsDigestVectors", "TestEvsTokenVectors", "TestEvsBatchVectors", "TestEvsWindowVectors",
 					"TestEvsPushVectors", "TestEvsRecordVectors", "TestEvsSegmentVectors", "TestGkmLadderVectors", "TestGkmWrapAadVectors",
-					"TestGkmWrapPathVectors", "TestAuthChainVectors", "TestMlsCryptoBasicsVectors", "TestMlsInteropTranscripts",
+					"TestGkmWrapPathVectors", "TestAuthChainVectors",
 				}},
 				{Repo: "sidecar", Package: "./protocol/bridge", Names: []string{"TestSignedVectorsAreByteEqual", "TestAuthEntryVectorsAreByteEqual", "TestAuthChainDigestFollowsTheVectors"}},
 			},
@@ -165,12 +163,12 @@ func gateM2InItems(catalog *Catalog) []*GateItem {
 			},
 		},
 		&GateItem{
-			Item: "acl.proto's RepoPrefixRules (SignedType 0x1111) and AclRepo.prefix_rules reserved, their numbers kept while the client-checked prefix rules wait for Later (QD-1032): at launch every log refuses a RepoPrefixRules at its position and folds no set, a base's tail included (DESIGN-DETAILS 16.8's line for D-PHASE-9; QD-212; ACL-M2-18)",
+			Item: "acl.proto's RepoPrefixRules (SignedType 0x1111) and AclRepo.prefix_rules: every log takes a repo admin's set at its position and folds it, a base's tail included (DESIGN-DETAILS 16.8's line for D-PHASE-9; QD-212; ACL-M2-18; owner decision 1593)",
 			Tests: []*GateTest{
 				{Repo: "sidecar", Package: "./protocol", Names: []string{"TestPhaseReservations"}},
 				{Repo: "sidecar", Package: "./protocol/bridge", Names: []string{"TestSignedTypeNumbersStable"}},
 				{Repo: "sidecar", Package: ".", Names: []string{
-					"TestAclPrefixRulesAreDarkInTheLaunchSettings", "TestConfigLogRefusesRepoPrefixRulesAtLaunch", "TestConfigLogFoldsNoSetFromABasesTailAtLaunch",
+					"TestConfigLogTakesRepoPrefixRules", "TestAclRepoPrefixRulesStopsAtSetMaxCount",
 				}},
 			},
 		},

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // What the device that got an import does for it between its person's visits (§43.7). Its enclave says how long it has
 // been idle; this device alone may stop it, start it or restore it:

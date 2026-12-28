@@ -3,11 +3,11 @@
 // indexer designated for mirror keeps, a network no indexer mirrors, and each indexer with its services and the
 // newest sign of it this device holds (sidecar.EvsMirrorStatusLines). The lines carry ids and counts only (I-13).
 //
-// The daemon answers them from the mirrors its composition binds to each network (daemon_clients.go;
-// Sidecar.BindMirrors). A network whose clients it has not built yet, or whose config is not verified yet, says so in
-// one line, never a coverage it cannot read.
+// The daemon answers them through urDaemonCoverage, which daemon_status.go fills: from the mirrors its composition binds
+// to each network (daemon_clients.go; Sidecar.BindMirrors). A network whose clients it has not built yet, or whose config
+// is not verified yet, says so in one line, never a coverage it cannot read.
 
-package main
+package cli
 
 import (
 	"context"
@@ -19,13 +19,11 @@ import (
 // The control method `ur status` reads coverage by.
 const urMethodStatusCoverage = "status.coverage"
 
-// A hosted Sidecar's coverage lines, from the mirrors bound to it.
-var urDaemonCoverage = func(ctx context.Context, running *sidecar.Sidecar) ([]string, error) {
-	return running.MirrorStatusLines(ctx)
-}
+// A hosted Sidecar's coverage lines (daemon_status.go); nil in a build that composes no clients.
+var urDaemonCoverage func(ctx context.Context, running *sidecar.Sidecar) ([]string, error)
 
-// What a target with no coverage of its own answers, as a test's.
-var errUrNoMirrors = errors.New("this daemon builds no evs client for its networks yet, so it keeps no mirror")
+// What the daemon answers with no coverage composed.
+var errUrNoMirrors = errors.New("this daemon keeps no mirror")
 
 func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urStatusCoverageMethods)

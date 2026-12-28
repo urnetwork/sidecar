@@ -99,7 +99,7 @@ var (
 	errMcpMatcher          = NewMcpError(McpCodeUnavailable, "the daemon's credentials cannot be read to check the result: run ur status in your own terminal", true)
 	errMcpTooLarge         = NewMcpError(McpCodeFailed, "the result is too large and names no resource to read it from", false)
 	errMcpFailed           = NewMcpError(McpCodeFailed, "the tool failed", false)
-	errMcpLocked           = NewMcpError(McpCodeFailedPrecondition, "the keychain is locked: run ur unlock in your own terminal", false)
+	errMcpLocked           = NewMcpError(McpCodeFailedPrecondition, "the keychain is locked: only the person can open it, in the URnetwork app or with ur unlock in their own terminal", false)
 	errMcpUnenrolled       = NewMcpError(McpCodeFailedPrecondition, "this device is not enrolled in the network: run ur login in your own terminal", false)
 	errMcpCanceled         = NewMcpError(McpCodeFailed, "the call was canceled", true)
 	// the store, its keys or a token for them gave no answer, or a write's answer was lost (sidecar.StoreUnanswered)
@@ -126,9 +126,6 @@ var (
 	// pairing with a phone receiver; QD-1683): it fails closed
 	errMcpMailRemoteInternet = NewMcpError(McpCodeFailedPrecondition, "this device sends mail through another of "+
 		"your devices, and neither can send internet mail: send it from a desktop paired with that device: nothing was sent", false)
-	// A paired device's send asking a template's uses: not built for remote mail, so it fails closed
-	errMcpMailRemoteGated = NewMcpError(McpCodeRefused, "this device sends mail through another of your devices, "+
-		"and a send asking an approval for several mails cannot go that way yet: send each alone: nothing was sent", false)
 )
 
 // errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).
@@ -192,9 +189,6 @@ func mcpWireError(err error) error {
 	}
 	if errors.Is(err, sidecar.ErrMailRemoteSendInternet) {
 		return errMcpMailRemoteInternet.wire()
-	}
-	if errors.Is(err, sidecar.ErrMailRemoteSendGated) {
-		return errMcpMailRemoteGated.wire()
 	}
 	switch {
 	case errors.Is(err, sidecar.ErrSidecarStoreLocked):

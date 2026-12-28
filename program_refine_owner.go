@@ -64,7 +64,7 @@ func (self *Sidecar) RefineProgram(ctx context.Context, origin *MemberHarnessCon
 		view.Review, err = view.review(configRead, version.EntryId, choice)
 		return view, err
 	}
-	_, err = self.writeHarnessMemberFile(readCtx, owner, config, place, MemberHarnessConfigPath, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	_, err = self.writeHarnessMemberFile(readCtx, owner, config, place, MemberHarnessConfigPath, nil, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return view.edit(read, version.EntryId, choice, args.Review)
 	})
 	if err != nil {

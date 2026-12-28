@@ -25,9 +25,9 @@
 // What is not the system here, each named in the task's report: the acl compile is the suite's stand-in
 // (admissionAclCompile) until ACL-M2-04 registers CompileAcl (C-05); the config repo is in memory, since no file-mode
 // head reader over evs exists yet (TEAM-M2-10's report); and no Sidecar here runs a GkmClient or an EvsClient, so the
-// committers, seats and agents rows check only the verified state their commits and wraps follow (MayCommit,
-// LeafRank, WrappedMembers), and §22.7's rows that are MLS, wraps or a device's alarms alone (a recovery-admitted
-// device self-joining, members refusing an unconsented device's Add, admission_alarm) are not rows here.
+// committers, seats and agents rows check only the verified state their wraps follow (MayCommit, LeafRank,
+// WrappedMembers), and §22.7's rows that are wraps or a device's alarms alone (a recovery-admitted device opening the
+// newest generation, members refusing a delivery to an unconsented device, admission_alarm) are not rows here.
 //
 // A row is a top-level test on each tier (AdmissionRows, RunAdmissionRow); a row fails its test with t.Fatalf.
 // Nothing here sleeps: api's clock is a FakeClock the rows move, and every wait is a monitor's.
@@ -36,6 +36,7 @@ package sidecartest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -456,10 +457,18 @@ var admissionSigningKeys = func() *sidecar.SigningKeyStore {
 }()
 
 // The suite's stand-in for ACL's compile (C-05) until ACL-M2-04 registers CompileAcl: the log's acl statements as they
-// are, but for the tag owners a head's tags file declares, an AclRows whose atoms replace those of the same atom. Pure
-// and idempotent, as compile must be, since every reader compiles again what the last base compiled.
+// are, sorted as ACL's compile sorts them, but for the tag owners a head's tags file declares, an AclRows whose atoms
+// replace those of the same atom. Pure and idempotent, as compile must be, since every reader compiles again what the
+// last base compiled.
 func admissionAclCompile(head *sidecar.ConfigHead, rows *sidecar.ConfigCompileRows) (*protocol.AclRows, error) {
 	aclRows := proto.Clone(rows.AclStatements).(*protocol.AclRows)
+	slices.SortFunc(aclRows.Repos, func(a *protocol.AclRepo, b *protocol.AclRepo) int { return bytes.Compare(a.GetRepoId(), b.GetRepoId()) })
+	slices.SortFunc(aclRows.Suspensions, func(a *protocol.AclSuspension, b *protocol.AclSuspension) int {
+		return cmp.Or(bytes.Compare(a.GetSubject(), b.GetSubject()), bytes.Compare(a.GetSuspendId(), b.GetSuspendId()))
+	})
+	slices.SortFunc(aclRows.SpentGrants, func(a *protocol.AclSpentGrant, b *protocol.AclSpentGrant) int {
+		return bytes.Compare(a.GetGrantId(), b.GetGrantId())
+	})
 	tagsBytes := head.File(sidecar.ConfigHeadTagsPath)
 	if tagsBytes == nil {
 		return aclRows, nil
@@ -1712,17 +1721,45 @@ func admissionRowOutsideTheAdminSet(t testing.TB, net *AdmissionNet) {
 // A tick activating proposalId: whether it took effect at every reader. Before its window ends api may refuse it
 // (server's does) or land it for readers to refuse (T2's FakeApi does); either is a refusal. On a tier whose api takes
 // no activation, one the window holds due is skipped and logged, never counted a pass.
+//
+// A local store's holder activates a window by itself at its end (storage_log_tick.go), in a job that runs beside the
+// world. Where its tick landed first, the holder refuses this one, whose proposal is closed, and the answer is that
+// tick's: one that names the proposal and landed since the world last read the log.
 func (self *AdmissionNet) Activate(proposalId []byte) bool {
 	self.t.Helper()
+	read := self.applied
 	pin, err := self.Tick(&bridge.ApiTick{ActivatedProposalIds: [][]byte{bytes.Clone(proposalId)}})
 	if err != nil {
 		refusal := &ConfigLogRefusal{}
 		if !errors.As(err, &refusal) || refusal.Status != http.StatusForbidden {
 			self.t.Fatalf("api's answer to a tick: %v", err)
 		}
-		return false
+		return self.activatedAfter(read, proposalId)
 	}
 	return self.VerdictAt(pin.GetVersion()).Accepted()
+}
+
+// Whether a tick past the entry at n activated proposalId at every reader.
+func (self *AdmissionNet) activatedAfter(n uint64, proposalId []byte) bool {
+	self.t.Helper()
+	for n += 1; n <= self.applied; n += 1 {
+		entry := &bridge.AuthEntry{}
+		if err := proto.Unmarshal(self.entries[n], entry); err != nil {
+			self.t.Fatal(err)
+		}
+		if entry.GetKind() != bridge.AuthEntryKindTick {
+			continue
+		}
+		tick := &bridge.ApiTick{}
+		if err := proto.Unmarshal(entry.GetBody(), tick); err != nil {
+			self.t.Fatal(err)
+		}
+		if slices.ContainsFunc(tick.GetActivatedProposalIds(), func(activatedId []byte) bool { return bytes.Equal(activatedId, proposalId) }) &&
+			self.VerdictAt(n).Accepted() {
+			return true
+		}
+	}
+	return false
 }
 
 // The recovery window's state at the tip, failing the row when no window holds the proposal.
@@ -2647,6 +2684,8 @@ func (self *AdmissionNet) BaseKeepingTheFold(signer *AdmissionDevice, edit func(
 		RowsByteCount:    previous.GetRowsByteCount(),
 		Threshold:        previous.GetThreshold(),
 		TailVerdicts:     self.TailVerdicts(previous.GetFoldedThrough()),
+		// what the rows, which stay the newest base's, say of the network's features
+		AuthFeatures: previous.GetAuthFeatures(),
 	}
 	if edit != nil {
 		edit(header)

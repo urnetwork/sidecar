@@ -38,9 +38,9 @@ import (
 // A provider's stable name: its slug, [a-z0-9]+, as canonical model names carry it (§6.3). Never a netuid.
 type ComputeProviderId string
 
-// The providers CO-28 names, the reference provider of development, CI and staging (§11.3), web search's gateway,
-// whose row is SRCH's (§21), and the person's own cloud on Google Cloud and AWS (D-ENC-20, owner decision 817): every
-// slug this build knows.
+// The providers CO-28 names, the reference provider of development, CI and staging (§11.3), web search's two engines,
+// whose rows are SRCH's (§21, decision 1498), and the person's own cloud on Google Cloud and AWS (D-ENC-20, owner
+// decision 817): every slug this build knows.
 const (
 	ComputeProviderIdChutes    ComputeProviderId = "chutes"
 	ComputeProviderIdEngy      ComputeProviderId = "engy"
@@ -52,6 +52,7 @@ const (
 	ComputeProviderIdParallel  ComputeProviderId = "parallel"
 	ComputeProviderIdGcp       ComputeProviderId = "gcp"
 	ComputeProviderIdAws       ComputeProviderId = "aws"
+	ComputeProviderIdBrave     ComputeProviderId = "brave"
 )
 
 // A provider's fixed code, the smallint every provider column holds (§9.4).
@@ -71,6 +72,7 @@ const (
 	ComputeProviderCodeParallel  ComputeProviderCode = 8
 	ComputeProviderCodeGcp       ComputeProviderCode = 9
 	ComputeProviderCodeAws       ComputeProviderCode = 10
+	ComputeProviderCodeBrave     ComputeProviderCode = 11
 )
 
 // What a provider serves, as compute_provider.kind holds it (§14.4).
@@ -81,7 +83,7 @@ const (
 	ComputeProviderKindInference ComputeProviderKind = 1
 	// Enclave VMs (§11).
 	ComputeProviderKindEnclave ComputeProviderKind = 2
-	// Web search (§21): Parallel's gateway, which has a row and no adapter.
+	// Web search (§21): an engine, Brave or Parallel, which has a row and no adapter.
 	ComputeProviderKindSearch ComputeProviderKind = 3
 	// The person's own cloud, an enclave provider kind of its own (D-ENC-20, §11.3): the device creates and admits its
 	// confidential VMs itself, no broker takes part and the cloud bills the person, so it has a code and no adapter,
@@ -108,7 +110,7 @@ func (self ComputeProviderKind) String() string {
 const ComputeProviderGateAny = "G-PROV-any"
 
 // Whether kind is one no broker adapter reaches, so none is registered, enabled, gated or paid through the treasury:
-// web search, whose gateway devices pay themselves (§21), and the person's own cloud (D-ENC-20).
+// web search, whose engines devices pay themselves (§21), and the person's own cloud (D-ENC-20).
 func computeProviderKindAdapterless(kind ComputeProviderKind) bool {
 	return kind == ComputeProviderKindSearch || kind == ComputeProviderKindCloud
 }
@@ -118,7 +120,7 @@ type computeProviderSpec struct {
 	id   ComputeProviderId
 	code ComputeProviderCode
 	kind ComputeProviderKind
-	// The gate whose pass admits it: G-PROV-<slug> for an inference or enclave provider, G-SRCH-parallel for web search,
+	// The gate whose pass admits it: G-PROV-<slug> for an inference or enclave provider, G-SRCH-<slug> for web search,
 	// none for the person's own cloud, whose gate is each incarnation's evidence (§11.3). The reference provider's is
 	// the plan's reading: ENC's gate suite run against it in staging (ENC-M14-19), which §4.7 does not name.
 	gate string
@@ -139,6 +141,7 @@ var computeProviderSpecs = []*computeProviderSpec{
 	{id: ComputeProviderIdParallel, code: ComputeProviderCodeParallel, kind: ComputeProviderKindSearch, gate: "G-SRCH-parallel"},
 	{id: ComputeProviderIdGcp, code: ComputeProviderCodeGcp, kind: ComputeProviderKindCloud},
 	{id: ComputeProviderIdAws, code: ComputeProviderCodeAws, kind: ComputeProviderKindCloud},
+	{id: ComputeProviderIdBrave, code: ComputeProviderCodeBrave, kind: ComputeProviderKindSearch, gate: "G-SRCH-brave"},
 }
 
 // The spec of id, or nil for a slug this build does not know.
@@ -408,6 +411,9 @@ type ComputeInvokeStream struct {
 	Body io.ReadCloser
 	// The provider's own id for the call, which Usage reads.
 	RequestId string
+	// Reads the call's usage out of Body's clear frames, for a provider that tells it nowhere else; nil for others. The
+	// broker then reads Body to its end whoever still listens.
+	meter computeTeeMeter
 }
 
 // The three states of a usage lookup (N2): a call still running is never taken for one never served.

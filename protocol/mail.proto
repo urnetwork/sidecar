@@ -192,6 +192,18 @@ message MailBurner {               // mailcfg burner/<h>/<blabel>, created only 
   uint64 rotated = 9;              // when it was rotated, ms since the epoch; 0 until then
   uint64 ends = 10;                // when it stops receiving and burns, ms since the epoch: rotated plus the keep, or
                                    //   rotated itself for stop now; 0 until rotated
+  bytes spare = 11;                // made ahead for a site to come: the sidecar_id of the device that may give it out
+                                   //   while no Sidecar runs there (15.9); empty once a site has it, and never set again
+}
+
+message MailBurned {               // the body of a Signed, SIGNED_MAIL_BURNED, purpose mail-burned, by the device's
+                                   //   identity key, in POST /mail/burned (15.9): what api publishes a null MX at, or
+                                   //   takes one back from. It holds no site, name, category or time, and api keeps of
+                                   //   it the records, and which device burned which label and when
+  bytes network_id = 1;
+  bytes sidecar_id = 2;            // the signer
+  repeated string labels = 3;      // word-number labels, sorted, none twice
+  bool taken_back = 4;             // the labels are not burned: DNS takes mail at them again
 }
 
 message IndexEntry {               // one message in an i/ segment; every value is sealed and most are the sender's
@@ -211,6 +223,8 @@ message IndexEntry {               // one message in an i/ segment; every value 
   uint32 spam_score = 14;          // parts per thousand, 0 to 1,000: an integer, so no leg rounds it differently
   string one_time_code = 15;       // a sign-up code found in the message, or ""
   bool merged = 16;                // carried from another store by a merge (§11.12), its labels the source's
+  repeated string file_names = 17; // the files its subject and text name, ur:// links among them, as written
+  repeated fixed64 sent_to = 18;   // on a sent copy alone: whom it was sent to, each as MAIL-FORMAT.md hashes an address
 }
 
 message MailAttachment {
@@ -307,6 +321,7 @@ message VaultEntry {               // vault/<h>/<entry_id>, one key slot each (1
   uint64 updated = 12;             // ms since the epoch
   VaultEntryState state = 13;
   VaultPasskey passkey = 14;       // the site's one passkey (15.8), the vault's own: a Put never sets it
+  uint64 trashed = 15;             // ms since the epoch the login went to Trash (15.9's end of a login), 0 while it stands: a Put never sets it
 }
 
 message VaultPasskey {             // a WebAuthn ES256 credential (COSE -7), sealed in its site's entry; never logged
@@ -335,6 +350,19 @@ message MailForward {              // forward, mailboxes only: the verified addr
   string address = 1;
   repeated string burners = 2;     // the opted-in burners, each a <blabel>
   uint64 verified_time_ms = 3;     // when address confirmed its 6-digit code
+  repeated string addresses = 4;   // the member's own opted-in addresses, each <local>@<net>.<root>
+  uint32 day = 5;                  // the UTC day the counts are of, in days since the epoch
+  uint32 day_count = 6;            // the forwards queued that day
+  uint32 day_left_count = 7;       // the messages that stayed in the mailbox alone that day, past the day's most
+  repeated bytes recent = 8;       // the effect keys of the newest forwards, oldest first
+  MailForwardPause pause = 9;      // why nothing is forwarded until address confirms a new code
+  uint64 pause_time_ms = 10;       // ms since the epoch
+}
+
+enum MailForwardPause {
+  MAIL_FORWARD_PAUSE_UNSPECIFIED = 0;  // forwarding runs
+  MAIL_FORWARD_PAUSE_REFUSED = 1;      // address's mail server refused one forward after another
+  MAIL_FORWARD_PAUSE_STOPPED = 2;      // a message from address asked to stop
 }
 
 message MailReverseAlias {         // ra/<h>/<token>, mailboxes only (15.10)
@@ -393,6 +421,8 @@ enum MailOutcomeKind {
   MAIL_OUTCOME_REFUSED = 5;
   MAIL_OUTCOME_TLS_REFUSED = 6;
   MAIL_OUTCOME_FAILED = 7;
+  MAIL_OUTCOME_CANCELLED = 8;        // a person took it back while it waited, before a prover host started it
+  MAIL_OUTCOME_UNCONFIRMED = 9;      // the MX had the whole message and its answer never came: it may have taken it
 }
 
 message MailOutcome {              // one recipient domain's result of a send (§14.5): SmtpDomainOutcome's fields
@@ -405,6 +435,10 @@ message MailOutcome {              // one recipient domain's result of a send (�
   uint32 retry_after_ms = 7;       // deferred
   uint64 update_time_ms = 8;       // the sending device's last write of this domain's result
   uint32 tls_level = 9;            // 1-4 for TL1-TL4, or 0 if none was reached: the send's I-11 label
+  string limit_key = 10;           // deferred at a limit of the plan: its key (20.4), the most of it, what is used, and
+  uint64 limit = 11;               //   whether a bigger plan has more; empty for every other hold
+  uint64 used = 12;
+  bool upgrade = 13;
 }
 
 message MailOutcomeRecord {        // or/<h>/<effect_key>, written by the sending device, kept 30 days
@@ -419,6 +453,10 @@ message MailRecipientProgress {
   bytes envelope_sha256 = 2;       // binds the ordinals to this immutable send and its ordered recipient domain
   repeated uint32 delivered = 3;   // recipient ordinals after final message acceptance
   repeated uint32 refused = 4;     // recipient ordinals after a permanent refusal
+  bytes offer_send_id = 5;         // the connection that last gave an MX the whole message, written just before its last
+                                   //   record goes; empty before any did
+  bool offer_answered = 6;         // that MX answered it, so what it did is known
+  bytes sidecar_id = 7;            // the device whose attempt this is, which alone starts it again before the takeover time
 }
 
 message MailProverRecord {         // p/<sidecar_id>, rewritten at each measurement (§14.5)

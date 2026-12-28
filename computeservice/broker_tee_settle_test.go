@@ -4,6 +4,7 @@ package computeservice
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http/httptest"
 	"testing"
@@ -447,5 +448,54 @@ func TestComputeTeeRelayRecoversPreSendDecisionWithoutLookup(t *testing.T) {
 	if _, err := recovered.settle(ctx, op, ""); !errors.Is(err, errComputeTeeUnserved) ||
 		!w.operations.finished || len(w.calls) != 0 || w.accountStore.releases != 0 {
 		t.Fatal("a prior definite pre-send release did not complete exactly once")
+	}
+}
+
+// The broker ended between the customer's hold and the account's, so the account knows no such call. Recovery gives the
+// customer's hold back and waits for no reservation. One that the account holds goes back with it.
+func TestComputeTeeRecoveryReleasesACallTheAccountNeverHeld(t *testing.T) {
+	const settle = 10 * time.Minute
+	ctx := context.Background()
+	admit := func(t *testing.T) (*testTeeRelay, computeTeeOperation) {
+		w := newTestTeeRelay(t)
+		w.prepare(t)
+		pick := computeTeePick{terms: w.terms, instance: w.header.InstanceId, nonceHash: sha256.Sum256([]byte(w.header.E2ENonce))}
+		op, err := w.broker.consume(ctx, pick)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w, op
+	}
+
+	w, op := admit(t)
+	w.now = op.grant.expires.Add(settle - time.Second)
+	if _, err := w.broker.unsent(ctx, op, settle); !errors.Is(err, errComputeTeePending) {
+		t.Fatalf("a reservation that may still be on its way counted as none: %v", err)
+	}
+	w.now = op.grant.expires.Add(settle)
+	w.accountStore.readFails = true
+	if _, err := w.broker.unsent(ctx, op, settle); !errors.Is(err, errComputeTeePending) {
+		t.Fatalf("a store that didn't answer counted as no reservation: %v", err)
+	}
+	w.accountStore.readFails = false
+	outcome, err := w.broker.unsent(ctx, op, settle)
+	if err != nil || outcome != (computeTeeOutcome{release: true}) {
+		t.Fatalf("want the customer's hold alone released, got %+v, %v", outcome, err)
+	}
+	if err := w.broker.release(ctx, op, outcome.accountHeld); err != nil || !w.operations.finished || w.accountStore.releases != 0 {
+		t.Fatalf("the hold did not go back: %v", err)
+	}
+
+	w, op = admit(t)
+	if refused := w.broker.account.admit(ctx, w.terms.request.networkId, op.opKey, w.terms.reserveUnits); refused != nil {
+		t.Fatal(refused)
+	}
+	w.now = op.grant.expires
+	outcome, err = w.broker.unsent(ctx, op, settle)
+	if err != nil || outcome != (computeTeeOutcome{release: true, accountHeld: true}) {
+		t.Fatalf("want both holds released, got %+v, %v", outcome, err)
+	}
+	if err := w.broker.release(ctx, op, outcome.accountHeld); err != nil || !w.operations.finished || w.accountStore.releases != 1 {
+		t.Fatalf("the holds did not go back: %v", err)
 	}
 }

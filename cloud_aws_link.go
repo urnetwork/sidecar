@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The two links of AWS's setup (DESIGN-COMPUTE.md §11.3's setup sign-in, §11.7's step 3; DESIGN-UI CL3).
 //
@@ -10,7 +10,7 @@
 // certificate is public, B and the nonce bind nothing secret, and the invite is single-use and expires in minutes
 // (§11.7's step 2).
 //
-// The Return to the app link is the stack's ReturnToApp output, ur://cloud/aws#account=...&region=...&stack=...
+// The Return to the app link is the stack's ReturnToApp output (ReturnToBrowser on ur.io), ur://cloud/aws#account=...&region=...&stack=...
 // &anchor=...&profile=...&role=..., its values in the fragment alone, so an https rewrite of it would send none to a
 // server either. The device takes it only whole: the stack its own, the ARNs all in that account and region, the
 // trust anchor and profile Roles Anywhere's, and the role the stack's; it confirms them by its first CreateSession.
@@ -26,11 +26,9 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 // The fragment's keys in a Return to the app link, in the template's order.
@@ -48,20 +46,16 @@ const cloudAwsNonceByteCount = 32
 
 var (
 	// An AWS commercial region's name: us-east-2, eu-west-1, ap-southeast-3.
-	cloudAwsRegionPattern = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
+	cloudAwsRegionPattern = &lazyRegexp{expression: `^[a-z]{2}(-[a-z]+)+-[0-9]$`}
 	// A 12-digit account number.
-	cloudAwsAccountPattern = regexp.MustCompile(`^[0-9]{12}$`)
+	cloudAwsAccountPattern = &lazyRegexp{expression: `^[0-9]{12}$`}
 	// A stack name the link gives: ur- and the stack id in Id's 8-4-4-4-12 form.
-	cloudAwsStackNamePattern = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^ur-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	})
+	cloudAwsStackNamePattern = &lazyRegexp{expression: `^ur-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`}
 	// A Roles Anywhere resource id, a lowercase UUID.
-	cloudAwsResourceIdPattern = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	})
+	cloudAwsResourceIdPattern = &lazyRegexp{expression: `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`}
 	// What an invite may hold: printable ASCII with no space, as the template's Invite allows; its length is the
 	// template's to bound.
-	cloudAwsInvitePattern = regexp.MustCompile(`^[!-~]+$`)
+	cloudAwsInvitePattern = &lazyRegexp{expression: `^[!-~]+$`}
 )
 
 // What one quick-create link carries.
@@ -102,6 +96,12 @@ func cloudAwsStackName(stackId Id) string {
 	return cloudAwsStackNamePrefix + stackId.String()
 }
 
+// Whether the settings name the release's template, by an https url with no fragment.
+func cloudAwsNamesTemplate(settings *cloudAwsConfig) bool {
+	templateUrl, err := url.Parse(settings.TemplateUrl)
+	return err == nil && templateUrl.Scheme == "https" && templateUrl.Host != "" && templateUrl.Fragment == ""
+}
+
 // The quick-create link for values, refused unless every value has the template's form and the settings offer it, so
 // a link for something AWS does not offer is never opened.
 func cloudAwsQuickCreateLink(settings *cloudAwsConfig, values *cloudAwsLinkValues) (string, error) {
@@ -109,8 +109,7 @@ func cloudAwsQuickCreateLink(settings *cloudAwsConfig, values *cloudAwsLinkValue
 	if err != nil || settings.offer == nil {
 		return "", errCloudAwsSettings
 	}
-	templateUrl, err := url.Parse(settings.TemplateUrl)
-	if err != nil || templateUrl.Scheme != "https" || templateUrl.Host == "" || templateUrl.Fragment != "" {
+	if !cloudAwsNamesTemplate(settings) {
 		return "", errCloudAwsSettings
 	}
 	if values.stackId == (Id{}) || !cloudAwsRegionPattern.MatchString(values.region) ||
@@ -166,7 +165,7 @@ func cloudAwsQuickCreateLink(settings *cloudAwsConfig, values *cloudAwsLinkValue
 
 	var fragment strings.Builder
 	fragment.WriteString(settings.QuickCreateRoute)
-	fragment.WriteString("?templateURL=" + url.QueryEscape(settings.TemplateUrl))
+	fragment.WriteString("?templateURL=" + url.QueryEscape(cloudAwsTemplateOf(settings.TemplateUrl, values.bootstrap)))
 	fragment.WriteString("&stackName=" + cloudAwsStackName(values.stackId))
 	for _, name := range linkNames {
 		fragment.WriteString("&param_" + name + "=" + url.QueryEscape(parameterValues[name]))
@@ -193,7 +192,7 @@ func cloudAwsOutputsLink(settings *cloudAwsConfig, stackName string, region stri
 	if err != nil {
 		return "", err
 	}
-	if !cloudAwsStackNamePattern().MatchString(stackName) && !cloudAwsDeviceStackNamePattern().MatchString(stackName) ||
+	if !cloudAwsStackNamePattern.MatchString(stackName) && !cloudAwsDeviceStackNamePattern().MatchString(stackName) ||
 		!cloudAwsRegionPattern.MatchString(region) {
 		return "", errCloudAwsNotOffered
 	}
@@ -255,13 +254,13 @@ func cloudAwsParseReturnLink(settings *cloudAwsConfig, link string, stackName st
 	if !cloudAwsAccountPattern.MatchString(account) || !cloudAwsRegionPattern.MatchString(region) {
 		return nil, fmt.Errorf("%w: the account or region", errCloudAwsReturnLink)
 	}
-	if !cloudAwsStackNamePattern().MatchString(stackName) || values[cloudAwsReturnStack] != stackName {
+	if !cloudAwsStackNamePattern.MatchString(stackName) || values[cloudAwsReturnStack] != stackName {
 		return nil, fmt.Errorf("%w: another stack's", errCloudAwsReturnLink)
 	}
 	rolesAnywherePrefix := "arn:aws:rolesanywhere:" + region + ":" + account + ":"
 	for name, resource := range map[string]string{cloudAwsReturnAnchor: "trust-anchor/", cloudAwsReturnProfile: "profile/"} {
 		id, found := strings.CutPrefix(values[name], rolesAnywherePrefix+resource)
-		if !found || !cloudAwsResourceIdPattern().MatchString(id) {
+		if !found || !cloudAwsResourceIdPattern.MatchString(id) {
 			return nil, fmt.Errorf("%w: the %s is not in this account and region", errCloudAwsReturnLink, name)
 		}
 	}

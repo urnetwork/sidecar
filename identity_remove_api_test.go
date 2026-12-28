@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -33,9 +34,12 @@ type removeTestApi struct {
 	delta     *testDeltaApi
 	stateLock sync.Mutex
 	removes   [][]byte
+	// the devices each post named as admitted
+	admitted [][]Id
 	// "remove" or "delta", each post in turn
 	order []string
-	// "ok", "lost", "refused" (in the 200), "unauthorized" (a 401) or "unavailable" (a 503); ok when it runs out
+	// "ok", "lost", "refused" (in the 200), "auth_key", "no_subject" and "not_let_in" (refused with that code), "unauthorized" (a 401)
+	// or "unavailable" (a 503); ok when it runs out
 	answers []string
 }
 
@@ -57,6 +61,7 @@ func (self *removeTestApi) RoundTrip(request *http.Request) (*http.Response, err
 	}
 	self.stateLock.Lock()
 	self.removes = append(self.removes, wire.Signed)
+	self.admitted = append(self.admitted, wire.Admitted)
 	self.order = append(self.order, "remove")
 	answer := "ok"
 	if 0 < len(self.answers) {
@@ -71,6 +76,12 @@ func (self *removeTestApi) RoundTrip(request *http.Request) (*http.Response, err
 		return nil, errors.New("the answer was lost")
 	case "refused":
 		reply["error"] = map[string]string{"message": "Invalid client."}
+	case "auth_key", "no_subject", "not_let_in":
+		code := answer
+		if answer == "auth_key" {
+			code = "caller_auth_key"
+		}
+		reply["error"] = map[string]string{"message": "Refused.", "code": code}
 	case "unauthorized":
 		status = http.StatusUnauthorized
 	case "unavailable":
@@ -123,9 +134,9 @@ const removeTestRetryInterval = 17 * time.Second
 // hanging. No outcome depends on it.
 var removeTestAwaitTimeout = testScaled(30 * time.Second)
 
-// The Sidecar's clock as the retry tests move it: the identity test clock's time, each wait of the retry interval armed
-// where the test sees it and fired when the test says, and every other wait never firing, as the identity test
-// clock's.
+// The Sidecar's clock as the retry tests move it: the identity test clock's time, each wait of the retry interval, or
+// of it doubled, armed where the test sees it and fired when the test says, and every other wait never firing, as the
+// identity test clock's.
 type removeTestClock struct {
 	*identityTestClock
 	armed chan time.Duration
@@ -137,7 +148,7 @@ func newRemoveTestClock(clock *identityTestClock) *removeTestClock {
 }
 
 func (self *removeTestClock) After(timeout time.Duration) <-chan time.Time {
-	if timeout != removeTestRetryInterval {
+	if timeout <= 0 || timeout%removeTestRetryInterval != 0 {
 		return self.identityTestClock.After(timeout)
 	}
 	self.armed <- timeout
@@ -346,6 +357,145 @@ func TestPendingRemoveRefusedIsDropped(t *testing.T) {
 	}
 }
 
+// A sign-out of this device's own that is refused takes its removal at api along, for the log still admits the device. One
+// that the log holds as removed already has its removal go.
+func TestARefusedSignOutTakesItsRemovalAlong(t *testing.T) {
+	for _, one := range []struct {
+		revoked bool
+		removes int
+	}{{revoked: false, removes: 0}, {revoked: true, removes: 1}} {
+		world, removeApi := newRemoveTestWorld(t, true)
+		ctx := context.Background()
+		revoke := &bridge.SidecarRevoke{SidecarId: world.selfId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED}
+		if err := removeTestRunAct(t, world, bridge.SignedType_SIGNED_SIDECAR_REVOKE, revoke); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("the holder away: %v", err)
+		}
+		if left, err := world.sidecar.pendingRemoves(); err != nil || len(left) != 1 || len(removeApi.removesSoFar()) != 0 {
+			t.Fatalf("%d removals wait for the sign-out: %v", len(left), err)
+		}
+		if one.revoked {
+			world.authority.edit(func() { world.authority.sidecars[world.selfId].Row.RevokedAt = 9 })
+		}
+		pendings, err := world.sidecar.pendingSignOuts(world.selfId)
+		if err != nil || len(pendings) != 1 {
+			t.Fatalf("%d sign-outs pending: %v", len(pendings), err)
+		}
+		pendings[0].notAfterMs = 1
+		if _, err := world.sidecar.postPendingStatement(ctx, pendings[0]); !errors.Is(err, ErrSidecarActRefused) {
+			t.Fatalf("past its not_after: %v", err)
+		}
+		if _, err := world.sidecar.postKeptRemoves(ctx, world.sidecar.pendingRemoves); err != nil {
+			t.Fatal(err)
+		}
+		if removes := removeApi.removesSoFar(); len(removes) != one.removes {
+			t.Errorf("held as removed %v: %d removals went", one.revoked, len(removes))
+		}
+	}
+}
+
+// The revoke world's authority over a verified state, as a config follower's is.
+type removeTestStateAuthority struct {
+	*revokeTestAuthority
+	state *ConfigState
+}
+
+func (self *removeTestStateAuthority) configVerifiedState() *ConfigState {
+	return self.state
+}
+
+// A removal as lost names the member's own devices that stand in the log without the removed one, itself or as what a
+// proposal carries: the device that took its place, and never one that nobody let in, that is out or held back, an
+// ephemeral or tagged one, another member's or the removed one itself. No other removal names any, nor one with no log.
+func TestRemoveAtApiNamesTheDevicesThatStay(t *testing.T) {
+	world, removeApi := newRemoveTestWorld(t, true)
+	next := NewId()
+	row := func(change func(row *bridge.SidecarRow)) *bridge.SidecarRow {
+		row := &bridge.SidecarRow{AdmittedAt: 2, MemberId: world.memberId.Bytes()}
+		if change != nil {
+			change(row)
+		}
+		return row
+	}
+	state := &ConfigState{sidecars: map[Id]*bridge.SidecarRow{
+		world.selfId: row(nil), world.otherId: row(nil), next: row(nil),
+		NewId(): row(func(row *bridge.SidecarRow) { row.RevokedAt = 5 }),
+		NewId(): row(func(row *bridge.SidecarRow) { row.ParkedAt = 5 }),
+		NewId(): row(func(row *bridge.SidecarRow) { row.Ephemeral = true }),
+		NewId(): row(func(row *bridge.SidecarRow) { row.TagIds = [][]byte{{1}} }),
+		NewId(): row(func(row *bridge.SidecarRow) { row.MemberId = NewId().Bytes() }),
+	}}
+	stay := []Id{world.selfId, next}
+	slices.SortFunc(stay, Id.Cmp)
+
+	revoke := func(reason bridge.SidecarRevokeReason) proto.Message {
+		return &bridge.SidecarRevoke{SidecarId: world.otherId.Bytes(), Reason: reason}
+	}
+	post := func(signedType bridge.SignedType, body []byte) []Id {
+		t.Helper()
+		signed, err := proto.Marshal(&bridge.Signed{Type: uint32(signedType), Body: body, SignerId: world.selfId.Bytes()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := world.sidecar.postPendingRemove(context.Background(), &sidecarPendingRemove{id: "synthetic", signed: signed}); err != nil {
+			t.Fatal(err)
+		}
+		removeApi.stateLock.Lock()
+		defer removeApi.stateLock.Unlock()
+		admitted := slices.Clone(removeApi.admitted[len(removeApi.admitted)-1])
+		slices.SortFunc(admitted, Id.Cmp)
+		return admitted
+	}
+	marshalled := func(message proto.Message) []byte {
+		t.Helper()
+		body, err := proto.Marshal(message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	lost := marshalled(revoke(bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+
+	if admitted := post(bridge.SignedType_SIGNED_SIDECAR_REVOKE, lost); len(admitted) != 0 {
+		t.Errorf("with no verified log: %v", admitted)
+	}
+	world.sidecar.setAuthority(&removeTestStateAuthority{revokeTestAuthority: world.authority, state: state})
+	if admitted := post(bridge.SignedType_SIGNED_SIDECAR_REVOKE, lost); !slices.Equal(admitted, stay) {
+		t.Errorf("a lost device: %v, want %v", admitted, stay)
+	}
+	if admitted := post(bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, marshalled(&protocol.AuthorityProposal{
+		StatementType: uint32(bridge.SignedType_SIGNED_SIDECAR_REVOKE), Statement: lost,
+	})); !slices.Equal(admitted, stay) {
+		t.Errorf("a proposal of it: %v, want %v", admitted, stay)
+	}
+	for _, reason := range []bridge.SidecarRevokeReason{bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED} {
+		if admitted := post(bridge.SignedType_SIGNED_SIDECAR_REVOKE, marshalled(revoke(reason))); len(admitted) != 0 {
+			t.Errorf("%s: %v", reason, admitted)
+		}
+	}
+	if admitted := post(bridge.SignedType_SIGNED_MEMBER_REVOKE, marshalled(&bridge.MemberRevoke{MemberId: world.memberId.Bytes()})); len(admitted) != 0 {
+		t.Errorf("a member's removal: %v", admitted)
+	}
+}
+
+// Only a person's own device lives on a sign-in that its removal ends.
+func TestConfigRowSignsOut(t *testing.T) {
+	memberId := NewId().Bytes()
+	for name, one := range map[string]struct {
+		row      *bridge.SidecarRow
+		signsOut bool
+	}{
+		"a person's device":           {&bridge.SidecarRow{MemberId: memberId}, true},
+		"a server":                    {&bridge.SidecarRow{TagIds: [][]byte{{1}}}, false},
+		"a quick burner":              {&bridge.SidecarRow{MemberId: memberId, Ephemeral: true}, false},
+		"one that an auth key let in": {&bridge.SidecarRow{MemberId: memberId, DelegationId: []byte{1}}, false},
+		"no row":                      {nil, false},
+	} {
+		if signsOut := configRowSignsOut(one.row); signsOut != one.signsOut {
+			t.Errorf("%s: %v", name, signsOut)
+		}
+	}
+}
+
 // An unpairing leaves the device a client (D-ACL-29): it keeps no record and never posts to remove-client.
 func TestRemoveAtApiUnpairedNeverPosts(t *testing.T) {
 	world, removeApi := newRemoveTestWorld(t, true)
@@ -530,18 +680,18 @@ func TestPendingRemoveRetriesUntilApiAnswers(t *testing.T) {
 }
 
 // §7.10's stale revocation on Community keeps its removal too, re-checked before the removal goes as before its config
-// post (D-TEAM-29): a Worker still stale is removed at api at once, the holder away; one holding a leaf again by then
+// post (D-TEAM-29): a Worker still stale is removed at api at once, the holder away; one that ran again by then
 // has neither its removal nor its revocation posted, and no removal stays.
 func TestRemoveAtApiStaleRevocationIsRechecked(t *testing.T) {
 	for _, back := range []bool{false, true} {
 		world := newTestStaleWorld(t, true)
 		removeApi := newRemoveTestApi(t, world.sidecar, world.deltaApi, true)
 		worker := world.admitWorker()
-		world.view.set(world.groupId, worker, SidecarStaleLeafRemoved, true)
+		world.view.set(worker, true)
 		if back {
 			// the removal's re-check, the view's second answer, finds the Worker resynced (KF5)
 			world.view.changeAt[2] = func() {
-				world.view.set(world.groupId, worker, SidecarStaleLeafLive, true)
+				world.view.set(worker, false)
 			}
 		}
 		act, revocations := world.admissionAct(t)
@@ -554,7 +704,7 @@ func TestRemoveAtApiStaleRevocationIsRechecked(t *testing.T) {
 		removes := removeApi.removesSoFar()
 		if back {
 			if len(removes) != 0 {
-				t.Fatalf("a Worker holding a leaf again was removed at api: %d removals", len(removes))
+				t.Fatalf("a Worker that ran again was removed at api: %d removals", len(removes))
 			}
 		} else {
 			if len(removes) != 1 {
@@ -670,6 +820,83 @@ func TestQueuedRevocationsWaitForAnUnansweredApiRemoval(t *testing.T) {
 	if len(removeApi.removesSoFar()) != 2 {
 		t.Fatal("the pending removal was not resolved before delivery resumed")
 	}
+}
+
+// A lost phone's removal whose post's answer is lost goes again with nobody asking and the device staying up, each wait
+// twice the one before, until api answers: the same bytes, once more after they landed at most. The loop then ends, and
+// a statement kept alone, which its caller posts, is never taken along.
+func TestARevocationWhosePostWasLostGoesAgainOnItsOwn(t *testing.T) {
+	world, _ := newRemoveTestWorld(t, false)
+	clock := newRemoveTestClock(world.clock)
+	world.sidecar.clock = clock
+	world.sidecar.settings.PendingStatementRetryInterval = removeTestRetryInterval
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	world.sidecar.ctx, world.sidecar.cancel = ctx, cancel
+	alone := &sidecarPendingStatement{signed: removeTestAloneStatement(t, world), notAfterMs: clock.Now().Add(time.Hour).UnixMilli()}
+	if err := world.sidecar.keepPendingStatement(alone); err != nil {
+		t.Fatal(err)
+	}
+	world.deltaApi.answers = []string{"lost", "lost", "lost", "ok"}
+	plan, err := world.sidecar.PreviewDeviceRevoke(ctx, world.otherId, DeviceRevokeLost, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revocation, err := world.sidecar.RevokeDevicePlan(ctx, plan.PlanId, nil, SidecarActConfirmed, nil)
+	if !errors.Is(err, ErrSidecarActPending) || revocation == nil || !revocation.Pending {
+		t.Fatalf("the answer lost: %+v, %v", revocation, err)
+	}
+	loop := &world.sidecar.pendingStatementRetry
+	loop.stateLock.Lock()
+	running := loop.running
+	loop.stateLock.Unlock()
+	if running == nil {
+		t.Fatal("the removal stays pending and nothing sends it again")
+	}
+	for round, want := range []time.Duration{removeTestRetryInterval, 2 * removeTestRetryInterval, 4 * removeTestRetryInterval} {
+		select {
+		case wait := <-clock.armed:
+			if wait != want {
+				t.Fatalf("round %d waits %s, want %s", round, wait, want)
+			}
+		case <-time.After(removeTestAwaitTimeout):
+			t.Fatalf("round %d armed no wait", round)
+		}
+		if posts := world.deltaApi.postsSoFar(); len(posts) != round+1 {
+			t.Fatalf("%d posts before round %d", len(posts), round)
+		}
+		clock.fireArmed(t, fmt.Sprintf("round %d", round))
+	}
+	select {
+	case <-running:
+	case <-time.After(removeTestAwaitTimeout):
+		t.Fatal("the loop goes on with nothing left")
+	}
+	posts := world.deltaApi.postsSoFar()
+	if len(posts) != 4 {
+		t.Fatalf("%d posts, want the act's and three of the loop", len(posts))
+	}
+	for _, post := range posts {
+		if !bytes.Equal(post, posts[0]) || bytes.Equal(post, alone.signed) {
+			t.Fatal("a retry of other bytes")
+		}
+	}
+	left, err := world.sidecar.pendingStatements()
+	if err != nil || len(left) != 1 || !bytes.Equal(left[0].signed, alone.signed) {
+		t.Fatalf("%d statements pending once the removal landed: %v", len(left), err)
+	}
+}
+
+// A synthetic Signed no act made.
+func removeTestAloneStatement(t *testing.T, world *revokeTestWorld) []byte {
+	t.Helper()
+	signed, err := proto.Marshal(&bridge.Signed{
+		Body: []byte("a statement kept alone"), SignerId: world.selfId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_OWNER_CONFIRM),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
 }
 
 // Settings that leave the removal's times out take the defaults' own, so the two never differ.

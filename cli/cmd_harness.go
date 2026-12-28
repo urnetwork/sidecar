@@ -21,8 +21,8 @@
 // /abort ends the turn, /model <name> shows what changing the model costs the run's cache and /model <name> again
 // changes it at the next call (DESIGN-SECOND-PASS.md entry 25 §50.6), /compact [focus] replaces the idle agent's earlier
 // turns with a summary that keeps the focus in view (DESIGN-UI Q-UI-37), for as long as its model works and until /abort,
-// the prompts typed meanwhile sent after it, /close ends the run, and /quit or the end of
-// input leaves the view, the run open. /work earlier reads a page of the run's previous goals. After a mail_summary card
+// the prompts typed meanwhile answered after it, /close ends the run, and /quit or the end of input leaves the view, the
+// run open. /work earlier reads a page of the run's previous goals. After a mail_summary card
 // (§23.4's Seen row), /read marks the messages the summary cites read, and no other: the person's own act through the
 // daemon's mail.flags, sent confirmed (sidecar.HarnessMailMarkRead), never an agent's tool; a view whose input is not
 // the person's marks nothing.
@@ -31,7 +31,7 @@
 // the model. With --json, stdout holds the events alone and the view's own lines go to stderr; such a view answers no
 // dialog, which the person answers in another view or the app.
 
-package main
+package cli
 
 import (
 	"bufio"
@@ -113,7 +113,7 @@ func init() {
 	registerUrCommand(&urCommand{
 		name:    "harness",
 		usage:   urHarnessUsageLines(),
-		summary: "the Harness in the terminal: prompt an agent of the daemon's and watch it work",
+		summary: "the Harness in the terminal: start or open a session and watch it work",
 		run:     runUrHarness,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urHarnessMethods)
@@ -169,7 +169,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 
 	// the person's input comes from /dev/tty; with none, lines come from stdin, an unknown run's
-	view := &urHarnessView{planFirst: planFirst, cli: cli, network: network, json: jsonOut, settled: make(chan struct{}, 1)}
+	view := &urHarnessView{planFirst: planFirst, cli: cli, network: network, json: jsonOut, settled: make(chan struct{}, 1), held: make(chan struct{}, 1)}
 	tty, err := cli.openTty()
 	if err == nil {
 		defer tty.Close()
@@ -192,7 +192,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	combination.apply(params)
 	client, err := view.openEventSession(ctx, params, agent)
 	if err != nil {
-		return err
+		return cli.orNoModel(ctx, params, err)
 	}
 	defer client.Close()
 	view.agent = agent
@@ -215,7 +215,21 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if !view.person {
 		view.notice("no terminal: lines are read from stdin, as an unknown run's, which taints the run")
 	}
+	defer view.tellNotesNotStored()
 	return view.run(ctx, client)
+}
+
+// Says on stderr, as the view ends, that notes of the run aren't in the person's memory (decision 1189), where no terminal
+// showed the renderer's note of it. The exit code says nothing of it.
+func (self *urHarnessView) tellNotesNotStored() {
+	if self.renderer != nil && self.cli.stdoutIsTerminal() {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.notesNotStored != nil {
+		fmt.Fprintln(self.cli.stderr, "ur: "+self.notesNotStored.Text())
+	}
 }
 
 // The folder ur runs in, whose open threads a new session starts with (§36.14); "" where it cannot be read.
@@ -248,10 +262,10 @@ type urHarnessView struct {
 	approvals []urHarnessWaitingApproval
 	// takes one token at each agent_settled the view reads
 	settled chan struct{}
-	// Hears the end of the summary that /compact asked for, nil while none works. The loop that handles the lines owns
-	// it, and the prompts typed meanwhile, which it sends once the summary is there.
+	// takes one token once a view with no person reads that the run waits for one
+	held chan struct{}
+	// Hears the end of the summary that /compact asked for, nil while none works. The loop that handles the lines owns it.
 	compacted chan error
-	held      []urHarnessInputLine
 
 	stateLock sync.Mutex
 	// whether the agent runs a prompt now, from its agent_start and agent_settled
@@ -265,6 +279,10 @@ type urHarnessView struct {
 	mailSummary *sidecar.HarnessMailSummary
 	// the model whose switch this view showed the cost of, which /model of it again takes
 	pendingModel string
+	// what the last prompt's end left out of the person's memory, nil for nothing
+	notesNotStored *sidecar.HarnessNotesNotStored
+	// the question that nobody watching the run can answer, nil for none
+	unattended *sidecar.HarnessUiRequest
 }
 
 // /model's switch (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-29): the first /model of a name shows what the switch
@@ -310,44 +328,6 @@ func (self *urHarnessView) call(ctx context.Context, method string, params any, 
 	return self.cli.callDaemon(ctx, method, params, self.person, result)
 }
 
-// /compact, for as long as the summary's model works: the call waits beside the lines, so /abort is read meanwhile and
-// ends it. A view that leaves lets the daemon finish it.
-func (self *urHarnessView) compact(ctx context.Context, params *sidecar.HarnessCompactParams) {
-	if self.compacted != nil {
-		self.notice("Still working on the summary. /abort stops it.")
-		return
-	}
-	compacted := make(chan error, 1)
-	self.compacted = compacted
-	self.notice("Working on the summary. /abort stops it.")
-	go func() {
-		compacted <- self.cli.awaitDaemon(ctx, sidecar.HarnessDaemonMethodCompact, params, self.person, nil)
-	}()
-}
-
-// The end of /compact's summary: what kept it from the conversation, and then the prompts typed while it worked.
-func (self *urHarnessView) endCompact(ctx context.Context, err error) {
-	if err != nil {
-		self.notice(err.Error())
-	}
-	held := self.held
-	self.compacted, self.held = nil, nil
-	for _, line := range held {
-		if _, err := self.line(ctx, line, &sidecar.HarnessCloseReply{}); err != nil {
-			self.notice(err.Error())
-		}
-	}
-}
-
-// Whether line is a prompt or a follow-up, which the agent takes up only after the summary that works.
-func (self *urHarnessView) waitsForSummary(line urHarnessInputLine) bool {
-	trimmed := strings.TrimSpace(line.text)
-	if self.compacted == nil || trimmed == "" || line.question != (sidecar.Id{}) || self.renderer != nil && self.renderer.Dialog() != nil {
-		return false
-	}
-	return trimmed[0] != '/' || strings.HasPrefix(trimmed, "/follow ")
-}
-
 // Runs the view until the run closes, the person leaves, or the daemon goes: events on one goroutine, input on another,
 // each line handled here in order.
 func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient) error {
@@ -358,10 +338,12 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	// result followed by /quit gets the same transcript on every line-renderer route.
 	threadFeed := self.threadFeed(ctx)
 	if threadFeed != nil {
-		if review, ok := <-threadFeed; ok {
-			self.notice(urHarnessThreadBadge(review, false))
+		if left, ok := <-threadFeed; ok {
+			self.notice(urHarnessThreadBadge(left, false))
 		}
 	}
+	humanFeed := self.humanFeed(ctx)
+	var asked []*sidecar.DaemonHumanRequest
 	eventsDone := make(chan error, 1)
 	go func() {
 		eventsDone <- self.events(ctx, client)
@@ -404,21 +386,38 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	}
 	for {
 		select {
-		case review, ok := <-threadFeed:
+		case left, ok := <-threadFeed:
 			if !ok {
 				threadFeed = nil
 				continue
 			}
-			self.notice(urHarnessThreadBadge(review, false))
+			self.notice(urHarnessThreadBadge(left, false))
+		case waiting, ok := <-humanFeed:
+			if !ok {
+				humanFeed = nil
+				continue
+			}
+			if waiting == nil {
+				// the daemon doesn't answer: what it listed is asked for again only if it is new then
+				continue
+			}
+			if urHumanAsksAnew(asked, waiting.Requests) {
+				self.notice("An agent asks for private input. Answer it in another terminal: ur secrets answer")
+			}
+			asked = waiting.Requests
 		case err := <-eventsDone:
 			return ended(err)
+		case <-self.held:
+			if err := self.waitsForPerson(); err != nil {
+				return err
+			}
 		case <-inputDone:
 			// the end of input leaves the view, after the summary it asked for and the prompt it sent settles; the run
 			// stays open in the daemon
 			for self.compacted != nil {
 				select {
 				case err := <-self.compacted:
-					self.endCompact(ctx, err)
+					self.endCompact(err)
 				case err := <-eventsDone:
 					return ended(err)
 				case <-ctx.Done():
@@ -429,6 +428,10 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 				select {
 				case <-self.settled:
 				case <-self.questions.ready:
+				case <-self.held:
+					if err := self.waitsForPerson(); err != nil {
+						return err
+					}
 				case err := <-eventsDone:
 					return ended(err)
 				case <-ctx.Done():
@@ -438,13 +441,8 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 			self.notice(fmt.Sprintf("left the view; the run stays open (ur harness --agent=%s returns to it, /close ends it)", self.agent.Name))
 			return nil
 		case err := <-self.compacted:
-			self.endCompact(ctx, err)
+			self.endCompact(err)
 		case line := <-lines:
-			if self.waitsForSummary(line) {
-				self.held = append(self.held, line)
-				self.notice("Sent once the summary is done. /abort stops the summary.")
-				continue
-			}
 			closeReply := &sidecar.HarnessCloseReply{}
 			action, err := self.line(ctx, line, closeReply)
 			if _, private := urHarnessRedactCommand(line.text); private {
@@ -455,9 +453,6 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 			}
 			switch action {
 			case urHarnessLeave:
-				if 0 < len(self.held) {
-					self.notice("Left before the summary was done, so what you typed meanwhile was not sent.")
-				}
 				return nil
 			case urHarnessDrainClose:
 				finishClose := func(err error) error {
@@ -481,6 +476,41 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 			}
 		case <-ctx.Done():
 			return ctx.Err()
+		}
+	}
+}
+
+// Ends a view with no person where the run holds a question for one: the view never answers it, and the run keeps it.
+// Nil where somebody answered it since held took its token.
+func (self *urHarnessView) waitsForPerson() error {
+	self.stateLock.Lock()
+	question := self.unattended
+	self.stateLock.Unlock()
+	if question == nil {
+		return nil
+	}
+	message := question.Title + ". " + question.Message
+	return &urExitError{code: urExitWaitsForPerson, err: fmt.Errorf(
+		"stopped, waiting for a person: %s Answer it with ur harness --agent=%s in a terminal, or in the app; the run keeps its work and the question",
+		sidecar.HarnessSanitize(message), self.agent.Name)}
+}
+
+// Follows the one question that nobody watching the run can answer, for a view with no person.
+func (self *urHarnessView) followUnattended(event *sidecar.HarnessEvent) {
+	if self.person || event.Enclave != "" || event.Agent != self.agent.Agent {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch event.Type {
+	case sidecar.HarnessEventUiRequest:
+		if request := event.UiRequest(); request != nil && request.Unattended {
+			self.unattended = request
+		}
+	case sidecar.HarnessEventUiResponse:
+		id := ""
+		if event.Decode("id", &id); self.unattended != nil && self.unattended.Id == id {
+			self.unattended = nil
 		}
 	}
 }
@@ -545,11 +575,27 @@ func (self *urHarnessView) presentEvents(ctx context.Context, reply *sidecar.Har
 		self.work.sampleEstimate(reply.WorkEstimate, self.notice)
 		self.work.showStatus(self.notice)
 	}
-	if self.renderer != nil && (after == 0 || reply.Gap) {
+	if after == 0 || reply.Gap {
 		// a dialog raised before this view read its event still asks; past the first poll the view reads its event,
 		// and one answered meanwhile is not raised again
 		for _, request := range reply.Pending {
-			self.renderer.Render(ctx, sidecar.NewHarnessUiRequestEvent(request))
+			if !self.person && request.Unattended {
+				self.stateLock.Lock()
+				self.unattended = request
+				self.stateLock.Unlock()
+			}
+			if self.renderer != nil {
+				self.renderer.Render(ctx, sidecar.NewHarnessUiRequestEvent(request))
+			}
+		}
+	}
+	// after the whole poll, since it may hold the answer too
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.unattended != nil {
+		select {
+		case self.held <- struct{}{}:
+		default:
 		}
 	}
 }
@@ -564,6 +610,7 @@ func (self *urHarnessView) show(ctx context.Context, raw json.RawMessage) {
 		self.notice("(an event that does not read)")
 		return
 	}
+	self.followUnattended(event)
 	switch event.Type {
 	case sidecar.HarnessEventWorkUpdate:
 		if self.work != nil {
@@ -577,6 +624,13 @@ func (self *urHarnessView) show(ctx context.Context, raw json.RawMessage) {
 		self.trackApproval(event)
 	case sidecar.HarnessEventAgentEnd:
 		self.showQuestionDecisions(event)
+		if event.Enclave == "" {
+			self.stateLock.Lock()
+			self.notesNotStored = event.NotesNotStored()
+			self.stateLock.Unlock()
+		}
+	case sidecar.HarnessEventCompactionEnd:
+		self.stoppedCompact(event)
 	case sidecar.HarnessEventAgentStart:
 		self.stateLock.Lock()
 		self.running = true
@@ -681,8 +735,10 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		return urHarnessContinue, err
 	}
 	if input.question == (sidecar.Id{}) && self.renderer != nil && self.renderer.Dialog() != nil {
+		dialog := self.renderer.Dialog()
 		answer := self.renderer.Answer(ctx, line, self.acker)
 		if answer != nil && answer.Response != nil {
+			self.confirmSettings(ctx, dialog, answer.Response)
 			params := &sidecar.HarnessRespondUiParams{Network: self.network, Agent: agentId, Response: answer.Response}
 			return urHarnessContinue, self.call(ctx, sidecar.HarnessDaemonMethodRespondUi, params, nil)
 		}
@@ -697,6 +753,12 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		params := &sidecar.HarnessPromptParams{Network: self.network, Agent: agentId, Text: text, Mode: mode}
 		return self.call(ctx, sidecar.HarnessDaemonMethodPrompt, params, reply)
 	}
+	if handled, text, err := self.runAct(ctx, agentId, trimmed); handled {
+		if text != "" {
+			self.notice("back with you: " + text)
+		}
+		return urHarnessContinue, err
+	}
 	switch {
 	case trimmed == "":
 		return urHarnessContinue, nil
@@ -705,7 +767,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		if err != nil {
 			return urHarnessContinue, err
 		}
-		for _, text := range urThreadsLines(review) {
+		for _, text := range urThreadsLines(review, self.threadLeft(ctx)) {
 			self.notice(text)
 		}
 		return urHarnessContinue, nil
@@ -720,6 +782,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		}
 		if self.person {
 			help += "\n/redact reads a string with echo off and asks once before redacting it"
+			help += "\n/jobs lists the running jobs, /stop <job> stops one\n/queued lists the messages that wait, /back [message] takes one of yours back"
 			help += "\n/threads shows open work and questions\n/read marks the last mail summary's messages read"
 		}
 		self.notice(help)
@@ -742,9 +805,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		}
 		return urHarnessLeave, nil
 	case trimmed == "/compact" || strings.HasPrefix(trimmed, "/compact "):
-		params := &sidecar.HarnessCompactParams{Network: self.network, Agent: agentId, Instructions: strings.TrimSpace(strings.TrimPrefix(trimmed, "/compact"))}
-		self.compact(ctx, params)
-		return urHarnessContinue, nil
+		return urHarnessContinue, self.compact(ctx, agentId, strings.TrimSpace(strings.TrimPrefix(trimmed, "/compact")))
 	case trimmed == "/cache-longer" || strings.HasPrefix(trimmed, "/cache-longer "):
 		return urHarnessContinue, self.cacheLonger(ctx, strings.TrimSpace(strings.TrimPrefix(trimmed, "/cache-longer")))
 	case trimmed == "/read":

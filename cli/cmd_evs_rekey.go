@@ -25,7 +25,7 @@
 // and ref names are the person's own and go only between ur and its daemon on this device; a left file's path is not
 // among what the daemon answers.
 
-package main
+package cli
 
 import (
 	"context"
@@ -44,11 +44,11 @@ const (
 	urMethodEvsRekeyStatus = "evs.rekey.status"
 )
 
-// A hosted Sidecar's rekey jobs, which the daemon's composition assigns (urNetworkRekey, daemon_clients.go): a
+// A hosted Sidecar's rekey jobs, which the daemon's composition assigns (urNetworkRekey, daemon_clients.go): one
 // sidecar.GkmRekey on each network's evs client. Nil in a build that composes none, where ur evs rekey refuses.
 var urDaemonRekey func(running *sidecar.Sidecar) (*sidecar.GkmRekey, error)
 
-// What ur evs rekey answers while the daemon builds no evs client.
+// What ur evs rekey answers where the daemon builds no evs client.
 var errUrNoRekey = errors.New("this daemon builds no evs client for its network, so it has no rekey job to run")
 
 func init() {
@@ -155,7 +155,8 @@ func urEvsRekeyMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	return []*sidecar.DaemonMethod{
 		{
-			Name: urMethodEvsRekeyStart,
+			Name:    urMethodEvsRekeyStart,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params, err := decode(call)
 				if err != nil {
@@ -221,7 +222,7 @@ func runUrEvsRekey(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if paths, ok := options["<path>"].([]string); ok {
 		params.Paths = paths
 	}
-	if err := cli.callDaemon(ctx, urMethodEvsRekeyStart, params, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodEvsRekeyStart, params, true, reply); err != nil {
 		return err
 	}
 	printUrEvsRekey(cli, repoId, reply)

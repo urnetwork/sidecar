@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 func newSkillInstructionsTestServer(t *testing.T, settings *sidecar.SidecarSettings) (*McpServer, *HarnessInstallArgs) {
@@ -31,6 +32,7 @@ func newSkillInstructionsTestServer(t *testing.T, settings *sidecar.SidecarSetti
 		StateDirectory: state,
 		SocketPath:     filepath.Join(state, "s"),
 		Local:          settings.LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 		Home:           home,
 	})
@@ -136,7 +138,7 @@ func TestInstalledSkillInstructionsReleaseSet(t *testing.T) {
 // The head retains as many complete names as fit and preserves the entire claims text.
 func TestInstalledSkillInstructionsReleaseBudget(t *testing.T) {
 	settings := sidecar.DefaultSidecarSettings()
-	const claims = McpDirectoryInstructionsSearchPrompt
+	const claims = McpDirectoryInstructionsPrompt
 	first := sidecar.SkillSet(settings)[1].Name
 	head := mcpCodexSkillHead + "Installed area skills include " + first + ". " + mcpPublishedSkillInstructions
 	want := head + "\n\n" + claims
@@ -294,7 +296,7 @@ func TestInstalledSkillInstructionsRejectMalformedGateway(t *testing.T) {
 }
 
 func TestInstalledSkillInstructionsKeepWholeClaims(t *testing.T) {
-	const claims = McpDirectoryInstructionsSearchPrompt
+	const claims = McpDirectoryInstructionsPrompt
 	full := mcpCodexSkillPresentInstructions + "\n\n" + claims
 	for _, check := range []struct {
 		name string

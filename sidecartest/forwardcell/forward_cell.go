@@ -334,6 +334,8 @@ type recordingSink struct {
 	sample func()
 	// whether the hand reads the live heap after a collection
 	liveAtHand bool
+	// RunArgs.Sink
+	next sidecar.ForwarderSink
 
 	stateLock sync.Mutex
 	state     sidecar.BridgeSinkState
@@ -362,6 +364,9 @@ func (self *recordingSink) SetPending(pending *bridge.Pending) error {
 	if self.state == sidecar.BridgeSinkLegacy {
 		self.state = sidecar.BridgeSinkPending
 	}
+	if self.next != nil {
+		return self.next.SetPending(pending)
+	}
 	return nil
 }
 
@@ -385,6 +390,9 @@ func (self *recordingSink) SetState(state *bridge.BridgeState, log *sidecar.Brid
 	self.pin = proto.Clone(state.GetAuth()).(*bridge.AuthPin)
 	self.held = state
 	self.handed += 1
+	if self.next != nil {
+		return self.next.SetState(state, log)
+	}
 	return nil
 }
 
@@ -394,6 +402,10 @@ func (self *recordingSink) ApplyDeltas(log *sidecar.BridgeStateLog) error {
 }
 
 func (self *recordingSink) SetFork(fork bool) error {
+	return nil
+}
+
+func (self *recordingSink) DropState(from uint64) error {
 	return nil
 }
 
@@ -578,6 +590,9 @@ type RunArgs struct {
 	LiveAtHand bool
 	// The Forwarder's log: nil for none.
 	Log sidecar.Logger
+	// A device role handed what the Run's own is, after it: a cell's real bridge, whose heap at rest the cell measures.
+	// Nil for none.
+	Sink sidecar.ForwarderSink
 }
 
 // A Forwarder for S over the network, its first compile held at its admission until Compile lets it run.
@@ -654,7 +669,7 @@ func (self *Network) Start(ctx context.Context, args *RunArgs) (*Run, error) {
 	run := &Run{
 		network:  self,
 		settings: settings,
-		sink:     &recordingSink{sample: args.Sample, liveAtHand: args.LiveAtHand, state: sidecar.BridgeSinkLegacy},
+		sink:     &recordingSink{sample: args.Sample, liveAtHand: args.LiveAtHand, next: args.Sink, state: sidecar.BridgeSinkLegacy},
 		gate:     &compileGate{heapInUse: args.HeapInUse, arrived: make(chan struct{}), released: make(chan struct{})},
 		clock:    newWaitingClock(),
 	}

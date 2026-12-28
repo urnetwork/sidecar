@@ -1,6 +1,6 @@
 package gkmschedule
 
-// A creation raced by its readers, on T2's KeyDelivery world with gkm's caches as production runs them (§11.8's place
+// A creation raced by its readers, on T2's world with gkm's caches as production runs them (§11.8's place
 // and resolve rows, §10.6's checks row), where NewFsKeysWorld's own engine caches nothing so that a schedule sees each
 // write at once. Every reader's sync of a new repo, the creator's own among them, asks gkm as its RepoCreate lands
 // and ahead of the creator's PUT: here on two gkm processes, one read answered by the store before the placement and
@@ -12,6 +12,7 @@ package gkmschedule
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,7 +27,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// gkm's caches as production runs them: place/'s 404 for 5 s, repo/, the forms and group-info 5 s, a keying repo/ not
+// gkm's caches as production runs them: place/'s 404 for 5 s, repo/, the forms 5 s, a keying repo/ not
 // at all.
 func createRaceProductionCaches(settings *gkmservice.GkmServiceSettings) {
 	defaults := gkmservice.DefaultGkmServiceSettings()
@@ -34,7 +35,6 @@ func createRaceProductionCaches(settings *gkmservice.GkmServiceSettings) {
 	settings.RepoCacheTtl = defaults.RepoCacheTtl
 	settings.RepoKeyingCacheTtl = defaults.RepoKeyingCacheTtl
 	settings.FormCacheTtl = defaults.FormCacheTtl
-	settings.GroupInfoCacheTtl = defaults.GroupInfoCacheTtl
 }
 
 // One read of one key on the world's store, armed by arm: it answers from the store, then holds that answer until let
@@ -142,6 +142,12 @@ func createRaceRoute(device *FsKeysDevice, engine *gkmservice.GkmEngine, route f
 	return served
 }
 
+// Whether a sync read gkm's 404 on the newest form of a repo that evs has not placed: a repo with no group yet, and none
+// with a group whose key only did not reach the device.
+func createRaceNoGroup(err error) bool {
+	return errors.Is(err, sidecar.ErrGkmKeyMissing) && strings.Contains(err.Error(), "gkm holds no group")
+}
+
 // Whether a request is a wraps batch, POST /gkm/groups/<id>/wraps/<g>/<c8>.
 func createRaceWrapBatch(request *http.Request) bool {
 	return request.Method == http.MethodPost && strings.Contains(request.URL.Path, "/wraps/")
@@ -164,7 +170,6 @@ func TestReadersRacingACreateNeverFailIt(t *testing.T) {
 	world.Ctx = ctx
 	t.Cleanup(hold.let)
 	world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) {
-		settings.DraftMls = false
 		createRaceProductionCaches(settings)
 	})
 	other := world.anotherEngine()
@@ -188,7 +193,7 @@ func TestReadersRacingACreateNeverFailIt(t *testing.T) {
 		t.Fatal("reader-c's read of place/ never reached the store")
 	}
 	for _, device := range []*FsKeysDevice{readerA, readerB, creator} {
-		if err := device.Client.SyncRepo(ctx, world.RepoId); !sidecar.IsGkmStatus(err, http.StatusNotFound) {
+		if err := device.Client.SyncRepo(ctx, world.RepoId); !createRaceNoGroup(err) {
 			t.Fatalf("%s's sync before the placement: %v", device.Label, err)
 		}
 	}
@@ -204,7 +209,7 @@ func TestReadersRacingACreateNeverFailIt(t *testing.T) {
 		t.Fatal("no delivery was staged on the second process")
 	}
 	hold.let()
-	if err := <-heldErrs; !sidecar.IsGkmStatus(err, http.StatusNotFound) {
+	if err := <-heldErrs; !createRaceNoGroup(err) {
 		t.Errorf("reader-c's held read: %v", err)
 	}
 	world.Activate()
@@ -231,7 +236,6 @@ func TestLateDeliveryRightAfterTheConfigRepoActivatesLands(t *testing.T) {
 	defer cancel()
 	world.Ctx = ctx
 	world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) {
-		settings.DraftMls = false
 		createRaceProductionCaches(settings)
 	})
 	writer := world.AddMember("writer", false)

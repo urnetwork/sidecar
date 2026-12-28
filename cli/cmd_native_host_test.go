@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur native-host against an in-process daemon: what it relays and what it refuses at the relay, every Confirm method
 // and every revocation among them; that no reply carries a secret; that stdout carries frames alone; and the manifests
@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -89,6 +90,9 @@ func testNativeHostSyntheticMethods(calls *testNativeHostCalls) []*sidecar.Daemo
 		recorded("synthetic.devicerevoke.preview", false, map[string]string{"plan": "yes"}),
 		recorded("synthetic.secret", false, &sidecar.SidecarEnrollCredential{AuthKey: "ur-authkey-synthetic-secret-value"}),
 		recorded("synthetic.large", false, map[string]string{"blob": strings.Repeat("y", 200*1024)}),
+		{Name: "synthetic.no_vault", Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return nil, fmt.Errorf("%w: %w", sidecar.ErrRecordVaultNotReady, sidecar.ErrThreadVaultUnavailable)
+		}},
 	}
 }
 
@@ -283,6 +287,22 @@ func TestNativeHostRelaysOnlyItsAllowList(t *testing.T) {
 	}
 }
 
+// The daemon's refusal reaches the extension whole, with the reason an app words for the person.
+func TestNativeHostRelaysTheReasonOfARefusal(t *testing.T) {
+	daemon, _ := startTestNativeHostDaemon(t)
+	stdout, _, code := runTestNativeHost(t, daemon.socketPath, []string{"synthetic.no_vault"},
+		[]string{"chrome-extension://" + testNativeHostChromeId + "/"}, `{"jsonrpc":"2.0","id":1,"method":"synthetic.no_vault"}`)
+	replies := testNativeHostReplies(t, stdout)
+	if code != urExitOk || len(replies) != 1 {
+		t.Fatalf("exit %d, %v", code, replies)
+	}
+	refusal, _ := replies[0]["error"].(map[string]any)
+	data, _ := refusal["data"].(map[string]any)
+	if refusal["code"] != float64(sidecar.DaemonRpcFailed) || data["reason"] != sidecar.RecordVaultWaitingNotReady {
+		t.Errorf("the refusal reads %v", refusal)
+	}
+}
+
 // No reply carries a secret: a method answering one is refused by the daemon's walk, and the native host relays only
 // the refusal; nothing the daemon refused reaches stdout or stderr.
 func TestRepliesHoldNoSecret(t *testing.T) {
@@ -388,9 +408,9 @@ func TestNativeHostServesOnlyOurExtension(t *testing.T) {
 
 	cli, stdoutBuffer, _ := newTestUrCli(daemon.socketPath)
 	cli.stdin = testNativeHostFrames(t, `{"jsonrpc":"2.0","id":1,"method":"status"}`)
-	// the embedded ids, which are none until the release supplies them
+	// the published extension's ids, which this one isn't among
 	if code := cli.main(context.Background(), []string{"ur", "native-host", "chrome-extension://" + testNativeHostChromeId + "/"}); code != urExitFailed || stdoutBuffer.Len() != 0 {
-		t.Errorf("with no ids configured: exit %d", code)
+		t.Errorf("an extension that isn't the published one: exit %d", code)
 	}
 	if methods, _ := calls.snapshot(); !slices.Equal(methods, []string{"synthetic.read"}) {
 		t.Errorf("the daemon saw %v", methods)
@@ -475,8 +495,8 @@ func TestManifestNamesOnlyOurIds(t *testing.T) {
 	}
 }
 
-// With no id configured, which is the embedded data until the release supplies it, nothing is written or run, and
-// install-daemon installs no manifest.
+// With no id nothing is written or run. The embedded ones are the published extension's in Chrome's, Edge's and Firefox's
+// stores.
 func TestNoManifestWithoutIds(t *testing.T) {
 	for _, ids := range []*nativeHostIds{{}, {Chrome: []string{}, Firefox: []string{}}} {
 		for _, goos := range []string{"darwin", "linux", "windows"} {
@@ -490,16 +510,8 @@ func TestNoManifestWithoutIds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if 0 < len(embedded.Chrome)+len(embedded.Firefox) {
-		t.Skip("the release supplied extension ids")
-	}
-	home := t.TempDir()
-	cli, _, _ := newTestUrCli("")
-	cli.instance = nativeHostInstance
-	cli.stateDirectory = func(instance string) (string, error) { return filepath.Join(home, "state"), nil }
-	plan, err := cli.nativeHostPlan(&unitEnv{goos: "linux", home: home}, "/synthetic/ur")
-	if err != nil || plan != nil {
-		t.Errorf("the embedded ids planned %+v, %v", plan, err)
+	if len(embedded.Chrome) != 2 || len(embedded.Firefox) != 1 {
+		t.Errorf("the embedded ids: %+v", embedded)
 	}
 }
 

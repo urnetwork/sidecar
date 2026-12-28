@@ -142,12 +142,19 @@
     "Launch": {
       "Type": "AWS::EC2::LaunchTemplate",
       "Properties": {
+        "TagSpecifications": [
+          {"ResourceType": "launch-template", "Tags": [{"Key": "ur:stack", "Value": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}]}
+        ],
         "LaunchTemplateData": {
           "ImageId": {"Fn::If": ["Plain",
             {"Fn::FindInMap": ["Images", {"Ref": "AWS::Region"}, "indexer"]},
             {"Fn::FindInMap": ["Images", {"Ref": "AWS::Region"}, "enclave"]}]},
           "InstanceType": {"Ref": "InstanceType"},
           "CpuOptions": {"AmdSevSnp": {"Fn::If": ["Plain", {"Ref": "AWS::NoValue"}, "enabled"]}},
+          "BlockDeviceMappings": [
+            {"DeviceName": "/dev/xvda", "Ebs": {"VolumeSize": 20, "VolumeType": "gp3", "DeleteOnTermination": true}},
+            {"Fn::If": ["Plain", {"Ref": "AWS::NoValue"}, {"DeviceName": "/dev/sdg", "Ebs": {"VolumeSize": 32, "VolumeType": "gp3", "DeleteOnTermination": true}}]}
+          ],
           "MetadataOptions": {
             "HttpTokens": "required",
             "HttpEndpoint": "enabled",
@@ -175,7 +182,7 @@
     },
     "Data": {
       "Type": "AWS::EC2::Volume",
-      "DeletionPolicy": "Retain",
+      "DeletionPolicy": "RetainExceptOnCreate",
       "UpdateReplacePolicy": "Retain",
       "Properties": {
         "AvailabilityZone": {"Fn::GetAtt": ["Subnet", "AvailabilityZone"]},
@@ -191,6 +198,7 @@
     },
     "Role": {
       "Type": "AWS::IAM::Role",
+      "DeletionPolicy": "RetainExceptOnCreate",
       "Properties": {
         "RoleName": {"Fn::Sub": "${AWS::StackName}-devices"},
         "MaxSessionDuration": 3600,
@@ -265,8 +273,44 @@
                 {
                   "Sid": "Stack",
                   "Effect": "Allow",
-                  "Action": ["cloudformation:DescribeStacks"],
-                  "Resource": {"Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"}
+                  "Action": ["cloudformation:DescribeStacks", "cloudformation:DescribeStackResources", "cloudformation:DeleteStack"],
+                  "Resource": [
+                    {"Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"},
+                    {"Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-*/*"}
+                  ]
+                },
+                {
+                  "Sid": "Erase",
+                  "Effect": "Allow",
+                  "Action": [
+                    "ec2:DetachVolume", "ec2:DeleteLaunchTemplate", "ec2:DeleteSecurityGroup", "ec2:RevokeSecurityGroupEgress",
+                    "ec2:DisassociateRouteTable", "ec2:DeleteRoute", "ec2:DeleteRouteTable", "ec2:DetachInternetGateway",
+                    "ec2:DeleteInternetGateway", "ec2:DeleteSubnet", "ec2:DeleteVpc", "ec2:DeleteTags"
+                  ],
+                  "Resource": {"Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:*/*"},
+                  "Condition": {"StringEquals": {"aws:ResourceTag/ur:stack": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}}
+                },
+                {
+                  "Sid": "EraseProfile",
+                  "Effect": "Allow",
+                  "Action": ["rolesanywhere:GetProfile", "rolesanywhere:DeleteProfile"],
+                  "Resource": {"Fn::Sub": "arn:${AWS::Partition}:rolesanywhere:${AWS::Region}:${AWS::AccountId}:profile/*"},
+                  "Condition": {"StringEquals": {"aws:ResourceTag/ur:stack": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}}
+                },
+                {
+                  "Sid": "EraseTags",
+                  "Effect": "Allow",
+                  "Action": ["rolesanywhere:ListTagsForResource"],
+                  "Resource": [
+                    {"Fn::Sub": "arn:${AWS::Partition}:rolesanywhere:${AWS::Region}:${AWS::AccountId}:profile/*"},
+                    {"Fn::Sub": "arn:${AWS::Partition}:rolesanywhere:${AWS::Region}:${AWS::AccountId}:trust-anchor/*"}
+                  ]
+                },
+                {
+                  "Sid": "EraseRole",
+                  "Effect": "Allow",
+                  "Action": ["iam:DeleteRolePolicy", "iam:DeleteRole"],
+                  "Resource": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AWS::StackName}-devices"}
                 },
                 {"Fn::If": ["AnchorsByTag",
                   {
@@ -336,6 +380,10 @@
     }
   },
   "Outputs": {
+    "ReturnToBrowser": {
+      "Description": "Return to ur.io: open this link in the browser that made the stack.",
+      "Value": {"Fn::Sub": "https://sidecar.ur.io/v1/cloud-return#account=${AWS::AccountId}&region=${AWS::Region}&stack=${AWS::StackName}&anchor=${Anchor.TrustAnchorArn}&profile=${Profile.ProfileArn}&role=${Role.Arn}"}
+    },
     "ReturnToApp": {
       "Description": "Return to the app: open this link on the device that made the stack.",
       "Value": {"Fn::Sub": "ur://cloud/aws#account=${AWS::AccountId}&region=${AWS::Region}&stack=${AWS::StackName}&anchor=${Anchor.TrustAnchorArn}&profile=${Profile.ProfileArn}&role=${Role.Arn}"}

@@ -12,6 +12,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -186,7 +187,11 @@ func TestStorageMigrateMergeMailcfgTakesTheUnion(t *testing.T) {
 	test.args.Targets[merged] = evsTestId("destination mailbox")
 	test.write(test.source, "addr/aa/sam@example.com", storageMergeTestRecord(t, &protocol.MailAddress{Mailbox: merged.Bytes(), Creator: me.Bytes()}))
 	test.write(test.source, "addr/bb/ann@example.com", storageMergeTestRecord(t, &protocol.MailAddress{Mailbox: kept.Bytes(), Creator: me.Bytes()}))
-	test.write(test.source, "burner/cc/xq7", storageMergeTestRecord(t, &protocol.MailBurner{Mailbox: merged.Bytes(), Created: 1}))
+	// a label paused and resumed past what one History lists
+	test.source.test.client.settings.HistoryVersionCount = 2
+	for range 5 {
+		test.write(test.source, "burner/cc/xq7", storageMergeTestRecord(t, &protocol.MailBurner{Mailbox: merged.Bytes(), Created: 1}))
+	}
 	held := storageMergeTestRecord(t, &protocol.MailAddress{Mailbox: kept.Bytes(), Creator: me.Bytes(), Members: [][]byte{me.Bytes()}})
 	test.write(test.destination, "addr/bb/ann@example.com", held)
 	result, err := storageMergeMailcfg(t.Context(), test.args)
@@ -236,5 +241,107 @@ func TestStorageMigrateMergeMailcfgRefusesWhatWouldNotCount(t *testing.T) {
 				t.Fatal("a refused merge wrote")
 			}
 		}(t)
+	}
+}
+
+// A general repo's merge has no comparing pass, so with Compare it refuses and writes nothing.
+func TestStorageMigrateMergeGeneralRefusesToCompare(t *testing.T) {
+	test := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	test.write(test.source, "notes/report.txt", []byte("the source's report"))
+	posted := test.posted()
+	args := *test.args
+	args.Compare = true
+	for _, forks := range [][]*StorageMigrateFork{nil, {}} {
+		args.Forks = forks
+		if _, err := storageMergeGeneral(t.Context(), &args); !errors.Is(err, ErrStorageMergeRefused) || test.posted() != posted {
+			t.Fatalf("the merge: %v, %d pushes more", err, test.posted()-posted)
+		}
+	}
+}
+
+// The mailcfg merge of a device that gives its whole store over, the source knowing sisterId as another device of the
+// same member.
+func (self *storageMergeTest) mailcfgWhole(sisterId Id, compare bool) (*StorageMergeResult, error) {
+	args := *self.args
+	args.LeaveBehind, args.Compare = true, compare
+	return storageMergeMailcfgOf(self.t.Context(), &args, func(creatorId Id) bool { return creatorId == sisterId })
+}
+
+// A device that gives its whole store over (decision 1347): an address of another device of the same member comes
+// over as this device's own, with a label that device drew; another member's, one whose mailbox stays behind and a
+// path that is no record are left out by name; an address both sides hold keeps the destination's; one taken away in
+// the destination after it came over stays away; a rerun writes nothing; and a comparing pass counts and writes
+// nothing.
+func TestStorageMigrateMergeMailcfgWholeNamesWhatStaysBehind(t *testing.T) {
+	test := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_MAILCFG)
+	me := test.source.world.signer.sidecarId
+	sister := test.source.otherWriter(t, "the member's other device")
+	sisterId, strangerId := sister.test.client.args.Identity().SidecarId, evsTestId("another member's device")
+	merged, behind := evsTestId("source mailbox"), evsTestId("mailbox left behind")
+	target := evsTestId("destination mailbox")
+	test.args.Targets[merged] = target
+	test.destinationStore.missing[evsUrlId(behind)] = true
+	address := func(mailbox Id, creatorId Id) []byte {
+		return storageMergeTestRecord(t, &protocol.MailAddress{Mailbox: mailbox.Bytes(), Creator: creatorId.Bytes()})
+	}
+	test.write(test.source, "addr/aa/mine@example.com", address(merged, me))
+	test.write(test.source, "addr/aa/both@example.com", address(merged, me))
+	test.write(test.source, "addr/bb/sister@example.com", address(merged, sisterId))
+	test.write(sister, "burner/cc/xq7", storageMergeTestRecord(t, &protocol.MailBurner{Mailbox: merged.Bytes(), Created: 1}))
+	test.write(test.source, "addr/dd/stranger@example.com", address(merged, strangerId))
+	test.write(test.source, "addr/ee/left@example.com", address(behind, me))
+	test.write(test.source, "notes.txt", []byte("not a record"))
+	held := address(target, strangerId)
+	test.write(test.destination, "addr/aa/both@example.com", held)
+	behindNames := []string{"stranger@example.com", "left@example.com", "notes.txt"}
+	slices.Sort(behindNames)
+	require := func(result *StorageMergeResult, err error, written int, kept int, missing int) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := slices.Sorted(slices.Values(result.BehindNames))
+		if result.Written != written || result.Kept != kept || result.Missing != missing || result.Behind != len(behindNames) || !slices.Equal(names, behindNames) {
+			t.Fatalf("the merge: %+v; want %d written, %d kept, %d missing", result, written, kept, missing)
+		}
+	}
+	posted := test.posted()
+	result, err := test.mailcfgWhole(sisterId, true)
+	require(result, err, 0, 1, 3)
+	if test.posted() != posted {
+		t.Fatal("the comparing pass wrote")
+	}
+	result, err = test.mailcfgWhole(sisterId, false)
+	require(result, err, 3, 1, 0)
+	test.require("addr/aa/mine@example.com", address(target, me))
+	test.require("addr/bb/sister@example.com", address(target, me))
+	test.require("burner/cc/xq7", storageMergeTestRecord(t, &protocol.MailBurner{Mailbox: target.Bytes(), Created: 1}))
+	test.require("addr/aa/both@example.com", held)
+	result, err = test.mailcfgWhole(sisterId, true)
+	require(result, err, 0, 4, 0)
+
+	// taken away since
+	if _, err := test.destination.repo.WritePaths(t.Context(), &EvsWritePathsArgs{
+		RefName: EvsMainRefName, Writes: []*EvsPathWrite{{Path: "addr/aa/mine@example.com", Remove: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	posted = test.posted()
+	for _, compare := range []bool{false, true} {
+		result, err = test.mailcfgWhole(sisterId, compare)
+		require(result, err, 0, 4, 0)
+	}
+	if _, _, err := test.destination.read(t, "addr/aa/mine@example.com"); !errors.Is(err, ErrEvsPathAbsent) || test.posted() != posted {
+		t.Fatalf("an address taken away came back: %v, %d pushes more", err, test.posted()-posted)
+	}
+}
+
+// Without a verified state that names this device's member no record's creator can be judged, and nothing is written.
+func TestStorageMigrateMergeMailcfgWholeNeedsAVerifiedMember(t *testing.T) {
+	test := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_MAILCFG)
+	test.args.LeaveBehind = true
+	posted := test.posted()
+	if _, err := storageMergeMailcfg(t.Context(), test.args); !errors.Is(err, ErrStorageMergeRefused) || test.posted() != posted {
+		t.Fatalf("the merge: %v", err)
 	}
 }

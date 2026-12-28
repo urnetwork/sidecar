@@ -1,8 +1,8 @@
 ---
 name: sidecar-calendar
 description: >-
-  Read to list the person's calendar events, or to add, change or remove events, including events found in their
-  mail.
+  Read before you start when the person asks what is on their calendar or when they are free, or wants dates,
+  appointments or reminders added, moved or removed, also from their mail or notes. Not for date code in a project.
 ---
 
 Use `calendar_list` with a start and an end, at most 92 days apart, to see the linked calendars and their events,

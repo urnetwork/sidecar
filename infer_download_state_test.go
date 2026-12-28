@@ -14,13 +14,11 @@ import (
 )
 
 // Stops a download at chunk stop with chunks 0 to stop-1 done, fetching one chunk at a time: the api drops the
-// connection there and is gone after it, and there is no fallback. It answers the api's chunk requests of the run.
+// connection there and is gone after it. It answers the api's chunk requests of the run.
 func testInferStopAt(t *testing.T, world *testInferDownloadWorld, download *InferModelDownload, stop int) map[int]int {
 	t.Helper()
 	concurrency := world.settings.ModelChunkFetchConcurrency
-	fallback := world.settings.ModelHubFallback
 	world.settings.ModelChunkFetchConcurrency = 1
-	world.settings.ModelHubFallback = false
 	world.setAnswer(func(asked string, attempt int) testInferDownloadAnswer {
 		if asked == "api chunk "+strconv.Itoa(stop) && attempt == 1 {
 			world.apiRefused.Store(true)
@@ -36,7 +34,6 @@ func testInferStopAt(t *testing.T, world *testInferDownloadWorld, download *Infe
 	counts := world.chunkCounts("api")
 	world.resetCounts()
 	world.settings.ModelChunkFetchConcurrency = concurrency
-	world.settings.ModelHubFallback = fallback
 	if done := world.doneChunks(t, world.directory); !slices.Equal(done, testInferRange(0, stop-1)) {
 		t.Fatalf("done before the stop: %v", done)
 	}

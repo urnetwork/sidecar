@@ -7,11 +7,16 @@
 //	window   ApplyExecutedDrop applies nothing before the DROP's not_before_ms by this device's clock, nor a drop a
 //	         committed cancel names or evs reports refused (ErrSidecarDropNotExecuted); a drop whose deletions a hold
 //	         defers on evs is executed here all the same, and reads done (owner decision 184)
-//	mirror   the repo's sealed mirror loses the segment and slot copies listed versions name
+//	mirror   the repo's sealed mirror, full or partial, loses the segment and slot copies listed versions name
+//	         (EvsMirrorStore.RemoveDropped). A full mirror's sync then writes its push records again without the listed
+//	         versions' inline content (evs_mirror_drop_records.go), and a re-seed sends the versions without it and names
+//	         the DROP (evs_reseed_dropped.go). So nothing a person dropped stays on a device that keeps one
 //	cache    the index cache: the repo's open searches and remote cursors end (DESIGN-DETAILS 7.2.5, 7.2.7), its
 //	         retained buckets go, as at an ERASE, since no rewrite reaches a file the ref no longer lists, the index file
 //	         versions the DROP's rewrites replaced go with their derived data, and the local layer's entries of listed
 //	         versions go, its sealed copy written again
+//	git      untouched: a DROP goes to a file-mode ref, whose content never enters the repo's git store or a worktree,
+//	         so equal bytes there are live history's or a person's own work, which Live does not know
 //	holders  every decrypted copy kept elsewhere, through the holders registered with AddDropHolder: §16.7's restore
 //	         points (MCP-M10-01's restore_drop.go, since the root cannot import mcp/), mail and record caches
 //	keep     statements and served entry versions are never among what a drop names here, and an id or content a version
@@ -25,8 +30,8 @@
 // drop reader (EVS2-M10-22), which raises one at each state it reads: pending, cancelled, executing, done, refused,
 // invalid.
 //
-// Not here: the inline records of the mirror's push records that only listed versions name, which the mirror's
-// statement-only rule elides (EVS2-M10-13): until a holder elides them they stay, counted in the result. Barrier
+// Not here: the inline records of the mirror's push records that only listed versions name, which the full mirror takes
+// once this has answered (evs_mirror_drop_records.go): they are counted in the result. Barrier
 // sidecar.drop.applied, keyed <repo>/<drop>, once every deletion ran. Nothing of a path is logged (I-13). Safe for
 // concurrent use.
 
@@ -75,7 +80,7 @@ type SidecarDroppedVersion struct {
 	// The path as this device names it. Never logged (I-13).
 	Path    string
 	Version uint64
-	// Its entry version's content_sha256: a decrypted copy holding bytes of this hash is a copy of it.
+	// Its entry version's content_sha256, zero where the drop's reader does not know it.
 	ContentSha256 [sha256.Size]byte
 	// The segments its chain names, by id, and the slots it names.
 	SegmentIds [][]byte
@@ -114,12 +119,15 @@ type SidecarExecutedDrop struct {
 	// The index file versions the DROP's index rewrites, or the backfill that made them, replaced, which held listed
 	// versions' postings (§11.14's drop row): any copy in the index cache goes with its derived data.
 	IndexReplaced []SearchCacheKey
-	// The repo's sealed mirror on this device (EvsClient.Mirror), nil where it mirrors none.
+	// The repo's sealed mirror on this device (EvsClient.Mirror), full or partial, nil where it mirrors none.
 	Mirror *EvsMirrorStore
 	// Whether a version no executed drop lists names object, so it stays (§11.7's rule row): the kept head's chunk set, a
 	// rename, a copy on another ref, a revert. Required: a drop with no way to keep what is live deletes nothing. An
 	// error keeps the object.
 	Live func(ctx context.Context, object SidecarDropObject) (bool, error)
+	// The segments and slots of the listed versions that evs was asked for and still serves, by id: a ref this device
+	// does not know may name them, so its mirror keeps its copies. Every other holder of copies goes by Live alone.
+	Served map[string]bool
 }
 
 // Whether the drop is executed at now on this device: its window passed, by this device's clock, with no cancel, and
@@ -128,20 +136,31 @@ func (self *SidecarExecutedDrop) Executed(now time.Time) bool {
 	return !self.Cancelled && !self.Refused && !now.Before(self.NotBefore)
 }
 
-// Whether a decrypted copy holding bytes of SHA-256 sum is a copy of a listed version whose content no live version
-// shares: what a holder deletes. An error is Live's, and the holder keeps the copy.
-func (self *SidecarExecutedDrop) DroppedContent(ctx context.Context, sum [sha256.Size]byte) (bool, error) {
+// A decrypted copy this device keeps outside evs, as what keeps it knows it.
+type SidecarDropCopy struct {
+	// The file it is a copy of: its evs repo and ref, and its path there.
+	RepoId Id
+	RefId  Id
+	Path   string
+	// The SHA-256 of the bytes it holds.
+	ContentSha256 [sha256.Size]byte
+}
+
+// Whether kept is a copy of a listed version, which a holder deletes: a copy of the same file, holding that version's
+// bytes, which no live version shares. Equal bytes alone are never enough: they may be a person's own work, or another
+// file's. A copy whose file is not known is kept, as is one the drop cannot answer for, an error being Live's.
+func (self *SidecarExecutedDrop) DroppedCopy(ctx context.Context, kept *SidecarDropCopy) (bool, error) {
+	if kept == nil || kept.Path == "" || kept.RepoId != self.RepoId || kept.RefId != self.RefId || kept.ContentSha256 == ([sha256.Size]byte{}) {
+		return false, nil
+	}
 	listed := slices.ContainsFunc(self.Versions, func(version *SidecarDroppedVersion) bool {
-		return version.ContentSha256 == sum
+		return version.Path == kept.Path && version.ContentSha256 == kept.ContentSha256
 	})
 	if !listed {
 		return false, nil
 	}
-	live, err := self.Live(ctx, SidecarDropObject{Kind: SidecarDropContent, Id: sum[:]})
-	if err != nil {
-		return false, err
-	}
-	return !live, nil
+	live, err := self.Live(ctx, SidecarDropObject{Kind: SidecarDropContent, Id: kept.ContentSha256[:]})
+	return err == nil && !live, err
 }
 
 // The well-formed part of the drop.
@@ -176,7 +195,7 @@ type SidecarDropApplied struct {
 	CacheFileCount int
 	// Ids and contents kept because a live version names them too, or Live could not answer.
 	KeptCount int
-	// Inline records left in the mirror's push records for its statement-only rule (EVS2-M10-13).
+	// Inline records in the mirror's push records, which the mirror itself takes (evs_mirror_drop_records.go).
 	InlineCount int
 }
 
@@ -184,8 +203,8 @@ type SidecarDropApplied struct {
 // version's (D-CORE-19): §16.7's restore points (MCP-M10-01's restore_drop.go, since the root cannot import mcp/), mail
 // and record caches. Registered with Sidecar.AddDropHolder. Safe for concurrent use.
 type SidecarDropHolder interface {
-	// Deletes every copy it keeps of the drop's listed versions whose content no live version shares
-	// (SidecarExecutedDrop.DroppedContent). Called again at a later sync for a drop it applied, so idempotent.
+	// Deletes every copy it keeps of the drop's listed versions (SidecarExecutedDrop.DroppedCopy), and no copy it only
+	// knows the bytes of. Called again at a later sync for a drop it applied, so idempotent.
 	ApplyExecutedDrop(ctx context.Context, drop *SidecarExecutedDrop) error
 }
 
@@ -289,7 +308,7 @@ func (self *SidecarExecutedDrop) keeps(ctx context.Context, object SidecarDropOb
 }
 
 // Deletes from the repo's sealed mirror each segment and slot copy listed versions name that no live version names.
-// Inline records stay, counted, for the mirror's statement-only rule (EVS2-M10-13).
+// Inline records are counted: the mirror takes them itself (evs_mirror_drop_records.go).
 func applyDropToMirror(ctx context.Context, drop *SidecarExecutedDrop, applied *SidecarDropApplied) error {
 	errs := []error{}
 	seen := map[string]bool{}
@@ -311,8 +330,17 @@ func applyDropToMirror(ctx context.Context, drop *SidecarExecutedDrop, applied *
 			errs = append(errs, err)
 			return
 		}
-		if err := drop.Mirror.Remove(key); err != nil {
+		if drop.Served[string(object.Id)] {
+			applied.KeptCount += 1
+			return
+		}
+		removed, err := drop.Mirror.RemoveDropped(key)
+		if err != nil {
 			errs = append(errs, err)
+			return
+		}
+		if !removed {
+			applied.KeptCount += 1
 			return
 		}
 		*count += 1
@@ -429,18 +457,18 @@ func newSidecarHistoryDropEvent(drop *SidecarHistoryDrop) (SidecarEvent, error) 
 }
 
 // evs's report of a drop (EvsDropStatus.state) as the state a device shows (§11.7's states row): a drop whose
-// deletions a hold defers is reported done already (owner decision 184), and observe mode's, verified with nothing
-// deleted on the server, reads done too, since D-TEST-18's mode changes only whether the server deletes. False for a
-// state evs does not name.
+// deletions a hold defers is reported done already (owner decision 184), while observe mode's, checked with nothing
+// deleted, is still being carried out, since its job runs again once deletion is on (owner decision 1385). False for
+// a state evs does not name.
 func SidecarDropStateOf(state protocol.EvsDropState) (SidecarDropState, bool) {
 	switch state {
 	case protocol.EvsDropState_EVS_DROP_PENDING:
 		return SidecarDropPending, true
 	case protocol.EvsDropState_EVS_DROP_CANCELLED:
 		return SidecarDropCancelled, true
-	case protocol.EvsDropState_EVS_DROP_EXECUTING:
+	case protocol.EvsDropState_EVS_DROP_EXECUTING, protocol.EvsDropState_EVS_DROP_OBSERVED:
 		return SidecarDropExecuting, true
-	case protocol.EvsDropState_EVS_DROP_DONE, protocol.EvsDropState_EVS_DROP_OBSERVED:
+	case protocol.EvsDropState_EVS_DROP_DONE:
 		return SidecarDropDone, true
 	case protocol.EvsDropState_EVS_DROP_REFUSED:
 		return SidecarDropRefused, true

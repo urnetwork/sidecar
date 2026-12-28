@@ -75,6 +75,8 @@ var ErrDaemonHello = errors.New("daemon hello refused")
 type DaemonHello struct {
 	// Set only by the restricted in-process container dispatcher.
 	fromContainer bool
+	// The run whose harness made the call from the container, by the caller's process; nil for none.
+	containerRunId *Id
 	// Set only by parseDaemonHello, for a hook of a ur of another version: its session reaches hook.event alone.
 	otherVersion bool
 	UrLocal      int `json:"ur_local"`
@@ -109,6 +111,9 @@ type DaemonHello struct {
 	// The process at the session's other end, as the system reports it: the daemon fills it, never the line, so the
 	// ancestry rules (§16.7) read a pid the caller cannot choose. 0 where the system names none.
 	PeerPid int64 `json:"-"`
+	// When that process started, read as its connection was taken: with the pid it names one process, where the pid
+	// alone may be handed on (daemon_peer.go). 0 where nobody read it, and the pid alone counts.
+	PeerStartMillis int64 `json:"-"`
 	// The call the client sends with the hello, before the daemon answered it, for DaemonClient.Answer to read the answer
 	// of: nil sends the hello alone. It is the client's and no part of the hello's line.
 	First *DaemonFirstCall `json:"-"`
@@ -125,6 +130,9 @@ type daemonHelloAnswer struct {
 	UrLocal int    `json:"ur_local"`
 	Version string `json:"version"`
 	Error   string `json:"error,omitempty"`
+	// With an error: the daemon runs in the URnetwork app's own process, so the app is what to update or quit. A ur of a
+	// release before this field reads past it.
+	InApp bool `json:"in_app,omitempty"`
 }
 
 // Decodes and checks one hello line against version: exactly one JSON object of at most maxByteCount bytes

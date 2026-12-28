@@ -7,6 +7,11 @@
 // h) from now, and never past its maxExpiry (30 days) from now; §13.9's tier caps on publishes are the publish gate's
 // (TLS-M5-22, QUOTA), not this one's.
 //
+// A rule whose maxExpiry is none lets a grant have no end: it stands until it is revoked, its subject is removed or its
+// rule leaves the document. An end is a time everywhere it is stored, so such a grant's is a time in the year 2200
+// (AclGrantNoEnd), and every reader compares it as any other; what shows an end asks AclGrantHasNoEnd first. The
+// implicit document gives it for mail's listen alone (owner decision 1152).
+//
 // A CanonicalAction shows api its grant fields in clear (QD-064), so grant_dst holds only ids and public names, one
 // string per destination, in §8.4's resource grammar with every id 32 lowercase hex digits:
 //
@@ -70,6 +75,27 @@ const (
 	aclRequestMaxExpiryMs     = int64(30 * 24 * 60 * 60 * 1000)
 )
 
+// What maxExpiry none is, in a parsed rule and its row: a grant's longest, which reaches past the year 2200 from any day
+// of this century's, and is within what a time.Duration holds.
+const AclMaxExpiryNone = 250 * 365 * 24 * time.Hour
+
+// The year whose times are the ends of grants that have none, its first millisecond and its count of them.
+const (
+	aclGrantNoEndMs     = int64(7_258_118_400_000)
+	aclGrantNoEndYearMs = int64(365 * 24 * 60 * 60 * 1000)
+)
+
+// The end to ask for a grant with no end, first asked at askTime. Two asks are two requests, so each has a time of its
+// own in the year: a grant that was revoked is asked for again by another action than the one its decision is spent on.
+func AclGrantNoEnd(askTime time.Time) time.Time {
+	return time.UnixMilli(aclGrantNoEndMs + max(askTime.UnixMilli(), 0)%aclGrantNoEndYearMs).UTC()
+}
+
+// Whether a grant's end, in unix milliseconds, says that it has none: 0 as a document's rule has it, or AclGrantNoEnd's.
+func AclGrantHasNoEnd(endMs int64) bool {
+	return endMs == 0 || aclGrantNoEndMs <= endMs
+}
+
 // One grant a subject asks for, as a requests rule judges it.
 type AclGrantAsk struct {
 	// The sidecar the grant is for, CanonicalAction.subject.
@@ -86,6 +112,8 @@ type AclGrantAsk struct {
 	// A share's other network, CanonicalAction.share_network_id (§8.11; QD-820); the zero id for a grant that is no
 	// share.
 	ShareNetworkId Id
+	// The one agent a version-10 request is for, its level and its limit; nil for every other ask.
+	agent *aclAgentTerms
 }
 
 // Whether the ask is a share's (§8.11).
@@ -285,6 +313,13 @@ func ParseAclGrantAction(action *protocol.CanonicalAction) (*AclGrantAsk, error)
 		ask.Allow = []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH}
 		return ask, nil
 	}
+	if action.GetVersion() == canonicalActionVersionAgentRequest {
+		if ask.agent = aclAgentRequestTerms(action); ask.agent == nil {
+			return nil, fmt.Errorf("%w: invalid request for one agent", ErrAclGrantFieldInvalid)
+		}
+		ask.Allow = []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH}
+		return ask, nil
+	}
 	for _, allow := range action.GetGrantAllow() {
 		action, err := ParseAclGrantAllow(allow)
 		if err != nil {
@@ -313,8 +348,8 @@ func MatchAclRequest(state *AclState, ask *AclGrantAsk, now time.Time) (*AclRequ
 		return nil, fmt.Errorf("%w: an empty ask", ErrAclRequestNoMatch)
 	}
 	nowMs := now.UnixMilli()
-	requester := state.sidecarState(ask.Subject)
-	if requester == nil || requester.hardDeny(nowMs) != 0 {
+	requester := state.requesterFor(ask, nowMs)
+	if requester == nil {
 		return nil, fmt.Errorf("%w: a subject that does not stand", ErrAclRequestNoMatch)
 	}
 	if ask.share() {
@@ -325,14 +360,23 @@ func MatchAclRequest(state *AclState, ask *AclGrantAsk, now time.Time) (*AclRequ
 			return nil, fmt.Errorf("%w: a share with the network itself", ErrAclRequestNoMatch)
 		}
 	}
-	for _, rule := range state.rows.GetRequests() {
+	var tooLong error
+	requests := state.rows.GetRequests()
+	if ask.assistants() {
+		// no rule of a document's gives this address, and none keeps it from its own person
+		if !state.takesAssistantAddress(ask, nowMs) {
+			return nil, fmt.Errorf("%w: an address for assistants that isn't the asker's own", ErrAclRequestNoMatch)
+		}
+		requests = []*protocol.AclRequestRule{aclAssistantRequest()}
+	}
+	for _, rule := range requests {
 		if 0 < len(ask.RuleId) && !bytes.Equal(rule.GetRuleId(), ask.RuleId) {
 			continue
 		}
 		if ask.harnessRequest() && state.harnessRequestOwner(rule, ask, now) == (Id{}) {
 			continue
 		}
-		if !state.requestTakes(rule, requester, ask) {
+		if !isAclAssistantRequest(rule.GetRuleId()) && !state.requestTakes(rule, requester, ask) {
 			continue
 		}
 		expiresMs, maxMs := aclRequestGrantEnd(rule, ask.ExpiresMs, nowMs)
@@ -340,11 +384,44 @@ func MatchAclRequest(state *AclState, ask *AclGrantAsk, now time.Time) (*AclRequ
 		case expiresMs <= nowMs:
 			return nil, fmt.Errorf("%w: a grant already expired", ErrAclRequestNoMatch)
 		case nowMs+maxMs < expiresMs:
-			return nil, fmt.Errorf("%w: a grant past the rule's maxExpiry", ErrAclRequestNoMatch)
+			// another rule may give the longer grant, as mail_rules' gives a receiver what the implicit document's first
+			// request gives for a week alone
+			tooLong = fmt.Errorf("%w: a grant past the rule's maxExpiry", ErrAclRequestNoMatch)
+			continue
 		}
 		return &AclRequestMatch{Rule: rule, ExpiresMs: expiresMs}, nil
 	}
+	if tooLong != nil {
+		return nil, tooLong
+	}
 	return nil, ErrAclRequestNoMatch
+}
+
+// The requests rule that takes an ask for the longest time, whatever end the ask names, and that time: several rules may
+// take one ask, as publish_until_ended's stands beside the implicit document's first request.
+func longestAclRequest(state *AclState, ask *AclGrantAsk, now time.Time) (*protocol.AclRequestRule, time.Duration, error) {
+	if state == nil || ask == nil {
+		return nil, 0, fmt.Errorf("%w: an empty ask", ErrAclRequestNoMatch)
+	}
+	asked := *ask
+	asked.ExpiresMs = 0
+	var longest *protocol.AclRequestRule
+	longestMs, refusal := int64(0), ErrAclRequestNoMatch
+	for _, rule := range state.rows.GetRequests() {
+		asked.RuleId = rule.GetRuleId()
+		match, err := MatchAclRequest(state, &asked, now)
+		if err != nil {
+			refusal = err
+			continue
+		}
+		if _, maxMs := aclRequestGrantEnd(match.Rule, 0, now.UnixMilli()); longestMs < maxMs {
+			longest, longestMs = match.Rule, maxMs
+		}
+	}
+	if longest == nil {
+		return nil, 0, refusal
+	}
+	return longest, time.Duration(longestMs) * time.Millisecond, nil
 }
 
 // A grant's end under a requests rule, ms since the epoch, and the longest the rule lets a grant run, in ms: the end

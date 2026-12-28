@@ -19,6 +19,12 @@
 //	          planned on alone: one another writer signed meanwhile is read and planned again. An approved item already in
 //	          the destination is done, so a rerun after a kill signs nothing twice; one the source no longer holds
 //	          refuses the merge
+//	whole     where a device gives its whole store over (StorageMergeArgs.LeaveBehind; decision 1347) the network's
+//	          settings count: nothing is reviewed, no rule, tag, group or other name comes over, and none is missing.
+//	          Only this device's own name is added, "laptop-2" where the destination gives it another device, with the
+//	          policy left as it stands; the destination's own name for this device stays. With Compare it is missing
+//	          until the destination names this device. Without a seam a name that only the source's names table gives
+//	          this device is left behind, and where that gives none nothing is
 //	ids       a review id binds a rule to its policy section and full text, a tag to its owners, and a device's name
 //	          to its client and approved spelling. A changed approval reopens the clash for a fresh review.
 //
@@ -43,6 +49,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -72,7 +80,8 @@ type StorageConfigMergeSeam interface {
 	// Signs policy as the destination config's new head and adds names, as its config writer, where that config still
 	// holds the policy held, the one policy was made from; else nothing is signed, and the error is one to try again
 	// after. An error wrapping ErrStorageMergeRefused, a policy the writer's validation or tests refuse among them,
-	// reopens the clash.
+	// reopens the clash. Nil for both leaves the destination's policy as it stands at the signing, whoever changed it
+	// since ReadConfig.
 	SignConfig(ctx context.Context, destination *EvsRepo, held []byte, policy []byte, names []*StorageConfigName) error
 }
 
@@ -537,6 +546,9 @@ var errStorageConfigReviewChanged = fmt.Errorf("%w: approved config items change
 
 // The config's merge (see the file header's sign row).
 func storageMergeConfig(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+	if args.LeaveBehind {
+		return storageMergeOwnName(ctx, args)
+	}
 	if args.Config == nil {
 		return nil, fmt.Errorf("%w: no config writer's seam", ErrStorageMergeRefused)
 	}
@@ -583,4 +595,127 @@ func storageMergeConfig(ctx context.Context, args *StorageMergeArgs) (*StorageMe
 		return nil, err
 	}
 	return result, nil
+}
+
+// What a config merge names where it can't bring this device's name over (StorageMergeResult.BehindNames).
+const StorageMergeBehindDeviceName = "device name"
+
+// This device's own name alone: see the file header's whole row.
+func storageMergeOwnName(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+	result := &StorageMergeResult{}
+	sourceIdentity, identity := args.Source.Client().args.Identity(), args.Destination.Client().args.Identity()
+	if sourceIdentity == nil || identity == nil {
+		return nil, fmt.Errorf("%w: no identity to know this device's name by", ErrStorageMergeRefused)
+	}
+	if args.Config == nil {
+		return storageMergeOwnNameUnsigned(ctx, args, sourceIdentity.SidecarId, identity.SidecarId)
+	}
+	nameOf := func(names []*StorageConfigName, clientId Id) string {
+		for _, name := range names {
+			if name.ClientId == clientId {
+				return name.Name
+			}
+		}
+		return ""
+	}
+	source, err := args.Config.ReadConfig(ctx, args.Source, args.Settings.ConfigPolicyMaxByteCount)
+	if err != nil {
+		return storageMergeOwnNameBehind(result, err)
+	}
+	name := nameOf(source.Names, sourceIdentity.ClientId)
+	if name == "" {
+		return result, nil
+	}
+	destination, err := args.Config.ReadConfig(ctx, args.Destination, args.Settings.ConfigPolicyMaxByteCount)
+	if err != nil {
+		return storageMergeOwnNameBehind(result, err)
+	}
+	if nameOf(destination.Names, identity.ClientId) != "" {
+		result.Kept = 1
+		return result, nil
+	}
+	if args.Compare {
+		result.Missing = 1
+		return result, nil
+	}
+	taken := map[string]bool{}
+	for _, held := range destination.Names {
+		taken[held.Name] = true
+	}
+	if taken[name] {
+		name = storageConfigNameNumbered(name, taken)
+	}
+	if err := args.Config.SignConfig(ctx, args.Destination, nil, nil, []*StorageConfigName{{ClientId: identity.ClientId, Name: name}}); err != nil {
+		return storageMergeOwnNameBehind(result, err)
+	}
+	result.Written = 1
+	return result, nil
+}
+
+// The config merge of an engine with no seam, which writes no name: one that only the source gives this device is left
+// behind.
+func storageMergeOwnNameUnsigned(ctx context.Context, args *StorageMergeArgs, sourceSidecarId Id, sidecarId Id) (*StorageMergeResult, error) {
+	result := &StorageMergeResult{}
+	isNamed, err := storageConfigNamesSidecar(ctx, args.Source, sourceSidecarId, args.Settings.ConfigPolicyMaxByteCount)
+	if storageMergeUnreadable(err) || errors.Is(err, ErrEvsReadTooLarge) || errors.Is(err, ErrConfigHeadMalformed) {
+		result.leaveBehind(StorageMergeBehindDeviceName)
+		return result, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !isNamed {
+		return result, nil
+	}
+	if isNamed, err = storageConfigNamesSidecar(ctx, args.Destination, sidecarId, args.Settings.ConfigPolicyMaxByteCount); err != nil {
+		return nil, err
+	}
+	if isNamed {
+		result.Kept = 1
+	} else {
+		result.leaveBehind(StorageMergeBehindDeviceName)
+	}
+	return result, nil
+}
+
+// Whether the names table at the head of a config repo names sidecarId.
+func storageConfigNamesSidecar(ctx context.Context, repo *EvsRepo, sidecarId Id, maxByteCount int64) (bool, error) {
+	out := &bytes.Buffer{}
+	_, err := repo.ReadHead(ctx, &EvsReadArgs{RefName: EvsMainRefName, Path: ConfigHeadNamesPath, Fresh: true, MaxByteCount: maxByteCount}, out)
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	table := &protocol.ConfigNameTable{}
+	if err := proto.Unmarshal(out.Bytes(), table); err != nil {
+		return false, fmt.Errorf("%w: names: %w", ErrConfigHeadMalformed, err)
+	}
+	return slices.ContainsFunc(table.GetNames(), func(name *protocol.ConfigName) bool {
+		return bytes.Equal(name.GetSidecarId(), sidecarId.Bytes()) && name.GetName() != ""
+	}), nil
+}
+
+// A refusal of the config's writer leaves the name behind; any other error is the merge's.
+func storageMergeOwnNameBehind(result *StorageMergeResult, err error) (*StorageMergeResult, error) {
+	if !errors.Is(err, ErrStorageMergeRefused) {
+		return nil, err
+	}
+	result.leaveBehind(StorageMergeBehindDeviceName)
+	return result, nil
+}
+
+// name with the first number from 2 that gives no other device's name, "laptop-2".
+func storageConfigNameNumbered(name string, taken map[string]bool) string {
+	for n := 2; ; n += 1 {
+		tail := "-" + strconv.Itoa(n)
+		base := name
+		if room := storageConfigLdhMaxByteCount - len(tail); room < len(base) {
+			base = strings.TrimRight(base[:room], "-")
+		}
+		if candidate := base + tail; !taken[candidate] {
+			return candidate
+		}
+	}
 }

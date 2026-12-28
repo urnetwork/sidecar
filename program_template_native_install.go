@@ -133,7 +133,7 @@ func (self *programTemplateNativeView) Receipt(ctx context.Context) (*ProgramTem
 		switch end.outcome {
 		case ProgramScheduleCompleted:
 			return self.native.result(ctx, end)
-		case ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
+		case ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
 			if end.words != "" {
 				return nil, fmt.Errorf("%w: %s", ErrProgramTemplateInstallStopped, end.words)
 			}

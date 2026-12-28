@@ -131,6 +131,8 @@ type TlsComponent struct {
 	closeCtSources func()
 	// §13.10's publishes; nil for a component made without its Sidecar
 	publisher *tlsPublisher
+	// the public names a person gives from an app; nil where nothing is published
+	given *tlsNames
 	// what the fronts' reach receipts are written through and by; nil for a component that writes none
 	record         func() (RecordWriter, error)
 	recordSettings *SidecarRecordSettings
@@ -389,6 +391,10 @@ func NewTlsComponent(ctx context.Context, args *TlsComponentArgs) (*TlsComponent
 	}
 	if args.sidecar != nil {
 		self.publisher = newTlsPublisher(&sidecarTlsPublishBackend{sidecar: args.sidecar, args: args.Publish, settings: args.Manager.Settings}, args.Manager.Settings)
+		if args.Publish != nil {
+			self.publisher.container = args.Publish.Container
+		}
+		self.given = newTlsNames(ctx, self.publisher, self.manager, args)
 	}
 	if args.CtWatch != nil {
 		watchArgs := *args.CtWatch
@@ -429,6 +435,13 @@ func NewTlsComponent(ctx context.Context, args *TlsComponentArgs) (*TlsComponent
 // "tls".
 func (self *TlsComponent) Name() string {
 	return tlsComponentName
+}
+
+var _ SidecarActiveComponent = (*TlsComponent)(nil)
+
+// Whether a public name waits to come back: only a daemon that stays up opens it. An open one keeps the sockets active.
+func (self *TlsComponent) Active() bool {
+	return self.given.waits()
 }
 
 // Follows one generation: the manager calls the certificate routes on its api until env.Ctx ends, an order or a status
@@ -641,6 +654,9 @@ func (self *TlsComponent) Close() {
 	for _, listener := range listeners {
 		listener.Close()
 	}
+	if self.given != nil {
+		self.given.close()
+	}
 	if self.publisher != nil {
 		self.publisher.close()
 	}
@@ -668,8 +684,12 @@ func (self *TlsComponent) CtWatchStatus() TlsCtWatchStatus {
 	return self.ctWatch.Status()
 }
 
-// The Sidecar's tls component, nil when it runs none.
+// The Sidecar's tls component, nil when it runs none. ur.io's page runs none: it listens for mail alone (D-SOCK-18), with the
+// receiver's own key. Said here too, so that its program leaves out what publishes names and serves them.
 func (self *Sidecar) tlsComponent() *TlsComponent {
+	if sidecarEnrolledPageLeg {
+		return nil
+	}
 	leg, ok := self.leg.(*sidecarConnectLeg)
 	if !ok {
 		return nil
@@ -935,12 +955,18 @@ func (self *Sidecar) ListenTls(ctx context.Context, address string, settings *Tl
 			}
 			return listener, nil
 		},
-		Policy: NewTlsFrontConfigPolicy(sidecarId, func() *ConfigState {
+		Policy: NewTlsFrontConfigPolicyWithLocal(sidecarId, func() *ConfigState {
 			state, err := self.configState()
 			if err != nil {
 				return nil
 			}
 			return state
+		}, func() *AclLocalPolicy {
+			// the endpoint's route table and invite list (owner decision 811), as for a publish to a local service
+			if follower := self.ConfigFollower(); follower != nil {
+				return follower.AclLocal()
+			}
+			return nil
 		}),
 		Secrets:   secrets,
 		IssuerUrl: self.settings.AuthUrl,

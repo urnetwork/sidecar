@@ -104,6 +104,8 @@ func GatewayRunEnvironment(baseUrl string, key string) []string {
 		gatewayRunOpenaiHostVariable + "=" + host,
 		gatewayRunOpenaiKeyVariable + "=" + key,
 		gatewayRunZedKeyVariable + "=" + key,
+		// the harness and what it starts are an agent's (agent_mark.go)
+		AgentMarkEnvironment,
 	}
 }
 
@@ -112,7 +114,8 @@ func GatewayRunEnvironment(baseUrl string, key string) []string {
 func GatewayRunEnvironmentSets(entry string) bool {
 	name, _, _ := strings.Cut(entry, "=")
 	return slices.Contains([]string{GatewayRunBaseUrlVariable, GatewayRunKeyVariable, gatewayRunOpenaiBaseUrlVariable,
-		gatewayRunOpenaiApiBaseVariable, gatewayRunOpenaiHostVariable, gatewayRunOpenaiKeyVariable, gatewayRunZedKeyVariable}, name)
+		gatewayRunOpenaiApiBaseVariable, gatewayRunOpenaiHostVariable, gatewayRunOpenaiKeyVariable, gatewayRunZedKeyVariable,
+		agentMarkVariable}, name)
 }
 
 // A token the runner holds, as gateway.run_token answers it.
@@ -556,11 +559,14 @@ func (self *GatewayServer) MintRunToken(ctx context.Context, hello *DaemonHello,
 	if err != nil {
 		return nil, err
 	}
+	ancestors, err := ProcessAncestors(self.processes, int(hello.PeerPid), self.settings.RunnerAncestorDepthCount)
+	if err != nil || !hello.PeerIs(ancestors[0].Identity) {
+		// the runner has ended, and nobody can say what is above the child
+		return nil, ErrGatewayRunNotChild
+	}
 	above := []ProcessIdentity{}
-	if ancestors, err := ProcessAncestors(self.processes, int(hello.PeerPid), self.settings.RunnerAncestorDepthCount); err == nil {
-		for _, ancestor := range ancestors {
-			above = append(above, ancestor.Identity)
-		}
+	for _, ancestor := range ancestors {
+		above = append(above, ancestor.Identity)
 	}
 	handle := &GatewayRunHandle{Process: child.Identity, Above: above}
 	token, record, err := store.Mint(ctx, grant.GrantId, handle)

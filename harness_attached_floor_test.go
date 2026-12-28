@@ -62,7 +62,7 @@ func TestAttachedPolicyChangesDuringRecording(t *testing.T) {
 		t.Fatal("a new receipt bypassed policy")
 	}
 	card := d.card(t)
-	if card.started || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: TEE only is on") {
+	if card.started || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: Not private is off") {
 		t.Fatalf("wrong final state %s: %q", card.State, card.Reason)
 	}
 }
@@ -166,7 +166,7 @@ func testAttachedQueuedFloorChange(t *testing.T, first string, rule ComputeModel
 	switch rule {
 	case ComputeModelRuleTeeOnly:
 		key.Key.TeeOnly = true
-		explanation = "TEE only is on"
+		explanation = "Not private is off"
 	case ComputeModelRuleFloor:
 		key.Key.TeeOnly = true
 		network.Floor = ComputeLabelAp
@@ -234,7 +234,7 @@ func TestAttachedStartedFloorChange(t *testing.T) {
 				t.Fatalf("incorrect route under the floor: %v, %v", route, err)
 			}
 			card := d.card(t)
-			if card.State != "stopped" || !strings.HasPrefix(card.Stopped, "model_refused: TEE only is on") || card.Result != "" || card.Stoppable {
+			if card.State != "stopped" || !strings.HasPrefix(card.Stopped, "model_refused: Not private is off") || card.Result != "" || card.Stoppable {
 				t.Fatalf("%s, stop asked %t: the run the policy ended reads %+v", first, stopping, card)
 			}
 			if d.host.sessions["session"] != d.session || len(d.session.tasks) != 0 {
@@ -268,7 +268,7 @@ func TestAttachedPolicyChangesDuringStart(t *testing.T) {
 	if task := d.next(t, true); task != nil || !key.Key.TeeOnly || len(d.session.tasks) != 0 {
 		t.Fatalf("the floor let a task through or kept its reservation: %+v", task)
 	}
-	if card := d.card(t); card.State != "stopped" || !strings.HasPrefix(card.Stopped, "model_refused: TEE only is on") {
+	if card := d.card(t); card.State != "stopped" || !strings.HasPrefix(card.Stopped, "model_refused: Not private is off") {
 		t.Fatalf("the run that never left reads %+v", card)
 	}
 }
@@ -307,7 +307,7 @@ func TestAttachedCodexStartedFloorChange(t *testing.T) {
 		}
 		poll(1)
 		peer.polled = nil
-		if card := d.card(t); card.State != "stopped" || !strings.HasPrefix(card.Stopped, "model_refused: TEE only is on") || card.Result != "" {
+		if card := d.card(t); card.State != "stopped" || !strings.HasPrefix(card.Stopped, "model_refused: Not private is off") || card.Result != "" {
 			t.Fatalf("during the pass %t: the run the policy ended reads %+v", during, card)
 		}
 		// the turn goes on with the run's model, which its hooks report
@@ -397,7 +397,7 @@ func TestAttachedOfferUnderFloor(t *testing.T) {
 		t.Fatal(err)
 	}
 	card, err := b.vault.card(ctx, thread, nil)
-	if err != nil || len(thread.Messages) != 2 || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: TEE only is on") {
+	if err != nil || len(thread.Messages) != 2 || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: Not private is off") {
 		t.Fatalf("the refusal was not the thread's one answer: %+v, %v", card, err)
 	}
 	offers, err := a.vault.offers(ctx)

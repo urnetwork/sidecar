@@ -4,10 +4,10 @@
 //
 //	refresh     GET gen?since= from this device's own newest generation, which gkm must still serve with the
 //	            commitment this device pinned, else a fork; each generation after it is parsed under its signer's
-//	            admitted key, judged by the rotation checks on its parent (CheckRotation), opened by its leaf_wrap or
-//	            by a delivery to a ReaderKey this device holds, and kept; one that fails is kept as poisoned and
-//	            alarmed; one this device cannot open yet is asked for late, at most once a LateAskInterval, and a
-//	            newer one it can open reaches it through the links
+//	            admitted key, judged by the rotation checks on its parent (CheckRotation), opened by a delivery
+//	            to a ReaderKey this device holds, and kept; one that fails is kept as poisoned and alarmed; one this
+//	            device cannot open yet is asked for late, at most once a LateAskInterval, and a newer one it can open
+//	            reaches it through the links
 //	first wrap  a repo this device holds nothing of: the group gkm's newest GroupForm names, with the moved form's
 //	            signature and ladder verified when it carries another log's history. The newest gen/ names the repo
 //	            and is opened only by a delivery to this device's own ReaderKey. A repo gkm has no placement of yet is
@@ -60,8 +60,8 @@ func gkmUnreachable(ctx context.Context, err error) bool {
 	}
 	for _, known := range []error{
 		ErrGkmUnavailable, ErrGkmNotWriter, ErrGkmWait, ErrGkmKeyMissing, ErrGkmMalformed, ErrGkmAuthentication, ErrGkmAuthAhead,
-		ErrGkmAuthNotRetained, ErrGkmAuthOffChain, ErrGkmTimeAhead, ErrGkmNoRepo, ErrGkmGateClosed, ErrGkmCommitRefused,
-		ErrGkmResyncNeeded, ErrGkmReplyInvalid, ErrGkmForked, ErrMlsGroupUnknown, ErrMlsNotMember,
+		ErrGkmAuthNotRetained, ErrGkmAuthOffChain, ErrGkmTimeAhead, ErrGkmNoRepo, ErrGkmGateClosed,
+		ErrGkmReplyInvalid, ErrGkmForked,
 	} {
 		if errors.Is(err, known) {
 			return false
@@ -134,9 +134,13 @@ func (self *gkmGroupManager) generationsPage(ctx context.Context, groupId Id, si
 
 // The refresh row: brings what this device holds of the repo's generations up to gkm's newest, then walks the
 // ladder down from any it newly opened. ErrGkmAuthOffChain, alarmed as a fork, when gkm no longer serves this
-// device's own newest generation as it pinned it; ErrGkmAuthAhead while a newer generation's pin is above state.
+// device's own newest generation as it pinned it, and with no alarm where the records are of another log than state
+// (gkm_log.go); ErrGkmAuthAhead while a newer generation's pin is above state.
 func (self *gkmGroupManager) refreshGenerationsInFlow(ctx context.Context, state GkmAuthView) error {
 	client := self.client
+	if err := self.checkRecordsLog(state); err != nil {
+		return err
+	}
 	pins, err := client.repoPins(self.repoId)
 	if err != nil {
 		return err
@@ -300,6 +304,9 @@ func (self *gkmGroupManager) firstWrapInFlow(ctx context.Context, state GkmAuthV
 		if err != nil {
 			return err
 		}
+	}
+	if err := self.startRecordsLog(state); err != nil {
+		return err
 	}
 	held, err := self.holdGenerationInFlow(ctx, state, groupId, generation, parentGeneration, false, client.clock.Now())
 	if err != nil {
@@ -499,8 +506,7 @@ func (self *gkmGroupManager) walkLadderInFlow(ctx context.Context, state GkmAuth
 	return nil
 }
 
-// The newest generation, where this device holds it without its key, tried again: the epoch its leaf_wrap names may
-// have been adopted since, or a late delivery may have come.
+// The newest generation, where this device holds it without its key, tried again: a late delivery may have come.
 func (self *gkmGroupManager) openNewestInFlow(ctx context.Context, state GkmAuthView) error {
 	client := self.client
 	pins, err := client.repoPins(self.repoId)

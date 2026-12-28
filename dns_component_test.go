@@ -264,7 +264,7 @@ func TestNetworkLabelTableWritesNothingUnchanged(t *testing.T) {
 	if err := table.SetZoneLabel(zone); err != nil {
 		t.Fatal(err)
 	}
-	store.failWritesAfter(0)
+	store.failWrites(true)
 	if err := table.SetZoneLabel(zone); err != nil {
 		t.Fatalf("an unchanged zone wrote: %v", err)
 	}
@@ -278,4 +278,50 @@ func TestNetworkLabelTableWritesNothingUnchanged(t *testing.T) {
 	}
 	requireNetworkLabel(t, table, "team-live", false, networkId, NetworkLabelKindAlias)
 	requireNetworkLabelUnknown(t, table, "team-next", false)
+}
+
+// A device that can't read its zone, as a browser that the dns block doesn't answer, knows its own mail domain from the
+// label table, which api's label read fills: the label as soon as the table holds it, an alias from the moment it is
+// taken, and never another network's row or one under another root. Once a zone was read, the zone's names stand.
+func TestMailTakesTheNetworksNamesFromItsLabelTableUntilAZoneIsRead(t *testing.T) {
+	networkId := testConfigId("network with no zone read")
+	running, _, _, _ := newTestDnsLabelsSidecar(t, networkId, &DnsZone{NetworkId: networkId, Root: testLabelRoot, Label: "a7q2m9x4k1", Version: 1})
+	running.settings.UserRoot = testLabelRoot
+	client := &MailClient{sidecar: running, clock: RealClock{}}
+	domain := func() string {
+		answer, _ := client.ReceiverDomain(aclMailReceiverName)
+		return answer
+	}
+	if got := domain(); got != "" {
+		t.Fatalf("before any label: %q", got)
+	}
+	labels, err := running.NetworkLabels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := func(rows ...NetworkLabelRow) {
+		if err := labels.update(func([]NetworkLabelRow) ([]NetworkLabelRow, error) { return rows, nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := NetworkLabelRow{Root: testLabelRoot, NetworkId: testConfigId("another network"), Label: "b7q2m9x4k1"}
+	elsewhere := NetworkLabelRow{Root: "elsewhere.example", NetworkId: networkId, Label: "c7q2m9x4k1"}
+	hold(other, elsewhere)
+	if got := domain(); got != "" {
+		t.Fatalf("another network's row, or another root's: %q", got)
+	}
+	own := NetworkLabelRow{Root: testLabelRoot, NetworkId: networkId, Label: "a7q2m9x4k1"}
+	hold(other, elsewhere, own)
+	if got, want := domain(), "a7q2m9x4k1."+testLabelRoot; got != want {
+		t.Fatalf("with the label: %q, want %q", got, want)
+	}
+	own.Alias = "team-live"
+	hold(other, elsewhere, own)
+	if got, want := domain(), "team-live."+testLabelRoot; got != want {
+		t.Fatalf("with an alias: %q, want %q", got, want)
+	}
+	client.setNetworkRow(NetworkLabelRow{Root: testLabelRoot, NetworkId: networkId, Label: "a7q2m9x4k1", Alias: "team-zone"})
+	if got, want := domain(), "team-zone."+testLabelRoot; got != want {
+		t.Fatalf("once a zone was read: %q, want %q", got, want)
+	}
 }

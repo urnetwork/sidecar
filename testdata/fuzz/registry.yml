@@ -164,30 +164,6 @@ rows:
       - {name: FuzzEvsDropStatus, package: ".", owner: EVS2-M10-32, milestone: M10}
       - {name: FuzzEvsReadState, package: ".", owner: EVS2-M10-32, milestone: M10, seeds: [testdata/fuzz/evs_format2/read_state]}
 
-  - id: mls
-    bullet: "MLS messages, Welcome, GroupInfo, tree, `GkmCommitHeader`"
-    owner: KEYS-M2-10
-    milestone: M2
-    differential: "thomas-vilte/mls-go (0x0001) and tmc/mls (0x004F as 0x0010)"
-    targets:
-      - {name: FuzzMlsCodecIsCanonical, package: "."}
-      - {name: FuzzMlsRatchetTree, package: "."}
-      - {name: FuzzMlsLeafNode, package: "."}
-      - {name: FuzzMlsKeyPackage, package: "."}
-      - {name: FuzzMlsProposal, package: "."}
-      - {name: FuzzMlsUpdatePath, package: "."}
-      - {name: FuzzMlsGroupContext, package: "."}
-      - {name: FuzzMlsCapabilities, package: "."}
-      - {name: FuzzMlsCredential, package: "."}
-      - {name: FuzzMlsMessage, package: "."}
-      - {name: FuzzMlsCommit, package: "."}
-      - {name: FuzzMlsSenderData, package: "."}
-      - {name: FuzzMlsHeaderAgreesWithPeers, package: mlsinterop, second: [github.com/thomas-vilte/mls-go, github.com/tmc/mls]}
-      - {name: FuzzMlsGkmCommitHeaderAgreesWithPeers, package: mlsinterop, seeds: [../testdata/fuzz/mls_gkm_commit_header], second: [github.com/thomas-vilte/mls-go, github.com/tmc/mls]}
-      - {name: FuzzMlsWelcomeAgreesWithPeers, package: mlsinterop, seeds: [../testdata/fuzz/mls_welcome], second: [github.com/thomas-vilte/mls-go, github.com/tmc/mls]}
-      - {name: FuzzMlsGroupInfoAgreesWithPeers, package: mlsinterop, seeds: [../testdata/fuzz/mls_group_info], second: [github.com/thomas-vilte/mls-go, github.com/tmc/mls]}
-      - {name: FuzzMlsRatchetTreeAgreesWithPeers, package: mlsinterop, seeds: [../testdata/fuzz/mls_ratchet_tree], second: [github.com/thomas-vilte/mls-go, github.com/tmc/mls]}
-
   - id: dns
     bullet: "DNS feed, synthesis, validator; `dnssec_chain`"
     owner: DNS-M5-03
@@ -422,6 +398,15 @@ rows:
     targets:
       - {name: FuzzMailSubmission, package: "."}
 
+  - id: mail-files
+    spec: "DESIGN §15.4 and §15.9: FuzzMailFile, a file's name and type as a stranger wrote them, always a name that can be saved under and a type that a draft takes; FuzzMailSentHtml and FuzzMailSentPicture, a sent copy's HTML and its pictures, total and bounded on any bytes"
+    owner: MAIL-M7-02
+    milestone: M7
+    targets:
+      - {name: FuzzMailFile, package: "."}
+      - {name: FuzzMailSentHtml, package: "."}
+      - {name: FuzzMailSentPicture, package: "."}
+
   - id: mta-sts
     spec: "SMTP-M9-06's Tests line: the MTA-STS policy and TXT grammars"
     owner: SMTP-M9-06
@@ -440,6 +425,7 @@ rows:
       - {name: FuzzParseCertificate, package: smtpproof}
       - {name: FuzzParseServerKeyExchange, package: smtpproof}
       - {name: FuzzCheckHeaderBlock, package: smtpproof}
+      - {name: FuzzDecodePartStatement, package: smtpproof}
       - {name: FuzzEdgeHandshake, package: smtpproof, owner: SMTP-M0-02, seeds: [testdata/fuzz/FuzzEdgeHandshake]}
       - {name: FuzzEdgeRecordOrder, package: smtpproof, owner: SMTP-M9-21, milestone: M9}
       - {name: FuzzSmtpTranscript, package: smtpproof, owner: SMTP-M9-30, milestone: M9, seeds: [testdata/fuzz/FuzzSmtpTranscript]}
@@ -522,3 +508,40 @@ rows:
     milestone: M6
     targets:
       - {name: FuzzTlsRouteTable, package: ".", reference: testTlsRouteReference}
+
+  - id: jj-state
+    spec: "DESIGN-THIRD-PASS.md 52.5: FuzzThreadJjState, the readers of jj's own files total on anything a hostile repository holds, refusing without a panic, only commit ids, git ref names and change ids of the right shape coming out"
+    owner: GIT-M13-02
+    milestone: M16
+    targets:
+      - {name: FuzzThreadJjState, package: "."}
+
+  - id: network-log
+    spec: "DESIGN-COMPUTE §53.2 (DESIGN-THIRD-PASS.md; D-MANY-1): FuzzNetworkLogSegment, the reader of a network log's segments total on any bytes, refusing without a panic, and giving back no batch that was not appended"
+    owner: CORE-M1-02
+    milestone: M16
+    targets:
+      - {name: FuzzNetworkLogSegment, package: "."}
+
+  - id: git-host
+    spec: "DESIGN-THIRD-PASS.md entry 6, §57 (CO-191): FuzzGitHostAddress, FuzzGitHostRefs and FuzzGitIndexPack, the address of a repository on an outside git host, that host's own list of refs and the pack it sends, each reader total and bounded on any bytes, refusing without a panic, and no address read as another repository than the one it names"
+    owner: GIT-M13-02
+    milestone: M16
+    targets:
+      - {name: FuzzGitHostAddress, package: "."}
+      - {name: FuzzGitHostRefs, package: "."}
+      - {name: FuzzGitIndexPack, package: "."}
+
+  - id: file-documents
+    spec: "DESIGN-COMPUTE.md 39.15 (owner decision 1593): the readers and writers of the files that the editor changes, each total and bounded on any bytes, refusing without a panic: FuzzFormula and FuzzNumberFormat, a workbook's formulas and number formats; FuzzMarkdown, FuzzTable, FuzzWorkbook, FuzzWord, FuzzPicture and FuzzPdf, a file read, changed and read back"
+    owner: CORE-M1-02
+    milestone: M16
+    targets:
+      - {name: FuzzFormula, package: filedoc}
+      - {name: FuzzNumberFormat, package: filedoc}
+      - {name: FuzzMarkdown, package: filedoc}
+      - {name: FuzzTable, package: filedoc}
+      - {name: FuzzWorkbook, package: filedoc}
+      - {name: FuzzWord, package: filedoc}
+      - {name: FuzzPicture, package: filedoc}
+      - {name: FuzzPdf, package: filedoc}

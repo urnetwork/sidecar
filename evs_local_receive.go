@@ -6,9 +6,9 @@
 //
 //	pre-receive    refuses the whole push, printing why, for an update of a ref outside refs/heads/ and refs/tags/;
 //	               one bringing a new commit (8.2.3's C) whose committer is no client of this sidecar, printing
-//	               both config values and naming `ur evs import`; and a new commit or tree that is not canonical, a
-//	               tree the reader refuses or a blob past ReceiveBlobMaxByteCount, §11.19's 2 GiB. It reads the
-//	               quarantined objects.
+//	               git's and jj's commands for both config values and naming `ur evs import`; and a new commit or
+//	               tree that is not canonical, a tree the reader refuses or a blob past ReceiveBlobMaxByteCount,
+//	               §11.19's 2 GiB. It reads the quarantined objects.
 //	proc-receive   git's protocol, version 1 and no atomic, each update answered on its own, ReceiveRefCount at once
 //
 //	a shared ref   refused before any evs write as `ng <r> <reason>`: a name only branches and tags reach, a reserved
@@ -49,7 +49,8 @@
 // request to evs, the journal's update deleted and nothing sent: `ng <r> prefix rule: <path>`, the first refused file
 // in the tree reader's order; `prefix rule: pending` or `update` for a set this device cannot read, at the check or
 // where a 409's replay waits on one; `prefix rule: tainted paths` for a tainted token path it holds no name for; and
-// for a new shared ref, `prefix rule: no shared base: <path>` and `prefix rule: not a shared branch's tip: <path>`.
+// for a new shared ref, `prefix rule: no shared base: <path>` and `prefix rule: not a shared branch's tip: <path>`; a merge
+// into a shared branch is told what to do instead.
 // The path is the client's own, printed to its own git client and written to no log (I-13). An owned ref asks nothing.
 // Of one git push the tag updates are published after every branch update has been answered, each group
 // ReceiveRefCount at once, so a tag finds its proof in the tip index the branch's applied version wrote; the order
@@ -142,6 +143,9 @@ func (self *EvsGitReceiver) preReceive(ctx context.Context, session *EvsGitRecei
 		fmt.Fprintf(stderr, "ur: "+format+"\n", values...)
 		return 1
 	}
+	if _, err := session.runsTainted(); err != nil {
+		return refuse("%v", err)
+	}
 	env, err := self.mount.quarantineEnvironment(header)
 	if err != nil {
 		return refuse("%v", err)
@@ -199,8 +203,12 @@ func (self *EvsGitReceiver) preReceive(ctx context.Context, session *EvsGitRecei
 					found = string(decoded.Committer)
 				}
 				label := session.Mount.AgentLabel
+				// jj reads none of git's committer settings, so its own commands stand beside them
+				jj := EvsJjSettingsOf(&EvsJjIdentity{ClientId: identity.ClientId, SidecarId: identity.SidecarId, AgentLabel: label})
 				return refuse("%s: %v\n  its committer is %s\n  this sidecar's is: git config committer.name '%s' and git config committer.email '%s'\n"+
-					"  history by others goes in with ur evs import", gitRef, err, found, label, SidecarCommitterEmail(identity.ClientId))
+					"  in jj: %s and %s\n  or ur jj setup, which also restates the changes already made\n"+
+					"  history by others goes in with ur evs import", gitRef, err, found, label, SidecarCommitterEmail(identity.ClientId),
+					jj[0].Command(), jj[1].Command())
 			}
 			for _, change := range sealed.GetChanges() {
 				if len(change.GetGitOid()) == 0 || change.GetMode() == EvsGitModeGitlink {
@@ -282,8 +290,9 @@ type evsGitReceiveCommand struct {
 	lines  []string
 	// True once this command durably joined the Community queue, before its remote outcome is known.
 	queued bool
-	// WriteAtTip's alone: the writing run's tainted bit and its agent, which the push's sealed provenance carries
-	// (EvsLocalPublishArgs.RunTainted, AgentId). A git client's push is bound to no run and names neither.
+	// The writing run's tainted bit and its agent, which the push's sealed provenance carries
+	// (EvsLocalPublishArgs.RunTainted, AgentId): WriteAtTip's. A git client's push names no agent, and the bit is that of
+	// the runs the daemon found above the client (EvsGitReceiveSession.runs).
 	runTainted bool
 	agentId    *Id
 }
@@ -333,13 +342,17 @@ func (self *EvsGitReceiver) procReceive(ctx context.Context, session *EvsGitRece
 	if err != nil {
 		return fail("proc-receive's commands: %v", err)
 	}
+	runTainted, err := session.runsTainted()
+	if err != nil {
+		return fail("%v", err)
+	}
 	commands := []*evsGitReceiveCommand{}
 	for _, line := range lines {
 		fields := strings.Fields(string(line))
 		if len(fields) != 3 {
 			return fail("proc-receive read a command it cannot parse")
 		}
-		command := &evsGitReceiveCommand{gitRef: fields[2]}
+		command := &evsGitReceiveCommand{gitRef: fields[2], runTainted: runTainted}
 		for i, text := range fields[:2] {
 			if text == evsGitZeroOidText {
 				continue
@@ -558,6 +571,7 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		journal.Source = source
 		journal.RefName = refName
 		update = journal.add(command.old, command.new, EvsJournalReceived, EvsJournalKindReceive, self.clock.Now())
+		update.Tainted = command.runTainted
 		*record = *ref
 		err = self.reserveGit(ctx, refId, journal, update, command, online)
 		if errors.Is(err, errEvsQueueEnqueued) {
@@ -765,6 +779,8 @@ func evsGitPrefixRuleReason(ruleErr *EvsPrefixRuleError) string {
 		return "prefix rule: no shared base: " + path
 	case EvsPrefixDetailTag:
 		return "prefix rule: not a shared branch's tip: " + path
+	case EvsPrefixDetailMerge:
+		return "prefix rule: a merge brings " + path + " into this branch: push it as a new branch or to a branch of your own, or merge this branch into main"
 	}
 	if path == "" {
 		return "prefix rule: tainted paths"
@@ -926,6 +942,7 @@ func (self *EvsGitReceiver) receiveOwned(ctx context.Context, refId Id, refName 
 		journal.Source = source
 		journal.RefName = refName
 		update := journal.add(command.old, command.new, EvsJournalReceived, EvsJournalKindReceive, self.clock.Now())
+		update.Tainted = command.runTainted
 		if err := self.reserveGit(ctx, refId, journal, update, command, nil); err != nil {
 			return err
 		}
@@ -1295,6 +1312,12 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 		if err := journal.checkSource(source); err != nil {
 			return err
 		}
+		if journal.Remade {
+			// an attempt was open when mend looked, or the bare repository was made again since: mend goes first
+			self.queue(refId, self.settings.QueueInterval)
+			skip = true
+			return nil
+		}
 		if source != nil && len(journal.Updates) == 0 {
 			skip = true
 			return nil
@@ -1356,7 +1379,10 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 			self.queue(refId, self.settings.QueueInterval)
 			return nil
 		}
-		if first != nil {
+		if first == nil {
+			// one push takes all of them, and is untrusted where one is
+			tainted = journal.tainted()
+		} else {
 			if !journal.queued(local) || journal.Conflict != nil {
 				return ErrEvsJournalInvalid
 			}
@@ -1378,7 +1404,7 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 					if err != nil {
 						return err
 					}
-					advance, err := self.mount.ancestorOf(ctx, old, next)
+					advance, err := self.mount.baseReaches(ctx, old, next)
 					if err != nil {
 						return err
 					}
@@ -1406,7 +1432,7 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 					if err != nil {
 						return err
 					}
-					forward, err := self.mount.ancestorOf(ctx, original, firstTip)
+					forward, err := self.mount.baseReaches(ctx, original, firstTip)
 					if err != nil {
 						return err
 					}
@@ -1455,6 +1481,11 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 				return self.engine.state.writeJournal(refId, journal)
 			}
 			return self.engine.dropCoveredWithLock(ctx, ref, journal)
+		}
+		if first == nil && local == nil && !journal.queued(nil) {
+			// a local ref that is only missing deletes nothing: a DELETE goes where the newest update asks for one
+			skip = true
+			return nil
 		}
 		if _, err := journal.legacySharedQueue(local); err != nil {
 			return err
@@ -1886,6 +1917,10 @@ func (self *EvsGitReceiver) recoverRef(ctx context.Context, refId Id, source *ev
 		if err := journal.checkSource(source); err != nil {
 			return err
 		}
+		if journal.Remade {
+			// mend's to judge, at the ref's first round
+			return nil
+		}
 		_, owned := EvsOwnedRefOwner(journal.RefName)
 		changed := false
 		for _, update := range slices.Clone(journal.Updates) {
@@ -2006,7 +2041,8 @@ func (self *EvsGitReceiver) queueLeftConflicts(ctx context.Context, restartRefId
 		if local == nil || evsOidEqual(local, record.Tip) {
 			continue
 		}
-		if err := self.engine.queueConflict(ctx, &evsGitSettled{conflictRef: branch, conflictCommit: local}); err != nil {
+		// whose updates the branch took went with the crash, so it reads untrusted
+		if err := self.engine.queueConflict(ctx, &evsGitSettled{conflictRef: branch, conflictCommit: local, conflictTainted: true}); err != nil {
 			return err
 		}
 	}

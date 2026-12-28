@@ -32,6 +32,8 @@ type harnessChildOffer struct {
 	Turns        int               `json:"turns"`
 	Deadline     time.Time         `json:"deadline"`
 	AnswerSchema json.RawMessage   `json:"answer_schema,omitempty"`
+	// The connected harness's session that asked, for a subagent of its own (harness_subagent_remote_wire.go)
+	Asker *RunAsker `json:"asker,omitempty"`
 }
 
 // Registration replies never contain model output.
@@ -54,6 +56,10 @@ type harnessChildCompletion struct {
 	// Set while a call of the child has waited for its device past the hold.
 	// It says neither what the call waits for nor who is at the device.
 	Held bool `json:"held,omitempty"`
+	// whether it leaves an outward act whose outcome isn't known, which the parent's session goes on asking about
+	Open bool `json:"open,omitempty"`
+	// for the subagent of a connected harness alone: what its session may read before the end
+	Asked *harnessAskedProgress `json:"asked,omitempty"`
 }
 
 // The exact card, run and assigned name must all be present.

@@ -42,6 +42,9 @@ const (
 	SidecarReasonParentLost SidecarStateReason = "parent_lost"
 	// Unenrolled: a confirmed 401 whose cause is session_revoked (D-SDK-14).
 	SidecarReasonSessionEnded SidecarStateReason = "session_ended"
+	// Unenrolled: a confirmed 401 whose code is network_deleted: the account, and the network with it, was deleted. The
+	// person may erase what this device still holds of it (identity_erase.go); nothing does by itself.
+	SidecarReasonNetworkDeleted SidecarStateReason = "network_deleted"
 	// Unenrolled: the key store's item or keychain.wrap is lost, and only the pass, a recovery code
 	// or the person's confirmation goes on from here (D-CORE-15).
 	SidecarReasonKeystoreLost SidecarStateReason = "keystore_lost"
@@ -79,6 +82,8 @@ type sidecarTransition struct {
 	clientReport bool
 	// A loss observed while reconciling this record may outlast a concurrent start-over.
 	lostNetworkRecord *SidecarNetworkRecord
+	// To Locked, by the idle time.
+	idle bool
 }
 
 // What the machine did with an input.
@@ -115,7 +120,7 @@ func nextSidecarLifecycle(current sidecarLifecycle, transition sidecarTransition
 		case SidecarStateUnenrolled:
 			switch transition.reason {
 			case "", SidecarReasonExpired, SidecarReasonRefused, SidecarReasonParentLost,
-				SidecarReasonSessionEnded, SidecarReasonKeystoreLost:
+				SidecarReasonSessionEnded, SidecarReasonNetworkDeleted, SidecarReasonKeystoreLost:
 				return true
 			}
 			return false
@@ -184,9 +189,9 @@ func nextSidecarLifecycle(current sidecarLifecycle, transition sidecarTransition
 // A Sidecar with its machine at Locked and nothing bound, which NewSidecar builds on. settings must
 // have passed validate.
 func newSidecarBase(host SidecarHost, settings *SidecarSettings) *Sidecar {
-	hostStores := HostCredentialStores
+	hostStores := hostCredentialStoresAsking
 	if scanner, ok := host.(SidecarHostCredentialScanner); ok {
-		hostStores = scanner.HostCredentialStores
+		hostStores = func(bool) []SidecarHostCredentialStore { return scanner.HostCredentialStores() }
 	}
 	return &Sidecar{
 		host:                    host,
@@ -195,6 +200,10 @@ func newSidecarBase(host SidecarHost, settings *SidecarSettings) *Sidecar {
 		state:                   NewMonitorValue(SidecarStateLocked),
 		eventCallbacks:          NewCallbackList[func(sidecarQueuedEvent)](),
 		wakes:                   NewMonitorValue[uint64](0),
+		connectionReturns:       NewMonitorValue[uint64](0),
+		memberAsks:              NewMonitorValue[uint64](0),
+		memberAskTurn:           make(chan struct{}, 1),
+		passes:                  NewMonitorValue(sidecarPass{}),
 		runningGenerationNumber: NewMonitorValue[int64](0),
 		reconciledInstanceState: NewMonitorValue[SidecarInstanceState](""),
 		clock:                   settings.ClockOrReal(),
@@ -213,7 +222,10 @@ func (self *Sidecar) applyTransition(transition sidecarTransition) bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if expected := transition.lostNetworkRecord; expected != nil {
-			if record, ok := self.networkRecordOf(expected.NetworkId); !ok || record != *expected {
+			record, ok := self.networkRecordOf(expected.NetworkId)
+			// the name, which the same pass may have written down since, says nothing of whose keys they are
+			record.NetworkName = expected.NetworkName
+			if !ok || record != *expected {
 				result = sidecarTransitionDropped
 				return
 			}
@@ -225,6 +237,14 @@ func (self *Sidecar) applyTransition(transition sidecarTransition) bool {
 		current = self.lifecycle
 		next, result = nextSidecarLifecycle(current, transition)
 		self.lifecycle = next
+		if result == sidecarTransitionApplied {
+			self.idleLocked = transition.idle
+			if transition.idle {
+				self.resumes = current.state == SidecarStateOnline || current.state == SidecarStateOffline
+			} else if next.state != SidecarStateOffline {
+				self.resumes = false
+			}
+		}
 		self.state.Set(next.state)
 	}()
 	switch result {
@@ -237,6 +257,7 @@ func (self *Sidecar) applyTransition(transition sidecarTransition) bool {
 			Generation: next.generation,
 			State:      next.state,
 			Reason:     next.reason,
+			IdleLocked: transition.idle,
 		})
 		return true
 	}

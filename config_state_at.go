@@ -58,6 +58,24 @@ var (
 	ErrConfigSignerNotAdmitted = errors.New("config signer not admitted at the pin")
 )
 
+// The Signed that the statement at position n carried, byte for byte as it was posted; nil for an entry that is no
+// statement. ErrConfigPinAhead past this state and ErrConfigPinNotRetained before the window. Safe for concurrent use.
+func (self *ConfigState) StatementAt(n uint64) ([]byte, error) {
+	if self.n < n {
+		return nil, fmt.Errorf("%w: %d above %d", ErrConfigPinAhead, n, self.n)
+	}
+	if self.history != nil {
+		if view := self.history.view.Load(); view != nil && view.from <= n && n-view.from < uint64(len(view.entries)) {
+			kept := view.entries[n-view.from]
+			if kept == nil || kept.entry.GetKind() != bridge.AuthEntryKindStatement {
+				return nil, nil
+			}
+			return bytes.Clone(kept.entry.GetBody()), nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %d", ErrConfigPinNotRetained, n)
+}
+
 // The states a log keeps for StateAt, shared by every state of that log, so ConfigState.At reaches back along the
 // log as it is now.
 type configStateHistory struct {
@@ -156,6 +174,16 @@ func (self *configStateHistory) push(state *ConfigState, kept *configKeptEntry) 
 	self.view.Store(next)
 }
 
+// Keeps the newest state in the window whatever the interval says, so that a rebuild of a later one starts there and
+// applies no entry before it. For the log's one applying goroutine.
+func (self *configStateHistory) keepTip() {
+	view := self.view.Load()
+	next := *view
+	next.states = slices.Clone(view.states)
+	next.states[len(next.states)-1] = view.tip
+	self.view.Store(&next)
+}
+
 // S(k) from the window, false when k is outside it or a rebuild cannot reach it.
 func (self *configStateHistory) stateAt(k uint64) (*ConfigState, bool) {
 	return self.stateIn(self.view.Load(), k)
@@ -241,7 +269,7 @@ func (self *configStateHistory) rebuild(view *configHistoryView, k uint64) (*Con
 		if kept == nil || kept.n != j {
 			return nil, fmt.Errorf("no kept entry at %d", j)
 		}
-		next := newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs())
+		next, waiting := newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs()), state.waitingCodes()
 		if kept.verdict.Accepted() {
 			switch kept.entry.GetKind() {
 			case bridge.AuthEntryKindStatement:
@@ -251,6 +279,7 @@ func (self *configStateHistory) rebuild(view *configHistoryView, k uint64) (*Con
 				if err := configApplyStatement(next, kept.statement, false); err != nil {
 					return nil, fmt.Errorf("the statement at %d: %w", j, err)
 				}
+				configCloseWaitingCodes(next, waiting)
 				configAdvanceShrinks(state, next, configEntryEffects(kept.statement, nil))
 				next.addRing(kept.n, kept.statement.id)
 			case bridge.AuthEntryKindTick:
@@ -260,6 +289,7 @@ func (self *configStateHistory) rebuild(view *configHistoryView, k uint64) (*Con
 				if err := configApplyTick(next, kept.tick, kept.activations); err != nil {
 					return nil, fmt.Errorf("the tick at %d: %w", j, err)
 				}
+				configCloseWaitingCodes(next, waiting)
 				configAdvanceShrinks(state, next, configEntryEffects(nil, kept.activations))
 			default:
 				return nil, fmt.Errorf("a base at %d, which the window keeps", j)
@@ -294,6 +324,9 @@ func (self *ConfigState) StateAt(pin *bridge.AuthPin) (*ConfigState, error) {
 	case k == self.n:
 		if !bytes.Equal(self.chain[:], pin.GetChain()) {
 			return nil, offChain(self.chain, true)
+		}
+		if self.judged != nil {
+			return self.judged, nil
 		}
 		return self, nil
 	}
@@ -371,6 +404,26 @@ func configSignerKeyAt(row *bridge.SidecarRow, key []byte, pin *bridge.AuthPin) 
 		return nil, fmt.Errorf("%w: a signer revoked at %d, at or before the pin %d", ErrConfigSignerNotAdmitted, row.GetRevokedAt(), k)
 	}
 	return key, nil
+}
+
+// The entry the state's log keeps at position n, nil when its window holds none there or holds an entry of another
+// chain. The window is the log's immutable view, so this reads with no lock.
+func (self *ConfigState) keptEntryAt(n uint64) *configKeptEntry {
+	if self == nil || self.history == nil || n == 0 || self.n < n {
+		return nil
+	}
+	view := self.history.view.Load()
+	if view == nil || n < view.from || view.from+uint64(len(view.entries)) <= n {
+		return nil
+	}
+	kept := view.entries[n-view.from]
+	if kept == nil {
+		return nil
+	}
+	if chain, ok := self.chainAt(n); !ok || chain != kept.chain {
+		return nil
+	}
+	return kept
 }
 
 // Replaces the tip with a state at its own position: the window's last state, kept or not.
@@ -457,7 +510,7 @@ func (self *ConfigLog) RejudgeBridgeBodies() (int, error) {
 	barrierKey := self.networkId.String()
 	testHookBarrier("config.bridge_rejudge.before", barrierKey)
 	self.history.replaceTip(next)
-	self.state.Store(next)
+	self.storeState(next)
 	testHookBarrier("config.bridge_rejudge", barrierKey)
 	return changedCount, nil
 }

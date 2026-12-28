@@ -48,7 +48,6 @@ type fakeGkmAuthState struct {
 	sidecarFacts    map[sidecar.Id]*GkmSidecarFacts
 	honoredRights   map[fakeGkmAuthKey]sidecar.AclEvsRights
 	repoReaderIds   map[sidecar.Id]map[sidecar.Id]bool
-	pendingTargets  map[sidecar.Id][]*GkmPendingTarget
 	// every HonorScope question, in order
 	honorAsks []*fakeGkmHonorAsk
 	// the log as gkm's state judges pins: the chain at each position, its newest position and its previous base's
@@ -66,6 +65,8 @@ type fakeGkmAuthState struct {
 	// what HoldersDropped answers for a repo, Denied when unset, and what it was last asked
 	holdersDroppedAnswers map[sidecar.Id]GkmAuthAnswer
 	holdersDroppedAsks    []*fakeGkmHoldersDroppedAsk
+	// the Owners' own devices
+	ownersDeviceIds map[sidecar.Id]bool
 }
 
 // One HonorScope question as the fake state was asked it: the token's sidecar, the repo and the whole right set.
@@ -89,7 +90,6 @@ func newFakeGkmAuthState() *fakeGkmAuthState {
 		sidecarFacts:      map[sidecar.Id]*GkmSidecarFacts{},
 		honoredRights:     map[fakeGkmAuthKey]sidecar.AclEvsRights{},
 		repoReaderIds:     map[sidecar.Id]map[sidecar.Id]bool{},
-		pendingTargets:    map[sidecar.Id][]*GkmPendingTarget{},
 		logChains:         map[uint64][]byte{},
 		delegationReads:   map[string]bool{},
 		delegationKeys:    map[string]*GkmDelegationKeyFacts{},
@@ -97,7 +97,26 @@ func newFakeGkmAuthState() *fakeGkmAuthState {
 		writerOverrides:   map[sidecar.Id][]sidecar.Id{},
 
 		holdersDroppedAnswers: map[sidecar.Id]GkmAuthAnswer{},
+		ownersDeviceIds:       map[sidecar.Id]bool{},
 	}
+}
+
+func (self *fakeGkmAuthState) setOwnersDevice(sidecarId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.ownersDeviceIds[sidecarId] = true
+}
+
+func (self *fakeGkmAuthState) OwnersOwnDevice(principal *sidecar.Principal, now time.Time) GkmAuthAnswer {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch {
+	case self.unloaded:
+		return GkmAuthUnknown
+	case principal.SidecarId != nil && self.ownersDeviceIds[sidecar.Id(*principal.SidecarId)]:
+		return GkmAuthAllowed
+	}
+	return GkmAuthDenied
 }
 
 // What HoldersDropped answers for repoId from now on: Allowed as a shrink, an expiry or a compromise retirement since
@@ -328,12 +347,6 @@ func (self *fakeGkmAuthState) drop(sidecarId sidecar.Id, repoId sidecar.Id) {
 	delete(self.repoReaderIds[repoId], sidecarId)
 }
 
-func (self *fakeGkmAuthState) setPendingTargets(sidecarId sidecar.Id, targets []*GkmPendingTarget) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.pendingTargets[sidecarId] = targets
-}
-
 func (self *fakeGkmAuthState) revoke(sidecarId sidecar.Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -395,15 +408,6 @@ func (self *fakeGkmAuthState) Reads(principal *sidecar.Principal, repoId sidecar
 	return GkmAuthDenied
 }
 
-func (self *fakeGkmAuthState) PendingTargets(principal *sidecar.Principal, sidecarId sidecar.Id, now time.Time) ([]*GkmPendingTarget, GkmAuthAnswer) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.unloaded {
-		return nil, GkmAuthUnknown
-	}
-	return slices.Clone(self.pendingTargets[sidecarId]), GkmAuthAllowed
-}
-
 // gkm-9's lines as a test reads them.
 type recordingGkmServiceLog struct {
 	stateLock sync.Mutex
@@ -446,8 +450,7 @@ func newGkmFixtureWith(t *testing.T, adjust func(settings *GkmServiceSettings, d
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	hostSettings := sidecartest.DefaultFakeHostSettings()
 	hostSettings.Blobs.MetadataClusterIds = []string{"meta-1", "meta-2"}
-	// every report fails the test: §10.6's <ref>.claim beside its <ref> is a byte prefix and no path prefix
-	// (owner decision 234), so the fake reports none
+	// every report fails the test
 	hostSettings.Blobs.Report = func(violation string) { t.Errorf("blobs: %s", violation) }
 	host := sidecartest.NewFakeHost(ctx, clock, nil, nil, hostSettings)
 	networkId := connect.Id(testId("network-a"))
@@ -464,7 +467,6 @@ func newGkmFixtureWith(t *testing.T, adjust func(settings *GkmServiceSettings, d
 		settings:   DefaultGkmServiceSettings(),
 		networkId:  networkId,
 	}
-	fixture.settings.DraftMls = true
 	fixture.deps = &GkmEngineDeps{AuthState: fixture.auth, ServiceLog: fixture.serviceLog}
 	if adjust != nil {
 		adjust(fixture.settings, fixture.deps)
@@ -618,7 +620,7 @@ func (self *gkmFixture) newSidecar(label string, facts *GkmSidecarFacts) *gkmTes
 
 // What a member device's facts start as.
 func memberDeviceFacts(memberId sidecar.Id) *GkmSidecarFacts {
-	return &GkmSidecarFacts{MemberDevice: true, MemberId: &memberId}
+	return &GkmSidecarFacts{MemberId: &memberId}
 }
 
 // Signs as the sidecar's identity key, sidecar.GkmSignFunction's shape.
@@ -629,24 +631,6 @@ func (self *gkmTestSidecar) sign(purpose string, signedType bridge.SignedType, b
 		Signature: self.privateKey.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
-}
-
-// The real MLS engine of this sidecar, which makes its KeyPackages.
-func (self *gkmTestSidecar) mlsEngine(t *testing.T, clock sidecar.Clock) sidecar.MlsEngine {
-	t.Helper()
-	admission := sha256.Sum256(append([]byte("admission of "), self.sidecarId.Bytes()...))
-	engine, err := sidecar.NewMlsEngine(&sidecar.MlsEngineArgs{
-		SidecarId:         self.sidecarId,
-		IdentityPublicKey: self.publicKey,
-		AdmissionSha256:   admission[:],
-		Sign:              self.sign,
-		Store:             sidecartest.NewFakeStore().Root(),
-		Clock:             clock,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return engine
 }
 
 // The hints a sidecar's current client was told, once every queued hint has gone out.

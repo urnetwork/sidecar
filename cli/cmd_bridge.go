@@ -33,7 +33,7 @@
 // accept-invite and activate are shares' (cmd_bridge_share.go), and devices, share, unshare and discovery are §17.7.1's
 // service discovery (cmd_bridge_discovery.go).
 
-package main
+package cli
 
 import (
 	"context"
@@ -56,6 +56,9 @@ type urBridgeSettings struct {
 	ApprovalPollInterval time.Duration
 	// How long it waits in all before it gives up, leaving the request for a later run: 10 min.
 	ApprovalWaitTimeout time.Duration
+	// How long it follows a page to its address on an own domain, whose DNS records a person sets meanwhile: 30 min. The
+	// daemon goes on after it.
+	OwnWaitTimeout time.Duration
 }
 
 // The values above.
@@ -63,6 +66,7 @@ func defaultUrBridgeSettings() *urBridgeSettings {
 	return &urBridgeSettings{
 		ApprovalPollInterval: 2 * time.Second,
 		ApprovalWaitTimeout:  10 * time.Minute,
+		OwnWaitTimeout:       30 * time.Minute,
 	}
 }
 
@@ -123,7 +127,17 @@ func runUrBridge(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrBridgeAcceptInvite(ctx, cli, network, code)
 	case options["activate"] == true:
 		shareId, _ := options.String("<share_id>")
-		return runUrBridgeActivate(ctx, cli, network, shareId)
+		lifetime, _ := options.String("--for")
+		return runUrBridgeActivate(ctx, cli, network, shareId, lifetime)
+	case options["shares"] == true:
+		asJson, _ := options.Bool("--json")
+		return runUrBridgeShares(ctx, cli, network, asJson)
+	case options["use"] == true:
+		shareId, _ := options.String("<share_id>")
+		return runUrBridgeUse(ctx, cli, network, shareId)
+	case options["end"] == true:
+		shareId, _ := options.String("<share_id>")
+		return runUrBridgeEndShare(ctx, cli, network, shareId)
 	case options["expose"] == true:
 		ranges, _ := options["<ranges>"].([]string)
 		remap, _ := options.Bool("--remap")
@@ -149,8 +163,8 @@ func runUrBridge(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		id, _ := options.String("<id>")
 		reset, _ := options.Bool("--reset")
 		// a rule's and a grant's ids are longer, and a forward's is no id of 16 bytes
-		if shareId, err := sidecar.ParseId(id); err == nil {
-			return runUrBridgeEndShare(ctx, cli, network, shareId)
+		if _, err := sidecar.ParseId(id); err == nil {
+			return runUrBridgeEndShare(ctx, cli, network, id)
 		}
 		return runUrBridgeClose(ctx, cli, &sidecar.DaemonBridgeCloseParams{Network: network, Id: id, Reset: reset})
 	case options["egress"] == true:
@@ -290,7 +304,7 @@ func parseUrBridgeEgress(spec string) (*sidecar.DaemonBridgeEgressParams, error)
 	return params, nil
 }
 
-// Calls a filing method, and while it answers an approval to wait on, prints the prompt once and asks again each
+// Calls a filing method, and while it answers an approval to wait on, asks the person once and the daemon again each
 // ApprovalPollInterval until the decision lands or ApprovalWaitTimeout has passed (§16.6). The gate answers a
 // decided use from its record, so asking again files nothing twice.
 func callUrBridgeFiling(ctx context.Context, cli *urCli, method string, params any, confirmed bool) (*sidecar.DaemonBridgeFilingReply, error) {
@@ -306,7 +320,9 @@ func callUrBridgeFiling(ctx context.Context, cli *urCli, method string, params a
 			return reply, nil
 		}
 		if !prompted {
-			cli.printf("approval pending: run ur approve %s on an approval-capable device; waiting\n", reply.ApprovalPendingId)
+			if err := askUrApproval(ctx, cli, *reply.ApprovalPendingId); err != nil {
+				return nil, err
+			}
 			prompted = true
 		}
 		if settings.ApprovalWaitTimeout <= waited {
@@ -500,7 +516,7 @@ func printUrBridgeStatus(cli *urCli, reply *sidecar.DaemonBridgeStatusReply) {
 	}
 	printUrBridgeBlock(cli, list)
 	if len(list.Addresses) == 0 {
-		cli.printf("  address    none: ur tun ip <ip> claims one\n")
+		cli.printf("  address    none: ur tun ip auto claims a free one\n")
 	} else {
 		cli.printf("  address    %s\n", strings.Join(list.Addresses, ", "))
 	}

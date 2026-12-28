@@ -6,8 +6,10 @@
 //	         pass 4,096 entries, or where the network's mail waits for its tag:mail indexers' rules, which a base writes
 //	         over the mail repos its fold holds (configMailIndexersWait), turning mail on publishing one where they wait
 //	         (FoldForMailIndexers), or where an audit opt-in stands that the previous fold lacks, which a document's audit
-//	         block reaches nothing without (configAuditOptInUnfolded); a fold saves a head holding the entries in (the previous fold, the tip] as records,
-//	         BASE entries included
+//	         block reaches nothing without (configAuditOptInUnfolded); a fold saves a head holding the entries in (the
+//	         previous fold, the tip] as records, BASE entries included. A policy's save folds too where a member or a role
+//	         changed since the previous fold, since a rule that names somebody compiles over the members at the fold. A
+//	         head that turns team_roles on always folds through the tip its base is signed at (headTurnsTeamRolesOn)
 //	compile  rows = compile(head, L(folded_through)), L the previous base's rows when the fold did not move, else this
 //	         device's state at folded_through, the open proposals and the replay ring with it
 //	verdicts tail_verdicts carries this device's own verdict at every tail position, which it held as a reader
@@ -30,16 +32,17 @@
 // SaveHead is the path every other change to the config repo goes through: §17's bridge files edit the head, which
 // saves with the fold where it is and lands as a base.
 //
-// K_sock rotates in this writer's next head, whatever saves it, once a key holder's departure makes that due, and the
-// first head past the overlap clears the previous key (§9.4; socket_key_rotate.go). SaveBridgeBlock saves a head for a
-// due rotation alone too.
-//
 // A head that holds no bridge block, an older network's or one bootstrapped before the bridge shipped, gets the
 // network's first from this writer's next head, whatever saves it, and a block whose signer no longer stands is signed
 // again there, through BridgeBlock, whichever head and bases carried it since (§17.4's first block row; QD-1205).
 // SaveBridgeBlock saves a head for that alone, as a revocation's own flow does on the device that made it, so the
 // re-sign comes at once even where no other save follows, as in ur daemon, whose one writer saves only what a person
 // confirmed (ConfigClient.ConfirmedWriter).
+//
+// The network's K_sock goes the same way (§9.4; socket_key_rotate.go), where this device's member may change the access
+// policy: made in this writer's next head where the network has none, rotated once a key holder's departure makes that
+// due, and its previous key cleared in the first head past the overlap. SaveBridgeBlock saves a head for a due rotation
+// alone too, so a member's or a member device's removal rotates it at once.
 //
 // It signs heads, bases and that block only; statements are CORE's acts (C-01). The clock, the delay's randomness and
 // the block's draw come through ConfigWriterSettings, so a test steers all three. Every leg, no connect type. Safe for
@@ -77,6 +80,9 @@ var (
 	// planned or at api, or api kept finding other shrinks at its time than this device's clock gave (QD-746). It wraps
 	// the last attempt's ErrConfigTipMoved.
 	ErrConfigWriterGaveUp = errors.New("config writer: the tip kept moving")
+	// The role that signs a record of this save was taken between the save's push and its base, so no base carries the
+	// record. Its text, and what follows it, is the person's own.
+	ErrConfigWriterRoleChanged = errors.New("your role changed while this was being saved")
 	// A base would keep both the newest base's fold and its head: it says nothing new, so none is published.
 	ErrConfigWriterNothing = errors.New("config writer: nothing new to publish")
 )
@@ -128,6 +134,11 @@ type ConfigHeadTip struct {
 	Version           uint64
 	Chain             [sha256.Size]byte
 	SupportsExactHead bool
+	// the newest base's head, what Head holds as it is there instead of as it was pushed, and what others changed since
+	// (configHeadsInForce)
+	published *ConfigHead
+	leftOut   []*ConfigLeftOutRecord
+	pending   []*ConfigLeftOutRecord
 }
 
 // A host can supply an exact ref only for explicitly confirmed ACL edits. The ordinary
@@ -200,6 +211,9 @@ type ConfigWriterSettings struct {
 	// hold at once.
 	HeldBaseWait      time.Duration
 	HeldBaseRetryWait time.Duration
+	// How long a revocation's answer waits for its own SaveBridgeBlock (Sidecar.saveBridgeBlockAfter), which goes on
+	// after that: 10 s, past the time a save takes with its gates a hint behind. Non-positive waits for none of it.
+	RevocationAnswerWait time.Duration
 	// The fold delay's randomness, a fraction in [0, 1). Nil is crypto/rand.
 	Random func() float64
 	// The first bridge block's draw (ConfigWriterArgs.BridgeBlock). Nil is crypto/rand's reader.
@@ -227,6 +241,7 @@ func DefaultConfigWriterSettings() *ConfigWriterSettings {
 		HeldBaseWait:            90 * time.Second,
 		HeldBaseRetryWait:       5 * time.Second,
 		SocketKeyRing:           DefaultSocketKeyRingSettings(),
+		RevocationAnswerWait:    10 * time.Second,
 	}
 }
 
@@ -289,11 +304,17 @@ type ConfigWriter struct {
 	removeCallback func()
 	// closed once the fold loop has returned; a writer newConfigWriter makes alone runs none, and it stays open
 	runDone chan struct{}
+	// configHeadRecordsRefused; a test of what readers do with another build's head sets one that refuses nothing
+	recordsRefused func(state *ConfigState, head *ConfigHead) ([]*configRefusedRecord, error)
 
 	stateLock sync.Mutex
 	// the newest head the store held with no base naming it, and since when this writer saw it
 	pendingVersion uint64
 	pendingSince   time.Time
+	// the base past which this writer left the next one to the device of somebody else, and its member's rights then
+	// (leave); 0 for none
+	leftBase   uint64
+	leftRights MemberRights
 }
 
 // A writer on args, its fold loop started; a device that is no config writer runs it idle until it becomes one.
@@ -339,6 +360,8 @@ func newConfigWriter(ctx context.Context, args *ConfigWriterArgs) *ConfigWriter 
 		baseLanded:  make(chan struct{}, 1),
 		entryLanded: make(chan struct{}, 1),
 		runDone:     make(chan struct{}),
+
+		recordsRefused: configHeadRecordsRefused,
 	}
 }
 
@@ -395,11 +418,12 @@ func (self *ConfigWriter) PublishBase(ctx context.Context, fold bool) (*bridge.A
 
 // Saves a head only for the network's bridge block or K_sock, and publishes its base: the block's first drawn where the
 // head holds none, or the block every reader holds signed again where its signer no longer stands
-// (ConfigWriterArgs.BridgeBlock; QD-1205), and K_sock rotated where that is due (§9.4), as a revocation this device made
-// needs at once (Sidecar.saveBridgeBlockAfter). Nil, with nothing saved, where neither needs a head, so it publishes no
-// fold of its own; where no BridgeBlock is installed the block never does. A head that waits for its base gets it all the
-// same: a try that was held, refused or cut off after its push leaves the block in one, which no reader takes before a
-// base names it, and ur daemon's writer runs no loop that would publish it. Up to
+// (ConfigWriterArgs.BridgeBlock; QD-1205), and K_sock made where the head holds none or rotated where that is due (§9.4;
+// socket_key_rotate.go), as a revocation this device made needs at once (Sidecar.saveBridgeBlockAfter). Nil, with nothing
+// saved, where neither needs a head, so it publishes no fold of its own; where no BridgeBlock is installed the block never
+// does. A head that waits for its base gets it all the same: a try that was held, refused or cut off after its push leaves
+// the block in one, which no reader takes before a base names it, and ur daemon's writer runs no loop that would publish
+// it. Up to
 // BridgeBlockAttemptCount tries, each bounded by PublishTimeout: another writer's head landing at the ref first is read
 // and planned on again at once, and an answer that refuses nothing, gkm's or evs's 429 or 503, or gkm's wait for a
 // covering generation or for the log, is tried again after BridgeBlockRetryWait, since right after a revocation their
@@ -469,11 +493,14 @@ type configWriterPlan struct {
 	// the base the plan stands on
 	previousN     uint64
 	foldedThrough uint64
+	head          *ConfigHead
 	configVersion uint64
 	headChain     [sha256.Size]byte
 	pushes        [][]byte
 	rows          []byte
 	threshold     uint32
+	// set alone by a plan that renews a share's signer (RenewShareSigner)
+	renewal *bridge.ConfigShareRenewal
 	// the tip (n, A_n) the plan was made or last kept at, the only one signBase signs it at: its fold, rows and pushes
 	// were judged against the newest base there
 	tipN     uint64
@@ -494,6 +521,8 @@ type configWriterRequest struct {
 	// the first plan saves a head only where the bridge block step or K_sock's changes it (SaveBridgeBlock), answering
 	// ErrConfigWriterNothing otherwise, whatever the fold would do, unless the head that stands still waits for its base
 	blockOnly bool
+	// the first plan folds through the tip where a member or a role changed since the previous fold (AclSave)
+	members bool
 	// the first plan folds only where the network's mail waits for its indexers' rules (FoldForMailIndexers), answering
 	// ErrConfigWriterNothing otherwise
 	mailIndexersOnly bool
@@ -578,7 +607,8 @@ func (self *ConfigWriter) publishOn(ctx context.Context, publishing *configWrite
 			}
 			return next.landed, nil
 		}
-		// the head the first plan saved holds its edit and its block, pushed or found there, never made again
+		// the head the first plan saved holds its edit, its block and the fold its members asked for, pushed or found
+		// there, never made again
 		plan = next
 		publishing.plan, publishing.request = next, &configWriterRequest{fold: request.fold, expected: request.expected, own: request.own}
 		signedHeader, err := self.signBase(plan)
@@ -622,24 +652,59 @@ func (self *ConfigWriter) publishOn(ctx context.Context, publishing *configWrite
 // where evs refused the push at its closed gate, so nothing of this plan stands at the ref.
 // ErrConfigWriterNothing where the base would keep the newest base's fold and head;
 // but where a plan from the attempt before was made, so this publish's head was pushed or stood on already, the newest
-// base naming that head or one pushed past it published it, and the plan answers that base as landed.
+// base naming that head or one pushed past it published it, and the plan answers that base as landed. ErrConfigBaseLeft
+// where the base would change what this device's member may not (config_base_changes.go). A plan that turns team_roles on
+// is made anew at every tip.
 func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, request *configWriterRequest) (*configWriterPlan, error) {
 	fold, edit, expected := request.fold, request.edit, request.expected
 	state := self.args.Client.State()
 	if state == nil {
 		return nil, ErrConfigWriterNotWriter
 	}
-	if err := CheckConfigHeadWriter(state, self.args.SidecarId); err != nil {
+	// before a kept plan too: a base over a state that a newer entry may have changed is signed by nobody
+	if fork := self.args.Client.Fork(); fork != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, fork)
+	}
+	if err := configCheckBaseWriter(state, self.args.SidecarId); err != nil {
+		if previous != nil {
+			// the head it pushed stands on the ref, and the next writer publishes what of it readers take
+			return nil, fmt.Errorf("%w since this save began, so look whether the change is in force before you save it again: %w",
+				ErrConfigWriterNotWriter, err)
+		}
 		return nil, fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, err)
 	}
 	base := state.Base()
 	if base == nil {
 		return nil, fmt.Errorf("%w: no base yet, which BootstrapNetwork publishes", ErrConfigWriterNotWriter)
 	}
-	if previous != nil && previous.previousN == base.GetVersion() && state.n-previous.foldedThrough <= uint64(max(self.settings.FoldEntryCount, 1)) &&
+	kept := previous != nil
+	if previous != nil {
+		// the head an attempt before pushed was judged at that attempt's tip. Where a signer's role went since, a record
+		// this device signed ends the publish, whose change would not be in force, and another's is left out anew below
+		refused, err := self.recordsRefused(state, previous.head)
+		if err != nil {
+			return nil, err
+		}
+		if err := configOwnRecordRefused(refused, self.args.SidecarId); err != nil {
+			return nil, err
+		}
+		kept = len(refused) == 0
+		if previous.foldedThrough != state.n {
+			turnsOn, err := state.headTurnsTeamRolesOn(previous.head)
+			if err != nil {
+				return nil, err
+			}
+			kept = kept && !turnsOn
+		}
+	}
+	if kept && previous.previousN == base.GetVersion() && state.n-previous.foldedThrough <= uint64(max(self.settings.FoldEntryCount, 1)) &&
 		state.n-previous.foldedThrough <= configTailMax {
 		// kept, the same plan, at this tip, which signBase signs it at, past entries the tail's verdicts carry; the
-		// plan is this publish's alone, under publishLock
+		// plan is this publish's alone, under publishLock. It ends where its head changes what this device's member
+		// might change when it was planned, and may not now
+		if err := configCheckHeadChanges(state, self.args.SidecarId, previous.head); err != nil {
+			return nil, configOwnChangeRefused(err)
+		}
 		previous.tipN, previous.tipChain = state.n, state.chain
 		return previous, nil
 	}
@@ -678,9 +743,18 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		foldedThrough = state.n
 	}
 	foldedThrough = max(foldedThrough, head.FoldedThrough())
+	if base.GetFoldedThrough() < foldedThrough && foldedThrough < base.GetVersion() {
+		// the head was saved with a fold, and a base that doesn't name it landed past that fold: a base folds as far as the
+		// one before it did, or at least through that one
+		foldedThrough = state.n
+	}
 	var records []ConfigFoldRecord
 	var compileRows *ConfigCompileRows
 	var ledgerFold *BridgeLedgerFold
+	// the newest base's rows, which a base by a member who may not change the policy is compared with
+	mayChangePolicy := configBaseMayChange(state, self.args.SidecarId, configPolicySigns)
+	var before *bridge.ProjectionRows
+	var beforeAcl *protocol.AclRows
 	var socketKey *socketKeyRotation
 	foldBridge := self.args.BridgeFold
 	if self.args.BridgeFoldFor != nil {
@@ -695,8 +769,19 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 			// publish catches up and plans again, as after api's 409
 			return fmt.Errorf("%w: the log moved past %d while the base was planned", ErrConfigTipMoved, state.n)
 		}
-		if fork := log.Fork(); fork != nil {
+		if fork := self.args.Client.Fork(); fork != nil {
 			return fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, fork)
+		}
+		if request.members && foldedThrough < state.n {
+			moved, err := log.membersMovedSince(state, foldedThrough)
+			if err != nil {
+				return err
+			}
+			if _, kept := log.keptForFold(head.FoldedThrough()+1, state.n); moved && kept {
+				foldedThrough = state.n
+			} else if moved {
+				self.log.Warningf("[config]%s a policy is saved over the members at %d: the entries through %d are not all kept", state.NetworkId(), foldedThrough, state.n)
+			}
 		}
 		if unfolded, err := configAuditOptInUnfolded(log, state, foldedThrough); err != nil {
 			return err
@@ -720,6 +805,10 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		if compileRows, err = log.foldRows(state, &bridge.ProjectionHeader{FoldedThrough: foldedThrough}); err != nil {
 			return err
 		}
+		if !mayChangePolicy {
+			before, beforeAcl, err = log.newestBaseRows(state)
+			return err
+		}
 		if socketKey, err = self.args.Client.socketKeyRotation(state, head, self.clock.Now(), self.socketKeySettings()); err != nil {
 			// a file nobody can read keeps no other change from its head: a save of socket/key itself mends it
 			self.log.Warningf("[config]%s whether K_sock is due to rotate is not known: %v", state.NetworkId(), err)
@@ -731,12 +820,38 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		return nil, err
 	}
 
-	// the head: the current one with the edit, the network's bridge block where it holds none or its signer no longer
-	// stands, K_sock where its rotation is due, the bridge ledger and the fold, saved when any changes it
-	next := head
+	// the head: the current one, its records those in force, with the edit, the network's bridge block where it holds
+	// none or its signer no longer stands, K_sock where it holds none or its rotation is due, the bridge ledger and the
+	// fold, saved when any changes it
+	inForce, err := newConfigHeadsInForce(ctx, self.args.Client.args.Heads, self.args.Heads, state, self.args.SidecarId, head, version, self.recordsRefused)
+	if err != nil {
+		return nil, err
+	}
+	next, leftOut := inForce.head, inForce.leftOut
+	if previous != nil && slices.ContainsFunc(leftOut, func(record *ConfigLeftOutRecord) bool {
+		return record.ConfigVersion == previous.configVersion && record.SignerId == self.args.SidecarId
+	}) {
+		// what this publish itself pushed, whose edit isn't made again
+		return nil, configOwnChangeRefused(ErrConfigBaseChange)
+	}
 	if edit != nil {
 		if next, err = edit(next); err != nil {
 			return nil, err
+		}
+	}
+	if foldedThrough != state.n {
+		turnsOn, err := state.headTurnsTeamRolesOn(next)
+		if err != nil {
+			return nil, err
+		}
+		if turnsOn && fold {
+			return nil, fmt.Errorf("a base that turns team_roles on folds through the tip at %d, and this device can fold no further than %d", state.n, foldedThrough)
+		}
+		if turnsOn {
+			// nothing is saved yet, so it is planned again with the fold it needs
+			folding := *request
+			folding.fold = true
+			return self.plan(ctx, previous, &folding)
 		}
 	}
 	edited := next
@@ -746,12 +861,11 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		}
 	}
 	// an edit that writes socket/key itself stands as it is, and a confirmed save whose push landed changes nothing more
-	keepsSocketKey := socketKey == nil || !next.sameFile(head, ConfigHeadSocketKeyPath) || expected != nil && previous != nil
-	if !keepsSocketKey && socketKey.verdict.Due {
-		if next, err = socketKey.rotate(next, state.n, self.clock.Now()); err != nil {
+	settlesSocketKey := false
+	if next.sameFile(head, ConfigHeadSocketKeyPath) && (expected == nil || previous == nil) {
+		if next, settlesSocketKey, err = socketKey.step(state, self.args.SidecarId, next, self.clock.Now()); err != nil {
 			return nil, err
 		}
-		keepsSocketKey = true
 	}
 	if request.blockOnly && configHeadsEqual(next, edited) && version == base.GetConfigVersion() {
 		// neither needs a head, and the newest base names the one that stands: the save asked for one only for them. A
@@ -767,7 +881,8 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		return nil, err
 	}
 	headChanged := !configHeadsEqual(next, head)
-	if headChanged && !keepsSocketKey {
+	var rows []byte
+	if headChanged && settlesSocketKey {
 		// the first head past a rotation's overlap clears the previous key, and none is saved for that alone (§9.4)
 		if next, err = socketKey.settle(next, self.clock.Now(), self.socketKeySettings()); err != nil {
 			return nil, err
@@ -785,6 +900,38 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		}
 		if err := configCheckImplicitTagSeal(next, settings); err != nil {
 			return nil, err
+		}
+		// and one with a record the edit filed that readers would refuse for its signer
+		refused, err := self.recordsRefused(state, next)
+		if err != nil {
+			return nil, err
+		}
+		if 0 < len(refused) {
+			return nil, refused[0].err
+		}
+		// and one with a change this device's member may not make, the edit's, or one that another device pushed and no
+		// base names yet, whose base readers and api would refuse (config_base_changes.go)
+		if err := configCheckHeadChanges(state, self.args.SidecarId, next); err != nil {
+			if edit != nil && configCheckHeadChanges(state, self.args.SidecarId, inForce.head) == nil {
+				return nil, err
+			}
+			return nil, self.leave(state, err)
+		}
+		if !mayChangePolicy {
+			if rows, err = CompileProjectionRows(next, compileRows); err != nil {
+				return nil, err
+			}
+			opened := &bridge.ProjectionRows{}
+			if err := proto.Unmarshal(rows, opened); err != nil {
+				return nil, err
+			}
+			acl, err := configRowsAcl(opened)
+			if err != nil {
+				return nil, err
+			}
+			if err := configCheckPolicyRows(before, beforeAcl, compileRows, aclHeadTimeMs(next), acl); err != nil {
+				return nil, self.leave(state, err)
+			}
 		}
 	}
 	if headChanged {
@@ -805,6 +952,14 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 			return nil, err
 		}
 		version, chain = push.Version, push.Chain
+		if 0 < len(leftOut) {
+			for _, record := range leftOut {
+				record.LeftOutVersion = version
+				self.log.Warningf("[config]%s head %d leaves out %s of head %d, whose signer %s may not sign it",
+					self.args.Client.NetworkId(), version, record.Record, record.ConfigVersion, record.SignerId)
+			}
+			self.args.Client.keepLeftOut(leftOut)
+		}
 	}
 	if foldedThrough == base.GetFoldedThrough() && version == base.GetConfigVersion() {
 		// a plan this publish made before pushed its head or stood on one, and the newest base names that head, or one
@@ -820,13 +975,15 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := CompileProjectionRows(next, compileRows)
-	if err != nil {
-		return nil, err
+	if rows == nil {
+		if rows, err = CompileProjectionRows(next, compileRows); err != nil {
+			return nil, err
+		}
 	}
 	return &configWriterPlan{
 		previousN:     base.GetVersion(),
 		foldedThrough: foldedThrough,
+		head:          next,
 		configVersion: version,
 		headChain:     chain,
 		pushes:        pushes,
@@ -835,6 +992,37 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		tipN:          state.n,
 		tipChain:      state.chain,
 	}, nil
+}
+
+// Whether somebody joined or left, or a member's role changed, after foldedThrough: what a base that folds that far
+// compiles its rules without.
+func (self *ConfigLog) membersMovedSince(state *ConfigState, foldedThrough uint64) (bool, error) {
+	rows, folded, err := self.foldSource(state, foldedThrough)
+	if err != nil {
+		return false, err
+	}
+	roles := map[Id]bridge.MemberRole{}
+	if folded != nil {
+		for memberId, member := range folded.members {
+			roles[memberId] = member.GetRole()
+		}
+	}
+	for _, member := range rows.GetMembers() {
+		memberId, err := IdFromBytes(member.GetMemberId())
+		if err != nil {
+			return false, err
+		}
+		roles[memberId] = member.GetRole()
+	}
+	if len(roles) != len(state.members) {
+		return true, nil
+	}
+	for memberId, member := range state.members {
+		if role, held := roles[memberId]; !held || role != member.GetRole() {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // K_sock's tunables.
@@ -972,6 +1160,11 @@ func (self *ConfigWriter) signBase(plan *configWriterPlan) ([]byte, error) {
 			Threshold:        plan.threshold,
 			TailVerdicts:     configEncodeTailVerdicts(verdicts),
 		}
+		authFeatures, err := ProjectionHeaderAuthFeatures(plan.rows)
+		if err != nil {
+			return fmt.Errorf("the base's features: %w", err)
+		}
+		header.AuthFeatures = authFeatures
 		// the repos the base's own change shrinks, from this tip and the state the base gives, at this device's clock:
 		// api stamps the entry's time and answers 409 when its own differ, and this re-signs (QD-746)
 		shrunkRepoIds, err := log.BaseShrunkRepoIds(header, plan.rows, self.clock.Now().UnixMilli())
@@ -979,6 +1172,9 @@ func (self *ConfigWriter) signBase(plan *configWriterPlan) ([]byte, error) {
 			return fmt.Errorf("the base's own shrinks: %w", err)
 		}
 		header.ShrunkRepoIds = shrunkRepoIds
+		if header.ShareRenewal = plan.renewal; plan.renewal != nil && len(shrunkRepoIds) != 0 {
+			return fmt.Errorf("%w: it would shrink a repo's holders", ErrConfigShareRenewal)
+		}
 		return nil
 	}()
 	if err != nil {
@@ -1007,6 +1203,28 @@ func configSignRecord(sign ConfigSignFunction, signedType bridge.SignedType, bod
 		return nil, err
 	}
 	return proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+}
+
+// Leaves the base after state's newest one to the device of somebody who may make the change err names,
+// ErrConfigBaseLeft: until another base lands, or this device's member's rights change, the fold loop signs none. Any
+// other error is err itself.
+func (self *ConfigWriter) leave(state *ConfigState, err error) error {
+	if !errors.Is(err, ErrConfigBaseChange) {
+		return err
+	}
+	memberId, _ := configRowMember(state.SidecarRow(self.args.SidecarId))
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.leftBase, self.leftRights = state.base.n, state.Rights(memberId)
+	return fmt.Errorf("%w: %w", ErrConfigBaseLeft, err)
+}
+
+// Whether the base after state's newest one is left to another device (leave).
+func (self *ConfigWriter) leaves(state *ConfigState) bool {
+	memberId, _ := configRowMember(state.SidecarRow(self.args.SidecarId))
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.leftBase == state.base.n && self.leftRights == state.Rights(memberId)
 }
 
 // The fold loop: a fold due now waits its random delay, which another base cancels, then publishes; a pending head
@@ -1071,7 +1289,7 @@ func (self *ConfigWriter) publishWithTimeout(fold bool) bool {
 // age makes it due, zero for never.
 func (self *ConfigWriter) foldDue() (bool, time.Time) {
 	state := self.args.Client.State()
-	if state == nil || state.Base() == nil || CheckConfigHeadWriter(state, self.args.SidecarId) != nil {
+	if state == nil || state.Base() == nil || configCheckBaseWriter(state, self.args.SidecarId) != nil || self.leaves(state) {
 		return false, time.Time{}
 	}
 	foldedThrough := state.Base().GetFoldedThrough()
@@ -1107,7 +1325,7 @@ func (self *ConfigWriter) foldDue() (bool, time.Time) {
 // Whether a head the store holds with no base naming it has waited past PendingHeadTimeout (§7.9's state row).
 func (self *ConfigWriter) pendingDue() bool {
 	state := self.args.Client.State()
-	if state == nil || state.Base() == nil || CheckConfigHeadWriter(state, self.args.SidecarId) != nil {
+	if state == nil || state.Base() == nil || configCheckBaseWriter(state, self.args.SidecarId) != nil || self.leaves(state) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.PublishTimeout)

@@ -16,6 +16,7 @@ package sidecar
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -179,6 +180,10 @@ type SidecarAuthClientArgs struct {
 	// A new forwarding client's ClientKey public key, Ed25519, 32 bytes: what its proofs are checked against with no
 	// binding. Only with ForwardOnly.
 	ClientPublicKey []byte
+	// A new child that api ends once it was away for §7.7's time, as it ends every ephemeral client: the one of a Go
+	// app's run (DESIGN-COMPUTE.md §58.6). Only for a child of this sidecar's own client that declares no egress; the
+	// answer names its close capability, and a server that doesn't know such a child refuses it.
+	Ephemeral bool
 }
 
 // POST /network/auth-client's body.
@@ -193,6 +198,7 @@ type sidecarAuthClientWire struct {
 	ForwardOnly      bool   `json:"forward_only,omitempty"`
 	ClientPublicKey  []byte `json:"client_public_key,omitempty"`
 	EgressWindow     bool   `json:"egress_window,omitempty"`
+	Ephemeral        bool   `json:"ephemeral,omitempty"`
 }
 
 // What POST /network/auth-client answers.
@@ -243,7 +249,8 @@ type sidecarAuthClientReply struct {
 // and code upgrade_required or client_limit_exceeded.
 func (self *SidecarApi) AuthClient(ctx context.Context, args *SidecarAuthClientArgs) (*SidecarAuthClientResult, error) {
 	route := "POST /network/auth-client"
-	if args == nil || (args.EgressWindow && (args.DeclaresNoEgress || args.ForwardOnly)) {
+	if args == nil || (args.EgressWindow && (args.DeclaresNoEgress || args.ForwardOnly)) ||
+		(args.Ephemeral && (args.ClientId != nil || args.SourceClientId == nil || !args.DeclaresNoEgress || args.EgressWindow || args.ForwardOnly)) {
 		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
 	}
 	reply := &sidecarAuthClientReply{}
@@ -265,6 +272,7 @@ func (self *SidecarApi) AuthClient(ctx context.Context, args *SidecarAuthClientA
 		ForwardOnly:      args.ForwardOnly,
 		ClientPublicKey:  args.ClientPublicKey,
 		EgressWindow:     args.EgressWindow,
+		Ephemeral:        args.Ephemeral,
 	}, reply)
 	if err != nil {
 		return nil, err
@@ -329,16 +337,35 @@ func (self *SidecarApi) RemoveClient(ctx context.Context, clientId Id) error {
 }
 
 // POST /network/remove-client's signed body (QD-1568): a Signed SidecarRevoke, MemberRevoke, or SidecarRevoke inside
-// an AuthorityProposal, as its bytes were signed, in standard base64.
+// an AuthorityProposal, as its bytes were signed, in standard base64; and beside it the devices whose sign-ins stay
+// (sidecarAdmittedWithout), and what a compromise does to the others.
 type sidecarRemoveClientSignedWire struct {
-	Signed []byte `json:"signed"`
+	Signed   []byte        `json:"signed"`
+	Admitted []Id          `json:"admitted,omitempty"`
+	Cascade  *LetInCascade `json:"cascade,omitempty"`
+}
+
+// What the removal of a device as compromised does to the network's others (§7.9's cascade), by the log that its signer
+// verified, for an api that holds none.
+type LetInCascade struct {
+	// the devices that the log parks with it
+	Parks []LetInParked `json:"parks,omitempty"`
+	// the devices that stand on, of those that the removed one or a parked one let in or confirmed
+	Stands []Id `json:"stands,omitempty"`
+}
+
+type LetInParked struct {
+	SidecarId Id   `json:"sidecar_id"`
+	Browser   bool `json:"browser,omitempty"`
 }
 
 // POST /network/remove-client {signed} (§7.10's Community paragraph, D-TEAM-38, question
 // storage-plan-remove-client-signed): api verifies the statement under the caller's binding key, judges its subject
 // and signer by its rows, refuses `unpaired`, and removes the subject's clients at once, turning its identity revoked.
-// A refusal in a 200 is a *SidecarApiError with status 200.
-func (self *SidecarApi) RemoveClientSigned(ctx context.Context, signed []byte) error {
+// The removal of a lost device ends the sign-in it lived on too, but for one that a device of admitted lives on (owner
+// decision 1592); the devices that cascade parks count as let in no more. A refusal in a 200 is a *SidecarApiError with
+// status 200.
+func (self *SidecarApi) RemoveClientSigned(ctx context.Context, signed []byte, admitted []Id, cascade *LetInCascade) error {
 	route := "POST /network/remove-client"
 	if len(signed) == 0 {
 		return fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
@@ -350,7 +377,7 @@ func (self *SidecarApi) RemoveClientSigned(ctx context.Context, signed []byte) e
 		method:    "POST",
 		url:       self.settings.ApiUrl + "/network/remove-client",
 		bearer:    true,
-	}, &sidecarRemoveClientSignedWire{Signed: signed}, reply)
+	}, &sidecarRemoveClientSignedWire{Signed: signed, Admitted: admitted, Cascade: cascade}, reply)
 	if err != nil {
 		return err
 	}
@@ -364,16 +391,6 @@ func (self *SidecarApi) RemoveClientSigned(ctx context.Context, signed []byte) e
 // writes in standard base64 (plan-CORE-binding-wire #6).
 type sidecarBindWire struct {
 	Binding []byte `json:"binding"`
-	// a new member's first device alone: the invite it joins by and its join's MAC (§7.5)
-	InviteJoin *SidecarInviteJoin `json:"invite_join,omitempty"`
-}
-
-// What a new member's first device posts with its first binding, and api answers beside that binding (§7.5's invite
-// block): the invite it joins by and the join's MAC, which only a device that holds the invite's link can make and only
-// the device that issued the invite checks.
-type SidecarInviteJoin struct {
-	InviteId Id     `json:"invite_id"`
-	Mac      []byte `json:"mac"`
 }
 
 // POST /sidecar/bind's answer.
@@ -388,11 +405,6 @@ type sidecarBindReply struct {
 // generation_conflict or client_bound. Re-registration after a restore posts the newest binding
 // again through here.
 func (self *SidecarApi) Bind(ctx context.Context, signedBinding []byte) (int64, error) {
-	return self.BindJoining(ctx, signedBinding, nil)
-}
-
-// Bind, for a device that joins by an invite: join goes beside its first binding. Nil is Bind.
-func (self *SidecarApi) BindJoining(ctx context.Context, signedBinding []byte, join *SidecarInviteJoin) (int64, error) {
 	route := "POST /sidecar/bind"
 	if len(signedBinding) == 0 {
 		return 0, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
@@ -404,7 +416,7 @@ func (self *SidecarApi) BindJoining(ctx context.Context, signedBinding []byte, j
 		method:    "POST",
 		url:       self.settings.ApiUrl + "/sidecar/bind",
 		bearer:    true,
-	}, &sidecarBindWire{Binding: signedBinding, InviteJoin: join}, reply)
+	}, &sidecarBindWire{Binding: signedBinding}, reply)
 	if err != nil {
 		return 0, err
 	}
@@ -412,6 +424,30 @@ func (self *SidecarApi) BindJoining(ctx context.Context, signedBinding []byte, j
 		return 0, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
 	}
 	return reply.Generation, nil
+}
+
+// POST /network/member-invite-join's body.
+type sidecarMemberInviteJoinWire struct {
+	InviteId  Id     `json:"invite_id"`
+	SidecarId Id     `json:"sidecar_id"`
+	Mac       []byte `json:"mac"`
+}
+
+// POST /network/member-invite-join (§7.5): hands api this device's join MAC, which the inviting device alone can check.
+// api takes it for the caller's own bound sidecar, member and network, and a repeat answers alike. A refusal is a
+// *SidecarApiError.
+func (self *SidecarApi) MemberInviteJoin(ctx context.Context, inviteId Id, sidecarId Id, mac []byte) error {
+	route := "POST /network/member-invite-join"
+	if inviteId == (Id{}) || sidecarId == (Id{}) || len(mac) != sha256.Size {
+		return fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
+	}
+	return self.sendJson(ctx, &sidecarApiRequest{
+		route:     route,
+		operation: "member_invite_join",
+		method:    "POST",
+		url:       self.settings.ApiUrl + "/network/member-invite-join",
+		bearer:    true,
+	}, &sidecarMemberInviteJoinWire{InviteId: inviteId, SidecarId: sidecarId, Mac: mac}, &struct{}{})
 }
 
 // What api holds about one sidecar's identity (§5.15), never its user_id. All of it is unverified:
@@ -430,9 +466,12 @@ type SidecarIdentityRecord struct {
 	// A page of the sidecar's stored bindings, newest first, at most 64 a page
 	// (plan-CORE-client-to-sidecar-lookup); empty from a client_id lookup.
 	Bindings [][]byte
-	// The invite the device joined by and its join's MAC, from a sidecar_id lookup in the caller's own network; nil for
-	// a device that joined by none.
-	InviteJoin *SidecarInviteJoin
+	// The name the device gave itself, untrusted text; empty for none, from a client_id lookup, and for a device of
+	// another network, whose answer leaves it out.
+	DeviceName string
+	// Whether every client bound to the sidecar is gone, as a holder's reaps ask (§7.9's tick row): false from an api
+	// that does not say it, for a sidecar with no binding and from a client_id lookup.
+	ClientsGone bool
 }
 
 // GET /sidecar/identity's answer, for both lookups.
@@ -444,8 +483,8 @@ type sidecarIdentityReply struct {
 	Status            string   `json:"status"`
 	Binding           []byte   `json:"binding"`
 	Bindings          [][]byte `json:"bindings"`
-
-	InviteJoin *SidecarInviteJoin `json:"invite_join,omitempty"`
+	DeviceName        string   `json:"device_name,omitempty"`
+	ClientsGone       bool     `json:"clients_gone,omitempty"`
 }
 
 // GET /sidecar/identity/<sidecar_id> (§5.15): a sidecar of the caller's own network, or of one
@@ -547,18 +586,16 @@ func sidecarIdentityRecordOf(route string, sidecarId Id, reply *sidecarIdentityR
 	if len(reply.IdentityPublicKey) == 0 || reply.IdentityAlg == "" || reply.Status == "" {
 		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
 	}
-	record := &SidecarIdentityRecord{
+	return &SidecarIdentityRecord{
 		SidecarId:         sidecarId,
 		IdentityPublicKey: reply.IdentityPublicKey,
 		IdentityAlg:       reply.IdentityAlg,
 		Status:            reply.Status,
 		Binding:           reply.Binding,
 		Bindings:          reply.Bindings,
-	}
-	if join := reply.InviteJoin; join != nil && join.InviteId != (Id{}) && len(join.Mac) != 0 {
-		record.InviteJoin = join
-	}
-	return record, nil
+		DeviceName:        reply.DeviceName,
+		ClientsGone:       reply.ClientsGone,
+	}, nil
 }
 
 // GET /auth/refresh's answer.

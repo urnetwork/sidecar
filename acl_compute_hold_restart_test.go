@@ -113,14 +113,14 @@ func TestAuthFeatureHoldOutlivesARestart(t *testing.T) {
 		}
 		restarted.Close()
 
-		// the update takes no hold with it: it checks the base and goes on
+		// the update checks the base and goes on, held until its log stood where the held one had read to
 		WithAuthFeaturesImplementedForTest(t, AuthFeatureAgentRepos, nil)
 		updated := world.client(settings)
-		if hold := updated.Fork(); hold != nil {
-			t.Errorf("%+v: the update stops at %v", c, hold)
-		}
 		if _, err := updated.WaitFor(ctx, net.n); err != nil {
 			t.Errorf("%+v: the update's follow: %v", c, err)
+		}
+		if hold := updated.Fork(); hold != nil {
+			t.Errorf("%+v: the update stops at %v", c, hold)
 		}
 		cancel()
 		updated.Close()
@@ -188,7 +188,7 @@ func TestAuthFeatureHoldIsKeptBesideAnotherStop(t *testing.T) {
 	world.caughtUp(client)
 	client.Close()
 	log, holdAt := client.configLog.Load(), world.net.n+1
-	client.keptHold.Store(newConfigHold(holdAt, AuthFeatureAgentRepos))
+	log.held.Store(&configHeld{fork: newConfigHold(holdAt, AuthFeatureAgentRepos), through: holdAt})
 	func() {
 		log.stateLock.Lock()
 		defer log.stateLock.Unlock()
@@ -199,12 +199,12 @@ func TestAuthFeatureHoldIsKeptBesideAnotherStop(t *testing.T) {
 	}
 	restarted := world.client(settings)
 	defer restarted.Close()
-	if hold := restarted.keptHold.Load(); hold == nil || hold.N != holdAt || hold.UpgradeRequired != AuthFeatureAgentRepos {
+	if hold := restarted.configLog.Load().keptHold(); hold == nil || hold.N != holdAt || hold.UpgradeRequired != AuthFeatureAgentRepos {
 		t.Fatalf("the second restart's hold: %v", hold)
 	}
 }
 
-// The hold a restart kept ends in the store too, with the entry past its base that ends it: a restart that then reads
+// The hold a restart kept ends in the store too, with the entry its log stands at past it: a restart that then reads
 // nothing, as one with no network, stands on the log and not held.
 func TestAuthFeatureHoldEndsInTheStoreToo(t *testing.T) {
 	WithAuthFeaturesImplementedForTest(t, 0, nil)
@@ -215,13 +215,13 @@ func TestAuthFeatureHoldEndsInTheStoreToo(t *testing.T) {
 	client := world.client(settings)
 	world.caughtUp(client)
 	client.Close()
-	client.keptHold.Store(newConfigHold(world.net.n+1, AuthFeatureAgentRepos))
+	// the entry it was held at, which this release reads
+	world.net.admitDevice(first, world.net.device("m second", member), 0)
+	heldAt := world.net.log.State()
+	client.configLog.Load().held.Store(&configHeld{fork: newConfigHold(heldAt.n, AuthFeatureAgentRepos), through: heldAt.n, throughChain: heldAt.chain})
 	if err := client.save(nil, 0); err != nil {
 		t.Fatal(err)
 	}
-
-	// the store went back below the base, and the entry it holds at its place now turns on nothing
-	world.net.admitDevice(first, world.net.device("m second", member), 0)
 	world.publish()
 	restarted := world.client(settings)
 	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))

@@ -34,7 +34,12 @@ func newTestEnclaveNet(t *testing.T) *testEnclaveNet {
 	if AuthFeaturesImplemented()&AuthFeatureEnclaves == 0 {
 		t.Fatal("this build does not implement the enclaves feature")
 	}
-	net := newTestConfigNet(t)
+	return newTestEnclaveNetOn(t, newTestConfigNet(t))
+}
+
+// newTestEnclaveNet's on net, a network at its first base.
+func newTestEnclaveNetOn(t *testing.T, net *testConfigNet) *testEnclaveNet {
+	t.Helper()
 	for configVersion := uint64(2); configVersion <= testEnclaveConfigVersionCount; configVersion += 1 {
 		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(configVersion))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureEnclaves)}
 	}
@@ -500,4 +505,51 @@ func TestKeyRegisterPurposeSsh(t *testing.T) {
 		PublicKey: testConfigDeviceKey("early ssh key").Public().(ed25519.PublicKey), Purpose: bridge.KeyPurpose_KEY_PURPOSE_SSH, NotAfter: early.timeMs + 60*60*1000,
 	}
 	early.mustRefuse(early.owner, bridge.SignedType_SIGNED_KEY_REGISTER, earlyKey, ErrAuthFeatureOff)
+}
+
+// An indexer enclave's incarnations as the log shows them: each unrevoked one with who signed it, standing until it is
+// suspended or past its not_after, gone once revoked, and none under an agents' enclave's id or an unknown one.
+func TestIndexerIncarnations(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	enclaveId, agentsId := testConfigId("read indexer"), testConfigId("read agents")
+	read := func(id Id, nowMs int64) []ConfigIndexerIncarnation {
+		t.Helper()
+		incarnations, err := net.log.State().IndexerIncarnations(id, nowMs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return incarnations
+	}
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(net.incarnation("read agents 1"), net.member, agentsId))
+	if got := read(agentsId, net.timeMs); len(got) != 0 {
+		t.Fatalf("an agents' enclave read as the indexer's: %+v", got)
+	}
+	if got := read(enclaveId, net.timeMs); len(got) != 0 {
+		t.Fatalf("an enclave with no admission: %+v", got)
+	}
+
+	first, second := net.incarnation("read indexer 1"), net.incarnation("read indexer 2")
+	admission := net.indexerEnclaveAdmission(first, enclaveId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admission)
+	is := func(got ConfigIndexerIncarnation, device testConfigDevice, standing bool) bool {
+		return got.SidecarId == device.sidecarId && got.Standing == standing && len(got.SignerIds) == 1 && got.SignerIds[0] == net.owner.sidecarId
+	}
+	if got := read(enclaveId, net.timeMs); len(got) != 1 || !is(got[0], first, true) {
+		t.Fatalf("one admission: %+v", got)
+	}
+	if got := read(enclaveId, admission.GetNotAfter()); len(got) != 1 || !is(got[0], first, false) {
+		t.Fatalf("at its not_after: %+v", got)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.indexerEnclaveAdmission(second, enclaveId))
+	if got := read(enclaveId, net.timeMs); len(got) != 2 || !is(got[0], first, true) || !is(got[1], second, true) {
+		t.Fatalf("two admissions: %+v", got)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: second.sidecarId.Bytes(), SuspendId: aclTestSuspendId("read indexer")})
+	if got := read(enclaveId, net.timeMs); len(got) != 2 || !is(got[0], first, true) || !is(got[1], second, false) {
+		t.Fatalf("the second suspended: %+v", got)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(first, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	if got := read(enclaveId, net.timeMs); len(got) != 1 || !is(got[0], second, false) {
+		t.Fatalf("the first revoked: %+v", got)
+	}
 }

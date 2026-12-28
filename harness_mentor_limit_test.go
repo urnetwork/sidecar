@@ -12,6 +12,11 @@ import (
 	"time"
 )
 
+// A store that knows when a login's limit is over, for the failure of a call.
+func testPlanLimitStore() *PlanStore {
+	return &PlanStore{limitOvers: map[Id]chan struct{}{}}
+}
+
 // A worker whose mentor's plan is spent keeps working: the views read the reset time and the choices once, the refused
 // consult is not one of the run's, and the paid model the person picks answers the later ones.
 func TestHarnessMentorPlanLimitAsksBesideWorker(t *testing.T) {
@@ -23,7 +28,7 @@ func TestHarnessMentorPlanLimitAsksBesideWorker(t *testing.T) {
 	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
 	reset := world.clock.Now().Add(time.Hour).UnixMilli()
 	refused := func() *harnessScriptedCall {
-		return &harnessScriptedCall{refuse: (&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: reset}).failure()}
+		return &harnessScriptedCall{refuse: (&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: reset}).failure(testPlanLimitStore(), Id{})}
 	}
 	// each question is its own, or the loop guard consults the mentor too
 	consult := func(id string) *harnessScriptedCall {
@@ -108,14 +113,23 @@ func TestHarnessMentorPlanLimitAsksBesideWorker(t *testing.T) {
 	}
 }
 
-// A limited mentor offers only what can stand in for it: not the worker's own model, nor a paid one the person's
-// pairing does not let read the run. Where only waiting is left, nothing is asked.
+// A limited mentor offers only what can stand in for it: not the worker's own model, nor a paid one of another label or
+// tier that the person's pairing does not let read the run. Where only waiting is left, nothing is asked.
 func TestHarnessMentorPlanLimitOffersStandIns(t *testing.T) {
 	const local = "local-gemma-4-26b-a4b-off"
 	mentor := testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh)
 	paid := testInferRemoteEntry("engy", "standin", ComputeLabelA1, InferEffortHigh)
 	worker := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
 	open := testInferRemoteEntry("engy", "open", ComputeLabelNone, InferEffortHigh)
+	// the policy lists the worker and its mentor alone, so paid has their label under a lower tier
+	policy := &ComputePolicy{Providers: []*ComputePolicyProvider{{Id: "engy", Label: ComputeLabelA1, Models: []*ComputePolicyModel{
+		{Model: "glm-5.2", ProviderModelId: "glm-5.2"}, {Model: "mentor", ProviderModelId: "mentor"}}}}}
+	listed := func(entry *InferCatalogEntry) *InferCatalogEntry {
+		under := *entry
+		under.policyModel = &inferCatalogPolicyModel{policy: policy, provider: entry.Provider, model: entry.Model, kind: entry.Kind, label: entry.Label,
+			defaultEffort: entry.DefaultEffort, providerEffort: entry.DefaultEffort, providerModelId: entry.Remote.ProviderModelId}
+		return &under
+	}
 	for _, test := range []struct {
 		name         string
 		model        string
@@ -132,6 +146,11 @@ func TestHarnessMentorPlanLimitOffersStandIns(t *testing.T) {
 			want: []string{PlanLimitWait, PlanLimitPaidMentor}},
 		{name: "a paid model of another label", model: "engy-glm-5.2-high", memoryGib: 64, entries: []*InferCatalogEntry{worker, mentor, open},
 			want: []string{PlanLimitWait, PlanLimitLocalMentor}},
+		{name: "a paid model of another tier", model: "engy-glm-5.2-high", memoryGib: 64, entries: []*InferCatalogEntry{listed(worker), listed(mentor), paid},
+			want: []string{PlanLimitWait, PlanLimitLocalMentor}},
+		{name: "a paid model of another tier under an acknowledged pairing", model: "engy-glm-5.2-high", memoryGib: 64,
+			entries: []*InferCatalogEntry{listed(worker), listed(mentor), paid}, acknowledged: true,
+			want: []string{PlanLimitWait, PlanLimitLocalMentor, PlanLimitPaidMentor}},
 		{name: "waiting alone", model: local, memoryGib: 64, entries: []*InferCatalogEntry{mentor}, acknowledged: true,
 			want: []string{PlanLimitWait}},
 	} {
@@ -150,7 +169,7 @@ func TestHarnessMentorPlanLimitOffersStandIns(t *testing.T) {
 				events <- event
 			}
 		})
-		agent.mentorLimited((&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: world.clock.Now().Add(time.Hour).UnixMilli()}).failure(), false)
+		agent.mentorLimited((&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: world.clock.Now().Add(time.Hour).UnixMilli()}).failure(testPlanLimitStore(), Id{}), false)
 		options := []string{}
 		if event := <-events; event.Type != HarnessEventPlanLimit || !event.Decode("options", &options) || !slices.Equal(options, test.want) {
 			t.Errorf("%s: the limit's event offers %q, want %q", test.name, options, test.want)
@@ -224,7 +243,7 @@ func TestHarnessMentorStandInAcceptsNoOtherLabel(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			agent.mentorLimited((&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: world.clock.Now().Add(time.Hour).UnixMilli()}).failure(), false)
+			agent.mentorLimited((&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: world.clock.Now().Add(time.Hour).UnixMilli()}).failure(testPlanLimitStore(), Id{}), false)
 			agent.stateLock.Lock()
 			ask := agent.mentor.ask
 			agent.stateLock.Unlock()
@@ -313,7 +332,7 @@ func TestHarnessMentorPlanLimitUnattended(t *testing.T) {
 		if attached {
 			defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
 		}
-		failure := (&PlanLimit{Plan: PlanIdGrok, ResetAtMs: world.clock.Now().Add(time.Hour).UnixMilli(), Wait: attached}).failure()
+		failure := (&PlanLimit{Plan: PlanIdGrok, ResetAtMs: world.clock.Now().Add(time.Hour).UnixMilli(), Wait: attached}).failure(testPlanLimitStore(), Id{})
 		router.script(harnessTextCall("Finished."), &harnessScriptedCall{refuse: failure})
 		log := harnessCollect(t, agent)
 		if err := agent.Prompt(t.Context(), "Plan the week.", nil); err != nil {

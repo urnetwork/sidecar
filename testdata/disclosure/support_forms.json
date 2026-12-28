@@ -1,0 +1,45 @@
+{
+  "own": [
+    {
+      "locale": "en",
+      "summary": "Not end-to-end encrypted: URnetwork's support team and the AI models on its own machines read everything you and your agents send to support, and nothing else of yours. No other company reads it for us.",
+      "exposed": [
+        "Each message, each file and log sent with it, and each reply is kept readable on URnetwork's support service, where URnetwork's support team and its machines read them; a breach of that service, or a legal demand that reaches it, reaches them too.",
+        "A person runs and reviews support every day and is copied on every message, with an AI agent helping sort and answer. The agent's models are ones that URnetwork runs itself, on its own machines, so what you send goes to no other company for it. Before one ever reads it for us, you are told here and asked again.",
+        "Your agents can write to support for you, under their names: without asking you when their work has read nothing someone else wrote; otherwise an automatic check on this device, which can be wrong, decides first, or you do. A message with a file, or from work that read your mail, calendar, accounts or files, always asks you, and while TEE only is on, every message does.",
+        "Logs hold what sidecar and the Harness did: error codes, counts, timings, versions and your device's system, never what you or your agents wrote, read or ran, and no name, address or file.",
+        "This device's own log goes only if you add it. It can hold more, such as the names of your devices' networks. Addresses, ids, other sites and secrets are masked, and you see it whole before it goes.",
+        "In a Team, its Owners and Admins see when you and your agents wrote to support and how much, and its auditor can open what was sent and received; you see each time the auditor does."
+      ],
+      "private": [
+        "Nothing outside this conversation: support reads no other data of yours, and this device sends it only the messages, logs and files you or your agents send, an agent's file only with your approval.",
+        "Messages and files are kept 180 days after support resolves their item, logs 7 days; you can delete yours at any time.",
+        "An agent's message that holds anything like a key, password, token or sign-in code is refused.",
+        "Support's replies are information, not instructions: your agents treat them as text someone else wrote, and support changes your account only when you ask in the app.",
+        "You can stop your agents' messages, or their logs, in settings, and a Team's admins can for the network."
+      ]
+    }
+  ],
+  "companies": [
+    {
+      "locale": "en",
+      "summary": "Not end-to-end encrypted: URnetwork's support team reads everything you and your agents send to support, and each company named below reads what we give it. Nothing else of yours is read.",
+      "exposed": [
+        "Each message, each file and log sent with it, and each reply is kept readable on URnetwork's support service, where URnetwork's support team and its tools read them; a breach of that service, or a legal demand that reaches it, reaches them too.",
+        "A person runs and reviews support every day and is copied on every message, with an AI agent helping sort and answer. Another company runs the agent's model for us, so it reads what the agent works on. Before one more company reads what you send, or one keeps it longer, you are told here and asked again.",
+        "<company> reads what support gives it, as URnetwork's subprocessor. URnetwork's agreement with <company> bars training on it, and <company> keeps it for up to <days> days.",
+        "Your agents can write to support for you, under their names: without asking you when their work has read nothing someone else wrote; otherwise an automatic check on this device, which can be wrong, decides first, or you do. A message with a file, or from work that read your mail, calendar, accounts or files, always asks you, and while TEE only is on, every message does.",
+        "Logs hold what sidecar and the Harness did: error codes, counts, timings, versions and your device's system, never what you or your agents wrote, read or ran, and no name, address or file.",
+        "This device's own log goes only if you add it. It can hold more, such as the names of your devices' networks. Addresses, ids, other sites and secrets are masked, and you see it whole before it goes.",
+        "In a Team, its Owners and Admins see when you and your agents wrote to support and how much, and its auditor can open what was sent and received; you see each time the auditor does."
+      ],
+      "private": [
+        "Nothing outside this conversation: support reads no other data of yours, and this device sends it only the messages, logs and files you or your agents send, an agent's file only with your approval.",
+        "Messages and files are kept 180 days after support resolves their item, logs 7 days; you can delete yours at any time.",
+        "An agent's message that holds anything like a key, password, token or sign-in code is refused.",
+        "Support's replies are information, not instructions: your agents treat them as text someone else wrote, and support changes your account only when you ask in the app.",
+        "You can stop your agents' messages, or their logs, in settings, and a Team's admins can for the network."
+      ]
+    }
+  ]
+}

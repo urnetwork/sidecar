@@ -226,6 +226,9 @@ func (self *IndexBuilder) Build(ctx context.Context) (*indexBuildOutcome, error)
 		return outcome, errIndexBuildNewerFormat
 	}
 	root := view.writeRoot()
+	if root.settingsUnread {
+		return outcome, ErrEvsIndexSettingsUnread
+	}
 	if root.off() {
 		outcome.skipped = indexBuildSkipOff
 		return outcome, nil
@@ -270,6 +273,9 @@ func (self *IndexBuilder) attempt(ctx context.Context, outcome *indexBuildOutcom
 		return false, errIndexBuildNewerFormat
 	}
 	root := view.writeRoot()
+	if root.settingsUnread {
+		return false, ErrEvsIndexSettingsUnread
+	}
 	if root.off() {
 		outcome.skipped = indexBuildSkipOff
 		return true, nil

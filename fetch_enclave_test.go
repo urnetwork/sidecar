@@ -92,7 +92,7 @@ func TestWebFetchEnclaveIsRead(t *testing.T) {
 	if tier := world.tool.RunTier(enclaveCall, []byte(args)); tier != HarnessToolTierRead {
 		t.Fatalf("an enclave run's composed URL: %s", tier)
 	}
-	if listing := world.tool.listing(enclaveCall, world.view(enclaveCall), composed, false); listing != FetchListingEnclave {
+	if listing, _ := world.tool.listing(enclaveCall, world.view(enclaveCall), composed, false); listing != FetchListingEnclave {
 		t.Fatalf("the enclave run's listing %d", listing)
 	}
 	if tier := world.tool.RunTier(world.newCall(), []byte(args)); tier != HarnessToolTierOutward {
@@ -156,7 +156,7 @@ func TestWebFetchEnclavePrivateMarkUsesLocalRule(t *testing.T) {
 	args := fmt.Sprintf(`{"url":%q}`, composed)
 
 	untainted := world.newRunCall(world.run, HarnessProfileEnclave)
-	if listing := world.tool.listing(untainted, world.view(untainted), composed, false); listing != FetchListingUntainted {
+	if listing, _ := world.tool.listing(untainted, world.view(untainted), composed, false); listing != FetchListingUntainted {
 		t.Fatalf("an untainted marked run's listing %d", listing)
 	}
 	if err := world.run.Taint(context.Background(), RunTaintUntrustedData); err != nil {

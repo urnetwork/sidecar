@@ -6,7 +6,6 @@
 package sidecar
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -26,7 +25,7 @@ func attachedModelToken(token string) bool {
 }
 
 // A full Claude model id: its family, its version and perhaps a release date.
-var attachedClaudeModelId = regexp.MustCompile(`^claude-([a-z])([a-z]*)((?:-[0-9]{1,2})+)(?:-[0-9]{8})?$`)
+var attachedClaudeModelId = &lazyRegexp{expression: `^claude-([a-z])([a-z]*)((?:-[0-9]{1,2})+)(?:-[0-9]{8})?$`}
 
 // The name a person knows a model by, as the vendor writes it: "Opus 5.5" for
 // claude-opus-5-5 (§7.12). An id with no known form stays as it is.

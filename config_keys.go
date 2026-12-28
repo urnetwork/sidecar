@@ -2,8 +2,10 @@
 // §16.6):
 //
 //	KeyRegister  the member's consented, approval-capable device: a key_id no key held before; a presence key
-//	               webauthn-es256 or ecdsa-p256-sha256, a 65-byte SEC 1 point (protos-bridge-presence-gaps #1),
-//	               carrying its own signature over the body before field 9 (#3, VerifyPresenceRegistration); an sshsig
+//	               webauthn-es256 or ecdsa-p256-sha256, a 65-byte SEC 1 point (protos-bridge-presence-gaps #1), or
+//	               webauthn-rs256, an RSA modulus of 2,048 to 4,096 bits (bridge.CheckPresencePublicKey),
+//	               carrying its own signature over the body before field 9 (#3, VerifyPresenceRegistration), which for a
+//	               browser's key only ur.io's key origin asks for (VerifyBrowserPresenceRegistration); an sshsig
 //	               key with no such proof, of a form below; a not_after after the entry's time
 //	KeyRevoke    a consented, approval-capable device of the key's member; a revoked key takes it again as nothing
 //
@@ -34,9 +36,7 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -87,7 +87,7 @@ func (self *ConfigState) approvalCapableSigner(signers []ConfigSigner, memberId 
 		return false
 	}
 	_, ok := self.anyMemberDevice(signers, timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
-		return signerMemberId == memberId && acl.ApprovalCapable(signerId) && acl.ConsentedFor(signerId, memberId)
+		return signerMemberId == memberId && acl.logSigner(signerId, memberId)
 	})
 	return ok
 }
@@ -118,18 +118,21 @@ func configCheckKeyRegister(state *ConfigState, statement *configStatement) erro
 	}
 	switch register.GetPurpose() {
 	case bridge.KeyPurpose_KEY_PURPOSE_PRESENCE:
-		switch register.GetAlg() {
-		case bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256:
-		default:
+		keyAlg, err := presenceSignedKeyAlg(register.GetAlg())
+		if err != nil {
 			return fmt.Errorf("%w: a presence key of algorithm %s", ErrConfigRule, register.GetAlg())
 		}
-		if _, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), register.GetPublicKey()); err != nil {
-			return fmt.Errorf("%w: a presence key's point: %w", ErrConfigRule, err)
+		if err := bridge.CheckPresencePublicKey(keyAlg, register.GetPublicKey()); err != nil {
+			return fmt.Errorf("%w: a presence key's public key: %w", ErrConfigRule, err)
 		}
 		if statement.signed == nil {
 			return fmt.Errorf("%w: a presence key's registration rides no proposal", ErrConfigRule)
 		}
-		if err := VerifyPresenceRegistration(register, statement.signed); err != nil {
+		verify := VerifyPresenceRegistration
+		if slices.ContainsFunc(statement.signers, state.browserSigner) {
+			verify = VerifyBrowserPresenceRegistration
+		}
+		if err := verify(register, statement.signed); err != nil {
 			return fmt.Errorf("%w: %w", ErrConfigRule, err)
 		}
 	case bridge.KeyPurpose_KEY_PURPOSE_SSHSIG:
@@ -200,6 +203,16 @@ func configApplyKeyRevoke(next *configStateBuilder, statement *configStatement) 
 		key.RevokedAt = statement.n
 	}
 	return nil
+}
+
+// Whether a statement's signer is a device whose admission says that it runs in a browser (Browsers, §7.9).
+func (self *ConfigState) browserSigner(signer ConfigSigner) bool {
+	return signer.Kind == ConfigSignerSidecar && self.browser(signer.SidecarId)
+}
+
+// Whether the sidecar's admission says that it runs in a browser.
+func (self *ConfigState) browser(sidecarId Id) bool {
+	return self.sidecars[sidecarId].GetCapabilities()&configCapabilityBrowser != 0
 }
 
 // The presence keys the sidecar registered that are live at timeMs, by key_id: not revoked, not void and before their

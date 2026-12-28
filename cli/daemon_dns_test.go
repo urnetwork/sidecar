@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -73,6 +73,7 @@ func TestDaemonPushesAPolicyNamingANetworkLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	awaitTestUrOwnVault(t, ctx, net, engines, running)
 	// a generation attaches its components in the order they were added, so the follower standing means the dns
 	// component has attached: its client feeds the network's table, which nothing in the test opened
 	dns, err := running.Dns()

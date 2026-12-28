@@ -65,7 +65,6 @@ import (
 	"io"
 	"iter"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 
@@ -89,11 +88,8 @@ var (
 
 // A repo's prefix write rules as a client's reads follow them (DESIGN-DETAILS 16.2.5), once its composition enables
 // them (EvsClient.EnablePrefixRules, evs_prefix.go): behind a seam, so that the forwarding role's leg, which reads no
-// repo under rules, links none of them. The rules are dark at launch (QD-1032): a reader whose settings keep them off
-// is asked nothing but enabled.
+// repo under rules, links none of them.
 type evsPrefixReader interface {
-	// Whether its settings run the rules (AclPrefixSettings.Enabled); false, the launch default, keeps them dark.
-	enabled() bool
 	// 16.2.5's effective(X) over a head read of one path, result's only one: the read to show in its place, which is
 	// result itself where its rules allow the newest event, and what the walk found. It closes every read it
 	// replaces, result included, and on an error result too.
@@ -157,15 +153,10 @@ type evsPrefixIgnoredPush struct {
 	pushId        Id
 }
 
-// The prefix reader of this repo's reads: nil while the client's rules are dark (QD-1032), so nothing is judged
-// against them whatever rows the state holds, as a release that does not enforce reads a ruled repo (DESIGN-DETAILS
-// 16.2.12); nil where the repo's rows hold no rule set (16.2.4's line 2); else the client's, or EVS_PREFIX_RULE with
-// detail pending for a client that holds none, which cannot read the rules in force and so shows nothing under them.
+// The prefix reader of this repo's reads: nil where the repo's rows hold no rule set (16.2.4's line 2); else the client's,
+// or EVS_PREFIX_RULE with detail pending for a client that holds none, which cannot read the rules in force and so shows
+// nothing under them.
 func (self *EvsRepo) prefixRuled() (evsPrefixReader, error) {
-	reader, enabled := self.client.prefixReader()
-	if !enabled {
-		return nil, nil
-	}
 	state, err := self.client.verifier.config()
 	if err != nil {
 		// no state judges anything, and the read's own checks refuse
@@ -175,32 +166,15 @@ func (self *EvsRepo) prefixRuled() (evsPrefixReader, error) {
 	if repo == nil || len(repo.GetPrefixRules()) == 0 {
 		return nil, nil
 	}
+	reader := func() evsPrefixReader {
+		self.client.stateLock.Lock()
+		defer self.client.stateLock.Unlock()
+		return self.client.prefixReads
+	}()
 	if reader == nil {
 		return nil, &EvsPrefixRuleError{Detail: EvsPrefixDetailPending}
 	}
 	return reader, nil
-}
-
-// The prefix reader a composition installed, nil for none, and whether the client runs the rules: the reader's
-// settings, else the defaults, whose rules are dark at launch (QD-1032).
-func (self *EvsClient) prefixReader() (evsPrefixReader, bool) {
-	reader := func() evsPrefixReader {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.prefixReads
-	}()
-	if reader == nil {
-		return nil, DefaultAclPrefixSettings().Enabled
-	}
-	return reader, reader.enabled()
-}
-
-// Whether this client runs the client-checked prefix write rules: its judge's settings, else the defaults, whose
-// rules are dark at launch (QD-1032). Off, it files, judges, journals, alarms, repairs and pin-pushes nothing under
-// them.
-func (self *EvsClient) PrefixRulesEnabled() bool {
-	_, enabled := self.prefixReader()
-	return enabled
 }
 
 // How a read gives a version's push provenance: the push's record read by its id and version, its sealed metadata
@@ -211,6 +185,71 @@ type evsProvenanceReadFunction func(ctx context.Context, repo *EvsRepo, result *
 // The provenance reader of every leg that links one, which evs_read_provenance.go registers from its init: nil on
 // the forwarding role's legs, where a read gives no provenance. Written only by init.
 var evsProvenanceRead evsProvenanceReadFunction
+
+// What one client's reads do once and share (evs_read_shared.go; DESIGN-THIRD-PASS §53.4). Every method answers a caller
+// that has passed its own gates, and holds what it answers to none of them.
+type evsReadSharing interface {
+	// The reply of a request whose caller did not ask it fresh, joined by an identical one of a caller that knows the
+	// same of the ref. The reply is the caller's to change, and what its parts point at is not. Its objects are in
+	// budget, nil for one of their own.
+	reply(ctx context.Context, repo *EvsRepo, refId Id, request *protocol.EvsReadRequest, known evsReadKnown, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error)
+	// The checked content of the version verified answers, whose fields and file id the caller opened, and its oid;
+	// false for one that is read alone. The caller closes the content.
+	content(ctx context.Context, repo *EvsRepo, result *evsReadResult, verified *EvsVerifiedPath, fields *protocol.EvsSealedFields, fileId Id) (*Blob, EvsGitOid, bool, error)
+	// The sealed metadata of a verified statement's push, which read reads from its record and checks. Nobody writes it.
+	pushMetadata(ctx context.Context, repo *EvsRepo, refId Id, statement *EvsVerifiedStatement, read func(ctx context.Context) ([]byte, error)) ([]byte, error)
+	// Drops what is kept.
+	forget()
+	// Drops what is kept and keeps nothing more.
+	close()
+}
+
+// What follows the executed drops of the repos this device holds content of (evs_drop_executed.go), which a host bound to
+// the client starts: none on the ios_extension legs, which bind no host.
+type evsDropFollow interface {
+	// The client read a head from its store. It never waits.
+	read()
+	// The client closes: what runs is ended and waited for.
+	stop()
+}
+
+// The client's, nil for none.
+func (self *EvsClient) dropFollower() evsDropFollow {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.dropFollow
+}
+
+// What this device knows of a ref as a read of it asks: evs may have answered a request begun when any of it was
+// otherwise before what the device has heard of since, so no reader takes the answer of one (evsReadShares.reply).
+type evsReadKnown struct {
+	// what this device's own pushes hold its reads to (evsClientEpochs)
+	ownFloor  uint64
+	committed uint64
+	// the pin the answer is judged against, 0 for none, and the ref's reseeds, which lower it
+	pinVersion uint64
+	reseeds    uint64
+	// the notices received that the ref may have moved (evsNoticeCounts)
+	noticeCount uint64
+}
+
+// What the client knows of a ref as a read asks at ask.
+func (self *EvsClient) readKnown(repoId Id, refId Id, ask *evsPinAsk) evsReadKnown {
+	known := evsReadKnown{
+		ownFloor:    self.epochs.ownFloor(repoId, refId),
+		committed:   self.epochs.committedVersion(repoId, refId),
+		reseeds:     ask.reseeds,
+		noticeCount: self.notices.count(repoId, refId),
+	}
+	if ask.pin != nil {
+		known.pinVersion = ask.pin.Version
+	}
+	return known
+}
+
+// Makes a client's sharing, nil on the ios_extension legs, where each read works alone: a deliberate seam
+// (check/legs_closure_test.go's iosExtensionLegSeams). Written only by init.
+var newEvsReadSharing func(client *EvsClient) evsReadSharing
 
 // Keeps a verified read with the chain it used, under the cache context captured before the read started.
 type evsReadCacheFunction func(
@@ -309,7 +348,9 @@ func (self *EvsClient) preDecrypt(ctx context.Context, repoId Id, refId Id, obje
 	return nil
 }
 
-// An owner-bound repo needs a receipt from a live sidecar that does not write it.
+// An owner-bound repo needs a receipt from a live sidecar that reads it and does not write it. Each read is judged at
+// its own time (acl_share_read.go), whatever is cached or was receipted before: one by a sidecar that no longer reads
+// the repo, as at a share's end, is refused with ErrAclShareReadRefused, which the receipt gate's error wraps.
 func (self *EvsClient) needsReceipt(repoId Id) (bool, error) {
 	state, err := self.verifier.config()
 	if err != nil {
@@ -327,7 +368,14 @@ func (self *EvsClient) needsReceipt(repoId Id) (bool, error) {
 		// the gate refuses, and like any read without a config to judge by, a caller waits for one
 		return false, fmt.Errorf("%w: %w: %w", ErrEvsReceiptGate, ErrEvsNoConfig, ErrSidecarNoIdentity)
 	}
-	return !slices.Contains(state.RepoWriters(repoId), identity.SidecarId), nil
+	read, err := self.shareRead(state, repoId, identity.SidecarId)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrEvsReceiptGate, err)
+	}
+	if !read.Allowed {
+		return false, fmt.Errorf("%w: %w: %s", ErrEvsReceiptGate, ErrAclShareReadRefused, read.Reason)
+	}
+	return read.RequiresReceipt, nil
 }
 
 // A path as its raw names, refusing an empty component, and the empty path, which only a read names (the root).
@@ -513,6 +561,8 @@ type evsReadPath struct {
 	dropReads int
 	// the head version of the parent listing used for this path, zero when none was needed
 	lookupVersion uint64
+	// asked for with the path's newest version, nil for nothing (evs_read_along.go)
+	along *evsAlong
 	// the reply as verified, or the absence a lookup settled with no token of the path sent
 	verified *EvsVerifiedPath
 	settled  *EvsVerifiedPath
@@ -545,6 +595,10 @@ type evsReadResult struct {
 	// set only by ReadHead and ReadVersion (EvsReadArgs.MaxByteCount): a file past it by its sealed size is refused
 	// before its chain is read, 0 for any size
 	maxByteCount int64
+	// set only by ReadHead and ReadVersion: the content may be another caller's work (evsReadSharing), and keepsObjects
+	// says the caller keeps the sealed ranges after, so they come with it
+	shares       bool
+	keepsObjects bool
 	// set only by ReadHead and ReadVersion: keeps the version the read released for this device's searches
 	// (evs_search_text.go), nil where none confirms against it
 	searchText func(version uint64, content *Blob)
@@ -613,9 +667,7 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 			fromVersion, fromChain = path.record.PinVersion, *path.record.PinChain
 		}
 	}
-	if pinned && pin.Version < self.client.hintedVersion(self.repoId, refId) {
-		fresh = true
-	}
+	noticed := pinned && pin.Version < self.client.hintedVersion(self.repoId, refId)
 	request := &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: fromVersion, Fresh: fresh}
 	if reader := self.client.format2Reader(); reader != nil {
 		// the DROP bodies this device holds checked, which evs sends none of again (DESIGN-DETAILS 10.2.3)
@@ -627,8 +679,12 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 			readPath.CommitVersion = path.commitVersion
 		}
 		request.Paths = append(request.Paths, readPath)
+		if path.along != nil && len(request.Ranges)+len(path.along.ranges) <= EvsReadMaxRangeCount {
+			request.Ranges = append(request.Ranges, path.along.ranges...)
+			request.SlotIds = append(request.SlotIds, path.along.slotIds...)
+		}
 	}
-	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, request, budget)
+	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, ask, request, noticed, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -667,10 +723,21 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 // shows: the reply keeps whether it was asked fresh and the version this device's push had committed at when it was
 // sent, and the caller verifies it and only then notes its head (noteOwnPushesShown). The reply's blobs are in budget,
 // nil for one of the reply's own.
-func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
+//
+// A caller that asks fresh is answered from this moment on, so by a request of its own. One whose request a hint sends
+// past evs's head cache (noticed) asks only for what evs holds from the notice on, so the readers a notice wakes share
+// one request (evs_read_shared.go's head row). ask is the pin the answer is judged against.
+func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, ask *evsPinAsk, request *protocol.EvsReadRequest, noticed bool, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
 	epochs := self.client.epochs
-	committed := epochs.committedVersion(self.repoId, refId)
-	reply, objects, err := self.client.postReadWithin(ctx, self.repoId, request, budget)
+	known := self.client.readKnown(self.repoId, refId, ask)
+	committed, alone := known.committed, request.Fresh
+	request.Fresh = request.Fresh || noticed
+	reply, objects, err := func() (*evsReadReply, *evsReadObjects, error) {
+		if sharing := self.client.sharing; sharing != nil && !alone {
+			return sharing.reply(ctx, self, refId, request, known, budget)
+		}
+		return self.client.postReadWithin(ctx, self.repoId, request, budget)
+	}()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1027,8 +1094,11 @@ func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out
 		// nothing reaches out before a version's content is whole and checked, so a failed pass wrote none of it
 		info, err := self.readFile(ctx, refId, args, fresh, out, mailSegment)
 		if args.Version != 0 || !errors.Is(err, ErrEvsCollected) {
-			if err == nil && info != nil && observe != nil {
-				observe(info)
+			if err == nil && info != nil {
+				self.client.notePushTime(self.repoId, info.Time)
+				if observe != nil {
+					observe(info)
+				}
 			}
 			if err == nil && info != nil && opened != nil {
 				opened(info)
@@ -1152,6 +1222,10 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 	}
 	result.mailSegment = mailSegment
 	result.maxByteCount = args.MaxByteCount
+	// a version under prefix rules or a listeners repo's is held to more than its entry, and a mail segment's original
+	// bytes go to the mailbox's own readers alone
+	result.shares = !mailSegment && !listeners && view == nil && ruled == nil
+	result.keepsObjects = keep != nil
 	if !listeners && view == nil {
 		result.searchText = keepText
 	}

@@ -33,7 +33,7 @@ Earlier statements this design keeps, word for word:
 | NAME-R7 | Moving a name shows no URnetwork component a network's mail, files or other content; the only plaintext URnetwork reads is what a person chooses to send it, after being told who reads it | the directive; DESIGN.md §2.8 (DESIGN.md:1281) |
 | NAME-R8 | A released name routes nothing to its new owner while the old owner's certificates, MX records, mail retries or sockets may still be honored | I-14 (DESIGN.md:2420); R-DNS-5, R-MAIL-11 (DESIGN.md:14265, 15651) |
 | NAME-R9 | A person drives and reviews the agent's work every day and is copied on every message | Q-OB-21 |
-| NAME-R10 | Short disclosures say "an AI agent and its model's provider"; the full text and the trust page name the provider | Q-UI-49 |
+| NAME-R10 | Disclosures name a company only where the signed list has one, and otherwise say the agent runs on our own machines | Q-UI-49, owner decision 1420 |
 | NAME-R11 | Sign-in and account changes that no verified record backs need a person | the approval rule; RUN-MAIN.md:360 |
 | NAME-R12 | Copy says what it does, what it costs and how it keeps you safe, in plain words, naming no rival | mmm/outbound/PLAN.md section 6 |
 
@@ -77,7 +77,7 @@ NAME-R5 and NAME-R8 collide as soon as a name carries mail. Section 2 keeps NAME
 ### Privacy, the trust page and copy
 
 - §2.8: servers never receive plaintext content or keys, except at `rpt.bringyour.com`'s listener and in the support conversation a person chooses to send (DESIGN.md:1281). The metadata list's rows api-1 (sign-in), api-2 (names) and api-14 (abuse) say what is kept and for how long (DESIGN.md:1652-1664, 1737-1743).
-- The trust page lists what our servers see by data class, sub-processors, legal requests, recovery, a human to appeal to, and support's line with its model's provider (mmm/outbound/PROPOSAL-MARKET.md:190).
+- The trust page lists what our servers see by data class, sub-processors, legal requests, recovery, a human to appeal to, and support's line with any company that runs its model (mmm/outbound/PROPOSAL-MARKET.md:190).
 - Copy leads with the product, gives the basics (what it does, its price, how it keeps you safe) in plain words, claims only what has shipped, and avoids the listed words (mmm/outbound/PLAN.md:224-284).
 
 ### X and Microsoft, from their public documentation (read 2026-11-27)
@@ -139,7 +139,7 @@ Each keeps the owner's rule, that an X claim moves a name with no one's approval
 | S5 | Route a decided name or one under an open case to a person. A matching domain confers no exemption (Q-NAME-5). | An X claim overriding a decision or a dispute in progress | Review time |
 | S6 | Old addresses never move. The label and everything under it stay. A live alias retires for 90 days, still delivering to the displaced network. After that it serves the claimant's web names, and serves mail only for the network that first received mail there: any other holder gets null MX at `@`, `*` and every owner, no burner wildcard, no MTA-STS, no DKIM selectors, and no sending as the name | resets, codes and private mail reaching the claimant; the claimant sending as the old owner | the claimant can't have mail at a name someone else used for mail, and a squatter can spoil a name's mail; D-DNS-10's "tombstoned forever" and I-14's wording change |
 | S7 | The displaced network takes the name it picks during the notice, or a generated `word-word-NN`; its next rename skips the 2-a-day limit; nothing else changes (devices, sign-ins, label, mail, storage, Pro, earnings) | a network left without a name, or with one that still passes as the claimant | a generated name loses its identity until it renames |
-| S8 | Notice through every channel the holder keeps: the apps, a push, the account's verified email addresses, and from M8 `admin@<label>.ur.network`; never an address under the moving name; on Team, every Owner and Admin | silent loss | an account that signs in only with X or Microsoft and has no email sees it only in the app |
+| S8 | Notice through every channel the holder keeps: the apps, a push, the account's verified email addresses, and from M8 `admin@<label>.ur.network`; never an address under the moving name; on Team, every Owner and Admin | silent loss | an account that signs in only with X or Microsoft and has no email sees it only in the app. The news reaches a closed phone too, under the switch Security of its Notifications page (DESIGN.md §18.7, owner decision 1593); the tap leads to Account › Profile › Name |
 | S9 | URnetwork's own sign-in and recovery addresses can't be under `ur.network` | a displaced owner losing their URnetwork recovery with the name; circular recovery | a Burner user can't use their own address to sign in to URnetwork |
 | S10 | For 90 days after a move, buying by name, a typed share or invite, and the Sign in with URnetwork consent screen say "This name changed hands on 4 December"; relying apps are told to key on `sub` and `network_id` | purchases, shares and app accounts following the name by mistake | some friction, and documentation |
 | S11 | Appeal to a person within 6 months (§21.8), decided by a different person who gives reasons. A reversal gives the name back, and since mail never moved, the original holder's mail resumes | a wrong or stolen claim standing for good | staff time; a name can move twice |
@@ -207,20 +207,19 @@ Example, in DESIGN-UI.md's sample data: sam's network is `ravenwood`, label `k7q
 
 **Its record.** Each case lives in the server's §21 case store, in a `name` class, which api-14 lists: the name, the holder's network id, the claimant's stated identity and contact address, the evidence references and each check's result and time, the X binding's facts, the notices and their channels, the answers, the agent's summaries, and the decision and any appeal with their reasons. It is kept 13 months after the case closes (§21.10); a claimant's contact address and a reporter's text go earlier, as sections 3 and 4 say. Mail with the parties goes through a names mailbox at the company's mail provider, off the platform as §21.8's legal mailbox is, and is deleted with its case. Case data never goes into factury's git history, which keeps everything forever and so breaks §2.8's TTLs; factury holds only the runbook, the policy, the templates and precedents with the parties removed. The agent reads what the parties send and public records, and nothing else: a network's mail, files and storage stay end to end encrypted, out of anyone's reach. A legal demand that reaches the case store reaches the cases (§21.9).
 
-**Disclosure.** A new `names:urnetwork`, shown and acknowledged before anyone sends a claim, an answer, a report or an appeal, with versions and grace as §2.8 sets them for every disclosure:
+**Disclosure.** A new `names:urnetwork`, shown and acknowledged before anyone sends a claim, an answer, a report or an appeal, with versions and grace as §2.8 sets them for every disclosure. The names agent runs on the support agent's model, so its text has DESIGN-COMPUTE.md §28.13's two forms and takes the same signed list of companies ([owner decision 1420](DESIGN.md#od-1420)). The own form, for an empty list:
 
 ```text
 names:urnetwork · version 1 · before you send a claim, an answer, a report or an appeal about a network name
-Summary: Not end-to-end encrypted: URnetwork's people, an AI agent and its model's provider read what you
+Summary: Not end-to-end encrypted: URnetwork's people and an AI agent on its own machines read what you
 send about a name, and nothing else of yours.
 
 Could be exposed
 - What you send, with its links and your contact address, stays readable in URnetwork's case records
   until 13 months after the case closes; a breach of them, or a legal demand that reaches them, reaches it.
 - An AI agent sorts each case, checks what can be checked, writes the notices and follows a written
-  process. Its model's provider, Anthropic today, reads what the agent gives it, under an agreement that
-  bars training on it, and keeps it <retention>. We plan to move to our own private open models, and this
-  will change when we do.
+  process. The agent's models are ones that URnetwork runs itself, on its own machines, so what you send
+  goes to no other company for it. Before one ever reads it for us, you are told here and asked again.
 - A person reviews every case every day, is copied on every message, and makes every decision. A claim
   made with an X account moves a name by itself after 7 days unless someone objects.
 - The other side sees the claim's grounds and its public evidence, never your contact address.
@@ -229,6 +228,8 @@ Private
 - Nothing outside the case: no one reads your mail, files or other data, which stay end-to-end encrypted.
 - We never ask for identity documents.
 ```
+
+The companies' form says in its summary "URnetwork's people, an AI agent and each company named below", and in place of "The agent's models are…" has §28.13's item for each company on the list.
 
 The one-line form, for the forms, the apps' case screens and every mail from the names mailbox: "A person reviews every name claim and report every day and is copied on every message, and an AI agent helps sort them and follows a written process."
 
@@ -288,11 +289,11 @@ New rows for §2.8's list, through DESIGN.md's track:
 | ext, new: Microsoft | Microsoft sees each sign-in, as does a work account's organization | Microsoft's and the organization's |
 | sub-processor | the names agent's model provider reads what the agent gives it | its agreement's retention |
 
-§2.8's statement gains one exception beside the support conversation: the names conversation, which a person chooses to send to URnetwork, and which its people, the names agent and its model's provider read.
+§2.8's statement gains one exception beside the support conversation: the names conversation, which a person chooses to send to URnetwork, and which its people and the names agent read, with any company on the signed list.
 
 ## 9. The trust page and the copy
 
-**The trust page** (mmm/outbound/PROPOSAL-MARKET.md:190) adds, under account data: the X and Microsoft identities we keep, and what X and Microsoft learn; name bindings and history; name cases, who reads them (our people, an AI agent and, named, its model's provider), and for how long; the rule that mail at a name never moves to another network; and the names appeal as a human to appeal to. X and Microsoft join the sub-processor list for sign-in.
+**The trust page** (mmm/outbound/PROPOSAL-MARKET.md:190) adds, under account data: the X and Microsoft identities we keep, and what X and Microsoft learn; name bindings and history; name cases, who reads them (our people, an AI agent and, named, any company that runs its model), and for how long; the rule that mail at a name never moves to another network; and the names appeal as a human to appeal to. X and Microsoft join the sub-processor list for sign-in.
 
 **Copy rules,** beside mmm/outbound/PLAN.md section 6:
 - Say what it does, what it costs and how it keeps you safe: "Claim yourname.ur.network with your X account. It's free. Your old addresses never go to anyone else."
@@ -350,7 +351,7 @@ This table preserves the original options. Apply the [owner decisions](#owner-de
 | Q-NAME-20 | Where does the case record live? | **In the server's §21 case store, as a `name` class, 13 months after close, with the conversation in a names mailbox off the platform, deleted with it.** Never in factury's git, which can't forget. *Other way:* factury, support's precedent, which keeps claimants' and holders' data forever. | server, factury, §21.10 |
 | Q-NAME-21 | What may the agent's credential do? | **Its own staff bearer (§21.10's `abuse-staff.yml`), with lookup by case id, notices, freeze, hide and draft decision; never decide, move, rename, kill or suspend.** | server, factury |
 | Q-NAME-22 | Who decides, and how often is the agent reviewed? | **Every decision is a person's, and a different person's on appeal. A person reviews every open case, interim action, notice and pending X claim every day and is copied on every message**, as support is (Q-OB-21). | factury |
-| Q-NAME-23 | How is the agent disclosed? | **`names:urnetwork` as section 5 drafts it. Its short lines say "an AI agent and its model's provider", and the full text and the trust page name Anthropic, changing when we move to our own private open models (Q-UI-49).** | apps, ur.io, trust page |
+| Q-NAME-23 | How is the agent disclosed? | **`names:urnetwork` as section 5 drafts it. It has two forms, one for our own models and one that names each company on the signed list, as `support:urnetwork` has (owner decision 1420, over Q-UI-49).** | apps, ur.io, trust page |
 | Q-NAME-24 | What does Sign in with X ask for and keep? | **`users.read` and `tweet.read` only, as X requires for `users/me`; no `offline.access`, no `users.email`; no token kept; the X user id, handle and account date kept.** *Cost:* X's permission screen mentions reading posts, which the sheet explains. | server |
 | Q-NAME-25 | Which Microsoft accounts, and what key? | **Personal and work or school accounts through `common`; scope `openid` alone; key `(tid, sub)`; never the email.** The app registration gets a verified publisher. | server |
 | Q-NAME-26 | Do X and Microsoft sign-ins count as `network_verified` (§21.7)? | **Microsoft yes, like Apple and Google; X only when the X account is at least 90 days old**, since new X accounts are cheap. *Other way:* neither, so an X-only claimant needs a payment or a verified email before the claimed name can be an alias. | §21.7 |
@@ -360,13 +361,28 @@ This table preserves the original options. Apply the [owner decisions](#owner-de
 | Q-NAME-30 | How long is a released name held? | **90 days for a name held 30 days or more, 24 h otherwise, with deletion writing the same hold; the releasing network may take it back during its hold.** Today a rename holds it 24 h and a deletion frees it at once, which lets anyone take a well-known name the moment it is let go. | server, §7.12 |
 | Q-NAME-31 | Do aliases stay opt-in now that names are identity? | **Yes (owner decision 14), since a certificate makes an alias public forever, with one tap to turn it on at Burner's first run (B2) and in Account › Profile › Name.** | Burner, Account |
 
+## As built (2026-12-27)
+
+In the server, the core, the apps and ur.io, and in no release. Where a line says more than a section above, the line holds.
+
+- **The claim with X** (section 2). The request is held on the server for 10 minutes and bound to the network, the person, the request and a secret that never leaves the device; the X token is used once and dropped. An X account is read again daily, when somebody else claims the same name, and on the day the name moves. If X doesn't answer, the name stays; after 3 days without an answer the claim ends.
+- **Moved addresses** (S6, S9). The alias row carries `no-mail` as its second value, and every name under it answers a null MX. `GET /names/addresses-moved` is public and lists every address that came to another network and since when. A vault takes the whole list, so it never tells the server which logins it holds.
+- **Claims and reports** (sections 3 and 4) have routes of their own, `POST /names/claim`, `/names/report`, `/names/case` and `/names/case-act`, and are no category of `POST /abuse/report`. Cases are in `network_name_case`, not in the abuse cases' table: their sides, days and appeals are different.
+- **Limits** (section 5). A claimant, by its network where signed in and else by its address once the mail's key was used, has 5 claims a day, one open claim on a name, and 90 days without one after 3 refused. There is no limit per name, since anybody could use it up against the name's true owner. Mails to an address that never answers are bounded by the sender's address alone.
+- **The case's key** is in every mail. The key that takes a name that waits is only in the mail that says so, and holds until that day.
+- **The names agent** (section 5) has the staff role `names_agent` in `abuse-staff.yml`, with names_queue, names_case, names_check, names_ask, names_message, names_notice, names_freeze and names_hide. A person's alone are names_review, names_review_claim and names_decide. An appeal takes another person than the first decision. What the agent freezes or hides ends after 24 hours unless a person keeps it. People can work the whole queue with `sidecarctl abuse names_queue` and its siblings, so no claim waits for the agent. factury's part, RUN-NAMES.md, NAMES-POLICY.md and its `names` command, isn't written.
+- **Slurs** (Q-NAME-18). The list is `model/network_name_slurs.go`, short, and asked before any other rule. Existing names change only by a person's decision.
+- **What is kept** (Q-NAME-19). A contact address is deleted when the time to appeal is over, 183 days, and not at the decision, since an appeal needs it. A report's text goes at the first review, and a case 13 months after it closed.
+- **The disclosure** `names:urnetwork` comes from the apps' own texts (`name_disclosure_*`), version 1, sent with each form as `disclosure_version`. The core's disclosure registry has no entry for it, because its entries stand for conversations inside the Sidecar.
+- **The three pages on ur.io** are drafts until the owner opens them, since their times are promises. The texts for the terms of service and the privacy policy are counsel's.
+
 ## Next
 
 1. Implement the [owner decisions](#owner-decisions) after compute. Use [the UI-22 screens](DESIGN-UI.md#network-names-and-sign-in) for the app and web flows.
 2. DESIGN.md's track folds the follow-ons into §2, §7, §12, §13, §15 and §21, and the metadata list.
 3. Exercise the claim, notice, case, report and sign-in states against the implementation. Check the original mail recipient and the identity bound to each provider independently of the display name.
 4. factury gains RUN-NAMES.md, NAMES-POLICY.md, the templates and the `names` command, reviewed by the owner before the first case.
-5. Counsel reviews the terms and the privacy policy for the names policy, the X rule and the new readers.
+5. Counsel reviews the terms and the privacy policy for the names policy, the X rule and the new readers, alongside: nothing waits for it ([owner decision 1196](DESIGN.md#od-1196)).
 6. The X developer app (OAuth 2.0, a web app with a client secret, pay-per-use credits) and the Microsoft app registration (multi-tenant, with a verified publisher) are registered, and their secrets go into vault.
 
 ## Owner decisions

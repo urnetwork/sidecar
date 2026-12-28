@@ -119,10 +119,13 @@ func (self *harnessAgent) handoffStatus(rotation *harnessRotation, compacted boo
 	return status, completed
 }
 
+// What the name of a run's own progress note begins with.
+const harnessProgressNotePrefix = ".ur-progress-"
+
 // The name comes from the run and is independent of all model output.
 // A read-only run never acquires a workspace writer during a handoff.
 func (self *harnessAgent) progressNote(ctx context.Context, data []byte) error {
-	name := ".ur-progress-" + self.run.Id().String() + ".json"
+	name := harnessProgressNotePrefix + self.run.Id().String() + ".json"
 	if self.profile == HarnessProfileEnclave {
 		if self.enclaveDir != harnessAttemptSource {
 			return nil

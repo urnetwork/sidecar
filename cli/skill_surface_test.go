@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"regexp"
@@ -27,7 +27,9 @@ var skillAnswerCodes = []string{
 var skillDataFields = []string{"ref_mode", "reply_to", "repo_id"}
 
 func skillCommandRegistered(command string) bool {
-	args := strings.Fields(skillArgument.ReplaceAllString(command, "example"))
+	// where the shell puts the answer is no argument of ur
+	command, _, _ = strings.Cut(skillArgument.ReplaceAllString(command, "example"), " > ")
+	args := strings.Fields(command)
 	if len(args) < 2 || args[0] != urProgramName {
 		return false
 	}
@@ -101,16 +103,17 @@ func TestSkillSurface(t *testing.T) {
 	}
 }
 
-// The approvals, network, sharing and publishing skills name these daemon MCP tools for an attached harness's session:
+// The approvals, network, sharing, publishing and enclaves skills name these daemon MCP tools for an attached harness's session:
 // the catalog must have each, and each skill must still name the tools it is checked for here.
 func TestSkillReachToolsMatchTheMcpCatalog(t *testing.T) {
 	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(sidecar.DefaultSidecarSettings(), ""))
 	names := mcp.NewDaemonMcpCatalog(server, nil).Names()
 	for skill, tools := range map[string][]string{
-		sidecar.SkillApprovalsName: {"mail_send"},
-		sidecar.SkillNetworkName:   {"bridge_list", "bridge_expose", "bridge_forward", "bridge_close", sidecar.ListenersToolName},
+		sidecar.SkillApprovalsName: {"mail_send", "approval_status"},
+		sidecar.SkillNetworkName:   {"bridge_list", "bridge_expose", "bridge_forward", "bridge_close", sidecar.ListenersToolName, "acl_check"},
 		sidecar.SkillSharingName:   {"socket_list", "socket_status", "socket_listen", "socket_unlisten"},
 		sidecar.SkillPublishName:   {"tls_publish", "tls_unpublish"},
+		sidecar.SkillEnclavesName:  {"enclave_list", "enclave_create", "enclave_start", "enclave_exec"},
 	} {
 		settings := sidecar.DefaultSidecarSettings()
 		settings.Skill.Installed = append(settings.Skill.Installed, skill)

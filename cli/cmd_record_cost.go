@@ -10,7 +10,7 @@
 // asked without one, a project it names no client for showing as (no client). There is no grouping by member and no
 // order by amount: the report ranks no one. On a team log a group fewer than five members wrote shows as other.
 
-package main
+package cli
 
 import (
 	"context"

@@ -17,11 +17,26 @@ ComputeSearchAuthorizeRequest.amount: {number: 6, type: uint64, row: compute-10,
 ComputeSearchAuthorizeRequest.asset: {number: 7, type: bytes, row: compute-10, pending: "the policy's USDC contract, public and the same for every search; compute-10 names no asset (srch-m13-01-websearch-metadata-words)", until: M13}
 ComputeSearchAuthorizeRequest.network: {number: 8, type: string, row: compute-10, pending: "the asset's CAIP-2 chain, public and the same for every search; compute-10 names no chain (srch-m13-01-websearch-metadata-words)", until: M13}
 ComputeSearchAuthorizeRequest.outcomes: {number: 9, type: SearchOutcomes, row: compute-11, sees: "which a device reports with its next search authorization"}
+ComputeSearchAuthorizeRequest.engine: {number: 10, type: string, row: compute-10, sees: "the engine asked"}
 
 SearchOutcomes.ok: {number: 1, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
 SearchOutcomes.provider_error: {number: 2, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
 SearchOutcomes.timeout: {number: 3, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
 SearchOutcomes.refused: {number: 4, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
+SearchOutcomes.engines: {number: 5, type: repeated SearchEngineOutcomes, row: compute-11, sees: "by engine, with how often it was passed over and why"}
+
+SearchEngineOutcomes.engine: {number: 1, type: string, row: compute-11, sees: "by engine, with how often it was passed over and why"}
+SearchEngineOutcomes.ok: {number: 2, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
+SearchEngineOutcomes.provider_error: {number: 3, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
+SearchEngineOutcomes.timeout: {number: 4, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
+SearchEngineOutcomes.refused: {number: 5, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
+SearchEngineOutcomes.passed_unavailable: {number: 6, type: uint32, row: compute-11, sees: "how often it was passed over and why"}
+SearchEngineOutcomes.passed_refused: {number: 7, type: uint32, row: compute-11, sees: "how often it was passed over and why"}
+SearchEngineOutcomes.passed_rate_limited: {number: 8, type: uint32, row: compute-11, sees: "how often it was passed over and why"}
+SearchEngineOutcomes.passed_price: {number: 9, type: uint32, row: compute-11, sees: "how often it was passed over and why"}
+SearchEngineOutcomes.passed_payee: {number: 10, type: uint32, row: compute-11, sees: "how often it was passed over and why"}
+SearchEngineOutcomes.passed_offer: {number: 11, type: uint32, row: compute-11, sees: "how often it was passed over and why"}
+SearchEngineOutcomes.passed_closed: {number: 12, type: uint32, row: compute-11, sees: "how often it was passed over and why"}
 
 SearchPayee.pay_to: {number: 1, type: bytes, row: compute-10, sees: "the authorization's nonce, payee and amount in memory"}
 SearchPayee.nonce: {number: 2, type: bytes, row: compute-10, sees: "the authorization's nonce, payee and amount in memory"}
@@ -42,6 +57,7 @@ SearchSignRequest.ticket: {number: 1, type: bytes, row: compute-10, sees: "the b
 SearchSignRequest.amount: {number: 2, type: uint64, row: compute-10, sees: "the authorization's nonce, payee and amount in memory"}
 SearchSignRequest.minute_s: {number: 3, type: int64, row: compute-10, sees: "authorization and settlement times to the minute"}
 SearchSignRequest.sealed_payee: {number: 4, type: bytes, row: compute-10, sees: "the authorization's nonce, payee and amount in memory"}
+SearchSignRequest.engine: {number: 5, type: string, row: compute-10, sees: "the engine asked"}
 
 SearchSignResponse.sealed_authorization: {number: 1, type: bytes, row: compute-10, pending: "as ComputeSearchAuthorizeResponse.sealed_authorization (srch-m13-01-websearch-metadata-words)", until: M13}
 SearchSignResponse.refusal: {number: 2, type: SearchSignRefusal, row: compute-10, sees: "a sanctions record for a payee the screen refused"}

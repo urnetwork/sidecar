@@ -5,7 +5,7 @@
 // set of them follows what is wanted. The platforms' own tests run them through their recorders (tun_darwin_test.go,
 // tun_windows_test.go).
 
-package main
+package cli
 
 import (
 	"errors"

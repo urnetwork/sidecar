@@ -21,6 +21,8 @@ var ErrMemberDeviceScopeUnavailable = errors.New("the opening member's verified 
 // An opaque enrollment proof for an app's other-device review. Each read proves the same enrollment at one current
 // config state that a follow's terminal page covered.
 type MemberDeviceScope struct {
+	// the member scope of the opening and of each later read
+	capture   memberTeamScopeCapture
 	opening   *MemberTeamScope
 	memberId  Id
 	admission memberDeviceAdmission
@@ -52,7 +54,12 @@ func memberDeviceAdmissionOf(state *ConfigState, sidecarId, memberId Id) (member
 // Proves the caller's expected network, member and acting sidecar against the active committed enrollment and its
 // signed admission, at a state a follow's terminal page covered.
 func (self *Sidecar) CaptureMemberDeviceScope(ctx context.Context, networkId, memberId, actingSidecarId Id) (*MemberDeviceScope, error) {
-	opening, err := self.CaptureMemberTeamScope(ctx, memberId)
+	return captureMemberDeviceScopeFrom(ctx, self.CaptureMemberTeamScope, networkId, memberId, actingSidecarId)
+}
+
+// CaptureMemberDeviceScope over the member scope capture reads, at the opening and at each later read.
+func captureMemberDeviceScopeFrom(ctx context.Context, capture memberTeamScopeCapture, networkId, memberId, actingSidecarId Id) (*MemberDeviceScope, error) {
+	opening, err := capture(ctx, memberId)
 	if err != nil {
 		return nil, ErrMemberDeviceScopeUnavailable
 	}
@@ -63,7 +70,7 @@ func (self *Sidecar) CaptureMemberDeviceScope(ctx context.Context, networkId, me
 		return nil, ErrMemberDeviceScopeUnavailable
 	}
 	return &MemberDeviceScope{
-		opening: opening, memberId: memberId, admission: admission,
+		capture: capture, opening: opening, memberId: memberId, admission: admission,
 		pin: opening.state.Pin(), log: opening.log,
 	}, nil
 }
@@ -117,7 +124,7 @@ func (self *MemberDeviceScope) enrollmentEnded() bool {
 	if host.configFollower.Load() != opening.follower {
 		return true
 	}
-	if network, keychain := cachedMemberTeamNetwork(host.instance, identity.NetworkId); keychain != nil &&
+	if network, keychain, _ := cachedMemberTeamNetwork(host.instance, identity.NetworkId); keychain != nil &&
 		(network != opening.network || keychain != opening.keychain) {
 		return true
 	}
@@ -143,7 +150,7 @@ func (self *MemberDeviceScope) admissionEnded() bool {
 		return false
 	}
 	defer client.followLock.Unlock()
-	if client.startFork.Load() != nil {
+	if client.stoppedAtStart() {
 		return true
 	}
 	log := client.Log()
@@ -210,7 +217,7 @@ func (self *MemberDeviceScope) read(ctx context.Context) (*MemberTeamScope, erro
 	if self.Retired() {
 		return nil, ErrMemberDeviceScopeUnavailable
 	}
-	current, err := self.opening.host.CaptureMemberTeamScope(ctx, self.memberId)
+	current, err := self.capture(ctx, self.memberId)
 	if err != nil || ctx.Err() != nil || !self.advance(current) {
 		return nil, ErrMemberDeviceScopeUnavailable
 	}
@@ -300,10 +307,16 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 		return nil, err
 	}
 	state, actingSidecarId := source.state, self.ActingSidecarId()
-	names := source.client.clientNames(state)
 	inventory := &MemberDeviceInventory{
 		scope: self, source: source, offers: make(map[Id]memberDeviceAdmission),
 	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, ErrMemberDeviceScopeUnavailable
+	}
+	names := source.client.clientNames(state)
+	letIn := state.deviceLetIns(source.client.heldHead(state), source.client.clock.Now().UnixMilli())
+	authority := &memberDevicePreviewAuthority{ConfigAuthority: source.authority, log: source.log}
 	for _, id := range state.SidecarIds() {
 		row := state.SidecarRow(id)
 		member, untagged := configRowMember(row)
@@ -315,12 +328,17 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 			return nil, ErrMemberDeviceScopeUnavailable
 		}
 		device := MemberDevice{
-			SidecarId: id,
-			Name:      names[id],
-			This:      id == actingSidecarId,
-			ReadOnly:  configRowReadOnly(row),
-			Ephemeral: row.GetEphemeral(),
-			State:     memberDeviceState(&AclSidecar{Row: row}, state.Suspended(id)),
+			SidecarId:    id,
+			Name:         names[id],
+			This:         id == actingSidecarId,
+			ReadOnly:     configRowReadOnly(row),
+			Ephemeral:    row.GetEphemeral(),
+			CanApprove:   acl.ApprovalCapable(id),
+			State:        memberDeviceState(&AclSidecar{Row: row}, state.Suspended(id)),
+			RevokeReason: memberDeviceRevokeReason(row),
+			LetIn:        letIn(row),
+
+			KeepsFilesFrom: deviceKeepsFromTime(authority, id),
 		}
 		if admittedMillis := row.GetAdmittedTimeMs(); admittedMillis > 0 {
 			device.AdmittedAt = time.UnixMilli(admittedMillis)
@@ -375,6 +393,16 @@ type MemberDeviceReview struct {
 // A preview of one of the exact offered devices at the current verified state. A preview refusal is bound to the same
 // source as a successful preview.
 func (self *MemberDeviceInventory) PreviewRevoke(ctx context.Context, targetId Id, reason string, lostAt time.Time, sinceN uint64) (*MemberDeviceReview, error) {
+	review, err := self.previewRevoke(ctx, targetId, reason, lostAt, sinceN)
+	if err == nil && review.derivation != nil && review.derivation.signsRevoke {
+		// past the follower's lock, which no request to api holds; Current judges the review as it is published
+		review.derivation.plan.SignOut = self.scope.opening.host.deviceSignOut(ctx, review.source.state, targetId, reason)
+	}
+	return review, err
+}
+
+// PreviewRevoke's review as the log gives it.
+func (self *MemberDeviceInventory) previewRevoke(ctx context.Context, targetId Id, reason string, lostAt time.Time, sinceN uint64) (*MemberDeviceReview, error) {
 	if self == nil || self.scope == nil {
 		return nil, ErrMemberDeviceScopeUnavailable
 	}

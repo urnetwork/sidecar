@@ -32,7 +32,8 @@
 //	         another device's teach
 //
 // On a Community device whose store holds no mail repos, select, read, unread and flags are the receiver's through
-// remote mail where this device is paired with it, and MAIL_ON_RECEIVER where it is not (mail_remote.go).
+// remote mail where this device is paired with it, and MAIL_ON_RECEIVER where it is not (mail_remote.go; §15.4,
+// D-MAIL-19). A selection is then the receiver's own: its categories and its member's All inboxes.
 //
 // No MCP tool or hook flags mail (Q-MAILCAL-4): ur daemon's method for the flags is a Confirm one, whose confirmation
 // a same-user process can still forge, owner decision 47's disclosed residual. Nothing here logs an address, a subject
@@ -68,6 +69,8 @@ const (
 	MailInboxSpamReasonSenderCheck = "sender_check"
 	// The mailbox's filter and its rules scored it at or past the threshold.
 	MailInboxSpamReasonFilter = "filter"
+	// The model that the person chose said so: MailInboxMessage.SpamModel (mail_spam_choice.go).
+	MailInboxSpamReasonModel = "model"
 )
 
 // The folders' words as the apps' and the daemon's calls name them (MailFolder). Format values: apps send them.
@@ -108,23 +111,6 @@ func ParseMailFolder(word string, label string) (MailFolder, error) {
 		return 0, fmt.Errorf("%w: a label folder names its label, and no other does", ErrMailClientInvalid)
 	}
 	return folder, nil
-}
-
-// The message an id names, <yyyymm>/<message id>; ErrMailClientInvalid for anything else.
-func ParseMailMessageRef(text string) (MailMessageRef, error) {
-	monthText, idText, ok := strings.Cut(text, "/")
-	if !ok {
-		return MailMessageRef{}, fmt.Errorf("%w: a message id is <yyyymm>/<message id>", ErrMailClientInvalid)
-	}
-	month, ok := ParseMailYearMonth(monthText)
-	if !ok {
-		return MailMessageRef{}, fmt.Errorf("%w: a message id's month is yyyymm", ErrMailClientInvalid)
-	}
-	messageId, err := ParseId(idText)
-	if err != nil || messageId == (Id{}) {
-		return MailMessageRef{}, fmt.Errorf("%w: a message id names no message", ErrMailClientInvalid)
-	}
-	return MailMessageRef{Month: month, Id: messageId}, nil
 }
 
 // A list's place as a next cursor names it: <time ms>.<message id>, as mail_list's.
@@ -199,6 +185,8 @@ type MailInboxMessage struct {
 	Spam     bool `json:"spam"`
 	// Why it is spam (MailInboxSpamReason...), "" for a message that is not.
 	SpamReason string `json:"spam_reason,omitempty"`
+	// The model that said it is spam, by its name in the catalog, for the reason model alone.
+	SpamModel string `json:"spam_model,omitempty"`
 	// spam_score, parts per thousand: how sure the filter was.
 	SpamScore uint32 `json:"spam_score"`
 	// The person's verdict, spam or not_spam, "" for none.
@@ -212,14 +200,22 @@ type MailInboxMessage struct {
 	// A sent copy's send, which SendResult takes: what became of it at each recipient domain (B12). nil for received
 	// mail, and for a copy that names no internet send (mail_send_list.go).
 	SendId *Id `json:"send_id,omitempty"`
-	// It waits in a mailbox a plan's end made read-only, to be filed once the network pays or the mail moves
-	// (mail_grace_list.go): read as any other, and no flag of it can be set yet.
+	// It has arrived and waits in a mailbox a plan's end made read-only, to be filed once the network pays or the mail
+	// moves (MailInboxPage.Waiting, mail_grace_list.go): read as any other, and no flag of it can be set yet.
 	Waiting bool `json:"waiting,omitempty"`
 }
 
 // One page as ListSelected answers it.
 type MailInboxPage struct {
 	Messages []*MailInboxMessage `json:"messages"`
+	// On the first page alone, mail that has arrived and is in no folder yet, newest first: in a downgrade's grace the
+	// mailbox takes no writes until the network pays or its mail moves (mail_grace.go). What the folder and the
+	// selection would show of it once it is written, at most the page's limit. Beside the page's messages, whose
+	// limit and cursor don't count it. Each says who sent it, its subject and its size, and nothing of its text: no
+	// snippet and no code, which ReadMessage gives.
+	Waiting []*MailInboxMessage `json:"waiting,omitempty"`
+	// More mail waits than Waiting shows.
+	WaitingMore bool `json:"waiting_more,omitempty"`
 	// What the next page takes as its cursor; "" after the last.
 	NextCursor string `json:"next_cursor,omitempty"`
 	// Records, references and ops passed over in the months the pages read, never shown (MailView).
@@ -455,6 +451,8 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		switch {
 		case flags.VerdictSpam:
 			message.SpamReason = MailInboxSpamReasonVerdict
+		case flags.SpamModel != "":
+			message.SpamReason, message.SpamModel = MailInboxSpamReasonModel, flags.SpamModel
 		case entry.GetAuthResults().GetDmarc() == protocol.DmarcVerdict_DMARC_FAIL:
 			message.SpamReason = MailInboxSpamReasonSenderCheck
 		default:
@@ -464,11 +462,12 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 	return message
 }
 
-// The labels a message's reader is shown: every one set but the reports' own, which Reported says.
+// The labels a message's reader is shown: every one set but the reports' own, which Reported says, and the spam model's,
+// which SpamModel does.
 func mailInboxLabels(flags *MailFlags) []string {
 	labels := []string{}
 	for _, label := range flags.Labels {
-		if label != MailLabelReported && label != MailLabelReportedProvider {
+		if label != MailLabelReported && label != MailLabelReportedProvider && !mailLabelOfSpamModel(label) {
 			labels = append(labels, label)
 		}
 	}
@@ -564,11 +563,34 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 		label, _ := mailInboxBurnerOf(root, address)
 		return label != "" && labels[label]
 	}
+	messageOf := func(entry *MailViewEntry) *MailInboxMessage {
+		message := mailInboxMessageOf(entry, root, kinds)
+		if message.BurnerLabel != "" {
+			message.CategoryLabel = mailBurnerCategoryOf(categories, message.BurnerLabel)
+		}
+		return message
+	}
 	page := &MailInboxPage{Messages: []*MailInboxMessage{}}
-	pages := self.listPages(ctx, view)
+	if scan.After == nil {
+		var waiting []*MailViewEntry
+		waiting, page.WaitingMore = self.waitingEntries(ctx, scan)
+		for _, entry := range waiting {
+			if !selects(entry.Entry) {
+				continue
+			}
+			if limit <= len(page.Waiting) {
+				page.WaitingMore = true
+				break
+			}
+			message := messageOf(entry)
+			// nothing of its text in a list before the mailbox takes it in
+			message.Snippet, message.Code = "", ""
+			page.Waiting = append(page.Waiting, message)
+		}
+	}
 	scanned := 0
 	for {
-		listed, err := pages.List(ctx, scan)
+		listed, err := view.List(ctx, scan)
 		if err != nil {
 			return nil, err
 		}
@@ -576,11 +598,7 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 		for index, entry := range listed.Entries {
 			scanned += 1
 			if selects(entry.Entry) {
-				message := mailInboxMessageOf(entry, root, kinds)
-				if message.BurnerLabel != "" {
-					message.CategoryLabel = mailBurnerCategoryOf(categories, message.BurnerLabel)
-				}
-				page.Messages = append(page.Messages, message)
+				page.Messages = append(page.Messages, messageOf(entry))
 			}
 			if limit <= len(page.Messages) || settings.SelectScanMaxCount <= scanned {
 				// the page's last entry with none after it ends the list here
@@ -787,7 +805,11 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 	}
 	refs = unique
 	// one clock for the act, past every op the view reads of the months it names, and the writer's tails after it
-	hlc := NewMailHlc(self.clock)
+	flagRepoId, err := self.mailboxId()
+	if err != nil {
+		return nil, err
+	}
+	hlc := NewMailHlc(self.flagClock(flagRepoId))
 	view, mailboxId, parts, err := self.inboxView(hlc)
 	if err != nil {
 		return nil, err

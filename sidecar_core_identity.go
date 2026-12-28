@@ -44,22 +44,22 @@ func (self *Sidecar) reconcileOpen() {
 		// committed network record and receipt can make it this Sidecar's identity.
 		self.stopGeneration()
 		if self.instance.startOverPending(*networkId) {
-			self.clearLostIdentity()
-			self.applyTransition(sidecarTransition{to: SidecarStateUnenrolled})
+			self.leaveForStartOver()
 		} else {
 			self.wake()
 		}
 		return
 	}
-	if err := self.instance.finishRetainedStartOver(*networkId); err != nil {
+	if err := self.instance.settleStartOver(*networkId); err != nil {
 		if errors.Is(err, ErrSidecarStoreLocked) {
 			self.stopGeneration()
-			self.enterLocked()
+			self.enterLockedWithInstance()
 		} else {
 			self.lockFailedKeychain(err)
 		}
 		return
 	}
+	self.dropAdmittedStartOver(*networkId)
 	runGeneration := true
 	if foreground != nil {
 		running := self.runningGeneration()
@@ -137,7 +137,7 @@ func (self *Sidecar) reconcileOpen() {
 	case errors.Is(err, ErrSidecarStoreLocked):
 		// the instance locked under us, which wakes the loop again
 		self.stopGeneration()
-		self.enterLocked()
+		self.enterLockedWithInstance()
 		return
 	default:
 		self.lockFailedKeychain(err)
@@ -169,8 +169,8 @@ func (self *Sidecar) reconcileOpen() {
 	identity := record.identity
 	if identity.Generation <= endedGeneration {
 		// refused: only a re-enrollment, which binds the next generation, goes on (D-CORE-8)
-		if self.lifecycleState() == SidecarStateLocked {
-			self.leaveForUnenrolled("")
+		if state := self.lifecycleState(); state == SidecarStateLocked || state == SidecarStateUnenrolled {
+			self.leaveForUnenrolled(self.expiredReason(identity.Generation))
 		}
 		self.stopGeneration()
 		return
@@ -213,6 +213,7 @@ func (self *Sidecar) reconcileOpen() {
 		// the logout wakes the loop as it ends
 		return
 	}
+	self.noteNetworkName(networkRecord, byJwt)
 	if !runGeneration || (foreground != nil && !foreground.allowsItem()) {
 		if self.runningGeneration() == nil {
 			self.publishPausedEnrollment(identity.Generation)
@@ -247,7 +248,12 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	if self.lifecycleState() == SidecarStateLocked {
-		self.leaveForUnenrolled("")
+		if self.isResuming() {
+			// back from the idle time's lock: nobody sees it unenrolled on the way
+			self.publishPausedEnrollment(identity.Generation)
+		} else {
+			self.leaveForUnenrolled("")
+		}
 	}
 	self.startGeneration(&sidecarGenerationArgs{
 		identity:            identity.clone(),
@@ -278,7 +284,7 @@ func (self *Sidecar) connectIdentityFailed(err error, observedRecord *SidecarNet
 	switch {
 	case errors.Is(err, ErrSidecarStoreLocked):
 		self.stopGeneration()
-		self.enterLocked()
+		self.enterLockedWithInstance()
 	case errors.Is(err, ErrSidecarKeystoreLost):
 		self.stopGeneration()
 		self.leaveForLostNetwork(observedRecord)

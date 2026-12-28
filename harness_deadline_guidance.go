@@ -122,7 +122,7 @@ func (self *Harness) LaterItems(agentId, runId Id) ([]string, error) {
 }
 
 // A linter by its usual names.
-var harnessLint = regexp.MustCompile(`(?i)\b\w*lint\w*\b`)
+var harnessLint = &lazyRegexp{expression: `(?i)\b\w*lint\w*\b`}
 
 // Whether bash ran the command to a zero exit. A job's receipt and a timeout have none.
 func harnessCommandPassed(result *HarnessPiMessage) bool {

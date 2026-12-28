@@ -29,12 +29,14 @@ type ProgramTemplateRequest struct {
 	ReviewerModel string `json:"reviewer_model,omitempty"`
 	ReviewerQuote string `json:"reviewer_quote,omitempty"`
 	DraftModel    string `json:"draft_model,omitempty"`
-	EntryId       *Id    `json:"entry_id,omitempty"`
-	Network       string `json:"network,omitempty"`
-	Template      string `json:"template"`
-	Repository    string `json:"repository,omitempty"`
-	Trigger       string `json:"trigger,omitempty"`
-	Zone          string `json:"zone,omitempty"`
+	// Has the eval suite write a first skill for this library, with the model that drafts. An update keeps the one it has.
+	Library    string `json:"library,omitempty"`
+	EntryId    *Id    `json:"entry_id,omitempty"`
+	Network    string `json:"network,omitempty"`
+	Template   string `json:"template"`
+	Repository string `json:"repository,omitempty"`
+	Trigger    string `json:"trigger,omitempty"`
+	Zone       string `json:"zone,omitempty"`
 	// Whom the CI gate's CODEOWNERS lines name, such as @acme/build. Empty adds none, or keeps an update's.
 	CodeOwner     string `json:"code_owner,omitempty"`
 	Update        bool   `json:"update,omitempty"`
@@ -55,6 +57,9 @@ type ProgramTemplateRepository struct {
 	// Resolves a verified private picker offer for these exact tasks and
 	// this worker, including the maximum cost of all drafting arms.
 	DraftQuote func(model string) (ProgramTemplateDraftQuote, error)
+	// Resolves what the enclave's reader found of a library, at this
+	// commit. Nil where nobody can look for it.
+	TeachOffer func(library, model string) (ProgramTemplateTeachOffer, error)
 	// Looks up the verified release's platform-specific artifact. Never reads the repository.
 	ReleaseTool        func(tool, version string) (ProgramSha256, bool)
 	Base               string
@@ -107,6 +112,7 @@ type ProgramTemplatePreview struct {
 	PriorAction     string                             `json:"prior_action,omitempty"`
 	Reviewers       map[string]ProgramStandingReviewer `json:"reviewers,omitempty"`
 	Drafts          *ProgramTemplateDraftQuote         `json:"drafts,omitempty"`
+	Teach           *ProgramTemplateTeachPreview       `json:"teach,omitempty"`
 	PreviousEntryId *Id                                `json:"previous_entry_id,omitempty"`
 	Template        string                             `json:"template"`
 	Name            string                             `json:"name"`
@@ -794,14 +800,31 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 			locks[name] = text
 		}
 	}
-	quote, err := self.quoteDrafts(snapshot, template.Id, request.DraftModel)
+	draftModel, library := request.DraftModel, request.Library
+	if previous != nil && previous.Program.Template.Selection.Library != "" {
+		// it goes on teaching the same library, with the same model where none is named
+		prior := previous.Program.Template.Selection
+		if library != "" && library != prior.Library {
+			return nil, ErrProgramInvalid
+		}
+		draftModel, library = cmp.Or(draftModel, prior.DraftModel), prior.Library
+	}
+	if !templateLibraryChoiceFits(template.Id, library, draftModel) {
+		return nil, ErrProgramInvalid
+	}
+	quote, err := self.quoteDrafts(snapshot, template.Id, draftModel, library)
 	if err != nil {
 		return nil, err
 	}
 	if err := preview.includeDrafts(quote, ceilings.RunNanoUsd); err != nil {
 		return nil, err
 	}
-	preview.CanInstall = preview.RunnerId != (Id{}) && preview.Runner != "" && preview.Model != "" && len(preview.Checks) > 0 && len(preview.MissingPins) == 0 && !preview.Proposal
+	preview.Teach, err = self.previewTeach(snapshot, library, draftModel, preview.RunNanoUsd)
+	if err != nil {
+		return nil, err
+	}
+	// a program that is there goes on: where the repository has the skill by now, it measures that one
+	preview.CanInstall = (previous != nil || preview.Teach == nil || preview.Teach.Reason == "") && preview.RunnerId != (Id{}) && preview.Runner != "" && preview.Model != "" && len(preview.Checks) > 0 && len(preview.MissingPins) == 0 && !preview.Proposal
 	preview.baseLocks = locks
 	return preview, nil
 }

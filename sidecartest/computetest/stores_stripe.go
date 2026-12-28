@@ -283,6 +283,7 @@ func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Cloc
 	mux := http.NewServeMux()
 	routes := map[string]func(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any){
 		"POST /v1/subscriptions":                       self.servePaygoOnly,
+		"GET /v1/subscriptions":                        self.servePaygoOnly,
 		"POST /v1/billing/meter_events":                self.servePaygoOnly,
 		"GET /v1/setup_intents/{id}":                   self.servePaygoOnly,
 		"GET /v1/prices/{id}":                          self.servePaygoOnly,
@@ -467,6 +468,9 @@ func (self *FakeStripe) wrap(pattern string, serve func(writer http.ResponseWrit
 			}
 		}
 		status, answer := self.servePaygo(request, form)
+		if status == http.StatusOK && pattern == "POST /v1/subscriptions" {
+			self.paygoSubscribed()
+		}
 		if status == 0 {
 			status, answer = serve(writer, request, form)
 		}

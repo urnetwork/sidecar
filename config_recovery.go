@@ -8,6 +8,7 @@
 //	in the AdminSet                       an AuthorityProposal plus k-1 cosigns, the key counting as one of k,
 //	                                        activating at an ApiTick 72 h after the entry of its newest recovery-key
 //	                                        signature (PROPOSAL_KIND_AUTHORITY, windowed)
+//	an Owner's own, team_roles on         the same proposal and window, with no cosign (config_recovery_owner.go)
 //
 // A member whose binding a compromise cascade voided has no binding (QD-1034): nothing earlier is restored, so no key
 // of M's signs until one of M's devices outside the cascade binds a fresh code (a RecoveryBind, `ur keychain
@@ -69,6 +70,12 @@ func (self *ConfigLogSettings) recovery() *ConfigRecoverySettings {
 	return self.Recovery
 }
 
+// Whether the recovery key's signature counts at this state: it is its member's in effect, and from team_roles on that
+// person isn't suspended, whose devices' signatures don't count then either (signingSidecar).
+func (self *ConfigState) recoveryKeySigns(signer ConfigSigner) bool {
+	return self.recoveryKeyCurrent(signer) && !(self.recordedFeatureOn(AuthFeatureTeamRoles) && aclRowsSuspends(self.aclRows, signer.MemberId))
+}
+
 // The Recovery values this log judges activations by. api's activation task waits out their window before it ticks
 // (server's config_log_tick.go).
 func (self *ConfigLog) RecoverySettings() *ConfigRecoverySettings {
@@ -90,6 +97,18 @@ func (self *ConfigLog) CheckTick(tick *bridge.ApiTick, timeMs int64) error {
 	if err != nil {
 		return err
 	}
+	for _, activation := range activations {
+		// readers take it in a network without the team_roles feature, so whoever appends doesn't
+		if state.lacksOwner(activation.statement) {
+			return fmt.Errorf("%w: an activation of %s", ErrConfigNeedsOwner, activation.statement.signedType)
+		}
+		// from the feature on such a key doesn't count (recoveryKeySigns)
+		if !state.recordedFeatureOn(AuthFeatureTeamRoles) && slices.ContainsFunc(activation.statement.signers, func(signer ConfigSigner) bool {
+			return signer.Kind == ConfigSignerRecovery && aclRowsSuspends(state.aclRows, signer.MemberId)
+		}) {
+			return fmt.Errorf("%w: an activation that a suspended person's recovery key signed", ErrConfigAuthority)
+		}
+	}
 	// the effect too: an activation's own effect can close a proposal the same tick activates after it, which
 	// refuses the whole tick at every reader
 	return configApplyTick(newConfigStateBuilder(state, n, [sha256.Size]byte{}, timeMs), tick, activations)
@@ -106,7 +125,8 @@ const (
 	// a RecoveryVeto
 	ConfigProposalVetoed
 	// a RecoveryRebind of its subject or of a member whose key signed it, an AdminSet change, its subject's removal,
-	// or a cascade that voided the binding of a key that signed it
+	// a cascade that voided the binding of a key that signed it, or an Owner's newer recovery that let its device in; and
+	// what ends a recovery code that waits (config_recovery_ask.go)
 	ConfigProposalVoided
 )
 
@@ -213,44 +233,58 @@ func configRecoveryBindingFields(body proto.Message) (memberBytes []byte, prevSh
 // A RecoveryBind or RecoveryRebind: a member of this state; a 32-byte key hash no other member ever bound; prev_sha256
 // the binding in effect, empty for a first binding and for the one that follows a cascade's void, which left none
 // (QD-1034); for a rebind a binding to replace and a reason; signed by the member's consented device (§8.5), with
-// authority for an AdminSet member.
+// authority for an AdminSet member and for one who holds a right by an own role. Of these, whoever is no Owner or Admin asks
+// for it first (config_recovery_ask.go).
 func configCheckRecoveryBinding(state *ConfigState, statement *configStatement) error {
-	memberBytes, prevSha256, keySha256, reason, rebind := configRecoveryBindingFields(statement.body)
-	memberId, err := IdFromBytes(memberBytes)
+	memberId, signer, err := state.checkBinding(statement)
 	if err != nil {
-		return fmt.Errorf("%w: a member_id of %d bytes", ErrConfigRule, len(memberBytes))
+		return err
 	}
-	member := state.members[memberId]
-	switch {
-	case member == nil:
-		return fmt.Errorf("%w: no such member", ErrConfigRule)
-	case len(keySha256) != sha256.Size:
-		return fmt.Errorf("%w: a key hash of %d bytes", ErrConfigRule, len(keySha256))
-	case !bytes.Equal(prevSha256, member.GetRecoveryKeySha256()):
-		return fmt.Errorf("%w: prev_sha256 is not the binding in effect", ErrConfigRule)
-	case rebind && len(member.GetRecoveryKeySha256()) == 0:
-		return fmt.Errorf("%w: a rebind with no binding to replace", ErrConfigRule)
-	case rebind && (reason < bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE || bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE < reason):
-		return fmt.Errorf("%w: a rebind's reason %d", ErrConfigRule, reason)
-	}
-	if boundTo, bound := state.recoveryKeyMember(keySha256); bound && boundTo != memberId {
-		return fmt.Errorf("%w: another member's recovery key", ErrConfigRule)
-	}
-	acl, err := state.Acl()
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrConfigRule, err)
-	}
-	signer, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
-		return signerMemberId == memberId && acl.ConsentedFor(signerId, memberId)
-	})
-	if !ok {
-		return fmt.Errorf("%w: a recovery binding needs its member's consented device", ErrConfigAuthority)
-	}
-	if configRoleInAdminSet(member.GetRole()) && !state.authorityAt(statement.signers, ConfigTargets{}, statement.timeMs) {
-		return fmt.Errorf("%w: an AdminSet member's recovery binding without authority", ErrConfigAuthority)
+	if state.memberProtected(memberId) && !state.authorityAt(statement.signers, ConfigTargets{}, statement.timeMs) {
+		return fmt.Errorf("%w: the recovery binding of an AdminSet member, or of one who holds rights, without authority", ErrConfigAuthority)
 	}
 	statement.rowSigner = signer
 	return nil
+}
+
+// A RecoveryBind or RecoveryRebind but the authority it takes: whose it is, and which of its signers is the member's
+// consented device.
+func (self *ConfigState) checkBinding(statement *configStatement) (Id, ConfigSigner, error) {
+	refused := func(reason error, format string, args ...any) (Id, ConfigSigner, error) {
+		return Id{}, ConfigSigner{}, fmt.Errorf("%w: "+format, append([]any{reason}, args...)...)
+	}
+	memberBytes, prevSha256, keySha256, reason, rebind := configRecoveryBindingFields(statement.body)
+	memberId, err := IdFromBytes(memberBytes)
+	if err != nil {
+		return refused(ErrConfigRule, "a member_id of %d bytes", len(memberBytes))
+	}
+	member := self.members[memberId]
+	switch {
+	case member == nil:
+		return refused(ErrConfigRule, "no such member")
+	case len(keySha256) != sha256.Size:
+		return refused(ErrConfigRule, "a key hash of %d bytes", len(keySha256))
+	case !bytes.Equal(prevSha256, member.GetRecoveryKeySha256()):
+		return refused(ErrConfigRule, "prev_sha256 is not the binding in effect")
+	case rebind && len(member.GetRecoveryKeySha256()) == 0:
+		return refused(ErrConfigRule, "a rebind with no binding to replace")
+	case rebind && (reason < bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE || bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE < reason):
+		return refused(ErrConfigRule, "a rebind's reason %d", reason)
+	}
+	if boundTo, bound := self.recoveryKeyMember(keySha256); bound && boundTo != memberId {
+		return refused(ErrConfigRule, "another member's recovery key")
+	}
+	acl, err := self.aclOf(statement.signers)
+	if err != nil {
+		return refused(ErrConfigRule, "%w", err)
+	}
+	signer, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
+		return signerMemberId == memberId && acl.ConsentedFor(signerId, memberId)
+	})
+	if !ok {
+		return refused(ErrConfigAuthority, "a recovery binding needs its member's consented device")
+	}
+	return memberId, signer, nil
 }
 
 // A RecoveryBind or RecoveryRebind's effect: the binding, newest first, with its signer and position, in effect from
@@ -271,6 +305,9 @@ func configApplyRecoveryBinding(next *configStateBuilder, statement *configState
 		signer = statement.signers[0]
 	}
 	binding := &bridge.RecoveryBindingRow{KeySha256: bytes.Clone(keySha256), Signer: signer.RowsSigner(), At: statement.n, Reason: reason}
+	if next.state.recordedFeatureOn(AuthFeatureTeamRoles) {
+		binding.TimeMs = statement.timeMs
+	}
 	// Keep the encrypted statement that actually took effect, including a completed proposal. Its hash alone
 	// does not authenticate the X-Wing public key held inside the sealed body.
 	next.state.recoveryBodies = configCloneMap(next.state.recoveryBodies)
@@ -331,7 +368,7 @@ func (self *ConfigState) recoveryProposalKind(signer ConfigSigner, proposed *con
 	if member == nil {
 		return 0, fmt.Errorf("%w: no such member", ErrConfigSigner)
 	}
-	if configRoleInAdminSet(member.GetRole()) {
+	if self.memberProtected(signer.MemberId) {
 		return bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY, nil
 	}
 	admit, ok := proposed.body.(*protocol.SidecarAdmit)
@@ -345,7 +382,7 @@ func (self *ConfigState) recoveryProposalKind(signer ConfigSigner, proposed *con
 	if admission.tagged || admission.ephemeral || admission.memberId != signer.MemberId {
 		return 0, fmt.Errorf("%w: a recovery key proposes only its member's untagged device", ErrConfigAuthority)
 	}
-	if !self.SelfAdmit() {
+	if self.selfAdmitOff() {
 		return bridge.ProposalKind_PROPOSAL_KIND_RECOVERY_SCOPED, nil
 	}
 	return 0, fmt.Errorf("%w: with self_admit on the key admits by a plain SidecarAdmit", ErrConfigRule)
@@ -354,8 +391,8 @@ func (self *ConfigState) recoveryProposalKind(signer ConfigSigner, proposed *con
 // §7.9's Recovery row for a SidecarAdmit a recovery key signs or helps sign: the admission names the key's member and an
 // untagged member device. Outside the AdminSet, a plain one takes effect while self_admit is on; one completing a
 // recovery-scoped proposal needs an admission signer's device among its signers. In the AdminSet only an activation
-// admits, with k counted, the key one of them; an activation of any other member's admission is refused, since no
-// window holds one (QD-1034).
+// admits, with k counted, the key one of them, or with an Owner's own key alone (recoversAlone, which the activation
+// asked); an activation of any other member's admission is refused, since no window holds one (QD-1034).
 func (self *ConfigState) checkRecoveryAdmission(statement *configStatement, admission *configAdmission) (ConfigSigner, error) {
 	var recovery ConfigSigner
 	for _, signer := range statement.signers {
@@ -371,11 +408,11 @@ func (self *ConfigState) checkRecoveryAdmission(statement *configStatement, admi
 	if member == nil {
 		return ConfigSigner{}, fmt.Errorf("%w: no such member", ErrConfigRule)
 	}
-	if configRoleInAdminSet(member.GetRole()) {
+	if self.memberProtected(recovery.MemberId) {
 		if !statement.activated {
 			return ConfigSigner{}, fmt.Errorf("%w: an AdminSet member's recovery admission waits on Recovery's window", ErrConfigAuthority)
 		}
-		if !self.authorityAt(statement.signers, admission.targets(), statement.timeMs) {
+		if !statement.alone && !self.authorityAt(statement.signers, admission.targets(), statement.timeMs) {
 			return ConfigSigner{}, fmt.Errorf("%w: an AdminSet member's recovery admission without authority", ErrConfigAuthority)
 		}
 		return recovery, nil
@@ -390,7 +427,7 @@ func (self *ConfigState) checkRecoveryAdmission(statement *configStatement, admi
 		return recovery, nil
 	}
 	signer, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return signerId != admission.sidecarId && configRoleAdmits(role)
+		return signerId != admission.sidecarId && self.Rights(memberId).Has(MemberRightDevices)
 	})
 	if !ok {
 		return ConfigSigner{}, fmt.Errorf("%w: a recovery-scoped admission needs an admission signer's cosign", ErrConfigAuthority)
@@ -466,9 +503,10 @@ func (self *ConfigState) PendingProposals() []*bridge.ProposalRow {
 
 // An ApiTick's activation of a proposal (§7.9's activation row) at the tick's state: open and unexpired at the tick's
 // time, held by Recovery's window, the tick at least 72 h after its newest recovery-key signature, its row's kind
-// authority with k counted, the only kind a window activates (a recovery-scoped admission completes at its cosign, and
-// the reserved restored kinds, 3 and 4, are refused: QD-1034); and its statement's rule holding at the tick. No setting
-// is read here. recovery is the log's Recovery values. Returns the statement as it takes effect there.
+// authority with k counted, or an Owner's own key alone, the only kind a window activates (a recovery-scoped admission
+// completes at its cosign, and the reserved restored kinds, 3 and 4, are refused: QD-1034); and its statement's rule
+// holding at the tick, by the threshold and the roles of then. No setting is read here. recovery is the log's Recovery
+// values. Returns the statement as it takes effect there.
 func (self *ConfigState) checkActivation(proposalId []byte, n uint64, timeMs int64, recovery *ConfigRecoverySettings) (*configStatement, error) {
 	if len(proposalId) != sha256.Size {
 		return nil, fmt.Errorf("%w: an activated id of %d bytes", ErrConfigRule, len(proposalId))
@@ -487,7 +525,8 @@ func (self *ConfigState) checkActivation(proposalId []byte, n uint64, timeMs int
 	targets, _ := configStatementTargets(self, &statement)
 	switch bridge.ProposalKind(proposal.row.GetKind()) {
 	case bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY:
-		if !self.authorityAt(statement.signers, targets, timeMs) {
+		statement.alone = self.recoversAlone(proposal)
+		if !statement.alone && !self.recoverySigned(proposal, statement.signers, targets, timeMs) {
 			return nil, fmt.Errorf("%w: an activation short of k", ErrConfigAuthority)
 		}
 	default:

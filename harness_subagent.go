@@ -169,6 +169,13 @@ func (self *Harness) StartSubagent(ctx context.Context, start *HarnessSubagentSt
 		return nil, ErrHarnessSubagentInvalid
 	}
 	asker := start.Asker.clone()
+	runs := []Id{}
+	if asker.RunId != nil {
+		runs = append(runs, *asker.RunId)
+	}
+	if err := self.outsideRefusal(runs...); err != nil {
+		return nil, err
+	}
 	// the Harness's own profile: local on a device, enclave in the MCP enclave's Harness
 	spec := &HarnessAgentSpec{Model: start.Model, Asker: asker, BillingAgentId: asker.AgentId}
 	agent, err := self.startAgent(ctx, spec, &harnessAgentStart{marks: self.askerMarks(asker.RunId)})

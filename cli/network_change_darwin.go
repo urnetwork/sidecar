@@ -5,7 +5,7 @@
 // other service's own, come after it, and are all that is left of the host's while a VPN's default route is the unscoped
 // one.
 
-package main
+package cli
 
 import (
 	"golang.org/x/sys/unix"

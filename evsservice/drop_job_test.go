@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -231,9 +232,8 @@ type fakeDropFormat2 struct {
 	mode sidecar.Format2Mode
 }
 
-func (self *fakeDropFormat2) Admits(networkId sidecar.Id) bool { return true }
-func (self *fakeDropFormat2) PurgeMode() sidecar.Format2Mode   { return sidecar.Format2Observe }
-func (self *fakeDropFormat2) DropMode() sidecar.Format2Mode    { return self.mode }
+func (self *fakeDropFormat2) PurgeMode() sidecar.Format2Mode { return sidecar.Format2Observe }
+func (self *fakeDropFormat2) DropMode() sidecar.Format2Mode  { return self.mode }
 
 // The horizon a test sets, each read an event.
 type fakeDropHorizon struct {
@@ -442,6 +442,83 @@ func TestDropJobWaitsForTheStartDelay(t *testing.T) {
 	fixture.hddKnown()
 	if result := fixture.run(); !result.Ended || fixture.entry("drop-1").State != DropStateDone {
 		t.Fatalf("the run at the start: %+v", result)
+	}
+}
+
+// A DROP that a re-seed brought, whose cancel may still come with its ref's history, starts no sooner than DropStartDelay
+// after it came and not while re-seeding is on; one that no cancel can follow starts beside it.
+func TestDropJobWaitsForTheRestOfAHistory(t *testing.T) {
+	fixture := newDropJobFixture(t)
+	world := fixture.world
+	reseeding := func(on bool) {
+		t.Helper()
+		if err := world.host.Gates.Set(fmt.Sprintf("sidecar:\n  reseed: %t\n", on)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reseeding(true)
+	seen := world.clock.Now()
+	over := seen.Add(-30 * 24 * time.Hour)
+	if err := fixture.job.Table().Append(world.paidCtx, &DropCommit{
+		ClusterId: "meta-1", RepoId: world.repoId, RefId: world.refId, PushId: testId("push-back"), Version: world.head.Version(),
+		Place:         &protocol.EvsPlace{Minute: BatchMinute(seen), Instance: 1, Seq: 1, Length: 100},
+		Body:          &protocol.EvsDropHistory{DropId: testId("back").Bytes(), Action: 1, NotBeforeMs: over.UnixMilli()},
+		CancelMayCome: true,
+	}, seen.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if result := fixture.run(); result.Waiting != DropWaitStart || !result.Next.Equal(seen.Add(25*time.Minute)) {
+		t.Fatalf("a run as the DROP came back: %+v", result)
+	}
+	fixture.ripen()
+	if result := fixture.run(); result.Waiting != DropWaitReseed || !result.Next.Equal(world.clock.Now().Add(fixture.job.Settings().HorizonRetryInterval)) {
+		t.Fatalf("a run with re-seeding on: %+v", result)
+	}
+	if entry := fixture.entry("back"); entry.State != DropStatePending || !entry.CancelMayCome || len(fixture.events.list()) != 0 {
+		t.Fatalf("a drop started before its ref's history was back: %+v", entry)
+	}
+
+	fixture.appendDrop("at-once", over)
+	fixture.ripen()
+	if result := fixture.run(); !result.Ended || fixture.entry("at-once").State != DropStateDone || fixture.entry("back").State != DropStatePending {
+		t.Fatalf("a run over a DROP that no cancel can follow: %+v", result)
+	}
+	reseeding(false)
+	fixture.hddKnown()
+	if result := fixture.run(); !result.Ended || fixture.entry("back").State != DropStateDone {
+		t.Fatalf("a run once re-seeding is off: %+v", result)
+	}
+}
+
+// In a person's own store, which may be a copy with the lost holder's table, a drop with a window waits for the end of
+// re-seeding though its entry says nothing of a cancel, and one with none does not. In the hosted store neither does.
+func TestDropJobOfAnOwnStoreWaitsForTheRestOfAHistory(t *testing.T) {
+	for _, ownStore := range []bool{false, true} {
+		fixture := newDropJobFixture(t)
+		world := fixture.world
+		fixture.job.deps.OwnStore = ownStore
+		if err := world.host.Gates.Set("sidecar:\n  reseed: true\n"); err != nil {
+			t.Fatal(err)
+		}
+		fixture.appendDrop("with-window", world.clock.Now().Add(7*24*time.Hour))
+		fixture.appendDrop("at-once", world.clock.Now())
+		world.clock.Advance(8 * 24 * time.Hour)
+		fixture.ripen()
+		result := fixture.run()
+		want := DropStateDone
+		if ownStore {
+			want = DropStatePending
+		}
+		if !result.Ended || fixture.entry("at-once").State != DropStateDone || fixture.entry("with-window").State != want {
+			t.Fatalf("own store %t: %+v, %+v", ownStore, result, fixture.entry("with-window"))
+		}
+		if err := world.host.Gates.Set("sidecar:\n  reseed: false\n"); err != nil {
+			t.Fatal(err)
+		}
+		fixture.ripen()
+		if fixture.run(); fixture.entry("with-window").State != DropStateDone {
+			t.Fatalf("own store %t, re-seeding off: %+v", ownStore, fixture.entry("with-window"))
+		}
 	}
 }
 

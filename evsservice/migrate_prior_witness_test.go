@@ -30,23 +30,30 @@ func TestMigratePriorWitnessKeepsTheSignedPrefixAndVerifiesItsTail(t *testing.T)
 	prior := world.migrationId
 	cut := sidecar.EvsChainNext(start, sidecar.Id(statement.Push.GetPushId()), statement.Sha256)
 	pin := world.check.auth.Pin()
-	sign := func(at *bridge.AuthPin) []byte {
+	refs := sidecar.NewEvsMovedRefs(repoId)
+	refs.Add(refId, 1, cut)
+	proof, _ := refs.Proof(refId)
+	sign := func(at *bridge.AuthPin, proof *protocol.EvsMerkleProof) []byte {
 		t.Helper()
 		signed, err := sidecar.SignEvsMoved(sidecar.EvsMovedSign(checkTestSign(world.check.otherKey, world.adminId)), &sidecar.EvsMovedArgs{
 			RepoId: repoId, RefId: refId, Version: 1, Chain: cut,
-			MigrationId: prior, SourceGenesisSha256: world.genesis[:], Auth: at,
+			MigrationId: prior, SourceGenesisSha256: world.genesis[:], Auth: at, RefsProof: proof,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return signed
 	}
-	original := sign(pin)
+	original, unproven := sign(pin, proof), sign(pin, nil)
 	otherLog := proto.Clone(pin).(*bridge.AuthPin)
 	otherLog.Chain[0] ^= 1
-	offLine := sign(otherLog)
+	offLine := sign(otherLog, proof)
 
-	// A newer verified admin drives this whole move. The first merge's original signer is no longer an admin.
+	// A newer verified admin drives this whole move. The first merge's original signer is no longer an admin, so the first
+	// merge's entry says what it brought (decision 1439).
+	brought := world.brought()
+	brought.RefsSha256 = refs.Digest()
+	world.entry.Repos = []sidecar.ConfigHostedMergeRepo{brought}
 	world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId}, world.check.signerId)
 	world.auth.grant(world.check.signerId, repoId, sidecar.AclEvsAdmin)
 	world.token = world.pushFixture.token(world.check.signerId, "admin")
@@ -66,6 +73,7 @@ func TestMigratePriorWitnessKeepsTheSignedPrefixAndVerifiesItsTail(t *testing.T)
 	world.wholeArriving()
 	world.bindWhole(path, 1)
 	requireRefusal(t, world.call(world.token, http.MethodPost, stage, witness(offLine)), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	requireRefusal(t, world.call(world.token, http.MethodPost, stage, witness(unproven)), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 	requireRefusal(t, world.call(world.token, http.MethodPost, path+"&prior_version=1", first), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
 	world.requireCommitted(world.call(world.token, http.MethodPost, stage, witness(original)), 1)
 	requireRefusal(t, world.activateWhole(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)

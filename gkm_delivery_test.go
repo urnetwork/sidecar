@@ -706,10 +706,8 @@ type gkmWrapPathVector struct {
 	Recipient          hexBytes    `json:"recipient,omitempty"`
 	RecipientKeySha256 hexBytes    `json:"recipient_key_sha256,omitempty"`
 	BindingKeySha256   hexBytes    `json:"binding_key_sha256,omitempty"`
-	// A Welcome pointer's recipient and epoch, and the owner marker's flag (DESIGN-DETAILS 6.2.2).
-	SidecarId hexBytes `json:"sidecar_id,omitempty"`
-	Epoch     uint64   `json:"epoch,omitempty"`
-	Owner     bool     `json:"owner,omitempty"`
+	// The owner marker's flag (DESIGN-DETAILS 6.2.2).
+	Owner bool `json:"owner,omitempty"`
 	// A forwarding Delegation's reader key object's network and Delegation (QD-763).
 	NetworkId    hexBytes `json:"network_id,omitempty"`
 	DelegationId hexBytes `json:"delegation_id,omitempty"`
@@ -723,8 +721,6 @@ func (self *gkmWrapPathVector) build() (string, error) {
 		return GkmDelegationKeyPath(Id(self.NetworkId), self.DelegationId)
 	case self.Owner:
 		return GkmGroupOwnerPath(Id(self.GroupId)), nil
-	case self.SidecarId != nil:
-		return GkmWelcomePointerPath(Id(self.SidecarId), Id(self.GroupId), self.Epoch), nil
 	case self.Type != 0:
 		return GkmWrapPath(Id(self.GroupId), self.Generation, self.Commitment, self.Type, self.Recipient, self.RecipientKeySha256)
 	case self.BindingKeySha256 != nil:
@@ -752,8 +748,6 @@ func gkmVectorPaths() []gkmWrapPathVector {
 			Name: "recovery wrap", GroupId: groupId, MemberId: gkmTestId("member").Bytes(), Generation: 3, Commitment: commitment,
 			BindingKeySha256: gkmTestBytes("binding", 32),
 		},
-		{Name: "welcome pointer", GroupId: groupId, SidecarId: gkmTestId("reader sidecar").Bytes(), Epoch: 7},
-		{Name: "welcome pointer max", GroupId: groupId, SidecarId: gkmTestId("reader sidecar").Bytes(), Epoch: ^uint64(0)},
 		{Name: "group owner", GroupId: groupId, Owner: true},
 		// a key no group names: its network's and its Delegation's ids alone
 		{Name: "delegation key", NetworkId: gkmTestId("network").Bytes(), DelegationId: gkmTestBytes("delegation id", 32)},

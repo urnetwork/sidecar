@@ -71,7 +71,8 @@ func TestLimitSentencesAreWhole(t *testing.T) {
 	}
 }
 
-// DNS, evs, api and the config log each refuse in the table's words, with the status and code they had.
+// DNS, evs and the config log each refuse in the table's words, with the status and code they had. api's refusal is the
+// sentence that ur prints as it is (QuotaRefusalTextOf).
 func TestEveryDoorNamesTheLimitInTheSameWords(t *testing.T) {
 	refusal := &QuotaRefusal{LimitKey: "dns_entries", Limit: 5, Used: 5, Upgrade: true}
 	sentence := LimitSentence(refusal)
@@ -82,7 +83,7 @@ func TestEveryDoorNamesTheLimitInTheSameWords(t *testing.T) {
 		{err: NewDnsQuotaError(refusal), want: "402 " + DnsApiCodeQuota + ": " + sentence},
 		{err: ParseDnsApiError(http.StatusPaymentRequired, []byte(`{"limit_key":"dns_entries","limit":5,"used":5,"upgrade":true}`), time.Duration(0)),
 			want: "402 " + DnsApiCodeQuota + ": " + sentence},
-		{err: &SidecarApiError{Route: "GET /x", Status: 402, QuotaRefusal: refusal}, want: "sidecar api GET /x refused: 402: " + sentence},
+		{err: &SidecarApiError{Route: "GET /x", Status: 402, QuotaRefusal: refusal}, want: "DNS entries: 5 of 5. Remove one you don’t need, or change to a bigger plan."},
 		{err: &SidecarApiError{Route: "GET /x", Status: 403, Code: "scope"}, want: "sidecar api GET /x refused: 403 scope"},
 		{err: &EvsError{Status: 403, Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT,
 			Quota: &protocol.EvsQuotaRefusal{LimitKey: "storage", Upgrade: true}},

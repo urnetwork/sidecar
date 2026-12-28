@@ -13,26 +13,28 @@ No file here is Google's. `attest_gce_test.go` and `attest_gce_vtpm_test.go` bui
 - **The TDX quote and SEV-SNP report.** The TDX and SEV-SNP test worlds of `attest_tdx_test.go` and
   `attest_snp_test.go`.
 
-## The plan's readings, unverified against a live endorsement
+## The field numbers, from Google's file
 
-The field numbers below are the plan's reading of gce-tcb-verifier's `endorsement.proto`. They are constants in
-`attest_gce.go`. No live endorsement has been fetched or checked, because agents fetch nothing from outside
-(QD-025). A format that differs fails closed. Fields not listed are skipped whole.
+The numbers below are those of `proto/endorsement.proto` in https://github.com/google/gce-tcb-verifier, read on
+2026-12-26 at its commit d0864f6603502d33983436707757e11c4d98b412 (2024-10-16). `attest_gce.go` has them as constants,
+and `attest_gce_test.go` has its own copy, which it writes its endorsements with. Until that day the reader had `cert`
+and `digest` the wrong way round, and the tests took their numbers from the reader, so they passed. No live endorsement
+has been fetched or checked. A format that differs fails closed. Fields not listed are skipped whole.
 
 | Message | Field | Number | Read as |
 |---|---|---|---|
 | `VMLaunchEndorsement` | `serialized_uefi_golden` | 1 | bytes, once |
 | | `signature` | 2 | bytes, once |
 | `VMGoldenMeasurement` | `timestamp` | 1 | `google.protobuf.Timestamp`, seconds at 1 |
-| | `digest` | 4 | the firmware's SHA-384, once |
-| | `cert` | 5 | the signer's certificate, DER, once |
-| | `ca_bundle` | 6 | concatenated DER certificates, once |
+| | `cert` | 4 | the signer's certificate, DER, once |
+| | `digest` | 5 | the firmware's SHA-384, once |
+| | `ca_bundle` | 6 | PEM certificates one after the other, the root first, as Google's file says; the same in DER is read too. Once |
 | | `sev_snp` | 7 | `VMSevSnp`, once |
 | | `tdx` | 8 | `VMTdx`, once |
 | `VMSevSnp` | `measurements` | 2 | `map<uint32, bytes>`: vCPU count to a 48-byte launch measurement |
 | `VMTdx` | `measurements` | 2 | repeated `Measurement`: `ram_gib` 1, `mrtd` 3 (48 bytes) |
 
-Other readings:
+The plan's other readings, unverified against a live endorsement:
 
 - **Endorsement location.** Endorsements are published in Google's `gce_tcb_integrity` Cloud Storage bucket, as
   `ovmf_x64_csm/{tdx,sevsnp}/<measurement hex>.binarypb`. The bucket's address is the default of the

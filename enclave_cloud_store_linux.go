@@ -16,20 +16,20 @@ import (
 // Boot installs the closed firewall before either block probe runs.
 func NewEnclaveCloudVolumes(cloud string, log Logger) (*EnclaveScratchVolume, *EnclaveCloudStore, error) {
 	data := enclaveCloudDiskSettings()
-	scratch := DefaultEnclaveScratchSettings()
+	scratch, scratchErr := enclaveCloudScratchSettings(cloud)
 	mapping, err := data.devicePath(cloud)
-	if err != nil || !EnclaveCloudKnown(cloud) || enclaveScratchBuildRunner == nil || enclaveDataDiskBuildRunner == nil {
+	if err != nil || scratchErr != nil || !EnclaveCloudKnown(cloud) || enclaveScratchBuildRunner == nil || enclaveDataDiskBuildRunner == nil {
 		return nil, nil, ErrEnclaveBootRefused
 	}
-	devices := &enclaveCloudDevices{mapping: mapping, inspect: inspectEnclaveCloudDisk,
+	devices := &enclaveCloudDevices{mapping: mapping, scratchMapping: scratch.DevicePath, fresh: isEnclaveCloudDiskFresh, inspect: inspectEnclaveCloudDisk,
 		scratchRunner: enclaveScratchBuildRunner(scratch), dataRunner: enclaveDataDiskBuildRunner(data)}
 	return NewEnclaveScratchVolume(&EnclaveScratchVolumeArgs{Settings: scratch, Runner: devices, Log: log}), &EnclaveCloudStore{bind: devices.mount}, nil
 }
 
-// A provider's stable name may be a udev link, but the selected device
+// The disk is chosen by the provider's own name for it, but the selected device
 // must remain the same real block device throughout the mount.
 func (self *enclaveCloudDevices) mount(ctx context.Context, plan *EnclaveDataDiskPlan, cloud string, authorized func() bool) (func() (os.FileInfo, error), error) {
-	if os.Geteuid() != 0 || ctx.Err() != nil || plan.DevicePath != self.mapping || !self.current(ctx, false, true) || !authorized() {
+	if os.Geteuid() != 0 || ctx.Err() != nil || plan.DevicePath != self.mapping || self.bindData(ctx) != nil || !self.current(ctx, false, true) || !authorized() {
 		return nil, ErrEnclaveDataDiskFailed
 	}
 	parent := filepath.Dir(plan.StoreDirectory)
@@ -61,7 +61,7 @@ func (self *enclaveCloudDevices) mount(ctx context.Context, plan *EnclaveDataDis
 		var mounted unix.Stat_t
 		return unix.Lstat(plan.StoreDirectory, &mounted) == nil && mounted.Mode&unix.S_IFMT == unix.S_IFDIR && mounted.Dev == self.data.number
 	}}
-	volume := NewEnclaveDataDisk(&EnclaveDataDiskArgs{Settings: enclaveCloudDiskSettings(), Cloud: cloud, StoreDirectory: plan.StoreDirectory, Runner: runner})
+	volume := NewEnclaveDataDisk(&EnclaveDataDiskArgs{Settings: enclaveCloudDiskSettings(), Cloud: cloud, StoreDirectory: plan.StoreDirectory, Runner: runner, Kept: len(plan.Format) == 0})
 	if _, err := volume.Mount(ctx); err != nil {
 		return nil, err
 	}

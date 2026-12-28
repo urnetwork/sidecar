@@ -5,11 +5,16 @@
 //	apply  the newest projection's RepoDelete a repo/ lacks is applied as DELETE would apply it (decideDelete), from
 //	       its row's time and signer on any day (QD-743, QD-798), so a RepoDelete whose entry the gate's log no longer
 //	       keeps, or never held, still reaches deleted and its shred's start; and a projected RepoRestore of the
-//	       deletion repo/ shows, or of a later one, as restore would (decideRestore), each P0 lifecycle
-//	queue  each deleted repo's start, 7 d 10 min after its RepoDelete's entry, each shredding repo's shred, and the
-//	       frees of each moved repo that has objects or keys left, under the shred's once keys (shred.go). The hosted
-//	       evs has no queue of its own (it holds no Postgres), so there this walk is what frees a repo that moved home.
-//	       A moved repo's frees ask nothing of the projection, which a device's store has yet to load as it opens
+//	       deletion repo/ shows, or of a later one, as restore would (decideRestore), each P0 lifecycle. A hidden copy
+//	       whose repo is deleted before it opened is given up (decideTakeBackDeleted)
+//	queue  each deleted repo's start, 7 d 10 min after its RepoDelete's entry, and each shredding repo's shred, under
+//	       the shred's once keys (shred.go); and a moved repo's frees while the store still holds an object or a key of
+//	       it or they have not written their end, since a kill or a queue that did not answer between the move's
+//	       completion and its queueing leaves them unqueued, and the hosted evs has no queue of its own (it holds no
+//	       Postgres), so there this walk is what frees a repo that moved home. A moved repo's frees ask nothing of the
+//	       projection, which a device's store has yet to load as it opens
+//	held   the final pass of every removal of which held/ keeps something (held.go), which deletes that once no hold
+//	       covers the repo: evacuation's records come there with no pass queued
 //
 // The walk lists repo/ a page at a time and reads each object from the cluster. A repo/ that names no network is
 // held to plan-EVSB-repo-network: nothing is applied to it, though a shred it already shows is queued, which keeps
@@ -23,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -106,7 +112,70 @@ func RunReconcile(ctx context.Context, host *sidecar.ServiceHost, deps *EvsRecon
 			startAfter = infos[len(infos)-1].Key
 		}
 	}
-	return counts, nil
+	return counts, reconcileHeld(ctx, host, log, repos, blobs, counts)
+}
+
+// Queues the final pass for each folder under held/, but for a repo still being shredded, whose own passes come to it.
+func reconcileHeld(ctx context.Context, host *sidecar.ServiceHost, log sidecar.Logger, repos *RepoCache, blobs sidecar.BlobStore, counts *EvsReconcileCounts) error {
+	segmentCluster, err := blobs.SegmentCluster()
+	if err != nil {
+		return err
+	}
+	startAfter := ""
+	for {
+		// one key a folder: the next listing starts past every key of the last one's
+		infos, _, err := segmentCluster.List(ctx, heldKeyPrefix, startAfter, 1)
+		if err != nil || len(infos) == 0 {
+			return err
+		}
+		folder, repoId, removalId, ok := parseHeldFolder(infos[0].Key)
+		if !ok {
+			startAfter = infos[0].Key
+			continue
+		}
+		startAfter = strings.TrimSuffix(folder, "/") + "0"
+		if err := reconcileHeldFolder(ctx, host, repos, blobs, repoId, removalId, counts); err != nil {
+			counts.Failed += 1
+			log.Warningf("[evs] reconcile of repo %s: %v", sidecar.EvsKeyId(repoId), err)
+		}
+	}
+}
+
+// Queues one folder's final pass.
+func reconcileHeldFolder(ctx context.Context, host *sidecar.ServiceHost, repos *RepoCache, blobs sidecar.BlobStore, repoId sidecar.Id, removalId sidecar.Id, counts *EvsReconcileCounts) error {
+	firstCluster, err := blobs.FirstCluster()
+	if err != nil {
+		return err
+	}
+	place, err := sidecar.ReadEvsRepoPlace(ctx, firstCluster, repoId)
+	if err != nil {
+		return err
+	}
+	cluster, err := blobs.Cluster(place.ClusterId)
+	if err != nil {
+		return err
+	}
+	read, err := repos.ReadFresh(ctx, cluster, repoId)
+	if err != nil {
+		return err
+	}
+	if read.Object.GetState() == protocol.EvsRepoState_EVS_REPO_SHREDDING && evsRepoNamesDeletion(read.Object, removalId) ||
+		evsRepoMovedUnder(read.Object, removalId) && read.Object.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE {
+		return nil
+	}
+	if err := host.Tasks.Schedule(ctx, evsShredTaskRequest(repoId, removalId, true, host.ClockOrReal().Now())); err != nil {
+		return err
+	}
+	counts.Queued += 1
+	return nil
+}
+
+// Whether the hidden copy of a deleted repo goes now. An ordinary or a whole move's does at once: until it opens, the repo
+// is where it comes from. A merge's stays for as long as the deletion can be undone, since its store may have been given
+// over, never opens again, and the network has no other copy then.
+func evsDeletedCopyGoes(object *protocol.EvsRepoObject, deletion *EvsRepoDeletionFacts, now time.Time) bool {
+	return !sidecar.EvsRepoMergeArrival(object.GetState()) || deletion.Now ||
+		!deletion.Time.IsZero() && evsShredStartAfter <= now.Sub(deletion.Time)
 }
 
 // One repo: apply what the projection holds that repo/ lacks, then queue what its state leaves due.
@@ -117,7 +186,8 @@ func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions Evs
 	}
 	object := read.Object
 	// a statement of the projection changes no repo/ in another state
-	applies := object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE || object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED
+	applies := object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE || object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED ||
+		evsRepoHiddenCopy(object.GetState())
 	if deletions != nil && applies && len(object.GetNetworkId()) == 16 {
 		deletion, err := deletions.RepoDeletion(ctx, sidecar.Id(object.GetNetworkId()), repoId)
 		if err != nil {
@@ -133,6 +203,9 @@ func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions Evs
 			(object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE ||
 				object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED && (deletion.Now || evsRepoDeletedBefore(object, deletion))):
 			decide = decideDelete(deletion, host.ClockOrReal().Now())
+		case !deletion.Restored && evsRepoHiddenCopy(object.GetState()) && evsDeletedCopyGoes(object, deletion, host.ClockOrReal().Now()):
+			// deleted before its move got this far: nothing else would ever take the copy away
+			decide = decideTakeBackDeleted(host.ClockOrReal().Now())
 		}
 		if decide != nil {
 			written, err := transitionRepo(ctx, cluster, repos, repoId, settings.RepoTransitionRetryCount,
@@ -154,15 +227,14 @@ func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions Evs
 		if request, ok = evsMovedFreeRequest(repoId, object, host.ClockOrReal().Now()); !ok {
 			return nil
 		}
-		// the final pass takes the key forms (gkmservice.ShredGroup), so one left says that it has not run
-		forms, _, err := cluster.List(ctx, evsGkmFormPrefix(repoId), "", 1)
+		// a finished move's tombstone stays for good and queues nothing; one whose frees never wrote their end would
+		// keep the repo from coming back
+		left, err := EvsMovedRepoLeft(ctx, blobs, cluster, repoId)
 		if err != nil {
 			return err
 		}
-		if len(forms) == 0 {
-			if freed, err := movedRepoFreed(ctx, blobs, cluster, repoId); err != nil || freed {
-				return err
-			}
+		if !left && object.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE {
+			return nil
 		}
 	}
 	if err := host.Tasks.Schedule(ctx, request); err != nil {

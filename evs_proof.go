@@ -95,9 +95,8 @@ type EvsVerifiedPath struct {
 	// removal of it or of a prefix holding it (QD-979).
 	Absent bool
 	// For a path served absent: that removal, the walk's newest change of the path, when the walk holds one; nil for
-	// a walk that changes neither the path nor a prefix holding it in a way the reader can show. The prefix judge does
-	// not rule on it yet: QD-1042's reading (evs_prefix.go's effective takes it as v) waits with the prefix rules,
-	// which QD-1032 defers.
+	// a walk that changes neither the path nor a prefix holding it in a way the reader can show. The prefix judge
+	// takes it as the path's version (evs_prefix_removed.go; QD-1042).
 	WalkedRemoval *EvsWalkedRemoval
 	// A directory's folded table as of NamesThrough, and its deltas after it, each verified as a version is.
 	Names        *protocol.EvsNameTable
@@ -118,6 +117,9 @@ type EvsVerifiedPath struct {
 	// version is replaced is its reader's to learn from a fresh head read (evs_read_versionless.go). For a path's
 	// newest version, or a version that keeps its content, VerifyPath alarms and refuses instead.
 	Collected bool
+	// Format 2: evs answered that a re-seed brought the version back without its content (evs_read_lacking.go), its
+	// change verified as any version's; nil for every other version.
+	Lacking *EvsLackingState
 	// Format 2: evs served a version its reader ignores where it sits (evs_verify_format2.go's ignored rows), which
 	// alarmed. The path reads as Absent.
 	Ignored bool
@@ -185,14 +187,18 @@ func (self *EvsVerifier) VerifyPath(ctx context.Context, head *EvsVerifiedHead, 
 		return verified, nil, err
 	}
 	collected := reply.GetState() == protocol.EvsReadPathState_EVS_READ_PATH_COLLECTED && self.client.format2Reader() != nil
-	if (reply.GetState() != protocol.EvsReadPathState_EVS_READ_PATH_STATE_UNSPECIFIED && !collected) || len(reply.GetDropId()) != 0 ||
+	var lacking *EvsLackingState
+	if self.client.format2Reader() != nil {
+		lacking = evsLackingStateOf(reply)
+	}
+	if (reply.GetState() != protocol.EvsReadPathState_EVS_READ_PATH_STATE_UNSPECIFIED && !collected && lacking == nil) || len(reply.GetDropId()) != 0 ||
 		reply.GetNotBeforeMs() != 0 || reply.GetDropVersion() != 0 || len(reply.GetDropStatement()) != 0 || len(reply.GetDropBody()) != 0 {
 		// a drop's states are EVS2-M10-22's, and every state a format-1 reader's
 		return nil, nil, fmt.Errorf("%w: a format-2 read state", ErrEvsFormatUnsupported)
 	}
-	if collected && reply.GetVersion() == nil {
-		// collected speaks for a version's content: its signed entry version and statement come with it (§11.9)
-		return nil, nil, fmt.Errorf("%w: collected with no version", ErrEvsEntryRefused)
+	if (collected || lacking != nil) && reply.GetVersion() == nil {
+		// each speaks for a version's content: its signed entry version and statement come with it (§11.9)
+		return nil, nil, fmt.Errorf("%w: a state of a version's content with no version", ErrEvsEntryRefused)
 	}
 	current := evsCurrentEpoch(head.Head.GetPathEpoch())
 	if reply.GetStaleEpoch() {
@@ -217,7 +223,7 @@ func (self *EvsVerifier) VerifyPath(ctx context.Context, head *EvsVerifiedHead, 
 			return nil, nil, fmt.Errorf("%w: an entry served from an epoch not listed or not named", ErrEvsEntryRefused)
 		}
 	}
-	verified := &EvsVerifiedPath{TokenPath: tokenPath, EntryEpoch: reply.GetEntryEpoch(), Collected: collected}
+	verified := &EvsVerifiedPath{TokenPath: tokenPath, EntryEpoch: reply.GetEntryEpoch(), Collected: collected, Lacking: lacking}
 	switch {
 	case reply.GetBase() != nil:
 		if reply.GetVersion() != nil || reply.GetRemoval() != nil {
@@ -230,6 +236,10 @@ func (self *EvsVerifier) VerifyPath(ctx context.Context, head *EvsVerifiedHead, 
 			return nil, nil, fmt.Errorf("%w: a removal beside a version", ErrEvsEntryRefused)
 		}
 		if err := self.verifyRemoval(ctx, head, epochs, reply, verified); err != nil {
+			return nil, nil, err
+		}
+	case lacking != nil && lacking.Withheld:
+		if err := self.verifyWithheldVersion(ctx, head, epochs, reply, epochs.Version, verified); err != nil {
 			return nil, nil, err
 		}
 	case reply.GetVersion() != nil:

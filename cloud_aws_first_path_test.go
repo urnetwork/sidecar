@@ -61,7 +61,7 @@ func TestCloudAwsDaemonCreateThroughTheConsole(t *testing.T) {
 	if err := world.Call(t, sidecar.DaemonMethodCloudPlan, &sidecar.DaemonCloudPlanParams{CloudPlanArgs: planArgs}, false, plan); err != nil {
 		t.Fatal(err)
 	}
-	if plan.MachineType != "m6a.large" || plan.DataDiskGiB != 10 || plan.Price != nil {
+	if plan.MachineType != "m6a.large" || plan.DataDiskGiB != 10 || plan.Price == nil || plan.Price.TableDate == "" {
 		t.Fatalf("the plan: %+v", plan)
 	}
 
@@ -218,8 +218,8 @@ func TestCloudAwsDaemonCreateThroughTheConsole(t *testing.T) {
 		kept := &sidecar.CloudCredential{}
 		err = world.Call(t, sidecar.DaemonMethodCloudSignInEnd, endHere, false, kept)
 		if answer != returnLink {
-			if cloudAwsTestCode(err) != sidecar.CloudCodeSignIn || len(aws.Calls()) != before {
-				t.Fatal("another account reached AWS")
+			if cloudAwsTestCode(err) != sidecar.CloudCodeOtherAccount || len(aws.Calls()) != before {
+				t.Fatalf("another account: %v, %d calls to AWS", err, len(aws.Calls())-before)
 			}
 			continue
 		}
@@ -296,6 +296,7 @@ func newCloudAwsTestDevice(t *testing.T, aws *sidecartest.FakeAws, clock *cloudA
 	settings.Clouds[sidecar.CloudAws].EndpointUrls = aws.EndpointUrls()
 	settings.Aws.TemplateUrl = cloudAwsTestTemplateUrl
 	settings.Aws.AttributeConditioned = attributeConditioned
+	settings.Aws.ErasePollInterval = time.Millisecond
 	keyring, err := sidecar.NewCloudKeyring(&sidecar.CloudKeyringArgs{Secrets: secrets, Now: clock.Now, Settings: settings})
 	if err != nil {
 		t.Fatal(err)
@@ -508,6 +509,38 @@ func TestCloudAwsDeleteLeavesNoVmDiskOrAnchor(t *testing.T) {
 	}
 	if _, err := device.adapter.CreateStack(ctx, &sidecar.CloudCreateArgs{StackId: unknown}); sidecar.CloudErrorCode(err) != sidecar.CloudCodeSignIn {
 		t.Fatalf("the device made a stack itself: %v", err)
+	}
+}
+
+// What AWS says of a stack's instance: the one with the stack's tag, else the one a record names, which then has no
+// label and nothing to delete by. A device that didn't make the stack can't ask.
+func TestCloudAwsStackFacts(t *testing.T) {
+	ctx := t.Context()
+	clock := &cloudAwsTestClock{now: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)}
+	aws := sidecartest.NewFakeAws(clock.Now, cloudAwsTestTemplateUrl)
+	device := newCloudAwsTestDevice(t, aws, clock, true)
+	resources := device.createStack(t, aws, "ur-authkey-synthetic")
+	madeAt := clock.now
+	clock.now = clock.now.Add(time.Minute)
+	teller := device.adapter.(sidecar.CloudFactsAdapter)
+	facts, err := teller.StackFacts(ctx, resources.StackId, cloudAwsTestResources(resources, map[string]string{"instance": "i-0123456789abcdef0"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.Name != resources.Names["instance"] || facts.Account != resources.Account || facts.Region != "eu-west-1" || facts.Zone != "eu-west-1a" ||
+		facts.Label != "ur:stack="+resources.StackId.String() || facts.CreatedMillis != madeAt.UnixMilli() || facts.State != "running" || facts.DataDiskGiB == 0 {
+		t.Fatalf("%+v", facts)
+	}
+	aws.SetInstanceStackTag(resources.Names["instance"], "another")
+	if facts, err = teller.StackFacts(ctx, resources.StackId, resources); err != nil || facts == nil || facts.Name != resources.Names["instance"] || facts.Label != "" {
+		t.Fatalf("without the tag: %+v, %v", facts, err)
+	}
+	if facts, err = teller.StackFacts(ctx, resources.StackId, nil); err != nil || facts != nil {
+		t.Fatalf("without the tag or a name: %+v, %v", facts, err)
+	}
+	other := newCloudAwsTestDevice(t, aws, clock, true)
+	if _, err := other.adapter.(sidecar.CloudFactsAdapter).StackFacts(ctx, resources.StackId, resources); sidecar.CloudErrorCode(err) != sidecar.CloudCodeSignIn {
+		t.Fatalf("another device: %v", err)
 	}
 }
 

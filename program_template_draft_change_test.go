@@ -258,9 +258,10 @@ func TestProgramTemplateDraftOwnerPage(t *testing.T) {
 		},
 		Tagged: func() bool { return tagged },
 	}
+	settings := sidecar.DefaultProgramSettings()
 	show := func(want bool) {
 		t.Helper()
-		list, err := sidecar.NewProgramList(src, nil)
+		list, err := sidecar.NewProgramList(src, settings)
 		if err != nil {
 			t.Fatal(err)
 		}

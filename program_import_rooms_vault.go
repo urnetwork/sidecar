@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Where an import's bytes stay between its starts: in the person's own vault, sealed as all of it is, written by the
 // person's own device alone. An enclave of theirs reads its vault and writes nothing in it.
@@ -48,18 +48,14 @@ func (self *programImportMemberVault) repo(vaultId Id) (*EvsRepo, error) {
 	return client.Repo(vaultId), nil
 }
 
-// Writes a file of an import's, with no older version kept where the format lets that be said.
+// Writes a file of an import's, with no older version kept.
 func (self *programImportMemberVault) write(ctx context.Context, vaultId Id, path string, content io.Reader, size int64) error {
 	repo, err := self.repo(vaultId)
 	if err != nil {
 		return err
 	}
 	// with no versions kept, what a removal replaces is purged by evs, whichever device of the person's removes it
-	versioning := EvsVersioningKeepSetting
-	if repo.client.Format2Admitted() {
-		versioning = EvsVersioningOff
-	}
-	result, err := repo.Write(ctx, &EvsWriteArgs{Path: path, Content: content, Size: size, Versioning: versioning})
+	result, err := repo.Write(ctx, &EvsWriteArgs{Path: path, Content: content, Size: size, Versioning: EvsVersioningOff})
 	if err != nil {
 		return err
 	}

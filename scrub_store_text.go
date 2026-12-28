@@ -229,37 +229,39 @@ func (self *scrubStoreShape) field(mode scrubStoreMode, name string, first byte)
 	return scrubStoreModeNamed
 }
 
-// A piece of a line, and where each of its bytes stands there: at base plus its offset, or by a decoding's spans.
+// A piece of a line, and where each of its bytes stands there: at base plus its offset, or, for a piece of what decoded
+// holds from its byte at on, at base plus the place decoded gives.
 type scrubStoreText struct {
-	data   []byte
-	base   int
-	starts []int32
-	ends   []int32
+	data    []byte
+	base    int
+	decoded *scrubDecoded
+	at      int
 }
 
 // The line's bytes data[start:end] came from.
 func (self *scrubStoreText) span(start int, end int) (int, int) {
-	if self.starts == nil {
+	if self.decoded == nil {
 		return self.base + start, self.base + end
 	}
-	return self.base + int(self.starts[start]), self.base + int(self.ends[end-1])
+	first, next := self.decoded.sourceSpan(self.at+start, self.at+end)
+	return self.base + first, self.base + next
 }
 
 // The JSON string whose inside is data[start:end], unescaped.
 func (self *scrubStoreText) unescaped(start int, end int) *scrubStoreText {
 	body := self.data[start:end]
 	if bytes.IndexByte(body, '\\') < 0 {
-		if self.starts == nil {
+		if self.decoded == nil {
 			return &scrubStoreText{data: body, base: self.base + start}
 		}
-		return &scrubStoreText{data: body, base: self.base, starts: self.starts[start:end], ends: self.ends[start:end]}
+		return &scrubStoreText{data: body, base: self.base, decoded: self.decoded, at: self.at + start}
 	}
-	outer, base := scrubIdentity(body), self.base+start
-	if self.starts != nil {
-		outer, base = &scrubDecoded{data: body, starts: self.starts[start:end], ends: self.ends[start:end]}, self.base
+	outer, first, base := &scrubDecoded{data: body}, 0, self.base+start
+	if self.decoded != nil {
+		outer, first, base = self.decoded, self.at+start, self.base
 	}
-	data, starts, ends, _ := scrubDecodeEscapes(body, outer)
-	return &scrubStoreText{data: data, base: base, starts: starts, ends: ends}
+	data, place := scrubEscapeSpelling.decode(body, first)
+	return &scrubStoreText{data: data, base: base, decoded: &scrubDecoded{data: data, outer: outer, place: place}}
 }
 
 // What a search or a rewrite found in a file so far.

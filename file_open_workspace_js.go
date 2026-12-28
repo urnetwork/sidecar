@@ -9,3 +9,8 @@ import "context"
 func (self *fileWorkspaceTarget) write(ctx context.Context, base *fileEditorVersion, data []byte) error {
 	return self.agent.workspace.writeWithMutation(base.path, data)
 }
+
+// The person has a copy of data now, outside this page.
+func (self *fileWorkspaceTarget) handedOut(name string, data []byte) {
+	self.agent.workspace.handedOut(name, data)
+}

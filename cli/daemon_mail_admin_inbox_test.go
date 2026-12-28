@@ -2,7 +2,7 @@
 // the act runs only after a yes on the terminal, files by that yes's poster, prints ur approve while a person's decision
 // is awaited, and the read says how far the inbox is.
 
-package main
+package cli
 
 import (
 	"context"

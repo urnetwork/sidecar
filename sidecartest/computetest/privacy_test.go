@@ -130,7 +130,7 @@ func testPrivacySearchRequest(t *testing.T, privacy *ComputePrivacy) ([]byte, []
 		t.Fatal(err)
 	}
 	payee := fakeBytes("privacy", "gateway payee "+sidecar.NewId().String(), 20)
-	binding := &sidecar.WebSearchSealBinding{Amount: 10000, Asset: asset, Network: "eip155:8453"}
+	binding := &sidecar.WebSearchSealBinding{Engine: sidecar.WebSearchEngineParallel, Amount: 10000, Asset: asset, Network: "eip155:8453"}
 	sealedPayee, _, err := sidecar.WebSearchSealPayee(signerKey.PublicKey(), &protocol.SearchPayee{
 		PayTo: payee,
 		Nonce: privacy.Canary(ComputeCanarySearchNonce),
@@ -147,6 +147,7 @@ func testPrivacySearchRequest(t *testing.T, privacy *ComputePrivacy) ([]byte, []
 		Amount:         binding.Amount,
 		Asset:          asset[:],
 		Network:        binding.Network,
+		Engine:         binding.Engine,
 		Outcomes:       &protocol.SearchOutcomes{Ok: 1},
 	})
 	if err != nil {

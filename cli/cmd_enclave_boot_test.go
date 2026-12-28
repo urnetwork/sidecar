@@ -1,6 +1,6 @@
 //go:build linux && ur_enclave
 
-package main
+package cli
 
 import (
 	"context"
@@ -183,5 +183,9 @@ func TestUrEnclaveBootSettingsAreEgressOnly(t *testing.T) {
 	}
 	if !settings.LocalSettings.EgressOnly {
 		t.Error("the enclave's Sidecar may open a port of its own to the internet")
+	}
+	// a template is installed and checked in its enclave by the same source as the person's devices have
+	if settings.Enclave.Client.Provision == nil {
+		t.Error("an enclave takes no template")
 	}
 }

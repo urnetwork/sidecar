@@ -1,5 +1,5 @@
-// The four open-thread scenarios and the private checker's countable evidence (§36.17).
-// The checker, its prompts, keys and repositories stay in the private fixture runner.
+// The four open-thread scenarios and the checker's countable evidence (§36.17).
+// The tasks lie in the open under bench/ (owner decision 1137). The checker and its keys stay out of a run's reach.
 // No run's transcript, title, path or answer belongs in a report.
 package harnessbench
 

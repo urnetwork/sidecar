@@ -22,7 +22,7 @@ func requireSignerStopped(t testing.TB, world *testSettleWorld) {
 	t.Helper()
 	sealed, _ := world.world.Seal(searchsigner.DrawAddress("payee"), searchsigner.DrawNonce("after the stop"), 10_000)
 	response, err := world.world.Signer().Sign(world.ctx, &protocol.SearchSignRequest{
-		Ticket: searchsigner.DrawTicket("after the stop"), Amount: 10_000, MinuteS: world.clock.Now().Truncate(time.Minute).Unix(), SealedPayee: sealed,
+		Ticket: searchsigner.DrawTicket("after the stop"), Amount: 10_000, MinuteS: world.clock.Now().Truncate(time.Minute).Unix(), SealedPayee: sealed, Engine: sidecar.WebSearchEngineParallel,
 	})
 	if err != nil || response.GetRefusal() != protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED {
 		t.Fatalf("a stopped signer answered %v %v", response, err)

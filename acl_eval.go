@@ -20,6 +20,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"math/bits"
 	"net/netip"
 	"slices"
@@ -27,6 +28,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What allowed a check, or why it refused.
@@ -170,6 +172,9 @@ func aclAllowRule(rule *aclRule) AclDecision {
 	return AclDecision{Allowed: true, Reason: AclReasonRule, Rule: rule.row}
 }
 
+// The receiver socket of a network's mail, and the prefix of a Team scope's (§9.4: smtp/25/mx.<scope>).
+const aclMailReceiverName = "smtp/25/mx"
+
 // One socket as a check names it: an application socket by §9.4's token path, t_1 || ... || t_n, or a
 // tls/ or smtp/ name in clear. Exactly one is set.
 type AclSocketName struct {
@@ -226,7 +231,8 @@ func (self *AclState) resolve(subject *AclSubject, nowMs int64) aclResolved {
 			resolved.owner = subject.MemberId
 			resolved.hasOwner = true
 		}
-		if self.suspended[subject.Id] {
+		if self.suspendNames(subject.Id) || subject.MemberId != (Id{}) && self.suspendNames(subject.MemberId) {
+			// a person's app device or login stops with the person
 			resolved.deny = AclReasonSuspended
 		}
 	case AclSubjectRemote:
@@ -238,6 +244,18 @@ func (self *AclState) resolve(subject *AclSubject, nowMs int64) aclResolved {
 	}
 	if resolved.deny == 0 && subject.Deny != 0 {
 		resolved.deny = subject.Deny
+	}
+	return resolved
+}
+
+// Resolves the sidecar that made a record, for what the record may still claim (§15.8): its member or its tags, which its
+// row keeps after the device is gone. One that was revoked, ended, parked or suspended does nothing more itself and
+// leaves what it made standing; one whose member left the network leaves nothing.
+func (self *AclState) resolveMaker(sidecarId Id, nowMs int64) aclResolved {
+	subject := AclSidecarSubject(sidecarId)
+	resolved := self.resolve(&subject, nowMs)
+	if resolved.sidecar != nil && resolved.sidecar.valid && !resolved.sidecar.memberGone {
+		resolved.deny = 0
 	}
 	return resolved
 }
@@ -263,6 +281,55 @@ func (self *aclSidecarState) standingDeny(nowMs int64) AclReason {
 		return AclReasonSuspended
 	}
 	return 0
+}
+
+// The hard deny a check of the log goes by. Every reader of one log must judge it alike, so a Suspend of the sidecar's
+// person counts there as the config counts it, from team_roles on (ConfigState.signingSidecar); an access asks hardDeny.
+func (self *AclState) logDeny(sidecar *aclSidecarState, nowMs int64) AclReason {
+	reason := sidecar.hardDeny(nowMs)
+	if reason == AclReasonSuspended && !self.logSuspended(sidecar) {
+		return 0
+	}
+	return reason
+}
+
+// Whether a check of the log takes the sidecar for suspended: see logDeny.
+func (self *AclState) logSuspended(sidecar *aclSidecarState) bool {
+	return sidecar.suspended && (!sidecar.personSuspended || self.logCountsPersons())
+}
+
+// Whether a check of a log, the network's own or one that its members sign, stops a sidecar for its person's Suspend.
+func (self *AclState) logCountsPersons() bool {
+	view, tells := self.view.(aclRecordedFeatureView)
+	return tells && view.recordedFeatureOn(AuthFeatureTeamRoles)
+}
+
+// Whether a Suspend that is still active, from at or before position, stopped the row's sidecar for a check of a log
+// (logSuspended).
+func (self *AclState) logSuspendedSince(row *bridge.SidecarRow, position uint64) bool {
+	itself, person := configRowSuspended(recordIdOf(row.GetSidecarId()), row, func(subjectId Id) bool {
+		return slices.ContainsFunc(self.rows.GetSuspensions(), func(suspension *protocol.AclSuspension) bool {
+			return bytes.Equal(suspension.GetSubject(), subjectId.Bytes()) && suspension.GetAt() <= position
+		})
+	})
+	return itself || person && self.logCountsPersons()
+}
+
+// What a view says of the features the log's checks go by (ConfigState.recordedFeatureOn).
+type aclRecordedFeatureView interface {
+	recordedFeatureOn(feature AuthFeature) bool
+}
+
+// The sidecar as the count of who holds a repo's keys takes it (repoHolders): a Suspend of its person leaves the count,
+// and the config group's leaves, as they were, and so no key is drawn again for it. No gate hands such a device a key or
+// a file meanwhile, and at the Unsuspend it reads on at once.
+func (self *aclSidecarState) asKeyHolder() *aclSidecarState {
+	if !self.personSuspended {
+		return self
+	}
+	holder := *self
+	holder.suspended, holder.keyHolder = false, true
+	return &holder
 }
 
 // Whether a subject that is no indexed sidecar holds an atom.
@@ -521,27 +588,20 @@ func (self *AclState) nextResourceRule(resolved *aclResolved, nowMs int64, actio
 // A resource check's answer for a resolved subject.
 func (self *AclState) resourceDecision(subject AclSubject, nowMs int64, action protocol.AclAction, match func(rule *aclRule) bool) AclDecision {
 	resolved := self.resolve(&subject, nowMs)
+	return self.resolvedResourceDecision(&resolved, nowMs, action, match)
+}
+
+// resourceDecision for a subject already resolved.
+func (self *AclState) resolvedResourceDecision(resolved *aclResolved, nowMs int64, action protocol.AclAction, match func(rule *aclRule) bool) AclDecision {
 	if resolved.deny != 0 {
 		return aclDeny(resolved.deny)
 	}
-	if rule := self.findResourceRule(&resolved, nowMs, action, match); rule != nil {
-		decision := aclAllowRule(rule)
+	if rule := self.findResourceRule(resolved, nowMs, action, match); rule != nil {
 		if resolved.sidecar != nil {
+			decision := aclAllowRule(rule)
 			decision.SubjectExpires = resolved.sidecar.notAfterMs
+			return decision
 		}
-		return decision
-	}
-	return aclDeny(AclReasonNoGrant)
-}
-
-// resourceDecision for what a sidecar created and left standing: its removal alone denies nothing.
-func (self *AclState) creatorDecision(creatorSidecarId Id, nowMs int64, action protocol.AclAction, match func(rule *aclRule) bool) AclDecision {
-	subject := AclSidecarSubject(creatorSidecarId)
-	resolved := self.resolve(&subject, nowMs)
-	if resolved.deny != 0 && resolved.deny != AclReasonRevoked {
-		return aclDeny(resolved.deny)
-	}
-	if rule := self.findResourceRule(&resolved, nowMs, action, match); rule != nil {
 		return aclAllowRule(rule)
 	}
 	return aclDeny(AclReasonNoGrant)
@@ -561,9 +621,17 @@ func (self *AclState) MayDialSocket(subject AclSubject, nameToken []byte, now ti
 
 // Whether the subject may listen on a socket: an application one by token path, or a tls/ or smtp/ name
 // in clear against public_name, where a last segment of * takes every name below its prefix
-// (acl-policy-small-readings #1). A publish also needs MayPublish on the host (§8.6).
+// (acl-policy-small-readings #1). A publish also needs MayPublish on the host (§8.6). A browser's device listens on
+// smtp/25/mx and on nothing else, whatever a rule or a grant says (owner decisions 1150 and 1440).
 func (self *AclState) MayListen(subject AclSubject, socket AclSocketName, now time.Time) AclDecision {
-	return self.resourceDecision(subject, now.UnixMilli(), protocol.AclAction_ACL_ACTION_LISTEN, func(rule *aclRule) bool {
+	nowMs := now.UnixMilli()
+	resolved := self.resolvePublisher(&subject, nowMs)
+	if resolved.deny == 0 && resolved.sidecar != nil &&
+		resolved.sidecar.facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_BROWSER) &&
+		(len(socket.NameToken) != 0 || socket.PublicName != aclMailReceiverName) {
+		return aclDeny(AclReasonNoGrant)
+	}
+	return self.resolvedResourceDecision(&resolved, nowMs, protocol.AclAction_ACL_ACTION_LISTEN, func(rule *aclRule) bool {
 		if 0 < len(socket.NameToken) {
 			for i := range rule.sockets {
 				if rule.sockets[i].covers(socket.NameToken) {
@@ -642,7 +710,9 @@ func aclCidrCovers(cidr netip.Prefix, address netip.Addr) bool {
 // with its glob kept (plan-ACL-small-readings #10), takes it label by label. The decision's rule carries
 // the grant's audience, app_mode and pin, which the listener's front enforces (§8.10).
 func (self *AclState) MayPublish(subject AclSubject, host string, now time.Time) AclDecision {
-	return self.resourceDecision(subject, now.UnixMilli(), protocol.AclAction_ACL_ACTION_PUBLISH, func(rule *aclRule) bool {
+	nowMs := now.UnixMilli()
+	resolved := self.resolvePublisher(&subject, nowMs)
+	return self.resolvedResourceDecision(&resolved, nowMs, protocol.AclAction_ACL_ACTION_PUBLISH, func(rule *aclRule) bool {
 		for _, pattern := range rule.publicNames {
 			if !strings.Contains(pattern, "/") && aclDnsHostCovers(pattern, host) {
 				return true

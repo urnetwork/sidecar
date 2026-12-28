@@ -2,7 +2,7 @@
 // from a caller the host checks against its runs, hands the core the message, the attachment's index and the folder, and
 // answers the file the core wrote; a refused caller, an unconfirmed call or malformed params write nothing.
 
-package main
+package cli
 
 import (
 	"context"

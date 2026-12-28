@@ -26,7 +26,8 @@
 //
 //	SHA-256("urnetwork-sidecar-v1/revoke-plan" || 0x00 || sidecar_id, 16 B || u64be(revoked_at) ||
 //	        u64be(standing_since_n) || u8(reason) || u64be(since_n) || u32be(signatures) || u8(presence) ||
-//	        u32be(key count) || each key item's u16be(length) || key_id, in key_id byte order)
+//	        u32be(key count) || each key item's u16be(length) || key_id, in key_id byte order ||
+//	        the digest of what the removal loses, where it loses anything (identity_revoke_loses.go))
 //
 // where revoked_at is the entry that revoked the target, 0 while it stands; standing_since_n the since_n of its
 // standing compromise revocation, 0 for none; and reason SidecarRevokeReason's value, 1 lost or 4 compromise. It names
@@ -69,7 +70,10 @@ const (
 	DeviceRevokeCodeSince      = "REVOKE_SINCE"
 	DeviceRevokeCodeParksSelf  = "REVOKE_PARKS_SELF"
 	DeviceRevokeCodeStale      = "REVOKE_STALE"
+	DeviceRevokeCodeMoving     = "REVOKE_MOVING"
 	DeviceRevokeCodeRefused    = "REVOKE_REFUSED"
+	// the person wasn't shown that files would open on no device any more (identity_revoke_loses.go)
+	DeviceRevokeCodeLosesFiles = "REVOKE_LOSES_FILES"
 )
 
 // DeviceRevokeItem's effects and the kinds this file adds to the cascade's.
@@ -110,6 +114,8 @@ type deviceRevokePlanIdFields struct {
 	signatures     int
 	presence       bool
 	keyIds         [][]byte
+	// DeviceRevokeLoses.Digest, empty for nothing
+	loses []byte
 }
 
 // The PlanId of fields, in the encoding this file's head fixes.
@@ -135,6 +141,7 @@ func deviceRevokePlanId(fields *deviceRevokePlanIdFields) Id {
 		encoded = binary.BigEndian.AppendUint16(encoded, uint16(len(keyId)))
 		encoded = append(encoded, keyId...)
 	}
+	encoded = append(encoded, fields.loses...)
 	digest := sha256.Sum256(encoded)
 	return Id(digest[:len(Id{})])
 }
@@ -145,12 +152,20 @@ type deviceRevokeDerivation struct {
 	reason bridge.SidecarRevokeReason
 	// whether a SidecarRevoke is signed: false for a target whose standing revocation already covers the plan
 	signsRevoke bool
+	// the target lives on a person's sign-in, which its removal may end (identity_revoke_sign_out.go)
+	onSignIn bool
 	// the entry that revoked the target, 0 while it stands
 	revokedAt uint64
+	// since_n is the position after the tip, which a Suspend signed ahead of the revocation takes
+	holdsFirst bool
+	// the alarm whose revoke answer this is, nil for none: signing it decides that alarm
+	approvalId *Id
 	// the pin the plan was derived at
 	at             *bridge.AuthPin
 	targetMemberId Id
 	cloudScope     deviceCloudRevokeScope
+	// what the person was shown of the target's notes and settings, nil before they are asked; under the plans' lock
+	shown *deviceRevokeFiles
 }
 
 // The plan's key item ids.
@@ -173,6 +188,8 @@ type sidecarRevokePreview struct {
 type sidecarRevokePlanSettings struct {
 	// The number of previews kept for this Sidecar, with the oldest dropped first.
 	previewMaxCount int
+	// How long a removal waits for the member's vault to be read first (identity_revoke_read.go).
+	vaultReadTimeout time.Duration
 	// How long a member's removal waits for a shared inbox's keys on their way to this device, and how often it looks
 	// (config_inbox_keys.go).
 	inboxKeyWait time.Duration
@@ -187,8 +204,8 @@ type sidecarRevokePlanSettings struct {
 
 // The preview limits a Sidecar starts with.
 func defaultSidecarRevokePlanSettings() *sidecarRevokePlanSettings {
-	return &sidecarRevokePlanSettings{previewMaxCount: 32, inboxKeyWait: 10 * time.Second, inboxKeyPoll: time.Second, inboxKeyLook: 5 * time.Second,
-		teamSeatsLook: 5 * time.Second}
+	return &sidecarRevokePlanSettings{previewMaxCount: 32, vaultReadTimeout: 5 * time.Second,
+		inboxKeyWait: 10 * time.Second, inboxKeyPoll: time.Second, inboxKeyLook: 5 * time.Second, teamSeatsLook: 5 * time.Second}
 }
 
 // The previews a Sidecar holds, in memory only, under their own lock.
@@ -212,6 +229,7 @@ type sidecarRevokePlans struct {
 	// Removing an effect leaves cloud access unconfirmed in the same enrollment.
 	cloudKnownEnrollment deviceCloudEnrollment
 	cloudAttempts        map[CloudRevokeAttempt]struct{}
+	keeping              sidecarRevokeKeeping
 }
 
 // Keeps a derived plan for RevokeDevice, replacing one of the same PlanId.
@@ -222,7 +240,13 @@ func (self *Sidecar) keepRevokePreview(derivation *deviceRevokeDerivation) {
 		self.revokePlans.settings = defaultSidecarRevokePlanSettings()
 	}
 	self.revokePlans.previews = slices.DeleteFunc(self.revokePlans.previews, func(preview *sidecarRevokePreview) bool {
-		return preview.derivation.plan.PlanId == derivation.plan.PlanId
+		if preview.derivation.plan.PlanId != derivation.plan.PlanId {
+			return false
+		}
+		if derivation.approvalId == nil {
+			derivation.approvalId = preview.derivation.approvalId
+		}
+		return true
 	})
 	self.revokePlans.previews = append(self.revokePlans.previews, &sidecarRevokePreview{derivation: derivation})
 	if previewMaxCount := self.revokePlans.settings.previewMaxCount; previewMaxCount < len(self.revokePlans.previews) {
@@ -328,6 +352,7 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 		revokedAt:      target.Row.GetRevokedAt(),
 		at:             pin,
 		targetMemberId: target.MemberId,
+		onSignIn:       configRowSignsOut(target.Row),
 	}
 	standingSinceN := uint64(0)
 	if derivation.revokedAt != 0 {
@@ -336,8 +361,14 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 
 	voidedKeyIds := [][]byte{}
 	if revokeReason == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE {
+		// the last position it can start from: after a merge entry of the device's at the tip it is the next one, since nothing
+		// else keeps what that entry brought
+		last := tip
+		if deviceKeepsFrom(authority, sidecarId) == tip+1 {
+			last = tip + 1
+		}
 		if sinceFixed {
-			if sinceN == 0 || tip < sinceN {
+			if sinceN == 0 || last < sinceN {
 				return refuse(DeviceRevokeCodeSince)
 			}
 		} else {
@@ -346,9 +377,9 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 				if self.clock.Now().Before(lostAt) {
 					return refuse(DeviceRevokeCodeSince)
 				}
-				proposed = tip
-				if n, _, found := authority.ProposedSince(lostAt); found && n < tip {
-					proposed = n
+				proposed = last
+				if n, _, found := authority.ProposedSince(lostAt); found {
+					proposed = min(n, tip)
 				}
 			}
 			switch {
@@ -357,15 +388,19 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 				return refuse(DeviceRevokeCodeSince)
 			case sinceN == 0:
 				sinceN = proposed
-			case tip < sinceN || (proposed != 0 && proposed < sinceN):
+			case last < sinceN || (proposed != 0 && proposed < sinceN):
 				return refuse(DeviceRevokeCodeSince)
 			}
 		}
 		plan.SinceN = sinceN
+		plan.Loses = deviceRevokeLosesOf(authority, target, sidecarId, sinceN)
+		derivation.holdsFirst = tip < sinceN
 		if sinceTime, found := revokes.EntryTime(sinceN); found {
 			plan.SinceTime = sinceTime
+		} else if derivation.holdsFirst {
+			plan.SinceTime = deviceKeepsFromTime(authority, sidecarId)
 		}
-		items, err := authority.Cascade(sidecarId, sinceN)
+		items, err := sidecarAuthorityCascadeBy(authority, []Id{identity.SidecarId}, sidecarId, sinceN)
 		if err != nil {
 			return nil, err
 		}
@@ -425,12 +460,17 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 	switch {
 	case derivation.signsRevoke:
 		plan.Presence = authority.PresenceRequired(deviceRevokeStatement(identity.SidecarId, bridge.SignedType_SIGNED_SIDECAR_REVOKE, revoke))
-		if 1 < plan.Signatures && !plan.Presence {
+		if (1 < plan.Signatures || derivation.holdsFirst) && !plan.Presence {
 			plan.Presence = authority.PresenceRequired(deviceRevokeStatement(identity.SidecarId, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Subject: sidecarId.Bytes()}))
 		}
 	default:
 		plan.Presence = authority.PresenceRequired(deviceRevokeStatement(identity.SidecarId, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{}))
 	}
+	// what is lost is said by the key origin's sheet, which stands in front of the passkey alone
+	plan.Presence = plan.Presence || plan.Loses != nil && self.asksInBrowser()
+	names := self.deviceNames()
+	plan.Name = names[sidecarId]
+	nameDeviceRevokeItems(plan.Items, names)
 	plan.PlanId = deviceRevokePlanId(&deviceRevokePlanIdFields{
 		sidecarId:      sidecarId,
 		revokedAt:      derivation.revokedAt,
@@ -440,8 +480,22 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 		signatures:     plan.Signatures,
 		presence:       plan.Presence,
 		keyIds:         derivation.keyIds(),
+		loses:          plan.Loses.digest(),
 	})
 	return derivation, nil
+}
+
+// Gives each device row the name its device has, for a person to read. A plan is known by its ids: no name is in PlanId,
+// and one that changes after the preview changes nothing that is signed.
+func nameDeviceRevokeItems(items []DeviceRevokeItem, names map[Id]string) {
+	for i := range items {
+		if items[i].Kind != DeviceRevokeKindDevice || items[i].Name != "" {
+			continue
+		}
+		if sidecarId, err := IdFromBytes(items[i].Id); err == nil {
+			items[i].Name = names[sidecarId]
+		}
+	}
 }
 
 // The confirmations a sidecar of P gave from the position P held it, on the member's devices and the devices P parks,
@@ -536,8 +590,23 @@ func (self *Sidecar) previewInboxKeys(ctx context.Context, plan *DeviceRevokePla
 // with §5.6's code for every refusal, ErrSidecarDevicesPrecondition while Locked or Unenrolled, and
 // ErrSidecarActNoAuthority while no verified state is installed. Signs nothing; the plan is kept for RevokeDevice.
 func (self *Sidecar) PreviewDeviceRevoke(ctx context.Context, sidecarId Id, reason string, lostAt time.Time, sinceN uint64) (*DeviceRevokePlan, error) {
+	derivation, err := self.previewDeviceRevoke(sidecarId, reason, lostAt, sinceN)
+	if err != nil {
+		return nil, err
+	}
+	plan := self.previewCloudRevoke(ctx, derivation)
+	plan.Items = append(plan.Items, self.previewInboxKeys(ctx, plan)...)
+	plan.SignOut = self.planSignOut(ctx, derivation)
+	return plan, nil
+}
+
+// PreviewDeviceRevoke's plan as the log gives it, kept for RevokeDevice.
+func (self *Sidecar) previewDeviceRevoke(sidecarId Id, reason string, lostAt time.Time, sinceN uint64) (*deviceRevokeDerivation, error) {
 	identity, authority, cloudScope, err := self.deviceRevokeState()
 	if err != nil {
+		return nil, err
+	}
+	if err := self.checkRevokeMoving(sidecarId, reason); err != nil {
 		return nil, err
 	}
 	derivation, err := self.deriveDeviceRevoke(authority, identity, sidecarId, reason, lostAt, sinceN, false)
@@ -546,7 +615,5 @@ func (self *Sidecar) PreviewDeviceRevoke(ctx context.Context, sidecarId Id, reas
 	}
 	derivation.cloudScope = cloudScope
 	self.keepRevokePreview(derivation)
-	plan := self.previewCloudRevoke(ctx, derivation)
-	plan.Items = append(plan.Items, self.previewInboxKeys(ctx, plan)...)
-	return plan, nil
+	return derivation, nil
 }

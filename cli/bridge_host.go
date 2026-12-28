@@ -13,7 +13,7 @@
 // nothing else private leaves through it. Its window clients' delegations name the share, which the Sidecar signs with
 // the share's signer. With no generation attached, every build is refused and the link fails closed.
 
-package main
+package cli
 
 import (
 	"context"
@@ -182,7 +182,7 @@ func (self *urBridgeHost) buildLink(ctx context.Context, target connect.Id, shar
 	if newGenerator == nil {
 		newGenerator = urBridgeApiGenerator
 	}
-	provideMode, multiClientSettings, err := urBridgeLinkSettings(self.settings, shareAliases)
+	provideMode, multiClientSettings, err := urBridgeLinkSettings(device.BridgeLinkBuildSettings(ctx, self.settings), shareAliases)
 	if err != nil {
 		return nil, err
 	}

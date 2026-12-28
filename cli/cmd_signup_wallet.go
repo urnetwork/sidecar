@@ -7,7 +7,7 @@
 // has no key store, a headless Linux or a container, keeps it in wallet.json, mode 0600. A key store that is locked or
 // refuses is an error and never a reason to write the key to a file.
 
-package main
+package cli
 
 import (
 	"crypto/ed25519"

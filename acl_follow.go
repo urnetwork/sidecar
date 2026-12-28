@@ -24,8 +24,8 @@
 //	         next state carries a newer n
 //
 // It also serves ur://acl/grants's data (MCP's resource, §16.5): AclGrants, the installed state's rules, members and
-// admissions as ids, and GrantsChanged, which moves at each install. Key changes are MLS's SidecarEvents, which the
-// resource merges itself.
+// admissions as ids, and GrantsChanged, which moves at each install. Key changes are the key client's SidecarEvents,
+// which the resource merges itself.
 //
 // Applied-time targets are p50 1 s and p99 5 s from the entry (§8.9): the install adds nothing to the client's
 // apply, and the ack at most AckInterval. Safe for concurrent use. The root file builds on the sidecar_http page
@@ -227,11 +227,12 @@ func (self *AclFollower) installWithLock(state *ConfigState) bool {
 	if current := self.args.Engine.State(); current != nil {
 		installedPin := current.Pin()
 		sameLocal := self.installedLocal() == local
+		sameRemoved := configRemovedThrough(current.view) == configRemovedThrough(state)
 		switch {
 		case pin.GetVersion() < installedPin.GetVersion():
 			// a read older than what is installed: the source never goes back, so this is a stale read, never a fork
 			return false
-		case pin.GetVersion() == installedPin.GetVersion() && bytes.Equal(pin.GetChain(), installedPin.GetChain()) && sameLocal:
+		case pin.GetVersion() == installedPin.GetVersion() && bytes.Equal(pin.GetChain(), installedPin.GetChain()) && sameLocal && sameRemoved:
 			return true
 		}
 	}
@@ -719,7 +720,7 @@ func (self *SidecarApi) PostAclAck(ctx context.Context, version uint64, timeMs i
 	return reply.Recorded, nil
 }
 
-// POST /acl/ack's body (connect/api/bringyour.yml's AclAckArgs).
+// POST /acl/ack's body (api/sidecar.yml's AclAckArgs).
 type sidecarAclAckWire struct {
 	Version uint64 `json:"version"`
 	TimeMs  int64  `json:"time_ms,omitempty"`

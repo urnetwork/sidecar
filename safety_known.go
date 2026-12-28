@@ -287,11 +287,7 @@ func (self *SafetyKnownDestinations) applyWithLock(entries []*RecordReadEntry, o
 				continue
 			}
 			body := decision.Decision
-			channel := protocol.ApprovalChannel(body.GetChannel())
-			person := channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE ||
-				channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE ||
-				channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS
-			if !person || body.GetAuto() || protocol.ApprovalVerdict(body.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+			if !safetyPersonApproved(body) {
 				continue
 			}
 			approvalId := recordIdOf(body.GetApprovalId())

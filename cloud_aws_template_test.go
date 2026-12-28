@@ -752,7 +752,7 @@ func TestCloudAwsTemplateNoIngress(t *testing.T) {
 	}
 	// the data disk outlives the VM and the stack (EPC-10)
 	data := template["Resources"].(map[string]any)["Data"].(map[string]any)
-	if data["DeletionPolicy"] != "Retain" || data["UpdateReplacePolicy"] != "Retain" {
+	if data["DeletionPolicy"] != "RetainExceptOnCreate" || data["UpdateReplacePolicy"] != "Retain" {
 		t.Errorf("the data disk's policies %v and %v", data["DeletionPolicy"], data["UpdateReplacePolicy"])
 	}
 }
@@ -833,9 +833,8 @@ func TestCloudAwsTemplateScopeMatchesDesign(t *testing.T) {
 				cloudAwsTestStatement{actions: []string{"ec2:ModifyVolume", "ec2:DeleteVolume"}, resource: volumes,
 					condition: tagged},
 				cloudAwsTestStatement{actions: []string{"ec2:Describe*"}, resource: "*"},
-				cloudAwsTestStatement{actions: []string{"cloudformation:DescribeStacks"}, resource: map[string]any{
-					"Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"}},
 			)
+			want = append(want, cloudAwsTestEraseStatements(tagged)...)
 			anchorActions := []string{"rolesanywhere:GetTrustAnchor", "rolesanywhere:UpdateTrustAnchor",
 				"rolesanywhere:DisableTrustAnchor", "rolesanywhere:DeleteTrustAnchor"}
 			if anchorsByTag {
@@ -979,27 +978,41 @@ func TestCloudAwsTemplateImagesFromTheRelease(t *testing.T) {
 
 func TestCloudAwsReturnUrlMatchesTemplate(t *testing.T) {
 	template := cloudAwsTestTemplate(t)
-	settings := cloudAwsTestSettings()
-	output := template["Outputs"].(map[string]any)["ReturnToApp"].(map[string]any)["Value"].(map[string]any)["Fn::Sub"].(string)
-	if !strings.HasPrefix(output, settings.ReturnUrl+"#") {
-		t.Fatalf("the template returns to %q", output)
-	}
-	// rendered as CloudFormation would for a synthetic stack, the output is a link the device takes
+	app := cloudAwsTestSettings()
+	own := *app.CloudAwsSettings
+	own.ReturnUrl = DefaultCloudSettings().BrowserReturnUrl
+	browser := *app
+	browser.CloudAwsSettings = &own
 	stackName := cloudAwsStackName(NewId())
-	rendered := strings.NewReplacer(
-		"${AWS::AccountId}", "123456789012",
-		"${AWS::Region}", "eu-west-1",
-		"${AWS::StackName}", stackName,
-		"${Anchor.TrustAnchorArn}", "arn:aws:rolesanywhere:eu-west-1:123456789012:trust-anchor/0f0e0d0c-0b0a-4909-8807-060504030201",
-		"${Profile.ProfileArn}", "arn:aws:rolesanywhere:eu-west-1:123456789012:profile/01020304-0506-4708-8900-0a0b0c0d0e0f",
-		"${Role.Arn}", "arn:aws:iam::123456789012:role/"+stackName+"-devices",
-	).Replace(output)
-	returned, err := cloudAwsParseReturnLink(settings, rendered, stackName)
-	if err != nil {
-		t.Fatalf("the template's own output is refused: %v (%s)", err, rendered)
+	rendered := map[string]string{}
+	for name, settings := range map[string]*cloudAwsConfig{"ReturnToApp": app, "ReturnToBrowser": &browser} {
+		output := template["Outputs"].(map[string]any)[name].(map[string]any)["Value"].(map[string]any)["Fn::Sub"].(string)
+		if !strings.HasPrefix(output, settings.ReturnUrl+"#") {
+			t.Fatalf("the template's %s goes to %q", name, output)
+		}
+		// rendered as CloudFormation would for a synthetic stack, the output is a link the device takes
+		rendered[name] = strings.NewReplacer(
+			"${AWS::AccountId}", "123456789012",
+			"${AWS::Region}", "eu-west-1",
+			"${AWS::StackName}", stackName,
+			"${Anchor.TrustAnchorArn}", "arn:aws:rolesanywhere:eu-west-1:123456789012:trust-anchor/0f0e0d0c-0b0a-4909-8807-060504030201",
+			"${Profile.ProfileArn}", "arn:aws:rolesanywhere:eu-west-1:123456789012:profile/01020304-0506-4708-8900-0a0b0c0d0e0f",
+			"${Role.Arn}", "arn:aws:iam::123456789012:role/"+stackName+"-devices",
+		).Replace(output)
+		returned, err := cloudAwsParseReturnLink(settings, rendered[name], stackName)
+		if err != nil {
+			t.Fatalf("the template's own %s is refused: %v (%s)", name, err, rendered[name])
+		}
+		if returned.region != "eu-west-1" || returned.account != "123456789012" {
+			t.Errorf("%s returned %+v", name, returned)
+		}
 	}
-	if returned.region != "eu-west-1" || returned.account != "123456789012" {
-		t.Errorf("returned %+v", returned)
+	// an app takes the page's no more than the page takes the app's
+	if _, err := cloudAwsParseReturnLink(app, rendered["ReturnToBrowser"], stackName); err == nil {
+		t.Error("an app took the page's link")
+	}
+	if _, err := cloudAwsParseReturnLink(&browser, rendered["ReturnToApp"], stackName); err == nil {
+		t.Error("the page took an app's link")
 	}
 	role := cloudAwsTestProperties(t, template, "Role", map[string]bool{"Plain": true, "Attributes": true, "AnchorsByTag": true})
 	if !reflect.DeepEqual(role["RoleName"], map[string]any{"Fn::Sub": "${AWS::StackName}-devices"}) {

@@ -8,6 +8,28 @@ import (
 	"testing"
 )
 
+// A Sidecar as the apps have it has every source that a remote model needs, so none waits for one. A run's marks come from
+// its store and a gateway call's from the gateway that bound it, and what neither can read refuses the call.
+func TestSidecarChecksHaveEveryRequiredSource(t *testing.T) {
+	checker := newInferSidecarChecker(newTestSidecar(t), DefaultInferSettings()).(*inferSourceChecker)
+	if checker.sourcesErr != nil || 0 < len(checker.sources.unwired()) {
+		t.Fatalf("remote models wait for %v: %v", checker.sources.unwired(), checker.sourcesErr)
+	}
+	ctx := context.Background()
+	if _, err := checker.sources.Marks.RunMarks(ctx, NewId()); !errors.Is(err, ErrRunMarksUnread) {
+		t.Errorf("the marks of a run that no store holds: %v", err)
+	}
+	for _, binding := range []*InferBinding{nil, {GrantId: NewId(), Handle: "codex-1"}} {
+		if _, err := checker.sources.Marks.BindingMarks(ctx, binding); !errors.Is(err, ErrRunMarksUnread) {
+			t.Errorf("the marks of a binding that no gateway made: %v", err)
+		}
+	}
+	bound := &InferBinding{GrantId: NewId(), Handle: "codex-1", gateway: &testInferMarks{bindings: map[string][]string{"codex-1": {inferMarkLimitedUse}}}}
+	if marks, err := checker.sources.Marks.BindingMarks(ctx, bound); err != nil || len(marks) != 1 || marks[0] != inferMarkLimitedUse {
+		t.Errorf("the marks of a bound call: %v %v", marks, err)
+	}
+}
+
 // A run carrying limited_use reaches a remote model only where the policy's limited_use line lists it, whatever its
 // label, AP included, and is refused service_model before anyone is asked a disclosure; a listed model runs, and so
 // does a local one; an unmarked run reaches every model.
@@ -36,6 +58,31 @@ func TestCheckLimitedUseRefusesUnlistedModel(t *testing.T) {
 	}
 	if err := world.infer(t, testInferRunRequest("chutes-qwen3.8-27b-tee-high", NewId())); err != nil {
 		t.Errorf("an unmarked run: %v", err)
+	}
+}
+
+// A mark this build does not know, as a newer one may have written it, reads as every mark, on a run and on a gateway's
+// call; the private mark, which this build knows, refuses no remote model.
+func TestCheckUnknownMarkRefusesUnlistedModel(t *testing.T) {
+	newerRun, privateRun := NewId(), NewId()
+	world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+		world.marks.runs[newerRun] = []string{"mark_of_a_newer_build"}
+		world.marks.runs[privateRun] = HarnessMarkPrivate.Names()
+		world.bindingMark("codex-1", "mark_of_a_newer_build")
+	})
+	model := "chutes-qwen3.8-27b-tee-high"
+	testInferErrorOf(t, world.infer(t, testInferRunRequest(model, newerRun)), InferErrorServiceModel)
+	bound := testInferRunRequest(model, NewId())
+	bound.Binding = &InferBinding{GrantId: NewId(), Handle: "codex-1"}
+	testInferErrorOf(t, world.infer(t, bound), InferErrorServiceModel)
+	if world.dispatched() != 0 {
+		t.Fatal("a call with an unknown mark ran")
+	}
+	if err := world.infer(t, testInferRunRequest("local-gemma-4-e4b-off", newerRun)); err != nil {
+		t.Errorf("a local model on a run with an unknown mark: %v", err)
+	}
+	if err := world.infer(t, testInferRunRequest(model, privateRun)); err != nil {
+		t.Errorf("a remote model on a private run: %v", err)
 	}
 }
 

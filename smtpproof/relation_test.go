@@ -76,6 +76,11 @@ func testCloneWitness(witness *partWitness) *partWitness {
 	return &clone
 }
 
+// A part's statement and witness, which a test may change without the capture's changing.
+func testCloneProven(statement *partStatement, witness *partWitness) (*partStatement, *partWitness) {
+	return testCloneStatement(statement), testCloneWitness(witness)
+}
+
 // Rewrites a record so that it opens to plaintext under key and iv, as its author can. The tag is
 // left as filler: the relation does not read it (SPEC.md Z2).
 func testSeal(t *testing.T, statement *partStatement, record *partRecord, key []byte, iv []byte, plaintext []byte) {
@@ -126,13 +131,14 @@ func testServerContent(statement *partStatement, content string) []byte {
 	return plaintext
 }
 
-// Requires exactly one failing check, the named one.
+// Requires exactly one failing check, the named one, and the F2 circuit to refuse too.
 func testExpectOnly(t *testing.T, name string, statement *partStatement, witness *partWitness, check relationCheck) {
 	t.Helper()
 	failures := relationCheckPart(statement, witness)
 	if len(failures) != 1 || failures[0].check != check {
 		t.Errorf("%s: want only %s to refuse, got %v", name, check, failures)
 	}
+	testF2CircuitAgrees(t, name, statement, witness)
 }
 
 func testBdatCapture(t *testing.T, leg *testTlsLeg) *testCapturedParts {
@@ -587,6 +593,7 @@ func TestZ7SkipsATicket(t *testing.T) {
 		if failures := relationCheckPart(statement, witness); len(failures) != 0 {
 			t.Errorf("%s: %v", leg.name, failures)
 		}
+		testF2CircuitAgrees(t, leg.name+": a late ticket", statement, witness)
 	}
 }
 

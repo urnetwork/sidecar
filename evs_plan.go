@@ -452,8 +452,6 @@ type EvsWritePlan struct {
 	// the ref's name bytes and the repo's kind, which a write's versioning is decided from (evs_write_versionless.go)
 	refName  []byte
 	repoKind protocol.RepoKind
-	// whether the network admits format 2, looked up once for the whole plan (admitsFormat2); nil before that
-	format2 *bool
 	// the blobs the plan holds until it is sealed, a git plan's writes' bytes and every plan's diffs, which its caller
 	// closes with it (closeContents), and the budget they share (owner decision 814)
 	contents []*Blob
@@ -467,9 +465,6 @@ type EvsWritePlan struct {
 	// evsGitPushExtras)
 	blobs     EvsGitBlobSource
 	gitExtras *evsGitPushExtras
-	// The ref's name for the head to seal where this push makes the ref (payload section 15), nil for a stream every
-	// reader derives the name of.
-	sealedRefName []byte
 	// an overlay's base, the creating push's or the head's, and the entries of other refs the push cites
 	overlayBase *protocol.EvsOverlay
 	// a git-mode plan's effective base version: its own base plus each version its overlay chain names (DESIGN-DETAILS
@@ -503,6 +498,8 @@ type EvsWritePlan struct {
 type evsPushDrop interface {
 	fill(push *EvsPushPlan) error
 	check(statement *EvsStatement, push *EvsPushPlan) error
+	// whether the push's uploads are the drop's own kept heads alone, which go marked as such (evs_upload.go)
+	uploadsKeptHeadsAlone() bool
 }
 
 // Adds an index writer's writes to the plan the hook was given, which PlanWrite plans in the same push once the hook
@@ -842,7 +839,7 @@ func (self *EvsRepo) planWriteOnce(ctx context.Context, args *EvsPlanArgs) (*Evs
 	// first one's head; every path's own newest is what its batch read, which 5g holds it to at commit
 	readBatch := func(batch []string, fresh bool) error {
 		return func() error {
-			result, err := self.readWithin(ctx, args.RefId, batch, 0, fresh, budget)
+			result, err := self.readPathsWithin(ctx, args.RefId, self.alongPaths(args.RefId, batch), fresh, budget)
 			if err != nil {
 				return err
 			}
@@ -1054,6 +1051,11 @@ func (self *EvsRepo) repoRow() (*protocol.AclRepo, error) {
 func (self *EvsRepo) repoKind() (protocol.RepoKind, error) {
 	repo, err := self.repoRow()
 	return repo.GetKind(), err
+}
+
+// The repo's kind, for a caller that says what a repo is before it acts on it.
+func (self *EvsRepo) Kind() (protocol.RepoKind, error) {
+	return self.repoKind()
 }
 
 // Inbox files use deletable slots even though their shared file ref belongs to a general repo.
@@ -1270,6 +1272,10 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		if errors.Is(err, ErrEvsErased) && plan.RefMode != protocol.EvsRefMode_EVS_REF_GIT {
 			// a version a committed ERASE emptied: nothing to diff against, so a checkpoint (evs_plan_erased.go)
 			fields, err = self.erasedBaseFields(ctx, result, verified)
+		}
+		if evsContentLacking(err) && plan.RefMode != protocol.EvsRefMode_EVS_REF_GIT {
+			// nor against one a re-seed brought back without its content
+			fields, err = self.lackingBaseFields(ctx, result, verified, planned.Fields)
 		}
 		if err != nil {
 			return nil, err
@@ -1600,7 +1606,7 @@ func (self *EvsRepo) readBaseKeys(ctx context.Context, result *evsReadResult, ve
 		}
 		state.LastRecordId = header.RecordId
 	}
-	content, fields, _, err := self.reconstructContent(ctx, result, verified, onRecord)
+	content, fields, _, err := self.reconstructContent(withMailVaultReader(ctx, mailVaultReaderRewrite), result, verified, onRecord)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -2387,7 +2393,7 @@ func (self *EvsRepo) planGitPath(ctx context.Context, plan *EvsWritePlan, result
 			FileId: NewEvsSlotId().Bytes(), Mode: EvsGitModeGitlink, GitOid: bytes.Clone(change.Oid[:]), OidKind: protocol.EvsOidKind_EVS_OID_SHA1,
 		}
 		if writesOver {
-			fields, err := self.openStandingFields(ctx, result, verified)
+			fields, err := self.standingFields(ctx, result, verified, planned.Fields)
 			if err != nil {
 				return nil, err
 			}
@@ -2410,7 +2416,7 @@ func (self *EvsRepo) planGitPath(ctx context.Context, plan *EvsWritePlan, result
 		// a source's standing entry of the new blob, cited whole once that ref is read; the path's own file_id kept
 		// for the checkpoint it falls back to
 		if writesOver {
-			fields, err := self.openStandingFields(ctx, result, verified)
+			fields, err := self.standingFields(ctx, result, verified, planned.Fields)
 			if err != nil {
 				return nil, err
 			}
@@ -2432,17 +2438,25 @@ func (self *EvsRepo) planGitPath(ctx context.Context, plan *EvsWritePlan, result
 	}
 	if previousVerified != nil {
 		previousBytes, state, _, fields, err := self.readBaseKeys(ctx, result, previousVerified)
+		if evsContentLacking(err) {
+			// a re-seed brought it back without its content: a checkpoint under its file_id (evs_plan_erased.go)
+			fields, err = self.lackingBaseFields(ctx, result, previousVerified, planned.Fields)
+		}
 		if err != nil {
 			return nil, err
 		}
-		defer previousBytes.Close()
+		if previousBytes != nil {
+			defer previousBytes.Close()
+		}
 		previous, previousContent = state, previousBytes
 		planned.Fields.FileId = fields.GetFileId()
 		if !writesOver {
 			// a rename: its chain whole where the rules let it stand, else a checkpoint under the kept file_id
-			kept, err := self.planGitRename(ctx, plan, planned, previousVerified, state, fields)
-			if err != nil || kept {
-				return planned, err
+			if state != nil {
+				kept, err := self.planGitRename(ctx, plan, planned, previousVerified, state, fields)
+				if err != nil || kept {
+					return planned, err
+				}
 			}
 			previous, previousContent, previousVerified = nil, nil, nil
 		}
@@ -2508,6 +2522,14 @@ func (self *EvsRepo) openStandingFields(ctx context.Context, result *evsReadResu
 		return nil, err
 	}
 	return EvsOpenFields(manifest, verified.Entry.GetSealedFields())
+}
+
+// openStandingFields, or fresh, a new file's, for a version whose entry version a re-seed brought back as zeros.
+func (self *EvsRepo) standingFields(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, fresh *protocol.EvsSealedFields) (*protocol.EvsSealedFields, error) {
+	if verified.Lacking != nil && verified.Lacking.Withheld {
+		return fresh, nil
+	}
+	return self.openStandingFields(ctx, result, verified)
 }
 
 // A path's child path: parent "" is the root.
@@ -2618,7 +2640,7 @@ func (self *EvsRepo) planGitReuse(ctx context.Context, plan *EvsWritePlan, refId
 	if change.ReuseWhole {
 		expected = change.Oid
 	}
-	if verified.Entry != nil && verified.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
+	if verified.Entry != nil && verified.Lacking == nil && verified.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
 		fields, err := self.openStandingFields(ctx, result, verified)
 		if err != nil {
 			return err

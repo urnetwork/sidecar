@@ -28,9 +28,11 @@ import (
 
 // CBOR's major types this file writes (RFC 8949 §3.1).
 const (
-	presenceCborMajorBytes byte = 2
-	presenceCborMajorText  byte = 3
-	presenceCborMajorMap   byte = 5
+	presenceCborMajorUnsigned byte = 0
+	presenceCborMajorNegative byte = 1
+	presenceCborMajorBytes    byte = 2
+	presenceCborMajorText     byte = 3
+	presenceCborMajorMap      byte = 5
 )
 
 // The input does not decode as canonical CBOR: malformed, not in canonical form, nested too deep or longer than its

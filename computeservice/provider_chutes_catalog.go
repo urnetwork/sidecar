@@ -1,22 +1,27 @@
-// Chutes' catalog read (DESIGN-COMPUTE §4.3's E7 and Chutes' read, §6.3, §48.12; D-TIER-34): its public list of models
-// and prices and its public count of each chute's instances, which compute_provider_prices takes each hour. Both are
-// read without URnetwork's key, so the taskworker, which holds none, reads them.
+// Chutes' catalog read (DESIGN-COMPUTE §4.4's Chutes row, §6.3, §9.6, D-TIER-34): GET ModelsUrl, public and sent with
+// no key, as the hourly price read asks it. What it takes of the answer:
 //
-//	models     each entry the list marks confidential_compute, by its chute_id and under the name the list's id gives
-//	           (§6.3); a standard model is never listed, since its provider reads the prompt (D-TEEP-4). Its context,
-//	           longest answer and features as the list states them, its prices in dollars a million tokens, and the
-//	           label AP, Chutes' serving code being unmeasured (§4.5)
-//	instances  how many instances of the chute are active, E7's count. A count that did not read leaves the models'
-//	           prices standing with no count, which changes no model's mark
+//	chutes    a model Chutes marks confidential_compute whose chute_id the newest signed policy pins, and no other,
+//	          offered under that chute_id. Its own name goes beside it (ComputeProviderModel.Name), so the catalog
+//	          build lists it only where the name and the chute are the policy's pair: a chute that Chutes gives
+//	          another model leaves the list
+//	prices    pricing's prompt, completion and input_cache_read, in dollars per million tokens. Where the entry also
+//	          has price's dollar members, each has to say the same, so a unit changed in one of them sells nothing.
+//	          A cache without a price is billed as input
+//	limits    context_length and max_output_length, never max_model_len, which is the engine's and can be longer
+//	features  tools, structured_outputs, and reasoning, whose efforts are the four that Chutes' device half can send
+//	          (infer_provider_chutes.go's efforts row)
+//	instances how many instances of the chute are active, §4.3's count (E7), from Chutes' second public answer, read with
+//	          no key too. A count that did not read leaves the models' prices standing with no count, which changes no
+//	          model's mark (broker_catalog_instances.go)
 //
-// The list decides nothing about who reads a prompt: a row enters the catalog only where the signed policy pins that
-// name to that chute_id, and takes its label from there.
+// A pinned entry without what a sale needs is left out alone, the others standing. An answer that isn't the list, that
+// lists nothing or that lists a pinned chute twice is refused whole, and the last read stands (§4.7).
 //
-// research_notes' reading of 2026-11-23 records the two addresses and the names id, confidential_compute,
-// context_length, max_output_length and supported_features. It records what the chute id, the prices and the instance
-// count are, but not their names: ComputeChutesCatalogNames holds those, empty until a capture of the live answers
-// gives them (G-PROV-chutes). Until then the read refuses, so the hour keeps the last one. Nothing here has met Chutes'
-// live API (QD-1233).
+// The members are those of the answer of 2026-06-18 as chutesai/chutes-agent-toolkit publishes it
+// (data/chutes-models.json). Nothing published gives the count's members: ComputeChutesInstancesNames holds those, empty
+// until a capture of the live answer gives them (G-PROV-chutes), and until then no count is asked for. This adapter has
+// not met the live API (QD-1233).
 
 package computeservice
 
@@ -25,7 +30,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -34,98 +41,259 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// Why no catalog of Chutes is read: a name no capture confirms.
-var errComputeChutesCatalogUnconfirmed = errors.New("no capture of Chutes' live answers confirms a name the catalog read needs")
+// Chutes' public model list (§6.3).
+const computeChutesModelsUrl = "https://llm.chutes.ai/v1/models"
 
-// The features of supported_features the catalog lists.
+// Chutes bills in dollars, one gamma worth one of them (QD-2020).
+const computeChutesGammaNanoUsd = int64(1_000_000_000)
+
+// The words of supported_features the catalog reads.
 const (
 	computeChutesFeatureTools            = "tools"
 	computeChutesFeatureStructuredOutput = "structured_outputs"
 	computeChutesFeatureReasoning        = "reasoning"
 )
 
+// Chutes' model list as far as the adapter reads it.
+type computeChutesModelList struct {
+	Data []*computeChutesModel `json:"data"`
+}
+
+// One entry of the list.
+type computeChutesModel struct {
+	Id                  string                `json:"id"`
+	ChuteId             string                `json:"chute_id"`
+	ConfidentialCompute bool                  `json:"confidential_compute"`
+	ContextLength       int64                 `json:"context_length"`
+	MaxOutputLength     int64                 `json:"max_output_length"`
+	InputModalities     []string              `json:"input_modalities"`
+	SupportedFeatures   []string              `json:"supported_features"`
+	Pricing             *computeChutesPricing `json:"pricing"`
+	Price               *computeChutesPrice   `json:"price"`
+}
+
+// A model's prices in dollars per million tokens.
+type computeChutesPricing struct {
+	Prompt         *computeDirectDecimal `json:"prompt"`
+	Completion     *computeDirectDecimal `json:"completion"`
+	InputCacheRead *computeDirectDecimal `json:"input_cache_read"`
+}
+
+// The same prices, each in dollars and in TAO, of which only the dollars are read.
+type computeChutesPrice struct {
+	Input          *computeChutesPriceAmount `json:"input"`
+	Output         *computeChutesPriceAmount `json:"output"`
+	InputCacheRead *computeChutesPriceAmount `json:"input_cache_read"`
+}
+
+type computeChutesPriceAmount struct {
+	Usd *computeDirectDecimal `json:"usd"`
+}
+
+// One price in nano-gamma per million tokens, held to its second statement where the entry has one.
+func computeChutesPriceOf(price *computeDirectDecimal, second *computeChutesPriceAmount) (int64, error) {
+	if price == nil {
+		return 0, fmt.Errorf("%w: no price", errComputeChutesProvider)
+	}
+	nanoUsd, err := price.nanoUsd()
+	if err != nil {
+		return 0, err
+	}
+	if second != nil && second.Usd != nil {
+		if stated, err := second.Usd.nanoUsd(); err != nil || stated != nanoUsd {
+			return 0, fmt.Errorf("%w: two prices that differ", errComputeChutesProvider)
+		}
+	}
+	return computeDirectNanoGamma(nanoUsd, computeChutesGammaNanoUsd)
+}
+
+// What the entry offers under the pinned chute, or an error where it lacks what a sale needs.
+func (self *computeChutesModel) offer(chuteId string) (*ComputeProviderModel, error) {
+	if self.Id == "" || self.ContextLength <= 0 || self.Pricing == nil {
+		return nil, fmt.Errorf("%w: a model without its id, context window or prices", errComputeChutesProvider)
+	}
+	price := self.Price
+	if price == nil {
+		price = &computeChutesPrice{}
+	}
+	input, err := computeChutesPriceOf(self.Pricing.Prompt, price.Input)
+	if err != nil {
+		return nil, err
+	}
+	output, err := computeChutesPriceOf(self.Pricing.Completion, price.Output)
+	if err != nil {
+		return nil, err
+	}
+	if input <= 0 || output <= 0 {
+		return nil, fmt.Errorf("%w: a model priced at nothing", errComputeChutesProvider)
+	}
+	cached := input
+	if self.Pricing.InputCacheRead != nil {
+		if cached, err = computeChutesPriceOf(self.Pricing.InputCacheRead, price.InputCacheRead); err != nil {
+			return nil, err
+		}
+	}
+	// an answer Chutes bounds by nothing smaller is bounded by the window
+	maxOutput := self.MaxOutputLength
+	if maxOutput <= 0 || self.ContextLength < maxOutput {
+		maxOutput = self.ContextLength
+	}
+	efforts := []sidecar.InferEffort{sidecar.InferEffortOff}
+	if slices.Contains(self.SupportedFeatures, computeChutesFeatureReasoning) {
+		efforts = append(efforts, sidecar.InferEffortLow, sidecar.InferEffortMedium, sidecar.InferEffortHigh)
+	}
+	return &ComputeProviderModel{
+		ModelId:                        chuteId,
+		Name:                           self.Id,
+		Label:                          sidecar.ComputeLabelAp,
+		ServingCodeUnmeasured:          true,
+		Efforts:                        efforts,
+		ContextWindow:                  self.ContextLength,
+		MaxOutput:                      maxOutput,
+		Tools:                          slices.Contains(self.SupportedFeatures, computeChutesFeatureTools),
+		StructuredOutput:               slices.Contains(self.SupportedFeatures, computeChutesFeatureStructuredOutput),
+		Modalities:                     computeDirectModalities(self.InputModalities),
+		InputNanoGammaPerMillion:       input,
+		OutputNanoGammaPerMillion:      output,
+		CachedInputNanoGammaPerMillion: cached,
+	}, nil
+}
+
+// An error for a list's address that isn't a whole https URL, or for no bound on its answer.
+func (self *ComputeChutesProviderSettings) validateCatalog() error {
+	target, err := url.Parse(self.ModelsUrl)
+	if err != nil || target.Scheme != "https" || target.Host == "" || target.User != nil {
+		return errors.New("chutes: the model list needs an https address")
+	}
+	if self.CatalogMaxByteCount <= 0 {
+		return errors.New("chutes: the model list needs a positive bound")
+	}
+	return nil
+}
+
+// See ComputeProvider, and the file header.
+func (self *chutesProvider) Catalog(ctx context.Context) (*ComputeProviderCatalog, error) {
+	line, err := self.policyLine()
+	if err != nil {
+		return nil, err
+	}
+	list, err := self.modelList(ctx)
+	if err != nil {
+		return nil, err
+	}
+	catalog := &ComputeProviderCatalog{
+		Provider: ComputeProviderIdChutes, GammaNanoUsd: computeChutesGammaNanoUsd, Models: []*ComputeProviderModel{},
+	}
+	seen := map[string]bool{}
+	for _, listed := range list.Data {
+		if listed == nil || !listed.ConfidentialCompute {
+			continue
+		}
+		pinned := slices.IndexFunc(line.Models, func(model *sidecar.ComputePolicyModel) bool {
+			return model != nil && model.ProviderModelId != "" && strings.EqualFold(model.ProviderModelId, listed.ChuteId)
+		})
+		if pinned < 0 {
+			continue
+		}
+		chuteId := line.Models[pinned].ProviderModelId
+		if seen[chuteId] {
+			return nil, fmt.Errorf("%w: the list names a pinned chute twice", errComputeChutesProvider)
+		}
+		seen[chuteId] = true
+		if offer, err := listed.offer(chuteId); err == nil {
+			catalog.Models = append(catalog.Models, offer)
+		}
+	}
+	if self.settings.Instances.Names.confirmed() {
+		counts, err := self.instanceCounts(ctx)
+		if err != nil {
+			if log := self.args.Log; log != nil {
+				log.Warningf("[compute] Chutes' models are priced without a count of their instances: %v", err)
+			}
+			return catalog, nil
+		}
+		for _, model := range catalog.Models {
+			model.Capacity, model.CapacityKnown = counts[strings.ToLower(model.ModelId)]
+		}
+	}
+	return catalog, nil
+}
+
+// One read of the list, following no redirect. No error carries the transport's text.
+func (self *chutesProvider) modelList(ctx context.Context) (*computeChutesModelList, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, self.settings.ModelsUrl, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the model list's address makes no request", errComputeChutesProvider)
+	}
+	request.Header.Set("Accept", computeChutesListType)
+	response, err := self.reach.httpClient.Do(request)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("%w: the model list did not answer", errComputeChutesProvider)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%w: the model list answered %d", errComputeChutesProvider, response.StatusCode)
+	}
+	document, err := io.ReadAll(io.LimitReader(response.Body, int64(self.settings.CatalogMaxByteCount)+1))
+	if err != nil || self.settings.CatalogMaxByteCount < len(document) {
+		return nil, fmt.Errorf("%w: the model list is unread or past its bound", errComputeChutesProvider)
+	}
+	list := &computeChutesModelList{}
+	if json.Unmarshal(document, list) != nil || len(list.Data) == 0 {
+		return nil, fmt.Errorf("%w: the answer is not Chutes' model list", errComputeChutesProvider)
+	}
+	return list, nil
+}
+
 // The path of an answer that is itself what is asked for.
 const computeChutesWholeAnswer = "."
 
-// The names in Chutes' two answers that no recorded reading gives. Each is a path of JSON member names joined by dots.
-type ComputeChutesCatalogNames struct {
-	// In an entry of the model list: the chute_id, and the prices of a million input, output and cached input tokens
-	// in dollars. An entry with no cached price is priced as input there, never as free.
-	ChuteId          string
-	InputPrice       string
-	OutputPrice      string
-	CachedInputPrice string
-	// In the instances answer: the list of chutes, "." where the answer is the list itself, and in one of its entries
-	// the chute_id and the count of active instances.
+// The names in Chutes' count of instances that no recorded reading gives. Each is a path of JSON member names joined by
+// dots.
+type ComputeChutesInstancesNames struct {
+	// The list of chutes, "." where the answer is the list itself, and in one of its entries the chute_id and the count
+	// of active instances.
 	Chutes        string
-	CountChuteId  string
+	ChuteId       string
 	InstanceCount string
 }
 
-// The catalog read's settings.
-type ComputeChutesCatalogSettings struct {
-	// Chutes' public addresses, read with no key: its model list, and its count of each chute's instances.
-	ModelsUrl    string
-	InstancesUrl string
-	// What a capture confirms. Empty by default: the read refuses.
-	Names ComputeChutesCatalogNames
-	// The efforts a model whose features include reasoning takes, beside off. None by default, since no recorded
-	// reading says which levels Chutes takes; every model then lists off alone.
-	ReasoningEfforts []sidecar.InferEffort
-	// One gamma in nano-USD of Chutes credit: 1,000,000,000, since the list is priced in dollars, which the read turns
-	// into gamma and the build back at the same value. It must be positive.
-	GammaNanoUsd int64
-	// The longest answer read, in bytes: 4 MiB, over a hundred times the list of 20 models. A longer one is refused.
+// Whether a capture confirmed every name.
+func (self *ComputeChutesInstancesNames) confirmed() bool {
+	return self.Chutes != "" && self.ChuteId != "" && self.InstanceCount != ""
+}
+
+// The settings of the count of each chute's instances.
+type ComputeChutesInstancesSettings struct {
+	// Chutes' public address of the count, read with no key.
+	Url string
+	// What a capture confirms. Empty by default: no count is asked for.
+	Names ComputeChutesInstancesNames
+	// The longest answer read, in bytes: 4 MiB. A longer one is refused.
 	AnswerMaxByteCount int
-	// How long one of the two reads may take: 20 s, so both end within the hour's CatalogReadTimeout.
+	// How long the read may take: 20 s, so it ends within the hour's CatalogReadTimeout.
 	ReadTimeout time.Duration
 }
 
 // The defaults, the only place one is set.
-func DefaultComputeChutesCatalogSettings() *ComputeChutesCatalogSettings {
-	return &ComputeChutesCatalogSettings{
-		ModelsUrl:          "https://llm.chutes.ai/v1/models",
-		InstancesUrl:       "https://api.chutes.ai/chutes/utilization",
-		GammaNanoUsd:       1_000_000_000,
+func DefaultComputeChutesInstancesSettings() *ComputeChutesInstancesSettings {
+	return &ComputeChutesInstancesSettings{
+		Url:                "https://api.chutes.ai/chutes/utilization",
 		AnswerMaxByteCount: 4 * 1024 * 1024,
 		ReadTimeout:        20 * time.Second,
 	}
 }
 
-// An error for settings no catalog could be read under. An unconfirmed name is not one: the adapter builds without it,
-// and only Catalog refuses.
-func (self *ComputeChutesCatalogSettings) Validate() error {
-	if self == nil || self.GammaNanoUsd <= 0 || self.AnswerMaxByteCount <= 0 || self.AnswerMaxByteCount == math.MaxInt || self.ReadTimeout <= 0 {
-		return errors.New("chutes: the catalog read requires positive bounds and a gamma's value")
+// An error for settings no count could be read under. An unconfirmed name is not one: the models are priced without it.
+func (self *ComputeChutesInstancesSettings) Validate() error {
+	if self == nil || self.AnswerMaxByteCount <= 0 || self.AnswerMaxByteCount == math.MaxInt || self.ReadTimeout <= 0 {
+		return errors.New("chutes: the count of instances requires positive bounds")
 	}
-	for _, address := range []string{self.ModelsUrl, self.InstancesUrl} {
-		if target, err := url.Parse(address); err != nil || target.Scheme != "https" || target.Host == "" || target.User != nil {
-			return errors.New("chutes: the catalog read requires https addresses")
-		}
-	}
-	if slices.ContainsFunc(self.ReasoningEfforts, func(effort sidecar.InferEffort) bool { return !effort.Valid() }) {
-		return errors.New("chutes: a reasoning effort none of §6.3's")
-	}
-	return nil
-}
-
-// errComputeChutesCatalogUnconfirmed with the first name still empty, or nil.
-func (self *ComputeChutesCatalogNames) confirmed() error {
-	for _, name := range []struct {
-		of   string
-		path string
-	}{
-		{of: "a model's chute_id", path: self.ChuteId},
-		{of: "a model's input price", path: self.InputPrice},
-		{of: "a model's output price", path: self.OutputPrice},
-		{of: "a model's cached input price", path: self.CachedInputPrice},
-		{of: "the instances answer's list", path: self.Chutes},
-		{of: "a counted chute's chute_id", path: self.CountChuteId},
-		{of: "a chute's active instances", path: self.InstanceCount},
-	} {
-		if name.path == "" {
-			return fmt.Errorf("%w: %s", errComputeChutesCatalogUnconfirmed, name.of)
-		}
+	if target, err := url.Parse(self.Url); err != nil || target.Scheme != "https" || target.Host == "" || target.User != nil {
+		return errors.New("chutes: the count of instances requires an https address")
 	}
 	return nil
 }
@@ -153,139 +321,15 @@ func computeChutesText(value json.RawMessage, path string) string {
 	return text
 }
 
-// The model list, its entries kept as sent for the names a capture confirms.
-type computeChutesModelList struct {
-	Data []json.RawMessage `json:"data"`
-}
-
-// One entry of the model list, under the names the reading of 2026-11-23 records.
-type computeChutesModel struct {
-	Id                  string   `json:"id"`
-	ConfidentialCompute bool     `json:"confidential_compute"`
-	ContextLength       int64    `json:"context_length"`
-	MaxOutputLength     int64    `json:"max_output_length"`
-	SupportedFeatures   []string `json:"supported_features"`
-}
-
-// See ComputeProvider and the file header: refused whole where the list, or one of its confidential models, does not
-// read, so the hour keeps the last read rather than drop a model for a fault of the answer.
-func (self *chutesProvider) Catalog(ctx context.Context) (*ComputeProviderCatalog, error) {
-	settings := self.settings.Catalog
-	if err := settings.Names.confirmed(); err != nil {
-		return nil, fmt.Errorf("%w: %w", errComputeChutesProvider, err)
-	}
-	document, err := self.catalogAnswer(ctx, settings.ModelsUrl)
-	if err != nil {
-		return nil, fmt.Errorf("%w: the model list: %w", errComputeChutesProvider, err)
-	}
-	list := &computeChutesModelList{}
-	if json.Unmarshal(document, list) != nil || list.Data == nil {
-		return nil, fmt.Errorf("%w: the model list is not Chutes' answer", errComputeChutesProvider)
-	}
-	catalog := &ComputeProviderCatalog{Provider: ComputeProviderIdChutes, GammaNanoUsd: settings.GammaNanoUsd, Models: []*ComputeProviderModel{}}
-	for _, entry := range list.Data {
-		model, err := settings.model(entry)
-		if err != nil {
-			return nil, fmt.Errorf("%w: the model list: %w", errComputeChutesProvider, err)
-		}
-		if model != nil {
-			catalog.Models = append(catalog.Models, model)
-		}
-	}
-	counts, err := self.instanceCounts(ctx)
-	if err != nil {
-		if log := self.args.Log; log != nil {
-			log.Warningf("[compute] Chutes' models are priced without a count of their instances: %v", err)
-		}
-		return catalog, nil
-	}
-	for _, model := range catalog.Models {
-		model.Capacity, model.CapacityKnown = counts[model.ModelId]
-	}
-	return catalog, nil
-}
-
-// One entry of the model list as the catalog takes it; nil for a standard model.
-func (self *ComputeChutesCatalogSettings) model(entry json.RawMessage) (*ComputeProviderModel, error) {
-	listed := &computeChutesModel{}
-	if json.Unmarshal(entry, listed) != nil || listed.Id == "" {
-		return nil, errors.New("an entry without its id")
-	}
-	if !listed.ConfidentialCompute {
-		return nil, nil
-	}
-	chuteId := computeChutesText(entry, self.Names.ChuteId)
-	if chuteId == "" {
-		return nil, fmt.Errorf("%s names no chute", listed.Id)
-	}
-	if listed.ContextLength <= 0 {
-		return nil, fmt.Errorf("%s states no context window", listed.Id)
-	}
-	price := func(path string) (int64, error) {
-		member, ok := computeChutesMember(entry, path)
-		if !ok {
-			return 0, fmt.Errorf("%s lacks a price", listed.Id)
-		}
-		dollars := &computeDirectDecimal{}
-		if err := json.Unmarshal(member, dollars); err != nil {
-			return 0, fmt.Errorf("%s: %w", listed.Id, err)
-		}
-		nanoUsd, err := dollars.nanoUsd()
-		if err != nil {
-			return 0, fmt.Errorf("%s: %w", listed.Id, err)
-		}
-		return computeDirectNanoGamma(nanoUsd, self.GammaNanoUsd)
-	}
-	input, err := price(self.Names.InputPrice)
-	if err != nil {
-		return nil, err
-	}
-	output, err := price(self.Names.OutputPrice)
-	if err != nil {
-		return nil, err
-	}
-	// a cache Chutes does not price is billed as input, never as free
-	cached := input
-	if _, priced := computeChutesMember(entry, self.Names.CachedInputPrice); priced {
-		if cached, err = price(self.Names.CachedInputPrice); err != nil {
-			return nil, err
-		}
-	}
-	// an answer the list bounds by nothing smaller is bounded by the window
-	maxOutput := listed.MaxOutputLength
-	if maxOutput <= 0 || listed.ContextLength < maxOutput {
-		maxOutput = listed.ContextLength
-	}
-	efforts := []sidecar.InferEffort{sidecar.InferEffortOff}
-	if slices.Contains(listed.SupportedFeatures, computeChutesFeatureReasoning) {
-		for _, effort := range computeCatalogEffortOrder {
-			if effort != sidecar.InferEffortOff && slices.Contains(self.ReasoningEfforts, effort) {
-				efforts = append(efforts, effort)
-			}
-		}
-	}
-	return &ComputeProviderModel{
-		ModelId:                        chuteId,
-		Name:                           listed.Id,
-		Label:                          sidecar.ComputeLabelAp,
-		ServingCodeUnmeasured:          true,
-		Efforts:                        efforts,
-		ContextWindow:                  listed.ContextLength,
-		MaxOutput:                      maxOutput,
-		Tools:                          slices.Contains(listed.SupportedFeatures, computeChutesFeatureTools),
-		StructuredOutput:               slices.Contains(listed.SupportedFeatures, computeChutesFeatureStructuredOutput),
-		Modalities:                     []sidecar.InferModality{sidecar.InferModalityText},
-		InputNanoGammaPerMillion:       input,
-		OutputNanoGammaPerMillion:      output,
-		CachedInputNanoGammaPerMillion: cached,
-	}, nil
-}
-
-// The active instances of each chute the count names, by chute_id. A chute with no whole count, or named twice, is left
+// The active instances of each chute the count names, by its chute_id in lower case. A chute with no whole count, or named twice, is left
 // out, so nothing is said of it.
 func (self *chutesProvider) instanceCounts(ctx context.Context) (map[string]int64, error) {
-	names := &self.settings.Catalog.Names
-	document, err := self.catalogAnswer(ctx, self.settings.Catalog.InstancesUrl)
+	names := &self.settings.Instances.Names
+	target, err := url.Parse(self.settings.Instances.Url)
+	if err != nil {
+		return nil, errors.New("no address")
+	}
+	document, err := self.publicAnswer(ctx, target, self.settings.Instances.ReadTimeout, self.settings.Instances.AnswerMaxByteCount)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +341,7 @@ func (self *chutesProvider) instanceCounts(ctx context.Context) (map[string]int6
 	counts := make(map[string]int64, len(entries))
 	named := make(map[string]bool, len(entries))
 	for _, entry := range entries {
-		chuteId := computeChutesText(entry, names.CountChuteId)
+		chuteId := strings.ToLower(computeChutesText(entry, names.ChuteId))
 		if chuteId == "" {
 			continue
 		}
@@ -312,13 +356,4 @@ func (self *chutesProvider) instanceCounts(ctx context.Context) (map[string]int6
 		}
 	}
 	return counts, nil
-}
-
-// One of the two public answers, whole.
-func (self *chutesProvider) catalogAnswer(ctx context.Context, address string) ([]byte, error) {
-	target, err := url.Parse(address)
-	if err != nil {
-		return nil, errors.New("no address")
-	}
-	return self.publicAnswer(ctx, target, self.settings.Catalog.ReadTimeout, self.settings.Catalog.AnswerMaxByteCount)
 }

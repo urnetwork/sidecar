@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 package sidecar
 
@@ -221,14 +221,22 @@ type ConnectionServiceDisclosure struct {
 
 // Shows service choices for the consenting member's platform under the two locally verified policies.
 func (self *Sidecar) ConnectionServices(ctx context.Context) ([]*ServiceListedService, error) {
-	return readConnectionServices(self, ctx, func(services []*ServiceListedService, _ *ComputePolicy) ([]*ServiceListedService, error) {
+	return readConnectionServices(self, ctx, false, func(services []*ServiceListedService, _ *ComputePolicy) ([]*ServiceListedService, error) {
+		return services, nil
+	})
+}
+
+// The services the network lets its members connect, whether or not this device's platform can connect them: what a
+// device that connects none names the member's connections by.
+func (self *Sidecar) ConnectionServicesAnywhere(ctx context.Context) ([]*ServiceListedService, error) {
+	return readConnectionServices(self, ctx, true, func(services []*ServiceListedService, _ *ComputePolicy) ([]*ServiceListedService, error) {
 		return services, nil
 	})
 }
 
 // Shows permitted service choices with their disclosure text from the same verified compute policy.
 func (self *Sidecar) ConnectionServicesWithDisclosures(ctx context.Context, locale string) ([]*ConnectionServiceWithDisclosure, error) {
-	return readConnectionServices(self, ctx, func(services []*ServiceListedService, policy *ComputePolicy) ([]*ConnectionServiceWithDisclosure, error) {
+	return readConnectionServices(self, ctx, false, func(services []*ServiceListedService, policy *ComputePolicy) ([]*ConnectionServiceWithDisclosure, error) {
 		if policy == nil {
 			return nil, ErrComputeDisclosurePolicyUnavailable
 		}
@@ -275,8 +283,8 @@ func (self *Sidecar) ConnectionServicesWithDisclosures(ctx context.Context, loca
 }
 
 // Reads and projects one catalogue between two checks of the consenting owner, ACL and release policy.
-// Browsing needs neither a connection record nor a running transport.
-func readConnectionServices[T any](self *Sidecar, ctx context.Context, project func([]*ServiceListedService, *ComputePolicy) ([]T, error)) ([]T, error) {
+// Browsing needs neither a connection record nor a running transport. anywhere takes in what another platform connects.
+func readConnectionServices[T any](self *Sidecar, ctx context.Context, anywhere bool, project func([]*ServiceListedService, *ComputePolicy) ([]T, error)) ([]T, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -303,7 +311,7 @@ func readConnectionServices[T any](self *Sidecar, ctx context.Context, project f
 		policy = policyStore.Newest()
 		view := NewComputePolicyView(installed.local.Compute, scope.configState.AuthFeatureOn(AuthFeatureComputePolicy))
 		var services []*ServiceListedService
-		services, readErr = connectionListedServices(view, scope.platform, policy, store.settings)
+		services, readErr = connectionListedServices(view, scope.platform, anywhere, policy, store.settings)
 		if readErr == nil {
 			rows, readErr = project(services, policy)
 		}
@@ -327,7 +335,7 @@ func readConnectionServices[T any](self *Sidecar, ctx context.Context, project f
 }
 
 // Projects the signed catalogue in its original order, without exposing the definition's operational fields.
-func connectionListedServices(view *ComputePolicyView, platform DeviceSealPlatform, policy *ComputePolicy, settings *OauthSettings) ([]*ServiceListedService, error) {
+func connectionListedServices(view *ComputePolicyView, platform DeviceSealPlatform, anywhere bool, policy *ComputePolicy, settings *OauthSettings) ([]*ServiceListedService, error) {
 	services := []*ServiceListedService{}
 	if policy == nil {
 		return services, nil
@@ -337,7 +345,7 @@ func connectionListedServices(view *ComputePolicyView, platform DeviceSealPlatfo
 		return nil, err
 	}
 	for _, definition := range definitions.List() {
-		if !view.AllowsService(definition.Id) || connectionClientFor(definition, platform) == nil {
+		if !view.AllowsService(definition.Id) || !anywhere && !connectionStartsOn(definition, platform) {
 			continue
 		}
 		service := &ServiceListedService{
@@ -441,7 +449,7 @@ func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, err
 		client, state := reader.client, reader.state
 		log := client.configLog.Load()
 		if log == nil || log.rowsOnly || log.State() != state || client.ctx == nil || client.ctx.Err() != nil ||
-			client.starting.Load() != nil || client.unconfirmed.Load() != nil || client.startFork.Load() != nil ||
+			client.starting.Load() != nil || client.unconfirmed.Load() != nil || client.stoppedAtStart() ||
 			client.hinted > state.n || !client.withheldSince.IsZero() {
 			return nil, errConnectionReadMoved
 		}
@@ -701,6 +709,8 @@ func connectionSetEgress(ctx context.Context, connector *Connector, origin Sidec
 const (
 	DaemonMethodConnectionsLs             = "connections.ls"
 	DaemonMethodConnectionsServices       = "connections.services"
+	DaemonMethodConnectionsStatuses       = "connections.statuses"
+	DaemonMethodConnectionsServicesShown  = "connections.services.shown"
 	DaemonMethodConnectionsShow           = "connections.show"
 	DaemonMethodConnectionsDisconnectPlan = "connections.disconnect.plan"
 	DaemonMethodConnectionsDisconnect     = "connections.disconnect"
@@ -710,9 +720,7 @@ const (
 	DaemonMethodConnectionsConnect        = "connections.connect"
 	DaemonMethodConnectionsEgress         = "connections.egress"
 	DaemonMethodConnectionsAnswer         = "connections.answer"
-	DaemonMethodConnectionsDisclosures    = "connections.services.disclosures"
 	DaemonMethodConnectionsReplaceLs      = "connections.replace.ls"
-	DaemonMethodConnectionsReplace        = "connections.replace"
 	DaemonMethodConnectionsReplaceDismiss = "connections.replace.dismiss"
 	DaemonNotifyConnectionsConnectBrowser = "connections.connect.browser"
 )
@@ -725,7 +733,6 @@ const (
 	DaemonConnectionCodeUnconfirmed  = "unconfirmed"
 	DaemonConnectionCodeChanged      = "changed"
 	DaemonConnectionCodeNotRevoked   = "not_revoked"
-	DaemonConnectionCodeNoCopy       = "no_copy"
 	DaemonConnectionCodeMaxCount     = "max_count"
 	DaemonConnectionCodeLabelTaken   = "label_taken"
 	DaemonConnectionCodeNoService    = "no_service"
@@ -735,6 +742,10 @@ const (
 	DaemonConnectionCodeDeclined     = "declined"
 	DaemonConnectionCodeExpired      = "expired"
 	DaemonConnectionCodeRedirect     = "redirect_refused"
+	// The app is signed in as another member than this device.
+	DaemonConnectionCodeOtherMember = "other_member"
+	// Another sign-in was begun while this one's page stood open, which ended it.
+	DaemonConnectionCodeReplaced = "replaced"
 )
 
 // connections.ls's, connections.services', connections.leave.plan's and connections.replace.ls's params.
@@ -742,21 +753,16 @@ type DaemonConnectionsParams struct {
 	Network string `json:"network,omitempty"`
 }
 
-// connections.show's, connections.disconnect.plan's, connections.replace's and connections.replace.dismiss's params.
-type DaemonConnectionLabelParams struct {
-	Network string `json:"network,omitempty"`
-	Label   string `json:"label"`
-}
-
-// connections.services.disclosures's params: the language the app asks the signed disclosures in.
-type DaemonConnectionDisclosuresParams struct {
+// connections.services.shown's params: the locale the app shows the disclosures in.
+type DaemonConnectionServicesShownParams struct {
 	Network string `json:"network,omitempty"`
 	Locale  string `json:"locale,omitempty"`
 }
 
-// connections.replace.dismiss's result: the connection that is no longer offered to replace on this device.
-type DaemonConnectionDismissed struct {
-	Label string `json:"label"`
+// connections.show's and connections.disconnect.plan's params.
+type DaemonConnectionLabelParams struct {
+	Network string `json:"network,omitempty"`
+	Label   string `json:"label"`
 }
 
 // connections.disconnect's params: the connection the plan the person confirmed named, the calendar links it listed,
@@ -766,6 +772,12 @@ type DaemonConnectionDisconnectParams struct {
 	RepoId      Id     `json:"repo_id"`
 	LinkRepoIds []Id   `json:"link_repo_ids"`
 	Anyway      bool   `json:"anyway,omitempty"`
+}
+
+// connections.replace.dismiss's params: the connection or the calendar that connections.replace.ls named.
+type DaemonConnectionReplaceDismissParams struct {
+	Network string `json:"network,omitempty"`
+	RepoId  Id     `json:"repo_id"`
 }
 
 // connections.leave's params: the connections, the plan logins and the calendar links the plan the person confirmed listed,
@@ -792,10 +804,16 @@ type DaemonConnectionAnswered struct {
 
 // connections.connect.check's and connections.connect's params (DESIGN-COMPUTE §15.1's ur connect rows): a new
 // connection of a policy's service, or of a person's own definition by its issuer (desktops), or a sign-in again for a
-// connection by its label: a feature added, or the connection made usable on this device.
+// connection by its repo or its label: a feature added, the connection made usable on this device, one that its provider
+// ended connected again, or one a removed device could read replaced (ConnectionReplace.Begin).
 type DaemonConnectionConnectParams struct {
 	Network string         `json:"network,omitempty"`
 	Purpose ConnectPurpose `json:"purpose"`
+	// The member the app is signed in as: a device of another's is refused before anything is read or asked
+	// (other_member). A terminal names none.
+	ExpectedMemberId *Id `json:"expected_member_id,omitempty"`
+	// A sign-in again's connection, as connections.ls names it; none for the one of Label.
+	RepoId *Id `json:"repo_id,omitempty"`
 	// A new connection of a policy's service.
 	Service string `json:"service,omitempty"`
 	// A new connection: the features the person chose, none for all of the service's. Adding a feature: the one added.
@@ -831,7 +849,9 @@ type DaemonConnectionBrowser struct {
 	RedirectUri string `json:"redirect_uri"`
 	// Unix milliseconds by the daemon's clock, past which the sign-in has ended.
 	ExpiresAtMs int64 `json:"expires_at_ms"`
-	// connections.replace at a provider that ends no single token: where the person removes the app before they sign in.
+	// A Replace's: every old sign-in has ended at the provider by now.
+	OldEnded bool `json:"old_ended,omitempty"`
+	// A Replace's at a provider that ends no single token: where the person removes the app before they sign in.
 	Pages []*ServiceRevocationPage `json:"pages,omitempty"`
 }
 
@@ -855,6 +875,9 @@ type DaemonConnectionRefusalReply struct {
 	// What a disconnect that could not end every token came to: each token's outcome; the record stays removed and
 	// nothing was deleted.
 	Disconnected *ConnectionDisconnected `json:"disconnected,omitempty"`
+	// Every old sign-in of the connection to replace ended at its provider before this refusal of the new one, so no device
+	// uses it until the person signs in again (ErrConnectionReplaceEnded).
+	OldEnded bool `json:"old_ended,omitempty"`
 	// What a leave that could not end every login came to, each connection's and each plan's outcome.
 	Left *ConnectionLeaving `json:"left,omitempty"`
 }
@@ -880,6 +903,11 @@ func ConnectionRefusalCode(err error) string {
 	if code := ServiceErrorCodeOf(err); code != "" {
 		return string(code)
 	}
+	var refusal *ConnectRefusal
+	if errors.As(err, &refusal) && refusal.Declined {
+		// on the provider's page
+		return DaemonConnectionCodeDeclined
+	}
 	switch {
 	case errors.Is(err, ErrSidecarNoIdentity):
 		return DaemonConnectionCodeNotEnrolled
@@ -891,14 +919,16 @@ func ConnectionRefusalCode(err error) string {
 		return DaemonConnectionCodeChanged
 	case errors.Is(err, ErrConnectionNotRevoked), errors.Is(err, ErrPlanNotRevoked):
 		return DaemonConnectionCodeNotRevoked
-	case errors.Is(err, ErrPlanEndNoCopy):
-		return DaemonConnectionCodeNoCopy
 	case errors.Is(err, ErrConnectionMaxCount):
 		return DaemonConnectionCodeMaxCount
 	case errors.Is(err, ErrConnectionLabelTaken):
 		return DaemonConnectionCodeLabelTaken
 	case errors.Is(err, ErrConnectionService):
 		return DaemonConnectionCodeNoService
+	case errors.Is(err, ErrSidecarOtherMember):
+		return DaemonConnectionCodeOtherMember
+	case errors.Is(err, ErrConnectReplaced):
+		return DaemonConnectionCodeReplaced
 	case errors.Is(err, ErrConnectDeclined):
 		return DaemonConnectionCodeDeclined
 	case errors.Is(err, ErrConnectFlowExpired), errors.Is(err, ErrConnectFlowSpent):
@@ -917,9 +947,14 @@ func ConnectionRefusalCode(err error) string {
 	return ""
 }
 
-// err as a refusal's reply, nil for an error that is no refusal.
+// err as a refusal's reply, nil for an error that is no refusal. One of any kind that follows the end of the old sign-ins
+// is one, unavailable where it has no code, so that their end is told.
 func NewDaemonConnectionRefusalReply(err error) *DaemonConnectionRefusalReply {
 	code := ConnectionRefusalCode(err)
+	oldEnded := errors.Is(err, ErrConnectionReplaceEnded)
+	if code == "" && oldEnded {
+		code = DaemonConnectionCodeUnavailable
+	}
 	if code == "" {
 		return nil
 	}
@@ -932,5 +967,5 @@ func NewDaemonConnectionRefusalReply(err error) *DaemonConnectionRefusalReply {
 	if errors.As(err, &serviceError) {
 		refusal.Message = serviceError.Message
 	}
-	return &DaemonConnectionRefusalReply{Refusal: refusal}
+	return &DaemonConnectionRefusalReply{Refusal: refusal, OldEnded: oldEnded}
 }

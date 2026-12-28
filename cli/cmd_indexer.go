@@ -7,6 +7,8 @@
 //	ur indexer rm [--scope=<scope>] [--network=<network>]   retire this device's designation at a scope
 //	ur indexer rm --store [--network=<network>]             stop holding storage for the network: its store goes back
 //	                                    into this device's own island
+//	ur indexer add|rm --copy [--network=<network>]          keep a full copy of the network's storage on this device, or keep
+//	                                    none any more (cmd_storage_copies.go)
 //	ur indexer ls [--network=<network>]                     the network's indexers, the store indexer marked
 //
 // add and rm sign an IndexerSet only for a command confirmed on /dev/tty, never through MCP (D-CORE-13); add refuses
@@ -17,7 +19,9 @@
 //
 // --store (owner decision 816; STORAGE-814 T44) designates this host from its island, Community's alone and an
 // Owner's device's: the island becomes the network store in place, and every other device finds it by the listeners
-// list and joins it after the person compares the safety number. Without --services it keeps the services a standing
+// list. A device whose own store holds anything goes on with that one until its person says there that its files come in
+// (ur storage join; owner decision 1593): the question names those devices, and says that it can't see every one.
+// Without --services it keeps the services a standing
 // network designation of this device runs, else holds the store alone. Pro and Team, a tier not known yet, an app or a
 // browser are refused before anything is signed. Where another device is the store indexer this names the host that takes
 // its store over, an Owner's own device alone: the same act ends the old designation's store, and the store moves once
@@ -28,12 +32,13 @@
 // storage.designate (DaemonStorageDesignateMethods), an app's SetStoreIndexer, which may name another daemon this
 // device's island admits, or the network's indexer enclave.
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/docopt/docopt-go"
@@ -54,7 +59,9 @@ func init() {
 		name: "indexer",
 		usage: strings.Join([]string{
 			"  ur indexer add [--scope=<scope>] [--services=<services>] [--store] [--network=<network>]",
+			"  ur indexer add --copy [--network=<network>]",
 			"  ur indexer rm [--scope=<scope>] [--store] [--network=<network>]",
+			"  ur indexer rm --copy [--network=<network>]",
 			"  ur indexer ls [--network=<network>]",
 		}, "\n"),
 		summary: "designate this device as the network's or its member's indexer, or its store indexer, retire it, or list indexers",
@@ -79,6 +86,8 @@ type urIndexerParams struct {
 	Services []int32 `json:"services,omitempty"`
 	// indexer.designate: this device holds the network store (IndexerSet.store).
 	Store bool `json:"store,omitempty"`
+	// With Store: the devices with a store of their own that the question named.
+	BesideIds []sidecar.Id `json:"beside_ids,omitempty"`
 }
 
 // indexer.designate's reply.
@@ -98,6 +107,15 @@ type urIndexerItem struct {
 
 type urIndexersReply struct {
 	Items []*urIndexerItem `json:"items"`
+	// The other devices known to have a store of their own, where they were asked for.
+	Stores []*sidecar.StoreElsewhere `json:"stores,omitempty"`
+}
+
+// indexer.list's params. An older daemon doesn't know Stores and answers none; the act itself refuses.
+type urIndexerListParams struct {
+	Network string `json:"network,omitempty"`
+	// also the devices with a store of their own, for `ur indexer add --store`
+	Stores bool `json:"stores,omitempty"`
 }
 
 // Designations belong to the network selected by the control request or its project.
@@ -107,6 +125,10 @@ func urIndexerDesignationMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 			Name:    urMethodIndexerList,
 			Network: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urIndexerListParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
 				list, err := call.Sidecar.Indexers()
 				if err != nil {
 					return nil, err
@@ -120,6 +142,9 @@ func urIndexerDesignationMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 						At:        indexer.At,
 						Store:     store && indexer.SidecarId == storeId && indexer.Scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK,
 					})
+				}
+				if params.Stores && !store {
+					reply.Stores = call.Sidecar.StoresElsewhere(ctx)
 				}
 				return reply, nil
 			},
@@ -147,6 +172,7 @@ func urIndexerDesignationMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 						Scope:     protocol.IndexerScope(params.Scope),
 						Services:  services,
 						Store:     true,
+						BesideIds: params.BesideIds,
 						ConfigKey: follower.CurrentConfigKey,
 					}, sidecar.SidecarActConfirmed, nil)
 				} else {
@@ -219,6 +245,15 @@ func urIndexerServices(options docopt.Opts) ([]protocol.IndexerService, error) {
 	return services, nil
 }
 
+// The devices of stores in a line, as they're named to the person.
+func urIndexerStoreNames(stores []*sidecar.StoreElsewhere) string {
+	names := []string{}
+	for _, store := range stores {
+		names = append(names, urLastingDevice(store.Name, &store.SidecarId))
+	}
+	return strings.Join(names, ", ")
+}
+
 // ur indexer: the list, or a designation or retirement confirmed on the terminal.
 func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
@@ -238,6 +273,13 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("%s  %s  from %d%s\n", item.SidecarId, item.Scope, item.At, store)
 		}
 		return nil
+	}
+	if urOptionBool(options, "--copy") {
+		copies := newUrStorageCopies(cli, network)
+		if urOptionBool(options, "rm") {
+			return copies.remove(ctx, "")
+		}
+		return copies.add(ctx, "")
 	}
 	scope, err := urIndexerScope(options)
 	if err != nil {
@@ -309,6 +351,18 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		params.Services = append(params.Services, int32(service))
 		names = append(names, strings.ToLower(strings.TrimPrefix(service.String(), "INDEXER_SERVICE_")))
 	}
+	beside := []*sidecar.StoreElsewhere{}
+	if store {
+		// named in the question
+		reply := &urIndexersReply{}
+		if err := cli.callDaemon(ctx, urMethodIndexerList, &urIndexerListParams{Network: network, Stores: true}, false, reply); err != nil {
+			return err
+		}
+		beside = reply.Stores
+		for _, store := range beside {
+			params.BesideIds = append(params.BesideIds, store.SidecarId)
+		}
+	}
 	question := fmt.Sprintf("designate this device as the %s indexer for %s?", urIndexerScopeName(scope), strings.Join(names, ", "))
 	if store {
 		question = "designate this device as the network's store indexer, holding the network store on this host's disk " +
@@ -318,7 +372,16 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		} else {
 			question += ", keeping the services it indexes now, if any"
 		}
-		question += "?"
+		question += ". "
+		if 0 < len(beside) {
+			question += "These devices have storage of their own: " + urIndexerStoreNames(beside) + ". "
+		}
+		question += "This computer can't see every device that has storage of its own. Each such device goes on with its own files until you " +
+			"say there that they come in (ur storage join, or the page that opens in its app). "
+		if slices.ContainsFunc(beside, func(store *sidecar.StoreElsewhere) bool { return store.Paired }) {
+			question += "Until then the devices paired with this one don't reach its services. "
+		}
+		question += "Go on?"
 	}
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
@@ -341,7 +404,7 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	}
 	if store {
-		cli.printf("this device is the network's store indexer: each other device joins its store once its person compares the safety number\n" +
+		cli.printf("this device is the network's store indexer. On a device that has storage of its own, ur storage join brings its files in\n" +
 			"a store another device holds stays there until you start its move here: ur storage migrate\n")
 		return nil
 	}

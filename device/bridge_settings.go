@@ -83,16 +83,25 @@ type BridgeSettings struct {
 	// The ShareCert format's limits a host holds a share link's certificate to (§17.9's admit row): 168 h and §8.6's
 	// 60 s (bridge.DefaultShareCertSettings), which the accepting network's keyring shares. Nil is the format's own.
 	ShareCert *bridge.ShareCertSettings
-	// Whether a link's window client may go direct, peer to peer: false until C3 (D-PROTO-10, D-BRIDGE-5), so
-	// BridgeLinkMultiClientSettings overrides direct mode off and a link relays.
+	// Whether this host's links may go direct, peer to peer, where the rules let one (D-PROTO-10, D-BRIDGE-5;
+	// bridge_link_direct.go): true. A link of a share, to a paired device or to a model exit relays whatever this says.
 	LinkAllowDirect bool
 	// How many links a bridge holds open before building another closes its least recently used idle one: §18.4's
 	// memory budget counted in links, since a window client carries a whole client graph (§17.5's memory row). It is
 	// no cap: a busy link is never closed for room and no build is refused for count (R-BRIDGE-11), so past it with no
-	// idle link the build goes ahead. 64 on desktop and 8 on mobile until §22.9 measures a link. 0 builds no link at
-	// all, the iOS tunnel's setting until that measurement (owner decision 100), and every link entry answers with a
-	// reject. Negative holds any number open.
+	// idle link the build goes ahead. 64 on desktop, 8 on mobile and 2 in the iOS tunnel, where a link holds 0.9 to
+	// 1.1 MiB (§22.9). 0 builds no link at all, and every link entry answers with a reject. Negative holds any number
+	// open.
 	LinkCountMax int
+	// How many links a process has the memory for, busy or not. 0, everywhere but in the iOS tunnel, is no bound. The
+	// system ends that process whole past about 50 MB, and every device's connection with it, so there one more link
+	// takes the place of the one that has been quiet longest (R-BRIDGE-11's exception, owner decision 1625). With all
+	// of them in use its packets are answered with rejects, and a packet asks again after LinkMemoryIdleTimeout. A
+	// link and the one that replaces it count as one.
+	LinkMemoryMax int
+	// How long a link must have carried nothing to count as not in use where LinkMemoryMax needs its place: 5 s. A
+	// closed link is built again by its next packet. Positive.
+	LinkMemoryIdleTimeout time.Duration
 	// How long a link must have carried nothing before a bridge past LinkCountMax may close it for room: 60 s, so a
 	// link carrying a live exchange is never the one closed. Positive.
 	LinkRoomIdleTimeout time.Duration
@@ -103,6 +112,13 @@ type BridgeSettings struct {
 	// Fetches a link target's identity binding, which the link verifies against the key the rules pin before any
 	// contract (§17.9's target check). Nil builds no link.
 	LinkTargetKey BridgeTargetKeyFunction
+
+	// The zones the private names answer under (§12.9), where this device knows them before a state brings them: past
+	// legacy and with no state in force, a name below one waits, so it is asked again and never leaves the device. The
+	// labels the network's zone publishes, which no client name shadows, pass through all the same; nil while they are
+	// not known, which has every name below a zone wait. Read at each query, inline, so it takes no lock. Nil, or an
+	// answer of no zone, has every name pass through until a state.
+	WaitingNameZones func() (zones []string, publishedNames []string)
 
 	// The per-source token bucket a reject enters the tun through (§17.5's rejects row): 20 a second, a burst of 40,
 	// since connect writes policy resets unthrottled. Both positive, and the burst at most 16,383.
@@ -207,8 +223,10 @@ func DefaultBridgeSettings() *BridgeSettings {
 		LinkBindingMaxByteCount:         8 * 1024,
 		WindowDelegation:                bridge.DefaultWindowDelegationSettings(),
 		ShareCert:                       bridge.DefaultShareCertSettings(),
+		LinkAllowDirect:                 true,
 		LinkCountMax:                    64,
 		LinkRoomIdleTimeout:             60 * time.Second,
+		LinkMemoryIdleTimeout:           5 * time.Second,
 		RejectPerSecond:                 20,
 		RejectBurst:                     40,
 		RejectSourceSlotCount:           256,
@@ -237,9 +255,8 @@ func DefaultBridgeSettings() *BridgeSettings {
 
 // The defaults adjusted for a phone (§17.5): 1,024 pin slots, which §22.9's mobile churn case runs past, 8 links
 // before one idle for LinkRoomIdleTimeout closes for room, and 256 reach slots and waiting reach events. The iOS tunnel
-// sets LinkCountMax to 0 on top of these until §22.9 measures a link there (owner decision 100). Its waits take no
-// cap, so it wakes only for what is due, and its platform calls Bridge.CheckClock at each wake and clock change
-// (§17.8; owner decision 789).
+// sets its own LinkCountMax and LinkMemoryMax on top of these. Its waits take no cap, so it wakes only for what is due,
+// and its platform calls Bridge.CheckClock at each wake and clock change (§17.8; owner decision 789).
 func MobileBridgeSettings() *BridgeSettings {
 	settings := DefaultBridgeSettings()
 	settings.ClockCheckInterval = 0
@@ -267,6 +284,7 @@ func (self *BridgeSettings) validate() error {
 		{name: "LinkRebuildInterval", value: self.LinkRebuildInterval},
 		{name: "LinkBuildTimeout", value: self.LinkBuildTimeout},
 		{name: "LinkRoomIdleTimeout", value: self.LinkRoomIdleTimeout},
+		{name: "LinkMemoryIdleTimeout", value: self.LinkMemoryIdleTimeout},
 		{name: "RejectEntryHoldTimeout", value: self.RejectEntryHoldTimeout},
 		{name: "NameTtl", value: self.NameTtl},
 		{name: "ResolverUpstreamTimeout", value: self.ResolverUpstreamTimeout},
@@ -304,6 +322,9 @@ func (self *BridgeSettings) validate() error {
 		if count.value <= 0 {
 			return errors.Join(ErrBridgeSettingsInvalid, errors.New(count.name+" is not positive"))
 		}
+	}
+	if self.LinkMemoryMax < 0 || 0 < self.LinkMemoryMax && self.LinkMemoryMax < self.LinkCountMax {
+		return errors.Join(ErrBridgeSettingsInvalid, errors.New("LinkMemoryMax is negative or under LinkCountMax"))
 	}
 	if self.PinTouchInterval < 0 {
 		return errors.Join(ErrBridgeSettingsInvalid, errors.New("PinTouchInterval is negative"))

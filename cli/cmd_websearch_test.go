@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur web-search (cmd_websearch.go; SRCH-M13-11): the daemon's asks put to the person on /dev/tty once, search:parallel
 // acknowledged by CTRUST's flow before the search is asked again; refused without a terminal, and shown nothing where
@@ -19,10 +19,11 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// A web_search stand: an ask while search:parallel is not acknowledged in the disclosure stand, an ask for personal
-// data no confirmed call confirmed, else the output it is given; or the refusal it is given.
+// A web_search stand: an ask while search:parallel is not acknowledged in the disclosure stand, one while the terms
+// stand, where it has one, recorded no acceptance, an ask for personal data no confirmed call confirmed, else the output it is given; or the refusal it is given.
 type testUrWebSearchStand struct {
 	disclosures *testUrDisclosureStand
+	terms       *testUrComputeTermsStand
 	output      string
 	refusal     error
 
@@ -58,9 +59,14 @@ func (self *testUrWebSearchStand) method() *sidecar.DaemonMethod {
 				return &sidecar.DaemonWebSearchReply{Ask: &sidecar.DaemonWebSearchAsk{Code: sidecar.DaemonWebSearchAskDisclosure,
 					DisclosureId: "search:parallel", DisclosureVersion: 1, Summary: "Parallel reads this search"}}, nil
 			}
+			if self.terms != nil {
+				if calls, _, _ := self.terms.recorded(); !slices.Contains(calls, sidecar.DaemonMethodComputeTermsAccept) {
+					return &sidecar.DaemonWebSearchReply{Ask: &sidecar.DaemonWebSearchAsk{Code: sidecar.DaemonWebSearchAskTerms, TermsVersion: 3}}, nil
+				}
+			}
 			if strings.Contains(strings.Join(params.Queries, " "), "@") && !(params.PersonalConfirmed && call.Confirmed) {
 				return &sidecar.DaemonWebSearchReply{Ask: &sidecar.DaemonWebSearchAsk{Code: sidecar.DaemonWebSearchAskPersonalData,
-					Kinds: []string{"an email address"}}}, nil
+					Kinds: []string{"an email address"}, Engines: []string{"Brave", "Parallel"}}}, nil
 			}
 			return &sidecar.DaemonWebSearchReply{Output: self.output, Results: 2, PriceNanoUsd: 12_000_000}, nil
 		},
@@ -77,7 +83,11 @@ func (self *testUrWebSearchStand) recorded() ([]*sidecar.DaemonWebSearchParams, 
 func testUrWebSearchCli(t *testing.T, web *testUrWebSearchStand) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
-		for _, method := range append(web.disclosures.methods(), web.method()) {
+		methods := append(web.disclosures.methods(), web.method())
+		if web.terms != nil {
+			methods = append(methods, web.terms.methods()...)
+		}
+		for _, method := range methods {
 			if err := daemon.RegisterMethod(method); err != nil {
 				t.Fatal(err)
 			}
@@ -103,7 +113,7 @@ func TestUrWebSearchAcknowledgesOnTty(t *testing.T) {
 	tty := &testTty{lines: []string{"I understand"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	code := cli.main(t.Context(), []string{"ur", "web-search", "synthetic keyword query", "second query", "--objective=synthetic objective",
-		"--mode=advanced", "--network=acme"})
+		"--mode=advanced", "--engine=parallel", "--network=acme"})
 	if code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
@@ -121,9 +131,9 @@ func TestUrWebSearchAcknowledgesOnTty(t *testing.T) {
 	if len(params) != 2 || searchConfirmed[0] || searchConfirmed[1] {
 		t.Fatalf("the searches %+v %v", params, searchConfirmed)
 	}
-	want := &sidecar.DaemonWebSearchParams{Network: "acme", Objective: "synthetic objective", Queries: []string{"synthetic keyword query", "second query"}, Mode: "advanced"}
+	want := &sidecar.DaemonWebSearchParams{Network: "acme", Objective: "synthetic objective", Queries: []string{"synthetic keyword query", "second query"}, Mode: "advanced", Engine: "parallel"}
 	for _, sent := range params {
-		if sent.Network != want.Network || sent.Objective != want.Objective || !slices.Equal(sent.Queries, want.Queries) || sent.Mode != want.Mode ||
+		if sent.Network != want.Network || sent.Objective != want.Objective || !slices.Equal(sent.Queries, want.Queries) || sent.Mode != want.Mode || sent.Engine != want.Engine ||
 			sent.Format != "" || sent.PersonalConfirmed {
 			t.Errorf("the params %+v", sent)
 		}
@@ -158,6 +168,56 @@ func TestUrWebSearchDisclosureWithoutTerminal(t *testing.T) {
 	}
 }
 
+// A search of a network that hasn't accepted the terms published now shows them on /dev/tty, and goes only once the
+// person said yes, by the Confirm method with the version shown; the results alone are on stdout. A no, and no terminal,
+// accept nothing and search nothing more, and without a terminal the refusal says who accepts the terms where.
+func TestUrWebSearchAsksForTheTermsOnTty(t *testing.T) {
+	underHarness := urComputeUnderHarness
+	urComputeUnderHarness = func(ctx context.Context, call *sidecar.DaemonCall) bool { return false }
+	t.Cleanup(func() { urComputeUnderHarness = underHarness })
+	for label, test := range map[string]struct {
+		lines    []string
+		accepts  bool
+		searches int
+		says     string
+	}{
+		"yes":         {lines: []string{"yes"}, accepts: true, searches: 2},
+		"no":          {lines: []string{"no"}, searches: 1, says: "not accepted: nothing was recorded"},
+		"no terminal": {searches: 1, says: "terms_required: this network hasn't accepted version 3"},
+	} {
+		web := newTestUrWebSearchStand(t, "[1] One — https://one.search.example/a\n")
+		web.disclosures.acknowledged = map[string]uint32{"search:parallel": 1}
+		web.terms = newTestUrComputeTermsStand(true)
+		cli, stdout, stderr := testUrWebSearchCli(t, web)
+		tty := &testTty{lines: test.lines}
+		cli.openTty = func() (urTty, error) {
+			if test.lines == nil {
+				return nil, errUrNoTty
+			}
+			return tty, nil
+		}
+		code := cli.main(t.Context(), []string{"ur", "web-search", "synthetic keyword query"})
+		calls, confirmed, _ := web.terms.recorded()
+		accept := slices.Index(calls, sidecar.DaemonMethodComputeTermsAccept)
+		if (code == urExitOk) != test.accepts || (0 <= accept) != test.accepts || test.accepts && !confirmed[accept] {
+			t.Fatalf("%s: exit %d, the terms' calls %v %v: %s", label, code, calls, confirmed, stderr.String())
+		}
+		if test.lines != nil && !strings.Contains(tty.written.String(), "Searches run under Parallel's terms.") {
+			t.Errorf("%s: the terminal was shown %q", label, tty.written.String())
+		}
+		if searches, _ := web.recorded(); len(searches) != test.searches {
+			t.Errorf("%s: asked for %d searches, want %d", label, len(searches), test.searches)
+		}
+		output := ""
+		if test.accepts {
+			output = web.output
+		}
+		if stdout.String() != output || !strings.Contains(stderr.String(), test.says) {
+			t.Errorf("%s: stdout %q, stderr %q", label, stdout.String(), stderr.String())
+		}
+	}
+}
+
 // Where the daemon answers a refusal, as it does under a harness (websearch_daemon.go), ur shows nothing on /dev/tty
 // and prints the refusal, which names ur disclosures.
 func TestUrWebSearchUnderHarnessShowsNothing(t *testing.T) {
@@ -186,7 +246,7 @@ func TestUrWebSearchPersonalOnTty(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "web-search", "builder@example.com newsletter"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
-	if stdout.String() != web.output || !strings.Contains(tty.written.String(), "an email address") ||
+	if stdout.String() != web.output || !strings.Contains(tty.written.String(), "an email address, and leaves for Brave or Parallel in plaintext") ||
 		!strings.Contains(tty.written.String(), "builder@example.com newsletter") {
 		t.Fatalf("stdout %q, the terminal %q", stdout.String(), tty.written.String())
 	}

@@ -313,14 +313,21 @@ rows:
   ext-1: {planned: M5}
 `
 
-// Where the test tree keeps its api spec.
-const testGuardSpecPath = "connect/api/bringyour.yml"
+// Where the test tree keeps the two specs of api's routes.
+const (
+	testGuardSpecPath        = "connect/api/bringyour.yml"
+	testGuardSidecarSpecPath = "api/sidecar.yml"
+)
 
-// The test tree's api spec: a route api keeps, and one whose path holds "store" in another word.
+// The test tree's specs: a route api keeps, and one whose path holds "store" in another word.
 const testGuardSpec = `openapi: 3.0.0
 paths:
   /network/remove-client:
     post: {}
+`
+
+const testGuardSidecarSpec = `openapi: 3.0.0
+paths:
   /evs/v1/repos/{repo_id}/restore:
     post: {}
 `
@@ -332,7 +339,9 @@ type testGuardTree struct {
 	list     string
 	fieldMap string
 	spec     string
-	file     *descriptorpb.FileDescriptorProto
+	// this repository's own, beside connect's
+	sidecarSpec string
+	file        *descriptorpb.FileDescriptorProto
 }
 
 // A descriptor field.
@@ -357,11 +366,12 @@ func testGuardMessage(name string, fields ...*descriptorpb.FieldDescriptorProto)
 // A clean tree: Root reaches Child, seals RootBody, and PeerOnly is sealed by name.
 func newTestGuardTree(t *testing.T) *testGuardTree {
 	return &testGuardTree{
-		t:        t,
-		root:     t.TempDir(),
-		list:     testGuardList,
-		fieldMap: testGuardMap,
-		spec:     testGuardSpec,
+		t:           t,
+		root:        t.TempDir(),
+		list:        testGuardList,
+		fieldMap:    testGuardMap,
+		spec:        testGuardSpec,
+		sidecarSpec: testGuardSidecarSpec,
 		file: &descriptorpb.FileDescriptorProto{
 			Name:    proto.String("protocol/planted.proto"),
 			Package: proto.String(schemaGuardProtoPackage),
@@ -432,6 +442,7 @@ func (self *testGuardTree) openSources(edit func(sources *SchemaGuardSources)) (
 	self.write(metadataListFileName, self.list)
 	self.write(schemaGuardFieldsPath, self.fieldMap)
 	self.write(testGuardSpecPath, self.spec)
+	self.write(testGuardSidecarSpecPath, self.sidecarSpec)
 	file, err := protodesc.NewFile(self.file, nil)
 	if err != nil {
 		self.t.Fatal(err)
@@ -440,7 +451,7 @@ func (self *testGuardTree) openSources(edit func(sources *SchemaGuardSources)) (
 	if err := files.RegisterFile(file); err != nil {
 		self.t.Fatal(err)
 	}
-	sources := &SchemaGuardSources{RootDirectory: self.root, Files: files, OpenApiPath: filepath.Join(self.root, testGuardSpecPath)}
+	sources := &SchemaGuardSources{RootDirectory: self.root, Files: files, OpenApiPaths: []string{filepath.Join(self.root, testGuardSpecPath), filepath.Join(self.root, testGuardSidecarSpecPath)}}
 	edit(sources)
 	return NewSchemaGuard(sources)
 }
@@ -1083,7 +1094,7 @@ func TestCheckStoresReadsTheRealList(t *testing.T) {
 		t.Fatal(err)
 	}
 	blobs := NewFakeBlobs(nil, nil, nil, nil)
-	putTestObject(t, blobs, "meta-1", "gkm/kp/ab/cd.claim")
+	putTestObject(t, blobs, "meta-1", "gkm/rk/ab/cd")
 	putTestObject(t, blobs, "seg-1", "seg/ab/cd")
 	findings, err := guard.CheckStores(context.Background(), &SchemaGuardStores{
 		Blobs:     blobs,

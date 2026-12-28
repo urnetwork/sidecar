@@ -249,10 +249,12 @@ type SidecarProjectTree struct {
 	Repository string
 	// The remote's url as the config writes it: origin's, else the first [remote] section's with one; "" for none.
 	Remote string
+	// Each remote's first url, by the remote's name.
+	Remotes map[string]string
 }
 
 // The work tree cwd is in: from cwd up to the first directory holding .git, a directory or a linked work tree's file,
-// stopping after home or at the root. Its remote is read from that tree's git config (readSidecarGitRemote). A cwd
+// stopping after home or at the root. Its remote is read from that tree's git config (readSidecarGitRemotes). A cwd
 // outside every work tree is its own top level, with no remote. Nil for a cwd that is not absolute.
 func FindSidecarProjectTree(cwd string, home string, settings *SidecarProjectSettings) *SidecarProjectTree {
 	if cwd == "" || !filepath.IsAbs(cwd) {
@@ -267,7 +269,7 @@ func FindSidecarProjectTree(cwd string, home string, settings *SidecarProjectSet
 			tree := &SidecarProjectTree{TopLevel: directory, Git: true}
 			if configPath := sidecarGitConfigPath(gitPath, info, settings); configPath != "" {
 				tree.Repository = filepath.Dir(configPath)
-				tree.Remote = readSidecarGitRemote(configPath, settings)
+				tree.Remote, tree.Remotes = readSidecarGitRemotes(configPath, settings)
 			}
 			return tree
 		}
@@ -315,17 +317,18 @@ func sidecarGitConfigPath(gitPath string, info os.FileInfo, settings *SidecarPro
 }
 
 // The remote url a git config names: [remote "origin"]'s url, else the first [remote "<name>"] section's, "" for none
-// or for a config past GitConfigByteCount. Only section headers and url keys are read, values unquoted when quoted;
-// every other line is passed over, so nothing in the file is run or followed.
-func readSidecarGitRemote(configPath string, settings *SidecarProjectSettings) string {
+// or for a config past GitConfigByteCount; and each remote's first url by its name. Only section headers and url keys
+// are read, values unquoted when quoted; every other line is passed over, so nothing in the file is run or followed.
+func readSidecarGitRemotes(configPath string, settings *SidecarProjectSettings) (string, map[string]string) {
+	remotes := map[string]string{}
 	file, err := os.Open(configPath)
 	if err != nil {
-		return ""
+		return "", remotes
 	}
 	defer file.Close()
 	content, err := io.ReadAll(io.LimitReader(file, settings.GitConfigByteCount+1))
 	if err != nil || settings.GitConfigByteCount < int64(len(content)) {
-		return ""
+		return "", remotes
 	}
 	section := ""
 	first := ""
@@ -360,14 +363,17 @@ func readSidecarGitRemote(configPath string, settings *SidecarProjectSettings) s
 		if value == "" {
 			continue
 		}
-		if section == "origin" {
-			return value
+		if _, ok := remotes[section]; !ok {
+			remotes[section] = value
 		}
 		if first == "" {
 			first = value
 		}
 	}
-	return first
+	if origin, ok := remotes["origin"]; ok {
+		first = origin
+	}
+	return first, remotes
 }
 
 // A remote's host and path, as a project names itself (§16.11): lowercase host, no scheme, user info, port, query or

@@ -18,7 +18,7 @@
 //
 // Names, types and TXT are the network's or the LAN's words and reach no log (I-13).
 
-package main
+package cli
 
 import (
 	"encoding/binary"

@@ -20,16 +20,21 @@ import (
 
 // One test's MG-S1. Safe for concurrent use.
 type memorySearchSignerStore struct {
-	operator         int64
-	stateLock        sync.Mutex
-	nonces           map[string]*searchSignerNonce
-	days             map[string]*searchSignerDayTotals
+	operator   int64
+	stateLock  sync.Mutex
+	nonces     map[string]*searchSignerNonce
+	days       map[string]*searchSignerDayTotals
+	engineDays map[string]uint64
+	// what the payer held at the last refill pass
+	floatBalance     uint64
 	cursors          map[string]*searchSignerPosition
 	facilitatorTimes map[sidecar.WebSearchAddress]time.Time
 	// the screen's lists by name (SRCH-M13-05)
 	screens map[string]*searchSignerScreenList
 	// a fault every call answers while set
 	failing error
+	// one call by its name that fails while the others answer
+	failingCall string
 	// calls by name, for a test that holds a store to how often it is asked
 	calls map[string]int
 }
@@ -38,6 +43,7 @@ func newMemorySearchSignerStore() *memorySearchSignerStore {
 	return &memorySearchSignerStore{
 		nonces:           map[string]*searchSignerNonce{},
 		days:             map[string]*searchSignerDayTotals{},
+		engineDays:       map[string]uint64{},
 		cursors:          map[string]*searchSignerPosition{},
 		facilitatorTimes: map[sidecar.WebSearchAddress]time.Time{},
 		screens:          map[string]*searchSignerScreenList{},
@@ -48,6 +54,9 @@ func newMemorySearchSignerStore() *memorySearchSignerStore {
 // Notes a call, answering the fault that stands.
 func (self *memorySearchSignerStore) callWithLock(name string) error {
 	self.calls[name] += 1
+	if name == self.failingCall {
+		return errors.New("the store refused " + name)
+	}
 	return self.failing
 }
 
@@ -96,7 +105,7 @@ func (self *memorySearchSignerStore) issue(ctx context.Context, issue *searchSig
 	if err := self.callWithLock("issue"); err != nil {
 		return nil, err
 	}
-	if len(issue.nonce) != 32 || issue.value == 0 || !issue.validAfter.Before(issue.validBefore) {
+	if len(issue.nonce) != 32 || issue.value == 0 || issue.engine == "" || 32 < len(issue.engine) || !issue.validAfter.Before(issue.validBefore) {
 		return nil, errors.New("memory store: a check refuses the row")
 	}
 	key := hex.EncodeToString(issue.nonce)
@@ -110,6 +119,10 @@ func (self *memorySearchSignerStore) issue(ctx context.Context, issue *searchSig
 	if caps.dayMaxCount < int64(totals.issuedCount)+1 || caps.dayMaxValue < totals.issuedValue+issue.value {
 		return &searchSignerIssueAnswer{refusal: searchSignerIssueDayCap}, nil
 	}
+	engineDay := searchSignerDayText(issue.minute) + " " + issue.engine
+	if caps.engineDayMaxValue < self.engineDays[engineDay]+issue.value {
+		return &searchSignerIssueAnswer{refusal: searchSignerIssueEngineDayCap}, nil
+	}
 	open := self.openValueWithLock()
 	if caps.maxUnsettledValue < open+issue.value {
 		return &searchSignerIssueAnswer{refusal: searchSignerIssueUnsettledCap, unsettledValue: open}, nil
@@ -117,6 +130,8 @@ func (self *memorySearchSignerStore) issue(ctx context.Context, issue *searchSig
 	self.nonces[key] = &searchSignerNonce{
 		nonce:       bytes.Clone(issue.nonce),
 		value:       issue.value,
+		engine:      issue.engine,
+		payeeNamed:  issue.payeeNamed,
 		minute:      issue.minute.UTC(),
 		validAfter:  issue.validAfter.UTC(),
 		validBefore: issue.validBefore.UTC(),
@@ -124,6 +139,7 @@ func (self *memorySearchSignerStore) issue(ctx context.Context, issue *searchSig
 	day := self.dayWithLock(issue.minute)
 	day.issuedCount += 1
 	day.issuedValue += issue.value
+	self.engineDays[engineDay] += issue.value
 	return &searchSignerIssueAnswer{unsettledValue: open + issue.value}, nil
 }
 
@@ -185,17 +201,12 @@ func (self *memorySearchSignerStore) applyBlock(ctx context.Context, block *sear
 			continue
 		}
 		row.outcome, row.finalBlock = used.outcome, block.number
-		switch used.outcome {
-		case searchSignerOutcomeSettled:
-			applied.settled += 1
-		case searchSignerOutcomeOutOfBand:
-			applied.outOfBand += 1
-		}
+		applied.used(row.engine, used.outcome)
 	}
 	for _, row := range self.nonces {
 		if row.outcome == searchSignerOutcomeOpen && !block.time.Before(row.validBefore) {
 			row.outcome, row.finalBlock = searchSignerOutcomeLapsed, block.number
-			applied.lapsedCount += 1
+			applied.lapsed(row.engine)
 		}
 	}
 	self.cursors[searchSignerCursorFinalized] = &searchSignerPosition{blockNumber: block.number, blockHash: block.hash, blockTime: block.time.UTC()}
@@ -208,7 +219,7 @@ func (self *memorySearchSignerStore) recordStop(ctx context.Context, stop *searc
 	if err := self.callWithLock("recordStop"); err != nil {
 		return err
 	}
-	if _, ok := self.cursors[searchSignerCursorStop]; !ok {
+	if stood, ok := self.cursors[searchSignerCursorStop]; !ok || stood.blockNumber < stop.blockNumber {
 		copied := *stop
 		self.cursors[searchSignerCursorStop] = &copied
 	}
@@ -222,6 +233,16 @@ func (self *memorySearchSignerStore) clearStop(ctx context.Context) error {
 		return err
 	}
 	delete(self.cursors, searchSignerCursorStop)
+	return nil
+}
+
+func (self *memorySearchSignerStore) recordFloat(ctx context.Context, payer sidecar.WebSearchAddress, balance uint64, now time.Time) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("recordFloat"); err != nil {
+		return err
+	}
+	self.floatBalance = balance
 	return nil
 }
 

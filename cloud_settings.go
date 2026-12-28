@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The cloud wizard's settings (owner decision 817; D-REPO-11's cloud_ family; DESIGN-COMPUTE §11.3, §11.7). Every limit
 // the engine and its adapters read is a field here, its default set only in DefaultCloudSettings (QD-702): the
@@ -58,6 +58,9 @@ type CloudSettings struct {
 	// Only suggest a region after the person chose this cloud, and only
 	// within 50 ms of this device (§6.6.1, D-TEE-11).
 	PreferredRegionRoundTrip time.Duration
+	// What the wizard runs on where this program has no connections of its own to a cloud: ur.io's page, whose adapters are
+	// another program's (CloudProgramPage.Host). Nil is the Sidecar's own adapters (CloudHost).
+	Host func(sidecar *Sidecar) (*CloudWizardHostArgs, error) `json:"-"`
 	// Each cloud the wizard offers, by its name (CloudGcp, CloudAws).
 	Clouds map[string]*CloudOfferSettings
 	// How long a minted invite lives: 15 minutes, at most, never pre-approved (question storage-plan-cloud-invite-mint).
@@ -81,8 +84,11 @@ type CloudSettings struct {
 	ConsoleReadMaxByteCount int64
 	// The most bytes a stack record (cloud/<stack id>.json) may hold; a longer one does not read.
 	StackRecordMaxByteCount int
-	// The most versions of a stack record a read walks back over before it refuses the file.
+	// The most versions of a stack record that count no longer a read walks past before it answers that it isn't at the
+	// end; the next read goes on from there.
 	StackReadVersionMaxCount int
+	// The most stacks of the member's vault that this device keeps no credential for a listing looks at.
+	StackListMaxCount int
 	// How many times a stack record is read where the vault's other writers overtook the read, which refused nothing: 4,
 	// past evs's own reads again (EvsSettings.ReadStaleRetryCount). Positive.
 	StackReadAttemptCount int
@@ -98,6 +104,10 @@ type CloudSettings struct {
 	SignInLifetime time.Duration
 	// The most setup sign-ins open at once on this device.
 	SignInMaxCount int
+	// The page that a cloud brings the person back to, for ur.io's setup: Google's sign-in and the AWS template's second
+	// way back. It is the key origin's own (§18.8), so what it brings, in the fragment alone, reaches no server and none
+	// of ur.io's own pages.
+	BrowserReturnUrl string
 	// The GCP adapter's own settings (cloud_gcp.go): its OAuth client, the release's images, the zones of each region,
 	// the confidential type and disk types per family, the kept token's and leaf's lifetimes and its call bounds; it
 	// reads GCP's kinds, regions, shapes, disk bounds and endpoints from Clouds[CloudGcp].
@@ -137,7 +147,7 @@ func DefaultCloudSettings() *CloudSettings {
 	// the four regions where both of GCP's confidential families run (§11.3); cloud-gcp's adapter may offer TDX's others
 	gcpRegions := []string{"us-central1", "europe-west3", "europe-west4", "asia-southeast1"}
 	awsEnclaveRegions := []string{"us-east-2", "eu-west-1"}
-	return &CloudSettings{
+	settings := &CloudSettings{
 		RegionReadTimeout:        5 * time.Second,
 		PreferredRegionRoundTrip: 50 * time.Millisecond,
 		Clouds: map[string]*CloudOfferSettings{
@@ -155,7 +165,7 @@ func DefaultCloudSettings() *CloudSettings {
 				},
 				DataDiskMaxGiB: 64 * 1024,
 				DataDiskMinGiB: 10,
-				// the REST APIs, the STS's mTLS endpoint, and Google's OAuth authorize and token endpoints (cloud_gcp.go)
+				// the REST APIs, the STS's mTLS endpoint, and Google's OAuth authorize, token and userinfo endpoints (cloud_gcp.go)
 				EndpointUrls: map[string]string{
 					CloudGcpServiceCompute:         "https://compute.googleapis.com",
 					CloudGcpServiceIam:             "https://iam.googleapis.com",
@@ -166,6 +176,7 @@ func DefaultCloudSettings() *CloudSettings {
 					CloudGcpServiceResourceManager: "https://cloudresourcemanager.googleapis.com",
 					CloudGcpServiceOauthAuthorize:  "https://accounts.google.com",
 					CloudGcpServiceOauthToken:      "https://oauth2.googleapis.com",
+					CloudGcpServiceOpenidConnect:   "https://openidconnect.googleapis.com",
 				},
 			},
 			CloudAws: {
@@ -186,6 +197,7 @@ func DefaultCloudSettings() *CloudSettings {
 					"ec2":            "https://ec2.{region}.amazonaws.com",
 					"cloudformation": "https://cloudformation.{region}.amazonaws.com",
 					"rolesanywhere":  "https://rolesanywhere.{region}.amazonaws.com",
+					"iam":            "https://iam.amazonaws.com",
 				},
 			},
 		},
@@ -198,7 +210,8 @@ func DefaultCloudSettings() *CloudSettings {
 		ConsolePollInterval:      10 * time.Second,
 		ConsoleReadMaxByteCount:  1024 * 1024,
 		StackRecordMaxByteCount:  64 * 1024,
-		StackReadVersionMaxCount: 16,
+		StackReadVersionMaxCount: 256,
+		StackListMaxCount:        1024,
 		StackReadAttemptCount:    4,
 		StackDeviceMaxCount:      16,
 		CaLifetime:               10 * 365 * 24 * time.Hour,
@@ -206,9 +219,12 @@ func DefaultCloudSettings() *CloudSettings {
 		TokenLifetime:            900 * time.Second,
 		SignInLifetime:           10 * time.Minute,
 		SignInMaxCount:           4,
+		BrowserReturnUrl:         "https://sidecar.ur.io/v1/cloud-return",
 		Gcp:                      DefaultCloudGcpSettings(),
 		Ca:                       DefaultCloudCaSettings(),
 		Enclave:                  DefaultCloudEnclaveSettings(),
 		Aws:                      DefaultCloudAwsSettings(),
 	}
+	cloudReleaseValues().apply(settings, Version)
+	return settings
 }

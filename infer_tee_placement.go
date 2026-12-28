@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -105,7 +104,8 @@ type inferTeeCustody struct {
 }
 
 // Current proof, under the same verified policy and for this physical
-// endpoint only. Missing custody evidence always means anonymous.
+// endpoint only. Evidence that is missing means anonymous, and evidence
+// that is there but not valid refuses the host (unread).
 func (self *inferTeeCustody) valid(pass *AttestPass, policy *ComputePolicy, now time.Time) bool {
 	return self != nil && policy != nil && self.policy == policy && policy.Current(now) && clockBeforeEnd(now, self.expires) &&
 		pass != nil && self.chipKind == pass.ChipKind && self.chipId != "" && self.chipId == pass.ChipId &&
@@ -114,9 +114,10 @@ func (self *inferTeeCustody) valid(pass *AttestPass, policy *ComputePolicy, now 
 
 // Device-only data revalidated through the last check before sealing.
 type inferTeePlacement struct {
-	network          ComputeResidency
-	member           ComputeResidency
-	anonymousPrivate bool
+	network ComputeResidency
+	member  ComputeResidency
+	// a private run takes a named holder's machine alone: a network's older word (ComputeNetworkModels)
+	privateNamedOnly bool
 	anonymousEu      bool
 	unapprovedEu     bool
 	outsideEuAndUk   bool
@@ -128,7 +129,7 @@ func inferTeePlacementOf(network *ComputeNetworkModels, key *HarnessModelsKeyRea
 	var result inferTeePlacement
 	if network != nil {
 		result.network = network.Residency
-		result.anonymousPrivate = network.AnonymousPrivate
+		result.privateNamedOnly = network.PrivateNamedOnly
 		result.outsideEuAndUk = network.outsideEuAndUk
 		result.anonymousEu = network.AnonymousEu && network.ownerApprovedAnonymousEu
 		result.unapprovedEu = network.AnonymousEu && network.unapprovedAnonymousEu
@@ -154,8 +155,8 @@ func (self inferTeePlacement) refusal(custody *inferTeeCustody) string {
 	switch {
 	case self.network != "" || self.member != "":
 		return "residency requires a verified custodian"
-	case self.private && !self.anonymousPrivate:
-		return "anonymous_private is off for this private run"
+	case self.private && self.privateNamedOnly:
+		return "the network keeps private runs from a machine whose holder isn't named"
 	case !self.outsideEuAndUk && !self.anonymousEu && self.unapprovedEu:
 		return "anonymous_eu is on, but not by a current device of the network's Owner, who can approve it by turning it off and on again"
 	case !self.outsideEuAndUk && !self.anonymousEu:
@@ -182,7 +183,7 @@ func (self *inferSourceChecker) currentPlacement(ctx context.Context, call *Infe
 		return inferTeePlacement{}, ErrComputeResidency
 	}
 	placement := inferTeePlacementOf(network, key)
-	placement.private = call.placement.private || slices.Contains(marks, "private")
+	placement.private = call.placement.private || HarnessMarkOf(marks)&HarnessMarkPrivate != 0
 	return placement, nil
 }
 
@@ -221,14 +222,15 @@ func (self *InferCall) allowsVerifiedPlacement(current inferTeePlacement, inv *i
 		}
 	}
 	proof := inv.currentCustody(now)
+	if inv.custody != nil && proof == nil {
+		// not an anonymous holder's: the rules for those never apply
+		return newInferError(InferErrorTeeUnverified, "custody evidence expired")
+	}
 	if cause := current.refusal(proof); cause != "" {
 		return newInferError(InferErrorTeeUnverified, "%s", cause)
 	}
 	if cause := self.placement.refusal(proof); cause != "" {
 		return newInferError(InferErrorTeeUnverified, "%s", cause)
-	}
-	if inv.custody != nil && proof == nil {
-		return newInferError(InferErrorTeeUnverified, "custody evidence expired")
 	}
 	if self.Floor == ComputeLabelA2 && proof == nil {
 		return newInferError(InferErrorTeeUnverified, "the A2 floor requires custody evidence")

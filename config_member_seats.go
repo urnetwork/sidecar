@@ -2,14 +2,19 @@
 // take none and every other member one, so a change of roles that needs more seats than the Team has free is refused, as
 // a join past the seats waits: by the same count, under the same key and in the same words.
 //
-//	device  a role's plan, the list of open changes, a role change and a cosign ask api for the seats (GET /sidecar/limits
+//	device  a role's plan, the list of open changes, a role change and a cosign, those of the Team access view as well
+//	        (identity_role_change.go), ask api for the seats (GET /sidecar/limits
 //	        with team_seats) before anything is signed, and the two that sign ask again after the person's presence
 //	        check, so a seat bought or taken since counts. Without an answer the device goes on, since api judges the
 //	        statement too
 //	api     refuses the statement, the proposal and each cosign of it at the log's tip with the QuotaRefusal (server's
-//	        model.CheckTeamSeatRoles). The device then drops what it signed, as it drops what fails at the tip: kept, it
+//	        model.CheckTeamSeatStatement). The device then drops what it signed, as it drops what fails at the tip: kept, it
 //	        would land by itself with a seat that somebody bought for another person
-//	person  the refusal reads as the limit's sentence (LimitSentence), in ur and in the app
+//	person  the refusal reads as the limit's sentence (LimitSentence), in ur and in the app, which has it from a daemon
+//	        under the limit's key (daemonRpcReasonOf)
+//	leave   an Auditor or a Billing admin who left the group that the role follows becomes a Member by a RoleLeave
+//	        (config_role_follow.go). It takes a role away, with nobody's press, so no seat holds it up: the Team may be
+//	        over its seats then
 //	over    a Team over its seats keeps everyone, and no change of roles makes it larger. A role lowered, and one changed
 //	        for another that takes a seat too, needs none
 
@@ -127,6 +132,31 @@ type TeamSeatsError struct {
 // The limit's sentence.
 func (self *TeamSeatsError) Error() string {
 	return LimitSentence(self.Refusal)
+}
+
+// A TeamSeatsError's refusal as a plan and a waiting change carry it to an app or ur.
+type TeamSeatsAnswer struct {
+	LimitKey string `json:"limit_key"`
+	Limit    int64  `json:"limit"`
+	Used     int64  `json:"used"`
+	// The limit's sentence, for the person.
+	Notice string `json:"notice"`
+}
+
+// refusal's answer, nil for none.
+func TeamSeatsAnswerOf(refusal *QuotaRefusal) *TeamSeatsAnswer {
+	if refusal == nil {
+		return nil
+	}
+	return &TeamSeatsAnswer{LimitKey: refusal.LimitKey, Limit: refusal.Limit, Used: refusal.Used, Notice: LimitSentence(refusal)}
+}
+
+// The error that it stands for, nil for none.
+func (self *TeamSeatsAnswer) err() error {
+	if self == nil {
+		return nil
+	}
+	return &TeamSeatsError{Refusal: &QuotaRefusal{LimitKey: self.LimitKey, Limit: self.Limit, Used: self.Used, Upgrade: true}}
 }
 
 // The refusal for want of a paid seat that err carries, this device's own or api's; nil for any other error.

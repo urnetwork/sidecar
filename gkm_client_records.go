@@ -2,11 +2,13 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -27,8 +29,16 @@ func lockGkmRepoRecords(repoId Id) func() {
 	}
 }
 
-// A network's GKM client files under the same seal class as its MLS state. Clients composed with only a
-// SidecarSecrets keep using that interface. A Sidecar supplies the sealed files through GkmGroupClientArgs.
+// Under gkm's own namespace, where each store a move opens has its records (storage_migrate_clients.go).
+const gkmMigrationSecretsPrefix = "migrate/"
+
+// The keychain namespace of one such store, by its scope's digest in hex.
+func gkmMigrationSecretsNamespace(scope string) string {
+	return gkmUpkeepSecretsNamespace + "/" + gkmMigrationSecretsPrefix + scope
+}
+
+// A network's GKM client files, sealed. Clients composed with only a SidecarSecrets keep using that interface. A
+// Sidecar supplies the sealed files through GkmGroupClientArgs.
 type gkmClientRecords struct {
 	files   SidecarStore
 	secrets SidecarSecrets
@@ -121,22 +131,100 @@ func gkmForgottenRecordName(repoId Id) string {
 	return "forgotten/" + gkmPathId(repoId)
 }
 
-// Never reuse a proof or draft after a shred interrupted its removal.
-func (self gkmClientRecords) checkForgotten(repoId Id) error {
+// The most logs one repo's shred marker names. A shred in one more marks every log.
+const gkmForgottenLogMaxCount = 64
+
+// The logs whose shred of a repo dropped its records here, each by its A_0: every one where a shred named none.
+type gkmForgottenLogs struct {
+	every bool
+	logs  [][]byte
+}
+
+// Whether a shred in log dropped the repo here, or one in any log for records that name none.
+func (self *gkmForgottenLogs) holds(log []byte) bool {
+	return self.every || log == nil && 0 < len(self.logs) ||
+		slices.ContainsFunc(self.logs, func(forgotten []byte) bool { return bytes.Equal(forgotten, log) })
+}
+
+// The repo's shred marker: the version alone for every log, else each log's A_0 after it.
+func (self gkmClientRecords) forgottenLogs(repoId Id) (*gkmForgottenLogs, error) {
+	forgotten := &gkmForgottenLogs{}
 	if self.files == nil {
-		return nil
+		return forgotten, nil
 	}
-	raw, err := self.read(gkmForgottenRecordName(repoId), 1)
+	raw, err := self.read(gkmForgottenRecordName(repoId), 1+gkmForgottenLogMaxCount*sha256.Size)
 	if errors.Is(err, ErrGkmKeyMissing) {
-		return nil
+		return forgotten, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || raw[0] != gkmRecordVersion || (len(raw)-1)%sha256.Size != 0 {
+		return nil, fmt.Errorf("%w: a GKM shred marker", ErrGkmMalformed)
+	}
+	forgotten.every = len(raw) == 1
+	forgotten.logs = slices.Collect(slices.Chunk(raw[1:], sha256.Size))
+	return forgotten, nil
+}
+
+// Marks the repo shredded in logs, nil for every log, beside what the marker names already. A marker that does not read
+// lets nothing of the repo be written, so one for every log takes its place and the shred goes on.
+func (self gkmClientRecords) markForgotten(repoId Id, logs [][]byte) error {
+	forgotten, err := self.forgottenLogs(repoId)
+	if err != nil {
+		forgotten = &gkmForgottenLogs{every: true}
+	}
+	for _, log := range logs {
+		if !forgotten.holds(log) {
+			forgotten.logs = append(forgotten.logs, log)
+		}
+	}
+	marker := []byte{gkmRecordVersion}
+	if logs != nil && !forgotten.every && len(forgotten.logs) <= gkmForgottenLogMaxCount {
+		marker = append(marker, bytes.Join(forgotten.logs, nil)...)
+	}
+	return self.write(gkmForgottenRecordName(repoId), marker)
+}
+
+// The log the repo's records are named of, by its A_0; nil where they name none yet (gkm_log.go).
+func (self gkmClientRecords) log(repoId Id) ([]byte, error) {
+	encoded, err := self.secrets.Get(gkmLogRecordName(repoId))
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(encoded) != 1+sha256.Size || encoded[0] != gkmRecordVersion {
+		return nil, fmt.Errorf("%w: the log of a repo's records", ErrGkmMalformed)
+	}
+	return encoded[1:], nil
+}
+
+// Never reuse a proof or draft after a shred interrupted its removal. Records of another log than the repo was shredded
+// in go on; those that name no log wait for none, since a cut shred leaves such.
+func (self gkmClientRecords) checkForgotten(repoId Id) error {
+	forgotten, err := self.forgottenLogs(repoId)
+	if err != nil || !forgotten.holds(nil) {
+		return err
+	}
+	log, err := self.log(repoId)
+	if err != nil || !forgotten.holds(log) {
+		return err
+	}
+	return ErrGkmKeyMissing
+}
+
+// checkForgotten for records of each of logs, before their name is written.
+func (self gkmClientRecords) checkForgottenIn(repoId Id, logs ...[]byte) error {
+	forgotten, err := self.forgottenLogs(repoId)
 	if err != nil {
 		return err
 	}
-	if len(raw) != 1 || raw[0] != gkmRecordVersion {
-		return fmt.Errorf("%w: a GKM shred marker", ErrGkmMalformed)
+	if slices.ContainsFunc(logs, forgotten.holds) {
+		return ErrGkmKeyMissing
 	}
-	return ErrGkmKeyMissing
+	return nil
 }
 
 // Native backends drop a subtree without first allocating every record name.
@@ -171,13 +259,14 @@ func (self gkmClientRecords) removePrefix(prefix string) error {
 	return nil
 }
 
-// Erases a repo's evidence before its keychain pins disappear. A native keychain removes every
-// record in one swap. A legacy adapter retains the original pins-last order.
-func (self gkmClientRecords) forget(repoId Id) error {
+// Erases a repo's evidence before its keychain pins disappear, shredded in logs, nil for every log. The caller judged
+// that the records go with it. A native keychain removes every record in one swap. A legacy adapter retains the original
+// pins-last order.
+func (self gkmClientRecords) forget(repoId Id, logs [][]byte) error {
 	defer lockGkmRepoRecords(repoId)()
 	prefix := gkmRepoRecordName(repoId, "")
 	if self.files != nil {
-		if err := self.write(gkmForgottenRecordName(repoId), []byte{gkmRecordVersion}); err != nil {
+		if err := self.markForgotten(repoId, logs); err != nil {
 			return err
 		}
 		if err := self.removePrefix(prefix); err != nil {
@@ -204,4 +293,43 @@ func (self gkmClientRecords) forget(repoId Id) error {
 		}
 	}
 	return self.secrets.Delete(pinsName)
+}
+
+// Erases the repo from every namespace a move's clients opened beside this one (storageMigrationGroupClient), each with a
+// marker of its own, so a move still running puts nothing back. A namespace whose records are of a log that is not among
+// logs stays as it is, nil for every log. Records that name no log go with a shred in any: they are a ladder on its way
+// from one log to another, or from before records named theirs. Only the network's own client does, not a move's.
+func (self gkmClientRecords) forgetMoved(repoId Id, logs [][]byte) error {
+	scoped, ok := self.secrets.(*keychainSecrets)
+	if !ok || scoped.prefix != gkmUpkeepSecretsNamespace+"/" {
+		return nil
+	}
+	names, err := scoped.List(gkmMigrationSecretsPrefix)
+	if err != nil {
+		return err
+	}
+	// sorted, so a namespace's names stand together
+	last := ""
+	for _, name := range names {
+		scope, _, _ := strings.Cut(strings.TrimPrefix(name, gkmMigrationSecretsPrefix), "/")
+		if scope == last {
+			continue
+		}
+		last = scope
+		records, err := newGkmClientRecords(scoped.networkId, nil, scoped.instance.secrets(scoped.networkId, gkmMigrationSecretsNamespace(scope)))
+		if err != nil {
+			return err
+		}
+		named, err := records.log(repoId)
+		if err != nil {
+			return err
+		}
+		if named != nil && !gkmLogAmong(logs, named) {
+			continue
+		}
+		if err := records.forget(repoId, logs); err != nil {
+			return err
+		}
+	}
+	return nil
 }

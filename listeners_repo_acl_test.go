@@ -52,13 +52,13 @@ func TestListenersRepoSignedFeatureFence(t *testing.T) {
 	if !slices.Contains(state.RepoReaders(repoId), net.owner.sidecarId) {
 		t.Fatal("config writer missing from the roster")
 	}
-	group := &MlsUrGroup{NetworkId: net.networkId, RepoId: repoId, Kind: row.GetKind()}
-	if err := mlsCheckUrGroup(group); err != nil {
+	if err := GkmDirectoryRepoCheck(row); err != nil {
 		t.Fatalf("ownerless group: %v", err)
 	}
-	group.OwnerMemberId = &net.ownerMemberId
-	if err := mlsCheckUrGroup(group); err == nil {
-		t.Fatal("owners must not be attached to listeners MLS groups")
+	owned := proto.CloneOf(row)
+	owned.OwnerMemberId = net.ownerMemberId.Bytes()
+	if err := GkmDirectoryRepoCheck(owned); err == nil {
+		t.Fatal("owners must not be attached to listeners groups")
 	}
 }
 

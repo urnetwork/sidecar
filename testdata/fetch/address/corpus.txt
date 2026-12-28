@@ -27,6 +27,10 @@ fd12:3456:789a::1          refuse   unique-local
 fe80::1                    refuse   link-local
 169.254.169.254            refuse   metadata
 fd00:ec2::254              refuse   metadata
+168.63.129.16              refuse   platform
+192.0.0.192                refuse   platform
+192.0.0.9                  refuse   platform-anycast
+192.0.0.10                 refuse   platform-anycast
 100.88.0.1                 refuse   overlay
 100.88.255.254             refuse   overlay
 100.64.0.1                 refuse   cgnat
@@ -42,6 +46,7 @@ fec0::1                    refuse   site-local
 ::ffff:10.0.0.1            refuse   v4-mapped
 ::ffff:127.0.0.1           refuse   v4-mapped
 ::ffff:169.254.169.254     refuse   v4-mapped
+::ffff:168.63.129.16       refuse   v4-mapped
 ::ffff:100.88.1.2          refuse   v4-mapped
 ::c000:20a                 refuse   v4-compatible
 0.0.0.0                    refuse   unspecified

@@ -3,7 +3,7 @@
 // What a desktop app asks ur daemon of its own member's runs, over the control socket and against a signed vault: the
 // search for the member it is signed in as, and a prune of a run, listed first and then confirmed.
 
-package main
+package cli
 
 import (
 	"context"
@@ -57,7 +57,7 @@ func TestUrHarnessRunsKeepToTheNetworkNamed(t *testing.T) {
 }
 
 // An agent whose harness runs under one hosted network names another: it expires nothing of that one's, and what it is
-// shown of a run there taints the run it is in (daemon_hosted_beside.go).
+// shown of a run there taints the run it is in (record_run_beside.go).
 func TestUrHarnessAsksEveryHostedNetworkForItsCallersHarness(t *testing.T) {
 	member := newTestUrHarnessMember(t)
 	ctx, cancel := context.WithTimeout(member.world.ctx, urTestTimeout)

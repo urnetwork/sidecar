@@ -87,9 +87,14 @@ type ApprovalLedgerRow struct {
 // The ApprovalRequest the requester filed, as stored, which request_sha256 and action_id cover.
 type ApprovalRequestRow struct {
 	Request []byte `json:"request"`
+	// The person started the act themselves, by this computer's own knowledge at the filing (person_start.go). The
+	// request doesn't say it.
+	Person bool `json:"person,omitempty"`
 	// What a yes to it rests on beside its action, as the effect that asked read it then (SidecarRestingEffect), opaque
 	// here. Nil for an effect that names nothing.
 	Rests []byte `json:"rests,omitempty"`
+	// When it was filed for a person, by this device's clock, 0 where the row doesn't say.
+	Millis int64 `json:"millis,omitempty"`
 }
 
 // See ApprovalLedgerRowBody.
@@ -176,6 +181,12 @@ func (self *ApprovalOutcome) ApprovalLedgerRowKind() ApprovalLedgerRowKind {
 type ApprovalCancelRow struct {
 	Millis          int64 `json:"millis"`
 	SignerSidecarId Id    `json:"signer_sidecar_id"`
+	// the requester took its own request back (record_approval_withdraw.go), and whether that was a person's act
+	Withdrawn bool `json:"withdrawn,omitempty"`
+	Person    bool `json:"person,omitempty"`
+	// the person's no on this very sidecar, which refuses the same act from then on, as an approver's denial does. A
+	// build that doesn't know the word reads a cancel, which nothing spends on either
+	Refused bool `json:"refused,omitempty"`
 }
 
 // See ApprovalLedgerRowBody.
@@ -197,8 +208,11 @@ type ApprovalLedgerState struct {
 	ApprovalId Id
 	// Every row, in the order appended, kinds this build does not know included.
 	Rows []*ApprovalLedgerRow
-	// The first request row's ApprovalRequest, nil for none.
-	Request []byte
+	// The first request row's ApprovalRequest, nil for none, whether the person started its act, and when it was filed
+	// (ApprovalRequestRow).
+	Request       []byte
+	Person        bool
+	RequestMillis int64
 	// That row's Rests.
 	Rests []byte
 	// Each decision row's Signed, in order.
@@ -248,7 +262,7 @@ func foldApprovalLedger(approvalId Id, encodedRows [][]byte) (*ApprovalLedgerSta
 		case ApprovalLedgerRequest:
 			body := &ApprovalRequestRow{}
 			if err = json.Unmarshal(row.Body, body); err == nil && state.Request == nil {
-				state.Request, state.Rests = body.Request, body.Rests
+				state.Request, state.Person, state.Rests, state.RequestMillis = body.Request, body.Person, body.Rests, body.Millis
 			}
 		case ApprovalLedgerDecision:
 			body := &ApprovalDecisionRow{}
@@ -378,6 +392,9 @@ type ApprovalLedger struct {
 	settings *SidecarMcpSettings
 	clock    Clock
 
+	// the uses being spent now, by whichever gate (record_gate_flights.go)
+	flights *approvalFlights
+
 	stateLock     sync.Mutex
 	approvalHolds map[Id]*approvalHold
 }
@@ -398,6 +415,7 @@ func NewApprovalLedger(localStore SidecarStore, settings *SidecarMcpSettings, cl
 		store:         store,
 		settings:      settings,
 		clock:         clockOrReal(clock),
+		flights:       newApprovalFlights(),
 		approvalHolds: map[Id]*approvalHold{},
 	}, nil
 }

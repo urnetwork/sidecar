@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -389,6 +390,72 @@ func TestAgentWorkItemPagesAreScopedAndFiltered(t *testing.T) {
 	test.accept(t, AgentToolWorkItems, "update", `{"step":"review","items":[{"id":"d","name":"Bill 4","state":"failed"}]}`)
 	if _, err := test.run.workItemPage(query, now, test.settings); !errors.Is(err, errAgentWorkCursor) {
 		t.Fatalf("a cursor survived a list update: %v", err)
+	}
+}
+
+// The cells are the whole of the matching items in id order, each with its most urgent state and the page it opens.
+func TestAgentWorkItemCellsCoverTheMatchingItems(t *testing.T) {
+	test := newTestAgentWorkHarness(t)
+	test.settings.ItemPageCount = 4
+	test.accept(t, AgentToolWorkPlan, "plan", `{"goal":"Review bills","steps":[{"id":"review","title":"Review","state":"doing"}]}`)
+	test.accept(t, AgentToolWorkItems, "items", `{"step":"review","total":20,"items":[
+		{"id":"a","name":"Bill 1","state":"done"},{"id":"b","name":"Bill 2","state":"done"},{"id":"c","name":"Bill 3","state":"skipped"},
+		{"id":"d","name":"Bill 4","state":"done"},{"id":"e","name":"Bill 5","state":"doing"},{"id":"f","name":"Bill 6","state":"blocked"},
+		{"id":"g","name":"Bill 7","state":"todo"},{"id":"h","name":"Bill 8","state":"failed"},{"id":"i","name":"Bill 9","state":"blocked"}]}`)
+	now := test.world.clock.Now()
+	type cell struct {
+		state AgentWorkState
+		ids   string
+	}
+	// opens each cell's page and reads its items there
+	cellsOf := func(query agentWorkItemQuery) []cell {
+		t.Helper()
+		page, err := test.run.workItemPage(query, now, test.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cells := []cell{}
+		for _, one := range page.Cells {
+			opened := query
+			opened.Cells, opened.Cursor = 0, one.Cursor
+			items, err := test.run.workItemPage(opened, now, test.settings)
+			if err != nil || len(items.Items) < one.Count || items.Cells != nil {
+				t.Fatalf("the page of cell %+v: %+v, %v", one, items, err)
+			}
+			ids := ""
+			for _, item := range items.Items[:one.Count] {
+				ids += item.Id
+			}
+			cells = append(cells, cell{state: one.State, ids: ids})
+		}
+		return cells
+	}
+	for _, test := range []struct {
+		name  string
+		query agentWorkItemQuery
+		cells []cell
+	}{
+		{name: "none asked for", query: agentWorkItemQuery{}, cells: []cell{}},
+		{name: "groups", query: agentWorkItemQuery{Cells: 3}, cells: []cell{{state: AgentWorkDone, ids: "abc"}, {state: AgentWorkBlocked, ids: "def"}, {state: AgentWorkFailed, ids: "ghi"}}},
+		{name: "uneven groups", query: agentWorkItemQuery{Cells: 4}, cells: []cell{{state: AgentWorkDone, ids: "ab"}, {state: AgentWorkDone, ids: "cd"}, {state: AgentWorkBlocked, ids: "ef"}, {state: AgentWorkFailed, ids: "ghi"}}},
+		{name: "no more than a page has items", query: agentWorkItemQuery{Cells: 1000}, cells: []cell{{state: AgentWorkDone, ids: "ab"}, {state: AgentWorkDone, ids: "cd"}, {state: AgentWorkBlocked, ids: "ef"}, {state: AgentWorkFailed, ids: "ghi"}}},
+		{name: "one for each item", query: agentWorkItemQuery{Cells: 4, State: AgentWorkBlocked}, cells: []cell{{state: AgentWorkBlocked, ids: "f"}, {state: AgentWorkBlocked, ids: "i"}}},
+		{name: "a search", query: agentWorkItemQuery{Cells: 4, Search: "bill 8"}, cells: []cell{{state: AgentWorkFailed, ids: "h"}}},
+		{name: "nothing matches", query: agentWorkItemQuery{Cells: 4, Search: "receipt"}, cells: []cell{}},
+	} {
+		test.query.Step = "review"
+		if cells := cellsOf(test.query); !slices.Equal(cells, test.cells) {
+			t.Errorf("%s: %v, not %v", test.name, cells, test.cells)
+		}
+	}
+	// a later page has the same cells: they are of the list, not of the page
+	first, err := test.run.workItemPage(agentWorkItemQuery{Step: "review", Cells: 3}, now, test.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later, err := test.run.workItemPage(agentWorkItemQuery{Step: "review", Cells: 3, Cursor: first.Cursor}, now, test.settings)
+	if err != nil || !slices.Equal(first.Cells, later.Cells) {
+		t.Fatalf("a later page's cells: %+v, %v", later, err)
 	}
 }
 

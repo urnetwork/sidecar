@@ -35,6 +35,11 @@ func (self *testTemplateProvision) TemplateInstalled(ctx context.Context, owner 
 	return &ProgramTemplateResult{Program: program, Schedule: schedule, Branch: "ur/guardrails/install"}, ctx.Err()
 }
 
+// A price for drafts, as the device's own enclaves name one.
+func (self *testTemplateProvision) TemplateQuote(ctx context.Context, owner ProgramTemplateOwner, revision Id, task string, model string) (ProgramTemplateDraftQuote, error) {
+	return ProgramTemplateDraftQuote{Model: model, Label: "none", DisclosureId: "inference:example", DisclosureVersion: 1, ExtraNanoUsd: 7}, ctx.Err()
+}
+
 func (self *testTemplateProvision) OpenTemplateInstall(context.Context, ProgramTemplateCheckout) (ProgramTemplateInstaller, error) {
 	panic("installation started during an unapproved read")
 }
@@ -106,6 +111,19 @@ func TestProgramTemplateEnrolledHost(t *testing.T) {
 						t.Fatal(label, "unattributed job")
 					}
 				}
+				// with no computer to run the checks on, no draft has a price and no library an offer
+				source.offer.RunnerId, source.offer.Runner = Id{}, ""
+				if bare, err := open(); local == runner.sidecarId {
+					// an agents' computer reads the offers it is the runner of, and no other
+					if !errors.Is(err, ErrProgramStandingNotCovered) {
+						t.Fatal(label, "an offer with no computer, read by one of the agents'", err)
+					}
+				} else if err != nil {
+					t.Fatal(label, err)
+				} else if bare.DraftQuote != nil || bare.TeachOffer != nil {
+					t.Fatal(label, "a draft or a library is offered with no computer to measure it on")
+				}
+				source.offer.RunnerId, source.offer.Runner = runner.sidecarId, "guest"
 				repo.Files["a.go"] = "untrusted"
 				if source.offer.Files["a.go"] != "" {
 					t.Fatal(label, "mutable offer")

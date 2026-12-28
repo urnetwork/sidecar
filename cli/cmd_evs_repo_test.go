@@ -3,7 +3,7 @@
 // version. What History answers against evs, and which versions it marks, is the root's (evs_prefix_repair_test.go).
 // Then ur evs import and export, which take as long as the history they move (STORE-3).
 
-package main
+package cli
 
 import (
 	"context"

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -48,25 +48,25 @@ func TestStatusAsksForTheUpdateARaisedFloorNeeds(t *testing.T) {
 	}
 }
 
-// What a Sidecar holds back, for setHeadCheck.
+// What a Sidecar holds back, for setSealStops.
 type testUrHeadCheckHolds struct {
-	stops       []*sidecar.HeadStopError
-	revocations []uint64
+	stops []*sidecar.HeadStopError
 }
 
 func (self *testUrHeadCheckHolds) HeadCheckHolds() ([]*sidecar.HeadStopError, []uint64) {
-	return self.stops, self.revocations
+	return self.stops, nil
 }
 
 // §6.4's comparison with the network's other devices reads under the network line, through the daemon's reply: when one
-// last confirmed this device's view, what it could not verify, a removal no other device holds, and each reason new
-// content waits with what ends it. A device it has nothing to tell says nothing.
+// last held this device's log, what it could not check, a removal no other device holds, and each reason new content
+// waits with what ends it. A device it has nothing to tell says nothing but whether one compared its log.
 func TestStatusSaysWhatTheComparisonWithOtherDevicesFound(t *testing.T) {
 	at := time.Date(2026, time.December, 24, 6, 30, 0, 0, time.UTC)
 	show := func(status *sidecar.SidecarStatus, holds *testUrHeadCheckHolds) string {
 		t.Helper()
-		network := urNetworkStatus{State: "online"}
-		network.setHeadCheck(status, holds)
+		network := urNetworkStatus{State: "online", Config: string(sidecar.SidecarConfigFollowerStanding),
+			Witness: newUrNetworkWitness(status), UnwitnessedRemovals: status.UnwitnessedRevocations}
+		network.setSealStops(holds)
 		encoded, err := json.Marshal(&urStatusReply{Networks: []urNetworkStatus{network}})
 		if err != nil {
 			t.Fatal(err)
@@ -80,23 +80,21 @@ func TestStatusSaysWhatTheComparisonWithOtherDevicesFound(t *testing.T) {
 		return stdout.String()
 	}
 	screen := show(&sidecar.SidecarStatus{}, &testUrHeadCheckHolds{})
-	for _, unwanted := range []string{"compared:", "removal:", "waiting:"} {
+	for _, unwanted := range []string{"removal:", "waiting:"} {
 		if strings.Contains(screen, unwanted) {
 			t.Errorf("a device with nothing to tell reads %q", screen)
 		}
 	}
-	screen = show(&sidecar.SidecarStatus{WitnessedAt: at, Unverified: [][]byte{{1}, {2}}}, &testUrHeadCheckHolds{
+	screen = show(&sidecar.SidecarStatus{Witnesses: true, WitnessedAt: at, Unverified: [][]byte{{1}, {2}}, UnwitnessedRevocations: []uint64{41}}, &testUrHeadCheckHolds{
 		stops: []*sidecar.HeadStopError{
 			{Cause: sidecar.HeadStopFork, Since: at},
 			{Cause: sidecar.HeadStopWithheld, Since: at},
 			{Cause: sidecar.HeadStopUnwitnessed, Since: at},
 		},
-		revocations: []uint64{41},
 	})
 	for _, want := range []string{
-		"  compared: another device confirmed what this one holds of the network at 2026-12-24T06:30:00Z\n",
-		"name 2 places in the network's log that this one cannot verify",
-		"  removal:  the one at position 41 stands; no other device has confirmed yet that it sees it, as the next one opened will\n",
+		"  witness:  another device last held the same log at 2026-12-24T06:30:00Z; other devices named 2 entries that this one couldn't check\n",
+		"  removal:  no other device has shown yet that it knows of the removal you made here (entry 41); ",
 		"held back since 2026-12-24T06:30:00Z: this device was shown two versions of the network that disagree",
 		"held back since 2026-12-24T06:30:00Z: another device holds entries of the network's log that this one was not given",
 		"held back since 2026-12-24T06:30:00Z: no other device has confirmed what this one holds since then; open another device",

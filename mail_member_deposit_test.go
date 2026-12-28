@@ -130,8 +130,8 @@ func TestMailSendBetweenMembersTakesTheDepositTheStateGives(t *testing.T) {
 		{name: "ann's agent", sender: annAgent, maySend: true},
 		{name: "bo's laptop, its grant lapsed", sender: boLaptop, maySend: false},
 	} {
-		if maySend := authority.MaySendAs(c.sender, testMailSendFrom); maySend != c.maySend {
-			t.Errorf("%s may send as ann: %t", c.name, maySend)
+		if maySend, err := authority.MaySendAs(t.Context(), c.sender, testMailSendFrom); err != nil || maySend != c.maySend {
+			t.Errorf("%s may send as ann: %t (%v)", c.name, maySend, err)
 		}
 		if marked := state.MaySend(AclSidecarSubject(c.sender), aclTestNow).Allowed; marked != c.maySend {
 			t.Errorf("%s marked mail_send: %t", c.name, marked)

@@ -24,8 +24,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/urnetwork/connect"
 )
 
 // A store component the run loop drives, which records each Opened with the clients the platform had opened by then,
@@ -309,33 +307,97 @@ func TestStorageComponentOpensTheIslandOnAnothersAnswer(t *testing.T) {
 	}
 }
 
-// The store a component opens takes format 2 by its host's setting alone, closed by default.
-func TestStorageComponentOpensFormat2ByTheHostsSetting(t *testing.T) {
-	for _, format2 := range []bool{false, true} {
-		instance, _, _ := enrolledInstance(t)
-		thisId := NewId()
-		sidecar := newTestStorageSidecar(t, instance, thisId)
-		settings := DefaultSidecarSettings()
-		if settings.Storage.Format2 {
-			t.Fatal("a host opens format 2 by default")
-		}
-		settings.Storage.Format2 = format2
-		sidecar.settings = settings
-		if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
-			record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
-		}); err != nil {
-			t.Fatal(err)
-		}
-		component := newTestStorageComponent(t, sidecar, false)
+// A client of the store in use hears it again once the service on this device opened: the mode is known a while before
+// that, and until then the handle can't be reached. After a lock the service is another one, which it hears as well, and
+// it hears nothing more of an answer that changes nothing.
+func TestStorageComponentTellsTheClientsOnceItsStoreIsOpen(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	if ref := sidecar.RefreshCurrentStore(); !storageRefHosted(ref) {
+		t.Fatalf("before any answer the clients use %+v", ref)
+	}
+	heard := []*StorageStoreHandle{}
+	defer sidecar.AddStoreListener(func(handle *StorageStoreHandle) { heard = append(heard, handle) })()
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, sidecar, true)
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+	sidecar.RefreshCurrentStore()
+	if len(heard) != 1 || !errors.Is(heard[0].Err(), ErrStorageStoreUnreachable) {
+		t.Fatalf("before the store opened: %d handles", len(heard))
+	}
+	transports := []*storageOwnTransport{}
+	for opening := range 2 {
 		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
-		service := component.Service()
-		if service == nil {
-			t.Fatal("the island did not open")
+		if len(heard) != 2+opening || heard[1+opening].Err() != nil {
+			t.Fatalf("opening %d: %d handles, %v", opening, len(heard), heard[len(heard)-1].Err())
 		}
-		if admits := service.Host().Gates.Format2().Admits(connect.Id(testNetworkId)); admits != format2 {
-			t.Errorf("set to %t, the store admits format 2: %t", format2, admits)
+		transport, ok := heard[1+opening].Gkm().Transport.(*storageOwnTransport)
+		if !ok || transport.service != component.Service() || !heard[1+opening].Evs().PeerAuthenticated {
+			t.Fatalf("opening %d: the clients heard another store than the one that opened", opening)
 		}
-		component.Close()
+		transports = append(transports, transport)
+		component.limitsAnswered()
+		if len(heard) != 2+opening {
+			t.Fatalf("opening %d: an answer that changes nothing was told", opening)
+		}
+		component.Locked()
+	}
+	if transports[0].service == transports[1].service {
+		t.Fatal("the clients kept the service that closed")
+	}
+}
+
+// An app host that reports no foreground policy, as a page, runs its store's jobs from the open on.
+func TestStorageComponentRunsTheJobsOfAnAppWithNoForegroundPolicy(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, sidecar, true)
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the island did not open")
+	}
+	ran := make(chan struct{})
+	service.tasks.Register("storage_component_test.job", func(ctx context.Context, args []byte) error {
+		close(ran)
+		return nil
+	})
+	if err := service.tasks.Schedule(t.Context(), &TaskRequest{Name: "storage_component_test.job", OnceKey: "job"}); err != nil {
+		t.Fatal(err)
+	}
+	testAwait(t, ran, "the store's job")
+}
+
+// The store a component opens deletes for real from its first start: replaced versionless content and dropped history.
+func TestStorageComponentOpensAStoreThatDeletes(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, sidecar, false)
+	defer component.Close()
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the island did not open")
+	}
+	if modes := service.Host().Gates.Format2(); modes.Purge() != Format2On || modes.Drop() != Format2On {
+		t.Errorf("an island's purge is %s and its drops %s", modes.Purge(), modes.Drop())
 	}
 }
 
@@ -748,6 +810,139 @@ func TestStorageComponentOpensItsStoreOnceForTwoLimitsAnswers(t *testing.T) {
 	}
 }
 
+// An upgrade makes the hosted store current, and what the network stored is still here (D-EVS-80): the island, or the
+// network store of the device that holds it, stays open for the device's clients, over a lock too, until a move ends.
+func TestStorageComponentKeepsTheStoreInUseOpenAfterAnUpgrade(t *testing.T) {
+	hosted := true
+	for _, network := range []bool{false, true} {
+		instance, _, _ := enrolledInstance(t)
+		thisId := NewId()
+		sidecar := newTestStorageSidecar(t, instance, thisId)
+		sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if network {
+			sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &thisId, "desk", true })
+		}
+		component := newTestStorageComponent(t, sidecar, false)
+		sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+		service := component.Service()
+		if service == nil || sidecar.CurrentStore().Err() != nil {
+			t.Fatalf("network store %t: before the upgrade the store is not open: %v", network, sidecar.CurrentStore().Err())
+		}
+
+		sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted})
+		component.limitsAnswered()
+		if current, _ := sidecar.StorageStoreRefs(); !storageRefHosted(current) {
+			t.Fatalf("network store %t: after the upgrade the storage belongs to %+v", network, current)
+		}
+		if component.Service() != service || sidecar.CurrentStore().Err() != nil {
+			t.Fatalf("network store %t: the upgrade closed the store the device uses: %v", network, sidecar.CurrentStore().Err())
+		}
+		component.Locked()
+		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+		if component.Service() == nil || component.network != network || sidecar.CurrentStore().Err() != nil {
+			t.Fatalf("network store %t: past a lock the store the device uses is closed: %v", network, sidecar.CurrentStore().Err())
+		}
+
+		if ref := sidecar.CompleteStoreMove(); !storageRefHosted(ref) {
+			t.Fatalf("network store %t: at the move's end the device uses %+v", network, ref)
+		}
+		component.limitsAnswered()
+		if component.Service() != nil {
+			t.Fatalf("network store %t: the store stayed open once its move ended", network)
+		}
+	}
+}
+
+// A program that starts opens its store before it has read who it is from its keychain, with no answer of api's: what the
+// network stored is still on this device after an upgrade, and the device's clients reach it offline. A device whose id is
+// about to be replaced opens nothing by the old one.
+func TestStorageComponentOpensTheStoreInUseAtAnOfflineStartAfterAnUpgrade(t *testing.T) {
+	for _, network := range []bool{false, true} {
+		instance, _, _ := enrolledInstance(t)
+		record := instance.Networks()[0]
+		thisId := record.SidecarId
+		before := newTestStorageSidecar(t, instance, thisId)
+		before.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if network {
+			before.setStorageHolderSource(func() (*Id, string, bool) { return &thisId, "desk", true })
+		}
+		before.RefreshCurrentStore()
+		hosted := true
+		before.setStorageLimits(&QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted})
+
+		started := newTestStorageSidecar(t, instance, thisId)
+		started.setIdentity(nil, nil)
+		component := newTestStorageComponent(t, started, false)
+		started.leg = &sidecarConnectLeg{sidecar: started, components: []SidecarComponent{component}}
+		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: started.log})
+		if component.Service() == nil || component.network != network {
+			t.Fatalf("network store %t: the store in use is not open at a start", network)
+		}
+		started.setIdentity(nil, &SidecarIdentity{SidecarId: thisId, NetworkId: testNetworkId})
+		if handle := started.CurrentStore(); handle.Err() != nil || storageRefHosted(handle.Ref()) {
+			t.Fatalf("network store %t: the clients use %+v: %v", network, handle.Ref(), handle.Err())
+		}
+		component.Locked()
+
+		// a machine restored from a copy has another's id until it was replaced
+		started.setIdentity(nil, nil)
+		if err := instance.editDocumentWithLock(func(document *sidecarStateDocument) error {
+			document.NetworkRecords[0].ReplaceRequired = true
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if id := started.committedDeviceId(); id != nil {
+			t.Fatalf("a restored machine goes by the id %s", id)
+		}
+	}
+}
+
+// Why no store is open can be asked: a browser that keeps none says so, and the next opening that works ends it.
+func TestStorageComponentSaysWhyItsStoreIsNotOpen(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.StorageOpenError(); err != nil {
+		t.Fatalf("a device without the component: %v", err)
+	}
+	component := newTestStorageComponent(t, sidecar, true)
+	disk := component.fs
+	component.fs = &storageRefusingFs{StorageFs: disk}
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+	if err := sidecar.StorageOpenError(); err != nil {
+		t.Fatalf("before its first opening: %v", err)
+	}
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if err := sidecar.StorageOpenError(); component.Service() != nil || !errors.Is(err, ErrStorageUnsupported) {
+		t.Fatalf("a disk that keeps no store: %v", err)
+	}
+	status := daemonStorageMethodsByName(newDispatchTestDaemon(t))[DaemonMethodStorageStatus]
+	if reply, err := callDaemonStorage(t, status, sidecar, &DaemonStorageStatusParams{}, false); err != nil || reply.NotOpen != DaemonStorageNotOpenUnsupported {
+		t.Fatalf("storage.status of a disk that keeps no store: %+v %v", reply, err)
+	}
+	component.fs = disk
+	component.reconcile()
+	if err := sidecar.StorageOpenError(); component.Service() == nil || err != nil {
+		t.Fatalf("once it opens: %v", err)
+	}
+}
+
+// A disk that keeps no store, as a browser without a private file system.
+type storageRefusingFs struct {
+	StorageFs
+}
+
+func (self *storageRefusingFs) OpenStorageRoot(string) (StorageRoot, error) {
+	return nil, ErrStorageUnsupported
+}
+
 // D-PROTO-25's restricted sessions follow the mode at each Opened and each limits answer: on for an island and for a
 // network store another device holds, off for Pro and Team; nothing is set while the instance is locked, and the
 // component a host's settings make takes the Sidecar's switch exactly where the build has one.
@@ -931,7 +1126,8 @@ func TestStorageComponentCountsAnAppsIsland(t *testing.T) {
 	})
 }
 
-// The jobs stop with the app role's generation when the app leaves the foreground and go on with the next one.
+// The jobs stop as the app leaves the foreground, before its grace ends, and go on as it comes back. A generation that
+// ends or starts meanwhile doesn't change that.
 func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
 	local, _, _, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true, PauseGrace: time.Second})
 	tasks := NewStorageTasks(t.Context(), clock, DefaultStorageTasksSettings())
@@ -945,6 +1141,18 @@ func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
 			return tasks.inUse == want
 		})
 	}
+	leg := local.leg.(*sidecarConnectLeg)
+	setComponents := func(components []SidecarComponent) {
+		leg.stateLock.Lock()
+		defer leg.stateLock.Unlock()
+		leg.components = components
+	}
+	listed := leg.componentList()
+	setComponents(append(slices.DeleteFunc(slices.Clone(listed), func(other SidecarComponent) bool {
+		return other.Name() == component.Name()
+	}), component))
+	// the sidecar's own again before it closes them: this service has jobs and no store to close
+	t.Cleanup(func() { setComponents(listed) })
 	generationCtx, endGeneration := context.WithCancel(t.Context())
 	defer endGeneration()
 	if err := component.Attach(&SidecarEnv{Ctx: generationCtx, SidecarApi: local.sidecarApi}); err != nil {
@@ -953,16 +1161,18 @@ func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
 	awaitInUse(true, "with the app open")
 
 	local.SetForeground(false)
+	awaitInUse(false, "with the app in the background")
 	clock.Advance(2 * time.Second)
 	endGeneration()
 	awaitInUse(false, "with the app in the background past its grace")
 
 	local.SetForeground(true)
 	awaitTestState(t, "the end of the pause, with the app back", func() bool { return !local.ForegroundPaused() })
+	awaitInUse(true, "with the app back and no new generation")
 	nextCtx, endNext := context.WithCancel(t.Context())
 	defer endNext()
 	if err := component.Attach(&SidecarEnv{Ctx: nextCtx, SidecarApi: local.sidecarApi}); err != nil {
 		t.Fatal(err)
 	}
-	awaitInUse(true, "with the app back")
+	awaitInUse(true, "with the app back and a new generation")
 }

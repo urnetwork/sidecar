@@ -8,7 +8,7 @@
 // where a newer one superseded it, never by admissions or agents, since it admits nothing. Its revocation takes no
 // --leaked: it admitted nothing to park, and the log refuses one that carries a since_n.
 
-package main
+package cli
 
 import (
 	"context"
@@ -48,13 +48,14 @@ func (self *urDaemonNetwork) delegationStates(network string) ([]*sidecar.Delega
 	return running.DelegationStates()
 }
 
-// A confirmed control call, the person having answered on /dev/tty.
+// A confirmed control call, the person having answered on /dev/tty. The log covers a leaked key's revocation from a
+// position, which runs the daemon's presence prompt (presenceCheck).
 func (self *urDaemonNetwork) revokeDelegation(ctx context.Context, network string, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error {
 	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
-	_, err = running.SignDelegationRevoke(ctx, delegationId, leaked, sinceN, since, sidecar.SidecarActConfirmed, nil)
+	_, err = running.SignDelegationRevoke(ctx, delegationId, leaked, sinceN, since, sidecar.SidecarActConfirmed, self.presenceCheck(ctx, running))
 	return err
 }
 
@@ -70,6 +71,8 @@ type urDelegationItem struct {
 	AgentIds       []sidecar.Id `json:"agent_ids"`
 	// For a forwarding Delegation, the sidecar it forwards for; absent for any other.
 	ForwardSidecarId *sidecar.Id `json:"forward_sidecar_id,omitempty"`
+	// It lets in what a Go app runs on, and is no auth key's.
+	GoApp bool `json:"go_app,omitempty"`
 	// The position of that sidecar's newer forwarding Delegation, which superseded this one; absent for none.
 	SupersededAt uint64 `json:"superseded_at,omitempty"`
 }
@@ -117,6 +120,7 @@ func urAdminDelegationMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						EndedAt:        state.EndedAt,
 						AdmissionsLeft: state.AdmissionsLeft,
 						AgentIds:       state.AgentIds,
+						GoApp:          state.GoApp,
 					}
 					if !state.NotAfter.IsZero() {
 						item.NotAfter = state.NotAfter.UnixMilli()
@@ -179,7 +183,11 @@ func urDelegationLine(item *urDelegationItem) string {
 	if item.EndedAt != 0 {
 		authority = fmt.Sprintf("ended at %d", item.EndedAt)
 	}
-	return fmt.Sprintf("%s  from %d  %s  %s  %d agent(s)", item.DelegationId, item.At, key, authority, len(item.AgentIds))
+	line := fmt.Sprintf("%s  from %d  %s  %s  %d agent(s)", item.DelegationId, item.At, key, authority, len(item.AgentIds))
+	if item.GoApp {
+		line += "  a Go app's"
+	}
+	return line
 }
 
 // ur admin delegations: the list, or a revoke confirmed on the terminal.
@@ -251,7 +259,7 @@ func runUrAdminDelegations(ctx context.Context, cli *urCli, options docopt.Opts)
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodAdminDelegationRevoke, params, true, nil); err != nil {
+	if err := cli.callDaemonPresence(ctx, urMethodAdminDelegationRevoke, params, nil); err != nil {
 		return err
 	}
 	cli.printf("Delegation %s: revoked\n", params.DelegationId)

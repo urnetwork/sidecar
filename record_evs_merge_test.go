@@ -1,20 +1,209 @@
 //go:build !sidecar_http && !ios_extension
 
-// record_evs_merge.go's merge streams over the evs engine (§11.12's vault row, §11.13.1's boundary row): what
-// RunRecordStreamsSuite's merge cases do not hold a binding to. A push of headers alone, which has no key slot; a
-// stream found by its name after the repo's key rotated; a push after the close, which readers refuse; and a merge
-// ref kept in the driver's own store across a restart. And another admin's vouch for a closed stream, over a rotation and
-// a restart. Synthetic values only.
+// record_evs_merge.go on the evs world of record_evs_test.go, beside the conformance suite's merge cases: the waiting
+// deposits as this device's own files, how a merge stream is found, a push of headers alone, which has no key slot, a
+// push after the close, and another admin's vouch for a closed stream, over a rotation of the repo's key and a restart.
+// Synthetic values only.
 
 package sidecar_test
 
 import (
 	"bytes"
+	"context"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
+
+// A vault of the evs world, the device that merges into it and one that reads it.
+type recordEvsMergeWorld struct {
+	*recordEvsWorld
+	repoId      sidecar.Id
+	driverId    sidecar.Id
+	readerId    sidecar.Id
+	migrationId sidecar.Id
+}
+
+func newRecordEvsMergeWorld(t *testing.T) *recordEvsMergeWorld {
+	t.Helper()
+	world := &recordEvsMergeWorld{recordEvsWorld: newRecordEvsWorld(t), driverId: sidecar.NewId(), readerId: sidecar.NewId(), migrationId: sidecar.NewId()}
+	var err error
+	if world.repoId, err = world.NewRepo(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.Grant(world.repoId, world.driverId, sidecartest.RecordStreamsScope{Read: true, Write: true, Admin: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.Grant(world.repoId, world.readerId, sidecartest.RecordStreamsScope{Read: true}); err != nil {
+		t.Fatal(err)
+	}
+	return world
+}
+
+// A new life of a device over store, its client's own files gone.
+func (self *recordEvsMergeWorld) start(sidecarId sidecar.Id, store sidecar.SidecarStore) *sidecar.RecordEvsStreams {
+	client := self.newClient(sidecarId, sidecartest.NewFakeStore().Root())
+	// a device that only reads a vault leaves a receipt first
+	client.SetReceiptDepositor(func(context.Context, sidecar.Id, sidecar.Id, [][]byte) error { return nil })
+	return self.streamsOn(sidecarId, client, store)
+}
+
+// The merge streams as streams lists them.
+func (self *recordEvsMergeWorld) listed(streams *sidecar.RecordEvsStreams) []*sidecar.RecordMergeHead {
+	self.t.Helper()
+	heads, err := streams.MergedStreams(self.t.Context(), self.repoId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return heads
+}
+
+// Pushes one entry at path to the driver's merge stream.
+func (self *recordEvsMergeWorld) push(driver *sidecar.RecordEvsStreams, path string) {
+	self.t.Helper()
+	if _, err := driver.AppendMerged(self.t.Context(), self.repoId, self.migrationId, recordEvsWorldPush(self.recordEvsWorld, self.driverId, path)); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// The waiting deposits are sealed files of the device's own: nothing of them reaches evs, no other device has them, and
+// a restart finds them in their order.
+func TestRecordEvsMergeDepositsAreThisDevicesAndOutliveARestart(t *testing.T) {
+	ctx := t.Context()
+	world := newRecordEvsMergeWorld(t)
+	store := sidecartest.NewFakeStore().Root()
+	driver := world.start(world.driverId, store)
+	sentCount := len(world.sent())
+	depositIds, batches := []sidecar.Id{}, [][]byte{[]byte("the first batch"), []byte("the second batch")}
+	for _, batch := range batches {
+		deposit := &sidecar.RecordStreamDeposit{
+			PushId: sidecar.NewEvsPushId(), DepositorSidecarId: world.driverId, DepositId: sidecar.NewId(), Batch: sidecar.BlobOf(batch), AuthPin: world.Pin(),
+		}
+		first, err := driver.MergeDeposit(ctx, world.repoId, world.migrationId, deposit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := driver.MergeDeposit(ctx, world.repoId, world.migrationId, deposit); err != nil || again.Version != first.Version {
+			t.Fatalf("the same deposit again: %+v, %v", again, err)
+		}
+		depositIds = append(depositIds, deposit.DepositId)
+	}
+	if count := len(world.sent()); count != sentCount {
+		t.Fatalf("the deposits took %d requests", count-sentCount)
+	}
+	reader := world.start(world.readerId, sidecartest.NewFakeStore().Root())
+	if heads, err := reader.MergeRefs(ctx, world.repoId); err != nil || len(heads) != 0 {
+		t.Fatalf("another device lists %d merge refs, %v", len(heads), err)
+	}
+
+	driver = world.start(world.driverId, store)
+	if heads, err := driver.MergeRefs(ctx, world.repoId); err != nil || len(heads) != 1 || heads[0].MigrationId != world.migrationId || heads[0].Version != 2 {
+		t.Fatalf("after a restart: %+v, %v", heads, err)
+	}
+	waiting := func() [][]byte {
+		t.Helper()
+		found := [][]byte{}
+		err := driver.ReadMergeDeposits(ctx, world.repoId, world.driverId, world.migrationId, func(deposit *sidecar.RecordStreamDepositVersion) error {
+			batch, err := sidecar.RecordStreamBytes(deposit.Batch)
+			found = append(found, bytes.Clone(batch))
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if found := waiting(); !slices.EqualFunc(found, batches, bytes.Equal) {
+		t.Fatalf("after a restart %q wait", found)
+	}
+	consume := &sidecar.RecordStreamConsume{PushId: sidecar.NewEvsPushId(), DepositorSidecarId: world.driverId, DepositIds: depositIds}
+	if _, err := driver.ConsumeMerge(ctx, world.repoId, world.migrationId, consume); err != nil {
+		t.Fatal(err)
+	}
+	if found := waiting(); len(found) != 0 {
+		t.Fatalf("%d deposits wait after their CONSUME", len(found))
+	}
+	_, err := driver.ConsumeMerge(ctx, world.repoId, world.migrationId, consume)
+	if code, ok := sidecar.RecordStreamRefusalCode(err); !ok || code != protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT {
+		t.Fatalf("a second CONSUME: %v", err)
+	}
+}
+
+// A closed stream tells its migration itself, to a device that no merge entry tells it, and takes no push any more.
+func TestRecordEvsMergeStreamIsFoundByItsClose(t *testing.T) {
+	ctx := t.Context()
+	world := newRecordEvsMergeWorld(t)
+	driver := world.start(world.driverId, sidecartest.NewFakeStore().Root())
+	world.push(driver, "e/0/0/1")
+	world.push(driver, "e/0/0/2")
+	heads := world.listed(driver)
+	if len(heads) != 1 || heads[0].Version != 2 || heads[0].Moved != nil {
+		t.Fatalf("the open stream: %+v", heads)
+	}
+	open := heads[0]
+	moved, err := sidecar.SignEvsMoved(world.signer(world.driverId).Sign, &sidecar.EvsMovedArgs{
+		RepoId: world.repoId, RefId: open.RefId, Version: open.Version, Chain: [32]byte(open.Chain),
+		MigrationId: world.migrationId, SourceGenesisSha256: bytes.Repeat([]byte{0x47}, 32), Auth: world.Pin(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := [][]byte{sidecartest.NewFakeGkmSigner().PublicKey()}
+	if err := driver.CloseMerged(ctx, world.repoId, world.migrationId, moved, keys); err != nil {
+		t.Fatal(err)
+	}
+
+	// both on stores that never held anything of the merge
+	driver = world.start(world.driverId, sidecartest.NewFakeStore().Root())
+	for _, streams := range []*sidecar.RecordEvsStreams{driver, world.start(world.readerId, sidecartest.NewFakeStore().Root())} {
+		heads := world.listed(streams)
+		if len(heads) != 1 || heads[0].SidecarId != world.driverId || heads[0].MigrationId != world.migrationId || heads[0].RefId != open.RefId {
+			t.Fatalf("the closed stream: %+v", heads)
+		}
+		if heads[0].Version != open.Version || !bytes.Equal(heads[0].Chain, open.Chain) || !bytes.Equal(heads[0].Moved, moved) ||
+			!slices.EqualFunc(heads[0].WriterKeys, keys, bytes.Equal) {
+			t.Fatalf("the closed stream's head: %+v", heads[0])
+		}
+		versions, err := streams.ReadMerged(ctx, world.repoId, world.driverId, world.migrationId, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(versions) != 2 || !bytes.Equal(versions[1].Chain, open.Chain) {
+			t.Fatalf("the closed stream read %d versions", len(versions))
+		}
+		sidecar.CloseRecordStreamVersions(versions)
+	}
+	_, err = driver.AppendMerged(ctx, world.repoId, world.migrationId, recordEvsWorldPush(world.recordEvsWorld, world.driverId, "e/0/0/3"))
+	if code, ok := sidecar.RecordStreamRefusalCode(err); !ok || code != protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE {
+		t.Fatalf("a push after the close: %v", err)
+	}
+}
+
+// An open stream is its ingester's to see, after a restart too, and right after a listing that is older than its first
+// push. Nobody else is told of it.
+func TestRecordEvsOpenMergeStreamIsListedForItsIngesterAlone(t *testing.T) {
+	ctx := t.Context()
+	world := newRecordEvsMergeWorld(t)
+	store := sidecartest.NewFakeStore().Root()
+	driver := world.start(world.driverId, store)
+	if _, err := driver.Streams(ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	world.push(driver, "e/0/0/1")
+	for _, life := range []string{"the first life", "a restart"} {
+		heads := world.listed(driver)
+		if len(heads) != 1 || heads[0].MigrationId != world.migrationId || heads[0].Version != 1 || heads[0].Moved != nil {
+			t.Fatalf("%s: %+v", life, heads)
+		}
+		driver = world.start(world.driverId, store)
+	}
+	if heads := world.listed(world.start(world.readerId, sidecartest.NewFakeStore().Root())); len(heads) != 0 {
+		t.Fatalf("another device lists %+v", heads)
+	}
+}
 
 // A vault, its merge's driver, an admin of it, and one of its other writers, which reads the merge stream.
 type recordEvsMergeTest struct {
@@ -66,7 +255,20 @@ func (self *recordEvsMergeTest) push(driver *sidecar.RecordEvsStreams, keyed boo
 	return err
 }
 
-// The one merge stream a binding of the reader's finds.
+// The driver's merge stream as its own binding lists it while it is open.
+func (self *recordEvsMergeTest) open(driver *sidecar.RecordEvsStreams) *sidecar.RecordMergeHead {
+	self.t.Helper()
+	heads, err := driver.MergedStreams(self.t.Context(), self.repoId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if len(heads) != 1 || heads[0].SidecarId != self.driverId || heads[0].MigrationId != self.migrationId || heads[0].Moved != nil {
+		self.t.Fatalf("the driver's merge streams read %+v", heads)
+	}
+	return heads[0]
+}
+
+// The one merge stream a binding of the reader's finds, by its close.
 func (self *recordEvsMergeTest) head() *sidecar.RecordMergeHead {
 	self.t.Helper()
 	heads, err := self.world.For(self.readerId).(sidecar.RecordMergeStreams).MergedStreams(self.t.Context(), self.repoId)
@@ -83,7 +285,7 @@ func (self *recordEvsMergeTest) head() *sidecar.RecordMergeHead {
 func (self *recordEvsMergeTest) close(driver *sidecar.RecordEvsStreams, head *sidecar.RecordMergeHead) []byte {
 	self.t.Helper()
 	moved := self.moved(self.driverId, head)
-	if err := driver.CloseMerged(self.t.Context(), self.repoId, self.migrationId, moved); err != nil {
+	if err := driver.CloseMerged(self.t.Context(), self.repoId, self.migrationId, moved, nil); err != nil {
 		self.t.Fatalf("the close: %v", err)
 	}
 	return moved
@@ -108,8 +310,8 @@ func (self *recordEvsMergeTest) moved(signerId sidecar.Id, head *sidecar.RecordM
 }
 
 // Headers alone go with no slot, beside keyed entries, and a reader that opens the repo after its key rotated still
-// finds the stream by the name its first push sealed, and reads it whole to its close.
-func TestRecordEvsMergeStreamKeepsHeadersAndItsNameAcrossARotation(t *testing.T) {
+// finds the stream, by its close, and reads it whole to there.
+func TestRecordEvsMergeStreamKeepsHeadersAcrossARotation(t *testing.T) {
 	test := newRecordEvsMergeTest(t)
 	driver := test.driver()
 	if err := test.push(driver, false, "e/0/0/1", "e/0/0/2"); err != nil {
@@ -121,8 +323,8 @@ func TestRecordEvsMergeStreamKeepsHeadersAndItsNameAcrossARotation(t *testing.T)
 	if err := test.push(driver, true, "e/0/0/3"); err != nil {
 		t.Fatalf("a push after the rotation: %v", err)
 	}
-	head := test.head()
-	if head.Version != 2 || head.Moved != nil {
+	head := test.open(driver)
+	if head.Version != 2 {
 		t.Fatalf("the open merge stream reads %+v", head)
 	}
 	moved := test.close(driver, head)
@@ -144,22 +346,30 @@ func TestRecordEvsMergeStreamKeepsHeadersAndItsNameAcrossARotation(t *testing.T)
 	}
 }
 
-// A binding that read the stream open and pushes past its close moves the head its readers are told past the one the
-// EvsMoved names, which they refuse.
-func TestRecordEvsMergeStreamShowsAPushPastItsClose(t *testing.T) {
+// A push by a binding that read the stream open before another closed it changes nothing for a reader: the head stays the
+// one the EvsMoved names, and what came past the close is never read.
+func TestRecordEvsMergeStreamEndsAtItsClose(t *testing.T) {
 	test := newRecordEvsMergeTest(t)
 	stale := test.driver()
 	if err := test.push(stale, true, "e/0/0/1"); err != nil {
 		t.Fatal(err)
 	}
-	head := test.head()
+	head := test.open(stale)
 	moved := test.close(test.driver(), head)
 	if err := test.push(stale, true, "e/0/0/2"); err != nil {
 		t.Fatalf("a push by a binding that has not read the close: %v", err)
 	}
 	past := test.head()
-	if past.Version != 3 || bytes.Equal(past.Chain, head.Chain) || !bytes.Equal(past.Moved, moved) {
+	if past.Version != head.Version || !bytes.Equal(past.Chain, head.Chain) || !bytes.Equal(past.Moved, moved) {
 		t.Fatalf("a merge stream pushed past its close reads %+v", past)
+	}
+	versions, err := test.world.For(test.readerId).(sidecar.RecordMergeStreams).ReadMerged(t.Context(), test.repoId, test.driverId, test.migrationId, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sidecar.CloseRecordStreamVersions(versions)
+	if len(versions) != 1 || len(versions[0].Entries) != 1 {
+		t.Fatalf("a merge stream pushed past its close gives %+v", versions)
 	}
 }
 
@@ -171,7 +381,7 @@ func TestRecordEvsMergeVouchStandsBesideItsStream(t *testing.T) {
 	if err := test.push(driver, true, "e/0/0/1"); err != nil {
 		t.Fatal(err)
 	}
-	moved := test.close(driver, test.head())
+	moved := test.close(driver, test.open(driver))
 	closed := test.head()
 	if len(closed.Vouches) != 0 {
 		t.Fatalf("a stream nobody vouched for reads %+v", closed)

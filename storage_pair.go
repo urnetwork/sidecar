@@ -2229,7 +2229,9 @@ func (self *Sidecar) holdIslandPairingAdmit(ctx context.Context, peerId Id, peer
 	}); err != nil {
 		return nil, err
 	}
-	held, err := act.Hold(ctx, check)
+	// the number that the person compared, for the prompt alone: without it the device goes by its id
+	number, _ := self.islandPairings().number(peerKey)
+	held, err := act.Hold(self.letsInDevice(ctx, sidecarLetIn{deviceId: peerId, number: number}, nil), check)
 	if err != nil {
 		return nil, err
 	}

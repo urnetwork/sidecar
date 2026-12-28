@@ -565,19 +565,26 @@ func (self *searchTestStore) List(ctx context.Context, refVersion uint64) (*inde
 }
 
 // See indexRefStore: a path keeps its newest version alone, as a versionless path does.
-func (self *searchTestStore) History(ctx context.Context, path string, refVersion uint64) ([]*indexFileVersion, error) {
-	self.ref.stateLock.Lock()
-	defer self.ref.stateLock.Unlock()
-	state, err := self.ref.stateAtWithLock(refVersion)
+func (self *searchTestStore) Settings(ctx context.Context, path string, refVersion uint64, isAdmin func(file *indexFileVersion) bool,
+	take func(file *indexFileVersion) (bool, error)) (*indexSettingsFound, error) {
+	versions := []*indexFileVersion{}
+	err := func() error {
+		self.ref.stateLock.Lock()
+		defer self.ref.stateLock.Unlock()
+		state, err := self.ref.stateAtWithLock(refVersion)
+		if err != nil {
+			return err
+		}
+		if stored := state.files[path]; stored != nil {
+			file := *stored.version
+			versions = append(versions, &file)
+		}
+		return nil
+	}()
 	if err != nil {
 		return nil, err
 	}
-	stored := state.files[path]
-	if stored == nil {
-		return []*indexFileVersion{}, nil
-	}
-	file := *stored.version
-	return []*indexFileVersion{&file}, nil
+	return indexSettingsAmong(versions, isAdmin, take)
 }
 
 // See indexRefStore: a version the head no longer keeps is collected.

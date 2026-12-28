@@ -1,9 +1,9 @@
 // `ur status`'s storage line (§5.4's SidecarStorageState; owner decision 816): where the network's content lives, as
-// the daemon's network sees it, the quiet sync status and the queued changes that ended refused, so a person learns from ur status alone that an island holds
-// the data, that its holder is offline or that changes wait for it. Nothing when the daemon hosts several networks and
+// the daemon's network sees it, the quiet sync status and the queued changes that ended refused, so a person learns from
+// ur status alone that an island holds the data, that its holder is offline or that changes wait for it. Nothing when the daemon hosts several networks and
 // none is named, or answers no storage state.
 
-package main
+package cli
 
 import (
 	"context"
@@ -22,12 +22,15 @@ func printUrStatusStorage(ctx context.Context, cli *urCli) {
 		return
 	}
 	cli.printf("%s\n", urStatusStorageLine(reply.Storage))
+	for _, line := range append(urStorageNotOpenReplyLines(reply), urStorageEnclaveStatusLines(ctx, cli, "")...) {
+		cli.printf("%s\n", line)
+	}
 }
 
 // The line for state.
 func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
-	line := "storage:    " + state.Mode
-	if state.Mode != "hosted" {
+	line := "storage:    " + urStorageModeText(state)
+	if state.Mode != "hosted" && state.Mode != "" {
 		line += " on " + urStorageHolderText(state)
 		if urStorageHolderAway(state) {
 			// so git and the tools answer from what this device holds, which may be old (§11.11's offline row)
@@ -53,6 +56,12 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 	}
 	if text := urStorageRefusedText(state); text != "" {
 		line += "\n            " + text
+	}
+	if moving := urStorageSwitchingText(state); moving != "" {
+		line += "\n            " + moving
+	}
+	if apart := urStorageApartText(state); apart != "" {
+		line += "\n            " + apart
 	}
 	return line
 }

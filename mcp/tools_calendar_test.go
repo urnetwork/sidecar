@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -200,6 +201,18 @@ func (self *testMcpCalendarAuthority) Removed(sidecarId sidecar.Id) bool {
 
 func (self *testMcpCalendarAuthority) ApprovalCapable(sidecarId sidecar.Id) bool {
 	return false
+}
+
+func (self *testMcpCalendarAuthority) Browser(sidecarId sidecar.Id) bool {
+	return false
+}
+
+func (self *testMcpCalendarAuthority) PresenceKey(keyId []byte, sidecarId sidecar.Id, memberId sidecar.Id, at time.Time) *bridge.KeyRow {
+	return nil
+}
+
+func (self *testMcpCalendarAuthority) NetworkId() sidecar.Id {
+	return sidecar.Id{}
 }
 
 func (self *testMcpCalendarAuthority) Unconsented(sidecarId sidecar.Id, memberId sidecar.Id) bool {

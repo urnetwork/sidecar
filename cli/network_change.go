@@ -22,7 +22,7 @@
 // Where the system gives no notices, as a container may refuse them, the log says so once and connect's own retries stand
 // as they did.
 
-package main
+package cli
 
 import (
 	"context"

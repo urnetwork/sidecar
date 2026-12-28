@@ -40,10 +40,10 @@ Stage: Later, decided from operating data
 
 ### ops-v1: §19's v1 set
 Stage: v1 (M6, M10)
-- **Deferred:** §19.18's v1 rows. At M6: migration group MG6, then `escrow_draw_order` on (§20.9); the team directory's load; 24/7 review. At M10 (owner decision 169): §19.11's `format2` gate with its purge and drop modes, each observe first and then on; the sweep and D-OPS-21's bounds; the search index's load in §19.9's projection (owner decision 174).
+- **Deferred:** §19.18's v1 rows. At M6: migration group MG6, then `escrow_draw_order` on (§20.9); the team directory's load; 24/7 review. At M10 (owner decision 169): §19.11's purge and drop modes, on from the first day (owner decision 1585), and their live switch; the sweep and D-OPS-21's bounds; the search index's load in §19.9's projection (owner decision 174).
 - **Why:** Team ships at M6 and format 2 at M10.
 - **Launch instead:** v0: §19.11's rollout order, dark first; one metadata set and the HDD cluster; the sidecar dump with its restore and re-seed drills; infrastructure paging from M3 and business-hours abuse review.
 - **Lost:** Until M6: Team billing's draw order and round-the-clock review. Until M10: format 2 in production.
-- **Dark in code:** Built in the same run. MG6's migrations stay pending until M6's Gn-out, and the `format2` gate admits internal networks and design partners first.
+- **Dark in code:** Built in the same run. MG6's migrations stay pending until M6's Gn-out, and format 2 needs no gate (owner decision 1583).
 - **Held:** Nothing.
 - **To bring back:** Nothing to bring back: each ships when its milestone's gate passes (§23.6).

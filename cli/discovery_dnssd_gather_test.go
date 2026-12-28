@@ -4,7 +4,7 @@
 // target, a lost address and a lost instance each change the report and end what nothing needs; a reply from another
 // link or of an unlisted type is dropped; the bounds hold; and a LocalOnly link's instances are marked so.
 
-package main
+package cli
 
 import (
 	"net/netip"

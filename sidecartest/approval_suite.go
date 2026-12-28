@@ -267,6 +267,9 @@ func (self *ApprovalWorldState) ApprovalCapable(sidecarId sidecar.Id, memberId s
 	return false
 }
 
+// The suite's devices are apps' and hosts': none runs in a browser.
+func (self *ApprovalWorldState) Browser(sidecarId sidecar.Id) bool { return false }
+
 func (self *ApprovalWorldState) PresenceKey(keyId []byte, memberId sidecar.Id) *bridge.KeyRow {
 	for _, key := range self.presenceKeys {
 		if bytes.Equal(key.GetKeyId(), keyId) && bytes.Equal(key.GetMemberId(), memberId.Bytes()) {
@@ -460,11 +463,11 @@ func (self *ApprovalWorldLog) Decision(ctx context.Context, approvalId sidecar.I
 	return nil, sidecar.ErrRecordApprovalPending
 }
 
-func (self *ApprovalWorldLog) Cancel(ctx context.Context, approvalId sidecar.Id) ([]byte, error) {
+func (self *ApprovalWorldLog) Cancels(ctx context.Context, approvalId sidecar.Id) ([][]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if cancel, ok := self.cancels[approvalId]; ok {
-		return bytes.Clone(cancel), nil
+		return [][]byte{bytes.Clone(cancel)}, nil
 	}
 	return nil, sidecar.ErrRecordApprovalPending
 }
@@ -473,6 +476,18 @@ func (self *ApprovalWorldLog) FileUse(use *protocol.ApprovalUseBody, runId *side
 	self.commit(func() {
 		self.useCount += 1
 	})
+	return &sidecar.RecordEntryRef{LogId: sidecar.NewId(), EntryId: sidecar.NewId()}, nil
+}
+
+func (self *ApprovalWorldLog) FileWithdrawal(request *sidecar.StoredApprovalRequest, storedSigned []byte) (*sidecar.RecordEntryRef, error) {
+	approvalId := request.ApprovalId()
+	self.commitNotice(&approvalId, func() {
+		self.cancels[approvalId] = bytes.Clone(storedSigned)
+	})
+	return &sidecar.RecordEntryRef{LogId: sidecar.NewId(), EntryId: sidecar.NewId()}, nil
+}
+
+func (self *ApprovalWorldLog) FileRetired(request *sidecar.StoredApprovalRequest) (*sidecar.RecordEntryRef, error) {
 	return &sidecar.RecordEntryRef{LogId: sidecar.NewId(), EntryId: sidecar.NewId()}, nil
 }
 

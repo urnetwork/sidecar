@@ -1,5 +1,5 @@
 // The terminal's side of a template program's checks (§41.13).
-package main
+package cli
 
 import (
 	"context"

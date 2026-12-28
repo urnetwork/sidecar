@@ -499,12 +499,9 @@ func TestVerifierInputsRefused(t *testing.T) {
 	requireAttestChecks(t, err, AttestCheckInput)
 }
 
-// On a Sidecar the verifier is built over its gate, and in a build from this tree, which pins no release key, no
+// On a Sidecar the verifier is built over its gate, and in a build from this tree, whose embedded policy is empty, no
 // evidence passes for want of a policy.
 func TestSidecarAttestVerifierRefusesWithNoPolicy(t *testing.T) {
-	if computePolicyReleaseKeys != "" {
-		t.Skip("this build pins a release key")
-	}
 	instance, enrollment := newTestEnrolledInstance(t)
 	settings := testSidecarSettings(newTestSidecarPlatform())
 	settings.Attest = DefaultAttestSettings()

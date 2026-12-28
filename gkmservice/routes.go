@@ -3,11 +3,11 @@
 // its body cannot answer a success before it has authorized that repo (GkmRequest.authorized).
 //
 // Each pattern is one string literal, method and path, as net/http's mux takes it and as connect's
-// api/check-routes.sh reads this file against bringyour.yml's /gkm/ operations (connect-m1-c11-route-scope). A route
+// api/check-routes.sh reads this file against api/sidecar.yml's /gkm/ operations (connect-m1-c11-route-scope). A route
 // whose handler has not landed has a nil Serve and answers 501 once the guard passes it.
 //
-// Beyond its row, a group a re-form closed takes nothing on the claim, wraps, recovery-wraps and epochs routes, and
-// serves nothing past the closing form's generation on gen and drop-key (QD-1186; reform_fence.go): the guard's own
+// Beyond its row, a group a re-form closed takes nothing on the claim, wraps and recovery-wraps routes, and serves
+// nothing past the closing form's generation on gen and drop-key (QD-1186; reform_fence.go): the guard's own
 // check that the repo's newest form names the group reads the forms, cached and before the write, so the handlers
 // hold those writes to the group's closing marker, which the forms route writes before the form.
 //
@@ -15,20 +15,18 @@
 // deposit-only token reaches drop-key alone; QD-066: the batched wraps, recovery-wraps and reader-keys routes;
 // QD-156: the repo-keyed drop-key and the forms read; QD-074: the ladder):
 //
-//	own       POST reader-key, key-packages: the token's own sidecar's record, admitted and not revoked, parked or
-//	          suspended; KeyPackages only from member devices (the handler); PUT delegation-keys/<delegation_id>: a
-//	          forwarding Delegation's reader key, by the sidecar its row names (the handler, DESIGN-DETAILS 4.2.2)
+//	own       POST reader-key: the token's own sidecar's record, admitted and not revoked, parked or suspended; PUT
+//	          delegation-keys/<delegation_id>: a forwarding Delegation's reader key, by the sidecar its row names (the
+//	          handler, DESIGN-DETAILS 4.2.2)
 //	public    GET reader-key/<sidecar_id>, POST reader-keys: a public record, under an admitted sidecar's token
-//	read      GET a group, its epochs, gen/, wraps (the caller's own), group-info, Welcomes, and POST ack: r, rw or
-//	          admin; GET delegation-keys/<delegation_id> and POST delegation-keys: r, rw or admin on the network's
-//	          config repo, which the handler authorizes from the Delegations' rows
-//	leaf      POST epochs/<n>: r, rw or admin, from a member device; members refuse what gkm cannot see (§10.9)
-//	info      POST group-info: r, rw or admin, from a member device that is not read_only
+//	read      GET a group, its gen/, its wraps (the caller's own) and a repo's forms: r, rw or admin; GET
+//	          repos/<id>/holder: the same, from an Owner's own device alone (holder.go); GET
+//	          delegation-keys/<delegation_id> and POST delegation-keys: r, rw or admin on the network's config repo,
+//	          which the handler authorizes from the Delegations' rows
 //	deliver   POST wraps/<g>/<c8>: r, rw or admin, from a sidecar that is not read_only, under the wrap checks
 //	stage     POST recovery-wraps/<g>/<c8>: a rotator's RecoveryWraps, r, rw or admin, not read_only
-//	write     POST gen/<g>, key-packages/claim, welcome/<n>: rw, which §7.8 gives member devices in the config group
-//	          and every sidecar but read_only ones in the directory, so HonorScope's gkm audience decides; HEAD
-//	          welcome/<n> too, a read under the same right (QD-747)
+//	write     POST gen/<g>: rw, which §7.8 gives member devices in the config group and every sidecar but read_only
+//	          ones in the directory, so HonorScope's gkm audience decides
 //	admin     POST /gkm/groups, POST repos/<id>/forms, POST ladder: admin; POST repos/<id>/migrate, admin while the
 //	          repo is arriving under a migration (migrate.go), and GET repos/<id>/migrate, admin while it is moving under
 //	          the migration named (migrate_source.go)
@@ -50,8 +48,6 @@ const (
 	gkmScopeOwn gkmScope = iota + 1
 	gkmScopePublic
 	gkmScopeRead
-	gkmScopeLeaf
-	gkmScopeInfo
 	gkmScopeDeliver
 	gkmScopeStage
 	gkmScopeWrite
@@ -65,7 +61,7 @@ const (
 // together with each weaker right of its role the row takes, only whole (QD-975). Zero for a row on no one repo.
 func (self gkmScope) rights() sidecar.AclEvsRights {
 	switch self {
-	case gkmScopeRead, gkmScopeLeaf, gkmScopeInfo, gkmScopeDeliver, gkmScopeStage, gkmScopeRecoveryOwn:
+	case gkmScopeRead, gkmScopeDeliver, gkmScopeStage, gkmScopeRecoveryOwn:
 		return gkmRepoAccessRights
 	case gkmScopeWrite:
 		return sidecar.AclEvsWrite | sidecar.AclEvsAdmin
@@ -102,8 +98,8 @@ const (
 	gkmRepoStateAny gkmRepoState = iota
 	// active only.
 	gkmRepoStateActive
-	// active, or keying for the group's creation or re-forming: the GroupForm, epoch 0, the ladder and the first
-	// wraps (KF1, §10.8).
+	// active, or keying for the group's creation or re-forming: the GroupForm, gen/1, the ladder and the first wraps
+	// (KF1, §10.8).
 	gkmRepoStateKeying
 	// as keying, or deleted while §19.10's re-seed mode is on, which admits only a re-seed's GroupForm and ladder.
 	gkmRepoStateReseed
@@ -113,17 +109,12 @@ const (
 	// active, or arriving under a migration: a member's recovery wraps of the repo's group, which a migration carries
 	// with the group (§11.12's Migration), the route taking active alone before it.
 	gkmRepoStateActiveOrArriving
-	// Active only, read without the cache before a group ack can recreate soft state on a moved source.
-	gkmRepoStateActiveFresh
 	// arriving alone: the migration's own route (migrate.go).
 	gkmRepoStateArriving
 )
 
 // One route of §10.14.
 type GkmRoute struct {
-	// This route belongs to the deferred MLS protocol.
-	DraftMls bool
-
 	// net/http's pattern, method and path, which is also the route's template for metrics and the service log: it
 	// holds no id (I-13).
 	Pattern string
@@ -140,27 +131,16 @@ type GkmRoute struct {
 // Every route gkm serves, each under its §10.6 row. A later task fills its routes' Serve here.
 var gkmRoutes = []*GkmRoute{
 	// KEYS-M2-13: per-sidecar objects on the first cluster
-	{DraftMls: true, Pattern: "POST /gkm/key-packages", Scope: gkmScopeOwn, Target: gkmTargetNone, Write: true, Serve: (*GkmEngine).serveKeyPackagesUpload},
-	{DraftMls: true, Pattern: "POST /gkm/key-packages/claim", Scope: gkmScopeWrite, Target: gkmTargetBody, Write: true, RepoState: gkmRepoStateActive, Serve: (*GkmEngine).serveKeyPackageClaim},
 	{Pattern: "POST /gkm/reader-key", Scope: gkmScopeOwn, Target: gkmTargetNone, Write: true, Serve: (*GkmEngine).serveReaderKeyUpload},
 	{Pattern: "GET /gkm/reader-key/{sidecar_id}", Scope: gkmScopePublic, Target: gkmTargetNone, Serve: (*GkmEngine).serveReaderKeyRead},
 	{Pattern: "POST /gkm/reader-keys", Scope: gkmScopePublic, Target: gkmTargetNone, Serve: (*GkmEngine).serveReaderKeysRead},
-	{DraftMls: true, Pattern: "GET /gkm/welcomes", Scope: gkmScopeRead, Target: gkmTargetNone, Serve: (*GkmEngine).serveWelcomes},
 
-	// KEYS-M2-14: groups, epochs, Welcomes, GroupInfo and acks
+	// KEYS-M2-14: groups and their forms
 	{Pattern: "POST /gkm/groups", Scope: gkmScopeAdmin, Target: gkmTargetBody, Write: true, RepoState: gkmRepoStateKeying, Serve: (*GkmEngine).serveGroupCreate},
 	{Pattern: "GET /gkm/groups/{group_id}", Scope: gkmScopeRead, Target: gkmTargetPathGroup, Serve: (*GkmEngine).serveGroupRead},
 	{Pattern: "GET /gkm/repos/{repo_id}/forms", Scope: gkmScopeRead, Target: gkmTargetPathRepo, Serve: (*GkmEngine).serveFormsRead},
 	{Pattern: "GET /gkm/repos/{repo_id}/forms/latest", Scope: gkmScopeRead, Target: gkmTargetPathRepo, Serve: (*GkmEngine).serveLatestMigrationForm},
 	{Pattern: "POST /gkm/repos/{repo_id}/forms", Scope: gkmScopeAdmin, Target: gkmTargetPathRepo, Write: true, RepoState: gkmRepoStateMigration, Serve: (*GkmEngine).serveReform},
-	{DraftMls: true, Pattern: "GET /gkm/groups/{group_id}/epochs", Scope: gkmScopeRead, Target: gkmTargetPathGroup, Serve: (*GkmEngine).serveEpochsRead},
-	{DraftMls: true, Pattern: "POST /gkm/groups/{group_id}/epochs/{n}", Scope: gkmScopeLeaf, Target: gkmTargetPathGroup, Write: true, RepoState: gkmRepoStateActive, Serve: (*GkmEngine).serveEpochCommit},
-	{DraftMls: true, Pattern: "POST /gkm/groups/{group_id}/welcome/{n}", Scope: gkmScopeWrite, Target: gkmTargetPathGroup, Write: true, RepoState: gkmRepoStateActive, Serve: (*GkmEngine).serveWelcomeWrite},
-	// QD-747: whether epoch n's Welcome stands, for the WelcomeTimeout re-add
-	{DraftMls: true, Pattern: "HEAD /gkm/groups/{group_id}/welcome/{n}", Scope: gkmScopeWrite, Target: gkmTargetPathGroup, Serve: (*GkmEngine).serveWelcomeStands},
-	{DraftMls: true, Pattern: "GET /gkm/groups/{group_id}/group-info", Scope: gkmScopeRead, Target: gkmTargetPathGroup, Serve: (*GkmEngine).serveGroupInfoRead},
-	{DraftMls: true, Pattern: "POST /gkm/groups/{group_id}/group-info", Scope: gkmScopeInfo, Target: gkmTargetPathGroup, Write: true, RepoState: gkmRepoStateActive, Serve: (*GkmEngine).serveGroupInfoWrite},
-	{DraftMls: true, Pattern: "POST /gkm/groups/{group_id}/ack", Scope: gkmScopeRead, Target: gkmTargetPathGroup, Write: true, RepoState: gkmRepoStateActiveFresh, Serve: (*GkmEngine).serveAck},
 
 	// KEYS-M2-15: generations, wraps, drop keys and recovery wraps; KEYS-M2-25: the ladder
 	{Pattern: "GET /gkm/groups/{group_id}/gen", Scope: gkmScopeRead, Target: gkmTargetPathGroup, Serve: (*GkmEngine).serveGenerationsRead},
@@ -169,6 +149,7 @@ var gkmRoutes = []*GkmRoute{
 	{Pattern: "POST /gkm/groups/{group_id}/wraps/{g}/{c8}", Scope: gkmScopeDeliver, Target: gkmTargetPathGroup, Write: true, RepoState: gkmRepoStateKeying, Serve: (*GkmEngine).serveWrapBatch},
 	{Pattern: "POST /gkm/groups/{group_id}/recovery-wraps/{g}/{c8}", Scope: gkmScopeStage, Target: gkmTargetPathGroup, Write: true, RepoState: gkmRepoStateKeying, Serve: (*GkmEngine).serveRecoveryWrapBatch},
 	{Pattern: "POST /gkm/groups/{group_id}/ladder", Scope: gkmScopeAdmin, Target: gkmTargetPathGroup, Write: true, RepoState: gkmRepoStateMigration, Serve: (*GkmEngine).serveLadder},
+	{Pattern: "GET /gkm/repos/{repo_id}/holder", Scope: gkmScopeRead, Target: gkmTargetPathRepo, Serve: (*GkmEngine).serveHolderRead},
 	{Pattern: "GET /gkm/repos/{repo_id}/drop-key", Scope: gkmScopeDeposit, Target: gkmTargetPathRepo, Serve: (*GkmEngine).serveDropKey},
 	{Pattern: "GET /gkm/recovery/{member_id}/wraps", Scope: gkmScopeRecoveryRead, Target: gkmTargetPathMember, Serve: (*GkmEngine).serveRecoveryWrapsRead},
 	{Pattern: "POST /gkm/recovery/{member_id}/wraps", Scope: gkmScopeRecoveryOwn, Target: gkmTargetBody, Write: true, RepoState: gkmRepoStateActiveOrArriving, Serve: (*GkmEngine).serveRecoveryWrapWrite},
@@ -192,7 +173,6 @@ const (
 	gkmPathValueRepoId     = "repo_id"
 	gkmPathValueGroupId    = "group_id"
 	gkmPathValueMemberId   = "member_id"
-	gkmPathValueEpoch      = "n"
 	gkmPathValueGeneration = "g"
 	// c8: hex of the generation's commitment's first 8 bytes.
 	gkmPathValueCommitmentPrefix = "c8"

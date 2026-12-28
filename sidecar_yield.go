@@ -1,7 +1,7 @@
 // Yielding between the steps of a long operation (§18.10's threads row): js/wasm runs one thread, and Go cannot
 // preempt a goroutine there, so an operation that computes for longer than 50 ms without blocking holds the page
 // Worker's long-poll and page requests until it ends. A multi-step operation, keychain work over several networks,
-// MLS and X-Wing steps, an index walk, calls step between its steps, and step yields the thread once 50 ms have passed
+// X-Wing steps, an index walk, calls step between its steps, and step yields the thread once 50 ms have passed
 // on the clock since the last yield, so a poll's reply and a page's request run between two steps. A step itself is
 // not cut: Argon2id's one call is one step, which §5.9's wasm cost keeps short (settings_http.go).
 //

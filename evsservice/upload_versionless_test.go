@@ -2,14 +2,13 @@ package evsservice
 
 // EVS2-M10-06's versionless uploads (§11.13's receipt row, §11.7's kind 5 row; FS-64's evs clauses): a kind-5 header
 // naming the upload's push takes a receipt marked versionless, the mark inside the MAC, and an equal re-upload the
-// same mark with no extra read; one naming another push, or from a network outside the format2 gate, gets 409
+// same mark with no extra read; one naming another push gets 409
 // VERSIONING and writes nothing; a versioned segment's equal bytes get an unmarked receipt; and a format-1 instance
 // still refuses a kind-5 header FORMAT_UNSUPPORTED {needs_format: 2}.
 
 import (
 	"crypto/sha256"
 	"encoding/binary"
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -28,22 +27,8 @@ func testKind5Segment(repoId sidecar.Id, pushId sidecar.Id, byteCount int, fill 
 	return segment
 }
 
-// The format2 gate open, or closed, to the fixture's network, beside evs's.
-func (self *uploadFixture) setFormat2(open bool) {
-	self.t.Helper()
-	format2 := "{enabled: false}"
-	if open {
-		format2 = fmt.Sprintf("{enabled: true, networks: [%q]}", self.networkId.String())
-	}
-	text := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: %s\n", self.networkId.String(), format2)
-	if err := self.host.Gates.Set(text); err != nil {
-		self.t.Fatal(err)
-	}
-}
-
 func TestUploadVersionlessMarksAKind5SegmentOfItsPush(t *testing.T) {
 	fixture := newUploadFixture(t)
-	fixture.setFormat2(true)
 	pushId := testId("push")
 	segment := testKind5Segment(fixture.repoId, pushId, 4096, 7)
 	segmentId := sha256.Sum256(segment)
@@ -74,25 +59,16 @@ func TestUploadVersionlessMarksAKind5SegmentOfItsPush(t *testing.T) {
 	}
 }
 
-func TestUploadVersionlessRefusesAnotherPushAndANetworkOutsideTheGate(t *testing.T) {
+func TestUploadVersionlessRefusesAnotherPushAndAMalformedHeader(t *testing.T) {
 	fixture := newUploadFixture(t)
-	fixture.setFormat2(true)
 	other := testKind5Segment(fixture.repoId, testId("another push"), 4096, 8)
 	otherId := sha256.Sum256(other)
 	requireRefusal(t, fixture.upload(fixture.writer, "rw", other, otherId, false), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
 	if fixture.object("seg-1", SegmentKey(fixture.repoId, otherId)) != nil {
 		t.Fatal("another push's segment was stored")
 	}
-	fixture.setFormat2(false)
-	own := testKind5Segment(fixture.repoId, testId("push"), 4096, 9)
-	ownId := sha256.Sum256(own)
-	requireRefusal(t, fixture.upload(fixture.writer, "rw", own, ownId, false), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
-	if fixture.object("seg-1", SegmentKey(fixture.repoId, ownId)) != nil {
-		t.Fatal("a segment from outside the gate was stored")
-	}
 	// a kind-5 header of another repo, or cut short, is malformed
 	foreign := testKind5Segment(testId("other repo"), testId("push"), 4096, 10)
-	fixture.setFormat2(true)
 	requireRefusal(t, fixture.upload(fixture.writer, "rw", foreign, sha256.Sum256(foreign), false), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 	noGeneration := testKind5Segment(fixture.repoId, testId("push"), 4096, 11)
 	binary.BigEndian.PutUint64(noGeneration[24:32], 0)

@@ -104,7 +104,7 @@ func (self *programTemplateOffer) openRun(ctx context.Context, scope ProgramTemp
 	if err := recheck(ctx, Id{}); err != nil {
 		return nil, err
 	}
-	guest, err := s.provider.OpenTemplateRun(ctx, target)
+	guest, err := s.at(scope.Repository).OpenTemplateRun(ctx, target)
 	if err != nil || guest == nil {
 		if guest != nil {
 			_ = guest.Close()
@@ -177,6 +177,12 @@ type programTemplateRun struct {
 	witnessed bool
 	finished  bool
 	retained  bool
+}
+
+// See templateFixer.
+func (self *programTemplateRun) Fixes() bool {
+	fixer, ok := self.private.(templateFixer)
+	return !ok || fixer.Fixes()
 }
 
 // Capture an immutable snapshot and require the exact model, task cell,

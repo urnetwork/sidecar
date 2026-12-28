@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -249,6 +250,12 @@ func (self *FakeAuthority) Settings() *bridge.ProjectionSettings {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return proto.Clone(self.settings).(*bridge.ProjectionSettings)
+}
+
+// Whether the network lets its devices reach each other directly, as sidecar.ConfigAuthority answers it: unless the
+// settings turn it off.
+func (self *FakeAuthority) DirectLinksOn() bool {
+	return self.Settings().GetDirectLinks() != uint32(protocol.DirectLinksMode_DIRECT_LINKS_MODE_OFF)
 }
 
 // §7.9's presence row's covered statements (TEAM-M2-06's Build line): a statement of one of these types, of an

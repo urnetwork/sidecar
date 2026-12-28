@@ -114,6 +114,10 @@ type tlsPublishGateBackend struct {
 	grants    *AclGrantFiler
 	sidecar   *sidecarTlsPublishBackend
 	directory string
+	// what the certificate comes to
+	certificateErr error
+	// what a test makes of the endpoint, nil for itself
+	wrap func(endpoint tlsPublishEndpoint) tlsPublishEndpoint
 
 	stateLock sync.Mutex
 	served    []*tlsPublishGateServe
@@ -148,16 +152,24 @@ func (self *tlsPublishGateBackend) priorGrant(action *StoredCanonicalAction, det
 	return self.sidecar.priorGrant(action, detail, runId, agentId, now)
 }
 
+func (self *tlsPublishGateBackend) withdraw(ctx context.Context, approvalId Id) error {
+	return self.sidecar.withdraw(ctx, approvalId)
+}
+
 func (self *tlsPublishGateBackend) authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	return self.world.sidecar.Authorize(ctx, action, decision)
 }
 
 func (self *tlsPublishGateBackend) ensureCertificate(ctx context.Context) error {
-	return nil
+	return self.certificateErr
 }
 
 func (self *tlsPublishGateBackend) daemonPorts() []int {
 	return nil
+}
+
+func (self *tlsPublishGateBackend) planLongest(ctx context.Context) time.Duration {
+	return 0
 }
 
 func (self *tlsPublishGateBackend) recordProbeRefusal(refusal TlsProbeRefusal) {
@@ -181,6 +193,9 @@ func (self *tlsPublishGateBackend) serve(ctx context.Context, target *TlsFrontTa
 	}()
 	if err != nil {
 		return nil, err
+	}
+	if self.wrap != nil {
+		return self.wrap(listener), nil
 	}
 	return &tlsPublishGateEndpoint{SocketListener: listener}, nil
 }
@@ -206,17 +221,29 @@ func (self *tlsPublishGateBackend) refilePredecessor(name string, grantId []byte
 	return tlsRefilePredecessorAt(self.world.engine.State(), self.world.hostId, name, grantId, now)
 }
 
+// What this device still has to file of a grant, filed, and then the log's state in the world's engine, as the follower's
+// read of the log leaves it.
+func (self *tlsPublishGateBackend) catchUp(ctx context.Context) error {
+	if err := self.world.sidecar.postPendingGrants(ctx); err != nil {
+		return err
+	}
+	state, err := self.world.net.log.State().Acl()
+	if err != nil {
+		return err
+	}
+	return self.world.engine.Install(state, nil)
+}
+
+func (self *tlsPublishGateBackend) grantStands(grantId []byte, now time.Time) bool {
+	return self.grants.grantStands(grantId, now)
+}
+
 func (self *tlsPublishGateBackend) refileCurrent(successor []byte, predecessor []byte, now time.Time) bool {
 	return tlsRefileCurrentAt(self.world.engine.State(), successor, predecessor, now)
 }
 
 func (self *tlsPublishGateBackend) clientCertificateDirectory() (string, error) {
 	return self.directory, nil
-}
-
-// These publishes are for members; none asks for a guest link.
-func (self *tlsPublishGateBackend) guestLink(name string, host string, serverName string, port int, lifetime time.Duration, now time.Time) (string, error) {
-	return "", ErrTlsLinkToken
 }
 
 func (self *tlsPublishGateBackend) now() time.Time {

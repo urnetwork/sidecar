@@ -10,7 +10,7 @@
 //
 // `ur uninstall-daemon --purge` ends whatever daemon still runs and holds the lock itself while it deletes the state.
 
-package main
+package cli
 
 import (
 	"context"
@@ -96,7 +96,8 @@ func (self *urCli) daemonAnswers(ctx context.Context) bool {
 	return true
 }
 
-// Calls the daemon that runs now to end, with no other spawned where none does. False where none answered.
+// Calls the daemon that runs now to end, with no other spawned where none does: for good as the person confirmed it, or to
+// hand over (urDaemonEndOver). False where none answered.
 func (self *urCli) askDaemonEnd(ctx context.Context, params *sidecar.DaemonEndParams) (bool, *sidecar.DaemonEndReply, error) {
 	callCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
 	defer cancel()
@@ -112,7 +113,7 @@ func (self *urCli) askDaemonEnd(ctx context.Context, params *sidecar.DaemonEndPa
 	}
 	defer client.Close()
 	reply := &sidecar.DaemonEndReply{}
-	if err := client.Call(callCtx, urMethodDaemonEnd, params, false, reply); err != nil {
+	if err := client.Call(callCtx, urMethodDaemonEnd, params, !params.HandOver, reply); err != nil {
 		return true, nil, err
 	}
 	return true, reply, nil

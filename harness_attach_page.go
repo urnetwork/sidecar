@@ -27,6 +27,8 @@ type pageHarnessRemote struct {
 	lock    sync.Mutex
 	closed  bool
 	binding *pageHarnessBinding
+	// Takes back what lets the rest of the page's core bind this first (remoteHarnessComponent.binder).
+	unbind func()
 }
 
 // A single generation's ports, credentials and roster registrations.
@@ -49,7 +51,12 @@ type pageHarnessBinding struct {
 // One host on the Worker's original network. It cannot change its
 // enrollment by supplying a second device or by replacing a view id.
 func (self *Sidecar) NewPageHarnessRemote() HarnessPageRemote {
-	return &pageHarnessRemote{core: self}
+	remote := &pageHarnessRemote{core: self}
+	remote.unbind = self.installRemoteHarnessBinder(func() error {
+		_, err := remote.bind()
+		return err
+	})
+	return remote
 }
 
 // PageDeviceAdmission checks current verified consent and excludes
@@ -83,8 +90,8 @@ func (self *pageHarnessBinding) current() bool {
 	if client == nil || client.Fork() != nil || client.State() != state {
 		return false
 	}
-	own := PageDeviceAdmission(state, identity, false)
-	return own != nil && own.MemberId == self.member && own.Row.GetCapabilities() == 0
+	own := pageMemberAdmission(state, identity)
+	return own != nil && own.MemberId == self.member
 }
 
 // Never substitute a new generation or fresh SSH enrollment for a stale
@@ -107,8 +114,8 @@ func (self *pageHarnessRemote) bind() (*pageHarnessBinding, error) {
 	if err != nil || identity == nil || identity.Generation <= 0 {
 		return nil, ErrHarnessRpcRefused
 	}
-	own := PageDeviceAdmission(state, identity, false)
-	if own == nil || own.Row.GetCapabilities() != 0 {
+	own := pageMemberAdmission(state, identity)
+	if own == nil {
 		return nil, ErrHarnessRpcRefused
 	}
 	generation, err := overlay.network.Generation()
@@ -154,6 +161,9 @@ func (self *pageHarnessRemote) Close() {
 	self.closed = true
 	self.binding = nil
 	self.lock.Unlock()
+	if self.unbind != nil {
+		self.unbind()
+	}
 	if b != nil {
 		b.cancel()
 		b.stop()
@@ -245,7 +255,7 @@ func (self *pageHarnessRemote) Call(ctx context.Context, raw json.RawMessage) (a
 		if json.Unmarshal(raw, &fields) != nil || fields["harness"] != nil || fields["view"] != nil {
 			return nil, ErrHarnessSpecInvalid
 		}
-	case "manage", "attach", "list", "watch", "launch", "models", "command", "respond_ui", "events", "unmanage":
+	case "manage", "attach", "list", "watch", "launch", "models", "command", "respond_ui", "events", "unmanage", HarnessRemoteTune, HarnessRemoteStopAsking, HarnessRemoteNames, HarnessRemoteRunAct:
 	default:
 		return nil, ErrHarnessSpecInvalid
 	}
@@ -326,8 +336,8 @@ func pageHarnessFields(raw json.RawMessage, group string) bool {
 			}
 		case "body":
 			switch name {
-			case "reference", "session", "agent", "text", "mode", "name", "model", "tools", "instructions", "agents", "level", "id", "value", "confirmed", "cancelled", "live", "enclave", "task", "all":
-			case "from", "budget":
+			case "reference", "session", "agent", "text", "mode", "name", "model", "tools", "instructions", "agents", "level", "id", "value", "confirmed", "cancelled", "live", "enclave", "method", "approval", "task", "all":
+			case "from", "budget", "params":
 				if !pageHarnessFields(value, name) {
 					return false
 				}
@@ -336,6 +346,25 @@ func pageHarnessFields(raw json.RawMessage, group string) bool {
 			}
 		case "from":
 			if _, ok := harnessWatchId(name); !ok {
+				return false
+			}
+		case "params":
+			switch name {
+			// of a tune
+			case "model", "id", "after":
+			// of a names
+			case "network", "name", "audience", "visitor_pays", "open_routes", "grant_id", "port", "service", "expires_ms", "key":
+			case "limit", "shown":
+				if !pageHarnessFields(value, "limit") {
+					return false
+				}
+			default:
+				return false
+			}
+		case "limit":
+			switch name {
+			case "nano_usd", "runs":
+			default:
 				return false
 			}
 		case "budget":

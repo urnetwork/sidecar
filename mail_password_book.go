@@ -1,4 +1,4 @@
-//go:build !ios_extension && !js
+//go:build !ios_extension
 
 // AN-9's local Book preview, bound to the device working on its member's mailbox.
 

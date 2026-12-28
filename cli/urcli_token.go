@@ -15,7 +15,7 @@
 // Nothing here prints the token, the code, the verifier or the command's answer: the person reads the URL, the
 // consent code and errors, which carry statuses and codes, never a body.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -47,16 +47,22 @@ const urcliClientId = "ur-cli"
 const (
 	urcliScopeAuthKeys = "auth_keys"
 	urcliScopeAll      = "all"
+	// leaving a Team, which every role may: the token reaches that route alone
+	urcliScopeMemberLeave = "member_leave"
+	// the person's own sign-in for one command (person_sign_in_page.go): the token reaches that route alone
+	urcliScopeSignIn = "sign_in"
 )
 
-// What the approval page reads a Team invite's bearer under, after its address's #.
-const urcliInviteFragmentName = "invite"
-
-// The one scope ur-cli asks for a command, as the issuer checks it: auth_keys for POST /network/auth-keys, all for
-// every other admin command.
+// The one scope ur-cli asks for a command, as the issuer checks it: auth_keys for POST /network/auth-keys,
+// member_leave for POST /network/member-leave, sign_in for POST /auth/terminal-sign-in, all for every other admin command.
 func urcliCommandScope(command *sidecar.AdminCommand) string {
-	if command.Method == "POST" && command.Path == "/network/auth-keys" {
+	switch command.Method + " " + command.Path {
+	case "POST /network/auth-keys":
 		return urcliScopeAuthKeys
+	case "POST /network/member-leave":
+		return urcliScopeMemberLeave
+	case "POST " + urTerminalSignInPath:
+		return urcliScopeSignIn
 	}
 	return urcliScopeAll
 }
@@ -101,9 +107,11 @@ type urcliEnv struct {
 	httpClient *http.Client
 	// opens the authorization page in the person's browser; ur prints the url either way
 	openBrowser func(authorizationUrl string) error
-	// the bearer of the Team invite the person accepts on the approval page (urcli_login.go), "" for none. It goes
-	// after the address's #, which no request carries
-	inviteBearer string
+	// whether nobody here would see that browser, so that the person answers on another device (urcli_where.go); nil says
+	// that there is one
+	noBrowser func() bool
+	// the person asked for a new account, which the page offers first
+	newAccount bool
 	// the network the daemon does the command's other half on (cmd_admin_same_network.go), which a token must be for;
 	// nil for a command with no such half
 	network *urAdminNetwork
@@ -123,6 +131,8 @@ var newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
 		settings:    defaultUrcliSettings(),
 		httpClient:  sidecar.HttpClientWithoutRedirects(urServiceHttpClient(0)),
 		openBrowser: openUrcliBrowser,
+		noBrowser:   cli.noBrowser,
+		newAccount:  cli.newAccount,
 		random:      rand.Reader,
 		now:         time.Now,
 		out:         cli.stderr,
@@ -169,13 +179,33 @@ type urcliAdminGrant struct {
 	accessToken string
 	dpopKey     *sidecar.AdminDpopKey
 	expireTime  time.Time
-	// headers sent beside the command, which neither the consent nor the token binds
-	beside http.Header
+	// what the command sends beside its body, which neither the consent nor the token binds and nothing prints, as an
+	// invite's bearer; nil for most
+	header http.Header
+}
+
+// Has a device sign for the consented command, which goes out with what sign answers; nil for a command that takes none.
+func (self *urcliAdminGrant) sign(ctx context.Context, sign urAdminSign) error {
+	if sign == nil {
+		return nil
+	}
+	statement, err := sign(ctx)
+	if err != nil {
+		return err
+	}
+	// the token still names it, since the statement is no part of the command's digest
+	signed, err := self.command.WithStatement(statement)
+	if err != nil {
+		return err
+	}
+	self.command = signed
+	return nil
 }
 
 // Drops the token and erases the DPoP key, so neither outlives the command.
 func (self *urcliAdminGrant) erase() {
 	self.accessToken = ""
+	self.header = nil
 	if self.dpopKey != nil {
 		self.dpopKey.Erase()
 	}
@@ -202,6 +232,9 @@ type urcliHttpError struct {
 	Status int
 	Code   string
 }
+
+// The command was sent and no answer came: the server may have done what it asked.
+var errUrcliAnswerLost = errors.New("ur-cli: the command's answer was lost")
 
 func (self *urcliHttpError) Error() string {
 	if self.Code != "" {
@@ -299,6 +332,9 @@ type urcliCallback struct {
 // with a proof by a DPoP key made here. A token for another network than env's is refused unused. The caller runs the
 // command and erases the grant.
 func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminCommand) (*urcliAdminGrant, error) {
+	if env.noBrowser != nil && env.noBrowser() {
+		return urcliDeviceToken(ctx, newUrcliDeviceEnvOf(env), command)
+	}
 	metadata, err := env.discover(ctx)
 	if err != nil {
 		return nil, err
@@ -388,16 +424,16 @@ func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminC
 	query.Set("resource", env.apiOrigin)
 	query.Set("dpop_jkt", dpopKey.Thumbprint)
 	query.Set("authorization_details", details)
-	authorizationUrl := metadata.AuthorizationEndpoint + "?" + query.Encode()
-	if env.inviteBearer != "" {
-		authorizationUrl += "#" + urcliInviteFragmentName + "=" + env.inviteBearer
+	if env.newAccount {
+		query.Set("prompt", "create")
 	}
+	authorizationUrl := metadata.AuthorizationEndpoint + "?" + query.Encode()
 
 	env.sayNetwork()
 	fmt.Fprintf(env.out, "Approve in your browser. If it does not open, open:\n\n  %s\n\n", authorizationUrl)
 	fmt.Fprintf(env.out, "Approve only if the page shows this code:\n\n  %s\n\n", consentCode)
 	if err := env.openBrowser(authorizationUrl); err != nil {
-		fmt.Fprintln(env.out, "ur could not open a browser; open the address above.")
+		fmt.Fprintln(env.out, "ur could not open a browser; open the address above, or stop this and run it again with --device.")
 	}
 
 	var callback *urcliCallback
@@ -460,6 +496,9 @@ func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminC
 // first use's stored result: a transport error or a 5xx. Answers the command's body.
 func urcliRunCommand(ctx context.Context, env *urcliEnv, grant *urcliAdminGrant) ([]byte, error) {
 	commandUrl := env.apiOrigin + grant.command.Path
+	// a redirect would carry the grant's header elsewhere, and the proof names this url alone
+	client := *env.httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	var lastErr error
 	for attempt := 0; attempt < env.settings.CommandAttemptCount; attempt += 1 {
 		if err := ctx.Err(); err != nil {
@@ -476,15 +515,15 @@ func urcliRunCommand(ctx context.Context, env *urcliEnv, grant *urcliAdminGrant)
 			if err != nil {
 				return nil, err
 			}
+			for name, values := range grant.header {
+				request.Header[name] = values
+			}
 			request.Header.Set("Authorization", "DPoP "+grant.accessToken)
 			request.Header.Set("DPoP", proof)
 			if 0 < len(grant.command.Body) {
 				request.Header.Set("Content-Type", "application/json")
 			}
-			for name, values := range grant.beside {
-				request.Header[name] = values
-			}
-			response, err := env.httpClient.Do(request)
+			response, err := client.Do(request)
 			if err != nil {
 				return nil, err
 			}
@@ -503,5 +542,5 @@ func urcliRunCommand(ctx context.Context, env *urcliEnv, grant *urcliAdminGrant)
 		}
 		lastErr = err
 	}
-	return nil, fmt.Errorf("ur-cli: the command's answer was lost %d times: %w", env.settings.CommandAttemptCount, lastErr)
+	return nil, fmt.Errorf("%w %d times: %w", errUrcliAnswerLost, env.settings.CommandAttemptCount, lastErr)
 }

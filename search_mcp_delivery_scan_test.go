@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
-// QD-2160 on a store a device holds, which has no signed index until its owner turns format 2 on. A hit of this
+// QD-2160 on a store whose repo has no signed index yet. A hit of this
 // device's own scan has its document key let through only where the key can be made again from the repo key the device
 // holds, the ref's verified name and the path shown (FL-4). Everything else in the result meets the ordinary check.
 package sidecar
@@ -137,7 +137,7 @@ func (self *testScanDelivery) delivers(t *testing.T, view *SearchHit, matcher *S
 		edit(result)
 	}
 	env := &SearchToolEnv{Session: session, Admit: func(repo Id, path string) bool { return repo == self.repo && path == view.Path }}
-	result.delivery = self.tools.mcpDelivery(env, stream, result, views)
+	result.delivery = self.tools.mcpDelivery(env, stream, result, result.mcpHits(), result.Coverage, views)
 	data, err := json.Marshal(result)
 	if err != nil {
 		t.Fatal(err)

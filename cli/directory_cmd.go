@@ -14,26 +14,28 @@
 //	ur directory approve <request> [--for=<duration>] [--role=<role>] [--subject=<subject>]
 //	ur directory deny <request> [--note=<text>]
 //	ur directory cancel <request>
+//	ur directory access <repo> [--end=<member>]
 //
 // Each takes --network, which the daemon resolves by §5.8's rule when it is left out.
 //
-//	signing  announce, revoke, approve, deny, erase, request (filed_by person) and a runs value wider than the
-//	         project's present one sign only after a yes on /dev/tty, never stdin, each through a Confirm method the
+//	signing  announce, revoke, approve, deny, erase, access --end, request (filed_by person) and a runs value wider
+//	         than the project's present one sign only after a yes on /dev/tty, never stdin, each through a Confirm method the
 //	         daemon refuses from MCP, a hook or an unconfirmed call; no terminal, or a no, sends nothing. A person's
 //	         acts never pass through MCP (§16.6)
 //	output   16.10's cli rule: on a terminal ls, show and requests print prose after the daemon taints, fsynced, each
 //	         run whose harness process is an ancestor of this ur (by the peer pid the system reports); on a
 //	         non-terminal they print stubs, prose withheld whatever flag the command carries
+//	access   lists whom the repo's admins gave access by name, each until when, and --end takes one member's back
 //	revoke   prints the private marker's entry, then the erasure pending with its age until a directory admin's ERASE
 //	         names its erasure_request, then done; the same command again shows where it stands, filing nothing more
 //	network  a personal network, or a team whose directory does not exist yet, answers the network's refusal and exits
 //	         non-zero (plan-RECORD-small-readings #8)
 //
 // The person acts CORE-M6-02 registered (cmd_directory_confirm.go) run here through its helpers; the rest are this
-// file's methods over the call's Sidecar's DirectoryClient. A socket's name token needs the network's K_sock ring,
-// which this surface does not reach yet, so `ur directory request sock:<name>` refuses, filing nothing.
+// file's methods over the call's Sidecar's DirectoryClient. `ur directory request sock:<name>` asks for the socket's name
+// token, made with the K_sock ring this device holds (sidecar's daemon_directory_socket.go).
 
-package main
+package cli
 
 import (
 	"context"
@@ -58,9 +60,12 @@ const (
 	urMethodDirectoryRunsKeep = "directory.runs.keep"
 	urMethodDirectoryWorker   = "directory.worker"
 	urMethodDirectoryWithdraw = "directory.withdraw"
-	urMethodDirectoryRequest  = "directory.request"
+	urMethodDirectoryRequest  = sidecar.DaemonMethodDirectoryRequest
 	urMethodDirectoryRequests = "directory.requests"
 	urMethodDirectoryCancel   = "directory.cancel"
+	urMethodDirectoryAccess   = "directory.access"
+	urMethodDirectoryEnd      = "directory.access.end"
+	urMethodDirectoryProjects = "directory.projects"
 )
 
 // The usage lines, each also taking --network.
@@ -78,6 +83,7 @@ var urDirectoryUsage = []string{
 	"ur directory approve <request> [--for=<duration>] [--role=<role>] [--subject=<subject>] [--network=<network>]",
 	"ur directory deny <request> [--note=<text>] [--network=<network>]",
 	"ur directory cancel <request> [--network=<network>]",
+	"ur directory access <repo> [--end=<member>] [--network=<network>]",
 }
 
 func init() {
@@ -146,20 +152,11 @@ type urDirectoryIdParams struct {
 	Id      sidecar.Id `json:"id"`
 }
 
-// directory.request's params: a person's own request.
-type urDirectoryRequestParams struct {
-	Network string `json:"network,omitempty"`
-	// repo:<id>, worker:<id>, a bare id (a worker when an announced worker has it, else a repo), or sock:<name>.
-	Target string `json:"target"`
-	// reader, writer or deposit for a repo; a worker's is dial.
-	Role  string   `json:"role,omitempty"`
-	Ports []uint32 `json:"ports,omitempty"`
-	// The grant's life asked, from now; 0 for the approver's default.
-	ForMillis int64  `json:"for_millis,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	// member or sidecar; a person's own request names its member unless sidecar.
-	Subject string `json:"subject,omitempty"`
-}
+// directory.request's params and reply, which an app sends and reads too.
+type (
+	urDirectoryRequestParams = sidecar.DaemonDirectoryRequestParams
+	urDirectoryRequestReply  = sidecar.DaemonDirectoryRequestReply
+)
 
 // directory.requests's params.
 type urDirectoryRequestsParams struct {
@@ -190,6 +187,31 @@ type urDirectoryRequestItem struct {
 	// Prose, only when asked and after the taint.
 	Reason string   `json:"reason,omitempty"`
 	Notes  []string `json:"notes,omitempty"`
+	// The request and its decisions as an app reads them, with their prose under the same condition.
+	Stub *sidecar.DirectoryRequestStub `json:"stub,omitempty"`
+	// Who asks and for what, by name, under the same condition.
+	Names *sidecar.DirectoryRequestNames `json:"names,omitempty"`
+}
+
+// directory.projects's params and reply: the team's projects as an app draws them, which a member or a repo narrows.
+// Their names are untrusted text, so they are answered to a caller that asks for it, after the taint.
+type urDirectoryProjectsParams struct {
+	Network   string      `json:"network,omitempty"`
+	MemberId  *sidecar.Id `json:"member_id,omitempty"`
+	RepoId    *sidecar.Id `json:"repo_id,omitempty"`
+	Untrusted string      `json:"untrusted,omitempty"`
+}
+
+type urDirectoryProjectsReply struct {
+	Projects []*sidecar.TeamProject `json:"projects"`
+}
+
+// directory.access's and directory.access.end's params; the reply of the first is a sidecar.RepoAccess.
+type urDirectoryAccessParams struct {
+	Network string     `json:"network,omitempty"`
+	RepoId  sidecar.Id `json:"repo_id"`
+	// end: whose access is taken back, as the list names it.
+	Subject sidecar.Id `json:"subject,omitzero"`
 }
 
 // directory.requests's reply.
@@ -254,8 +276,11 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return &urDirectoryRunsKept{Reason: "a harness ran this, so only this computer keeps the value: run it yourself to set it on your other devices"}, nil
 				}
 				err = client.SetRuns(ctx, resolution.ProjectKey, claims)
+				if errors.Is(err, sidecar.ErrDirectoryRunsHeld) {
+					return &urDirectoryRunsKept{Reason: "runs are not announced to a team yet, whatever this value says"}, nil
+				}
 				if errors.Is(err, sidecar.ErrDirectoryRunsConfigUnavailable) {
-					return &urDirectoryRunsKept{Reason: fmt.Sprintf("only this computer keeps the value: %s", err)}, nil
+					return &urDirectoryRunsKept{Reason: "the value is kept on this device only: " + urPlainReason(err.Error())}, nil
 				}
 				if err != nil {
 					return nil, err
@@ -354,11 +379,22 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				ask, err := urDirectoryRequestAsk(client, params, time.Now())
+				if err := params.TokenSocketTarget(call.Sidecar.SocketKeyRing()); err != nil {
+					return nil, err
+				}
+				ask, err := params.Ask(client, time.Now())
 				if err != nil {
 					return nil, err
 				}
-				return client.Request(ctx, ask)
+				filed, err := client.Request(ctx, ask)
+				var pending *sidecar.ApprovalPendingError
+				if errors.As(err, &pending) {
+					return &urDirectoryRequestReply{ApprovalId: &pending.ApprovalId}, nil
+				}
+				if err != nil {
+					return nil, err
+				}
+				return &urDirectoryRequestReply{DirectoryRequestFiled: filed}, nil
 			},
 		},
 		{
@@ -394,8 +430,18 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				for _, view := range views {
+				var names []*sidecar.DirectoryRequestNames
+				if reply.Untrusted {
+					names = call.Sidecar.DirectoryRequestNames(ctx, views)
+				}
+				for index, view := range views {
 					item := urDirectoryRequestItemOf(view)
+					if reply.Untrusted {
+						item.Names = names[index]
+					}
+					if item.Stub, err = sidecar.DirectoryRequestStubOf(view, reply.Untrusted); err != nil {
+						return nil, err
+					}
 					prose := []string{view.Request.GetReason()}
 					for _, decision := range view.Decisions {
 						if decision.Decision != nil {
@@ -437,6 +483,59 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				return map[string]bool{"cancelled": true}, nil
+			},
+		},
+		{
+			Name:    urMethodDirectoryProjects,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urDirectoryProjectsParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				if params.Untrusted != sidecar.DaemonDirectoryUntrustedInclude {
+					return nil, errors.New("a project is known by its name, which is untrusted text: ask for it")
+				}
+				pid := urCallPid(call)
+				if pid <= 0 {
+					return nil, errors.New("the caller's process cannot be read, so no untrusted text is returned")
+				}
+				if err := call.Sidecar.TaintAncestorRuns(ctx, pid); err != nil {
+					return nil, fmt.Errorf("the caller's runs were not tainted, so no untrusted text is returned: %w", err)
+				}
+				projects, err := call.Sidecar.TeamProjects(ctx, &sidecar.TeamProjectsArgs{
+					MemberId: params.MemberId, RepoId: params.RepoId, ForAgent: call.UnderHarness(ctx),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return &urDirectoryProjectsReply{Projects: projects}, nil
+			},
+		},
+		{
+			Name:    urMethodDirectoryAccess,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urDirectoryAccessParams{}
+				if err := decodeUrParams(call, params); err != nil || params.RepoId == (sidecar.Id{}) {
+					return nil, errors.New("access is a repository's: name it")
+				}
+				return call.Sidecar.RepoAccess(params.RepoId)
+			},
+		},
+		{
+			Name:    urMethodDirectoryEnd,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urDirectoryAccessParams{}
+				if err := decodeUrParams(call, params); err != nil || params.RepoId == (sidecar.Id{}) || params.Subject == (sidecar.Id{}) {
+					return nil, errors.New("taking access back names the repository and whose access")
+				}
+				if err := call.Sidecar.EndRepoAccess(ctx, &sidecar.RepoAccessEndArgs{RepoId: params.RepoId, Subject: params.Subject, Confirmed: call.Confirmed}); err != nil {
+					return nil, err
+				}
+				return map[string]bool{"ended": true}, nil
 			},
 		},
 	}
@@ -502,71 +601,6 @@ func urDirectoryRequestItemOf(view *sidecar.DirectoryRequestView) *urDirectoryRe
 		item.Target = "sock:" + view.NoticePath
 	}
 	return item
-}
-
-// A person's own request from params: its target resolved against the folded directory, a worker when an announced
-// worker has the id and else a repo, unless params name which.
-func urDirectoryRequestAsk(client *sidecar.DirectoryClient, params *urDirectoryRequestParams, now time.Time) (*sidecar.DirectoryRequestAsk, error) {
-	ask := &sidecar.DirectoryRequestAsk{Reason: params.Reason, FiledBy: sidecar.DirectoryFiledByPerson, ForMember: params.Subject != "sidecar"}
-	switch params.Subject {
-	case "", "member", "sidecar":
-	default:
-		return nil, errors.New("--subject is member or sidecar")
-	}
-	if 0 < params.ForMillis {
-		ask.GrantExpiresMillis = now.UnixMilli() + params.ForMillis
-	}
-	kind, text, _ := strings.Cut(params.Target, ":")
-	if text == "" {
-		kind, text = "", params.Target
-	}
-	if kind == "sock" {
-		return nil, fmt.Errorf("%w: a socket's name token needs the network's socket key, which ur directory does not reach yet; nothing was filed", sidecar.ErrDaemonDirectoryUnbuilt)
-	}
-	id, err := sidecar.ParseId(text)
-	if err != nil {
-		return nil, errors.New("the target is repo:<id>, worker:<id>, an id, or sock:<name>")
-	}
-	if kind == "" {
-		kind = "repo"
-		workers, err := client.List(&sidecar.DirectoryFilter{Kind: sidecar.DirectoryAnnouncementKindWorker})
-		if err != nil {
-			return nil, err
-		}
-		for _, worker := range workers {
-			if worker.SignerSidecarId == id {
-				kind = "worker"
-			}
-		}
-	}
-	switch kind {
-	case "repo":
-		ask.Target = &protocol.RequestTarget{RepoId: id.Bytes()}
-		switch params.Role {
-		case "", "reader":
-			ask.Role = uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
-		case "writer":
-			ask.Role = uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER)
-		case "deposit":
-			ask.Role = uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_DEPOSIT)
-		default:
-			return nil, errors.New("--role is reader, writer or deposit for a repo")
-		}
-		if len(params.Ports) != 0 {
-			return nil, errors.New("--ports names a worker's ports")
-		}
-	case "worker":
-		ask.Target = &protocol.RequestTarget{SidecarId: id.Bytes(), TcpPorts: params.Ports}
-		if params.Role != "" && params.Role != "dial" {
-			return nil, errors.New("a worker's role is dial")
-		}
-		ask.Role = uint32(protocol.AclAction_ACL_ACTION_DIAL)
-		// a reach grant's subject is always the spending sidecar
-		ask.ForMember = false
-	default:
-		return nil, errors.New("the target is repo:<id>, worker:<id>, an id, or sock:<name>")
-	}
-	return ask, nil
 }
 
 // The network option, "" for the daemon's rule.
@@ -640,8 +674,10 @@ func runUrDirectory(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		return runUrDirectoryDecide(ctx, cli, options)
 	case urOptionBool(options, "cancel"):
 		return runUrDirectoryCancel(ctx, cli, options)
+	case urOptionBool(options, "access"):
+		return runUrDirectoryAccess(ctx, cli, options)
 	}
-	return errors.New("ur directory takes ls, show, runs, worker, announce, revoke, withdraw, erase, request, requests, approve, deny or cancel")
+	return errors.New("ur directory takes ls, show, runs, worker, announce, revoke, withdraw, erase, request, requests, approve, deny, cancel or access")
 }
 
 // ls's params from its options: a non-terminal never asks for prose.
@@ -1069,10 +1105,16 @@ func runUrDirectoryRequest(ctx context.Context, cli *urCli, options docopt.Opts)
 	if err != nil {
 		return err
 	}
-	filed := &sidecar.DirectoryRequestFiled{}
+	filed := &urDirectoryRequestReply{}
 	question := fmt.Sprintf("File a request for access to %s, signed as your own?", params.Target)
 	if err := urDirectoryConfirmedCall(ctx, cli, urMethodDirectoryRequest, params, question, filed); err != nil {
 		return err
+	}
+	if filed.ApprovalId != nil {
+		return &sidecar.ApprovalPendingError{ApprovalId: *filed.ApprovalId}
+	}
+	if filed.DirectoryRequestFiled == nil {
+		return errors.New("the daemon named no request")
 	}
 	cli.printf("request %s: pending until %s\n", filed.RequestId, time.UnixMilli(filed.NotAfterMillis).UTC().Format(time.RFC3339))
 	if !filed.NoticeWritten {
@@ -1169,6 +1211,108 @@ func urDirectoryDecideParamsOf(options docopt.Opts, now time.Time) (*sidecar.Dae
 	return params, narrow, nil
 }
 
+// The request a person is about to decide on, read before they are asked, since its id alone doesn't say what a yes
+// gives. The names and the reason in it are other people's words, so the daemon taints the runs above the caller first;
+// without a terminal nothing is read. With narrow, the grant is for the requesting sidecar alone, which params then names
+// and whose own access the answer tells.
+func urDirectoryDecideRequest(ctx context.Context, cli *urCli, params *sidecar.DaemonDirectoryDecideParams, narrow bool) (*urDirectoryRequestItem, error) {
+	tty, err := cli.openTty()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	tty.Close()
+	reply := &urDirectoryRequestsReply{}
+	if err := cli.callDaemon(ctx, urMethodDirectoryRequests, &urDirectoryRequestsParams{Network: params.Network, RequestId: &params.RequestId,
+		Untrusted: sidecar.DaemonDirectoryUntrustedInclude}, false, reply); err != nil {
+		return nil, err
+	}
+	if len(reply.Requests) != 1 || reply.Requests[0].RequestId != params.RequestId || reply.Requests[0].Stub == nil {
+		return nil, fmt.Errorf("no request %s shows here", params.RequestId)
+	}
+	item := reply.Requests[0]
+	if item.Names == nil {
+		item.Names = &sidecar.DirectoryRequestNames{}
+	}
+	if !narrow {
+		return item, nil
+	}
+	params.ForSidecarId = &item.RequesterSidecarId
+	item.Names.Stands = nil
+	if item.Stub.TargetKind == "repo" {
+		repoId, err := sidecar.ParseId(item.Stub.Target)
+		if err != nil {
+			return nil, err
+		}
+		access := &sidecar.RepoAccess{}
+		if err := cli.callDaemon(ctx, urMethodDirectoryAccess, &urDirectoryAccessParams{Network: params.Network, RepoId: repoId}, false, access); err != nil {
+			return nil, err
+		}
+		for _, row := range access.Rows {
+			if row.Subject == item.RequesterSidecarId {
+				item.Names.Stands = row
+			}
+		}
+	}
+	return item, nil
+}
+
+// When the access that an approval of item gives ends, with chosen the person's own choice, 0 for none: never later
+// than asked, and for one sidecar never without an end, as the core has it.
+func urDirectoryDecideEnd(item *urDirectoryRequestItem, chosen int64, narrow bool, now time.Time) int64 {
+	asked := item.Stub.GrantExpiresMillis
+	if asked != 0 && (chosen == 0 || asked < chosen) {
+		return asked
+	}
+	if chosen == 0 && (narrow || !item.SubjectIsMember) {
+		return now.Add(sidecar.DefaultDirectoryRequestSettings().SidecarGrantExpiry).UnixMilli()
+	}
+	return chosen
+}
+
+// What a person reads before they decide: who asks for what, and for a yes whom it lets in, until when, and which access
+// it takes the place of. Other people's words are quoted.
+func urDirectoryDecideQuestion(item *urDirectoryRequestItem, approve bool, narrow bool, endMillis int64) string {
+	named := func(kind string, name string, id sidecar.Id) string {
+		if name == "" {
+			return fmt.Sprintf("%s %s", kind, id)
+		}
+		return fmt.Sprintf("%s %q (%s)", kind, name, id)
+	}
+	names := item.Names
+	who := named("sidecar", names.DeviceName, item.RequesterSidecarId)
+	if names.MemberId != (sidecar.Id{}) {
+		who = named("member", names.MemberName, names.MemberId) + " on " + who
+	}
+	what := item.Target
+	if names.ProjectName != "" {
+		what += fmt.Sprintf(" (%q)", names.ProjectName)
+	}
+	lines := []string{fmt.Sprintf("Request %s: %s asks for %s access to %s.", item.RequestId, who, item.Stub.Access, what)}
+	if item.Reason != "" {
+		lines = append(lines, fmt.Sprintf("Their words: %q", item.Reason))
+	}
+	if !approve {
+		return strings.Join(append(lines, "Deny it?"), "\n")
+	}
+	whom := "all their devices"
+	if narrow || !item.SubjectIsMember {
+		whom = "that sidecar alone"
+	}
+	lines = append(lines, fmt.Sprintf("A yes gives it to %s, %s.", whom, urDirectoryUntil(endMillis)))
+	if stands := names.Stands; stands != nil {
+		lines = append(lines, fmt.Sprintf("It takes the place of the access they have now: %s, %s.", urDirectoryRoleName(stands.Role), urDirectoryUntil(stands.ExpiresMillis)))
+	}
+	return strings.Join(append(lines, "Approve it?"), "\n")
+}
+
+// How long access lasts, in words, 0 for no end.
+func urDirectoryUntil(millis int64) string {
+	if millis == 0 {
+		return "until it is taken back"
+	}
+	return "until " + time.UnixMilli(millis).UTC().Format(time.RFC3339)
+}
+
 // approve or deny: a person's decision, confirmed on /dev/tty.
 func runUrDirectoryDecide(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	approve := urOptionBool(options, "approve")
@@ -1176,23 +1320,18 @@ func runUrDirectoryDecide(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if err != nil {
 		return err
 	}
-	if narrow {
-		reply := &urDirectoryRequestsReply{}
-		if err := cli.callDaemon(ctx, urMethodDirectoryRequests, &urDirectoryRequestsParams{Network: params.Network, RequestId: &params.RequestId}, false, reply); err != nil {
-			return err
-		}
-		if len(reply.Requests) != 1 {
-			return fmt.Errorf("no request %s shows here", params.RequestId)
-		}
-		requesterId := reply.Requests[0].RequesterSidecarId
-		params.ForSidecarId = &requesterId
+	item, err := urDirectoryDecideRequest(ctx, cli, params, narrow)
+	if err != nil {
+		return err
 	}
-	method, verb := sidecar.DaemonMethodDirectoryDeny, "Deny"
+	method := sidecar.DaemonMethodDirectoryDeny
 	if approve {
-		method, verb = sidecar.DaemonMethodDirectoryApprove, "Approve"
+		method = sidecar.DaemonMethodDirectoryApprove
+		// what the question says is what is signed
+		params.GrantExpiresMillis = urDirectoryDecideEnd(item, params.GrantExpiresMillis, narrow, time.Now())
 	}
 	decided := &sidecar.DirectoryDecided{}
-	question := fmt.Sprintf("%s request %s?", verb, params.RequestId)
+	question := urDirectoryDecideQuestion(item, approve, narrow, params.GrantExpiresMillis)
 	if err := urDirectoryConfirmedCall(ctx, cli, method, params, question, decided); err != nil {
 		return err
 	}
@@ -1218,5 +1357,53 @@ func runUrDirectoryCancel(ctx context.Context, cli *urCli, options docopt.Opts) 
 		return err
 	}
 	cli.printf("request %s is cancelled; after an approval, cancelling is a GrantRevoke or RepoRevoke\n", requestId)
+	return nil
+}
+
+// A role as ur prints it.
+func urDirectoryRoleName(role protocol.RepoGrantRole) string {
+	switch role {
+	case protocol.RepoGrantRole_REPO_GRANT_ROLE_DEPOSIT:
+		return "deposit"
+	case protocol.RepoGrantRole_REPO_GRANT_ROLE_READER:
+		return "reader"
+	case protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER:
+		return "writer"
+	}
+	return "unknown"
+}
+
+// access: whom the repo's admins gave access by name; with --end, one member's taken back, a person's act.
+func runUrDirectoryAccess(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	repoId, err := urDirectoryIdArgument(options, "<repo>")
+	if err != nil {
+		return err
+	}
+	params := &urDirectoryAccessParams{Network: urDirectoryNetwork(options), RepoId: repoId}
+	if text := urOptionString(options, "--end"); text != "" {
+		if params.Subject, err = sidecar.ParseId(text); err != nil {
+			return errors.New("--end is a member's id, as ur directory access lists it")
+		}
+		question := fmt.Sprintf("Take back %s's access to repo %s?", params.Subject, repoId)
+		if err := urDirectoryConfirmedCall(ctx, cli, urMethodDirectoryEnd, params, question, nil); err != nil {
+			return err
+		}
+		cli.printf("repo %s: access of %s is taken back; what a copy already holds stays there\n", repoId, params.Subject)
+		return nil
+	}
+	access := &sidecar.RepoAccess{}
+	if err := cli.callDaemon(ctx, urMethodDirectoryAccess, params, false, access); err != nil {
+		return err
+	}
+	for _, row := range access.Rows {
+		kind := "sidecar"
+		if row.SubjectIsMember {
+			kind = "member"
+		}
+		cli.printf("%s %s, %s, %s\n", kind, row.Subject, urDirectoryRoleName(row.Role), urDirectoryUntil(row.ExpiresMillis))
+	}
+	if len(access.Rows) == 0 {
+		cli.printf("nobody has access by name\n")
+	}
 	return nil
 }

@@ -39,6 +39,11 @@ func (self *templateEvalProofGuest) EvalWrite(ctx context.Context, room *program
 	return ctx.Err()
 }
 
+// Every command ends well and prints nothing.
+func (self *templateEvalProofGuest) EvalCommand(ctx context.Context, room *programTemplateRoom, command string) (string, int, bool, error) {
+	return "", 0, false, ctx.Err()
+}
+
 // One file changed.
 func (self *templateEvalProofGuest) EvalLeft(ctx context.Context, room *programTemplateRoom) (map[string]string, error) {
 	return map[string]string{"api/a.go": "two"}, ctx.Err()

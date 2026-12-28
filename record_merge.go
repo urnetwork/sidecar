@@ -8,7 +8,11 @@
 //	          head as any reader does, and the merge carries what it verified: each entry once, by leaf, from the
 //	          stream holding its first copy, read again for its bytes and its slot's row; and each deposit no
 //	          ingester has consumed, judged by steps 2 to 6 of section 5.4 at the source's state as the source's
-//	          ingester would judge it, a leaf a stream holds already, or an entry an erasure names, left out as there
+//	          ingester would judge it, a leaf a stream holds already, or an entry an erasure names, left out as there.
+//	          One this device cannot judge stands there as it does for the ingester, and the merge refuses, naming its
+//	          device, while that device holds a right in the source; once it holds none, the merge goes on without its
+//	          standing deposits, counted for it in the result and alarmed (deposit_unjudged), so no device that
+//	          deposits at a pin nobody retains keeps a vault from merging
 //	order     every entry from the source in time order: by time_millis, writer, then seq, each writer's in seq order
 //	          whatever its clock did, so its chain deposits as it was written
 //	deposit   each entry keeps its bytes, its signature and its chain: the RecordEntry as stored with its slot fields
@@ -17,25 +21,47 @@
 //	          apart joins it inline, as a merge stream holds no body file
 //	erased    an entry the source erased or expired goes as its header alone, keyless and bodiless, since nothing
 //	          opens it to deposit, so it stays erased and its writer's chain stays whole; so does an entry whose body
-//	          never came (withheld or dropped) and one whose body read invalid, and an erasure entry that stands for
-//	          nothing in the source, whose writer could not erase there (recordErasureStands)
+//	          was dropped for good, an erasure entry that stands for nothing in the source, whose writer could not erase
+//	          there (recordErasureStands), and without LeaveBehind one whose body its writer holds back or that read
+//	          invalid
+//	held      a body that this device itself holds back at a cap (record_batch.go's bodies/) goes with its entry, read
+//	          from RecordVaultMergeArgs.SourceRecord and opened against its header first. The source takes no more
+//	          pushes, so nothing else would ever bring it
 //	ingest    record_ingest.go's merge ingest files the merge ref in this device's merge stream in its order, under
 //	          new key slots, the destination's erasures applied, its pushes cut so readers keep that order, and
 //	          consumes it
-//	close     the driver signs an EvsMoved over the merge stream's head, v and C_v, the migration's id and the source
-//	          store's Genesis SHA-256 (SignEvsMoved), and closes the stream with it (RecordMergeStreams.CloseMerged);
-//	          readers take the stream only then (record_reader.go's merge row)
+//	vouched   a writer of the source that the destination's log never admitted goes where this device's merge entry
+//	          there names it (record_merge_vouched.go), under the key the source's log holds for it. Its entries read as
+//	          vouched for by this device
+//	close     the driver signs an EvsMoved over the merge stream's head, v and C_v, the migration's id, the source
+//	          store's Genesis SHA-256 and its own state's pin (SignEvsMoved), and closes the stream with it and the
+//	          vouched writers' keys (RecordMergeStreams.CloseMerged); readers take the stream only then
+//	          (record_reader.go's merge row)
 //	resume    a rerun after a kill reads what the merge wrote, its stream and its standing deposits, and carries only
 //	          the rest, in the same order: every write is create-only under a fresh id and judged by leaf, so nothing
-//	          lands twice; a closed stream is a merge done
+//	          lands twice; a closed stream is a merge done. So a run whose ingest refused an entry closes nothing: the
+//	          next one judges that entry anew
+//	behind    RecordVaultMergeArgs.LeaveBehind: what the merge can't carry stays in the source, counted and named by
+//	          its writer, where a merge without it refuses: every entry of a writer the destination's state doesn't
+//	          verify and nobody vouches for, or that a compromise revocation there reaches; an entry whose right isn't
+//	          judged, one an erasure hides that nobody can vouch for, one whose body another writer still holds back or
+//	          that this device can't read, and one of another log, a gap in its writer's chain; and a deposit this
+//	          device can't judge. So nothing is closed without its writers, it waits for the log's merge entry of this
+//	          device's source store
+//	compare   RecordVaultMergeArgs.Compare: reads both vaults as their readers do and answers how many entries of the
+//	          source no reader of the destination finds, or finds without the body that the source still opens, except
+//	          what an erasure on either side names, and what would stay behind. It deposits, files, consumes and closes
+//	          nothing, and a stream not closed yet counts for nothing, as no reader takes it
 //
-// Before it writes, the merge refuses with ErrStorageMergeRefused, which reopens the clash without merge
+// Without LeaveBehind, before it writes, the merge refuses with ErrStorageMergeRefused, which reopens the clash without merge
 // (storage_migrate_merge.go): a destination whose binding holds no merge refs; a driver that is no consented writer
 // and repo admin of the destination's vault, or no reader of the source's; a source or destination that is no vault,
 // the team record, the directory or a ledger, an R log keeping both or skipping as RepoKind_REPO_KIND_RECORD's clash
-// offers (no merge is registered for it); a source that does not read whole; a source deposit its state cannot judge
-// yet; a source entry of another log than the source's, as a vault that holds a merge of its own does; an entry the
-// destination's state does not verify, its writer unknown there or a compromise revocation reaching it; and past
+// offers (no merge is registered for it); a source that does not read whole, or that holds an entry whose right its
+// reader did not judge (record_unchecked.go), which would read as judged once merged, or one that an erasure hides
+// which nobody can vouch for (record_hidden.go); a source deposit its state cannot judge yet; a source entry of
+// another log than the source's, as a vault that holds a merge of its own does; an entry the destination's state
+// does not verify, its writer unknown there or a compromise revocation reaching it; and past
 // RecordMergeSettings.EntryCount. Once it has written, each failure goes back as it came, for the engine's rerun.
 //
 // Memory (§11.15; owner decision 815): a single transcript holds the carried entries in discovery order. Two
@@ -48,12 +74,10 @@
 // A move between two stores of their own logs binds the merge to its two clients (storage_migrate_merge_vault.go).
 //
 // Incomplete: within one log no daemon registers it (RegisterRecordVaultMerge), so a vault that diverged there offers
-// skip alone, never a false merge. A merged entry the destination's state holds no identity key for refuses the merge, where §11.9's judged
-// row would have the EvsMoved's signer vouch for a statement's signer: a merged entry's own signature is checked
-// (RECORD.md section 4.1), which needs the key, so re-admission (§7.9's merge row) comes first. An entry the source
+// skip alone, never a false merge. An entry the source
 // expired reads expired in the destination where the merged erasure entry that named it is carried, and erased where
-// none is; an entry whose body never came or read invalid reads erased there too. A source vault holding a merge of its
-// own refuses, one foreign log a merge stream. A session entry merges whole, its body read at a reader's sync rather
+// none is; an entry that goes as its header alone for want of its body reads erased there too. Of a source vault
+// holding a merge of its own, that merge's entries refuse or stay behind, one foreign log a merge stream. A session entry merges whole, its body read at a reader's sync rather
 // than deferred (DESIGN-COMPUTE §24.5). An erasure that lands while the merge's deposits stand names only the slots of
 // the streams: its entry ids reach the merge ingest's step 6 alone. A lost entry, a checkpoint leaf with no entry, has
 // nothing to carry, so its writer's chain shows a gap there in the destination. RecordMergeSettings rides the seam
@@ -70,11 +94,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The vault merge's limits (QD-702).
@@ -107,14 +133,21 @@ type RecordVaultMergeArgs struct {
 	SourceLogId Id
 	Source      RecordStreams
 	SourceAuth  func() RecordAuthView
+	// The record's sealed directory that this device wrote the source vault from, whose held bodies the merge takes (the
+	// file header's held row); nil takes none.
+	SourceRecord SidecarStore
 	// The destination's vault, whose streams hold the merge's refs (RecordMergeStreams), else the merge refuses.
 	DestinationLogId Id
 	Destination      RecordStreams
 	DestinationAuth  func() RecordAuthView
 	// SHA-256 of the source store's Signed Genesis, which the EvsMoved names.
 	SourceGenesisSha256 []byte
-	// Signs the EvsMoved as this device (Sidecar.Sign).
+	// Signs the EvsMoved as this device (Sidecar.Sign). A comparing pass signs nothing.
 	Sign EvsMovedSign
+	// What the merge cannot carry is left in the source, counted and named in the result, and never refuses it; or
+	// nothing is written, and the result says what the destination's readers lack (the file header's last rows).
+	LeaveBehind bool
+	Compare     bool
 	// The merge's scratch, a directory of the mover's sealed store: the readers' pins, and the blobs past
 	// MemoryByteCount.
 	Store    SidecarStore
@@ -139,6 +172,37 @@ type RecordVaultMergeResult struct {
 	Refused int
 	// The merge stream's head its EvsMoved names, 0 for a merge that filed nothing.
 	Version uint64
+	// What this run left standing in the source, by depositor: of devices that hold no right there now, at pins this
+	// device cannot judge.
+	Unjudged []*RecordMergeUnjudged
+	// What stays behind in the source, by writer in id order (RecordVaultMergeArgs.LeaveBehind and Compare).
+	Behind []*RecordMergeBehind
+	// Compare's: the source's entries that the destination's readers lack, or hold without their body.
+	Missing int
+}
+
+// The entries of one writer that stay behind in the source.
+type RecordMergeBehind struct {
+	WriterSidecarId Id
+	EntryCount      int
+}
+
+// Counts entries of a writer that stay behind.
+func (self *RecordVaultMergeResult) leaveBehind(writerId Id, entryCount int) {
+	i, found := slices.BinarySearchFunc(self.Behind, writerId, func(behind *RecordMergeBehind, writerId Id) int {
+		return behind.WriterSidecarId.Cmp(writerId)
+	})
+	if !found {
+		self.Behind = slices.Insert(self.Behind, i, &RecordMergeBehind{WriterSidecarId: writerId})
+	}
+	self.Behind[i].EntryCount += entryCount
+}
+
+// The deposits of one device a vault's merge left standing in its source.
+type RecordMergeUnjudged struct {
+	SidecarId    Id
+	DepositCount int
+	EntryCount   int
 }
 
 // One view lent to a batch. Only its slot is owned, nil for a header alone.
@@ -194,10 +258,26 @@ func RecordMergeVault(ctx context.Context, args *RecordVaultMergeArgs) (*RecordV
 	if !ok {
 		return nil, recordMergeRefused("the destination's binding holds no merge refs")
 	}
-	if args.Sign == nil || len(args.SourceGenesisSha256) != sha256.Size {
+	if args.Sign == nil && !args.Compare || len(args.SourceGenesisSha256) != sha256.Size {
 		return nil, recordMergeRefused("no signer, or no source Genesis's SHA-256, for the EvsMoved")
 	}
-	run := &recordVaultMerge{args: args, merge: merge, result: &RecordVaultMergeResult{}}
+	run := newRecordVaultMerge(args)
+	run.merge = merge
+	if args.Compare {
+		return run.compare(ctx)
+	}
+	return run.run(ctx)
+}
+
+// A run on args, its defaults filled in and its states as they are now.
+func newRecordVaultMerge(args *RecordVaultMergeArgs) *recordVaultMerge {
+	run := &recordVaultMerge{
+		args:             args,
+		result:           &RecordVaultMergeResult{},
+		sourceAuth:       recordMergeAuth(args.SourceAuth),
+		destinationAuth:  recordMergeAuth(args.DestinationAuth),
+		writerIdUnmerged: map[Id]error{},
+	}
 	run.settings = args.Settings
 	if run.settings == nil {
 		run.settings = defaultSidecarRecordSettings()
@@ -210,7 +290,8 @@ func RecordMergeVault(ctx context.Context, args *RecordVaultMergeArgs) (*RecordV
 	if run.log == nil {
 		run.log = NewNoopLogger()
 	}
-	return run.run(ctx)
+	run.vouch()
+	return run
 }
 
 // One run of a vault's merge.
@@ -221,6 +302,19 @@ type recordVaultMerge struct {
 	limits   *RecordMergeSettings
 	log      Logger
 	result   *RecordVaultMergeResult
+	// both states as the run started
+	sourceAuth      RecordAuthView
+	destinationAuth RecordAuthView
+	// the source's writers this device vouches for, nil where the log holds no merge entry of its own for this source
+	// and migration, and their keys, which the close carries
+	vouched    *recordMergeVouched
+	writerKeys [][]byte
+	// why the destination takes no entry of a writer of the source's, nil for one it takes
+	writerIdUnmerged map[Id]error
+	// one signed header of each writer of the source's, as its reader verified it
+	writerSigned map[Id][]byte
+	// the counters in this device's own source stream of the entries whose bodies it holds back
+	heldCounters map[uint64]bool
 	// the merge's scratch, and the budget its blobs share
 	scratch SidecarStore
 	budget  *BlobBudget
@@ -249,20 +343,63 @@ func (self *recordVaultMerge) refuse(format string, values ...any) error {
 	return recordMergeRefused(format, values...)
 }
 
-// The file header's steps, from what the merge wrote before.
-func (self *recordVaultMerge) run(ctx context.Context) (*RecordVaultMergeResult, error) {
-	args := self.args
-	destinationAuth := recordMergeAuth(args.DestinationAuth)
-	sourceAuth := recordMergeAuth(args.SourceAuth)
+// Finds whom the log lets this device vouch for in this merge, each by the key the source's log holds.
+func (self *recordVaultMerge) vouch() {
+	merge, ok := recordMergeEntryOf(self.destinationAuth, self.args.SourceGenesisSha256)
+	if !ok || !merge.GivesOver(self.args.SidecarId) || merge.MigrationId != self.args.MigrationId {
+		return
+	}
+	for _, writer := range merge.Writers {
+		key := self.sourceAuth.IdentityKey(writer.SidecarId)
+		if len(key) != 0 && bridge.SigningKeyHash(key) == writer.IdentityKeySha256 {
+			self.writerKeys = append(self.writerKeys, bytes.Clone(key))
+		}
+	}
+	self.vouched = newRecordMergeVouched(merge, self.writerKeys)
+}
+
+// Refuses a source or destination that is no member's vault, and a source this device doesn't read.
+func (self *recordVaultMerge) checkVaults() error {
+	args, destinationAuth, sourceAuth := self.args, self.destinationAuth, self.sourceAuth
 	if !recordLogIsAVault(destinationAuth, args.DestinationLogId) || !recordLogIsAVault(sourceAuth, args.SourceLogId) ||
 		recordIsTeamLog(destinationAuth, args.DestinationLogId) || recordIsTeamLog(sourceAuth, args.SourceLogId) {
-		return nil, recordMergeRefused("only a member's vault merges; an R log keeps both or skips")
+		return recordMergeRefused("only a member's vault merges; an R log keeps both or skips")
+	}
+	if !sourceAuth.Reads(args.SourceLogId, args.SidecarId) {
+		return recordMergeRefused("this device reads no source vault")
+	}
+	return nil
+}
+
+// Opens the merge's scratch, one directory a migration, and lists the bodies this device holds back in the source.
+func (self *recordVaultMerge) openScratch() error {
+	if err := self.listHeldBodies(); err != nil {
+		return err
+	}
+	scratch, err := self.args.Store.Directory("record-merge", "")
+	if err == nil {
+		scratch, err = scratch.Directory(self.args.MigrationId.String(), "")
+	}
+	if err != nil {
+		return err
+	}
+	self.scratch = scratch
+	self.budget = NewBlobBudget(self.limits.MemoryByteCount)
+	return nil
+}
+
+// The file header's steps, from what the merge wrote before.
+func (self *recordVaultMerge) run(ctx context.Context) (*RecordVaultMergeResult, error) {
+	args, destinationAuth := self.args, self.destinationAuth
+	if err := self.checkVaults(); err != nil {
+		return nil, err
 	}
 	if !recordIngests(destinationAuth, args.SidecarId, args.DestinationLogId) || !destinationAuth.Admins(args.DestinationLogId, args.SidecarId) {
 		return nil, recordMergeRefused("this device is no consented writer and repo admin of the destination's vault")
 	}
-	if !sourceAuth.Reads(args.SourceLogId, args.SidecarId) {
-		return nil, recordMergeRefused("this device reads no source vault")
+	if args.LeaveBehind && self.vouched == nil {
+		// closed now, the stream would go without the writers the entry is to name
+		return nil, fmt.Errorf("record: a vault's merge: this device's state holds no merge entry of its own for the source store yet")
 	}
 	stream, err := readRecordMergeStream(ctx, self.merge, args.DestinationLogId, args.SidecarId, args.MigrationId)
 	if err != nil {
@@ -274,15 +411,9 @@ func (self *recordVaultMerge) run(ctx context.Context) (*RecordVaultMergeResult,
 		}
 		return self.result, nil
 	}
-	scratch, err := args.Store.Directory("record-merge", "")
-	if err == nil {
-		scratch, err = scratch.Directory(args.MigrationId.String(), "")
-	}
-	if err != nil {
+	if err := self.openScratch(); err != nil {
 		return nil, err
 	}
-	self.scratch = scratch
-	self.budget = NewBlobBudget(self.limits.MemoryByteCount)
 	standing, err := self.standingLeaves(ctx)
 	if err != nil {
 		return nil, err
@@ -296,7 +427,7 @@ func (self *recordVaultMerge) run(ctx context.Context) (*RecordVaultMergeResult,
 	if err != nil {
 		return nil, recordMergeCloseError(err, standing.close())
 	}
-	err = self.transfer(ctx, sourceAuth, destinationAuth, stream, standing, destination)
+	err = self.transfer(ctx, stream, standing, destination)
 	if err := recordMergeCloseError(err, standing.close()); err != nil {
 		return nil, recordMergeCloseError(err, destination.close())
 	}
@@ -310,6 +441,7 @@ func (self *recordVaultMerge) run(ctx context.Context) (*RecordVaultMergeResult,
 		sourceLogId: args.SourceLogId,
 		streams:     self.merge,
 		auth:        destinationAuth,
+		vouched:     self.vouched,
 		erased:      destination.erased,
 		holds:       destination.holds,
 		settings:    self.settings,
@@ -322,6 +454,10 @@ func (self *recordVaultMerge) run(ctx context.Context) (*RecordVaultMergeResult,
 	if outcome != nil {
 		self.result.Filed += outcome.Filed
 		self.result.Refused += outcome.Refused
+	}
+	if err == nil && 0 < outcome.Refused {
+		// closed now, the stream could never take what the next run finds of them
+		err = fmt.Errorf("record: a vault's merge: %d entries refused at their filing, for a later run to judge", outcome.Refused)
 	}
 	if err == nil && 0 < outcome.Left {
 		err = fmt.Errorf("record: a vault's merge: %d deposits left standing for a later run", outcome.Left)
@@ -342,16 +478,17 @@ func (self *recordVaultMerge) run(ctx context.Context) (*RecordVaultMergeResult,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return self.result, self.closeStream(ctx, destinationAuth)
+	return self.result, self.closeStream(ctx)
 }
 
 // Close the entire transcript before ingest starts, on success and on errors. A later run reconstructs its
 // order from the source and skips the destination's standing deposits and filed leaves only after sorting.
-func (self *recordVaultMerge) transfer(ctx context.Context, sourceAuth RecordAuthView, destinationAuth RecordAuthView, stream *recordMergeStreamRead, standing *recordMergeLeafSet, destination *recordMergeMembership) (err error) {
+func (self *recordVaultMerge) transfer(ctx context.Context, stream *recordMergeStreamRead, standing *recordMergeLeafSet, destination *recordMergeMembership) (err error) {
 	source, err := self.readLog(ctx, "source", self.args.Source, self.args.SourceAuth, self.args.SourceLogId)
 	if err != nil {
 		return err
 	}
+	self.writerSigned = source.writerSigned
 	data, err := newRecordMergeTranscript(self.scratch, self.budget)
 	if err != nil {
 		return err
@@ -368,7 +505,26 @@ func (self *recordVaultMerge) transfer(ctx context.Context, sourceAuth RecordAut
 	if err != nil {
 		return err
 	}
-	err = self.carryDeposits(ctx, membership, sourceAuth)
+	err = self.carryDeposits(ctx, membership, func(header *StoredRecordHeader, entry *RecordDepositedEntry) error {
+		if self.args.LeaveBehind {
+			writerId := recordIdOf(header.Header.GetWriterSidecarId())
+			if reason := self.writerUnmerged(writerId, entry.Signed); reason != nil {
+				self.leaveBehind(writerId, 1, reason)
+				return nil
+			}
+		}
+		key, salt := entry.Key, entry.Salt
+		named := header.Kind() != RecordKindErasure
+		if !named {
+			// an erasure that came by deposit names nothing (recordErasureStands): its header alone goes on
+			key, salt = nil, nil
+		}
+		blob, err := recordMergeEntryBlob(self.scratch, self.budget, entry.Entry, !named, nil)
+		if err != nil {
+			return err
+		}
+		return data.add(ctx, header, blob, key, salt)
+	})
 	if err := recordMergeCloseError(err, membership.close()); err != nil {
 		return err
 	}
@@ -378,17 +534,25 @@ func (self *recordVaultMerge) transfer(ctx context.Context, sourceAuth RecordAut
 	if err := data.finish(); err != nil {
 		return err
 	}
-	return self.deposit(ctx, stream, standing, destination, destinationAuth)
+	return self.deposit(ctx, stream, standing, destination)
 }
 
 // What survives a private reader's only Sync. No view or hook borrows the reader. The source keeps its
 // verified placements through the independent second read. The destination needs only membership.
 type recordMergeSnapshot struct {
-	complete       bool
+	complete bool
+	// every entry in read order, those whose right was not judged in their places
 	ordered        []*RecordReadEntry
 	streamPushes   map[Id][]*RecordReadPush
 	leafEntries    map[[sha256.Size]byte]*RecordReadEntry
 	erasedEntryIds map[Id]bool
+	// the writers of the entries whose right was not judged, in id order (record_unchecked.go)
+	unjudgedWriterIds []Id
+	// how many entries an ERASE hides that nobody can vouch for (record_hidden.go)
+	hiddenCount int
+	// one signed header of each writer, by which another log's state judges whether it takes that writer's entries: the
+	// entries above come without theirs
+	writerSigned map[Id][]byte
 }
 
 // Collapse to exactly RecordReader.Holds and RecordReader.Erased. Keep every leaf key, even a lost leaf,
@@ -458,7 +622,7 @@ func (self *RecordReader) takeMergeSnapshot(logId Id) (*recordMergeSnapshot, err
 	}
 	delete(self.logs, logId)
 	var first error
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if entry.CommittedBlob != nil {
 			if err := entry.CommittedBlob.Close(); err != nil && first == nil {
 				first = err
@@ -470,12 +634,25 @@ func (self *RecordReader) takeMergeSnapshot(logId Id) (*recordMergeSnapshot, err
 	if first != nil {
 		return nil, first
 	}
+	unjudgedWriterIds := map[Id]bool{}
+	for _, entry := range log.apart {
+		unjudgedWriterIds[recordIdOf(entry.Header.Header.GetWriterSidecarId())] = true
+	}
+	hiddenCount := 0
+	for _, entry := range log.shownWithLock() {
+		if entry.State == RecordEntryHidden {
+			hiddenCount += 1
+		}
+	}
 	return &recordMergeSnapshot{
-		complete:       log.complete,
-		ordered:        log.ordered,
-		streamPushes:   log.streamPushes,
-		leafEntries:    log.leafEntries,
-		erasedEntryIds: log.erasedEntryIds,
+		complete:          log.complete,
+		ordered:           log.shownWithLock(),
+		streamPushes:      log.streamPushes,
+		leafEntries:       log.leafEntries,
+		erasedEntryIds:    log.erasedEntryIds,
+		unjudgedWriterIds: slices.SortedFunc(maps.Keys(unjudgedWriterIds), Id.Cmp),
+		hiddenCount:       hiddenCount,
+		writerSigned:      log.writerSigned,
 	}, nil
 }
 
@@ -522,24 +699,22 @@ func (self *recordVaultMerge) carryStreams(ctx context.Context, log *recordMerge
 	if !log.complete {
 		return self.refuse("the source vault did not read whole")
 	}
-	heads, err := args.Source.Streams(ctx, args.SourceLogId)
+	if len(log.unjudgedWriterIds) != 0 && !args.LeaveBehind {
+		// a merged entry reads as judged in its source's log (record_reader.go), which these were not
+		return self.refuse("the source vault holds entries of %v whose right is not judged", log.unjudgedWriterIds)
+	}
+	if log.hiddenCount != 0 && !args.LeaveBehind {
+		// carried they would be shown again, and left without their text they would be erased for good
+		return self.refuse("the source vault holds %d entries an erasure hides that nobody can vouch for", log.hiddenCount)
+	}
+	firstCopy, err := self.firstCopies(ctx)
 	if err != nil {
 		return err
 	}
-	writerStreams := map[Id]bool{}
-	for _, head := range heads {
-		writerStreams[head.SidecarId] = true
-	}
-	firstCopy := func(entry *RecordReadEntry) *RecordEntryCopy {
-		for _, entryCopy := range entry.Copies {
-			if writerStreams[entryCopy.StreamSidecarId] {
-				return entryCopy
-			}
-		}
-		return nil
-	}
 	remaining := map[Id]int{}
 	streamIds := []Id{}
+	// the entries that stay behind
+	behind := map[[sha256.Size]byte]bool{}
 	for _, entry := range log.ordered {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -547,7 +722,13 @@ func (self *recordVaultMerge) carryStreams(ctx context.Context, log *recordMerge
 		if entry.Header == nil || entry.State == RecordEntryLost {
 			continue
 		}
-		if _, other := entry.SourceLogId(); other {
+		if args.LeaveBehind {
+			if reason := self.unmerged(entry, firstCopy); reason != nil {
+				self.leaveBehind(recordIdOf(entry.Header.Header.GetWriterSidecarId()), 1, reason)
+				behind[entry.Leaf] = true
+				continue
+			}
+		} else if _, other := entry.SourceLogId(); other {
 			return self.refuse("a source entry of another log, as a vault holding a merge of its own holds")
 		}
 		entryCopy := firstCopy(entry)
@@ -587,7 +768,7 @@ func (self *recordVaultMerge) carryStreams(ctx context.Context, log *recordMerge
 				places := map[string]*RecordReadEntry{}
 				for _, leaf := range pushes[0].Leaves {
 					entry := log.leafEntries[leaf.Leaf]
-					if entry == nil || entry.Header == nil || entry.State == RecordEntryLost {
+					if entry == nil || entry.Header == nil || entry.State == RecordEntryLost || behind[leaf.Leaf] {
 						continue
 					}
 					entryCopy := firstCopy(entry)
@@ -662,8 +843,13 @@ func (self *recordVaultMerge) readSlot(ctx context.Context, slotId Id) (map[uint
 	return rows, nil
 }
 
+// Whether the source's entry is an erasure that names nothing there (recordErasureStands).
+func (self *recordVaultMerge) erasesNothing(entry *RecordReadEntry) bool {
+	return entry.Kind() == RecordKindErasure && !recordErasureStands(self.sourceAuth, self.args.SourceLogId, entry)
+}
+
 // One source entry from its copy: keyed, its body inline or joined from its file, where the source reads it with its
-// body; else its header alone (the file header's erased row).
+// body or this device holds that back; else its header alone (the file header's erased and held rows).
 func (self *recordVaultMerge) carryCopy(ctx context.Context, streamId Id, version *RecordStreamVersion, streamEntry *RecordStreamEntry, entry *RecordReadEntry, slotRows map[uint32][]byte) (err error) {
 	signed, err := recordEntrySignedOf(streamEntry.Entry)
 	if err != nil {
@@ -673,17 +859,6 @@ func (self *recordVaultMerge) carryCopy(ctx context.Context, streamId Id, versio
 	if err != nil || header.LeafHash() != entry.Leaf {
 		return self.refuse("a source stream holding another entry than its reader verified")
 	}
-	keyed := !entry.BodyInvalid
-	switch entry.State {
-	case RecordEntryLive, RecordEntryArchived, RecordEntryForked, RecordEntryDeferred:
-	default:
-		// erased, expired, withheld, dropped, or a state with no body to carry
-		keyed = false
-	}
-	if entry.Kind() == RecordKindErasure && !recordErasureStands(recordMergeAuth(self.args.SourceAuth), self.args.SourceLogId, entry) {
-		// it names nothing in the source, and a reader of the destination takes each merged one as judged there
-		keyed = false
-	}
 	index := slices.IndexFunc(entry.Copies, func(entryCopy *RecordEntryCopy) bool {
 		return entryCopy.StreamSidecarId == streamId && entryCopy.Version == version.Version && entryCopy.Path == streamEntry.Path
 	})
@@ -691,6 +866,15 @@ func (self *recordVaultMerge) carryCopy(ctx context.Context, streamId Id, versio
 		return self.refuse("a source copy its reader did not hold")
 	}
 	entryCopy := entry.Copies[index]
+	withheld := recordMergeWithheld(entry, entryCopy)
+	keyed := recordMergeKeyed(entry)
+	if withheld {
+		keyed = self.holdsBody(entryCopy)
+	}
+	if self.erasesNothing(entry) {
+		// its header alone, since a reader of the destination takes each merged one as judged in the source
+		keyed = false
+	}
 	var key, salt []byte
 	if keyed {
 		row, ok := slotRows[entryCopy.KeyIndex]
@@ -705,15 +889,15 @@ func (self *recordVaultMerge) carryCopy(ctx context.Context, streamId Id, versio
 	defer clear(salt)
 	var joined *Blob
 	if keyed && entry.BodyApart {
-		if entryCopy.BodyPath == "" {
-			keyed = false
-		} else {
-			body, err := self.args.Source.ReadBody(ctx, self.args.SourceLogId, streamId, entryCopy.BodyVersion, entryCopy.BodyPath)
-			if err != nil {
-				return err
-			}
-			joined = body
+		body, unusable, err := self.readBodyApart(ctx, entryCopy, withheld, header, key, salt)
+		if err != nil {
+			return err
 		}
+		if unusable != nil && self.args.LeaveBehind {
+			self.leaveBehind(recordIdOf(header.Header.GetWriterSidecarId()), 1, unusable)
+			return nil
+		}
+		joined, keyed = body, unusable == nil
 	}
 	if joined != nil {
 		defer func() { err = recordMergeCloseError(err, joined.Close()) }()
@@ -732,10 +916,11 @@ func (self *recordVaultMerge) carryCopy(ctx context.Context, streamId Id, versio
 	return self.data.add(ctx, header, blob, key, salt)
 }
 
-// The source's deposits no ingester consumed (the file header's source row): each entry steps 2 to 6 pass at the
-// source's state, whose leaf no stream holds, keyed, its bytes copied out of the lent batch.
-func (self *recordVaultMerge) carryDeposits(ctx context.Context, source *recordMergeMembership, sourceAuth RecordAuthView) (err error) {
-	args := self.args
+// The source's deposits no ingester consumed (the file header's source row): take gets each entry that steps 2 to 6
+// pass at the source's state, whose leaf no stream holds, keyed, its bytes lent for the call.
+func (self *recordVaultMerge) carryDeposits(ctx context.Context, source *recordMergeMembership, take func(header *StoredRecordHeader, entry *RecordDepositedEntry) error) (err error) {
+	args, sourceAuth := self.args, self.sourceAuth
+	leaves := args.LeaveBehind || args.Compare
 	refs, err := args.Source.DepositRefs(ctx, args.SourceLogId)
 	if err != nil {
 		return err
@@ -745,7 +930,8 @@ func (self *recordVaultMerge) carryDeposits(ctx context.Context, source *recordM
 	carried := self.newLeafSet()
 	defer func() { err = recordMergeCloseError(err, carried.close()) }()
 	for _, ref := range refs {
-		err := args.Source.ReadDeposits(ctx, args.SourceLogId, ref.SidecarId, func(deposit *RecordStreamDepositVersion) error {
+		unjudged := &RecordMergeUnjudged{SidecarId: ref.SidecarId}
+		err := args.Source.ReadDeposits(ctx, args.SourceLogId, ref.SidecarId, nil, func(deposit *RecordStreamDepositVersion) error {
 			entries, err := RecordDepositBatchParse(deposit.Batch, self.settings.DepositByteCount)
 			if errors.Is(err, ErrRecordDepositInvalid) {
 				// the source's ingester consumes it unrecorded
@@ -755,16 +941,32 @@ func (self *recordVaultMerge) carryDeposits(ctx context.Context, source *recordM
 				return err
 			}
 			defer recordMergeClearDeposits(entries)
-			pinView, err := sourceAuth.At(deposit.AuthPin)
-			if errors.Is(err, ErrRecordAuthAhead) {
+			right, err := recordDepositRightOf(sourceAuth, args.SourceLogId, ref.SidecarId, deposit, self.settings)
+			if errors.Is(err, ErrRecordAuthAhead) && !leaves {
 				return self.refuse("a source deposit whose pin the source's state has not reached")
 			}
+			if err != nil && !errors.Is(err, ErrRecordAuthAhead) && !errors.Is(err, ErrRecordAuthNotRetained) {
+				// the state did not read, which another run may
+				return fmt.Errorf("record: a vault's merge: device %s's source deposit: %w", ref.SidecarId, err)
+			}
+			if err != nil && !leaves && (sourceAuth.Deposits(args.SourceLogId, ref.SidecarId) || sourceAuth.Writes(args.SourceLogId, ref.SidecarId)) {
+				// it stands in the source, which this merge closes: carried by none, it would go with it
+				return self.refuse("device %s has a source deposit this device cannot judge: %s", ref.SidecarId, err)
+			}
 			if err != nil {
-				// the source's ingester refuses it
+				unjudged.DepositCount += 1
+				unjudged.EntryCount += len(entries)
+				if leaves {
+					self.leaveBehind(ref.SidecarId, len(entries), err)
+				}
+				return nil
+			}
+			if right.view == nil {
+				// off the source's chain: the source's ingester refuses it
 				return nil
 			}
 			for _, entry := range entries {
-				header, verdict, _ := recordJudgeDeposited(sourceAuth, pinView, args.SourceLogId, ref.SidecarId, deposit, entry, self.settings)
+				header, verdict, _ := recordJudgeDeposited(right, args.SourceLogId, ref.SidecarId, deposit, entry)
 				if verdict == recordDepositKept {
 					return fmt.Errorf("record: a vault's merge: a source deposit that did not read")
 				}
@@ -789,17 +991,7 @@ func (self *recordVaultMerge) carryDeposits(ctx context.Context, source *recordM
 				if !added {
 					continue
 				}
-				key, salt := entry.Key, entry.Salt
-				named := header.Kind() != RecordKindErasure
-				if !named {
-					// an erasure that came by deposit names nothing (recordErasureStands): its header alone goes on
-					key, salt = nil, nil
-				}
-				blob, err := recordMergeEntryBlob(self.scratch, self.budget, entry.Entry, !named, nil)
-				if err != nil {
-					return err
-				}
-				if err := self.data.add(ctx, header, blob, key, salt); err != nil {
+				if err := take(header, entry); err != nil {
 					return err
 				}
 			}
@@ -808,13 +1000,19 @@ func (self *recordVaultMerge) carryDeposits(ctx context.Context, source *recordM
 		if err != nil {
 			return err
 		}
+		if 0 < unjudged.DepositCount {
+			self.result.Unjudged = append(self.result.Unjudged, unjudged)
+			if args.Alarm != nil {
+				args.Alarm(&RecordAlarm{Reason: SidecarRecordAlarmDepositUnjudged, LogId: args.SourceLogId, SidecarId: &unjudged.SidecarId})
+			}
+		}
 	}
 	return nil
 }
 
 // The entries no earlier run deposited or filed and the destination does not hold, in order, in batches of the
 // format's 64 entries within DepositByteCount, an entry past it alone, each on the merge ref.
-func (self *recordVaultMerge) deposit(ctx context.Context, stream *recordMergeStreamRead, standing *recordMergeLeafSet, destination *recordMergeMembership, destinationAuth RecordAuthView) error {
+func (self *recordVaultMerge) deposit(ctx context.Context, stream *recordMergeStreamRead, standing *recordMergeLeafSet, destination *recordMergeMembership) error {
 	batch := []*recordMergeSourceEntry{}
 	batchByteCount := 0
 	release := func() {
@@ -833,7 +1031,7 @@ func (self *recordVaultMerge) deposit(ctx context.Context, stream *recordMergeSt
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := self.depositBatch(ctx, batch, destinationAuth); err != nil {
+		if err := self.depositBatch(ctx, batch); err != nil {
 			return err
 		}
 		self.written = true
@@ -848,7 +1046,7 @@ func (self *recordVaultMerge) deposit(ctx context.Context, stream *recordMergeSt
 	}
 	sorter := self.orderRuns()
 	err := sorter.order(ctx, func(emit mergeOrderVisit) error {
-		return self.checkDestination(ctx, destinationAuth, emit)
+		return self.checkDestination(ctx, emit)
 	}, func(row mergeOrderRow) error {
 		if stream.leaves[row.Leaf] {
 			return nil
@@ -889,7 +1087,7 @@ func (self *recordVaultMerge) deposit(ctx context.Context, stream *recordMergeSt
 
 // One merge deposit of entries, its batch a view over their blobs: each RecordDeposit's framing, key and salt in
 // memory around its entry, as proto.Marshal writes the batch deterministically.
-func (self *recordVaultMerge) depositBatch(ctx context.Context, entries []*recordMergeSourceEntry, destinationAuth RecordAuthView) error {
+func (self *recordVaultMerge) depositBatch(ctx context.Context, entries []*recordMergeSourceEntry) error {
 	parts := []BlobSource{}
 	framings := [][]byte{}
 	defer func() {
@@ -926,7 +1124,7 @@ func (self *recordVaultMerge) depositBatch(ctx context.Context, entries []*recor
 		DepositorSidecarId: self.args.SidecarId,
 		DepositId:          depositId,
 		Batch:              BlobConcat(parts...),
-		AuthPin:            destinationAuth.Pin(),
+		AuthPin:            self.destinationAuth.Pin(),
 	}
 	testHookBarrier("record.merge.deposit.before", recordChainIdText(self.args.DestinationLogId))
 	_, err = self.merge.MergeDeposit(ctx, self.args.DestinationLogId, self.args.MigrationId, deposit)
@@ -936,7 +1134,7 @@ func (self *recordVaultMerge) depositBatch(ctx context.Context, entries []*recor
 
 // The close row: the merge stream's head signed into an EvsMoved and the stream closed with it, nothing to close for a
 // merge that filed nothing.
-func (self *recordVaultMerge) closeStream(ctx context.Context, destinationAuth RecordAuthView) error {
+func (self *recordVaultMerge) closeStream(ctx context.Context) error {
 	args := self.args
 	heads, err := self.merge.MergedStreams(ctx, args.DestinationLogId)
 	if err != nil {
@@ -952,7 +1150,7 @@ func (self *recordVaultMerge) closeStream(ctx context.Context, destinationAuth R
 		return nil
 	}
 	if head.Moved != nil {
-		return self.useClosedStream(destinationAuth, head)
+		return self.useClosedStream(self.destinationAuth, head)
 	}
 	if head.RefId == (Id{}) || len(head.Chain) != sha256.Size {
 		return fmt.Errorf("record: a vault's merge: a merge stream whose binding states no ref id or chain value")
@@ -964,12 +1162,13 @@ func (self *recordVaultMerge) closeStream(ctx context.Context, destinationAuth R
 		Chain:               [sha256.Size]byte(head.Chain),
 		MigrationId:         args.MigrationId,
 		SourceGenesisSha256: args.SourceGenesisSha256,
+		Auth:                self.destinationAuth.Pin(),
 	})
 	if err != nil {
 		return err
 	}
 	testHookBarrier("record.merge.close.before", recordChainIdText(args.DestinationLogId))
-	err = self.merge.CloseMerged(ctx, args.DestinationLogId, args.MigrationId, moved)
+	err = self.merge.CloseMerged(ctx, args.DestinationLogId, args.MigrationId, moved, self.writerKeys)
 	testHookBarrier("record.merge.close.after", recordChainIdText(args.DestinationLogId))
 	if err != nil {
 		return err
@@ -980,7 +1179,7 @@ func (self *recordVaultMerge) closeStream(ctx context.Context, destinationAuth R
 
 // A retry can use a closed stream only if its signed boundary belongs to this migration and source store.
 func (self *recordVaultMerge) useClosedStream(destinationAuth RecordAuthView, head *RecordMergeHead) error {
-	boundary, err := recordMergeBoundary(destinationAuth, self.args.DestinationLogId, head)
+	boundary, _, err := recordMergeBoundary(destinationAuth, self.args.DestinationLogId, head)
 	if err != nil {
 		return err
 	}
@@ -1006,62 +1205,117 @@ type RecordVaultMergeSeam struct {
 	// This device, the merge's driver.
 	SidecarId Id
 	// The record's bindings of a merge's source and destination vaults: an error refuses the merge before it writes.
-	Bind     func(ctx context.Context, args *StorageMergeArgs) (*RecordVaultMergeBinding, error)
-	Sign     EvsMovedSign
-	Settings *SidecarRecordSettings
-	Merge    *RecordMergeSettings
-	Clock    Clock
-	Random   io.Reader
-	Alarm    func(alarm *RecordAlarm)
-	Log      Logger
+	// Nil binds both over evs (record_merge_evs.go), and gives the seam's SidecarId and Sign from the destination's
+	// client.
+	Bind func(ctx context.Context, args *StorageMergeArgs) (*RecordVaultMergeBinding, error)
+	Sign EvsMovedSign
+	// The record's sealed directory that this device wrote the source vault from (RecordVaultMergeArgs.SourceRecord).
+	// Without it the session text that this device holds back at a cap stays behind.
+	SourceRecord SidecarStore
+	// The name a person knows a writer of the source's by, in what stays behind. Nil or empty gives its id.
+	WriterName func(writerSidecarId Id) string
+	Settings   *SidecarRecordSettings
+	Merge      *RecordMergeSettings
+	Clock      Clock
+	Random     io.Reader
+	Alarm      func(alarm *RecordAlarm)
+	Log        Logger
+}
+
+// The args of seam's merge of args' two vaults.
+func (self *RecordVaultMergeSeam) mergeArgs(ctx context.Context, args *StorageMergeArgs) (*RecordVaultMergeArgs, error) {
+	if args == nil || args.Kind != protocol.RepoKind_REPO_KIND_VAULT {
+		return nil, recordMergeRefused("only a member's vault merges; an R log keeps both or skips")
+	}
+	if args.Source == nil || args.Destination == nil || args.Store == nil {
+		return nil, recordMergeRefused("no source, destination or store")
+	}
+	seam := *self
+	if seam.Bind == nil {
+		evs, err := recordVaultMergeEvsSeam(args)
+		if err != nil {
+			return nil, recordMergeRefused("the record's binding: %v", err)
+		}
+		seam.Bind, seam.SidecarId, seam.Sign = evs.Bind, evs.SidecarId, evs.Sign
+	}
+	binding, err := seam.Bind(ctx, args)
+	if err != nil {
+		return nil, recordMergeRefused("the record's binding: %v", err)
+	}
+	return &RecordVaultMergeArgs{
+		MigrationId:         args.MigrationId,
+		SidecarId:           seam.SidecarId,
+		SourceLogId:         args.Source.RepoId(),
+		Source:              binding.Source,
+		SourceAuth:          binding.SourceAuth,
+		SourceRecord:        seam.SourceRecord,
+		DestinationLogId:    args.Destination.RepoId(),
+		Destination:         binding.Destination,
+		DestinationAuth:     binding.DestinationAuth,
+		SourceGenesisSha256: binding.SourceGenesisSha256,
+		Sign:                seam.Sign,
+		LeaveBehind:         args.LeaveBehind,
+		Compare:             args.Compare,
+		Store:               args.Store,
+		Settings:            seam.Settings,
+		Merge:               seam.Merge,
+		Clock:               seam.Clock,
+		Random:              seam.Random,
+		Alarm:               seam.Alarm,
+		Log:                 seam.Log,
+	}, nil
+}
+
+// The source vault's writers that args' merge entry has to name, and those whose entries stay behind whatever it names
+// (RecordVaultMergeWriters), for args as the merge itself is given them.
+func (self *RecordVaultMergeSeam) Writers(ctx context.Context, args *StorageMergeArgs) ([]*RecordMergeWriter, error) {
+	mergeArgs, err := self.mergeArgs(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	return RecordVaultMergeWriters(ctx, mergeArgs)
 }
 
 // The engine's merge for REPO_KIND_VAULT over seam (StorageMergeFunc; the file header): a merge of another kind, an R
 // log's among them, refuses, and so does one whose seam binds nothing.
 func NewRecordVaultMerge(seam *RecordVaultMergeSeam) StorageMergeFunc {
 	return func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
-		if args == nil || args.Kind != protocol.RepoKind_REPO_KIND_VAULT {
-			return nil, recordMergeRefused("only a member's vault merges; an R log keeps both or skips")
-		}
-		if args.Source == nil || args.Destination == nil || args.Store == nil {
-			return nil, recordMergeRefused("no source, destination or store")
-		}
-		if seam == nil || seam.Bind == nil {
+		if seam == nil {
 			return nil, recordMergeRefused("no record binding of the stores")
 		}
-		binding, err := seam.Bind(ctx, args)
+		mergeArgs, err := seam.mergeArgs(ctx, args)
 		if err != nil {
-			return nil, recordMergeRefused("the record's binding: %v", err)
+			return nil, err
 		}
-		result, err := RecordMergeVault(ctx, &RecordVaultMergeArgs{
-			MigrationId:         args.MigrationId,
-			SidecarId:           seam.SidecarId,
-			SourceLogId:         args.Source.RepoId(),
-			Source:              binding.Source,
-			SourceAuth:          binding.SourceAuth,
-			DestinationLogId:    args.Destination.RepoId(),
-			Destination:         binding.Destination,
-			DestinationAuth:     binding.DestinationAuth,
-			SourceGenesisSha256: binding.SourceGenesisSha256,
-			Sign:                seam.Sign,
-			Store:               args.Store,
-			Settings:            seam.Settings,
-			Merge:               seam.Merge,
-			Clock:               seam.Clock,
-			Random:              seam.Random,
-			Alarm:               seam.Alarm,
-			Log:                 seam.Log,
-		})
+		result, err := RecordMergeVault(ctx, mergeArgs)
 		if err != nil {
 			return nil, err
 		}
 		// what this run filed into the destination's vault, and what it held already
-		return &StorageMergeResult{Written: result.Filed, Kept: result.Held}, nil
+		merged := &StorageMergeResult{Written: result.Filed, Kept: result.Held, Missing: result.Missing}
+		names := []string{}
+		for _, behind := range result.Behind {
+			name := ""
+			if seam.WriterName != nil {
+				name = seam.WriterName(behind.WriterSidecarId)
+			}
+			if name == "" {
+				name = behind.WriterSidecarId.String()
+			}
+			merged.Behind += behind.EntryCount
+			names = append(names, name)
+		}
+		// entries are counted and writers named, so a writer of many entries takes one name
+		slices.Sort(names)
+		names = slices.Compact(names)
+		merged.BehindNames = names[:min(len(names), StorageMergeBehindNameMaxCount)]
+		return merged, nil
 	}
 }
 
 // Registers the vault's merge over seam in the process's merges (RegisterStorageMerge), so a vault's clash offers
-// merge. A host registers it only with a seam whose destination binding holds merge refs.
+// merge. A host registers it only with a seam whose destination binding holds merge refs. An engine whose own registry
+// holds it (StorageMergeRegistry.Register) needs no such registration.
 func RegisterRecordVaultMerge(seam *RecordVaultMergeSeam) {
 	RegisterStorageMerge(protocol.RepoKind_REPO_KIND_VAULT, NewRecordVaultMerge(seam))
 }

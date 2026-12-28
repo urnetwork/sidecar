@@ -151,10 +151,11 @@ func (self *GitRepository) TagCreate(ctx context.Context, args *GitTagArgs) (Evs
 		if message == "" {
 			return EvsGitOid{}, ErrGitTagNoMessage
 		}
-		if args.Committer == nil || args.Committer.ClientId == (Id{}) {
-			return EvsGitOid{}, ErrGitCommitNoCommitter
+		commits, err := self.committerOf(args.Committer)
+		if err != nil {
+			return EvsGitOid{}, err
 		}
-		tagger, err := args.Committer.ident(clockOrReal(self.settings.Clock).Now().Unix())
+		tagger, err := commits.ident(clockOrReal(self.settings.Clock).Now().Unix())
 		if err != nil {
 			return EvsGitOid{}, fmt.Errorf("%w: an agent name git takes as no tagger name", ErrGitCommitNoCommitter)
 		}
@@ -216,10 +217,7 @@ func (self *GitRepository) PushTag(ctx context.Context, name string, runTainted 
 		return nil, err
 	}
 	source := newGitPushSource(self.objects)
-	state, err := newGitReplaySourceState(ctx, source, states)
-	if err != nil {
-		return nil, err
-	}
+	state := newGitReplaySourceState(source, states)
 	journal := self.journal()
 	coreArgs := &EvsGitPublishArgs{
 		Repo: repo, RefName: refName, New: tip, RunTainted: runTainted, AgentId: agentId, Source: source, State: state,

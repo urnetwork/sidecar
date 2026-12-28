@@ -9,9 +9,9 @@
 //
 // Each model file also carries its chunk index's SHA-256, index_sha256 (CO-49; infer_model_index.go): every platform
 // downloads a model file from the api in chunks, each checked against that index before it is written (INFER-M11-11),
-// so the pins, not the api, a cache between or the hub, are what a device trusts for a byte. A model file's url stays
-// the Hugging Face address at the pinned commit, the api's mirror's source and the daemon's and the apps' fallback
-// (D-INFER-12); the api's address is built from the file's SHA-256. The engine's files carry no index: they are whole
+// so the pins, not the api or a cache between, are what a device trusts for a byte. A model file's url says where its
+// publisher keeps it, the Hugging Face address at the pinned commit, and no device ever asks it (owner, 1278); the
+// api's address is built from the file's SHA-256. The engine's files carry no index: they are whole
 // files from LiteRT-LM's release, each checked against its SHA-256 before it is moved into place and again before
 // load (INFER-M11-06, §6.5's desktop row), and the helper loads no library off its pin (INFER-M11-04). One SHA-256 is
 // one file, so the manifest names it under one size and one index pin.
@@ -23,9 +23,12 @@
 // The file is a format, so its parse is strict: one JSON value in at most the settings' ManifestMaxByteCount, no
 // member twice and none unknown, this version, and every entry whole: a hash on every file, an index pin on every
 // model file and none on an engine file, an https URL, a known platform on every engine and no platform or model
-// twice. macOS on Intel and Windows on arm64 have no engine build
-// and get remote models only (§6.5), so an entry for either is refused, as is any other platform the design names
-// none for. A refusal names the first fault it met and never the document's bytes.
+// twice. A platform the design names no engine for is refused. A refusal names the first fault it met and never the
+// document's bytes.
+//
+// LiteRT-LM's release holds the C library of macOS on Intel only in the framework for Swift, CLiteRTLM_mac.xcframework,
+// whose one file serves both kinds of Mac. So darwin/amd64 pins that file, the one both Mac apps carry, under the
+// publisher's name; every other desktop pins its own library in the C API's zip.
 //
 // A parsed manifest is read only, so safe for concurrent use.
 
@@ -33,7 +36,7 @@ package sidecar
 
 import (
 	"bytes"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,10 +49,30 @@ import (
 	"sync/atomic"
 )
 
-// This build's manifest. A source build's holds the format and no entry; the release pipeline writes its entries.
+// This build's manifest: the engine and the models each release offers, whose every file is pinned here (§6.5).
 //
 //go:embed infer_manifest.json
 var inferManifestJson []byte
+
+// The chunk index of each model file the manifest lists, named <SHA-256 of the file>.json, so a model's download starts
+// without asking the api for one. A manifest that lists another model file needs its index here too, which
+// TestInferReleaseManifestPinsItsIndexes checks.
+//
+//go:embed infer_manifest_index
+var inferManifestIndexes embed.FS
+
+// The index this build carries for the model file of SHA-256 fileSha256, unchecked, or nil for none.
+func inferReleaseModelIndex(fileSha256 string) []byte {
+	data, err := inferManifestIndexes.ReadFile("infer_manifest_index/" + fileSha256 + ".json")
+	if err != nil {
+		// the check's own files (safety_manifest.go)
+		data, err = safetyManifestIndexes.ReadFile("safety_manifest_index/" + fileSha256 + ".json")
+	}
+	if err != nil {
+		return nil
+	}
+	return data
+}
 
 // The source-build test fixture's manifest. Only the test-hooks build has a setter.
 var inferReleaseManifestForTest atomic.Pointer[[]byte]
@@ -59,12 +82,11 @@ const inferManifestVersion = 1
 
 // The platforms a manifest may name, as GOOS/GOARCH: the desktops whose ur runs the ur-engine helper, whose engine
 // entries list its files (§6.5), and the phones, whose apps bundle the engine, whose entries pin its version alone.
-// The macOS app reads darwin/arm64's version and bundles its own copy.
+// The macOS apps read their own platform's version and bundle their own copy. Any other platform gets remote models only.
 var (
-	inferDesktopPlatforms = []string{"darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"}
-	inferPhonePlatforms   = []string{"ios/arm64", "android/arm64"}
-	// No engine is built for these, and they get remote models only (§6.5).
-	inferUnbuiltPlatforms = []string{"darwin/amd64", "windows/arm64"}
+	inferDesktopPlatforms = []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64"}
+	// android/amd64 is a Chromebook or an emulator
+	inferPhonePlatforms = []string{"ios/arm64", "android/arm64", "android/amd64"}
 )
 
 // The page Worker's platform, for which no manifest pins an engine.
@@ -96,7 +118,7 @@ var inferModalities = []InferModality{InferModalityText, InferModalityImage}
 
 // A file's name in the state directory: a letter or digit first, then letters, digits, ".", "_" and "-", so no name
 // is a path, hidden, "." or "..".
-var inferManifestFileNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+var inferManifestFileNamePattern = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._-]*$`}
 
 // A SHA-256, in lowercase hex.
 var inferManifestSha256Pattern = sync.OnceValue(func() *regexp.Regexp {
@@ -104,7 +126,7 @@ var inferManifestSha256Pattern = sync.OnceValue(func() *regexp.Regexp {
 })
 
 // A pinned engine version: LiteRT-LM's, such as v0.19.1.
-var inferManifestEngineVersionPattern = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+){1,3}([-+][0-9A-Za-z.]+)?$`)
+var inferManifestEngineVersionPattern = &lazyRegexp{expression: `^v?[0-9]+(\.[0-9]+){1,3}([-+][0-9A-Za-z.]+)?$`}
 
 // A manifest that does not parse, or an entry in it that is not whole. The message names the first fault, and never
 // repeats the document's bytes.
@@ -149,6 +171,9 @@ type InferManifestEngine struct {
 	// LiteRT-LM's version, pinned for this platform alone, so a release that breaks one platform keeps the last good
 	// one there (Q-INFER-2).
 	Version string `json:"version"`
+	// Whether the library ends its process on an x86-64 processor without AVX, as LiteRT-LM's for Linux does; a model
+	// is not offered on one.
+	NeedsAvx bool `json:"needs_avx,omitempty"`
 	// The engine's C library, which the helper loads with purego; at least one on a desktop, none on a phone.
 	Libraries []*InferManifestFile `json:"libraries"`
 	// The closed GPU plugins, if any.
@@ -162,14 +187,28 @@ type InferManifestFile struct {
 	// Its name: an engine file's in the state directory; a model file's download keeps the file under its SHA-256
 	// (InferModelDownload), so there the name only labels it.
 	Name string `json:"name"`
-	// Where it is fetched from, https only: an engine file's from LiteRT-LM's release; a model file's the Hugging Face
-	// address at its pinned commit, the mirror's source and the daemon's and the apps' fallback, the api's address being
+	// Where it comes from, https only: an engine file is fetched from here, LiteRT-LM's release; a model file's is its
+	// publisher's address at the pinned commit, which says its origin and which no device asks, the api's address being
 	// built from the SHA-256. The pins, not the host, are what the device trusts.
 	Url string `json:"url"`
 	// Its size in bytes, which bounds the download (INFER-M11-06, INFER-M11-11).
 	ByteCount int64 `json:"byte_count"`
 	// Its SHA-256, in lowercase hex.
 	Sha256 string `json:"sha256"`
+	// An engine file alone: where the file lies in a zip at Url, absent where Url is the file itself.
+	Deflated *InferManifestDeflated `json:"deflated,omitempty"`
+}
+
+// A file inside a zip, which LiteRT-LM's release gives its C library in alone: the raw deflate stream the zip holds it as,
+// taken by a Range request, so a device fetches its own platform's library and none of the others'. The file's size and
+// SHA-256 are those of the bytes it inflates to, which are checked as any file's are.
+type InferManifestDeflated struct {
+	// Where the stream starts in the zip, in bytes, past the member's local header.
+	Offset int64 `json:"offset"`
+	// The stream's length, in bytes.
+	ByteCount int64 `json:"byte_count"`
+	// The zip's own size, in bytes, which the answer to the Range request must name.
+	ArchiveByteCount int64 `json:"archive_byte_count"`
 }
 
 // One file of a local model: a build for one accelerator, or every, on some platforms, or every.
@@ -222,8 +261,6 @@ type InferManifestModel struct {
 	// A local model starts strong. A measurement can select either strength.
 	Measured   bool   `json:"measured,omitempty"`
 	MeasuredOn string `json:"measured_on,omitempty"`
-	// Only for signed rows from before CO-96. Keep the signed spelling through a manifest copy.
-	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// Measured amplifier settings travel with the signed row.
@@ -234,8 +271,13 @@ type InferManifestModel struct {
 	Modalities []InferModality `json:"modalities"`
 	// Its weights' license, as an SPDX id where there is one, such as Apache-2.0.
 	License string `json:"license"`
-	// The least memory a device needs to run it, in bytes.
+	// The least memory a device needs to run it, in bytes, as the device is sold (InferSettings.DeviceMemoryHeldFraction).
 	MinMemoryByteCount int64 `json:"min_memory_byte_count"`
+	// How much of its weights the engine reads for each token it writes, in bytes: the length of the file's
+	// tf_lite_prefill_decode section, without the tables of which a token takes one row and what reads images and sound.
+	// A device that can't read this much memory often enough a second is too slow for the model (infer_engine_speed.go).
+	// Absent asks nothing of a device's speed.
+	DecodeByteCount int64 `json:"decode_byte_count,omitempty"`
 	// What it runs on.
 	Accelerators []InferAccelerator `json:"accelerators"`
 	// Its files, at least one.
@@ -254,16 +296,13 @@ func (self *InferManifestModel) UnmarshalJSON(data []byte) error {
 		if name != "family" && strings.EqualFold(name, "family") {
 			return inferManifestFault("the model family member must be named family")
 		}
-		for _, field := range []string{"harness", "harness_mode", "measured", "measured_on", "harness_settings"} {
+		for _, field := range []string{"harness", "measured", "measured_on", "harness_settings"} {
 			if name != field && strings.EqualFold(name, field) {
 				return inferManifestFault("the model's harness strength member must be named %s", field)
 			}
 		}
 	}
 
-	if members["harness_mode"] != nil && (members["harness"] != nil || members["measured"] != nil || members["measured_on"] != nil || members["harness_settings"] != nil) {
-		return inferManifestFault("the model mixes legacy and current harness fields")
-	}
 	type model InferManifestModel
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -385,13 +424,10 @@ func (self *InferManifest) validate(settings *InferSettings) error {
 
 // Nil when platform is one an entry may name, else why not.
 func inferManifestPlatformFault(platform string) string {
-	switch {
-	case slices.Contains(inferDesktopPlatforms, platform) || slices.Contains(inferPhonePlatforms, platform):
+	if slices.Contains(inferDesktopPlatforms, platform) || slices.Contains(inferPhonePlatforms, platform) {
 		return ""
-	case slices.Contains(inferUnbuiltPlatforms, platform):
-		return "a platform with no engine build (" + platform + "), which gets remote models only"
 	}
-	return "an unknown platform"
+	return "a platform with no engine build"
 }
 
 // Nil when the engine entry is whole.
@@ -440,6 +476,12 @@ func (self *InferManifestFile) fault(settings *InferSettings) string {
 	if !inferManifestSha256Pattern().MatchString(self.Sha256) {
 		return "the file " + self.Name + " with no SHA-256"
 	}
+	if self.Deflated != nil {
+		if self.Deflated.Offset < 0 || self.Deflated.ByteCount <= 0 || settings.ManifestFileMaxByteCount < self.Deflated.ArchiveByteCount ||
+			self.Deflated.ArchiveByteCount-self.Deflated.Offset < self.Deflated.ByteCount {
+			return "the file " + self.Name + " outside the archive that holds it"
+		}
+	}
 	return ""
 }
 
@@ -461,7 +503,7 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 	if !self.Amplifiers.valid(self.ContextWindow, self.Efforts) {
 		return fault("invalid amplifier settings")
 	}
-	if _, _, valid := inferHarnessStrength(self.HarnessStrength, self.Measured, self.MeasuredOn, false, self.LegacyHarness); !valid || !self.HarnessSettings.valid() || !self.HarnessSettings.supports(self.Efforts) || self.LegacyHarness != "" && self.HarnessSettings != nil {
+	if _, _, valid := inferHarnessStrength(self.HarnessStrength, self.Measured, self.MeasuredOn, false); !valid || !self.HarnessSettings.valid() || !self.HarnessSettings.supports(self.Efforts) {
 		return fault("unknown harness strength")
 	}
 	if len(self.Efforts) == 0 {
@@ -495,6 +537,9 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 	if self.MinMemoryByteCount <= 0 {
 		return fault("no minimum memory")
 	}
+	if self.DecodeByteCount < 0 || settings.ManifestFileMaxByteCount < self.DecodeByteCount {
+		return fault("weights read for a token outside 0 to %d bytes", settings.ManifestFileMaxByteCount)
+	}
 	if len(self.Accelerators) == 0 {
 		return fault("no accelerator")
 	}
@@ -516,6 +561,9 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 		}
 		if !inferManifestSha256Pattern().MatchString(file.IndexSha256) {
 			return fault("the file %s with no index pin", file.Name)
+		}
+		if file.Deflated != nil {
+			return fault("the file %s in an archive, which the api serves no chunk of", file.Name)
 		}
 		if names[file.Name] {
 			return fault("the file %s twice", file.Name)

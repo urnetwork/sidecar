@@ -65,7 +65,8 @@ func (self *Sidecar) storageMigrationAuthority() StorageMigrationMergeAuthority 
 			}
 			return storageMigrationFreezeSource(ctx, self, source)
 		},
-		CreateRepo:   storageMergeCreateRepo,
+		CreateRepo:   self.storageBringCreateRepo,
+		CheckReaders: self.storageBringCheckReaders,
 		RefileGrants: storageMergeRefileGrants,
 	}
 }
@@ -139,7 +140,7 @@ func (self *StorageMigrationStoreClients) file(ctx context.Context, signedType b
 }
 
 // The file header's create row: the destination's log names the repo, with this device its admin, once it answers.
-func storageMergeCreateRepo(ctx context.Context, source *StorageMigrationStoreClients, destination *StorageMigrationStoreClients, migrationId Id, repoId Id) error {
+func (self *Sidecar) storageMergeCreateRepo(ctx context.Context, source *StorageMigrationStoreClients, destination *StorageMigrationStoreClients, migrationId Id, repoId Id) error {
 	from, err := source.Refresh(ctx)
 	if err != nil {
 		return err
@@ -152,7 +153,14 @@ func storageMergeCreateRepo(ctx context.Context, source *StorageMigrationStoreCl
 	if identity == nil {
 		return ErrSidecarNoIdentity
 	}
-	create, err := storageMergeRepoCreate(from, to, identity.SidecarId, repoId)
+	labelMac := from.Repo(repoId).GetLabelMac()
+	if from.Repo(repoId).GetKind() == protocol.RepoKind_REPO_KIND_AGENT {
+		// each network's log names an agent's repo under a key of its own (storage_migrate_agents.go)
+		if labelMac, err = self.storageMigrateAgentLabel(ctx, source, destination, migrationId, repoId, from, to); err != nil {
+			return err
+		}
+	}
+	create, err := storageMergeRepoCreate(from, to, identity.SidecarId, repoId, labelMac)
 	if err != nil || create == nil {
 		return err
 	}
@@ -161,7 +169,7 @@ func storageMergeCreateRepo(ctx context.Context, source *StorageMigrationStoreCl
 
 // The RepoCreate the destination's log lacks for the source's repo, nil where it names the repo already as the same
 // one with this device its admin.
-func storageMergeRepoCreate(from *ConfigState, to *ConfigState, sidecarId Id, repoId Id) (*protocol.RepoCreate, error) {
+func storageMergeRepoCreate(from *ConfigState, to *ConfigState, sidecarId Id, repoId Id, labelMac []byte) (*protocol.RepoCreate, error) {
 	row := from.Repo(repoId)
 	if row == nil || row.GetDeletion() != nil {
 		return nil, fmt.Errorf("%w: the source's log names no such repo", errStorageMergeRepoDiffers)
@@ -176,7 +184,7 @@ func storageMergeRepoCreate(from *ConfigState, to *ConfigState, sidecarId Id, re
 	held := to.Repo(repoId)
 	if held == nil {
 		return &protocol.RepoCreate{
-			RepoId: repoId.Bytes(), Kind: row.GetKind(), Inbox: row.GetInbox(), LabelMac: bytes.Clone(row.GetLabelMac()),
+			RepoId: repoId.Bytes(), Kind: row.GetKind(), Inbox: row.GetInbox(), LabelMac: bytes.Clone(labelMac),
 		}, nil
 	}
 	admin := false
@@ -184,7 +192,7 @@ func storageMergeRepoCreate(from *ConfigState, to *ConfigState, sidecarId Id, re
 		admin = admin || entry.GetRemovedAt() == 0 && bytes.Equal(entry.GetSidecarId(), sidecarId.Bytes())
 	}
 	if held.GetDeletion() != nil || !admin || held.GetKind() != row.GetKind() || held.GetInbox() != row.GetInbox() ||
-		!bytes.Equal(held.GetLabelMac(), row.GetLabelMac()) ||
+		!bytes.Equal(held.GetLabelMac(), labelMac) ||
 		0 < len(held.GetOwnerMemberId()) && !bytes.Equal(held.GetOwnerMemberId(), toDevice.GetMemberId()) {
 		return nil, errStorageMergeRepoDiffers
 	}

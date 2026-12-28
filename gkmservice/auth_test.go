@@ -36,12 +36,9 @@ const (
 // The classes each route's row admits, by pattern: §10.6's scopes block with QD-177's and QD-066's readings. Every
 // class not listed is refused.
 var gkmMatrixAllowed = map[string][]gkmMatrixClass{
-	"POST /gkm/key-packages":           {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
-	"POST /gkm/key-packages/claim":     {gkmClassWrite, gkmClassAdmin},
 	"POST /gkm/reader-key":             {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
 	"GET /gkm/reader-key/{sidecar_id}": {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly, gkmClassParked},
 	"POST /gkm/reader-keys":            {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly, gkmClassParked},
-	"GET /gkm/welcomes":                {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly, gkmClassParked},
 
 	"POST /gkm/groups":                      {gkmClassAdmin},
 	"GET /gkm/groups/{group_id}":            {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
@@ -53,13 +50,6 @@ var gkmMatrixAllowed = map[string][]gkmMatrixClass{
 	"POST /gkm/repos/{repo_id}/migrate": {},
 	// its handler takes a moving repo alone (migrate_source_test.go)
 	"GET /gkm/repos/{repo_id}/migrate":                    {gkmClassAdmin},
-	"GET /gkm/groups/{group_id}/epochs":                   {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
-	"POST /gkm/groups/{group_id}/epochs/{n}":              {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
-	"POST /gkm/groups/{group_id}/welcome/{n}":             {gkmClassWrite, gkmClassAdmin},
-	"HEAD /gkm/groups/{group_id}/welcome/{n}":             {gkmClassWrite, gkmClassAdmin},
-	"GET /gkm/groups/{group_id}/group-info":               {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
-	"POST /gkm/groups/{group_id}/group-info":              {gkmClassRead, gkmClassWrite, gkmClassAdmin},
-	"POST /gkm/groups/{group_id}/ack":                     {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
 	"GET /gkm/groups/{group_id}/gen":                      {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
 	"POST /gkm/groups/{group_id}/gen/{g}":                 {gkmClassWrite, gkmClassAdmin},
 	"GET /gkm/groups/{group_id}/wraps/{g}":                {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
@@ -67,6 +57,7 @@ var gkmMatrixAllowed = map[string][]gkmMatrixClass{
 	"POST /gkm/groups/{group_id}/recovery-wraps/{g}/{c8}": {gkmClassRead, gkmClassWrite, gkmClassAdmin},
 	"POST /gkm/groups/{group_id}/ladder":                  {gkmClassAdmin},
 	"GET /gkm/repos/{repo_id}/drop-key":                   {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly, gkmClassDeposit},
+	"GET /gkm/repos/{repo_id}/holder":                     {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
 	"GET /gkm/recovery/{member_id}/wraps":                 {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly, gkmClassRecovery, gkmClassParked},
 	"POST /gkm/recovery/{member_id}/wraps":                {gkmClassRead, gkmClassWrite, gkmClassAdmin},
 	"DELETE /gkm/recovery/{member_id}/wraps":              {gkmClassRead, gkmClassWrite, gkmClassAdmin},
@@ -180,7 +171,6 @@ func (self *gkmMatrix) path(pattern string) (method string, path string) {
 		"{repo_id}", sidecar.EvsKeyId(self.repoId),
 		"{member_id}", sidecar.EvsKeyId(self.memberId),
 		"{sidecar_id}", sidecar.EvsKeyId(testId("sc-r")),
-		"{n}", "1",
 		"{g}", "2",
 		"{c8}", "0123456789abcdef",
 		"{delegation_id}", strings.Repeat("d1", 32),
@@ -217,10 +207,9 @@ func TestGkmScopeMatrixHoldsEveryRouteToItsRow(t *testing.T) {
 	}
 }
 
-// The routes wraps-only v0 keeps (QD-1040) whose guard authorizes a repo: group create, the generations and their
-// claims, the deliveries and recovery deliveries, and the repo's forms and drop key. The MLS routes QD-1040 sets aside
-// are left to the matrix.
-var gkmWrapsOnlyRepoRoutes = []string{
+// The routes of a repo's keys whose guard authorizes a repo: group create, the generations and their claims, the
+// deliveries and recovery deliveries, and the repo's forms and drop key.
+var gkmKeyRepoRoutes = []string{
 	"POST /gkm/groups",
 	"GET /gkm/repos/{repo_id}/forms",
 	"GET /gkm/repos/{repo_id}/forms/latest",
@@ -234,7 +223,7 @@ var gkmWrapsOnlyRepoRoutes = []string{
 }
 
 // QD-975: the guard asks the state, once a request, for the strongest right the token holds of those the route's row
-// takes together with each weaker right of its role that the row takes. On the routes wraps-only v0 keeps an admin
+// takes together with each weaker right of its role that the row takes. On the routes of a repo's keys an admin
 // token asks admin, rw and r where the row takes all three, admin and rw on a claim and admin alone on group create, a
 // writer's rw and r, a reader's r, and a deposit token deposit alone, on the drop key; a token holding none of the
 // row's rights is refused before the state is asked. The request then holds that set, which the state honored whole.
@@ -256,7 +245,7 @@ func TestGkmGuardAsksTheStrongestRightWithTheWeakerOnesItsRowTakes(t *testing.T)
 		"POST /gkm/recovery/{member_id}/wraps":                reads,
 		"GET /gkm/repos/{repo_id}/drop-key":                   {gkmClassRead: read, gkmClassWrite: write | read, gkmClassAdmin: admin | write | read, gkmClassDeposit: deposit},
 	}
-	for _, pattern := range gkmWrapsOnlyRepoRoutes {
+	for _, pattern := range gkmKeyRepoRoutes {
 		classAsks, ok := asked[pattern]
 		if !ok {
 			t.Fatalf("%s: no row of asks", pattern)
@@ -285,7 +274,7 @@ func TestGkmGuardAsksTheStrongestRightWithTheWeakerOnesItsRowTakes(t *testing.T)
 
 // QD-975 over QD-880's state: a sidecar the state gives admin alone, as a repo whose newest RepoDelete stands
 // unrestored gives its standing admin, passes group create under its admin token holding admin and nothing an admin
-// holds of a live repo beside it, and is refused 403 before the handler on every other route wraps-only v0 keeps; a
+// holds of a live repo beside it, and is refused 403 before the handler on every other route of a repo's keys; a
 // live repo's admin, whom the state gives admin, rw and r, passes them all.
 func TestGkmGuardPassesAnAdminAloneOnlyOnGroupCreate(t *testing.T) {
 	matrix := newGkmMatrix(t)
@@ -294,7 +283,7 @@ func TestGkmGuardPassesAnAdminAloneOnlyOnGroupCreate(t *testing.T) {
 	fixture.auth.admit(alone, memberDeviceFacts(matrix.memberId))
 	fixture.auth.holdExactly(alone, matrix.repoId, sidecar.AclEvsAdmin)
 	aloneToken := fixture.token(alone, repoScope(matrix.repoId, "admin"))
-	for _, pattern := range gkmWrapsOnlyRepoRoutes {
+	for _, pattern := range gkmKeyRepoRoutes {
 		method, path := matrix.path(pattern)
 		servedBefore := matrix.served[pattern]
 		recorder := fixture.serve(method, path, aloneToken, nil)
@@ -402,20 +391,20 @@ func TestGkmRevObjectVoidsAToken(t *testing.T) {
 	fixture := matrix.fixture
 	writer := matrix.classSidecarIds[gkmClassWrite]
 	token := matrix.classTokens[gkmClassWrite]
-	_, ackPath := matrix.path("POST /gkm/groups/{group_id}/ack")
+	_, wrapsPath := matrix.path("POST /gkm/groups/{group_id}/wraps/{g}/{c8}")
 	_, readPath := matrix.path("GET /gkm/groups/{group_id}")
-	if recorder := fixture.serve(http.MethodPost, ackPath, token, nil); recorder.Code != http.StatusOK {
+	if recorder := fixture.serve(http.MethodPost, wrapsPath, token, nil); recorder.Code != http.StatusOK {
 		t.Fatalf("before rev/: %d", recorder.Code)
 	}
 	fixture.auth.revoke(writer)
-	if recorder := fixture.serve(http.MethodPost, ackPath, token, nil); recorder.Code != http.StatusUnauthorized {
+	if recorder := fixture.serve(http.MethodPost, wrapsPath, token, nil); recorder.Code != http.StatusUnauthorized {
 		t.Errorf("a write under a voided token: %d", recorder.Code)
 	}
 	if recorder := fixture.serve(http.MethodGet, readPath, token, nil); recorder.Code != http.StatusOK {
 		t.Errorf("a read, which rev/ does not gate: %d", recorder.Code)
 	}
 	fixture.auth.revocationErr = errors.New("rev/ unreachable")
-	if recorder := fixture.serve(http.MethodPost, ackPath, matrix.classTokens[gkmClassAdmin], nil); recorder.Code != http.StatusServiceUnavailable {
+	if recorder := fixture.serve(http.MethodPost, wrapsPath, matrix.classTokens[gkmClassAdmin], nil); recorder.Code != http.StatusServiceUnavailable {
 		t.Errorf("rev/ unreadable: %d", recorder.Code)
 	}
 }
@@ -425,14 +414,14 @@ func TestGkmGateClosedAnswers503WithRetryAfter(t *testing.T) {
 	matrix := newGkmMatrix(t)
 	fixture := matrix.fixture
 	_, readPath := matrix.path("GET /gkm/groups/{group_id}")
-	_, ackPath := matrix.path("POST /gkm/groups/{group_id}/ack")
+	_, wrapsPath := matrix.path("POST /gkm/groups/{group_id}/wraps/{g}/{c8}")
 	if err := fixture.host.Gates.Set("sidecar:\n  gkm: {enabled: true, writes: false, networks: [" + testId("network-a").String() + "]}\n"); err != nil {
 		t.Fatal(err)
 	}
 	if recorder := fixture.serve(http.MethodGet, readPath, matrix.classTokens[gkmClassRead], nil); recorder.Code != http.StatusOK {
 		t.Errorf("a read with writes off: %d", recorder.Code)
 	}
-	recorder := fixture.serve(http.MethodPost, ackPath, matrix.classTokens[gkmClassRead], nil)
+	recorder := fixture.serve(http.MethodPost, wrapsPath, matrix.classTokens[gkmClassRead], nil)
 	if recorder.Code != http.StatusServiceUnavailable || recorder.Header().Get("Retry-After") == "" {
 		t.Errorf("a write with writes off: %d, Retry-After %q", recorder.Code, recorder.Header().Get("Retry-After"))
 	}
@@ -460,7 +449,7 @@ func TestGkmPathIdsOutOfFormAnswer400(t *testing.T) {
 	}
 }
 
-// A write to a repo whose repo/ is not in a state the route takes is refused (§10.6's checks row): a commit to a
+// A write to a repo whose repo/ is not in a state the route takes is refused (§10.6's checks row): a claim in a
 // keying repo, any write to a deleted one outside re-seed mode, and the re-seed's GroupForm in it.
 func TestGkmWriteRefusedOutsideItsRepoStates(t *testing.T) {
 	matrix := newGkmMatrix(t)
@@ -473,8 +462,8 @@ func TestGkmWriteRefusedOutsideItsRepoStates(t *testing.T) {
 	fixture.auth.grant(admin, keyingRepoId, sidecar.AclEvsAdmin)
 	token := fixture.token(admin, repoScope(keyingRepoId, "admin"))
 	keyingGroup := "/gkm/groups/" + sidecar.EvsKeyId(keyingGroupId)
-	if recorder := fixture.serve(http.MethodPost, keyingGroup+"/epochs/1", token, nil); recorder.Code != http.StatusForbidden {
-		t.Errorf("a commit to a keying repo: %d", recorder.Code)
+	if recorder := fixture.serve(http.MethodPost, keyingGroup+"/gen/2", token, nil); recorder.Code != http.StatusForbidden {
+		t.Errorf("a claim in a keying repo: %d", recorder.Code)
 	}
 	if recorder := fixture.serve(http.MethodPost, keyingGroup+"/wraps/1/0123456789abcdef", token, nil); recorder.Code != http.StatusOK {
 		t.Errorf("KF1's first wraps to a keying repo: %d", recorder.Code)
@@ -505,16 +494,16 @@ func TestGkmReformedGroupTakesNoWrites(t *testing.T) {
 	// the forms cache holds the old list at most FormCacheTtl
 	fixture.clock.Advance(fixture.settings.FormCacheTtl)
 	token := matrix.classTokens[gkmClassAdmin]
-	_, ackPath := matrix.path("POST /gkm/groups/{group_id}/ack")
+	_, wrapsPath := matrix.path("POST /gkm/groups/{group_id}/wraps/{g}/{c8}")
 	_, readPath := matrix.path("GET /gkm/groups/{group_id}")
-	if recorder := fixture.serve(http.MethodPost, ackPath, token, nil); recorder.Code != http.StatusForbidden {
+	if recorder := fixture.serve(http.MethodPost, wrapsPath, token, nil); recorder.Code != http.StatusForbidden {
 		t.Errorf("a write to the re-formed group: %d", recorder.Code)
 	}
 	if recorder := fixture.serve(http.MethodGet, readPath, token, nil); recorder.Code != http.StatusOK {
 		t.Errorf("a read of the re-formed group: %d", recorder.Code)
 	}
-	newAck := "/gkm/groups/" + sidecar.EvsKeyId(newGroupId) + "/ack"
-	if recorder := fixture.serve(http.MethodPost, newAck, token, nil); recorder.Code != http.StatusOK {
+	newWraps := "/gkm/groups/" + sidecar.EvsKeyId(newGroupId) + "/wraps/2/0123456789abcdef"
+	if recorder := fixture.serve(http.MethodPost, newWraps, token, nil); recorder.Code != http.StatusOK {
 		t.Errorf("a write to the new group: %d", recorder.Code)
 	}
 }
@@ -602,7 +591,6 @@ func TestGkmServiceSettingsRefusePastTheDesignsBounds(t *testing.T) {
 	// the bound holds every cache under it, and a lower bound holds them lower
 	for _, adjust := range []func(settings *GkmServiceSettings){
 		func(settings *GkmServiceSettings) { settings.FormCacheTtl = 6 * time.Second },
-		func(settings *GkmServiceSettings) { settings.GroupInfoCacheTtl = 6 * time.Second },
 		func(settings *GkmServiceSettings) { settings.RepoCacheMaxTtl = 4 * time.Second },
 		func(settings *GkmServiceSettings) { settings.RepoCacheMaxTtl = 0 },
 	} {
@@ -614,19 +602,14 @@ func TestGkmServiceSettingsRefusePastTheDesignsBounds(t *testing.T) {
 	}
 	settings = DefaultGkmServiceSettings()
 	settings.RepoCacheMaxTtl = 4 * time.Second
-	settings.RepoCacheTtl, settings.FormCacheTtl, settings.GroupInfoCacheTtl = 4*time.Second, 4*time.Second, 4*time.Second
+	settings.RepoCacheTtl, settings.FormCacheTtl = 4*time.Second, 4*time.Second
 	if err := settings.Validate(); err != nil {
 		t.Errorf("caches at a lower bound: %v", err)
 	}
 	settings = DefaultGkmServiceSettings()
-	settings.KeyPackageClaimRate = GkmRate{Count: 10}
+	settings.ClaimRate = GkmRate{Count: 10}
 	if err := settings.Validate(); !errors.Is(err, ErrGkmSettings) {
 		t.Errorf("a rate with no interval: %v", err)
-	}
-	settings = DefaultGkmServiceSettings()
-	settings.KeyPackageLowCount = 129
-	if err := settings.Validate(); !errors.Is(err, ErrGkmSettings) {
-		t.Errorf("a refill point past the count: %v", err)
 	}
 }
 

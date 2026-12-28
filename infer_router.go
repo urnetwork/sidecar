@@ -136,6 +136,8 @@ type inferRouterArgs struct {
 	Usage func(call *InferCall, usage *InferUsage)
 	// The account balance refused a remote call, once per failed stream.
 	ComputeNeeded func(action string)
+	// Where runs may start at another verified seller; nil where none may.
+	Sellers *inferTeeSellers
 }
 
 // §6.4's router.
@@ -158,6 +160,8 @@ type inferRouter struct {
 	// sees each call's usage, nil for none
 	usage         func(call *InferCall, usage *InferUsage)
 	computeNeeded func(action string)
+	// each run's choice of a verified seller, nil where this build reads no seller's own price (infer_tee_seller_run.go)
+	sellers *inferTeeSellers
 	// whose budget every call is charged to in an import's enclave, nil elsewhere (program_import_billing.go)
 	importBillingAgentId atomic.Pointer[Id]
 
@@ -165,6 +169,8 @@ type inferRouter struct {
 	localEngine InferLocalEngine
 	// the local view judged for localEngine's device, built at first need and kept until the engine changes
 	localView *InferCatalog
+	// the engine's trials when localView was judged (inferTriedEngine)
+	localTrials uint64
 }
 
 // A router over args.
@@ -183,11 +189,16 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 	if plans, ok := remotePaths.paths[InferCatalogKindPlan].(*planPath); ok {
 		plans.checker, _ = args.Checker.(*inferSourceChecker)
 	}
+	if keys, ok := remotePaths.paths[InferCatalogKindKey].(*providerKeyPath); ok {
+		if checker, ok := args.Checker.(*inferSourceChecker); ok {
+			keys.checker, checker.keyPath = checker, keys
+		}
+	}
 	manifest, manifestErr := args.Manifest, args.ManifestErr
 	if manifest == nil && manifestErr == nil {
 		manifest, manifestErr = InferReleaseManifest(args.Settings)
 	}
-	return &inferRouter{
+	router := &inferRouter{
 		settings:         args.Settings,
 		log:              log,
 		manifest:         manifest,
@@ -201,7 +212,10 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 		fanout:           newInferCacheFanout(args.Settings.CacheFanout, args.Clock),
 		usage:            args.Usage,
 		computeNeeded:    args.ComputeNeeded,
-	}, nil
+		sellers:          args.Sellers,
+	}
+	router.background.freeLocal = router.freeLocal
+	return router, nil
 }
 
 // Sets the local engine every later local call runs on, nil for none, and drops the local view judged for the last.
@@ -221,49 +235,70 @@ func (self *inferRouter) engine() InferLocalEngine {
 }
 
 // A catalog of no entry, saying why it lists no local one.
-func (self *inferRouter) emptyCatalog(localUnavailable string) *InferCatalog {
+func (self *inferRouter) emptyCatalog(none InferLocalNone, localUnavailable string) *InferCatalog {
 	// with no entry nothing can fail
 	catalog, _ := newInferCatalog(nil, nil, localUnavailable, self.settings)
+	catalog.localNone = none
 	return catalog
 }
 
+// A local engine that tries itself before this device's models are offered: a desktop's helper process, which a system
+// or a sandbox may refuse.
+type inferTriedEngine interface {
+	// Tries the engine where this version of it has not been tried here, and waits for the answer, as ctx allows.
+	TryOnce(ctx context.Context)
+	// counts its trials: a view judged before the last one is judged again
+	trials() uint64
+}
+
+// Has the local engine tried before a list offers its models (§6.5). Nothing where it has no trial.
+func (self *inferRouter) tryLocalEngine(ctx context.Context) {
+	if engine, ok := self.engine().(inferTriedEngine); ok {
+		engine.TryOnce(ctx)
+	}
+}
+
 // The local view (§6.3, §6.5): the release manifest's models judged for the local engine's device, built once for an
-// engine and kept; with no engine, no manifest or no capabilities, a catalog of no local entry saying why. A browser
-// tab, which has no engine, lists the release's models as the person's computers'.
+// engine and kept until its next trial; with no engine, no manifest or no capabilities, a catalog of no local entry
+// saying why. A browser tab, which has no engine, lists the release's models as the person's computers'.
 func (self *inferRouter) local(ctx context.Context) *InferCatalog {
-	engine, view := func() (InferLocalEngine, *InferCatalog) {
+	engine, view, judged := func() (InferLocalEngine, *InferCatalog, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.localEngine, self.localView
+		return self.localEngine, self.localView, self.localTrials
 	}()
-	if view != nil {
+	trials := uint64(0)
+	if tried, ok := engine.(inferTriedEngine); ok {
+		trials = tried.trials()
+	}
+	if view != nil && judged == trials {
 		return view
 	}
 	var capabilities *InferDeviceCapabilities
 	switch {
 	case self.manifestErr != nil:
-		return self.emptyCatalog("this build's release manifest does not read: " + self.manifestErr.Error())
+		return self.emptyCatalog(InferLocalNoneUnsupported, "this build's release manifest does not read: "+self.manifestErr.Error())
 	case engine != nil:
 		var err error
 		if capabilities, err = engine.Capabilities(ctx); err != nil {
 			// not kept: a later call asks again
-			return self.emptyCatalog("the local engine does not say what this device can run: " + err.Error())
+			return self.emptyCatalog(inferLocalNoneOf(err), "the local engine does not say what this device can run: "+err.Error())
 		}
 	case self.settings.BrowserTab:
 		capabilities = &InferDeviceCapabilities{Platform: inferBrowserPlatform}
 	default:
-		return self.emptyCatalog("no local engine runs on this host")
+		return self.emptyCatalog(InferLocalNoneUnsupported, "no local engine runs on this host")
 	}
 	view, err := NewInferLocalCatalog(self.manifest, capabilities, self.settings)
 	if err != nil {
-		return self.emptyCatalog("the local view does not build: " + err.Error())
+		return self.emptyCatalog(InferLocalNoneUnread, "the local view does not build: "+err.Error())
 	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		// kept only for the engine it was judged for
 		if self.localEngine == engine {
-			self.localView = view
+			self.localView, self.localTrials = view, trials
 		}
 	}()
 	return view
@@ -300,8 +335,13 @@ func (self *inferRouter) baseForModel(ctx context.Context, model string) *InferC
 		return self.local(ctx)
 	}
 	provider, _, _ := strings.Cut(model, "-")
-	if provider == PlanIdGoogle {
-		return self.local(ctx)
+	keys, _ := self.remotePaths.paths[InferCatalogKindKey].(*providerKeyPath)
+	if ProviderKeySlug(provider) {
+		// the broker is never told that a model of a person's own key is asked for
+		if keys == nil {
+			return self.local(ctx)
+		}
+		return keys.join(ctx, self.local(ctx), provider)
 	}
 	if model != "" && !planLoginIdKnown(provider) {
 		return self.brokerCatalog(ctx)
@@ -310,11 +350,13 @@ func (self *inferRouter) baseForModel(ctx context.Context, model string) *InferC
 	if model == "" {
 		base = self.brokerCatalog(ctx)
 	}
-	plans, _ := self.remotePaths.paths[InferCatalogKindPlan].(*planPath)
-	if plans == nil {
-		return base
+	if plans, _ := self.remotePaths.paths[InferCatalogKindPlan].(*planPath); plans != nil {
+		base = plans.join(ctx, base, provider)
 	}
-	return plans.join(ctx, base, provider)
+	if model == "" && keys != nil {
+		base = keys.join(ctx, base, "")
+	}
+	return base
 }
 
 // catalog, its entries shared, saying why it offers no remote entry.
@@ -323,6 +365,7 @@ func inferCatalogWithRemoteUnavailable(catalog *InferCatalog, reason string) *In
 		return entry
 	})
 	derived.remoteUnavailable = reason
+	derived.remoteUnread = true
 	return derived
 }
 
@@ -336,6 +379,9 @@ func (self *inferRouter) Catalog(ctx context.Context) (*InferCatalog, error) {
 func (self *inferRouter) catalogForModel(ctx context.Context, model string) (*InferCatalog, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if model != "" {
+		ctx = context.WithValue(ctx, inferCheckNamedKey{}, true)
 	}
 	return self.checker.limit(ctx, self.baseForModel(ctx, model)), nil
 }
@@ -382,6 +428,8 @@ type inferDispatchedCall struct {
 	entry         *InferCatalogEntry
 	requestSha256 [sha256.Size]byte
 	requestHashed bool
+	// The run chose this seller under Any verified seller.
+	anySeller bool
 	// The request as rendered, where the live check put a marker in it before the dispatch (§37.8).
 	masked         bool
 	renderedSha256 [sha256.Size]byte
@@ -423,7 +471,7 @@ func (self *inferRouter) dispatchChecked(ctx context.Context, request *InferRequ
 	if observed != nil {
 		hash, err := SessionRequestSha256Of(call.Request)
 		observation = inferDispatchedCall{name: call.Name, entry: call.Entry.clone(),
-			requestSha256: hash, requestHashed: err == nil}
+			requestSha256: hash, requestHashed: err == nil, anySeller: request.alternate != nil && request.alternate.seller != nil}
 	}
 	if observed != nil && self.fanout != nil && request.cacheWait != nil {
 		observation.warmHead = self.fanout.candidate(call)
@@ -476,8 +524,11 @@ func (self *inferRouter) prepareSelection(ctx context.Context, request *InferReq
 	catalog := self.baseForModel(ctx, request.Model)
 	name := request.Model
 	if route := request.alternate; route != nil {
-		if _, err := inferAlternateCall(catalog, name, route.name); err != nil {
-			return nil, self.refusal(catalog, name, err)
+		// a run's own choice of a seller is checked with the call (inferTeeRunSeller.refusal)
+		if route.seller == nil {
+			if _, err := inferAlternateCall(catalog, name, route.name); err != nil {
+				return nil, self.refusal(catalog, name, err)
+			}
 		}
 		name = route.name
 		ctx = inferCheckWithoutAsking(ctx)
@@ -531,6 +582,9 @@ func inferModelSelectionMatches(expected *InferCatalogResolution, resolved *Infe
 	if got.Kind == InferCatalogKindPlan {
 		return want.plan != nil && got.plan != nil && *want.plan == *got.plan
 	}
+	if got.Kind == InferCatalogKindKey {
+		return want.key != nil && got.key != nil && *want.key == *got.key
+	}
 	if got.Kind == InferCatalogKindLocal {
 		// Admission binds the release file set. The host chooses its accelerator and file within that set.
 		if want.Local == nil || !slices.Equal(want.Local.Accelerators, got.Local.Accelerators) {
@@ -575,8 +629,10 @@ func (self *inferRouter) source(call *InferCall) (func(ctx context.Context, call
 		if engine == nil {
 			return nil, refused(newInferError(InferErrorModelRefused, "no local engine runs on this host"))
 		}
-		return engine.Generate, nil
-	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan:
+		return func(ctx context.Context, call *InferCall, emit InferEmit) error {
+			return inferLocalGenerate(ctx, engine, call, emit)
+		}, nil
+	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan, InferCatalogKindKey:
 		path, inferError := self.remotePaths.path(call.Entry.Kind)
 		if inferError != nil {
 			return nil, refused(inferError)
@@ -595,13 +651,14 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		stream.computeNeeded = self.computeNeeded
 	}
 	// tracked for the app's lifecycle until the source returns (infer_background.go)
-	tracked := self.background.track(gpu, cancelCall)
+	running := &inferBackgroundCall{cancel: cancelCall, local: call.Entry.Kind == InferCatalogKindLocal, gpu: gpu}
+	tracked := self.background.track(running)
 	testHookBarrier("infer.dispatch.before", string(call.Entry.Kind))
 	release, err := self.fanout.enter(callCtx, call, call.Request.cacheFirstTokenP95)
 	if err != nil {
 		cancelCall()
 		tracked()
-		return nil, inferErrorOf(err)
+		return nil, inferErrorOf(self.background.errorOf(running, call.Name, err))
 	}
 	if lead := call.Request.cacheLead; lead != nil {
 		others := release
@@ -688,7 +745,7 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		if call.Request != nil && call.Request.cachePing != nil && !call.Request.cachePing.admitted(callCtx, self, call) {
 			err = inferSelectionRefused(call)
 		} else {
-			err = source(callCtx, call, emit)
+			err = self.background.errorOf(running, call.Name, source(callCtx, call, emit))
 		}
 		if charge != nil {
 			charge.finish()
@@ -1002,6 +1059,12 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 		Usage:         inferCountUsage(shares, programs),
 		ComputeNeeded: sidecarComputeNeeded(sidecar),
 		CacheLonger:   sidecar.HarnessCacheLonger,
+		Sellers: newInferTeeSellers(settings.teeOrDefault(), sidecar.clock,
+			newInferTeeSellerPrice(settings.teeOrDefault(), &inferSidecarPolicy{sidecar: sidecar}, &attestSidecarDialer{sidecar: sidecar}, inferTeeSellerPriceReaders),
+			func(provider string) {
+				sidecar.log.Warningf("[infer]the price the catalog gives for %s is not the seller's own, so no run starts there", provider)
+				SupportLogOrNone(sidecar.settings.SupportLog).Event(SupportLogCodeInferTeeSellerPrice)
+			}),
 	}
 	if inferRemoteCatalogRegistration != nil {
 		args.RemoteCatalog, args.RemoteCatalogErr = inferRemoteCatalogRegistration(sidecar, settings)

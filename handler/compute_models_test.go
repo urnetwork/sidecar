@@ -1,10 +1,10 @@
 package handler
 
-// The model routes (CSRV-M11-01; DESIGN-COMPUTE §14.3, §6.5, CO-49) over a fake mirror and a fake limiter: an index
-// served as stored and a chunk's bytes, each with its immutable headers, HEAD and If-None-Match; a file the mirror is
-// writing and a chunk past the last answering 404; malformed requests 400; the limit's 429 and a count not kept 503,
+// The model routes (CSRV-M11-01; DESIGN-COMPUTE §14.3, §6.5, CO-49) over a fake store and a fake limiter: an index
+// served as stored and a chunk's bytes, each with its immutable headers, HEAD and If-None-Match; a file the
+// store does not have and a chunk past the last answering 404, one it is checking 503; malformed requests 400; the limit's 429 and a count not kept 503,
 // each route under its own limit; a token, a cookie and none answered alike; a served file read once and kept; and
-// mirror objects that disagree answering 500, never served.
+// objects that disagree answering 500, never served.
 
 import (
 	"bytes"
@@ -27,7 +27,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A file as the mirror holds it: its bytes in chunks, its index and the state written last.
+// A file as the store holds it: its bytes in chunks and its index.
 type testComputeModelFile struct {
 	sha256      string
 	data        []byte
@@ -65,60 +65,63 @@ func newTestComputeModelFile(t *testing.T, data []byte, chunkByteCount int64) *t
 	return file
 }
 
-// The mirror, in memory, counting what the routes read. Safe for concurrent use.
+// The store, in memory, counting what the routes read. Safe for concurrent use.
 type testComputeModelStore struct {
 	stateLock sync.Mutex
-	records   map[string]*ComputeModelFileRecord
-	indexes   map[string][]byte
-	chunks    map[string][][]byte
+	// each served file's index pin
+	pins    map[string]string
+	indexes map[string][]byte
+	chunks  map[string][][]byte
 	// a read of any object answers this, when set
 	failure error
 
-	recordReadCount int
-	indexReadCount  int
-	chunkReadCount  int
+	pinReadCount   int
+	indexReadCount int
+	chunkReadCount int
 }
 
 func newTestComputeModelStore() *testComputeModelStore {
 	return &testComputeModelStore{
-		records: map[string]*ComputeModelFileRecord{},
+		pins:    map[string]string{},
 		indexes: map[string][]byte{},
 		chunks:  map[string][][]byte{},
 	}
 }
 
-// Puts file's chunks and index in the mirror under state; any state but copied pins the file's index.
-func (self *testComputeModelStore) put(file *testComputeModelFile, state ComputeModelFileState) {
+// Puts file's chunks and index in the store, served.
+func (self *testComputeModelStore) put(file *testComputeModelFile) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.chunks[file.sha256] = file.chunks
-	if state == ComputeModelFileStateCopied {
-		self.records[file.sha256] = &ComputeModelFileRecord{State: state}
-		return
-	}
 	self.indexes[file.sha256] = file.index
-	self.records[file.sha256] = &ComputeModelFileRecord{State: state, IndexSha256: file.indexSha256}
+	self.pins[file.sha256] = file.indexSha256
 }
 
-func (self *testComputeModelStore) reads() (recordReadCount int, indexReadCount int, chunkReadCount int) {
+// Sets what a read of any object answers, nil for the object.
+func (self *testComputeModelStore) setFailure(failure error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.recordReadCount, self.indexReadCount, self.chunkReadCount
+	self.failure = failure
 }
 
-func (self *testComputeModelStore) FileRecord(ctx context.Context, sha256Text string) (*ComputeModelFileRecord, error) {
+func (self *testComputeModelStore) reads() (pinReadCount int, indexReadCount int, chunkReadCount int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.recordReadCount += 1
+	return self.pinReadCount, self.indexReadCount, self.chunkReadCount
+}
+
+func (self *testComputeModelStore) IndexSha256(ctx context.Context, sha256Text string) (string, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.pinReadCount += 1
 	if self.failure != nil {
-		return nil, self.failure
+		return "", self.failure
 	}
-	record, ok := self.records[sha256Text]
+	pin, ok := self.pins[sha256Text]
 	if !ok {
-		return nil, ErrComputeModelObjectAbsent
+		return "", ErrComputeModelObjectAbsent
 	}
-	copied := *record
-	return &copied, nil
+	return pin, nil
 }
 
 func (self *testComputeModelStore) OpenIndex(ctx context.Context, sha256Text string) (io.ReadCloser, error) {
@@ -267,12 +270,12 @@ func testComputeModelData() []byte {
 	return data
 }
 
-// The index route answers the bytes the release tooling stored, byte for byte, with the immutable headers and the
+// The index route answers the bytes the store holds, byte for byte, with the immutable headers and the
 // index's SHA-256 as its tag; HEAD answers the same headers and no body; an If-None-Match naming the tag answers 304.
 func TestComputeModelIndexServedAsStored(t *testing.T) {
 	fixture := newTestComputeModelFixture(t, nil)
 	file := newTestComputeModelFile(t, testComputeModelData(), 400)
-	fixture.store.put(file, ComputeModelFileStateServed)
+	fixture.store.put(file)
 
 	w := fixture.serveIndex(http.MethodGet, file.sha256, "", nil)
 	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), file.index) {
@@ -306,7 +309,7 @@ func TestComputeModelIndexServedAsStored(t *testing.T) {
 func TestComputeModelChunkBytesAndHeaders(t *testing.T) {
 	fixture := newTestComputeModelFixture(t, nil)
 	file := newTestComputeModelFile(t, testComputeModelData(), 400)
-	fixture.store.put(file, ComputeModelFileStateServed)
+	fixture.store.put(file)
 	if len(file.chunks) != 3 || len(file.chunks[2]) != 200 {
 		t.Fatalf("the file has %d chunks", len(file.chunks))
 	}
@@ -343,28 +346,35 @@ func TestComputeModelChunkBytesAndHeaders(t *testing.T) {
 	}
 }
 
-// A file the mirror is writing, copied or indexed but not yet served, answers 404 on both routes as one it does not
-// have, as does a file it has none of; no index or chunk of it is read.
+// A file the store has none of answers 404 on both routes, and one it is still checking 503 with Retry-After; no index
+// or chunk of either is read. Once the store served it, the same file answers.
 func TestComputeModelUnservedFileAnswers404(t *testing.T) {
 	fixture := newTestComputeModelFixture(t, nil)
-	copied := newTestComputeModelFile(t, testComputeModelData(), 400)
-	indexed := newTestComputeModelFile(t, testComputeModelData()[:900], 400)
-	absent := newTestComputeModelFile(t, testComputeModelData()[:800], 400)
-	fixture.store.put(copied, ComputeModelFileStateCopied)
-	fixture.store.put(indexed, ComputeModelFileStateIndexed)
-
-	for _, file := range []*testComputeModelFile{copied, indexed, absent} {
-		testComputeModelRefusal(t, fixture.serveIndex(http.MethodGet, file.sha256, "", nil), http.StatusNotFound, "an unserved file's index")
-		testComputeModelRefusal(t, fixture.serveIndex(http.MethodHead, file.sha256, "", nil), http.StatusNotFound, "an unserved file's index by HEAD")
-		testComputeModelRefusal(t, fixture.serveChunk(http.MethodGet, file.sha256, "0", "", nil), http.StatusNotFound, "an unserved file's chunk")
+	file := newTestComputeModelFile(t, testComputeModelData(), 400)
+	for _, unserved := range []struct {
+		failure error
+		status  int
+	}{
+		{nil, http.StatusNotFound},
+		{errors.New("the file is being checked"), http.StatusServiceUnavailable},
+	} {
+		fixture.store.setFailure(unserved.failure)
+		index := fixture.serveIndex(http.MethodGet, file.sha256, "", nil)
+		testComputeModelRefusal(t, index, unserved.status, "an unserved file's index")
+		if retryAfter := index.Result().Header.Get("Retry-After"); (retryAfter != "") != (unserved.failure != nil) {
+			t.Errorf("a %d carries the Retry-After %q", unserved.status, retryAfter)
+		}
+		testComputeModelRefusal(t, fixture.serveIndex(http.MethodHead, file.sha256, "", nil), unserved.status, "an unserved file's index by HEAD")
+		testComputeModelRefusal(t, fixture.serveChunk(http.MethodGet, file.sha256, "0", "", nil), unserved.status, "an unserved file's chunk")
 	}
 	if _, indexReadCount, chunkReadCount := fixture.store.reads(); indexReadCount != 0 || chunkReadCount != 0 {
 		t.Fatalf("an unserved file's objects were read: %d indexes, %d chunks", indexReadCount, chunkReadCount)
 	}
 
 	// once served, the same file answers
-	fixture.store.put(indexed, ComputeModelFileStateServed)
-	if w := fixture.serveChunk(http.MethodGet, indexed.sha256, "2", "", nil); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), indexed.chunks[2]) {
+	fixture.store.setFailure(nil)
+	fixture.store.put(file)
+	if w := fixture.serveChunk(http.MethodGet, file.sha256, "2", "", nil); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), file.chunks[2]) {
 		t.Fatalf("the file once served: %d", w.Code)
 	}
 }
@@ -374,9 +384,9 @@ func TestComputeModelUnservedFileAnswers404(t *testing.T) {
 func TestComputeModelChunkPastLastAnswers404(t *testing.T) {
 	fixture := newTestComputeModelFixture(t, nil)
 	file := newTestComputeModelFile(t, testComputeModelData(), 400)
-	fixture.store.put(file, ComputeModelFileStateServed)
+	fixture.store.put(file)
 	empty := newTestComputeModelFile(t, nil, 400)
-	fixture.store.put(empty, ComputeModelFileStateServed)
+	fixture.store.put(empty)
 
 	for _, chunkText := range []string{"3", "4", "1000000", "99999999999999999999999999"} {
 		testComputeModelRefusal(t, fixture.serveChunk(http.MethodGet, file.sha256, chunkText, "", nil), http.StatusNotFound, "chunk "+chunkText)
@@ -393,11 +403,11 @@ func TestComputeModelChunkPastLastAnswers404(t *testing.T) {
 }
 
 // A SHA-256 that is not 64 lowercase hex digits, a chunk number that is not a decimal from 0, or any query string
-// answers 400 before the mirror is read; the request still counts against its address.
+// answers 400 before the store is read; the request still counts against its address.
 func TestComputeModelMalformedAnswers400(t *testing.T) {
 	fixture := newTestComputeModelFixture(t, nil)
 	file := newTestComputeModelFile(t, testComputeModelData(), 400)
-	fixture.store.put(file, ComputeModelFileStateServed)
+	fixture.store.put(file)
 
 	for _, sha256Text := range []string{
 		strings.ToUpper(file.sha256), file.sha256[:63], file.sha256 + "0", strings.Repeat("g", 64), "", "..", "x",
@@ -412,8 +422,8 @@ func TestComputeModelMalformedAnswers400(t *testing.T) {
 	testComputeModelRefusal(t, fixture.serveChunk(http.MethodGet, file.sha256, "0", "?", nil), http.StatusBadRequest, "a chunk with an empty query")
 	testComputeModelRefusal(t, fixture.serveChunk(http.MethodGet, file.sha256, "0", "?v=1", nil), http.StatusBadRequest, "a chunk with a query")
 
-	if recordReadCount, indexReadCount, chunkReadCount := fixture.store.reads(); recordReadCount != 0 || indexReadCount != 0 || chunkReadCount != 0 {
-		t.Fatalf("a malformed request read the mirror: %d states, %d indexes, %d chunks", recordReadCount, indexReadCount, chunkReadCount)
+	if pinReadCount, indexReadCount, chunkReadCount := fixture.store.reads(); pinReadCount != 0 || indexReadCount != 0 || chunkReadCount != 0 {
+		t.Fatalf("a malformed request read the store: %d pins, %d indexes, %d chunks", pinReadCount, indexReadCount, chunkReadCount)
 	}
 	if counted := len(fixture.limiter.counted()); counted != 2*7+10+3 {
 		t.Fatalf("counted %d malformed requests, want every one", counted)
@@ -425,11 +435,11 @@ func TestComputeModelMalformedAnswers400(t *testing.T) {
 	testComputeModelRefusal(t, w, http.StatusMethodNotAllowed, "POST")
 }
 
-// Each request counts under its route's own limit, from the settings, at the routes' clock's time, before the mirror
+// Each request counts under its route's own limit, from the settings, at the routes' clock's time, before the store
 // is read: past it the route answers 429 with the limiter's Retry-After in whole seconds, rounded up; a count the
 // limiter could not keep answers 503 with the settings' Retry-After; a limit of no requests refuses every one and a
-// window under a millisecond answers 503, neither asking the limiter. Nothing of the mirror is read for any of them.
-func TestComputeModelLimitRefusesBeforeTheMirror(t *testing.T) {
+// window under a millisecond answers 503, neither asking the limiter. Nothing of the store is read for any of them.
+func TestComputeModelLimitRefusesBeforeTheStore(t *testing.T) {
 	settings := DefaultComputeModelRouteSettings()
 	settings.IndexAddressWindow = 2 * time.Minute
 	settings.IndexAddressCount = 7
@@ -437,7 +447,7 @@ func TestComputeModelLimitRefusesBeforeTheMirror(t *testing.T) {
 	settings.ChunkAddressCount = 11
 	fixture := newTestComputeModelFixture(t, settings)
 	file := newTestComputeModelFile(t, testComputeModelData(), 400)
-	fixture.store.put(file, ComputeModelFileStateServed)
+	fixture.store.put(file)
 
 	fixture.serveIndex(http.MethodGet, file.sha256, "", nil)
 	fixture.serveChunk(http.MethodHead, file.sha256, "1", "", nil)
@@ -452,7 +462,7 @@ func TestComputeModelLimitRefusesBeforeTheMirror(t *testing.T) {
 	if !fixture.limiter.nows[0].Equal(fixture.clock.Now()) {
 		t.Fatalf("counted at %s, want the routes' clock's %s", fixture.limiter.nows[0], fixture.clock.Now())
 	}
-	recordReadCount, indexReadCount, chunkReadCount := fixture.store.reads()
+	pinReadCount, indexReadCount, chunkReadCount := fixture.store.reads()
 
 	fixture.limiter.answer = func(request *http.Request, limit *ComputeModelAddressLimit) (*ComputeModelLimitAnswer, error) {
 		return &ComputeModelLimitAnswer{Allowed: false, RetryAfter: 41*time.Second + time.Millisecond}, nil
@@ -479,8 +489,8 @@ func TestComputeModelLimitRefusesBeforeTheMirror(t *testing.T) {
 			t.Fatalf("Retry-After = %q, want the settings' 5", got)
 		}
 	}
-	if after, indexAfter, chunkAfter := fixture.store.reads(); after != recordReadCount || indexAfter != indexReadCount || chunkAfter != chunkReadCount {
-		t.Fatal("a refused request read the mirror")
+	if after, indexAfter, chunkAfter := fixture.store.reads(); after != pinReadCount || indexAfter != indexReadCount || chunkAfter != chunkReadCount {
+		t.Fatal("a refused request read the store")
 	}
 
 	fixture.limiter.answer = nil
@@ -506,7 +516,7 @@ func TestComputeModelLimitRefusesBeforeTheMirror(t *testing.T) {
 func TestComputeModelTokenNotRead(t *testing.T) {
 	fixture := newTestComputeModelFixture(t, nil)
 	file := newTestComputeModelFile(t, testComputeModelData(), 400)
-	fixture.store.put(file, ComputeModelFileStateServed)
+	fixture.store.put(file)
 	unserved := newTestComputeModelFile(t, testComputeModelData()[:10], 4)
 
 	credentials := []map[string]string{
@@ -551,9 +561,9 @@ func TestComputeModelTokenNotRead(t *testing.T) {
 	}
 }
 
-// A served file's state and index are read once and kept: a download's chunk requests read only their chunks until
-// ServedFileCacheTimeout passes on the routes' clock, when the state is read again; past ServedFileCacheCount files
-// the one kept longest is dropped; with no files kept every answer reads the state.
+// A served file's pin and index are read once and kept: a download's chunk requests read only their chunks until
+// ServedFileCacheTimeout passes on the routes' clock, when the pin is read again; past ServedFileCacheCount files
+// the one kept longest is dropped; with no files kept every answer reads the pin.
 func TestComputeModelServedFileKept(t *testing.T) {
 	settings := DefaultComputeModelRouteSettings()
 	settings.ServedFileCacheCount = 2
@@ -565,7 +575,7 @@ func TestComputeModelServedFileKept(t *testing.T) {
 		newTestComputeModelFile(t, testComputeModelData()[:800], 400),
 	}
 	for _, file := range files {
-		fixture.store.put(file, ComputeModelFileStateServed)
+		fixture.store.put(file)
 	}
 
 	for range 5 {
@@ -576,14 +586,14 @@ func TestComputeModelServedFileKept(t *testing.T) {
 		}
 		fixture.serveIndex(http.MethodGet, files[0].sha256, "", nil)
 	}
-	if recordReadCount, indexReadCount, chunkReadCount := fixture.store.reads(); recordReadCount != 1 || indexReadCount != 1 || chunkReadCount != 15 {
-		t.Fatalf("read %d states, %d indexes and %d chunks, want 1, 1 and 15", recordReadCount, indexReadCount, chunkReadCount)
+	if pinReadCount, indexReadCount, chunkReadCount := fixture.store.reads(); pinReadCount != 1 || indexReadCount != 1 || chunkReadCount != 15 {
+		t.Fatalf("read %d pins, %d indexes and %d chunks, want 1, 1 and 15", pinReadCount, indexReadCount, chunkReadCount)
 	}
 
 	fixture.clock.Advance(time.Minute)
 	fixture.serveIndex(http.MethodGet, files[0].sha256, "", nil)
-	if recordReadCount, indexReadCount, _ := fixture.store.reads(); recordReadCount != 2 || indexReadCount != 2 {
-		t.Fatalf("past the timeout: read %d states and %d indexes, want 2 and 2", recordReadCount, indexReadCount)
+	if pinReadCount, indexReadCount, _ := fixture.store.reads(); pinReadCount != 2 || indexReadCount != 2 {
+		t.Fatalf("past the timeout: read %d pins and %d indexes, want 2 and 2", pinReadCount, indexReadCount)
 	}
 
 	// two more files: the third drops the one kept longest, files[0]
@@ -593,36 +603,36 @@ func TestComputeModelServedFileKept(t *testing.T) {
 	fixture.serveIndex(http.MethodGet, files[2].sha256, "", nil)
 	fixture.serveIndex(http.MethodGet, files[1].sha256, "", nil)
 	fixture.serveIndex(http.MethodGet, files[2].sha256, "", nil)
-	if recordReadCount, _, _ := fixture.store.reads(); recordReadCount != 4 {
-		t.Fatalf("read %d states, want 4", recordReadCount)
+	if pinReadCount, _, _ := fixture.store.reads(); pinReadCount != 4 {
+		t.Fatalf("read %d pins, want 4", pinReadCount)
 	}
 	fixture.serveIndex(http.MethodGet, files[0].sha256, "", nil)
-	if recordReadCount, _, _ := fixture.store.reads(); recordReadCount != 5 {
-		t.Fatalf("the dropped file: read %d states, want 5", recordReadCount)
+	if pinReadCount, _, _ := fixture.store.reads(); pinReadCount != 5 {
+		t.Fatalf("the dropped file: read %d pins, want 5", pinReadCount)
 	}
 
 	none := DefaultComputeModelRouteSettings()
 	none.ServedFileCacheCount = 0
 	noneFixture := newTestComputeModelFixture(t, none)
-	noneFixture.store.put(files[0], ComputeModelFileStateServed)
+	noneFixture.store.put(files[0])
 	for range 3 {
 		noneFixture.serveChunk(http.MethodGet, files[0].sha256, "0", "", nil)
 	}
-	if recordReadCount, indexReadCount, _ := noneFixture.store.reads(); recordReadCount != 3 || indexReadCount != 3 {
-		t.Fatalf("keeping none: read %d states and %d indexes, want 3 and 3", recordReadCount, indexReadCount)
+	if pinReadCount, indexReadCount, _ := noneFixture.store.reads(); pinReadCount != 3 || indexReadCount != 3 {
+		t.Fatalf("keeping none: read %d pins and %d indexes, want 3 and 3", pinReadCount, indexReadCount)
 	}
 }
 
-// Mirror objects that disagree are never served: an index other than the one its state pins, a served file without
+// Objects that disagree are never served: an index other than the one the store pins, a served file without
 // its index or with an index that does not read, and a served file missing a chunk answer 500; a chunk taken away
 // with its file answers 404 and drops the kept file; a store that does not answer answers 503 with Retry-After; a
 // stored chunk shorter than its index's entry cuts the answer rather than completing it short.
-func TestComputeModelMirrorDisagreementIsNotServed(t *testing.T) {
+func TestComputeModelDisagreementIsNotServed(t *testing.T) {
 	fixture := newTestComputeModelFixture(t, nil)
 	file := newTestComputeModelFile(t, testComputeModelData(), 400)
 
 	// an index other than the pinned one
-	fixture.store.put(file, ComputeModelFileStateServed)
+	fixture.store.put(file)
 	fixture.store.stateLock.Lock()
 	fixture.store.indexes[file.sha256] = append(slices.Clone(file.index), ' ')
 	fixture.store.stateLock.Unlock()
@@ -639,25 +649,25 @@ func TestComputeModelMirrorDisagreementIsNotServed(t *testing.T) {
 	other := newTestComputeModelFile(t, testComputeModelData()[:500], 400)
 	fixture.store.stateLock.Lock()
 	fixture.store.indexes[file.sha256] = other.index
-	fixture.store.records[file.sha256] = &ComputeModelFileRecord{State: ComputeModelFileStateServed, IndexSha256: other.indexSha256}
+	fixture.store.pins[file.sha256] = other.indexSha256
 	fixture.store.stateLock.Unlock()
 	testComputeModelRefusal(t, fixture.serveIndex(http.MethodGet, file.sha256, "", nil), http.StatusInternalServerError, "another file's index")
 
 	// a served file missing a chunk; then the file taken away
-	fixture.store.put(file, ComputeModelFileStateServed)
+	fixture.store.put(file)
 	fixture.store.stateLock.Lock()
 	fixture.store.chunks[file.sha256] = [][]byte{file.chunks[0], nil, file.chunks[2]}
 	fixture.store.stateLock.Unlock()
 	testComputeModelRefusal(t, fixture.serveChunk(http.MethodGet, file.sha256, "1", "", nil), http.StatusInternalServerError, "a served file missing a chunk")
 	fixture.store.stateLock.Lock()
-	delete(fixture.store.records, file.sha256)
+	delete(fixture.store.pins, file.sha256)
 	delete(fixture.store.chunks, file.sha256)
 	fixture.store.stateLock.Unlock()
 	testComputeModelRefusal(t, fixture.serveChunk(http.MethodGet, file.sha256, "0", "", nil), http.StatusNotFound, "a chunk taken away with its file")
 	testComputeModelRefusal(t, fixture.serveIndex(http.MethodGet, file.sha256, "", nil), http.StatusNotFound, "the index of a file taken away")
 
 	// a store that does not answer
-	fixture.store.put(file, ComputeModelFileStateServed)
+	fixture.store.put(file)
 	fixture.store.stateLock.Lock()
 	fixture.store.failure = errors.New("the store did not answer")
 	fixture.store.stateLock.Unlock()

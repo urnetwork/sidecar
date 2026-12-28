@@ -39,18 +39,15 @@ func (self GkmRate) valid() bool {
 
 // The engine's settings. Every field is read where it is used, from one instance.
 type GkmServiceSettings struct {
-	// Enables the deferred MLS wire only for explicit interop and legacy schedule fixtures.
-	DraftMls bool `json:"-" yaml:"-"`
-
-	// Bucket boundaries for the §19.8 group commit latency SLO.
+	// Bucket boundaries for the §19.8 group commit latency SLO, which a rotation's claim is timed for.
 	CommitSecondsBuckets []float64
 
 	// place/'s resolution: a 404 cached 5 s, the placements a process keeps (§10.6's placement row).
 	Place *sidecar.EvsRepoPlaceSettings
 
 	// §10.6's checks row: repo/ is "cached at most 5 s", the bound a write in flight at a shred relies on, and the
-	// most RepoCacheTtl, FormCacheTtl and GroupInfoCacheTtl may be. The design's value (QD-702): a deployment never
-	// raises it alone, since the shred's argument counts on it.
+	// most RepoCacheTtl and FormCacheTtl may be. The design's value (QD-702): a deployment never raises it alone, since
+	// the shred's argument counts on it.
 	RepoCacheMaxTtl time.Duration
 	// How long after a whole move's cut the source serves the mover nothing (GET /gkm/repos/<id>/migrate): a write
 	// admitted on a cached active state may be sent for RepoCacheMaxTtl after the cut, and lands within the store's
@@ -87,12 +84,9 @@ type GkmServiceSettings struct {
 	// The most repos one request examines to find a group's: a token's 64 repo scopes (§7.8).
 	GroupResolveRepoMaxCount int
 
-	// The most bytes of a request body a route reads: 4 MiB, past a 1,000-leaf group's sealed GroupInfo of about
-	// 2.8 MB with the 207-B credential §10.6's sizes price, and past v0's largest bodies under the identity key's
-	// double signature (owner decision 821): a wrap batch of WrapBatchMaxCount deliveries at DeliveryMaxByteCount,
-	// 2 MiB, and a ladder of LadderMaxCount GenRotates at StatementMaxByteCount, 1 MiB. The dark MLS code's credential
-	// carries the whole double key (QD-1733), which takes its 1,000-leaf GroupInfo and Add-only commit to about 8 MB,
-	// past this: MLS's freeze sizes them (owner decision 610).
+	// The most bytes of a request body a route reads: 4 MiB, past the largest bodies under the identity key's double
+	// signature (owner decision 821): a wrap batch of WrapBatchMaxCount deliveries at DeliveryMaxByteCount, 2 MiB, and a
+	// ladder of LadderMaxCount GenRotates at StatementMaxByteCount, 1 MiB.
 	RequestBodyMaxByteCount int64
 	// The most bytes of one stored object a route reads: 4 MiB, the same bound.
 	ObjectMaxByteCount int64
@@ -125,26 +119,11 @@ type GkmServiceSettings struct {
 
 	// The most per-process rate entries a process keeps; past it, entries that have refilled go first.
 	RateEntryCount int
-	// §10.6's checks row: 60 commits an hour per uploader per group.
-	CommitRate GkmRate
 	// The claim checks' rate row: 60 claims an hour per uploader per group.
 	ClaimRate GkmRate
 	// The wrap checks' bound row: an uploader's STAGED objects in a group, 60 an hour per reader and live Delegation.
 	StagedRate GkmRate
-	// §10.6's KeyPackages row: 10 claims a minute per (claimer, target).
-	KeyPackageClaimRate GkmRate
 
-	// §10.6's KeyPackages row: up to 128 one-time KeyPackages per sidecar, beside its one last-resort.
-	KeyPackageOneTimeMaxCount int
-	// The same row's refill point: a claim that leaves a sidecar fewer than 32 one-time KeyPackages hints
-	// key-packages-low to it.
-	KeyPackageLowCount int
-	// The longest a KeyPackage may stay valid past its upload: 90 days, a KeyPackage's life (§10.6), which gkm-4's
-	// ttl repeats.
-	KeyPackageMaxLifetime time.Duration
-	// The refs whose last-resort flag a process remembers, which never changes for a ref, since the ref hashes the
-	// KeyPackage that carries the flag.
-	KeyPackageKindCacheCount int
 	// §10.6's own row: a ReaderKey at most once per 24 h per sidecar after its first.
 	ReaderKeyUploadInterval time.Duration
 	// The signed ReaderKey's envelope bound on uploads, reads and retention. Non-positive uses the format default.
@@ -156,50 +135,15 @@ type GkmServiceSettings struct {
 	// §10.14's bound on one POST /gkm/delegation-keys (QD-637), as on reader-keys' (QD-066): 256 ids, a format value
 	// the client's batches keep too (gkm_api.go), so a deployment never changes it on one side alone.
 	DelegationKeysMaxCount int
-	// The most Welcomes one GET /gkm/welcomes answers. The client asks again once it has joined or acked them.
-	WelcomesReplyMaxCount int
-	// The most keys one sidecar's welcome/ prefix may hold before a read of it alarms: 65,536, far past what 90 days
-	// of Adds leave one device.
-	WelcomePointerListMaxCount int
-
-	// The most epoch objects one GET .../epochs answers, and the most of their bytes: the answer stops at the first
-	// bound it meets, and the client asks again after its last epoch until none comes (QD-526 row 7). One epoch
-	// always goes, whatever its size, so a page never comes back empty while epochs remain.
-	EpochsReplyMaxCount     int
-	EpochsReplyMaxByteCount int64
-	// The most bytes of a sealed GroupInfo inside an epoch object: §10.6 puts one there only at 16 leaves or fewer,
-	// so a larger one is refused, and above 16 leaves it goes to POST group-info. 160 KiB: each leaf's credential
-	// carries the identity key whole and its double signature (QD-1733; owner decision 821), 5,261 B past the 207-B
-	// Ed25519 credential under which §10.6 prices a 16-leaf GroupInfo under 50 KB, so 10 leaves measure 79,924 B and
-	// 16, every member's path filled, 123,422 B (§22.8's groups harness; TestGkmBoundsHoldSection106sObjects).
-	EpochGroupInfoMaxByteCount int64
-	// How long a group-info read stays cached for an epoch PUT's pointer check: §10.6's store operations price it as
-	// a "5 s cache". At most RepoCacheMaxTtl; non-positive caches nothing.
-	GroupInfoCacheTtl time.Duration
-	// The groups whose group-info read one process caches. Non-positive caches none.
-	GroupInfoCacheCount int
-	// How far an epoch carrying a sealed GroupInfo may run past the pointer before gkm rewrites the pointer to it, so
-	// a crash between an epoch and its pointer heals at the next commit and a resyncing device probes about this many
-	// epochs past the pointer (§10.6's group-info row: 16).
-	GroupInfoPointerLagCount uint64
-	// How often, per group and process, a read that wants a newer GroupInfo than gkm holds hints wrap-pending to the
-	// repo's writers (§10.6's GroupInfo row: every 60 s).
-	GroupInfoWantHintInterval time.Duration
-	// The groups whose newest epoch one process remembers, so a claim's commit hint lists only epoch keys past it.
-	NewestEpochCacheCount int
-	// The most recipients one Welcome names: a 1,000-leaf group's first Add (§10.6's sizes).
-	WelcomeRecipientMaxCount int
-	// An ack is written at most once per this per leaf and group (§10.6: at most daily); an ack inside it answers 200
-	// and writes nothing.
-	AckInterval time.Duration
-	// How long {gka_<group_id>} lives past its last write (§2.8's gkm-10: 31 d).
-	AckTtl time.Duration
 
 	// The most GenRotates one GET .../gen answers; the client asks again after its last (QD-526 row 7).
 	GenerationsReplyMaxCount int
 	// The most generation keys one listing of a group's gen/ reads before it alarms: 65,536, far past what years of
 	// monthly and REMOVE rotations leave.
 	GenerationListMaxCount int
+	// The most generations one GET .../holder looks through for another device with the repo's keys. A repo of more
+	// answers that it can't be told.
+	HolderGenerationMaxCount int
 	// §10.8's ladder route takes at most this many Signed GenRotates a call (QD-074 rule 4): 64, a format value whose
 	// default is the client's (sidecar.GkmSettings.LadderBatchCount), so the two sides keep one.
 	LadderMaxCount int
@@ -285,40 +229,20 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 		HintWorkerCount: 8,
 		HintTimeout:     5 * time.Second,
 
-		RateEntryCount:      1000 * 1000,
-		CommitRate:          GkmRate{Count: 60, Interval: 1 * time.Hour},
-		ClaimRate:           GkmRate{Count: 60, Interval: 1 * time.Hour},
-		StagedRate:          GkmRate{Count: 60, Interval: 1 * time.Hour},
-		KeyPackageClaimRate: GkmRate{Count: 10, Interval: 1 * time.Minute},
+		RateEntryCount: 1000 * 1000,
+		ClaimRate:      GkmRate{Count: 60, Interval: 1 * time.Hour},
+		StagedRate:     GkmRate{Count: 60, Interval: 1 * time.Hour},
 
-		KeyPackageOneTimeMaxCount:   128,
-		KeyPackageLowCount:          32,
-		KeyPackageMaxLifetime:       90 * 24 * time.Hour,
-		KeyPackageKindCacheCount:    256 * 1024,
 		ReaderKeyUploadInterval:     24 * time.Hour,
 		ReaderKeySignedMaxByteCount: int64(sidecar.DefaultGkmSettings().ReaderKeySignedMaxByteCount),
 		ReaderKeysReadConcurrency:   16,
-		WelcomesReplyMaxCount:       1024,
-
-		WelcomePointerListMaxCount: 64 * 1024,
 
 		DelegationKeysReadConcurrency: 16,
 		DelegationKeysMaxCount:        256,
 
-		EpochsReplyMaxCount:        256,
-		EpochsReplyMaxByteCount:    8 * 1024 * 1024,
-		EpochGroupInfoMaxByteCount: 160 * 1024,
-		GroupInfoCacheTtl:          5 * time.Second,
-		GroupInfoCacheCount:        100 * 1000,
-		GroupInfoPointerLagCount:   16,
-		GroupInfoWantHintInterval:  60 * time.Second,
-		NewestEpochCacheCount:      100 * 1000,
-		WelcomeRecipientMaxCount:   1024,
-		AckInterval:                24 * time.Hour,
-		AckTtl:                     31 * 24 * time.Hour,
-
 		GenerationsReplyMaxCount:   1024,
 		GenerationListMaxCount:     64 * 1024,
+		HolderGenerationMaxCount:   256,
 		LadderMaxCount:             sidecar.DefaultGkmSettings().LadderBatchCount,
 		ReformCloseWriteCount:      4,
 		ReformClosingStallAge:      10 * time.Minute,
@@ -365,17 +289,14 @@ func (self *GkmServiceSettings) Validate() error {
 	if self.RepoCacheMaxTtl <= 0 {
 		return fmt.Errorf("%w: RepoCacheMaxTtl must be positive", ErrGkmSettings)
 	}
-	if self.RepoCacheMaxTtl < self.RepoCacheTtl || self.RepoCacheMaxTtl < self.FormCacheTtl || self.RepoCacheMaxTtl < self.GroupInfoCacheTtl {
-		return fmt.Errorf("%w: repo/, GroupForms or group-info cached past §10.6's %s", ErrGkmSettings, self.RepoCacheMaxTtl)
+	if self.RepoCacheMaxTtl < self.RepoCacheTtl || self.RepoCacheMaxTtl < self.FormCacheTtl {
+		return fmt.Errorf("%w: repo/ or GroupForms cached past §10.6's %s", ErrGkmSettings, self.RepoCacheMaxTtl)
 	}
 	if self.MigrateSourceSettleTimeout < self.RepoCacheMaxTtl {
 		return fmt.Errorf("%w: a move's source serves its keys %s after the cut, inside repo/'s cache of %s", ErrGkmSettings, self.MigrateSourceSettleTimeout, self.RepoCacheMaxTtl)
 	}
 	if self.RepoCacheTtl < self.RepoKeyingCacheTtl {
 		return fmt.Errorf("%w: a keying repo/ cached past RepoCacheTtl", ErrGkmSettings)
-	}
-	if self.GroupInfoPointerLagCount == 0 {
-		return fmt.Errorf("%w: GroupInfoPointerLagCount must be positive", ErrGkmSettings)
 	}
 	for _, count := range []struct {
 		name  string
@@ -394,23 +315,13 @@ func (self *GkmServiceSettings) Validate() error {
 		{name: "HintWorkerCount", value: int64(self.HintWorkerCount)},
 		{name: "HintTimeout", value: int64(self.HintTimeout)},
 		{name: "RateEntryCount", value: int64(self.RateEntryCount)},
-		{name: "KeyPackageOneTimeMaxCount", value: int64(self.KeyPackageOneTimeMaxCount)},
-		{name: "KeyPackageLowCount", value: int64(self.KeyPackageLowCount)},
-		{name: "KeyPackageMaxLifetime", value: int64(self.KeyPackageMaxLifetime)},
 		{name: "ReaderKeyUploadInterval", value: int64(self.ReaderKeyUploadInterval)},
 		{name: "ReaderKeysReadConcurrency", value: int64(self.ReaderKeysReadConcurrency)},
 		{name: "DelegationKeysReadConcurrency", value: int64(self.DelegationKeysReadConcurrency)},
 		{name: "DelegationKeysMaxCount", value: int64(self.DelegationKeysMaxCount)},
-		{name: "WelcomesReplyMaxCount", value: int64(self.WelcomesReplyMaxCount)},
-		{name: "WelcomePointerListMaxCount", value: int64(self.WelcomePointerListMaxCount)},
-		{name: "EpochsReplyMaxCount", value: int64(self.EpochsReplyMaxCount)},
-		{name: "EpochsReplyMaxByteCount", value: self.EpochsReplyMaxByteCount},
-		{name: "EpochGroupInfoMaxByteCount", value: self.EpochGroupInfoMaxByteCount},
-		{name: "WelcomeRecipientMaxCount", value: int64(self.WelcomeRecipientMaxCount)},
-		{name: "AckInterval", value: int64(self.AckInterval)},
-		{name: "AckTtl", value: int64(self.AckTtl)},
 		{name: "GenerationsReplyMaxCount", value: int64(self.GenerationsReplyMaxCount)},
 		{name: "GenerationListMaxCount", value: int64(self.GenerationListMaxCount)},
+		{name: "HolderGenerationMaxCount", value: int64(self.HolderGenerationMaxCount)},
 		{name: "LadderMaxCount", value: int64(self.LadderMaxCount)},
 		{name: "ReformCloseWriteCount", value: int64(self.ReformCloseWriteCount)},
 		{name: "ReformClosingStallAge", value: int64(self.ReformClosingStallAge)},
@@ -427,10 +338,7 @@ func (self *GkmServiceSettings) Validate() error {
 			return fmt.Errorf("%w: %s must be positive", ErrGkmSettings, count.name)
 		}
 	}
-	if self.KeyPackageOneTimeMaxCount < self.KeyPackageLowCount {
-		return fmt.Errorf("%w: a refill point past the KeyPackage count", ErrGkmSettings)
-	}
-	for _, rate := range []GkmRate{self.CommitRate, self.ClaimRate, self.StagedRate, self.KeyPackageClaimRate} {
+	for _, rate := range []GkmRate{self.ClaimRate, self.StagedRate} {
 		if !rate.valid() {
 			return fmt.Errorf("%w: a rate's count and interval must be positive", ErrGkmSettings)
 		}

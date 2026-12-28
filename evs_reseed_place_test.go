@@ -1,8 +1,8 @@
 // A repo's groups step before its re-seed (evs_reseed.go's ReseedPlace; §19.10's groups row; QD-1062, QD-1064,
 // QD-1076, QD-1077): for a live repo, the place, the re-form's form and ladder, the activation, and only then the
-// re-form's rotation and Adds, which gkm takes for an active repo/ alone; for a restored repo, a restore between the
-// place and the re-form, whose 409 REPO_KEYING is the one refused call the honest order costs, or which takes a repo/
-// the place created deleted to active, waiting out a projection that trails this device's state; for a repo this
+// re-form's rotation, which gkm takes for an active repo/ alone; for a restored repo, a restore between the place and
+// the re-form, whose 409 REPO_KEYING is the one refused call the honest order costs, or which takes a repo/ the place
+// created deleted to active, waiting out a projection that trails this device's state; for a repo this
 // device's verified state shows deleted, the place, the re-form of its form and ladder alone and an activate whose 409
 // REPO_DELETED is the one refused call the honest order costs, or, where the place created repo/ keying, an activate
 // that answers 200 and a DELETE of no statement of its own that takes repo/ to deleted, waiting out a projection that
@@ -40,8 +40,8 @@ type evsReseedPlaceTest struct {
 	config *evsTestConfig
 
 	stateLock sync.Mutex
-	// each request evs got, its method and path with any query, and each re-form, "reform reseed" for the form, epoch
-	// 0 and the ladder alone and "reform" for the whole re-form or its resume, in order
+	// each request evs got, its method and path with any query, and each re-form, "reform reseed" for the form
+	// and the ladder alone and "reform" for the whole re-form or its resume, in order
 	routes  []string
 	reforms []*GkmReformArgs
 	// each refusal evs answered: the request and its code
@@ -148,8 +148,8 @@ func (self *evsReseedPlaceTest) ServeHTTP(writer http.ResponseWriter, request *h
 }
 
 // The re-form the step is given, recorded in the order of evs's requests, as gkm takes it (§10.6's checks row): the
-// form, epoch 0 and the ladder land, which activate then finds, and a call without Reseed goes on to the rotation's
-// generation claim and the Adds' commits, which gkm refuses while repo/ reads anything but active, as
+// form and the ladder land, which activate then finds, and a call without Reseed goes on to the rotation's
+// generation claim, which gkm refuses while repo/ reads anything but active, as
 // GkmGroupClient's claim answers gkm's 403. It answers a group id, or the error set.
 func (self *evsReseedPlaceTest) reformGroup(ctx context.Context, args *GkmReformArgs) (Id, error) {
 	self.stateLock.Lock()
@@ -239,8 +239,8 @@ func evsReseedPlaceTestRestoredDeletion() *protocol.AclRepoDeletionRow {
 }
 
 // A repo never deleted, which evs places keying (owner decision 618; QD-1076): the re-form's first call takes its
-// form, epoch 0 and ladder alone, activate finds them and takes repo/ to active, and only then does the re-form's
-// second call resume with the rotation and the Adds, which gkm takes for an active repo/ alone. Nothing is refused,
+// form and ladder alone, activate finds them and takes repo/ to active, and only then does the re-form's
+// second call resume with the rotation, which gkm takes for an active repo/ alone. Nothing is refused,
 // waited for or filed.
 func TestEvsReseedPlaceReFormsALiveRepoAroundItsActivate(t *testing.T) {
 	test := newEvsReseedPlaceTest(t, nil)

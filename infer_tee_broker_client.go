@@ -17,6 +17,9 @@
 //	         next call. A refusal before the stream opens is the broker's JSON refusal (*ComputeServiceError); once
 //	         the stream opens (200, text/event-stream) it is read frame by frame:
 //	           - the broker's keep-alive comment, dropped;
+//	           - in place of an answer, one ur_refused event, whose data is a status of 400 to 599: the provider
+//	             refused the call, or it never went out, so nothing ran and nothing is charged. Invoke reads on to
+//	             the stream's first event for it, so the path has the status before it opens an answer;
 //	           - a buffered call's (stream false) one e2e_buffered event, whose unpadded base64url data is the
 //	             provider's sealed answer whole (QD-1832): the answer's body;
 //	           - a streamed call's provider frames, byte for byte: the answer's body;
@@ -28,16 +31,18 @@
 // The route: the broker relays only to the invoke route the signed policy pins (computeservice's broker_tee_prepare.go
 // admits nothing else), and its stream names no route, so the relayed answer reports the request's own method and
 // route. What holds the answer to that route on the device is the envelope, which opens only what the verified instance
-// sealed (D-TEEP-4). The provider's headers do not reach the device. Its status does only where it is not a 200, since
-// the broker opens its own 200 before the provider answers: Invoke reads as far as the stream's first event to know it,
-// so the path sees a 429 and moves the call. Any other failure once the stream opened, the broker's own refusal among
-// them (QD-1831's refusal event is not built), reaches the path as an answer with no body, which fails closed there
-// (tee_unverified).
+// sealed (D-TEEP-4). The provider's headers do not reach the device. A refusal does, since the broker opens its own 200
+// before the provider answers: Invoke reads as far as the stream's first event to know it, so the path sees the status
+// and moves the call where it says at capacity (429, 503 or 529) or gone (404). It comes as ur_refused where the broker
+// says that nothing ran, and as ur_provider_status where only the provider's status is known, which proves nothing of
+// what ran. Any other failure once the stream opened reaches the path as an answer with no body, which fails closed
+// there (tee_unverified) and never moves the call, since it may have run.
 //
 // Bounds: a frame past InferTeeSettings.RelayFrameMaxByteCount, an answer past RelayAnswerMaxByteCount, a broken frame, a
-// second e2e_buffered, a provider frame in a buffered call or an e2e_buffered in a streamed one, or anything after
-// ur_usage but the broker's keep-alive fails the body's read, which the path refuses tee_unverified (the answer stopped
-// opening). A ur_usage whose request id, catalog version, charge id or amount does not read as the call's is no charge:
+// second e2e_buffered, a provider frame in a buffered call or an e2e_buffered in a streamed one, a ur_refused after any
+// of the answer or whose status does not read, or anything after ur_usage but the broker's keep-alive fails the body's read, which the path refuses tee_unverified (the answer stopped
+// opening). So does a broker that gives no sign of life for RelayIdleTimeout, its keep-alive included: the connection is
+// dead then, and the call may have run. A ur_usage whose request id, catalog version, charge id or amount does not read as the call's is no charge:
 // the path then logs the charge as unchecked.
 //
 // Safe for concurrent use: the client holds only what it was built over; each call's stream is its own.
@@ -57,6 +62,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -76,6 +82,8 @@ const (
 	inferTeeEventStreamContentType = "text/event-stream"
 	// The broker's charge, which ends the stream.
 	inferTeeUsageEvent = "ur_usage"
+	// The status of a call that nothing ran for, in place of its answer.
+	inferTeeRefusedEvent = "ur_refused"
 	// A buffered call's one answer.
 	inferTeeBufferedEvent = "e2e_buffered"
 	// The provider's status where it refused the call, its only event.
@@ -88,6 +96,9 @@ var inferTeeKeepAlive = []byte(":\n\n")
 // The broker's stream did not read as its wire: a frame too long or broken, an event out of place, or an answer past its
 // bound. The answer's read fails with it.
 var errInferTeeRelayStream = errors.New("the broker's TEE stream broke its framing")
+
+// The broker gave no sign of life for RelayIdleTimeout, its keep-alive included. The call may have run.
+var errInferTeeRelaySilent = errors.New("the broker's connection went silent")
 
 // The remote catalog's versions as a TEE call asks under them: inferRemoteCatalog's.
 type inferTeeCatalogVersions interface {
@@ -240,15 +251,24 @@ func (self *inferComputeTeeBroker) Invoke(ctx context.Context, request *inferTee
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrComputeServiceRequest, err)
 	}
-	response, err := client.postStream(ctx, inferTeeInvokePath,
+	watch := newProviderKeyWatch(ctx, self.clock)
+	response, err := client.postStream(watch.ctx, inferTeeInvokePath,
 		http.Header{inferTeeInvokeHeaderName: []string{base64.RawURLEncoding.EncodeToString(header)}},
-		&protocol.InferInvokeRequest{Envelope: request.Envelope})
+		&protocol.InferInvokeRequest{Envelope: request.Envelope}, func() { watch.within(self.teeSettings.RelayIdleTimeout) })
 	if err != nil {
+		if watch.tookTooLong(ctx) {
+			// not wrapped: the call's own context has not ended
+			err = fmt.Errorf("%w: %v", errInferTeeRelaySilent, err)
+		}
+		watch.stop()
 		return nil, err
 	}
+	// from here the time runs only while a read waits, so an app that is slow to take the answer doesn't end it
+	watch.within(0)
+	watched := &inferTeeWatchedBody{ctx: ctx, body: response.Body, watch: watch, timeout: self.teeSettings.RelayIdleTimeout}
 	body := &inferTeeRelayBody{
-		input:          bufio.NewReader(response.Body),
-		closer:         response.Body,
+		input:          bufio.NewReader(watched),
+		closer:         watched,
 		buffered:       !request.Stream,
 		requestId:      request.RequestId,
 		catalogVersion: request.CatalogVersion,
@@ -256,10 +276,12 @@ func (self *inferComputeTeeBroker) Invoke(ctx context.Context, request *inferTee
 		remaining:      self.teeSettings.RelayAnswerMaxByteCount,
 		log:            self.log,
 	}
+	statusCode := body.begin()
 	return &inferTeeRelayedAnswer{
 		Method:     request.Method,
 		Route:      request.Route,
-		StatusCode: body.begin(),
+		StatusCode: statusCode,
+		Refused:    body.refused,
 		// the provider's own headers do not cross the broker's stream
 		Header: http.Header{},
 		Body:   body,
@@ -271,8 +293,9 @@ func (self *inferComputeTeeBroker) Invoke(ctx context.Context, request *inferTee
 // with no retry and no renewal of the token within the call, since what it carries may be spent at its first send; a
 // 401 drops the token for the next call. The stream's response, its body open for the caller to read and close, where
 // the broker answered 200 with an event stream; the broker's refusal as a *ComputeServiceError otherwise. No request
-// timeout applies: the caller's context bounds the stream (InferSettings.ComputeServiceRequestTimeout).
-func (self *ComputeServiceClient) postStream(ctx context.Context, path string, header http.Header, request proto.Message) (*http.Response, error) {
+// timeout applies: the caller's context bounds the stream (InferSettings.ComputeServiceRequestTimeout), and alive is
+// called as the request sets out and as each piece of it leaves, for a caller that ends one nothing moves.
+func (self *ComputeServiceClient) postStream(ctx context.Context, path string, header http.Header, request proto.Message, alive func()) (*http.Response, error) {
 	route := http.MethodPost + " " + path
 	if self.base == nil {
 		return nil, ErrComputeServiceUnconfigured
@@ -297,10 +320,16 @@ func (self *ComputeServiceClient) postStream(ctx context.Context, path string, h
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errComputeServiceCredentials, err)
 	}
-	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(body))
+	alive()
+	sending := func() io.ReadCloser {
+		return io.NopCloser(&inferTeeSendingBody{body: bytes.NewReader(body), alive: alive})
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), sending())
 	if err != nil {
 		return nil, err
 	}
+	httpRequest.ContentLength = int64(len(body))
+	httpRequest.GetBody = func() (io.ReadCloser, error) { return sending(), nil }
 	for name, values := range header {
 		for _, value := range values {
 			httpRequest.Header.Add(name, value)
@@ -340,6 +369,44 @@ func (self *ComputeServiceClient) postStream(ctx context.Context, path string, h
 	return nil, self.refusal(route, response.StatusCode, response.Header, answerBody)
 }
 
+// A request's body that calls alive at each read, which the transport makes as the bytes before it leave.
+type inferTeeSendingBody struct {
+	body  io.Reader
+	alive func()
+}
+
+// See io.Reader.
+func (self *inferTeeSendingBody) Read(out []byte) (int, error) {
+	self.alive()
+	return self.body.Read(out)
+}
+
+// The broker's stream under the call's watch: each read may wait timeout for a byte, the keep-alive's too. ctx is the
+// call's own.
+type inferTeeWatchedBody struct {
+	ctx     context.Context
+	body    io.ReadCloser
+	watch   *providerKeyWatch
+	timeout time.Duration
+}
+
+// See io.Reader.
+func (self *inferTeeWatchedBody) Read(out []byte) (int, error) {
+	self.watch.within(self.timeout)
+	count, err := self.body.Read(out)
+	self.watch.within(0)
+	if err != nil && !errors.Is(err, io.EOF) && self.watch.tookTooLong(self.ctx) {
+		err = errInferTeeRelaySilent
+	}
+	return count, err
+}
+
+// See io.Closer.
+func (self *inferTeeWatchedBody) Close() error {
+	defer self.watch.stop()
+	return self.body.Close()
+}
+
 // The relayed answer's body: the broker's stream read as the file header says, the answer's bytes alone. Close unblocks
 // a Read. Read is for one reader; charge is safe beside it.
 type inferTeeRelayBody struct {
@@ -357,16 +424,19 @@ type inferTeeRelayBody struct {
 	tookBuffered bool
 	ended        bool
 	err          error
-	// whether an event has been taken, and the provider's status where the first was its refusal
+	// whether an event has been taken, and the status where the first was a refusal
 	begun  bool
 	status int
+	// whether that refusal was the broker's, a ur_refused: nothing ran
+	refused bool
 
 	stateLock sync.Mutex
 	charged   *inferTeeCharge
 }
 
-// Reads as far as the stream's first event, and answers the status the provider refused the call with, or 200 for a
-// stream that starts any other way, whose bytes or error the reads after it give. Before the first Read.
+// Reads as far as the stream's first event, past any keep-alive, and answers the status the provider or the broker
+// refused the call with, or 200 for a stream that starts any other way, whose bytes or error the reads after it give.
+// Before the first Read.
 func (self *inferTeeRelayBody) begin() int {
 	for !self.begun && self.err == nil {
 		self.err = self.next()
@@ -429,6 +499,14 @@ func (self *inferTeeRelayBody) next() error {
 		return nil
 	case event == inferTeeStatusEvent:
 		return fmt.Errorf("%w: a provider's status after an answer", errInferTeeRelayStream)
+	case event == inferTeeRefusedEvent:
+		status, ok := inferTeeRefusedStatus(frame)
+		if !first || !ok {
+			return fmt.Errorf("%w: a refusal out of place", errInferTeeRelayStream)
+		}
+		self.status, self.refused = status, true
+		self.ended = true
+		return nil
 	case event == inferTeeUsageEvent:
 		self.ended = true
 		self.takeCharge(frame)
@@ -502,6 +580,16 @@ func (self *inferTeeRelayBody) readFrame() ([]byte, string, error) {
 		}
 		lineStart = len(frame)
 	}
+}
+
+// The status a ur_refused frame names, a decimal of 400 to 599: false for any other.
+func inferTeeRefusedStatus(frame []byte) (int, bool) {
+	data, ok := inferTeeEventData(frame)
+	if !ok || len(data) != 3 {
+		return 0, false
+	}
+	status, err := strconv.Atoi(string(data))
+	return status, err == nil && 400 <= status && status <= 599
 }
 
 // A frame's one data line's value, after its event line: false for a frame of other lines.

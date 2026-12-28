@@ -1,10 +1,11 @@
 // The terminal pins a device from the signed roster (QD-1415). No
 // session bytes, history or SSH keys accompany these commands.
-package main
+package cli
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -29,21 +30,64 @@ func urHarnessDeviceSelector(opts docopt.Opts) (string, error) {
 	return device, nil
 }
 
-// Only the two operations following tty consent take the confirmed path.
+// Why ur opened no link to a device, by the unlock's reason, where urUnlockReasonWords speaks of a login.
+var urHarnessLinkWords = map[sidecar.PersonUnlockReason]string{
+	sidecar.PersonUnlockUnsupported: "ur can't ask for this computer's unlock here, and opens no other device without it",
+	sidecar.PersonUnlockChanged:     "the device changed while you were asked: try again",
+	sidecar.PersonUnlockOtherAsked:  "another program asked for your unlock at the same moment, so ur took neither",
+	sidecar.PersonUnlockNeverAsks:   "this computer is set to allow it without asking you, so ur opens no other device",
+	sidecar.PersonUnlockKeysLost:    "a network has lost its keys on this computer, and ur opens no other device until it is opened again or started new",
+}
+
+// The words for a reason, "" for a later ur's.
+func urHarnessLinkReason(reason string) string {
+	unlock, ok := strings.CutPrefix(reason, sidecar.HarnessLinkUnlockPrefix)
+	if !ok {
+		return urHarnessDeniedWords[reason]
+	}
+	if words := urHarnessLinkWords[sidecar.PersonUnlockReason(unlock)]; words != "" {
+		return words
+	}
+	return urUnlockReasonWords[sidecar.PersonUnlockReason(unlock)]
+}
+
+// Lets the system ask for the person's password on this terminal while a call waits, where nothing else could.
+var urHarnessUnlockOnTerminal = urUnlockOnTerminal
+
+// err, with words for a link, or a listing of the person's devices, that ur daemon refused.
+func urHarnessLinkError(err error) error {
+	refused := (*sidecar.DaemonRpcError)(nil)
+	if !errors.As(err, &refused) {
+		return err
+	}
+	refusal, ok := sidecar.HarnessLinkRefusalIn(refused.Message)
+	if !ok {
+		return err
+	}
+	if words := urHarnessLinkReason(refusal.Reason); words != "" {
+		return fmt.Errorf("%s: %w", words, sidecar.ErrHarnessRpcRefused)
+	}
+	return fmt.Errorf("this computer was not unlocked: %w", refusal)
+}
+
+// Only the two operations following tty consent take the confirmed path. Their call has no bound of its own: ur daemon
+// may be asking the person for this computer's unlock meanwhile, and Ctrl-C takes that back.
 func (self *urCli) deviceHarnessCall(ctx context.Context, client urHarnessDeviceClient, network, operation string, request *sidecar.HarnessDeviceRequest, out any) error {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
 	params := &sidecar.HarnessRemoteParams{Network: network, Operation: operation, Body: body}
-	method := sidecar.HarnessDaemonMethodDeviceRead
 	confirmed := operation == sidecar.HarnessDeviceContinue || operation == sidecar.HarnessDeviceManage
 	if confirmed {
-		method = sidecar.HarnessDaemonMethodRemote
+		if daemon, ok := client.(interface{ DaemonPid() int }); ok {
+			defer urHarnessUnlockOnTerminal(ctx, daemon.DaemonPid())()
+		}
+		return urHarnessLinkError(client.Call(ctx, sidecar.HarnessDaemonMethodRemote, params, true, out))
 	}
 	call, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
 	defer cancel()
-	return client.Call(call, method, params, confirmed, out)
+	return urHarnessLinkError(client.Call(call, sidecar.HarnessDaemonMethodDeviceRead, params, false, out))
 }
 
 // The display must identify the requested name or exact id.
@@ -62,7 +106,7 @@ func (self *urCli) manageHarnessDevice(ctx context.Context, client urHarnessDevi
 	if !urHarnessSelectedDevice(*target, device) {
 		return "", nil, sidecar.ErrHarnessRpcRefused
 	}
-	fmt.Fprintf(tty, "Attach to an existing agent on device %q (%s), network %q (%s)? [y/N] ", target.Name, target.Device, network, target.Network)
+	fmt.Fprintf(tty, "Attach to an existing session on device %q (%s), network %q (%s)? [y/N] ", target.Name, target.Device, network, target.Network)
 	answer, err := tty.readLine()
 	if err != nil {
 		return "", nil, err
@@ -138,6 +182,6 @@ func (self *urCli) confirmDeviceContinuation(ctx context.Context, client urHarne
 		result.AgentId == (sidecar.Id{}) || result.Name == "" {
 		return sidecar.ErrSessionContinueRefused
 	}
-	self.printf("agent %q (%s) runs %s on device %s, continuing run %s\n", result.Name, result.AgentId, result.NewRunId, target.Device, plan.RunId)
+	self.printf("session %q (%s) runs %s on device %s, continuing run %s\n", result.Name, result.AgentId, result.NewRunId, target.Device, plan.RunId)
 	return nil
 }

@@ -192,12 +192,10 @@ func NewDirEvsWorld(net *Net, settings *DirEvsWorldSettings) *DirEvsWorld {
 	worldSettings := DefaultEvsWorldSettings()
 	worldSettings.Kind = protocol.RepoKind_REPO_KIND_DIRECTORY
 	worldSettings.Instances = []string{"evs1"}
-	worldSettings.Format2 = DefaultEvsWorldFormat2Settings()
-	worldSettings.InstanceFormats = map[string]uint32{"evs1": sidecar.EvsRepoFormat2}
 	worldSettings.Devices = []*EvsWorldDeviceSettings{}
 	for _, device := range settings.Devices {
 		worldSettings.Devices = append(worldSettings.Devices, &EvsWorldDeviceSettings{
-			Name: device.Name, Instances: []string{"evs1"}, Writer: true, Admin: device.Admin, Format2: true,
+			Name: device.Name, Instances: []string{"evs1"}, Writer: true, Admin: device.Admin,
 		})
 		self.names = append(self.names, device.Name)
 	}
@@ -433,7 +431,6 @@ func (self *DirEvsWorld) open(net *Net, device *DirEvsDevice) error {
 	if err != nil {
 		return err
 	}
-	client.BindFormat2Gate(evsDevice.Client.Format2Admitted)
 	client.BindEraser(record.Eraser().Erase)
 	device.Record, device.Client, device.Cards, device.Streams = record, client, cards, streams
 	device.runner = nil
@@ -446,6 +443,22 @@ func (self *DirEvsWorld) Reopen(device string) func(ctx context.Context, net *Ne
 	return func(ctx context.Context, net *Net) error {
 		return self.open(net, self.devices[device])
 	}
+}
+
+// Removes device, a directory admin, as compromised from now: it holds no right in any of the world's states.
+func (self *DirEvsWorld) RemoveCompromised(device string) {
+	removed := self.devices[device]
+	removed.settings.Admin = false
+	without := func(ids []sidecar.Id) []sidecar.Id {
+		return slices.DeleteFunc(slices.Clone(ids), func(id sidecar.Id) bool { return id == removed.SidecarId })
+	}
+	repo := self.recordFixture.Repos[self.DirectoryId]
+	repo.Readers, repo.Writers, repo.Admins = without(repo.Readers), without(repo.Writers), without(repo.Admins)
+	directory := self.directoryFixture.Repos[self.DirectoryId]
+	directory.Admins = slices.DeleteFunc(slices.Clone(directory.Admins), func(admin sidecartest.FakeDirectoryRepoAdmin) bool { return admin.SidecarId == removed.SidecarId })
+	self.recordAuth.Append(self.recordFixture)
+	self.directoryAuth.Append(self.directoryFixture)
+	self.World.RemoveCompromised(device)
 }
 
 // The evs alarms device's client raised, as the evs world keeps them.
@@ -653,10 +666,12 @@ func (self *DirEvsWorld) Note(ctx context.Context, net *Net, device string, path
 	}
 	noted := &DirEvsNoted{Keys: map[string][]*sidecar.EvsErasedKey{}, Etags: map[sidecar.Id]string{}}
 	for _, path := range paths {
-		keys, err := erasure.CardKeys(ctx, self.DirectoryId, []string{path})
+		// one portion's worth at most in these worlds, so nothing is destroyed for the id
+		left, err := erasure.CardKeys(ctx, self.DirectoryId, sidecar.NewId(), nil, []string{path})
 		if err != nil {
 			return nil, fmt.Errorf("the keys of a cards ref path: %w", err)
 		}
+		keys := left.Keys
 		if len(keys) == 0 {
 			return nil, errors.New("a cards ref path whose versions name no slot key")
 		}

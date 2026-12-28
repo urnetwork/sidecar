@@ -24,15 +24,35 @@ type fileHistory struct {
 	partial bool
 }
 
+// The person's own record as one read of it stands: what this device holds, under the retention and the erasures that
+// hold now.
+type fileRecordView struct {
+	logId    Id
+	revision uint64
+	reader   *RecordReader
+	visible  func(kind RecordKind, copy *RecordEntryCopy) bool
+	body     func(kind RecordKind, body []byte) ([]byte, error)
+	// Whether nothing of it has changed since.
+	valid func() bool
+	// The text of some session is not here.
+	partial bool
+}
+
 // What a find says where this device has no session history, and where it has only a part.
 const (
 	fileHistoryUnavailable = "Session history unavailable"
 	fileHistoryPartial     = "Some session history not searched"
 )
 
+// The record as it is held this moment, nil while a sync of it is under way. It waits for nothing and fetches nothing.
+func (self *Sidecar) fileRecordView(ctx context.Context) *fileRecordView {
+	return self.fileRecordRead(ctx, nil)
+}
+
 // Respect retention per contributing copy, using the same signed time
-// and searchable lifetime as an ordinary record search.
-func (self *Sidecar) fileHistory(ctx context.Context, settings *FileFindSettings) *fileHistory {
+// and searchable lifetime as an ordinary record search. With find's settings
+// it waits for a sync under way and fetches the text of the newest sessions.
+func (self *Sidecar) fileRecordRead(ctx context.Context, find *FileFindSettings) *fileRecordView {
 	record, err := self.Record()
 	if err != nil {
 		return nil
@@ -54,30 +74,43 @@ func (self *Sidecar) fileHistory(ctx context.Context, settings *FileFindSettings
 	reader := record.Reader()
 	var revision uint64
 	var log *recordReadLog
-	// Each push of a working device has its record read again, and until that sync ends the log is one read halfway.
-	limit, cancel := context.WithTimeout(ctx, settings.HistoryTimeout)
-	defer cancel()
-	view := func() bool {
+	take := func(current *recordReadLog) {
 		log = nil
-		err := reader.viewSynced(limit, vault.logId, nil, func(current *recordReadLog) {
-			if current != nil && current.complete {
-				log, revision = current, current.searchRevision
-			}
-		})
-		return err == nil && log != nil
+		if current != nil && current.complete {
+			log, revision = current, current.searchRevision
+		}
 	}
-	if !view() {
+	partial := false
+	if find == nil {
+		func() {
+			reader.stateLock.Lock()
+			defer reader.stateLock.Unlock()
+			take(reader.logs[vault.logId])
+		}()
+	} else {
+		// Each push of a working device has its record read again, and until that sync ends the log is one read halfway.
+		limit, cancel := context.WithTimeout(ctx, find.HistoryTimeout)
+		defer cancel()
+		if err := reader.viewSynced(limit, vault.logId, nil, take); err != nil || log == nil {
+			return nil
+		}
+		whole, err := reader.fetchSessionText(limit, vault.logId, find.HistoryByteCount)
+		if err != nil {
+			self.log.Infof("[file]some session text was not read for a find: %s", err)
+		}
+		partial = !whole
+		// the text just fetched changed what the log holds
+		if err := reader.viewSynced(limit, vault.logId, nil, take); err != nil {
+			return nil
+		}
+	}
+	if log == nil {
 		return nil
 	}
-	whole, err := reader.fetchSessionText(limit, vault.logId, settings.HistoryByteCount)
-	if err != nil {
-		self.log.Infof("[file]some session text was not read for a find: %s", err)
-	}
-	// the text just fetched changed what the log holds
-	if !view() {
-		return nil
-	}
-	history := &fileHistory{partial: !whole, valid: func() bool {
+	now := self.clock.Now()
+	return &fileRecordView{logId: vault.logId, revision: revision, reader: reader, body: projection.body, partial: partial, visible: func(kind RecordKind, copy *RecordEntryCopy) bool {
+		return memberSearchCopyVisible(now, retention.settings.Day, policy[kind.Class()], copy)
+	}, valid: func() bool {
 		if !projection.valid() {
 			return false
 		}
@@ -90,6 +123,34 @@ func (self *Sidecar) fileHistory(ctx context.Context, settings *FileFindSettings
 		// a sync that has read nothing new leaves what was read here as it stands
 		return reader.logs[vault.logId] == log && log.searchRevision == revision
 	}}
+}
+
+// Gives take each readable entry of kinds, with its body as a member may see it. False when the read was cut off.
+func (self *fileRecordView) visit(ctx context.Context, take func(entry *RecordReadEntry, body []byte), kinds ...RecordKind) bool {
+	entries, _ := self.reader.EntriesOfKinds(self.logId, 0, kinds...)
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return false
+		}
+		if entry == nil || entry.Header == nil || !entry.State.worded() || entry.BodyInvalid || entry.BodyGeneric {
+			continue
+		}
+		body, err := self.body(entry.Kind(), entry.Body)
+		if err != nil {
+			return false
+		}
+		take(entry, body)
+	}
+	return true
+}
+
+// The words and links of the person's sessions, nil where the record can't be read.
+func (self *Sidecar) fileHistory(ctx context.Context, settings *FileFindSettings) *fileHistory {
+	view := self.fileRecordRead(ctx, settings)
+	if view == nil {
+		return nil
+	}
+	history := &fileHistory{partial: view.partial, valid: view.valid}
 	type streamRun struct {
 		writer Id
 		run    Id
@@ -97,33 +158,21 @@ func (self *Sidecar) fileHistory(ctx context.Context, settings *FileFindSettings
 	groups := map[streamRun][]*indexRecordEntry{}
 	// The name the person knows each run's session by.
 	sessions := map[Id]string{}
-	now := self.clock.Now()
-	entries, _ := reader.EntriesOfKinds(vault.logId, 0, RecordKindSessionEntry, RecordKindToolCall, RecordKindTranscript, RecordKindContext)
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return nil
-		}
-		if entry == nil || entry.Header == nil || !entry.State.worded() || entry.BodyInvalid || entry.BodyGeneric {
-			continue
-		}
+	if !view.visit(ctx, func(entry *RecordReadEntry, body []byte) {
 		runId, err := IdFromBytes(entry.Header.Header.GetRunId())
 		alone := err != nil || runId == (Id{})
 		if alone && entry.Kind() != RecordKindToolCall {
-			continue
-		}
-		body, err := projection.body(entry.Kind(), entry.Body)
-		if err != nil {
-			return nil
+			return
 		}
 		if entry.Kind() == RecordKindContext {
 			var held protocol.ContextBody
 			if proto.Unmarshal(body, &held) == nil && held.GetAgentLabel() != "" {
 				sessions[runId] = held.GetAgentLabel()
 			}
-			continue
+			return
 		}
 		for _, copy := range entry.Copies {
-			if !memberSearchCopyVisible(now, retention.settings.Day, policy[entry.Kind().Class()], copy) {
+			if !view.visible(entry.Kind(), copy) {
 				continue
 			}
 			if alone {
@@ -135,6 +184,8 @@ func (self *Sidecar) fileHistory(ctx context.Context, settings *FileFindSettings
 			key := streamRun{writer: copy.StreamSidecarId, run: runId}
 			groups[key] = append(groups[key], &indexRecordEntry{entryId: entry.EntryId, header: entry.Header.Header, path: copy.Path, version: copy.Version, body: body})
 		}
+	}, RecordKindSessionEntry, RecordKindToolCall, RecordKindTranscript, RecordKindContext) {
+		return nil
 	}
 	for key, entries := range groups {
 		turns := indexFileTurns(&indexRunCardArgs{logKind: protocol.RepoKind_REPO_KIND_VAULT, runId: key.run, entries: entries, settings: DefaultIndexRecordSettings(), erasedAtEpoch: func(*indexRecordEntry) bool { return false }})
@@ -252,10 +303,13 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 		sets = append(sets, folders...)
 		coverage = append(coverage, partial...)
 	}
+	settings := DefaultFileFindSettings()
+	mail, unsearched := self.matchFileMail(ctx, args, settings, now, sets)
+	coverage = append(coverage, unsearched...)
 	var out *FileFindResult
 	rank := func(turns []*fileTurn) error {
 		var err error
-		out, err = findFileNames(ctx, args, DefaultFileFindSettings(), now, sets, &fileFindAccess{turns: turns, untrusted: tainted, person: local})
+		out, err = findFileNames(ctx, args, settings, now, sets, &fileFindAccess{turns: turns, untrusted: tainted, person: local, mail: mail})
 		return err
 	}
 	if args.Query == "" {
@@ -270,8 +324,13 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 	if list := self.historyList(); list != nil {
 		// a file keeps a name that holds a redacted value (§39.18), and no line about it says the value again
 		projection := scrubHistory{RedactionList: list}
-		for _, match := range out.Files {
+		for _, match := range slices.Concat(out.Files, out.Deleted) {
 			match.Why = projection.historyName(match.Why)
+			if match.Mail != nil {
+				quoted := *match.Mail
+				quoted.Words = projection.historyName(quoted.Words)
+				match.Mail = &quoted
+			}
 		}
 	}
 	if local && args.Path == "" {

@@ -62,7 +62,6 @@ import (
 	"io"
 	"net/url"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -99,6 +98,8 @@ const (
 	ServicePlatformDesktop ServicePlatform = "desktop"
 	ServicePlatformIos     ServicePlatform = "ios"
 	ServicePlatformAndroid ServicePlatform = "android"
+	// ur.io's page Worker (oauth_page_sign_in.go).
+	ServicePlatformPage ServicePlatform = "page"
 )
 
 // How an issuer's endpoints are found: identifiers.
@@ -118,6 +119,8 @@ const (
 	ServiceRedirectIosCallback          ServiceRedirectKind = "ios_callback"
 	ServiceRedirectAndroidAuthorization ServiceRedirectKind = "android_authorization"
 	ServiceRedirectAndroidAppLink       ServiceRedirectKind = "android_app_link"
+	// The key origin's own page, which hands the answer to the one Worker that waits for it.
+	ServiceRedirectPageReturn ServiceRedirectKind = "page_return"
 )
 
 // A definition's binding: identifiers.
@@ -174,14 +177,14 @@ const (
 // The patterns of §25.4's names: an id and a feature's name; a typed tool's name; a private-use scheme, RFC 3986's
 // scheme with a dot, a reversed domain (RFC 8252 section 7.1); a scope token, RFC 6749's; a claim's name.
 var (
-	serviceIdPattern      = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	serviceFeaturePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
-	serviceToolPattern    = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	serviceSchemePattern  = regexp.MustCompile(`^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+$`)
-	serviceScopePattern   = regexp.MustCompile(`^[\x21\x23-\x5b\x5d-\x7e]+$`)
-	serviceClaimPattern   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
-	serviceLocalePattern  = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
-	serviceClientPattern  = regexp.MustCompile(`^[\x21-\x7e]+$`)
+	serviceIdPattern      = &lazyRegexp{expression: `^[a-z][a-z0-9-]*$`}
+	serviceFeaturePattern = &lazyRegexp{expression: `^[a-z][a-z0-9_-]*$`}
+	serviceToolPattern    = &lazyRegexp{expression: `^[a-z][a-z0-9_]*$`}
+	serviceSchemePattern  = &lazyRegexp{expression: `^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+$`}
+	serviceScopePattern   = &lazyRegexp{expression: `^[\x21\x23-\x5b\x5d-\x7e]+$`}
+	serviceClaimPattern   = &lazyRegexp{expression: `^[A-Za-z][A-Za-z0-9_]*$`}
+	serviceLocalePattern  = &lazyRegexp{expression: `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`}
+	serviceClientPattern  = &lazyRegexp{expression: `^[\x21-\x7e]+$`}
 )
 
 // Every member name the format declares, exactly as written. encoding/json matches a member to a field whatever its
@@ -275,7 +278,7 @@ type ServiceRedirect struct {
 	Path string `json:"path,omitempty"`
 	// An ios_callback's private-use scheme, or an android_app_link's fallback one.
 	Scheme string `json:"scheme,omitempty"`
-	// An ios_callback's https host, or an android_app_link's.
+	// An ios_callback's https host, an android_app_link's, or a page_return's.
 	Host string `json:"host,omitempty"`
 }
 
@@ -766,6 +769,10 @@ func (self *ServiceDefinition) checkClients(settings *OauthSettings) error {
 				}
 			default:
 				return serviceDefinitionRefusal("an android client whose redirect is neither android_authorization nor android_app_link")
+			}
+		case ServicePlatformPage:
+			if err := self.checkPageClient(client, settings); err != nil {
+				return err
 			}
 		default:
 			return serviceDefinitionRefusal("clients[] names a platform this build does not know")

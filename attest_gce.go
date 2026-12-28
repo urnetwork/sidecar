@@ -23,8 +23,9 @@
 // likewise, through a collateral client with no cache (NewCloudAttestCollateralClient), which fetches both
 // (attest_collateral.go's gceEndorsement): these checks take the endorsement's bytes.
 //
-// The endorsement's field numbers are the plan's reading of gce-tcb-verifier's endorsement.proto, never checked
-// against a live endorsement here (testdata/attest/gce/README.md); a format that differs fails closed, as every
+// The endorsement's field numbers are those of Google's own file, proto/endorsement.proto of
+// github.com/google/gce-tcb-verifier, as read on 2026-12-26 (testdata/attest/gce/README.md). No live endorsement was
+// ever read here; a format that differs fails closed, as every
 // refusal here does. A profile taking Google's endorsement matches nothing under the plain verifiers, its MRTD or
 // MEASUREMENT empty, so evidence from these VMs passes nowhere but here.
 
@@ -50,17 +51,17 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The protobuf fields of Google's launch endorsement that the checks read, as gce-tcb-verifier's endorsement.proto
-// numbers them in the plan's reading (unverified against a live endorsement): identifiers. Fields not named here are
-// skipped whole.
+// The protobuf fields of Google's launch endorsement that the checks read, numbered as in proto/endorsement.proto of
+// github.com/google/gce-tcb-verifier, read on 2026-12-26 at its commit d0864f6603502d33983436707757e11c4d98b412 of
+// 2024-10-16: identifiers. Fields not named here are skipped whole.
 const (
 	// VMLaunchEndorsement.
 	attestGceFieldGolden    protowire.Number = 1
 	attestGceFieldSignature protowire.Number = 2
 	// VMGoldenMeasurement.
 	attestGceFieldTimestamp protowire.Number = 1
-	attestGceFieldDigest    protowire.Number = 4
-	attestGceFieldCert      protowire.Number = 5
+	attestGceFieldCert      protowire.Number = 4
+	attestGceFieldDigest    protowire.Number = 5
 	attestGceFieldCaBundle  protowire.Number = 6
 	attestGceFieldSevSnp    protowire.Number = 7
 	attestGceFieldTdx       protowire.Number = 8
@@ -288,13 +289,13 @@ func attestVerifyGceEndorsement(args *attestGceEndorsementArgs) (*AttestGceEndor
 	if err != nil {
 		return refuse(AttestTeeCheckFormat, "the signing certificate: %w", err)
 	}
-	bundleDer, err := fields.bytesOnce(attestGceFieldCaBundle)
+	bundleBytes, err := fields.bytesOnce(attestGceFieldCaBundle)
 	if err != nil {
 		return refuse(AttestTeeCheckFormat, "the CA bundle: %w", err)
 	}
 	bundle := []*x509.Certificate{}
-	if 0 < len(bundleDer) {
-		if bundle, err = x509.ParseCertificates(bundleDer); err != nil {
+	if 0 < len(bundleBytes) {
+		if bundle, err = attestGceParseCertificates(bundleBytes); err != nil {
 			return refuse(AttestTeeCheckFormat, "the CA bundle: %w", err)
 		}
 	}

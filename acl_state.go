@@ -60,8 +60,8 @@ const aclRowsMaxAtomCount = 4096
 // §9.4's token per socket name segment.
 const aclSocketTokenByteCount = 16
 
-// The highest AclAction value this code reads, DESIGN-COMPUTE §16.2's ssh; a higher one matches nothing.
-const aclActionMax = protocol.AclAction_ACL_ACTION_SSH
+// The highest AclAction value this code reads, DESIGN-COMPUTE §16.2's attach; a higher one matches nothing.
+const aclActionMax = protocol.AclAction_ACL_ACTION_ATTACH
 
 // The actions a dial or route reach reads (§8.10's contract rule).
 const aclReachActions = 1<<uint32(protocol.AclAction_ACL_ACTION_DIAL) | 1<<uint32(protocol.AclAction_ACL_ACTION_ROUTE)
@@ -169,6 +169,12 @@ type aclRule struct {
 	index int32
 	// false for an activated grant whose requests rule the rows no longer hold (FS-14)
 	enabled bool
+	// one that the mail enclave's designation makes, in no row: no statement names it (config_enclave_mail.go)
+	mailEnclave bool
+	// a share grant's asker (AclRule.maker_sidecar_id), and that its member is no admin of the network now, which pauses
+	// the grant (judgeShareMakers); the zero id for every other rule
+	makerId   Id
+	makerGone bool
 	// ms since the epoch; 0 none
 	expiresMs int64
 	// a bit per AclAction value
@@ -207,9 +213,14 @@ func (self *aclRule) allows(action protocol.AclAction) bool {
 	return self.actions&(1<<uint32(action)) != 0
 }
 
-// Whether the rule is in force at nowMs: not ended, and unexpired, an expiry taking effect at exactly its
-// time (§8.6's rows(t)).
+// Whether the rule is in force at nowMs: it stands, and a share's asker is still an admin.
 func (self *aclRule) activeAt(nowMs int64) bool {
+	return !self.makerGone && self.standsAt(nowMs)
+}
+
+// Whether the rule has not ended at nowMs: neither revoked nor expired, an expiry taking effect at exactly its time
+// (§8.6's rows(t)). A share's grant that stands while its asker is no admin is in force again once that person is one.
+func (self *aclRule) standsAt(nowMs int64) bool {
 	return self.enabled && (self.expiresMs == 0 || nowMs < self.expiresMs)
 }
 
@@ -282,10 +293,15 @@ type aclSidecarState struct {
 	facts *AclSidecar
 	class AclSubjectClass
 	// an ordinary admission names a member or tags. An agents' incarnation names both and can hold a vault separately.
-	valid      bool
-	revoked    bool
-	parked     bool
-	suspended  bool
+	valid     bool
+	revoked   bool
+	parked    bool
+	suspended bool
+	// suspended, and by its person's Suspend alone (configRowSuspended), which the log's own checks count from team_roles
+	// on (logDeny) and the count of who holds a repo's keys never does (asKeyHolder)
+	personSuspended bool
+	// a copy that repoHolders judges, its person's Suspend left out (asKeyHolder)
+	keyHolder  bool
 	memberGone bool
 	notAfterMs int64
 	tagged     bool
@@ -293,11 +309,16 @@ type aclSidecarState struct {
 	readOnly   bool
 	// capability bit 5 on an untagged, non-ephemeral admission: AclSubjectClassPaired
 	paired bool
+	// a Go app's Delegation admitted it (acl_go_app.go), signed by this device
+	goApp         bool
+	goAppDeviceId Id
 	// a paired row of a device that was a member device before (configFormerMemberDevice), whose signatures of then stand
 	former   bool
 	memberId Id
 	// the one standing vault the agents' incarnation may use inside its signed interval (QD-1987)
 	agentsVaultId Id
+	// an agents' enclave that a publish grant of its own names (acl_enclave_publish.go); srcRules holds those alone
+	publishes bool
 	// the member that autogroup:self and approvers read: its member, or a tagged one's live sponsor
 	owner      Id
 	hasOwner   bool
@@ -411,6 +432,9 @@ type AclState struct {
 	// whether a store indexer's designation stands (§7.9's retire row): a paired device's admission then grants nothing
 	storeIndexerStands bool
 
+	// the tag of the enclave that receives the network's mail, zero for none (config_enclave_mail.go)
+	mailEnclaveTagId Id
+
 	// whether AclRows.bridge is bytes no verifier folded: no route row names an advertiser, and every egress mode reads
 	// as none (acl_reach.go), the closed direction
 	bridgeMalformed bool
@@ -479,10 +503,27 @@ func NewAclState(rows *protocol.AclRows, view AclAuthView) (*AclState, error) {
 		return nil, err
 	}
 	self.indexSidecars(sidecarListedAtoms)
+	self.judgeShareMakers()
 	self.replayConsent()
 	self.indexAgentsVaults()
+	self.indexEnclavePublishers()
 	self.judgeShares()
 	return self, nil
+}
+
+// Holds each share grant whose asker's member left the network or is no admin of it: a way in for another network stands
+// on an admin who answers for it (§17.9; decision 1434). Who left does not come back as the same member, so that grant is
+// over. Who is made an admin again answers for it again, and the grant goes on until its time ends or somebody ends the
+// share, which revokes it in this state too. The asker's device being revoked alone changes nothing.
+func (self *AclState) judgeShareMakers() {
+	for i := range self.rules {
+		rule := &self.rules[i]
+		if rule.makerId == (Id{}) {
+			continue
+		}
+		maker := self.sidecarState(rule.makerId)
+		rule.makerGone = maker == nil || !aclSignerAdmin(maker)
+	}
 }
 
 // The dense index of an atom, a new one for an atom first seen.
@@ -558,13 +599,17 @@ func (self *AclState) indexRules() error {
 	for _, request := range self.rows.GetRequests() {
 		requestRuleIds[string(request.GetRuleId())] = true
 	}
+	requestRuleIds[string(aclAssistantRequestId)] = true
 	rowRules := self.rows.GetRules()
+	filedCount := len(rowRules)
+	rowRules = append(slices.Clip(rowRules), self.mailEnclaveRules()...)
 	self.rules = make([]aclRule, len(rowRules))
 	self.ruleWordCount = (len(rowRules) + 63) / 64
 	for i, row := range rowRules {
 		rule := &self.rules[i]
 		rule.row = row
 		rule.index = int32(i)
+		rule.mailEnclave = filedCount <= i
 		rule.expiresMs = row.GetExpires()
 		rule.enabled = len(row.GetSourceRuleId()) == 0 || requestRuleIds[string(row.GetSourceRuleId())]
 		for _, action := range row.GetActions() {
@@ -595,6 +640,13 @@ func (self *AclState) indexRules() error {
 			}
 		}
 		rule.portsLimited = row.GetPortsLimited()
+		if makerBytes := row.GetMakerSidecarId(); len(makerBytes) != 0 {
+			makerId, err := aclRowsId(makerBytes, fmt.Sprintf("rules[%d].maker_sidecar_id", i))
+			if err != nil {
+				return err
+			}
+			rule.makerId = makerId
+		}
 	}
 	self.indexRouteAdvertisers()
 
@@ -1054,6 +1106,13 @@ func (self *AclState) indexSidecars(sidecarListedAtoms map[Id][]int32) {
 		for _, atomIndex := range sidecar.atoms {
 			sidecar.srcRules.union(self.srcRulesByAtom[atomIndex])
 		}
+		if self.mailEnclaveIncarnation(sidecar) {
+			for j := range self.rules {
+				if rule := &self.rules[j]; rule.mailEnclave {
+					sidecar.srcRules.set(rule.index)
+				}
+			}
+		}
 		if sidecar.paired {
 			// D-ACL-29: the member's atoms for reach rules alone
 			for j := range self.rules {
@@ -1096,18 +1155,25 @@ func (self *AclState) indexSidecars(sidecarListedAtoms map[Id][]int32) {
 // Classes one admission and gathers what a check reads of it.
 func (self *AclState) newSidecarState(sidecarId Id, facts *AclSidecar, listedAtoms []int32) aclSidecarState {
 	row := facts.Row
+	itself, person := configRowSuspended(sidecarId, row, self.suspendNames)
 	sidecar := aclSidecarState{
 		id:           sidecarId,
 		facts:        facts,
 		revoked:      row.GetRevokedAt() != 0,
 		parked:       self.view.Parked(sidecarId),
-		suspended:    self.suspended[sidecarId],
+		suspended:    itself || person,
 		notAfterMs:   row.GetNotAfter(),
 		tagged:       0 < len(facts.TagIds),
 		ephemeral:    facts.Ephemeral,
 		readOnly:     facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY),
 		memberId:     facts.MemberId,
 		configWriter: self.view.IsConfigWriter(sidecarId),
+
+		personSuspended: person && !itself,
+	}
+	// a Go app's sidecar takes the one atom of its file and no autogroup (acl_go_app.go)
+	if self.indexGoApp(&sidecar) {
+		return sidecar
 	}
 	// Only an ordinary admission takes a subject class and rule atoms. indexAgentsVaults judges the dual rows.
 	sidecar.valid = sidecar.tagged != (facts.MemberId != Id{})
@@ -1265,8 +1331,19 @@ func (self *AclState) ConfigRepoId() (Id, bool) {
 	return self.configRepoId, self.configRepoId != (Id{})
 }
 
-// Whether an active Suspend names the subject (plan-ACL-folded-grant-state #1), for §7.9's leaves rule.
+// Whether an active Suspend stops the subject: one that names it, or for a person's untagged device one that names the
+// person (configRowSuspended). What every access asks. A check of the log asks suspendNames, and logDeny for a person's.
 func (self *AclState) Suspended(subjectId Id) bool {
+	if self.suspendNames(subjectId) {
+		return true
+	}
+	sidecar := self.sidecarState(subjectId)
+	return sidecar != nil && sidecar.suspended
+}
+
+// Whether an active Suspend names the subject itself (plan-ACL-folded-grant-state #1), for §7.9's leaves rule and the
+// log's other checks.
+func (self *AclState) suspendNames(subjectId Id) bool {
 	return self.suspended[subjectId]
 }
 

@@ -2,7 +2,8 @@
 
 // Approved recipients (§15.10, §15.7's rcpt/, owner decision 280; I-8, I-9; MAIL-M9-01): a (sending alias, recipient)
 // pair with an approval record in the repo that holds that alias's mail, so mail_send to it is W. mail_send is W only
-// when every non-member recipient has a record and the run is untainted; a tainted run ignores records (mail_send.go).
+// when every non-member recipient has a record and the run is untainted; a tainted run ignores records (mail_send.go), and
+// so does the very mail that the person took back (mail_send_taken_back.go).
 //
 //	record   rcpt/<h>/<name>, <name> the lowercase base32 of SHA-256(alias ‖ 0x00 ‖ recipient), holding
 //	         MailRecipientApproval{alias, recipient, decision, action} (QD-1094): the stored Signed of one
@@ -138,8 +139,9 @@ func (self *MailApprovedRecipients) ApprovedAll(ctx context.Context, alias strin
 
 // Records each recipient of a done use as approved for alias, under the first of decisions, each a decision's stored
 // Signed, on channel device or presence, and action, the use's stored CanonicalAction: what a gated send's effect does
-// once its delivery is done (the file header's record row). A use with no such decision, a harness one's, writes
-// nothing. A record that cannot be written is logged, naming no address, and the next send takes the gate.
+// once its delivery is done (the file header's record row). A use with no such decision, a harness one's or a computer's
+// own unlock (approval_unlock.go), writes nothing. A record that cannot be written is logged, naming no address, and
+// the next send takes the gate.
 func (self *MailApprovedRecipients) Record(ctx context.Context, alias string, recipients []string, decisions [][]byte, action []byte) {
 	stored, err := ParseStoredCanonicalAction(action)
 	if err != nil || stored.Action.GetKind() != uint32(SidecarActionMail) || stored.Action.GetScope() || stored.Action.GetAlias() != alias || len(recipients) == 0 {

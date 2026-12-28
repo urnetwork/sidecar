@@ -20,7 +20,8 @@
 // other in P parked at the entry, each holding a span [from, entry) in rows; what each signed inside its span void
 // until a signer outside P signs it again (CascadeVoids): its recovery bindings, so a member whose binding in effect is
 // one of them has none from here, nothing earlier restored (QD-1034), until one of its devices outside P binds a fresh
-// code; its registered keys, its EvsShares (ACL's VoidEvsShares) and its Delegations, which end; while grants,
+// code, an Owner's excepted unless an Owner signed the revocation (keepsOwners); its registered keys, its EvsShares (ACL's VoidEvsShares), the rights it helped give an own role
+// (config_rights.go) and its Delegations, which end; while grants,
 // approvals, suspensions, access-log statements, SponsorSets, IndexerSets, MemberAdmits and config heads it signed
 // stand. The plan lists what stands, a repo's prefix rule sets among them, which stay in force until an admin files the
 // next (DESIGN-DETAILS 16.2.3, QD-795).
@@ -90,6 +91,15 @@ type ConfigCascadeClosure struct {
 	Members []ConfigCascadeMember
 
 	from map[Id]uint64
+	// No Owner signed the revocation, so it voids no Owner's recovery binding and holds no device that one let in (owner
+	// decision 1350): otherwise admins could take an Owner's code from them by a report about an old device of theirs.
+	keepsOwners bool
+}
+
+// Whether this P voids the member's recovery binding: a sidecar then in P signed it, and it isn't an Owner's to keep.
+func (self *ConfigCascadeClosure) voidsBinding(state *ConfigState, memberId Id, binding *bridge.RecoveryBindingRow) bool {
+	return len(binding.GetSigner()) == len(Id{}) && self.holdsAt(Id(binding.GetSigner()), binding.GetAt()) &&
+		!(self.keepsOwners && state.isOwner(memberId))
 }
 
 // Whether P holds the sidecar, and from which position.
@@ -115,8 +125,8 @@ func (self *ConfigCascadeClosure) voidsRecord(state *ConfigState, signer []byte,
 		if delegation := state.delegations[string(signer)]; delegation != nil {
 			return len(delegation.GetSigner()) == len(Id{}) && self.holdsAt(Id(delegation.GetSigner()), delegation.GetAt())
 		}
-		for _, binding := range state.bindingsOfKeyAt(signer, at) {
-			if len(binding.GetSigner()) == len(Id{}) && self.holdsAt(Id(binding.GetSigner()), binding.GetAt()) {
+		for memberId, binding := range state.bindingsOfKeyAt(signer, at) {
+			if self.voidsBinding(state, memberId, binding) {
 				return true
 			}
 		}
@@ -151,9 +161,20 @@ func (self configCascadeView) CascadeVoids(signer []byte, at uint64) bool {
 	return self.ConfigState.CascadeVoids(signer, at) || self.closure.voidsRecord(self.ConfigState, signer, at)
 }
 
-// §7.9's P for a compromise revocation of targetId from sinceN at this state. An error for a sidecar this state never
-// admitted or a since_n of 0, which has no default.
+// §7.9's P for a compromise revocation of targetId from sinceN at this state, one that an Owner signs. An error for a
+// sidecar this state never admitted or a since_n of 0, which has no default.
 func (self *ConfigState) CascadeClosure(targetId Id, sinceN uint64) (*ConfigCascadeClosure, error) {
+	return self.cascadeClosure(targetId, sinceN, false)
+}
+
+// Whether a compromise revocation leaves the Owners' recovery as it is: these signers hold no Owner's.
+func (self *ConfigState) cascadeKeepsOwners(signers []ConfigSigner, targetId Id, timeMs int64) bool {
+	return self.recordedFeatureOn(AuthFeatureTeamRoles) &&
+		!self.ownerSigns(signers, ConfigTargets{SidecarId: targetId, HasSidecar: true}, timeMs)
+}
+
+// CascadeClosure, with whether it leaves the Owners' recovery as it is (cascadeKeepsOwners).
+func (self *ConfigState) cascadeClosure(targetId Id, sinceN uint64, keepsOwners bool) (*ConfigCascadeClosure, error) {
 	target := self.sidecars[targetId]
 	if target == nil {
 		return nil, fmt.Errorf("%w: no such sidecar", ErrConfigRule)
@@ -166,6 +187,8 @@ func (self *ConfigState) CascadeClosure(targetId Id, sinceN uint64) (*ConfigCasc
 		SinceN:   sinceN,
 		Members:  []ConfigCascadeMember{{SidecarId: targetId, From: sinceN, Reason: ConfigCascadeRevoked}},
 		from:     map[Id]uint64{targetId: sinceN},
+
+		keepsOwners: keepsOwners,
 	}
 	acl, err := self.Acl()
 	if err != nil {
@@ -176,7 +199,7 @@ func (self *ConfigState) CascadeClosure(targetId Id, sinceN uint64) (*ConfigCasc
 	for {
 		changed := false
 		for _, sidecarId := range sidecarIds {
-			if sidecarId == targetId {
+			if sidecarId == targetId || keepsOwners && self.ownerRecovered(self.sidecars[sidecarId]) {
 				continue
 			}
 			if from, reason, found := closure.recordEntry(self, self.sidecars[sidecarId], target.GetDelegationId()); found {
@@ -258,6 +281,9 @@ func (self *ConfigCascadeClosure) consentEntries(state *ConfigState, acl *AclSta
 			continue
 		}
 		row := state.sidecars[sidecarId]
+		if self.keepsOwners && state.ownerRecovered(row) {
+			continue
+		}
 		best, found := uint64(0), false
 		for at, signer := range configRowAdmissions(row) {
 			if self.SinceN <= at && self.voidsRecord(state, signer, at) && (!found || at < best) {
@@ -286,15 +312,15 @@ func (self *ConfigCascadeClosure) consentEntries(state *ConfigState, acl *AclSta
 	return changed, nil
 }
 
-// The recovery bindings in force at position at whose key's hash is keySha256, one per member that bound it: each
+// The recovery bindings in force at position at whose key's hash is keySha256, by the member that bound it: each
 // member's newest binding carried before at.
-func (self *ConfigState) bindingsOfKeyAt(keySha256 []byte, at uint64) []*bridge.RecoveryBindingRow {
-	bindings := []*bridge.RecoveryBindingRow{}
+func (self *ConfigState) bindingsOfKeyAt(keySha256 []byte, at uint64) map[Id]*bridge.RecoveryBindingRow {
+	bindings := map[Id]*bridge.RecoveryBindingRow{}
 	for _, memberId := range self.MemberIds() {
 		for _, binding := range self.members[memberId].GetBindings() {
 			if binding.GetAt() < at {
 				if bytes.Equal(binding.GetKeySha256(), keySha256) {
-					bindings = append(bindings, binding)
+					bindings[memberId] = binding
 				}
 				break
 			}
@@ -305,16 +331,27 @@ func (self *ConfigState) bindingsOfKeyAt(keySha256 []byte, at uint64) []*bridge.
 
 // Whether the sidecar was in an earlier compromise cascade's P at position at, by the spans its row keeps.
 func (self *ConfigState) heldInCascadeAt(signer []byte, at uint64) bool {
+	return self.heldInCascadeAfter(signer, at, 0)
+}
+
+// heldInCascadeAt, by the cascades whose entry comes after position after alone.
+func (self *ConfigState) heldInCascadeAfter(signer []byte, at uint64, after uint64) bool {
 	sidecarId, err := IdFromBytes(signer)
 	if err != nil {
 		return false
 	}
 	for _, span := range self.sidecars[sidecarId].GetCascades() {
-		if span.GetFrom() <= at && at < span.GetUntil() {
+		if span.GetFrom() <= at && at < span.GetUntil() && after < span.GetUntil() {
 			return true
 		}
 	}
 	return false
+}
+
+// Whether a compromise cascade voids the recovery binding: its signer was in P there, and it isn't one that this cascade
+// left in effect, as an Owner's (RecoveryBindingRow.kept_at).
+func (self *ConfigState) bindingVoided(binding *bridge.RecoveryBindingRow) bool {
+	return self.heldInCascadeAfter(binding.GetSigner(), binding.GetAt(), binding.GetKeptAt())
 }
 
 // Whether a record signed by signer (a sidecar_id, a recovery key's hash or a delegation_id) and carried at position
@@ -330,7 +367,7 @@ func (self *ConfigState) CascadeVoids(signer []byte, at uint64) bool {
 			return self.heldInCascadeAt(delegation.GetSigner(), delegation.GetAt())
 		}
 		for _, binding := range self.bindingsOfKeyAt(signer, at) {
-			if self.heldInCascadeAt(binding.GetSigner(), binding.GetAt()) {
+			if self.bindingVoided(binding) {
 				return true
 			}
 		}
@@ -365,7 +402,7 @@ func configCheckCompromise(state *ConfigState, statement *configStatement, sidec
 	if err := state.revokeSigners(statement.signers, configRowAdmission(sidecarId, row), statement.timeMs); err != nil {
 		return err
 	}
-	closure, err := state.CascadeClosure(sidecarId, sinceN)
+	closure, err := state.cascadeClosure(sidecarId, sinceN, state.cascadeKeepsOwners(statement.signers, sidecarId, statement.timeMs))
 	if err != nil {
 		return err
 	}
@@ -383,10 +420,12 @@ func configCheckCompromise(state *ConfigState, statement *configStatement, sidec
 // closed.
 func configApplyCompromise(next *configStateBuilder, statement *configStatement, sidecarId Id) error {
 	revoke := statement.body.(*bridge.SidecarRevoke)
-	closure, err := next.snapshot().CascadeClosure(sidecarId, revoke.GetSinceN())
+	before := next.snapshot()
+	closure, err := before.cascadeClosure(sidecarId, revoke.GetSinceN(), before.cascadeKeepsOwners(statement.signers, sidecarId, statement.timeMs))
 	if err != nil {
 		return err
 	}
+	configKeepOwnersBindings(next, closure, statement.n, statement.timeMs)
 	target := next.sidecarForWrite(sidecarId)
 	configRevokeRow(target, statement.n, revoke.GetReason())
 	target.Cascades = append(target.Cascades, &bridge.CascadeSpanRow{From: revoke.GetSinceN(), Until: statement.n})
@@ -401,6 +440,8 @@ func configApplyCompromise(next *configStateBuilder, statement *configStatement,
 			configEndDelegation(next.delegationForWrite(delegation.GetDelegationId()), statement.n)
 		}
 	}
+	configRoleRightsVoid(next, closure, statement.n)
+	configRoleFollowVoid(next, closure, statement.n)
 	configVoidBindings(next)
 	configCloseVoidedProposals(next, statement.n)
 	return nil
@@ -421,6 +462,33 @@ func configParkSidecar(next *configStateBuilder, sidecarId Id, from uint64, n ui
 	configParkForwarding(next, sidecarId, from, n)
 }
 
+// Marks each Owner's recovery binding that the cascade at n would void, had an Owner signed it, as left in effect there
+// (bindingVoided), and one that was fresh there as contested (recoversAlone). One that an earlier cascade voided stays
+// void.
+func configKeepOwnersBindings(next *configStateBuilder, closure *ConfigCascadeClosure, n uint64, timeMs int64) {
+	if !closure.keepsOwners {
+		return
+	}
+	for _, memberId := range next.state.MemberIds() {
+		if !next.state.isOwner(memberId) {
+			continue
+		}
+		for i, binding := range next.member(memberId).GetBindings() {
+			if len(binding.GetSigner()) == len(Id{}) && closure.holdsAt(Id(binding.GetSigner()), binding.GetAt()) && !next.state.bindingVoided(binding) {
+				kept := next.memberForWrite(memberId).GetBindings()[i]
+				kept.KeptAt = n
+				if kept.GetContestedAt() == 0 && kept.GetTimeMs() != 0 && timeMs < kept.GetTimeMs()+configFreshCodeMs {
+					kept.ContestedAt = n
+					if i == 0 {
+						// what waits with the code in effect
+						configEndAlone(next, memberId)
+					}
+				}
+			}
+		}
+	}
+}
+
 // Leaves each member whose binding in effect a cascade voids with none (§7.9's cascade; QD-1034): a void restores no
 // earlier binding, so the member's rows keep its bindings as history and name no key until a RecoveryBind from a device
 // outside P binds a fresh one. The binding in effect is the member's newest, the first row.
@@ -431,7 +499,7 @@ func configVoidBindings(next *configStateBuilder) {
 		if len(member.GetRecoveryKeySha256()) == 0 || len(bindings) == 0 {
 			continue
 		}
-		if next.state.heldInCascadeAt(bindings[0].GetSigner(), bindings[0].GetAt()) {
+		if next.state.bindingVoided(bindings[0]) {
 			next.memberForWrite(memberId).RecoveryKeySha256 = nil
 		}
 	}
@@ -509,15 +577,33 @@ type ConfigCascadePlan struct {
 	VoidedShares []AclVoidedShare
 	// The Delegations the revocation ends: each P signed, and the one that admitted the revoked sidecar.
 	EndedDelegationIds [][]byte
+	// The own roles whose rights P helped sign, which nobody has from here until they are given again.
+	VoidedRoleRights []*bridge.RoleRightsRow
+	// The roles whose RoleFollow P helped sign: they follow no group from here until people say so again.
+	VoidedRoleFollows []*bridge.RoleFollowRow
 	// What P signed that stands.
 	Stands []ConfigCascadeStanding
 	// The devices that sealed to a voided binding.
 	Reseals []ConfigCascadeReseal
 }
 
-// The plan of a compromise revocation of targetId from sinceN at this state.
+// The plan of a compromise revocation of targetId from sinceN at this state, one that an Owner signs.
 func (self *ConfigState) CascadePlan(targetId Id, sinceN uint64) (*ConfigCascadePlan, error) {
-	closure, err := self.CascadeClosure(targetId, sinceN)
+	return self.cascadePlan(targetId, sinceN, false)
+}
+
+// The plan of the one that these devices sign: where none is an Owner's, it leaves every Owner's recovery as it is.
+func (self *ConfigState) CascadePlanBy(signerIds []Id, targetId Id, sinceN uint64) (*ConfigCascadePlan, error) {
+	signers := []ConfigSigner{}
+	for _, signerId := range signerIds {
+		signers = append(signers, ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: signerId})
+	}
+	return self.cascadePlan(targetId, sinceN, self.cascadeKeepsOwners(signers, targetId, self.timeMs))
+}
+
+// CascadePlan, with whether it leaves the Owners' recovery as it is.
+func (self *ConfigState) cascadePlan(targetId Id, sinceN uint64, keepsOwners bool) (*ConfigCascadePlan, error) {
+	closure, err := self.cascadeClosure(targetId, sinceN, keepsOwners)
 	if err != nil {
 		return nil, err
 	}
@@ -532,7 +618,7 @@ func (self *ConfigState) CascadePlan(targetId Id, sinceN uint64) (*ConfigCascade
 	for _, memberId := range self.MemberIds() {
 		bindings := self.members[memberId].GetBindings()
 		for i, binding := range bindings {
-			if !closure.voidsRecord(self, binding.GetSigner(), binding.GetAt()) {
+			if !closure.voidsBinding(self, memberId, binding) {
 				continue
 			}
 			plan.VoidedBindings = append(plan.VoidedBindings, ConfigCascadeBinding{
@@ -589,6 +675,8 @@ func (self *ConfigState) CascadePlan(targetId Id, sinceN uint64) (*ConfigCascade
 		}
 	}
 
+	plan.VoidedRoleRights = configRoleRightsVoided(self, closure)
+	plan.VoidedRoleFollows = configRoleFollowsVoided(self, closure)
 	plan.Stands = configCascadeStands(self.aclRows, closure)
 	return plan, nil
 }
@@ -655,6 +743,16 @@ func (self *ConfigCascadePlan) Items() []DeviceRevokeItem {
 	}
 	for _, delegationId := range self.EndedDelegationIds {
 		items = append(items, DeviceRevokeItem{Effect: "void", Kind: "delegation", Id: bytes.Clone(delegationId)})
+	}
+	for _, row := range self.VoidedRoleRights {
+		items = append(items, DeviceRevokeItem{Effect: "void", Kind: "role_rights", Id: bytes.Clone(row.GetRoleId()), Position: row.GetAt()})
+	}
+	for _, row := range self.VoidedRoleFollows {
+		id := row.GetRoleId()
+		if len(id) == 0 {
+			id = []byte(teamAccessRoleName(row.GetBuiltIn()))
+		}
+		items = append(items, DeviceRevokeItem{Effect: "void", Kind: "role_follow", Id: bytes.Clone(id), Position: row.GetAt()})
 	}
 	for _, standing := range self.Stands {
 		items = append(items, DeviceRevokeItem{Effect: "stands", Kind: standing.Kind, Id: standing.Id.Bytes(), Position: standing.At})

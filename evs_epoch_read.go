@@ -180,6 +180,9 @@ func (self *EvsClient) noteVerifiedHead(repoId Id, refId Id, head *protocol.EvsH
 // Captures a mode only from a signed shared-ref statement that reached the pinned head. Path reads can also prove
 // the ref is main when a key they already opened can derive K_ref.
 func (self *EvsClient) noteVerifiedReadHead(head *EvsVerifiedHead, keys *evsReadKeys) {
+	if follow := self.dropFollower(); follow != nil {
+		follow.read()
+	}
 	var mode *evsHeldRefMode
 	statement, ok := head.StatementAt(head.Version)
 	if head.pinned && !head.Gap && ok && statement != nil && statement.Statement != nil && statement.Chain == head.Chain {
@@ -335,7 +338,7 @@ func (self *EvsClient) HeldMainRefModes(repoIds []Id) map[Id]protocol.EvsRefMode
 
 // The local state that must stand on both sides of a fresh read authorization check.
 type evsHeldMainRefState struct {
-	// The store installs a new record for each pin write.
+	// The store installs a new record for each pin write, and it counts only once it is durable.
 	pin           *EvsPin
 	ownFloor      uint64
 	hintedVersion uint64
@@ -357,7 +360,7 @@ func (self *EvsClient) heldMainRefState(key evsRefKey, held *evsRefEpoch) evsHel
 		return evsHeldMainRefState{}
 	}
 	pin := repo.refIdPins[key.refId]
-	if pin == nil || pin.Version != held.version || pin.Chain != held.signedMode.chain {
+	if pin == nil || pin.appended != nil || pin.Version != held.version || pin.Chain != held.signedMode.chain {
 		return evsHeldMainRefState{}
 	}
 	if !self.epochs.stateLock.TryLock() {
@@ -444,15 +447,13 @@ func (self *EvsRepo) readHeadAloneFromPin(ctx context.Context, refId Id, fresh b
 	if err != nil {
 		return nil, err
 	}
-	pin, pinned := ask.pin, ask.pin != nil
+	pin, pinned, noticed := ask.pin, ask.pin != nil, false
 	if pinned {
 		fromVersion, fromChain = pin.Version, pin.Chain
-		if pin.Version < self.client.hintedVersion(self.repoId, refId) {
-			fresh = true
-		}
+		noticed = pin.Version < self.client.hintedVersion(self.repoId, refId)
 	}
 	// held to this device's own pushes, as a round's request is (evs_read.go's own pushes row)
-	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: fromVersion, Fresh: fresh}, nil)
+	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, ask, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: fromVersion, Fresh: fresh}, noticed, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -609,12 +610,27 @@ type evsListedRow struct {
 	kind  protocol.EvsEntryKind
 	epoch uint64
 	token EvsToken
+	// evs's entry_epoch where the row was carried from an older epoch (EvsListEntry.CarriedEpoch)
+	carried uint64
 }
 
 // A directory's verified listing at a head version: its rows by raw name, nil for a directory that does not stand.
+// Nothing changes one once it is cached.
 type evsListedDirectory struct {
 	headVersion uint64
+	headChain   [sha256.Size]byte
 	rows        map[string]*evsListedRow
+	// the versioning of each file whose setting is not 0, by raw name, nil until a List read every file's at this head
+	versionings map[string]uint32
+}
+
+// A listing's rows as opened at head, for the cache.
+func newEvsListedDirectory(head *EvsVerifiedHead, opened map[EvsToken]*evsOpenedRow) *evsListedDirectory {
+	listing := &evsListedDirectory{headVersion: head.Version, headChain: head.Chain, rows: map[string]*evsListedRow{}}
+	for token, row := range opened {
+		listing.rows[string(row.name)] = &evsListedRow{kind: row.kind, epoch: row.epoch, token: token, carried: row.carried}
+	}
+	return listing
 }
 
 // The client's path-epoch state beside its ref epochs: the listing cache, the overdue alarm's and the mapper's
@@ -652,6 +668,8 @@ type evsClientEpochs struct {
 	ownChanges map[evsRefKey]*evsOwnChanges
 	// per repo, the newest generation this device's own EnsureWritable returned, which a mapper starts at once for
 	writable map[Id]uint64
+	// what this device wrote last at a path (evs_read_along.go)
+	along map[evsAlongKey]*evsAlong
 }
 
 // A cached listing's key.
@@ -698,6 +716,7 @@ func newEvsClientEpochs() *evsClientEpochs {
 		shown:        map[evsRefKey]uint64{},
 		ownChanges:   map[evsRefKey]*evsOwnChanges{},
 		writable:     map[Id]uint64{},
+		along:        map[evsAlongKey]*evsAlong{},
 	}
 }
 
@@ -879,13 +898,16 @@ func (self *evsClientEpochs) cachedListing(repoId Id, refId Id, headVersion uint
 	return self.listings[evsListingKey{repoId: repoId, refId: refId, headVersion: headVersion, directory: directory}]
 }
 
-// Caches a directory's listing at its head version, the oldest out past count.
+// Caches a directory's listing at its head version, the oldest out past count. One that lacks the files' settings does
+// not replace one of the same head that has them.
 func (self *evsClientEpochs) cacheListing(repoId Id, refId Id, directory string, listing *evsListedDirectory, count int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	key := evsListingKey{repoId: repoId, refId: refId, headVersion: listing.headVersion, directory: directory}
-	if _, held := self.listings[key]; !held {
+	if held, ok := self.listings[key]; !ok {
 		self.order = append(self.order, key)
+	} else if held.headChain == listing.headChain && held.versionings != nil && listing.versionings == nil {
+		return
 	}
 	self.listings[key] = listing
 	for count < len(self.order) {
@@ -944,7 +966,7 @@ func (self *EvsRepo) listingAt(ctx context.Context, refId Id, directory string) 
 		return nil, err
 	}
 	defer result.objects.close()
-	listing := &evsListedDirectory{headVersion: result.head.Version}
+	listing := &evsListedDirectory{headVersion: result.head.Version, headChain: result.head.Chain}
 	verified := result.replies[0]
 	switch {
 	case verified.Base != nil:
@@ -956,10 +978,7 @@ func (self *EvsRepo) listingAt(ctx context.Context, refId Id, directory string) 
 		if err != nil {
 			return nil, err
 		}
-		listing.rows = map[string]*evsListedRow{}
-		for token, row := range opened {
-			listing.rows[string(row.name)] = &evsListedRow{kind: row.kind, epoch: row.epoch, token: token}
-		}
+		listing = newEvsListedDirectory(result.head, opened)
 	}
 	self.client.epochs.cacheListing(self.repoId, refId, directory, listing, self.client.settings.ListingCacheCount)
 	return listing, nil

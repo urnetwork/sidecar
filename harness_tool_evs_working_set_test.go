@@ -101,6 +101,8 @@ func TestEvsReadHeadRefusesAFilePastItsBoundUnread(t *testing.T) {
 	world.nextMetadata = sealed
 	world.push(&evsTestChange{path: path, content: content, segment: true})
 	reader, asked := evsRangesAskedReader(t, world, &evsTestTransport{handler: &evsNamedObjectsOnly{t: t, handler: world}}, newEvsTestStore(t))
+	// each read asks for its own bytes, so what one asked for tells what it took (evs_read_shared.go)
+	reader.client.sharing = nil
 	repo := reader.client.Repo(world.repoId)
 	ctx := context.Background()
 	whole := &bytes.Buffer{}

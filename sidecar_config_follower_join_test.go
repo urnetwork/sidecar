@@ -4,7 +4,7 @@
 // key client holds no generation of its network's config repo, every member device but the network's first, follows
 // its log rows-only past base 1, its key client handed those states unconfirmed and no verified one, the follower
 // catching up and saying it joins, nothing admitted and no rows-only state for evs to judge by; once the key client
-// takes its Welcome the full re-read judges every head and the follower stands, admitted, the key client hearing
+// takes its first wrap the full re-read judges every head and the follower stands, admitted, the key client hearing
 // verified states from then on. The key client and the head reader over evs are fakes sharing whether the keychain
 // holds the key.
 //
@@ -202,7 +202,7 @@ func (self *configJoinTestKeys) ForgetRepo(ctx context.Context, repoId sidecar.I
 	return self.refused()
 }
 
-// The keychain takes the config key, as the config group's Welcome leaves it: every waiter looks again.
+// The keychain takes the config key, as its first wrap brings it: every waiter looks again.
 func (self *configJoinTestKeys) hold() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -319,10 +319,10 @@ func (self *configJoinTestHeads) reads() ([]uint64, []uint64, []string) {
 // A Sidecar whose key client holds no generation of the config repo follows past base 1 rows-only and catches up, saying
 // it joins: its key client is handed the follower's states unconfirmed, naming the network's config repo, and no
 // verified one; nothing is admitted, and the follower answers evs no rows-only state: nothing at a handover, the state
-// base 1 lands on while a full pass reads its head. Once the key client takes its Welcome, the full re-read's read of
-// base 1's head, held, finds that pass's state answered beside the rows-only log and nothing standing; let go, it opens
-// every head and the follower stands at the network's tip, admitted, the key client hearing verified states only from
-// then on.
+// base 1 lands on while a full pass reads its head. Once the key client takes its first wrap, the full re-read's read
+// of base 1's head, held, finds that pass's state answered beside the rows-only log and nothing standing; let go, it
+// opens every head and the follower stands at the network's tip, admitted, the key client hearing verified states only
+// from then on.
 func TestConfigFollowerOfAJoiningDeviceStandsOnceItsFullRereadAgrees(t *testing.T) {
 	world := newConfigFollowWorld(t, 1, nil)
 	network := world.networks[0]
@@ -366,8 +366,8 @@ func TestConfigFollowerOfAJoiningDeviceStandsOnceItsFullRereadAgrees(t *testing.
 		t.Fatalf("heads opened %v, withheld %v, before the key, the follower answering %v", opened, withheld, withheldAnswers)
 	}
 
-	// the key client takes its Welcome, and the full re-read's read of base 1's head holds: that pass's state answers
-	// beside the rows-only log, and nothing stands on either
+	// the key client takes its first wrap, and the full re-read's read of base 1's head holds: that pass's state
+	// answers beside the rows-only log, and nothing stands on either
 	keys.hold()
 	heads.openHold.wait(t)
 	if state := follower.VerifiedState(); state == nil || state.Base() != nil {
@@ -432,7 +432,7 @@ func TestConfigFollowerWithAnOlderConfigKeyTakesTheNewerOne(t *testing.T) {
 }
 
 // A device nobody admitted yet reads the log rows-only and says that it waits, with the safety number its admitter
-// compares, which is what ur login shows its person. Once the log admits it and its key client takes the Welcome, it
+// compares, which is what ur login shows its person. Once the log admits it and its key client takes its first wrap, it
 // stands and waits for nothing.
 func TestConfigFollowerSaysAnUnadmittedDeviceWaits(t *testing.T) {
 	world := newConfigFollowWorld(t, 1, nil)

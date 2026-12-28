@@ -1,6 +1,6 @@
 package gkmschedule
 
-// An agents' enclave's agent repo in KeyDelivery mode (DESIGN-COMPUTE §16.6, §20.5): the enclave files the RepoCreate
+// An agents' enclave's agent repo (DESIGN-COMPUTE §16.6, §20.5): the enclave files the RepoCreate
 // and places the repo, its sponsor's devices are the repo's admins and form its group, and generation 1 is wrapped to
 // the enclave, which signs no GroupForm.
 
@@ -24,7 +24,6 @@ import (
 // is another member's.
 func newGkmEnclaveAgentRepoWorld(t *testing.T) (*FsKeysWorld, *FsKeysDevice, *FsKeysDevice, *FsKeysDevice, *FsKeysDevice) {
 	world := NewFsKeysWorld(t, protocol.RepoKind_REPO_KIND_AGENT)
-	world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) { settings.DraftMls = false })
 	a := world.AddMember("a", false)
 	b := world.AddMember("b", false)
 	d := world.AddEnclave("d")

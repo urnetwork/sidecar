@@ -170,7 +170,7 @@ var (
 	harnessCodeCondition = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`\b(?:if|elif|case|when|match|switch)\b|==`)
 	})
-	harnessDiffPlace = regexp.MustCompile(`^@@ -[0-9,]+ \+([0-9]+)`)
+	harnessDiffPlace = &lazyRegexp{expression: `^@@ -[0-9,]+ \+([0-9]+)`}
 )
 
 // Look through the change for conditions on the original tests' own values.

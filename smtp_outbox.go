@@ -1,19 +1,21 @@
 //go:build !sidecar_http && !ios_extension
 
-// The outbox on a prover host (D-SMTP-18, D-SMTP-20, R-SMTP-6, I-8, I-11; SMTP-M9-09): a phone never proves, so
-// its internet mail waits at o/<h>/<effect_key>, signed by its identity key (§15.7, plan-SMTP-wire-gaps#4), until
-// one of its member's consented prover hosts sends it through SmtpSender. A desktop's own mail takes the same path,
-// so one runner serves both.
+// The outbox on a prover host (D-SMTP-18, D-SMTP-20, R-SMTP-6, I-8, I-11; SMTP-M9-09): internet mail waits at
+// o/<h>/<effect_key>, signed by its composer's identity key (§15.7, plan-SMTP-wire-gaps#4), until one of the member's
+// consented prover hosts, the composer first, sends it through SmtpSender. A phone, a page and a computer all take
+// this path, so one runner serves them.
 //
 //	take      only a consented device of the mailbox's member that proves takes an entry (§8.5, owner decision
 //	          126); an agent sidecar holding a wrap, or a device whose consent is not given, takes none
 //	verify    each entry's Signed is SIGNED_SMTP_OUTBOX under purpose smtp-outbox, by the identity key of an
 //	          admitted device of the member, over a SmtpOutboxEntry naming this entry's effect key and its
 //	          message's SHA-256; anything else is skipped, never sent, and counted as refused
-//	pick      the rendezvous hash of the effect key over the member's consented hosts in p/ picks the one that
-//	          sends (plan-SMTP-small-readings#10), so two hosts rarely collide; another takes over only once the
-//	          picked one has shown no progress in or/ for OutboxTakeoverTimeout, or none at all that long after
-//	          the entry's creation. A collision may send twice, which §22.7 allows
+//	pick      the device that composed a message sends it, since it is awake and every device proves (owner decision
+//	          1214); for an entry of a device that records no p/, the rendezvous hash of the effect key over the
+//	          member's consented hosts in p/ picks one (plan-SMTP-small-readings#10), so two hosts rarely collide.
+//	          Another takes over only once the picked one has shown no progress in or/ for OutboxTakeoverTimeout, or
+//	          none at all that long after the entry's creation. Two that send at once cannot both give the message to
+//	          an MX whole (smtp_sender.go's once row)
 //	cap       a domain past the sending host's DATA cap is left, as deferred with its bytes, to a consented host whose
 //	          recorded DATA cap fits, which takes it over by the same hash among the hosts that fit, and nothing tells
 //	          the person of it; too_large, with its DSN, stands only when none fits (§14.5): none did as the send found
@@ -46,7 +48,7 @@
 // Nothing here logs an address, a domain or a byte of a message (I-13). Safe for concurrent use; RunOnce passes do
 // not overlap.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 
@@ -56,6 +58,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -240,6 +243,9 @@ type SmtpOutboxRunnerArgs struct {
 	Waits func() bool
 	// The DATA cap this host records, its own p/'s, so the cap rule knows whether this host fits; nil is none.
 	OwnCap func() uint64
+	// Called at each pass where an entry of this host's own waits for its first measure (SmtpProverHost.AskMeasure); nil
+	// asks nobody.
+	AskMeasure func()
 	// Must have passed validate.
 	Settings *SmtpSenderSettings
 	Clock    Clock
@@ -264,6 +270,22 @@ type SmtpOutboxPass struct {
 	Away bool
 	// The mailbox was read-only for this whole pass, its hosted store in a grace (the file header's grace row).
 	Waits bool
+	// When the first domain that this host put off is due again, zero for none.
+	RetryTime time.Time
+}
+
+// Keeps the earliest time at which one of outcomes, put off, is due again. One due by now has no time of its own: it was
+// left for another host.
+func (self *SmtpOutboxPass) noteRetry(outcomes []*SmtpDomainOutcome, now time.Time) {
+	for _, outcome := range outcomes {
+		if outcome.Outcome != SmtpOutcomeDeferred {
+			continue
+		}
+		retryTime := outcome.UpdateTime.Add(outcome.RetryAfter)
+		if now.Before(retryTime) && (self.RetryTime.IsZero() || retryTime.Before(self.RetryTime)) {
+			self.RetryTime = retryTime
+		}
+	}
 }
 
 // The claim a send's first write makes at the holder of a mailbox another device may hold (the file header's holder
@@ -284,6 +306,10 @@ type SmtpOutboxRunner struct {
 	passLock sync.Mutex
 	// under passLock: from when a held pass looks for entries past their give-up time again
 	heldEndTime time.Time
+
+	stateLock sync.Mutex
+	// the entries this host still has to hand over, by effect key (Sending)
+	sending map[string]bool
 }
 
 // A runner over args, whose Sender, Mailbox, MemberDeviceKey, Consented and Settings must be set.
@@ -296,6 +322,45 @@ func NewSmtpOutboxRunner(args *SmtpOutboxRunnerArgs) (*SmtpOutboxRunner, error) 
 		log = NewNoopLogger()
 	}
 	return &SmtpOutboxRunner{args: args, settings: args.Settings, clock: clockOrReal(args.Clock), log: log}, nil
+}
+
+// Whether this host still has mail to hand over: an entry it takes with a domain that is queued or put off, by its last
+// look at the outbox and what was queued here since. From memory, so an app may ask as it is quit
+// (Sidecar.EndingStopsMail). False while the outbox takes no writes or this host sends for no member.
+func (self *SmtpOutboxRunner) Sending() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return 0 < len(self.sending)
+}
+
+// Notes whether the mail of effectKey still has to go to somebody.
+func (self *SmtpOutboxRunner) setSending(effectKey []byte, sending bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !sending {
+		delete(self.sending, string(effectKey))
+		return
+	}
+	if self.sending == nil {
+		self.sending = map[string]bool{}
+	}
+	self.sending[string(effectKey)] = true
+}
+
+// The entries that count as a pass begins: what is queued here meanwhile is not the pass's to forget.
+func (self *SmtpOutboxRunner) sendingKeys() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Collect(maps.Keys(self.sending))
+}
+
+// Forgets those of sending that a whole listing does not hold.
+func (self *SmtpOutboxRunner) forgetSending(sending []string, listed [][]byte) {
+	for _, effectKey := range sending {
+		if !slices.ContainsFunc(listed, func(key []byte) bool { return string(key) == effectKey }) {
+			self.setSending([]byte(effectKey), false)
+		}
+	}
 }
 
 // The member's consented hosts' p/ records.
@@ -312,10 +377,11 @@ func (self *SmtpOutboxRunner) memberRecords(ctx context.Context) (map[Id]*SmtpPr
 	return records, nil
 }
 
-// Whether the entry's or/ shows a send that is alive: a queued outcome written within OutboxTakeoverTimeout.
+// Whether the entry's or/ shows a send that is alive: a queued outcome written within OutboxTakeoverTimeout, not by
+// this device, whose own sends the Sender knows.
 func (self *SmtpOutboxRunner) liveElsewhere(outcomes []*SmtpDomainOutcome, now time.Time) bool {
 	for _, outcome := range outcomes {
-		if outcome.Outcome == SmtpOutcomeQueued && now.Before(outcome.UpdateTime.Add(self.settings.OutboxTakeoverTimeout)) {
+		if outcome.Outcome == SmtpOutcomeQueued && now.Before(outcome.UpdateTime.Add(self.settings.OutboxTakeoverTimeout)) && !self.args.Sender.leftHere(outcome) {
 			return true
 		}
 	}
@@ -329,7 +395,8 @@ func smtpOutcomesEnded(outcomes []*SmtpDomainOutcome, domainCount int) bool {
 	}
 	for _, outcome := range outcomes {
 		switch outcome.Outcome {
-		case SmtpOutcomeSent, SmtpOutcomeRefused, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeFailed:
+		case SmtpOutcomeSent, SmtpOutcomeRefused, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeFailed, SmtpOutcomeCancelled,
+			SmtpOutcomeUnconfirmed:
 		default:
 			return false
 		}
@@ -394,9 +461,10 @@ func smtpOutboxSilentSince(message *SmtpOutboundMessage, outcomes []*SmtpDomainO
 	return newest
 }
 
-// Whether this host takes the entry now: the hash picks it among the hosts that fit the entry's needs, or the
-// pick has shown no progress for OutboxTakeoverTimeout.
-func (self *SmtpOutboxRunner) takes(message *SmtpOutboundMessage, outcomes []*SmtpDomainOutcome, records map[Id]*SmtpProverRecord, now time.Time) bool {
+// Whether this host takes the entry signerId composed now: it is the composer's, or the hash picks it among the hosts
+// that fit the entry's needs where the composer is not one of them, or the pick has shown no progress for
+// OutboxTakeoverTimeout.
+func (self *SmtpOutboxRunner) takes(message *SmtpOutboundMessage, signerId Id, outcomes []*SmtpDomainOutcome, records map[Id]*SmtpProverRecord, now time.Time) bool {
 	if self.liveElsewhere(outcomes, now) {
 		return false
 	}
@@ -416,8 +484,11 @@ func (self *SmtpOutboxRunner) takes(message *SmtpOutboundMessage, outcomes []*Sm
 		// entry, whose send ends the domain as too_large
 	}
 	picked, ok := smtpRendezvousHost(message.EffectKey, candidates)
-	if !ok || picked == self.args.SidecarId {
-		// no host recorded p/ yet, or this one is the pick
+	if candidates[signerId] != nil {
+		picked = signerId
+	}
+	if !ok || picked == self.args.SidecarId || signerId == self.args.SidecarId {
+		// no host recorded p/ yet, or this one is the pick or the composer
 		return true
 	}
 	// the pick never started: another host takes over once it has been silent that long
@@ -486,7 +557,9 @@ func (self *SmtpOutboxRunner) RunOnce(ctx context.Context) (*SmtpOutboxPass, err
 	self.passLock.Lock()
 	defer self.passLock.Unlock()
 	pass := &SmtpOutboxPass{}
+	sending := self.sendingKeys()
 	if !self.args.Consented() {
+		self.forgetSending(sending, nil)
 		return pass, nil
 	}
 	if self.args.Hold != nil {
@@ -502,6 +575,7 @@ func (self *SmtpOutboxRunner) RunOnce(ctx context.Context) (*SmtpOutboxPass, err
 	if self.args.Waits != nil && self.args.Waits() {
 		// the hosted outbox takes no writes in a grace: nothing is sent, written or removed (the file header's grace row)
 		pass.Waits = true
+		self.forgetSending(sending, nil)
 		return pass, nil
 	}
 	effectKeys, err := self.args.Mailbox.ListOutbox(ctx)
@@ -510,6 +584,8 @@ func (self *SmtpOutboxRunner) RunOnce(ctx context.Context) (*SmtpOutboxPass, err
 			return nil, err
 		}
 		pass.Away = true
+	} else {
+		self.forgetSending(sending, effectKeys)
 	}
 	records, err := self.memberRecords(ctx)
 	if err != nil {
@@ -547,6 +623,7 @@ func (self *SmtpOutboxRunner) queuedWhileAway(ctx context.Context, listErr error
 func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, records map[Id]*SmtpProverRecord, pass *SmtpOutboxPass) error {
 	file, err := self.args.Mailbox.ReadOutbox(ctx, effectKey)
 	if errors.Is(err, ErrSmtpMailboxNotFound) {
+		self.setSending(effectKey, false)
 		return nil
 	}
 	if pass.Away && SmtpMailboxHolderAway(err) {
@@ -560,6 +637,7 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 	defer file.Close()
 	verified, err := verifySmtpOutboxEntry(file, self.args.MemberDeviceKey)
 	if errors.Is(err, ErrSmtpOutboxEntryRefused) {
+		self.setSending(effectKey, false)
 		pass.Refused += 1
 		return nil
 	}
@@ -579,7 +657,7 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 	domainCount := smtpDomainCount(message.Recipients)
 	if domainCount == 0 {
 		// no recipient a transaction carries: the person is told of each before the entry goes, never after
-		if pass.Away || !self.takes(message, outcomes, records, now) || !self.args.Sender.endUnsendable(ctx, message) {
+		if pass.Away || !self.takes(message, verified.SignerId, outcomes, records, now) || !self.args.Sender.endUnsendable(ctx, message) {
 			pass.Left += 1
 			return nil
 		}
@@ -590,6 +668,7 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 		return nil
 	}
 	if smtpOutcomesEnded(outcomes, domainCount) {
+		self.setSending(effectKey, false)
 		if message.ApprovalNotAfter.IsZero() || !now.Before(message.ApprovalNotAfter) {
 			removed, err := self.removeCompleted(ctx, file, message.SendId, domainCount)
 			if err != nil {
@@ -615,41 +694,55 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 	var claim *smtpOutboxClaim
 	switch {
 	case self.args.Sender.localMeasure() == nil:
+		// its own goes once this host has measured itself
+		self.setSending(effectKey, own)
+		if own && self.args.AskMeasure != nil {
+			self.args.AskMeasure()
+		}
 		pass.Left += 1
 		return nil
 	case pass.Away:
 		// the file header's holder row: this host's own entries alone go while the holder is away, their writes queued
 		if !own || self.liveElsewhere(outcomes, now) {
+			self.setSending(effectKey, false)
 			pass.Left += 1
 			return nil
 		}
-	case !self.takes(message, outcomes, records, now):
+	case !self.takes(message, verified.SignerId, outcomes, records, now):
+		self.setSending(effectKey, false)
 		pass.Left += 1
 		return nil
 	case community:
 		// started, or taken over, only once its queued record commits at the holder, over the record the holder has
 		claim = &smtpOutboxClaim{mailbox: holderMailbox, take: func(standing []*SmtpDomainOutcome) bool {
-			return !smtpOutcomesEnded(standing, domainCount) && self.takes(message, standing, records, now)
+			return !smtpOutcomesEnded(standing, domainCount) && self.takes(message, verified.SignerId, standing, records, now)
 		}}
 	}
+	self.setSending(effectKey, true)
 	message.leavesTooLarge = self.leavesTooLarge(message, records)
 	message.givenUp = pass.Held
-	_, err = self.args.Sender.sendClaimed(ctx, message, verified.signedBody, claim)
+	result, err := self.args.Sender.sendClaimed(ctx, message, verified.signedBody, claim)
 	if err != nil && claim != nil && own && SmtpMailboxHolderAway(err) {
 		// the holder went away since the listing: this host's own entry goes as it does while the holder is away
-		_, err = self.args.Sender.sendClaimed(ctx, message, verified.signedBody, nil)
+		result, err = self.args.Sender.sendClaimed(ctx, message, verified.signedBody, nil)
 	}
 	if err != nil {
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[smtp]outbox %s: not sent: %v\n", hex.EncodeToString(effectKey), err)
 		}
+		// another host may have started it; this one's own is tried again
+		self.setSending(effectKey, own)
 		pass.Left += 1
 		return nil
 	}
+	// a domain left to a host whose cap fits is that host's from here on
+	mine := slices.DeleteFunc(slices.Clone(result.Domains), smtpCapDeferred)
+	self.setSending(effectKey, !smtpOutcomesEnded(mine, domainCount-(len(result.Domains)-len(mine))))
 	if pass.Held {
 		pass.Ended += 1
 		return nil
 	}
+	pass.noteRetry(mine, self.clock.Now())
 	pass.Sent += 1
 	return nil
 }
@@ -665,23 +758,28 @@ func smtpDomainCount(recipients []string) int {
 	return len(domains)
 }
 
-// Runs passes until ctx ends: one at once, then each OutboxPollInterval, at a hold's end, and at each wake (a push
-// hint on topic mail, a new o/ entry). Called once, by the daemon's composition. No pass starts once ctx has ended, a
-// wake or a timer taken as it ended included, so nothing due is sent or left on the dead context, and an ended ctx
-// asks the clock for nothing.
+// Runs passes until ctx ends: one at once, then each OutboxPollInterval, at a hold's end, when a mail that this host put
+// off is due again (after a lost connection that is sooner than the interval), and at each wake (a push hint on topic
+// mail, a new o/ entry). Called once, by the daemon's composition. No pass starts once ctx has ended, a wake or a timer
+// taken as it ended included, so nothing due is sent or left on the dead context, and an ended ctx asks the clock for
+// nothing.
 func (self *SmtpOutboxRunner) Run(ctx context.Context, wake <-chan struct{}) {
 	// select takes any of its ready cases at random: a wake or a timer taken as ctx ended reads as the end
 	for ctx.Err() == nil {
-		if _, err := self.RunOnce(ctx); err != nil && ctx.Err() == nil {
+		pass, err := self.RunOnce(ctx)
+		if err != nil && ctx.Err() == nil {
 			self.log.Warningf("[smtp]outbox pass: %v\n", err)
 		}
 		if ctx.Err() != nil {
 			// an outbox that ended as the pass ran asks the clock for nothing
 			return
 		}
-		// the next pass at OutboxPollInterval from now, or at a hold's end where that is sooner: a wait for the earlier
-		// time itself (QD-1425)
+		// the next pass at OutboxPollInterval from now, or at a retry's time or a hold's end where that is sooner: a wait
+		// for the earlier time itself (QD-1425)
 		passAt := self.clock.Now().Add(self.settings.OutboxPollInterval)
+		if pass != nil && !pass.RetryTime.IsZero() && pass.RetryTime.Before(passAt) {
+			passAt = pass.RetryTime
+		}
 		if self.args.Hold != nil {
 			if held, until := self.args.Hold.Held(); held && until.Before(passAt) {
 				passAt = until

@@ -91,8 +91,10 @@ func (self *testConfigNet) chain0() []byte {
 // position asked, pageSize entries a page; or the refusal set.
 type storageJoinTestStore struct {
 	pageSize int
-	padding  []byte
-	sample   func()
+	// the entries it no longer holds, before the first it serves
+	missing uint64
+	padding []byte
+	sample  func()
 	// answers a posted statement, nil for a store that takes none
 	post func(signed []byte) (*sidecarConfigPinReply, *ConfigSequencerError)
 
@@ -139,7 +141,7 @@ func (self *storageJoinTestStore) publishThrough(net *testConfigNet, n uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.signedGenesis = bytes.Clone(net.signedGenesis)
-	self.entries = entries
+	self.entries, self.missing = entries, 0
 	self.rows = rows
 	self.tip = tip
 	self.log = nil
@@ -185,6 +187,7 @@ func (self *storageJoinTestStore) ServeHTTP(writer http.ResponseWriter, request 
 	if after == 0 {
 		projection.SignedGenesis = self.signedGenesis
 	}
+	after -= min(after, self.missing)
 	if after < uint64(len(self.entries)) {
 		end := min(after+uint64(self.pageSize), uint64(len(self.entries)))
 		projection.Entries = self.entries[after:end]
@@ -503,6 +506,19 @@ func (self *storageJoinTestDevice) ownIsland(own *testConfigNet) *storageJoinTes
 	authority := &storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: own.log.State()}
 	self.sidecar.InstallAuthority(authority)
 	return authority
+}
+
+// The island own is in use with its log standing, and holds repos, or nothing that anybody saved where empty.
+func (self *storageJoinTestDevice) islandHolds(own *testConfigNet, repos []*SidecarMigrationRepo, empty bool, err error) {
+	self.t.Helper()
+	self.ownIsland(own)
+	self.sidecar.SetCurrentStoreGenesis(storageJoinTestGenesis(own))
+	self.sidecar.storageJoin().islandRepos = func(ctx context.Context, source StorageStoreRef, sidecarId Id) ([]*SidecarMigrationRepo, bool, error) {
+		if source.Mode != StorageModeIsland || !bytes.Equal(source.GenesisSha256, storageJoinTestGenesis(own)) {
+			self.t.Errorf("the island was asked as %+v", source)
+		}
+		return repos, empty, err
+	}
 }
 
 // One pass, a list forced as at a start.
@@ -867,6 +883,10 @@ func TestStorageJoinRetiresAuthorityBeforeChangingGenesis(t *testing.T) {
 	sidecar := device.sidecar
 	sidecar.installStorageJoinHolder()
 	sidecar.SetCurrentStoreGenesis(storageJoinTestGenesis(island))
+	// an island that holds something, or doesn't say, keeps its device (storage_join_keep.go)
+	sidecar.storageJoin().islandRepos = func(context.Context, StorageStoreRef, Id) ([]*SidecarMigrationRepo, bool, error) {
+		return nil, true, nil
+	}
 	if err := persistSidecarAnchor(sidecar.currentCoreSecrets(), &SidecarAnchor{
 		Source: SidecarAnchorFirstUse, GenesisSha256: storageJoinTestGenesis(island),
 	}); err != nil {
@@ -999,7 +1019,7 @@ func TestStorageJoinKeepsSealingStoppedThroughFollowerReplacement(t *testing.T) 
 	witness.ReportFork(HeadFork{Kind: HeadForkGen, GroupId: stopped})
 	buildGroup := func() *GkmGroupClientArgs {
 		t.Helper()
-		args, err := sidecar.GkmGroupClientArgs(nil, nil)
+		args, err := sidecar.GkmGroupClientArgs(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2161,12 +2181,15 @@ func testStorageJoinAdvertisesHolder(t *testing.T, capabilities uint32) {
 	wrong := identity.clone()
 	wrong.IdentityPublicKey = store.owner.publicKey()
 	sidecar.setIdentity(nil, wrong)
-	if listen() {
+	if serves, _ := servesNetworkStore(sidecar); listen() || serves {
 		t.Fatal("a holder under another identity key advertised")
 	}
 	sidecar.setIdentity(nil, identity)
 	if !listen() {
 		t.Fatal("the ready, designated network store did not advertise")
+	}
+	if serves, _ := servesNetworkStore(sidecar); !serves {
+		t.Fatal("the device doesn't say that it serves the network's storage")
 	}
 	listener := sidecar.storageJoin().networkListener
 	page := testSocketAwait(t, socket.service.pages, "the network store registration")
@@ -2557,7 +2580,7 @@ func TestStorageJoinOwnAndPairedStoresNeedNoComparison(t *testing.T) {
 		world.store.publish(world.net)
 
 		device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
-		device.ownIsland(island)
+		device.islandHolds(island, nil, true, nil)
 		device.holders.serve(world.holder.sidecarId, world.store)
 		device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
 		status := device.pass()
@@ -2578,7 +2601,7 @@ func TestStorageJoinOwnAndPairedStoresNeedNoComparison(t *testing.T) {
 		world.store.publish(world.net)
 
 		device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
-		device.ownIsland(island)
+		device.islandHolds(island, nil, true, nil)
 		device.holders.serve(world.holder.sidecarId, world.store)
 		device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
 		if status := device.pass(); status.Joined != nil || status.Stage != StorageJoinCompare {

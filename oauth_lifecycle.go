@@ -55,8 +55,8 @@ const (
 // A connection a revoked device could read: replace it (§25.7's A lost device); RepoId the connection's.
 const SidecarEventConnectionReplace SidecarEventKind = "connection_replace"
 
-// A revoked device could read this plan. Offer replacing the login on all devices.
-const SidecarEventPlanReplace SidecarEventKind = "plan_replace"
+// This device's login to a plan changed: signed in, ended, at its limit or refused. No other device holds one of it.
+const SidecarEventPlanChanged SidecarEventKind = "plan_changed"
 
 // This device's own notes about connections: JSON files in its sealed state, each written whole.
 type connectionNotes struct {
@@ -269,6 +269,7 @@ func newConnectionLifecycle(args *connectionLifecycleArgs) (*connectionLifecycle
 	}
 	lifecycle.replace, err = newConnectionReplace(&connectionReplaceArgs{
 		Client:   args.Client,
+		Links:    args.Links,
 		Notes:    lifecycle.notes,
 		Settings: settings,
 		Clock:    args.Clock,
@@ -446,29 +447,21 @@ func (self *connectionLifecycle) listRevoked(ctx context.Context, standing *conn
 			repoId := offer.RepoId
 			self.emit(SidecarEvent{Kind: SidecarEventConnectionReplace, RepoId: &repoId, SidecarId: &sidecarId})
 		}
-		// the offers above are noted as they are made, and no other: whatever may fail goes before the rest is raised
-		plans := []*ConnectionToReplace{}
-		if self.leave.plans != nil {
-			end, err := self.leave.plans()
-			if err != nil {
-				return err
-			}
-			entries, err := end.ender.store.List(ctx)
-			if err != nil {
-				return err
-			}
-			plans = PlansToReplace(entries, args)
-		}
-		if err := self.calendarRevoked(ctx, &CalendarReplaceArgs{
+		calendarArgs := &CalendarReplaceArgs{
 			RevokedSidecarId:        &sidecarId,
 			RevokedAt:               revokedAt,
 			EnclaveIncarnationEnded: args.EnclaveIncarnationEnded,
-		}); err != nil {
+		}
+		if !revokedAt.IsZero() {
+			// the saving device's clock dates a link, as the connecting one's dates a connection
+			calendarArgs.RevokedAt = revokedAt.Add(max(0, self.settings.ReplaceClockMargin))
+		}
+		// kept before the event, whose hearer reads them
+		if err := self.replace.offerLinks(ctx, calendarArgs, device.Compromise); err != nil {
 			return err
 		}
-		for _, plan := range plans {
-			repoId := plan.RepoId
-			self.emit(SidecarEvent{Kind: SidecarEventPlanReplace, RepoId: &repoId, SidecarId: &sidecarId})
+		if err := self.calendarRevoked(ctx, calendarArgs); err != nil {
+			return err
 		}
 		self.raised[device.SidecarId] = device.Position
 	}

@@ -21,6 +21,8 @@ type harnessTestTimer struct {
 	at   time.Time
 	seq  uint64
 	fire func(at time.Time)
+	// something waits for it on a channel, as a loop does between two of its steps; what limits a step calls a function
+	isAwaited bool
 }
 
 // A clock a test moves.
@@ -108,14 +110,22 @@ func (self *harnessTestClock) AfterFunc(timeout time.Duration, function func()) 
 	return func() bool { return self.disarm(timer) }
 }
 
+// See ClockAt: an Advance as the wait is set never sets it late.
 func (self *harnessTestClock) AfterAt(at time.Time) <-chan time.Time {
 	fired := make(chan time.Time, 1)
-	if self.armAt(at, func(at time.Time) { fired <- at }) == nil {
-		fired <- self.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.now.Before(at) {
+		fired <- self.now
+		return fired
 	}
+	self.armWithLock(at, func(at time.Time) {
+		fired <- at
+	}).isAwaited = true
 	return fired
 }
 
+// See ClockAt.
 func (self *harnessTestClock) AfterFuncAt(at time.Time, function func()) (stop func() bool) {
 	timer := self.armAt(at, func(time.Time) { function() })
 	if timer == nil {
@@ -156,6 +166,26 @@ func (self *harnessTestClock) Advance(by time.Duration) {
 	}
 }
 
+// Moves the clock forward by, where a timer fires within that time. A wait for work of other goroutines asks again and again, and the
+// clock doesn't run away under it.
+func (self *harnessTestClock) advanceIfDue(by time.Duration) {
+	isDue := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.ContainsFunc(self.timers, func(timer *harnessTestTimer) bool { return !timer.at.After(self.now.Add(by)) })
+	}()
+	if isDue {
+		self.Advance(by)
+	}
+}
+
+// Whether something waits on AfterAt's channel for exactly at.
+func (self *harnessTestClock) isAwaitedAt(at time.Time) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.timers, func(timer *harnessTestTimer) bool { return timer.isAwaited && timer.at.Equal(at) })
+}
+
 // Moves the clock forward by with no timer fired: a device that slept, before its timers catch up.
 func (self *harnessTestClock) Sleep(by time.Duration) {
 	self.stateLock.Lock()
@@ -172,6 +202,25 @@ func (self *harnessTestClock) AwaitTimers(ctx context.Context, count int) error 
 			return self.armed, count <= len(self.timers)
 		}()
 		if enough {
+			return nil
+		}
+		select {
+		case <-armed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// Returns once a timer is armed for at, or ctx ends.
+func (self *harnessTestClock) AwaitTimerAt(ctx context.Context, at time.Time) error {
+	for {
+		armed, found := func() (chan struct{}, bool) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.armed, slices.ContainsFunc(self.timers, func(timer *harnessTestTimer) bool { return timer.at.Equal(at) })
+		}()
+		if found {
 			return nil
 		}
 		select {

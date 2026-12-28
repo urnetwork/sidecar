@@ -28,10 +28,17 @@
 //	revoke   Unshare and UnshareAll write a kind-60 version naming the one it replaces with its revocation time, the
 //	         person's act, with no approval since it narrows; every serving device answers 404 at its next request
 //	         (PROG-M13-16's)
+//	narrow   Narrow writes a version that shares the same link with the network's members alone, the person's act as
+//	         revoking is. Nothing widens a share again: whoever wants it wider reviews the program again, and the
+//	         approval, the version and the link are new
+//
+// A share is for the network's members unless the person picks any URnetwork account at the review, which
+// programs.share must allow there, at Share and at the effect. The version holds what the approval named
+// (ProgramShareBody.audience), and what its line reads as together is programCommunityShareLine's.
 //
 // A person may select projected history and an accepted editor proposal. The exact archive's digest,
-// counts and masked goal bind kind 28. Only a release of that review records its disclosure. The
-// share's audience is the network's policy. Rendering is bounded by the staging and piece limits.
+// counts and masked goal bind kind 28. Only a release of that review records its disclosure.
+// Rendering is bounded by the staging and piece limits.
 //
 // Safe for concurrent use.
 
@@ -48,6 +55,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -61,18 +69,45 @@ import (
 var (
 	// The share review is spent, expired or was never made here: review the program again.
 	ErrProgramShareReviewExpired = errors.New("share_review_expired: the share review expired or was already used")
-	// A raw goal still cannot authorize a proposal or a share.
-	ErrProgramShareGoalUnbuilt = errors.New("not_built: sharing a piece of a program for a goal is not built yet; share the whole program")
 	// The member's shares cannot be read whole, so a new share cannot rule out an earlier use of its approval.
 	ErrProgramShareHistoryUnproved = errors.New("the member's shares cannot be read whole")
 	// No share of the member's has that id, or none of the program is active.
 	ErrProgramShareNotFound = errors.New("share not found")
 	// A share the daemon cannot build or read: an id, host or action that is not one it made.
 	ErrProgramShareInvalid = errors.New("program share invalid")
+	// The network's programs.share is team, so a share with any URnetwork account is not made.
+	ErrProgramShareMembersOnly = errors.New("share_members_only: the network lets only its members open shared programs")
 
 	// A description for a program that has its own, or beside a piece or history, which no import's share has.
 	errProgramShareDescription = fmt.Errorf("%w: only an import, shared whole, takes a description on its share; any other program has its own", ErrProgramInvalid)
 )
+
+// The words a share's audience goes by in the share methods' JSON.
+const (
+	// Any URnetwork account but a guest's (ProgramShareAudienceAnyone).
+	ProgramShareAudienceNameAnyone = "anyone"
+	// The network's members (ProgramShareAudienceTeam).
+	ProgramShareAudienceNameTeam = "team"
+)
+
+// An audience's word, team for any but anyone.
+func programShareAudienceName(audience uint32) string {
+	if audience == ProgramShareAudienceAnyone {
+		return ProgramShareAudienceNameAnyone
+	}
+	return ProgramShareAudienceNameTeam
+}
+
+// The audience name says, the network's members where it says none.
+func programShareAudienceOf(name string) (uint32, error) {
+	switch name {
+	case "", ProgramShareAudienceNameTeam:
+		return ProgramShareAudienceTeam, nil
+	case ProgramShareAudienceNameAnyone:
+		return ProgramShareAudienceAnyone, nil
+	}
+	return 0, ErrProgramShareAudienceUnknown
+}
 
 // The shares' settings (QD-702). The component reads its Sidecar's program and record body settings beside these.
 type ProgramShareSettings struct {
@@ -83,6 +118,11 @@ type ProgramShareSettings struct {
 	// How long the effect waits for the share's entries to land: 30 seconds. Past it the entries stay in the writer's
 	// journal, signed, for its pump to push, and Lookup finds the version either way. Non-positive waits not at all.
 	LandTimeout time.Duration
+	// How often a review is made again after its network's rules, or this Sidecar's own state, moved under it, and how long
+	// it waits before each: 10 times, 100 milliseconds. A device reads the rules anew at its start, so a person who opens the
+	// sheet right then would read that nothing can be shared. Zero makes none again.
+	ReviewAgainCount    int
+	ReviewAgainInterval time.Duration
 }
 
 // The defaults, the only place one is set.
@@ -91,19 +131,24 @@ func DefaultProgramShareSettings() *ProgramShareSettings {
 		IdByteCount:    16,
 		ReviewMaxCount: 8,
 		LandTimeout:    30 * time.Second,
+
+		ReviewAgainCount:    10,
+		ReviewAgainInterval: 100 * time.Millisecond,
 	}
 }
 
 // What a share review asks.
 type ProgramShareArgs struct {
 	ProgramId Id `json:"program_id"`
-	// Legacy raw goal. Refused because a share must name an accepted proposal.
-	Goal string `json:"goal,omitempty"`
-	// As in export, a history choice is separate from the consent to use a model.
+	// As in export, a history choice is separate from the consent to use a model. A piece for a goal is the proposal of
+	// the editor that the person accepted: no goal by itself makes one.
 	History   bool     `json:"history,omitempty"`
 	Proposal  string   `json:"proposal,omitempty"`
 	Citations []string `json:"citations,omitempty"`
 	Binary    []string `json:"binary,omitempty"`
+	// Who may sign in to the graph and the file: team, the network's members, which none reads as, or anyone, any
+	// URnetwork account.
+	Audience string `json:"audience,omitempty"`
 	// What the sharer says of an import, which has no description of its own (§43.5): the page shows it to anyone with
 	// the link. Refused for any other program, whose definition has its own.
 	Description string `json:"description,omitempty"`
@@ -159,8 +204,7 @@ type ProgramShareReview struct {
 	// Random; it acts on this sheet alone, until Expires.
 	ReviewId  string `json:"review_id"`
 	ProgramId Id     `json:"program_id"`
-	// The name and description as the file carries them, after the scans: the description is open to anyone with the
-	// link.
+	// The name and description as the file carries them, after the scans: both are open to anyone with the link.
 	Name        string                    `json:"name"`
 	Description string                    `json:"description"`
 	Agents      []ProgramExportSheetAgent `json:"agents"`
@@ -173,10 +217,17 @@ type ProgramShareReview struct {
 	// By rule, the most first.
 	Removed      []ProgramExportRemoved `json:"removed"`
 	RemovedCount int                    `json:"removed_count"`
-	// anyone (any URnetwork account signs in to the graph and the file) or team (the team's members alone).
+	// Who signs in to the graph and the file: anyone (any URnetwork account) or team (the network's members alone).
+	// Anyone with the link sees the page's first part: the name, the description, the agent count, when it was shared
+	// and the network's name.
 	Audience string `json:"audience"`
-	Link     string `json:"link"`
-	ShareId  string `json:"share_id"`
+	// The audiences the network lets a share take now, the narrowest first: team, and anyone where programs.share
+	// allows it.
+	Audiences []string `json:"audiences"`
+	// What an account of another network reads in the file, in the card's own lines; empty where Audience is team.
+	StrangerLines []string `json:"stranger_lines"`
+	Link          string   `json:"link"`
+	ShareId       string   `json:"share_id"`
 	// The frozen file's SHA-256, lowercase hex, and its size.
 	AgentxSha256    string `json:"agentx_sha256"`
 	AgentxByteCount int64  `json:"agentx_byte_count"`
@@ -219,7 +270,12 @@ type ProgramShareView struct {
 	ShareId   string                         `json:"share_id"`
 	ProgramId Id                             `json:"program_id"`
 	// The share host's label, which a serving device registers.
-	Host         string    `json:"host"`
+	Host string `json:"host"`
+	// Whom the share is for: anyone (any URnetwork account) or team (the network's members). Nothing widens it.
+	Audience string `json:"audience"`
+	// Whom its page signs in now: the narrower of Audience and the network's programs.share, "" while sharing is off
+	// there or this device has not read it, when the page answers no one.
+	AudienceNow  string    `json:"audience_now"`
 	History      bool      `json:"history"`
 	AgentxSha256 string    `json:"agentx_sha256"`
 	AgentxSize   uint64    `json:"agentx_size"`
@@ -228,12 +284,23 @@ type ProgramShareView struct {
 	Unavailable bool `json:"unavailable,omitempty"`
 	// Its newest version.
 	EntryId Id `json:"entry_id"`
+	// Empty for a share that is served, else ProgramStateOffUnchecked: what the device UncheckedDevice names wrote
+	// of it was not checked, so it is served to nobody, and sharing the program again makes a new link.
+	State           string `json:"state,omitempty"`
+	UncheckedDevice string `json:"unchecked_device,omitempty"`
 }
 
 // What Unshare and UnshareAll revoked.
 type ProgramUnshareResult struct {
 	// The share ids revoked, each once; empty where each was revoked already.
 	Revoked []string `json:"revoked"`
+}
+
+// What Narrow came to.
+type ProgramShareNarrowResult struct {
+	ShareId string `json:"share_id"`
+	// Whether this call narrowed the share; false where it was the members' already.
+	Narrowed bool `json:"narrowed"`
 }
 
 // What a ProgramShares runs on, which newSidecarProgramShares fills from its Sidecar and a test from fakes.
@@ -463,13 +530,20 @@ func (self *Sidecar) programReviewedShareSource(ctx context.Context, args *Progr
 			rows = append(rows, row)
 		}
 	}
-	serving := ProgramCommunityServingDevices(&ProgramCommunityDevices{
-		Ref: ref, MemberId: vault.memberId, Rows: rows,
-		// the config's rows do not say which devices run ur daemon: this one, where it does
-		Daemon: func(sidecarId Id) bool { return daemon && sidecarId == deviceId },
-	})
+	// the config's rows do not say which devices serve shares: this one, where its ur daemon or its app does
+	servesHere := daemon || self.ServesProgramShares()
+	servingOf := func(listening map[Id]bool) *ProgramCommunityServing {
+		return ProgramCommunityServingDevices(&ProgramCommunityDevices{
+			Ref: ref, MemberId: vault.memberId, Rows: rows,
+			Daemon: func(sidecarId Id) bool { return servesHere && sidecarId == deviceId || listening[sidecarId] },
+		})
+	}
+	serving := servingOf(nil)
 	if !programShareHostProved(ref, vault.memberId, host) {
 		serving = &ProgramCommunityServing{Warning: ProgramCommunityServingProofRequired}
+	} else if serving.Warning == ProgramCommunityServingNone {
+		// and any other of the member's that serves the host already, for a share made before
+		serving = servingOf(self.programShareListening(ctx, host))
 	}
 	return &ProgramShareSource{
 		Program: review.definition, archive: review.archive, Removed: sheet.removedByRule, Host: host, Zone: zone, Serving: serving,
@@ -575,12 +649,16 @@ func (self *ProgramShares) fileMaxByteCount() int64 {
 	return min(most, self.program.CompressedMaxByteCount)
 }
 
-// The audience the share asks under mode: team under the team's team setting, else anyone (see the file header).
-func programShareAudienceUnder(mode protocol.ProgramsShareMode) uint32 {
-	if ProgramsShareModeOf(mode) == protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM {
-		return ProgramShareAudienceTeam
+// Refuses audience where programs.share, as allowed answered it, does not let a share take it.
+func programShareAudienceAllowed(mode protocol.ProgramsShareMode, audience uint32) error {
+	served, err := ProgramShareAudience(mode, audience)
+	if err != nil {
+		return err
 	}
-	return ProgramShareAudienceAnyone
+	if audience == ProgramShareAudienceAnyone && served != protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS {
+		return ErrProgramShareMembersOnly
+	}
+	return nil
 }
 
 // The policy as Review and the effect read it: off and unread refuse.
@@ -598,18 +676,31 @@ func (self *ProgramShares) allowed() (protocol.ProgramsShareMode, error) {
 // Reviews args' program for a share: the person's act, confirmed in the app's UI or on /dev/tty (see the file header).
 // The sheet is held for its Share until it expires; nothing is written.
 func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, confirmed bool) (*ProgramShareReview, error) {
+	for again := 0; ; again += 1 {
+		review, err := self.review(ctx, args, confirmed)
+		if again >= self.settings.ReviewAgainCount || !errors.Is(err, errProgramExportUnavailable) {
+			return review, err
+		}
+		// it held nothing and showed nothing, and each reads and checks everything anew
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(self.settings.ReviewAgainInterval):
+		}
+	}
+}
+
+// One Review.
+func (self *ProgramShares) review(ctx context.Context, args *ProgramShareArgs, confirmed bool) (*ProgramShareReview, error) {
 	if !confirmed {
 		return nil, ErrProgramConfirmationRequired
 	}
 	if args == nil || args.ProgramId == (Id{}) {
 		return nil, fmt.Errorf("%w: no program to share", ErrProgramInvalid)
 	}
-	if args.Goal != "" {
-		return nil, ErrProgramShareGoalUnbuilt
-	}
 	advanced := args.History || args.Proposal != "" || len(args.Citations)+len(args.Binary) != 0
 	if advanced && self.reviewed == nil {
-		return nil, ErrProgramExportHistoryUnbuilt
+		return nil, ErrProgramExportHistoryUnavailable
 	}
 	if args.Description != "" && (advanced || self.reviewed == nil) {
 		return nil, errProgramShareDescription
@@ -617,8 +708,15 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 	if self.tagged() {
 		return nil, ErrProgramTaggedSidecar
 	}
+	audience, err := programShareAudienceOf(args.Audience)
+	if err != nil {
+		return nil, err
+	}
 	mode, err := self.allowed()
 	if err != nil {
+		return nil, err
+	}
+	if err := programShareAudienceAllowed(mode, audience); err != nil {
 		return nil, err
 	}
 	var source *ProgramShareSource
@@ -665,7 +763,7 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 			{Category: "edges", Count: uint32(len(program.Edges))},
 			{Category: "inputs", Count: uint32(len(program.Inputs))},
 		},
-		Removed: uint32(removed), Audience: programShareAudienceUnder(mode), Link: link.String(), ShareId: shareId,
+		Removed: uint32(removed), Audience: audience, Link: link.String(), ShareId: shareId,
 		AgentxSha256: ProgramSha256(measure.hash.Sum(nil)),
 	}
 	if archive := source.archive; archive != nil {
@@ -684,7 +782,8 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 	sheet := &ProgramShareReview{
 		ReviewId: reviewId, ProgramId: program.Id, Name: program.Name, Description: program.Description,
 		Agents: []ProgramExportSheetAgent{}, Counts: approval.Counts, History: approval.History, Goal: approval.Goal, Removed: []ProgramExportRemoved{},
-		RemovedCount: removed, Audience: "anyone", Link: approval.Link, ShareId: shareId,
+		RemovedCount: removed, Audience: programShareAudienceName(audience), Audiences: []string{ProgramShareAudienceNameTeam},
+		StrangerLines: approval.StrangerLines(), Link: approval.Link, ShareId: shareId,
 		AgentxSha256: approval.AgentxSha256.String(), AgentxByteCount: measure.byteCount, Lines: approval.Lines(),
 		Serving: []ProgramShareServingDevice{}, Expires: now.Add(self.program.ReviewTtl),
 	}
@@ -694,8 +793,8 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 			sheet.Expires = source.archive.expires
 		}
 	}
-	if approval.Audience == ProgramShareAudienceTeam {
-		sheet.Audience = "team"
+	if programShareAudienceAllowed(mode, ProgramShareAudienceAnyone) == nil {
+		sheet.Audiences = append(sheet.Audiences, ProgramShareAudienceNameAnyone)
 	}
 	for _, agent := range program.Agents {
 		sheet.Agents = append(sheet.Agents, ProgramExportSheetAgent{Name: agent.Spec.Name, Model: agent.Spec.Model})
@@ -740,7 +839,7 @@ func programShareSheetCopy(sheet *ProgramShareReview) *ProgramShareReview {
 	copied := *sheet
 	copied.Agents, copied.Removed = slices.Clone(sheet.Agents), slices.Clone(sheet.Removed)
 	copied.Lines, copied.Serving = slices.Clone(sheet.Lines), slices.Clone(sheet.Serving)
-	copied.Binary = slices.Clone(sheet.Binary)
+	copied.Binary, copied.Audiences, copied.StrangerLines = slices.Clone(sheet.Binary), slices.Clone(sheet.Audiences), slices.Clone(sheet.StrangerLines)
 	copied.Counts = []*ProgramShareCount{}
 	for _, count := range sheet.Counts {
 		c := *count
@@ -797,7 +896,11 @@ func (self *ProgramShares) Share(ctx context.Context, reviewId string, confirmed
 	if err != nil {
 		return nil, err
 	}
-	if _, err := self.allowed(); err != nil {
+	mode, err := self.allowed()
+	if err != nil {
+		return nil, err
+	}
+	if err := programShareAudienceAllowed(mode, held.approval.Audience); err != nil {
 		return nil, err
 	}
 	checked, err := NewProgramShareAction(held.approval, &self.actions)
@@ -898,9 +1001,10 @@ func (self *ProgramShares) writeShare(ctx context.Context, approvalId Id, canoni
 	refs, err := func() ([]*RecordEntryRef, error) {
 		record.programWriteLock.Lock()
 		defer record.programWriteLock.Unlock()
-		vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+		auth, device := record.writer.auth(), record.writer.sidecarId
+		vaultId, ok := recordProgramVault(auth, device)
 		if !ok {
-			return nil, ErrProgramVaultUnavailable
+			return nil, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable)
 		}
 		catalog, err := programShareVersions(ctx, record, vaultId)
 		if err != nil {
@@ -921,7 +1025,11 @@ func (self *ProgramShares) writeShare(ctx context.Context, approvalId Id, canoni
 		if catalog.holds(held.shareId) {
 			return nil, fmt.Errorf("%w: %w: the share id is taken", ErrSidecarEffectNotDone, ErrProgramShareInvalid)
 		}
-		if _, err := self.allowed(); err != nil {
+		mode, err := self.allowed()
+		if err != nil {
+			return nil, errors.Join(ErrSidecarEffectNotDone, err)
+		}
+		if err := programShareAudienceAllowed(mode, share.Audience); err != nil {
 			return nil, errors.Join(ErrSidecarEffectNotDone, err)
 		}
 		file := &bytes.Buffer{}
@@ -1047,9 +1155,10 @@ func (self *ProgramShares) Lookup(ctx context.Context, canonical []byte, effectK
 	if err != nil {
 		return nil, err
 	}
-	vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+	auth, device := record.writer.auth(), record.writer.sidecarId
+	vaultId, ok := recordProgramVault(auth, device)
 	if !ok {
-		return nil, ErrProgramVaultUnavailable
+		return nil, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable)
 	}
 	catalog, err := programShareVersions(ctx, record, vaultId)
 	if err != nil {
@@ -1070,9 +1179,10 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 	if err != nil {
 		return nil, err
 	}
-	vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+	auth, device := record.writer.auth(), record.writer.sidecarId
+	vaultId, ok := recordProgramVault(auth, device)
 	if !ok {
-		return nil, ErrProgramVaultUnavailable
+		return nil, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable)
 	}
 	catalog, err := programShareVersions(ctx, record, vaultId)
 	if err != nil {
@@ -1084,13 +1194,20 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 		ref = self.storeRef()
 		member, _ = record.writer.auth().Member(record.writer.sidecarId)
 	}
+	mode, modeErr := self.policy()
+	entries := catalog.entries()
 	views := []*ProgramShareView{}
-	for _, tips := range catalog.tips() {
-		if len(tips) != 1 {
-			// a branched line could hide a revocation: listed as no share, as it is served as none
-			continue
+	stops := catalog.stops()
+	for shareId, tips := range catalog.tips() {
+		head := programCommunityShareHeadOf(entries, tips)
+		if head == nil {
+			if len(tips) != 1 {
+				// a branched line could hide a revocation: listed as no share, as it is served as none
+				continue
+			}
+			head = &programCommunityShareHead{version: tips[0], audience: ProgramShareAudienceTeam}
 		}
-		body := tips[0].body
+		body := head.version.body
 		if body.GetRevokedMillis() != 0 || (programId != (Id{}) && !bytes.Equal(body.GetProgramId(), programId[:])) {
 			continue
 		}
@@ -1098,10 +1215,22 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 		if self.storeRef != nil && !programShareHostProved(ref, member, body.GetHost()) {
 			warning = ProgramCommunityServingProofRequired
 		}
-		views = append(views, &ProgramShareView{Warning: warning,
+		audienceNow := ""
+		if served, err := ProgramShareAudience(mode, head.audience); modeErr == nil && err == nil {
+			audienceNow = ProgramShareAudienceNameTeam
+			if served == protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS {
+				audienceNow = ProgramShareAudienceNameAnyone
+			}
+		}
+		state, uncheckedDevice := "", ""
+		if stop := stops[shareId]; stop != nil {
+			warning, audienceNow, state, uncheckedDevice = "", "", ProgramStateOffUnchecked, stop.writer.String()
+		}
+		views = append(views, &ProgramShareView{Warning: warning, Audience: programShareAudienceName(head.audience), AudienceNow: audienceNow,
+			State: state, UncheckedDevice: uncheckedDevice,
 			ShareId: ProgramShareIdText(body.GetShareId()), ProgramId: recordIdOf(body.GetProgramId()), Host: body.GetHost(),
 			History: body.GetHistory(), AgentxSha256: hex.EncodeToString(body.GetAgentxSha256()), AgentxSize: body.GetAgentxSize(),
-			Created: time.UnixMilli(body.GetCreatedMillis()).UTC(), Unavailable: tips[0].pieceGone, EntryId: tips[0].entryId,
+			Created: time.UnixMilli(body.GetCreatedMillis()).UTC(), Unavailable: head.version.pieceGone, EntryId: head.version.entryId,
 		})
 	}
 	slices.SortFunc(views, func(a *ProgramShareView, b *ProgramShareView) int {
@@ -1113,7 +1242,7 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 	return views, nil
 }
 
-// The member's active shares as the program list reads them (ProgramListSources.Shares).
+// The member's active shares as a program's page reads them (ProgramListSources.Shares).
 func (self *ProgramShares) listShares(ctx context.Context) ([]*ProgramListShare, error) {
 	views, err := self.Shares(ctx, Id{})
 	if err != nil {
@@ -1122,7 +1251,8 @@ func (self *ProgramShares) listShares(ctx context.Context) ([]*ProgramListShare,
 	listed := make([]*ProgramListShare, 0, len(views))
 	for _, view := range views {
 		listed = append(listed, &ProgramListShare{ProgramId: view.ProgramId, ShareId: view.ShareId, Host: view.Host,
-			History: view.History, Created: view.Created, Unavailable: view.Unavailable})
+			History: view.History, Created: view.Created, Audience: view.Audience, AudienceNow: view.AudienceNow, Warning: view.Warning,
+			State: view.State, UncheckedDevice: view.UncheckedDevice, Unavailable: view.Unavailable})
 	}
 	return listed, nil
 }
@@ -1156,25 +1286,73 @@ func (self *ProgramShares) UnshareAll(ctx context.Context, programId Id, confirm
 	return self.revoke(ctx, func(body *protocol.ProgramShareBody) bool { return bytes.Equal(body.GetProgramId(), programId[:]) }, false)
 }
 
+// Narrows one active share to the network's members: the person's act, with no approval, as Unshare is. The link stays,
+// and each serving device refuses another network's account at its next request. What someone already opened or saved
+// cannot be taken back. A share that is the members' already is left as it is.
+func (self *ProgramShares) Narrow(ctx context.Context, shareId string, confirmed bool) (*ProgramShareNarrowResult, error) {
+	if !confirmed {
+		return nil, ErrProgramConfirmationRequired
+	}
+	if self.tagged() {
+		return nil, ErrProgramTaggedSidecar
+	}
+	id, err := ParseProgramShareId(shareId, &self.settings)
+	if err != nil {
+		return nil, err
+	}
+	narrowed, err := self.rewrite(ctx, func(body *protocol.ProgramShareBody) bool {
+		return body.GetRevokedMillis() == 0 && bytes.Equal(body.GetShareId(), id)
+	}, true, func(body *protocol.ProgramShareBody, now int64) bool {
+		if body.GetAudience() != ProgramShareAudienceAnyone {
+			return false
+		}
+		body.Audience = ProgramShareAudienceTeam
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &ProgramShareNarrowResult{ShareId: ProgramShareIdText(id), Narrowed: len(narrowed) != 0}, nil
+}
+
 // Writes a revocation over every unrevoked tip of each share matches names. one: a share id, which must be one of the
 // member's. A share whose line branched gets one over each tip, so no branch stays served.
 func (self *ProgramShares) revoke(ctx context.Context, matches func(body *protocol.ProgramShareBody) bool, one bool) (*ProgramUnshareResult, error) {
+	revoked, err := self.rewrite(ctx, matches, one, func(body *protocol.ProgramShareBody, now int64) bool {
+		if body.GetRevokedMillis() != 0 {
+			return false
+		}
+		body.RevokedMillis = now
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &ProgramUnshareResult{Revoked: revoked}, nil
+}
+
+// Writes a version over every tip of each share matches names, as change leaves its body, the tip's own but for what
+// change sets; a tip change answers false for stays. The ids of the shares it wrote, each once. one: a share id, which
+// must be one matches names.
+func (self *ProgramShares) rewrite(ctx context.Context, matches func(body *protocol.ProgramShareBody) bool, one bool,
+	change func(body *protocol.ProgramShareBody, now int64) bool) ([]string, error) {
 	record, err := self.record()
 	if err != nil {
 		return nil, err
 	}
-	refs, result, err := func() ([]*RecordEntryRef, *ProgramUnshareResult, error) {
+	refs, rewritten, err := func() ([]*RecordEntryRef, []string, error) {
 		record.programWriteLock.Lock()
 		defer record.programWriteLock.Unlock()
-		vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+		auth, device := record.writer.auth(), record.writer.sidecarId
+		vaultId, ok := recordProgramVault(auth, device)
 		if !ok {
-			return nil, nil, ErrProgramVaultUnavailable
+			return nil, nil, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable)
 		}
 		catalog, err := programShareVersions(ctx, record, vaultId)
 		if err != nil {
 			return nil, nil, err
 		}
-		result := &ProgramUnshareResult{Revoked: []string{}}
+		rewritten := []string{}
 		refs := []*RecordEntryRef{}
 		found := false
 		now := self.clock.Now().UnixMilli()
@@ -1185,37 +1363,37 @@ func (self *ProgramShares) revoke(ctx context.Context, matches func(body *protoc
 		}
 		slices.Sort(keys)
 		for _, key := range keys {
-			revoked := false
+			written := false
 			for _, tip := range tips[key] {
 				if !matches(tip.body) {
 					continue
 				}
 				found = true
-				if tip.body.GetRevokedMillis() != 0 {
+				body := proto.Clone(tip.body).(*protocol.ProgramShareBody)
+				if !change(body, now) {
 					continue
 				}
-				body := proto.Clone(tip.body).(*protocol.ProgramShareBody)
-				body.Replaces, body.RevokedMillis = tip.entryId.Bytes(), now
-				written, err := record.writer.appendDraft(&RecordDraft{
+				body.Replaces = tip.entryId.Bytes()
+				entries, err := record.writer.appendDraft(&RecordDraft{
 					Kind: RecordKindProgramShare, Source: RecordSourceApprover, NoSession: true, Body: body, LogId: &vaultId,
 				}, nil, &vaultId)
 				if err != nil {
 					return nil, nil, err
 				}
-				if len(written) != 1 || written[0] == nil || written[0].Spooled {
+				if len(entries) != 1 || entries[0] == nil || entries[0].Spooled {
 					return nil, nil, ErrProgramVaultUnavailable
 				}
-				refs = append(refs, written[0])
-				revoked = true
+				refs = append(refs, entries[0])
+				written = true
 			}
-			if revoked {
-				result.Revoked = append(result.Revoked, ProgramShareIdText([]byte(key)))
+			if written {
+				rewritten = append(rewritten, ProgramShareIdText([]byte(key)))
 			}
 		}
 		if one && !found {
 			return nil, nil, ErrProgramShareNotFound
 		}
-		return refs, result, nil
+		return refs, rewritten, nil
 	}()
 	if err != nil {
 		return nil, err
@@ -1225,7 +1403,7 @@ func (self *ProgramShares) revoke(ctx context.Context, matches func(body *protoc
 		_ = record.Land(landCtx, refs)
 		cancel()
 	}
-	return result, nil
+	return rewritten, nil
 }
 
 // One kind-60 version in the vault or the writer's journal.
@@ -1235,6 +1413,11 @@ type programShareVersion struct {
 	body     *protocol.ProgramShareBody
 	leaf     [sha256.Size]byte
 	actionId []byte
+	writer   Id
+	// When it reached the vault, past every other for one still in the writer's journal.
+	pushTimeMillis int64
+	// Its writer's right was not judged: it may stop its share and never serves it (record_unchecked.go).
+	unchecked bool
 	// the version is in the log, so its pieces, written before it, are too
 	landed bool
 	// a piece of its frozen file is gone from the vault (markGonePieces)
@@ -1265,18 +1448,48 @@ func (self *programShareCatalog) holds(shareId []byte) bool {
 	})
 }
 
+// The versions whose bodies read, by entry id, as a serving device reads a share's line from them.
+func (self *programShareCatalog) entries() map[Id]*programShareVersion {
+	entries := map[Id]*programShareVersion{}
+	for _, version := range self.versions {
+		if version.body != nil && entries[version.entryId] == nil {
+			entries[version.entryId] = version
+		}
+	}
+	return entries
+}
+
+// The versions the shares' lines are read from, and those that can only stop their own share.
+func (self *programShareCatalog) lines() (line []*programShareVersion, loose []*programShareVersion) {
+	return recordVersionLines(self.versions, func(version *programShareVersion) recordVersionLink {
+		return recordVersionLink{entryId: version.entryId, replaces: recordIdOf(version.body.GetReplaces()), unchecked: version.unchecked}
+	})
+}
+
 // Each share's unreplaced versions, by share id as a string; a version whose body does not read names no share and is
-// left out.
+// left out. A share this device holds only versions of that were not judged has those as its tips, and stops names it.
 func (self *programShareCatalog) tips() map[string][]*programShareVersion {
+	line, loose := self.lines()
+	tips := programShareTips(line)
+	for shareId, versions := range programShareTips(loose) {
+		if len(tips[shareId]) == 0 {
+			tips[shareId] = versions
+		}
+	}
+	return tips
+}
+
+// The versions that no other version replaces, by share.
+func programShareTips(versions []*programShareVersion) map[string][]*programShareVersion {
 	replaced := map[Id]bool{}
 	seen := map[Id]bool{}
-	for _, version := range self.versions {
+	for _, version := range versions {
 		if version.body != nil && len(version.body.GetReplaces()) == len(Id{}) {
 			replaced[recordIdOf(version.body.GetReplaces())] = true
 		}
 	}
 	tips := map[string][]*programShareVersion{}
-	for _, version := range self.versions {
+	for _, version := range versions {
 		if version.body == nil || len(version.body.GetShareId()) == 0 || seen[version.entryId] || replaced[version.entryId] {
 			continue
 		}
@@ -1285,6 +1498,25 @@ func (self *programShareCatalog) tips() map[string][]*programShareVersion {
 		tips[key] = append(tips[key], version)
 	}
 	return tips
+}
+
+// The version that stops each share a version not judged stops, by share id as a string: the newest of such versions,
+// unless the share's own newest came after it.
+func (self *programShareCatalog) stops() map[string]*programShareVersion {
+	line, loose := self.lines()
+	newest := map[string]int64{}
+	for _, version := range line {
+		key := string(version.body.GetShareId())
+		newest[key] = max(newest[key], version.pushTimeMillis)
+	}
+	stops := map[string]*programShareVersion{}
+	for _, version := range loose {
+		key := string(version.body.GetShareId())
+		if held := stops[key]; len(key) != 0 && newest[key] <= version.pushTimeMillis && (held == nil || held.pushTimeMillis < version.pushTimeMillis) {
+			stops[key] = version
+		}
+	}
+	return stops
 }
 
 // The member's kind-60 versions in the vault and the writer's journal, with whether the view is complete, as
@@ -1304,7 +1536,7 @@ func programShareVersions(ctx context.Context, record *SidecarRecord, vaultId Id
 		writer := record.writer.sidecarId
 		disputed := programScheduleDisputed(log, writer, journal)
 		catalog.complete = len(disputed) == 0 && programScheduleChainsComplete(log, pins, writer, journal)
-		for _, entry := range log.ordered {
+		for _, entry := range log.shownWithLock() {
 			if entry.Kind() != RecordKindProgramShare {
 				continue
 			}
@@ -1314,6 +1546,8 @@ func programShareVersions(ctx context.Context, record *SidecarRecord, vaultId Id
 			}
 			version := &programShareVersion{
 				entryId: entry.EntryId, leaf: entry.Leaf, actionId: bytes.Clone(entry.Header.Header.GetActionId()),
+				writer: recordIdOf(entry.Header.Header.GetWriterSidecarId()), pushTimeMillis: entry.PushTimeMillis,
+				unchecked: entry.Right != RecordEntryRightJudged,
 			}
 			if entry.State == RecordEntryLive && !entry.BodyInvalid && len(entry.Body) != 0 {
 				body := &protocol.ProgramShareBody{}
@@ -1429,6 +1663,7 @@ func programSharePending(record *SidecarRecord, vaultId Id, journal *programJour
 		}
 		versions = append(versions, &programShareVersion{
 			entryId: sealed.EntryId, body: body, leaf: sealed.Leaf, actionId: bytes.Clone(header.Header.GetActionId()),
+			writer: writer.sidecarId, pushTimeMillis: math.MaxInt64,
 		})
 	}
 	return versions, nil

@@ -13,6 +13,8 @@
 //	          window, so no one call waits it out: what calls waited in vain counts, in this device's memory, until the
 //	          exit answers or is replaced. The next call waits what is left, and at least ExitAnswerAgainTimeout, so a
 //	          device whose own network was away for a while does not leave a good exit on its return
+//	window    the time a call waits for a free window of this device's own (device_limit.go) is none of the exit's
+//	          silence, and an exit that so had less than its time is not failed
 //
 // A run at its limit ends its call's wait without failing the exit, as a call that ends does.
 package sidecar
@@ -87,7 +89,14 @@ func askServiceExit[T any](ctx context.Context, session *ServiceEgressSession, c
 	if clientId == nil {
 		return waitForWork(ctx, clock, session.answerWait(session.egress.settings.ExitAnswerTimeout), ask)
 	}
-	began := clock.Now()
+	call, _ := ctx.Value(deviceCallContextKey{}).(*DeviceCall)
+	windowWait := func() time.Duration {
+		if call == nil {
+			return 0
+		}
+		return call.windowWait()
+	}
+	began, waitedBefore := clock.Now(), windowWait()
 	answer, err := waitForWork(ctx, clock, session.answerWait(silences.left(*clientId)), func(ctx context.Context) (T, error) {
 		for {
 			answer, err := ask(ctx)
@@ -96,6 +105,9 @@ func askServiceExit[T any](ctx context.Context, session *ServiceEgressSession, c
 			}
 		}
 	})
+	if _, limited := deviceLimitErrorOf(err); limited {
+		return answer, err
+	}
 	if errors.Is(err, ErrServiceEgressExitGone) {
 		return answer, &serviceEgressFailure{clientId: *clientId, reason: ServiceExitReasonGone}
 	}
@@ -103,8 +115,9 @@ func askServiceExit[T any](ctx context.Context, session *ServiceEgressSession, c
 	if serviceExitAnswered(err) || (!cut && !errors.Is(err, ErrServiceEgressExitSilent)) {
 		return answer, err
 	}
-	silences.add(*clientId, began, clock.Now())
-	if harnessWaitUnanswered(err) && ctx.Err() == nil {
+	waited := windowWait() - waitedBefore
+	silences.add(*clientId, began.Add(waited), clock.Now())
+	if waited == 0 && harnessWaitUnanswered(err) && ctx.Err() == nil {
 		return answer, &serviceEgressFailure{clientId: *clientId, reason: ServiceExitReasonUnanswered}
 	}
 	return answer, err

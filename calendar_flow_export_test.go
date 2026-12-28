@@ -63,7 +63,7 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 	}
 	approval.lookups[SidecarActionCalendarWrite] = component.Lookup
 	// a Sidecar of the test's: its gate raises the Sidecar's approval events, which nothing here subscribes to
-	host := &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings(), eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)]()}
+	host := &Sidecar{log: NewNoopLogger(), settings: testDefaultSettings(), eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)]()}
 	// the local profile reads mail and calendars only on a host whose verified admission is a member device's
 	// (MAILCAL-M14-01)
 	net := newTestConfigNet(t)

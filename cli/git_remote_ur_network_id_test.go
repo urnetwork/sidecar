@@ -3,7 +3,7 @@
 // The world is daemon_clients_evs_test.go's: the daemon's Sidecar on the follower world, its repo created through evs
 // and gkm, and git run through git-remote-ur and the daemon's git mode.
 
-package main
+package cli
 
 import (
 	"os"
@@ -31,6 +31,7 @@ func TestDaemonServesAGitSessionByNetworkId(t *testing.T) {
 	if err := engines.Sync(world.ctx, networkId); err != nil {
 		t.Fatal(err)
 	}
+	awaitTestUrOwnVault(t, world.ctx, world.net, engines, running)
 	gkm, err := urDaemonGkmClient(running)
 	if err != nil {
 		t.Fatal(err)

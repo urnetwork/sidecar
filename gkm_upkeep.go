@@ -1,5 +1,5 @@
-// A sidecar's key upkeep at gkm (§10.5's readerkey row, §10.6's KeyPackages and acks, D-KEYS-25, D-KEYS-26): what
-// every reader keeps current whatever else it does, a read_only device too, all of it under r (FS-106).
+// A sidecar's key upkeep at gkm (§10.5's readerkey row, D-KEYS-25, D-KEYS-26): what every reader keeps current whatever
+// else it does, a read_only device too, all of it under r (FS-106).
 //
 //   - ReaderKey: a fresh X-Wing pair once the current one is 6 days old, its not_after at most 7 days after signing,
 //     never an old pair signed again. The private key and the Signed are kept in the network's keychain.ur (§5.9)
@@ -9,39 +9,33 @@
 //     clock may run ahead until its first answer from api corrects it, and gkm takes no key valid past 7 days from
 //     its own now: a key signed further ahead than gkm's 10 minutes of skew is no current one once the clock is
 //     right, so the next try signs a fresh pair rather than sending that key until its date comes round, and no other
-//     time kept while the clock ran ahead holds a check, a KeyPackage or an ack back. Before that first answer the
-//     clock may as well run behind, as one that lost its time does: a key gkm took and the KeyPackages' times stand
-//     then whatever it shows, and no key is erased by it alone.
+//     time kept while the clock ran ahead holds a check back. Before that first answer the clock may as well run
+//     behind, as one that lost its time does: a key gkm took stands then whatever it shows, and no key is erased by it
+//     alone.
 //   - Self-check (g0-recheck-0-readerkey-forgery #2, decided): once a day this sidecar reads its own ReaderKey back
 //     from gkm and compares the key's digest with those it signed; an unexpired key it never signed raises
 //     key_changed naming the foreign digest, an active clone's mark (§10.5), and where gkm serves none, or a key of
 //     its own that is not its current one, the current one is sent again in the same pass. One that gkm took and no
 //     longer serves is at another gkm: the network's log moved to a new store (§7.9), whose gkm starts with none of
-//     its devices' ReaderKeys and KeyPackages, so the KeyPackages go up again as a full set too. Where the api was
+//     its devices' ReaderKeys. Where the api was
 //     pointed at another store (GkmApi's storeMoves) the check runs at once, before the ReaderKey step, and one that
-//     fails is tried again as an upload is; the acks start over there. So it does where a repo's group was re-formed
+//     fails is tried again as an upload is. So it does where a repo's group was re-formed
 //     (CheckReaderKey): the site loss that took the group took the ReaderKeys too (§7.9, §10.6). A device that joins a
 //     network's store builds an upkeep there, which hears of no move and finds a key that the keychain says went up:
 //     its first check is tried again as an upload is too, until the store it began at answers it. Until gkm answers
 //     any of these, CurrentReaderKeySha256 names none, so no late ask is spent on a key that no holder can read.
-//   - KeyPackages: a member device keeps up to 128 one-time KeyPackages and a last-resort one at gkm, a full set at
-//     first and a refill at each key-packages-low hint, and renews the set and the last-resort before their 90 days
-//     lapse. Agents upload only a ReaderKey, and a device recovering by its member's code uploads no KeyPackage
-//     until it has anchored (§7.9's anchor, §10.8).
-//   - Acks: each group this device is a leaf of, at most once a day, with its newest applied epoch, which retention
-//     reads (§10.6's ack row).
 //
-// One pass does each of these that is due, at start, every UpkeepInterval, at every resync of the hint intake and
-// at each refill a hint asks for. A step that fails waits for the next pass, and no step blocks another, but for the
-// ReaderKey's upload, which is tried again between passes: no holder seals a delivery to a sidecar gkm serves no
-// ReaderKey for, so until it stands rotations stage nothing to this device and an admission's first wrap passes it
-// by. A network's first device makes its first upload before its state gives it a scope to present, or while the
-// token exchange and gkm are still loading its network's state, and its next pass is an hour off. So an upload that
-// failed is tried again ReaderKeyRetryWait later, each failed try in a row ReaderKeyRetryFactor times later up to
-// ReaderKeyRetryMaxWait, a 429's Retry-After at least, until a try or a pass uploads it; the backoff goes on across
-// passes, which a late ask may ask for once a LateAskInterval, and starts over only after an upload went up. One
-// that found no scope to present is tried again as soon as the api's scopes give it one (GkmApi's accessScopes),
-// where the api can tell. gkm's 400 and 401, which no try of the same bytes and token mends, wait for the next pass.
+// One pass does each of these that is due, at start, every UpkeepInterval and at every resync of the hint intake. A
+// step that fails waits for the next pass, and no step blocks another, but for the ReaderKey's upload, which is tried
+// again between passes: no holder seals a delivery to a sidecar gkm serves no ReaderKey for, so until it stands
+// rotations stage nothing to this device and an admission's first wrap passes it by. A network's first device makes its
+// first upload before its state gives it a scope to present, or while the token exchange and gkm are still loading its
+// network's state, and its next pass is an hour off. So an upload that failed is tried again ReaderKeyRetryWait later,
+// each failed try in a row ReaderKeyRetryFactor times later up to ReaderKeyRetryMaxWait, a 429's Retry-After at least,
+// until a try or a pass uploads it; the backoff goes on across passes, which a late ask may ask for once a
+// LateAskInterval, and starts over only after an upload went up. One that found no scope to present is tried again as
+// soon as the api's scopes give it one (GkmApi's accessScopes), where the api can tell. gkm's 400 and 401, which no try
+// of the same bytes and token mends, wait for the next pass.
 //
 // Safe for concurrent use. Passes and the ReaderKey's tries between them run one at a time, under passLock, so one
 // upload is in flight at most: on the upkeep's own goroutine, or a test's.
@@ -69,12 +63,13 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The keychain names upkeep keeps under its namespace: one record per ReaderKey, by its key's digest, and the
-// KeyPackage set's times.
-const (
-	gkmUpkeepReaderKeyPrefix   = "readerkey/"
-	gkmUpkeepKeyPackagesRecord = "keypackages"
-)
+// The keychain name upkeep keeps a record per ReaderKey under, by its key's digest.
+const gkmUpkeepReaderKeyPrefix = "readerkey/"
+
+// An api whose network's repos are at two stores while its storage moves (GkmApi).
+type gkmUpkeepHosted interface {
+	hostedBeside() bool
+}
 
 // A ReaderKey record's format: version | signed_at_ms | not_after_ms | uploaded | seed | signed, integers big
 // endian, the signed bytes after their u32 length, which GkmSettings.ReaderKeySignedMaxByteCount bounds.
@@ -84,33 +79,10 @@ const (
 	gkmUpkeepRecordHeadByteCount = 1 + 8 + 8 + 1 + gkmUpkeepSeedByteCount + 4
 )
 
-// What a device is, as upkeep needs it: whether it uploads KeyPackages at all.
-type GkmUpkeepRole struct {
-	// Untagged and not ephemeral: it holds leaves, so it keeps KeyPackages at gkm (§10.6). An agent holds wraps
-	// only, and uploads only a ReaderKey.
-	MemberDevice bool
-	// Recovering by its member's code and not yet anchored (§7.9's anchor): its ReaderKey goes up, its KeyPackages
-	// wait.
-	AwaitingAnchor bool
-	// When this device last joined a group through its last-resort KeyPackage, zero for never
-	// (GkmGroupClient.LastResortJoinedAt): a last-resort KeyPackage uploaded before it is replaced at the next pass,
-	// since its leaf key is every Welcome's that package served (RFC 9420 §16.8; DESIGN-DETAILS 6.2.2).
-	LastResortJoinedAt time.Time
-}
-
-// One group this device is a leaf of, with its newest applied epoch.
-type GkmAckGroup struct {
-	RepoId  Id
-	GroupId Id
-	Epoch   uint64
-}
-
 // What upkeep calls at gkm: GkmApi's methods, so a test fakes them.
 type GkmUpkeepApi interface {
 	UploadReaderKey(ctx context.Context, readerKey *bridge.Signed) error
 	ReaderKey(ctx context.Context, sidecarId Id) (*bridge.Signed, error)
-	UploadKeyPackages(ctx context.Context, keyPackages [][]byte) error
-	Ack(ctx context.Context, repoId Id, groupId Id, epoch uint64) error
 }
 
 // What upkeep watches of an api that can tell (GkmApi): whether the client's scopes hold one a ReaderKey's upload can
@@ -147,14 +119,7 @@ type GkmUpkeepArgs struct {
 	Sign GkmSignFunction
 	// The network's keychain.ur, under upkeep's own namespace (§5.9).
 	Secrets SidecarSecrets
-	// MlsEngine.CreateKeyPackage. nil uploads no KeyPackage.
-	CreateKeyPackage func(lastResort bool) (*MlsKeyPackage, error)
-	// What this device is now. nil reads as an agent: no KeyPackage.
-	Role func() GkmUpkeepRole
-	// The groups this device is a leaf of now, with their newest applied epochs. nil acks none, until the group
-	// sync (KEYS-M2-23) supplies it.
-	AckGroups func() []*GkmAckGroup
-	// The hint intake, whose key-packages-low and resyncs upkeep takes. nil takes no hint.
+	// The hint intake, whose resyncs upkeep takes. nil takes none.
 	Hints *GkmHints
 	// Whether a value sealed to one of this sidecar's ReaderKeys still needs its private half, by the key's digest:
 	// upkeep keeps such a key past ReaderKeyKeepAfterNotAfter while it answers true, or answers an error, since a
@@ -234,37 +199,6 @@ func gkmReaderKeyRecordName(keySha256 []byte) string {
 	return gkmUpkeepReaderKeyPrefix + hex.EncodeToString(keySha256)
 }
 
-// The KeyPackage set's times, as its keychain record holds them: when one-time KeyPackages last went up, or when
-// a refused renewal asks to be tried again less KeyPackageRenewAge, and when the last-resort one did, each zero
-// before the first.
-type gkmKeyPackageTimes struct {
-	refilledAt   time.Time
-	lastResortAt time.Time
-}
-
-// The record's bytes: two big-endian ms.
-func (self *gkmKeyPackageTimes) encode() []byte {
-	encoded := binary.BigEndian.AppendUint64(nil, uint64(self.refilledAt.UnixMilli()))
-	return binary.BigEndian.AppendUint64(encoded, uint64(self.lastResortAt.UnixMilli()))
-}
-
-// The times from their bytes; a zero ms is never.
-func decodeGkmKeyPackageTimes(encoded []byte) (*gkmKeyPackageTimes, error) {
-	if len(encoded) != 16 {
-		return nil, fmt.Errorf("%w: a KeyPackage record", ErrGkmMalformed)
-	}
-	at := func(ms uint64) time.Time {
-		if ms == 0 {
-			return time.Time{}
-		}
-		return time.UnixMilli(int64(ms))
-	}
-	return &gkmKeyPackageTimes{
-		refilledAt:   at(binary.BigEndian.Uint64(encoded[0:8])),
-		lastResortAt: at(binary.BigEndian.Uint64(encoded[8:16])),
-	}, nil
-}
-
 // One sidecar's upkeep. See the file header.
 type GkmUpkeep struct {
 	ctx      context.Context
@@ -284,11 +218,10 @@ type GkmUpkeep struct {
 	stateLock sync.Mutex
 	// a pass asked for, by a hint or a resync
 	passAsked *MonitorValue[int]
-	// a refill asked for by key-packages-low
-	refillAsked bool
-	// when the self-check last read gkm's copy, and each group's last ack
-	selfCheckedAt  time.Time
-	groupIdAckedAt map[Id]time.Time
+	// when the self-check last read gkm's copy
+	selfCheckedAt time.Time
+	// when the hosted store's copy of the ReaderKey was read, while it holds a part of the repos
+	hostedCheckedAt time.Time
 	// the api's storeMoves when the self-check last read gkm's copy, or when the upkeep began
 	checkedStoreMoves int
 	// whether the store the upkeep began at has said what it holds of this device, or took its key (readerKeyUnread)
@@ -306,8 +239,7 @@ type GkmUpkeep struct {
 	readerKeyRetryCount *MonitorValue[int]
 }
 
-// A running upkeep: a pass now, then every UpkeepInterval, at each resync and at each refill a hint asks for. It
-// runs until ctx ends or Close.
+// A running upkeep: a pass now, then every UpkeepInterval and at each resync. It runs until ctx ends or Close.
 func NewGkmUpkeep(ctx context.Context, args *GkmUpkeepArgs) (*GkmUpkeep, error) {
 	self, err := newGkmUpkeep(ctx, args)
 	if err != nil {
@@ -339,15 +271,11 @@ func newGkmUpkeep(ctx context.Context, args *GkmUpkeepArgs) (*GkmUpkeep, error) 
 		log:                 loggerOrDefault(args.Log),
 		done:                make(chan struct{}),
 		passAsked:           NewMonitorValue(0),
-		groupIdAckedAt:      map[Id]time.Time{},
 		passCount:           NewMonitorValue(0),
 		readerKeyRetryCount: NewMonitorValue(0),
 	}
 	self.checkedStoreMoves, _ = self.storeMoves()
 	if args.Hints != nil {
-		args.Hints.SetHandler(protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW, func(ctx context.Context, wake *GkmHintWake) {
-			self.RefillKeyPackages()
-		})
 		args.Hints.AddResync(func(ctx context.Context) {
 			self.Refresh()
 		})
@@ -414,16 +342,6 @@ func (self *GkmUpkeep) releaseAsks() {
 	if waits && !self.readerKeyUnread() {
 		self.resyncAsks()
 	}
-}
-
-// key-packages-low: a refill at the next pass, which this asks for now.
-func (self *GkmUpkeep) RefillKeyPackages() {
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.refillAsked = true
-	}()
-	self.Refresh()
 }
 
 // The loop: a pass, then wait for UpkeepInterval or an ask, trying a ReaderKey upload that failed again meanwhile as
@@ -571,7 +489,7 @@ func (self *GkmUpkeep) retryReaderKey(ctx context.Context) {
 			self.log.Infof("[gkm] ReaderKey upkeep, tried again: %v", err)
 		}
 		if unread && !self.readerKeyUnread() {
-			// the store was read: a pass brings it the KeyPackages and the acks
+			// the store was read: a pass follows
 			self.Refresh()
 		}
 	}()
@@ -668,10 +586,13 @@ func (self *GkmUpkeep) pass(ctx context.Context) {
 	}
 	self.noteReaderKeyUpload(ctx, err)
 	self.releaseAsks()
-	if err := self.keepKeyPackages(ctx, now); err != nil && self.log.V(1).Enabled() {
-		self.log.Infof("[gkm] KeyPackage upkeep: %v", err)
+	if hosted, ok := self.args.Api.(gkmUpkeepHosted); ok && hosted.hostedBeside() {
+		hostedCtx := context.WithValue(ctx, gkmHostedKey{}, true)
+		err := self.keepHostedReaderKey(hostedCtx, now)
+		if err != nil && self.log.V(1).Enabled() {
+			self.log.Infof("[gkm] upkeep at the hosted store: %v", err)
+		}
 	}
-	self.ack(ctx, now)
 }
 
 // Every ReaderKey record, oldest signing first. A record that does not decode is erased: it can open nothing.
@@ -788,9 +709,7 @@ func (self *GkmUpkeep) keepReaderKey(ctx context.Context, now time.Time) error {
 	}
 	// A joining device may have asked before it had a ReaderKey. Retry its config wrap now the
 	// published digest and its private key are durable.
-	if self.args.CreateKeyPackage == nil {
-		self.resyncAsks()
-	}
+	self.resyncAsks()
 	return nil
 }
 
@@ -916,18 +835,18 @@ func (self *GkmUpkeep) ReaderPrivateKey(keySha256 []byte) (hpke.PrivateKey, erro
 	return LoadGkmReaderKey(record.seed)
 }
 
-// Once a SelfCheckInterval, and where CheckReaderKey asked: reads gkm's copy of this sidecar's ReaderKey. An unexpired key it never signed raises
-// key_changed with the foreign digest; a key of its own that is not the current one, or none, sends the current one
-// again at the next pass.
+// Once a SelfCheckInterval, and where CheckReaderKey asked: reads gkm's copy of this sidecar's ReaderKey. An unexpired
+// key it never signed raises key_changed with the foreign digest; a key of its own that is not the current one, or
+// none, sends the current one again at the next pass.
 func (self *GkmUpkeep) selfCheck(ctx context.Context, now time.Time) (uploadDue bool, returnErr error) {
 	storeMoves, _ := self.storeMoves()
 	checksAsked := 0
-	due, moved := func() (bool, bool) {
+	due := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		moved := self.checkedStoreMoves != storeMoves
 		checksAsked = self.readerKeyChecksAsked
-		return moved || self.readerKeyChecksAnswered < checksAsked || gkmDueAgain(self.selfCheckedAt, self.settings.ReaderKeySelfCheckInterval, now), moved
+		return moved || self.readerKeyChecksAnswered < checksAsked || gkmDueAgain(self.selfCheckedAt, self.settings.ReaderKeySelfCheckInterval, now)
 	}()
 	if !due {
 		return false, nil
@@ -947,9 +866,6 @@ func (self *GkmUpkeep) selfCheck(ctx context.Context, now time.Time) (uploadDue 
 		self.checkedStoreMoves = storeMoves
 		self.storeRead = true
 		self.readerKeyChecksAnswered = checksAsked
-		if moved {
-			clear(self.groupIdAckedAt)
-		}
 	}()
 	records, err := self.readerKeyRecords()
 	if err != nil {
@@ -962,11 +878,6 @@ func (self *GkmUpkeep) selfCheck(ctx context.Context, now time.Time) (uploadDue 
 		return false, nil
 	}
 	if served == nil {
-		if current.uploaded || moved {
-			if err := self.args.Secrets.Delete(gkmUpkeepKeyPackagesRecord); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
-				return false, err
-			}
-		}
 		return self.markNotUploaded(current)
 	}
 	body := &protocol.ReaderKey{}
@@ -998,6 +909,43 @@ func (self *GkmUpkeep) selfCheck(ctx context.Context, now time.Time) (uploadDue 
 	return self.markNotUploaded(current)
 }
 
+// Once a SelfCheckInterval: sends the current ReaderKey to the hosted store, where that has another or none.
+func (self *GkmUpkeep) keepHostedReaderKey(ctx context.Context, now time.Time) error {
+	due := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return gkmDueAgain(self.hostedCheckedAt, self.settings.ReaderKeySelfCheckInterval, now)
+	}()
+	if !due {
+		return nil
+	}
+	records, err := self.readerKeyRecords()
+	if err != nil {
+		return err
+	}
+	defer clearGkmReaderKeySeeds(records)
+	if len(records) == 0 || !records[len(records)-1].uploaded {
+		return nil
+	}
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(records[len(records)-1].signed, signed); err != nil {
+		return err
+	}
+	served, err := self.args.Api.ReaderKey(ctx, self.args.SidecarId)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(served.GetBody(), signed.GetBody()) {
+		if err := self.args.Api.UploadReaderKey(ctx, signed); err != nil {
+			return err
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.hostedCheckedAt = now
+	return nil
+}
+
 // Has keepReaderKey upload a record again, at once where due says so and with the next pass wherever it fails. A record
 // that never went up has its own retry (noteReaderKeyUpload).
 func (self *GkmUpkeep) markNotUploaded(record *gkmReaderKeyRecord) (due bool, returnErr error) {
@@ -1008,133 +956,11 @@ func (self *GkmUpkeep) markNotUploaded(record *gkmReaderKeyRecord) (due bool, re
 	return true, self.putReaderKeyRecord(record)
 }
 
-// The KeyPackage steps, for a member device that is not waiting to anchor. One-time KeyPackages go up as a full set
-// at first and once every one uploaded has lapsed, KeyPackageRenewAge after the last upload, since gkm's
-// key-packages-low hints come only with claims; at a hint's ask, what brings gkm back to the full count. A new
-// last-resort goes up KeyPackageLastResortRenewAge after the last, well inside its 90 days, so one is always valid.
-// gkm refuses one-time KeyPackages past its count with 429: a hint's refill then waits for the next hint, a
-// renewal is tried again KeyPackageRetryInterval later, and a last-resort due with it goes up alone.
-func (self *GkmUpkeep) keepKeyPackages(ctx context.Context, now time.Time) error {
-	refill := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		asked := self.refillAsked
-		self.refillAsked = false
-		return asked
-	}()
-	if self.args.CreateKeyPackage == nil || self.args.Role == nil {
-		return nil
-	}
-	role := self.args.Role()
-	if !role.MemberDevice || role.AwaitingAnchor {
-		return nil
-	}
-	times := &gkmKeyPackageTimes{}
-	encoded, err := self.args.Secrets.Get(gkmUpkeepKeyPackagesRecord)
-	switch {
-	case errors.Is(err, ErrSidecarStoreAbsent):
-	case err != nil:
-		return err
-	default:
-		times, err = decodeGkmKeyPackageTimes(encoded)
-		if err != nil {
-			return err
-		}
-	}
-	// gkm takes no KeyPackage from ahead of its clock, so a time ahead of a clock that no answer of api's has set says
-	// that the clock runs behind, and a full set made for it would be refused, and tried again every hour
-	dueAgain := func(at time.Time, wait time.Duration) bool {
-		return gkmDueAgain(at, wait, now) && (self.clockRead || !gkmKeptAhead(at, now))
-	}
-	oneTimeCount := 0
-	renewal := dueAgain(times.refilledAt, self.settings.KeyPackageRenewAge)
-	switch {
-	case renewal:
-		oneTimeCount = self.settings.KeyPackageCount
-	case refill:
-		// gkm hinted that fewer than KeyPackageLowCount remain: what brings it back to the full count
-		oneTimeCount = self.settings.KeyPackageCount - self.settings.KeyPackageLowCount + 1
-	}
-	lastResort := dueAgain(times.lastResortAt, self.settings.KeyPackageLastResortRenewAge) ||
-		times.lastResortAt.Before(role.LastResortJoinedAt)
-	if oneTimeCount == 0 && !lastResort {
-		return nil
-	}
-	keyPackages := [][]byte{}
-	for i := 0; i < oneTimeCount; i += 1 {
-		keyPackage, err := self.args.CreateKeyPackage(false)
-		if err != nil {
-			return err
-		}
-		keyPackages = append(keyPackages, keyPackage.Encoded)
-	}
-	if lastResort {
-		keyPackage, err := self.args.CreateKeyPackage(true)
-		if err != nil {
-			return err
-		}
-		keyPackages = append(keyPackages, keyPackage.Encoded)
-	}
-	err = self.args.Api.UploadKeyPackages(ctx, keyPackages)
-	if IsGkmStatus(err, http.StatusTooManyRequests) && oneTimeCount != 0 {
-		// gkm holds its count of one-time KeyPackages
-		if renewal {
-			times.refilledAt = now.Add(self.settings.KeyPackageRetryInterval - self.settings.KeyPackageRenewAge)
-		}
-		oneTimeCount = 0
-		err = nil
-		if lastResort {
-			err = self.args.Api.UploadKeyPackages(ctx, keyPackages[len(keyPackages)-1:])
-		}
-	}
-	if err != nil {
-		return err
-	}
-	if oneTimeCount != 0 {
-		times.refilledAt = now
-	}
-	if lastResort {
-		times.lastResortAt = now
-	}
-	return self.args.Secrets.Put(gkmUpkeepKeyPackagesRecord, times.encode())
-}
-
-// Acks each group at most once an AckInterval with its newest applied epoch (§10.6's ack row). A failed ack is
-// tried at the next pass.
-func (self *GkmUpkeep) ack(ctx context.Context, now time.Time) {
-	if self.args.AckGroups == nil {
-		return
-	}
-	for _, group := range self.args.AckGroups() {
-		due := func() bool {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			return gkmDueAgain(self.groupIdAckedAt[group.GroupId], self.settings.AckInterval, now)
-		}()
-		if !due {
-			continue
-		}
-		if err := self.args.Api.Ack(ctx, group.RepoId, group.GroupId, group.Epoch); err != nil {
-			if self.log.V(1).Enabled() {
-				self.log.Infof("[gkm] an ack failed: %v", err)
-			}
-			continue
-		}
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.groupIdAckedAt[group.GroupId] = now
-		}()
-	}
-}
-
-// The namespace of keychain.ur gkm's upkeep keeps its ReaderKeys and KeyPackage times under (§5.9).
+// The namespace of keychain.ur gkm's upkeep keeps its ReaderKeys under (§5.9).
 const gkmUpkeepSecretsNamespace = "gkm"
 
 // The args GkmUpkeep takes from this Sidecar: its sidecar_id, Sign, its network's keychain under gkm's namespace,
-// the registered holds, events, the clock, the log and settings.Gkm, with api and hints. What only MLS and the
-// verified state know, a KeyPackage's making, the device's role and the groups to ack, the caller sets: KEYS-M2-22 and
-// KEYS-M2-23 as they land, and until then no KeyPackage goes up and no group is acked.
+// the registered holds, events, the clock, the log and settings.Gkm, with api and hints.
 func (self *Sidecar) GkmUpkeepArgs(api GkmUpkeepApi, hints *GkmHints) (*GkmUpkeepArgs, error) {
 	networkId := self.enrolledNetworkId()
 	identity := self.currentIdentity()

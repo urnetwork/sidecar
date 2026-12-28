@@ -1,5 +1,5 @@
 // ur setup's own words: what it refuses, and where it finds an instance signed in.
-package main
+package cli
 
 import (
 	"bytes"
@@ -40,7 +40,7 @@ func TestSetupRefusesInstallOptions(t *testing.T) {
 		{args: []string{"--all", "--yes"}, want: yes},
 	} {
 		cli, tty, _, state, _ := testInstallBatch(t)
-		cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+		cli.login = func(context.Context, *urCli, *urLoginInvite) (string, func(), error) {
 			t.Fatalf("setup %v reached the sign-in", row.args)
 			return "", nil, nil
 		}
@@ -102,7 +102,7 @@ func TestSetupFindsAnIdleInstanceSignedIn(t *testing.T) {
 			return nil
 		}
 		asked := false
-		cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+		cli.login = func(context.Context, *urCli, *urLoginInvite) (string, func(), error) {
 			asked = true
 			return "", nil, errors.New("the fixture signs in nobody")
 		}

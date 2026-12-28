@@ -62,30 +62,20 @@ func TestALateDeliveryIsSignedAtOrPastTheClaimsPin(t *testing.T) {
 	world.grant(false, agent)
 	second := world.stateFor(world.b)
 	late := world.flow(agent)
-	if _, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil {
+	key2, err := a.client.RotateRepo(world.ctx, world.repoId)
+	if err != nil {
 		t.Fatal(err)
 	}
 	gen2 := world.storedGeneration(second, 2)
-	// the rotation's own staged wrap goes away, as if its ReaderKey had lapsed when it was made
+	// the rotation's own staged wraps go away, as if each ReaderKey had lapsed when it was made
 	for _, path := range world.store.wrapPaths(world.groupId, 2) {
 		delete(world.store.pathWraps, path)
 	}
-	holdGen2 := func(flow *gkmFlowDevice) {
-		kek, err := sidecar.MlsKek(flow.group, world.repoId)
-		if err != nil {
-			t.Fatal(err)
-		}
-		key, err := sidecar.OpenGkmLeafWrap(gen2, kek)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := flow.client.TestHoldGeneration(world.repoId, world.groupId, gen2, key); err != nil {
+	for _, flow := range []*gkmFlowDevice{b, c, p} {
+		if err := flow.client.TestHoldGeneration(world.repoId, world.groupId, gen2, key2); err != nil {
 			t.Fatal(err)
 		}
 	}
-	holdGen2(b)
-	holdGen2(c)
-	holdGen2(p)
 	recipient := gkmHintRecipient(agent)
 
 	// b's log is below gen/2's pin
@@ -187,7 +177,7 @@ func TestALateDeliveryReachesOnlyAHolderAtAKeyItPublished(t *testing.T) {
 	// forged's ReaderKey at gkm was signed by another sidecar's key
 	otherSigned, _ := world.readerKey(world.b)
 	world.store.readerKeys[forged.id] = otherSigned
-	// the revoked leaf asks too
+	// the revoked device asks too
 	world.revoke(world.x)
 	third := world.stateFor()
 	uploads := world.store.callCount("UploadWraps")
@@ -231,12 +221,7 @@ func TestALateDeliverysWinnerIsJudged(t *testing.T) {
 	}
 	// p, read_only, wrote a late delivery to the same key first
 	bad := world.deliveryTo(second, world.p, world.gen1, sidecar.GkmWrapTypeReader, agent.id.Bytes(), checked.Body.GetXwingPublicKey(), sidecar.GkmDeliveryLate, second.Pin(), world.now)
-	path, err := sidecar.GkmDeliveryPath(world.groupId, bad)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, _ := proto.MarshalOptions{Deterministic: true}.Marshal(bad.Signed)
-	world.store.pathWraps[path] = encoded
+	world.putDelivery(bad)
 	if err := a.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(agent)); err != nil {
 		t.Fatal(err)
 	}

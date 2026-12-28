@@ -2,7 +2,7 @@
 // the incident and whether to sign, through a Confirm method alone, and what it answers is printed by ref and slot; a
 // partial re-seed exits failed, naming what stopped; --sign needs its incident.
 
-package main
+package cli
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -127,6 +128,54 @@ func TestEvsReseedExitsFailedOnAPartialReseed(t *testing.T) {
 	stdout.Reset()
 	if code := cli.main(context.Background(), []string{"ur", "evs", "reseed", repoId.String()}); code != urExitFailed || !strings.Contains(stdout.String(), "ended early: the mirror would not open") {
 		t.Fatalf("an early end: exit %d:\n%s", code, stdout.String())
+	}
+}
+
+// A re-seed that brought everything this device holds back, and lost some of it, names each file, its version and why,
+// says that another device may still hold it, and exits failed: it is no whole one.
+func TestEvsReseedNamesWhatIsLost(t *testing.T) {
+	repoId, refId := sidecar.NewId(), sidecar.NewId()
+	lost := func(path string, version uint64, reason protocol.EvsLossReason) *sidecar.EvsReseedLost {
+		return &sidecar.EvsReseedLost{Version: 9, Path: path, PathVersion: version, PathEpoch: 1, TokenPath: sidecar.EvsTokenPath{{0xab}}, Reason: reason}
+	}
+	ref := &sidecar.EvsReseedRef{RefId: refId, MirrorVersion: 9, Version: 9, LostCount: 5, Lost: []*sidecar.EvsReseedLost{
+		lost("video.bin", 3, protocol.EvsLossReason_EVS_LOSS_NOT_REPLACED),
+		lost("notes.txt", 1, protocol.EvsLossReason_EVS_LOSS_DROP_MISSING),
+		lost("notes.txt", 2, protocol.EvsLossReason_EVS_LOSS_DROP_CANCELLED),
+		lost("", 4, protocol.EvsLossReason_EVS_LOSS_NOT_REPLACED),
+	}}
+	target := &testUrEvsReseedTarget{result: &sidecar.EvsReseedResult{Refs: []*sidecar.EvsReseedRef{ref}, LackingCount: 2}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	command := []string{"ur", "evs", "reseed", repoId.String()}
+	if code := cli.main(context.Background(), command); code != urExitFailed {
+		t.Fatalf("a re-seed that lost versions: exit %d", code)
+	}
+	shown := stdout.String()
+	for _, want := range []string{
+		"ref " + refId.String() + ": version 9 of 9",
+		"lost: version 3 of video.bin: no device that sent this history holds it",
+		"lost: version 1 of notes.txt: the deletion that took it did not come back",
+		"lost: version 2 of notes.txt: the deletion that took it was called off or refused",
+		"lost: version 4 of a file this device can't name (",
+		"lost: 1 more",
+		"2 segments of files that keep no old versions are not in this mirror, and went unsent",
+		"5 versions of files came back without their content; another device that mirrors the repo may still hold it: run this there",
+	} {
+		if !strings.Contains(shown, want) {
+			t.Errorf("a re-seed that lost versions does not show %q:\n%s", want, shown)
+		}
+	}
+	if strings.Contains(shown, "partial") {
+		t.Errorf("a re-seed that sent all it holds is called partial:\n%s", shown)
+	}
+
+	// evs could not say what of the ref is lost
+	target.result = &sidecar.EvsReseedResult{Refs: []*sidecar.EvsReseedRef{{RefId: refId, MirrorVersion: 9, Version: 9, EndError: errors.New("evs refused: 503")}}}
+	stdout.Reset()
+	if code := cli.main(context.Background(), command); code != urExitFailed || !strings.Contains(stdout.String(), "what of it is lost is not known: evs refused: 503") {
+		t.Fatalf("a re-seed whose losses are not known: exit %d:\n%s", code, stdout.String())
 	}
 }
 

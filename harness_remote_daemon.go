@@ -30,6 +30,13 @@ type harnessDaemonRemote struct {
 	controls map[harnessDaemonRemoteOwner]*HarnessRemoteControl
 	reviews  map[*HarnessRemoteControl]harnessDeviceDecision
 	person   func(context.Context, *DaemonCall) bool
+	// how the computer's unlock is asked for before a link now, nil or answering nil for a computer with none
+	askLink func() harnessLinkAsk
+	// where this device's end of a link is written
+	linkRecord func(*Sidecar) (RecordWriter, error)
+	// the hosted network whose lost keys alone keep a call's caller from being told from an agent, nil for none and where
+	// nobody can say
+	lostNetwork func(context.Context, *DaemonCall) *Id
 }
 
 // Preserve the existing cross-network ancestry check on every request,
@@ -51,6 +58,17 @@ func (self *harnessDaemonRemote) admitted(ctx context.Context, call *DaemonCall)
 	return enrolled != nil && *enrolled == call.NetworkId
 }
 
+// The refusal of a call that was not admitted. While a hosted network has lost its keys nobody can tell its sessions from
+// the person's programs, so the person's own app is refused too, and reads why. A caller that a network knows as an
+// agent's does not.
+func (self *harnessDaemonRemote) notAdmitted(ctx context.Context, call *DaemonCall) error {
+	if self.lostNetwork == nil || call == nil || call.Hello == nil || call.Hello.Mode != DaemonModeControl || call.Hello.fromContainer ||
+		self.lostNetwork(ctx, call) == nil {
+		return ErrHarnessPersonOnly
+	}
+	return &HarnessLinkRefusal{Reason: HarnessLinkUnlockKeysLost}
+}
+
 // Only the authenticated reader's session lifetime owns this table entry.
 // A single request's shorter deadline cannot release a different view.
 func (self *harnessDaemonRemote) control(call *DaemonCall) *HarnessRemoteControl {
@@ -62,6 +80,8 @@ func (self *harnessDaemonRemote) control(call *DaemonCall) *HarnessRemoteControl
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	control := call.Sidecar.NewHarnessRemoteControl(ctx)
+	control.listScope = harnessDaemonScope(call.Sidecar)
+	control.permitLink = self.deviceLinks(control.owner, call).permit
 	control.presence = self.presence
 	control.terminalOwner = self.terminalOwner(call)
 	self.controls[key] = control
@@ -81,11 +101,14 @@ func (self *harnessDaemonRemote) control(call *DaemonCall) *HarnessRemoteControl
 // requests can cross this boundary.
 func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (any, error) {
 	if !self.admitted(ctx, call) {
-		return nil, ErrHarnessPersonOnly
+		return nil, self.notAdmitted(ctx, call)
 	}
 	params := &HarnessRemoteParams{}
 	if !harnessRemoteBody(call.Params, params) || params.Network != call.Network {
 		return nil, errHarnessDaemonParams
+	}
+	if !params.forMemberOf(call.Sidecar) {
+		return nil, ErrMemberTeamScopeRefused
 	}
 	control := self.control(call)
 	if !self.admitted(ctx, call) {
@@ -102,18 +125,62 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 	if !self.admitted(ctx, call) {
 		return nil, ErrHarnessPersonOnly
 	}
-	if errors.Is(err, ErrHarnessRemoteReconnecting) {
-		return nil, ErrHarnessRemoteReconnecting
+	for _, told := range []error{ErrHarnessRemoteReconnecting, ErrHarnessRemoteOutdated, ErrHarnessRemoteMissed, ErrHarnessTuneOutdated,
+		ErrHarnessStopAskingOutdated, ErrHarnessNamesOutdated, ErrHarnessRunActOutdated} {
+		if errors.Is(err, told) {
+			return nil, told
+		}
+	}
+	if errors.Is(err, ErrMemberTeamScopeRefused) && params.Operation == "list" {
+		return nil, err
+	}
+	if refusal := (*HarnessLinkRefusal)(nil); errors.As(err, &refusal) {
+		return nil, refusal
 	}
 	if err != nil {
 		return nil, sshEnclaveRefusalOf(err, ErrHarnessRpcRefused)
 	}
+	if reply, ok := result.(*HarnessRemoteReply); ok && reply != nil && reply.List != nil {
+		self.listed(reply.List)
+	}
 	return result, nil
+}
+
+// The member scope over the daemon's own follower, for the person's own control session (decided 2026-12-23, §7.10): it
+// lists the member's other devices, which asks nothing and opens no link, and opens links to one by the person's
+// permission (harness_device_link.go). An agent's tools, an enclave's commands and a program's export keep the replica's
+// form, which ur daemon has none of.
+func harnessDaemonScope(core *Sidecar) memberTeamScopeCapture {
+	return core.captureDaemonMemberTeamScope
+}
+
+// Leaves names, ids and states in a listing that no link was opened for. What an agent wrote of its own work is for
+// the person who joins it. A computer with no unlock to ask for says so here, before anybody tries to open a device.
+func (self *harnessDaemonRemote) listed(list *RemoteHarnessList) {
+	if list.DevicesDeniedBy == "" && self.linkAsk() == nil {
+		list.DevicesDeniedBy = HarnessLinkUnlockUnsupported
+	}
+	for _, row := range list.Harnesses {
+		if row.Live {
+			continue
+		}
+		for i := range row.Agents {
+			row.Agents[i].Summary = nil
+		}
+	}
+}
+
+// How the computer's unlock is asked for now, nil for none.
+func (self *harnessDaemonRemote) linkAsk() harnessLinkAsk {
+	if self.askLink == nil {
+		return nil
+	}
+	return self.askLink()
 }
 
 // A single connection owns the read side and its confirmed dispatch.
 func newHarnessDaemonRemote(person func(context.Context, *DaemonCall) bool, presence func(*Sidecar) SidecarPresenceCheck, hosted func() []DaemonNetwork) *harnessDaemonRemote {
-	return &harnessDaemonRemote{reviews: map[*HarnessRemoteControl]harnessDeviceDecision{}, controls: map[harnessDaemonRemoteOwner]*HarnessRemoteControl{}, person: person, presence: presence, hosted: hosted}
+	return &harnessDaemonRemote{reviews: map[*HarnessRemoteControl]harnessDeviceDecision{}, controls: map[harnessDaemonRemoteOwner]*HarnessRemoteControl{}, person: person, presence: presence, hosted: hosted, linkRecord: harnessDaemonLinkRecord}
 }
 
 // Use only the existing local, confirmed network control path.
@@ -129,15 +196,18 @@ func (self *harnessDaemonRemote) terminalOwner(call *DaemonCall) func(context.Co
 		call.Hello.Mode != DaemonModeControl || call.Hello.fromContainer || int64(peer) != call.Hello.PeerPid {
 		return func(context.Context) bool { return false }
 	}
-	table := SystemProcessTable()
+	table := call.Sidecar.settings.Ingest.processTable()
 	depth := call.Sidecar.settings.Ingest.AncestorDepthCount
 	chain := sshProcessChain(table, peer, depth)
-	witness := &DaemonCall{Hello: &DaemonHello{PeerPid: call.Hello.PeerPid, Mode: DaemonModeControl}, NetworkId: call.NetworkId, Sidecar: call.Sidecar, Confirmed: call.Confirmed, SessionDone: call.SessionDone}
+	if len(chain) == 0 || !call.Hello.PeerIs(chain[0]) {
+		return func(context.Context) bool { return false }
+	}
+	witness := &DaemonCall{Hello: &DaemonHello{PeerPid: call.Hello.PeerPid, PeerStartMillis: call.Hello.PeerStartMillis, Mode: DaemonModeControl}, NetworkId: call.NetworkId, Sidecar: call.Sidecar, Confirmed: call.Confirmed, SessionDone: call.SessionDone}
 	return func(ctx context.Context) bool {
 		if !self.admitted(ctx, witness) {
 			return false
 		}
-		if len(chain) == 0 || !slices.Equal(chain, sshProcessChain(table, peer, depth)) {
+		if !slices.Equal(chain, sshProcessChain(table, peer, depth)) {
 			return false
 		}
 		// The general ancestry reader skips unreadable run files.

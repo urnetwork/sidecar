@@ -73,10 +73,11 @@ func (self *threadDecision) leftover(h *Harness, choice *ThreadChoice) error {
 	}
 	switch {
 	case choice.Verb == ThreadRestore:
-		self.preview.Lines = append(self.preview.Lines, "Reopen this thread")
+		self.preview.note(ThreadNote{Id: ThreadNoteReopened}, "Reopen this thread")
 		return nil
 	case choice.Verb == ThreadDrop:
-		self.preview.Lines = append(self.preview.Lines, "Drop only this thread. Keep all branches and files. Restore the thread within 30 days.")
+		self.preview.note(ThreadNote{Id: ThreadNotePullDropped, Count: threadKeptDays(self.store.Settings().DroppedKept)},
+			"Drop only this thread. Keep all branches and files. Restore the thread within 30 days.")
 		return nil
 	case t.What == ThreadWhatParkedCall:
 		return self.parkedCall(h)
@@ -121,7 +122,7 @@ func (self *threadDecision) parkedCall(h *Harness) error {
 		}
 		self.preview.Lines = append(self.preview.Lines, "Waiting on "+HarnessSanitizeLine(call.WaitingOn))
 		self.preview.Need = threadNeedApproval
-		self.preview.Blocked = "Decide the request itself to finish this"
+		self.preview.block(ThreadBlockedApproval, "", "Decide the request itself to finish this")
 		if call.ApprovalId != (Id{}) {
 			self.preview.Approval = call.ApprovalId.String()
 		}
@@ -130,19 +131,31 @@ func (self *threadDecision) parkedCall(h *Harness) error {
 	return ErrThreadReviewChanged
 }
 
+// Whether another action of the thread's agent waits on the request too. It wasn't dropped, so the request stays.
+func (self *harnessParkedCalls) othersWaitOn(thread *Thread, approvalId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, entry := range self.agents[*thread.Source.AgentId] {
+		if entry.threadId != thread.Id && entry.view.ApprovalId == approvalId && (entry.view.Outcome == "" || entry.view.Outcome == HarnessParkedChanged) {
+			return true
+		}
+	}
+	return false
+}
+
 // Has the decision continue the thread's run with its message, or says what to open first.
 func (self *threadDecision) continueRun(h *Harness) {
 	source := &self.version.Thread.Source
 	if source.AgentId == nil || source.RunId == nil {
-		self.preview.Lines = append(self.preview.Lines, "Continue the original run with", self.message)
-		self.preview.Blocked = ErrThreadNoSession.Error()
+		self.preview.note(ThreadNote{Id: ThreadNoteContinue, Text: self.message}, "Continue the original run with", self.message)
+		self.preview.block(ThreadBlockedNoSession, "", ErrThreadNoSession.Error())
 		return
 	}
 	agent, open := h.Agent(*source.AgentId)
 	if open && agent.Run() != nil && agent.Run().Id() == *source.RunId {
-		self.preview.Lines = append(self.preview.Lines, "Continue the original run with", self.message)
+		self.preview.note(ThreadNote{Id: ThreadNoteContinue, Text: self.message}, "Continue the original run with", self.message)
 		if agent.Running() {
-			self.preview.Blocked = "Open the original run when it is idle"
+			self.preview.block(ThreadBlockedRunBusy, "", "Open the original run when it is idle")
 			return
 		}
 		self.agent = agent
@@ -150,11 +163,11 @@ func (self *threadDecision) continueRun(h *Harness) {
 	}
 	if sessions, ok := h.threads.store.(threadSessions); ok {
 		self.sessions = sessions
-		self.preview.Lines = append(self.preview.Lines, "Continue the closed run in a new one with", self.message)
+		self.preview.note(ThreadNote{Id: ThreadNoteContinue, Text: self.message}, "Continue the closed run in a new one with", self.message)
 		return
 	}
-	self.preview.Lines = append(self.preview.Lines, "Continue the original run with", self.message)
-	self.preview.Blocked = "Open the original run when it is idle"
+	self.preview.note(ThreadNote{Id: ThreadNoteContinue, Text: self.message}, "Continue the original run with", self.message)
+	self.preview.block(ThreadBlockedRunBusy, "", "Open the original run when it is idle")
 }
 
 // Whether the thread closes only with what the continued turn brings.

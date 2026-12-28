@@ -69,13 +69,16 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_AUTHORITY_COSIGN, number: 0x1213},
 		{signedType: SignedType_SIGNED_RECOVERY_VETO, number: 0x1214},
 		{signedType: SignedType_SIGNED_PROJECTION_HEADER, number: 0x1215},
+		{signedType: SignedType_SIGNED_ROLE_RIGHTS, number: 0x1216},
+		{signedType: SignedType_SIGNED_ROLE_FOLLOW, number: 0x1217},
+		{signedType: SignedType_SIGNED_ROLE_LEAVE, number: 0x1218},
+		{signedType: SignedType_SIGNED_MEMBER_ACT, number: 0x1219},
 
 		{signedType: SignedType_SIGNED_GEN_ROTATE, number: 0x1301},
 		{signedType: SignedType_SIGNED_READER_KEY, number: 0x1302},
 		{signedType: SignedType_SIGNED_READER_WRAP, number: 0x1303},
 		{signedType: SignedType_SIGNED_DELEGATION_WRAP, number: 0x1304},
 		{signedType: SignedType_SIGNED_GROUP_FORM, number: 0x1305},
-		{signedType: SignedType_SIGNED_UR_MLS_CREDENTIAL, number: 0x1306},
 
 		{signedType: SignedType_SIGNED_EVS_PUSH, number: 0x1401},
 		{signedType: SignedType_SIGNED_EVS_RESEED, number: 0x1402},
@@ -91,6 +94,9 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 
 		{signedType: SignedType_SIGNED_SMTP_OUTBOX, number: 0x1601},
 
+		// §15.9's burned labels (DESIGN-THIRD-PASS entry 5, part G)
+		{signedType: SignedType_SIGNED_MAIL_BURNED, number: 0x1701},
+
 		{signedType: SignedType_SIGNED_RECORD_HEADER, number: 0x1801},
 		{signedType: SignedType_SIGNED_APPROVAL_DECISION, number: 0x1802},
 		{signedType: SignedType_SIGNED_APPROVAL_CANCEL, number: 0x1803},
@@ -102,6 +108,7 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_DISCLOSURE_ACK, number: 0x1809},
 		{signedType: SignedType_SIGNED_ENCLAVE_SETUP, number: 0x180A},
 		{signedType: SignedType_SIGNED_HUMAN_INPUT, number: 0x180C},
+		{signedType: SignedType_SIGNED_ENCLAVE_STORE_REOPEN, number: 0x180D},
 
 		{signedType: SignedType_SIGNED_BRIDGE_BLOCK, number: 0x1901},
 		{signedType: SignedType_SIGNED_BRIDGE_ADDRESS, number: 0x1902},
@@ -112,6 +119,7 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_BRIDGE_WITHDRAW, number: 0x1907},
 		{signedType: SignedType_SIGNED_WINDOW_DELEGATION, number: 0x1908},
 		{signedType: SignedType_SIGNED_SHARE_CERT, number: 0x1909},
+		{signedType: SignedType_SIGNED_SHARE_STATEMENT, number: 0x190A},
 
 		{signedType: SignedType_SIGNED_SIDECAR_BINDING, number: 0x1A01},
 		{signedType: SignedType_SIGNED_SESSION_PROOF, number: 0x1A03},

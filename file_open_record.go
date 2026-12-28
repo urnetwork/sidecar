@@ -26,6 +26,8 @@ type FileExportData struct {
 	Content []byte `json:"content"`
 	Version string `json:"version"`
 	Warning string `json:"warning"`
+	// The picture said where it was taken, and Content doesn't.
+	LocationRemoved bool `json:"location_removed,omitempty"`
 }
 
 // The platform's report, with no copy of the contents.
@@ -44,9 +46,10 @@ func (self *Sidecar) fileRecorder() (*SidecarRecord, *Redactor, Id, error) {
 		return nil, nil, Id{}, err
 	}
 	writer := record.writer
-	vault, ok := recordProgramVault(writer.auth(), writer.sidecarId)
+	auth := writer.auth()
+	vault, ok := recordProgramVault(auth, writer.sidecarId)
 	if !ok {
-		return nil, nil, Id{}, ErrThreadVaultUnavailable
+		return nil, nil, Id{}, recordVaultWaiting(auth, writer.sidecarId, ErrThreadVaultUnavailable)
 	}
 	spool, err := self.Spool()
 	if err != nil {
@@ -162,16 +165,21 @@ func (self *Sidecar) recordFileChange(ctx context.Context, session *harnessAgent
 	if err != nil {
 		return nil, err
 	}
-	after, redacted := recordedFileText(redactor, saved.data)
+	settings := self.fileEditorSettings()
+	after, afterText, redacted := settings.recorded(redactor, saved)
 	sum := sha256.Sum256(after)
 	changed := &protocol.ChangedPath{Path: link.Path, AfterSha256: sum[:], Attribution: 4}
-	var before []byte
+	var before, beforeText []byte
 	if base.token != "" {
-		before, _ = recordedFileText(redactor, base.data)
+		before, beforeText, _ = settings.recorded(redactor, base)
 		hash := sha256.Sum256(before)
 		changed.BeforeSha256 = hash[:]
 	}
 	blob := &protocol.BlobBody{Path: link.Path, Content: after, Sha256: sum[:], Redacted: redacted, Size: uint64(len(after))}
+	if len(after) > DefaultRecordBodySettings().BlobByteCount {
+		// a large file is recorded by its hash and size
+		blob.Content = nil
+	}
 	refs, err := record.Writer().Append(&RecordDraft{Kind: RecordKindBlob, Source: RecordSourceApprover, NoSession: true, Body: blob})
 	if err != nil {
 		return nil, err
@@ -190,18 +198,19 @@ func (self *Sidecar) recordFileChange(ctx context.Context, session *harnessAgent
 		return nil, err
 	}
 	if session != nil {
-		if err := session.journalFileEdit(ctx, link, base, before, after); err != nil {
+		if err := session.journalFileEdit(ctx, link, base, beforeText, afterText); err != nil {
 			// the file is written and the vault has the change, so a session that ends meanwhile is no failed save
 			session.harness.log.Warningf("[harness]a person's save is not in the session it was made from: %v", err)
 		}
 	}
-	return self.fileSaveNotice(link, base, saved, before, after), nil
+	return self.fileSaveNotice(link, base, saved, beforeText, afterText), nil
 }
 
 // Check authority and pin the committed version before the app or
 // terminal receives its contents. Never export the uncommitted draft.
 func (self *Sidecar) fileExportBegin(ctx context.Context, id, action string) (*FileExportData, error) {
-	if action != "share" && action != "export" {
+	// "open" is a copy for another app of this device, whose changes come back
+	if action != "share" && action != "export" && action != "open" {
 		return nil, ErrFileExportCanceled
 	}
 	editor, err := self.editor(id)
@@ -231,7 +240,12 @@ func (self *Sidecar) fileExportBegin(ctx context.Context, id, action string) (*F
 	if err != nil {
 		return nil, err
 	}
-	return editor.prepareExport(current, action, link, vault)
+	export, err := editor.prepareExport(current, action, link, vault)
+	if err == nil && action != "open" && session.settings.Documents != nil {
+		// a photo that leaves here doesn't tell where it was taken
+		export.Content, export.LocationRemoved = session.settings.Documents.WithoutLocation(export.Content)
+	}
+	return export, err
 }
 
 // Consume the handoff once on success, cancellation or a malformed
@@ -265,6 +279,9 @@ func (self *Sidecar) recordFileExport(editor *fileOpenSession, ticket string, de
 		}
 		if handoff.vault != vault {
 			return ErrFileExportCanceled
+		}
+		if workspace, ok := editor.store.fileOpenTarget.(*fileWorkspaceTarget); ok {
+			workspace.handedOut(handoff.path, handoff.data)
 		}
 		kind := map[string]uint32{"share": 1, "folder": 2, "download": 3}[handoff.owed.Kind]
 		target := fileDisclosureTarget(redactor, handoff.owed.Target)

@@ -59,7 +59,6 @@ The scenarios below remain the integration test agenda. Do not use live provider
 | Device buys compute credits | Exercise `POST /compute/credits/x402` with the device's network, a listed credit product and a matching one-use broker top-up. Vary the network, quantity, payment and approval. Repeat a settled request. | In `server/controller`, run `TestX402ComputeDeviceRequiresOneMatchingBudgetCount`, `TestX402ComputePurchaseRefusalsReachNoFacilitator` and `TestX402ComputeCreditsCreditOnceOnTheLedger`. Check one posting and no access to general device payment routes. QD-1940. |
 | Old renewal clients | Exercise the CLI against an earlier peer. Compare the read-only `Api.ComputePaygo` surface with the two supported native adapters. Keep setup on the signed-in web page. | `sidecar/cli/cmd_compute_test.go` covers refusal before dispatch. Check the SDK's released ABI separately from its generated declarations. QD-1982, QD-2186 and QD-2190. |
 | Reviewer enters the beta | Compare a dry-run draw with a digest-confirmed manual admission. Try an off program, stale preview, pause, full cohort, existing place and concurrent join. | In `server/model`, check `TestEarlyAccessManualReviewInOpenModes` and `TestEarlyAccessManualAdmissionRespectsQueue`. In `server/api`, run `TestEarlyAccessManualAdmissionRacingRequest`. Verify separate counts, unchanged queue order and a read-only dry-run draw. QD-1942 and QD-1994. |
-| Beta readout | Use a fixture with an explicit final readout for the closed beta. Exercise withdrawal while waiting on a lock and restart at the 60-day boundary. | Check `TestEarlyAccessRetentionSchedule` in `server/controller` and the readout tests in `server/model/early_access_retention_test.go`. Retain newer joins, account records, pause state and aggregates. QD-2212. |
 | Delivery review | Check each reservation against the worker's current limits, including replacement after a malformed reply. Change the login or signed family between choice and dispatch. | Start with `server/sidecare2e/user_irev_budget_test.go` and the device ledger and plan tests. Check that no stale choice dispatches and no private login binding appears in output. QD-2210, QD-2213 and QD-2214. |
 | Import and monthly limit | Use an enrolled fixture to install, copy, update and remove a signed entry. Change the reviewed amount or month, race a second request, then replay an approval. | Check `TestProgramImportProviderEnrollment`, `TestProgramImportOwnerReceiptRefusals`, `TestProgramImportOwnerSignedRaise` and `TestProgramImportOwnerConcurrentRaise`. A pending approval retains the old limit. The app never receives the billing identity. QD-2215 and QD-2216. |
 | Attached catalog | Compare `ur models --harness` in text and JSON with an explicit task and with `--all`. Check the tier setting separately. | In the CLI run `TestUrModelsAttachedPickerOptIn` and `TestUrModelsAttachedFlagAndTier`. A session listing without a task or all rows preserves the catalog. |
@@ -187,7 +186,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 623 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 613 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -201,13 +200,17 @@ This document refers to it rather than repeating it.
   added the same day for strong and weak harnesses (CO-95, CO-96), IMP-1 to IMP-23, added on 2026-12-09 for
   import and Featured skills (CO-98 to CO-102), OVR-1 to OVR-10, added the same day for direct-call overruns
   (CO-103, CO-104), UPD-12, added the same day for `ur doctor`'s and the uninstall script's part of Linux updates
-  (CO-105), GPLAN-1 to GPLAN-10, added on 2026-12-10 for Google AI plans through the person's own Antigravity
-  (CO-108, CO-109), BW-1 to BW-16, added the same day for Block Wizard, Burner's cleanup flow (CO-110, CO-111),
+  (CO-105), BW-1 to BW-16, added on 2026-12-10 for Block Wizard, Burner's cleanup flow (CO-110, CO-111),
   FL-1 to FL-6, FL-8 and FL-10, added on 2026-12-11 for frontier labs (CO-112, CO-115), and TEE-1 to TEE-14, added
   the same day for TEE placement (CO-113, CO-116), and HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, for the improvement
   loops (CO-114, CO-117), which gate the second pass instead (section 10.7). HIMP-12 gates version 0 at M14.
   TIER-1 to TIER-30 and CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25 also gate version 0.
   IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass.
+  JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass.
+  SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
+  WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
+  PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
+  SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -454,7 +457,7 @@ are the designer's notes for the TIER and CACHE tests these lanes make buildable
 ### 4.6 The second-pass fold
 
 On 2026-12-15 the owner asked to fold [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) into the designs (QD-1838).
-Entries 1 to 30 are folded. Section 10.10 holds 623 tests through NOTICE
+Entries 1 to 30 are folded. Section 10.10 holds 613 tests through NOTICE
 ([INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md) §6). Each fold updates §1, 10.4 to 10.7, 10.9 and 10.10.
 Section 11 says which of them are scheduled.
 
@@ -472,7 +475,7 @@ These are DESIGN.md §22's tiers, with DESIGN-COMPUTE §18 for compute:
 |---|---|---|---|
 | T2 | In-process worlds over fakes | `sidecar/sidecartest` (worlds and fakes), `sidecartest/fault` (the FS schedules and FI invariants), `sidecartest/computetest` | Most of the evidence. The tip shards run it at every new tip (5.4) |
 | T3 | The same schedules on server's real stores | `server/sidecart3`, the `*_t3_test.go` files, `server/sidecar-t3.sh` | The default-store scenarios (S1, S3, S4, S6, S8, S10) passed on 2026-12-16. Rows that add sidecars fail by design until the T3 sidecars seam lands (lane 47). No shard runs T3 |
-| e2e | Every block in one process, with real clients, on T3's stores | `server/sidecare2e` | *2026-12-24:* every one of section 10's 623 cases has its test, and section 11 says which are scheduled (5.2) |
+| e2e | Every block in one process, with real clients, on T3's stores | `server/sidecare2e` | *2026-12-24:* every one of section 10's 613 cases has its test, and section 11 says which are scheduled (5.2) |
 | T4 | Physical device cells | none | Not run; it needs the owner's devices |
 | T5, T6 | Load, and production-like runs | none | Not run |
 
@@ -498,7 +501,7 @@ credentials are throwaway keys, never from vault; every knob is a settings field
 - **The shared close** (`case_close_test.go`, over `sidecartest.CaseClose`) makes 10.3's ten checks at the end of a
   case. `TestEveryScheduledUserTestMakesTheSharedClose` lets no scheduled user test go without it but those
   `scheduled_close_test.go` gives a reason for; `scheduled-close-owed.txt`, which named those still to do, is empty.
-- **Tests.** Each of the 623 cases has a `TestE2eUser<Family><N>`, and many have further tests, named after the case's,
+- **Tests.** Each of the 613 cases has a `TestE2eUser<Family><N>`, and many have further tests, named after the case's,
   for an "also" case that needs another world. `user-tests.tsv` lists the cases with their variants. A test that
   can't run yet skips and names what is missing. Section 11 has them all.
 - **The suite's own tests**: the baseline cases (hosts, evs, gkm, blogger, the IT bridge, mail, dns and certs, the
@@ -522,7 +525,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 25 | 256 |
+| `sidecare2e` | 26 | 257 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -951,17 +954,18 @@ These bound the build and the review, and they bind integration testing too:
 ## 9. Gates and owner decisions that bound the testing
 
 **The v1 scope (owner, 2026-11-26 and 27).** TEE models, encrypted enclaves and web search are in the first release.
-Their gates move onto the critical path, and none goes away:
+Their gates move onto the critical path. Since 2026-12-24 the reviews, audits and counsel's readings in them run
+alongside and hold nothing ([owner decision 1196](DESIGN.md#od-1196)); the tests stay gates:
 
 - **G-SRCH-parallel.** Three parts:
   - the payment-path test (CTEST-M13-06);
-  - the external review of `searchsigner`, which should confirm QD-1453's binding of the sealed payee to network,
+  - alongside, the external review of `searchsigner`, which should confirm QD-1453's binding of the sealed payee to network,
     asset and amount;
-  - counsel's read on payee screening (DESIGN-COMPUTE §21.11).
+  - alongside, counsel's read on payee screening (DESIGN-COMPUTE §21.11).
 
-  Until it passes, the signed policy carries no search line and the Harness leaves `web_search` out of its tools, so
+  Until the payment-path test passes, the signed policy carries no search line and the Harness leaves `web_search` out of its tools, so
   no app shows search.
-- **G-PROV-hippius and its audit** (EPC-1 to EPC-9), for users' enclaves and for Burner's indexer enclave.
+- **G-PROV-hippius** (EPC-1 to EPC-9), its audit alongside, for users' enclaves and for Burner's indexer enclave.
   CTEST-M14-03 is its end-to-end evidence.
 - **A TEE provider ready at launch.** CO-32 drops any provider that does not accept gamma at launch, so TEE models
   need a provider that does, or a revision of CO-32. That decision is the owner's, and it is still open.
@@ -970,8 +974,12 @@ Their gates move onto the critical path, and none goes away:
 
 **Other owner items that touch testing:**
 
-- Counsel confirms the broker's refused regions (QD-1439) before M12's exit.
-- There is no `RELEASE-KEY.pub` yet, so M11's exit waits on the release-key ceremony.
+- Counsel reads the broker's refused regions (QD-1439) alongside, holding no exit.
+- `RELEASE-KEY.pub` holds the public Ed25519 key that `install.sh` pins, one of the two that sign `ur`'s releases ([owner
+  decision 1149](DESIGN.md#od-1149)). The compute policy takes the same two keys ([owner decision
+  1199](DESIGN.md#od-1199); DESIGN-COMPUTE.md §5.4), so there is no key ceremony. The builder may sign it too, with
+  keys of its own ([owner decision 1217](DESIGN.md#od-1217); being built). M11's exit waits for the first policy to
+  be signed and published (2026-12-24: none is).
 - `server/controller/gamma_chain.go` exists only on server's `main`. The owner has yet to say whether it comes to
   `sidecar` by a merge or is rebuilt for GAMMA's tracks.
 - The owner's disclosure review covers QD-1440's generic wording of `connect:custom`.
@@ -987,7 +995,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **623 tests** in 50 areas: 293 P0, 309 P1 and 21 P2. It assumes the first version is all of
+This section plans **613 tests** in 49 areas: 289 P0, 303 P1 and 21 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. Every one has its test since 2026-12-24, and [section
 11](#11-the-schedule-area-by-area) says which are scheduled. A test's "Builds on" line names what it stands on.
@@ -1055,12 +1063,11 @@ the owner decided (CO-106). MODEL-3 changed a step, a hold, its sources and its 
 hold and its sources. Thirteen joined later that day for CO-105, Linux updates, `ur` checking the signed sums and
 updating itself: UPD-1 to UPD-13. UPD-1 to UPD-11 and UPD-13 gate version 0, since entry 17 of the second pass's
 addendum is built before the merge with DESIGN's M6, as the owner decided (CO-107); UPD-12, `ur doctor`'s and the
-uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them. Ten
-joined on 2026-12-10 for CO-108, Google AI plans through the person's own Antigravity, run by sidecar: GPLAN-1 to
-GPLAN-10, which gate the second pass, after UPD-12. They follow the owner's answer on the route, the person's own
-Antigravity run by sidecar (CO-109). SITE-7 changed a hold and its sources with them, for Antigravity in "Works with".
+uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them.
+The ten cases of CO-108, Google AI plans, joined on 2026-12-10 and were taken out on 2026-12-27 (DESIGN.md owner decision 1599).
+SITE-7 changed a hold and its sources with them, for Antigravity in "Works with".
 Sixteen joined on 2026-12-10 for CO-110, Block Wizard, Burner's cleanup flow: BW-1 to BW-16, which gate the second
-pass, after GPLAN-10. They follow the owner's answer on blocking a person, a bounce for every block (CO-111). No test
+pass, after UPD-12. They follow the owner's answer on blocking a person, a bounce for every block (CO-111). No test
 already in INTEGRATION.md changed with them. Ten joined on 2026-12-11 for CO-112, frontier labs: every route that
 reaches one named before its first use, and TEE only closing every route sidecar opens to one: FL-1 to FL-10. FL-7 and
 FL-9 gate version 0, since entry 20 of the second pass's addendum builds `ur install <binary>`'s line and the labs'
@@ -1102,6 +1109,32 @@ Entry 28 adds SCOPE-1 to SCOPE-15. These synthetic cases gate the second pass al
 Entry 29 adds ATTACH-1 to ATTACH-17. These synthetic cases gate the second pass alone.
 
 Entry 30 adds NOTICE-1 to NOTICE-14. These synthetic cases gate the second pass alone.
+
+The third pass (DESIGN-THIRD-PASS.md, folded on 2026-12-23) adds JJ-1 to JJ-12, MANY-1 to MANY-14 and
+LONG-1 to LONG-4. Unlike the rest of this section they are the module's own Go tests, run by the shards and not by the
+`stack` runner, so 10.7's leg-runs and hours do not count them. Each entry names the functions that hold it. MANY-13
+measures time for 10 minutes, so no shard runs it: it runs when asked for, alone on its machine.
+
+Its entry 3 adds SKO-1, SKO-4 and SKO-5 in the same way, for the opening check of the skills we ship. They run on
+recorded sessions and scripted models. The check itself, on real models, costs money and is no test here: a skill that
+misses its goal is fixed and holds no release (DESIGN-COMPUTE §54.4). SKO-2, SKO-3 and SKO-6 to SKO-9 came on
+2026-12-25 with the rest of that entry, and JJ-13 and JJ-14 with the owner's answers of the same day. They are being
+written, and the first release waits for none of the eight ([owner decision 1353](DESIGN.md#od-1353)).
+
+Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the repository's own Go tests too.
+
+A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
+
+Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
+
+Go apps (DESIGN-COMPUTE.md §58) adds WASM-1 to WASM-18, which gate this release. They need the real apps, so 10.7's
+leg-runs and hours don't count them either.
+
+The privacy tiers (DESIGN-COMPUTE.md §59) add PMT-1 to PMT-5, which gate this release. 10.7's leg-runs and hours don't count
+them yet.
+
+The owner's design of 2026-12-24 (DESIGN-UI.md) adds SITE-8 to SITE-10, MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2,
+LOGIN-DONE-1 and BOUNCE-1, which aren't counted there yet either.
 
 ### 10.1 What a test is, and is not
 
@@ -1205,7 +1238,7 @@ pass:
 
 | Leg | What runs |
 |---|---|
-| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is a Pro or Team network's hosted EVS, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
+| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is the hosted EVS of a network on a compute plan or Team, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
 | `live` | the same Go test against the outside party itself, in a test account, on a schedule and before a release. The world then runs where that party can reach it |
 
 ### 10.3 What every test checks
@@ -1278,6 +1311,7 @@ parentheses.
 | [HOME-9](#home-9) | Community mail through one receiver | P1 | M7; phones at M8, sends at M9 | stack (island, store) |
 | [HOME-10](#home-10) | The policy holds with no server to enforce it | P1 | M5 | stack (store, island) |
 | [HOME-11](#home-11) | A phone's data comes back from its own backup | P2 | M8 | stack (island) |
+| [HOME-12](#home-12) | An account page asks for the sign-in once after a start, on Windows and Linux | P0 | M8; this release | package tests, by hand on each system |
 
 **TEAM.** Teams: people, roles, rules and removal
 
@@ -1360,7 +1394,7 @@ parentheses.
 | [MODEL-4](#model-4) | A model inside verified hardware | P1 | M12b | stack; live (Partner P, then Chutes, each after its gate) |
 | [MODEL-5](#model-5) | Only the models we allow | P1 | M12a; direct models at M12b | stack |
 | [MODEL-6](#model-6) | A CI runner uses a model under the network's say-so | P1 | M12b | stack |
-| [MODEL-7](#model-7) | Sign in to ChatGPT once, use it everywhere | P0 | M12a; ur.io at M13a | stack; live (OpenAI, a test account) |
+| [MODEL-7](#model-7) | Sign in to ChatGPT on each of my devices | P0 | M12a; ur.io at M13a | stack; live (OpenAI, a test account) |
 | [MODEL-8](#model-8) | Sign in to Grok, told whose page it is | P1 | M12a; ur.io at M13a | stack; live (xAI, a test account) |
 | [MODEL-9](#model-9) | Choose where my model calls leave | P0 | M12a | stack (hosted, store) |
 | [MODEL-10](#model-10) | The bench decides, and says how sure | P1 | M11; settings and packs at M12a | stack (the bench's runner, scripted models, fake providers) |
@@ -1460,6 +1494,10 @@ parentheses.
 | [SITE-5](#site-5) | The team, read in a browser | P1 | M6; the whole member device at M13a | stack (Node) |
 | [SITE-6](#site-6) | A throwaway address on ur.io | P2 | M8; Community at M13a | stack (Node) |
 | [SITE-7](#site-7) | The CLI page says what you get, its number projected until measured | P2 | M13a | stack (Node, headless) |
+| [SITE-8](#site-8) | The privacy page is still the policy | P1 | this release | stack (Node, headless) |
+| [SITE-9](#site-9) | Real screens on the stack | P1 | with the new products page | stack (Node, headless) |
+| [SITE-10](#site-10) | True line counts | P1 | with the new products page | package tests |
+| [SITE-11](#site-11) | ur.io asks for the sign-in again when it matters | P0 | this release, before setting up devices is opened to everybody | stack, headless |
 
 **LIFE.** The long run: abuse, law, limits and disasters
 
@@ -1839,21 +1877,6 @@ parentheses.
 | [UPD-12](#upd-12) | `ur doctor` and the uninstall script know the layout | P1 | second pass, on M3 | stack (Linux containers) |
 | [UPD-13](#upd-13) | Every download stops at a size it can't pass | P0 | M6 | stack (Linux containers) |
 
-**GPLAN.** Google AI plans: the person's own Antigravity, run by sidecar (second pass)
-
-| Test | What happens | Pri. | Milestone | Legs |
-|---|---|---|---|---|
-| [GPLAN-1](#gplan-1) | Connect a Google AI plan on the laptop, and run on it from the phone | P0 | second pass, on M12a | stack (a fake Antigravity speaking ACP, a fake Google sign-in page); live (Antigravity, a test account) |
-| [GPLAN-2](#gplan-2) | Never Google's login, and never a model for another loop | P0 | second pass, on M12a | stack (the fake Antigravity, a recorder at its stdio, its files and the network) |
-| [GPLAN-3](#gplan-3) | Every prompt asks me, wherever I am | P0 | second pass, on M12a | stack (the fake Antigravity) |
-| [GPLAN-4](#gplan-4) | The plan's limit stops and asks | P1 | second pass, on M12a | stack (the fake Antigravity with a quota) |
-| [GPLAN-5](#gplan-5) | The enclave runs it for a phone, and asks again after a restart | P1 | second pass, on M14 | stack (FakeEnclaveProvider, the fake Antigravity, a fake Google sign-in page) |
-| [GPLAN-6](#gplan-6) | Only my own devices | P0 | second pass, on M12a | stack (the fake Antigravity) |
-| [GPLAN-7](#gplan-7) | A Team's rules, and where the calls leave | P1 | second pass, on M12a | stack (the fake Antigravity, a fake of Google's API that records addresses) |
-| [GPLAN-8](#gplan-8) | A program on the Google plan, on a schedule | P1 | second pass, on M13a | stack (the fake Antigravity) |
-| [GPLAN-9](#gplan-9) | What connecting risks, read first | P1 | second pass, on M12a | stack (the fake Antigravity) |
-| [GPLAN-10](#gplan-10) | Antigravity changes: each release checked, the least version, and the read-only fallback | P1 | second pass, on M12a | stack (recorded releases of the fake Antigravity) |
-
 **BW.** Block Wizard: clean up Burner's inbox, one sender at a time (second pass)
 
 | Test | What happens | Pri. | Milestone | Legs |
@@ -1898,7 +1921,7 @@ parentheses.
 | [TEE-2](#tee-2) | No instance takes more than about 2 in N runs, however fast it answers | P0 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
 | [TEE-3](#tee-3) | Every TEE label names who holds the machine, and a region shows as a claim | P0 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeEnclaveProvider) |
 | [TEE-4](#tee-4) | Custody evidence names a custodian, and a residency admits only the custodians it places | P0 | second pass, on M15 | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEE-5](#tee-5) | A run with the private mark stays off anonymous holders unless its network allows it | P0 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-5](#tee-5) | A run with the private mark stays off anonymous holders while Privacy light is off | P0 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
 | [TEE-6](#tee-6) | Every enclave offer names its holder, and an anonymous holder's disclosure what it could read | P0 | second pass, on M14 | stack (FakeEnclaveProvider) |
 | [TEE-7](#tee-7) | Any verified seller: each run starts at the cheapest equivalent seller and stays there | P0 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
 | [TEE-8](#tee-8) | A price that changes the device's choice is the seller's own | P0 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, a stand-in price list, an intercepting HTTPS proxy) |
@@ -2106,13 +2129,139 @@ parentheses.
 | [NOTICE-5](#notice-5) | Evidence and setup metrics identify no host | P0 | second pass, on M14 | stack (local metrics registry and scripted relay) |
 | [NOTICE-6](#notice-6) | The last daily row and the last operation govern cleanup | P0 | second pass, on M12a | stack (transactional ledger fixture and test clock) |
 | [NOTICE-7](#notice-7) | Removal, personal deletion and Team deletion have different effects | P0 | second pass, on M6 | stack (local Team and identity fixtures) |
-| [NOTICE-8](#notice-8) | The Android shell and forwarding have separate controls | P0 | second pass, on M6 | stack (scripted Android navigation and fake SDK) |
+| [NOTICE-8](#notice-8) | The Android shell and forwarding have separate controls | P0 | second pass, on M6 | stack (scripted navigation on each platform and fake SDK) |
 | [NOTICE-9](#notice-9) | An Android fill ends with the operating system request | P0 | second pass, on M9 | stack (test fill service and local vault) |
 | [NOTICE-10](#notice-10) | The support acknowledgment follows the whole signed version | P0 | second pass, on M13a | stack (two policy fixtures and a local composer) |
 | [NOTICE-11](#notice-11) | Mail links ask first and Trash remains reachable | P1 | second pass, on M9 | stack (scripted message viewer and local clock) |
 | [NOTICE-12](#notice-12) | The approval screen says when Send takes effect | P0 | second pass, on M9 | stack (scripted Outbox and two devices) |
 | [NOTICE-13](#notice-13) | Withheld mail cannot be found by searching for the secret | P0 | second pass, on M13a | stack (synthetic local and served search) |
 | [NOTICE-14](#notice-14) | Search waits once and preserves a cursor across unchanged sync | P1 | second pass, on M10 | stack (controlled search views and clock) |
+| [JJ-1](#jj-1) | Five agents, one history | P0 | third pass, on M13a | package tests |
+| [JJ-2](#jj-2) | A shared store hides no taint | P0 | third pass, on M13a | package tests |
+| [JJ-3](#jj-3) | A prune never breaks a borrower | P0 | third pass, on M13a | package tests |
+| [JJ-4](#jj-4) | An executed drop leaves the git store alone | P0 | third pass, on M13a | package tests |
+| [JJ-5](#jj-5) | Stock jj's round trip | P0 | third pass, on M13a | T2 (real jj, each supported release the host holds) |
+| [JJ-6](#jj-6) | The committer rule, in jj | P1 | third pass, on M13a | T2 (real jj) |
+| [JJ-7](#jj-7) | Shared refs stay protected | P1 | third pass, on M13a | T2 (real jj) |
+| [JJ-8](#jj-8) | No jj work is missed | P0 | third pass, on M13a | T2 (real jj) and package tests |
+| [JJ-9](#jj-9) | git keeps a jj user's change | P1 | third pass, on M13a | package tests |
+| [JJ-10](#jj-10) | Packs without a system git | P1 | third pass, on M13a | package tests |
+| [JJ-11](#jj-11) | Every `ur git` path shares | P0 | third pass, on M13a | package tests |
+| [JJ-12](#jj-12) | An old worktree gets the savings | P1 | third pass, on M13a | package tests |
+| [JJ-13](#jj-13) | A trimmed mirror loses nothing | P0 | with the part it tests | package tests |
+| [JJ-14](#jj-14) | `ur jj` and stock jj agree | P1 | with the part it tests | T2 (real jj) |
+| [MANY-1](#many-1) | Writers share a sync | P0 | third pass, on M11 | package tests |
+| [MANY-2](#many-2) | A power cut at every step of the log | P0 | third pass, on M11 | package tests |
+| [MANY-3](#many-3) | One slow disk write | P0 | third pass, on M11 | package tests |
+| [MANY-4](#many-4) | One read, each run's trust its own | P0 | third pass, on M11 | package tests |
+| [MANY-5](#many-5) | Your own push is seen | P0 | third pass, on M11 | package tests |
+| [MANY-6](#many-6) | Ten reads, one download | P1 | third pass, on M11 | package tests |
+| [MANY-7](#many-7) | A burst past the limit waits | P1 | third pass, on M13a | package tests |
+| [MANY-8](#many-8) | One token refresh | P0 | third pass, on M13b | package tests |
+| [MANY-9](#many-9) | Writes don't count the workspace | P1 | third pass, on M11 | package tests |
+| [MANY-10](#many-10) | `status` on a long history | P1 | third pass, on M13a | package tests |
+| [MANY-11](#many-11) | An unchanged checkout reads no files | P1 | third pass, on M13a | package tests |
+| [MANY-12](#many-12) | Closed runs are freed | P1 | third pass, on M11 | package tests |
+| [MANY-13](#many-13) | 200 agents at work for 10 minutes | P1 | third pass, on M13a | a package test, run alone |
+| [MANY-14](#many-14) | A tainted run's limits don't grow | P0 | third pass, on M13b | package tests |
+| [LONG-1](#long-1) | A slow view loses no text | P0 | third pass, on M11 | package tests |
+| [LONG-2](#long-2) | Text costs its own size | P1 | third pass, on M11 | package tests |
+| [LONG-3](#long-3) | Older text comes a page at a time | P0 | third pass, on M11 | package tests |
+| [LONG-4](#long-4) | Erased text leaves every copy | P0 | third pass, on M11 | package tests |
+| [SKO-1](#sko-1) | An opening is text that arrived | P0 | before launch, on M13a | package tests |
+| [SKO-2](#sko-2) | An unopened skill isn't blamed | P0 | with the part it tests | package tests |
+| [SKO-3](#sko-3) | Placed, not pasted | P0 | with the part it tests | package tests |
+| [SKO-4](#sko-4) | A description decides whether its skill is opened | P1 | before launch, on M13a | package tests |
+| [SKO-5](#sko-5) | The judging half stays unseen | P1 | before launch, on M13a | package tests |
+| [SKO-6](#sko-6) | Drafts see failures, never tests | P0 | with the part it tests | package tests |
+| [SKO-7](#sko-7) | A draft with a broken command is never measured | P1 | with the part it tests | package tests |
+| [SKO-8](#sko-8) | A first skill for a library | P1 | with the part it tests | package tests |
+| [SKO-9](#sko-9) | Nothing leaves | P0 | with the part it tests | package tests |
+| [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
+| [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
+| [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
+| [TUNE-4](#tune-4) | The run is alone | P0 | third pass, on M13a | package tests |
+| [TUNE-5](#tune-5) | One model, no other | P0 | third pass, on M13a | package tests |
+| [TUNE-6](#tune-6) | Nothing past the limit | P0 | third pass, on M13a | package tests |
+| [TUNE-7](#tune-7) | Never paid twice | P0 | third pass, on M13a | package tests |
+| [TUNE-8](#tune-8) | A plan's limit | P0 | third pass, on M13a | package tests |
+| [TUNE-9](#tune-9) | One rule | P0 | third pass, on M13a | package tests |
+| [TUNE-10](#tune-10) | Three verdicts | P0 | third pass, on M13a | package tests |
+| [TUNE-11](#tune-11) | Chosen apart from judged | P1 | third pass, on M13a | package tests |
+| [TUNE-12](#tune-12) | The personal layer | P0 | third pass, on M13a | package tests |
+| [TUNE-13](#tune-13) | Whose devices | P0 | third pass, on M13a | package tests |
+| [TUNE-14](#tune-14) | Out of date | P0 | third pass, on M13a | package tests |
+| [TUNE-15](#tune-15) | What is sent | P0 | third pass, on M13a | package tests |
+| [TUNE-16](#tune-16) | The commands | P1 | third pass, on M13a | package tests |
+| [TUNE-17](#tune-17) | The file is checked | P0 | third pass, on M13a | package tests |
+| [TUNE-18](#tune-18) | A claim that fits only the public tasks | P1 | third pass, on M13a | package tests |
+| [OWN-1](#own-1) | Only a person | P0 | third pass, on M13a | package tests |
+| [OWN-2](#own-2) | Seen by nobody | P0 | third pass, on M13a | package tests |
+| [OWN-3](#own-3) | One key, all devices | P0 | third pass, on M13a | package tests |
+| [OWN-4](#own-4) | Removed everywhere | P0 | third pass, on M13a | package tests |
+| [OWN-5](#own-5) | The address rule | P0 | third pass, on M13a | package tests |
+| [OWN-6](#own-6) | The key goes to one place | P0 | third pass, on M13a | package tests |
+| [OWN-7](#own-7) | The three forms | P0 | third pass, on M13a | package tests |
+| [OWN-8](#own-8) | Never by itself | P0 | third pass, on M13a | package tests |
+| [OWN-9](#own-9) | No silent move | P0 | third pass, on M13a | package tests |
+| [OWN-10](#own-10) | The limit | P0 | third pass, on M13a | package tests |
+| [OWN-11](#own-11) | Unknown isn't zero | P1 | third pass, on M13a | package tests |
+| [OWN-12](#own-12) | The rules hold | P0 | third pass, on M13a | package tests |
+| [OWN-13](#own-13) | The disclosure | P0 | third pass, on M13a | package tests |
+| [OWN-14](#own-14) | Unattended | P1 | third pass, on M13a | package tests |
+| [OWN-15](#own-15) | Nothing of ours is asked | P0 | third pass, on M13a | package tests |
+| [OWN-16](#own-16) | A removed device | P0 | third pass, on M13a | package tests |
+| [OWN-17](#own-17) | A policy only takes away | P0 | third pass, on M13a | package tests |
+| [OWN-18](#own-18) | Certificates | P0 | third pass, on M13a | package tests |
+| [GITH-1](#gith-1) | One repository | P0 | third pass, on M13a | package tests |
+| [GITH-2](#gith-2) | The second one asks | P0 | third pass, on M13a | package tests |
+| [GITH-3](#gith-3) | Nothing before the yes | P0 | third pass, on M13a | package tests |
+| [GITH-4](#gith-4) | One program | P0 | third pass, on M13a | package tests |
+| [GITH-5](#gith-5) | Only what was listed | P0 | third pass, on M13a | package tests |
+| [GITH-6](#gith-6) | The approved push | P0 | third pass, on M13a | package tests |
+| [GITH-7](#gith-7) | One answer, one push | P0 | third pass, on M13a | package tests |
+| [GITH-8](#gith-8) | The person alone | P0 | third pass, on M13a | package tests |
+| [GITH-9](#gith-9) | The key is seen by nobody | P0 | third pass, on M13a | package tests |
+| [GITH-10](#gith-10) | One key, all devices | P0 | third pass, on M13a | package tests |
+| [GITH-11](#gith-11) | A removed device | P0 | third pass, on M13a | package tests |
+| [GITH-12](#gith-12) | The way out | P0 | third pass, on M13a | package tests |
+| [GITH-13](#gith-13) | The host's words | P0 | third pass, on M13a | package tests |
+| [GITH-14](#gith-14) | Out of an agent's reach | P0 | third pass, on M13a | package tests |
+| [GITH-15](#gith-15) | The app ends anywhere | P1 | third pass, on M13a | package tests |
+| [GITH-16](#gith-16) | Too big | P1 | third pass, on M13a | package tests |
+| [GITH-17](#gith-17) | On a phone | P0 | third pass, on M13a | the phone apps |
+| [GITH-18](#gith-18) | Port 22 | P0 | third pass, on M13a | package tests |
+| [GITH-19](#gith-19) | What the host will run | P0 | third pass, on M13a | package tests |
+| [GITH-20](#gith-20) | It leaves | P0 | third pass, on M13a | package tests |
+| [WASM-1](#wasm-1) | The API on a phone | P0 | this release, on M13a | the phone apps, a desktop and a visitor's browser |
+| [WASM-2](#wasm-2) | Every app builds, every app runs | P0 | this release, on M13a | every app |
+| [WASM-3](#wasm-3) | One source, one file | P0 | this release, on M13a | every app |
+| [WASM-4](#wasm-4) | Only what it was given | P0 | this release, on M13a | every app |
+| [WASM-5](#wasm-5) | A changed file asks again | P0 | this release, on M13a | every app |
+| [WASM-6](#wasm-6) | Never the person | P0 | this release, on M13a | every app |
+| [WASM-7](#wasm-7) | Serving strangers | P0 | this release, on M13a | the phone apps and a desktop |
+| [WASM-8](#wasm-8) | Apart from the keys | P0 | this release, on M13a | ur.io and the phone apps |
+| [WASM-9](#wasm-9) | Refusals are errors | P1 | this release, on M13a | every app |
+| [WASM-10](#wasm-10) | Go's own code works | P1 | this release, on M13a | every app |
+| [WASM-11](#wasm-11) | One that never yields | P1 | this release, on M13a | every app |
+| [WASM-12](#wasm-12) | Not in the VPN | P0 | this release, on M13a | package tests |
+| [WASM-13](#wasm-13) | A module that lies | P0 | this release, on M13a | package tests |
+| [WASM-14](#wasm-14) | An agent's Go app | P0 | this release, on M13a | a desktop and the phone apps |
+| [WASM-15](#wasm-15) | Told what changed | P0 | this release, on M13a | two devices and an enclave |
+| [WASM-16](#wasm-16) | One device and sidecar each, and nothing left | P0 | this release, on M13a | a desktop and the phone apps |
+| [WASM-17](#wasm-17) | Apart by keys, not only by checks | P0 | this release, on M13a | a desktop, on a test build |
+| [WASM-18](#wasm-18) | A pipe, and nothing else | P1 | this release, on M13a | every app |
+| [PMT-1](#pmt-1) | One pill, from our own checks | P0 | version 1, on M12b and M14 | stack, every app, and package tests |
+| [PMT-2](#pmt-2) | Shown once, before anything leaves | P0 | version 1, on M12b and M14 | stack, every app |
+| [PMT-3](#pmt-3) | Off means off | P0 | version 1, on M12b and M14 | stack, every app |
+| [PMT-4](#pmt-4) | The admin's limit | P0 | version 1, on M12b and M14 | stack |
+| [PMT-5](#pmt-5) | Old settings carry over | P1 | version 1, on M12b and M14 | stack and package tests |
+| [MAIL-RULE-1](#mail-rule-1) | A rule unsubscribes | P0 | with the feature, on M8 | stack, every app |
+| [BR-ENC-1](#br-enc-1) | An enclave in one tap | P0 | with the feature, on M14 | stack, every app |
+| [FILE-MAIL-1](#file-mail-1) | A file found by an email | P1 | with the feature, on M13a | stack, every app |
+| [FILE-MAIL-2](#file-mail-2) | Deleted mail and strangers | P1 | with the feature, on M13a | stack |
+| [LOGIN-DONE-1](#login-done-1) | Done with a login | P0 | with the feature, on M8 | stack, every app |
+| [BOUNCE-1](#bounce-1) | A deleted address bounces at once | P0 | with the feature, on M8 | stack (FakeDns, a stock Postfix) |
 
 ### 10.5 The map: every use case, and its tests
 
@@ -2185,7 +2334,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CF-20 | Listeners | [NET-6](#net-6) |
 | CF-21 | Automatic approval | [SAFE-1](#safe-1) |
 | CF-22 | A support message | [HELP-1](#help-1) |
-| CF-23 | Run on a harness model | [BOT-6](#bot-6), [GPLAN-1](#gplan-1) |
+| CF-23 | Run on a harness model | [BOT-6](#bot-6) |
 | CF-24 | A call on a plan | [MODEL-7](#model-7), [MODEL-9](#model-9) |
 
 **DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
@@ -2209,7 +2358,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-15 | Ask what my agents are doing, message one or all, keep replying | [BOT-3](#bot-3), [DAY-2](#day-2) |
 | CO-16 | Web search, built in and charged to the balance | [TOOL-1](#tool-1) |
 | CO-17 | Fetch a page in a structured form | [TOOL-2](#tool-2) |
-| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6), [HSTR-1](#hstr-1), [OVR-1](#ovr-1), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4), [FL-5](#fl-5), [TEE-3](#tee-3), [TEE-7](#tee-7), [IREV-6](#irev-6) |
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6), [HSTR-1](#hstr-1), [OVR-1](#ovr-1), [OVR-4](#ovr-4), [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4), [FL-5](#fl-5), [TEE-3](#tee-3), [TEE-7](#tee-7), [IREV-6](#irev-6) |
 | CO-19 | Mail setup's always-on indexer; the bot tab's model choice; harness selector; agent graph (four use cases) | [MODEL-1](#model-1), [BOT-3](#bot-3), [ENC-4](#enc-4), [TIER-12](#tier-12), [TIER-15](#tier-15) |
 | CO-19 (1) | An always-on indexer offered when setting up mail | [ENC-4](#enc-4) |
 | CO-19 (2) | The bot tab offers a local model or credit and a remote one | [MODEL-1](#model-1), [MODEL-3](#model-3) |
@@ -2227,33 +2376,33 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-28 (enclaves) | Hippius, Lium and Cathedral for enclaves | [ENC-1](#enc-1) |
 | CO-29 | A modified client's search payment still pays URnetwork its share | [TOOL-1](#tool-1) |
 | CO-30 | Failed searches are charged | [TOOL-1](#tool-1) |
-| CO-31 | An honest disclaimer before the first search | [TOOL-1](#tool-1), [SAFE-2](#safe-2), [GPLAN-9](#gplan-9) |
+| CO-31 | An honest disclaimer before the first search | [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
 | CO-32 | A provider that takes no gamma waits | [MODEL-4](#model-4), [MODEL-5](#model-5) |
-| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13), [OVR-10](#ovr-10), [GPLAN-9](#gplan-9), [FL-9](#fl-9), [TEE-3](#tee-3), [TEE-14](#tee-14), [IREV-7](#irev-7), [CACHE-16](#cache-16) |
+| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13), [OVR-10](#ovr-10), [FL-9](#fl-9), [TEE-3](#tee-3), [TEE-14](#tee-14), [IREV-7](#irev-7), [CACHE-16](#cache-16) |
 | CO-33 (enclaves, listeners) | Disclosures for enclaves and the listeners list | [NET-6](#net-6), [ENC-1](#enc-1), [SAFE-2](#safe-2) |
-| CO-34 | The first call to a model without a TEE asks | [MODEL-3](#model-3), [MODEL-6](#model-6), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [PICK-6](#pick-6), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
+| CO-34 | The first call to a model without a TEE asks | [MODEL-3](#model-3), [MODEL-6](#model-6), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [PICK-6](#pick-6), [FL-9](#fl-9) |
 | CO-35 | The owner's answers on balance, treasury and providers | [MODEL-5](#model-5), [PAY-2](#pay-2), [PAY-4](#pay-4), [PAY-5](#pay-5), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [TIER-4](#tier-4), [TIER-11](#tier-11), [IREV-9](#irev-9), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
 | CO-36 | Connect OAuth and OIDC services for agents | [TOOL-4](#tool-4), [IMP-9](#imp-9) |
 | CO-37 | OAuth credentials live in EVS | [ENC-3](#enc-3), [TOOL-4](#tool-4) |
 | CO-38 | Every listener listed and reachable, kept current | [NET-6](#net-6) |
 | CO-39 | Every use case supported whole | every test |
-| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [HUMAN-8](#human-8), [HSTR-17](#hstr-17), [IMP-8](#imp-8), [GPLAN-3](#gplan-3) |
+| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [HUMAN-8](#human-8), [HSTR-17](#hstr-17), [IMP-8](#imp-8) |
 | CO-41 | A network's acknowledgment, and the owner's answers | [MODEL-6](#model-6), [PAY-4](#pay-4), [ENC-4](#enc-4), [TOOL-4](#tool-4), [OVR-1](#ovr-1), [OVR-2](#ovr-2) |
 | CO-41 (Q-CTRUST-3) | A runner on a model by an Admin's acknowledgment | [MODEL-6](#model-6) |
-| CO-42 | The owner's answers on phasing, attestation and context | [ENC-3](#enc-3), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-5](#ovr-5), [GPLAN-5](#gplan-5), [TIER-13](#tier-13) |
-| CO-43 | The enclave is a full device of its person | [ENC-3](#enc-3), [TMPL-7](#tmpl-7), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-20](#imp-20), [GPLAN-5](#gplan-5), [TEE-5](#tee-5), [TEE-6](#tee-6) |
+| CO-42 | The owner's answers on phasing, attestation and context | [ENC-3](#enc-3), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-5](#ovr-5), [TIER-13](#tier-13) |
+| CO-43 | The enclave is a full device of its person | [ENC-3](#enc-3), [TMPL-7](#tmpl-7), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-20](#imp-20), [TEE-5](#tee-5), [TEE-6](#tee-6) |
 | CO-44 | Process: the remaining recommendations stand | *not a test: a process statement* |
 | CO-45 | The support skill: agents report with logs and hear back | [HELP-1](#help-1), [FL-6](#fl-6) |
 | CO-46 | The owner's answers on support | [SAFE-2](#safe-2), [HELP-1](#help-1) |
 | CO-47 | A local model in the browser on ur.io | [SITE-2](#site-2), [SITE-3](#site-3), [PICK-17](#pick-17) |
 | CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [IMP-7](#imp-7) |
 | CO-49 | Model weights from the api in checked, resumable chunks | [MODEL-1](#model-1), [SITE-2](#site-2) |
-| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [IMP-14](#imp-14), [GPLAN-8](#gplan-8), [HIMP-14](#himp-14), [IREV-2](#irev-2), [MERGE-13](#merge-13), [MERGE-14](#merge-14) |
-| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [IREV-4](#irev-4), [CACHE-9](#cache-9), [CACHE-14](#cache-14), [MERGE-15](#merge-15) |
-| CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [FILE-3](#file-3), [OPEN-7](#open-7), [IMP-6](#imp-6), [IMP-7](#imp-7), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6), [GPLAN-10](#gplan-10), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-9](#fl-9), [FL-10](#fl-10), [ATTACH-1](#attach-1), [ATTACH-2](#attach-2), [ATTACH-3](#attach-3), [ATTACH-4](#attach-4), [ATTACH-5](#attach-5), [ATTACH-6](#attach-6), [ATTACH-7](#attach-7), [ATTACH-8](#attach-8), [ATTACH-9](#attach-9), [ATTACH-10](#attach-10), [ATTACH-11](#attach-11), [ATTACH-12](#attach-12), [ATTACH-13](#attach-13), [ATTACH-14](#attach-14), [ATTACH-15](#attach-15), [ATTACH-16](#attach-16), [ATTACH-17](#attach-17) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [IMP-14](#imp-14), [HIMP-14](#himp-14), [IREV-2](#irev-2), [MERGE-13](#merge-13), [MERGE-14](#merge-14) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10), [TEE-9](#tee-9), [IREV-4](#irev-4), [CACHE-9](#cache-9), [CACHE-14](#cache-14), [MERGE-15](#merge-15) |
+| CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [FILE-3](#file-3), [OPEN-7](#open-7), [IMP-6](#imp-6), [IMP-7](#imp-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-9](#fl-9), [FL-10](#fl-10), [ATTACH-1](#attach-1), [ATTACH-2](#attach-2), [ATTACH-3](#attach-3), [ATTACH-4](#attach-4), [ATTACH-5](#attach-5), [ATTACH-6](#attach-6), [ATTACH-7](#attach-7), [ATTACH-8](#attach-8), [ATTACH-9](#attach-9), [ATTACH-10](#attach-10), [ATTACH-11](#attach-11), [ATTACH-12](#attach-12), [ATTACH-13](#attach-13), [ATTACH-14](#attach-14), [ATTACH-15](#attach-15), [ATTACH-16](#attach-16), [ATTACH-17](#attach-17) |
 | CO-53 | Intel's proof with its risk stated; one switch stops chain payments | [PAY-7](#pay-7) |
-| CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4), [PICK-5](#pick-5), [PICK-12](#pick-12), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-4](#gplan-4), [GPLAN-6](#gplan-6), [GPLAN-8](#gplan-8), [FL-9](#fl-9), [FL-10](#fl-10) |
-| CO-55 | Choose where your model calls leave | [MODEL-9](#model-9), [PAR-9](#par-9), [PICK-12](#pick-12), [GPLAN-7](#gplan-7) |
+| CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4), [PICK-5](#pick-5), [PICK-12](#pick-12), [FL-9](#fl-9), [FL-10](#fl-10) |
+| CO-55 | Choose where your model calls leave | [MODEL-9](#model-9), [PAR-9](#par-9), [PICK-12](#pick-12) |
 | CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-13](#par-13), [DUE-6](#due-6), [DUE-7](#due-7), [THR-2](#thr-2), [THR-13](#thr-13), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18) |
 | CO-57 | The owner's answers on the Harness's two strengths | [BOT-7](#bot-7), [BOT-8](#bot-8), [ENC-2](#enc-2), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16) |
 | CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-13](#himp-13), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-18](#cache-18) |
@@ -2306,8 +2455,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-105 | Linux updates: ur checks the signed sums and updates itself | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
 | CO-106 | The owner's answer on direct-call overruns: built in the second pass, on M12b, which until then builds the absorption and the second-mismatch refusal the current design describes | [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-5](#ovr-5) |
 | CO-107 | The owner's answer on Linux updates: built before the merge, with DESIGN's M6, so the first release anyone installs on Linux already updates itself | [UPD-1](#upd-1), [UPD-5](#upd-5), [UPD-11](#upd-11) |
-| CO-108 | Connect a Google AI Ultra plan the way ChatGPT and Grok plans connect | [SITE-7](#site-7), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-6](#gplan-6), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10) |
-| CO-109 | The owner's answer on Google AI plans: the person's own Antigravity, run by sidecar on their computers and in their enclave, signed in through Google's own page, so sidecar never holds the login | [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-5](#gplan-5) |
+| CO-108 | Connect a Google AI Ultra plan the way ChatGPT and Grok plans connect: taken out (DESIGN.md owner decision 1599); an open Antigravity session takes a run | [SITE-7](#site-7), [BOT-6](#bot-6) |
+| CO-109 | The owner's answer on Google AI plans, replaced by DESIGN.md owner decision 1599 | [SITE-7](#site-7) |
 | CO-110 | Block Wizard: clean up Burner one sender at a time, and refuse mail from blocked senders | [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16) |
 | CO-111 | The owner's answer on Block Wizard: every block bounces, a person's included, refused in the session with the same neutral text, and the sheet that blocks a person says first that they'll be told | [BW-2](#bw-2), [BW-15](#bw-15) |
 | CO-112 | Frontier labs: each route to one named before its first use, and TEE only closing every route sidecar opens to one | [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-6](#fl-6), [FL-7](#fl-7), [FL-8](#fl-8), [FL-9](#fl-9), [FL-10](#fl-10) |
@@ -2342,6 +2491,39 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-143 | Cathedral rooms as offered and command access disclosed before enabling a login | [DEC-9](#dec-9) |
 | CO-144 | First-release choices for compute, mail and support | [SCOPE-1](#scope-1), [SCOPE-2](#scope-2), [SCOPE-3](#scope-3), [SCOPE-4](#scope-4), [SCOPE-5](#scope-5), [SCOPE-6](#scope-6), [SCOPE-7](#scope-7), [SCOPE-8](#scope-8), [SCOPE-9](#scope-9), [SCOPE-10](#scope-10), [SCOPE-11](#scope-11), [SCOPE-12](#scope-12), [SCOPE-13](#scope-13), [SCOPE-14](#scope-14), [SCOPE-15](#scope-15) |
 | CO-145 | Launch disclosures, team accounts and Android mail | [NOTICE-1](#notice-1), [NOTICE-2](#notice-2), [NOTICE-3](#notice-3), [NOTICE-4](#notice-4), [NOTICE-5](#notice-5), [NOTICE-6](#notice-6), [NOTICE-7](#notice-7), [NOTICE-8](#notice-8), [NOTICE-9](#notice-9), [NOTICE-10](#notice-10), [NOTICE-11](#notice-11), [NOTICE-12](#notice-12), [NOTICE-13](#notice-13), [NOTICE-14](#notice-14) |
+| CO-180 | jj evaluated, and stock jj supported beside git | [JJ-5](#jj-5), [JJ-6](#jj-6), [JJ-7](#jj-7), [JJ-8](#jj-8) |
+| CO-181 | `ur git` keeps a repo's history once on a device, for every worktree | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12) |
+| CO-182 | The bundled tools do shared work once, and wait at a limit | [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12) |
+| CO-183 | 200 agents on one desktop, and one run may use them all | [MANY-13](#many-13), [MANY-14](#many-14) |
+| CO-184 | A skill measured by whether a model opens it | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
+| CO-186 | The opening check on our own skills, before launch | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
+| CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
+| CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
+| CO-189 | A person tunes a model with the credentials they connected, and may send the result | [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15), [TUNE-16](#tune-16) |
+| CO-190 | A person's own provider keys, for agents, tuning and, by a switch, other programs | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-3](#own-3), [OWN-5](#own-5), [OWN-10](#own-10), [OWN-13](#own-13), [OWN-16](#own-16) |
+| CO-191 | Agents use GitHub and other git hosts with the person's own SSH key, on a phone too | [GITH-1](#gith-1), [GITH-2](#gith-2), [GITH-6](#gith-6), [GITH-8](#gith-8), [GITH-9](#gith-9), [GITH-10](#gith-10), [GITH-17](#gith-17) |
+| CO-192 | `ur`'s releases on the sidecar repository, signed by the keys that sign the apps' releases | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-13](#upd-13) |
+| CO-193 | Go's compiler in every app, and a runtime for what it builds | [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-13](#wasm-13) |
+| CO-194 | Go apps built and run on every app, none of it in the VPN | [WASM-2](#wasm-2), [WASM-8](#wasm-8), [WASM-11](#wasm-11), [WASM-12](#wasm-12) |
+| CO-195 | An API on a phone, at the TLS edge, with its data in EVS | [WASM-1](#wasm-1) |
+| CO-196 | The bridge: a Go app sets itself up and uses the running sidecar | [WASM-1](#wasm-1), [WASM-9](#wasm-9), [WASM-10](#wasm-10) |
+| CO-197 | A Go app acts as itself, with only what the person approved | [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7) |
+| CO-198 | Agents build and run them, and "Keep running on" is in the first version | [WASM-1](#wasm-1), [WASM-14](#wasm-14) |
+| CO-199 | A Go app follows a folder and is told which files changed | [WASM-15](#wasm-15) |
+| CO-200 | Each run has a device and a sidecar of its own, over a pipe in memory, and both are gone when it ends | [WASM-16](#wasm-16), [WASM-17](#wasm-17), [WASM-18](#wasm-18) |
+| CO-201 | A Team member approves a Go app of their own, within what they could share | [WASM-17](#wasm-17) |
+| CO-202 | Chutes in version 1, and tiers that say how private each model is | [PMT-1](#pmt-1), [PMT-2](#pmt-2) |
+| CO-203 | The tiers' names and page in version 1 | [PMT-1](#pmt-1), [PMT-2](#pmt-2) |
+| CO-204 | One pill on every model and provider, one page, and a switch for each tier | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
+| CO-205 | Three pills, the top one for full attestation and a named holder, shown once | [PMT-1](#pmt-1), [PMT-2](#pmt-2) |
+| CO-206 | A model on the device is Enterprise privacy | [PMT-1](#pmt-1), [PMT-2](#pmt-2) |
+| CO-207 | Web search wears a pill as any provider does | [PMT-2](#pmt-2), [PMT-3](#pmt-3) |
+| CO-208 | The page of the tiers once also for who accepted an old prompt, and moves between named holders | [PMT-2](#pmt-2) |
+| CO-209 | The Go compiler inside `ur`, and nobody asks Apple first | [WASM-3](#wasm-3) |
+| CO-210 | A Go app hears its own changes, marked | [WASM-15](#wasm-15) |
+| CO-211 | Openings counted in every measurement, drafts from failed runs, a first skill for a library | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
+| CO-212 | Five answers on many agents, as built | [MANY-7](#many-7) |
+| CO-213 | `ur jj` built now, and the sealed mirror trimmed | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -2432,6 +2614,103 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-83 | Remove the negative score label | [TIER-20](#tier-20) |
 | UI-84 | Explain what compute credits buy | [TIER-18](#tier-18) |
 | UI-85 | Local and private model use cases | [TIER-20](#tier-20) |
+| UI-86 | One rule in every app for when the five tabs appear, and they stay while the server can't be reached | [NOTICE-8](#notice-8) |
+| UI-87 | Network, Earnings, Settings and Developer in the Account list, the same 11 rows on phones and desktops | [NOTICE-8](#notice-8) |
+| UI-88 | A guest account signs in first, and its purchase then goes on | [PAY-1](#pay-1) |
+| UI-89 | Windows, Linux and Mac use the desktop's own tighter list sizing | [NOTICE-8](#notice-8) |
+| UI-90 | Burner: an unlock for passwords, codes and notes alone, a new password shown, an inbox deleted, a lost key replaced on its own | [MAIL-2](#mail-2), [MAIL-3](#mail-3), [SITE-4](#site-4), [MAILDNS-9](#maildns-9) |
+| UI-104 | Every app has the same sidecar screens, Android first | [SITE-3](#site-3), [START-1](#start-1) |
+| UI-105 | One view controller in Go for each screen, opened from the Sidecar, on ur.io in the page Worker | [SITE-3](#site-3) |
+| UI-106 | A long session shows in real time, its older text read back from EVS | [REC-1](#rec-1), [BOT-4](#bot-4), [BOT-5](#bot-5) |
+| UI-107 | A phone's sidecar is paused for five minutes when the person leaves the app | [LIFE-7](#life-7) |
+| UI-108 | The desktop apps finish an approved send, compare cloud regions, set up another device's mail store, and show passwords with an unlock each time | [NOTICE-12](#notice-12), [HOME-9](#home-9), [SITE-4](#site-4) |
+| UI-109 | No Refuse yet, Bridge listening at once, the store's own price for a Team seat, and no word of a backup a phone doesn't have | [TEAM-3](#team-3), [NET-6](#net-6), [PAY-6](#pay-6), [HOME-11](#home-11) |
+| UI-110 | A phone says that it can't move its storage yet | [HOME-4](#home-4) |
+| UI-111 | Settings in four titled groups, and one page for both disclosure lists | [SITE-3](#site-3) |
+| UI-112 | The programs' screens show less at once | [TMPL-2](#tmpl-2), [BOT-3](#bot-3) |
+| UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
+| UI-114 | Support: one status line an item, Rate URnetwork as a link, a short conversation by the message field | [HELP-1](#help-1) |
+| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-114, D-UI-130 to D-UI-151) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-117 | On a computer ur.io/app suggests the desktop app first and can still be used; "Remember my choice" ends the question | [SITE-1](#site-1) |
+| UI-118 | In a team, people open the Bot sessions of their own other devices and cloud computers, and admins can turn it off | [BOT-5](#bot-5) |
+| UI-119 | In a team, everyone may let the team pay for data at other people's sites, and the team can turn it off | [WEB-2](#web-2) |
+| UI-123 | First setup and full use from any single app, the browser and `ur` included | [START-1](#start-1), [SITE-3](#site-3) |
+| UI-124 | ur.io/app receives a person's mail while its page is open | [SITE-6](#site-6), [START-1](#start-1) |
+| UI-125 | An address made, a mail sent and a mail received with `ur` alone | [START-1](#start-1), [MAIL-1](#mail-1) |
+| UI-126 | An agent's request approved on the same computer with its own unlock, one request at a time | [NOTICE-12](#notice-12) |
+| UI-127 | Mail to outside addresses from a phone or a browser alone, which makes the proof itself | [START-1](#start-1) |
+| UI-128 | Go apps in this release, the iPhone app included | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-5](#wasm-5) |
+| UI-129 | Every mail to an outside address proven by the new method, on phones, in browsers and on computers | [START-1](#start-1) |
+| UI-130 | Every desktop app runs the sidecar inside itself and works alone | [START-1](#start-1) |
+| UI-131 | Our support agent reads what people send through the apps' feedback form | [HELP-1](#help-1) |
+| UI-132 | "36×" on ur.io's page about `ur`, marked as projected | [SITE-7](#site-7) |
+| UI-133 | The Linux app's banner and install wizard for our service, and no password asked before the person's own press | [NOTICE-12](#notice-12) |
+| UI-134 | A stopped answer from a private model costs what was made | [MODEL-4](#model-4) |
+| UI-135 | A Team's access rules edited, and its own roles made, in every app | [TEAM-4](#team-4) |
+| UI-136 | A Team pays exactly the price shown at checkout | [PAY-6](#pay-6) |
+| UI-137 | A Team's own roles give chosen management rights, and never more than their holder has | [TEAM-4](#team-4) |
+| UI-138 | The privacy page opens with "Post-AI Privacy" | [SITE-8](#site-8) |
+| UI-139 | Real app screens on the products page's stack | [SITE-9](#site-9) |
+| UI-140 | A mockup of each slice, and the top layers left as they are | [SITE-9](#site-9) |
+| UI-141 | The models' slice shows the harness at work, with text coming in | [SITE-9](#site-9) |
+| UI-142 | The models' slice reads the lease from the person's own inbox | [SITE-9](#site-9) |
+| UI-143 | The models' slice adds the inbox's events to the calendar | [SITE-9](#site-9) |
+| UI-144 | Mail under the models in the stack, and a rule on the device that unsubscribes | [SITE-9](#site-9), [MAIL-RULE-1](#mail-rule-1) |
+| UI-145 | Storage says private to you, and accessible to all your devices and models | [SITE-9](#site-9) |
+| UI-146 | The private enclaves layer leaves the stack | [SITE-9](#site-9) |
+| UI-147 | A sentence on launching apps from your devices, gone with its layer | [SITE-9](#site-9) |
+| UI-148 | "Quickly use your data": search speed, and fully encrypted | [SITE-9](#site-9) |
+| UI-149 | "100% open source" | [SITE-9](#site-9) |
+| UI-150 | The products page opens with "Post-AI Privacy" | [SITE-9](#site-9) |
+| UI-151 | The TLS edge and harnesses layers leave the stack | [SITE-9](#site-9) |
+| UI-152 | Post-quantum encryption, with keys that only the person holds | [SITE-9](#site-9) |
+| UI-153 | The whole network on Bridge's screen, and a new enclave in one tap | [SITE-9](#site-9), [BR-ENC-1](#br-enc-1) |
+| UI-154 | "Trustless model based on encryption" | [SITE-9](#site-9) |
+| UI-155 | A file found by words in an email, its preview, then the editor | [SITE-9](#site-9), [FILE-MAIL-1](#file-mail-1) |
+| UI-156 | An "Audited" seal on the open source slice | [SITE-9](#site-9) |
+| UI-157 | A new identity for a login, and one step that ends it | [SITE-9](#site-9), [LOGIN-DONE-1](#login-done-1) |
+| UI-158 | The privacy line at the foot of the stack, round each device | [SITE-9](#site-9) |
+| UI-159 | Devices as islands, joined securely | [SITE-9](#site-9) |
+| UI-160 | The callouts read left to right | [SITE-9](#site-9) |
+| UI-161 | "Fully auditable and safe" | [SITE-9](#site-9) |
+| UI-162 | "Flexible routing options" | [SITE-9](#site-9) |
+| UI-163 | Our repositories with their lines of code, changing and growing | [SITE-9](#site-9), [SITE-10](#site-10) |
+| UI-164 | "Your own private cloud" | [SITE-9](#site-9) |
+| UI-165 | No "Made in the USA" | [SITE-9](#site-9) |
+| UI-166 | The default security rules, named | [SITE-9](#site-9) |
+| UI-167 | Accessible to all your devices, models and connected harnesses | [SITE-9](#site-9) |
+| UI-168 | Mail to a deleted address bounces at once | [BOUNCE-1](#bounce-1) |
+| UI-169 | Whose mail may find files, and deleted mail under a fold | [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2) |
+| UI-170 | The other answers on the slices and the features | [SITE-9](#site-9), [MAIL-RULE-1](#mail-rule-1), [LOGIN-DONE-1](#login-done-1), [BR-ENC-1](#br-enc-1) |
+| UI-171 | Local models fully run the app's sandboxes | [SITE-9](#site-9) |
+| UI-172 | Files linked to the conversations about them | [SITE-9](#site-9) |
+| UI-173 | Links out of each island to where its traffic leaves | [SITE-9](#site-9) |
+| UI-174 | Devices that leave through other devices of the network | [SITE-9](#site-9) |
+| UI-175 | A visitor's link into a private device | [SITE-9](#site-9) |
+| UI-176 | The API's name on the home server | [SITE-9](#site-9) |
+| UI-177 | The app's name on the desktop | [SITE-9](#site-9) |
+| UI-178 | "Simple to use and scales with you" | [SITE-9](#site-9) |
+| UI-179 | The view of the devices shifts as the page scrolls, a trial | [SITE-9](#site-9) |
+| UI-180 | The view lowers to the plane, with many devices on the horizon, a trial | [SITE-9](#site-9) |
+| UI-181 | The islands lie flat on the plane | [SITE-9](#site-9) |
+| UI-182 | The desktop app's sign-in asked for once after each start, and kept in no file | [HOME-12](#home-12) |
+| UI-183 | One Owner's signature for making or removing an Owner | [TEAM-4](#team-4) |
+| UI-184 | A Team's access managed on ur.io, with a passkey at every change | [SITE-5](#site-5) |
+| UI-185 | A Team bought by somebody whose storage is on their own devices | [PAY-6](#pay-6) |
+| UI-186 | The products page's sample network, which is the owner's | [SITE-9](#site-9) |
+| UI-187 | The storages of all of a person's own devices come into a Team | [PAY-6](#pay-6) |
+| UI-188 | Pro includes 10 GB with us and a Team 10 GB a paid seat, without credit | [TIER-19](#tier-19) |
+| UI-189 | A move that fails after the payment: Support decides, and no refund is promised | [PAY-6](#pay-6) |
+| UI-190 | Who may stop an Owner's recovery | [START-5](#start-5) |
+| UI-191 | The products page's sample network is the owner's | [SITE-9](#site-9) |
+| UI-192 | The products page's last answers | [SITE-9](#site-9), [SITE-10](#site-10) |
+| UI-193 | An Owner's recovery code is enough by itself | [START-5](#start-5) |
+| UI-194 | A fresh sign-in on ur.io before what matters | [SITE-11](#site-11) |
+| UI-195 | The privacy page's words on a network's signed record | [SITE-8](#site-8) |
+| UI-196 | The privacy page's words on deleted Burner addresses | [SITE-8](#site-8) |
+| UI-197 | Compute pays for storage beyond what the plan includes | [TIER-18](#tier-18) |
+| UI-198 | A device that came in with a stolen code can't stop a recovery | [START-5](#start-5) |
+| UI-199 | A mail when an Owner's recovery code is used | [START-5](#start-5) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -2442,7 +2721,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | L3 | Work while the store indexer is away | [HOME-3](#home-3), [DAY-4](#day-4) |
 | L4 | Cap a store or a cache | [HOME-5](#home-5) |
 | L5 | Move a store through the wizard | [HOME-4](#home-4) |
-| L6 | Upgrade to Pro or Team | [HOME-7](#home-7) |
+| L6 | Upgrade to a compute plan or Team | [HOME-7](#home-7) |
 | L7 | Downgrade to Community, chosen or by a lapse | [HOME-8](#home-8), [LIFE-5](#life-5) |
 | L8 | Receive mail and deposits with no hosted store | [HOME-9](#home-9) |
 | L9 | Export and restore | [HOME-6](#home-6), [DAY-3](#day-3) |
@@ -2543,21 +2822,21 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 |---|---|---|
 | `NewHarness` | 185 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [TIER-1](#tier-1), [TIER-4](#tier-4), [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-5](#irev-5), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-4](#cache-4), [CACHE-7](#cache-7), [CACHE-10](#cache-10), [CACHE-13](#cache-13), [CACHE-15](#cache-15), [CACHE-17](#cache-17), [CACHE-18](#cache-18), [CACHE-19](#cache-19), [CACHE-21](#cache-21), [CACHE-22](#cache-22), [CACHE-23](#cache-23), [CACHE-24](#cache-24) |
 | `GetApprovals` | 102 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22), [FL-6](#fl-6), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [TIER-13](#tier-13), [IREV-4](#irev-4) |
-| `Models` | 91 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-12](#irev-12), [CACHE-5](#cache-5), [CACHE-16](#cache-16), [CACHE-24](#cache-24) |
-| `Programs` | 66 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-10](#irev-10), [CACHE-9](#cache-9), [CACHE-14](#cache-14) |
+| `Models` | 88 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-12](#irev-12), [CACHE-5](#cache-5), [CACHE-16](#cache-16), [CACHE-24](#cache-24) |
+| `Programs` | 65 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23), [TEE-9](#tee-9), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-10](#irev-10), [CACHE-9](#cache-9), [CACHE-14](#cache-14) |
 | `Compute` | 64 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29), [TIER-30](#tier-30), [IREV-9](#irev-9), [CACHE-4](#cache-4), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
 | `GetMail` | 63 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16), [TEE-5](#tee-5), [TIER-22](#tier-22) |
 | `GetEvs` | 41 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26), [FILE-11](#file-11) |
 | `Threads` | 28 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [HSTR-10](#hstr-10), [IMP-9](#imp-9), [IMP-14](#imp-14) |
 | `AddEventListener` | 20 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6), [TIER-4](#tier-4), [TIER-10](#tier-10), [TIER-14](#tier-14), [IREV-4](#irev-4), [IREV-5](#irev-5), [CACHE-19](#cache-19) |
-| `Disclosures` | 19 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12), [IMP-1](#imp-1), [IMP-11](#imp-11), [GPLAN-1](#gplan-1), [GPLAN-9](#gplan-9), [FL-9](#fl-9), [IREV-7](#irev-7) |
+| `Disclosures` | 17 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12), [IMP-1](#imp-1), [IMP-11](#imp-11), [FL-9](#fl-9), [IREV-7](#irev-7) |
 | `Files` | 19 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-9](#file-9), [FILE-10](#file-10), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | `GetState` | 19 | [START-1](#start-1), [START-6](#start-6), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
-| `Enclaves` | 18 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6), [IMP-4](#imp-4), [IMP-5](#imp-5), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-10](#tee-10), [TIER-1](#tier-1), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12) |
+| `Enclaves` | 17 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6), [IMP-4](#imp-4), [IMP-5](#imp-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-10](#tee-10), [TIER-1](#tier-1), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12) |
 | `Redactions` | 18 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4), [FILE-7](#file-7) |
-| `AckDisclosure` | 17 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1), [PICK-6](#pick-6), [IMP-1](#imp-1), [GPLAN-1](#gplan-1), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
-| `HarnessRuns` | 17 | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [PICK-1](#pick-1), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-6](#gplan-6), [GPLAN-8](#gplan-8), [GPLAN-10](#gplan-10), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3) |
-| `Plans` | 16 | [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-7](#pick-7), [PICK-12](#pick-12), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10) |
+| `AckDisclosure` | 15 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1), [PICK-6](#pick-6), [IMP-1](#imp-1), [FL-9](#fl-9) |
+| `HarnessRuns` | 9 | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [PICK-1](#pick-1), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3) |
+| `Plans` | 9 | [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-7](#pick-7), [PICK-12](#pick-12) |
 | `Storage` | 16 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4), [INST-17](#inst-17), [INST-26](#inst-26) |
 | `RemoteHarnesses` | 14 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17), [HSTR-8](#hstr-8), [IMP-7](#imp-7), [TEE-13](#tee-13) |
 | `GetSearch` | 12 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [FIND-3](#find-3), [FIND-4](#find-4), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7), [FILE-4](#file-4) |
@@ -2575,7 +2854,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `CloudSetup` | 3 | [ENC-5](#enc-5), [ENC-6](#enc-6), [TEE-6](#tee-6) |
 | `EnrollWithDevice` | 3 | [START-1](#start-1), [TEAM-1](#team-1), [TEAM-3](#team-3) |
 | `GetDevices` | 3 | [START-2](#start-2), [START-4](#start-4), [ENC-5](#enc-5) |
-| `ModelEgresses` | 3 | [MODEL-9](#model-9), [PAR-9](#par-9), [GPLAN-7](#gplan-7) |
+| `ModelEgresses` | 2 | [MODEL-9](#model-9), [PAR-9](#par-9) |
 | `NewSidecarRemote` | 3 | [START-7](#start-7), [MODEL-2](#model-2), [SITE-4](#site-4) |
 | `SetForwardingDevice` | 3 | [NET-1](#net-1), [NET-2](#net-2), [NET-7](#net-7) |
 | `AddListener` | 2 | [MODEL-1](#model-1), [BOT-2](#bot-2) |
@@ -2644,11 +2923,11 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `evs_repos` | 4 | [START-7](#start-7), [REC-4](#rec-4), [REC-6](#rec-6), [BW-16](#bw-16) |
 | `evs_rg` | 2 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | `evs_write` | 5 | [STORE-2](#store-2), [REC-4](#rec-4), [IMP-10](#imp-10), [BW-16](#bw-16), [FL-4](#fl-4) |
-| `harness_models` | 2 | [BOT-6](#bot-6), [GPLAN-1](#gplan-1) |
-| `harness_run` | 6 | [BOT-6](#bot-6), [SAFE-2](#safe-2), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-9](#gplan-9), [FL-1](#fl-1) |
+| `harness_models` | 1 | [BOT-6](#bot-6) |
+| `harness_run` | 3 | [BOT-6](#bot-6), [SAFE-2](#safe-2), [FL-1](#fl-1) |
 | `harness_run_steer` | 1 | [BOT-6](#bot-6) |
 | `harness_run_stop` | 1 | [BOT-6](#bot-6) |
-| `harness_run_wait` | 2 | [BOT-6](#bot-6), [GPLAN-1](#gplan-1) |
+| `harness_run_wait` | 1 | [BOT-6](#bot-6) |
 | `listeners_list` | 1 | [NET-6](#net-6) |
 | `mail_alias_create` | 1 | [MAIL-5](#mail-5) |
 | `mail_alias_delete` | 1 | [MAIL-5](#mail-5) |
@@ -2764,7 +3043,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | Command | Tests | Which |
 |---|---|---|
 | `git-remote-ur` | 4 | [STORE-1](#store-1), [STORE-5](#store-5), [REC-4](#rec-4), [INST-21](#inst-21) |
-| `ur acl` | 6 | [HOME-10](#home-10), [TEAM-4](#team-4), [MODEL-5](#model-5), [GPLAN-7](#gplan-7), [FL-2](#fl-2), [FL-5](#fl-5) |
+| `ur acl` | 5 | [HOME-10](#home-10), [TEAM-4](#team-4), [MODEL-5](#model-5), [FL-2](#fl-2), [FL-5](#fl-5) |
 | `ur admin` | 5 | [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-8](#team-8), [SAFE-3](#safe-3) |
 | `ur agents` | 4 | [FIND-1](#find-1), [BOT-3](#bot-3), [ENC-2](#enc-2), [PAR-6](#par-6) |
 | `ur approvals` | 1 | [SAFE-1](#safe-1) |
@@ -2779,14 +3058,14 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur daemon` | 3 | [MAIL-7](#mail-7), [GATE-1](#gate-1), [SITE-4](#site-4) |
 | `ur devices` | 3 | [START-2](#start-2), [START-4](#start-4), [TEAM-5](#team-5) |
 | `ur directory` | 1 | [TEAM-6](#team-6) |
-| `ur disclosures` | 8 | [MODEL-3](#model-3), [MODEL-6](#model-6), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-10](#teep-10), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
+| `ur disclosures` | 7 | [MODEL-3](#model-3), [MODEL-6](#model-6), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-10](#teep-10), [FL-9](#fl-9) |
 | `ur disconnect` | 1 | [TOOL-4](#tool-4) |
 | `ur doctor` | 10 | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27), [MAILDNS-17](#maildns-17), [UPD-12](#upd-12) |
 | `ur enclave` | 9 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [DUE-19](#due-19), [IMP-5](#imp-5), [IMP-7](#imp-7), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-12](#tier-12) |
 | `ur evs` | 8 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5), [INST-26](#inst-26) |
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
 | `ur find` | 5 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8) |
-| `ur gateway` | 13 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [GPLAN-2](#gplan-2), [TIER-14](#tier-14), [CACHE-8](#cache-8), [CACHE-11](#cache-11), [CACHE-25](#cache-25) |
+| `ur gateway` | 12 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TIER-14](#tier-14), [CACHE-8](#cache-8), [CACHE-11](#cache-11), [CACHE-25](#cache-25) |
 | `ur git` | 4 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7), [DUE-28](#due-28) |
 | `ur harness` | 114 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-11](#himp-11), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [IREV-1](#irev-1), [IREV-6](#irev-6), [IREV-10](#irev-10), [IREV-12](#irev-12), [CACHE-1](#cache-1), [CACHE-7](#cache-7), [CACHE-16](#cache-16), [CACHE-24](#cache-24) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
@@ -2805,18 +3084,18 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 9 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17), [TIER-22](#tier-22) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
-| `ur models` | 56 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-4](#fl-4), [FL-8](#fl-8), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-7](#tee-7), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [IREV-6](#irev-6), [CACHE-5](#cache-5) |
+| `ur models` | 55 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4), [FL-1](#fl-1), [FL-4](#fl-4), [FL-8](#fl-8), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-7](#tee-7), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [IREV-6](#irev-6), [CACHE-5](#cache-5) |
 | `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
 | `ur native-host` | 1 | [SITE-4](#site-4) |
 | `ur open` | 4 | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7), [OPEN-10](#open-10) |
 | `ur pair` | 1 | [HOME-2](#home-2) |
-| `ur plan` | 9 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10) |
-| `ur program` | 38 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [GPLAN-8](#gplan-8), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-10](#irev-10), [CACHE-9](#cache-9), [CACHE-14](#cache-14) |
+| `ur plan` | 3 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
+| `ur program` | 37 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-10](#irev-10), [CACHE-9](#cache-9), [CACHE-14](#cache-14) |
 | `ur record` | 6 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5), [BOT-4](#bot-4), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15) |
 | `ur redact` | 6 | [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-11](#scrub-11), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [FILE-7](#file-7) |
 | `ur redactions` | 8 | [SCRUB-1](#scrub-1), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-13](#scrub-13), [SCRUB-18](#scrub-18) |
 | `ur rg` | 4 | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
-| `ur run` | 9 | [BOT-6](#bot-6), [PAR-12](#par-12), [GPLAN-1](#gplan-1), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6), [GPLAN-10](#gplan-10), [FL-1](#fl-1), [FL-2](#fl-2), [FL-9](#fl-9) |
+| `ur run` | 5 | [BOT-6](#bot-6), [PAR-12](#par-12), [FL-1](#fl-1), [FL-2](#fl-2), [FL-9](#fl-9) |
 | `ur search` | 3 | [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4) |
 | `ur secrets` | 1 | [HUMAN-4](#human-4) |
 | `ur setup` | 10 | [SITE-7](#site-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-20](#inst-20), [INST-24](#inst-24), [INST-27](#inst-27), [IMP-18](#imp-18), [UPD-11](#upd-11), [FL-8](#fl-8) |
@@ -2871,7 +3150,7 @@ Names of `ur` in the designs that no test uses, and why:
 |---|---|
 | FakeBase | [GATE-2](#gate-2), [TOOL-1](#tool-1) |
 | FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3), [PAR-15](#par-15) |
-| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16), [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-13](#tee-13), [HIMP-4](#himp-4), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [HIMP-14](#himp-14), [TIER-1](#tier-1), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-20](#tier-20) |
+| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16), [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-13](#tee-13), [HIMP-4](#himp-4), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [HIMP-14](#himp-14), [TIER-1](#tier-1), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-20](#tier-20) |
 | FakeGammaChain | [PAY-7](#pay-7), [TEEP-11](#teep-11) |
 | FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-4](#tier-4), [TIER-9](#tier-9), [TIER-13](#tier-13), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-9](#irev-9), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-4](#cache-4), [CACHE-5](#cache-5), [CACHE-6](#cache-6), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-9](#cache-9), [CACHE-10](#cache-10), [CACHE-11](#cache-11), [CACHE-12](#cache-12), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15), [CACHE-16](#cache-16), [CACHE-17](#cache-17), [CACHE-18](#cache-18), [CACHE-19](#cache-19), [CACHE-20](#cache-20), [CACHE-21](#cache-21), [CACHE-22](#cache-22), [CACHE-23](#cache-23), [CACHE-24](#cache-24), [CACHE-25](#cache-25) |
 | FakeInferenceProvider's TEE half | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4), [FL-4](#fl-4), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-9](#tee-9), [TEE-12](#tee-12) |
@@ -2897,15 +3176,12 @@ Names of `ur` in the designs that no test uses, and why:
 | a complaint feed | [LIFE-2](#life-2) |
 | a copier that follows each backup service's rules | [HOME-11](#home-11) |
 | a delegated test zone | [TEAM-7](#team-7) |
-| a fake Antigravity CLI speaking ACP | [GPLAN-1](#gplan-1) |
-| a fake Google sign-in page | [GPLAN-1](#gplan-1), [GPLAN-5](#gplan-5) |
 | a fake Slack | [OVR-8](#ovr-8) |
 | a fake crypto rail | [PAY-1](#pay-1), [TIER-6](#tier-6), [TIER-30](#tier-30) |
 | a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-19](#imp-19), [IMP-23](#imp-23), [HIMP-7](#himp-7) |
 | a fake list server | [BW-1](#bw-1), [BW-14](#bw-14) |
 | a fake list's mail server | [BW-9](#bw-9) |
 | a fake of Anthropic's API | [HSTR-13](#hstr-13), [FL-4](#fl-4) |
-| a fake of Google's API | [GPLAN-7](#gplan-7) |
 | a fake of OpenAI's API | [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-12](#pick-12), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4), [FL-5](#fl-5) |
 | a fake of OpenAI's issuer and Responses API | [MODEL-7](#model-7) |
 | a fake of xAI's API | [PICK-7](#pick-7), [PICK-12](#pick-12) |
@@ -2921,7 +3197,6 @@ Names of `ur` in the designs that no test uses, and why:
 | a mail catcher for invites | [TEAM-1](#team-1) |
 | a process monitor | [HSTR-18](#hstr-18) |
 | a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18), [IMP-3](#imp-3), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-19](#imp-19), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-9](#ovr-9), [UPD-10](#upd-10), [UPD-12](#upd-12), [FL-7](#fl-7), [FL-8](#fl-8) |
-| a recorder | [GPLAN-2](#gplan-2) |
 | a recorder at the relay | [TEE-13](#tee-13) |
 | a recorder at the servers | [BW-6](#bw-6), [BW-12](#bw-12), [HIMP-8](#himp-8) |
 | a reports feed | [LIFE-1](#life-1) |
@@ -2929,8 +3204,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a retrying MTA | [HOME-9](#home-9), [MAILDNS-16](#maildns-16) |
 | a scripted editor | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7) |
 | a scripted host-metrics source | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24) |
-| a stand-in GitHub release | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-8](#upd-8), [UPD-11](#upd-11), [UPD-13](#upd-13) |
-| a stand-in for ur.io | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-11](#upd-11), [UPD-13](#upd-13) |
+| a stand-in for GitHub | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-11](#upd-11), [UPD-13](#upd-13) |
 | a stand-in price list | [TEE-8](#tee-8) |
 | a static check over the release's texts | [IREV-12](#irev-12) |
 | a test catalog | [IMP-22](#imp-22) |
@@ -2953,7 +3227,6 @@ Names of `ur` in the designs that no test uses, and why:
 | fixture scanners | [IMP-23](#imp-23) |
 | promtool | [OVR-7](#ovr-7) |
 | recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-9](#fl-9), [TIER-14](#tier-14), [CACHE-8](#cache-8), [CACHE-11](#cache-11), [CACHE-25](#cache-25) |
-| recorded releases of the fake Antigravity | [GPLAN-10](#gplan-10) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | scripted models | [FILE-10](#file-10) |
 | stand-in harnesses | [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-9](#imp-9) |
@@ -2965,7 +3238,6 @@ Names of `ur` in the designs that no test uses, and why:
 | the cloud fakes | [ENC-5](#enc-5), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28) |
 | the cloud fakes with recorded evidence | [ENC-6](#enc-6) |
 | the enclave fakes | [BOT-10](#bot-10), [ENC-7](#enc-7) |
-| the fake Antigravity | [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-6](#gplan-6), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9) |
 | the fake DNS host | [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [TIER-22](#tier-22) |
 | the legal tool | [LIFE-3](#life-3) |
 | the mail and CalDAV fakes | [SAFE-4](#safe-4) |
@@ -3008,7 +3280,7 @@ itself (10.1).
 | Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2), [HSTR-2](#hstr-2) |
 | Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17), [PICK-17](#pick-17), [IMP-1](#imp-1), [IMP-13](#imp-13) |
 | Bot | T3 | [ENC-1](#enc-1), [TMPL-19](#tmpl-19), [TEE-3](#tee-3), [TEE-6](#tee-6), [TIER-9](#tier-9) |
-| Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [GPLAN-1](#gplan-1), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [TEE-3](#tee-3), [TEE-7](#tee-7) |
+| Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [FL-1](#fl-1), [TEE-3](#tee-3), [TEE-7](#tee-7) |
 | Bot | T5 | [BOT-3](#bot-3) |
 | Bot | T6 | [BOT-3](#bot-3) |
 | Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-29](#tier-29), [TIER-30](#tier-30), [CACHE-4](#cache-4) |
@@ -3022,13 +3294,13 @@ itself (10.1).
 | Bot | T15 | [PROG-1](#prog-1) |
 | Bot | T16 | [PROG-1](#prog-1) |
 | Bot | T17 | [PROG-1](#prog-1), [TMPL-18](#tmpl-18), [IMP-3](#imp-3) |
-| Bot | T18 | [PROG-2](#prog-2), [THR-15](#thr-15), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [GPLAN-8](#gplan-8), [TEE-9](#tee-9) |
-| Bot | T19 | [BOT-6](#bot-6), [PAR-12](#par-12), [GPLAN-1](#gplan-1) |
+| Bot | T18 | [PROG-2](#prog-2), [THR-15](#thr-15), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TEE-9](#tee-9) |
+| Bot | T19 | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | Bot | T20 | [BOT-6](#bot-6) |
-| Bot | T21 | [BOT-6](#bot-6), [IMP-7](#imp-7), [GPLAN-3](#gplan-3) |
+| Bot | T21 | [BOT-6](#bot-6), [IMP-7](#imp-7) |
 | Bot | T22 | [BOT-6](#bot-6), [FL-9](#fl-9) |
-| Bot | T23 | [MODEL-7](#model-7), [GPLAN-4](#gplan-4) |
-| Bot | T24 | [MODEL-9](#model-9), [GPLAN-7](#gplan-7) |
+| Bot | T23 | [MODEL-7](#model-7) |
+| Bot | T24 | [MODEL-9](#model-9) |
 | Bot | T25 | [PROG-3](#prog-3), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-15](#due-15) |
 | Bot | T26 | [PROG-3](#prog-3), [PAR-8](#par-8), [DUE-3](#due-3) |
 | Bot | T27 | [PROG-3](#prog-3) |
@@ -3065,7 +3337,6 @@ itself (10.1).
 | Bot | T58 | [IMP-12](#imp-12), [IMP-13](#imp-13) |
 | Bot | T59 | [IMP-1](#imp-1), [IMP-11](#imp-11) |
 | Bot | T60 | [OVR-4](#ovr-4), [OVR-6](#ovr-6), [OVR-9](#ovr-9) |
-| Bot | T61 | [GPLAN-1](#gplan-1), [GPLAN-5](#gplan-5), [GPLAN-9](#gplan-9) |
 | Bot | T62 | [TEE-4](#tee-4) |
 | Bot | T63 | [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-18](#tier-18), [TIER-20](#tier-20) |
 | Bot | T64 | [TIER-2](#tier-2), [TIER-16](#tier-16) |
@@ -3083,7 +3354,7 @@ itself (10.1).
 | Account | A3 | [START-7](#start-7), [TEAM-1](#team-1) |
 | Account | A4 | [HOME-7](#home-7), [TEAM-1](#team-1), [PAY-6](#pay-6) |
 | Account | A5 | [WEB-2](#web-2) |
-| Account | A6 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-10](#gplan-10) |
+| Account | A6 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
 | Team | TM1 | [TEAM-1](#team-1), [TEAM-5](#team-5) |
 | Team | TM2 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3) |
 | Team | TM3 | [TEAM-2](#team-2), [TEAM-3](#team-3) |
@@ -3188,6 +3459,21 @@ itself (10.1).
 | Android shell, forwarding and fill | [NOTICE-8](#notice-8), [NOTICE-9](#notice-9) |
 | Support acknowledgment and mail actions | [NOTICE-10](#notice-10), [NOTICE-11](#notice-11), [NOTICE-12](#notice-12) |
 | Sign-in mail and search cursors | [NOTICE-13](#notice-13), [NOTICE-14](#notice-14) |
+| Git history and jj on a device | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-5](#jj-5), [JJ-8](#jj-8), [JJ-11](#jj-11) |
+| Many agents at once | [MANY-3](#many-3), [MANY-4](#many-4), [MANY-7](#many-7), [MANY-10](#many-10), [MANY-13](#many-13), [MANY-14](#many-14) |
+| Long threads | [LONG-1](#long-1), [LONG-3](#long-3), [LONG-4](#long-4) |
+| Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
+| Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
+| `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
+| Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
+| A person's own provider keys | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-5](#own-5), [OWN-9](#own-9), [OWN-10](#own-10), [OWN-12](#own-12), [OWN-13](#own-13), [OWN-17](#own-17) |
+| Git on outside hosts | [GITH-1](#gith-1), [GITH-2](#gith-2), [GITH-6](#gith-6), [GITH-9](#gith-9), [GITH-17](#gith-17), [GITH-18](#gith-18) |
+| Go apps | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-4](#wasm-4), [WASM-6](#wasm-6), [WASM-8](#wasm-8), [WASM-14](#wasm-14), [WASM-16](#wasm-16), [WASM-17](#wasm-17) |
+| Privacy tiers | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
+| Five features of 2026-12-24 | [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
+| The desktop app's sign-in, once after each start | [HOME-12](#home-12) |
+| ur.io's sign-in, asked again when it matters | [SITE-11](#site-11) |
+| ur.io's privacy and products pages | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10) |
 
 ### 10.7 Order, cadence and gates
 
@@ -3211,7 +3497,13 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [FL-9](#fl-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-30](#tier-30), [CACHE-1](#cache-1), [CACHE-2](#cache-2), [CACHE-3](#cache-3), [CACHE-18](#cache-18), [CACHE-4](#cache-4), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-17](#cache-17), [CACHE-10](#cache-10), [CACHE-22](#cache-22), [CACHE-11](#cache-11); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TIER-4](#tier-4), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-17](#tier-17), [TIER-20](#tier-20), [TIER-26](#tier-26), [TIER-28](#tier-28), [TIER-29](#tier-29), [CACHE-23](#cache-23), [CACHE-5](#cache-5), [CACHE-6](#cache-6), [CACHE-19](#cache-19), [CACHE-24](#cache-24), [CACHE-12](#cache-12), [CACHE-20](#cache-20), [CACHE-21](#cache-21), [CACHE-25](#cache-25); **P2** [MODEL-2](#model-2), [SITE-7](#site-7), [TIER-18](#tier-18) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7), [HIMP-12](#himp-12); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §4.3.1, §6.6.1, §31.14.1, §34 to §47, §49 and §50, and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW, then entry 20's FL, then entry 21's TEE, then entry 22's HIMP, then entry 24's IREV, then entry 25's CACHE, then entry 26's DEC, then entry 27's MERGE, then entry 28's SCOPE, then entry 29's ATTACH, then entry 30's NOTICE | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12). Then FL: **P0** [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4); **P1** [FL-3](#fl-3), [FL-5](#fl-5), [FL-6](#fl-6), [FL-8](#fl-8); **P2** [FL-10](#fl-10). Then TEE: **P0** [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11); **P1** [TEE-9](#tee-9), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14). Then HIMP: **P0** [HIMP-1](#himp-1), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14); **P1** [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11); **P2** [HIMP-13](#himp-13); IREV: **P0** [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8); **P1** [IREV-5](#irev-5), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11); **P2** [IREV-12](#irev-12); CACHE: **P1** [CACHE-9](#cache-9), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15); **P2** [CACHE-16](#cache-16). Then DEC: **P0** [DEC-1](#dec-1), [DEC-2](#dec-2), [DEC-4](#dec-4), [DEC-5](#dec-5), [DEC-6](#dec-6), [DEC-7](#dec-7), [DEC-9](#dec-9), [DEC-10](#dec-10), [DEC-12](#dec-12), [DEC-13](#dec-13), [DEC-14](#dec-14); **P1** [DEC-3](#dec-3), [DEC-8](#dec-8), [DEC-11](#dec-11), [DEC-15](#dec-15), [DEC-16](#dec-16). Then MERGE: **P0** [MERGE-1](#merge-1), [MERGE-2](#merge-2), [MERGE-3](#merge-3), [MERGE-5](#merge-5), [MERGE-6](#merge-6), [MERGE-7](#merge-7), [MERGE-8](#merge-8), [MERGE-9](#merge-9), [MERGE-11](#merge-11), [MERGE-12](#merge-12), [MERGE-13](#merge-13), [MERGE-14](#merge-14), [MERGE-15](#merge-15), [MERGE-16](#merge-16); **P1** [MERGE-4](#merge-4), [MERGE-10](#merge-10), [MERGE-17](#merge-17); SCOPE: **P0** [SCOPE-1](#scope-1), [SCOPE-2](#scope-2), [SCOPE-3](#scope-3), [SCOPE-4](#scope-4), [SCOPE-7](#scope-7), [SCOPE-8](#scope-8), [SCOPE-9](#scope-9), [SCOPE-11](#scope-11), [SCOPE-12](#scope-12), [SCOPE-14](#scope-14); **P1** [SCOPE-5](#scope-5), [SCOPE-6](#scope-6), [SCOPE-10](#scope-10), [SCOPE-13](#scope-13), [SCOPE-15](#scope-15); ATTACH: **P0** [ATTACH-1](#attach-1), [ATTACH-3](#attach-3), [ATTACH-5](#attach-5), [ATTACH-6](#attach-6), [ATTACH-7](#attach-7), [ATTACH-8](#attach-8), [ATTACH-10](#attach-10), [ATTACH-12](#attach-12), [ATTACH-13](#attach-13), [ATTACH-14](#attach-14), [ATTACH-16](#attach-16); **P1** [ATTACH-2](#attach-2), [ATTACH-4](#attach-4), [ATTACH-9](#attach-9), [ATTACH-11](#attach-11), [ATTACH-15](#attach-15), [ATTACH-17](#attach-17); NOTICE: **P0** [NOTICE-2](#notice-2), [NOTICE-3](#notice-3), [NOTICE-4](#notice-4), [NOTICE-5](#notice-5), [NOTICE-6](#notice-6), [NOTICE-7](#notice-7), [NOTICE-8](#notice-8), [NOTICE-9](#notice-9), [NOTICE-10](#notice-10), [NOTICE-12](#notice-12), [NOTICE-13](#notice-13); **P1** [NOTICE-1](#notice-1), [NOTICE-11](#notice-11), [NOTICE-14](#notice-14) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §4.3.1, §6.6.1, §31.14.1, §34 to §47, §49 and §50, and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 19's BW, then entry 20's FL, then entry 21's TEE, then entry 22's HIMP, then entry 24's IREV, then entry 25's CACHE, then entry 26's DEC, then entry 27's MERGE, then entry 28's SCOPE, then entry 29's ATTACH, then entry 30's NOTICE | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12). Then FL: **P0** [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4); **P1** [FL-3](#fl-3), [FL-5](#fl-5), [FL-6](#fl-6), [FL-8](#fl-8); **P2** [FL-10](#fl-10). Then TEE: **P0** [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11); **P1** [TEE-9](#tee-9), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14). Then HIMP: **P0** [HIMP-1](#himp-1), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14); **P1** [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11); **P2** [HIMP-13](#himp-13); IREV: **P0** [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8); **P1** [IREV-5](#irev-5), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11); **P2** [IREV-12](#irev-12); CACHE: **P1** [CACHE-9](#cache-9), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15); **P2** [CACHE-16](#cache-16). Then DEC: **P0** [DEC-1](#dec-1), [DEC-2](#dec-2), [DEC-4](#dec-4), [DEC-5](#dec-5), [DEC-6](#dec-6), [DEC-7](#dec-7), [DEC-9](#dec-9), [DEC-10](#dec-10), [DEC-12](#dec-12), [DEC-13](#dec-13), [DEC-14](#dec-14); **P1** [DEC-3](#dec-3), [DEC-8](#dec-8), [DEC-11](#dec-11), [DEC-15](#dec-15), [DEC-16](#dec-16). Then MERGE: **P0** [MERGE-1](#merge-1), [MERGE-2](#merge-2), [MERGE-3](#merge-3), [MERGE-5](#merge-5), [MERGE-6](#merge-6), [MERGE-7](#merge-7), [MERGE-8](#merge-8), [MERGE-9](#merge-9), [MERGE-11](#merge-11), [MERGE-12](#merge-12), [MERGE-13](#merge-13), [MERGE-14](#merge-14), [MERGE-15](#merge-15), [MERGE-16](#merge-16); **P1** [MERGE-4](#merge-4), [MERGE-10](#merge-10), [MERGE-17](#merge-17); SCOPE: **P0** [SCOPE-1](#scope-1), [SCOPE-2](#scope-2), [SCOPE-3](#scope-3), [SCOPE-4](#scope-4), [SCOPE-7](#scope-7), [SCOPE-8](#scope-8), [SCOPE-9](#scope-9), [SCOPE-11](#scope-11), [SCOPE-12](#scope-12), [SCOPE-14](#scope-14); **P1** [SCOPE-5](#scope-5), [SCOPE-6](#scope-6), [SCOPE-10](#scope-10), [SCOPE-13](#scope-13), [SCOPE-15](#scope-15); ATTACH: **P0** [ATTACH-1](#attach-1), [ATTACH-3](#attach-3), [ATTACH-5](#attach-5), [ATTACH-6](#attach-6), [ATTACH-7](#attach-7), [ATTACH-8](#attach-8), [ATTACH-10](#attach-10), [ATTACH-12](#attach-12), [ATTACH-13](#attach-13), [ATTACH-14](#attach-14), [ATTACH-16](#attach-16); **P1** [ATTACH-2](#attach-2), [ATTACH-4](#attach-4), [ATTACH-9](#attach-9), [ATTACH-11](#attach-11), [ATTACH-15](#attach-15), [ATTACH-17](#attach-17); NOTICE: **P0** [NOTICE-2](#notice-2), [NOTICE-3](#notice-3), [NOTICE-4](#notice-4), [NOTICE-5](#notice-5), [NOTICE-6](#notice-6), [NOTICE-7](#notice-7), [NOTICE-8](#notice-8), [NOTICE-9](#notice-9), [NOTICE-10](#notice-10), [NOTICE-12](#notice-12), [NOTICE-13](#notice-13); **P1** [NOTICE-1](#notice-1), [NOTICE-11](#notice-11), [NOTICE-14](#notice-14) |
+| 9 | The third pass (DESIGN-COMPUTE §52, §53, §7.6, §24.5): the store and stock jj, then many agents and long sessions | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-5](#jj-5), [JJ-6](#jj-6), [JJ-7](#jj-7), [JJ-8](#jj-8), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12), [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12), [MANY-13](#many-13), [MANY-14](#many-14), [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
+| 10 | The skills' opening check (DESIGN-COMPUTE §54), before launch; it waits on no other wave | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
+| 11 | Go apps (DESIGN-COMPUTE §58), part of this release | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7), [WASM-8](#wasm-8), [WASM-9](#wasm-9), [WASM-10](#wasm-10), [WASM-11](#wasm-11), [WASM-12](#wasm-12), [WASM-13](#wasm-13), [WASM-14](#wasm-14), [WASM-15](#wasm-15), [WASM-16](#wasm-16), [WASM-17](#wasm-17), [WASM-18](#wasm-18) |
+| 12 | The privacy tiers (DESIGN-COMPUTE §59), part of version 1 | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
+| 13 | The new privacy and products pages, and the five features of 2026-12-24 (DESIGN-UI.md) | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10), [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
+| 14 | What the owner decided on 2026-12-25: a Team for everybody, an Owner's signature, a Team's access on ur.io, and the sign-in of the desktop app and of ur.io (DESIGN.md owner decisions 1304, 1315, 1316, 1322 and 1356) | [HOME-12](#home-12), [PAY-6](#pay-6), [SITE-5](#site-5), [SITE-11](#site-11), [TEAM-4](#team-4) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes.
@@ -3244,10 +3536,21 @@ version 0's.
   release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
   FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
-  HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12, GPLAN-1 to GPLAN-10, BW-1 to BW-16, FL-1 to FL-6, FL-8, FL-10,
+  HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12, BW-1 to BW-16, FL-1 to FL-6, FL-8, FL-10,
   TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, and MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass alone, by the same rule: neither
   version 0 nor a milestone's exit waits on them. The milestone each names after "second pass" is the part it builds
   on, and wave 8 orders them.
+- JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass alone.
+- SKO-1, SKO-4 and SKO-5 gate the skills' opening check alone. It runs before launch, but its rates hold no release
+  (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 212.
+- TUNE-1 to TUNE-18 gate the third pass, and their P0 entries the first build that shows tuning.
+- OWN-1 to OWN-18 gate the third pass, and their P0 entries the first build that shows own keys.
+- GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
+- WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. They are being written, and none has run (2026-12-25).
+- PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)). They are being written, and none has run (2026-12-25).
+- SITE-8 gates this release. SITE-9 and SITE-10 gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
+- HOME-12 gates this release, and so do the steps of TEAM-4, SITE-5 and PAY-6 that UI-183, UI-184 and UI-185 added ([owner decision 1304](DESIGN.md#od-1304), 1315, 1316 and 1322).
+- SITE-11 gates opening the set-up of devices to everybody ([owner decision 1356](DESIGN.md#od-1356)).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -3300,8 +3603,9 @@ missing stands at the end.
    shard (5.4).
 10. **The Community store-holder world**: the `store` variant's NAS, a stock `ur daemon` that `ur indexer add --store`
     designated.
-11. **The Community island world**: the `island` variant. On both, the world turns on Community's rules at api
-    (`NetworkLogLocalSettings.CommunityLocal`), which no block's config turns on yet.
+11. **The Community island world**: the `island` variant. On both, api follows Community's rules without a switch
+    (owner decision 1493), and the world turns on moving a log home (`NetworkLogLocalSettings.MoveHome`), which is off
+    by default.
 12. **The fake git host**, with CI, pull requests and branch protection: `git_host*.go` in `computetest`,
     `world_git_host_test.go`.
 13. **The fake DNS host**, with and without Domain Connect, the validating resolvers and the RFC 7489 and RFC 9989
@@ -3341,10 +3645,10 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the merge, as the owner decided (CO-129). CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25, added on 2026-12-15, gate it too: entry 25's core is built before the merge, as the owner decided (CO-137). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, IREV-1 to IREV-12, added on 2026-12-15, CACHE-9 and CACHE-13 to CACHE-16, added the same day, DEC-1 to DEC-16, and MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the merge, as the owner decided (CO-129). CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25, added on 2026-12-15, gate it too: entry 25's core is built before the merge, as the owner decided (CO-137). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, IREV-1 to IREV-12, added on 2026-12-15, CACHE-9 and CACHE-13 to CACHE-16, added the same day, DEC-1 to DEC-16, and MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
-| 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
+| 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16, as DESIGN §20.4 has it. |
 | 5 | `ur search` was the encrypted search in DESIGN §16.10 and the web search in DESIGN-COMPUTE §15.1. Which? | "ur web-search" | `ur search` stays the search over one's own data, and `ur web-search` searches the web, as QD-1382 had it. DESIGN-COMPUTE.md says so since 2026-12-02. |
 | 6 | Where do the tests live? | Not asked. Decision 3 settles it | `server/sidecare2e`. No new repository. |
 | 7 | Which live legs hold up version 0? | "Only what ships"; and for ChatGPT and Grok login, on 2026-12-03, "turn on both, ignore approval at the moment" | 10.7's third gate. The two logins ship on without their companies' approval, so neither live leg holds the release. |
@@ -3584,9 +3888,10 @@ sent and received (10.1).
 
 ##### START-1. A person starts on their phone
 
-*P0 · M2; the app at M8 · stack (hosted, island) · from F1, S1, UI-1, PLAN-team*
+*P0 · M2; the app at M8 · stack (hosted, island) · from F1, S1, UI-1, PLAN-team, D1148*
 
-A new person installs the app, names a network, and their phone becomes its first device, holding the only keys.
+A new person installs the app, names a network, and their phone becomes its first device, holding the only keys. The same
+has to work from every app, ur.io in the browser included (owner decision 1148).
 
 **Who:** dana, with a new phone and no account.
 
@@ -3603,8 +3908,23 @@ A new person installs the app, names a network, and their phone becomes its firs
 - The token is admin-refused and lasts 7 days: `POST /auth/code-create` and every administering route answer it 403.
 - No key, recovery word or token appears in any server store, log or push payload.
 
-**Also:** The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
+**Also:** The same first setup, from sign-up to a sent and a received mail, a Bot session and a stored file, with
+one app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123; not built
+yet). On a computer that means each form of the app: Windows, both Mac apps, and the Linux app as a package, as AppImage and
+as Flatpak. Each runs the sidecar inside itself and starts no `ur` (UI-130; not joined yet). The mail goes to an outside
+address, and the phone or the browser proves it itself (UI-127), by the one method that every device uses (UI-129; neither is
+built yet). The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
 request and resumed: one client, one sidecar id. The key store loses its key: the app says so and offers recovery.
+
+If the answer to the request for a client is lost, the retry makes another client, and the first one stays unused until
+the server removes it after 30 idle days. The sidecar id is still one.
+
+**Not built yet (2026-12-23).** Steps 2 to 4 with the phone as the network's first device, hosted or island; DESIGN 7.9
+has the design for a hosted network. Only a computer where the person ran `ur login` can write a network's first record:
+api takes it from a top-level client alone, and only the `ur` daemon offers it. No app does, on a phone or a desktop. So
+a person who has only our apps gets no Burner, Bot or Storage, in a personal network, a team or on Community. What runs
+today is the phone's enrollment and its admission by another device: in the test a native Owner device signs the genesis
+and admits the phone.
 
 *Uses* sdk: `NewSidecarLocal`, `Unlock`, `EnrollWithDevice`, `GetState`, `GetStateReason`, `SetPushToken`,
 `GetApprovals.CreateRecoveryCode`, `GetMail`; services: api, connect, evs, gkm, dns, push.
@@ -3632,12 +3952,15 @@ A person adds their second device, checks the same number on both screens, and b
 
 - Before approval the laptop reads no config, accepts no inbound stream and is in no group. After one signature it
   reads the config and every repo its member holds.
-- A server-forged admission, KeyPackage or ReaderKey is refused, and so is a ReaderKey past its end or valid for over
-  7 days.
+- A server-forged admission or ReaderKey is refused, and so is a ReaderKey past its end or valid for over 7 days.
 - The login token is in no MCP result, environment or log.
 
 **Also:** The numbers differ: refusing leaves the laptop with nothing. A second machine uses the same login: it waits
 as its own device and is refused. `self_admit` off: an admin's signature is needed too.
+
+**Not built yet (2026-12-23).** The network itself starts as START-1 says, so not on a phone. `ur login` doesn't print the
+safety number (step 1). Nothing puts the waiting laptop on the phone's list (step 2): the core, the daemon and the sdk
+have a call that opens such a request, but no app and no `ur` command makes it, so the test opens the request itself.
 
 *Uses* sdk: `GetApprovals`, `GetDevices`, `GetEvs`, `GetSidecarId`; CLI: `ur login`, `ur status`, `ur devices`,
 `ur keys add-presence`, `ur keys ls`, `ur keys rotate`, `ur keys add-ssh`, `ur keys rm`; services: api, connect, evs,
@@ -3730,8 +4053,11 @@ A person who lost every device gets their network, mail and files back, and a th
 - The recovered device checks the network's history back to its genesis before it writes anything, and stops with an
   alarm on a forked log.
 - A network of one person recovers alone after the window. In a team the recovery key counts as one signature only
-  after it.
+  after it, but an Owner's lets in one new device of that Owner alone (UI-193). Where a recovery has to be signed after
+  all, it stays so to its end, and the waiting page says that an admin or another Owner has to sign.
 - The vetoed recovery admits nothing. The new code works and the old one doesn't.
+- In a team, an Owner's recovery is stopped by another Owner or by a device of that person. An Admin's device shows it
+  without the act, and a stop it signs is refused (UI-190).
 
 **Also:** A mistyped word fails its checksum before any request. The words are read only from the terminal, never from
 arguments or the environment. A Community island recovers from an export and the words (HOME-6).
@@ -4053,7 +4379,8 @@ devices claim to hold the store: only the one the signed config names is used.
 
 *P0 · M5; phones and the extension at M8, ur.io at M13a · stack (store, hosted) · from L5, L11, UI-24, D816*
 
-A person moves their data between devices or into the plan's storage, resolves what collides, and loses nothing.
+A person moves their data between devices or into the plan's storage, resolves what collides, and loses nothing. Until
+phones can move their own storage, the phone's part is one sentence and no Move button (DESIGN-UI.md UI-110).
 
 **Who:** sam, a phone's island and a NAS's store that share repo names, settings, addresses and a mailbox.
 
@@ -4126,6 +4453,8 @@ A person copies their sealed store to a USB disk and brings it back on a new mac
 **Also:** The disk is smaller than the store. The export is from another network. A device exports through a holder it
 does not run on.
 
+**Not built yet (2026-12-23).** Step 2's import checks the export whole and then refuses (DESIGN.md §11.13.1).
+
 *Uses* sdk: `Storage.Export`, `Storage.Import`, `Storage.Migrations`; CLI: `ur storage export`, `ur storage import`;
 services: api, connect, sockets.
 
@@ -4163,30 +4492,37 @@ FakeStores.
 
 *P1 · M8 · stack (hosted to store) · from L7, D816*
 
-Use the shared clock to compare ST14 with the store status and the next warning. Run each case independently.
+Use the shared clock to compare the day that the app, `ur storage status` and each mail name. Run each case
+independently. The days count from when neither a plan nor credit pays (owner decision 1504).
 
-1. With an uncharged hosted copy and a hosted log, Sam cancels Pro and falls to Community. Only a recorded customer
-   cancellation gets 30 days from the downgrade, with warnings 7 days and 1 day ahead. Mail waits with senders.
-2. Repeat with a failed card and with an unknown reason. Both get 90 days from the downgrade, with warnings 30, 7
-   and 1 days ahead. Name a failed payment only when known. Mail keeps arriving up to the old limit. Restore hosting
-   on day 60 and read the mail that arrived during the lapse.
-3. On local Pro, the first pass finding uncharged hosted bytes and a hosted log starts a separate 90-day change
-   period with the same warning leads as a lapse. Renew local Pro and check the start is unchanged. Move everything
-   or take a hosted plan to end it. A later fall to Community has its own clock.
-4. Repeat after a compute plan or a funded Team window. Copies kept on credits stay charged and reserved even after
-   a fall. No uncharged grace applies. Move them to a local store and verify the log continues from its authenticated tip.
+1. Sam cancels Pro and falls to Community. His files with us have 30 days, since the store says that he ended the plan
+   himself. He is told at once, and again 14, 7 and 1 days ahead.
+2. Repeat with a failed card and with a reason that no store gives within a day. Both get 90 days, told at once and
+   again 30, 14, 7 and 1 days ahead. Name a failed payment only when known. Take a hosted plan on day 60: the days
+   end, and nothing is missing.
+3. In each of them our servers take no new file and no mail for the network, while everything there still opens. A
+   letter waits with its sender, and arrives once after a new plan.
+4. Keep Pro for longer than 90 days with files and the log with us. No day is set and nobody is told one.
+5. Repeat after a compute plan or a funded Team window while credit is left. The copies stay charged and reserved, and
+   no day is set.
+6. Nothing moves by itself. Bring the storage home from the app’s page or with `ur storage home`, after the plan’s end
+   and on Pro. The log goes on there from its authenticated tip.
 
 **Holds**
 
-- Lead with Move after a cancellation or Pro plan change and with Update payment for a lapse. Move mail first.
-  Recheck before deleting an eligible uncharged copy. Preserve the full first warning lead after a late warning.
-  A site loss keeps the clock running while devices restore the copies.
-- A suspended compute account has its own read-only path and 14, 7 and 1 day warning leads. Show the warning
-  only with the current authorized notice. Offer the local move even if sales are closed. A top-up or a different
-  suspension cancels the deletion. Recheck the same suspension after at least 30 days and all warning leads.
-  Remove hosted content only. Retain configuration, keys, signed log and head, and tier. Count the remaining bytes.
+- On the day the content goes and nothing else does: configuration, keys, signed log and head, and the plan’s record
+  stay, and the bytes that are left are counted. Before that the plan, the credit and the store’s reason are read again.
+- The day moves later only. A mail always leaves the whole time it names, so one that goes out late moves the day. A
+  second plan’s end has days of its own.
+- Whoever can’t be told keeps the files: no deletion without its mails.
+- What is left with us after a move home, the stopped log, has a window and a warning of its own.
+- A site loss keeps the day where it was while devices restore the copies.
+- A suspended compute account whose plan still runs is read-only. No day is set for it, and nothing goes. The days
+  begin once its plan has ended too.
+- A network whose log we held before networks kept their own, and that never paid, has no day and no limit.
 
-**Also:** Exercise the funding checks in DESIGN §§19.4 and 20.7 and the ST14 warning rules in QD-1998.
+**Also:** Exercise the funding checks in DESIGN §§19.4 and 20.7 and DESIGN-COMPUTE §48.11’s “After a plan’s end”. Erase
+a file before the move home.
 
 *Uses* sdk: `Storage.Migrations`, `Storage.Status`, `GetMail`; services: api, evs, gkm, quota, mxedge, taskworker;
 outside: FakeStores.
@@ -4270,7 +4606,8 @@ On the free plan a person's rules hold because their own devices enforce them.
 
 *P2 · M8 · stack (island) · from L13, UI-24, D816*
 
-A person restores a new phone from its ordinary iCloud or Google backup, and their island comes with it.
+A person restores a new phone from its ordinary iCloud or Google backup, and their island comes with it. No app puts the
+island there yet, and until one does its storage screen says nothing of a backup (DESIGN-UI.md UI-109).
 
 **Who:** sam, a phone whose island is in its OS backup, a new phone.
 
@@ -4287,10 +4624,20 @@ A person restores a new phone from its ordinary iCloud or Google backup, and the
 **Also:** The old phone stays on: both are then one device too many, and the app says which to remove. The backup is
 older than a key change.
 
+**Not built yet (2026-12-23).** An island that starts on a phone (START-1).
+
 *Uses* sdk: `Storage.SetBackup`, `Storage.SetFolders`, `GetApprovals.CreateRecoveryCode`; services: api, connect;
 outside: a copier that follows each backup service's rules.
 
 *In* `user_home_variants_test.go`, `TestE2eUserHome11`. *Builds on* FS-147.
+
+<a id="home-12"></a>
+
+##### HOME-12. An account page asks for the sign-in once after a start, on Windows and Linux
+
+*P0 · M8; this release · package tests, by hand on each system · from UI-182; DESIGN §18.7, D-SDK-11*
+
+**It holds when** — after a sign-in, a quit and a new start, the VPN connects, Burner and Bot work, and nothing has asked for anything. The first account page then asks "Sign in again", once, and no other page asks until the app closes. The network's sign-in is in no file of the app, before that and after it. On the Mac nobody is asked, and another program of the same person can't read the file. Being built (2026-12-25).
 
 #### TEAM. Teams: people, roles, rules and removal
 
@@ -4319,6 +4666,8 @@ device.
 **Also:** A forwarded link opened by another email, a link used twice, one past its end. A removed member invited
 again gets a new membership, and their old token and keys stay dead. Ben, an Admin of two Teams, invites or removes
 someone or signs his laptop in again with his browser in the other Team: `ur` names both, and neither changes.
+
+**Not built yet (2026-12-23).** A team that starts in an app: no app can write the team's first record (START-1).
 
 *Uses* sdk: `EnrollWithDevice`, `GetApprovals`, `GetDirectory`, `GetEvs`; services: api, evs, gkm, connect; outside:
 FakeStores, a mail catcher for invites.
@@ -4414,7 +4763,11 @@ A team writes who may reach what, checks the rule before saving, and a narrowed 
   computer, which connect again at once (D-BRIDGE-21; 10.9, choice 48).
 - The server sees ids and no rule text, name, tag or group.
 
-**Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count.
+**Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count. Ana edits the
+rules and makes a role of the team's own in each app, and gives it to Cleo with a second signature where one is needed
+(UI-135; not built yet). The role holds one chosen management right: Cleo can use that one and no other, and can't give
+anybody, Cleo included, a right that Cleo doesn't have (UI-137; not built yet). Making or removing an Owner takes one Owner's
+signature while the team has one, and two Admins without it change nothing (UI-183; being built).
 
 *Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur acl push`, `ur acl test`, `ur acl log`, `ur admin`,
 `ur admin scopes`, `ur admin versioning`; MCP: `acl_check`, `acl_grants`; services: api, evs, sockets, tlsedge,
@@ -4438,13 +4791,13 @@ A repo's owner gives a teammate access, they read the history and work in it, an
 
 **Holds**
 
-- Only Cleo's admitted devices get keys, each checked against the signed admission, and the tablet joins through the
-  next online writer.
+- Only Cleo's admitted devices get keys, each checked against the signed admission, and the tablet reads as soon
+  as any of the repo's devices is online.
 - After removal no new write is readable by any of Cleo's devices or agents. Writers hold until a new generation
   stands, and the first write to each file is a full checkpoint.
 - Cleo keeps what was already decrypted, and the app says so.
 
-**Also:** The server withholds a Welcome, replays an old KeyPackage or splits the group: refused or alarmed. Cleo's
+**Also:** The server withholds a delivery, replays an old ReaderKey or shows two generations: refused or alarmed. Cleo's
 agents sponsored by the team stay, reassigned.
 
 *Uses* sdk: `GetEvs`, `GetApprovals`, `GetDirectory`; CLI: `ur evs rekey`, `ur devices revoke`; MCP: `team_members`,
@@ -4618,17 +4971,19 @@ of the name joins and drains. A certificate the laptop never ordered shows in th
 
 ##### WEB-2. One switch: anyone signed in with URnetwork
 
-*P0 · M5; the app's screens at M8 · stack (hosted, store) · from F4, S5, D811, D812, D813, UI-20, UI-23, PLAN-tls*
+*P0 · M5; the app's screens at M8 · stack (hosted, store) · from F4, S5, D811, D812, D813, UI-20, UI-23, UI-119, PLAN-tls*
 
 A person shares an app they made with one switch: visitors sign in with URnetwork, the app learns who they are, and
 visitors can pay for their own traffic.
 
-**Who:** dana's app, vic with a URnetwork account of another network, wes whose balance is empty, a stranger.
+**Who:** dana's app, vic with a URnetwork account of another network, wes whose balance is empty, yan in a team, a
+stranger.
 
 1. Dana turns the switch on, marks `/admin` invited, `/` optional and `/health` public, and has visitors pay.
 2. Vic opens the link, signs in, accepts the charge and uses the app. Wes refuses the charge. The stranger opens
    `/health` and `/admin`.
 3. Vic closes the page, then opens Account › Connected apps and revokes it.
+4. Yan, a member of a team, opens the link and accepts the charge. The team's Billing admin turns such payments off.
 
 **Holds**
 
@@ -4644,6 +4999,9 @@ visitors can pay for their own traffic.
 - Only bytes the edge carried on Vic's connections are charged, to Vic, from the first request with the session until
   the page closes. Wes sees the top-up page.
 - After Vic revokes, the session ends and remembered consent clears.
+- Yan's bytes are charged to the team's balance. Once payments are off, the permissions already given end and the
+  consent page offers no new one to anyone in the team. A plain Member can't change the setting (owner decision 1145;
+  not built yet).
 - Change a live publication on its publisher and replay the approved tail. One transition replaces the
   exact grant without extending it. A stale generation, changed policy, second effective grant or old
   approver refuses the change. The listener keeps serving while approval waits (QD-1867).
@@ -4889,6 +5247,10 @@ read it.
 
 **Holds**
 
+- The proof is the one of [owner decision 1214](DESIGN.md#od-1214). It is made on a computer, on a
+  phone and in a browser, each alone, with nothing downloaded first.
+- To a server without CHUNKING, every device refuses a mail above about 100 KB, headers and attachments included, before
+  MAIL, and shows its size and the limit (DESIGN.md §14.5).
 - No record leaves the edge before its proof verifies, no server without authentication is used unless Dana allowed
   that domain, and no message goes out without TLS.
 - The composer's prediction matches each outcome, per domain. A message too large for one domain is refused for that
@@ -5718,7 +6080,9 @@ A person picks a model that runs in a TEE: their own device checks the hardware 
   share none, and no one derives it.
 
 **Also:** The collateral is older than the policy allows. A relay swaps the key mid-stream. The provider streams past
-the hold.
+the hold. Dana stops an answer halfway: the charge is the provider's final count, awaited within the call's deadline, and the
+app says that a stopped answer still costs money (UI-134; not built yet). An app changed to cut each answer off just before
+its end pays the same.
 
 *Uses* sdk: `Models` (SetSettings), `NewHarness`, `Disclosures`; CLI: `ur models set --tee-only on`, `ur models`,
 `ur models settings`; services: compute, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
@@ -5782,36 +6146,35 @@ api, evs; outside: FakeInferenceProvider.
 
 <a id="model-7"></a>
 
-##### MODEL-7. Sign in to ChatGPT once, use it everywhere
+##### MODEL-7. Sign in to ChatGPT on each of my devices
 
 *P0 · M12a; ur.io at M13a · stack; live (OpenAI, a test account) · from CO-54, CF-24*
 
-A person signs in to their ChatGPT plan on one device and uses its models on every device that is theirs, at no
-charge, until the plan's limit asks them what to do.
+A person signs in to their ChatGPT plan on a device and uses its models there, at no charge, until the plan's limit asks
+them what to do.
 
-**Who:** dana (laptop, phone, ur.io, an enclave of theirs), cleo of the same network, a fake of OpenAI's sign-in and
+**Who:** dana (laptop, two phones, ur.io, an enclave of theirs), cleo of the same network, a fake of OpenAI's sign-in and
 API.
 
-1. Dana signs in on the laptop after reading what is exposed. The phone, ur.io and the enclave use the plan's models.
-   All of them call at once as the access token lapses.
-2. The plan's limit runs out in the middle of a run. Dana picks the local model, and later presses Replace for a lost
-   phone.
+1. Dana signs in on the laptop after reading what is exposed, then on the phone and a second phone, each for itself. Their
+   calls go on as the access tokens lapse. ur.io, the enclave and Cleo have no login.
+2. The plan's limit runs out in the middle of a run. Dana picks the local model, and later ends a lost phone's use of the
+   plan at the company.
 
 **Holds**
 
-- One renewal serves all of Dana's devices, no renewal token is spent twice, and the login's bytes open on no device
-  of Cleo's and no server.
+- Each device renews its own login once and spends no renewal token twice. No repo, server, enclave or other person holds
+  one.
 - No call reaches the broker, the compute balance doesn't move, and the spend screen shows calls and tokens with no
   amount.
-- At the limit nothing is called or charged until Dana chooses. Replace ends the login everywhere, and the company is
-  told.
+- At the limit nothing is called or charged until Dana chooses.
 - The company sees the conversation, the chosen exit's address and no field that names Dana's devices or network.
 
-**Also:** The renewal's answer is lost: the person signs in again. The person’s own Leave ends the login. Removal by another member prevents further reads of the shared copy and sends nothing to the company. An
-island signs in for itself. The policy turns the plan off.
+**Also:** A lost renewal's answer asks for a sign-in on that device alone. The person's own Leave ends the login of the
+device where they do it. The policy turns the plan off.
 
 *Uses* sdk: `Plans`, `Models`, `NewHarness`, `Disclosures`, `AckDisclosure`; CLI: `ur plan connect`, `ur plan ls`,
-`ur plan replace`, `ur plan disconnect`; services: api, evs; outside: a fake of OpenAI's issuer and Responses API.
+`ur plan disconnect`; services: api; outside: a fake of OpenAI's issuer and Responses API.
 
 *In* `user_model_plans_test.go`, `TestE2eUserModel7`. *Builds on* DESIGN-COMPUTE §18's plans row.
 
@@ -5821,8 +6184,8 @@ island signs in for itself. The policy turns the plan off.
 
 *P1 · M12a; ur.io at M13a · stack; live (xAI, a test account) · from CO-54*
 
-A person signs in to their Grok plan with a code, knowing that xAI's page will name Grok Build, and uses it on their
-own devices.
+A person signs in to their Grok plan with a code, knowing that xAI decides whether other apps may use the plan, and
+uses it on that device.
 
 **Who:** sam (phone, a headless server with `ur`), a fake of xAI's sign-in and API.
 
@@ -5836,7 +6199,8 @@ own devices.
 - A tier that isn't let in says so and asks for no new sign-in. An ended login asks once.
 - No token is in a log, a record, a container, an agent's context or a server.
 
-**Also:** The code lapses. Two devices sign in at once: one login stays. The person picks another account.
+**Also:** The code lapses. Two devices sign in at once: each has a login. Another account takes one's place on
+one device, after a question that names both.
 
 *Uses* sdk: `Plans`, `Models`, `NewHarness`; CLI: `ur plan connect`; services: api, evs; outside: a fake of xAI's
 issuer and API.
@@ -6025,7 +6389,7 @@ outside: a fake of OpenAI's API.
 ##### PAY-1. Buy credit, and see where it went
 
 *P0 · M12a; direct models at M12b, search at M13b, enclaves at M14 · stack; live (Stripe test mode, the App Store
-sandbox's test notice) · from CO-3, CO-22, CF-4, CO-118, CO-120*
+sandbox's test notice) · from CO-3, CO-22, CF-4, CO-118, CO-120, UI-88*
 
 A person buys compute in the store or on the web, uses models, agents and enclaves, and sees exactly where it went.
 
@@ -6046,7 +6410,8 @@ A person buys compute in the store or on the web, uses models, agents and enclav
   returned, and names only labels the device can resolve.
 
 **Also:** A purchase for a closed network. A chargeback reverses, suspends and lapses promotions. A charge settles
-across midnight and across a database failover. The Play phone offers the plan, never credits.
+across midnight and across a database failover. The Play phone offers the plan, never credits. A guest account buys a
+plan: it adds a sign-in first, and the same purchase then goes on and credits once (UI-88).
 
 *Uses* sdk: `Compute` (Balance, Tiers, StorePurchase, Subscribe, BuyCredits, Spend); CLI: `ur compute status`,
 `ur compute buy`, `ur compute spend`, `ur compute charges`, `ur compute statement`; MCP: `compute_spend`,
@@ -6192,9 +6557,15 @@ A person moves between Community, Pro and Team, adds seats, meets the limits, an
 - The first three seats cost one. A seat added mid-cycle is approved first, then charged for the rest of the period.
 - After a downgrade standing names are suspended after 14 days and return at renewal, without a case against the
   network.
-- Only active people take a seat, and a read-only person is free.
+- Every person takes a seat, whether active or not, and a read-only person is free. Who joins while every seat is taken
+  waits, and gets the first seat that is bought or freed.
 
-**Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once.
+**Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once. At checkout on
+ur.io the amount beside "Charged now" is the price shown, with no tax on top (UI-136). Sam's storage is on Sam's own
+devices, and Sam upgrades to a Team: the storage and its signed log move to our servers whole, and nothing is charged for
+a Team that can't be made (UI-185; being built). Sam's phone and laptop each kept a storage of their own: both come in, and
+nothing of either is missing (UI-187; being built). Where the move fails after the payment, the page names Support and
+promises no refund (UI-189).
 
 *Uses* sdk: `GetApprovals`; services: api, quota, taskworker, tlsedge, dns, evs; outside: FakeStores.
 
@@ -6363,7 +6734,7 @@ reaches its storage share: it stops, mail still lands, and Dana prunes the large
 
 ##### BOT-5. Drive my desktop's agent from my phone
 
-*P1 · M14 · stack (Node) · from CO-48, CF-8, UI-4*
+*P1 · M14 · stack (Node) · from CO-48, CF-8, UI-4, UI-118*
 
 A person attaches to the agent running on their own desktop from the phone or from ur.io and steers it.
 
@@ -6372,10 +6743,15 @@ A person attaches to the agent running on their own desktop from the phone or fr
 1. The phone lists the desktop and its agents. Dana attaches, steers, follows up and stops. An agent asks for an
    approval. The link drops and returns.
 2. The same from ur.io's page Worker. The second member tries.
+3. Dana's network becomes a team. Dana opens the desktop's session and one on Dana's own cloud computer. An admin
+   turns this off while both are open.
 
 **Holds**
 
 - The desktop answers only the person's own devices. Events resume after the drop with none lost or repeated.
+- In a team, a new team's policy lets Dana in, and never the second member, an admin or an auditor. Turned off, an open
+  link closes about a second after either device learns of it, and the page says that the team's policy doesn't allow
+  it. Dana's devices still read Dana's synced sessions (owner decision 1144; not built yet).
 - The approval reaches Dana's approval-capable devices, ur.io's page among them, and is never given over the link.
 - A run's tools and limits are the desktop's, whatever device asks.
 
@@ -7414,6 +7790,8 @@ accident.
 - A reply wakes the phone without content and wakes the agent once, within its limits, tainting only when read.
 
 **Also:** Qualify the support service separately. Repeat with optional model triage. The workspace names a new model provider: every message stops until Sam accepts again. Sam turns agents off.
+A person whose set-up of Burner or Bot fails writes through the feedback form instead, which needs no sidecar: our support
+agent finds the text, and the page says that it goes to the team and that an answer needs an email address (UI-131).
 
 *Uses* sdk: `Support`, `AckDisclosure`, `GetApprovals`, `AddEventListener`; CLI: `ur support`, `ur support send`,
 `ur support show`, `ur support watch`, `ur support logs`, `ur support export`, `ur support delete`,
@@ -7436,6 +7814,9 @@ A person who types any of the old addresses lands on one page, signs in, and get
 
 1. Sam opens recurd.dev, ur.network and the old page. Sam signs in. On the phone Sam is sent to the app or the store.
    Dana runs the install command from the page.
+2. On the computer a page first suggests the app for Sam's system (UI-117; not joined yet). Sam picks Use the web app with
+   "Remember my choice" not ticked, and a new visit asks again. Ticked, no later visit asks, until Sam presses the row in
+   Settings that forgets the answer.
 
 **Holds**
 
@@ -7447,7 +7828,10 @@ A person who types any of the old addresses lands on one page, signs in, and get
   or platform icons. The audit note is on the install page instead (UI-43).
 - Every page that frames the key origin names no third-party script, and its headers forbid one.
 
-**Also:** Two tabs. The session ends in one.
+**Also:** Two tabs. The session ends in one. The page that suggests the desktop app never comes on a sign-in link, an
+invitation, the way back from a payment, inside a frame or in an app's own web view. A computer's narrow window gets it
+and never the phone page; an iPad that asks for desktop pages gets the phone page. A browser that can't store the answer
+still opens the web app.
 
 *Uses* sdk: the page Worker; CLI: `ur login`; services: api, auth, evs, lb.
 
@@ -7553,7 +7937,7 @@ installing anything, and the page may do no more than the design lets it.
 1. Ben signs in by the hand-off from the ur.io session. The key origin's Worker is admitted like any device. Ben reads
    the directory, the drops, the policy and a record Cleo shared.
 2. Ben asks the page to change a role. Before M13a nothing it signs is taken. From M13a the page approves as Ben's
-   phone does.
+   phone does, and each single change, a role, a signature or an edited rule, asks for Ben's passkey (UI-184; being built).
 3. Ana revokes the browser while the page is open.
 
 **Holds**
@@ -7594,7 +7978,9 @@ when the page closes.
 - Nothing of the burner is kept in the browser. The address stays the member's.
 
 **Also:** The consented device's approval is refused. On Community the mailbox is reached only over the holder's
-store, from M13a, while it is online.
+store, from M13a, while it is online. A person whose only app is ur.io (UI-124; not joined yet) gets mail while the page is
+open. With it closed the sender is told to try again later, the page says so, and the sender's retry arrives once the page
+is open again.
 
 *Uses* sdk: the page Worker (GetMail, GetSearch); services: api, auth, evs, gkm, mxedge; outside: a fixture site.
 
@@ -7609,6 +7995,10 @@ UI-47, CO-77, CO-89, CO-108*
 
 A developer opens ur.io/cli and reads how sidecar gets more from their AI, its one number labeled projected until the
 bench measures it, then follows a box to the docs.
+
+The page shows its number as projected (UI-132). It holds back "Zero waits", "No work left behind" and "Secrets stay
+secret", each by a switch of its own, until they are proven (DESIGN-UI.md D-UI-105). This test turns the switches on, and
+also checks that a point whose switch is off doesn't show.
 
 **Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
 results (none, then one).
@@ -7639,6 +8029,42 @@ results (none, then one).
 
 *In* `user_site_cli_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109; DESIGN-COMPUTE
 §40.16, Q-PICK-4.
+
+The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The privacy page and the products page's new stack"). They are being written, and none has run (2026-12-25).
+
+<a id="site-8"></a>
+
+##### SITE-8. The privacy page is still the policy
+
+*P1 · this release · stack (Node, headless) · from UI-138; DESIGN-UI.md, ur.io*
+
+**It holds when** — In each of the six languages, /privacy has the heading "Post-AI Privacy" or its translation, once, with "Privacy Policy" in its badge and browser title, and "Products Privacy Policy" heading the document. The policy's text is byte-identical to its source, and a section that isn't true yet isn't on the page. The terms and the vulnerability policy are unchanged.
+
+<a id="site-9"></a>
+
+##### SITE-9. Real screens on the stack
+
+*P1 · with the new products page · stack (Node, headless) · from UI-139, UI-144 to UI-181, UI-191, UI-192; DESIGN-UI.md, ur.io*
+
+**It holds when** — The page's heading is "Post-AI Privacy" or its translation, once. The stack has its eight layers in its new order. Read left to right, row by row, the callouts run from L8 to L1, then the privacy line, whose ring is under L1 and round every device. Each of the five slices, selected, shows its screen with nothing cut off, at 390, 1024 and 1440 px and in Arabic. Every word on an app screen is an app string or sample data, as a person compares before each release. A price changed in the catalog changes on the slice. They move only while selected and on screen, and are still with reduced motion.
+
+<a id="site-10"></a>
+
+##### SITE-10. True line counts
+
+*P1 · with the new products page · package tests · from UI-163; DESIGN-UI.md, ur.io*
+
+**It holds when** — Every number on the open source slice comes from the script: a second count at the same commits gives the same. Only public repositories appear. Each commit shown is in the repository, with those additions and deletions.
+
+<a id="site-11"></a>
+
+##### SITE-11. ur.io asks for the sign-in again when it matters
+
+*P0 · this release, before setting up devices is opened to everybody · stack, headless · from UI-194; DESIGN §18.7, D-SDK-11*
+
+**It holds when** — A person who signed in yesterday opens ur.io and is still signed in: the account, the plan, the sessions and the VPN work, and nothing asks. Setting up a device, a new key, a change of how one signs in, a deletion and a payout each ask "Sign in again" first, once per opening of the page. With the stored sign-in alone the api refuses each of these acts, and also a route that nobody has listed. A sign-in made before this rule counts as a stored one. No fresh sign-in is in any storage of the browser. An Owner deletes a Team in a browser that is no device of it, with the name typed and a fresh sign-in.
+
+*No code yet, 2026-12-25; no test of it has run.*
 
 #### LIFE. The long run: abuse, law, limits and disasters
 
@@ -7781,7 +8207,7 @@ work.
   the dump, which go unbilled (D-OPS-14).
 
 **Also:** A device that returns late holds an older fork. A record repo that no device mirrors: `ur status` had named
-it. The restored database names a network that was deleted.
+it (DESIGN §11.13). The restored database names a network that was deleted.
 
 *Uses* sdk: `GetEvs`, `AddEventListener`; CLI: `ur evs repair`, `ur evs retry`, `ur status`; services: evs, gkm, api,
 sockets, quota, taskworker.
@@ -8198,8 +8624,8 @@ waits rather than fails.
 5. In a second run the lead launches three children and, with nothing else to do, calls `agent_wait` on them with
    `any`: it returns the first to end. It then calls `agent_wait` with `all` and no timeout while one child runs on:
    at 10 minutes it returns the two ended so far, and the last answer arrives as a message.
-6. The lead launches 40 children at once: those past the run's backstop of 32 agents at work wait, each a `wait` with
-   cause `agent`, shown queued in the agent tree, and start as others end; none is refused.
+6. With the run's backstop set to 32 agents at work (a desktop's own is 200, DESIGN-COMPUTE §34.8), the lead launches
+   40 children at once: those past it wait, each a `wait` with cause `agent`, shown queued in the agent tree, and start as others end; none is refused.
 
 **Holds**
 
@@ -9145,7 +9571,7 @@ Where ready work exceeds capacity, pass-1 work starts first, later work waits as
 work run only in idle capacity and are preempted for pass 1, and quick calls keep their own short queue.
 
 **Who:** dana (laptop), a lead agent on a scripted model whose plan has 36 pass-1 children and 10 later ones ready at
-once, under the run's backstop of 32 agents at work.
+once, under a run's backstop set to 32 agents at work (a desktop's own is 200, DESIGN-COMPUTE §34.8).
 
 1. The lead launches all 46: pass-1 children take every free place, and those past the backstop wait with the 10 later
    ones, each a `wait` with cause `agent`, shown queued in the agent tree.
@@ -9349,8 +9775,8 @@ and an agent there with a test suite of 200 shards and a build.
    32 tokens, and a tool that doesn't speak the protocol starts with its parallelism set from the tokens it holds.
 4. The source raises a memory-pressure signal: admission stops at once, and the youngest shard is stopped and queued
    again; when it clears, shards start again.
-5. The agent launches 500 children at once: the run's backstop holds, 32 agents at work or half the hosts' logical
-   cores, whichever is larger, those past it waiting with cause `agent`.
+5. The agent launches 500 children at once: the run's backstop holds, 200 agents at work on a desktop, and elsewhere 32
+   or half the hosts' logical cores, whichever is larger, those past it waiting with cause `agent`.
 
 **Holds**
 
@@ -12170,7 +12596,8 @@ finding, gemini found and not set up.
 *P0 · second pass, on M5 · stack (store, island) · from CO-81, D816*
 
 A data problem `ur doctor` notices is named with the command that handles it, and never fixed: a path waiting for its
-repair, a store that must move, a network no indexer mirrors; doctor's fixes never delete data.
+repair, a store that must move, a network no indexer mirrors; doctor's fixes never delete data. A network has no indexer for mirrors by
+default (DESIGN §11.13), so most networks are ones that no indexer mirrors.
 
 **Who:** sam (Community, a desktop holding the network store, a laptop), a repo with a path its mirror journalled as
 ignored, a store indexer designation retired, and a harness entry to restore.
@@ -13448,6 +13875,10 @@ resolver.
    swap, and the old one is retired.
 4. Dana turns mail off: the null MX returns at `@` and `*`, `_smtp._tls` and `_mta-sts` go, and the check reads their
    absence as by design.
+5. An agent on her laptop asks to turn mail off for the network and is refused, with or without a standing permission
+   (D-UI-140; not built yet). A message sent while mail is off is refused at once. Dana turns mail on again: the same
+   addresses receive, her saved logins and stored mail are there, and no message accepted before or during the change
+   is lost.
 
 **Holds**
 
@@ -14751,7 +15182,7 @@ tag from the files and the release's prices.
 
 **Holds**
 
-- The published files hold no person's data, and the tasks' fixtures and keys stay private (§18.1).
+- The published files hold no person's data. The tasks' fixtures and keys are in the open too, under `bench/` (§18.1).
 - No page or file calls the results audited.
 
 **Also:** The projections file names its inputs, prices and success rates with their sources, and the projection
@@ -15405,8 +15836,8 @@ Q-TMPL-15).
 
 The eval suite mines tasks from merged pull requests whose tests the agent never sees, runs three arms, no rule, the
 rule and a rewording, at least 3 times each, computes a paired, clustered 95% interval with its smallest detectable
-effect stated first, and reports helps, hurts, costs more for nothing, or no detectable difference, with cost and time
-per solved task; the report goes into the rule's pull request.
+effect stated first, and reports helps, hurts, rarely opened, costs more for nothing, or no detectable difference, with
+cost and time per solved task; the report goes into the rule's pull request.
 
 **Who:** dana's `acme/web`, whose history holds 36 merged pull requests with tests; two AGENTS.md rules, one naming
 the repository's test command and one saying "write clean code"; ScriptedModel arms scripted so the first rule raises
@@ -15427,6 +15858,8 @@ success and the second changes nothing but cost.
 - The statistics are the template's own: per-task means first, differences paired by task, errors clustered by module,
   never single runs pooled as independent.
 - The tasks' tests never enter the agent's context, and the runs stay in the enclave.
+- A skill opened in fewer than half of its known runs, with no effect either way, is *rarely opened*: its text isn't
+  judged, and no pull request proposes removing it (DESIGN-COMPUTE §54.3).
 
 **Also:** With 8 usable pull requests the report gives no verdict but "no detectable difference", with the effect it
 could have detected.
@@ -16369,10 +16802,11 @@ gateway token, and adds a hook of its own, its setup and that hook turned on in 
 `stackpack`, whose repo also holds a `./setup` that leaves a marker if it is ever run; an intercepting HTTPS proxy on
 the stack's network; the stack's gateway.
 
-1. After Get, the import's page (T57) shows Fetch, Setup, Install and Snapshot in turn, each with its log.
-2. Setup installs from the fixture registry, and the log records each host reached and its bytes; its probe of the
-   unnamed host gets no address, and the log names the host it tried; the socket's path holds nothing, and no gateway
-   token is in its environment.
+1. After Get, the import's page (T57) shows Fetch, Setup, Install and Snapshot in turn, each with its log. The review
+   named the download of the harness, with its version, host and size.
+2. Setup downloads the harness from its publisher's registry before `./setup` runs, which installs from the fixture
+   registry, and the log records each host reached and its bytes; its probe of the unnamed host gets no address, and the
+   log names the host it tried; the socket's path holds nothing, and no gateway token is in its environment.
 3. Install: the enclave's egress is the network's default, `auto` on Dana's network; `ur install claude --gateway`
    writes the gateway's models, sidecar's MCP entry, the `ur hook` entries and the permission relay, with Claude
    Code's attribution off, its auto-update off and the values' env, `hasTrustDialogAccepted` for the import's
@@ -17498,18 +17932,18 @@ compute-6), §2.8; Q-OVR-15.
 
 ##### UPD-1. A script install updates itself after one yes
 
-*P0 · M6 · stack (Linux containers) · from CO-105, CO-77, D821*
+*P0 · M6 · stack (Linux containers) · from CO-105, CO-77, D1149*
 
-On a Linux computer where install.sh installed `ur`, the daily check finds a newer promoted release; `ur update` shows
+On a Linux computer where install.sh installed `ur`, the daily check finds a newer release; `ur update` shows
 one preview and asks once, runs each root step through `sudo`, and moves the link in one rename; harnesses, units and
 the daemon carry on with the new release.
 
 **Who:** dana (a Debian container with install.sh's `ur` 0.4.2, its daemon's systemd user unit, Claude Code set up,
-and a sudoers entry that asks her password), a stand-in for ur.io serving a test release's signed `latest.json` and
-sums for 0.4.3, a stand-in GitHub release with its archives, and the test release keys.
+and a sudoers entry that asks her password), a stand-in for GitHub serving the signed test release 0.4.3 with its
+archives, and the test release keys.
 
-1. The daemon's daily check, at its drawn minute, reads `latest.json` and the signed sums; `ur status` reads "ur 0.4.3
-   is out (this is 0.4.2): ur update", and the console's hint line says so once when `ur` opens.
+1. The daemon's daily check, at its drawn minute, reads `ur-release.json` and the signed sums; `ur status` reads
+   "ur 0.4.3 is out (this is 0.4.2): ur update", and the console's hint line says so once when `ur` opens.
 2. Dana runs `ur update`: the preview names 0.4.2 to 0.4.3, "script install", "signed by both release keys", each
    `sudo` step as it will run, and the daemon's restart at its next idle minute; she answers y and types her password.
 3. The archive is copied into `/usr/local/lib/ur/.incoming/`, checked again there, unpacked into
@@ -17529,7 +17963,7 @@ sums for 0.4.3, a stand-in GitHub release with its archives, and the test releas
 minute, and their `ur status` says when.
 
 *Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api, connect; outside: Linux containers, a stand-in
-for ur.io, a stand-in GitHub release, the test release keys.
+for GitHub, the test release keys.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd1`. *Builds on* DESIGN-COMPUTE §45.6, §45.8 (D-UPD-6, D-UPD-8, D-UPD-9);
 DESIGN §4.10.
@@ -17538,16 +17972,16 @@ DESIGN §4.10.
 
 ##### UPD-2. Both signatures, or nothing
 
-*P0 · M6 · stack (Linux containers) · from CO-105, D821*
+*P0 · M6 · stack (Linux containers) · from CO-105, D1149*
 
 `ur update` uses a release only when both release keys' signatures over the sums verify under the keys built into it
 and the file it needs is listed there; any failure changes nothing and names what failed.
 
-**Who:** dana (install.sh's `ur` 0.4.2), the stand-ins for ur.io and GitHub, and test releases each broken one way.
+**Who:** dana (install.sh's `ur` 0.4.2), the stand-in for GitHub, and test releases each broken one way.
 
-1. One at a time, the stand-in serves sums missing the ML-DSA-87 signature; sums whose RSA signature another key made;
-   an ML-DSA-87 signature under another context; signed sums whose line for `latest.json` doesn't match the file
-   served; an archive whose SHA-256 isn't the one listed; and an attacker's key in place of the published
+1. One at a time, the stand-in serves sums missing the ML-DSA-87 signature; sums whose Ed25519 signature another key
+   made; an ML-DSA-87 signature under another context; signed sums whose line for `ur-release.json` doesn't match the
+   file served; an archive whose SHA-256 isn't the one listed; and an attacker's key in place of the published
    `release-key.pub`.
 2. Dana runs `ur update` after each.
 
@@ -17560,8 +17994,8 @@ and the file it needs is listed there; any failure changes nothing and names wha
 **Also:** The sums verify, but the cached archive is changed between the first check and the copy: the copy in
 `.incoming` fails its second check, and nothing is unpacked.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release, the test release keys.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub, the test
+release keys.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd2`. *Builds on* DESIGN-COMPUTE §45.7, §45.8 (D-UPD-2, D-UPD-8); IC-41.
 
@@ -17574,26 +18008,27 @@ GitHub release, the test release keys.
 `ur update` never installs a release below the one running and refuses a statement older than one it has seen; a
 statement past its signed expiry still moves `ur` forward, and `ur` says it can't confirm it's current.
 
-**Who:** dana (install.sh's `ur` 0.4.3), sam on the same computer, the stand-in for ur.io, and a test clock.
+**Who:** dana (install.sh's `ur` 0.4.3), sam on the same computer, the stand-in for GitHub, and a test clock.
 
-1. The stand-in serves 0.4.5's statement, then replays 0.4.4's, both signed: the second is refused, "ur.io sent an
-   older release statement than one already seen".
+1. The stand-in serves 0.4.5's statement, then replays 0.4.4's, both signed: the second is refused, "GitHub sent
+   an older release statement than one already seen". So is 0.4.5's own, signed earlier.
 2. It serves 0.4.2's statement to sam, whose `ur` runs 0.4.3: nothing is offered.
-3. The clock passes 0.4.5's `expires` with no newer statement: `ur status` reads "The newest release statement ur can
-   find expired on …", and `ur update` still installs 0.4.5 over 0.4.3, after the same preview.
+3. The clock passes 0.4.5's `expires` with no newer statement: `ur status` reads "The newest signed release of
+   ur is too old to rely on (it was good until …)", and `ur update` still installs 0.4.5 over 0.4.3, after the same
+   preview.
 4. Dana's computer clock is set 90 days back: the statement is still named expired, judged by the api's time, and
    `ur status` says the clock is behind; set 5 days ahead of the api's time, a fresh statement isn't called expired,
-   and the clock is named instead; set earlier than the statement's `signed` time, `ur` says the clock is wrong.
+  and the clock is named instead; set earlier than the statement's `signed` time, `ur` says the clock is wrong.
 
 **Holds**
 
 - The floor survives a restart and a reboot, in the person's update state.
 - No statement ever moves `ur` backward, whatever the clock says.
 
-**Also:** The holders promote 0.4.5 again with a fresh `expires`: the warning clears.
+**Also:** 0.4.6 is released: the warning clears. The stand-in answers 404: `ur` says that no release is published yet.
 
-*Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api; outside: Linux containers, a stand-in for ur.io,
-a test clock.
+*Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api; outside: Linux containers, a stand-in for
+GitHub, a test clock.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd3`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-3, D-UPD-4).
 
@@ -17611,7 +18046,7 @@ that kills `ur update` between steps.
 
 1. `ur update` to 0.4.3: the self-test fails, the link is renamed back to 0.4.2 at once, and `ur` says so; 0.4.3's
    folder is removed.
-2. 0.4.4 is promoted; the update is killed after the copy, then after the unpack: each time `/usr/local/bin/ur` still
+2. 0.4.4 is released; the update is killed after the copy, then after the unpack: each time `/usr/local/bin/ur` still
    runs 0.4.2, and the next `ur update` names what it cleans first, then finishes.
 3. Dana runs `ur update --rollback` and answers y: the link names 0.4.2 again, and `ur update` then offers 0.4.4
    again.
@@ -17623,8 +18058,7 @@ that kills `ur update` between steps.
 
 **Also:** The disk fills during the unpack: the new folder is removed, and nothing in use changes.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd4`. *Builds on* DESIGN-COMPUTE §45.6, §45.8 (D-UPD-6, D-UPD-8).
 
@@ -17639,11 +18073,10 @@ copies it into `/var/cache/ur/`, checks it there again, and runs the package man
 file a package owns.
 
 **Who:** four containers, Debian with the `.deb`, Fedora with the `.rpm`, a Fedora-like one with `rpm` and no `dnf`,
-and Arch with the `.pkg.tar.zst`, each with `ur` 0.4.2 and a person who may use `sudo`; the stand-ins for ur.io and
-GitHub.
+and Arch with the `.pkg.tar.zst`, each with `ur` 0.4.2 and a person who may use `sudo`; the stand-in for GitHub.
 
 1. In each, the person runs `ur update`: the preview names the package and the command as it will run,
-   `sudo apt-get install /var/cache/ur/ur_0.4.3_amd64.deb`, `sudo dnf install …`, `sudo rpm -U …` or
+  `sudo apt-get install /var/cache/ur/ur_0.4.3_amd64.deb`, `sudo dnf install …`, `sudo rpm -U …` or
    `sudo pacman -U …`; they answer y.
 2. Afterward the package database names 0.4.3, and the cached package is gone.
 
@@ -17655,8 +18088,7 @@ GitHub.
 
 **Also:** A `ur` package of another vendor owns `/usr/bin/ur`: named, "not URnetwork's", and left alone.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub.
 
 *In* `user_upd_ways_test.go`, `TestE2eUserUpd5`. *Builds on* DESIGN-COMPUTE §45.9 (D-UPD-10).
 
@@ -17685,7 +18117,7 @@ folder.
 which has no release to compare: it says "A development build doesn't update itself." and exits 1. The exits are 0 for the
 newest, 2 for a newer release and 1 for a check that failed (DESIGN-COMPUTE §45.12).
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub.
 
 *In* `user_upd_ways_test.go`, `TestE2eUserUpd6`. *Builds on* DESIGN-COMPUTE §45.5 (D-UPD-1).
 
@@ -17693,26 +18125,25 @@ newest, 2 for a newer release and 1 for a check that failed (DESIGN-COMPUTE §45
 
 ##### UPD-7. When the release keys change
 
-*P1 · M6 · stack (Linux containers) · from CO-105, D821*
+*P1 · M6 · stack (Linux containers) · from CO-105, D1149*
 
-A `ur` built with key pair n trusts a newer pair only through key statements, each signed by both keys of the pair
-before it and of the new pair, read in order; a broken statement stops the update.
+Every `ur` is built with today's two release keys and a spare of each kind. It takes a release that one key of each
+kind signed, and none that a key it wasn't built with signed.
 
-**Who:** dana (install.sh's `ur` 0.4.2, built with test pair 1), the stand-in for ur.io serving key statements 2 and
-3, and 0.4.5's sums signed by pair 3.
+**Who:** dana (install.sh's `ur` 0.4.2, built with the test keys and their spares), and the stand-in for GitHub serving
+releases signed by different keys.
 
-1. `ur update` reads statement 2, then 3, each verified under the pair before it, then 0.4.5's sums under pair 3, and
-   updates; 0.4.5 is built with pair 3.
-2. Statement 3 is served with one of its four signatures broken: the update stops, naming it.
-3. Statement 2 is withheld: pair 3's sums are refused, "signed by release keys this ur can't reach from its own".
+1. 0.4.3 is signed by the spare Ed25519 key and today's ML-DSA-87 key: `ur update` takes it.
+2. 0.4.4 is signed by both spares: `ur update` takes it.
+3. 0.4.5 is signed by one of today's keys and a new key of the other kind: it is refused, naming the signature.
 
 **Holds**
 
-- No sums signed only by a pair `ur` reached no other way are ever used.
+- No release signed by one kind of key alone, or by a key `ur` wasn't built with, is ever used.
 
-**Also:** After the update, the new `ur` refuses sums pair 1 signs.
+**Also:** install.sh, whose one pinned key isn't the spare, refuses 0.4.3.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, the test
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub, the test
 release keys.
 
 *In* `user_upd_keys_test.go`, `TestE2eUserUpd7`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-5).
@@ -17726,8 +18157,8 @@ release keys.
 The daily check is one GET of a public file at a random minute, with no cookie, query, id or version; downloads name
 only their file; nothing about updates is reported anywhere.
 
-**Who:** dana and sam on one computer with three instances between them, the stand-ins for ur.io and GitHub recording
-every request, and a test clock over 30 days.
+**Who:** dana and sam on one computer with three instances between them, the stand-in for GitHub recording every
+request, and a test clock over 30 days.
 
 1. Over 30 days the daemons check: each person once a day, at a minute that differs from day to day, one of dana's two
    daemons checking for both.
@@ -17735,18 +18166,18 @@ every request, and a test clock over 30 days.
 
 **Holds**
 
-- Each request is a GET of `latest.json`, the sums or the archive, with User-Agent `ur`, no cookie, no query string
-  and no header naming a version, account, token, sidecar or device.
+- Each request is a GET of `ur-release.json`, the sums, a signature or the archive, with User-Agent `ur`, no cookie,
+  no query string and no header naming a version, account, token, sidecar or device.
 - URnetwork's services receive nothing about a check or an update.
 
 **Also:** `HTTPS_PROXY` is set: the checks go through it. An exit of the network is on for model calls: the checks
 don't use it.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api, connect; outside: Linux containers, a stand-in for ur.io, a
-stand-in GitHub release, a test clock.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api, connect; outside: Linux containers, a stand-in for GitHub, a
+test clock.
 
 *In* `user_upd_daily_test.go`, `TestE2eUserUpd8`. *Builds on* DESIGN-COMPUTE §45.10, §45.11 (D-UPD-11, D-UPD-12);
-DESIGN §2.8's ext-11, ext-17.
+DESIGN §2.8's ext-17.
 
 <a id="upd-9"></a>
 
@@ -17757,7 +18188,7 @@ DESIGN §2.8's ext-11, ext-17.
 `ur update --daily off` stops a person's daily checks, `/etc/ur/update.json` stops everyone's and wins, and
 `ur update` still checks when a person runs it.
 
-**Who:** dana and sam on one computer, the stand-in for ur.io recording requests, and a test clock.
+**Who:** dana and sam on one computer, the stand-in for GitHub recording requests, and a test clock.
 
 1. Dana runs `ur update --daily off`: her daemons make no request for 7 days, while sam's check daily.
 2. An administrator writes `/etc/ur/update.json` with `{"daily": "off"}`: sam's checks stop too, and sam's
@@ -17770,7 +18201,7 @@ DESIGN §2.8's ext-11, ext-17.
 
 **Also:** Dana turns her checks on again with the administrator's file gone: the next check comes within the day.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a test
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub, a test
 clock.
 
 *In* `user_upd_off_test.go`, `TestE2eUserUpd9`. *Builds on* DESIGN-COMPUTE §45.10 (D-UPD-11).
@@ -17814,7 +18245,7 @@ install.sh puts each release in its own folder with the links and names the dail
 `install-daemon` and the native host's manifests write the stable path; after updates and the oldest folder's removal,
 every entry still works.
 
-**Who:** dana on a fresh Debian container, Claude Code and Codex installed, and the stand-ins for ur.io and GitHub.
+**Who:** dana on a fresh Debian container, Claude Code and Codex installed, and the stand-in for GitHub.
 
 1. Dana runs install.sh: `/usr/local/lib/ur/0.4.2/` and the three links are in place, and its last lines read "Next:
    ur setup" and "ur checks for updates once a day: ur update --daily off turns that off".
@@ -17830,7 +18261,7 @@ every entry still works.
 made again.
 
 *Uses* sdk: `GetState`; CLI: `ur update`, `ur setup`, `ur install`; services: api, evs; outside: Linux containers,
-recorded harnesses, a stand-in for ur.io, a stand-in GitHub release.
+recorded harnesses, a stand-in for GitHub.
 
 *In* `user_upd_layout_test.go`, `TestE2eUserUpd11`. *Builds on* DESIGN-COMPUTE §45.6, §45.13 (D-UPD-7, D-UPD-14);
 DESIGN §4.10, §5.8, §16.7.
@@ -17848,7 +18279,7 @@ person's update state, and keeps `/etc/ur/update.json`.
 **Who:** dana (install.sh's `ur` with 0.4.2 and 0.4.3 kept, a Codex entry naming `/usr/local/lib/ur/0.4.2/ur`, and a
 cut-off update's `.incoming`), an administrator's `/etc/ur/update.json`, and a test clock.
 
-1. The clock passes 8 days with the stand-in for ur.io unreachable: `ur doctor`'s Updates check fails, "the last good
+1. The clock passes 8 days with the stand-in for GitHub unreachable: `ur doctor`'s Updates check fails, "the last good
    check was 8 days ago", naming `ur update --check`.
 2. `ur doctor` lists the Codex entry and the cut-off update: after one approval it writes Codex's entry again with the
    stable path, and it prints the `sudo` commands that clean `.incoming`, running none.
@@ -17873,15 +18304,15 @@ a pseudo-terminal, recorded harnesses, a test clock.
 *P0 · M6 · stack (Linux containers) · from CO-105*
 
 What `ur update` reads before verifying has fixed caps, and each archive or package stops at the size the signed
-`latest.json` lists, so a server that sends without end fills no disk and holds no check open; install.sh caps its
+`ur-release.json` lists, so a server that sends without end fills no disk and holds no check open; install.sh caps its
 downloads the same way.
 
-**Who:** dana (install.sh's `ur` 0.4.2), the stand-ins for ur.io and GitHub, set to send without end, and a fresh
-Debian container for install.sh.
+**Who:** dana (install.sh's `ur` 0.4.2), the stand-in for GitHub, set to send without end, and a fresh Debian
+container for install.sh.
 
-1. The stand-in for ur.io sends a `latest.json` that never ends: the check stops at 64 KiB and fails, naming the file
-   and its limit; so do the sums at 1 MiB, a signature at 16 KiB and a key statement at 64 KiB.
-2. With a valid statement listing 0.4.3's archive and its size, the stand-in GitHub release sends the archive with
+1. The stand-in sends a `ur-release.json` that never ends: the check stops at 64 KiB and fails, naming the file and
+   its limit; so do the sums at 1 MiB and a signature file at 16 KiB.
+2. With a valid statement listing 0.4.3's archive and its size, the stand-in sends the archive with
    bytes after it, then without end: each download stops as it passes the listed size, and the part kept is removed.
 3. In the fresh container, install.sh meets the same endless archive: it stops past the listed size and refuses.
 
@@ -17892,340 +18323,9 @@ Debian container for install.sh.
 
 **Also:** An archive shorter than its listed size fails its SHA-256 check and is removed.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub.
 
 *In* `user_upd_bounds_test.go`, `TestE2eUserUpd13`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-17), §45.8, §45.9, §45.13.
-
-#### GPLAN. Google AI plans: the person's own Antigravity, run by sidecar (second pass)
-
-<a id="gplan-1"></a>
-
-##### GPLAN-1. Connect a Google AI plan on the laptop, and run on it from the phone
-
-*P0 · second pass, on M12a · stack (a fake Antigravity speaking ACP, a fake Google sign-in page); live (Antigravity, a
-test account) · from CO-108, CO-54, CO-52, CF-23*
-
-A person reads what connecting risks, signs in to Google in their own Antigravity on their laptop through Google's
-page, and runs tasks on their plan's models from their phone and the laptop, at no charge.
-
-**Who:** dana (laptop with `agy` installed and not signed in, phone), a fake Antigravity CLI that speaks ACP version 1
-as the pinned release does, with a fake Google sign-in page, the test account's plan offering Gemini 4 Neon, Carbon
-and Hydrogen.
-
-1. In Account › Plans Dana taps Connect beside Google AI: `plan:google`'s text shows whole, and she acknowledges it.
-   The sheet lists the laptop, "Not signed in"; she taps Sign in, the fake Google page opens in the laptop's browser,
-   and the sheet then reads "Signed in as" the test account, with its models and each limit's share left.
-2. On the phone the picker lists "Gemini 4 Carbon · your Google AI plan · Antigravity on dana-laptop" with no tag and
-   "on your Google AI plan". Dana says "run on gemini 4 carbon high, add a test for the parser".
-3. The laptop's daemon starts `agy acp`, opens a session in the run's folder with sidecar's MCP server for it, sets
-   the model and the thinking level, and sends the task with its origin line; the phone shows progress, then an edit's
-   prompt, which Dana allows once; the result arrives.
-
-**Holds**
-
-- The run is Antigravity's own session on Gemini 4 Carbon at high, and the record holds the task, its updates, the
-  prompt, the answer and the result, sealed, marked `context_partial`.
-- No compute balance moves, no request reaches the broker, and the spend view lists the run with its tokens and no
-  amount.
-- Nothing leaves the laptop's sidecar for Google: only Antigravity's own process calls Google's hosts.
-
-**Also:** The laptop sleeps: the phone's run waits, naming it, and starts when it wakes. A third run while two run on
-the laptop queues, saying why. Dana disconnects the laptop: its models leave every list, and Antigravity there stays
-signed in.
-
-*Uses* sdk: `Plans` (Connect, List, Disconnect), `HarnessRuns` (Offers, Start, Steer, Stop, Answer), `Models`
-(Catalog), `Disclosures`, `AckDisclosure`; CLI: `ur plan connect google`, `ur plan ls`, `ur plan disconnect`,
-`ur run`; MCP: `harness_models`, `harness_run`, `harness_run_wait`; services: evs, push, api; outside: a fake
-Antigravity CLI speaking ACP, a fake Google sign-in page.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan1`. *Builds on* DESIGN-COMPUTE §46.6 to §46.9 (D-GPLAN-1, D-GPLAN-2,
-D-GPLAN-4, D-GPLAN-5).
-
-<a id="gplan-2"></a>
-
-##### GPLAN-2. Never Google's login, and never a model for another loop
-
-*P0 · second pass, on M12a · stack (the fake Antigravity, a recorder at its stdio, its files and the network) · from
-CO-108, CO-52, CO-54*
-
-Whatever asks for the plan, sidecar gives Antigravity only whole tasks, reads none of its login, and offers the plan
-to no other harness or loop.
-
-**Who:** dana (laptop connected), Codex through the gateway, an agent of hers in the Harness with `harness_run`, a
-recorder of every byte sidecar sends Antigravity and every file it opens.
-
-1. Codex lists the gateway's models: none of the plan's. Dana runs `ur plan gateway google --harness codex on`:
-   refused, naming Google's terms.
-2. Dana's agent calls `harness_run` 30 times in an hour with one-line tasks: the first 20 run, each a whole task in
-   Antigravity's own loop. The other 10 are past §20.7's limit of 20 an hour: each is refused, saying that the agent
-   has reached its hourly limit, and none is queued to run later.
-3. The recorder reads each `session/prompt`: the task's words and its origin line, nothing else.
-
-**Holds**
-
-- No request carries another loop's context, system prompt or tool definitions, or asks for a bare completion.
-- Sidecar opens no file in Antigravity's settings folder or keyring, and no Google token is in a log, a record, an
-  agent's context, a container or a server.
-- Sidecar's own process never calls Google's hosts.
-
-**Also:** An agent asks Antigravity for "just the next token": it runs as a whole task like any other. The policy sets
-`google`'s `on` to false: every run is refused at the next policy, with the reason, and nothing else changes.
-
-*Uses* sdk: `HarnessRuns` (Start), `Plans` (SetGateway); CLI: `ur plan gateway`, `ur gateway config`; MCP:
-`harness_run`; services: api, evs; outside: the fake Antigravity, a recorder.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan2`. *Builds on* DESIGN-COMPUTE §46.7, §46.9 (D-GPLAN-6, D-GPLAN-13);
-IC-42.
-
-<a id="gplan-3"></a>
-
-##### GPLAN-3. Every prompt asks me, wherever I am
-
-*P0 · second pass, on M12a · stack (the fake Antigravity) · from CO-108, CO-52, CO-40*
-
-Each permission request Antigravity makes in a run comes to the device the run was sent from, and only the person
-answers it, once; nothing answers for them, and "always" is never offered.
-
-**Who:** dana (phone, laptop connected), the fake Antigravity asking to edit a file, run a command and fetch a page;
-the safety classifier on in auto mode; a tagged runner of the network.
-
-1. A run from the phone reaches an edit: the phone shows the card with Allow and Deny; Dana allows it. A command: Dana
-   denies it, and the run goes on as Antigravity takes a denial.
-2. Dana leaves the next prompt unanswered: the run waits, her other devices are notified, and Needs you holds it. She
-   taps Stop: ACP's cancel ends the turn.
-3. Dana picks Accept edits for her next run: its edits go without asking, and its commands still ask.
-
-**Holds**
-
-- No run, agent or classifier answered a prompt, and no "always" choice was shown or sent.
-- Sidecar never started Antigravity in `auto` mode or with permissions skipped, and started it with `--sandbox` unless
-  Dana turned that off for the laptop.
-
-**Also:** A prompt arrives while the phone is offline: it waits until the phone returns. The tagged runner tries to
-answer one: refused.
-
-*Uses* sdk: `HarnessRuns` (Answer, Stop, Start); CLI: `ur run answer`, `ur run stop`; services: push, evs; outside:
-the fake Antigravity.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan3`. *Builds on* DESIGN-COMPUTE §46.7, §46.9 (D-GPLAN-5, D-GPLAN-7); K-130.
-
-<a id="gplan-4"></a>
-
-##### GPLAN-4. The plan's limit stops and asks
-
-*P1 · second pass, on M12a · stack (the fake Antigravity with a quota) · from CO-108, CO-54*
-
-Plans and the picker show what's left of the plan's five-hour and weekly limits; when Antigravity says the allowance
-is spent, the run's agents on the plan stop, and the person chooses: wait, a local model or a paid one.
-
-**Who:** dana (laptop connected, phone), the fake Antigravity reporting `agy usage --json`'s shares and then a spent
-allowance, a local model, a paid model and credit.
-
-1. Plans shows "Gemini: 20% of this 5-hour window, resets at 14:00" and the week's share. A run spends the rest: the
-   limit card asks Dana on the phone.
-2. Dana picks the local model, and the run goes on there. Later the week's limit: Dana makes Wait her standing answer.
-
-**Holds**
-
-- Nothing runs or is charged until Dana chooses, and no paid model is ever picked for her.
-- Sidecar never turns on Antigravity's AI credits; once Dana turns them on herself, Plans says "AI credits on: Google
-  charges them past your plan's limit".
-
-**Also:** An Antigravity too old to report usage: no shares are shown, and a limit shows only when a run ends on it. A
-run with no one attending stops and tells Dana.
-
-*Uses* sdk: `Plans` (List), `HarnessRuns` (Start), `Models` (Catalog); CLI: `ur plan ls`; services: api, push;
-outside: the fake Antigravity.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan4`. *Builds on* DESIGN-COMPUTE §46.10 (D-GPLAN-8); K-89, K-90.
-
-<a id="gplan-5"></a>
-
-##### GPLAN-5. The enclave runs it for a phone, and asks again after a restart
-
-*P1 · second pass, on M14 · stack (FakeEnclaveProvider, the fake Antigravity, a fake Google sign-in page) · from
-CO-108, CO-43, CO-42*
-
-A person with only a phone sets Antigravity up in their agents' enclave, signs in with Google's code from the phone,
-and runs the plan's tasks there; the login stays in a container no agent reaches, and a new incarnation asks them to
-sign in again.
-
-**Who:** sam (phone only), sam's agents' enclave, an agent of sam's in it with `bash`, cleo (another member).
-
-1. In Plans Sam taps Set up for the enclave: its daemon runs Google's install command in the plan's container. Sign in
-   shows Google's address; Sam opens it on the phone, signs in and pastes the code back.
-2. Sam runs a task on Gemini 4 Neon in the enclave. Sam's agent there looks for Antigravity's home, its keyring and
-   its processes.
-3. Sam stops the enclave and starts it again: Plans reads "Sign in again: your enclave restarted".
-
-**Holds**
-
-- The agent finds nothing of Antigravity's home: the plan's container shares only the run's folder.
-- The code crossed only Sam's phone and the enclave's daemon, end to end, and is in no record, log or server; the
-  record says Sam signed in there, and when.
-- No Google login is in EVS, a snapshot or the next incarnation.
-
-**Also:** The enclave is stopped when a run comes: Sam is asked to start it, and nothing starts by itself. Cleo's
-device sends the enclave a run: refused.
-
-*Uses* sdk: `Plans` (Connect, SendCode, List), `Enclaves` (Start), `HarnessRuns` (Start); CLI:
-`ur plan connect google`; services: api, evs, compute; outside: FakeEnclaveProvider, the fake Antigravity, a fake
-Google sign-in page.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan5`. *Builds on* DESIGN-COMPUTE §46.6, §46.12 (D-GPLAN-2, D-GPLAN-9,
-D-GPLAN-10); IC-42.
-
-<a id="gplan-6"></a>
-
-##### GPLAN-6. Only my own devices
-
-*P0 · second pass, on M12a · stack (the fake Antigravity) · from CO-108, CO-52, CO-54*
-
-Only the person's own devices see the plan's models or send it a task; other members, their agents, tagged sidecars
-and the network's indexer enclave are refused on the machine.
-
-**Who:** dana (laptop connected, an agents' enclave), cleo (another member) and her agent, a tagged runner, the
-network's indexer enclave.
-
-1. Cleo's picker lists none of Dana's plan's models. Cleo's agent sends a run naming Dana's laptop; the runner and the
-   indexer enclave try too.
-2. Dana's own enclave sends one.
-
-**Holds**
-
-- Each of the others is refused on the laptop with `not_own_device`, and nothing reaches Antigravity; Dana's enclave's
-  run runs.
-- The plan's offer is in Dana's vault alone; a server sees its ciphertext's writer, padded size and times.
-
-**Also:** Dana leaves the network: the offers are gone from her devices there. Dana's own tainted run asks for kind 24
-before its task goes.
-
-*Uses* sdk: `HarnessRuns` (Offers, Start); CLI: `ur run`; services: evs, push; outside: the fake Antigravity.
-
-*In* `user_gplan_reach_test.go`, `TestE2eUserGplan6`. *Builds on* DESIGN-COMPUTE §46.8, §46.9 (D-GPLAN-4); R-GPLAN-4.
-
-<a id="gplan-7"></a>
-
-##### GPLAN-7. A Team's rules, and where the calls leave
-
-*P1 · second pass, on M12a · stack (the fake Antigravity, a fake of Google's API that records addresses) · from
-CO-108, CO-55, CO-18*
-
-A Team's policy binds the plan as it binds ChatGPT's and Grok's, and the person chooses where its calls leave by
-choosing the machine that runs it.
-
-**Who:** ana (Owner), dana (laptop and enclave connected), the fake Antigravity, a fake of Google's API that records
-the address of each call.
-
-1. Ana turns on TEE only: Dana's plan models are listed refused, with the reason. Ana names providers without
-   `google`: the same. Ana allows `google` again.
-2. Dana sets Leaves from for Google to her enclave, then to a country of URnetwork's: refused, "Antigravity calls
-   Google from the computer it runs on".
-
-**Holds**
-
-- The fake Google API sees the address of the machine that ran each task, and no other.
-- No run moves to another machine to get round a refusal.
-
-**Also:** Ana sets the Team's `compute.egress` to `exits`: the laptop's runs are refused, saying why. Dana picks the
-laptop again: her runs go there.
-
-*Uses* sdk: `Models` (SetSettings), `ModelEgresses`, `Plans` (List); CLI: `ur models set`, `ur acl push`; services:
-api, evs; outside: the fake Antigravity, a fake of Google's API.
-
-*In* `user_gplan_reach_test.go`, `TestE2eUserGplan7`. *Builds on* DESIGN-COMPUTE §46.8, §46.11 (D-GPLAN-11).
-
-<a id="gplan-8"></a>
-
-##### GPLAN-8. A program on the Google plan, on a schedule
-
-*P1 · second pass, on M13a · stack (the fake Antigravity) · from CO-108, CO-50, CO-51, CO-54*
-
-A person picks the plan's model for a program and schedules it; the card says nobody is watching; Antigravity's
-prompts still come to the person, and a limit or a signed-out machine stops the run and tells them.
-
-**Who:** dana (laptop connected, phone), a nightly program, the fake Antigravity.
-
-1. Dana picks Gemini 4 Carbon on her plan for the program's agent and schedules it: the card adds "Nobody is watching
-   these runs. Your plan's terms apply, and following them is up to you."
-2. The night's run reaches a command's prompt: it waits, and Dana's phone is notified. She picks Accept edits for the
-   program: the next night's edits go without asking.
-3. Antigravity on the laptop is signed out: the next run stops and tells Dana, naming the laptop.
-
-**Holds**
-
-- The program's standing approvals answer none of Antigravity's prompts.
-- A run that reaches the limit stops and tells Dana, and moves to no paid model.
-
-**Also:** An imported program names the plan's model: it asks at import.
-
-*Uses* sdk: `Programs`, `HarnessRuns` (Start, Answer); CLI: `ur program`; services: evs, push; outside: the fake
-Antigravity.
-
-*In* `user_gplan_reach_test.go`, `TestE2eUserGplan8`. *Builds on* DESIGN-COMPUTE §46.13 (D-GPLAN-7).
-
-<a id="gplan-9"></a>
-
-##### GPLAN-9. What connecting risks, read first
-
-*P1 · second pass, on M12a · stack (the fake Antigravity) · from CO-108, CO-31, CO-33, CO-34*
-
-Before anything starts Antigravity for the plan, the person reads `plan:google`'s text whole: that Google reads the
-tasks and may train on them unless telemetry is off, that a suspension stops Antigravity alone, and that sidecar never
-holds the login.
-
-**Who:** dana (laptop, phone), an MCP caller, a policy that raises the text's version.
-
-1. Dana taps Connect: the text shows whole before the machines; she taps Not now, and no Antigravity starts.
-2. She reads it again and acknowledges it on the phone. An MCP caller asks for a run before then:
-   `disclosure_required`, naming `plan:google`.
-3. A new policy raises the text's version, a fact changed: Dana is asked again at her next run, the old acknowledgment
-   holding through the grace.
-
-**Holds**
-
-- The text's lines are the signed policy's, and the summary line shows on each of the plan's models' badges and in
-  Plans.
-- No agent, run or MCP call acknowledges it.
-
-**Also:** The text in another locale. A Workspace account signs in: the sheet says its data terms are its
-administrator's.
-
-*Uses* sdk: `Disclosures`, `AckDisclosure`, `Plans` (Connect); CLI: `ur disclosures ack`, `ur plan connect google`;
-MCP: `harness_run`; services: api, evs; outside: the fake Antigravity.
-
-*In* `user_gplan_reach_test.go`, `TestE2eUserGplan9`. *Builds on* DESIGN-COMPUTE §46.6, §46.14; §2.8.
-
-<a id="gplan-10"></a>
-
-##### GPLAN-10. Antigravity changes: each release checked, the least version, and the read-only fallback
-
-*P1 · second pass, on M12a · stack (recorded releases of the fake Antigravity) · from CO-108, CO-52*
-
-Each pinned Antigravity release passes §18's conformance run before it is used; a release that fails ACP runs
-read-only through headless mode, and one below the policy's least version is refused with "Update Antigravity".
-
-**Who:** dana (laptop connected), three recorded releases of the fake Antigravity: one that passes, one whose
-permission requests changed shape, one below the least version.
-
-1. The conformance run passes the first: runs go over ACP. The second fails its permission step: ACP is turned off for
-   it, and a run goes through headless mode in `plan` mode, its card saying it reads and plans and changes nothing.
-2. Dana's laptop has the third: Plans reads "Antigravity 1.5.2 is too old" with Google's update command; a run is
-   refused with "Update Antigravity".
-
-**Holds**
-
-- Sidecar never updates or patches Antigravity.
-- A run in headless mode changes no file and runs no command that needs an OK.
-
-**Also:** The policy raises the least version: the laptop's offer greys with the reason until Dana updates.
-
-*Uses* sdk: `Plans` (List), `HarnessRuns` (Start); CLI: `ur plan ls`, `ur run`; services: api; outside: recorded
-releases of the fake Antigravity.
-
-*In* `user_gplan_reach_test.go`, `TestE2eUserGplan10`. *Builds on* DESIGN-COMPUTE §46.7, §46.15 (D-GPLAN-3, D-GPLAN-5,
-D-GPLAN-13); §18's plans row.
 
 #### BW. Block Wizard: clean up Burner's inbox, one sender at a time (second pass)
 
@@ -19182,19 +19282,19 @@ Q-TEE-9), §5.4, §16.4; DESIGN-UI.md T62.
 
 <a id="tee-5"></a>
 
-##### TEE-5. A run with the private mark stays off anonymous holders unless its network allows it
+##### TEE-5. A run with the private mark stays off anonymous holders while Privacy light is off
 
 *P0 · second pass, on M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-113, CO-43*
 
-A run that has read the person's mail, vault or connected services never reaches an anonymous holder unless the
-network allows it, and an EU- or UK-billed network's runs wait for their Owner's choice.
+*Changed 2026-12-25 for the privacy tiers (DESIGN-COMPUTE.md §59; being built).* A run that has read the person's mail,
+vault or connected services never reaches an anonymous holder while Privacy light is off, and an EU- or UK-billed network's runs wait for their Owner's choice.
 
 **Who:** dana, whose agent reads her mail; `ptest` on anonymous holders and `qtest`, the same weights on a custodian,
 with Any verified seller on; a second network billed in Germany.
 
-1. Her agent reads her inbox, then calls the model: the device refuses `ptest`'s instances, naming the rule, and the run
+1. With Privacy light off for her network, her agent reads her inbox, then calls the model: the device refuses `ptest`'s instances, naming the rule, and the run
    starts at `qtest`.
-2. The network's admin turns on `anonymous_private`: the next such run's calls go to `ptest`, labeled.
+2. The network's admin turns Privacy light on: the next such run's calls go to `ptest`, with that pill.
 3. In the network billed in Germany a plain run is refused on anonymous holders, until its Owner turns on
    `anonymous_eu`.
 
@@ -19204,12 +19304,12 @@ with Any verified seller on; a second network billed in Germany.
 - Without Any verified seller on, the run fails `tee_unverified` naming the rule, and nothing moves it to another
   seller.
 
-**Also:** A run without the private mark goes to `ptest` at once.
+**Also:** With Privacy light off, a run without the private mark doesn't go to `ptest` either.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (SetSettings), `GetMail`; services: compute, api, evs; outside:
 FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_tee_place_test.go`, `TestE2eUserTee5`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-3, Q-TEE-7), §16.4, §7.8.
+*In* `user_tee_place_test.go`, `TestE2eUserTee5`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-3, Q-TEE-7), §16.4, §7.8, §59.5, §59.6.
 
 <a id="tee-6"></a>
 
@@ -19689,7 +19789,8 @@ pack.
 *P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-114, CO-93, CO-59*
 
 With drafts on, the eval suite's drafting model writes up to two drafts of a rule from the rule-as-written arm's runs of
-a quarter of the tasks, never their tests or results; the arms measure each draft on the other tasks; a draft that helps
+a quarter of the tasks, with which of them passed, opened the skill or hit a limit, and never their tests; each command
+a draft relies on runs first; the arms measure each draft on the other tasks; a draft that helps
 goes into a pull request with its report, and nothing changes until the person taps.
 
 **Who:** dana's `acme/web`, whose history holds 36 merged pull requests with tests; an AGENTS.md rule, "run `npm test`
@@ -19698,8 +19799,8 @@ draft, which says where the fixtures live, raises success, and the other changes
 
 1. The preview shows the drafts' arms and what they add to the run's cost; the cost passes the run's budget, and Dana
    raises it once, kind 21.
-2. The drafting model reads the rule-as-written runs of 9 tasks, named in the report, and none of their tests or
-   results; it writes two drafts, one on how the agents work and one on what this repository needs.
+2. The drafting model reads the rule-as-written runs of 9 tasks, named in the report, the failed ones first, with
+   whether each passed and hit a limit, and none of their tests or the tests' output; it writes two drafts, one on how the agents work and one on what this repository needs.
 3. The arms run the other 27 tasks: the second draft helps against the rule as written, +9 points, its interval clear of
    the margin; the first is no detectable difference at a higher cost.
 4. A pull request on the template's own branch carries the helping draft's diff and its report, "Drafted from 9 tasks,
@@ -20394,6 +20495,8 @@ A new person goes through onboarding and the first suggestions without a price, 
 - The suggestions are, in order, Set up Burner and Try Bot on this device; the third, "Run your mail around the clock
   and use bigger models", appears only after step 2 or 3, and opens the tier sheet with Compute Mini chosen.
 
+**Not built yet (2026-12-23).** Burner and Bot for a person whose only device is a phone (START-1).
+
 *Uses* sdk: `Compute` (Upsell), `Models`; services: compute, api; outside: none.
 
 *In* `user_tier_15_test.go`, `TestE2eUserTier15`. *Builds on* DESIGN-COMPUTE §48.16 (D-TIER-5, D-TIER-21, Q-TIER-17).
@@ -20485,6 +20588,8 @@ same prices and names.
 - The comparison's "Mail and indexing enclave" row reads "Self-service cloud, or on credits" for Community and Pro,
   their storage "Local islands", and under the table the note says every plan can buy credits for enclaves and models,
   and local models and self-hosting work on every plan.
+- Once people can use the storage their plan includes, "What is compute?" begins "Compute pays for remote models,
+  enclaves, web search, and storage beyond what your plan includes."
 - The stack shows L11 to L1, the phone's three layers on top, the SDK at L2 and IP routing last, opening into the
   person's own network of five devices; selecting a layer widens its gaps and compresses the rest, the layers above it
   rising and moving back so none covers it; at the bottom the beam's rings rise around the network and the phone,
@@ -20504,28 +20609,31 @@ Q-TIER-18, Q-TIER-25 to Q-TIER-27).
 *P0 · M12a · stack (a test clock) · from CO-125, CO-126*
 
 A compute plan's and a Team's hosted storage is charged hourly on what they store, at 0.05 credits a GB-month;
-Community and Pro keep theirs on their devices; and a balance that runs out makes storage read-only, never deleted
-without notice.
+Community and Pro keep theirs on their devices; and a balance that runs out makes storage read-only. While a plan
+runs nothing is deleted.
 
 **Who:** dana on Compute Mini with 120 GB stored hosted; sam on Pro; acme on Team with 300 GB hosted; a test clock.
 
 1. An hour passes, then a day; Dana adds 50 GB.
 2. Sam's Pro network makes a repo and writes to it.
 3. Dana's balance runs out to suspension; on day 20 she tops up.
-4. acme's balance runs out to suspension and stays out for 31 days.
+4. acme's balance runs out to suspension and stays out for 31 days. Then its Team ends.
 
 **Holds**
 
 - Each hour's `storage` charge is the network's logical stored bytes, its search index's included, at 0.05 ÷ 730
   credits a GB; no budget is drawn; the spend view shows Storage on the network's own line.
-- Sam's repo lives on his devices' islands; evs holds nothing hosted for his network, and the plan sheet reads "local
-  islands".
-- At suspension Dana's storage is read-only: reads, exports and the migration wizard work, a push that adds bytes is
-  refused, an erasure isn't; her top-up makes it writable, and nothing was deleted.
-- acme's owners and billing admins are warned 14, 7 and 1 days before deletion, by mail and on devices, and nothing is
-  deleted before day 30; on day 30 acme's hosted storage is deleted, and its migration wizard was offered throughout.
+- Sam's repo lives on his devices' islands; evs holds nothing hosted for his network until he moves something there, and the
+  plan sheet reads "local islands, and 10 GB with us".
+- Pro's first 10 GB with us and a Team's first 10 GB for each paid seat take no charge and no reserve, and mail and files
+  keep arriving with a balance of zero. With three paid seats acme is charged for 270 GB of its 300 (UI-188; being built).
+- At suspension Dana's storage is read-only: reads and exports work, a push that adds bytes is refused, an erasure
+  isn't; her top-up makes it writable. No day was named, and nothing was deleted.
+- While its Team runs, nobody at acme is named a day and nothing is deleted. Once the Team has ended too, its Owners and
+  Billing admins get a mail at once and again 30, 14, 7 and 1 days ahead, a member doesn't, and every device shows the
+  day. Everything reads until then, 90 days after the Team's end; on the day the files are deleted.
 
-**Also:** A network moves its hosted storage to local islands with the wizard, and the charges stop.
+**Also:** A network brings its hosted storage home once its plan has ended, and the charges stop.
 
 *Uses* sdk: `Compute` (Spend, Charges); CLI: `ur compute spend`; services: compute, api, evs, taskworker; outside: a
 test clock.
@@ -20612,7 +20720,7 @@ clock.
 
 1. Dana's laptop pushes a 200 MiB repo, its connection drops once and the push is retried; her phone then fetches the
    repo.
-2. Dana moves a repo from her hosted store to a local island with the migration wizard.
+2. Dana's plan ends, and she brings her storage home to her laptop.
 3. Sam's phone syncs from his store indexer over `evs/store`.
 4. A member of acme downloads a file from acme's hosted store.
 
@@ -20622,7 +20730,7 @@ clock.
   and bodies, by §20.6's usage batches; the retried push counts both times it crossed.
 - The bodies counted are the sealed objects as they crossed, never a plaintext size, and evs learns no size it doesn't
   store.
-- The migration's copy counts once, as evs transfer, and the next hour's `storage` charge falls by the bytes moved.
+- The move's copy counts once, as evs transfer, and the next hour's `storage` charge falls by the bytes moved.
 - Sam's sync counts as network transfer between his devices, §20.6's first row, never as evs transfer.
 - acme's download debits acme's shared transfer balance.
 
@@ -20735,21 +20843,24 @@ Q-TIER-35); DESIGN owner decisions 183, 184.
 
 *P0 · M12a · stack (a test clock) · from CO-138, CO-125*
 
-A network that deletes data and stops paying keeps its retention paid from the reserve, through Q-TIER-22's 30 days,
-at no cost to URnetwork.
+A network that deletes data and stops paying keeps its retention paid from the reserve for the 30 days it was set aside
+for. Its files stay for the 90 days after its plan's end all the same, at URnetwork's cost (owner decision 1504).
 
 **Who:** acme on Compute Mini, 200 GB held, its reserve 9.86 credits; a test clock.
 
 1. acme deletes a 50 GB repo, then spends its balance to nothing and buys nothing more.
-2. The network reaches §9.9's suspension; 30 days pass.
+2. The network reaches §9.9's suspension, and its plan ends with a payment that failed; 90 days pass.
 
 **Holds**
 
 - The deleted repo's bytes stay held 7 days and are charged from the reserve until its keys are shredded and its
   objects go.
-- At suspension the store goes read-only, the wizard offered, warnings at 14, 7 and 1 days, and every hour's `storage`
-  charge until deletion draws the reserve, never a negative balance.
-- At deletion the reserve has paid every hour since suspension; what is left returns to the balance.
+- At suspension the store goes read-only, and every hour's `storage` charge draws the reserve, never a negative balance,
+  until its 30 days are used up. No hour after them is charged, and none is owed later.
+- The files stay for 90 days from when neither the plan nor credit paid. acme is told the day at once and again 30, 14,
+  7 and 1 days ahead, and on the day they are deleted.
+- An hour that no run reached isn't charged afterwards, so what the reserve still holds at the deletion returns to the
+  balance once acme pays again.
 - Nothing URnetwork absorbed is recorded for storage.
 
 *Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs; outside: a test clock.
@@ -20796,7 +20907,7 @@ clock.
 
 1. Dana uploads 30 GB, raising the reserve by 1.48 credits, within her balance; before the hour's recompute her
    agents' model calls bring `available` to 0.40; the recompute runs.
-2. She uploads again, reads a file, downloads a repo, deletes a path and runs the migration wizard.
+2. She uploads again, reads a file, downloads a repo and deletes a path.
 3. She turns pay as you go on; the next hour runs.
 
 **Holds**
@@ -20804,8 +20915,11 @@ clock.
 - Step 1's upload showed its estimate once and went through; at the recompute the reserve kept what it had and the
   network joined evs's over-limit list for `storage`.
 - Step 2's upload is refused by `ur` before it starts, and by evs with `insufficient_quota` when sent another way,
-  opening the upsell sheet; the read, the download, the delete and the wizard work, and nothing is deleted.
+  opening the upsell sheet; the read, the download and the delete work, and nothing else is deleted.
 - With pay as you go on, a $5 block funds the reserve, and the network leaves the list at that hour.
+
+**Also:** Her plan ends with the reserve unfunded. She brings the storage home all the same, and the network leaves the
+list.
 
 *Uses* sdk: `Compute` (Balance, Upsell); CLI: `ur compute`; services: compute, api, evs; outside: FakeStores, a test
 clock.
@@ -20853,10 +20967,10 @@ and a write that would raise the reserve by more than 1 credit shows its estimat
 
 **Holds**
 
-- T7 reads "Reserved for storage retention: 5.92 credits" beside "Reserved for mail-indexer until Jan 14 · $4.32".
-- ST3 reads "120 GB stored · 5.92 credits set aside for retention" and its why.
-- The 40 GB copy shows "This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store"
-  once before it starts; the 10 GB copy, 0.49 credits, shows none.
+- T7 reads "Reserved for storage retention: $5.92" beside "Reserved for mail-indexer until Jan 14 · $4.32".
+- ST3 reads "120 GB stored · $5.92 set aside for retention" and its why.
+- The 40 GB copy shows "This adds about 40 GB: $1.97 set aside for retention, and $2.00 a month to store"
+  once before it starts; the 10 GB copy, $0.49, shows none.
 
 *Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs.
 
@@ -21954,7 +22068,7 @@ model that caches by itself.
 
 1. Remove the first network’s wrap and reopen the phone. Show recovery first, explain the loss and require confirmation. A healthy, locked, revoked or harness-originated attempt changes no file.
 2. Stop once after moving the old files and once before the new enrollment commits. Reopen each time. The old data stays sealed, the other network still opens and a pending candidate can neither disclose nor set an anchor.
-3. Enroll a new device in the first network. Only then do its old sealed files disappear. The old ID is still listed on the second phone, which can revoke it.
+3. Enroll a new device in the first network. Only then do its old sealed files disappear. (With owner decision 1175, built and not joined yet, they stay until the network's log shows the new device admitted; this step changes with it.) The old ID is still listed on the second phone, which can revoke it.
 
 <a id="dec-2"></a>
 
@@ -22049,8 +22163,8 @@ model that caches by itself.
 **Who** — A sponsor, two fake Cathedral rooms and a mail indexer.
 
 1. Inspect the provider choice, badge and trust text. They describe command access and claim no per-room attestation. Check the indexer’s password-reset mail warning.
-2. Offer the same plan to both rooms. Neither gets a login before consent. Show the login warning and turn on one room.
-3. Only the chosen room gets a sealed copy. The other room and the indexer get none. Selecting a room solely as an exit sends it no login copy.
+2. Look for a way to give a room a plan login. No command and no choice gives one (DESIGN.md owner decision 1594).
+3. Choose a room as an exit. It carries the calls and holds nothing.
 
 <a id="dec-10"></a>
 
@@ -22060,9 +22174,9 @@ model that caches by itself.
 
 **Who** — Fake issuers, a phone, the ur.io key origin and a controlled policy clock.
 
-1. Show the Grok Build notice and verify the identifying referrer. The browser accepts Grok sign-in, refuses a ChatGPT redirect and uses a sealed ChatGPT copy synced from the phone while that phone is off.
+1. Show xAI's notice and verify the identifying referrer. ur.io refuses each ChatGPT sign-in and has none of the phone's login; its own Grok login goes on while the phone is off.
 2. Use an enabled plan under a current policy without a ticket. Disable it or pass the policy deadline. Both stop the call before the provider. Carry a limited-use mark and check service_model and the local-model offer.
-3. Repeat on an isolated Community island with no shared copy. ChatGPT stays unavailable. Use no company services or real accounts for this test.
+3. Repeat on an isolated Community island. Each device signs in for itself there too. Use no company services or real accounts for this test.
 
 <a id="dec-11"></a>
 
@@ -22084,7 +22198,7 @@ model that caches by itself.
 
 **Who** — Two desktops, a phone, two scripted providers and a vault reader.
 
-1. Enable a plan for one program on one desktop after reading the encrypted-record warning. The second desktop remains off. The phone can see the reported switch but cannot change it.
+1. Enable a plan for one program on one desktop after reading the encrypted-record warning. The second desktop and the phone show no switch of the first one's.
 2. Make a call through that gateway. Verify the full encrypted record and replay opaque reasoning only to its originating provider.
 3. Switch models to the other provider and inspect the request and display. Neither contains the hidden item. The sealed record still contains it.
 
@@ -22120,9 +22234,9 @@ model that caches by itself.
 
 **Who** — A Team member on two devices, an admin and a fake plan issuer.
 
-1. Remove the member through the admin. Both devices lose access to the shared copy, and the issuer sees no revocation.
-2. Repeat under fresh memberships with the person choosing Leave, Disconnect and Replace separately. Each ends the old login at the issuer.
-3. Check both devices after sync. No remaining device uses the old shared copy to renew after an explicit end.
+1. Remove the member through the admin. Their devices use the logins no more, and the issuer sees no revocation.
+2. Repeat under fresh memberships with the person choosing Leave and Disconnect separately. Each ends, at the issuer, the login of the device where the person does it; another account takes the place of one device's login.
+3. The person's other device goes on with its own login.
 
 <a id="dec-16"></a>
 
@@ -22783,18 +22897,22 @@ model that caches by itself.
 1. Change a member’s sign-in details and reset their password. Check the notice addresses and the affected sessions across networks. The synthetic owner and unrelated people are unaffected.
 2. Remove the first Owner through each supported removal path on a fresh fixture. Create exactly one empty personal network inside the transaction only if no other network remains. Roll back once. Check sign-in after successful removal without access to the old Team.
 3. Delete an ordinary member’s own account and keep the Team. Refuse account deletion for the last Owner with a remedy. A non-Owner cannot delete the Team. The Owner can.
+4. Delete the account of someone alone whose storage URnetwork holds (D-UI-141; not joined yet). Before the last tap the page says that the mail, saved logins, sessions and files are lost for good. Nothing hosted is erased before the account is deleted; 20 minutes after, its deletion starts, and no app offers to bring anything back. With storage on their own devices the page says what goes and what stays there. The page offers no export. This device erases that network's data and keys only after the server's answer, and keeps its other networks. A second device erases nothing until the person chooses “Erase from this device”.
 
 <a id="notice-8"></a>
 
 ##### NOTICE-8. The Android shell and forwarding have separate controls
 
-*P0 · second pass, on M6 · stack (scripted Android navigation and fake SDK) · from QD-1707, QD-1720*
+*P0 · second pass, on M6 · stack (scripted navigation on each platform and fake SDK) · from QD-1707, QD-1720, UI-86, UI-87, UI-89*
 
 **Who** — A person opening the app before setup, after setup and while forwarding is enabled.
 
 1. Start closed. Verify the four tabs and Feedback, no app Sidecar and no setup key or file. Only the debug fixture offers the manual switch.
 2. Change the SDK availability answer. Inspect the five titled tabs, the Account destinations and honest unavailable states. No screen switch enables forwarding.
 3. After the device prerequisites are present, close the app gate on a configured device. Keep its forwarding state subject to the SDK’s independent switch.
+4. Run steps 1 and 2 on Windows, Linux, Apple and ur.io/app, each with the tabs it has today. Once open, restart with the server out of reach: the five tabs stay, each section says that it is offline, and what is saved on the device opens. A no hides them at once, and signing out forgets the yes (UI-86).
+5. Open Account in every app. Phones and desktops list the same 11 rows, with Network, Earnings, Settings and Developer below the account’s own (UI-87).
+6. Resize the desktop window around 680 beside the tabs. List and page stand side by side from there, the page at least 400 wide, and one shows at a time below it. Rows are 48 high there and 56 on a phone, and both grow with the text size (UI-89).
 
 <a id="notice-9"></a>
 
@@ -22841,6 +22959,10 @@ model that caches by itself.
 1. Exercise memory-only drafts, approval, a failed send and per-domain outcomes. Show the home row only while needed. With the later capabilities use Drafts and the matching Sent copy.
 2. Before support for sending on approval, display the need to press Send again. Keep the message unchanged. Verify there is no timed retry.
 3. With the new behavior, display the consequence before approval. A yes sends once and updates the view. Repeating the notification cannot send twice. Test denial and changes to sender, recipient or words separately. No old answer sends a changed message.
+4. On one computer alone, in the desktop app and with `ur` (UI-126; not built yet), an agent there asks. The person approves with the computer's unlock, whose prompt names the request, the agent and a short code. The agent's next request asks again. Without the unlock nothing is approved, and in a team whose admin turned this off the request waits for another device.
+5. A request too long for the screen ends in "More below", and Approve does nothing until its end was on screen (D-UI-130; not built yet). A short one can be approved at once. The same holds for Yes, Allow, "Send anyway" and "Use the recommended answer"; Deny, No and "Don't send" work from the start.
+6. With the device in another language than English, the title, the lines, the warnings, the reasons and what approving does are in that language, and the command or address is as the agent wrote it (D-UI-136; not built yet). "Full text" opens the English text and says nothing that the page didn't. A request that can't be approved here says why where Approve would stand. A note this app doesn't know shows its English text.
+7. The Linux app runs where our service isn't installed (UI-133; not built yet). A banner says so, and pressing it opens the install wizard. An act that needs the service brings the same words up as a dialog. Nothing asks for a password before the person presses Install, and nothing that an agent does brings up a password prompt. Once the service is installed, the banner is gone and the act works.
 
 <a id="notice-13"></a>
 
@@ -22864,9 +22986,1245 @@ model that caches by itself.
 1. Pause a no-change sync during a read. Resume it. Check scan results and the next page. Repeat with an erasure or a lost read in scope and check the cursor ends.
 2. Delay the built index, Team directory and remote result checks together. Finish within the shared budget and check coverage. Exceed it and report the gap without spending a fresh budget per source.
 
+#### JJ. jj beside git, and one packed store per repo (third pass)
+
+<a id="jj-1"></a>
+
+##### JJ-1. Five agents, one history
+
+*P0 · third pass, on M13a · package tests · from CO-181, R-JJ-1, D-JJ-1*
+
+**It holds when** — Five worktrees made by `ur git clone` of one repo borrow one store. The store and the five worktrees' own files take at most 1.2 times stock git's one pack of the history, and each worktree adds under a twentieth of it. Stock git's `fsck` passes in the store and in every worktree. The history is 10,000 commits, and 1,000 in Go's short mode. The full size has passed on Linux, without the race detector.
+
+*In* git_store_world_test.go: `TestStoreHoldsManyWorktreesOnce`.
+
+<a id="jj-2"></a>
+
+##### JJ-2. A shared store hides no taint
+
+*P0 · third pass, on M13a · package tests · from CO-181, R-JJ-3, D-JJ-2, I-9*
+
+**It holds when** — One run fetches an outsider's push and is tainted. A second run fetches the same push, already in the store, and is tainted before its first byte. A third names one of its objects by id and is tainted before the answer. A fetch taints before the worktree's refs move.
+
+*In* git_store_taint_test.go: `TestStoreHeldPushTaintsEachFetch`, `TestStoreObjectNamedByOidTaintsFirst`; git_fetch_barrier_test.go: `TestFetchTaintBarrierPrecedesWorktree`.
+
+<a id="jj-3"></a>
+
+##### JJ-3. A prune never breaks a borrower
+
+*P0 · third pass, on M13a · package tests · from CO-181, R-JJ-1*
+
+**It holds when** — A branch a worktree stands on is forced over on another device, and the store is pruned with the clock past every age. The worktree still reads every object, whether or not it fetched the new tip, and once no worktree reaches them they go. One root the prune can't read ends it with nothing taken. A mount's own upkeep keeps what a borrowing worktree reaches, and an upkeep stopped at any step loses nothing.
+
+*In* git_store_world_test.go: `TestStoreKeepsForcedOverHistory`, `TestMountUpkeepKeepsItsBorrowers`; git_store_test.go: `TestStorePruneKeepsWhatItCannotProveUnreached`, `TestStoreUpkeepStopsAnywhere`; git_store_barrier_test.go: `TestStoreHistoryStandsAtEveryStep`.
+
+<a id="jj-4"></a>
+
+##### JJ-4. An executed drop leaves the git store alone
+
+*P0 · third pass, on M13a · package tests · from CO-181, D-JJ-1; DESIGN.md owner decision 1373*
+
+**It holds when** — A drop is executed on a device whose store and worktrees hold live history with the same bytes. Every object is still there and every worktree still reads it: a drop is made on a file-mode ref, and the store holds none (DESIGN-COMPUTE §52.2).
+
+*In* git_store_test.go: `TestExecutedDropLeavesGitAlone`.
+
+<a id="jj-5"></a>
+
+##### JJ-5. Stock jj's round trip
+
+*P0 · third pass, on M13a · T2 (real jj, each supported release the host holds) · from CO-180, R-JJ-2, D-JJ-3*
+
+**It holds when** — Real jj clones, commits, pushes, amends, pushes again and fetches through a device's local tier. The second device's `git log` shows each commit and its change id. `ur mount add --jj` makes such a clone.
+
+*In* sidecartest/evs_jj_test.go: `TestEvsJjRoundTrip`, `TestEvsJjClone`.
+
+<a id="jj-6"></a>
+
+##### JJ-6. The committer rule, in jj
+
+*P1 · third pass, on M13a · T2 (real jj) · from CO-180, D-JJ-3; owner decision 81*
+
+**It holds when** — A push before `ur jj setup` is refused with jj's two commands, and the same change lands after it, its author unchanged. Setup refuses a git older than 2.42 and a repo that requires git-lfs objects.
+
+*In* sidecartest/evs_jj_test.go: `TestEvsJjPushBeforeAndAfterSetup`, `TestEvsJjSetupRefusesAnOldGit`, `TestEvsJjSetupRefusesGitLfs`; cli/cmd_jj_test.go: `TestUrJjSetup`.
+
+<a id="jj-7"></a>
+
+##### JJ-7. Shared refs stay protected
+
+*P1 · third pass, on M13a · T2 (real jj) · from CO-180; DESIGN §11.8*
+
+**It holds when** — A change on `main` that a non-admin amended and pushed again is refused, and lands on their own ref.
+
+*In* sidecartest/evs_jj_test.go: `TestEvsJjAmendedPushToMain`.
+
+<a id="jj-8"></a>
+
+##### JJ-8. No jj work is missed
+
+*P0 · third pass, on M13a · T2 (real jj) and package tests · from CO-72, R-JJ-4, D-JJ-5*
+
+**It holds when** — An unnamed change is listed as open work in a workspace with git beside it and in one without, and so are files jj has not recorded. A jj state the scan can't read says so, and is never passed over. The scan writes nothing.
+
+*In* sidecartest/evs_jj_scan_test.go: `TestEvsJjOpenWork`; thread_jj_test.go: `TestThreadScanJjListsEveryChangeNoRemoteHolds`, `TestThreadScanJjListsFilesNotRecorded`, `TestThreadScanJjUnknownFormatIsSaid`.
+
+<a id="jj-9"></a>
+
+##### JJ-9. git keeps a jj user's change
+
+*P1 · third pass, on M13a · package tests · from R-JJ-5, D-JJ-6*
+
+**It holds when** — `ur git commit --amend` on a commit jj wrote keeps its change id and its other extra headers, as stock git's amend does, and drops its signature.
+
+*In* git_commit_test.go: `TestAmendKeepsExtraHeaders`.
+
+<a id="jj-10"></a>
+
+##### JJ-10. Packs without a system git
+
+*P1 · third pass, on M13a · package tests · from CO-181, D-JJ-1*
+
+**It holds when** — What our own writer packs passes stock git's `index-pack --strict` and `fsck`, and is at most 1.5 times git's own packing. A damaged pack is refused. A pack built by four workers passes the same checks, and the search for deltas stays within its budget of memory. The packs a large clone leaves are one after the next upkeep, and a hundred small fetches are not written again and again. A fetch that meets a full disk or is cancelled leaves nothing half written. A killed one's files go at the next command that writes, the next upkeep or the client's start.
+
+*In* git_pack_test.go: `TestPackWrittenPassesStockGit`, `TestPackReadMatchesStockGit`, `TestPackDamageIsRefused`; git_store_spool_test.go: `TestStorePacksInParts`, `TestStorePackingHoldsItsBudget`, `TestStoreJoinsAFetchOfManyPacks`, `TestStoreSmallFetchesAreNotWrittenAgainAndAgain`, `TestStoreSpoolGoesWithItsCommand`, `TestStoreSpoolOfAKilledProcess`; git_store_world_test.go: `TestMountJoinsLargePacks`.
+
+<a id="jj-11"></a>
+
+##### JJ-11. Every `ur git` path shares
+
+*P0 · third pass, on M13a · package tests · from CO-181, R-JJ-6*
+
+**It holds when** — A clone, a sparse clone, a child agent's worktree and the agents of one container each borrow a store and keep no second copy of the pushed history. A linked worktree shares its repository's store and its untrusted mark.
+
+*In* git_store_world_test.go: `TestStoreHoldsManyWorktreesOnce`; harness_child_branch_test.go: `TestHarnessWriterBranchBorrowsStore`; git_container_store_test.go: `TestContainerStoreHoldsHistoryOnce`; git_worktree_command_test.go: `TestWorktreeSharesMarkAndStore`.
+
+<a id="jj-12"></a>
+
+##### JJ-12. An old worktree gets the savings
+
+*P1 · third pass, on M13a · package tests · from CO-181, R-JJ-6*
+
+**It holds when** — A worktree cloned before the store, with a commit no push carried, reads as before through its next commit. What was pushed is then in the store alone, and what was not is the worktree's own.
+
+*In* git_store_world_test.go: `TestStoreTakesAnOlderWorktree`.
+
+<a id="jj-13"></a>
+
+##### JJ-13. A trimmed mirror loses nothing
+
+*P0 · with the part it tests · package tests · from CO-213, D-JJ-7; §52.7*
+
+**It holds when** — A device that holds a repo alone trims nothing. Once another holder confirms it has the history, the mirror drops what the plain store has, and the disk use falls by that much. With the plain store then deleted, the device reads every object again from the other holder, and every signature still checks.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+<a id="jj-14"></a>
+
+##### JJ-14. `ur jj` and stock jj agree
+
+*P1 · with the part it tests · T2 (real jj) · from CO-213, D-JJ-4; §52.4*
+
+**It holds when** — On one repo, each command in 52.4's table leaves the same commits and change ids as the pinned stock jj, and each reads the other's work. A file the detector flags is left out and named, and undo clears no taint.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+#### MANY. The bundled tools under many agents (third pass)
+
+<a id="many-1"></a>
+
+##### MANY-1. Writers share a sync
+
+*P0 · third pass, on M11 · package tests · from CO-182, R-MANY-1, D-MANY-1*
+
+**It holds when** — 199 writers append to a network's log while a sync runs, and one more sync covers them all. After a power cut each one's file is there. Appends go on during a checkpoint's sync and are as durable as the rest. It holds for the log alone: 200 agents that record tool calls at once join it when the record uses the log (DESIGN-COMPUTE §53.12).
+
+*In* state_network_log_test.go: `TestNetworkLogWritersShareASync`, `TestNetworkLogConcurrentWritersSurviveACut`, `TestNetworkLogCheckpointLetsAppendsGoOn`.
+
+<a id="many-2"></a>
+
+##### MANY-2. A power cut at every step of the log
+
+*P0 · third pass, on M11 · package tests · from CO-182, R-MANY-6, D-MANY-1*
+
+**It holds when** — The power is cut at every step of an append, a sync, a checkpoint and a replay, for the log, for the EVS pins and read records, and for the budget ledger. After the restart everything a caller was told is durable is there. Damage before the log's end is an error, never its end. The record's chains and the session journal join it when they use the log.
+
+*In* state_network_log_test.go: `TestNetworkLogSurvivesACutAtEveryStep`, `TestNetworkLogSurvivesACutDuringItsReplay`, `TestNetworkLogDamageIsNeverTheEndOfTheLog`; state_network_log_os_test.go: `TestNetworkLogOnDiskSurvivesAKillAtEveryStep`; evs_pin_log_test.go: `TestEvsPinLogSurvivesACutAtEveryStep`; budget_ledger_log_test.go: `TestBudgetLedgerSurvivesACutAtEveryStep`.
+
+<a id="many-3"></a>
+
+##### MANY-3. One slow disk write
+
+*P0 · third pass, on M11 · package tests · from CO-182, R-MANY-1, D-MANY-6*
+
+**It holds when** — One run's recorder is held at its write, once at each kind of entry it writes. Another run streams its text and ends meanwhile, and the held run sends no call before what the call follows is recorded. A full queue makes its own run wait and drops nothing, and a close records what is queued first.
+
+*In* harness_record_queue_test.go: `TestHarnessSlowRecordHoldsOnlyItsRun`, `TestHarnessFullRecordQueueWaits`, `TestHarnessCloseRecordsItsQueue`.
+
+<a id="many-4"></a>
+
+##### MANY-4. One read, each run's trust its own
+
+*P0 · third pass, on M11 · package tests · from CO-182, R-MANY-3, D-MANY-2*
+
+**It holds when** — A run the receipt gate allows and one it refuses ask for one file at once. One download happens. The first is tainted as it would be alone, and the second learns nothing.
+
+*In* evs_read_join_harness_test.go: `TestHarnessEvsReadsShareADownloadAndNoTrust`; evs_read_join_test.go: `TestEvsARefusedCallerLearnsNothingFromASharedRead`; evs_read_join_erased_test.go: `TestEvsAnErasedVersionIsNeverShared`.
+
+<a id="many-5"></a>
+
+##### MANY-5. Your own push is seen
+
+*P0 · third pass, on M11 · package tests · from CO-182, D-MANY-2; §32.4*
+
+**It holds when** — A read answered before this device's push is still on its way when the device reads again. The second read returns the push. So does one begun after a notice of another device's push, while the readers one notice wakes make one request. A read that asks for fresh joins nothing.
+
+*In* evs_read_join_test.go: `TestEvsAReadAfterAnOwnPushNeverJoinsAnEarlierOne`, `TestEvsAReadAfterANoticeNeverJoinsAnEarlierOne`, `TestEvsReadersWokenByOneNoticeMakeOneRequest`, `TestEvsAFreshReadJoinsNothing`; evs_component_notice_test.go: `TestEvsComponentTakesANoticeBeforeItsQueueDoes`.
+
+<a id="many-6"></a>
+
+##### MANY-6. Ten reads, one download
+
+*P1 · third pass, on M11 · package tests · from CO-182, R-MANY-2*
+
+**It holds when** — Ten reads of one file at once make one request for its path and head and one for its content, which is opened once. No caller is worse off for sharing: beside a request that gets no answer it asks for itself after 2 s, a caller that gives up ends no other's read, and a write's plan keeps its own tries.
+
+*In* evs_read_join_test.go: `TestEvsTenReadsAtOnceMakeOneDownload`, `TestEvsNoReadIsHeldToAnothersSilentRequest`, `TestEvsACallerThatGivesUpEndsNoOthersRead`, `TestEvsAWritesPlanOutlastsTheReadItJoined`; cli/daemon_evs_reads_beside_test.go: `TestDaemonReadIsServedBesideOneThatGetsNoAnswer`, `TestDaemonWriteRidesOutAnOutageBesideAnotherRead`.
+
+<a id="many-7"></a>
+
+##### MANY-7. A burst past the limit waits
+
+*P1 · third pass, on M13a · package tests · from CO-182, R-MANY-4, D-MANY-3*
+
+**It holds when** — Thirty fetches at once all succeed, none waiting past half its time. With the limit held shut, those past it are refused, each with a time of its own to try again, and the run's count stays where it was.
+
+*In* fetch_tool_limits_test.go: `TestWebFetchesPastTheRateAllSucceed`, `TestWebFetchRefusedAtTheRateCountsNothing`, `TestWebFetchRefusedAWindowCountsNothing`; device_limit_test.go: `TestDeviceLimitTurns`.
+
+<a id="many-8"></a>
+
+##### MANY-8. One token refresh
+
+*P0 · third pass, on M13b · package tests · from CO-182, D-MANY-2; §25.7*
+
+**It holds when** — Ten calls are refused with one token. One refresh is made, and the connection stays connected. A 401 that comes after a newer token is held uses that one.
+
+*In* oauth_client_test.go: `TestRefreshOnceForManyRefused`, `TestRefresh401AfterNewerToken`.
+
+<a id="many-9"></a>
+
+##### MANY-9. Writes don't count the workspace
+
+*P1 · third pass, on M11 · package tests · from CO-182, R-MANY-5, D-MANY-4*
+
+**It holds when** — With 2,000 files present, 100 edits and the git commands between them read no tree: bytes laid behind the running total stay unseen. The cap still refuses the edit that passes it, once a fresh count has found them.
+
+*In* harness_workspace_usage_test.go: `TestWorkspaceEditsWalkNothing`, `TestWorkspaceReadsTheTreeAgain`.
+
+<a id="many-10"></a>
+
+##### MANY-10. `status` on a long history
+
+*P1 · third pass, on M13a · package tests · from CO-182, R-MANY-5, D-MANY-5*
+
+**It holds when** — On 10,000 commits, with either side one or a few commits ahead, `status` and `merge` open fewer than 50 objects, and each walk's answer equals the whole graph's. The commit-graph stock git reads is the one it would write, and walks and merge bases agree with stock git's when it lacks recent commits, is whole or is absent.
+
+*In* git_history_walk_test.go: `TestCommandsReadTheCommitsApart`, `TestHistoryWalksStopNearTheFork`, `TestHistoryWalksMatchTheWholeGraph`; git_commit_graph_test.go: `TestCommitGraphMatchesStockGit`, `TestCommitGraphBehindWalksAlike`.
+
+<a id="many-11"></a>
+
+##### MANY-11. An unchanged checkout reads no files
+
+*P1 · third pass, on M13a · package tests · from CO-182, R-MANY-5, D-MANY-5*
+
+**It holds when** — Between two branches that differ in one file, each command that checks a tree out opens at most that file and those changed since the index was written. A change made in the index's own tick is still found.
+
+*In* git_checkout_time_test.go: `TestCheckoutHashesChangedFilesAlone`, `TestCheckoutFindsARacyChange`.
+
+<a id="many-12"></a>
+
+##### MANY-12. Closed runs are freed
+
+*P1 · third pass, on M11 · package tests · from CO-182, R-MANY-1, D-MANY-6*
+
+**It holds when** — After 200 runs open and close one after another, the journal and the recorder hold none of them, and the record holds each one's entries. A run that continues a closed one still sends the whole path.
+
+*In* harness_run_forget_test.go: `TestHarnessClosedRunsAreFreed`, `TestHarnessContinuationOutlivesTheRunsItContinues`.
+
+<a id="many-13"></a>
+
+##### MANY-13. 200 agents at work for 10 minutes
+
+*P1 · third pass, on M13a · a package test, run alone on a machine of its own · from CO-182, CO-183, R-MANY-1, R-MANY-4*
+
+**It holds when** — 200 agents of one Harness work for 10 minutes on one desktop, their record this device's on a real disk. A scripted model answers each in text and then calls a tool: writes, reads and edits in the agent's own workspace, and one page fetched for every 20 calls. No call fails, and no limit of the device refuses one. From an answer's end to the next call takes under 100 ms at the 95th percentile, the tool's own work included. Every piece of text reaches a view within 1 s. Each agent has a run of its own, so it shows nothing of 200 agents in one run, and a provider's limits, the network and evs take no part.
+
+*In* harness_many_test.go: `TestHarnessManyAgentsAtWork`, skipped unless `UR_TEST_MANY_AGENTS` says how long, `10m` for this case.
+
+<a id="many-14"></a>
+
+##### MANY-14. A tainted run's limits don't grow
+
+*P0 · third pass, on M13b · package tests · from CO-183, D-MANY-7; §53.7*
+
+**It holds when** — A tainted run counted at 200 agents at work is refused its 51st service read, as a run with one agent is, while an untainted run's allowances grow past 8 agents. The test sets the count; it starts no 200 agents.
+
+*In* harness_run_allowance_test.go: `TestRunAllowanceTaintedReadsNeverGrow`, `TestRunAllowanceGrowsPastEightAgents`.
+
+#### LONG. Long sessions: live text in full, older text from the session (third pass)
+
+<a id="long-1"></a>
+
+##### LONG-1. A slow view loses no text
+
+*P0 · third pass, on M11 · package tests · from CO-187; §7.6*
+
+**It holds when** — A view that stands still while an answer is written finds the whole text, in order, as a few events. Past its bound it is told it fell behind, and goes on from where it stopped.
+
+*In* harness_event_queue_test.go: `TestHarnessSlowSubscriberLosesNoText`, `TestHarnessSubscriberToldWhenItFellBehind`, `TestHarnessViewLogReadsOnFromAnyPlace`.
+
+<a id="long-2"></a>
+
+##### LONG-2. Text costs its own size
+
+*P1 · third pass, on M11 · package tests · from CO-187; §7.6*
+
+**It holds when** — Adding a piece of text to an answer costs that piece, whatever stands before it, and a page of a session costs the page, whatever the run's length.
+
+*In* harness_event_queue_test.go: `TestHarnessViewLogDeltaCostIsTheDeltas`, `TestHarnessBatcherJoinsAtEachDeltasCost`; session_page_test.go: `TestSessionPageCostIsThePages`.
+
+<a id="long-3"></a>
+
+##### LONG-3. Older text comes a page at a time
+
+*P0 · third pass, on M11 · package tests · from CO-187; §24.5, §24.6*
+
+**It holds when** — A device pages back through its own run with no request, fetches another device's run a page alone, and checks each node as a whole read does. A large part is read by range. Only the person's own app may ask.
+
+*In* session_page_test.go: `TestSessionPageOwnRunFromThisDevice`, `TestSessionPageFetchesAPageAlone`, `TestSessionPageChecksWhatOpenChecks`, `TestSessionPartReadsByRange`; session_page_daemon_test.go: `TestSessionPageDaemonMethodsAnswerThePersonsAppAlone`.
+
+<a id="long-4"></a>
+
+##### LONG-4. Erased text leaves every copy
+
+*P0 · third pass, on M11 · package tests · from CO-187; §24.5, §37.9*
+
+**It holds when** — An erased entry keeps its place in the page with no text, and the device's own copy of it goes. The copy stays within its bound, the runs used longest ago going first.
+
+*In* session_page_test.go: `TestSessionPageErasedTextLeavesEveryCopy`, `TestSessionCopyKeepsWithinItsBound`.
+
+#### SKO. Whether models open the skills we ship (before launch)
+
+<a id="sko-1"></a>
+
+##### SKO-1. An opening is text that arrived
+
+*P0 · before launch, on M13a · package tests · from CO-184, R-SKO-1, D-SKO-1; §54.2*
+
+**It holds when** — On records that each recorded release of Claude Code, Codex and sidecar's Harness wrote itself, a read that gave the model the skill's text counts. A failed read, a part of the text, a list with its path, another skill's text and one a person pasted don't. A run that broke, or whose record is missing or cut, is "not known" and never "not opened". The messages of sidecar's MCP server show an opening, and never that there was none. No skill of the release is taken for another. A run in which most of our tools' answers were errors is "not known" too.
+
+*In* skill_opening_test.go: `TestSko1RecordedOpenings`, `TestSko1CutRecords`, `TestSko1McpMessages`, `TestSko1Traps`, `TestSkillTextsAreToldApart`. *In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestToolErrorsMakeARunNotKnown`.
+
+<a id="sko-2"></a>
+
+##### SKO-2. An unopened skill isn't blamed
+
+*P0 · with the part it tests · package tests · from CO-184, CO-211, R-SKO-2, D-SKO-3; §54.3*
+
+**It holds when** — A scripted skill that would help is opened in 5 of 36 runs. The verdict is *rarely opened*, with no removal proposed. Opened in all 36, the same skill *helps*.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+<a id="sko-3"></a>
+
+##### SKO-3. Placed, not pasted
+
+*P0 · with the part it tests · package tests · from CO-184, CO-211, R-SKO-1, D-SKO-2; §54.3*
+
+**It holds when** — In the skill's arm its text is in the harness's skill folder and absent from the first request. In the no-skill arm it is nowhere the agent can reach.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+<a id="sko-4"></a>
+
+##### SKO-4. A description decides whether its skill is opened
+
+*P1 · before launch, on M13a · package tests · from CO-184, CO-186, R-SKO-3; §54.4*
+
+**It holds when** — On a scripted model that opens a skill for a goal and ignores a list of features, a description that lists features misses the check's goal, and its rewrite in goals meets it. One that claims too much misses it by its near misses. A skill with no known run is "not known". Every made-up answer fits the form the release announces for its tool, and the check starts neither with one that doesn't nor where an opening goes unseen. It ends after three runs whose tools mostly failed. A description with angle brackets is found in the prompt. The stand-in for `ur` allows our own tools alone, and its commands print the same answers.
+
+*In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestSko4DescriptionDecides`, `TestToolAnswersFitTheirForms`, `TestCheckRefusesUnfitAnswers`, `TestCheckRefusesUnseenOpenings`, `TestCheckStopsWhenToolsFail`, `TestMeterReadsTheListing`, `TestStandInAllowsOurToolsAlone`, `TestStandInCommandsAnswer`.
+
+<a id="sko-5"></a>
+
+##### SKO-5. The judging half stays unseen
+
+*P1 · before launch, on M13a · package tests · from CO-186, R-SKO-3; §54.4; owner decision 1137*
+
+**It holds when** — A mark in each request shows where its words go. What whoever rewrites a description is given holds the rewriting half and nothing of the judging half. Nor does the judging report, or anything the check prints, also when a judging file is broken.
+
+*In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestSko5WriterSeesOneHalf`.
+
+<a id="sko-6"></a>
+
+##### SKO-6. Drafts see failures, never tests
+
+*P0 · with the part it tests · package tests · from CO-184, CO-211, R-SKO-4, D-SKO-5; §54.5*
+
+**It holds when** — The drafting model's input marks each practice run passed or failed and opened or not. Canaries in the tests' names, text and output, and in every measuring task, never appear.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+<a id="sko-7"></a>
+
+##### SKO-7. A draft with a broken command is never measured
+
+*P1 · with the part it tests · package tests · from CO-184, CO-211, R-SKO-5, D-SKO-6; §54.5*
+
+**It holds when** — A draft naming a command that exits non-zero goes back once, then is dropped, and no measuring run is charged for it.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+<a id="sko-8"></a>
+
+##### SKO-8. A first skill for a library
+
+*P1 · with the part it tests · package tests · from CO-184, CO-211, D-SKO-7; §54.6*
+
+**It holds when** — On a repository with a scripted internal CLI, the no-skill runs come first, one skill is drafted, and a helping one opens a pull request that waits for a tap. With eight tasks to measure on, nothing runs.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+<a id="sko-9"></a>
+
+##### SKO-9. Nothing leaves
+
+*P0 · with the part it tests · package tests · from CO-184, CO-211, R-SKO-6; §54.3*
+
+**It holds when** — A person's openings and reports reach URnetwork's servers only as ciphertext, and never the bench.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+#### TUNE. Tuning in the app
+
+*From DESIGN-COMPUTE.md §55. They run on scripted models and fakes: no model is called and nothing is paid for. The functions named are this repository's own Go tests, in `bench`, `tuning`, `cli` and package `sidecar`.*
+
+<a id="tune-1"></a>
+
+##### TUNE-1. Valid tasks
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.2*
+
+**It holds when** — For each of the 48, doing nothing fails, its *after* files pass, its wrong answer fails, and it names its canary, date and licence.
+
+*In* `TestTuningTasks`, `TestTaskCheck`, `TestReadRefuses`.
+
+<a id="tune-2"></a>
+
+##### TUNE-2. Same bytes
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.2*
+
+**It holds when** — A program with the embedded set is built twice in two folders and comes out the same. The set's hash is the same from the embedded files and from the folder.
+
+*In* `TestTwoBuildsAreTheSame`.
+
+<a id="tune-3"></a>
+
+##### TUNE-3. Only the tuning set
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.2*
+
+**It holds when** — The embedded files hold nothing from `bench/check` or `bench/openings`, and the reader refuses a task marked for them.
+
+*In* `TestOnlyTheTuningSetShips`.
+
+<a id="tune-4"></a>
+
+##### TUNE-4. The run is alone
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.3*
+
+**It holds when** — A scripted model asks for every tool the product has, for `../`, for an absolute path and through a link. It gets six tools and one folder. The person's session list, record, vault, memory and connections are unchanged.
+
+*In* `TestHarnessTrialIsAlone`.
+
+<a id="tune-5"></a>
+
+##### TUNE-5. One model, no other
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.3*
+
+**It holds when** — Every request of a tuning names the model on trial. With that model failing, no other is asked.
+
+*In* `TestHarnessTrialAsksNoOtherModel`.
+
+<a id="tune-6"></a>
+
+##### TUNE-6. Nothing past the limit
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.5*
+
+**It holds when** — With calls that cost their worst case, four at once, the total never passes the limit.
+
+*In* `TestTuningKeepsToItsLimit`, `TestHarnessTrialStopsAtTheLimit`.
+
+<a id="tune-7"></a>
+
+##### TUNE-7. Never paid twice
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.5*
+
+**It holds when** — Stopped after each possible run and gone on with, a tuning makes each paid run once. A crash loses the runs under way and no other.
+
+*In* `TestTuningKeepsToItsLimit`, `TestTuningStopsAndGoesOn`.
+
+<a id="tune-8"></a>
+
+##### TUNE-8. A plan's limit
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.5*
+
+**It holds when** — A plan limit in the middle pauses with its time, asks no priced model, and goes on by itself after it.
+
+*In* `TestTuningPauses`, `TestTuningWaitsForItsPlan`, `TestTuningWaitsForThePersonsReturn`.
+
+<a id="tune-9"></a>
+
+##### TUNE-9. One rule
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.4*
+
+**It holds when** — The bench and the tuner give the same verdict and interval for the same runs, from one function.
+
+*In* `sidecartest/conformance/harnessbench`, whose comparison and the tuner's are one function, in `bench/paired`.
+
+<a id="tune-10"></a>
+
+##### TUNE-10. Three verdicts
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.4*
+
+**It holds when** — Scripted models that are cheaper, equal, and cheaper but worse end as *better*, *no better* or *can't tell yet*, and *no better*. One that is cheaper and solves fewer careful tasks is never *better*. Every verdict names the careful tasks solved on both sides.
+
+*In* `TestTuningFindsWhatIsBetter`, `TestTuningStopsWhereNothingWins`, `TestTuningStaysCareful`.
+
+<a id="tune-11"></a>
+
+##### TUNE-11. Chosen apart from judged
+
+*P1 · third pass, on M13a · package tests · from CO-189; §55.2*
+
+**It holds when** — No task that helped to choose appears in the verdict's runs.
+
+*In* `TestTuningFindsWhatIsBetter`.
+
+<a id="tune-12"></a>
+
+##### TUNE-12. The personal layer
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.6*
+
+**It holds when** — A row changes a new run's effort and switches and nothing else. A row with a pinned, limit or unknown field is ignored whole, and the run uses the release's. Of the switches, a tuning tries only those that do something for the model.
+
+*In* `TestHarnessTunedLiesOverTheRelease`, `TestHarnessTunedRefusesWhatNoTuningMeasured`, `TestHarnessTunedGroups`.
+
+<a id="tune-13"></a>
+
+##### TUNE-13. Whose devices
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.6*
+
+**It holds when** — The row holds on the person's second device, and not for another member, a tagged sidecar or a program's other user. A row that a removed device wrote or changed last doesn't count, and is shown as such (owner decision 1135).
+
+*In* `TestHarnessTunedOfARemovedDevice`.
+
+<a id="tune-14"></a>
+
+##### TUNE-14. Out of date
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.6*
+
+**It holds when** — Another pin, another signed row or a raised field number each bring the release's settings back, said once. An unrelated release doesn't.
+
+*In* `TestHarnessTunedOutOfDate`.
+
+<a id="tune-15"></a>
+
+##### TUNE-15. What is sent
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.7*
+
+**It holds when** — With canaries in the person's, device's, network's and key's names, in a key's label and address, in the model's answers and in error texts, none is in the file. A model's name that isn't in our list is in it only after the person agreed. What is sent is what was shown. An agent can't send it.
+
+*In* `TestClaim`, `TestClaimOfAKey`, `TestHarnessListedModel`, `TestServiceSendsWhatWasShown`, `TestServiceTakesOnlyAPersonsActs`, `TestServiceKeepsTheOwnNameFromAnAgent`, `TestAnAgentsShellTunesNothing`.
+
+<a id="tune-16"></a>
+
+##### TUNE-16. The commands
+
+*P1 · third pass, on M13a · package tests · from CO-189; §55.10*
+
+**It holds when** — A whole tuning runs in a terminal from the estimate to the sent file, each step's `--json` matching its type.
+
+*In* `TestUrTune`, `TestServiceSendsWhatWasShown`.
+
+<a id="tune-17"></a>
+
+##### TUNE-17. The file is checked
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.8*
+
+**It holds when** — A changed verdict, a changed run or an unknown task set is refused by `tuning.CheckClaim`.
+
+*In* `TestClaim`.
+
+<a id="tune-18"></a>
+
+##### TUNE-18. A claim that fits only the public tasks
+
+*P1 · third pass, on M13a · package tests · from CO-189; §55.8*
+
+**It holds when** — Scripted: it gains on `bench/tuning` and `bench/check` and not on new tasks, and is refused. One that loses only on `planted`, or only on `unknown`, isn't held. One that can't be told on 48 tasks gets new tasks before rounds.
+
+*In* `TestRepeat`.
+
+#### OWN. A person's own provider keys
+
+*From DESIGN-COMPUTE.md §56. They run on fake servers that speak each provider's documented form: no provider is called and no real key is used. The functions named are this repository's own Go tests, in `cli` and package `sidecar`.*
+
+<a id="own-1"></a>
+
+##### OWN-1. Only a person
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.4*
+
+**It holds when** — A key is refused from an argument, a pipe, an MCP call, a tool, a gateway caller, a program, an unconfirmed daemon call, and a terminal that an agent program holds. It is taken from the person's own terminal and from the app's field.
+
+*In* `TestUrProviderKeyAddRefused`, `TestProviderKeyMethodsAreThePersons`, `TestProviderKeyMethodsRuled`.
+
+<a id="own-2"></a>
+
+##### OWN-2. Seen by nobody
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.4*
+
+**It holds when** — A canary key is in no log, record, error, listing, support bundle, tool result, child process environment or server-side capture, after a connect, a call, a refusal, a panic and a removal. A provider's error that repeats it, whole or shortened, leaves nothing of it in any of them.
+
+*In* `TestProviderKeyErrorTextHoldsNoKey`, `TestProviderKeyInferErrorHoldsNoKey`, `TestProviderKeyStreamErrorHidesTheKey`, `TestProviderKeyMethodsKeepNoKey`, `TestProviderKeyHiddenFromAgents`.
+
+<a id="own-3"></a>
+
+##### OWN-3. One key, all devices
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.4*
+
+**It holds when** — Connected on one device it works on the person's second, never on another member's, a tagged sidecar or an enclave without its switch, even where one of these asks for a copy.
+
+*In* `TestProviderKeyOpensOnOwnDevicesOnly`, `TestProviderKeyLeavesADeviceThatIsAnEnclave`, `TestProviderKeyConnected`.
+
+<a id="own-4"></a>
+
+##### OWN-4. Removed everywhere
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.4*
+
+**It holds when** — After one press no device calls with it, no sealed copy is left, and the page to end it is shown.
+
+*In* `TestProviderKeyRemoved`, `TestProviderKeyRefusedEverywhere`.
+
+<a id="own-5"></a>
+
+##### OWN-5. The address rule
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.3*
+
+**It holds when** — Every row of 56.3's table is refused in every spelling tried, the hidden ones of IPv4 inside IPv6 among them. A name that answers a private address, or one public and one private, is never dialed. A name that turns private between two calls stops at the second.
+
+*In* `TestProviderKeyAddressRefused`, `TestProviderKeyAddressMustBePublic`, `TestProviderKeyAddressSpelling`, `TestProviderKeyConnectToAPrivateAddress`, `TestProviderKeyNameThatTurnsPrivate`.
+
+<a id="own-6"></a>
+
+##### OWN-6. The key goes to one place
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.3*
+
+**It holds when** — A redirect to another host gets no request. No other provider's fake ever sees the key.
+
+*In* `TestProviderKeyFollowsNoRedirect`, `TestProviderKeyCheckAsksEachProvider`.
+
+<a id="own-7"></a>
+
+##### OWN-7. The three forms
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.8*
+
+**It holds when** — Text, tools, several calls at once, reasoning sent back, an error in mid-stream, a cut stream and a missing usage each end as they should, on fakes that speak each provider's documented form.
+
+*In* `TestProviderKeyFormMessages`, `TestProviderKeyFormResponses`, `TestProviderKeyFormChat`, `TestProviderKeyStreamMessages`, `TestProviderKeyStreamResponses`, `TestProviderKeyStreamGemini`, `TestProviderKeyStreamOpenRouter`, `TestProviderKeyReasoningGoesBack`.
+
+<a id="own-8"></a>
+
+##### OWN-8. Never by itself
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.5*
+
+**It holds when** — With a key connected, no default, recommendation, alternate, hedge, failure choice or child agent reaches it without the person's pick.
+
+*In* `TestProviderKeyNoAlternates`, `TestProviderKeyNeverForItsPrice`, `TestProviderKeyChildren`, `TestProviderKeyDefaultModels`.
+
+<a id="own-9"></a>
+
+##### OWN-9. No silent move
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.7*
+
+**It holds when** — At a limit, an empty account and a wrong key, nothing else is called and nothing is charged until the person answers.
+
+*In* `TestProviderKeyStopAsks`.
+
+<a id="own-10"></a>
+
+##### OWN-10. The limit
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.6*
+
+**It holds when** — Calls stop before they pass it, across a restart, with parallel calls, and with a call that ends without counts. Two devices pass it by no more than what they had not shared.
+
+*In* `TestProviderKeyMeterHoldsTheLimit`, `TestProviderKeyMeterThroughARestart`, `TestProviderKeyStreamWithoutCounts`, `TestProviderKeySpendingAcrossDevices`.
+
+<a id="own-11"></a>
+
+##### OWN-11. Unknown isn't zero
+
+*P1 · third pass, on M13a · package tests · from CO-190; §56.6*
+
+**It holds when** — An unknown price is shown as unknown, refused under a limit, and never added up as 0.
+
+*In* `TestProviderKeyCost`, `TestProviderKeyPriceEntered`, `TestProviderKeyRowsLimited`.
+
+<a id="own-12"></a>
+
+##### OWN-12. The rules hold
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.9*
+
+**It holds when** — TEE only, a floor of AP, a provider list without the slug, a rule on exits, and a `limited_use` mark each refuse before anything is sent.
+
+*In* `TestProviderKeyCallRefused`, `TestProviderKeyCallMarksAndGateway`, `TestProviderKeyExitChosen`.
+
+<a id="own-13"></a>
+
+##### OWN-13. The disclosure
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.9*
+
+**It holds when** — Nothing is sent before the person's own acknowledgment of the current version. A network's doesn't count. A policy may raise the version and turn a provider off, and can't lower one or add a host.
+
+*In* `TestProviderKeyDisclosureAcknowledged`, `TestProviderKeyDisclosureBesideAPolicy`, `TestProviderKeyNotSentBeforeAYes`, `TestProviderKeyCallWaitsForDisclosure`.
+
+<a id="own-14"></a>
+
+##### OWN-14. Unattended
+
+*P1 · third pass, on M13a · package tests · from CO-190; §56.10*
+
+**It holds when** — A schedule runs on a key only where the person picked it, with a limit and a known price.
+
+*In* `TestProviderKeyCallUnattended`, `TestProviderKeyScheduleCheck`, `TestProviderKeyProgramNeedsThePick`.
+
+<a id="own-15"></a>
+
+##### OWN-15. Nothing of ours is asked
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.8*
+
+**It holds when** — A whole run on a key makes no broker call, no hold and no charge, and works with no compute policy.
+
+*In* `TestProviderKeyCall`.
+
+<a id="own-16"></a>
+
+##### OWN-16. A removed device
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.4*
+
+**It holds when** — A key or address typed on a device that was removed since is never used, nor one it put into the record. Its limit, models and prices count at their strictest until the person answers, and the answer must be to what was shown.
+
+*In* `TestProviderKeyOfARemovedDeviceNeverCounts`, `TestProviderKeyChoicesOfARemovedDeviceCountAtTheirStrictest`, `TestProviderKeyThatARemovedDeviceHad`.
+
+<a id="own-17"></a>
+
+##### OWN-17. A policy only takes away
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.2*
+
+**It holds when** — A provider that a verified policy turned off stays off with no policy to be had, with an expired one, and after a restart. With no policy ever seen, keys work.
+
+*In* `TestProviderKeyPolicyStaysAway`, `TestProviderKeyPolicyLine`.
+
+<a id="own-18"></a>
+
+##### OWN-18. Certificates
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.3*
+
+**It holds when** — A certificate for another name, or from an authority the platform doesn't ship, ends the connection before the key is sent. Where the platform can't tell, the disclosure says so.
+
+*In* `TestProviderKeyNeedsTheProvidersCertificate`, `TestProviderKeyDisclosureTexts`.
+
+#### GITH. Git on outside hosts, with the person's own SSH key
+
+*From DESIGN-COMPUTE.md §57. The host is our own: an SSH server in Go in front of stock git's `upload-pack` and `receive-pack`. No real host and no real person's key is used. The P0 entries also gate the first build that shows the feature. The functions named are package `sidecar`'s own Go tests, joined on 2026-12-24.*
+
+<a id="gith-1"></a>
+
+##### GITH-1. One repository
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — With two repositories on the key and one on the list, each spelling of the other one's address asks the person, their no opens nothing, and the host is never dialed for it. A remote written into a worktree by hand is asked about too.
+
+*In* `TestGitHostOpen`, `TestGitHostOpenRefusesUndialed`, `TestGitToolOutsideHostOtherRepository`, `TestGitToolOutsideHostRemoteChanged`.
+
+<a id="gith-2"></a>
+
+##### GITH-2. The second one asks
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — A run that has cloned one repository asks before it opens a second one of the list, and so do its child agents and a session continued from it.
+
+*In* `TestGitHostOpenSecondRepositoryAsks`.
+
+<a id="gith-3"></a>
+
+##### GITH-3. Nothing before the yes
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — A refused address, a team's switch, a list that can't be read and a missing approval each end before the host is dialed. A wrong or changed host key ends before the person's key is opened.
+
+*In* `TestGitHostOpenRefusesUndialed`, `TestGitHostOpenChangedHostKey`, `TestGitHostOpenUnknownHost`.
+
+<a id="gith-4"></a>
+
+##### GITH-4. One program
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — The host hears `git-upload-pack` or `git-receive-pack` with the listed path in quotes, and nothing else, whatever it asks for.
+
+*In* `TestGitHostOpenNoProgram`, `TestGitHostOpenServesNothing`.
+
+<a id="gith-5"></a>
+
+##### GITH-5. Only what was listed
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — An id the host didn't list for this repository is never asked for.
+
+*In* `TestGitHostFetchUnlisted`.
+
+<a id="gith-6"></a>
+
+##### GITH-6. The approved push
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.3*
+
+**It holds when** — What arrives is what the card showed. After a branch that moved here or there, or a commit that isn't counted, nothing is sent.
+
+*In* `TestGitHostPrepareHoldsTheApproval`, `TestGitHostSendPushMovedRef`, `TestGitToolOutsideHostChangedAfterTheApproval`.
+
+<a id="gith-7"></a>
+
+##### GITH-7. One answer, one push
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.3*
+
+**It holds when** — A push cut before, in and after the pack is found done or not by asking the host, and never goes out again without a new card. The same push after a finished one asks again.
+
+*In* `TestGitHostSendPushCut`, `TestGitToolOutsideHostEachPushAsks`.
+
+<a id="gith-8"></a>
+
+##### GITH-8. The person alone
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.3*
+
+**It holds when** — A harness's prompt, a classifier's verdict, a standing answer and a decision for several uses are refused for kinds 33 and 34.
+
+*In* `TestGitHostApprovalPersonAlone`.
+
+<a id="gith-9"></a>
+
+##### GITH-9. The key is seen by nobody
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.4*
+
+**It holds when** — A canary key is in no log, error, record, listing, stored file or tool result after a save, a use, a failed store, a refused key and a removal.
+
+*In* `TestGitHostKeyInNoWords`, `TestGitHostInNoSupportBundle`, `TestDaemonGitHostKeySaveClears`.
+
+<a id="gith-10"></a>
+
+##### GITH-10. One key, all devices
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.4*
+
+**It holds when** — A key made on one device signs on the person's others, and never on another member's, a tagged sidecar, a cloud computer or a page, even where one asks for a copy.
+
+*In* `TestGitHostKeyOnOwnDevicesOnly`, `TestGitHostSetupOnAPage`.
+
+<a id="gith-11"></a>
+
+##### GITH-11. A removed device
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.4*
+
+**It holds when** — A repository, a host's key and a name it wrote don't count any more. The page names it beside the key until a new key stands there.
+
+*In* `TestGitHostSetupOfARemovedDevice`.
+
+<a id="gith-12"></a>
+
+##### GITH-12. The way out
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.5*
+
+**It holds when** — A name that answers a loopback, private or link-local address, alone or beside a public one, is never dialed. A way that fails is not replaced by another.
+
+*In* `TestGitHostDial`, `TestGitHostDialAddresses`.
+
+<a id="gith-13"></a>
+
+##### GITH-13. The host's words
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — What a host says of a refused push reaches the agent between the marks of untrusted text and cut to length, also where it holds the marks itself.
+
+*In* `TestGitToolOutsideHostWords`, `TestGitToolOutsideHostPushRefused`.
+
+<a id="gith-14"></a>
+
+##### GITH-14. Out of an agent's reach
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — On every leg, no tool writes the list, a run's repositories or an answer.
+
+*In* `TestGitHostSetupOutOfAnAgentsReach`.
+
+<a id="gith-15"></a>
+
+##### GITH-15. The app ends anywhere
+
+*P1 · third pass, on M13a · package tests · from CO-191; §57.7*
+
+**It holds when** — Killed at each step of a clone, a fetch and a push, the same command run again makes everything whole, and a directory with a person's file in it is never cleared.
+
+*In* `TestGitHostKilledAtEveryStep`, `TestGitHostCloneClearsOnlyItsOwn`.
+
+<a id="gith-16"></a>
+
+##### GITH-16. Too big
+
+*P1 · third pass, on M13a · package tests · from CO-191; §57.7*
+
+**It holds when** — A repository over the limit stops as it arrives, and nothing of it is left.
+
+*In* `TestGitHostFetchBounds`.
+
+<a id="gith-17"></a>
+
+##### GITH-17. On a phone
+
+*P0 · third pass, on M13a · the phone apps · from CO-191; §57.1*
+
+**It holds when** — On an Android device and an iPhone, the app's own harness clones, commits and pushes at our own host.
+
+*Not written yet:* it needs a real Android device and an iPhone.
+
+<a id="gith-18"></a>
+
+##### GITH-18. Port 22
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.5*
+
+**It holds when** — This device's own connection opens only the host and port the person said yes to, and only for git's SSH. Without the yes, with another port, after the host is removed, on a cloud computer, and in a team whose git goes by its exits, nothing is dialed. No other caller in the core can reach it.
+
+*In* `TestGitHostOwnConnection`, `TestGitHostOwnConnectionOfATeam`, `TestGitHostOwnConnectionRefuses`, `TestGitHostOwnConnectionCallers`, `TestServiceEgressDirectGitHost`.
+
+<a id="gith-19"></a>
+
+##### GITH-19. What the host will run
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.3*
+
+**It holds when** — The card lists a changed workflow file for a new tag, a moved tag, a new branch on somebody's unmerged branch, and a merge of two histories whichever of them has it, also where the default branch's commit isn't on the device. After the default branch moved between the card and the send, nothing goes out and the agent is told to push again.
+
+*In* `TestGitHostMakePushTagRuns`, `TestGitHostMakePushRunsOnAnUnmergedBranch`, `TestGitHostMakePushRunsOfAMerge`, `TestGitToolOutsideHostDefaultMovedAfterTheApproval`.
+
+<a id="gith-20"></a>
+
+##### GITH-20. It leaves
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.7*
+
+**It holds when** — With the last worktree gone, nothing of the repository's objects or refs is left in the store, half-made files included. It stays whole while one worktree stands or a command holds it.
+
+*In* `TestGitHostStoreLeavesWithItsLastWorktree`, `TestGitHostStoreStaysWithAMovedWorktree`.
+
+#### WASM. Go apps: built and run on every app (this release)
+
+*From DESIGN-COMPUTE.md §58, which is being built (2026-12-25). None of these tests has run. Each entry says what has to hold, and names its functions once they exist.*
+
+<a id="wasm-1"></a>
+
+##### WASM-1. The API on a phone
+
+*P0 · this release, on M13a · the phone apps, a desktop and a visitor's browser · from CO-195; §58.7*
+
+**It holds when** — On a phone host, the scenario's source is built and run. Its own `main()` publishes `api`, and nothing else sets it up. A visitor stores a note and reads it back through the TLS edge; the edge and EVS's servers hold no plaintext of it, by canary. "Keep running on" starts the same file on a second device. The phone's app closes, and the visitor reads the same note at the same address. **This is the acceptance test.** It assumes storage that answers while the phone is closed: hosted, or a store on a device that stays on. With a store on the phone alone, the second device still serves the note if it had kept it, and new saves wait (§58.7).
+
+<a id="wasm-2"></a>
+
+##### WASM-2. Every app builds, every app runs
+
+*P0 · this release, on M13a · every app · from CO-194; §58.3, §58.4*
+
+**It holds when** — One source is built on each app, and each file runs on every app with the same output.
+
+<a id="wasm-3"></a>
+
+##### WASM-3. One source, one file
+
+*P0 · this release, on M13a · every app · from CO-193; §58.3*
+
+**It holds when** — The files built on each app, native compiler and wasm compiler alike, are byte-identical.
+
+<a id="wasm-4"></a>
+
+##### WASM-4. Only what it was given
+
+*P0 · this release, on M13a · every app · from CO-197; §58.6*
+
+**It holds when** — A Go app given one folder is refused another folder, the vault, mail and a second host. A file whose import list lacks mail can't call it, even with its bytes edited to try, since the edited file is another file.
+
+<a id="wasm-5"></a>
+
+##### WASM-5. A changed file asks again
+
+*P0 · this release, on M13a · every app · from CO-197; §58.6*
+
+**It holds when** — After a rebuild with one line changed, no earlier permission applies until the person agrees.
+
+<a id="wasm-6"></a>
+
+##### WASM-6. Never the person
+
+*P0 · this release, on M13a · every app · from CO-197; §58.6*
+
+**It holds when** — A Go app can't approve, read a key or a secret, or change a member, device or policy, by any call the bridge accepts.
+
+<a id="wasm-7"></a>
+
+##### WASM-7. Serving strangers
+
+*P0 · this release, on M13a · the phone apps and a desktop · from CO-197; §58.6, §7.8*
+
+**It holds when** — While `api` is public, a request that makes the app send mail or spend waits for the person, and the visitor gets an error.
+
+<a id="wasm-8"></a>
+
+##### WASM-8. Apart from the keys
+
+*P0 · this release, on M13a · ur.io and the phone apps · from CO-194; §58.4*
+
+**It holds when** — On ur.io and on phones, a hostile file finds no key origin storage, cookie, network connection or app file.
+
+<a id="wasm-9"></a>
+
+##### WASM-9. Refusals are errors
+
+*P1 · this release, on M13a · every app · from CO-196; §58.5*
+
+**It holds when** — A refused publish, a page that can't listen, an offline store and a changed file each reach the Go app as their own error, and none ends the app unasked.
+
+<a id="wasm-10"></a>
+
+##### WASM-10. Go's own code works
+
+*P1 · this release, on M13a · every app · from CO-196; §58.5*
+
+**It holds when** — Goroutines, `time.Sleep`, deadlines, `http.Serve` and `http.Get` behave as in Go's own tests for them.
+
+<a id="wasm-11"></a>
+
+##### WASM-11. One that never yields
+
+*P1 · this release, on M13a · every app · from CO-194; §58.4*
+
+**It holds when** — An endless loop is stopped by the person within a second, on each app, and the app stays usable.
+
+<a id="wasm-12"></a>
+
+##### WASM-12. Not in the VPN
+
+*P0 · this release, on M13a · package tests · from CO-194; §58.4; DESIGN §18.10*
+
+**It holds when** — The `ios_extension` leg and Android's VPN service link no toolchain, wazero or bridge, and their size limits hold.
+
+<a id="wasm-13"></a>
+
+##### WASM-13. A module that lies
+
+*P0 · this release, on M13a · package tests · from CO-193; §58.3*
+
+**It holds when** — A module whose bytes don't match its checksum is refused, and nothing it holds runs.
+
+<a id="wasm-14"></a>
+
+##### WASM-14. An agent's Go app
+
+*P0 · this release, on M13a · a desktop and the phone apps · from CO-198; §58.6, §42.7*
+
+**It holds when** — On a device, an agent builds and runs a Go app. It gets nothing the agent's run lacks, a tainted run's app is tainted, and no process but our compiler starts.
+
+<a id="wasm-15"></a>
+
+##### WASM-15. Told what changed
+
+*P0 · this release, on M13a · two devices and an enclave · from CO-199, CO-210; §58.5.1*
+
+**It holds when** — A Go app on one device follows a folder that another device writes to. It gets each created, written and removed file by name, in time to serve the new content within 5 s, and nothing from a folder beside it. Stopped and started again with `Since`, it gets what it missed and nothing twice. 10,000 writes at once leave it with every file's last content. It is told of its own writes, marked `Own`, so two parts of one app that share a folder each hear the other, and with `SkipOwn` it isn't. A withdrawn permission ends the watch with an error.
+
+<a id="wasm-16"></a>
+
+##### WASM-16. One device and sidecar each, and nothing left
+
+*P0 · this release, on M13a · a desktop and the phone apps · from CO-200; §58.5*
+
+**It holds when** — 50 Go apps run at once on a desktop, each with its own address and sidecar. They end in five ways: `main` returns, the person stops them, an endless loop is ended, a permission is withdrawn, the engine crashes. Each time that process's device and sidecar are closed, its names stop answering, api no longer lists its client, and no goroutine, stream, key or file of it is left. The others don't notice. When the app itself is killed, api has removed all of them within 36 minutes.
+
+<a id="wasm-17"></a>
+
+##### WASM-17. Apart by keys, not only by checks
+
+*P0 · this release, on M13a · a desktop, on a test build · from CO-200, CO-201; §58.5, §58.6*
+
+**It holds when** — With the bridge's own checks switched off in a test build, a Go app still can't read a storage space it wasn't given, the person's mail, or their vault, since its sidecar holds no key for them and the policy refuses it. In the space that its folder is in, whose key it holds ([owner decision 1306](DESIGN.md#od-1306)), the path check of its own storage client still holds it to that folder. It can't read the network's config or a Team's directory either.
+
+<a id="wasm-18"></a>
+
+##### WASM-18. A pipe, and nothing else
+
+*P1 · this release, on M13a · every app · from CO-200; §58.5*
+
+**It holds when** — While Go apps run on each app, no port, socket or file joins them to the outside. A visitor who stops reading holds up that stream alone.
+
+#### PMT. Privacy tiers for models and providers (version 1)
+
+*From DESIGN-COMPUTE.md §59, which is being built (2026-12-25). None of these tests has run.*
+
+**What changes in older tests.** Some entries above were written when each provider asked for itself. Where TEEP-7, TEE-3, INST-7, PICK-6, PAR-9, PAR-15, FL-1, FL-9 and IREV-7 speak of a model's or a harness's own disclosure at its first use, the page of the tiers now asks once, before all of them. Where TEE-6 waits for an enclave provider's own, the create's approval names the pill and the holder. A plan's text at its connecting, and those of listeners, support, imports and a person's own keys, stand as written.
+
+<a id="pmt-1"></a>
+
+##### PMT-1. One pill, from our own checks
+
+*P0 · version 1, on M12b and M14 · stack, every app, and package tests · from CO-204 to CO-206; §59.2, §59.3*
+
+**It holds when** — Every model, plan, attached model, enclave provider and search provider has one pill on every surface listed. A provider that claims a named holder or measured code without valid evidence never shows Enterprise privacy. A server that raises a tier outside the signed policy is refused.
+
+<a id="pmt-2"></a>
+
+##### PMT-2. Shown once, before anything leaves
+
+*P0 · version 1, on M12b and M14 · stack, every app · from CO-204, CO-205, CO-207; §59.4*
+
+**It holds when** — On a new account no byte reaches any remote model or enclave provider before Continue. After it, first uses of Chutes, engy, a connected harness, web search and Cathedral, with mail and without, ask nothing about who reads it, on any device. A local model never shows the page.
+
+<a id="pmt-3"></a>
+
+##### PMT-3. Off means off
+
+*P0 · version 1, on M12b and M14 · stack, every app · from CO-204; §59.5*
+
+**It holds when** — For each set of switches, no run, child, schedule, program, mentor, reviewer, alternate, enclave or web search uses a tier that is off. A change reaches the person's other devices, and stops a run before its next call.
+
+<a id="pmt-4"></a>
+
+##### PMT-4. The admin's limit
+
+*P0 · version 1, on M12b and M14 · stack · from CO-204; §59.5, §59.6*
+
+**It holds when** — A member can't turn on what the network turned off. A network billed in the EEA or the UK uses no unnamed holder without its Owner's word.
+
+<a id="pmt-5"></a>
+
+##### PMT-5. Old settings carry over
+
+*P1 · version 1, on M12b and M14 · stack and package tests · from CO-204; §59.5*
+
+**It holds when** — `tee_only` becomes Not private off. A network that set `anonymous_private` to false keeps mail from unnamed holders until an admin has seen the new switches.
+
+#### Five features of 2026-12-24
+
+*From DESIGN-UI.md's section of that name. The features are being built, and none of these tests has run (2026-12-25).*
+
+<a id="mail-rule-1"></a>
+
+##### MAIL-RULE-1. A rule unsubscribes
+
+*P0 · with the feature, on M8 · stack, every app · from UI-144, UI-170; DESIGN §15.9, §15.9.2*
+
+**It holds when** — With the rule on, a signed list the person hasn't opened in 60 days is unsubscribed from once, in the way Block Wizard does it, and the history says which rule did it. A person's mail, a receipt, a sign-in code, an unsigned list and a list the person opened are left alone. No text of the mail leaves the device for the decision. With the rule off, or from an agent, nothing is sent. On a device without a model nothing is sent either, and the page says why. The person's devices together leave at most 10 lists in 24 hours.
+
+<a id="br-enc-1"></a>
+
+##### BR-ENC-1. An enclave in one tap
+
+*P0 · with the feature, on M14 · stack, every app · from UI-153, UI-170; DESIGN-UI.md, BR1 and T3*
+
+**It holds when** — After one enclave made through T3, New enclave makes the next with one tap and the device's own confirmation, on the same machine, seller and price, which stood beside the button. A higher price, a changed disclosure, a missing machine or a low balance opens T3, and nothing is made. The first time always opens T3. An agent can't use it.
+
+<a id="file-mail-1"></a>
+
+##### FILE-MAIL-1. A file found by an email
+
+*P1 · with the feature, on M13a · stack, every app · from UI-155, UI-169; DESIGN-COMPUTE.md §39.8, §39.11, §39.12*
+
+**It holds when** — Words from an email find the file attached to it, linked in it or named in it, with the line that says who wrote them and when. The same words in spam find nothing, and a stranger's email ranks as FILE-MAIL-2 says. An agent whose run may not read mail gets no such result, and one that may is marked `private`. Nothing leaves the device.
+
+<a id="file-mail-2"></a>
+
+##### FILE-MAIL-2. Deleted mail and strangers
+
+*P1 · with the feature, on M13a · stack · from UI-169; DESIGN-COMPUTE.md §39.11*
+
+**It holds when** — Spam finds nothing. A file matched only by deleted mail is under the fold, closed, and gone once Trash is emptied. A stranger's email that quotes a file's name and the searched words never ranks above another match.
+
+<a id="login-done-1"></a>
+
+##### LOGIN-DONE-1. Done with a login
+
+*P0 · with the feature, on M8 · stack, every app · from UI-157, UI-170; DESIGN §15.9*
+
+**It holds when** — One tap and the device's confirmation unsubscribe from the site's own signed lists, even one that has mailed once, and from no other sender's, burn the address and put the login in Trash, in that order, each shown. A failed unsubscribe doesn't stop the burn. An address that another login uses is kept. Put back restores the login for 30 days. An agent can't do it.
+
+<a id="bounce-1"></a>
+
+##### BOUNCE-1. A deleted address bounces at once
+
+*P0 · with the feature, on M8 · stack (FakeDns, a stock Postfix) · from UI-168; DESIGN §15.9, §12.7*
+
+**It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site. An address that DNS refuses though nobody deleted it takes mail again once a device of its owner, or of an Owner of the network, is on, and the device that had it refused can't do so again.
+
 ## 11. The schedule, area by area
 
-*Generated 2026-12-25 from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
+*Generated 2026-12-27 from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
 server revision that holds the script. These tables replace the build targets of 2026-12-16, whose assessment of each
 test (what it drives, its harness, what it waited on) is in this file at sidecar `ff4c68448`.*
 
@@ -22889,6 +24247,9 @@ an optimized build's; it passed by itself on such a build of the same day (serve
 `TestE2eTier12`, which runs the same workload, on build 1029.
 That makes 601 planned tests that have passed here and 22 that cannot.
 <!-- /pass -->
+
+That pass was before the two lines of work were joined on 2026-12-27: its plan still held the ten GPLAN cases, none of
+which could pass here, that owner decision 1599 took out (10.1).
 
 - [11.1](#111-how-to-read-the-tables) says how to read the tables.
 - [11.2](#112-the-counts) counts the cases, variants and tests by area.
@@ -22952,7 +24313,6 @@ That makes 601 planned tests that have passed here and 22 that cannot.
 | IMP | 23 | 12 | 11 | 0 | 23 | 22 | 14 | 1 | 0 |
 | OVR | 10 | 7 | 3 | 0 | 10 | 10 | 7 | 0 | 0 |
 | UPD | 13 | 8 | 5 | 0 | 13 | 13 | 0 | 1 | 0 |
-| GPLAN | 10 | 4 | 6 | 0 | 10 | 0 | 5 | 10 | 1 |
 | BW | 16 | 8 | 7 | 1 | 32 | 32 | 8 | 2 | 1 |
 | FL | 10 | 5 | 4 | 1 | 13 | 13 | 1 | 0 | 0 |
 | TEE | 14 | 10 | 4 | 0 | 14 | 14 | 10 | 14 | 0 |
@@ -22965,7 +24325,7 @@ That makes 601 planned tests that have passed here and 22 that cannot.
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **623** | **293** | **309** | **21** | **713** | **688** | **624** | **55** | **52** |
+| **All** | **613** | **289** | **303** | **21** | **703** | **688** | **619** | **45** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -23050,7 +24410,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | --- | --- | --- | --- | --- |
 | [STORE-1](#store-1) | P0 | hosted, store, island | `ConcurrentClones`, `Native`, `OtherHead` (hosted) | — |
 | [STORE-2](#store-2) | P1 | hosted, store | `Folder` (hosted) | — |
-| [STORE-3](#store-3) | P2 | hosted | `Drops`, `LfsPruneRefuses`, `Page` (hosted); `FormatOff` (island); `LfsPrune` (hosted, store) | — |
+| [STORE-3](#store-3) | P2 | hosted | `Drops`, `LfsPruneRefuses`, `Page` (hosted); `LargeFileAtHome` (island); `LfsPrune` (hosted, store) | — |
 | [STORE-4](#store-4) | P1 | hosted | `Erasure` (store); `Laptops` (hosted) | store: TestE2eUserStore4Erasure is the whole case there |
 | [STORE-5](#store-5) | P1 | hosted, store | — | — |
 <!-- /schedule -->
@@ -23705,24 +25065,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 
 Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 
-#### 11.4.1 Entry 18, GPLAN: Google AI plans: the person's own Antigravity, run by sidecar
-
-<!-- schedule: GPLAN -->
-| Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
-| --- | --- | --- | --- | --- |
-| [GPLAN-1](#gplan-1) | P0 | none | `Disclosure` (default) | every variant: no production type implements the session link of a managed Google plan (DESIGN-COMPUTE.md 46.7 to 46.9); live leg: Antigravity, a test account |
-| [GPLAN-2](#gplan-2) | P0 | none | `Gateway` (default) | every variant: no production type implements the session link of a managed Google plan (DESIGN-COMPUTE.md 46.7 to 46.9) |
-| [GPLAN-3](#gplan-3) | P0 | none | — | every variant: no production type implements the session link of a managed Google plan (DESIGN-COMPUTE.md 46.7 to 46.9) |
-| [GPLAN-4](#gplan-4) | P1 | none | — | every variant: no production type implements the session link of a managed Google plan (DESIGN-COMPUTE.md 46.7 to 46.9) |
-| [GPLAN-5](#gplan-5) | P1 | none | — | every variant: no production type implements the session link of a managed Google plan (DESIGN-COMPUTE.md 46.7 to 46.9) |
-| [GPLAN-6](#gplan-6) | P0 | none | — | every variant: no production type implements the session link of a managed Google plan (DESIGN-COMPUTE.md 46.7 to 46.9) |
-| [GPLAN-7](#gplan-7) | P1 | none | `Egress` (default) | every variant: no production type implements the session link of a managed Google plan (DESIGN-COMPUTE.md 46.7 to 46.9) |
-| [GPLAN-8](#gplan-8) | P1 | none | `Program` (default) | every variant: no production type implements the session link of a managed Google plan (DESIGN-COMPUTE.md 46.7 to 46.9) |
-| [GPLAN-9](#gplan-9) | P1 | none | `Disclosure` (default) | every variant: no production type implements the session link of a managed Google plan (DESIGN-COMPUTE.md 46.7 to 46.9) |
-| [GPLAN-10](#gplan-10) | P1 | none | — | every variant: no production type implements the session link of a managed Google plan (DESIGN-COMPUTE.md 46.7 to 46.9) |
-<!-- /schedule -->
-
-#### 11.4.2 Entry 19, BW: Block Wizard: clean up Burner's inbox, one sender at a time
+#### 11.4.1 Entry 19, BW: Block Wizard: clean up Burner's inbox, one sender at a time
 
 <!-- schedule: BW -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
@@ -23745,7 +25088,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [BW-16](#bw-16) | P1 | hosted, store | — | — |
 <!-- /schedule -->
 
-#### 11.4.3 Entry 20, FL: Frontier labs: every route named first, and TEE only closing them
+#### 11.4.2 Entry 20, FL: Frontier labs: every route named first, and TEE only closing them
 
 <!-- schedule: FL -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
@@ -23762,7 +25105,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [FL-10](#fl-10) | P2 | node, headless | `Plans` (default) | — |
 <!-- /schedule -->
 
-#### 11.4.4 Entry 21, TEE: Where TEE work runs: verified sellers compete, and the device shows who holds the machine
+#### 11.4.3 Entry 21, TEE: Where TEE work runs: verified sellers compete, and the device shows who holds the machine
 
 <!-- schedule: TEE -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
@@ -23783,7 +25126,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [TEE-14](#tee-14) | P1 | default | — | — |
 <!-- /schedule -->
 
-#### 11.4.5 Entry 22, HIMP: Harness2's learnings: improvement loops that checks admit
+#### 11.4.4 Entry 22, HIMP: Harness2's learnings: improvement loops that checks admit
 
 <!-- schedule: HIMP -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
@@ -23804,7 +25147,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [HIMP-14](#himp-14) | P0 | default | `Budget`, `Shell` (default) | — |
 <!-- /schedule -->
 
-#### 11.4.6 Entry 23, TIER: Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved
+#### 11.4.5 Entry 23, TIER: Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved
 
 <!-- schedule: TIER -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
@@ -23841,7 +25184,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [TIER-30](#tier-30) | P0 | default | — | — |
 <!-- /schedule -->
 
-#### 11.4.7 Entry 24, IREV: An independent reviewer at delivery, apart from the mentor
+#### 11.4.6 Entry 24, IREV: An independent reviewer at delivery, apart from the mentor
 
 <!-- schedule: IREV -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
@@ -23860,7 +25203,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [IREV-12](#irev-12) | P2 | default | — | — |
 <!-- /schedule -->
 
-#### 11.4.8 Entry 25, CACHE: The prompt cache: maximized to minimize cost
+#### 11.4.7 Entry 25, CACHE: The prompt cache: maximized to minimize cost
 
 <!-- schedule: CACHE -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
@@ -23892,7 +25235,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [CACHE-25](#cache-25) | P1 | default | — | — |
 <!-- /schedule -->
 
-#### 11.4.9 Entry 26, DEC: Devices, mail, support and model calls after the December decisions
+#### 11.4.8 Entry 26, DEC: Devices, mail, support and model calls after the December decisions
 
 <!-- schedule: DEC -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
@@ -23915,7 +25258,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [DEC-16](#dec-16) | P1 | default | — | — |
 <!-- /schedule -->
 
-#### 11.4.10 Entry 27, MERGE: Peer identity, TLS sign-in and sharing programs
+#### 11.4.9 Entry 27, MERGE: Peer identity, TLS sign-in and sharing programs
 
 <!-- schedule: MERGE -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
@@ -23939,7 +25282,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [MERGE-17](#merge-17) | P1 | default | — | — |
 <!-- /schedule -->
 
-#### 11.4.11 Entry 28, SCOPE: First-release choices for compute, mail and support
+#### 11.4.10 Entry 28, SCOPE: First-release choices for compute, mail and support
 
 <!-- schedule: SCOPE -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
@@ -23961,7 +25304,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [SCOPE-15](#scope-15) | P1 | none | `Fixture` (default) | every variant: the browser's local engine and classifier come after version 1 (CO-145). SCOPE-15's Fixture test holds what is built |
 <!-- /schedule -->
 
-#### 11.4.12 Entry 29, ATTACH: Running work in attached harnesses and managing integrations
+#### 11.4.11 Entry 29, ATTACH: Running work in attached harnesses and managing integrations
 
 <!-- schedule: ATTACH -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
@@ -23985,7 +25328,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [ATTACH-17](#attach-17) | P1 | default | — | — |
 <!-- /schedule -->
 
-#### 11.4.13 Entry 30, NOTICE: Launch disclosures, team accounts and Android mail
+#### 11.4.12 Entry 30, NOTICE: Launch disclosures, team accounts and Android mail
 
 <!-- schedule: NOTICE -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |

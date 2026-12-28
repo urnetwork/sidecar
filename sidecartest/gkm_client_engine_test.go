@@ -1,8 +1,8 @@
 package sidecartest
 
 // gkm's client against gkmservice's engine on a fake host (KEYS-M2-18 with KEYS-M2-12 and KEYS-M2-13): the paths,
-// scopes and bodies each side builds agree, so a device's upkeep lands its ReaderKey and KeyPackages and a writer
-// claims one for an Add.
+// scopes and bodies each side builds agree, so a device's upkeep lands its ReaderKey, a writer's delivery to it lands,
+// and the device reads it back and opens it.
 
 import (
 	"bytes"
@@ -10,6 +10,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -68,10 +69,6 @@ func (self *gkmClientEngineState) Reads(principal *sidecar.Principal, repoId sid
 		return gkmservice.GkmAuthAllowed
 	}
 	return gkmservice.GkmAuthDenied
-}
-
-func (self *gkmClientEngineState) PendingTargets(principal *sidecar.Principal, sidecarId sidecar.Id, now time.Time) ([]*gkmservice.GkmPendingTarget, gkmservice.GkmAuthAnswer) {
-	return nil, gkmservice.GkmAuthAllowed
 }
 
 func (self *gkmClientEngineState) RepoReaders(principal *sidecar.Principal, repoId sidecar.Id, now time.Time) ([]sidecar.Id, gkmservice.GkmAuthAnswer) {
@@ -135,7 +132,7 @@ func (self *gkmClientEngineDevice) sign(purpose string, signedType bridge.Signed
 	}, nil
 }
 
-func TestGkmClientReachesTheEngineForItsUpkeepAndAClaim(t *testing.T) {
+func TestGkmClientReachesTheEngineForItsUpkeepAndADelivery(t *testing.T) {
 	ctx := t.Context()
 	clock := NewFakeClock(DefaultClockStart())
 	host := NewFakeHost(ctx, clock, nil, nil, nil)
@@ -145,9 +142,7 @@ func TestGkmClientReachesTheEngineForItsUpkeepAndAClaim(t *testing.T) {
 		sidecarFacts:  map[sidecar.Id]*gkmservice.GkmSidecarFacts{},
 		sidecarRights: map[sidecar.Id]sidecar.AclEvsRights{},
 	}
-	legacy := gkmservice.DefaultGkmServiceSettings()
-	legacy.DraftMls = true
-	engine, err := gkmservice.NewGkmEngine(ctx, host.ServiceHost(), legacy, &gkmservice.GkmEngineDeps{AuthState: state})
+	engine, err := gkmservice.NewGkmEngine(ctx, host.ServiceHost(), nil, &gkmservice.GkmEngineDeps{AuthState: state})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +157,7 @@ func TestGkmClientReachesTheEngineForItsUpkeepAndAClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repoObject, _ := proto.Marshal(&protocol.EvsRepoObject{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: 1})
+	repoObject, _ := proto.Marshal(&protocol.EvsRepoObject{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat2})
 	formBody, _ := proto.Marshal(&protocol.GroupForm{RepoId: repoId.Bytes(), GroupId: groupId.Bytes(), Generation: 1})
 	form, _ := proto.Marshal(&bridge.Signed{Body: formBody, Type: uint32(bridge.SignedType_SIGNED_GROUP_FORM)})
 	groupOwner, _ := proto.Marshal(&protocol.GkmGroupOwner{RepoId: repoId.Bytes(), NetworkId: sidecar.NewId().Bytes()})
@@ -187,7 +182,7 @@ func TestGkmClientReachesTheEngineForItsUpkeepAndAClaim(t *testing.T) {
 		device := &gkmClientEngineDevice{sidecarId: sidecar.NewId(), publicKey: publicKey, privateKey: privateKey}
 		memberId := sidecar.NewId()
 		state.stateLock.Lock()
-		state.sidecarFacts[device.sidecarId] = &gkmservice.GkmSidecarFacts{IdentityPublicKey: publicKey, MemberDevice: true, MemberId: &memberId}
+		state.sidecarFacts[device.sidecarId] = &gkmservice.GkmSidecarFacts{IdentityPublicKey: publicKey, MemberId: &memberId}
 		state.sidecarRights[device.sidecarId] = rights
 		state.stateLock.Unlock()
 		connectSidecarId := connect.Id(device.sidecarId)
@@ -216,30 +211,12 @@ func TestGkmClientReachesTheEngineForItsUpkeepAndAClaim(t *testing.T) {
 	reader := newDevice(sidecar.GkmScopeRoleRead, sidecar.AclEvsRead)
 	writer := newDevice(sidecar.GkmScopeRoleWrite, sidecar.AclEvsWrite|sidecar.AclEvsRead)
 
-	admission := sha256.Sum256(reader.sidecarId.Bytes())
-	mlsEngine, err := sidecar.NewMlsEngine(&sidecar.MlsEngineArgs{
-		SidecarId:         reader.sidecarId,
-		IdentityPublicKey: reader.publicKey,
-		AdmissionSha256:   admission[:],
-		Sign:              reader.sign,
-		Store:             NewFakeStore().Root(),
-		Clock:             clock,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings := sidecar.DefaultGkmSettings()
-	settings.KeyPackageCount = 4
-	settings.KeyPackageLowCount = 2
 	upkeep, err := sidecar.NewGkmUpkeep(ctx, &sidecar.GkmUpkeepArgs{
-		SidecarId:        reader.sidecarId,
-		Api:              reader.api,
-		Sign:             reader.sign,
-		Secrets:          newGkmClientEngineSecrets(),
-		CreateKeyPackage: mlsEngine.CreateKeyPackage,
-		Role:             func() sidecar.GkmUpkeepRole { return sidecar.GkmUpkeepRole{MemberDevice: true} },
-		Settings:         settings,
-		Clock:            clock,
+		SidecarId: reader.sidecarId,
+		Api:       reader.api,
+		Sign:      reader.sign,
+		Secrets:   newGkmClientEngineSecrets(),
+		Clock:     clock,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -258,42 +235,86 @@ func TestGkmClientReachesTheEngineForItsUpkeepAndAClaim(t *testing.T) {
 	if err != nil || served == nil {
 		t.Fatalf("the reader's ReaderKey: %v", err)
 	}
-	if _, err := sidecar.CheckGkmReaderKey(served, reader.sidecarId, reader.publicKey, clock.Now().UnixMilli()); err != nil {
-		t.Errorf("the served ReaderKey does not check: %v", err)
+	readerKey, err := sidecar.CheckGkmReaderKey(served, reader.sidecarId, reader.publicKey, clock.Now().UnixMilli())
+	if err != nil {
+		t.Fatalf("the served ReaderKey does not check: %v", err)
 	}
 	readerKeys, err := writer.api.ReaderKeys(ctx, []sidecar.Id{sidecar.NewId(), reader.sidecarId})
 	if err != nil || len(readerKeys) != 2 || readerKeys[0] != nil || readerKeys[1] == nil {
 		t.Errorf("the batch read: %v", err)
 	}
-	// the writer claims one of the KeyPackages upkeep uploaded, and gkm serves it whole
-	claim, err := writer.api.ClaimKeyPackage(ctx, repoId, groupId, reader.sidecarId)
+	// the writer stages the first generation's key to that ReaderKey, and gkm takes the delivery
+	holdersSha256 := sha256.Sum256(reader.sidecarId.Bytes())
+	key, rotate, err := sidecar.NewGkmFirstGeneration(repoId, groupId, &sidecar.GkmGenerationArgs{
+		Cause:         sidecar.GkmCauseRequest,
+		Auth:          &bridge.AuthPin{Version: 1, Chain: holdersSha256[:]},
+		Time:          clock.Now(),
+		HoldersSha256: holdersSha256[:],
+	})
 	if err != nil {
-		t.Fatalf("a claim: %v", err)
-	}
-	info, err := sidecar.ParseMlsKeyPackage(claim.GetKeyPackage())
-	if err != nil || !bytes.Equal(info.Ref, claim.GetKeyPackageRef()) || sidecar.Id(info.Credential.GetSidecarId()) != reader.sidecarId {
-		t.Errorf("the claimed KeyPackage: %v", err)
-	}
-	// the reader holds an r scope alone, which reaches no claim
-	if _, err := reader.api.ClaimKeyPackage(ctx, repoId, groupId, writer.sidecarId); !sidecar.IsGkmStatus(err, http.StatusForbidden) {
-		t.Errorf("a claim under r: %v", err)
-	}
-	welcomes, err := reader.api.Welcomes(ctx)
-	if err != nil || len(welcomes) != 0 {
-		t.Errorf("Welcomes before any Add: %v %v", welcomes, err)
-	}
-	// QD-747: the writer's ask reads welcome/<n>'s existence from the engine's HEAD, and r reaches no answer
-	if stands, err := writer.api.WelcomeStands(ctx, repoId, groupId, 3); err != nil || stands {
-		t.Errorf("an epoch with no Welcome: %v %v", stands, err)
-	}
-	if _, err := firstCluster.PutIfNoneMatch(ctx, gkmservice.GkmWelcomeKey(groupId, 3), []byte("a Welcome"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if stands, err := writer.api.WelcomeStands(ctx, repoId, groupId, 3); err != nil || !stands {
-		t.Errorf("an epoch whose Welcome stands: %v %v", stands, err)
+	delivery, err := sidecar.SealGkmDelivery(key, &sidecar.GkmDeliveryArgs{
+		GroupId:            groupId,
+		Type:               sidecar.GkmWrapTypeReader,
+		Recipient:          reader.sidecarId.Bytes(),
+		RecipientPublicKey: readerKey.Body.GetXwingPublicKey(),
+		Kind:               sidecar.GkmDeliveryStaged,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if stands, err := reader.api.WelcomeStands(ctx, repoId, groupId, 3); !sidecar.IsGkmStatus(err, http.StatusForbidden) || stands {
-		t.Errorf("the ask under r: %v %v", stands, err)
+	signedDelivery, err := sidecar.SignGkmDelivery(delivery, sidecar.GkmWrapTypeReader, writer.sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliveryBytes, err := proto.Marshal(signedDelivery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := &protocol.GkmWrapBatch{Deliveries: [][]byte{deliveryBytes}}
+	// the reader holds an r scope alone, which reaches no upload
+	if _, err := reader.api.UploadWraps(ctx, repoId, groupId, 1, key.Commitment(), batch); !sidecar.IsGkmStatus(err, http.StatusForbidden) {
+		t.Errorf("an upload under r: %v", err)
+	}
+	reply, err := writer.api.UploadWraps(ctx, repoId, groupId, 1, key.Commitment(), batch)
+	if err != nil || len(reply.GetResults()) != 1 || reply.GetResults()[0].GetStatus() != http.StatusCreated {
+		t.Fatalf("the writer's upload: %v %v", reply, err)
+	}
+	// no generation stands, so there is nothing to read of it
+	query := &sidecar.GkmWrapsQuery{Recipient: fmt.Sprintf("s:%x", reader.sidecarId.Bytes())}
+	if wraps, err := reader.api.Wraps(ctx, repoId, groupId, 1, query); !sidecar.IsGkmStatus(err, http.StatusNotFound) {
+		t.Errorf("a delivery read before its generation's claim: %v %v", wraps, err)
+	}
+	signedRotate, err := sidecar.SignGenRotate(rotate, writer.sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotateBytes, _ := proto.Marshal(signedRotate)
+	if _, err := firstCluster.PutIfNoneMatch(ctx, gkmservice.GkmGenerationKey(groupId, 1), rotateBytes, nil); err != nil {
+		t.Fatal(err)
+	}
+	// the reader reads it back and opens it with the key its upkeep holds
+	wraps, err := reader.api.Wraps(ctx, repoId, groupId, 1, query)
+	if err != nil || len(wraps.GetWraps()) != 1 {
+		t.Fatalf("the reader's deliveries: %v %v", wraps, err)
+	}
+	identityKey := func(sidecarId sidecar.Id) ([]byte, error) { return writer.publicKey, nil }
+	parsed, err := sidecar.ParseGkmDelivery(wraps.GetWraps()[0], sidecar.GkmWrapTypeReader, identityKey)
+	if err != nil || parsed.SignerId != writer.sidecarId {
+		t.Fatalf("the delivery read back: %v", err)
+	}
+	privateKey, err := upkeep.ReaderPrivateKey(parsed.Body.GetRecipientKeySha256())
+	if err != nil {
+		t.Fatalf("the key its upkeep holds: %v", err)
+	}
+	generation := &sidecar.GkmGeneration{Signed: signedRotate, SignerId: writer.sidecarId, Rotate: rotate}
+	if opened, err := sidecar.OpenGkmDelivery(parsed, generation, reader.sidecarId.Bytes(), privateKey); err != nil || !bytes.Equal(opened.Commitment(), key.Commitment()) {
+		t.Errorf("the delivery does not open: %v", err)
+	}
+	// another device's deliveries are no other's to read
+	if _, err := writer.api.Wraps(ctx, repoId, groupId, 1, query); !sidecar.IsGkmStatus(err, http.StatusForbidden) {
+		t.Errorf("a read of another device's deliveries: %v", err)
 	}
 }
 

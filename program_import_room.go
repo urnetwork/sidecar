@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // An import's room: the enclave's half of §43.7 to §43.11, in the enclave's daemon and outside its container. The
 // person's own device calls it over program_import_room_wire.go; nothing in the container and no other device can.
@@ -20,6 +20,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,6 +76,8 @@ type ProgramImportRoomSettings struct {
 	Gate  *ProgramImportGateSettings
 	Layer *ProgramImportLayerSettings
 	User  ProgramImportUserSettings
+	// The bounds of the harness's own package.
+	Package *ProgramImportPackageSettings
 	// The most a reviewed pack and one public read hold.
 	PackMaxByteCount int64
 	ReadMaxByteCount int64
@@ -101,7 +104,8 @@ type ProgramImportRoomSettings struct {
 func DefaultProgramImportRoomSettings() *ProgramImportRoomSettings {
 	return &ProgramImportRoomSettings{
 		Wire: DefaultProgramImportWireSettings(), Gate: DefaultProgramImportGateSettings(), Layer: DefaultProgramImportLayerSettings(),
-		User: ProgramImportUserSettings{Name: "agent", Uid: 1000, Gid: 1000}, PackMaxByteCount: 256 * 1024 * 1024, ReadMaxByteCount: 64 * 1024 * 1024,
+		Package: DefaultProgramImportPackageSettings(),
+		User:    ProgramImportUserSettings{Name: "agent", Uid: 1000, Gid: 1000}, PackMaxByteCount: 256 * 1024 * 1024, ReadMaxByteCount: 64 * 1024 * 1024,
 		UserFileMaxByteCount: 1024 * 1024, TrustFileMaxByteCount: 8 * 1024 * 1024, StateFileMaxByteCount: 64 * 1024 * 1024, DigestKeepAge: time.Minute,
 		CallMaxCount: 16, StopTimeout: 30 * time.Second, Transient: []string{"run", "tmp", "var/tmp", "var/log"},
 		LinkMaxCount: 40,
@@ -146,6 +150,8 @@ type ProgramImportRoomArgs struct {
 	Holds func() map[Id]uint64
 	Clock Clock
 	Log   Logger
+	// Whose certificates the harness's publisher may have, nil for the system's own. A test's publisher has its own.
+	packageRoots *x509.CertPool
 	// Told each refusal whole, for a test; nil in a release, whose log names its code alone, since an error may name the
 	// person's or the pack's own files.
 	Refused func(op string, err error)
@@ -174,6 +180,9 @@ type ProgramImportRoom struct {
 	seal      ProgramSha256
 	restored  bool
 	host      *programImportRoomHost
+	// The harness's package between its fetch, before the setup, and the install that lays it down.
+	packaged    *programImportPackage
+	packageBody *programImportRoomBody
 	// The last observation's content and the revision it was given.
 	observed string
 	revision Id
@@ -228,6 +237,7 @@ func (self *ProgramImportRoom) Close() {
 		service.Close()
 	}
 	self.running.Wait()
+	self.dropPackage()
 	if files != nil {
 		files.close()
 	}
@@ -457,8 +467,10 @@ func (self *ProgramImportRoom) read(ctx context.Context, call *programImportRoom
 	return result, err
 }
 
-// A setup to run: its script, the hosts it may reach, its environment and the tools to install.
+// A setup to run: its script, the hosts it may reach, its environment and the tools to install; and the package of the
+// harness that the review named, which the room itself fetches.
 type programImportSetupArgs struct {
+	Package     *programImportPackage `json:"package"`
 	Script      string                `json:"script,omitempty"`
 	Hosts       []string              `json:"hosts,omitempty"`
 	Environment map[string]string     `json:"environment,omitempty"`
@@ -484,13 +496,14 @@ func (self *ProgramImportRoom) enter(from, to string) error {
 
 // Leaves the room in its failed phase, where it takes no further step of a setup.
 func (self *ProgramImportRoom) failed() {
+	self.dropPackage()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.phase = programImportRoomFailed
 }
 
-// The second phase: the pack in its place and, where the person turned one on, its setup, both in a container that
-// reaches nothing but the approved hosts.
+// The second phase: the harness's package on the daemon's own disk, then the pack in its place and, where the person
+// turned one on, its setup, both in a container that reaches nothing but the approved hosts.
 func (self *ProgramImportRoom) setup(ctx context.Context, raw json.RawMessage, body io.Reader) (result any, err error) {
 	args := &programImportSetupArgs{}
 	if err := programImportRoomDecode(raw, args); err != nil {
@@ -502,13 +515,13 @@ func (self *ProgramImportRoom) setup(ctx context.Context, raw json.RawMessage, b
 	if args.Script != "" && (!strings.HasPrefix(args.Script, "./") || path.Join("/", args.Script)[1:] != args.Script[2:] || len(args.Tools) != 0) {
 		return nil, ErrProgramImportTree
 	}
+	if !args.Package.valid(self.settings.Package.MaxByteCount) {
+		return nil, ErrProgramImportTree
+	}
 	if err := self.enter(programImportRoomNew, programImportRoomSetup); err != nil {
 		return nil, err
 	}
-	check, err := self.args.Exits.AddressCheck(ctx)
-	if err == nil && check == nil {
-		err = ErrProgramImportUnavailable
-	}
+	check, err := self.prepare(ctx, args.Package)
 	if err != nil {
 		self.failed()
 		return nil, err
@@ -573,6 +586,26 @@ func (self *ProgramImportRoom) setup(ctx context.Context, raw json.RawMessage, b
 		return nil, programImportStepError(ctx, ErrProgramImportSetupFailed, err)
 	}
 	return done, ctx.Err()
+}
+
+// What a setup needs before anything of the pack runs: a disk nothing ran on, the addresses no egress may reach, and the
+// harness's package, whole and checked.
+func (self *ProgramImportRoom) prepare(ctx context.Context, row *programImportPackage) (*EgressAddressCheck, error) {
+	if err := self.fresh(); err != nil {
+		return nil, err
+	}
+	check, err := self.args.Exits.AddressCheck(ctx)
+	if err == nil && check == nil {
+		err = ErrProgramImportUnavailable
+	}
+	if err != nil {
+		return nil, err
+	}
+	body, err := self.fetchPackage(ctx, row, check)
+	if err != nil {
+		return nil, err
+	}
+	return check, self.keepPackage(row, body)
 }
 
 // A step's failure: ctx's own end where that is why, else what the step was, without the program's words.
@@ -700,9 +733,17 @@ func (self *ProgramImportRoom) install(ctx context.Context, raw json.RawMessage)
 			self.failed()
 		}
 	}()
+	row, body, err := self.takePackage(args.Start.Harness)
+	if err != nil {
+		return nil, err
+	}
+	defer body.close()
 	container, files, err := self.agents(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if err := files.placePackage(ctx, row, body); err != nil {
+		return nil, programImportStepError(ctx, ErrProgramImportInstallFailed, err)
 	}
 	step := &programImportRoomStep{container: container, user: self.settings.User.exec(), folder: args.Start.Workspace, environment: self.environment(args.Start.Environment)}
 	if err := self.placeInstall(ctx, files, step, args); err != nil {
@@ -1005,8 +1046,8 @@ func (self *ProgramImportRoom) unpack(ctx context.Context, args *programImportRe
 	}
 	defer layer.Close()
 	// Nothing ran in this incarnation, so nothing is there.
-	if entries, err := os.ReadDir(self.args.LayerPath); err != nil || len(entries) != 0 {
-		return errors.Join(err, ErrProgramImportChanged)
+	if err := self.fresh(); err != nil {
+		return err
 	}
 	return unpackProgramImportLayer(ctx, file, self.settings.Layer, layer)
 }

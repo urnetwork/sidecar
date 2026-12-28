@@ -7,7 +7,7 @@
 // connect's egress binding, its mark on Linux and its interface on macOS and Windows, and keep the host's own route, as
 // the daemon's transport does.
 
-package main
+package cli
 
 import (
 	"bufio"

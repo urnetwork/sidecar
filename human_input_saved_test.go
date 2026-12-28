@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"time"
 )
 
 // A saved value stays masked, owner-bound, destination-bound and absent
@@ -47,7 +46,7 @@ func TestHumanInputSavedOwnerAndBinding(t *testing.T) {
 	if saved, err := remote.listSaved(ctx); err != nil || len(saved) != 0 {
 		t.Fatal("another member listed this input")
 	}
-	if got, err := remote.Open(ctx, destination, field.Label); err == nil || got != nil {
+	if got, _, err := remote.Open(ctx, destination, field.Label); err == nil || got != nil {
 		t.Fatal("another member opened this input")
 	}
 	if bound, err := remote.Binding(ctx, field.Label); err == nil || bound != nil {
@@ -58,7 +57,7 @@ func TestHumanInputSavedOwnerAndBinding(t *testing.T) {
 	}
 	swapped := destination
 	swapped.ConnectionId = NewId()
-	if got, err := store.Open(ctx, swapped, field.Label); err == nil || got != nil {
+	if got, _, err := store.Open(ctx, swapped, field.Label); err == nil || got != nil {
 		t.Fatal("reused a value on a different connection")
 	}
 	// Even rewriting both the public destination and the derived purpose
@@ -74,11 +73,11 @@ func TestHumanInputSavedOwnerAndBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.put(id, humanSecretFile, forged)
-	if got, err := store.Open(ctx, swapped, field.Label); err == nil || got != nil {
+	if got, _, err := store.Open(ctx, swapped, field.Label); err == nil || got != nil {
 		t.Fatal("a substituted destination opened the old entry")
 	}
 	world.put(id, humanSecretFile, content)
-	got, err := store.Open(ctx, destination, field.Label)
+	got, _, err := store.Open(ctx, destination, field.Label)
 	defer clear(got)
 	if err != nil || !bytes.Equal(got, value) {
 		t.Fatal("the originating member could not recover the saved input")
@@ -96,6 +95,134 @@ func TestHumanInputSavedOwnerAndBinding(t *testing.T) {
 	view, err := store.list.List()
 	if err != nil || len(view.Entries) != 1 || view.Entries[0].State != RedactionStateRedact {
 		t.Fatal("permanent masking was lost after erase")
+	}
+}
+
+// One device of the member's, with a run on it whose person confirms.
+type testHumanSavedUse struct {
+	device  *testConnectionDevice
+	store   *humanSecretStore
+	host    *testHumanHost
+	input   *HumanInput
+	request HumanInputRequest
+}
+
+func newTestHumanSavedUse(t *testing.T, device *testConnectionDevice, destination HumanDestination, seed uint64) *testHumanSavedUse {
+	t.Helper()
+	use := &testHumanSavedUse{device: device, host: &testHumanHost{text: "synthetic-private-input-typed"},
+		store:   &humanSecretStore{store: device.store, list: newTestRedactionList(t, &testRedactionListStore{}, seed)},
+		request: HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: destination}}
+	settings := DefaultHumanInputSettings()
+	settings.DeviceId, settings.Host, settings.Vault, settings.Clock = device.id, use.host, use.store, device.world.clock
+	input, err := NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { input.EndRun(use.request.RunId) })
+	use.input = input
+	return use
+}
+
+// Fills one call of the run with field: what it got, "" for a refusal, and
+// whether the person was asked.
+func (self *testHumanSavedUse) fill(t *testing.T, field HumanInputField) (value string, asked bool) {
+	t.Helper()
+	calls := self.host.calls
+	self.host.use = ""
+	if !field.Saved {
+		self.host.use = HumanInputUseRun
+	}
+	values, err := self.input.resolve(t.Context(), self.request, []HumanInputField{field})
+	if err != nil {
+		if !errors.Is(err, ErrHumanInputUnavailable) {
+			t.Fatal(err)
+		}
+		return "", self.host.calls != calls
+	}
+	defer values.close()
+	return string(values.byField[field]), self.host.calls != calls
+}
+
+// Whether the run holds a copy of field.
+func (self *testHumanSavedUse) holds(field HumanInputField) bool {
+	self.input.stateLock.Lock()
+	defer self.input.stateLock.Unlock()
+	run := self.input.runs[self.request.RunId]
+	return run != nil && run.held[humanInputKey{field: field, destination: self.request.Destination}] != nil
+}
+
+// An erased value ends in the runs that a person confirmed it for already,
+// on the device where they erase it and on their others as soon as those
+// hear of it. Other saved values of a run still fill, and so does one that
+// was typed for it. A name that is saved again is another value. A device
+// whose consent was withdrawn fills none.
+func TestHumanInputEraseEndsRunningUse(t *testing.T) {
+	world, member, definitions, device := newTestConnectionWorld(t)
+	peer := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, definitions, nil)
+	ctx := t.Context()
+	destination := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}
+	here, there := newTestHumanSavedUse(t, device, destination, 20), newTestHumanSavedUse(t, peer, destination, 21)
+	erased, kept := HumanInputField{Label: "erased", Saved: true}, HumanInputField{Label: "kept", Saved: true}
+	typed := HumanInputField{Kind: "text", Label: "typed"}
+	want := map[HumanInputField]string{erased: "synthetic-private-input-erased", kept: "synthetic-private-input-kept", typed: here.host.text}
+	for _, field := range []HumanInputField{erased, kept} {
+		if err := here.store.Save(ctx, destination, HumanInputField{Kind: "password", Label: field.Label}, []byte(want[field])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, asks := range []bool{true, false} {
+		for _, use := range []*testHumanSavedUse{here, there} {
+			for _, field := range []HumanInputField{erased, kept, typed} {
+				if value, asked := use.fill(t, field); value != want[field] || asked != asks {
+					t.Fatalf("%s is filled %t, asked %t", field.Label, value == want[field], asked)
+				}
+			}
+		}
+	}
+
+	shown, err := here.store.listSaved(ctx)
+	if err != nil || len(shown) != 2 || shown[0].Name != erased.Label {
+		t.Fatal("the saved values are not listed")
+	}
+	if err := here.store.erase(ctx, shown[0]); err != nil {
+		t.Fatal(err)
+	}
+	if here.holds(erased) {
+		t.Fatal("this device's run keeps a copy of the erased value")
+	}
+	// the log's entry reaches the other device, which fills nothing just then
+	there.store.store.savedUses.tell()
+	if there.holds(erased) {
+		t.Fatal("the other device's run keeps a copy of the erased value")
+	}
+	for _, use := range []*testHumanSavedUse{here, there} {
+		if value, asked := use.fill(t, erased); value != "" || asked {
+			t.Fatalf("the erased value fills another call: %t, asked %t", value != "", asked)
+		}
+		for _, field := range []HumanInputField{kept, typed} {
+			if value, asked := use.fill(t, field); value != want[field] || asked {
+				t.Fatalf("%s ended with another value, asked %t", field.Label, asked)
+			}
+		}
+	}
+
+	// saved again under its name, it is another value, which each run asks about anew
+	want[erased] = "synthetic-private-input-anew"
+	if err := here.store.Save(ctx, destination, HumanInputField{Kind: "password", Label: erased.Label}, []byte(want[erased])); err != nil {
+		t.Fatal(err)
+	}
+	for _, use := range []*testHumanSavedUse{here, there} {
+		if value, asked := use.fill(t, erased); value != want[erased] || !asked {
+			t.Fatalf("a name saved again is filled as saved now %t, asked %t", value == want[erased], asked)
+		}
+	}
+
+	world.withdraw(member, peer.id)
+	if value, _ := there.fill(t, kept); value != "" || there.holds(kept) {
+		t.Fatal("a device whose consent was withdrawn fills a saved value")
+	}
+	if value, asked := here.fill(t, kept); value != want[kept] || asked {
+		t.Fatal("the withdrawal of another device ended the use on this one")
 	}
 }
 
@@ -129,50 +256,6 @@ func TestHumanInputSavedRefusals(t *testing.T) {
 	}
 }
 
-// A device asks core again after each change to its network, and knows no answer until then: saving a value, or using a
-// saved one, at that moment waits for the answer, where asking once would have refused the person's whole answer. An
-// answer that never comes, or that says no, refuses it.
-func TestHumanInputSavedWaitsToHearWhatTheNetworkKeeps(t *testing.T) {
-	_, _, _, device := newTestConnectionWorld(t)
-	ctx := context.Background()
-	store := &humanSecretStore{store: device.store, list: newTestRedactionList(t, &testRedactionListStore{}, 14)}
-	destination := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}
-	field := HumanInputField{Label: "sample", Kind: "password"}
-	value := []byte("synthetic-private-input-three")
-	device.repos.versionless = false
-	waits := 0
-	late := func(_ context.Context, timeout time.Duration) (bool, error) {
-		waits += 1
-		if timeout != DefaultOauthSettings().ConnectionGateWaitMax || timeout <= 0 {
-			t.Errorf("waits %v for the answer", timeout)
-		}
-		return true, nil
-	}
-	never := func(context.Context, time.Duration) (bool, error) { return false, ErrEvsFormat2GateUnknown }
-
-	for _, refused := range []func(context.Context, time.Duration) (bool, error){never, nil} {
-		device.repos.awaitVersionless = refused
-		if err := store.Save(ctx, destination, field, value); !errors.Is(err, ErrHumanInputUnavailable) || len(device.repos.created) != 0 {
-			t.Fatalf("a save the network does not keep: %v, %d repos", err, len(device.repos.created))
-		}
-	}
-	device.repos.awaitVersionless = late
-	if err := store.Save(ctx, destination, field, value); err != nil {
-		t.Fatalf("a save whose answer came late: %v", err)
-	}
-	got, err := store.Open(ctx, destination, field.Label)
-	defer clear(got)
-	if err != nil || !bytes.Equal(got, value) || waits != 2 {
-		t.Fatalf("a saved value whose answer came late: %v, %d waits", err, waits)
-	}
-	for _, refused := range []func(context.Context, time.Duration) (bool, error){never, nil} {
-		device.repos.awaitVersionless = refused
-		if got, err := store.Open(ctx, destination, field.Label); !errors.Is(err, ErrHumanInputUnavailable) || got != nil {
-			t.Fatalf("a saved value with no answer: %v", err)
-		}
-	}
-}
-
 // Another of the member's devices makes a secret repo at this moment, for a connection or a value of its own, or left it
 // half made: it can hold no saved value, so the person's stand, open and are erased beside it. A repo that may hold one
 // still refuses them all, since its name may be the same.
@@ -197,7 +280,7 @@ func TestHumanInputSavedBesideAHalfMadeRepo(t *testing.T) {
 			}
 			return nil
 		})
-		opened, err := store.Open(t.Context(), destination, "first")
+		opened, _, err := store.Open(t.Context(), destination, "first")
 		if (err == nil) != row.stands || row.stands && !bytes.Equal(opened, value) {
 			t.Errorf("a saved value beside a repo that answers %v: %v", row.err, err)
 		}
@@ -272,7 +355,7 @@ func TestHumanInputSavedWaitsForAnotherDevicesRepo(t *testing.T) {
 			return err
 		},
 		"a saved value": func() error {
-			opened, err := store.Open(t.Context(), destination, "first")
+			opened, _, err := store.Open(t.Context(), destination, "first")
 			if err == nil && !bytes.Equal(opened, value) {
 				err = errors.New("another value")
 			}
@@ -334,7 +417,7 @@ func TestHumanInputSavedTwiceByTwoDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, store := range []*humanSecretStore{here, there} {
-		if value, err := store.Open(t.Context(), first, pin.Label); err == nil {
+		if value, _, err := store.Open(t.Context(), first, pin.Label); err == nil {
 			t.Fatalf("a name saved twice opened %q", value)
 		}
 		if _, err := store.Binding(t.Context(), pin.Label); !errors.Is(err, ErrHumanInputSavedTwice) || !errors.Is(err, ErrHumanInputUnavailable) {
@@ -343,7 +426,7 @@ func TestHumanInputSavedTwiceByTwoDevices(t *testing.T) {
 		if err := store.Save(t.Context(), first, pin, []byte("synthetic-third-pin")); err == nil {
 			t.Fatal("a name saved twice was saved a third time")
 		}
-		if value, err := store.Open(t.Context(), first, other.Label); err != nil || string(value) != "synthetic-token" {
+		if value, _, err := store.Open(t.Context(), first, other.Label); err != nil || string(value) != "synthetic-token" {
 			t.Fatalf("another name beside one saved twice: %q, %v", value, err)
 		}
 	}
@@ -358,7 +441,7 @@ func TestHumanInputSavedTwiceByTwoDevices(t *testing.T) {
 			}
 		}
 	}
-	if value, err := there.Open(t.Context(), first, pin.Label); err != nil || string(value) != "synthetic-laptop-pin" {
+	if value, _, err := there.Open(t.Context(), first, pin.Label); err != nil || string(value) != "synthetic-laptop-pin" {
 		t.Fatalf("the value that was kept: %q, %v", value, err)
 	}
 }

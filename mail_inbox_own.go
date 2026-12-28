@@ -44,11 +44,54 @@ type MailInboxPreferenceUpdate struct {
 // The preferences explicitly stored in this member's mailbox, keyed by canonical address.
 // Any address absent from the answer uses its address as its name and participates in All inboxes and notifications.
 func (self *MailClient) InboxSettings(ctx context.Context) (map[string]*MailInboxPreference, error) {
+	return self.readInboxSettings(ctx, false)
+}
+
+// Whether the member is told of any mail that comes to mailboxId, their own: not where the notifications of every address
+// that leads there are off, as the newest settings say. A burner's names have no such switch, so one that takes mail
+// counts, and so does a mailbox that no address leads to yet.
+func (self *MailClient) notifies(ctx context.Context, mailboxId Id) (bool, error) {
+	config, err := self.syncedConfig(ctx)
+	if err != nil {
+		return false, err
+	}
+	burners, err := config.Burners()
+	if err != nil {
+		return false, err
+	}
+	for _, burner := range burners {
+		if burner.MailboxRepoId == mailboxId && burner.State == protocol.MailBurnerState_MAIL_BURNER_LIVE {
+			return true, nil
+		}
+	}
+	addresses, err := config.Addresses()
+	if err != nil {
+		return false, err
+	}
+	settings, err := self.readInboxSettings(ctx, true)
+	if err != nil {
+		return false, err
+	}
+	muted := false
+	for _, address := range addresses {
+		if !address.Known || address.MailboxRepoId != mailboxId {
+			continue
+		}
+		if preference := settings[address.Address]; preference == nil || preference.Notify {
+			return true, nil
+		}
+		muted = true
+	}
+	return !muted, nil
+}
+
+// The member's preferences by address, an address without any left out. fresh asks the store, not what this device read last.
+func (self *MailClient) readInboxSettings(ctx context.Context, fresh bool) (map[string]*MailInboxPreference, error) {
 	mailbox, err := self.inboxPreferenceMailbox(AclEvsRead)
 	if err != nil {
 		return nil, err
 	}
-	preferences, _, err := readMailInboxPreferences(ctx, mailbox.store, self.inboxPreferenceFormat(), false)
+	preferences, _, err := readMailInboxPreferences(ctx, mailbox.store, self.inboxPreferenceFormat(), fresh)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +183,7 @@ func (self *MailClient) inboxPreferenceMailbox(right AclEvsRights) (*mailInboxPr
 	if !ok || !state.ConsentedFor(self.sidecarId, memberId) {
 		return nil, ErrMailInboxPreferenceNotConsented
 	}
-	mailboxId, _, ok := mailRepoOfKind(state, protocol.RepoKind_REPO_KIND_MAILBOX, func(repo *protocol.AclRepo) bool {
+	mailboxId, _, ok := repos.standing(state, protocol.RepoKind_REPO_KIND_MAILBOX, func(repo *protocol.AclRepo) bool {
 		return mailRepoOwnedBy(repo, memberId)
 	})
 	if !ok {

@@ -10,7 +10,7 @@
 // conformance run pins. A harness whose binary is not on the PATH says nothing; one whose version does not read says
 // so.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -158,7 +158,8 @@ var urGatewayHarnessVersionOutput = func(ctx context.Context, binary string, set
 	ctx, cancel := context.WithTimeout(ctx, settings.HarnessVersionTimeout)
 	defer cancel()
 	output := &urGatewayBoundedBuffer{limit: settings.HarnessVersionByteCount}
-	command := exec.CommandContext(ctx, path, "--version")
+	command := sidecar.CommandWithoutWindow(exec.CommandContext(ctx, path, "--version"))
+	command.Env = sidecar.ProgramEnvironment()
 	command.Stdout = output
 	if err := command.Run(); err != nil {
 		return nil, err

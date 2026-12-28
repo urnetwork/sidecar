@@ -334,7 +334,7 @@ func TestListenNameIsReadByTheApprover(t *testing.T) {
 			if item.Render.NameUnread || len(item.Decisions) != 2 || strings.Contains(item.Render.Text(), "does not read") {
 				t.Errorf("%s: the item %+v:\n%s", c.name, item, item.Render.Text())
 			}
-			if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err != nil {
+			if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 				t.Errorf("%s: an approval: %v", c.name, err)
 			} else if decision := world.lastDecision(); !decision.Binds(request) ||
 				decision.Decision.GetDecision() != uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE) {
@@ -346,11 +346,11 @@ func TestListenNameIsReadByTheApprover(t *testing.T) {
 			!strings.Contains(item.Render.Text(), "socket_name: it does not read as the action's grant_dst") {
 			t.Errorf("%s: the item %+v:\n%s", c.name, item, item.Render.Text())
 		}
-		err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil)
+		err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil)
 		if !errors.Is(err, ErrApprovalListenName) || world.decisionCount() != 0 {
 			t.Errorf("%s: an approval answered %v, %d filed", c.name, err, world.decisionCount())
 		}
-		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 			t.Errorf("%s: a denial: %v", c.name, err)
 		} else if denial := world.lastDecision(); denial.Decision.GetDecision() != uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY) {
 			t.Errorf("%s: the denial %+v", c.name, denial.Decision)

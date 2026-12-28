@@ -21,9 +21,10 @@ func (self *GkmGroupClient) HandOnRepoKey(ctx context.Context, repoId Id) (bool,
 		return false, err
 	}
 	defer manager.flowLock.Unlock()
-	// a sync hands on only in KeyDelivery mode: a leaf's group brings its other leaves in by commits, which may come
-	// after this device is gone
-	syncErr = errors.Join(syncErr, manager.answerLateInFlow(ctx))
+	if syncErr != nil {
+		// a sync that was cut short handed on nothing, and this device may hold the generation all the same
+		syncErr = errors.Join(syncErr, manager.answerLateInFlow(ctx))
+	}
 	late, err := manager.lateDeliveryInFlow()
 	if err != nil {
 		return false, errors.Join(syncErr, err)

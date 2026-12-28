@@ -46,6 +46,10 @@ type DropBody struct {
 	Body      []byte
 	// The body, checked and indexed by lineage entry.
 	Lists *sidecar.EvsDropLists
+	// See DropTableEntry.CancelMayCome.
+	CancelMayCome bool
+	// It is a drop, and had a window that a cancel could come in.
+	Windowed bool
 }
 
 // Whether it is a drop, action 1, rather than a cancel.
@@ -194,7 +198,25 @@ func (self *DropIndex) Body(ctx context.Context, cluster sidecar.BlobCluster, re
 		defer self.stateLock.Unlock()
 		self.readCount += 1
 	}()
-	record, err := ReadRecordLocated(ctx, self.records, self.locator, cluster, repoId, refId, entry.Place)
+	body, err := readDropBody(repoId, refId, version, entry, func(place *protocol.EvsPlace) (*sidecar.EvsBatchRecord, error) {
+		return ReadRecordLocated(ctx, self.records, self.locator, cluster, repoId, refId, place)
+	})
+	if err != nil {
+		return nil, err
+	}
+	self.put(key, body, body.byteCount())
+	return body, nil
+}
+
+// Whether a cancel of the DROP that push carried may still come with the rest of its ref's history: a re-seed wrote its
+// record, whose type, or whose parts', is the mark, and it left a window. Of one that ran at once evs took no cancel.
+func dropCancelMayCome(reseeded bool, push *protocol.EvsPush, history *protocol.EvsDropHistory) bool {
+	return reseeded && history.GetAction() == evsDropActionDrop && push.GetTimeMs() < history.GetNotBeforeMs()
+}
+
+// The DROP committed at version of refId, whose window entry is entry, from its record as readRecord gives it.
+func readDropBody(repoId sidecar.Id, refId sidecar.Id, version uint64, entry *sidecar.EvsWindowEntry, readRecord func(place *protocol.EvsPlace) (*sidecar.EvsBatchRecord, error)) (*DropBody, error) {
+	record, err := readRecord(entry.Place)
 	if err != nil {
 		return nil, err
 	}
@@ -206,6 +228,7 @@ func (self *DropIndex) Body(ctx context.Context, cluster sidecar.BlobCluster, re
 		return nil, err
 	}
 	var bodyBytes []byte
+	reseeded := record.Type == protocol.EvsBatchRecordType_EVS_BATCH_RESEED
 	switch record.Type {
 	// a one-part DROP re-seeded with its repo lies here under the reseed type (§11.13's re-seed row; QD-725)
 	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH, protocol.EvsBatchRecordType_EVS_BATCH_RESEED:
@@ -224,13 +247,14 @@ func (self *DropIndex) Body(ctx context.Context, cluster sidecar.BlobCluster, re
 		if err != nil {
 			return nil, err
 		}
-		partRecord, err := ReadRecordLocated(ctx, self.records, self.locator, cluster, repoId, refId, parts[0].Place)
+		partRecord, err := readRecord(parts[0].Place)
 		if err != nil {
 			return nil, err
 		}
 		if partRecord.PushId != entry.PushId {
 			return nil, fmt.Errorf("%w: a DROP's part 1 is another push's", ErrEvsStatementMismatch)
 		}
+		reseeded = partRecord.Type == protocol.EvsBatchRecordType_EVS_BATCH_RESEED
 		if bodyBytes, err = evsPartDropBody(partRecord); err != nil {
 			return nil, err
 		}
@@ -241,12 +265,12 @@ func (self *DropIndex) Body(ctx context.Context, cluster sidecar.BlobCluster, re
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvsStatementMismatch, err)
 	}
-	body := &DropBody{
+	return &DropBody{
 		RefId: refId, Version: version, PushId: entry.PushId, Place: entry.Place,
 		Statement: statement.Bytes, Body: bodyBytes, Lists: lists,
-	}
-	self.put(key, body, body.byteCount())
-	return body, nil
+		CancelMayCome: dropCancelMayCome(reseeded, statement.Push, lists.History()),
+		Windowed:      dropCancelMayCome(true, statement.Push, lists.History()),
+	}, nil
 }
 
 // A part record's DROP body, section 9 of its sections slice; empty for a part that carries none.

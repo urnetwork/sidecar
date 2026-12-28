@@ -51,8 +51,37 @@ assert WORDS <= 5839, ('glossary over 5,839 words', WORDS)
 # Current tiers and storage grace (§§20.4 and 20.7).
 _TIERS = {'Community, Pro, Team': 'Community and Pro store locally. Team adds members and SSO. Every plan supports custom '
                          'domains.',
+ 'current store': "The hosted store on compute plans and Team; otherwise the network store, else the device's "
+                  'island.',
  'lapse': 'A fall to Community without recorded customer cancellation. Only uncharged hosted storage gets 90 days, '
           'versus 30 when chosen.'}
 GLOSSARY = [(term, _TIERS.get(term, meaning), section) for term, meaning, section in GLOSSARY]
+
+# The words that a person reads, and the count that was a cap (owner decision 1515).
+_BOT = "[DESIGN-UI.md's Bot area](DESIGN-UI.md#bot)"
+_WORDS = {'agent': f' What a person reads follows harness, session, agent, as {_BOT} sets it.',
+          'run': f" In what a person reads, a leading agent's run is a session ({_BOT})."}
+_NEW = {'sidecar_clients': "A count of connected sidecar clients for URnetwork's own numbers. It was a cap until owner decision 1515."}
+assert {t for t, _, _ in GLOSSARY} >= set(_WORDS) | set(_NEW)
+GLOSSARY = [(t, _NEW.get(t, d + _WORDS.get(t, '')), s) for t, d, s in GLOSSARY]
 WORDS = sum(len((t + ' ' + d).split()) for t, d, _ in GLOSSARY)
-assert WORDS <= 5839, ('glossary over 5,839 words', WORDS)
+assert WORDS <= 5900, ('glossary over 5,900 words', WORDS)
+
+# Key deliveries alone (owner decision 1598): MLS's words leave, and the key words say what §10 now does.
+_GONE = {'0x0010', 'DS (Delivery Service)', 'epoch (MLS)', 'external commit', 'GroupInfo', 'KEK_e', 'KeyPackage', 'MLS', 'leaves rule'}
+_KEYS = {
+    'GenLink_g, GenWrap_e, LeafWrap': ('GenLink_g', 'The ladder link by which RK_g opens RK_{g-1}.', '§10.5'),
+    'relay-only': ('relay-only', 'Never on a direct connection: edge clients, paired devices, shares and compute exits.', '§6.13'),
+    'GKM': ('GKM', "Group key management: gkm, which stores each generation's wrapped keys and orders who makes the next one.", '§10.6'),
+    'GroupForm': ('GroupForm', "A signed statement creating or re-forming a repo's group, naming the one before.", '§10.6'),
+    'HeadCheck': ('HeadCheck', 'A peer RPC comparing auth pins, generations, ref heads and vetoes with another admitted sidecar.', '§6.4'),
+    'readers(repo)': ('readers(repo)', 'The sidecars policy lets read a repo, each through per-generation wraps.', '§8.12'),
+    'ReaderKey, ReaderWrap': ('ReaderKey, ReaderWrap', "A reader's signed X-Wing key, valid 7 days, and a KeyDelivery of RK_g to it.", '§10.5'),
+    'key holders': ('key holders', 'The parties a generation is wrapped to: member devices, uncovered agents, live Delegations and '
+                    'recovery keys.', '§10.5'),
+    'soft state': ('soft state', 'Rebuildable Redis state outside the rdb bundles (leases, push sequences, verified caches), never a '
+                   'commit point.', '§19.7'),
+}
+assert {t for t, _, _ in GLOSSARY} >= _GONE | set(_KEYS), (_GONE | set(_KEYS)) - {t for t, _, _ in GLOSSARY}
+GLOSSARY = [_KEYS.get(t, (t, d, s)) for t, d, s in GLOSSARY if t not in _GONE]
+WORDS = sum(len((t + ' ' + d).split()) for t, d, _ in GLOSSARY)

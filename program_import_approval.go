@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Kind 19 is necessary for every Get, including an update or received
 // reference. No setup endpoint is available directly to a daemon caller.
@@ -112,9 +112,12 @@ func (self *programImportOwner) RequireDisclosure(ctx context.Context, id string
 		id != "import:enclave" && id != "enclave:"+attempt.review.Provider {
 		return ErrDisclosureRequired
 	}
-	verdict, err := self.provider.launcher.check(ctx, id)
+	verdict, err := self.provider.launcher.check(ctx, id, attempt.review.Label)
 	if err != nil {
 		return err
+	}
+	if verdict != nil && verdict.Page != nil && !verdict.Covered {
+		return verdict.Required("")
 	}
 	if !programImportDisclosure(id, verdict) {
 		return ErrDisclosureRequired

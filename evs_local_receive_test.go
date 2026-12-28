@@ -78,6 +78,8 @@ type evsTestReceiver struct {
 	mounts    *EvsMounts
 	mount     *EvsLocalRepo
 	socket    string
+	// what the pushing runs say of themselves (EvsGitReceiveSession.runs), nil for a push that names none
+	runs func() (tainted bool, limitedUse bool)
 }
 
 func newEvsTestReceiver(t *testing.T, publisher *evsTestPublisher) *evsTestReceiver {
@@ -147,7 +149,7 @@ func (self *evsTestReceiver) commit(dir string, files map[string]string) EvsGitO
 // Pushes args from a clone through a receive session, answering git's output and whether it succeeded.
 func (self *evsTestReceiver) push(dir string, args ...string) (string, bool) {
 	self.t.Helper()
-	session, closeSession := self.mounts.OpenReceiveSession(self.mount, "")
+	session, closeSession := self.mounts.openReceiveSession(self.mount, "", self.runs)
 	defer closeSession()
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
@@ -441,7 +443,7 @@ func TestEvsLocalReceiveImportHelperTakesOnlyItsDeletion(t *testing.T) {
 }
 
 // pre-receive refuses the whole push, printing why: a commit whose committer is no client of this sidecar, with both
-// config values and ur evs import named; and a ref outside refs/heads/ and refs/tags/.
+// config values, git's and jj's commands for them and ur evs import named; and a ref outside refs/heads/ and refs/tags/.
 func TestEvsLocalReceivePreReceiveRefusals(t *testing.T) {
 	publisher := newEvsTestPublisher(t)
 	receiver := newEvsTestReceiver(t, publisher)
@@ -452,6 +454,13 @@ func TestEvsLocalReceivePreReceiveRefusals(t *testing.T) {
 	if ok || !strings.Contains(out, "someone@example.invalid") || !strings.Contains(out, SidecarCommitterEmail(publisher.writer.test.client.args.Identity().ClientId)) ||
 		!strings.Contains(out, "ur evs import") {
 		t.Fatalf("a foreign committer: %v %s", ok, out)
+	}
+	// jj ignores git's committer settings, so its own two commands stand beside them
+	email := SidecarCommitterEmail(publisher.writer.test.client.args.Identity().ClientId)
+	for _, command := range []string{"git config committer.email '" + email + "'", "jj config set --repo user.name ", "jj config set --repo user.email " + email, "ur jj setup"} {
+		if !strings.Contains(out, command) {
+			t.Errorf("the refusal leaves out %q: %s", command, out)
+		}
 	}
 	if version := receiver.headVersion("main"); version != 0 {
 		t.Fatalf("evs took a refused push: %d", version)
@@ -641,6 +650,15 @@ func TestEvsLocalReceivePrefixRefusesOverStockGit(t *testing.T) {
 	receiver.commit(dir, map[string]string{"README/inner": "x\n"})
 	out, _ = receiver.push(dir, "origin", "HEAD:refs/heads/feature")
 	refusedClean("a directory over a file", out, "refs/heads/feature", "prefix rule: README")
+	// a merge that brings somebody else's file into a branch that stands says what to do instead
+	evsTestGit(t, dir, "reset", "-q", "--hard", c1.String())
+	evsTestGit(t, dir, "checkout", "-q", "-b", "theirs")
+	receiver.commit(dir, map[string]string{"README": "theirs\n"})
+	evsTestGit(t, dir, "checkout", "-q", "feature")
+	receiver.commit(dir, map[string]string{"agents/build/out": "built beside\n"})
+	evsTestGit(t, dir, "merge", "-q", "--no-edit", "theirs")
+	out, _ = receiver.push(dir, "origin", "HEAD:refs/heads/feature")
+	refusedClean("a merge", out, "refs/heads/feature", "prefix rule: a merge brings README into this branch: push it as a new branch or to a branch of your own, or merge this branch into main")
 	// two refs in one push: main refused, feature landing with a change under the prefix
 	evsTestGit(t, dir, "reset", "-q", "--hard", c1.String())
 	under := receiver.commit(dir, map[string]string{"agents/build/out": "built two\n"})

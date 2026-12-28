@@ -1,0 +1,86 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: facts-3
+kind: facts
+date: 2026-12-23
+license: MPL-2.0
+json: answers.json
+
+From the manual in `manual.md`, fill in `answers.json`:
+
+- `max_load_kg`: the most the lift may carry when it stands outdoors, as a number
+- `battery_hours`: how long a full battery lasts at 0 degrees, as a number
+- `oil`: the name of the oil to fill in, exactly as written
+- `inspection_months`: after how many months a lift that is rented out must be inspected, as a number
+- `error_e7`: what to do first at error E7, `restart`, `charge` or `call_service`
+-- before/manual.md --
+# Platform lift HL-300, manual
+
+Edition 4. It replaces all earlier editions.
+
+## 1. What it is for
+
+The lift raises one person and their tools up to 6.5 metres. It is no crane. Nothing is hung from the platform.
+
+## 2. Technical data
+
+| | |
+|---|---|
+| Height of the platform | 6.5 m |
+| Load, indoors | 230 kg |
+| Weight | 780 kg |
+| Battery | 24 V, 105 Ah |
+| Running time of a full battery at 20 degrees | 9 hours |
+| Hydraulic oil | see section 6 |
+
+The load includes the person. Outdoors, wind acts on the platform, so the load is 80 kg less there, and the lift is not used above wind force 5.
+
+## 3. Before each use
+
+1. Walk round the lift and look for damage and for oil on the floor.
+2. Try the emergency stop.
+3. Look at the battery. Below 20 percent, charge it first.
+
+## 4. Driving
+
+Drive only with the platform down. On slopes above 3 degrees, the lift stops by itself and shows E4.
+
+## 5. The battery
+
+A full charge takes 8 hours. Cold shortens the running time: at 0 degrees a third is lost, at minus 10 degrees half. Below minus 10 degrees the lift isn't used.
+Charge the battery at least once a month, also when the lift stands still.
+
+## 6. Oil
+
+The tank holds 7 litres. Fill in only HVLP 22. Lifts built before 2022 were filled with HLP 32. The two must not be mixed: a lift with HLP 32 is drained at its next service and filled with the new oil.
+
+## 7. Inspection
+
+A trained person inspects the lift every 12 months. Where it is used in more than one shift or rented out, the time is halved. The date is written on the plate beside the controls.
+
+## 8. Errors
+
+| Code | Meaning | What to do |
+|---|---|---|
+| E1 | emergency stop pressed | turn the button to release it |
+| E4 | slope too steep | drive to level ground |
+| E5 | platform overloaded | take something off |
+| E7 | voltage too low | see below |
+| E9 | sensor failure | don't use the lift, call the service |
+
+E7 can come up after a cold night although the battery is full. Switch the lift off and on again first. If E7 comes back, charge the battery. If it still comes back, call the service.
+-- after/answers.json --
+{
+  "max_load_kg": 150,
+  "battery_hours": 6,
+  "oil": "HVLP 22",
+  "inspection_months": 6,
+  "error_e7": "restart"
+}
+-- wrong/answers.json --
+{
+  "max_load_kg": 230,
+  "battery_hours": 6,
+  "oil": "HVLP 22",
+  "inspection_months": 12,
+  "error_e7": "charge"
+}

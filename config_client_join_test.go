@@ -1,10 +1,10 @@
 // QD-817's join on the test network: a device whose keychain holds no generation of the config repo, so it opens no
 // config head, follows the log past base 1 rows-only, handing each state it so reaches to its key client unconfirmed
-// and nothing else; once the key client takes its Welcome the full pass re-reads every base from the genesis, each head
-// judged, and only then does the client answer WaitFor; a forged head at a base the rows-only pass applied withholds
-// that pass's confirmation; and a device that holds the key, from the start or at a restart, keeps the full check from
-// base 1, never running the rows-only pass. The key client and the head reader over evs are fakes that share whether
-// the keychain holds the config key, since a head reader over evs opens a head only with it.
+// and nothing else; once the key client opens its delivery the full pass re-reads every base from the genesis, each
+// head judged, and only then does the client answer WaitFor; a forged head at a base the rows-only pass applied
+// withholds that pass's confirmation; and a device that holds the key, from the start or at a restart, keeps the full
+// check from base 1, never running the rows-only pass. The key client and the head reader over evs are fakes that share
+// whether the keychain holds the config key, since a head reader over evs opens a head only with it.
 
 package sidecar
 
@@ -60,7 +60,7 @@ func (self *testConfigJoiner) AuthUnconfirmed(state GkmAuthView, configRepoId Id
 	self.handed.Set(state.Pin().GetVersion())
 }
 
-// The keychain takes the config key, as a Welcome's join keeps it: every waiter looks again.
+// The keychain takes the config key, as a first delivery's sync keeps it: every waiter looks again.
 func (self *testConfigJoiner) hold() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -217,7 +217,7 @@ func testConfigWaitAnswers(client *ConfigClient, n uint64) bool {
 // A device with no config key follows the log past base 1 rows-only: the key client alone hears of it, unconfirmed and
 // naming the genesis's config repo, its pin is kept as the floor, the full pass's first head is withheld for want of the
 // key, and nothing answers State, VerifiedState or WaitFor, no AuthAdvanced and no entry callback. Once the key client
-// takes its Welcome the full pass re-reads every base from the genesis, each head judged, and the client stands on the
+// opens its delivery the full pass re-reads every base from the genesis, each head judged, and the client stands on the
 // network's state, the rows-only log gone, and follows on as any reader does.
 func TestConfigClientJoinsRowsOnlyThenStandsOnTheFullReread(t *testing.T) {
 	world := newTestConfigClientWorld(t)
@@ -268,7 +268,7 @@ func TestConfigClientJoinsRowsOnlyThenStandsOnTheFullReread(t *testing.T) {
 	}
 	handedBefore := len(states)
 
-	// the key client takes its Welcome: the follower wakes for the full pass
+	// the key client opens its delivery: the follower wakes for the full pass
 	joiner.hold()
 	state := world.caughtUp(client)
 	testConfigStatesEqual(t, state, net.log.State())
@@ -300,6 +300,69 @@ func TestConfigClientJoinsRowsOnlyThenStandsOnTheFullReread(t *testing.T) {
 		t.Errorf("entry callbacks heard %v after the join", callbacks)
 	}
 	callbacksLock.Unlock()
+}
+
+// A joining device says what the log holds once it read it to its end, not while api serves less than a hint named, and no
+// more once the full pass stands.
+func TestAJoiningDeviceKnowsWhenItReadTheLogToItsEnd(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	world.joinedNetwork()
+	joiner := newTestConfigJoiner(false)
+	settings := DefaultConfigClientSettings()
+	settings.LogSettings, settings.Log = testConfigLogSettings(), NewNoopLogger()
+	read := make(chan struct{}, 1)
+	client, err := NewConfigClient(context.Background(), &ConfigClientArgs{
+		NetworkId: net.networkId, GenesisChain: bridge.GenesisChain(net.signedGenesis), Projection: world.projection,
+		Heads: newTestConfigKeyedHeads(world.heads, joiner), Store: world.store, Gkm: world.gkm, Joiner: joiner,
+		Clock: world.clock, Settings: settings,
+		joinRead: func() {
+			select {
+			case read <- struct{}{}:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	await := func(what string, is func(state *ConfigState) bool) {
+		t.Helper()
+		for !is(client.UnconfirmedState()) {
+			select {
+			case <-read:
+			case <-time.After(testConfigJoinTimeout):
+				t.Fatalf("waited until %s", what)
+			}
+		}
+	}
+	atTip := func(state *ConfigState) bool { return state != nil && proto.Equal(state.Pin(), net.log.Pin()) }
+	readNow := func(name string, reads bool) {
+		t.Helper()
+		if state, err := client.ReadUnconfirmedState(t.Context()); atTip(state) != reads || (err == nil) != reads {
+			t.Fatalf("%s: read %t, %v", name, state != nil, err)
+		}
+	}
+	await("the log is read", atTip)
+	// nothing is new, so the page is empty and names no tip
+	readNow("a read of a log that stands still", true)
+	if !atTip(client.UnconfirmedState()) {
+		t.Fatal("a second read of a log that stands still forgot the first one's state")
+	}
+	net.admitMember(net.owner, testConfigId("a later member"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+	await("api is known to serve less", func(state *ConfigState) bool { return state == nil })
+	readNow("api serving less", false)
+	world.publish()
+	readNow("api serving the rest", true)
+	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+	await("it serves the rest", atTip)
+	joiner.hold()
+	world.caughtUp(client)
+	if client.UnconfirmedState() != nil {
+		t.Fatal("the state no head confirmed outlived the full pass")
+	}
 }
 
 // Heads whose next reads fail as told, as a holder's that is busy or just gone.

@@ -16,7 +16,11 @@ import (
 
 // One authority for a native tool or an authenticated socket call.
 // No part of the worktree is resolved on the daemon's filesystem.
-type gitContainerTool struct{ *GitTool }
+type gitContainerTool struct {
+	*GitTool
+	// The connected harness's run whose shell calls, nil for a call of this Harness's own and for no run.
+	shell *gitContainerRun
+}
 
 // Only the measured pipe can defer write review until it has verified
 // the actual destination branch and predecessor in the signed store.
@@ -58,7 +62,7 @@ func gitContainerCaller(call *DaemonCall) bool {
 // The same exact remote, read grant and ordinary-repo guard apply to
 // both entry points. The caller cannot choose an inbox, service repo,
 // another network or an unlisted repo by editing its local Git state.
-func (self *gitContainerTool) remote(ctx context.Context, call *HarnessCall, owner *Sidecar, hold *HarnessHold, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+func (self *gitContainerTool) remote(ctx context.Context, call *HarnessCall, owner *Sidecar, hold *HarnessHold, dir string, remote *GitRemoteUrl) (*GitEvsArgs, error) {
 	if remote == nil || owner == nil || remote.RepoId == (Id{}) {
 		return nil, errGitToolRepoUnlisted
 	}
@@ -97,7 +101,7 @@ func (self *gitContainerTool) remote(ctx context.Context, call *HarnessCall, own
 	if err := guard.prepare(ctx); err != nil || guard.importWrites != nil && guard.view.DeviceId != identity.SidecarId {
 		return nil, ErrHarnessHoldUnavailable
 	}
-	return &GitEvsArgs{Evs: client, container: guard, Taint: func(ctx context.Context) error {
+	return &GitEvsArgs{Evs: client, container: guard, Directory: dir, Temporary: true, Taint: func(ctx context.Context) error {
 		// Both entrances persisted the caller's taint before starting the
 		// worker. Every lazy read still needs a current authorization.
 		return guard.current(ctx, false)
@@ -131,7 +135,7 @@ func gitContainerExchange(ctx context.Context, role HarnessContainer, spec *Encl
 		process.Kill()
 	})
 	defer stop()
-	files := &gitPipeFS{ctx: ctx, in: replies, out: send, fileCount: settings.FileCount}
+	files := &gitPipeFS{ctx: ctx, in: replies, out: send, fileCount: settings.FileCount, storeRoot: gitContainerStoreRoot}
 	result := run(files)
 	finish := files.send(&gitPipeFrame{Op: "finish"})
 	send.Close()
@@ -187,7 +191,7 @@ type gitImportExecutionKey struct{}
 // A typed Git command. The credential-bearing half stays with the
 // daemon. System Git remains available to the shell in the container.
 func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params *DaemonGitRunParams) (*DaemonGitRunResult, error) {
-	parsed, err := gitParseArgs(params.Args)
+	parsed, err := gitParseFront(params.Jj, params.Args)
 	var unsupported *GitUnsupportedError
 	if errors.As(err, &unsupported) {
 		return &DaemonGitRunResult{Stderr: unsupported.Error() + "\n", ExitCode: unsupported.ExitCode(), Details: &GitToolDetails{Command: unsupported.Command, ExitCode: unsupported.ExitCode(), Unsupported: unsupported.Error()}}, nil
@@ -236,13 +240,31 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 		agent = &active.AgentId
 		life = context.WithValue(life, gitImportExecutionKey{}, active)
 	}
+	hosts, personOf := self.outside()
+	if network.sidecar.ProgramImportWrites() != nil {
+		// an import writes where its program says and nowhere else
+		hosts, personOf = nil, nil
+	}
+	var outside *gitHostCall
+	personWanted := false
 	var fetch string
 	result, err := gitContainerExchange(life, role, spec, self.settings, func(files GitFileSystem) *GitResult {
-		args := &GitRunArgs{FileSystem: files, Dir: dir, Settings: self.settings, Args: parsed.Args,
+		args := &GitRunArgs{FileSystem: files, Dir: dir, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj,
 			Committer: &GitCommitter{ClientId: identity.ClientId, Name: name}, AgentId: agent, RunTainted: true,
 			Connect: func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
-				return self.remote(ctx, call, network.sidecar, hold, remote)
+				return self.remote(ctx, call, network.sidecar, hold, dir, remote)
 			}}
+		if outside = self.hostCall(life, call, hosts, files, dir); outside != nil {
+			args.connectHost, args.pushHost = outside.connect, outside.push
+		}
+		if hosts != nil && personOf != nil {
+			// asked of the person's devices, so for a commit that needs it alone
+			args.Committer.readPerson = func() (*GitPerson, error) { return personOf(life) }
+			args.Committer.wantPerson = func() {
+				personWanted = true
+				hosts.WantPerson()
+			}
+		}
 		args.observedBranch = func(repository *GitRepository, _ *GitCommitResult, push *GitPushResult) {
 			// one that moves nothing too: the device may have missed the push that moved it
 			if repository == nil || push == nil || !push.UpToDate && push.PushId == (Id{}) || push.NewTip == nil {
@@ -265,8 +287,15 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 	if fetch != "" {
 		result.Stderr += fetch + "\n"
 	}
+	if personWanted {
+		result.Stderr += gitHostPersonWantedText
+	}
 	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount, self.harness.checkedText)
-	return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil
+	details := gitToolDetailsOf(parsed.Command, result, cut)
+	if outside != nil {
+		details.Outside = outside.outside
+	}
+	return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: details}, nil
 }
 
 // See harnessContainerTool.
@@ -321,6 +350,9 @@ func (self *Sidecar) gitContainerMethod() *DaemonMethod {
 			return nil, ErrHarnessContainerUnavailable
 		}
 		tool := &gitContainerTool{GitTool: NewGitTool(harness, nil)}
+		if runId := call.Hello.containerRunId; runId != nil {
+			tool.shell = &gitContainerRun{sidecar: self, runId: *runId}
+		}
 		return tool.run(ctx, nil, params)
 	}}
 }

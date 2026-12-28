@@ -2,7 +2,7 @@
 // agent. Bare ur on a pipe runs this too (owner decision 57). The daemon's MCP server is §16's, registered as its
 // mcp mode; a daemon without one refuses the hello, and the relay says so on stderr.
 
-package main
+package cli
 
 import (
 	"context"

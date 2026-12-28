@@ -413,7 +413,7 @@ func TestEvsBatchBoundsAndRefusals(t *testing.T) {
 	}
 }
 
-// The window entry's flags come from its push; format 2's bits 4 and 5 are read past, any of 6 to 15 refused.
+// The window entry's flags come from its push; format 2's bits 4 to 6 are read past, any of 7 to 15 refused.
 func TestEvsWindowEntryFlagsAndRefusals(t *testing.T) {
 	place := &protocol.EvsPlace{Minute: 1, Instance: 2, Seq: 3, Offset: 4, Length: 5}
 	push := &protocol.EvsPush{PushId: evsTestId("push").Bytes(), Flags: uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE), Changes: []*protocol.EvsChange{{}}}
@@ -423,14 +423,14 @@ func TestEvsWindowEntryFlagsAndRefusals(t *testing.T) {
 		t.Errorf("flags %#x", entry.Flags)
 	}
 	encoded := entry.Encode()
-	for _, bit := range []uint32{16, 32} {
+	for _, bit := range []uint32{16, 32, 64} {
 		withBit := bytes.Clone(encoded)
 		binary.BigEndian.PutUint32(withBit[60:64], entry.Flags|bit)
 		if _, err := DecodeEvsWindowEntry(withBit); err != nil {
 			t.Errorf("format 2's bit %#x: %v", bit, err)
 		}
 	}
-	for _, bit := range []uint32{64, 1 << 15} {
+	for _, bit := range []uint32{128, 1 << 15} {
 		withBit := bytes.Clone(encoded)
 		binary.BigEndian.PutUint32(withBit[60:64], entry.Flags|bit)
 		if _, err := DecodeEvsWindowEntry(withBit); !errors.Is(err, ErrEvsPushInvalid) {

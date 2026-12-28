@@ -166,5 +166,8 @@ func mcpMailSwitchCheck(ctx context.Context, call *McpCall) error {
 	if call == nil {
 		return errMcpNoCall
 	}
+	if outside := mcpOutsideOf(call); outside != nil && !mcpOutsideHasAreas(outside.access.Use, []sidecar.AssistantArea{sidecar.AssistantAreaMail}) {
+		return errMcpOutsideArea
+	}
 	return mcpMailSwitchOf(ctx, call.Network)
 }

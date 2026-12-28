@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur connect's service forms, ur connections and ur disconnect (cmd_connect.go, cmd_connections.go,
 // cmd_connections_connect.go; CONN-M13-10): each form to its method with its params, the acts confirmed on /dev/tty
@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -42,13 +43,16 @@ func (self *testUrConnectionsStand) methods() []*sidecar.DaemonMethod {
 		sidecar.DaemonMethodConnectionsDisconnectPlan, sidecar.DaemonMethodConnectionsDisconnect, sidecar.DaemonMethodConnectionsConnectCheck,
 		sidecar.DaemonMethodConnectionsConnect, sidecar.DaemonMethodConnectionsEgress, sidecar.DaemonMethodConnectionsLeavePlan,
 		sidecar.DaemonMethodConnectionsLeave, sidecar.DaemonMethodConnectionsAnswer, sidecar.DaemonMethodConnectionsReplaceLs,
-		sidecar.DaemonMethodConnectionsReplace, sidecar.DaemonMethodConnectionsReplaceDismiss} {
+		sidecar.DaemonMethodConnectionsReplaceDismiss} {
+		if name == sidecar.DaemonMethodConnectionsReplaceLs && self.replies[name] == nil {
+			// a daemon from before it
+			continue
+		}
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name: name,
 			Confirm: name == sidecar.DaemonMethodConnectionsDisconnect || name == sidecar.DaemonMethodConnectionsConnect ||
 				name == sidecar.DaemonMethodConnectionsEgress || name == sidecar.DaemonMethodConnectionsLeave ||
-				name == sidecar.DaemonMethodConnectionsAnswer || name == sidecar.DaemonMethodConnectionsReplace ||
-				name == sidecar.DaemonMethodConnectionsReplaceDismiss,
+				name == sidecar.DaemonMethodConnectionsAnswer || name == sidecar.DaemonMethodConnectionsReplaceDismiss,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				reply := func() any {
 					self.stateLock.Lock()
@@ -66,7 +70,7 @@ func (self *testUrConnectionsStand) methods() []*sidecar.DaemonMethod {
 					}
 					return reply
 				}()
-				if (name == sidecar.DaemonMethodConnectionsConnect || name == sidecar.DaemonMethodConnectionsReplace) && call.Notify != nil {
+				if name == sidecar.DaemonMethodConnectionsConnect && call.Notify != nil {
 					if _, refused := reply.(*sidecar.DaemonConnectionRefusalReply); !refused {
 						if err := call.Notify(sidecar.DaemonNotifyConnectionsConnectBrowser, &sidecar.DaemonConnectionBrowser{
 							Url: testUrConnectionsSignInUrl, RedirectUri: "http://127.0.0.1:49152/cb/google"}); err != nil {
@@ -78,7 +82,9 @@ func (self *testUrConnectionsStand) methods() []*sidecar.DaemonMethod {
 			},
 		})
 	}
-	return urConnectionsGuardMethods(methods)
+	return urConnectionsGuardMethods(methods, func(ctx context.Context, call *sidecar.DaemonCall) bool {
+		return urConnectionsUnderHarness(ctx, call)
+	})
 }
 
 func (self *testUrConnectionsStand) recorded() ([]string, []bool, []json.RawMessage) {
@@ -133,9 +139,8 @@ func newTestUrConnectionsStand() *testUrConnectionsStand {
 			Links:  []*sidecar.CalendarLinkView{link}, Deleted: true}},
 		sidecar.DaemonMethodConnectionsEgress: {&sidecar.ConnectionView{RepoId: view.RepoId, ConnectionStatus: view.ConnectionStatus,
 			Egress: sidecar.AclComputeEgressDirect}},
-		sidecar.DaemonMethodConnectionsReplaceLs:      {[]*sidecar.ConnectionReplaceOffer{}},
-		sidecar.DaemonMethodConnectionsReplace:        {&sidecar.DaemonConnectionConnected{Connection: view, FeaturesOff: []string{}}},
-		sidecar.DaemonMethodConnectionsReplaceDismiss: {&sidecar.DaemonConnectionDismissed{Label: "personal"}},
+		sidecar.DaemonMethodConnectionsReplaceLs:      {[]*sidecar.ConnectionReplaceView{}},
+		sidecar.DaemonMethodConnectionsReplaceDismiss: {struct{}{}},
 		sidecar.DaemonMethodConnectionsLeavePlan:      {testUrLeavePlan(view.RepoId, link)},
 		sidecar.DaemonMethodConnectionsLeave: {&sidecar.ConnectionLeaving{
 			Connections: []*sidecar.ConnectionDisconnected{{RepoId: view.RepoId, Label: "personal", Service: "google",
@@ -352,7 +357,7 @@ func TestUrConnectRefusedToHarnessAncestor(t *testing.T) {
 			t.Errorf("%s ran under a harness: %v", guarded, calls)
 		}
 	}
-	if !strings.Contains(output.stderr.String(), "never under a harness process") {
+	if !strings.Contains(output.stderr.String(), "only a person connects") {
 		t.Errorf("the refusal did not say why: %s", output.stderr.String())
 	}
 	if code := cli.main(context.Background(), []string{"ur", "connections", "ls"}); code != urExitOk {
@@ -463,20 +468,20 @@ func TestUrConnectionsLsNoToken(t *testing.T) {
 	}
 }
 
-// A connection a lost device could read is listed after the connections with what the person may do, once however many
-// devices were lost; replacing it asks first, then signs in through the page ur opens; keeping it asks and tells the
-// daemon. At a provider that ends no single token ur names where to remove the app before it asks. A no sends neither act,
-// and a daemon that cannot say what to replace leaves the list as it is.
+// A connection a lost device could read is counted after the connections, once however many devices were lost, and ur
+// connections replace says that it was signed in to again since; ur connect --replace asks first, then signs in through the
+// page ur opens; keeping it asks and tells the daemon. At a provider that ends no single token ur names where to remove the
+// app before it asks. A no sends neither act, and a daemon that cannot say what to replace leaves the list as it is.
 func TestUrConnectionsReplaceAfterALostDevice(t *testing.T) {
 	stand := newTestUrConnectionsStand()
 	view := stand.replies[sidecar.DaemonMethodConnectionsLs][0].([]*sidecar.ConnectionView)[0]
-	offer := func(renewed bool) *sidecar.ConnectionReplaceOffer {
-		return &sidecar.ConnectionReplaceOffer{ConnectionToReplace: sidecar.ConnectionToReplace{RepoId: view.RepoId, Label: "personal", Service: "google",
-			Account: "bo@mail.example", Reason: sidecar.ConnectionReplaceReasonHeld}, SidecarId: sidecar.NewId(), Renewed: renewed}
+	offer := func(renewed bool) *sidecar.ConnectionReplaceView {
+		return &sidecar.ConnectionReplaceView{Kind: sidecar.ReplaceKindConnection, RepoId: view.RepoId, Label: "personal", Service: "google",
+			Account: "bo@mail.example", Reason: "held", SidecarId: sidecar.NewId(), Renewed: renewed, Here: true}
 	}
-	stand.replies[sidecar.DaemonMethodConnectionsReplaceLs] = []any{[]*sidecar.ConnectionReplaceOffer{offer(false), offer(false)},
-		[]*sidecar.ConnectionReplaceOffer{offer(true)}, &sidecar.DaemonConnectionRefusalReply{Refusal: &sidecar.DaemonConnectionRefusal{
-			Code: sidecar.DaemonConnectionCodeUnavailable}}}
+	stand.replies[sidecar.DaemonMethodConnectionsReplaceLs] = []any{[]*sidecar.ConnectionReplaceView{offer(false), offer(false)},
+		[]*sidecar.ConnectionReplaceView{offer(false)}, &sidecar.DaemonConnectionRefusalReply{Refusal: &sidecar.DaemonConnectionRefusal{
+			Code: sidecar.DaemonConnectionCodeUnavailable}}, []*sidecar.ConnectionReplaceView{offer(true)}}
 	cli, output, tty := testUrConnectionsCli(t, stand, []string{"no", "yes", "no", "yes"})
 	run := func(want int, args ...string) string {
 		t.Helper()
@@ -486,16 +491,20 @@ func TestUrConnectionsReplaceAfterALostDevice(t *testing.T) {
 		}
 		return output.stdout.String()[printed:]
 	}
-	const act = "ur connect personal --replace, or ur connections keep personal"
-	if out := run(urExitOk, "connections", "ls"); strings.Count(out, act) != 1 || strings.Contains(out, "signed in to again since") {
+	const act = "may still sign in to 1 of your services and calendars: ur connections replace lists them"
+	if out := run(urExitOk, "connections", "ls"); strings.Count(out, act) != 1 {
 		t.Fatalf("ls printed %q", out)
 	}
-	if out := run(urExitOk, "connections", "ls"); !strings.Contains(out, "signed in to again since: "+act) {
-		t.Fatalf("ls after a sign-in printed %q", out)
+	const since = "you signed in again since"
+	if out := run(urExitOk, "connections", "replace"); !strings.Contains(out, "ur connections replace personal") || strings.Contains(out, since) {
+		t.Fatalf("the list printed %q", out)
 	}
 	if out := run(urExitOk, "connections", "ls"); !strings.Contains(out, "bo@mail.example") || strings.Contains(out, act) ||
-		!strings.Contains(output.stderr.String(), "is not known") {
+		!strings.Contains(output.stderr.String(), "was not read") {
 		t.Fatalf("ls with nothing known printed %q and %q", out, output.stderr.String())
+	}
+	if out := run(urExitOk, "connections", "replace"); !strings.Contains(out, since) {
+		t.Fatalf("the list after a sign-in printed %q", out)
 	}
 
 	acts := func() []string {
@@ -516,22 +525,22 @@ func TestUrConnectionsReplaceAfterALostDevice(t *testing.T) {
 		!strings.Contains(out, "connected   personal: google as bo@mail.example") || strings.Contains(out, "remove the app") {
 		t.Fatalf("the replacement printed %q", out)
 	}
-	if !slices.Equal(output.opened, []string{testUrConnectionsSignInUrl}) || !slices.Equal(acts(), []string{sidecar.DaemonMethodConnectionsReplace}) {
+	if !slices.Equal(output.opened, []string{testUrConnectionsSignInUrl}) || !slices.Equal(acts(), []string{sidecar.DaemonMethodConnectionsConnect}) {
 		t.Fatalf("the replacement sent %v and opened %v", acts(), output.opened)
 	}
 	calls, _, _ := stand.recorded()
-	replaced := &sidecar.DaemonConnectionLabelParams{}
-	if stand.sent(t, len(calls)-1, replaced); replaced.Label != "personal" {
+	replaced := &sidecar.DaemonConnectionConnectParams{}
+	if stand.sent(t, len(calls)-1, replaced); replaced.Label != "personal" || replaced.Purpose != sidecar.ConnectPurposeReplace {
 		t.Fatalf("the replacement sent %+v", replaced)
 	}
 	run(urExitFailed, "connections", "keep", "personal")
 	if out := run(urExitOk, "connections", "keep", "personal"); !strings.Contains(out, "kept        personal") ||
-		!slices.Equal(acts(), []string{sidecar.DaemonMethodConnectionsReplace, sidecar.DaemonMethodConnectionsReplaceDismiss}) {
+		!slices.Equal(acts(), []string{sidecar.DaemonMethodConnectionsConnect, sidecar.DaemonMethodConnectionsReplaceDismiss}) {
 		t.Fatalf("keeping it printed %q and sent %v", out, acts())
 	}
 	calls, _, _ = stand.recorded()
-	kept := &sidecar.DaemonConnectionLabelParams{}
-	if stand.sent(t, len(calls)-1, kept); kept.Label != "personal" || !strings.Contains(tty.written.String(), "A device you removed may still use its sign-in") {
+	kept := &sidecar.DaemonConnectionReplaceDismissParams{}
+	if stand.sent(t, len(calls)-1, kept); kept.RepoId != view.RepoId || !strings.Contains(tty.written.String(), "A device you removed may still use its sign-in") {
 		t.Fatalf("keeping it sent %+v after asking %q", kept, tty.written.String())
 	}
 
@@ -595,6 +604,137 @@ func TestUrDisconnectListsLinks(t *testing.T) {
 	}
 }
 
+// Making, ending and rerouting a connection are refused under a harness of any network ur hosts, not only of the one the
+// call is for: with the call's own network's check passed, the daemon's own look at the caller still refuses, here one it
+// cannot name.
+func TestUrConnectionsGuardLooksAtEveryHostedNetwork(t *testing.T) {
+	started, stop := startTestUrSupportDaemon(t, shortTestDirectory(t))
+	defer stop(sidecar.SupportLogStopReasonClosed)
+	underHarness := urConnectionsUnderHarness
+	defer func() { urConnectionsUnderHarness = underHarness }()
+	urConnectionsUnderHarness = func(ctx context.Context, call *sidecar.DaemonCall) bool { return false }
+	guarded := 0
+	for _, method := range urConnectionsMethods(&urDaemonNetwork{daemon: started.daemon}) {
+		if !slices.Contains(urConnectionsGuardedMethods, method.Name) {
+			continue
+		}
+		guarded += 1
+		call := &sidecar.DaemonCall{Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, Confirmed: true}
+		if _, err := method.Handler(t.Context(), call); !errors.Is(err, errUrConnectionsUnderHarness) {
+			t.Errorf("%s: %v", method.Name, err)
+		}
+	}
+	if guarded != len(urConnectionsGuardedMethods) {
+		t.Fatalf("%d guarded methods", guarded)
+	}
+}
+
+// Each way a sign-in ends without a connection has words of its own.
+func TestUrConnectionEndingsHaveWords(t *testing.T) {
+	words := map[string]string{}
+	for _, code := range []string{
+		sidecar.DaemonConnectionCodeDeclined, sidecar.DaemonConnectionCodeExpired, sidecar.DaemonConnectionCodeReplaced,
+		sidecar.DaemonConnectionCodeOtherMember, sidecar.DaemonConnectionCodeRedirect,
+	} {
+		fix := urConnectionRefusalFix(&sidecar.DaemonConnectionRefusal{Code: code})
+		if other, ok := words[fix]; ok || fix == "" {
+			t.Errorf("%s and %s both say %q", code, other, fix)
+		}
+		words[fix] = code
+	}
+}
+
+// What a removed device could still sign in to stands under ls and in ur connections replace, with what to do about each. A
+// connection is replaced by a sign-in after the person's yes; a calendar's old password is theirs to end, and only their word
+// takes it off the list. Without a yes nothing is sent, and an agent's shell can do neither.
+func TestUrConnectionsReplace(t *testing.T) {
+	lost := sidecar.NewId()
+	google := &sidecar.ConnectionReplaceView{Kind: sidecar.ReplaceKindConnection, RepoId: sidecar.NewId(), Label: "personal", Service: "google",
+		Account: "bo@mail.example", Reason: "held", SidecarId: lost, Device: "old-phone", Here: true}
+	calendar := &sidecar.ConnectionReplaceView{Kind: sidecar.ReplaceKindCalendar, RepoId: sidecar.NewId(), Label: "home", Form: sidecar.CalendarLinkFormCaldav,
+		Host: "caldav.calendar.example", Reason: "stood", SidecarId: lost, Device: "old-phone", Revoke: "revoke it in your provider's account settings"}
+	newStand := func() *testUrConnectionsStand {
+		stand := newTestUrConnectionsStand()
+		stand.replies[sidecar.DaemonMethodConnectionsReplaceLs] = []any{[]*sidecar.ConnectionReplaceView{google, calendar}}
+		stand.replies[sidecar.DaemonMethodConnectionsReplaceDismiss] = []any{struct{}{}}
+		return stand
+	}
+	run := func(stand *testUrConnectionsStand, lines []string, want int, args ...string) string {
+		t.Helper()
+		cli, output, _ := testUrConnectionsCli(t, stand, lines)
+		if code := cli.main(context.Background(), append([]string{"ur", "connections"}, args...)); code != want {
+			t.Fatalf("%v: exit %d: %s", args, code, output.stderr.String())
+		}
+		return output.stdout.String()
+	}
+	if out := run(newStand(), nil, urExitOk, "ls"); !strings.Contains(out, "may still sign in to 2 of your") {
+		t.Errorf("ls printed %q", out)
+	}
+	out := run(newStand(), nil, urExitOk, "replace")
+	for _, want := range []string{"bo@mail.example", "removed device old-phone", "ur connections replace personal", "revoke it in your provider", "ur connections replace home --done"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the list lacks %q: %q", want, out)
+		}
+	}
+
+	acts := func(stand *testUrConnectionsStand) []string {
+		calls, _, _ := stand.recorded()
+		return slices.DeleteFunc(calls, func(name string) bool { return name == sidecar.DaemonMethodConnectionsReplaceLs })
+	}
+
+	// a sign-in that did not come about after the old ones ended says so, and one before which nothing ended does not
+	for _, ended := range []bool{true, false} {
+		stand := newStand()
+		stand.replies[sidecar.DaemonMethodConnectionsConnect] = []any{&sidecar.DaemonConnectionRefusalReply{
+			Refusal: &sidecar.DaemonConnectionRefusal{Code: sidecar.DaemonConnectionCodeDeclined}, OldEnded: ended}}
+		cli, output, _ := testUrConnectionsCli(t, stand, []string{"yes"})
+		if code := cli.main(context.Background(), []string{"ur", "connections", "replace", "personal"}); code != urExitFailed ||
+			strings.Contains(output.stderr.String(), "the old sign-ins have ended") != ended {
+			t.Fatalf("the old sign-ins ended %t: exit %d: %q", ended, code, output.stderr.String())
+		}
+	}
+	// a service that ends none is not said to: the person removes the app there, at its page where that is known
+	google.KeepsOld = true
+	for _, page := range []string{"", "https://account.service.example/apps"} {
+		google.Page = page
+		out := run(newStand(), []string{"no"}, urExitFailed, "replace", "personal")
+		if !strings.Contains(out, "google ends no single sign-in") || !strings.Contains(out, page) {
+			t.Errorf("a service that keeps the old sign-in at %q: %q", page, out)
+		}
+	}
+	google.KeepsOld, google.Page = false, ""
+
+	stand := newStand()
+	run(stand, []string{"no"}, urExitFailed, "replace", "personal")
+	run(stand, []string{"no"}, urExitFailed, "replace", "home", "--done")
+	run(stand, []string{"yes"}, urExitFailed, "replace", "home")
+	if sent := acts(stand); len(sent) != 0 {
+		t.Fatalf("without a yes ur sent %v", sent)
+	}
+	stand.underHarness = true
+	run(stand, []string{"yes"}, urExitFailed, "replace", "personal")
+	run(stand, []string{"yes"}, urExitFailed, "replace", "home", "--done")
+	if sent := acts(stand); len(sent) != 0 {
+		t.Fatalf("under a harness %v ran", sent)
+	}
+
+	stand = newStand()
+	run(stand, []string{"yes"}, urExitOk, "replace", "personal")
+	params := &sidecar.DaemonConnectionConnectParams{}
+	stand.sent(t, 1, params)
+	if sent := acts(stand); !slices.Equal(sent, []string{sidecar.DaemonMethodConnectionsConnect}) || params.Purpose != sidecar.ConnectPurposeReplace ||
+		params.RepoId == nil || *params.RepoId != google.RepoId {
+		t.Fatalf("replaced by %v: %+v", sent, params)
+	}
+	stand = newStand()
+	run(stand, []string{"yes"}, urExitOk, "replace", "home", "--done")
+	dismissed := &sidecar.DaemonConnectionReplaceDismissParams{}
+	stand.sent(t, 1, dismissed)
+	if sent := acts(stand); !slices.Equal(sent, []string{sidecar.DaemonMethodConnectionsReplaceDismiss}) || dismissed.RepoId != calendar.RepoId {
+		t.Fatalf("the person's word was sent as %v: %+v", sent, dismissed)
+	}
+}
+
 // ur disconnect --all shows every connection, its links and every plan login before it asks; a no ends nothing; a yes sends
 // exactly what was shown, confirmed; a login its company would not end is shown and asked about again, and only a second
 // yes goes on anyway. A login this device has no copy of stays, and the command says where it ends.
@@ -648,18 +788,6 @@ func TestUrDisconnectAllEndsWhatItShowed(t *testing.T) {
 		if !strings.Contains(out, words) {
 			t.Errorf("the leave did not say %q:\n%s", words, out)
 		}
-	}
-
-	stand = newTestUrConnectionsStand()
-	stand.replies[sidecar.DaemonMethodConnectionsLeave] = []any{&sidecar.DaemonConnectionRefusalReply{
-		Refusal: &sidecar.DaemonConnectionRefusal{Code: sidecar.DaemonConnectionCodeNoCopy},
-		Left:    &sidecar.ConnectionLeaving{Plans: []*sidecar.PlanEnded{{PlanId: sidecar.PlanIdChatGpt, NoCopy: true}}}}}
-	cli, output, _ = testUrConnectionsCli(t, stand, []string{"yes"})
-	if code := cli.main(context.Background(), []string{"ur", "disconnect", "--all"}); code != urExitFailed {
-		t.Fatalf("a login with no copy here: exit %d", code)
-	}
-	if !strings.Contains(output.stdout.String(), "chatgpt: this device holds no copy of its login yet") || !strings.Contains(output.stderr.String(), "from another of your devices") {
-		t.Fatalf("a login with no copy here printed %q and %q", output.stdout.String(), output.stderr.String())
 	}
 }
 

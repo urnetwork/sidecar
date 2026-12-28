@@ -37,6 +37,8 @@ type LinkConditions struct {
 	Partition bool
 	// The carrier a frame reaches the receiver on, which it reads in connect.Peer. Empty: h1.
 	TransportType connect.TransportType
+	// How long each frame takes, in real time: 0, at once.
+	Delay time.Duration
 }
 
 type netLinkKey struct {
@@ -58,9 +60,11 @@ type netExchange struct {
 	stateLock sync.Mutex
 	random    *rand.Rand
 	clients   map[connect.Id]*NetClient
-	// a client was ever added, each of which ran on the platform fakes
-	everAdded bool
-	links     map[netLinkKey]*LinkConditions
+	// a client was ever added that ran on the platform fakes (runsOnPlatformFakes)
+	usedPlatformFakes bool
+	links             map[netLinkKey]*LinkConditions
+
+	delays netLinkDelays
 	// the class the issuer seals into a pair's contracts, data where none is set (subprotocol_net.go)
 	contractClasses map[netLinkKey]protocol.ContractClass
 	// the provide mode the issuer gives a pair's contracts, by source and destination, Network when unset
@@ -291,7 +295,8 @@ type NetClient struct {
 // A receive route's carrier and, on a carrier the platform does not attribute, the one source its lane is bound to.
 // Since connect's main (QD-1462) such a carrier, P2P or unknown, takes a plaintext Pack only from the peer its lane is
 // bound to (TransferCarrierProperties.WithAuthenticatedSource), as a P2P association binds its lanes to the adjacent
-// peer, and drops every other source as forged: the control id among them.
+// peer, and drops every other source as forged: the control id among them. A sidecar's client also asks a P2P lane for
+// the name of its peer (ClientSettings.P2pPeerSourceOnly), which a real association gives.
 type netReceiveRouteKey struct {
 	transportType connect.TransportType
 	source        connect.Id
@@ -383,6 +388,17 @@ func (self *netExchange) attachClient(ctx context.Context, name string, clientId
 	return self.attachReadiedClient(ctx, name, clientId, settings, control, nil)
 }
 
+// Whether a client of control runs on the fakes: every client but a bridge world's whose control goes to a platform the
+// world was given (BridgeNetSettings.Platform), which registers it, answers its contracts and takes its key.
+func runsOnPlatformFakes(control connect.OutOfBandControl) bool {
+	bridgeControl, ok := control.(*bridgeNetControl)
+	if !ok {
+		return true
+	}
+	_, fake := bridgeControl.platform.(*bridgeNetFakePlatform)
+	return fake || bridgeControl.platform == nil
+}
+
 // attachClient readied by ready before the client is on the exchange, so no frame reaches it first. Nil readies
 // nothing, and the client provides Network once it is on, as a test's own client does.
 func (self *netExchange) attachReadiedClient(ctx context.Context, name string, clientId connect.Id, settings *connect.ClientSettings, control connect.OutOfBandControl, ready func(client *connect.Client)) *NetClient {
@@ -405,7 +421,7 @@ func (self *netExchange) attachReadiedClient(ctx context.Context, name string, c
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.clients[clientId] = netClient
-		self.everAdded = true
+		self.usedPlatformFakes = self.usedPlatformFakes || runsOnPlatformFakes(control)
 	}()
 
 	sendRoute := make(connect.Route)
@@ -456,13 +472,13 @@ func (self *Net) RefusesPlatformFakes() string {
 	return self.settings.RefusePlatformFakes
 }
 
-// Whether a client was added, each of which runs on the fake contract issuer and the ControlId sink, so
-// a row that added one names T3 too (Q-TEST-1).
+// Whether a client was added that ran on the fake contract issuer and the ControlId sink, so a row that added one
+// names T3 too (Q-TEST-1).
 func (self *Net) UsesPlatformFakes() bool {
 	exchange := self.exchange
 	exchange.stateLock.Lock()
 	defer exchange.stateLock.Unlock()
-	return exchange.everAdded
+	return exchange.usedPlatformFakes
 }
 
 // The receive route of a carrier for frames of source, made on first use. A platform carrier's one route takes
@@ -487,7 +503,7 @@ func (self *NetClient) receiveRoute(transportType connect.TransportType, source 
 		self.Client.RouteManager().UpdateTransportWithProperties(
 			transport,
 			[]connect.Route{route},
-			connect.TransferCarrierProperties{}.WithAuthenticatedSource(source),
+			connect.TransferCarrierProperties{}.WithAuthenticatedSource(source).WithReceivePeer(source),
 		)
 	}
 	return route
@@ -540,7 +556,11 @@ func (self *netExchange) forward(source *NetClient, frame []byte) {
 		connect.MessagePoolReturn(frame)
 		return
 	}
-	route := destination.receiveRoute(self.transportType(source.ClientId, destinationId), source.ClientId)
+	transportType := self.transportType(source.ClientId, destinationId)
+	route := destination.receiveRoute(transportType, source.ClientId)
+	if self.delay(source, destination, transportType, route, frame) {
+		return
+	}
 	select {
 	case route <- frame:
 	case <-destination.ctx.Done():

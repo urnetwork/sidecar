@@ -13,7 +13,7 @@ import (
 func TestSshRunOnlyVerifiedAncestry(t *testing.T) {
 	network := testNetworkId
 	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
-	core := &Sidecar{settings: DefaultSidecarSettings(), networkId: &network, instance: instance}
+	core := &Sidecar{settings: testDefaultSettings(), networkId: &network, instance: instance}
 	runs, err := core.Runs()
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestSshRunOnlyVerifiedAncestry(t *testing.T) {
 	otherId := NewId()
 	otherInstance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	enrollTestNetwork(t, otherInstance, otherId)
-	other := &Sidecar{networkId: &otherId, settings: DefaultSidecarSettings(), instance: otherInstance}
+	other := &Sidecar{networkId: &otherId, settings: testDefaultSettings(), instance: otherInstance}
 	otherStore, err := other.Runs()
 	if err != nil {
 		t.Fatal(err)

@@ -1,19 +1,27 @@
 //go:build !ios_extension
 
-// The local write-ahead file of one multi-log or spooled capture. Its commit is the durable decision to install every
-// signed destination. Each destination keeps its original entry, key and salt. A restart recognizes a destination
-// by its journal and finishes the rest before any further seal, so the team's projection always names its original
-// vault entry and the vault's copy opens the original team entry. No server sees this file.
+// How a draft's entries are kept or lost together, in every log they go to. On a store whose batches are whole
+// (SidecarStoreIsAtomic), which the daemon's is, they and the spool's mark are one batch in the network's log, the
+// writer's lock is let go, and the draft waits for the sync, which other writers share (DESIGN-COMPUTE §53.2). On any
+// other store, a browser's among them, a capture file is written ahead of them, as every store did before that log, so
+// one an older version left here is still finished.
+//
+// The capture file is the local write-ahead of one multi-log or spooled capture. Its commit is the durable decision to
+// install every signed destination. Each destination keeps its original entry, key and salt. A restart recognizes a
+// destination by its journal and finishes the rest before any further seal, so the team's projection always names its
+// original vault entry and the vault's copy opens the original team entry. No server sees this file.
 
 package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -319,9 +327,21 @@ func (self *recordWriter) installCaptureEntry(entry *RecordSealedEntry) error {
 }
 
 // Seals a draft's entries by its routes (record_team.go), in order: the vault's, T's, T's copy in the vault, the
-// directory's. A capture with multiple destinations or a spool cursor commits through one write-ahead file.
+// directory's. Every one of them is durable when this returns nil, and none of them, nor a spooled draft's mark, is
+// kept without the others.
 func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRoutes, captureId []byte) ([]*RecordEntryRef, error) {
-	kind := RecordKind(draft.Kind)
+	count, err := draft.destinationCount(routes, captureId)
+	if err != nil {
+		return nil, err
+	}
+	if !SidecarStoreIsAtomic(self.store) && (1 < count || captureId != nil) {
+		return self.sealCapture(draft, routes, captureId, count)
+	}
+	return self.sealAppend(draft, routes, captureId)
+}
+
+// How many entries the draft seals, refusing one that seals nowhere.
+func (self *recordSpoolDraft) destinationCount(routes *recordRoutes, captureId []byte) (int, error) {
 	remaining := 0
 	if routes.vault != nil && routes.vaultEntry {
 		remaining += 1
@@ -336,12 +356,232 @@ func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRout
 		remaining += 1
 	}
 	if remaining == 0 {
-		return nil, fmt.Errorf("%w: %s routes nowhere", ErrRecordRouteTeamOnly, kind)
+		return 0, fmt.Errorf("%w: %s routes nowhere", ErrRecordRouteTeamOnly, RecordKind(self.Kind))
 	}
-	if draft.bodySource != nil && (remaining != 1 || routes.vault == nil || !routes.vaultEntry || captureId != nil) {
+	if self.bodySource != nil && (remaining != 1 || routes.vault == nil || !routes.vaultEntry || captureId != nil) {
 		// a body from a source seals once, into the vault's journal, never through a capture's file (owner decision 815)
-		return nil, fmt.Errorf("%w: a body from a source goes to the vault alone", ErrRecordDraftInvalid)
+		return 0, fmt.Errorf("%w: a body from a source goes to the vault alone", ErrRecordDraftInvalid)
 	}
+	return remaining, nil
+}
+
+// Seals the draft's entries in one append with its mark.
+func (self *recordWriter) sealAppend(draft *recordSpoolDraft, routes *recordRoutes, captureId []byte) ([]*RecordEntryRef, error) {
+	mark, isSpooled := decodeSpoolRecordId(captureId)
+	var refs []*RecordEntryRef
+	err := self.appendSealed(func(appending *recordChainAppend, env *RecordSealEnv) ([]recordQueuedEntry, error) {
+		if err := self.readyToSeal(routes); err != nil {
+			return nil, err
+		}
+		queued := []recordQueuedEntry{}
+		var err error
+		refs, err = self.sealDestinations(env, draft, routes, func(entry recordQueuedEntry) { queued = append(queued, entry) })
+		if err != nil {
+			return nil, err
+		}
+		if isSpooled {
+			content, err := encodeRecordSpoolMark(mark)
+			if err != nil {
+				return nil, err
+			}
+			appending.batch.Put(self.store, recordSpoolMarkName, content)
+		}
+		return queued, nil
+	})
+	if errors.Is(err, ErrSidecarStoreUncertain) && CheckpointSidecarStore(self.store) != nil {
+		// a restart may still find these entries, so the draft must not be spooled and signed again
+		draft.captureUncertain = true
+	}
+	if err != nil {
+		return nil, err
+	}
+	if isSpooled {
+		self.keepMark(mark)
+	}
+	return refs, nil
+}
+
+// An entry on its way to its log's queue.
+type recordQueuedEntry struct {
+	route  *recordRoute
+	sealed *RecordSealedEntry
+	kind   RecordKind
+	rides  bool
+}
+
+// Runs seal, which stages entries through env and may put more in the append's batch, under sealLock, and answers once
+// they are durable, waiting with no lock held. The entries it answers are in their queues from the append, in seq
+// order, and no plan takes one before its sync. seal runs again when another writer's sync failed under it.
+func (self *recordWriter) appendSealed(seal func(appending *recordChainAppend, env *RecordSealEnv) ([]recordQueuedEntry, error)) error {
+	return retryStaleSidecarStore(context.Background(), self.store, func() error {
+		// refused where it signed on entries a failed sync took back
+		appending, err := self.startSealed(SidecarStoreEpoch(self.store), seal)
+		if err != nil {
+			return err
+		}
+		return self.finishSealed(appending)
+	})
+}
+
+// appendSealed up to its wait, which is finishSealed's: once, refused with ErrSidecarStoreBatchStale where a sync
+// failed since epoch, which the caller read before what it builds on.
+func (self *recordWriter) startSealed(epoch uint64, seal func(appending *recordChainAppend, env *RecordSealEnv) ([]recordQueuedEntry, error)) (*recordChainAppend, error) {
+	appending := self.chain.beginAppend()
+	appending.batch.epoch = epoch
+	self.sealLock.Lock()
+	defer self.sealLock.Unlock()
+	if err := self.finishCaptureWithLock(); err != nil {
+		return nil, err
+	}
+	queued, err := seal(appending, &RecordSealEnv{Chain: self.chain, Sign: self.sign, Random: self.random, append: appending.stage})
+	if err == nil {
+		err = appending.append()
+	}
+	if err != nil {
+		appending.abandon()
+		for _, entry := range appending.entries {
+			entry.Clear()
+		}
+		return nil, err
+	}
+	for _, entry := range queued {
+		entry.sealed.appending = appending
+		self.enqueueRiding(entry.route, entry.sealed, entry.kind, entry.rides)
+	}
+	return appending, nil
+}
+
+// Waits for a started append's sync, and lets plans take its entries or takes them out of their queues.
+func (self *recordWriter) finishSealed(appending *recordChainAppend) error {
+	err := appending.wait()
+	self.settleAppend(appending, err)
+	return err
+}
+
+// The draft cannot seal now in one append with what its caller puts beside it: it goes by itself, as Append takes it.
+var errRecordNotTogether = errors.New("record draft cannot seal in one append now")
+
+// What goes in one append with a draft's entries.
+type recordTogether struct {
+	// SidecarStoreEpoch as the caller read what the draft builds on
+	epoch uint64
+	// puts files in the batch, given the draft's refs
+	files func(batch *SidecarStoreBatch, refs []*RecordEntryRef) error
+	// another draft, nil for none: sealed after the first, whose entry its content names
+	companion *RecordDraft
+
+	// what appendWithFiles answers beside the refs: the companion's, nil where it must go by itself
+	companionRefs []*RecordEntryRef
+}
+
+// Whether drafts of before may be in the spool, which a writer without one never has.
+func (self *recordWriter) hasSpooled() bool {
+	return self.spool != nil && self.backlogged()
+}
+
+// Seals first what was spooled before, where that is due, so the drafts that follow can go in appends with others. A
+// writer begins as if it had spooled. The caller holds no lock that another's append needs: a drain waits for syncs.
+func (self *recordWriter) catchUp() {
+	if self.load() == nil && self.hasSpooled() && self.drainDue() {
+		// a drain that fails leaves the backlog, which the draft itself then meets
+		_ = self.drainSpool(context.Background())
+	}
+}
+
+// Seals a draft's entries, the files and the companion draft's entries in one append, kept or lost whole, and answers
+// before its sync, which finishSealed waits for: a caller lets its own locks go first. ErrSidecarStoreBatchStale where
+// a sync failed since together's epoch, and errRecordNotTogether where the draft must spool or its store keeps no log.
+func (self *recordWriter) appendWithFiles(draft *RecordDraft, together *recordTogether) (*recordChainAppend, []*RecordEntryRef, error) {
+	if !SidecarStoreIsAtomic(self.store) {
+		return nil, nil, errRecordNotTogether
+	}
+	prepared, routes, err := self.prepareWithFiles(draft)
+	if err != nil {
+		return nil, nil, err
+	}
+	var companion *recordSpoolDraft
+	var companionRoutes *recordRoutes
+	if together.companion != nil {
+		// one that cannot go here goes by itself, to its own answer
+		companion, companionRoutes, _ = self.prepareWithFiles(together.companion)
+	}
+	var refs []*RecordEntryRef
+	errCompanion := errors.New("companion")
+	for {
+		appending, err := self.startSealed(together.epoch, func(appending *recordChainAppend, env *RecordSealEnv) ([]recordQueuedEntry, error) {
+			queued := []recordQueuedEntry{}
+			queue := func(entry recordQueuedEntry) { queued = append(queued, entry) }
+			if err := self.readyToSeal(routes); err != nil {
+				return nil, err
+			}
+			var err error
+			refs, err = self.sealDestinations(env, prepared, routes, queue)
+			if err != nil {
+				return nil, err
+			}
+			if err := together.files(appending.batch, refs); err != nil {
+				return nil, err
+			}
+			if companion == nil {
+				return queued, nil
+			}
+			if err := self.readyToSeal(companionRoutes); err != nil {
+				return nil, errCompanion
+			}
+			naming := *companion
+			naming.Content = slices.Clone(companion.Content)
+			if ref := recordContentRefOf(refs); ref != nil {
+				naming.Content = append(naming.Content, ref)
+			}
+			together.companionRefs, err = self.sealDestinations(env, &naming, companionRoutes, queue)
+			if err != nil {
+				return nil, errCompanion
+			}
+			return queued, nil
+		})
+		if errors.Is(err, errCompanion) {
+			// staged in part, so the append begins again without it
+			companion, together.companionRefs = nil, nil
+			continue
+		}
+		if err != nil {
+			together.companionRefs = nil
+			if errors.Is(err, ErrSidecarStoreBatchStale) || recordDraftNeverSeals(err) {
+				return nil, nil, err
+			}
+			return nil, nil, errRecordNotTogether
+		}
+		return appending, refs, nil
+	}
+}
+
+// What names a draft's entry in another's content, nil for one that spooled or went to several logs.
+func recordContentRefOf(refs []*RecordEntryRef) *RecordContentRef {
+	if len(refs) != 1 || refs[0].Spooled {
+		return nil
+	}
+	return &RecordContentRef{LogId: refs[0].LogId, EntryId: refs[0].EntryId, Commitment: refs[0].Commitment}
+}
+
+// A draft ready to seal in an append with others, with its routes, or errRecordNotTogether where Append would spool or
+// drain first.
+func (self *recordWriter) prepareWithFiles(draft *RecordDraft) (*recordSpoolDraft, *recordRoutes, error) {
+	prepared, err := self.prepareDraft(draft)
+	if err != nil {
+		return nil, nil, err
+	}
+	routes, err := self.routesOf(prepared)
+	if err == nil {
+		_, err = prepared.destinationCount(routes, nil)
+	}
+	if err != nil || self.load() != nil || self.hasSpooled() {
+		return nil, nil, errRecordNotTogether
+	}
+	return prepared, routes, nil
+}
+
+// Seals the draft's entries through one write-ahead file, on a store that keeps some first part of a batch.
+func (self *recordWriter) sealCapture(draft *recordSpoolDraft, routes *recordRoutes, captureId []byte, count int) ([]*RecordEntryRef, error) {
 	self.sealLock.Lock()
 	defer self.sealLock.Unlock()
 	if err := self.finishCaptureWithLock(); err != nil {
@@ -350,17 +590,44 @@ func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRout
 	if err := self.readyToSeal(routes); err != nil {
 		return nil, err
 	}
-	env := &RecordSealEnv{Chain: self.chain, Sign: self.sign, Random: self.random}
-	var capture *recordCapture
-	if remaining > 1 || captureId != nil {
-		var err error
-		capture, err = self.beginCapture(captureId, remaining)
-		if err != nil {
-			return nil, err
-		}
-		defer capture.file.Close()
-		env.stage = capture.stage
+	capture, err := self.beginCapture(captureId, count)
+	if err != nil {
+		return nil, err
 	}
+	defer capture.file.Close()
+	refs, err := self.sealDestinations(&RecordSealEnv{Chain: self.chain, Sign: self.sign, Random: self.random, stage: capture.stage}, draft, routes, func(entry recordQueuedEntry) { entry.sealed.Clear() })
+	if err != nil {
+		return refs, err
+	}
+	testHookBarrier("record.capture.commit.before", recordChainIdText(self.sidecarId))
+	self.capturePending = true
+	if err := capture.file.Commit(); err != nil {
+		// Only a proven absence allows the ordinary fallback to the spool. Otherwise the same
+		// draft could be signed again after recovery installs the renamed capture.
+		reader, openErr := self.store.Open(recordCaptureFile)
+		if errors.Is(openErr, ErrSidecarStoreAbsent) {
+			self.capturePending = false
+		} else {
+			if openErr == nil {
+				reader.Close()
+			}
+			draft.captureUncertain = true
+			self.signal()
+		}
+		return nil, err
+	}
+	testHookBarrier("record.capture.commit.after", recordChainIdText(self.sidecarId))
+	if err := self.installCaptureWithLock(); err != nil {
+		// The whole capture is durable. A later pump installs these exact entries.
+		self.log.Warningf("[record]a committed capture still needs installation: %s", err)
+		self.signal()
+	}
+	return refs, nil
+}
+
+// Seals each destination's entry through env, in order, handing each to queue, which owns its key and salt then.
+func (self *recordWriter) sealDestinations(env *RecordSealEnv, draft *recordSpoolDraft, routes *recordRoutes, queue func(entry recordQueuedEntry)) ([]*RecordEntryRef, error) {
+	kind := RecordKind(draft.Kind)
 	// T's body first, so a draft that cannot project seals nothing at all
 	var teamBody []byte
 	if routes.team != nil {
@@ -373,7 +640,7 @@ func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRout
 	refs := []*RecordEntryRef{}
 	var vaultRef *RecordEntryRef
 	if routes.vault != nil && routes.vaultEntry {
-		sealed, err := self.sealOne(env, draft, routes.vault, kind, draft.Body, draft.contentRefs(), nil)
+		sealed, err := self.sealOne(env, queue, draft, routes.vault, kind, draft.Body, draft.contentRefs(), nil)
 		if err != nil {
 			return refs, err
 		}
@@ -386,7 +653,7 @@ func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRout
 			// one ContentRef to the vault entry, whose salt stays in its slot row (RECORD.md section 5.1)
 			content = []*protocol.ContentRef{{RepoId: vaultRef.LogId.Bytes(), ObjectId: vaultRef.EntryId.Bytes(), Commitment: bytes.Clone(vaultRef.Commitment[:])}}
 		}
-		sealed, err := self.sealOne(env, draft, routes.team, kind, teamBody, append(content, draft.contentRefs()...), nil)
+		sealed, err := self.sealOne(env, queue, draft, routes.team, kind, teamBody, append(content, draft.contentRefs()...), nil)
 		if err != nil {
 			return refs, err
 		}
@@ -412,7 +679,7 @@ func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRout
 			copyDraft.Source = uint32(RecordSourceObserved)
 			copyDraft.ActionId = nil
 			copyDraft.GrantId = nil
-			copied, err := self.sealOne(env, &copyDraft, routes.vault, RecordKindCopy, copyBytes, nil, nil)
+			copied, err := self.sealOne(env, queue, &copyDraft, routes.vault, RecordKindCopy, copyBytes, nil, nil)
 			clear(copyBytes)
 			if err != nil {
 				return refs, err
@@ -422,7 +689,7 @@ func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRout
 		clear(sealed.salt)
 		// T's body again as each in-scope ledger's own entry: its own id, chain position, key and commitment
 		for _, ledger := range routes.ledgers {
-			copied, err := self.sealOne(env, draft, ledger, kind, teamBody, nil, nil)
+			copied, err := self.sealOne(env, queue, draft, ledger, kind, teamBody, nil, nil)
 			if err != nil {
 				return refs, err
 			}
@@ -431,36 +698,11 @@ func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRout
 		}
 	}
 	if routes.directory != nil {
-		sealed, err := self.sealOne(env, draft, routes.directory, kind, draft.Body, nil, nil)
+		sealed, err := self.sealOne(env, queue, draft, routes.directory, kind, draft.Body, nil, nil)
 		if err != nil {
 			return refs, err
 		}
 		refs = append(refs, sealed.ref)
-	}
-	if capture != nil {
-		testHookBarrier("record.capture.commit.before", recordChainIdText(self.sidecarId))
-		self.capturePending = true
-		if err := capture.file.Commit(); err != nil {
-			// Only a proven absence allows the ordinary fallback to the spool. Otherwise the same
-			// draft could be signed again after recovery installs the renamed capture.
-			reader, openErr := self.store.Open(recordCaptureFile)
-			if errors.Is(openErr, ErrSidecarStoreAbsent) {
-				self.capturePending = false
-			} else {
-				if openErr == nil {
-					reader.Close()
-				}
-				draft.captureUncertain = true
-				self.signal()
-			}
-			return nil, err
-		}
-		testHookBarrier("record.capture.commit.after", recordChainIdText(self.sidecarId))
-		if err := self.installCaptureWithLock(); err != nil {
-			// The whole capture is durable. A later pump installs these exact entries.
-			self.log.Warningf("[record]a committed capture still needs installation: %s", err)
-			self.signal()
-		}
 	}
 	return refs, nil
 }

@@ -24,10 +24,12 @@
 // sync engine runs it, through EvsGitCheckUpdate with the same arguments and EvsGitCheckPrefixTrees once the
 // version's objects stand (DESIGN-DETAILS 8.2.7, 16.2.6): a breach stops the ref, alarmed prefix_rule and reported with
 // that reason; a set export cannot read, pending or a later release's, ends the export with EVS_PREFIX_RULE, since
-// export cannot wait. Export keeps no tainted token paths, so a re-creating push's are not judged here. Provenance goes in refs/notes/ur (evs_export_notes.go). ur/index and ur/lfs are
-// derived or stores, never exported, and .ur-index/ files are left out of every file-mode tree. A format-2 repo's
-// collected or dropped versions (M10's) refuse. A history diff that does not apply fails its version's check, in
-// export, the bundled git's fetch and the local tier's sync alike (owner decision 815).
+// export cannot wait. Export keeps no tainted token paths, so a re-creating push's are not judged here. Provenance goes
+// in refs/notes/ur (evs_export_notes.go). ur/index and ur/lfs are derived or stores, never exported, and .ur-index/
+// files and a mailbox's saved logins (evs_export_logins.go) are left out of every file-mode tree; a mailbox's git-mode
+// ref, which no app makes, is refused. A format-2 repo's collected or dropped versions (M10's) refuse. A history diff
+// that does not apply fails its version's check, in export, the bundled git's fetch and the local tier's sync alike
+// (owner decision 815).
 //
 // A file-mode version whose key a committed ERASE destroyed exports as its stub and the export goes on (§11.12's
 // retention row; evs_export_file.go, evs_export_format2.go). A git-mode version's blob so erased exports as that stub
@@ -36,14 +38,16 @@
 // erased-version-readers-git-mode-erased-blob, option 1; evs_export_erased.go): the oids D-EVS-22 keeps hold up to the
 // first erased commit. The local tier's sync, which shares applyUpdate, still meets such a blob as ErrEvsErased.
 //
-// Refs are named by the names the caller holds: nil exports main. A source a push names is replayed for its objects
-// whether or not the caller named it, and a cycle of sources refuses the version that closes it.
+// Refs are named by the names the caller holds: nil exports every branch and tag (evs_export_refs.go). A source a push
+// names is replayed for its objects whether or not the caller named it, and a cycle of sources refuses the version that
+// closes it.
 //
 // The bundled git's store asks the replayer for what export never does (GIT-M13-02, evsGitReplayOptions): resuming a
 // ref from the state its worktree kept (.git/ur/refs: the version passed, its chain, tip, last tip, kind, stopped spans
 // and each tip move), so a fetch replays only from its last pin; deferring a blob, its locator (the version that carries
 // it, the chains around that version, whether it is an entry or a history record) recorded in the promisor table in
-// place of its bytes, so trees and commits are built from the changes' modes and oids while content waits; and seeing
+// place of its bytes, so trees and commits are built from the changes' modes and oids while content waits; passing
+// over a blob the device's store holds already (§52.2), which a push it judged carries; and seeing
 // each version's push's provenance before any of its objects is written, so the run is tainted first (§13.6). Export
 // and the local tier set none of them, so their output does not change by a byte.
 //
@@ -60,6 +64,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -72,10 +78,23 @@ var evsExportSkippedRefNames = [][]byte{[]byte("ur/index"), []byte("ur/lfs")}
 // The top-level directory of the search index's files, which export leaves out of every tree.
 const evsExportSkippedDirectory = ".ur-index"
 
-// Rebuilds plain git from the repo's refs into args.Dir. Where an import or a site loss took history from a ref the
-// export had read, what it wrote may be of two histories: it begins again in a folder made anew, at most
+// Rebuilds plain git from the repo's refs into args.Dir. An export that fails or is cancelled takes away what it wrote
+// there: nothing goes on with a part, and a part would pass for the whole. Where an import or a site loss took history
+// from a ref the export had read, what it wrote may be of two histories: it begins again in a folder made anew, at most
 // EvsSettings.ReadStaleRetryCount times, and git takes the folder for a repository only once a whole export stood.
 func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExportResult, error) {
+	if err := self.checkListenersGenericView(); err != nil {
+		return nil, err
+	}
+	if err := self.admitContent(ctx, evsContentRead, ""); err != nil {
+		return nil, err
+	}
+	if guard := evsContentGuardOf(ctx); guard != nil {
+		// an export is every version of every path, whoever pushed each
+		if err := guard.taintContent(ctx); err != nil {
+			return nil, err
+		}
+	}
 	for staleCount := 0; ; staleCount += 1 {
 		result, err := self.exportOnce(ctx, args)
 		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
@@ -85,40 +104,39 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 }
 
 // Export's one export.
-func (self *EvsRepo) exportOnce(ctx context.Context, args *EvsExportArgs) (*EvsExportResult, error) {
-	if err := self.checkListenersGenericView(); err != nil {
-		return nil, err
-	}
+func (self *EvsRepo) exportOnce(ctx context.Context, args *EvsExportArgs) (_ *EvsExportResult, err error) {
 	// listed before the target is touched, so a repo this device cannot read makes no folder
 	refNames, leftOut := args.RefNames, []*EvsExportLeftOut{}
 	if refNames == nil {
-		var err error
 		if refNames, leftOut, err = self.exportRefNames(ctx); err != nil {
 			return nil, err
 		}
 	}
-	leave, err := evsExportFolders.enter(args.Dir)
+	made, leave, err := evsExportFolders.enter(args.Dir)
 	if err != nil {
 		return nil, err
 	}
 	defer leave()
+	defer func() {
+		if err != nil && made {
+			os.Remove(args.Dir)
+		}
+	}()
 	writer, err := newEvsGitObjectWriter(args.Dir)
 	if err != nil {
 		return nil, err
 	}
-	export := newEvsGitExport(self, writer)
-	// the originals a rewrite over an erased blob kept beside the repository's objects go with the export, whatever its end
-	defer export.store.close()
-	defer export.release()
-	result, err := self.exportInto(ctx, export, refNames, leftOut)
-	if export.fell() {
-		if err == nil {
-			err = errEvsRoundStale
-		} else {
-			err = fmt.Errorf("%w: %w", errEvsRoundStale, err)
+	defer func() {
+		if err != nil {
+			writer.discard()
 		}
-	}
+	}()
+	result, notes, err := self.exportRefs(ctx, writer, refNames)
 	if err != nil {
+		return nil, err
+	}
+	result.LeftOut = append(leftOut, result.LeftOut...)
+	if err := writer.writeNotes(notes); err != nil {
 		return nil, err
 	}
 	// git reads the folder as a repository from here on, and never before
@@ -128,9 +146,31 @@ func (self *EvsRepo) exportOnce(ctx context.Context, args *EvsExportArgs) (*EvsE
 	return result, nil
 }
 
-// Writes the refs, their sources and notes into the export's repository, which is no repository to git yet.
-func (self *EvsRepo) exportInto(ctx context.Context, export *evsGitExport, refNames [][]byte, leftOut []*EvsExportLeftOut) (*EvsExportResult, error) {
-	result := &EvsExportResult{LeftOut: leftOut}
+// Rebuilds the refs named into writer's repository, their notes for the caller to write or to leave. Where an import or
+// a site loss took history from a ref it had read it fails with errEvsRoundStale: what it wrote may be of two histories.
+func (self *EvsRepo) exportRefs(ctx context.Context, writer *evsGitObjectWriter, refNames [][]byte) (*EvsExportResult, []*evsExportNote, error) {
+	export := newEvsGitExport(self, writer)
+	// the originals a rewrite over an erased blob kept beside the repository's objects go with the export, whatever its end
+	defer export.store.close()
+	defer export.release()
+	result, notes, err := self.exportInto(ctx, export, refNames)
+	if export.fell() {
+		if err == nil {
+			err = errEvsRoundStale
+		} else {
+			err = fmt.Errorf("%w: %w", errEvsRoundStale, err)
+		}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return result, notes, nil
+}
+
+// Writes the refs and their sources into the export's repository, which is no repository to git yet, and answers their
+// notes. The originals are gone once it ends well.
+func (self *EvsRepo) exportInto(ctx context.Context, export *evsGitExport, refNames [][]byte) (*EvsExportResult, []*evsExportNote, error) {
+	result := &EvsExportResult{}
 	notes := []*evsExportNote{}
 	for _, refName := range refNames {
 		if reason := evsExportLeftOutReason(refName, true); reason != "" {
@@ -139,12 +179,12 @@ func (self *EvsRepo) exportInto(ctx context.Context, export *evsGitExport, refNa
 		}
 		refId, err := self.resolveRefId(ctx, refName, nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		gitRef := EvsGitRefOfName(refName)
 		exported, refNotes, err := self.exportRef(ctx, export, refId, refName, gitRef)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if exported != nil {
 			result.Refs = append(result.Refs, exported)
@@ -154,15 +194,12 @@ func (self *EvsRepo) exportInto(ctx context.Context, export *evsGitExport, refNa
 		notes = append(notes, refNotes...)
 	}
 	if err := export.finishSources(ctx); err != nil {
-		return nil, err
-	}
-	if err := export.writer.writeNotes(notes); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := export.store.close(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return result, nil
+	return result, notes, nil
 }
 
 // One ref's whole history, verified from C_0 and pinned, then rebuilt into the export's repository under gitRef. The
@@ -179,6 +216,10 @@ func (self *EvsRepo) exportRef(ctx context.Context, export *evsGitExport, refId 
 		}
 		switch protocol.EvsRefMode(head.Head.GetRefMode()) {
 		case protocol.EvsRefMode_EVS_REF_GIT:
+			if err := self.checkMailboxGit(); err != nil {
+				done()
+				return nil, nil, fmt.Errorf("%w: a mailbox's ref in git mode (%w)", ErrEvsExport, err)
+			}
 			export.reading(done)
 			return export.exportGitRef(ctx, head, refName, gitRef)
 		case protocol.EvsRefMode_EVS_REF_FILE:
@@ -328,9 +369,15 @@ type evsGitReplayOptions struct {
 	resume map[Id]*EvsGitReplayState
 	// Records a blob's locator in place of reading it; nil reads every blob, as export does.
 	deferBlob func(locator *EvsGitBlobLocator) error
+	// Whether a blob the version being applied carries stands in the store already, put there by whoever, so nothing
+	// of it is read (DESIGN-COMPUTE §52.2): the version's push was seen first, and its content is its oid's. Nil asks
+	// whether the store holds it.
+	carried func(ctx context.Context, oid EvsGitOid) (bool, error)
 	// Sees each version's push, its sealed metadata opened, before any of its objects is written; an error ends the
 	// replay there.
 	provenance func(ctx context.Context, refId Id, statement *EvsVerifiedStatement, metadata *protocol.EvsSealedMetadata) error
+	// Keeps the token paths that stopped versions changed, for a store that can set a stopped branch back.
+	keepsTaints bool
 }
 
 // A version applyUpdate writes: its ref, its number and the chains before and at it.
@@ -356,7 +403,10 @@ type EvsGitReplayState struct {
 	Kind      protocol.EvsRefKind
 	StoppedAt uint64
 	Stopped   [][2]uint64
-	Tips      []EvsGitReplayTip
+	// The token paths that the stopped versions changed, as EvsGitRef.Tainted has them, which the push that re-creates
+	// the ref after its DELETE writes or removes.
+	Tainted []EvsTaintedPath
+	Tips    []EvsGitReplayTip
 }
 
 // A version that moved a ref's tip, and the tip it left, nil for none.
@@ -415,6 +465,8 @@ type evsGitExportRef struct {
 	// refused version to the DELETE that ended it (0 while it stands): what a source naming a version reads
 	tips    []evsGitExportTip
 	stopped [][2]uint64
+	// what the stopped versions changed, kept where the options ask (evs_git_reset.go)
+	tainted []EvsTaintedPath
 }
 
 // The tip a ref's version left, nil for none.
@@ -582,7 +634,7 @@ func (self *evsGitExport) ref(head *EvsVerifiedHead) *evsGitExportRef {
 			if kept := self.options.resume[head.RefId]; kept != nil && kept.RefId == head.RefId {
 				ref.name, ref.passed, ref.chain = kept.Name, kept.Passed, kept.Chain
 				ref.tip, ref.exists, ref.lastTip, ref.kind = kept.Tip, kept.Exists, kept.LastTip, kept.Kind
-				ref.stoppedAt, ref.stopped = kept.StoppedAt, kept.Stopped
+				ref.stoppedAt, ref.stopped, ref.tainted = kept.StoppedAt, kept.Stopped, slices.Clone(kept.Tainted)
 				for _, moved := range kept.Tips {
 					ref.tips = append(ref.tips, evsGitExportTip{version: moved.Version, tip: moved.Tip})
 				}
@@ -638,6 +690,7 @@ func (self *evsGitExportRef) kept() *EvsGitReplayState {
 	state := &EvsGitReplayState{
 		RefId: self.refId, Name: self.name, Passed: self.applied, Chain: self.appliedChain, Tip: self.tip, Exists: self.exists,
 		LastTip: self.lastTip, Kind: self.kind, StoppedAt: self.stoppedAt, Stopped: self.stopped,
+		Tainted: slices.Clone(self.tainted),
 	}
 	for _, moved := range self.tips {
 		state.Tips = append(state.Tips, EvsGitReplayTip{Version: moved.version, Tip: moved.tip})
@@ -697,9 +750,13 @@ func (self *evsGitExport) replay(ctx context.Context, ref *evsGitExportRef, upTo
 		if err := self.apply(ctx, ref, statement); err != nil {
 			return err
 		}
+		if err := self.noteTaints(ctx, ref, statement); err != nil {
+			return err
+		}
 		ref.pass(statement)
 		ref.applied, ref.appliedChain = ref.passed, ref.chain
 	}
+	self.noteStanding(ref)
 	return nil
 }
 
@@ -712,6 +769,7 @@ func (self *evsGitExport) refuse(ref *evsGitExportRef, statement *EvsVerifiedSta
 		pushId, _ := IdFromBytes(statement.Statement.Push.GetPushId())
 		if judge := self.repo.client.prefixJudge(); judge != nil && signerId != nil {
 			judge.alarm(self.repo.repoId, ref.refId, *signerId, prefixRefusal.Path, statement.Version, &pushId, SidecarEvsAlarmDetailRefused, 1)
+			judge.noteStop(self.repo.repoId, &EvsPrefixStop{RefId: ref.refId, Name: ref.name, Version: statement.Version, SignerSidecarId: *signerId, Path: prefixRefusal.Path})
 		}
 	} else {
 		self.repo.client.alarm(self.repo.repoId, ref.refId, SidecarEvsAlarmVersionRule, "", nil)
@@ -863,7 +921,7 @@ func (self *evsGitExport) apply(ctx context.Context, ref *evsGitExportRef, state
 		}
 		return err
 	}
-	ref.tip, ref.exists = checked.NewTip, true
+	ref.tip, ref.exists, ref.tainted = checked.NewTip, true, nil
 	ref.tips = append(ref.tips, evsGitExportTip{version: statement.Version, tip: checked.NewTip})
 	if creating && ref.name == nil {
 		// the name its creating push sealed, which the check held to the ref's id
@@ -971,6 +1029,7 @@ func (self *evsGitExport) applyUpdate(ctx context.Context, head *EvsVerifiedHead
 		self.store.beginPush()
 	}
 	written := map[string]*evsGitWrittenFile{}
+	sharing := self.options != nil && self.options.carried != nil && self.applying != nil
 	deferring := self.options != nil && self.options.deferBlob != nil && self.applying != nil
 	for _, change := range payload.Changes {
 		if !change.WritesEntry() {
@@ -986,6 +1045,22 @@ func (self *evsGitExport) applyUpdate(ctx context.Context, head *EvsVerifiedHead
 			}
 			continue
 		}
+		if sharing {
+			file, err := self.entryFields(ctx, self.applying.refId, statement, change)
+			if err != nil {
+				return nil, err
+			}
+			if file != nil && file.mode != EvsGitModeGitlink {
+				stands, err := self.stands(ctx, file.oid)
+				if err != nil {
+					return nil, err
+				}
+				if stands {
+					written[change.TokenPath.KeyString()] = file
+					continue
+				}
+			}
+		}
 		file, err := self.repo.exportBlob(ctx, self.objects, head, self.keys, statement, change, "")
 		if errors.Is(err, ErrEvsErased) && self.store != nil {
 			file, err = self.erasedBlob(ctx, head, statement, change)
@@ -1000,7 +1075,9 @@ func (self *evsGitExport) applyUpdate(ctx context.Context, head *EvsVerifiedHead
 	if deferring {
 		for _, blob := range git.GetBlobs() {
 			oid := EvsGitOid(blob.GetGitOid())
-			if self.objects.HasGitObject(oid) {
+			if stands, err := self.stands(ctx, oid); err != nil {
+				return nil, err
+			} else if stands {
 				continue
 			}
 			if err := self.options.deferBlob(self.locator(oid, blob.GetSize(), true)); err != nil {
@@ -1067,6 +1144,14 @@ func (self *evsGitExport) applyUpdate(ctx context.Context, head *EvsVerifiedHead
 	return written, nil
 }
 
+// Whether a blob the version being applied carries needs no read: see evsGitReplayOptions.carried.
+func (self *evsGitExport) stands(ctx context.Context, oid EvsGitOid) (bool, error) {
+	if self.options != nil && self.options.carried != nil {
+		return self.options.carried(ctx, oid)
+	}
+	return self.objects.HasGitObject(oid), nil
+}
+
 // A deferred blob's locator at the version applyUpdate writes.
 func (self *evsGitExport) locator(oid EvsGitOid, size uint64, history bool) *EvsGitBlobLocator {
 	return &EvsGitBlobLocator{
@@ -1082,8 +1167,11 @@ func (self *evsGitExport) deferEntry(ctx context.Context, statement *EvsVerified
 	if err != nil || file == nil {
 		return nil, err
 	}
-	if file.mode == EvsGitModeGitlink || self.objects.HasGitObject(file.oid) {
+	if file.mode == EvsGitModeGitlink {
 		return file, nil
+	}
+	if stands, err := self.stands(ctx, file.oid); err != nil || stands {
+		return file, err
 	}
 	if err := self.options.deferBlob(self.locator(file.oid, file.size, false)); err != nil {
 		return nil, err
@@ -1243,6 +1331,12 @@ func (self *evsGitExport) parents(ctx context.Context, oid EvsGitOid) ([]EvsGitO
 // opened.
 func (self *evsGitExport) historyBlobs(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, git *protocol.EvsGitUpdate) error {
 	blobs := git.GetBlobs()
+	if 0 < len(blobs) {
+		// they name no path, so nothing says which are a mailbox's logins (mail_vault_gate.go)
+		if err := self.repo.checkMailVaultPath(ctx, ""); err != nil {
+			return err
+		}
+	}
 	for start := 0; start < len(blobs); {
 		segment := blobs[start].GetRecords()[0].GetSegment()
 		end := start
@@ -1253,7 +1347,9 @@ func (self *evsGitExport) historyBlobs(ctx context.Context, head *EvsVerifiedHea
 		spans := map[uint32][2]uint64{}
 		order := []uint32{}
 		for _, blob := range blobs[start:end] {
-			if self.objects.HasGitObject(EvsGitOid(blob.GetGitOid())) {
+			if stands, err := self.stands(ctx, EvsGitOid(blob.GetGitOid())); err != nil {
+				return err
+			} else if stands {
 				continue
 			}
 			for _, record := range blob.GetRecords() {
@@ -1302,8 +1398,8 @@ func (self *evsGitExport) historyBlobs(ctx context.Context, head *EvsVerifiedHea
 // read's budget, then its size and oid checked and the blob written. One held already is skipped.
 func (self *evsGitExport) historyBlob(ctx context.Context, result *evsReadResult, statement *EvsVerifiedStatement, git *protocol.EvsGitUpdate, blob *protocol.EvsSealedBlob) error {
 	oid := EvsGitOid(blob.GetGitOid())
-	if self.objects.HasGitObject(oid) {
-		return nil
+	if stands, err := self.stands(ctx, oid); err != nil || stands {
+		return err
 	}
 	fileId, err := IdFromBytes(blob.GetFileId())
 	if err != nil {

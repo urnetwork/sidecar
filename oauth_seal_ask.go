@@ -185,6 +185,9 @@ type DeviceSealRecordKind struct {
 	// The record in content, every DeviceSealedSecret it holds reachable for change through SealedSecrets. An error
 	// refuses the record, which the keeper then leaves alone.
 	Parse func(content []byte) (DeviceSealRecord, error)
+	// Fewer devices than the seal's own rule lets have the record's values, by a sealer whose host refuses the others:
+	// a person's own provider key goes to an enclave only by its switch (provider_key_seal.go). Nil for the seal's own rule.
+	Scope func(base *DeviceSealer) *DeviceSealer
 }
 
 // One record a kind parsed.
@@ -193,6 +196,13 @@ type DeviceSealRecord interface {
 	SealedSecrets() []*DeviceSealedSecret
 	// The record's bytes as it stands, which the keeper writes.
 	Marshal() ([]byte, error)
+}
+
+// A record that keeps which devices of its person held its value and no longer may. A keeper tells it here, before it
+// writes the record: of such a device whose entry it drops, and of the one that wrote the record as the keeper read it,
+// since that one may have taken its own entry out with its last write.
+type deviceSealFormerRecord interface {
+	formerHolder(holder Id)
 }
 
 // Every registered kind, in registration order. Written only during the package's init, so read without a lock after.
@@ -395,13 +405,14 @@ func (self *DeviceSealKeeper) Sync(ctx context.Context) error {
 	}
 	self.syncLock.Lock()
 	defer self.syncLock.Unlock()
-	// Enumeration grants no access to entries. A page may ask only for
-	// plans, as syncRepoOnce checks after parsing each file.
-	enumerate := planSealer(ctx, self.sealer)
+	// Enumeration grants no access to entries.
+	enumerate := self.sealer
 	me, err := enumerate.host.self()
-	if sidecarEnrolledPageLeg && errors.Is(err, ErrDeviceSealRefused) {
-		enumerate = servicePageSealer(self.sealer)
-		me, err = enumerate.host.self()
+	for _, sealer := range self.pageSealers() {
+		enumerate = sealer
+		if me, err = enumerate.host.self(); !errors.Is(err, ErrDeviceSealRefused) {
+			break
+		}
 	}
 	if err != nil {
 		return err
@@ -414,6 +425,10 @@ func (self *DeviceSealKeeper) Sync(ctx context.Context) error {
 	consented, err := self.sealer.host.consented(me.SidecarId, *me.MemberId)
 	if err == nil && !consented {
 		consented, err = enumerate.host.consented(me.SidecarId, *me.MemberId)
+	}
+	if err == nil && !consented {
+		// an enclave without the plans' logins may have the provider keys
+		consented, err = providerKeySealer(self.sealer).host.consented(me.SidecarId, *me.MemberId)
 	}
 	if err != nil || !consented {
 		return err
@@ -538,6 +553,20 @@ func (self *DeviceSealKeeper) readAsks(ctx context.Context, repoId Id) ([]*devic
 	return asks, nil
 }
 
+// The hosts that may admit ur.io's page, the connected services' first, then each kind's own; none elsewhere.
+func (self *DeviceSealKeeper) pageSealers() []*DeviceSealer {
+	if !sidecarEnrolledPageLeg {
+		return nil
+	}
+	sealers := []*DeviceSealer{servicePageSealer(self.sealer)}
+	for _, kind := range self.kinds {
+		if kind.Scope != nil {
+			sealers = append(sealers, kind.Scope(self.sealer))
+		}
+	}
+	return sealers
+}
+
 // One attempt at a repo: read the record and the asks, decide, and write it all in one push held to what it read. A
 // drop alone writes nothing: it rides on the repo's next write (§25.6), a re-seal's, an answer's or an ask's. A gkm
 // that does not answer leaves the asks for the next sync and keeps the rest of the step, its error returned after.
@@ -545,13 +574,19 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	result := &DeviceSealRepoSync{}
 	sealer := self.sealer
 	me, ownerId, err := sealer.member(repoId)
-	if sidecarEnrolledPageLeg && errors.Is(err, ErrDeviceSealRefused) {
-		sealer = servicePageSealer(self.sealer)
+	// on ur.io's page, whether the member was read by one kind's own host, which then serves that kind alone
+	scopedOnly := false
+	for index, page := range self.pageSealers() {
+		if !errors.Is(err, ErrDeviceSealRefused) {
+			break
+		}
+		sealer, scopedOnly = page, 0 < index
 		me, ownerId, err = sealer.member(repoId)
 	}
-	planOnly := errors.Is(err, ErrDeviceSealRefused)
-	if planOnly {
-		sealer = planSealer(ctx, self.sealer)
+	// an agents' enclave of a person's is a member by their provider keys' own host, and for those alone
+	keysOnly := errors.Is(err, ErrDeviceSealRefused)
+	if keysOnly {
+		sealer = providerKeySealer(self.sealer)
 		me, ownerId, err = sealer.member(repoId)
 	}
 	if err != nil {
@@ -573,9 +608,13 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	if err != nil {
 		return result, fmt.Errorf("%w: %s does not parse", errDeviceSealFormat, kind.FileName)
 	}
-	connection, isConnection := record.(*Connection)
-	plan := isConnection && connection != nil && connection.Kind == ConnectionKindPlan && connection.Plan != nil
-	if planOnly && !plan {
+	if connection, ok := record.(*Connection); ok && connection != nil && connection.Kind == ConnectionKindPlan {
+		// a plan's login stays on the device that signed in (plan_device_store.go): one here is nobody's to share
+		result.Held = [][]byte{}
+		result.heldKnown = true
+		return result, nil
+	}
+	if _, isKey := record.(*ProviderKeyRecord); scopedOnly && kind.Scope == nil || keysOnly && !isKey {
 		result.heldKnown = true
 		return result, nil
 	}
@@ -584,15 +623,17 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	}
 	// Eligibility to enumerate a repo never authorizes an answer. Read
 	// the current admission again under the parsed record's own scope.
-	if plan || me.Platform == DeviceSealPlatformPage {
-		if plan {
-			sealer = planSealer(ctx, self.sealer)
+	scoped := kind.Scope != nil
+	if scoped || me.Platform == DeviceSealPlatformPage {
+		if scoped {
+			sealer = kind.Scope(self.sealer)
 		} else {
 			sealer = servicePageSealer(self.sealer)
 		}
 		fresh, owner, err := sealer.member(repoId)
-		if plan && me.Platform != DeviceSealPlatformPage && errors.Is(err, ErrDeviceSealRefused) {
-			// the person has not let this enclave hold their logins, so it asks for none
+		if (scoped || keysOnly) && errors.Is(err, ErrDeviceSealRefused) {
+			// a device the kind leaves out holds none of its values and asks for none
+			result.Held = [][]byte{}
 			result.heldKnown = true
 			return result, nil
 		}
@@ -670,7 +711,32 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			}
 			if drop && secret.dropEntry(holder) {
 				dropped += 1
+				if former, ok := record.(deviceSealFormerRecord); ok && holder != me.SidecarId {
+					tells, err := providerKeyTellsFormer(sealer.host, holder)
+					if err != nil {
+						return result, err
+					}
+					if tells {
+						former.formerHolder(holder)
+					}
+				}
 			}
+		}
+	}
+
+	if former, ok := record.(deviceSealFormerRecord); ok && file.SignerSidecarId != (Id{}) && 0 < len(secrets) {
+		held, err := consented(file.SignerSidecarId)
+		if err != nil {
+			return result, err
+		}
+		tells := !held
+		if tells {
+			if tells, err = providerKeyTellsFormer(sealer.host, file.SignerSidecarId); err != nil {
+				return result, err
+			}
+		}
+		if tells {
+			former.formerHolder(file.SignerSidecarId)
 		}
 	}
 
@@ -837,8 +903,8 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		result.AsksRemoved += 1
 	}
 	// the record goes where it changed for itself, or rides on the asks' push with what was dropped
-	// A revoked plan copy is removed even when no device is asking.
-	if changed || (0 < dropped && (plan || 0 < len(writes))) {
+	// a scoped record's entry for a revoked device is removed even when no device is asking
+	if changed || (0 < dropped && (scoped || 0 < len(writes))) {
 		marshaled, err := record.Marshal()
 		if err != nil {
 			return result, err
@@ -857,7 +923,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		}
 		return result, recipientsErr
 	}
-	if plan {
+	if scoped {
 		for _, device := range result.Sealed {
 			if held, err := sealer.host.consented(device, ownerId); err != nil || !held {
 				return result, ErrDeviceSealRefused
@@ -1084,6 +1150,9 @@ func (self *deviceSealSidecarStore) listFiles(ctx context.Context, repoId Id, di
 
 // See deviceSealStore.
 func (self *deviceSealSidecarStore) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
+	if slices.ContainsFunc(writes, planDeviceOnly) {
+		return ErrPlanDeviceOnly
+	}
 	client, err := self.evs()
 	if err != nil {
 		return err
@@ -1091,20 +1160,16 @@ func (self *deviceSealSidecarStore) write(ctx context.Context, repoId Id, writes
 	return writeDeviceSealPaths(ctx, client, repoId, writes, head)
 }
 
-// Sends the keeper's exact-head update or the calendar store's path-version update. An ask is versionless where
-// admitted, and a keeper rewrite keeps the standing record's versioning setting.
-func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
-	admitted, err := deviceSealVersionlessAdmitted(ctx, client, writes)
-	if err != nil {
-		return err
-	}
+// Sends the keeper's exact-head update or the calendar store's path-version update. An ask is versionless, and
+// a keeper rewrite keeps the standing record's versioning setting.
+func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) (err error) {
 	pathWrites := []*EvsPathWrite{}
 	for _, write := range writes {
 		version := write.IfVersion
 		pathWrite := &EvsPathWrite{Path: write.Path, Remove: write.Remove, IfVersion: &version}
 		if !write.Remove {
 			versioning := EvsVersioningKeepSetting
-			if write.Versionless && admitted {
+			if write.Versionless {
 				versioning = EvsVersioningOff
 			}
 			pathWrite.Content = bytes.NewReader(write.Content)
@@ -1123,20 +1188,6 @@ func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, wri
 		return fmt.Errorf("%w: %w", errDeviceSealConflict, err)
 	}
 	return err
-}
-
-// Whether writes' versionless files go versionless. An answer still on its way is waited for: a new secret's repo is a
-// change to the network, after which the device asks core for the gate again, and a file written versioned at that moment
-// keeps each later version of the secret for good. False where no write asks for it.
-func deviceSealVersionlessAdmitted(ctx context.Context, client *EvsClient, writes []*deviceSealWrite) (bool, error) {
-	if !slices.ContainsFunc(writes, func(write *deviceSealWrite) bool { return write.Versionless && !write.Remove }) {
-		return false, nil
-	}
-	admitted, err := client.awaitFormat2Admitted(ctx, client.settings.SealGateWaitTimeout)
-	if errors.Is(err, ErrEvsFormat2GateUnknown) {
-		return false, nil
-	}
-	return admitted, err
 }
 
 // A writer that keeps at most maxByteCount bytes and notes a longer stream.

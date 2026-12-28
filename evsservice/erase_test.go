@@ -131,6 +131,58 @@ func TestEraseRewritesTheNamedSlots(t *testing.T) {
 	requireRefusal(t, fixture.slotsDelete(again, "admin"), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_NOTHING_TO_ERASE)
 }
 
+// A preservation hold never blocks a person's erasure (owner decision 133; DESIGN.md 15.7's shred of the trash is one):
+// under a hold placed before the message was stored, or after it, the key goes and the push answers as with no hold,
+// and nothing evs stored goes with it, so what the hold covers stays as ciphertext.
+func TestEraseGoesOnUnderAPreservationHold(t *testing.T) {
+	for _, holdFirst := range []bool{true, false} {
+		fixture := newPushFixture(t, nil)
+		fixture.auth.grant(fixture.check.signerId, fixture.check.repoId, sidecar.AclEvsAdmin)
+		if holdFirst {
+			placeTestHold(t, fixture.ctx, fixture.host.Blobs, fixture.clock, fixture.check.networkId, "before the message")
+		}
+		slotId := fixture.commitWithSlot("a", 1, "a")
+		if !holdFirst {
+			placeTestHold(t, fixture.ctx, fixture.host.Blobs, fixture.clock, fixture.check.networkId, "after the message")
+		}
+		stored := fixture.storedKeys()
+		if len(stored) == 0 {
+			t.Fatal("the store lists nothing")
+		}
+		fixture.requireCommitted(fixture.slotsDelete(fixture.erasePlan(&sidecar.EvsErasedKey{SlotId: slotId, KeyIndex: 0}), "admin"), 1)
+		if indexes := fixture.slotIndexes(slotId); len(indexes) != 0 {
+			t.Errorf("held first %t: slot keys %v after the erasure", holdFirst, indexes)
+		}
+		after := fixture.storedKeys()
+		for key := range stored {
+			// a slot with no key left may stand empty or be gone
+			if !after[key] && key != SlotKey(fixture.check.repoId, slotId) {
+				t.Errorf("held first %t: %s went with the erasure", holdFirst, key)
+			}
+		}
+	}
+}
+
+// Every object of the repo's cluster, by key.
+func (self *pushFixture) storedKeys() map[string]bool {
+	self.t.Helper()
+	keys := map[string]bool{}
+	after := ""
+	for {
+		page, more, err := self.cluster.List(self.ctx, "", after, 1000)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		for _, info := range page {
+			keys[info.Key] = true
+			after = info.Key
+		}
+		if !more {
+			return keys
+		}
+	}
+}
+
 // I-EVS-16: below admin, slots/delete is refused at arrival, every slot as it was and nothing committed.
 func TestEraseBelowAdminIsRefusedAtArrival(t *testing.T) {
 	fixture := newPushFixture(t, nil)
@@ -155,7 +207,7 @@ func TestEraseBelowAdminIsRefusedAtArrival(t *testing.T) {
 // destroyed keys and passes over both completions, which destroyed nothing.
 func TestEraseTakesACompletionWhoseKeysNewestEraseIsNoCompletion(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.auth.grant(fixture.check.signerId, fixture.check.repoId, sidecar.AclEvsAdmin)
 	slotId := fixture.commitWithSlot("a", 3, "a")
 	key := func(index uint16) *sidecar.EvsErasedKey {
@@ -219,7 +271,7 @@ func TestEraseTakesACompletionWhoseKeysNewestEraseIsNoCompletion(t *testing.T) {
 // NOTHING_TO_ERASE, as one naming a key no ERASE named; within the bound it commits.
 func TestEraseLooksBackForACompletionsKeyWithinItsBound(t *testing.T) {
 	fixture := newPushFixture(t, func(settings *EvsSettings) { settings.CompletionLookbackCount = 2 })
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.auth.grant(fixture.check.signerId, fixture.check.repoId, sidecar.AclEvsAdmin)
 	slotId := fixture.commitWithSlot("a", 3, "a")
 	for index := uint16(0); index < 3; index += 1 {

@@ -56,6 +56,8 @@ type HarnessThreads interface {
 	Change(ctx context.Context, id Id, source RecordSource, change func(thread *Thread) error) (*ThreadVersion, error)
 	Close(ctx context.Context, id Id, state ThreadState, close *ThreadClose, source RecordSource) (*ThreadVersion, error)
 	AddListener(listener func(*ThreadVersion)) func()
+	// This device, the writer of its versions; the zero id while there is no store yet.
+	Writer() Id
 	Settings() *ThreadSettings
 	Now() time.Time
 	// text cut to maxCharCount characters after the redactor has read it whole, for a thread of runId.
@@ -82,6 +84,8 @@ type harnessThreads struct {
 	reminders  threadReminders
 	changed    chan struct{}
 	closed     bool
+	// ends the work that follows other devices' Drops
+	endDrops context.CancelFunc
 
 	// the reads of starts' open threads (thread_opening.go), which end with the Harness; made at the first
 	openingCtx    context.Context
@@ -89,12 +93,6 @@ type harnessThreads struct {
 	openings      sync.WaitGroup
 	// those a start no longer waits for
 	lateOpeningCount int
-
-	// the closed runs whose work has yet to reach EVS (thread_workspace.go), tried again until the Harness ends; made at
-	// the first
-	keptCtx    context.Context
-	keptCancel context.CancelFunc
-	kept       sync.WaitGroup
 }
 
 // A workspace-relative name's host path, by the workspace's path rules; on a leg whose workspace has no host path, the
@@ -131,6 +129,11 @@ func newHarnessThreads(harness *Harness, store HarnessThreads) *harnessThreads {
 	self.reminders.changed = make(chan struct{}, 1)
 	self.reminders.wake = self.notifyReview
 	self.unlisten = store.AddListener(self.emit)
+	if source, ok := store.(interface{ dropsHeard() <-chan struct{} }); ok {
+		ctx, cancel := context.WithCancel(context.Background())
+		self.endDrops = cancel
+		go self.followDrops(ctx, source.dropsHeard())
+	}
 	return self
 }
 
@@ -147,15 +150,17 @@ func (self *harnessThreads) close() {
 	}
 	monitor, unlisten := self.monitor, self.unlisten
 	self.unlisten = nil
-	openingCancel, keptCancel := self.openingCancel, self.keptCancel
+	openingCancel := self.openingCancel
 	self.stateLock.Unlock()
+	if self.endDrops != nil {
+		self.endDrops()
+	}
+	if self.work.unregister != nil {
+		self.work.unregister()
+	}
 	if openingCancel != nil {
 		openingCancel()
 		self.openings.Wait()
-	}
-	if keptCancel != nil {
-		keptCancel()
-		self.kept.Wait()
 	}
 	self.work.carries.close()
 	if monitor != nil {
@@ -233,7 +238,7 @@ var (
 		ThreadWhatFinding:     "finding",
 		ThreadWhatUncommitted: "uncommitted", ThreadWhatUnpushed: "unpushed", ThreadWhatUnmerged: "unmerged",
 		ThreadWhatWorktree: "worktree", ThreadWhatStash: "stash", ThreadWhatPullRequest: "pull request",
-		ThreadWhatUnreadable: "unreadable", ThreadWhatLaterList: "later list", ThreadWhatParkedCall: "parked call",
+		ThreadWhatUnreadable: "unreadable", ThreadWhatChange: "change", ThreadWhatLaterList: "later list", ThreadWhatParkedCall: "parked call",
 		ThreadWhatJobResult: "job result", ThreadWhatCheckpoint: "checkpoint", ThreadWhatChildBranch: "child branch",
 		ThreadWhatWorkspace: "workspace", ThreadWhatEditorDraft: "editor draft",
 	}

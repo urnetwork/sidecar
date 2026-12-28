@@ -55,6 +55,14 @@ func (self *EvsEngine) replyActiveMerge(request *EvsRequest, repo *protocol.EvsR
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 		return
 	}
+	if request.Http.URL.Query().Get("expect") == sidecar.EvsMergeActivationHeld {
+		// the device that asked knows neither the arrival nor its digest
+		request.Reply(&protocol.EvsRepoObject{
+			RepoId: request.RepoId.Bytes(), State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
+			MigrationActivationReceipt: append(migration.Bytes(), expected...),
+		})
+		return
+	}
 	request.Reply(nil)
 }
 

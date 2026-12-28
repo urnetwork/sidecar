@@ -502,7 +502,7 @@ func testAttachedSessionClaimFloor(t *testing.T, refresh bool) {
 		t.Fatal(err)
 	}
 	card, err := b.vault.card(ctx, thread, nil)
-	if err != nil || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: TEE only is on") ||
+	if err != nil || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: Not private is off") ||
 		a.host.sessions["session"] != row || !row.claim.lease.live() || records != 0 {
 		t.Fatal("missing final policy refusal or lost session", err)
 	}

@@ -109,7 +109,6 @@ func (self *fsKeysDelegationState) Sidecar(principal *sidecar.Principal, sidecar
 		IdentityPublicKey: view.IdentityKey(sidecarId),
 		Revoked:           row.GetRevokedAt() != 0,
 		Parked:            row.GetParkedAt() != 0,
-		MemberDevice:      true,
 		MemberId:          &memberId,
 	}, gkmservice.GkmAuthAllowed
 }
@@ -139,10 +138,6 @@ func (self *fsKeysDelegationState) HonorScope(principal *sidecar.Principal, repo
 
 func (self *fsKeysDelegationState) Reads(principal *sidecar.Principal, repoId sidecar.Id, sidecarId sidecar.Id, now time.Time) gkmservice.GkmAuthAnswer {
 	return fsKeysDelegationAnswer(slices.Contains(self.log.Tip().RepoReadersAt(repoId, now), sidecarId))
-}
-
-func (self *fsKeysDelegationState) PendingTargets(principal *sidecar.Principal, sidecarId sidecar.Id, now time.Time) ([]*gkmservice.GkmPendingTarget, gkmservice.GkmAuthAnswer) {
-	return nil, gkmservice.GkmAuthAllowed
 }
 
 func (self *fsKeysDelegationState) RepoReaders(principal *sidecar.Principal, repoId sidecar.Id, now time.Time) ([]sidecar.Id, gkmservice.GkmAuthAnswer) {
@@ -458,7 +453,7 @@ func (self *fsKeysDelegationWorld) placeGroup(repo *fsKeysDelegationRepo, view *
 	}
 	self.put(sidecar.EvsPlaceKey(repo.repoId), place)
 	self.put(gkmservice.GkmEvsRepoKey(repo.repoId), self.marshal(&protocol.EvsRepoObject{
-		RepoId: repo.repoId.Bytes(), Kind: repo.kind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: 1, NetworkId: sidecar.Id(self.networkId).Bytes(),
+		RepoId: repo.repoId.Bytes(), Kind: repo.kind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat2, NetworkId: sidecar.Id(self.networkId).Bytes(),
 	}))
 	formBody := self.marshal(&protocol.GroupForm{RepoId: repo.repoId.Bytes(), GroupId: repo.groupId.Bytes(), Generation: 1})
 	form, err := self.creator.signer.Sign("group-form", bridge.SignedType_SIGNED_GROUP_FORM, formBody, nil)

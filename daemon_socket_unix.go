@@ -1,6 +1,7 @@
 //go:build !js && (!ios || macos) && !android && !windows && !ios_extension
 
-// The daemon's socket on Unix (§5.9): $XDG_RUNTIME_DIR/ur/<i>.sock on Linux, and on macOS under DARWIN_USER_TEMP_DIR,
+// The daemon's socket on Unix (§5.9): $XDG_RUNTIME_DIR/ur/<i>.sock on Linux, or under the login's own directory where
+// that isn't set, and on macOS under DARWIN_USER_TEMP_DIR,
 // $TMPDIR, within the 104-byte sun_path. A path that would not fit, or a system with neither directory, falls back to
 // /tmp/ur-<uid>/<i>.sock. The socket's directory is 0700 and the caller's own, and a directory another user owns or
 // opened wider is refused rather than used, since the peer check alone would not stop another user's listener
@@ -35,7 +36,31 @@ func daemonSunPathMaxByteCount(goos string) int {
 
 // §5.9's socket path for the instance on this system.
 func DaemonSocketPath(instance string) (string, error) {
-	return daemonSocketPathFor(instance, runtime.GOOS, os.Getenv, os.Getuid())
+	return daemonSocketPathFor(instance, runtime.GOOS, daemonSocketEnvironment, os.Getuid())
+}
+
+// os.Getenv, and for an XDG_RUNTIME_DIR that isn't set the directory a login made for this user, where one stands: a
+// command from cron or a shell without a login then finds the daemon that the login's unit started. One that is set is
+// taken as it is, so whoever sets it keeps to a socket of their own.
+func daemonSocketEnvironment(name string) string {
+	value := os.Getenv(name)
+	if name == "XDG_RUNTIME_DIR" && value == "" && runtime.GOOS == "linux" {
+		return daemonLoginRuntimeDirectory("/run/user", os.Getuid())
+	}
+	return value
+}
+
+// uid's directory under base, "" where none stands that is theirs alone.
+func daemonLoginRuntimeDirectory(base string, uid int) string {
+	directory := filepath.Join(base, strconv.Itoa(uid))
+	info, err := os.Lstat(directory)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return ""
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || int(stat.Uid) != uid {
+		return ""
+	}
+	return directory
 }
 
 // The variable DaemonSocketPath reads here, as NAME=value, for a process that runs in a cleaned environment and dials
@@ -134,8 +159,28 @@ func listenDaemon(socketPath string, settings *SidecarLocalSettings) (net.Listen
 	return listener, nil
 }
 
-// Dials the daemon's socket.
-func dialDaemon(ctx context.Context, socketPath string) (net.Conn, error) {
+// Dials the daemon's socket, which the caller's own user must own: under /tmp's fallback another user could stand a
+// listener of theirs at the path, and a caller hands the daemon credentials. A container's socket has an owner the
+// container does not map, and its bind is what vouches for it.
+func dialDaemon(ctx context.Context, socketPath string, container bool) (net.Conn, error) {
+	if !container {
+		if err := checkDaemonSocketOwner(socketPath, daemonCallerUid()); err != nil {
+			return nil, err
+		}
+	}
 	dialer := &net.Dialer{}
 	return dialer.DialContext(ctx, "unix", socketPath)
+}
+
+// The caller's own user, a var for tests.
+var daemonCallerUid = os.Getuid
+
+// ErrDaemonSocketOwner where socketPath is another user's than uid. One that is not there is the dial's to say.
+func checkDaemonSocketOwner(socketPath string, uid int) error {
+	if info, err := os.Lstat(socketPath); err == nil {
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Uid) != uid {
+			return ErrDaemonSocketOwner
+		}
+	}
+	return nil
 }

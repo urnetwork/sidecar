@@ -6,7 +6,7 @@
 // Records of the types DNS-SD uses are read into their fields; any other type keeps its rdata as it came. Nothing here
 // logs: names and TXT are a LAN's words (I-13).
 
-package main
+package cli
 
 import (
 	"encoding/binary"

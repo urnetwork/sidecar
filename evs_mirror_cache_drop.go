@@ -372,19 +372,20 @@ func (self *evsMirrorRun) cacheDropExact(
 			if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
 				return false, err
 			}
-			version := entry.GetVersion()
+			pathVersion := entry.GetVersion()
 			if change.Elided {
 				// an earlier drop's, its hash in its statement still
-				version = evsElidedVersion(statement, change)
+				pathVersion = evsElidedVersion(statement, change)
 			}
 			for _, index := range entryPaths {
-				if version >= paths[index].GetThroughVersion() {
+				if pathVersion >= paths[index].GetThroughVersion() {
 					continue
 				}
 				sorter := sorters[index]
 				if uint64(sorter.count()) == uint64(paths[index].GetCount()) {
 					return false, nil
 				}
+				// the signed hash, which an entry held was checked against
 				if err := sorter.add(change.Change.GetEntrySha256()); err != nil {
 					return false, err
 				}
@@ -497,7 +498,7 @@ func (self *evsMirrorCache) excludesLegacyDrop(
 	if head == nil || head.Gap || len(cached.reseedId) == 0 || cached.commitVersion == 0 || cached.commitVersion > head.Version {
 		return false, nil
 	}
-	mirror, err := NewEvsMirror(client, head.RepoId, nil)
+	mirror, err := openEvsMirror(client, head.RepoId, nil)
 	if err != nil {
 		return false, err
 	}
@@ -717,7 +718,7 @@ func (self *evsMirrorCache) upgradeCacheCancel(
 		old.Source != cached.store || !bytes.Equal(old.ReseedId, cached.reseedId)) {
 		return nil, nil
 	}
-	mirror, err := NewEvsMirror(client, repoId, nil)
+	mirror, err := openEvsMirror(client, repoId, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -879,12 +880,7 @@ func (self *evsMirrorCache) checkMirrorDrops(
 		return err
 	}
 	epoch := max(1, contentStatement.Push.GetPathEpoch())
-	tokenPathIn := func(at uint64) (EvsTokenPath, error) {
-		if at == epoch && len(cached.changePath) != 0 {
-			return ParseEvsChangedTokenPath(cached.changePath)
-		}
-		return keys.tokenPathIn(ctx, names, at)
-	}
+	tokenPathIn := cached.tokenPathIn(ctx, keys, names, epoch)
 	for entry, err := range index.entries {
 		if err != nil {
 			return err
@@ -934,6 +930,16 @@ func (self *evsMirrorCache) checkMirrorDrops(
 		return evsDroppedError(drop)
 	}
 	return nil
+}
+
+// The version's token path in each epoch: its own statement's as the change named it, else derived.
+func (self *evsCachedVersion) tokenPathIn(ctx context.Context, keys *evsReadKeys, names [][]byte, epoch uint64) func(at uint64) (EvsTokenPath, error) {
+	return func(at uint64) (EvsTokenPath, error) {
+		if at == epoch && len(self.changePath) != 0 {
+			return ParseEvsChangedTokenPath(self.changePath)
+		}
+		return keys.tokenPathIn(ctx, names, at)
+	}
 }
 
 // Checks both coverage of the statement's own token path and the lineage's name across its epochs.

@@ -7,7 +7,7 @@
 // before the reader reads anything fresh; daemon_search_index_off_test.go's reader still reads main's head fresh first.
 // The barrier names are evsservice's (evsservice/barriers.go), written out since a client package imports no engine.
 
-package main
+package cli
 
 import (
 	"slices"
@@ -42,7 +42,6 @@ func TestDaemonSearchReaderVerifiesIndexOffPastTheHeadCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitDaemonSearchReaderFormat2(t, world, writerEvs)
 	writerRepo := writerEvs.Repo(repoId)
 	refId, err := writerRepo.RefIdOf(world.ctx, sidecar.EvsMainRefName)
 	if err != nil {

@@ -124,12 +124,20 @@ type fakeApiClient struct {
 	deviceId  sidecar.Id
 	sessionId sidecar.Id
 	// §7.4's marks, which a client's children inherit; forwardOnly a sidecar's forwarding client's, and its children's
-	strictExp    bool
-	adminRefused bool
-	forwardOnly  bool
-	pageReader   bool
+	strictExp        bool
+	adminRefused     bool
+	forwardOnly      bool
+	declaresNoEgress bool
+	pageReader       bool
+	// its auth key's marks, which server's owner row of the client keeps
+	tagged    bool
+	ephemeral bool
 	// the parent of a child client, zero for a top-level one
 	sourceClientId sidecar.Id
+	// whose client it is, which its tokens and its children's name: zero for the network's owner as SetPersonalOwner or
+	// SetTeamOwner names them
+	userId   sidecar.Id
+	memberId sidecar.Id
 	// the token's create_time, which a refresh keeps (server's RenewSessionCredential)
 	createTime time.Time
 }
@@ -160,8 +168,15 @@ type FakeApi struct {
 	configLogSpendCheck sidecar.AclSpendCheck
 	// the signing keys this api's verifiers applied, by hash (GET /sidecar/signing-key), made on first use
 	configSigningKeys *sidecar.SigningKeyStore
+	// when each network's mail was turned on, in Unix milliseconds (fake_api_mail.go)
+	mailEnabledTimes map[sidecar.Id]int64
 	// networks whose posted statements go to another api's log (RouteConfigDelta)
 	configDeltaRoutes map[sidecar.Id]fakeApiConfigDeltaRoute
+	// each network's log on its way here (fake_api_log_move.go)
+	logMoves    map[sidecar.Id]*fakeApiLogMove
+	logMoveGate func(step string, after bool) bool
+	// what is said of each network's storage moves (SetStorageMoves)
+	storageMoves map[sidecar.Id]*sidecar.StorageServedMoves
 	// fake_api_exchange.go's state
 	exchange fakeApiExchangeState
 	// fake_api_core.go's state
@@ -266,7 +281,14 @@ func newFakeApi(ctx context.Context, clock Clock, faults *FaultQueue, barriers *
 	self.addSyncRoutes()
 	self.addLeaseRoutes()
 	self.addLabelRoutes()
+	self.addMailRoutes()
 	return self
+}
+
+// GET /sidecar/limits' body: the limits, and the Team's paid seats where the request asks for them.
+type fakeApiLimits struct {
+	*sidecar.QuotaLimits
+	TeamSeats *FakeTeamSeats `json:"team_seats,omitempty"`
 }
 
 // An api on the Net's host: its Blobs' first cluster, its clock, faults and barriers, and its exchange minting with
@@ -288,7 +310,11 @@ func (self *Net) AddApi(settings *FakeApiSettings) (*FakeApi, error) {
 			http.Error(w, "limits unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		fakeApiWriteJson(w, http.StatusOK, limits)
+		answer := &fakeApiLimits{QuotaLimits: limits}
+		if request.URL.Query().Get("team_seats") == "true" {
+			answer.TeamSeats = self.fakes.Quota.TeamSeats(connect.Id(client.networkId))
+		}
+		fakeApiWriteJson(w, http.StatusOK, answer)
 	}))
 	api.secretSink = self.capture.AddSecret
 	// §6.8's sync routes from the Net's hint state (fake_api_sync.go)
@@ -330,6 +356,31 @@ func (self *FakeApi) ClientToken(networkId sidecar.Id, clientId sidecar.Id, side
 	})
 }
 
+// A bearer for a person's own device of networkId, as an app's sign-in leaves one: neither strict_exp nor bound, so it
+// proves no ClientKey. An app mints its daemon's child client under it (§5.8's pairing). Synthetic as ClientToken's is.
+func (self *FakeApi) DeviceToken(networkId sidecar.Id, clientId sidecar.Id) string {
+	return self.mintClientToken(&fakeApiClient{
+		networkId:  networkId,
+		clientId:   clientId,
+		deviceId:   sidecar.NewId(),
+		sessionId:  sidecar.NewId(),
+		createTime: self.clock.Now(),
+	})
+}
+
+// DeviceToken for one member of a team, whom the token and its children's name.
+func (self *FakeApi) MemberDeviceToken(networkId sidecar.Id, clientId sidecar.Id, userId sidecar.Id, memberId sidecar.Id) string {
+	return self.mintClientToken(&fakeApiClient{
+		networkId:  networkId,
+		clientId:   clientId,
+		deviceId:   sidecar.NewId(),
+		sessionId:  sidecar.NewId(),
+		createTime: self.clock.Now(),
+		userId:     userId,
+		memberId:   memberId,
+	})
+}
+
 // Removes the client, as POST /network/remove-client or the reaper does: none of its tokens authenticates after, at
 // any route or as an exchange's subject (§7.8, §7.10).
 func (self *FakeApi) RemoveClient(clientId sidecar.Id) {
@@ -347,12 +398,16 @@ func (self *FakeApi) clientOfToken(bearer string) *fakeApiClient {
 	return client
 }
 
-// The client bearer names, or nil and the code its 401 carries: session_revoked for a session api ended, else none.
+// The client bearer names, or nil and the code its 401 carries: network_deleted for a deleted network's, session_revoked for
+// a session api ended, else none.
 func (self *FakeApi) clientOfTokenRefusal(bearer string) (*fakeApiClient, string) {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	client := self.bearerClients[bearer]
+	if client != nil && self.core.deletedNetworkIds[client.networkId] {
+		return nil, sidecar.SidecarApiCodeNetworkDeleted
+	}
 	if client == nil || !now.Before(client.expireTime) || self.removedClientIds[client.clientId] {
 		return nil, ""
 	}

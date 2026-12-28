@@ -242,9 +242,29 @@ func (self *AgentsClient) outboxLeft(message *AgentMessage, err error) error {
 	return fmt.Errorf("%w: %w", ErrAgentMessageWaits, err)
 }
 
+// Runs item where this device may work, else once it may (AgentsClientArgs.work). False once ctx has ended.
+func (self *AgentsClient) whileWorking(ctx context.Context, item func(ctx context.Context)) bool {
+	if self.args.work != nil {
+		return self.args.work(ctx, item)
+	}
+	item(ctx)
+	return ctx.Err() == nil
+}
+
+// The device's connection changed: what the outbox holds goes now, and so does a pass over the cards that failed, however
+// long either was to wait. Never blocks.
+func (self *AgentsClient) wakeConnected() {
+	select {
+	case self.outboxAnswered <- struct{}{}:
+	default:
+	}
+	self.wakeOutbox()
+	self.wakeRetireOwed()
+}
+
 // Lands what the outbox holds, until ctx ends (see the file header): a flush at the start and at each wake, and while one
 // fails another after OutboxRetryWait, the wait doubled up to OutboxRetryMaxWait while none lands, and ended by a send
-// that lands. A store that is not open yet, before the device's network is known, is asked again at the next wake alone.
+// that lands or by a new connection. A store that is not open yet, before the device's network is known, is asked again at the next wake alone.
 func (self *AgentsClient) runOutbox(ctx context.Context) {
 	wait := time.Duration(0)
 	for ctx.Err() == nil {
@@ -252,8 +272,10 @@ func (self *AgentsClient) runOutbox(ctx context.Context) {
 		case <-self.outboxAnswered:
 		default:
 		}
-		landed, err := self.FlushOutbox(ctx)
-		if ctx.Err() != nil {
+		testHookBarrier("agents_outbox.flush.before", "")
+		var landed []*AgentMessage
+		var err error
+		if !self.whileWorking(ctx, func(ctx context.Context) { landed, err = self.FlushOutbox(ctx) }) {
 			return
 		}
 		if err == nil || errors.Is(err, ErrSidecarStoreLocked) {
@@ -361,10 +383,12 @@ func (self *AgentsClient) outboxEntry(store SidecarStore, name string) (*agentsO
 	return entry, nil
 }
 
-// Writes every message the outbox still holds, the oldest first, as a restart's first act: each lands once, a lost
-// answer's included, and leaves the outbox. Answers the messages that landed; one that fails stays for the next flush,
-// which the error tells, as it tells of one that landed and the store would not drop: the next flush drops it alone. A
-// run's message is not landed here, and one a call lands now is left to it (see the file header).
+// Writes every message the outbox still holds, the oldest first: each lands once, a lost answer's included, and leaves
+// the outbox. Answers the messages that landed; one that fails stays for the next flush, which the error tells, as it
+// tells of one that landed and the store would not drop: the next flush drops it alone. A run's message is not landed
+// here, and one a call lands now is left to it (see the file header). One whose agent the person ended here is dropped
+// unsent (agents_end.go). The upkeep calls it at a start, when the device is connected again and after a failed send
+// (agents_upkeep.go).
 func (self *AgentsClient) FlushOutbox(ctx context.Context) ([]*AgentMessage, error) {
 	waiting, err := self.outboxList()
 	if err != nil {
@@ -382,6 +406,18 @@ func (self *AgentsClient) FlushOutbox(ctx context.Context) ([]*AgentMessage, err
 				firstErr = errAgentsOutboxLanding
 			}
 			continue
+		}
+		if entry.agentId != nil && self.args.AgentRevoked != nil {
+			ended, err := self.args.AgentRevoked(*entry.agentId)
+			if err == nil && ended {
+				err = self.outboxDrop(entry.name)
+			}
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
+			if err != nil || ended {
+				continue
+			}
 		}
 		if entry.message.Kind == AgentMessageKindRun {
 			if self.settings.Attached.OfferExpiry <= self.clock.Now().Sub(entry.composed) {

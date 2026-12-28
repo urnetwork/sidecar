@@ -428,7 +428,8 @@ func directoryStandingIn(state *ConfigState, sidecarId Id) DirectoryStanding {
 	if acl == nil {
 		return DirectoryStandingUnadmitted
 	}
-	if acl.Suspended(sidecarId) {
+	if stands := acl.sidecarState(sidecarId); acl.suspendNames(sidecarId) || stands != nil && acl.logSuspended(stands) {
+		// the directory is a log that every reader folds alike
 		return DirectoryStandingSuspended
 	}
 	if configRowReadOnly(row) {
@@ -606,10 +607,8 @@ func directoryRepoAdminFromHead(head *ConfigState, repoId Id, sidecarId Id, posi
 		head.CascadeVoids(sidecarId.Bytes(), position) {
 		return false
 	}
-	for _, suspension := range acl.Rows().GetSuspensions() {
-		if bytes.Equal(suspension.GetSubject(), sidecarId.Bytes()) && suspension.GetAt() <= position {
-			return false
-		}
+	if acl.logSuspendedSince(row, position) {
+		return false
 	}
 	memberDevice := !sidecar.tagged && !sidecar.ephemeral
 	if memberDevice && !sidecar.consentedAsOf(position) {

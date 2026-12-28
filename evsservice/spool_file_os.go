@@ -4,11 +4,14 @@ package evsservice
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"runtime"
 )
+
+// A host on Android that names no TemporaryDirectory: the system's, /data/local/tmp, is no app's to write.
+var ErrSpoolDirectory = errors.New("evs: this host names no temporary directory, and Android has none for an app")
 
 // The most kept records' bytes an evacuation run spools by default: 1 GiB of local disk.
 func defaultSpoolByteCount() int64 {
@@ -49,11 +52,19 @@ func spoolError(err error) error {
 	if err == io.EOF || !errors.As(err, &pathError) {
 		return err
 	}
-	return fmt.Errorf("spool: %s: %w", pathError.Op, pathError.Err)
+	return &fs.PathError{Op: pathError.Op, Path: "spool", Err: pathError.Err}
 }
 
 // A new spool file in place's directory, the system's temporary one when empty.
 func openSpoolFile(place spoolPlace) (spoolFile, error) {
+	return openSpoolFileOn(runtime.GOOS, place)
+}
+
+// openSpoolFile on system, a GOOS.
+func openSpoolFileOn(system string, place spoolPlace) (spoolFile, error) {
+	if place.directory == "" && system == "android" {
+		return nil, ErrSpoolDirectory
+	}
 	file, err := os.CreateTemp(place.directory, "evs-evacuate-*.spool")
 	if err != nil {
 		return nil, spoolError(err)

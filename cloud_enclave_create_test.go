@@ -69,12 +69,19 @@ type testCloudEnclaveDaemonWorld struct {
 	// the member's record of the enclave as this device wrote it, and what the next appends answer
 	entries   []*RecordReadEntry
 	appendErr error
+	// answers the calls about the storage on its disk, nil for an enclave that has none
+	store func(ctx context.Context, verified *CloudEnclaveVerified, messageType protocol.MessageType, body []byte) ([]byte, error)
 }
 
 // The world of an enclave of role (the type's comment).
 func newTestCloudEnclaveDaemonWorld(t *testing.T, role protocol.EnclaveRole) *testCloudEnclaveDaemonWorld {
 	t.Helper()
-	cloud := newTestCloudEnclaveWorld(t, role)
+	return newTestCloudEnclaveDaemonWorldOn(t, newTestCloudEnclaveWorld(t, role))
+}
+
+// newTestCloudEnclaveDaemonWorld's over cloud.
+func newTestCloudEnclaveDaemonWorldOn(t *testing.T, cloud *testCloudEnclaveWorld) *testCloudEnclaveDaemonWorld {
+	t.Helper()
 	sidecar := cloud.admit.sidecar
 	identity := sidecar.currentIdentity()
 	func() {
@@ -164,7 +171,7 @@ func newTestCloudEnclaveDaemonWorld(t *testing.T, role protocol.EnclaveRole) *te
 	world.rebuild(t)
 
 	daemon := newDispatchTestDaemon(t)
-	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
+	if err := daemon.AddSidecar(identity.NetworkId, withTestRuns(t, sidecar, identity.NetworkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonCloudMethods(&DaemonCloudBackends{Wizard: func(*Sidecar) (*CloudWizard, error) { return world.currentWizard(), nil }}) {
@@ -193,6 +200,8 @@ func (self *testCloudEnclaveDaemonWorld) rebuild(t *testing.T) {
 	wizard.enclaveDisclosure = func(ctx context.Context, id string) (*ComputeDisclosureVerdict, error) {
 		return &ComputeDisclosureVerdict{Id: id, Asks: true, Version: 1, Covered: true, Acknowledged: 1, Scope: ComputeDisclosureScopePerson}, nil
 	}
+	// this world's Sidecar has no config state, from which the network's tiers are read
+	wizard.enclaveTier = func(context.Context, string, string) (ModelTier, error) { return ModelTierEnterprise, nil }
 	self.wizard = wizard
 }
 
@@ -259,6 +268,9 @@ func (self *testCloudEnclaveDaemonWorld) call(ctx context.Context, verified *Clo
 		}()
 		if refusal != nil {
 			return nil, refusal
+		}
+		if self.store != nil && (messageType == protocol.MessageType_ENCLAVE_STORE_LOOK || messageType == protocol.MessageType_ENCLAVE_STORE_OPEN) {
+			return self.store(ctx, verified, messageType, body)
 		}
 		return server.handle(ctx, &SubprotocolRequest{Peer: maker, MessageType: messageType, Body: body})
 	}, nil
@@ -446,7 +458,8 @@ func TestCloudEnclaveCreateSendsTheSettingsUntilTheyAreTaken(t *testing.T) {
 }
 
 // Evidence that is not the VM's, here for another nonce than its metadata's, is refused CLOUD_EVIDENCE and deletes the
-// VM alone, never the stack and its data disk; nothing is admitted or sent, and the record stays before its evidence.
+// VM with the empty data disk this start made, never the stack; nothing is admitted or sent, and the record stays before
+// its evidence. What keeps the disk is cloud_enclave_refused_test.go's.
 func TestCloudEnclaveCreateRefusedEvidenceDeletesTheVmAlone(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
 	world.otherNonce = bytes.Repeat([]byte{0x07}, 32)
@@ -458,8 +471,8 @@ func TestCloudEnclaveCreateRefusedEvidenceDeletesTheVmAlone(t *testing.T) {
 	if want := "refused by the check " + AttestTeeCheckBinding + ":"; !strings.Contains(rpcErr.Message, want) {
 		t.Fatalf("the refusal %q does not name its check, %q", rpcErr.Message, want)
 	}
-	if world.adapter.count("delete_vm") != 1 || world.adapter.count("delete") != 0 || len(world.adapter.stacks) != 1 {
-		t.Fatalf("the refusal deleted %d VMs and %d stacks", world.adapter.count("delete_vm"), world.adapter.count("delete"))
+	if world.adapter.count("delete_vm") != 1 || world.adapter.count("delete_disk") != 1 || world.adapter.count("delete") != 0 || len(world.adapter.stacks) != 1 {
+		t.Fatalf("the refusal deleted %d VMs, %d disks and %d stacks", world.adapter.count("delete_vm"), world.adapter.count("delete_disk"), world.adapter.count("delete"))
 	}
 	if len(world.posted(t)) != 0 || len(world.takes.seen()) != 0 {
 		t.Fatal("a refused VM was admitted or provisioned")

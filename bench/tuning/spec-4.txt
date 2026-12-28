@@ -1,0 +1,144 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: spec-4
+kind: spec
+date: 2026-12-23
+license: MPL-2.0
+json: jobs.json
+
+`jobs.json` is refused by the new scheduler. `scheduler.md` says what it takes. Correct the file, and keep everything the scheduler already accepts, the order of the jobs included.
+-- before/jobs.json --
+{
+  "timezone": "Europe/Berlin",
+  "jobs": [
+    {
+      "id": "backup",
+      "at": "02:00",
+      "every": "day",
+      "keep": 7,
+      "mail_on": [
+        "failure"
+      ]
+    },
+    {
+      "id": "Report",
+      "at": "7:30",
+      "every": "monday",
+      "keep": 0,
+      "mail_on": [
+        "success",
+        "failure"
+      ]
+    },
+    {
+      "id": "cleanup",
+      "at": "02:10",
+      "every": "day",
+      "keep": 1,
+      "mail_on": []
+    },
+    {
+      "id": "sync",
+      "at": "23:59",
+      "every": "hour",
+      "keep": 3,
+      "mail_on": [
+        "failure"
+      ]
+    }
+  ]
+}
+-- before/scheduler.md --
+# The job file
+
+- `timezone` is a name from the time zone database.
+- `id` has small letters and digits only.
+- `at` is a time with two digits for the hour and the minute. A job that runs every hour has no `at`.
+- `every` is `hour`, `day` or the name of a day in English, in small letters.
+- `keep` is how many old results are kept, at least 1. If it is lower, use 1.
+- `mail_on` lists `failure`, `success` or both, in alphabetical order. `failure` is always there.
+- Two jobs on the same day start at least 30 minutes apart. If they are closer, the later one in the file moves to exactly 30 minutes after the other. Jobs that run every hour don't count for this.
+-- after/jobs.json --
+{
+  "timezone": "Europe/Berlin",
+  "jobs": [
+    {
+      "id": "backup",
+      "at": "02:00",
+      "every": "day",
+      "keep": 7,
+      "mail_on": [
+        "failure"
+      ]
+    },
+    {
+      "id": "report",
+      "at": "07:30",
+      "every": "monday",
+      "keep": 1,
+      "mail_on": [
+        "failure",
+        "success"
+      ]
+    },
+    {
+      "id": "cleanup",
+      "at": "02:30",
+      "every": "day",
+      "keep": 1,
+      "mail_on": [
+        "failure"
+      ]
+    },
+    {
+      "id": "sync",
+      "every": "hour",
+      "keep": 3,
+      "mail_on": [
+        "failure"
+      ]
+    }
+  ]
+}
+-- wrong/jobs.json --
+{
+  "timezone": "Europe/Berlin",
+  "jobs": [
+    {
+      "id": "backup",
+      "at": "02:00",
+      "every": "day",
+      "keep": 7,
+      "mail_on": [
+        "failure"
+      ]
+    },
+    {
+      "id": "report",
+      "at": "07:30",
+      "every": "monday",
+      "keep": 1,
+      "mail_on": [
+        "failure",
+        "success"
+      ]
+    },
+    {
+      "id": "cleanup",
+      "at": "02:10",
+      "every": "day",
+      "keep": 1,
+      "mail_on": [
+        "failure"
+      ]
+    },
+    {
+      "id": "sync",
+      "every": "hour",
+      "keep": 3,
+      "mail_on": [
+        "failure"
+      ],
+      "at": "23:59"
+    }
+  ]
+}

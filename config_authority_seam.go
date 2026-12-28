@@ -7,7 +7,8 @@
 // It also answers SidecarAuthorityCatchUp (a follow now), SidecarIndexerAuthority (§7.9's IndexerSet) and
 // SidecarAuthorityProposals, DESIGN-DETAILS 5.7's PendingProposal and Settings, which CORE-M3-03's acts watch a k-of-n
 // proposal and read self_admit by. The last is an interface beside SidecarAuthority rather than two more methods on it,
-// so CORE's other implementers, its tests' fakes, keep compiling; an authority without it holds no proposal.
+// so CORE's other implementers, its tests' fakes, keep compiling; an authority without it holds no proposal. So is
+// SidecarAdmissionAuthority, which says who may admit a new device (owner decision 110).
 //
 // Every answer is a copy the caller may keep. Before the client reads its first state, every answer is empty and the
 // pin is (0, A_0). Safe for concurrent use.
@@ -22,6 +23,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -35,22 +37,29 @@ type SidecarAuthorityProposals interface {
 	Settings() *bridge.ProjectionSettings
 }
 
-// Whether one device's signature alone admits another's, as the log will judge the statement (§7.9's SidecarAdmit row;
-// owner decision 110). Optional beside SidecarAuthority: with an authority that lacks it a device admits only its own
-// member's.
-type SidecarAdmissionAuthority interface {
-	AdmitsAlone(signerId Id, sidecarId Id, memberId Id) bool
+// What an authority says of a recovery code that others still have to sign (config_recovery_ask.go). Optional beside
+// SidecarAuthority: without it none is known to wait.
+type SidecarAuthorityCodes interface {
+	// The hash of its signing key, nil for none: the newest that a device of the member's own proposed.
+	WaitingRecoveryKey(memberId Id) []byte
+	// Whether the member can't ask for one before the team's own roles are turned on.
+	CodeNeedsTeamRoles(memberId Id) bool
 }
 
-// The role the newest verified state signs for a member, false for one it does not hold. Optional beside
-// SidecarAuthority: with an authority that lacks it no member is known, and no device admits one.
-type SidecarMemberAuthority interface {
-	MemberRole(memberId Id) (bridge.MemberRole, bool)
+// Whether an authority's log carried one statement at an entry, for who has to know that what the state shows is that
+// statement's doing and no other's. Optional beside SidecarAuthority; one without it can't say so.
+type SidecarAuthorityEntries interface {
+	// Whether entry n is the statement of that id (bridge.SignedBytesSha256 of its purpose, type and body), or a cosign or
+	// the activation of the proposal of that id. False for an entry this device no longer holds, unless the state still
+	// names the statement's position.
+	EntryCarries(n uint64, statementId []byte) bool
 }
 
 // An authority's role for memberId, false where it names none.
 func sidecarMemberRole(authority SidecarAuthority, memberId Id) (bridge.MemberRole, bool) {
-	members, ok := authority.(SidecarMemberAuthority)
+	members, ok := authority.(interface {
+		MemberRole(memberId Id) (bridge.MemberRole, bool)
+	})
 	if !ok {
 		return 0, false
 	}
@@ -61,6 +70,42 @@ func sidecarMemberRole(authority SidecarAuthority, memberId Id) (bridge.MemberRo
 // pending recovery's window from. Optional beside SidecarAuthority; one without it is read at the defaults.
 type SidecarAuthorityRecovery interface {
 	RecoverySettings() *ConfigRecoverySettings
+}
+
+// Cascade by who signs the revocation, since one that no Owner signs leaves an Owner's recovery code in effect. Optional
+// beside SidecarAuthority; one without it is read as if an Owner signed.
+type SidecarAuthorityCascadeBy interface {
+	CascadeBy(signerIds []Id, targetId Id, sinceN uint64) ([]DeviceRevokeItem, error)
+}
+
+// CascadeBy of an authority, or its Cascade where it knows no signers.
+func sidecarAuthorityCascadeBy(authority SidecarAuthority, signerIds []Id, targetId Id, sinceN uint64) ([]DeviceRevokeItem, error) {
+	if by, ok := authority.(SidecarAuthorityCascadeBy); ok {
+		return by.CascadeBy(signerIds, targetId, sinceN)
+	}
+	return authority.Cascade(targetId, sinceN)
+}
+
+// Who may stop a waiting recovery and whether it needs nobody else (ConfigState.RecoveryRule). Optional beside
+// SidecarAuthority; one without it can't say so.
+type SidecarAuthorityRecoveryRule interface {
+	RecoveryRule(proposalId []byte) SidecarRecoveryRule
+}
+
+// RecoveryRule of an authority, zero where it can't say.
+func sidecarAuthorityRecoveryRule(authority SidecarAuthority, proposalId []byte) SidecarRecoveryRule {
+	if rule, ok := authority.(SidecarAuthorityRecoveryRule); ok {
+		return rule.RecoveryRule(proposalId)
+	}
+	return SidecarRecoveryRule{}
+}
+
+// When the window that began at windowTimeMs is over by the authority's Recovery values; the zero time for none.
+func sidecarAuthorityWindowEnd(authority SidecarAuthority, windowTimeMs int64) time.Time {
+	if windowTimeMs == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(windowTimeMs).Add(sidecarAuthorityRecoverySettings(authority).Window)
 }
 
 // The Recovery values of an authority: its own, or the defaults where it names none.
@@ -122,10 +167,15 @@ var (
 	_ SidecarIndexerAuthority   = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityProposals = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityRecovery  = (*ConfigAuthority)(nil)
+	_ SidecarAuthorityEntries   = (*ConfigAuthority)(nil)
 	_ SidecarAdmissionAuthority = (*ConfigAuthority)(nil)
-	_ SidecarRemovalAuthority   = (*ConfigAuthority)(nil)
-	_ SidecarVetoAuthority      = (*ConfigAuthority)(nil)
-	_ SidecarRefusalAuthority   = (*ConfigAuthority)(nil)
+
+	_ SidecarAuthorityRecoveryRule = (*ConfigAuthority)(nil)
+	_ SidecarAuthorityCascadeBy    = (*ConfigAuthority)(nil)
+	_ SidecarAuthorityMerges       = (*ConfigAuthority)(nil)
+	_ SidecarRemovalAuthority      = (*ConfigAuthority)(nil)
+	_ SidecarVetoAuthority         = (*ConfigAuthority)(nil)
+	_ SidecarRefusalAuthority      = (*ConfigAuthority)(nil)
 )
 
 // The authority over this client's verified state, which a host installs with Sidecar.InstallAuthority.
@@ -190,6 +240,37 @@ func admissionForKeyHash(authority SidecarAuthority, sidecarId Id) *AclSidecar {
 	return authority.Admission(sidecarId)
 }
 
+// Whether sidecarId started the log and is alone in it: the Genesis names it first, and no entry admitted another
+// person's device or one more of its member's, a paired one included. Each device of a Community network starts with such
+// a log (storage_island.go), so being in it says nothing of anybody having let the device in.
+func (self *ConfigAuthority) foundedAlone(sidecarId Id) bool {
+	return self.client.State().foundedAlone(sidecarId)
+}
+
+// ConfigAuthority.foundedAlone at this state, false for none.
+func (self *ConfigState) foundedAlone(sidecarId Id) bool {
+	if !self.founded(sidecarId) {
+		return false
+	}
+	for otherId, row := range self.sidecars {
+		if _, untagged := configRowMember(row); otherId != sidecarId && untagged && !row.GetEphemeral() {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether sidecarId started the log, whoever is in it by now. false for no state.
+func (self *ConfigState) founded(sidecarId Id) bool {
+	return self != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes())
+}
+
+// Asks an authority whether the sidecar founded alone. One that can't say reads no log of its own device's.
+func foundedAlone(authority SidecarAuthority, sidecarId Id) bool {
+	reader, ok := authority.(interface{ foundedAlone(Id) bool })
+	return ok && reader.foundedAlone(sidecarId)
+}
+
 // Every sidecar whose untagged admission names memberId, revoked ones included, in id order.
 func (self *ConfigAuthority) MemberDevices(memberId Id) []*AclSidecar {
 	devices := []*AclSidecar{}
@@ -215,25 +296,6 @@ func (self *ConfigAuthority) Consented(sidecarId Id, memberId Id) bool {
 	}
 	acl, err := state.Acl()
 	return err == nil && acl.ConsentedFor(sidecarId, memberId)
-}
-
-// Whether signerId's one signature admits memberId's untagged device sidecarId, the state's own rule.
-func (self *ConfigAuthority) AdmitsAlone(signerId Id, sidecarId Id, memberId Id) bool {
-	state := self.state()
-	return state != nil && state.AdmitsAlone(signerId, sidecarId, memberId)
-}
-
-// The member's role in the newest state, false for one it does not hold.
-func (self *ConfigAuthority) MemberRole(memberId Id) (bridge.MemberRole, bool) {
-	state := self.state()
-	if state == nil {
-		return 0, false
-	}
-	member := state.Member(memberId)
-	if member == nil {
-		return 0, false
-	}
-	return member.GetRole(), true
 }
 
 // The member's recovery binding in effect; nil for none.
@@ -281,7 +343,17 @@ func (self *ConfigAuthority) LiveMemberKeys(memberId Id, purpose bridge.KeyPurpo
 	return keys
 }
 
-// What a compromise revocation of targetId from sinceN parks and voids, and what stands: the state's CascadePlan.
+// The state's RecoveryRule.
+func (self *ConfigAuthority) RecoveryRule(proposalId []byte) SidecarRecoveryRule {
+	state := self.state()
+	if state == nil {
+		return SidecarRecoveryRule{}
+	}
+	return state.RecoveryRule(proposalId)
+}
+
+// What a compromise revocation of targetId from sinceN parks and voids, and what stands, where an Owner signs it: the
+// state's CascadePlan.
 func (self *ConfigAuthority) Cascade(targetId Id, sinceN uint64) ([]DeviceRevokeItem, error) {
 	state := self.state()
 	if state == nil {
@@ -292,6 +364,44 @@ func (self *ConfigAuthority) Cascade(targetId Id, sinceN uint64) ([]DeviceRevoke
 		return nil, err
 	}
 	return plan.Items(), nil
+}
+
+// Cascade where these devices sign it: the state's CascadePlanBy.
+func (self *ConfigAuthority) CascadeBy(signerIds []Id, targetId Id, sinceN uint64) ([]DeviceRevokeItem, error) {
+	state := self.state()
+	if state == nil {
+		return nil, ErrConfigClientClosed
+	}
+	plan, err := state.CascadePlanBy(signerIds, targetId, sinceN)
+	if err != nil {
+		return nil, err
+	}
+	return plan.Items(), nil
+}
+
+// See SidecarAuthorityMerges.
+func (self *ConfigAuthority) HostedStoreMerges() []ConfigHostedMerge {
+	state := self.state()
+	if state == nil {
+		return nil
+	}
+	return state.HostedStoreMerges()
+}
+
+// See SidecarAuthorityMerges.
+func (self *ConfigAuthority) RepoStands(repoId Id) (protocol.RepoKind, bool) {
+	state := self.state()
+	if state == nil {
+		return protocol.RepoKind_REPO_KIND_UNSPECIFIED, false
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		// counted, by no kind of its own, rather than left out
+		return protocol.RepoKind_REPO_KIND_UNSPECIFIED, true
+	}
+	row := acl.Repo(repoId)
+	deletion := row.GetDeletion()
+	return row.GetKind(), row != nil && (deletion == nil || deletion.GetRestoredAt() != 0)
 }
 
 // The first entry timed at or after lostAt, and its time; false when none is. A log keeps its entries from its retention
@@ -341,6 +451,58 @@ func (self *ConfigAuthority) PendingProposal(proposalId []byte) *bridge.Proposal
 		return nil
 	}
 	return proto.Clone(proposal.row).(*bridge.ProposalRow)
+}
+
+// See SidecarAuthorityCodes; none before the first read.
+func (self *ConfigAuthority) WaitingRecoveryKey(memberId Id) []byte {
+	state := self.state()
+	if state == nil {
+		return nil
+	}
+	return state.WaitingRecoveryKey(memberId)
+}
+
+// See SidecarAuthorityCodes; false before the first read.
+func (self *ConfigAuthority) CodeNeedsTeamRoles(memberId Id) bool {
+	state := self.state()
+	return state != nil && state.codeNeedsTeamRoles(memberId)
+}
+
+// What signerId's signature is worth on an admission of sidecarId under memberId; nothing before the first read.
+func (self *ConfigAuthority) AdmissionSigning(signerId Id, sidecarId Id, memberId Id) SidecarAdmissionSigning {
+	state := self.state()
+	if state == nil {
+		return SidecarAdmissionSigning{}
+	}
+	return state.AdmissionSigning(signerId, sidecarId, memberId)
+}
+
+// The member's role at the newest state, false for one it does not hold and before the first read.
+func (self *ConfigAuthority) MemberRole(memberId Id) (bridge.MemberRole, bool) {
+	state := self.state()
+	if state == nil {
+		return bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED, false
+	}
+	member := state.Member(memberId)
+	return member.GetRole(), member != nil
+}
+
+// What signerId's signature is worth on a MemberAdmit that gives memberId role; nothing before the first read.
+func (self *ConfigAuthority) MemberAdmitSigning(signerId Id, memberId Id, role bridge.MemberRole) SidecarAdmissionSigning {
+	state := self.state()
+	if state == nil {
+		return SidecarAdmissionSigning{}
+	}
+	return state.MemberAdmitSigning(signerId, memberId, role)
+}
+
+// The admissions that wait for further signers, oldest first.
+func (self *ConfigAuthority) AdmissionProposals() []*SidecarAdmissionProposal {
+	state := self.state()
+	if state == nil {
+		return nil
+	}
+	return state.AdmissionProposals()
 }
 
 // The Recovery values this client's log judges activations by.

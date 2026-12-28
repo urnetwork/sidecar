@@ -199,6 +199,19 @@ func (self *listenersDesktopTestAuthority) ApprovalCapable(sidecarId Id) bool {
 	return gkmRowStanding(row) && gkmRowMemberDevice(row) && !gkmRowReadOnly(row)
 }
 
+// No browser stands in this fixture, so no presence key is asked for.
+func (self *listenersDesktopTestAuthority) Browser(sidecarId Id) bool {
+	return false
+}
+
+func (self *listenersDesktopTestAuthority) PresenceKey(keyId []byte, sidecarId Id, memberId Id, at time.Time) *bridge.KeyRow {
+	return nil
+}
+
+func (self *listenersDesktopTestAuthority) NetworkId() Id {
+	return self.networkId
+}
+
 // Every device of the fixture is its member's own.
 func (self *listenersDesktopTestAuthority) Unconsented(sidecarId Id, memberId Id) bool {
 	return false
@@ -298,7 +311,6 @@ func listenersDesktopTestWorld(t *testing.T) (*evsTestWriter, Id, *listenersDesk
 func listenersDesktopTestRead(t *testing.T, writer *evsTestWriter, readerId Id) *protocol.ListenersFile {
 	t.Helper()
 	reader := writer.world.reader(t, readerId)
-	reader.client.EnableFormat2Reader()
 	var contents bytes.Buffer
 	writerId := writer.world.signer.sidecarId
 	info, err := reader.client.Repo(writer.world.repoId).ReadHead(t.Context(), &EvsReadArgs{

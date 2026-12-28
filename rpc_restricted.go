@@ -11,7 +11,11 @@
 //   - the Hello exchange, Ping, and answers to this side's own calls;
 //   - a StreamOpen whose target's Listen opted in (StreamListenOptions{AcceptsRestricted: true}), and the
 //     frames of the streams it opened;
-//   - LISTENERS (DESIGN-COMPUTE.md §26.8), whose handler storage-listeners-community wires.
+//   - LISTENERS (DESIGN-COMPUTE.md §26.8), whose handler storage-listeners-community wires;
+//   - ENCLAVE_STORE_LOOK and ENCLAVE_STORE_OPEN (owner decision 1620), between the enclave that holds the network's
+//     storage, started again, and the device that started it: neither can read the other's admission, which lies on the
+//     disk that they open. Their handlers name the one peer they answer (enclave_store_reopen_guest.go), and every other
+//     device's refuses a restricted one.
 //
 // Every other request answers PERMISSION_DENIED, every other open INVALID, and anything that takes no
 // answer is dropped. This side's own calls and opens toward a restricted peer are held to the same list
@@ -92,7 +96,8 @@ func restrictedAdmits(messageType uint32, flags uint32) restrictedVerdict {
 		return restrictedPass
 	}
 	switch protocol.MessageType(messageType) {
-	case protocol.MessageType_PING, protocol.MessageType_LISTENERS, protocol.MessageType_STREAM_OPEN:
+	case protocol.MessageType_PING, protocol.MessageType_LISTENERS, protocol.MessageType_STREAM_OPEN,
+		protocol.MessageType_ENCLAVE_STORE_LOOK, protocol.MessageType_ENCLAVE_STORE_OPEN:
 		return restrictedPass
 	}
 	if streamMessageType(messageType) {
@@ -126,7 +131,8 @@ func (self *Subprotocol) restrictedCallRefusal(peerId connect.Id, messageType pr
 		return nil
 	}
 	switch messageType {
-	case protocol.MessageType_PING, protocol.MessageType_LISTENERS:
+	case protocol.MessageType_PING, protocol.MessageType_LISTENERS,
+		protocol.MessageType_ENCLAVE_STORE_LOOK, protocol.MessageType_ENCLAVE_STORE_OPEN:
 		return nil
 	}
 	return &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED, Message: "a restricted session carries no such call"}
@@ -157,7 +163,7 @@ func (self *Subprotocol) restrictedStands(sourceId connect.Id, peer *Subprotocol
 		return true
 	}
 	stateVersion := authority.Pin().GetVersion()
-	if stateVersion == peer.AdmissionVersion {
+	if stateVersion == peer.AdmissionVersion && authorityRemovedThrough(authority) == 0 {
 		return true
 	}
 	if self.admissions.Admitted() && admissionStanding(admissionForKeyHash(authority, peer.SidecarId), peer.SidecarId, self.clock.Now().UnixMilli()) == nil {

@@ -20,8 +20,9 @@
 //	          mode has no local tier and no pass that fetches content, so only ReadHead and ReadVersion ask for a
 //	          versionless file's ranges; List, its settings and History read entries alone
 //
-// Not built: `dropped` and `drop_pending` are EVS2-M10-22's, and a path in either state is refused before it gets
-// here (evs_proof.go). The search index's fetch policy, the aside to the head-mode rule, is SEARCH's.
+// A dropped version, a pending one and one a re-seed brought back without its content are decided before a read gets
+// here (evs_drop_state.go, evs_read_lacking.go). The search index's fetch policy, the aside to the head-mode rule, is
+// the index's own.
 //
 // Not on the ios_extension leg, which reads format 1. Safe for concurrent use.
 
@@ -86,14 +87,16 @@ func (self *EvsRepo) ReadVersion(ctx context.Context, args *EvsReadArgs, out io.
 }
 
 // Each listed file's versioning, read from its newest version, ReadMaxPathCount paths a round. A child with no
-// version the reader takes, one removed since the listing or one whose version the rules ignore, keeps 0.
-func (self *EvsRepo) listSettings(ctx context.Context, refId Id, directory string, listing *EvsListing) error {
+// version the reader takes, one removed since the listing or one whose version the rules ignore, keeps 0. Answers
+// whether every round read head, the listing's own.
+func (self *EvsRepo) listSettings(ctx context.Context, refId Id, directory string, listing *EvsListing, head *EvsVerifiedHead) (bool, error) {
 	files := []*EvsListEntry{}
 	for _, entry := range listing.Entries {
 		if entry.Kind == protocol.EvsEntryKind_EVS_ENTRY_FILE {
 			files = append(files, entry)
 		}
 	}
+	whole := true
 	batchCount := DefaultEvsFormatSettings().ReadMaxPathCount
 	for start := 0; start < len(files); start += batchCount {
 		batch := files[start:min(len(files), start+batchCount)]
@@ -107,14 +110,15 @@ func (self *EvsRepo) listSettings(ctx context.Context, refId Id, directory strin
 		}
 		result, err := self.read(ctx, refId, paths, 0, false)
 		if err != nil {
-			return err
+			return false, err
 		}
 		result.objects.close()
+		whole = whole && result.head.Version == head.Version && result.head.Chain == head.Chain
 		for index, verified := range result.replies {
 			if verified.Base == nil && !verified.Absent && verified.Removal == nil && verified.Entry != nil {
 				batch[index].Versioning = verified.Entry.GetVersioning()
 			}
 		}
 	}
-	return nil
+	return whole, nil
 }

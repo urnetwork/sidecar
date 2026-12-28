@@ -10,6 +10,8 @@
 //	program_run             {program, inputs?}: Run again, in the page's own Harness, from the program's manifest
 //	                        (ProgramRun.Start); a refusal before anything started names its agent or input and why
 //	program_stop            {program}: aborts the program's agents the page's Harness runs (ProgramList.Stop)
+//	program_keep            {program, version, models?}: saves a text of a program whose newest was not checked as the
+//	                        person's own (ProgramList.Keep), one the page's keep list names
 //	program_favorite        {program, favorite}: the star (ProgramList.Favorite)
 //	program_export_review   {program, history?}: T15's sheet (ProgramExport.Review)
 //	program_export          {review}: exactly what that sheet showed, written to memory, which the page Worker hands
@@ -24,11 +26,12 @@
 //	program_schedule_review {program, schedule}: kind 29's sheet (ProgramStanding.Review), held here by a review id
 //	program_schedule        {review}: files kind 29 (ProgramStanding.File); until a person approves it on an
 //	                        approval-capable device the answer is pending with the approval's id and the review stays held
-//	program_share_review    {program, history?, goal?}: kind 28's sheet (ProgramShares.Review), the devices that will
+//	program_share_review    {program, history?, audience?}: kind 28's sheet (ProgramShares.Review), the devices that will
 //	                        serve it named as the page knows them (below)
 //	program_share           {review}: files kind 28 (ProgramShares.Share), pending until a person approves it, then
 //	                        the frozen .agentx in the member's vault and the link
 //	program_unshare         {share}: revokes one share (ProgramShares.Unshare)
+//	program_share_narrow    {share}: shares it with the network's members alone from now on (ProgramShares.Narrow)
 //	program_unshare_all     {program}: revokes every share of the program (ProgramShares.UnshareAll)
 //	program_status          {program?}: the program's v1 status object (ProgramList.Status), or with no program every
 //	                        program's (ProgramList.Statuses): the JSON the sdk's Programs().Status and ur daemon's
@@ -85,7 +88,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -99,6 +101,7 @@ const (
 	ProgramPageOpShow           = "program_show"
 	ProgramPageOpRun            = "program_run"
 	ProgramPageOpStop           = "program_stop"
+	ProgramPageOpKeep           = "program_keep"
 	ProgramPageOpFavorite       = "program_favorite"
 	ProgramPageOpExportReview   = "program_export_review"
 	ProgramPageOpExport         = "program_export"
@@ -113,6 +116,7 @@ const (
 	ProgramPageOpShare          = "program_share"
 	ProgramPageOpUnshare        = "program_unshare"
 	ProgramPageOpUnshareAll     = "program_unshare_all"
+	ProgramPageOpShareNarrow    = "program_share_narrow"
 	ProgramPageOpStatus         = "program_status"
 	ProgramPageOpSubscribe      = "program_subscribe"
 	ProgramPageOpUnsubscribe    = "program_unsubscribe"
@@ -159,7 +163,6 @@ const (
 	programPageCodeUnavailable      = "unavailable"
 	programPageCodeNotFound         = "not_found"
 	programPageCodeRefused          = "refused"
-	programPageCodeUnsupported      = "unsupported"
 	programPageCodeTooLarge         = "too_large"
 	programPageCodeCancelled        = "cancelled"
 	programPageCodeFailed           = "failed"
@@ -170,7 +173,7 @@ const (
 const programPageCompressedRule = "compressed archive bytes"
 
 // A request's correlation id's letters: what the page Worker takes, letters, digits, _ and -.
-var programPageRequestIdPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var programPageRequestIdPattern = &lazyRegexp{expression: `^[A-Za-z0-9_-]+$`}
 
 var (
 	// The page host has closed with its page.
@@ -209,6 +212,7 @@ type ProgramPageSharer interface {
 	Share(ctx context.Context, reviewId string, confirmed bool) (*ProgramShareResult, error)
 	Unshare(ctx context.Context, shareId string, confirmed bool) (*ProgramUnshareResult, error)
 	UnshareAll(ctx context.Context, programId Id, confirmed bool) (*ProgramUnshareResult, error)
+	Narrow(ctx context.Context, shareId string, confirmed bool) (*ProgramShareNarrowResult, error)
 }
 
 // The member's devices in the current store as the page sees them, and the page Worker's own id.
@@ -384,10 +388,10 @@ func (self *Sidecar) programDevicesForRunner(runner Id) (*ProgramPageDevices, er
 // Whether op is one of the page host's.
 func ProgramPageOperation(op string) bool {
 	switch op {
-	case ProgramPageOpList, ProgramPageOpShow, ProgramPageOpRun, ProgramPageOpStop, ProgramPageOpFavorite,
+	case ProgramPageOpList, ProgramPageOpShow, ProgramPageOpRun, ProgramPageOpStop, ProgramPageOpKeep, ProgramPageOpFavorite,
 		ProgramPageOpExportReview, ProgramPageOpExport, ProgramPageOpImportReview, ProgramPageOpImport,
 		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpInstructions, ProgramPageOpScheduleReview, ProgramPageOpSchedule,
-		ProgramPageOpShareReview, ProgramPageOpShare, ProgramPageOpUnshare, ProgramPageOpUnshareAll,
+		ProgramPageOpShareReview, ProgramPageOpShare, ProgramPageOpUnshare, ProgramPageOpUnshareAll, ProgramPageOpShareNarrow,
 		ProgramPageOpStatus, ProgramPageOpSubscribe, ProgramPageOpUnsubscribe, ProgramPageOpFeatured:
 		return true
 	}
@@ -400,6 +404,7 @@ var programPageFields = map[string][]string{
 	ProgramPageOpShow:           {"program"},
 	ProgramPageOpRun:            {"program", "inputs"},
 	ProgramPageOpStop:           {"program"},
+	ProgramPageOpKeep:           {"program", "version", "models"},
 	ProgramPageOpFavorite:       {"program", "favorite"},
 	ProgramPageOpExportReview:   {"program", "history"},
 	ProgramPageOpExport:         {"review"},
@@ -410,10 +415,11 @@ var programPageFields = map[string][]string{
 	ProgramPageOpInstructions:   {"program", "version", "agent", "instructions"},
 	ProgramPageOpScheduleReview: {"program", "schedule"},
 	ProgramPageOpSchedule:       {"review"},
-	ProgramPageOpShareReview:    {"program", "history", "goal"},
+	ProgramPageOpShareReview:    {"program", "history", "audience"},
 	ProgramPageOpShare:          {"review"},
 	ProgramPageOpUnshare:        {"share"},
 	ProgramPageOpUnshareAll:     {"program"},
+	ProgramPageOpShareNarrow:    {"share"},
 	ProgramPageOpStatus:         {"program"},
 	ProgramPageOpSubscribe:      {"subscription", "program"},
 	ProgramPageOpUnsubscribe:    {"subscription"},
@@ -435,7 +441,7 @@ type programPageRequest struct {
 	Models    map[string]string           `json:"models,omitempty"`
 	Version   string                      `json:"version,omitempty"`
 	Schedule  *ProgramPageScheduleRequest `json:"schedule,omitempty"`
-	Goal      string                      `json:"goal,omitempty"`
+	Audience  string                      `json:"audience,omitempty"`
 	Agent     string                      `json:"agent,omitempty"`
 	// Required for its operation, "" to leave the agent none.
 	Instructions *string `json:"instructions,omitempty"`
@@ -473,6 +479,8 @@ type ProgramPageScheduleRequest struct {
 type ProgramPageRunRefusal struct {
 	Agent             string `json:"agent,omitempty"`
 	Input             string `json:"input,omitempty"`
+	Model             string `json:"model,omitempty"`
+	Import            string `json:"import,omitempty"`
 	DisclosureId      string `json:"disclosure_id,omitempty"`
 	DisclosureVersion uint32 `json:"disclosure_version,omitempty"`
 }
@@ -501,7 +509,10 @@ type ProgramPageRunner struct {
 // program_schedule_review's answer: the approval as kind 29's card shows it, with its review id.
 type ProgramPageScheduleReview struct {
 	// The person may confirm narrower terms under the existing approval.
-	Narrows  bool                     `json:"narrows,omitempty"`
+	Narrows bool `json:"narrows,omitempty"`
+	// With Narrows: the terms are the approval's as they are, which is how a person sets a paused schedule going again.
+	Unchanged bool `json:"unchanged,omitempty"`
+
 	ReviewId string                   `json:"review_id"`
 	Expires  time.Time                `json:"expires"`
 	Approval *ProgramStandingApproval `json:"approval"`
@@ -694,7 +705,7 @@ func programPageRefusal(err error) *programPageReply {
 		return &programPageReply{Code: programPageCodeRefused, Reason: runner.reason}
 	case errors.As(err, &runRefused):
 		return &programPageReply{Code: programPageCodeRefused, Reason: runRefused.Code, Refusal: &ProgramPageRunRefusal{
-			Agent: runRefused.Agent, Input: runRefused.Input, DisclosureId: runRefused.DisclosureId,
+			Agent: runRefused.Agent, Input: runRefused.Input, Model: runRefused.Model, Import: runRefused.Import, DisclosureId: runRefused.DisclosureId,
 			DisclosureVersion: runRefused.DisclosureVersion,
 		}}
 	case errors.As(err, &archive):
@@ -721,15 +732,13 @@ func programPageRefusal(err error) *programPageReply {
 		{err: ErrProgramImportReviewExpired, code: programPageCodeNotFound, reason: "import_review_expired"},
 		{err: ErrProgramPageScheduleReviewExpired, code: programPageCodeNotFound, reason: "schedule_review_expired"},
 		{err: ErrProgramImportModelChoice, code: programPageCodeInvalid, reason: "import_model_choice"},
-		{err: ErrProgramExportHistoryUnbuilt, code: programPageCodeUnsupported, reason: "not_built"},
-		{err: ErrProgramRunNotBuilt, code: programPageCodeUnsupported, reason: "not_built"},
+		{err: ErrProgramExportHistoryUnavailable, code: programPageCodeUnavailable, reason: "history_unavailable"},
 		{err: ErrProgramTrustChanged, code: programPageCodeRefused, reason: "trust_changed"},
 		{err: ErrProgramStandingHistoryUnproved, code: programPageCodeRefused, reason: "standing_history_unproved"},
 		{err: ErrProgramStandingInvalid, code: programPageCodeInvalid, reason: "standing_invalid"},
 		{err: ErrProgramScheduleLimit, code: programPageCodeRefused, reason: "schedule_limit"},
 		{err: errProgramPageScheduleReviewsFull, code: programPageCodeRefused, reason: "schedule_reviews_full"},
 		{err: ErrProgramShareReviewExpired, code: programPageCodeNotFound, reason: "share_review_expired"},
-		{err: ErrProgramShareGoalUnbuilt, code: programPageCodeUnsupported, reason: "not_built"},
 		{err: ErrProgramsShareOff, code: programPageCodeRefused, reason: ProgramsShareOffCode},
 		{err: ErrProgramShareNotFound, code: programPageCodeNotFound, reason: "share_not_found"},
 		{err: ErrProgramShareHistoryUnproved, code: programPageCodeRefused, reason: "share_history_unproved"},
@@ -738,6 +747,10 @@ func programPageRefusal(err error) *programPageReply {
 		{err: ErrProgramShareScope, code: programPageCodeRefused, reason: "share_scope"},
 		{err: errAgentxRefused, code: programPageCodeRefused, reason: ProgramPageReasonAgentxRefused},
 		{err: ErrProgramPageClosed, code: programPageCodeUnavailable},
+		{err: ErrRecordVaultNotReady, code: programPageCodeUnavailable, reason: RecordVaultWaitingNotReady},
+		{err: ErrRecordVaultOtherDevice, code: programPageCodeUnavailable, reason: RecordVaultWaitingOtherDevice},
+		{err: ErrRecordVaultKeyWaiting, code: programPageCodeUnavailable, reason: RecordVaultWaitingKey},
+		{err: ErrRecordVaultKeyNoDevice, code: programPageCodeUnavailable, reason: RecordVaultWaitingKeyNoDevice},
 		{err: ErrProgramVaultUnavailable, code: programPageCodeUnavailable},
 		{err: ErrMemberTeamScopeRefused, code: programPageCodeUnavailable},
 		{err: ErrComputeComponentUnavailable, code: programPageCodeUnavailable},
@@ -809,6 +822,16 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			return nil, err
 		}
 		return list.Stop(ctx, id, true)
+	case ProgramPageOpKeep:
+		id, list, err := self.programAndList(request)
+		if err != nil {
+			return nil, err
+		}
+		version, err := programPageId(request.Version)
+		if err != nil {
+			return nil, err
+		}
+		return list.Keep(ctx, id, version, request.Models, true)
 	case ProgramPageOpFavorite:
 		if request.Favorite == nil {
 			return nil, fmt.Errorf("%w: favorite is required", errProgramPageRequest)
@@ -884,7 +907,7 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			return nil, err
 		}
 		// never ur daemon's review: the sheet's servers are the devices known to run one, never this page
-		return shares.Review(ctx, &ProgramShareArgs{ProgramId: id, Goal: request.Goal, History: request.History}, true)
+		return shares.Review(ctx, &ProgramShareArgs{ProgramId: id, History: request.History, Audience: request.Audience}, true)
 	case ProgramPageOpShare:
 		if request.Review == "" {
 			return nil, fmt.Errorf("%w: review is required", errProgramPageRequest)
@@ -913,6 +936,15 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			return nil, err
 		}
 		return shares.UnshareAll(ctx, id, true)
+	case ProgramPageOpShareNarrow:
+		if request.Share == "" {
+			return nil, fmt.Errorf("%w: share is required", errProgramPageRequest)
+		}
+		shares, err := self.sharer()
+		if err != nil {
+			return nil, err
+		}
+		return shares.Narrow(ctx, request.Share, true)
 	case ProgramPageOpStatus:
 		return self.status(ctx, request)
 	case ProgramPageOpSubscribe:

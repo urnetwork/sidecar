@@ -179,14 +179,14 @@ func TestUnregisteredPrivacyAssertReadsMissing(t *testing.T) {
 		}
 		return out
 	}
-	if got := ids(asserts.Missing("M2-out")); !slices.Equal(got, []string{"stored-commits", "store-writes", "community-stores"}) {
+	if got := ids(asserts.Missing("M2-out")); !slices.Equal(got, []string{"stored-keys", "store-writes", "community-stores"}) {
 		t.Errorf("missing at M2-out before any registration: %v", got)
 	}
 	if got := ids(asserts.Missing("M1-out")); len(got) != 0 {
 		t.Errorf("missing at M1-out, which no row names: %v", got)
 	}
-	err := asserts.Register("stored-commits", &PrivacyAssertTest{
-		Repo: "server", Package: "github.com/urnetwork/server/sidecart3", Name: "TestStoredCommitsArePrivateMessages",
+	err := asserts.Register("stored-keys", &PrivacyAssertTest{
+		Repo: "server", Package: "github.com/urnetwork/server/sidecart3", Name: "TestStoredKeysAreSealed",
 	})
 	if err != nil {
 		t.Fatal(err)

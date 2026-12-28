@@ -176,7 +176,7 @@ type DnsRecordStore interface {
 func (self *DnsApi) recordRoutes() []*dnsApiRoute {
 	return []*dnsApiRoute{
 		{method: http.MethodPost, path: sidecar.DnsRecordsPath, serviceToken: true, write: true, serve: self.serveRecords},
-		{method: http.MethodGet, path: sidecar.DnsZonePath, serviceToken: true, serve: self.serveZone},
+		{method: http.MethodGet, path: sidecar.DnsZonePath, serviceToken: true, browser: true, serve: self.serveZone},
 	}
 }
 
@@ -469,13 +469,31 @@ func (self verifiedDnsKeyRecordGate) MayReceiveMailPolicy(networkId sidecar.Id, 
 	return self.view.MayReceiveMailPolicy(networkId, sidecarId, now)
 }
 
-// The RRsets on whose host the caller holds publish or admin, each host asked once. A gate with no state shows none.
+// The verified view's answer for the labels of deleted Burner addresses (sidecar.AclGateView.MayBurnMailAddress).
+func (self *dnsAclRecordGate) MayBurnMailAddress(networkId sidecar.Id, sidecarId sidecar.Id, now time.Time) bool {
+	return self.view != nil && self.states != nil && self.view.MayBurnMailAddress(networkId, sidecarId, now).Allowed
+}
+
+// Whether recordSet has DNS refuse the mail of a deleted Burner address: a null MX at a burner's label (§15.9).
+func dnsRefusesBurnedLabel(root string, recordSet sidecar.DnsZoneRecordSet) bool {
+	host, ok := DnsOwnerHost(root, recordSet.Name)
+	return ok && recordSet.Type == "MX" && recordSet.Kind == "system" && slices.Equal(recordSet.Values, []string{"0 ."}) &&
+		sidecar.IsWordNumberDnsLabel(host) && strings.HasPrefix(recordSet.Name, host+".")
+}
+
+// The RRsets on whose host the caller holds publish or admin, each host asked once, and the refused labels of deleted
+// Burner addresses for a device that may delete one, which checks them against the network's own record of what is
+// deleted. A gate with no state shows none.
 func (self *DnsApi) visibleRecordSets(root string, networkId sidecar.Id, sidecarId sidecar.Id, recordSets []sidecar.DnsZoneRecordSet) []sidecar.DnsZoneRecordSet {
 	gate := self.deps.RecordGate
 	if gate == nil {
 		gate = DnsUnloadedRecordGate{}
 	}
 	now := self.clock.Now()
+	burner, ok := gate.(interface {
+		MayBurnMailAddress(networkId sidecar.Id, sidecarId sidecar.Id, now time.Time) bool
+	})
+	burned := ok && burner.MayBurnMailAddress(networkId, sidecarId, now)
 	hostVerdicts := map[string]DnsGateVerdict{}
 	visible := []sidecar.DnsZoneRecordSet{}
 	for _, recordSet := range recordSets {
@@ -488,7 +506,7 @@ func (self *DnsApi) visibleRecordSets(root string, networkId sidecar.Id, sidecar
 			verdict = gate.MayView(networkId, sidecarId, host, now)
 			hostVerdicts[host] = verdict
 		}
-		if verdict == DnsGateAllowed {
+		if verdict == DnsGateAllowed || burned && dnsRefusesBurnedLabel(root, recordSet) {
 			visible = append(visible, recordSet)
 		}
 	}

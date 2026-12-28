@@ -101,8 +101,7 @@ func TestInferModelsTeeRowsFollowTheSignedPolicyAndCatalog(t *testing.T) {
 	offer := func(version int, chutes bool) *ComputePolicy {
 		t.Helper()
 		document := testInferModelsTeePolicyDocument(t, version, chutes)
-		signer, namespace := world.signer()
-		policy, err := world.policyStore.Offer(document, testAttestSign(t, signer, namespace, document))
+		policy, err := world.policyStore.Offer(document, testAttestSign(t, world.keys.release, world.verifier.Namespace(), document))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +135,7 @@ func TestInferModelsTeeRowsFollowTheSignedPolicyAndCatalog(t *testing.T) {
 	remote.fetchOnce(t.Context())
 	routerWorld := newTestInferRouterWorld(t, nil)
 	routerWorld.router.remoteCatalog = remote
-	core := &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings()}
+	core := &Sidecar{log: NewNoopLogger(), settings: testDefaultSettings()}
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
 			return &ComputeAttest{store: world.policyStore, gate: world.gate}, nil

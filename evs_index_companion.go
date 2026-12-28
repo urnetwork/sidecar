@@ -374,6 +374,10 @@ func (self *IndexCompanion) attempt(ctx context.Context) (done bool, more bool, 
 			committed = append(committed, unit)
 		}
 	}
+	if root.settingsUnread {
+		// what is to publish stays, since the index may be on
+		return false, false, ErrEvsIndexSettingsUnread
+	}
 	if root.off() {
 		// an index turned off holds nothing to publish; the build that turns it on indexes from the text
 		seqs := []uint64{}

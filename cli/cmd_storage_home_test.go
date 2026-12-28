@@ -1,0 +1,207 @@
+package cli
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// Runs ur storage with args, answering its questions with answers, and gives what it printed and asked, or its refusal.
+func testUrStorageHome(t *testing.T, daemon *testUrDaemon, args []string, answers ...string) (stdout string, asked string, refusal string) {
+	t.Helper()
+	cli, out, tty, stderr := newTestMigrateUrCli(daemon.socketPath, answers...)
+	home := t.TempDir()
+	cli.unitEnv = func() (*unitEnv, error) { return &unitEnv{goos: "linux", home: home}, nil }
+	if code := cli.main(t.Context(), append([]string{"ur", "storage"}, args...)); code != urExitOk {
+		return out.String(), tty.written.String(), stderr.String()
+	}
+	return out.String(), tty.written.String(), ""
+}
+
+// The move in state to the device of holderId, done by it.
+func (self *testUrMigrationScene) moveHome(state sidecar.SidecarMigrationState, running bool, phase sidecar.StorageHomeStage, holderId sidecar.Id, name string) *sidecar.DaemonStorageMigration {
+	move := self.migration(state, running, "", "")
+	driverId := self.readmitId
+	move.Reason, move.Driver, move.Direction, move.Phase = string(sidecar.SidecarMigrationDowngrade), &driverId, string(sidecar.StorageHomeFromServers), string(phase)
+	move.Source, move.Destination = sidecar.DaemonStorageStore{Mode: "hosted"}, &sidecar.DaemonStorageStore{Mode: "network", HolderId: &holderId, Name: name}
+	move.CanCancel = phase == sidecar.StorageHomeStageFetch
+	return move
+}
+
+func (self *testUrMigrationScene) lookHome(places ...*sidecar.DaemonStoragePlace) *sidecar.DaemonStorageLookHomeReply {
+	return &sidecar.DaemonStorageLookHomeReply{Migration: self.moveHome(sidecar.SidecarMigrationPending, false, "", self.readmitId, ""), Places: places}
+}
+
+func TestUrStorageHomeSaysWhatOneCopyMeansThenBringsItHere(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	look := map[string]*sidecar.DaemonStorageLookHomeReply{"home": scene.lookHome(&sidecar.DaemonStoragePlace{ClientId: scene.readmitId, This: true, JoinsAdmins: true})}
+	for _, answer := range []string{"n", ""} {
+		migrations := &testUrMigrations{home: look}
+		out, asked, _ := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"home"}, answer)
+		if len(migrations.actsTaken()) != 0 || asked != "Move your storage to this computer? [y/N] " || !strings.HasSuffix(out, "Nothing moves until you say yes.\nstopped; nothing moved\n") {
+			t.Errorf("%q: %d acts, asked %q, said:\n%s", answer, len(migrations.actsTaken()), asked, out)
+		}
+	}
+
+	at := func(state sidecar.SidecarMigrationState, running bool, phase sidecar.StorageHomeStage) *sidecar.DaemonStorageMigration {
+		return scene.moveHome(state, running, phase, scene.readmitId, "sam-laptop")
+	}
+	migrations := &testUrMigrations{
+		home: look,
+		lists: [][]*sidecar.DaemonStorageMigration{{}, {at(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageFetch)},
+			{at(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageArrive)}, {at(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageCheck)},
+			{at(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageClear)}, {at(sidecar.SidecarMigrationDone, false, sidecar.StorageHomeStageClear)}},
+		acts: []*sidecar.DaemonStorageMigrateReply{{Migration: at(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageFetch)}},
+	}
+	out, _, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"home"}, "y")
+	last := 0
+	for _, want := range []string{
+		"Your settings, mail, sessions and files move to this computer (3 MiB).\n", "It takes about 1m30s", urStorageMoveRunsWords,
+		"From then on this computer alone holds it. If it breaks or gets lost, everything that's only there is lost too.\n", urStorageHomeSecondCopy,
+		"The move makes this computer an admin of what your other devices made, too, for good. So it does for the Team's mail settings, if nobody else is one any more.\n",
+		"deleted only once the new one was read back whole and both are the same.\n",
+		"Copying everything: 0 B of 3 MiB.\n", "Changing over.", "Checking that nothing is missing", "Deleting the old copy.\n",
+		"done: your storage is on this computer now (3 MiB)\n" + urStorageHomeSecondCopy,
+	} {
+		index := strings.Index(out[last:], want)
+		if index < 0 {
+			t.Fatalf("no %q in order in:\n%s%s", want, out, refusal)
+		}
+		last += index
+	}
+	acts := migrations.actsTaken()
+	if len(acts) != 1 || acts[0].method != sidecar.DaemonMethodStorageMigrate || !acts[0].confirmed ||
+		testUrParams(t, acts[0])["destination"] != scene.readmitId.String() || testUrParams(t, acts[0])["migration"] != scene.migrationId.String() {
+		t.Errorf("acts %+v", acts)
+	}
+}
+
+// Without a device ur lists them. One that is named, by its name or id, is asked about at once. An enclave is no choice.
+// As a plan ends, this computer writes down by itself that the storage may come here. That is no move under way: both ways
+// in ask with the same words, and the yes is to what was looked at.
+func TestUrStorageHomeAsksForWhatThisComputerOnlyWroteDown(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	for _, reason := range []sidecar.SidecarMigrationReason{sidecar.SidecarMigrationDowngrade, sidecar.SidecarMigrationLapse} {
+		for _, command := range []string{"home", "migrate"} {
+			proposed := scene.migration(sidecar.SidecarMigrationPending, false, "", "")
+			proposed.Reason, proposed.MigrationId = string(reason), sidecar.NewId()
+			proposed.Source = sidecar.DaemonStorageStore{Mode: "hosted"}
+			migrations := &testUrMigrations{
+				home:  map[string]*sidecar.DaemonStorageLookHomeReply{"home": scene.lookHome(&sidecar.DaemonStoragePlace{ClientId: scene.readmitId, This: true})},
+				lists: [][]*sidecar.DaemonStorageMigration{{proposed}},
+				acts: []*sidecar.DaemonStorageMigrateReply{
+					{Migration: scene.moveHome(sidecar.SidecarMigrationDone, false, sidecar.StorageHomeStageClear, scene.readmitId, "sam-laptop")},
+				},
+			}
+			out, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{command}, "y")
+			acts := migrations.actsTaken()
+			if refusal != "" || asked != "Move your storage to this computer? [y/N] " || !strings.Contains(out, "From then on this computer alone holds it.") {
+				t.Fatalf("%s, %s: asked %q, %q, said:\n%s", command, reason, asked, refusal, out)
+			}
+			if len(acts) != 1 || testUrParams(t, acts[0])["migration"] != scene.migrationId.String() {
+				t.Errorf("%s, %s: acts %+v", command, reason, acts)
+			}
+		}
+	}
+}
+
+func TestUrStorageMoveToADeviceThatIsNamedOrPicked(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	places := []*sidecar.DaemonStoragePlace{
+		{ClientId: sidecar.NewId(), Name: "sam-tower"},
+		{ClientId: scene.nasId, Name: "sam-phone\u202e", Phone: true, HeardAtMs: 1_800_000_000_000},
+		{ClientId: sidecar.NewId(), Name: "old laptop", Blocked: sidecar.StorageHomeBlockedAway},
+		{ClientId: sidecar.NewId(), Name: "sealed", Enclave: true},
+	}
+	look := map[string]*sidecar.DaemonStorageLookHomeReply{"device": scene.lookHome(places...)}
+	waits := scene.moveHome(sidecar.SidecarMigrationRunning, false, sidecar.StorageHomeStageFetch, scene.nasId, "sam-phone")
+	waits.WaitsFor = string(sidecar.StorageMoveWaitDevice)
+	for name, test := range map[string]struct {
+		args    []string
+		answers []string
+		listed  bool
+	}{
+		"picked": {args: []string{"move"}, answers: []string{"2", "y"}, listed: true},
+		"named":  {args: []string{"move", scene.nasId.String()}, answers: []string{"y"}},
+	} {
+		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {waits}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: waits}}}
+		out, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), test.args, test.answers...)
+		if strings.Contains(asked, "sam-tower, ") != test.listed || strings.Contains(asked, "sealed") || strings.Contains(asked+out, "\u202e") {
+			t.Errorf("%s: asked %q", name, asked)
+		}
+		for _, want := range []string{"keep it open until your storage has moved.\n", "only while URnetwork is open on sam-phone",
+			"sam-phone isn't online. Open URnetwork there, and the move goes on", "To take it back: ur storage cancel\n"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: no %q in:\n%s%s", name, want, out, refusal)
+			}
+		}
+		if strings.Contains(out, urStorageMoveRunsWords) {
+			t.Errorf("%s: this computer has nothing to do for it:\n%s", name, out)
+		}
+		if acts := migrations.actsTaken(); len(acts) != 1 || testUrParams(t, acts[0])["destination"] != scene.nasId.String() {
+			t.Errorf("%s: acts %+v", name, acts)
+		}
+	}
+
+	for device, want := range map[string]string{"old laptop": "old laptop isn't online", "sealed": "no device that can hold your storage", "tablet": "no device that can hold your storage"} {
+		migrations := &testUrMigrations{home: look}
+		if _, _, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"move", device}, "y"); !strings.Contains(refusal, want) || len(migrations.actsTaken()) != 0 {
+			t.Errorf("%s: refused with %q", device, refusal)
+		}
+	}
+}
+
+func TestUrStorageHomeSaysWhatIsInTheWay(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	for want, look := range map[string]*sidecar.DaemonStorageLookHomeReply{
+		"your plan keeps its storage with URnetwork": {Migration: scene.lookHome().Migration, Blocked: sidecar.StorageHomeBlockedPlan},
+		"none of your other devices can hold":        {Migration: scene.lookHome().Migration, Blocked: sidecar.StorageHomeBlockedNoDevice},
+		"Free up 2 MiB on this computer first":       {Migration: scene.lookHome().Migration, Blocked: sidecar.StorageMoveBlockedRoom, NeedByteCount: 2 << 20},
+		"Only an Owner of this network":              {Migration: scene.lookHome().Migration, Blocked: sidecar.StorageMoveBlockedOwner},
+	} {
+		migrations := &testUrMigrations{home: map[string]*sidecar.DaemonStorageLookHomeReply{"home": look}}
+		if _, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"home"}, "y"); !strings.Contains(refusal, want) || asked != "" || len(migrations.actsTaken()) != 0 {
+			t.Errorf("%s: asked %q, refused with %q", want, asked, refusal)
+		}
+	}
+	migrations := &testUrMigrations{home: map[string]*sidecar.DaemonStorageLookHomeReply{"home": {}, "device": {}}}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	if out, _, _ := testUrStorageHome(t, daemon, []string{"home"}); !strings.Contains(out, "ur storage move") {
+		t.Errorf("a storage at home says %q", out)
+	}
+	if out, _, _ := testUrStorageHome(t, daemon, []string{"move"}); !strings.Contains(out, "ur storage home") {
+		t.Errorf("a storage at our servers says %q", out)
+	}
+}
+
+// Taking it back asks, sends the cancel alone, and is refused once the change-over has begun.
+func TestUrStorageCancelTakesBackWhatHasChangedNothing(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	fetching := scene.moveHome(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageFetch, scene.readmitId, "")
+	migrations := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{fetching}}, acts: []*sidecar.DaemonStorageMigrateReply{{}}}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	if out, _, _ := testUrStorageHome(t, daemon, []string{"cancel"}, "n"); out != "nothing changed; the move goes on\n" || len(migrations.actsTaken()) != 0 {
+		t.Errorf("a no says %q", out)
+	}
+	out, asked, refusal := testUrStorageHome(t, daemon, []string{"cancel"}, "y")
+	acts := migrations.actsTaken()
+	if out != "cancelled; your storage stays where it is\n" || !strings.HasPrefix(asked, "Cancel the move? ") ||
+		len(acts) != 1 || acts[0].method != sidecar.DaemonMethodStorageCancelMove || !acts[0].confirmed {
+		t.Errorf("a yes says %q %q, asked %q, acts %+v", out, refusal, asked, acts)
+	}
+
+	committed := scene.moveHome(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageArrive, scene.readmitId, "")
+	migrations = &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{committed}}}
+	if _, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"cancel"}, "y"); !strings.Contains(refusal, urStorageHomeCommitted) || asked != "" || len(migrations.actsTaken()) != 0 {
+		t.Errorf("after the change-over: asked %q, refused with %q", asked, refusal)
+	}
+	if lines := urStorageMoveLines(committed); slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "cancel") }) {
+		t.Errorf("the status offers it still: %q", lines)
+	}
+	up := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{scene.move(sidecar.SidecarMigrationRunning, true, "")}}}
+	if out, _, _ := testUrStorageHome(t, startTestMigrationsDaemon(t, up), []string{"cancel"}, "y"); !strings.HasPrefix(out, "no move to a device") || len(up.actsTaken()) != 0 {
+		t.Errorf("a move to URnetwork: %q", out)
+	}
+}

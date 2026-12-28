@@ -56,7 +56,8 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 		bridge.SignedType_SIGNED_KEY_REVOKE, bridge.SignedType_SIGNED_DELEGATION, bridge.SignedType_SIGNED_DELEGATION_REVOKE,
 		bridge.SignedType_SIGNED_SERVICE_SETTINGS, bridge.SignedType_SIGNED_VERSIONING_RULES,
 		bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, bridge.SignedType_SIGNED_AUTHORITY_COSIGN,
-		bridge.SignedType_SIGNED_RECOVERY_VETO, bridge.SignedType_SIGNED_PROJECTION_HEADER:
+		bridge.SignedType_SIGNED_RECOVERY_VETO, bridge.SignedType_SIGNED_PROJECTION_HEADER, bridge.SignedType_SIGNED_ROLE_RIGHTS,
+		bridge.SignedType_SIGNED_ROLE_FOLLOW, bridge.SignedType_SIGNED_ROLE_LEAVE:
 		return bridge.SignedPurposeAuthority, true
 
 	case bridge.SignedType_SIGNED_GEN_ROTATE:
@@ -67,8 +68,6 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 		return "reader-wrap", true
 	case bridge.SignedType_SIGNED_GROUP_FORM:
 		return "group-form", true
-	case bridge.SignedType_SIGNED_UR_MLS_CREDENTIAL:
-		return "mls-credential", true
 
 	case bridge.SignedType_SIGNED_EVS_PUSH:
 		return "evs-push", true
@@ -96,6 +95,12 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 	case bridge.SignedType_SIGNED_SMTP_OUTBOX:
 		// SmtpOutboxPurpose, which smtp_outbox.go holds off this file's legs
 		return "smtp-outbox", true
+	case bridge.SignedType_SIGNED_MEMBER_ACT:
+		// MemberActPurpose, which identity_member_act.go holds off this file's legs
+		return "member-act", true
+	case bridge.SignedType_SIGNED_MAIL_BURNED:
+		// MailBurnedPurpose, which mail_burned.go holds off this file's legs
+		return "mail-burned", true
 
 	case bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedType_SIGNED_RETENTION_POLICY:
 		return "record-entry", true
@@ -117,7 +122,7 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 
 	case bridge.SignedType_SIGNED_BRIDGE_BLOCK, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, bridge.SignedType_SIGNED_BRIDGE_ROUTE,
 		bridge.SignedType_SIGNED_BRIDGE_MAP, bridge.SignedType_SIGNED_BRIDGE_EGRESS, bridge.SignedType_SIGNED_BRIDGE_ALIAS,
-		bridge.SignedType_SIGNED_BRIDGE_WITHDRAW:
+		bridge.SignedType_SIGNED_BRIDGE_WITHDRAW, bridge.SignedType_SIGNED_SHARE_STATEMENT:
 		return bridge.SignedPurposeBridge, true
 	case bridge.SignedType_SIGNED_WINDOW_DELEGATION:
 		return "window-delegation", true
@@ -128,11 +133,16 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 // The local domain for one authorization under verified presence.
 const humanInputPurpose = "human-input"
 
+// What an Owner's device signs, inside the person's confirmed act alone, so that a restarted enclave opens the disk that
+// holds the network's storage (enclave_store_reopen.go).
+const enclaveStoreReopenPurpose = "enclave-store-reopen"
+
 // §6.9's Signed over body, as signedType under purpose, by this sidecar's identity key, signer_id its sidecar_id and
 // key_id empty: the double signature, Ed25519 and ML-DSA-65, 3,373 bytes, its ML-DSA half hedged, so two signings of
 // one body differ and each verifies (owner decision 821). Refuses, before reading any key, a pair the identity key
 // does not sign (ErrSidecarSignRefused) and, on a read_only device, a statement verifiers refuse from one
-// (ErrSidecarSignReadOnly); on a device recovering by code, anything but its ReaderKey and its sign-out until its
+// (ErrSidecarSignReadOnly); on every device, an admission its member could never use as its own
+// (identity_first_device.go); on a device recovering by code, anything but its ReaderKey and its sign-out until its
 // recovery anchor passes (ErrSidecarRecoveryUnanchored); answers a clean error wrapping ErrSidecarStoreLocked while
 // Locked, and ErrSidecarNoIdentity before enrollment. agentId is the caller's provenance label (source =
 // agent_asserted, §5.5) and selects no key: an agent's subkey signs only sealed provenance (SignProvenance), never a
@@ -148,6 +158,9 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 	if presenceVerified && signedType == bridge.SignedType_SIGNED_HUMAN_INPUT {
 		expectedPurpose, ok = humanInputPurpose, true
 	}
+	if presenceVerified && signedType == bridge.SignedType_SIGNED_ENCLAVE_STORE_REOPEN {
+		expectedPurpose, ok = enclaveStoreReopenPurpose, true
+	}
 	if !ok {
 		return nil, fmt.Errorf("%w: the identity key signs no type %#x", ErrSidecarSignRefused, int32(signedType))
 	}
@@ -156,6 +169,18 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 	}
 	// a read_only device's courtesy refusal of what every verifier refuses from it (identity_readonly.go)
 	if err := self.checkReadOnlySign(signedType, body); err != nil {
+		return nil, err
+	}
+	// an admission that would leave its member a device no one can consent (identity_first_device.go)
+	if err := self.checkFirstDeviceSign(signedType, body); err != nil {
+		return nil, err
+	}
+	// a set of roles an earlier signature would leave open, or that could lock the admins out (identity_admin_set_sign.go)
+	if err := self.checkAdminSetSign(signedType, body); err != nil {
+		return nil, err
+	}
+	// what would make or remove an Owner, or concern billing, without an Owner's signature (config_owner.go)
+	if err := self.checkOwnerSign(signedType, body); err != nil {
 		return nil, err
 	}
 	var state SidecarState
@@ -213,9 +238,10 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 // its signer's identity key (§17.8's forwarding roles): a SidecarRevoke, MemberRevoke, Suspend, GrantRevoke,
 // BridgeWithdraw and DelegationRevoke, and a Delegation, whose forwarding kind supersedes the older key; an
 // Unsuspend, as QD-1732 lists it; a WindowDelegation, which a host checks under the subject's
-// BridgeIdentity.identity_key_sha256 (§17.9's verify); and an enclave's setup statement, which an incarnation hands
-// members' devices with its evidence, to be checked under the hash its signer's row holds (QD-1736); and a paired
-// device's two statements, which the other island checks under its bit-5 row's hash (pairing_statement.go). A statement
+// BridgeIdentity.identity_key_sha256 (§17.9's verify); an enclave's setup statement, which an incarnation hands
+// members' devices with its evidence, to be checked under the hash its signer's row holds (QD-1736); a paired device's
+// two statements, which the other island checks under its bit-5 row's hash (pairing_statement.go); and a share's
+// statement, which another network's devices check under the hash the invite's table named (decision 1593). A statement
 // outside these carries none: its verifiers find the key by its row's hash (SigningKeyStore).
 func SignedCarriesSignerKey(signedType bridge.SignedType) bool {
 	switch signedType {
@@ -224,7 +250,8 @@ func SignedCarriesSignerKey(signedType bridge.SignedType) bool {
 		bridge.SignedType_SIGNED_UNSUSPEND, bridge.SignedType_SIGNED_GRANT_REVOKE, bridge.SignedType_SIGNED_BRIDGE_WITHDRAW,
 		bridge.SignedType_SIGNED_DELEGATION_REVOKE, bridge.SignedType_SIGNED_DELEGATION,
 		bridge.SignedType_SIGNED_WINDOW_DELEGATION, bridge.SignedType_SIGNED_ENCLAVE_SETUP,
-		bridge.SignedType_SIGNED_PAIRED_REACH, bridge.SignedType_SIGNED_PAIRED_SSH_KEY:
+		bridge.SignedType_SIGNED_PAIRED_REACH, bridge.SignedType_SIGNED_PAIRED_SSH_KEY,
+		bridge.SignedType_SIGNED_SHARE_STATEMENT:
 		return true
 	}
 	return false

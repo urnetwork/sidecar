@@ -14,7 +14,8 @@
 // never from hook or mcp mode (D-CORE-13): a pairing admits a device on a comparison only the person can make. Each
 // has the two-call form a remote-mode app's presence key needs, .begin and .finish (daemon_approvals.go's held acts):
 // .begin runs the act to its presence check and answers the bytes to countersign, .finish answers what it did. The
-// one-call form checks presence by the daemon's own prompt.
+// one-call form checks presence by the daemon's own prompt. A match takes this computer's unlock where the log asks for no
+// presence key (person_unlock_device.go; owner decision 1489).
 //
 // A pairing refusal is an answer, not an rpc error: a reply carries {refusal: {code, message}} with section 3's
 // codes, STORAGE_REFUSED on Pro, Team, a network store, a tagged client and a device this island does not pair with,
@@ -77,8 +78,11 @@ type DaemonStoragePairReply struct {
 	Refusal  *DaemonStorageRefusal `json:"refusal,omitempty"`
 }
 
-// A pairing error as its storage refusal, nil for any other error, which is the rpc's (StoragePairingRefusal).
+// A pairing error as its storage refusal, an unlock that wasn't given as DaemonRecoveryUnlockPrefix's code, nil for any other error, which is the rpc's (StoragePairingRefusal).
 func daemonStoragePairRefusal(err error) *DaemonStorageRefusal {
+	if code := daemonRecoveryUnlockCode(err); code != "" {
+		return &DaemonStorageRefusal{Code: code, Message: "this computer wasn't unlocked for it: nothing was signed"}
+	}
 	refusal := StoragePairingRefusal(err)
 	if refusal == nil {
 		return nil
@@ -198,7 +202,7 @@ func DaemonStoragePairMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
-				return daemonStoragePair(ctx, call.Sidecar, params, daemonStoragePairOrigin(call), daemon.PresencePrompt(call.Sidecar))
+				return daemonStoragePair(call.WithDeviceUnlock(ctx, ctx), call.Sidecar, params, daemonStoragePairOrigin(call), daemon.PresencePromptWithin(ctx, call.Sidecar))
 			},
 		},
 		{
@@ -217,11 +221,11 @@ func DaemonStoragePairMethods(daemon *Daemon) []*DaemonMethod {
 				if params.Peer != nil {
 					subject = "peer/" + params.Peer.String()
 				}
-				running, origin := call.Sidecar, daemonStoragePairOrigin(call)
+				running, origin, callCtx := call.Sidecar, daemonStoragePairOrigin(call), ctx
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindStoragePair, subject,
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
 						// held before it signs: the app's evidence over the act's bytes is the second call's
-						return daemonStoragePair(ctx, running, params, origin, act.check())
+						return daemonStoragePair(call.WithDeviceUnlock(ctx, callCtx), running, params, origin, act.check())
 					})
 				if err != nil {
 					return nil, err
@@ -254,7 +258,7 @@ func DaemonStoragePairMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
-				return daemonStorageUnpair(ctx, call.Sidecar, params, daemonStoragePairOrigin(call), daemon.PresencePrompt(call.Sidecar))
+				return daemonStorageUnpair(ctx, call.Sidecar, params, daemonStoragePairOrigin(call), daemon.PresencePromptWithin(ctx, call.Sidecar))
 			},
 		},
 		{

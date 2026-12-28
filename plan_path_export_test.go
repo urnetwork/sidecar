@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -30,6 +31,34 @@ func (self *PlanRouterForTest) Limit(run Id) {
 	self.world.policy.policy.Direct.LimitedUse = append(self.world.policy.policy.Direct.LimitedUse, "grok-plain")
 }
 
+// Breaks a source the checks read, or the yes to the plans' texts, until it is called with false.
+func (self *PlanRouterForTest) Broken(source string, broken bool) {
+	failure := error(nil)
+	if broken {
+		failure = errors.New("broken")
+	}
+	switch source {
+	case "policy":
+		if broken {
+			self.world.policy.policy.Version++
+		} else {
+			self.world.policy.policy.Version--
+		}
+	case "key":
+		self.world.key.err = failure
+	case "network":
+		self.world.block.err = failure
+	case "marks":
+		self.world.marks.err = failure
+	case "disclosure":
+		version := uint32(1)
+		if broken {
+			version = 0
+		}
+		self.world.acks.acknowledge(PlanDisclosureId(PlanIdGrok), version)
+	}
+}
+
 // Any ticket request, budget ask or dispatch to a priced model.
 func (self *PlanRouterForTest) Priced() int {
 	return self.world.budgets.asked + len(self.world.policy.operations) + self.world.dispatched()
@@ -48,12 +77,15 @@ func (self *PlanDeviceForTest) RouterForTest(t *testing.T, version uint64, signi
 	})
 	router := &PlanRouterForTest{InferRouter: world.router, world: world, Key: world.key.read.Key, Network: world.block.network}
 	world.router.remoteCatalog = router
-	settings := DefaultPlanSettings()
-	settings.SignInOn = true
-	path := &planPath{settings: settings, infer: world.settings, clock: self.Device.world.Clock(), checker: world.checker.(*inferSourceChecker),
+	path := &planPath{settings: DefaultPlanSettings(), infer: world.settings, clock: self.Device.world.Clock(), checker: world.checker.(*inferSourceChecker),
 		store:  func() (*PlanStore, error) { return self.Plans, nil },
 		tokens: func() (PlanTokenSource, error) { return self.Renewal, nil }, http: self.Renewal.http}
 	world.router.remotePaths.paths[InferCatalogKindPlan] = path
+	// The person's choice as PlanTokenSource reads it, for a device of this leg.
+	self.Renewal.choice = func(ctx context.Context, planId string) (ModelEgress, error) {
+		return router.Key.modelEgressOnLeg(planId, true, false), nil
+	}
+	self.Renewal.page = func() bool { return modelEgressInPage }
 	if signin != nil {
 		signin.signedIn = path.signedIn
 	}

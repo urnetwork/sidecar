@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Reconcile only the branch observed on the trusted git pipe. Staging
 // needs no credentials. All external effects stay inside kind 26.
@@ -276,7 +276,7 @@ func (self *programImportDraft) service(ctx context.Context, call ServiceCall) (
 		return nil, errProgramPullParked
 	}
 	env := &ServiceToolEnv{AgentId: self.execution.AgentId, RunId: self.execution.RunId, Tainted: func() bool { return true }, CountsTainted: true}
-	if err := component.admit(env, judgment.call, false); err != nil {
+	if _, err := component.hold(env, judgment.call, false); err != nil {
 		return nil, errProgramPullParked
 	}
 	return &serviceWriteEffect{component: component, env: env, judgment: judgment, arguments: args}, nil

@@ -16,6 +16,8 @@
 //	          (ErrApprovalFilesUnshown), so none approves a file its person did not see. File reads one: a text file's
 //	          lines, each escaped as the message's are, or an image's bytes, which only a surface that draws images may
 //	          name as shown
+//	unlock    the computer's own unlock approves such a message as every other of its own: the list offers it once this
+//	          device holds each file, and the approval names each as shown before a prompt appears (UnlockAsk)
 //	text      WithFileText adds each text file within the render's bound to the card itself as a section, line by line,
 //	          for a surface that shows the card's text whole, which may then name it
 //
@@ -205,7 +207,8 @@ func (self *ApprovalApprover) supportFileCards(ctx context.Context, request *Sto
 			continue
 		}
 		if card.Type != ApprovalFileText {
-			render.Compute.Flags = append(render.Compute.Flags, fmt.Sprintf("file %d is an image: what it carries beside its picture, such as a comment, is sent too and is not shown", i+1))
+			render.Compute.Flags = approvalNotesWith(render.Compute.Flags, approvalNoteSaying(ApprovalNoteSupportImage,
+				fmt.Sprintf("file %d is an image: what it carries beside its picture, such as a comment, is sent too and is not shown", i+1)))
 			continue
 		}
 		if self.fileText && len(data) <= settings.TextMaxByteCount {
@@ -215,11 +218,11 @@ func (self *ApprovalApprover) supportFileCards(ctx context.Context, request *Sto
 			})
 		}
 	}
-	render.Compute.Withheld = slices.DeleteFunc(render.Compute.Withheld, func(reason string) bool {
-		return reason == approvalComputeSupportFilesWithheld
+	render.Compute.Withheld = slices.DeleteFunc(render.Compute.Withheld, func(reason *ApprovalNote) bool {
+		return reason.Id == ApprovalNoteSupportFiles
 	})
 	if cards.Withheld != "" {
-		render.Compute.Withheld = append(render.Compute.Withheld, cards.Withheld)
+		render.Compute.Withheld = approvalNotesWith(render.Compute.Withheld, approvalNoteSaying(ApprovalNoteSupportFiles, cards.Withheld))
 	}
 	render.Unshown = 0 < len(render.Compute.Withheld)
 	return cards
@@ -255,6 +258,20 @@ func (self *ApprovalApprover) File(ctx context.Context, approvalId Id, index int
 		shown.Image = data
 	}
 	return shown, nil
+}
+
+// The hash of each file that request's message names, in hex and in the message's order: what an approval of it names once
+// each was shown. Nil for a request that names none.
+func approvalFilesNamed(request *StoredApprovalRequest) []string {
+	action := request.Action.Action
+	if SidecarActionKind(action.GetKind()) != SidecarActionSupportSend {
+		return nil
+	}
+	var named []string
+	for _, file := range action.GetSupport().GetFiles() {
+		named = append(named, hex.EncodeToString(file.GetSha256()))
+	}
+	return named
 }
 
 // Whether decision may answer a request whose card holds cards, nil for one that names no file: a denial names no file

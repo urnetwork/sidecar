@@ -17,7 +17,12 @@ func testEvalSnapshot(task ProgramEvalTask) ProgramEvalSnapshot {
 	return ProgramEvalSnapshot{Guest: NewId(), BaseCommit: task.BaseCommit, DependenciesReady: true, RemoteRemoved: true, LaterHistoryRemoved: true, Egress: "none", Tainted: true}
 }
 
-// Drafting gets no grade, no test and no task from the measurement population. Only a helping
+// A rule file every run reads, with this text.
+func testEvalRule(text string) ProgramEvalRule {
+	return ProgramEvalRule{Path: "AGENTS.md", Text: text}
+}
+
+// Drafting gets no test and no task from the measurement population. Only a helping
 // proposal reaches the report's suggested change, and the original rule is immutable.
 func TestProgramEvalDraftsHeldOutAndApproval(t *testing.T) {
 	var tasks []ProgramEvalTask
@@ -29,7 +34,7 @@ func TestProgramEvalDraftsHeldOutAndApproval(t *testing.T) {
 		byName[name] = task
 	}
 	const rule = "Run the checks before finishing."
-	off, err := NewProgramEvalDraftPlan(tasks, rule, "", nil)
+	off, err := NewProgramEvalDraftPlan(tasks, testEvalRule(rule), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +43,7 @@ func TestProgramEvalDraftsHeldOutAndApproval(t *testing.T) {
 	}
 	cell := templateEvalCell{Family: "draft", Model: "worker", CliVersion: "1", Settings: ProgramSha256{1}, Runs: 3}
 	pilot := &templateEvalPilot{cell: cell, verified: true, taskDeviation: .19}
-	plan, err := newProgramEvalDraftPlan(tasks, rule, "scripted", nil, cell, pilot)
+	plan, err := newProgramEvalDraftPlan(tasks, testEvalRule(rule), "scripted", nil, cell, pilot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,22 +83,22 @@ func TestProgramEvalDraftsHeldOutAndApproval(t *testing.T) {
 				}}, nil
 		},
 		Cross: func(ctx context.Context, run Id, model string) error { crossings++; return nil },
-		Draft: func(ctx context.Context, model, scope, original, evidence string) (string, error) {
+		Draft: func(ctx context.Context, ask *ProgramEvalDraftAsk) (*ProgramEvalDraftAnswer, error) {
 			draftsMade++
-			if original != rule || model != "scripted" || crossings != 27 {
+			if ask.Rule != rule || ask.Model != "scripted" || crossings != 27 {
 				t.Fatal("incorrect rule or model crossing")
 			}
 			for _, name := range preview.MeasuredOn {
-				if strings.Contains(evidence, name) {
+				if strings.Contains(ask.Evidence+ask.Instructions, name) {
 					t.Fatal("measurement task leaked")
 				}
 			}
 			for _, name := range preview.DraftedFrom {
-				if strings.Count(evidence, name) != 3 {
+				if strings.Count(ask.Evidence, name) != 3 {
 					t.Fatalf("unexpected source evidence for %s", name)
 				}
 			}
-			return scope + " with fixtures under samples.", nil
+			return &ProgramEvalDraftAnswer{Text: ask.Scope + " with fixtures under samples."}, nil
 		},
 	}
 	drafts, err := plan.Drafts(t.Context(), source)
@@ -119,7 +124,7 @@ func TestProgramEvalDraftsHeldOutAndApproval(t *testing.T) {
 		row.Draft[2].Passed = true
 	}
 	report, err := drafts[1].Compare(rows)
-	if err != nil || report.Verdict != "helps" || report.ProposedRule != drafts[1].Text() || report.Summary != "Drafted from 9 tasks, measured on 27" || plan.rule != rule {
+	if err != nil || report.Verdict != "helps" || report.ProposedRule != drafts[1].Text() || report.Summary != "Drafted from 9 tasks, measured on 27" || plan.rule != testEvalRule(rule) {
 		t.Fatalf("proposal: %+v, %v", report, err)
 	}
 	// what a draft costs more is not for nothing where it surely gains, though another wording gained as much
@@ -146,7 +151,7 @@ func TestProgramEvalDraftsHeldOutAndApproval(t *testing.T) {
 		t.Fatal("a replay spent twice")
 	}
 	source.Cross = nil
-	plan, err = NewProgramEvalDraftPlan(tasks, rule, "scripted", nil)
+	plan, err = NewProgramEvalDraftPlan(tasks, testEvalRule(rule), "scripted", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +178,7 @@ func TestProgramEvalSnapshotAndNoDraft(t *testing.T) {
 			t.Fatal("invalid snapshot admitted")
 		}
 	}
-	plan, err := NewProgramEvalDraftPlan(tasks, "Run the tests.", "synthetic", nil)
+	plan, err := NewProgramEvalDraftPlan(tasks, testEvalRule("Run the tests."), "synthetic", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,8 +187,8 @@ func TestProgramEvalSnapshotAndNoDraft(t *testing.T) {
 		AsWritten: func(ctx context.Context, task ProgramEvalTask, i int) (*ProgramEvalTrajectory, error) {
 			return &ProgramEvalTrajectory{Snapshot: testEvalSnapshot(task), Run: NewId(), Read: func(context.Context) (string, string, error) { return "read", "output", nil }}, nil
 		},
-		Draft: func(context.Context, string, string, string, string) (string, error) {
-			return "Keep the rule as it is.", nil
+		Draft: func(context.Context, *ProgramEvalDraftAsk) (*ProgramEvalDraftAnswer, error) {
+			return &ProgramEvalDraftAnswer{Text: "Keep the rule as it is."}, nil
 		},
 	})
 	if err != nil || len(drafts) != 0 {
@@ -206,7 +211,7 @@ func TestProgramEvalDraftRefusalPrecedesRead(t *testing.T) {
 // Cancel the draft context before trying the next refusal.
 func testProgramEvalDraftRefusalPrecedesRead(t *testing.T, tasks []ProgramEvalTask, where string) {
 	t.Helper()
-	plan, err := NewProgramEvalDraftPlan(tasks, "Run the checks.", "synthetic", nil)
+	plan, err := NewProgramEvalDraftPlan(tasks, testEvalRule("Run the checks."), "synthetic", nil)
 	if err != nil {
 		t.Fatal(where, err)
 	}
@@ -229,9 +234,9 @@ func testProgramEvalDraftRefusalPrecedesRead(t *testing.T, tasks []ProgramEvalTa
 				return "", "", ErrProgramEvalEvidence
 			}}, nil
 		},
-		Draft: func(context.Context, string, string, string, string) (string, error) {
+		Draft: func(context.Context, *ProgramEvalDraftAsk) (*ProgramEvalDraftAnswer, error) {
 			t.Fatal(where, "started a drafting session after refusal")
-			return "", ErrProgramEvalEvidence
+			return nil, ErrProgramEvalEvidence
 		},
 	}
 	if where == "declined crossing" {
@@ -264,7 +269,7 @@ func TestProgramEvalDraftsLowPower(t *testing.T) {
 			name := fmt.Sprintf("task-%d", i)
 			tasks = append(tasks, ProgramEvalTask{Name: name, Module: fmt.Sprintf("module-%d", i%tc.modules), BaseCommit: "base-" + name})
 		}
-		plan, err := NewProgramEvalDraftPlan(tasks, "reviewed", "scripted", nil)
+		plan, err := NewProgramEvalDraftPlan(tasks, testEvalRule("reviewed"), "scripted", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

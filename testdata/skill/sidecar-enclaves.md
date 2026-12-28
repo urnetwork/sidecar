@@ -1,6 +1,6 @@
 ---
 name: sidecar-enclaves
-description: Read for enclave data and egress rules, Harness agent controls, and lifecycle decisions reserved for the person.
+description: Read before you start when the person wants something run on a separate machine instead of this computer, such as risky code or a long job, or asks what such a machine, an enclave, may reach, which private data it can see, or who starts and stops it. Not for writing container or deploy files.
 ---
 
 ## What an enclave holds
@@ -23,6 +23,14 @@ In an enclave that reaches out, keep mail, calendar, connected-account and vault
 from the agents' container. A run that reads private data cannot use container command, file or git tools.
 A run that has used the container cannot read private data or accept an answer marked private. Only the
 person can approve a crossing. For held content, ask the person for release by reference alone.
+
+## Running work in an enclave
+
+`enclave_list` shows the person's enclaves. `enclave_create` and `enclave_start` ask them to approve the machine and
+its price. `enclave_exec`, or `ssh_exec` in the native Harness, runs one command in a named enclave, away from this
+computer and its files; in a terminal use `ur bash --enclave=<name> <command>`. A command ends at its timeout, at most
+24 hours, and when this device disconnects. For longer work the person opens the enclave's own agents with
+`ur harness --enclave=<name>`.
 
 ## Agent and enclave controls
 

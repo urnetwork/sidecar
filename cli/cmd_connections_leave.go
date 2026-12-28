@@ -5,7 +5,7 @@
 // not show. A login the provider would not end is shown with its outcome, and the person is asked again whether to go on
 // anyway. It ends the person's logins and no membership: an Admin removes a member (DESIGN F9), and a removal ends no login.
 
-package main
+package cli
 
 import (
 	"context"
@@ -83,8 +83,6 @@ func printUrDisconnectAll(cli *urCli, left *sidecar.ConnectionLeaving) {
 	for _, ended := range left.Plans {
 		planId := sidecar.HarnessSanitizeLine(ended.PlanId)
 		switch {
-		case ended.NoCopy:
-			cli.printf("not ended   %s: this device holds no copy of its login yet; end it from another of your devices\n", planId)
 		case !ended.Deleted:
 			cli.printf("not ended   %s: its company did not end the login; no device of yours uses it\n", planId)
 		case ended.How == sidecar.PlanEndPage:

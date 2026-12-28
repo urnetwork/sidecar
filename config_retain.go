@@ -12,9 +12,12 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"slices"
 	"time"
 )
+
+var errConfigLogRetainsNothing = errors.New("an indexed replay retains nothing")
 
 // What a ConfigLog keeps, which a ConfigStateStore saves and RestoreConfigLog starts from, as a new device or a
 // restarted one does (§7.9's retention row).
@@ -35,8 +38,12 @@ type ConfigStateStore interface {
 	SaveConfigRetained(networkId Id, retained *ConfigRetained) error
 }
 
-// What this log keeps now, copied, for a ConfigStateStore.
+// What this log keeps now, copied, for a ConfigStateStore; nil for an indexed replay, which holds no base's rows as
+// their base names them.
 func (self *ConfigLog) Retained() *ConfigRetained {
+	if self.indexedReplay {
+		return nil
+	}
 	retained := &ConfigRetained{
 		SignedGenesis: bytes.Clone(self.signedGenesis),
 		Entries:       make([][]byte, 0, len(self.kept)),
@@ -64,9 +71,13 @@ func (self *ConfigLog) RetainedByteCount() int64 {
 	return byteCount
 }
 
-// Saves what this log keeps.
+// Saves what this log keeps, and leaves the store as it was where this log retains nothing.
 func (self *ConfigLog) SaveTo(store ConfigStateStore) error {
-	return store.SaveConfigRetained(self.networkId, self.Retained())
+	retained := self.Retained()
+	if retained == nil {
+		return errConfigLogRetainsNothing
+	}
+	return store.SaveConfigRetained(self.networkId, retained)
 }
 
 // SidecarAuthority.ProposedSince over what this log keeps (ConfigAuthority.ProposedSince).
@@ -120,13 +131,41 @@ func (self *ConfigState) positionAfterOlder(timeMs int64) uint64 {
 // Moves the retention point to a new base's: drops the entries and chain digests before it, keeps the new base's
 // (n, A_n) beside those still within BasePinRetention, and the rows of the new and previous bases only. state is the
 // new base's, not yet published, so its chains may still change. An owned
-// row buffer is exclusively the log's after the head check.
-func (self *ConfigLog) retainBase(state *ConfigState, rows []byte, owned bool) {
+// row buffer is exclusively the log's after the head check. digest is the base's rows_sha256.
+func (self *ConfigLog) retainBase(state *ConfigState, digest [sha256.Size]byte, rows []byte, owned bool) {
 	point := state.RetentionPoint()
 	if self.keptFrom < point {
 		dropCount := min(int(point-self.keptFrom), len(self.kept))
 		self.setKept(append([]*configKeptEntry(nil), self.kept[dropCount:]...), point)
 	}
+	self.retainPins(state, point)
+
+	if self.indexedReplay {
+		self.indexedLogRows = rows
+		return
+	}
+	baseRows := map[[sha256.Size]byte][]byte{}
+	if state.previousBase != nil {
+		for rowsSha256, previousRows := range self.baseRows {
+			if bytes.Equal(rowsSha256[:], state.previousBase.header.GetRowsSha256()) {
+				baseRows[rowsSha256] = previousRows
+			}
+		}
+	}
+	// A policy-only base can carry the same rows as its predecessor.
+	// Reuse the retained copy in that case.
+	if _, held := baseRows[digest]; !held {
+		if !owned {
+			rows = bytes.Clone(rows)
+		}
+		baseRows[digest] = rows
+	}
+	self.setBaseRows(baseRows)
+}
+
+// The part of retainBase a state holds alone: its chain digests before point go, and its base's (n, A_n) joins those
+// still within BasePinRetention.
+func (self *ConfigLog) retainPins(state *ConfigState, point uint64) {
 	if state.chainsFrom < point && point <= state.n {
 		state.chains = slices.Clone(state.chains[point-state.chainsFrom:])
 		state.chainsFrom = point
@@ -141,26 +180,4 @@ func (self *ConfigLog) retainBase(state *ConfigState, rows []byte, owned bool) {
 		}
 	}
 	state.basePins = append(basePins, configBasePin{n: state.base.n, chain: state.base.chain, timeMs: state.base.timeMs})
-
-	if self.indexedReplay {
-		return
-	}
-	baseRows := map[[sha256.Size]byte][]byte{}
-	if state.previousBase != nil {
-		for rowsSha256, previousRows := range self.baseRows {
-			if bytes.Equal(rowsSha256[:], state.previousBase.header.GetRowsSha256()) {
-				baseRows[rowsSha256] = previousRows
-			}
-		}
-	}
-	// A policy-only base can carry the same rows as its predecessor.
-	// Reuse the retained copy in that case.
-	digest := sha256.Sum256(rows)
-	if _, held := baseRows[digest]; !held {
-		if !owned {
-			rows = bytes.Clone(rows)
-		}
-		baseRows[digest] = rows
-	}
-	self.setBaseRows(baseRows)
 }

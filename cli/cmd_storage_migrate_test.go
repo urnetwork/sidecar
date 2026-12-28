@@ -6,7 +6,7 @@
 // native host relays the plain reads and refuses the acts. The root's handlers are tested in
 // daemon_storage_migrate_test.go.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -31,8 +31,13 @@ type testUrMigrations struct {
 	lists     [][]*sidecar.DaemonStorageMigration
 	acts      []*sidecar.DaemonStorageMigrateReply
 	exports   []*sidecar.DaemonStorageExportReply
-	imported  *sidecar.DaemonStorageImportReply
 	status    *sidecar.DaemonStorageReply
+	// what looking for a move to URnetwork answers; with none the daemon is from before that move
+	team *sidecar.DaemonStorageLookForTeamReply
+	// what looking for a move to a device of the person's answers, by its direction
+	home map[string]*sidecar.DaemonStorageLookHomeReply
+	// the network's plan; with none the daemon can't say
+	plan string
 	// runs after each act is answered, under the lock
 	afterAct func(call *testUrStorageCall)
 }
@@ -55,7 +60,7 @@ func (self *testUrMigrations) methods() []*sidecar.DaemonMethod {
 		return &sidecar.DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			recorded := &testUrStorageCall{method: name, confirmed: call.Confirmed, params: call.Params}
+			recorded := &testUrStorageCall{method: name, confirmed: call.Confirmed, params: append(json.RawMessage{}, call.Params...)}
 			self.calls = append(self.calls, recorded)
 			return answer(recorded), nil
 		}}
@@ -70,20 +75,36 @@ func (self *testUrMigrations) methods() []*sidecar.DaemonMethod {
 		}
 		return reply
 	}
-	return []*sidecar.DaemonMethod{
+	team := []*sidecar.DaemonMethod{}
+	if self.team != nil {
+		team = append(team, method(sidecar.DaemonMethodStorageLookForTeam, false, func(*testUrStorageCall) any { return self.team }))
+	}
+	if self.plan != "" {
+		team = append(team, method(sidecar.DaemonMethodComputeTiers, false, func(*testUrStorageCall) any { return &sidecar.ComputeTiers{NetworkPlan: self.plan} }))
+	}
+	return append(team,
+		method(sidecar.DaemonMethodStorageLookHome, false, func(call *testUrStorageCall) any {
+			params := &sidecar.DaemonStorageLookHomeParams{}
+			json.Unmarshal(call.params, params)
+			return self.home[params.Direction]
+		}),
+		method(sidecar.DaemonMethodStorageCancelMove, true, act),
 		method(sidecar.DaemonMethodStorageMigrations, false, func(*testUrStorageCall) any {
 			return &sidecar.DaemonStorageMigrationsReply{Migrations: testUrNext(&self.lists)}
 		}),
 		method(sidecar.DaemonMethodStorageExport, false, func(*testUrStorageCall) any { return testUrNext(&self.exports) }),
-		method(sidecar.DaemonMethodStorageImport, true, func(*testUrStorageCall) any { return self.imported }),
 		method(sidecar.DaemonMethodStorageMigrate, true, act),
 		method(sidecar.DaemonMethodStoragePause, true, act),
 		method(sidecar.DaemonMethodStorageResume, true, act),
+		method(sidecar.DaemonMethodStorageGoOnWithout, true, act),
+		method(sidecar.DaemonMethodStorageApproveSecond, true, act),
+		method(sidecar.DaemonMethodStoragePauseSession, true, act),
+		method(sidecar.DaemonMethodStorageAnswerRemoved, true, act),
 		method(sidecar.DaemonMethodStorageStatus, false, func(*testUrStorageCall) any { return self.status }),
 		method(sidecar.DaemonMethodEvents, false, func(*testUrStorageCall) any {
 			return &sidecar.DaemonEventsReply{Events: []*sidecar.DaemonEvent{}, Cursor: "ring:1"}
 		}),
-	}
+	)
 }
 
 // The calls taken so far, in order.
@@ -98,7 +119,8 @@ func (self *testUrMigrations) actsTaken() []*testUrStorageCall {
 	acts := []*testUrStorageCall{}
 	for _, call := range self.taken() {
 		switch call.method {
-		case sidecar.DaemonMethodStorageMigrate, sidecar.DaemonMethodStoragePause, sidecar.DaemonMethodStorageResume, sidecar.DaemonMethodStorageImport:
+		case sidecar.DaemonMethodStorageMigrate, sidecar.DaemonMethodStoragePause, sidecar.DaemonMethodStorageResume, sidecar.DaemonMethodStorageCancelMove,
+			sidecar.DaemonMethodStorageGoOnWithout, sidecar.DaemonMethodStorageApproveSecond, sidecar.DaemonMethodStoragePauseSession, sidecar.DaemonMethodStorageAnswerRemoved:
 			acts = append(acts, call)
 		}
 	}
@@ -712,7 +734,7 @@ func TestUrStorageMigrateExportPollsUntilDone(t *testing.T) {
 	}
 	if got, want := stdout.String(), "exporting: 0 objects, 0 B listed, 0 B written\n"+
 		"exporting: 3 objects, 3 MiB listed, 1 MiB written\n"+
-		"exported 3 objects, 3 MiB, into "+filepath.Join(dir, "urnetwork-export")+" (2 MiB written now, 1 MiB already there)\n"; got != want {
+		"exported 3 objects, 3 MiB, into "+filepath.Join(dir, "urnetwork-export")+" (2 MiB written now, 1 MiB already there)\n"+urStorageExportRestores+"\n"; got != want {
 		t.Errorf("stdout %q, want %q", got, want)
 	}
 	calls := migrations.taken()
@@ -743,107 +765,23 @@ func TestUrStorageMigrateExportPollsUntilDone(t *testing.T) {
 	}
 }
 
-// An import and its giving up take longer than a call may take: only ur's connection is under CallTimeout.
-func TestUrStorageImportOutlastsTheCallTimeout(t *testing.T) {
-	// the context of ur's newest connection, which ends as CallTimeout does
-	var connecting atomic.Pointer[context.Context]
-	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
-		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodStorageImport, Confirm: true, Long: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			select {
-			case <-(*connecting.Load()).Done():
-				return &sidecar.DaemonStorageImportReply{Restored: sidecar.StorageRestoredWords}, nil
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}}); err != nil {
-			t.Fatal(err)
-		}
-	})
-	for argument, want := range map[string]string{t.TempDir(): "ur login --recover", "--give-up": "deleted"} {
-		cli, stdout, _, stderr := newTestMigrateUrCli(started.socketPath, "y")
-		cli.settings.CallTimeout = 2 * time.Second
-		dial := cli.dialDaemon
-		cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
-			connecting.Store(&ctx)
-			return dial(ctx, socketPath, hello)
-		}
-		if code := cli.main(t.Context(), []string{"ur", "storage", "import", argument}); code != urExitOk || !strings.Contains(stdout.String(), want) {
-			t.Errorf("ur storage import %s: %d, %q, %q", argument, code, stdout.String(), stderr.String())
-		}
-	}
-}
-
-// ur storage import asks y/N first: a no and no terminal send nothing; a yes sends the folder confirmed, prints the
-// check, and fails with the daemon's refusal of what is not built.
-func TestUrStorageMigrateImportAsksFirst(t *testing.T) {
-	networkId, exportId := sidecar.NewId(), sidecar.NewId()
-	dir := t.TempDir()
-	migrations := &testUrMigrations{imported: &sidecar.DaemonStorageImportReply{
-		Import:  &sidecar.DaemonStorageImportCheck{Directory: "urnetwork-export", NetworkId: networkId, ExportId: &exportId, RepoCount: 2, ObjectCount: 7},
-		Refusal: &sidecar.DaemonStorageRefusal{Code: sidecar.StorageRefusalRefused, Message: "the export checked whole, but importing it as a migration source is not built yet"},
-	}}
-	daemon := startTestMigrationsDaemon(t, migrations)
-	cli, stdout, _, _ := newTestMigrateUrCli(daemon.socketPath, "n")
-	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code != urExitOk || !strings.Contains(stdout.String(), "nothing changed") {
-		t.Fatalf("a no: exit %d, %q", code, stdout.String())
-	}
-	cli, _, _ = newTestUrCli(daemon.socketPath)
-	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code == urExitOk {
-		t.Fatal("import ran with no terminal")
-	}
-	if len(migrations.taken()) != 0 {
-		t.Fatalf("calls %+v", migrations.taken())
-	}
-	cli, stdout, tty, stderr := newTestMigrateUrCli(daemon.socketPath, "y")
-	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code == urExitOk || !strings.Contains(stderr.String(), "STORAGE_REFUSED") {
-		t.Fatalf("a yes: exit %d, %q", code, stderr.String())
-	}
-	calls := migrations.taken()
-	if len(calls) != 1 || calls[0].method != sidecar.DaemonMethodStorageImport || !calls[0].confirmed || testUrParams(t, calls[0])["dir"] != dir {
-		t.Fatalf("calls %+v", calls)
-	}
-	if !strings.Contains(tty.written.String(), "never changed or deleted") ||
-		!strings.Contains(stdout.String(), "checked whole: "+filepath.Join(dir, "urnetwork-export")+", network "+networkId.String()+", 2 repos, 7 objects") {
-		t.Errorf("tty %q, stdout %q", tty.written.String(), stdout.String())
-	}
-
-	// a store that came back says what opens it, and giving it up asks first too
-	migrations.imported = &sidecar.DaemonStorageImportReply{
-		Import: &sidecar.DaemonStorageImportCheck{Directory: "urnetwork-export", NetworkId: networkId}, Restored: sidecar.StorageRestoredWords,
-	}
-	cli, stdout, _, _ = newTestMigrateUrCli(daemon.socketPath, "y")
-	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code != urExitOk || !strings.Contains(stdout.String(), "ur login --recover") {
-		t.Fatalf("a store brought back: exit %d, %q", code, stdout.String())
-	}
-	// the export's own directory given, as an export prints it: said as it was typed
-	migrations.imported = &sidecar.DaemonStorageImportReply{Import: &sidecar.DaemonStorageImportCheck{NetworkId: networkId}, Restored: sidecar.StorageRestoredWords}
-	cli, stdout, _, _ = newTestMigrateUrCli(daemon.socketPath, "y")
-	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code != urExitOk || !strings.Contains(stdout.String(), "checked whole: "+dir+", network") {
-		t.Fatalf("the export's own directory: exit %d, %q", code, stdout.String())
-	}
-	migrations.imported = &sidecar.DaemonStorageImportReply{}
-	cli, stdout, _, _ = newTestMigrateUrCli(daemon.socketPath, "y")
-	if code := cli.main(context.Background(), []string{"ur", "storage", "import", "--give-up"}); code != urExitOk || !strings.Contains(stdout.String(), "deleted") {
-		t.Fatalf("giving it up: exit %d, %q", code, stdout.String())
-	}
-	calls = migrations.taken()
-	given := &sidecar.DaemonStorageImportParams{}
-	if err := json.Unmarshal(calls[len(calls)-1].params, given); err != nil || !given.GiveUp || given.Dir != "" {
-		t.Fatalf("giving it up asked %+v", calls[len(calls)-1])
-	}
-}
-
-// An import of an export, and a write of what is left, that take longer than a call may take still end well: the daemon's
+// Giving up an import, opening an export with its words, and a write of what is left, that take longer than a call may take still end well: the daemon's
 // methods have no request bound, and only ur's connection is under CallTimeout (DESIGN 5.8's RequestTimeout; HOME-6).
 func TestUrStorageImportAndLeftOutlastTheCallTimeout(t *testing.T) {
 	// the context of ur's newest connection, which ends as CallTimeout does
 	var connecting atomic.Pointer[context.Context]
+	var stage atomic.Value
+	stage.Store(sidecar.StorageBringBackPick)
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
-		for _, method := range slices.Concat(sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageLeftMethods(daemon)) {
+		for _, method := range slices.Concat(sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageLeftMethods(daemon), sidecar.DaemonStoragePageMethods(daemon)) {
 			var ended any
 			switch method.Name {
 			case sidecar.DaemonMethodStorageImport:
-				ended = &sidecar.DaemonStorageImportReply{Import: &sidecar.DaemonStorageImportCheck{}, Restored: sidecar.StorageRestoredWords}
+				ended = &sidecar.DaemonStorageImportReply{}
+			case sidecar.DaemonMethodStorageBringBackAct:
+				ended = &sidecar.DaemonStoragePageReply{Refusal: &sidecar.DaemonStorageRefusal{Code: "asked-to-the-end"}}
+			case sidecar.DaemonMethodStorageBringBackPage:
+				ended = &sidecar.StorageBringBackPage{Stage: stage.Load().(sidecar.StorageBringBackStage)}
 			case sidecar.DaemonMethodStorageLeftExport:
 				ended = &sidecar.DaemonStorageLeftReply{Dir: "kept-synthetic"}
 			case sidecar.DaemonMethodStorageLeft:
@@ -851,7 +789,7 @@ func TestUrStorageImportAndLeftOutlastTheCallTimeout(t *testing.T) {
 			default:
 				continue
 			}
-			if long := method.Name != sidecar.DaemonMethodStorageLeft; method.Long != long {
+			if long := method.Name != sidecar.DaemonMethodStorageLeft && method.Name != sidecar.DaemonMethodStorageBringBackPage; method.Long != long {
 				t.Errorf("%s is long: %t", method.Name, method.Long)
 			}
 			// the method as it ships, but for the network this daemon does not host and its work
@@ -873,10 +811,16 @@ func TestUrStorageImportAndLeftOutlastTheCallTimeout(t *testing.T) {
 			}
 		}
 	})
-	for _, c := range []struct{ part, says string }{
-		{part: "import", says: "ur login --recover"},
-		{part: "left", says: "written into kept-synthetic"},
+	for _, c := range []struct {
+		part  []string
+		stage sidecar.StorageBringBackStage
+		says  string
+	}{
+		{part: []string{"import", "--give-up"}, stage: sidecar.StorageBringBackPick, says: "deleted"},
+		{part: []string{"import", "--go-on"}, stage: sidecar.StorageBringBackWords, says: "asked-to-the-end"},
+		{part: []string{"left", t.TempDir()}, stage: sidecar.StorageBringBackPick, says: "written into kept-synthetic"},
 	} {
+		stage.Store(c.stage)
 		cli, stdout, _, stderr := newTestMigrateUrCli(started.socketPath, "y")
 		cli.settings.CallTimeout = 2 * time.Second
 		dial := cli.dialDaemon
@@ -884,8 +828,8 @@ func TestUrStorageImportAndLeftOutlastTheCallTimeout(t *testing.T) {
 			connecting.Store(&ctx)
 			return dial(ctx, socketPath, hello)
 		}
-		if code := cli.main(t.Context(), []string{"ur", "storage", c.part, t.TempDir()}); code != urExitOk || !strings.Contains(stdout.String(), c.says) {
-			t.Errorf("ur storage %s: %d, %q, %q", c.part, code, stdout.String(), stderr.String())
+		if cli.main(t.Context(), append([]string{"ur", "storage"}, c.part...)); !strings.Contains(stdout.String()+stderr.String(), c.says) {
+			t.Errorf("ur storage %s: %q, %q", c.part, stdout.String(), stderr.String())
 		}
 	}
 }

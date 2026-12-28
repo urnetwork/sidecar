@@ -15,6 +15,7 @@
 //
 // A Delegation with forward set is a forwarding Delegation, §7.9's forwarding row, which config_forwarding.go judges:
 // none of the rules above apply to it, its key signs no statement of the log, and its revocation takes since_n 0 alone.
+// One with go_app set is a Go app's, any member's own, which config_go_app.go judges in the place of the first row.
 //
 // A Delegation ends at the first of its DelegationRevoke, its void (a cascade's P held its signer when it signed it)
 // and a compromise revocation of a sidecar it admitted (config_cascade.go); its key drops then too, and before, at a
@@ -135,6 +136,9 @@ func (self *ConfigState) delegationMaxLifetime() time.Duration {
 // forwarding row instead, and by none of this (D-TEAM-33).
 func configCheckDelegation(state *ConfigState, statement *configStatement) error {
 	delegation := statement.body.(*protocol.Delegation)
+	if len(delegation.GetGoApp()) != 0 {
+		return configCheckGoAppDelegation(state, statement)
+	}
 	if ConfigDelegationForwards(delegation) {
 		return configCheckForwardingDelegation(state, statement)
 	}
@@ -164,18 +168,16 @@ func configCheckDelegation(state *ConfigState, statement *configStatement) error
 	case state.delegations[string(statement.id[:])] != nil:
 		return fmt.Errorf("%w: a delegation_id declared before", ErrConfigRule)
 	}
-	acl, err := state.Acl()
+	acl, err := state.aclOf(statement.signers)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
 	if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		switch role {
-		case bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_ADMIN, bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN:
-		default:
+		if !state.Rights(memberId).Has(MemberRightPolicy) {
 			return false
 		}
 		for _, tagId := range tagIds {
-			if !acl.CanApplyTag(signerId, tagId) {
+			if !state.canApplyTag(acl, signerId, tagId) {
 				return false
 			}
 		}
@@ -206,6 +208,7 @@ func configApplyDelegation(next *configStateBuilder, statement *configStatement)
 		PubkeySha256:         next.state.keepSigningKey(delegation.GetPubkey()),
 		ReaderXwingPublicKey: bytes.Clone(delegation.GetReaderXwingPublicKey()),
 		MaxAdmits:            delegation.GetMaxAdmits(),
+		GoApp:                bytes.Clone(delegation.GetGoApp()),
 	}
 	for _, tagId := range delegation.GetTagIds() {
 		row.TagAtoms = append(row.TagAtoms, bytes.Clone(tagId))
@@ -214,10 +217,10 @@ func configApplyDelegation(next *configStateBuilder, statement *configStatement)
 	return nil
 }
 
-// Whether the signer may revoke the Delegation: an admin's device, the device that signed it, or a Network admin's
-// that may apply each of its tags; each a standing member device, not read_only.
+// Whether the signer may revoke the Delegation: an admin's device, the device that signed it, or one with policy, a
+// Network admin's among them, that may apply each of its tags; each a standing member device, not read_only.
 func (self *ConfigState) delegationRevokeSigner(signers []ConfigSigner, delegation *bridge.DelegationRow, timeMs int64) bool {
-	acl, err := self.Acl()
+	acl, err := self.aclOf(signers)
 	if err != nil {
 		return false
 	}
@@ -227,10 +230,10 @@ func (self *ConfigState) delegationRevokeSigner(signers []ConfigSigner, delegati
 			return true
 		case bytes.Equal(delegation.GetSigner(), signerId.Bytes()):
 			return true
-		case role == bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN:
+		case self.Rights(memberId).Has(MemberRightPolicy):
 			for _, tagBytes := range delegation.GetTagAtoms() {
 				tagId, err := IdFromBytes(tagBytes)
-				if err != nil || !acl.CanApplyTag(signerId, tagId) {
+				if err != nil || !self.canApplyTag(acl, signerId, tagId) {
 					return false
 				}
 			}
@@ -280,6 +283,11 @@ func configApplyDelegationRevoke(next *configStateBuilder, statement *configStat
 	configEndDelegation(delegation, statement.n)
 	if ConfigDelegationRowForwards(delegation) {
 		// it admitted nothing, so there is nothing to park
+		return nil
+	}
+	if configDelegationRowGoApp(delegation) {
+		// what the person took back ends the Go app's sidecars that run (config_go_app.go)
+		configEndGoAppSidecars(next, delegationId, statement.n)
 		return nil
 	}
 	if sinceN := revoke.GetSinceN(); sinceN != 0 {
@@ -353,6 +361,9 @@ func (self *ConfigState) checkDelegationAdmission(statement *configStatement, ad
 			return fmt.Errorf("%w: a Delegation's admission carries exactly its tags", ErrConfigRule)
 		}
 	}
+	if configDelegationRowGoApp(delegation) {
+		return self.checkGoAppAdmission(statement, admit, admission, delegation)
+	}
 	if !admission.ephemeral && admit.GetNotAfter() < delegation.GetNotAfter() {
 		return fmt.Errorf("%w: an agent's not_after before its Delegation's", ErrConfigRule)
 	}
@@ -370,6 +381,10 @@ func (self *ConfigState) checkDelegationConfirm(statement *configStatement, row 
 	}
 	if !bytes.Equal(row.GetDelegationId(), delegation.GetDelegationId()) {
 		return fmt.Errorf("%w: a Delegation confirms only an agent it admitted", ErrConfigAuthority)
+	}
+	if configDelegationRowGoApp(delegation) {
+		// a parked Go app starts again under a new sidecar
+		return fmt.Errorf("%w: a Go app's Delegation confirms nothing", ErrConfigAuthority)
 	}
 	return nil
 }

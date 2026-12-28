@@ -13,7 +13,8 @@
 //	links       a symbolic link is checked out as a link only when its target, resolved through the links the same
 //	            checkout writes, stays inside the worktree and passes through no .git, within
 //	            GitSettings.SymlinkHopCount links; else, and on a file system that makes none, as a small text file
-//	            holding the target, which status reads back as the link (git's core.symlinks=false)
+//	            holding the target, which status reads back as the link (git's core.symlinks=false). Where the file
+//	            system makes links, a file of any other content stands in the link's place and is a file
 //	collisions  where two paths fold to one name on this file system, the first in index order is written, the other
 //	            left unwritten with its entry marked (GitIndexEntry.Unwritten) and both named in the result; status
 //	            takes the unwritten side's missing file as unchanged, never as deleted
@@ -21,8 +22,12 @@
 //	            every leading directory is read with Lstat and a link or a file there refuses the write, so nothing is
 //	            ever written through a link; a blob is streamed to .git/ur/tmp, held to its oid, and only then renamed
 //	            into place, so a corrupt or lazily fetched blob never lands unchecked
-//	limits      GitSettings.FileCount entries and FileByteCount bytes a file, checked before anything is written; the
-//	            workspace's cap by the file system's budget (git_fs.go)
+//	unchanged   a file is taken as unchanged by the index's stat values, never read, unless it is racy: its mtime not
+//	            before the index's own, git's rule. A racy file is hashed, and one found changed is marked in the index
+//	            the next command writes, as git marks it, since that index's time is past the file's
+//	limits      GitSettings.FileCount entries and FileByteCount bytes a file, and how deep, how many and how large a
+//	            tree's folders are (newGitTreeTally), checked before anything is written; the workspace's cap by the file
+//	            system's budget (git_fs.go)
 //
 // Checkout makes the worktree and index match a tree, removing what the index held that the tree does not; it does
 // not ask whether a file held changes first, which the porcelain's commands check before they call it (GIT-M13-05).
@@ -37,14 +42,19 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"path"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
+
+// The oid of no content, which a size of nothing in the index goes with.
+var gitEmptyBlobOid = gitBlobOid(nil)
 
 // The worktree's own files under .git.
 const (
@@ -131,11 +141,20 @@ type GitWorktree struct {
 	settings   *GitSettings
 	objects    *GitObjectStore
 	habits     *GitWorktreeHabits
+	// The worktrees whose files a checkout clones, nil for none (git_file_clone.go).
+	clones *gitCloneSources
+	// The index's file: git's own .git/index, or ur jj's record of a workspace's files (jj_snapshot.go).
+	indexName string
 }
 
 // The worktree on fileSystem with its probed habits.
 func newGitWorktree(fileSystem GitFileSystem, settings *GitSettings, objects *GitObjectStore, habits *GitWorktreeHabits) *GitWorktree {
-	return &GitWorktree{fileSystem: fileSystem, settings: settings, objects: objects, habits: habits}
+	return &GitWorktree{fileSystem: fileSystem, settings: settings, objects: objects, habits: habits, indexName: gitIndexName}
+}
+
+// The name of the index's lock, git's index.lock beside it.
+func (self *GitWorktree) indexLockName() string {
+	return self.indexName + gitLockSuffix
 }
 
 // The habits the worktree was probed with.
@@ -155,16 +174,71 @@ func (self *GitWorktree) Fold(name string) string {
 	return name
 }
 
-// The index as .git/index holds it, empty where none stands.
+// The index as its file holds it, empty where none stands.
 func (self *GitWorktree) ReadIndex() (*GitIndex, error) {
-	content, err := gitReadFile(self.fileSystem, gitIndexName, self.settings.IndexByteCount)
+	content, err := gitReadFile(self.fileSystem, self.indexName, self.settings.IndexByteCount)
 	if errors.Is(err, fs.ErrNotExist) {
 		return &GitIndex{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return GitIndexDecode(content, self.settings)
+	index, err := GitIndexDecode(content, self.settings)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range index.Entries {
+		entry.carried = true
+	}
+	return index, nil
+}
+
+// The index's own time, its file's mtime, which a racy entry's stat is judged against; nil for none.
+func (self *GitWorktree) indexTime() (*GitStatData, error) {
+	info, err := self.fileSystem.Lstat(self.indexName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	stat := gitStatDataOf(info)
+	return &stat, nil
+}
+
+// Whether a file of stat may have changed since the index of indexTime took its stat values, under the same ones
+// (git's is_racy_stat): its mtime is not before the index's. A nil indexTime makes every file so.
+func gitRacyStat(stat *GitStatData, indexTime *GitStatData) bool {
+	return indexTime == nil || indexTime.MtimeSeconds < stat.MtimeSeconds ||
+		(indexTime.MtimeSeconds == stat.MtimeSeconds && indexTime.MtimeNanoseconds <= stat.MtimeNanoseconds)
+}
+
+// Keeps a racy change known once the index is written again, which moves the index's time past the file's (git's
+// ce_smudge_racily_clean_entry): an entry index carries over whose file reads otherwise under the same stat values
+// is given the size of no file, so every later look hashes it. The old index still stands.
+func (self *GitWorktree) smudgeRacyEntries(index *GitIndex) error {
+	indexTime, err := self.indexTime()
+	if err != nil {
+		return err
+	}
+	for i, entry := range index.Entries {
+		if !entry.carried || entry.Stage != 0 || entry.Unwritten || entry.Mode == EvsGitModeGitlink || !gitRacyStat(&entry.Stat, indexTime) {
+			continue
+		}
+		info, err := self.fileSystem.Lstat(entry.Path)
+		if err != nil || gitStatDataOf(info) != entry.Stat {
+			// gone, or its stat values tell of the change by themselves
+			continue
+		}
+		// a file that does not read is not known to be unchanged
+		if oid, err := self.HashFile(entry.Path, info); err == nil && oid == entry.Oid {
+			continue
+		}
+		smudged := *entry
+		smudged.Stat.Size = 0
+		index.Entries[i] = &smudged
+	}
+	return nil
 }
 
 // The index's lock, held from before a command reads what it changes to after it writes the index.
@@ -174,9 +248,9 @@ type GitIndexLock struct {
 	done     bool
 }
 
-// Takes .git/index.lock, made exclusively as git makes it: ErrGitIndexLocked when another git holds it.
+// Takes the index's lock, made exclusively as git makes it: ErrGitIndexLocked when another git holds it.
 func (self *GitWorktree) LockIndex() (*GitIndexLock, error) {
-	file, err := self.fileSystem.Create(gitIndexLockName, 0o644, true)
+	file, err := self.fileSystem.Create(self.indexLockName(), 0o644, true)
 	if errors.Is(err, fs.ErrExist) {
 		return nil, ErrGitIndexLocked
 	}
@@ -193,23 +267,28 @@ func (self *GitIndexLock) Commit(index *GitIndex) error {
 	}
 	self.done = true
 	fileSystem := self.worktree.fileSystem
-	encoded, err := index.Encode()
+	encoded, err := func() ([]byte, error) {
+		if err := self.worktree.smudgeRacyEntries(index); err != nil {
+			return nil, err
+		}
+		return index.Encode()
+	}()
 	if err != nil {
 		self.file.Close()
-		fileSystem.Remove(gitIndexLockName)
+		fileSystem.Remove(self.worktree.indexLockName())
 		return err
 	}
 	if _, err := self.file.Write(encoded); err != nil {
 		self.file.Close()
-		fileSystem.Remove(gitIndexLockName)
+		fileSystem.Remove(self.worktree.indexLockName())
 		return err
 	}
 	if err := self.file.Close(); err != nil {
-		fileSystem.Remove(gitIndexLockName)
+		fileSystem.Remove(self.worktree.indexLockName())
 		return err
 	}
-	if err := fileSystem.Rename(gitIndexLockName, gitIndexName); err != nil {
-		fileSystem.Remove(gitIndexLockName)
+	if err := fileSystem.Rename(self.worktree.indexLockName(), self.worktree.indexName); err != nil {
+		fileSystem.Remove(self.worktree.indexLockName())
 		return err
 	}
 	return nil
@@ -222,7 +301,7 @@ func (self *GitIndexLock) Abandon() {
 	}
 	self.done = true
 	self.file.Close()
-	self.worktree.fileSystem.Remove(gitIndexLockName)
+	self.worktree.fileSystem.Remove(self.worktree.indexLockName())
 }
 
 // One collision a checkout met: the path it wrote and the path it left unwritten, which fold to one name here.
@@ -238,6 +317,9 @@ type GitCheckoutArgs struct {
 	// Writes only the paths under this prefix (`docs/`), the rest left unwritten and marked, as GIT-M13-02's sparse
 	// checkout asks; "" for every path.
 	SparsePrefix string
+	// Paths whose files stay as they stand, whatever they hold, where the tree wants what the index holds there: a
+	// change ur jj left out of the history on purpose (jj_snapshot.go).
+	leave map[string]bool
 }
 
 // What a checkout did.
@@ -255,6 +337,23 @@ type GitCheckoutResult struct {
 	WrittenCount int
 }
 
+// The tally of one walk of a tree by its paths, held to the settings: a refusal is ErrGitFileTooLarge.
+func newGitTreeTally(settings *GitSettings) *evsGitTreeTally {
+	return &evsGitTreeTally{refusal: ErrGitFileTooLarge, settings: &EvsGitTreeSettings{
+		DepthCount: settings.TreeDepthCount, FileCount: settings.FileCount, FolderCount: settings.TreeFolderCount,
+		PathByteCount: settings.IndexByteCount, OpenByteCount: settings.TreeOpenByteCount, ReadByteCount: settings.TreeReadByteCount,
+	}}
+}
+
+// newGitTreeTally for a walk that reads each tree once, whatever number of paths lead to it, and may read the trees of a
+// whole history: how deep it goes and what it holds open have a limit, and what it meets has none.
+func newGitTreeOnceTally(settings *GitSettings) *evsGitTreeTally {
+	return &evsGitTreeTally{refusal: ErrGitFileTooLarge, settings: &EvsGitTreeSettings{
+		DepthCount: settings.TreeDepthCount, FileCount: math.MaxInt, FolderCount: math.MaxInt,
+		PathByteCount: math.MaxInt64, OpenByteCount: settings.TreeOpenByteCount, ReadByteCount: math.MaxInt64,
+	}}
+}
+
 // One file a tree holds.
 type gitTreeFile struct {
 	path string
@@ -262,19 +361,22 @@ type gitTreeFile struct {
 	oid  EvsGitOid
 }
 
-// Every file of a tree, in git's index order, refused past FileCount.
+// Every file of a tree, in git's index order, refused past what the settings let a tree hold (newGitTreeTally).
 func (self *GitWorktree) treeFiles(ctx context.Context, tree EvsGitOid) ([]gitTreeFile, error) {
 	files := []gitTreeFile{}
+	tally := newGitTreeTally(self.settings)
+	read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return self.objects.ReadTree(ctx, oid) }
 	var walk func(prefix string, oid EvsGitOid) error
 	walk = func(prefix string, oid EvsGitOid) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		entries, err := self.objects.ReadTree(ctx, oid)
+		sides, err := tally.openTrees(len(prefix), read, &oid)
 		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
+		defer tally.leave()
+		for _, entry := range sides[0] {
 			name := prefix + string(entry.Name)
 			if entry.CanonMode == EvsGitModeDirectory {
 				if err := walk(name+"/", entry.Oid); err != nil {
@@ -282,8 +384,8 @@ func (self *GitWorktree) treeFiles(ctx context.Context, tree EvsGitOid) ([]gitTr
 				}
 				continue
 			}
-			if self.settings.FileCount <= len(files) {
-				return fmt.Errorf("%w: a tree of more than %d files", ErrGitFileTooLarge, self.settings.FileCount)
+			if err := tally.file(len(name)); err != nil {
+				return err
 			}
 			files = append(files, gitTreeFile{path: name, mode: gitIndexMode(entry.CanonMode), oid: entry.Oid})
 		}
@@ -387,11 +489,20 @@ func (self *GitWorktree) Checkout(ctx context.Context, args *GitCheckoutArgs, he
 	for _, file := range files {
 		wanted[file.path] = file
 	}
+	kept, err := self.keptEntries(ctx, files, unwritten, held, heldByPath)
+	if err != nil {
+		return nil, err
+	}
+	for path := range args.leave {
+		if entry, file := heldByPath[path], wanted[path]; entry != nil && !unwritten[path] && entry.Oid == file.oid && entry.Mode == file.mode {
+			kept[path] = entry
+		}
+	}
 
 	// the blobs the written files need, fetched at once where they are promised (GIT-M13-02)
 	needed := []EvsGitOid{}
 	for _, file := range files {
-		if !unwritten[file.path] && file.mode != EvsGitModeGitlink {
+		if !unwritten[file.path] && kept[file.path] == nil && file.mode != EvsGitModeGitlink {
 			needed = append(needed, file.oid)
 		}
 	}
@@ -399,7 +510,7 @@ func (self *GitWorktree) Checkout(ctx context.Context, args *GitCheckoutArgs, he
 		return nil, err
 	}
 	for _, file := range files {
-		if unwritten[file.path] || file.mode == EvsGitModeGitlink || file.mode == EvsGitModeSymlink {
+		if unwritten[file.path] || kept[file.path] != nil || file.mode == EvsGitModeGitlink || file.mode == EvsGitModeSymlink {
 			continue
 		}
 		if err := self.checkBlobSize(ctx, file.oid); err != nil {
@@ -417,8 +528,7 @@ func (self *GitWorktree) Checkout(ctx context.Context, args *GitCheckoutArgs, he
 			if entry.Unwritten {
 				continue
 			}
-			file, ok := wanted[entry.Path]
-			if ok && !unwritten[entry.Path] && gitFileKind(file.mode) == gitFileKind(entry.Mode) && file.mode != EvsGitModeSymlink {
+			if file, ok := wanted[entry.Path]; ok && !unwritten[entry.Path] && gitStandsFor(entry, file) {
 				continue
 			}
 			if err := self.removeHeld(entry); err != nil {
@@ -436,11 +546,9 @@ func (self *GitWorktree) Checkout(ctx context.Context, args *GitCheckoutArgs, he
 		if unwritten[file.path] || file.mode == EvsGitModeSymlink {
 			continue
 		}
-		if entry := heldByPath[file.path]; entry != nil && !entry.Unwritten && entry.Mode == file.mode && entry.Oid == file.oid {
-			if state, err := self.EntryState(ctx, entry, nil); err == nil && state == GitEntryUnchanged {
-				written[file.path] = entry
-				continue
-			}
+		if entry := kept[file.path]; entry != nil {
+			written[file.path] = entry
+			continue
 		}
 		entry, err := self.writeFile(ctx, file)
 		if err != nil {
@@ -451,6 +559,10 @@ func (self *GitWorktree) Checkout(ctx context.Context, args *GitCheckoutArgs, he
 	}
 	for _, file := range files {
 		if unwritten[file.path] || file.mode != EvsGitModeSymlink {
+			continue
+		}
+		if entry := kept[file.path]; entry != nil {
+			written[file.path] = entry
 			continue
 		}
 		target, asLink := asLinks[file.path]
@@ -472,6 +584,59 @@ func (self *GitWorktree) Checkout(ctx context.Context, args *GitCheckoutArgs, he
 		result.Index.Entries = append(result.Index.Entries, entry)
 	}
 	return result, nil
+}
+
+// Whether the file entry put in the worktree is written over by the tree's file, never removed first: one of its kind,
+// and no link, which is always made anew, since whether it is one may change.
+func gitStandsFor(entry *GitIndexEntry, file gitTreeFile) bool {
+	return gitFileKind(file.mode) == gitFileKind(entry.Mode) && file.mode != EvsGitModeSymlink
+}
+
+// The entries of the files a checkout leaves as they stand, by path: held as the tree holds them and unchanged by the
+// index's own time, so they are neither read nor their blobs opened. It is asked before the checkout removes
+// anything, so a file that goes with a removed one is not among them: one whose name folds to it here.
+func (self *GitWorktree) keptEntries(ctx context.Context, files []gitTreeFile, unwritten map[string]bool, held *GitIndex, heldByPath map[string]*GitIndexEntry) (map[string]*GitIndexEntry, error) {
+	kept := map[string]*GitIndexEntry{}
+	if held == nil {
+		return kept, nil
+	}
+	indexTime, err := self.indexTime()
+	if err != nil {
+		return nil, err
+	}
+	fileOf := map[string]gitTreeFile{}
+	for _, file := range files {
+		if !unwritten[file.path] {
+			fileOf[file.path] = file
+		}
+	}
+	removed := map[string]bool{}
+	for _, entry := range held.Entries {
+		if file, ok := fileOf[entry.Path]; !entry.Unwritten && (!ok || !gitStandsFor(entry, file)) {
+			removed[self.Fold(entry.Path)] = true
+		}
+	}
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		entry := heldByPath[file.path]
+		if unwritten[file.path] || file.mode == EvsGitModeSymlink || entry == nil || entry.Unwritten ||
+			entry.Mode != file.mode || entry.Oid != file.oid || removed[self.Fold(file.path)] {
+			continue
+		}
+		// a file that does not read is written again
+		state, hashed, err := self.entryState(entry, indexTime)
+		if err != nil || state != GitEntryUnchanged {
+			continue
+		}
+		if hashed != nil {
+			// its content was read just now, so its stat values are as good as a written file's
+			entry = &GitIndexEntry{Path: entry.Path, Mode: entry.Mode, Oid: entry.Oid, Stat: *hashed}
+		}
+		kept[file.path] = entry
+	}
+	return kept, nil
 }
 
 // A mode's kind as the worktree holds it: a file, a link or a gitlink's directory.
@@ -646,9 +811,17 @@ func (self *GitWorktree) writeFile(ctx context.Context, file gitTreeFile) (*GitI
 	if err := self.fileSystem.MkdirAll(gitUrTempDirectory, 0o755); err != nil {
 		return nil, err
 	}
-	temp, out, err := gitCreateTemp(self.fileSystem, gitUrTempDirectory, perm)
-	if err != nil {
-		return nil, err
+	temp, cloned := gitUrTempDirectory+"/tmp-"+NewId().String(), false
+	if self.clones != nil {
+		if cloned, err = self.clones.clone(self.fileSystem, temp, file.path, perm, file.oid, size); err != nil {
+			return nil, err
+		}
+	}
+	var out GitFile
+	if !cloned {
+		if temp, out, err = gitCreateTemp(self.fileSystem, gitUrTempDirectory, perm); err != nil {
+			return nil, err
+		}
 	}
 	landed := false
 	defer func() {
@@ -656,13 +829,15 @@ func (self *GitWorktree) writeFile(ctx context.Context, file gitTreeFile) (*GitI
 			self.fileSystem.Remove(temp)
 		}
 	}()
-	// the reader holds the content to its oid at its end, before the rename below
-	if _, err := io.Copy(out, reader); err != nil {
-		out.Close()
-		return nil, err
-	}
-	if err := out.Close(); err != nil {
-		return nil, err
+	if !cloned {
+		// the reader holds the content to its oid at its end, before the rename below
+		if _, err := io.Copy(out, reader); err != nil {
+			out.Close()
+			return nil, err
+		}
+		if err := out.Close(); err != nil {
+			return nil, err
+		}
 	}
 	if perm&0o100 != 0 && self.habits.ExecBit {
 		if err := self.fileSystem.Chmod(temp, perm); err != nil {
@@ -706,11 +881,24 @@ func (self *GitWorktree) writeLink(file gitTreeFile, target string, asLink bool)
 	return &GitIndexEntry{Path: file.path, Mode: file.mode, Oid: file.oid, Stat: gitStatDataOf(info)}, nil
 }
 
+// Whether a link stands where a leading directory of name goes, so what name reads as is not the worktree's file.
+func (self *GitWorktree) underLink(name string) bool {
+	for at := path.Dir(name); at != "."; at = path.Dir(at) {
+		if info, err := self.fileSystem.Lstat(at); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Removes what an index entry put in the worktree, a gitlink's directory only when empty, then the directories it
-// leaves empty, as git does.
+// leaves empty, as git does; nothing through a link.
 func (self *GitWorktree) removeHeld(entry *GitIndexEntry) error {
+	if self.underLink(entry.Path) {
+		return nil
+	}
 	info, err := self.fileSystem.Lstat(entry.Path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if gitNothingStands(err) {
 		self.pruneDirectories(path.Dir(entry.Path))
 		return nil
 	}
@@ -754,14 +942,14 @@ const (
 
 // The mode the worktree gives a file it holds, by the file header's modes row: a link 120000, a gitlink's directory
 // 160000, a regular file 100755 or 100644 by its executable bit where the file system keeps one, else by the held
-// entry's; a regular file where the entry holds a link checked out as text stays 120000.
+// entry's; a regular file where the entry holds a link checked out as text stays 120000 (linkAsText).
 func (self *GitWorktree) FileMode(info fs.FileInfo, held *GitIndexEntry) uint32 {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:
 		return EvsGitModeSymlink
 	case info.IsDir():
 		return EvsGitModeGitlink
-	case held != nil && held.Mode == EvsGitModeSymlink:
+	case held != nil && held.Mode == EvsGitModeSymlink && self.linkAsText(info, held):
 		return EvsGitModeSymlink
 	case self.habits.ExecBit:
 		if info.Mode().Perm()&0o100 != 0 {
@@ -772,6 +960,16 @@ func (self *GitWorktree) FileMode(info fs.FileInfo, held *GitIndexEntry) uint32 
 		return EvsGitModeExecutable
 	}
 	return EvsGitModeFile
+}
+
+// Whether the regular file at held's path is the link held names, as a checkout writes it in text: always on a file
+// system that makes no links, else while it holds the target. Any other content is a file put in the link's place.
+func (self *GitWorktree) linkAsText(info fs.FileInfo, held *GitIndexEntry) bool {
+	if !self.habits.Symlinks {
+		return true
+	}
+	oid, err := self.HashFile(held.Path, info)
+	return err == nil && oid == held.Oid
 }
 
 // The blob oid of a worktree file: a link's target, a text-file link's or a regular file's content, held to
@@ -802,58 +1000,82 @@ func (self *GitWorktree) HashFile(name string, info fs.FileInfo) (EvsGitOid, err
 // differ or the entry is racy (its mtime not before indexTime, nil for every entry racy). An unwritten entry's missing
 // file is unchanged, never deleted (§13.4's collisions row, GIT-M13-02's sparse checkout).
 func (self *GitWorktree) EntryState(ctx context.Context, entry *GitIndexEntry, indexTime *GitStatData) (GitEntryState, error) {
-	info, err := self.fileSystem.Lstat(entry.Path)
-	if errors.Is(err, fs.ErrNotExist) {
-		if entry.Unwritten {
-			return GitEntryUnchanged, nil
-		}
+	state, _, err := self.entryState(entry, indexTime)
+	return state, err
+}
+
+// EntryState for what takes the worktree's changes in (add, commit -a, diff, status and jj's snapshot): a directory put in
+// a tracked file's place is the file's removal, and what it holds is untracked, as stock git has it. A checkout and a merge
+// ask EntryState itself, since something stands there that they must not write over.
+func (self *GitWorktree) changeState(ctx context.Context, entry *GitIndexEntry, indexTime *GitStatData) (GitEntryState, error) {
+	state, err := self.EntryState(ctx, entry, indexTime)
+	if err == nil && state == GitEntryTypeChanged && self.directoryStands(entry.Path) {
 		return GitEntryDeleted, nil
 	}
+	return state, err
+}
+
+// Whether a directory stands at name.
+func (self *GitWorktree) directoryStands(name string) bool {
+	info, err := self.fileSystem.Lstat(name)
+	return err == nil && info.IsDir()
+}
+
+// EntryState with the stat values the file had before its content was hashed, nil where it was not hashed.
+func (self *GitWorktree) entryState(entry *GitIndexEntry, indexTime *GitStatData) (GitEntryState, *GitStatData, error) {
+	info, err := self.fileSystem.Lstat(entry.Path)
+	if gitNothingStands(err) {
+		if entry.Unwritten {
+			return GitEntryUnchanged, nil, nil
+		}
+		return GitEntryDeleted, nil, nil
+	}
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if entry.Unwritten {
 		// what stands there is another path's file where this one folds to it, so not this entry's
 		spelled, err := self.spelledExactly(entry.Path)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		if !spelled {
-			return GitEntryUnchanged, nil
+			return GitEntryUnchanged, nil, nil
 		}
 	}
-	// a path under a link is not this entry's file
-	if directory := path.Dir(entry.Path); directory != "." {
-		for at := directory; at != "."; at = path.Dir(at) {
-			if linkInfo, err := self.fileSystem.Lstat(at); err == nil && linkInfo.Mode()&fs.ModeSymlink != 0 {
-				return GitEntryDeleted, nil
-			}
-		}
+	if self.underLink(entry.Path) {
+		return GitEntryDeleted, nil, nil
 	}
 	mode := self.FileMode(info, entry)
 	if gitFileKind(mode) != gitFileKind(entry.Mode) {
-		return GitEntryTypeChanged, nil
+		return GitEntryTypeChanged, nil, nil
 	}
 	if entry.Mode == EvsGitModeGitlink {
-		return GitEntryUnchanged, nil
+		return GitEntryUnchanged, nil, nil
 	}
 	if mode != entry.Mode {
-		return GitEntryModified, nil
+		return GitEntryModified, nil, nil
 	}
+	// a size of nothing on content that is something is a racy change's mark (smudgeRacyEntries)
+	smudged := entry.Stat.Size == 0 && entry.Oid != gitEmptyBlobOid
 	stat := gitStatDataOf(info)
-	racy := indexTime == nil || indexTime.MtimeSeconds < stat.MtimeSeconds ||
-		(indexTime.MtimeSeconds == stat.MtimeSeconds && indexTime.MtimeNanoseconds <= stat.MtimeNanoseconds)
-	if stat == entry.Stat && !racy {
-		return GitEntryUnchanged, nil
+	if stat == entry.Stat && !smudged && !gitRacyStat(&stat, indexTime) {
+		return GitEntryUnchanged, nil, nil
 	}
 	oid, err := self.HashFile(entry.Path, info)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if oid != entry.Oid {
-		return GitEntryModified, nil
+		return GitEntryModified, &stat, nil
 	}
-	return GitEntryUnchanged, nil
+	return GitEntryUnchanged, &stat, nil
+}
+
+// Whether err, of a look at a tracked path, says that nothing stands there: beneath a file put in its folder's place too,
+// for which Unix has an error of its own.
+func gitNothingStands(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // Whether every component of name stands in its directory spelled exactly so, byte for byte, as a directory listing

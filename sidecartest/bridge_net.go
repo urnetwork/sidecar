@@ -1283,6 +1283,10 @@ func (self *bridgeNetSink) SetFork(fork bool) error {
 	return self.bridge.SetFork(fork)
 }
 
+func (self *bridgeNetSink) DropState(from uint64) error {
+	return self.bridge.DropState(from)
+}
+
 func (self *bridgeNetSink) Decision() sidecar.BridgeSinkDecision {
 	decision := self.bridge.Decision()
 	sinkDecision := sidecar.BridgeSinkDecision{Pin: decision.Pin, Fork: decision.Fork}
@@ -3298,8 +3302,9 @@ func (self *bridgeNetLinkHost) NewBridgeLink(ctx context.Context, target connect
 		return nil, errors.New("share links come with shares")
 	}
 	sender := self.sender
-	multiClientSettings := device.BridgeLinkMultiClientSettings(self.settings)
-	if err := device.CheckBridgeLinkMultiClientSettings(multiClientSettings, self.settings.LinkAllowDirect); err != nil {
+	settings := device.BridgeLinkBuildSettings(ctx, self.settings)
+	multiClientSettings := device.BridgeLinkMultiClientSettings(settings)
+	if err := device.CheckBridgeLinkMultiClientSettings(multiClientSettings, settings.LinkAllowDirect); err != nil {
 		return nil, err
 	}
 	// the multi client's own local NAT, which a TCP/25 packet that entered a link would be dialed from

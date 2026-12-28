@@ -15,7 +15,7 @@ import (
 )
 
 // A job's id, the only text of a repository's workflow the gate repeats.
-var templateJobId = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
+var templateJobId = &lazyRegexp{expression: `^[A-Za-z_][A-Za-z0-9_-]*$`}
 
 // The gate's own jobs beside the repository's, which may have one named checks.
 const (

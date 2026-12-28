@@ -73,7 +73,8 @@ func (self *SidecarConfigFollower) watchSocketKey(sidecarId Id, client *ConfigCl
 			} else if expiryMs := state.nextSocketKeyExpiry(now.UnixMilli()); expiryMs != 0 {
 				wake(time.UnixMilli(expiryMs).Add(settings.BatchDelay))
 			}
-			if writer := client.ConfirmedWriter(); verdict.Due && writer != nil && state.IsConfigWriter(sidecarId) {
+			if writer := client.ConfirmedWriter(); verdict.Due && writer != nil && state.IsConfigWriter(sidecarId) &&
+				configBaseMayChange(state, sidecarId, configPolicySigns) {
 				if saveAt.IsZero() {
 					saveAt = now.Add(time.Duration(writer.random() * float64(settings.RotateDelayMax)))
 				}

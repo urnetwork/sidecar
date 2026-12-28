@@ -152,6 +152,9 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // (QD-1510); 7 for a one-publisher TLS re-file, in fields 122 and 123
                                             // (QD-1867). Version 8 is kind 15's requested Harness grant
                                             // alone, fields 8, 10, 11, 28 and 29 (QD-2084), with scope false.
+                                            // Version 9 is kind 8's for a category's address, in fields 22, 124
+                                            // and 125; a plain address keeps version 1. Version 10 is version 8's
+                                            // for one agent alone, with 126 to 128 beside.
                                             // Approvers that do not know a version refuse it.
   bool scope = 13;                          // a multi-use template (16.6)
   bytes repo_id = 14; string path = 15; bytes content_sha256 = 16; uint64 base_version = 17;  // O-tier evs_write,
@@ -221,7 +224,7 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   reserved 71 to 79;
   SupportFields support = 80;               // 27 (DESIGN-COMPUTE §28.8): the whole message, rendered as untrusted text
   reserved 81 to 89;                        // kind 27's
-  DeviceActionFields device_action = 90;    // 28, 29 and 32 (QD-1675, QD-1923): rendered whole as untrusted text
+  DeviceActionFields device_action = 90;    // 28, 29, 31 to 34 (QD-1675, QD-1923, CO-191): rendered whole as untrusted text
   reserved 91 to 119;
   // A publish's sign-in fields (§13.7; owner decisions 811 to 813), each set only at version 6, which a publish
   // setting either takes, or at a version-7 re-file: unset reads as false and as off.
@@ -231,6 +234,16 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   // predecessor in the same fold, and the approval binds both.
   bytes predecessor_grant_id = 122;         // tls_publish at version 7: the exact 32 B requested grant it replaces
   bytes publish_generation = 123;           // tls_publish at version 7: 16 random B naming the one live publication
+  // A version-9 mail_alias_create's, one of the two set (§15.9): the address is a category's, whose label the use
+  // draws, where version 1 makes the plain address alias names.
+  string category_site = 124;               // a new category's site: its registrable domain, else the name given
+  string follows_label = 125;               // a rotation's: the category's current label, whose place the address takes
+  // A request for one agent of another member, each set only at version 10 of access_request: what version 8 gives, held
+  // to these. api and every reader see them wherever a GrantActivate carries the action.
+  bytes agent_id = 126;                     // the one agent, 16 B
+  uint32 agent_level = 127;                 // AclAgentLevel
+  uint64 spend_limit_nano_usd = 128;        // the most that its paid calls for the requester may cost until the grant
+                                            // ends; above 0 at the prompt level, 0 at the look level
 }
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for.
 message EnclaveFields {
@@ -325,7 +338,7 @@ message SupportFields {
   BundleManifest bundle = 5;                // the support log's bundle's, where the message carries one
   repeated FileFields files = 6;            // at most 3, each shown whole on the card
   bytes client_ref = 7;                     // 16 bytes (§28.6)
-  uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage
+  uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage, 3 a person and URnetwork's own AI
   bytes reader_scope = 9;                   // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
   uint32 rating = 10;                       // kind 7 alone, always: 1 to 5 (DESIGN-MCP §51.24)
   uint32 worked = 11;                       // kind 8 alone, always: 1 yes, 2 no (DESIGN-MCP §51.24)
@@ -407,8 +420,10 @@ message ApprovalRequest {                   // body of an approval entry
   string summary = 7;                       // agent text, shown as untrusted
   uint32 risk = 8;                          // max(policy, classifier); agents may only raise it
   bytes requester_sidecar_id = 9; bool tainted = 10; repeated bytes approvers = 11; int64 not_after_millis = 12;
-  uint32 version = 13;                      // 1, or 2, which adds uses (18) and always sets it; an approver that
-                                            // does not know a version refuses it
+  uint32 version = 13;                      // 1; 2, which adds uses (18) and always sets it; 3, 2's fields for a mail
+                                            // or an address that a person's yes completes (QD-2011); 4, 2's fields
+                                            // and earlier (19), which it always sets; an approver that does not know
+                                            // a version refuses it
   // Daemon-built, as the action's fields are, and rendered by approvers; request_sha256 covers them: the local port a
   // socket_listen, tls_publish, bridge_forward or bridge_expose binds, a listen's weight and a publish's ALPNs
   // (QD-740), and a socket_listen's name in its one form, which every listen's request carries (QD-772). The name
@@ -422,6 +437,23 @@ message ApprovalRequest {                   // body of an approval entry
                                             // for a template a smaller count of 2 or more, never a larger one. A
                                             // version-1 request sets none: it asks for 1, and a version-1 template
                                             // names no count, which its approver gives as before
+  ApprovalEarlierAct earlier = 19;          // version 4's: an act that the same run began, and that may already have
+                                            // been done, daemon-built and rendered as the fields above are
+}
+// An act of the same kind as the request's, which its run began and whose outcome isn't known (DESIGN-COMPUTE.md §7.10,
+// §24.7). It names no text of that act: the run keeps none.
+message ApprovalEarlierAct {
+  bytes sidecar_id = 1;                     // the device that began it, or may have
+  int64 began_millis = 2;                   // when it began, 0 with evidence device_away
+  uint32 evidence = 3;                      // ApprovalEarlierEvidence
+  bool same = 4;                            // it is the request's action to the byte, and not only of its kind
+}
+enum ApprovalEarlierEvidence {
+  APPROVAL_EARLIER_EVIDENCE_UNSPECIFIED = 0;
+  APPROVAL_EARLIER_EVIDENCE_NO_RESULT = 1;  // the act's result isn't in the run's record
+  APPROVAL_EARLIER_EVIDENCE_UNCERTAIN = 2;  // it ended without an answer that says whether it was done
+  APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY = 3;  // the device didn't give the session up, so any act may be missing
+  APPROVAL_EARLIER_EVIDENCE_DONE = 4;       // it was done, and the run that asks learned of it only later
 }
 message ApprovalDecision {                  // inside §6 Signed, purpose approval; holds no run or agent id
   bytes approval_id = 1;
@@ -432,7 +464,7 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
                                                                      // once (D-MCP-11); uses > 1 only with a
                                                                      // scope = true template (16.6)
   bytes approver_member_id = 7;
-  uint32 channel = 8;                       // device, presence, harness, auto or standing
+  uint32 channel = 8;                       // device, presence, harness, auto, standing or unlock
   bytes sshsig = 9;
   bytes evidence_sha256 = 10;               // harness: the matched hook event, which stays in the record;
                                             // device and presence: empty, a presence decision's assertion riding
@@ -440,8 +472,9 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
   bytes requester_sidecar_id = 11;          // the only sidecar that may spend it (16.6)
   AuthPin auth_pin = 12;                    // §7.9's pin the approver evaluated the request under
   uint32 version = 13;                      // 1; 2 adds selected; 3, channel 4 alone, adds auto and auto_verdict;
-                                            // 4, channel 5 alone, adds basis; a reader that does not know a version
-                                            // refuses it whole (DESIGN-COMPUTE.md §23.9, §27.9, §29.10)
+                                            // 4, channel 5 alone, adds basis; 5, channel 6 alone, an approval of
+                                            // one use, adds no field; a reader that does not know a version refuses
+                                            // it whole (DESIGN-COMPUTE.md §23.9, §27.9, §29.10; 16.6)
   repeated uint32 selected = 14;            // version 2's: the indexes of the events a kind-25 decision approves,
                                             // ascending, an empty list approving none (§23.9)
   bool auto = 15;                           // version 3's: the requesting sidecar's classifier decided, not a person
@@ -559,6 +592,10 @@ enum SidecarActionKind {
   SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE = 30;   // a person's confirmed one-click unsubscribe (QD-1753)
   SIDECAR_ACTION_KIND_DELIVERY_REVIEW = 31;    // independent review failed, person decides (§49.8)
   SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // the person approves one plan or a repository policy (§36.12)
+  SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE = 33;    // an agent's use of a repository on an outside git host (CO-191)
+  SIDECAR_ACTION_KIND_GIT_PUSH = 34;          // one push to an outside git host (CO-191)
+  SIDECAR_ACTION_KIND_ASSISTANT_USE = 35;     // an outside assistant's use of the private tools (owner decision 1597)
+  SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE = 36;  // an agent replaces or deletes a file in a folder that the person gave (COMPUTE 16.3)
 }
 // ApprovalRequest.risk: numeric order is the max §5.4 takes, and an agent may only raise it.
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
@@ -569,7 +606,7 @@ enum ApprovalVerdict { APPROVAL_VERDICT_UNSPECIFIED = 0; APPROVAL_VERDICT_APPROV
 enum AutoReason {
   AUTO_REASON_UNSPECIFIED = 0; AUTO_REASON_CLEAN = 1; AUTO_REASON_INJECTION = 2; AUTO_REASON_HIDDEN_TEXT = 3;
   AUTO_REASON_RULE = 4; AUTO_REASON_LIMIT = 5; AUTO_REASON_RUN_FLAGGED = 6; AUTO_REASON_UNAVAILABLE = 7;
-  AUTO_REASON_INPUTS_UNKNOWN = 8; AUTO_REASON_NOT_ACKNOWLEDGED = 9;
+  AUTO_REASON_INPUTS_UNKNOWN = 8; AUTO_REASON_NOT_ACKNOWLEDGED = 9; AUTO_REASON_MARKED = 10;
 }
 // DESIGN-COMPUTE.md §27.7's rules, AutoVerdictBody.rules' and CanonicalAction field 70's, in its table's order, then
 // private_data, attachment, harness_run, floor and untrusted_target after inputs_unknown (QD-2129, QD-2140).
@@ -588,6 +625,7 @@ enum ApprovalChannel {
   APPROVAL_CHANNEL_HARNESS = 3;
   APPROVAL_CHANNEL_AUTO = 4;                // DESIGN-COMPUTE.md §27.9: decision version 3 alone
   APPROVAL_CHANNEL_STANDING = 5;            // DESIGN-COMPUTE.md §29.10: decision version 4 alone
+  APPROVAL_CHANNEL_UNLOCK = 6;              // the requesting computer's own unlock (16.6): decision version 5 alone
 }
 
 // RECORD.md section 5.4: a deposit file's one message, sealed under its object key (§11.12).
@@ -627,6 +665,8 @@ message ContextBody {                       // context
   AttachedRun run = 18;                     // V: one attached task at its start, stage 2 only (QD-1604)
   reserved 19 to 21;
   reserved "run_thread", "asked_sidecar_id", "asked_agent_label", "asked_tainted";
+  bytes helper_of_run_id = 22;              // V: 16 bytes in a helper's run, one that an agent started within its own
+                                            // session: that agent's run. Else empty
 }
 message AttachedRun {
   bytes thread_id = 1;                      // 16 bytes, the asking thread
@@ -666,7 +706,7 @@ message PermissionBody {                    // permission: a harness's own step,
 }
 message ApprovalUseBody {                   // approval_use: §16.6's "an approval entry per use"
   bytes approval_id = 1; uint32 use_index = 2; bytes payload_sha256 = 3; bytes effect_key = 4;
-  uint32 state = 5;                         // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain
+  uint32 state = 5;                         // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain; 4 retired: no use
   bytes effect_ref = 6; int64 reserved_millis = 7; int64 outcome_millis = 8;
 }
 message RouteBody {                         // route (M4)
@@ -703,6 +743,11 @@ message MembershipBody {                    // membership: §16.8's mirror of §
   bytes assertion = 8;                      // evidence 1: the WebAuthnEvidence as stored (§6.9)
   uint32 reason = 9;                        // the revocation's reason, as its statement gives it
   uint32 signed_type = 10;                  // §6.11's SignedType of the statement that raised it, such as SidecarAdmit
+  repeated RecordJudgedHead judged_heads = 11;  // event 2: <= 64 chains of this log with an entry sidecar_id wrote or
+                                            // took in, as far as the device that writes this one judged them itself
+}
+message RecordJudgedHead {                  // every entry of the writer's chain from seq 1 to this one was judged
+  bytes writer_sidecar_id = 1; uint64 seq = 2; bytes leaf = 3;  // the entry's RFC 9162 leaf, as prev_sha256 has it
 }
 message KeyBody {                           // key: §5.4's key_changed
   uint32 event = 1;                         // 1 key_changed
@@ -1106,6 +1151,7 @@ message ThreadWhere {
   bool at_risk = 9;                         // a worktree under a temporary folder
   int64 refs_read_ms = 10;                  // the remote-tracking refs' age where the host was not read; 0 where it was
   bytes fingerprint = 11;                   // SHA-256 of the uncommitted state it names (§36.9's again)
+  repeated bytes approval_ids = 12;         // a parked call's requests, the newest last: its Drop takes them back (§36.13)
 }
 
 message ThreadClose {

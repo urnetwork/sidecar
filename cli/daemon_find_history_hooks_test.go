@@ -3,7 +3,7 @@
 // A person's find beside a sync of their record, which each push of a working device has read again. The sync is held
 // where it has just begun and has marked the record as one not read whole.
 
-package main
+package cli
 
 import (
 	"fmt"
@@ -17,7 +17,7 @@ import (
 // The find waits the sync out, and so looks in what the person said: an answer given beside a sync would leave that out
 // and say that the history was unavailable.
 func TestDaemonFindWaitsOutAVaultSync(t *testing.T) {
-	world, running, _, record, vault, _ := hostedRecordNote(t, false)
+	world, running, _, record, vault, _ := hostedRecordNote(t)
 	if err := record.Reader().Sync(world.ctx, vault); err != nil {
 		t.Fatal(err)
 	}

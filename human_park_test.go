@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 type testHumanWaiting struct {
 	testHumanHost
 	opened  chan int64
+	notHere bool
 	release chan struct{}
 	// the request's own id, readable once opened answered
 	request Id
@@ -30,6 +32,9 @@ func (self *testHumanWaiting) Prompt(ctx context.Context, request *HumanInputReq
 	self.opened <- request.NotAfterMs
 	select {
 	case <-self.release:
+		if self.notHere {
+			return nil, ErrHumanInputNotHere
+		}
 		if self.gone {
 			return nil, ErrHumanInputUnavailable
 		}
@@ -54,6 +59,12 @@ func TestHumanInputParkedNativeChanged(t *testing.T) {
 // A declined request must leave the effect untouched.
 func TestHumanInputParkedNativeDeclined(t *testing.T) {
 	testHumanInputParkedNative(t, "decline")
+}
+
+// Where the person can't answer, the call is refused and not declined, and
+// its events say what it was refused for.
+func TestHumanInputParkedNativeNotHere(t *testing.T) {
+	testHumanInputParkedNative(t, "not_here")
 }
 
 // The earlier schedule cap ends the request.
@@ -83,7 +94,7 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 	const sample = "synthetic-private-park-test"
 	host := &testHumanWaiting{
 		testHumanHost: testHumanHost{text: sample, declined: action == "decline"},
-		opened:        make(chan int64, 1), release: make(chan struct{}), gone: action == "gone",
+		opened:        make(chan int64, 1), release: make(chan struct{}), notHere: action == "not_here", gone: action == "gone",
 	}
 	var input *HumanInput
 	var checks, effects, other atomic.Int32
@@ -138,7 +149,8 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 	harnessPromptIdle(t, agent, "perform two synthetic calls")
 	events := log.until(t, HarnessEventCallParked)
 	record := events[len(events)-1].ParkedCall()
-	if record == nil || record.Row != "K-100" || record.ApprovalId != (Id{}) || record.WaitingOn != harnessHumanWaitingOn || !record.Expires.Equal(deadline) {
+	if record == nil || record.Row != "K-100" || record.ApprovalId != (Id{}) || record.WaitingOn != harnessHumanWaitingOn ||
+		record.Need != HarnessNeedPrivateInput || record.NeedOf != "" || !record.Expires.Equal(deadline) {
 		t.Fatal("private wait lost its own row, text or deadline")
 	}
 	waiting := append(events, log.until(t, HarnessEventAgentSettled)...)
@@ -157,10 +169,12 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 	if effects.Load() != 0 || other.Load() != 1 || !strings.Contains(receipt, harnessHumanWaitingOn) || strings.Contains(receipt, "stand-in") {
 		t.Fatal("parking blocked other work or exposed the private request")
 	}
-	wanted := HarnessParkedRan
+	wanted, need := HarnessParkedRan, HarnessNeedPrivateInput
 	switch action {
 	case "change":
 		wanted = HarnessParkedRefused
+	case "not_here":
+		wanted, need = HarnessParkedRefused, HarnessNeedPrivateInputNotHere
 	case "decline":
 		wanted = HarnessParkedDenied
 	case "expire", "gone", "end":
@@ -179,7 +193,7 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 	}
 	events = log.until(t, HarnessEventCallResumed)
 	resolved := events[len(events)-1].ParkedCall()
-	if resolved == nil || resolved.Id != record.Id || resolved.Outcome != wanted {
+	if resolved == nil || resolved.Id != record.Id || resolved.Outcome != wanted || resolved.Need != need {
 		t.Fatalf("unexpected outcome for %s", action)
 	}
 	log.until(t, HarnessEventAgentSettled)
@@ -215,7 +229,7 @@ func testHumanInputEnd(t *testing.T, world *harnessTestWorld, agent HarnessAgent
 		state, filled, why = HarnessHumanInputDeclined, "", harnessHumanWhyDeclined
 	case "expire":
 		state, filled, why = HarnessHumanInputDeclined, "", harnessHumanWhyExpired
-	case "gone", "end":
+	case "gone", "end", "not_here":
 		state, filled, why = HarnessHumanInputDeclined, "", harnessHumanWhyEnded
 	}
 	shown := testHumanInputEvents(events)
@@ -290,4 +304,57 @@ type testHumanLateHost struct {
 func (self *testHumanLateHost) Prompt(context.Context, *HumanInputRequest) (*HumanInputAnswer, error) {
 	self.ask()
 	return nil, ErrHumanInputDeclined
+}
+
+// A device without a private dialog refuses the call at once, and its result
+// says so by an id beside the words.
+func TestHumanInputRefusedNotHere(t *testing.T) {
+	tools := map[string]*HarnessToolSpec{
+		"write": harnessLoopTool("write", "", HarnessToolTierWrite, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+			call, _ := HarnessCallFromContext(ctx)
+			request := HumanInputRequest{RunId: call.Run().Id(), AgentId: call.AgentId(), Tool: "fixture", Call: "stand-in"}
+			_, err := (*HumanInput)(nil).resolve(ctx, request, []HumanInputField{{Kind: "text", Label: "synthetic field"}})
+			return nil, fmt.Errorf("fixture: %w", err)
+		}),
+	}
+	world := newHarnessTestWorld(t, nil, tools, nil)
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"secret", "write", `{"path":"a"}`}), harnessTextCall("done"))
+	harnessPromptIdle(t, agent, "perform one synthetic call")
+	events := log.until(t, HarnessEventToolExecutionEnd)
+	result := struct {
+		Details struct {
+			Need HarnessCallNeed `json:"need"`
+		} `json:"details"`
+	}{}
+	isError := false
+	ended := events[len(events)-1]
+	if !ended.Decode("result", &result) || !ended.Decode("isError", &isError) || !isError || result.Details.Need != HarnessNeedPrivateInputNotHere {
+		t.Fatalf("the refused call ended as %s", ended.Field("result"))
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if details := harnessNeedDetailsOf(ErrHumanInputUnavailable); details != nil {
+		t.Fatalf("a failure of another kind names %s", details)
+	}
+}
+
+// Every kind of parked call has an id of its own, whatever its words say.
+func TestHarnessCallNeed(t *testing.T) {
+	for _, test := range []struct {
+		parked harnessParkedError
+		need   HarnessCallNeed
+		needOf string
+	}{
+		{parked: harnessParkedError{HumanId: NewId()}, need: HarnessNeedPrivateInput, needOf: ""},
+		{parked: harnessParkedError{ApprovalId: NewId()}, need: HarnessNeedApproval, needOf: ""},
+		{parked: harnessParkedError{File: &fileHoldWait{path: "notes.md", reason: "words"}}, need: HarnessNeedFile, needOf: "notes.md"},
+		{parked: harnessParkedError{Dialog: &HarnessUiRequest{Method: HarnessUiDisclosure, DisclosureId: "inference:none"}}, need: HarnessNeedDisclosure, needOf: "inference:none"},
+		{parked: harnessParkedError{Dialog: &HarnessUiRequest{Method: HarnessUiConnect}}, need: HarnessNeedConnection, needOf: ""},
+		{parked: harnessParkedError{Dialog: &HarnessUiRequest{Method: HarnessUiConfirm}}, need: HarnessNeedConfirmation, needOf: ""},
+	} {
+		if need, needOf := test.parked.need(); need != test.need || needOf != test.needOf {
+			t.Errorf("%s has the need %q of %q", test.parked.Error(), need, needOf)
+		}
+	}
 }
