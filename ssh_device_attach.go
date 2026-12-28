@@ -305,6 +305,9 @@ type sshDeviceLink struct {
 	signText func(exchange []byte) (*bridge.Signed, error)
 	textLock sync.Mutex
 	textSeq  uint64
+	// ends the wait for the link's next check (recheck)
+	recheckLock sync.Mutex
+	stopRecheck func() bool
 }
 
 // Keep the carried origin private from the consumer.
@@ -382,17 +385,33 @@ func (self *sshDeviceLink) sent(n int) {
 // Closes the link at the first interval that allowed no longer holds at. Each command and event is checked as it passes,
 // but a link nobody uses passes none, and it would stay open after a rule was removed or a device suspended.
 func (self *sshDeviceLink) recheck(clock Clock, interval time.Duration, allowed func() bool) {
-	var check func()
-	check = func() {
-		switch {
-		case self.closed.Load():
-		case !allowed():
-			self.Close()
-		default:
-			clock.AfterFunc(interval, check)
+	var next func()
+	next = func() {
+		self.recheckLock.Lock()
+		defer self.recheckLock.Unlock()
+		if self.closed.Load() {
+			return
 		}
+		self.stopRecheck = clock.AfterFunc(interval, func() {
+			switch {
+			case self.closed.Load():
+			case !allowed():
+				self.Close()
+			default:
+				next()
+			}
+		})
 	}
-	clock.AfterFunc(interval, check)
+	next()
+}
+
+// Ends the wait for the next check, which would else hold a closed link until its interval is over.
+func (self *sshDeviceLink) endRecheck() {
+	self.recheckLock.Lock()
+	defer self.recheckLock.Unlock()
+	if self.stopRecheck != nil {
+		self.stopRecheck()
+	}
 }
 
 // End both directions exactly once.
@@ -401,6 +420,7 @@ func (self *sshDeviceLink) Close() error {
 		self.closed.Store(true)
 		self.stop()
 		self.conn.Close()
+		self.endRecheck()
 	})
 	return nil
 }
