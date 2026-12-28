@@ -19,6 +19,10 @@ func TestDaemonStorageStateCarriesEveryField(t *testing.T) {
 			// told by an empty mode, below
 			continue
 		}
+		if !fields.Type().Field(i).IsExported() {
+			// the core's own word between its parts, which no app reads from a state either
+			continue
+		}
 		filled += 1
 		switch field := fields.Field(i).Addr().Interface().(type) {
 		case *string:
