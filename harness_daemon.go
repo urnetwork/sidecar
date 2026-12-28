@@ -622,7 +622,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, err
 					}
 				case params.Name != "":
-					agent = harness.agentNamed(params.Name)
+					if agent, err = harness.namedOpenAgent(ctx, params.Name); err != nil {
+						return nil, err
+					}
 				}
 				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" ||
 					0 < len(params.GitRepositories) || 0 < len(params.Tools) || params.Instructions != "" {
