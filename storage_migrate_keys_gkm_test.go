@@ -144,6 +144,15 @@ func (self *storageMigrateKeysCarry) destinationView() *migrateKeysAuthView {
 	return view
 }
 
+// The newest state a device verified of the source's log, which the signer of a carried ladder is held to; nil for another
+// log's Genesis.
+func (self *storageMigrateKeysCarry) sourceAuth(genesisSha256 []byte) sidecar.GkmAuthView {
+	if !bytes.Equal(genesisSha256, self.genesis[:]) {
+		return nil
+	}
+	return &migrateKeysAuthView{GkmAuthView: self.source.state(), genesis: self.genesis}
+}
+
 // The destination's forms of the repo, oldest first, each held to the one before it.
 func (self *storageMigrateKeysCarry) destinationForms(t *testing.T) []*protocol.GroupForm {
 	t.Helper()
@@ -230,6 +239,7 @@ func TestStorageMigrateKeysFollowASourceThatTurnsItsKey(t *testing.T) {
 	member, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
 		SidecarId: carry.reformer.id, Api: carry.destStore.api(carry.reformer.label, carry.reformer.id), Sign: carry.reformer.signer.Sign,
 		Secrets: carry.reformer.secrets, Clock: source.clock, Alarm: func(alarm *sidecar.GkmAlarm) { alarms = append(alarms, alarm) },
+		SourceAuth: carry.sourceAuth,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -280,7 +290,7 @@ func TestTheFirstWriteAfterAMergeFollowsTheFormPastAFailedAsk(t *testing.T) {
 	}
 	member, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
 		SidecarId: carry.reformer.id, Api: carry.destStore.api(carry.reformer.label, carry.reformer.id), Sign: carry.reformer.signer.Sign,
-		Secrets: carry.reformer.secrets, Clock: source.clock,
+		Secrets: carry.reformer.secrets, Clock: source.clock, SourceAuth: carry.sourceAuth,
 	})
 	if err != nil {
 		t.Fatal(err)

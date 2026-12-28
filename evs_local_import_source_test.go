@@ -102,7 +102,7 @@ func TestEvsLocalImportSendsNothingAfterALookCutShort(t *testing.T) {
 func TestEvsLocalImportRefusesATagOfNoCommit(t *testing.T) {
 	publisher, _ := newEvsTestImporter(t)
 	dir := publisher.sourceRepository(publisher.foreignLine(1, "lib.c", nil))
-	evsTestGit(t, dir, "tag", "-m", "a tree", "tree", "main^{tree}")
+	evsTestGit(t, dir, "-c", "user.name=someone", "-c", "user.email=someone@example.com", "tag", "-m", "a tree", "tree", "main^{tree}")
 	if _, err := publisher.writer.repo.Import(context.Background(), &EvsImportArgs{Dir: dir, Ref: "refs/tags/tree"}); !errors.Is(err, ErrEvsImportRefused) {
 		t.Errorf("a tag of a tree: %v", err)
 	}

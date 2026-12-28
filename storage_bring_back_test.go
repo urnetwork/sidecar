@@ -160,6 +160,8 @@ func (self *storageBackTestPhone) ownExport() *storageRestoreTestLoss {
 	}
 	own := &storageRestoreTestLoss{net: self.own}
 	own.export = own.exportOf(self.t, service, self.t.TempDir())
+	// the store learned its log with the run, and its follower stands on that log again
+	self.ownIsland(self.own)
 	return own
 }
 

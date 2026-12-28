@@ -361,6 +361,9 @@ func TestEvsQueueKeepsADepositTheStoreRefuses(t *testing.T) {
 				}
 			}
 			writer.test.clock.advance(5 * writer.test.client.settings.QueueOutcomeKeep)
+			// the repo's drop key lives longer than the wait: a writer renewed it meanwhile
+			drop := writer.test.client.args.Gkm.(*mailSendCheckpointGkm).drop
+			drop.NotAfter = writer.test.clock.Now().Add(time.Hour)
 			writer.restart(t)
 			client := writer.test.client
 			row := writer.kept(t, 1)[0]
@@ -496,6 +499,8 @@ func TestEvsQueueAsksTheHolderWhereARefusalWouldLoseAChange(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	writer.world.autoRefs = true
 	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+	// a mailbox is read by whom the settings let in alone, at each read's own time
+	writer.world.config.writers = append(writer.world.config.writers, writer.test.client.args.Identity().SidecarId)
 	path := MailFlagPath(MailYearMonthOf(uint64(writer.test.client.clock.Now().UnixMilli())), 0)
 	writer.commit(t, path, []byte("marks"))
 	writer.holder.goAway()
@@ -752,7 +757,6 @@ func TestEvsQueueSendsAgainAtTheStoreItReachesNow(t *testing.T) {
 // This device's disk, whose reads of what the queue keeps fail while failing is set.
 type evsQueueTestDisk struct {
 	SidecarStoreBackend
-	SidecarStoreLogBackend
 
 	failing atomic.Bool
 }
@@ -769,11 +773,7 @@ func (self *evsQueueTestDisk) Open(name string) (io.ReadCloser, error) {
 func (self *evsQueueTestWriter) disk(t *testing.T) *evsQueueTestDisk {
 	t.Helper()
 	instance := self.test.client.args.Store.(*sealedStore).instance
-	backend, ok := instance.backend.(SidecarStoreLogBackend)
-	if !ok {
-		t.Fatalf("the test's backend is a %T", instance.backend)
-	}
-	disk := &evsQueueTestDisk{SidecarStoreBackend: instance.backend, SidecarStoreLogBackend: backend}
+	disk := &evsQueueTestDisk{SidecarStoreBackend: instance.backend}
 	instance.backend = disk
 	return disk
 }

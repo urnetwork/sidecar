@@ -27,6 +27,8 @@ func newStorageBackFilesTest(t *testing.T) *storageBackFilesTest {
 		repo: test.source.repo, refs: []*storageBackRef{{name: EvsMainRefName, mode: protocol.EvsRefMode_EVS_REF_FILE}},
 	}
 	test.against = &storageBackAgainst{present: test.destination.repo}
+	// each file is held against the erasures of the repo that is here
+	test.destination.world.nothingErased = true
 	return test
 }
 

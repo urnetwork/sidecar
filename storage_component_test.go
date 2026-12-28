@@ -1099,7 +1099,7 @@ func TestStorageComponentCountsAnAppsIsland(t *testing.T) {
 	})
 }
 
-// The jobs stop with the app role's generation when the app leaves the foreground and go on with the next one.
+// The jobs stop as the host reports the app away, and go on with the app back, before its next generation too.
 func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
 	local, _, _, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true, PauseGrace: time.Second})
 	tasks := NewStorageTasks(t.Context(), clock, DefaultStorageTasksSettings())
@@ -1120,13 +1120,20 @@ func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
 	}
 	awaitInUse(true, "with the app open")
 
-	local.SetForeground(false)
+	// this Sidecar lists no storage component, so each report reaches it by hand, as sidecarStorageAppOpen does
+	report := func(on bool) {
+		local.SetForeground(on)
+		component.followApp()
+	}
+	report(false)
+	awaitInUse(false, "with the app in the background")
 	clock.Advance(2 * time.Second)
 	endGeneration()
 	awaitInUse(false, "with the app in the background past its grace")
 
-	local.SetForeground(true)
+	report(true)
 	awaitTestState(t, "the end of the pause, with the app back", func() bool { return !local.ForegroundPaused() })
+	awaitInUse(true, "with the app back, before its generation")
 	nextCtx, endNext := context.WithCancel(t.Context())
 	defer endNext()
 	if err := component.Attach(&SidecarEnv{Ctx: nextCtx, SidecarApi: local.sidecarApi}); err != nil {

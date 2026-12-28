@@ -79,6 +79,8 @@ func TestWakeEndsAreWrittenTogether(t *testing.T) {
 		if len(vault.writes) != 1 {
 			t.Fatalf("%d writes at once", len(vault.writes))
 		}
+		// ends of one time have no order of their own
+		time.Sleep(time.Second)
 		for range 5 {
 			writer.programFinished(&ProgramFinishNotice{ProgramId: NewId(), RunId: NewId(), Reason: ProgramFinishReasonFailed})
 		}

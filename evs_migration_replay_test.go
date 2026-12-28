@@ -22,10 +22,11 @@ import (
 func TestStorageMigrationColdReplayResumes(t *testing.T) {
 	world := newEvsTestWorld(t)
 	for version := 1; version <= 5; version++ {
-		world.push(&evsTestChange{path: "a.txt", content: []byte(fmt.Sprint(version))})
+		// the third version's content lies in a segment
+		world.push(&evsTestChange{path: "a.txt", content: []byte(fmt.Sprint(version)), segment: version == 3, introduced: version == 3})
 	}
 	store := newEvsTestStore(t)
-	missingRecord := false
+	missingSegment := false
 	omitCopiedRef := false
 	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if omitCopiedRef && request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/refs") {
@@ -34,11 +35,11 @@ func TestStorageMigrationColdReplayResumes(t *testing.T) {
 			writer.Write(empty)
 			return
 		}
-		if missingRecord && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read") {
+		if missingSegment && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read") {
 			body, _ := io.ReadAll(request.Body)
 			request.Body = io.NopCloser(bytes.NewReader(body))
 			read := &protocol.EvsReadRequest{}
-			if proto.Unmarshal(body, read) == nil && len(read.GetPushes()) != 0 && read.GetPushes()[0].GetVersion() == 3 {
+			if proto.Unmarshal(body, read) == nil && len(read.GetRanges()) != 0 {
 				world.stateLock.Lock()
 				head := world.headSummaryWithLock()
 				world.stateLock.Unlock()
@@ -75,16 +76,16 @@ func TestStorageMigrationColdReplayResumes(t *testing.T) {
 	}
 
 	world.omitVersion = 0
-	missingRecord = true
+	missingSegment = true
 	if _, err := mirror.syncMigration(t.Context()); !errors.Is(err, ErrEvsReseedMirrorPartial) {
-		t.Fatalf("accepted a missing record: %v", err)
+		t.Fatalf("accepted a missing segment: %v", err)
 	}
 	if held, ok, err := mirror.store.Ref(world.refId); err != nil || !ok || held.Version != 2 {
 		t.Fatalf("completed prefix: %+v, %v", held, err)
 	}
 	logPagesAfterVerification := world.logPageCount
 
-	missingRecord = false
+	missingSegment = false
 	omitCopiedRef = true
 	mirror = open()
 	if _, err := mirror.syncMigration(t.Context()); !errors.Is(err, ErrEvsMirrorHeadLower) {

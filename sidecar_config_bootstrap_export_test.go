@@ -15,12 +15,12 @@ import (
 // BootstrapNetwork over args on the draft secrets holds, or on a new one, a Team's for team. A kept draft first takes back
 // the push that the log names, or drops one that is too old, as the log args.Projection reads has it.
 func BootstrapOnFirstConfigDraftForTest(ctx context.Context, args *ConfigBootstrapArgs, secrets SidecarSecrets, team bool) (*ConfigBootstrapResult, error) {
-	draft := &sidecarFirstConfigDraft{RepoId: args.ConfigRepoId, OwnerMemberId: args.OwnerMemberId, SidecarId: args.SidecarId,
+	draft := &sidecarFirstConfigDraft{name: sidecarFirstConfigDraftName, RepoId: args.ConfigRepoId, OwnerMemberId: args.OwnerMemberId, SidecarId: args.SidecarId,
 		TimeMillis: args.Clock.Now().UnixMilli(), Team: team}
 	record, err := secrets.Get(sidecarFirstConfigDraftName)
 	switch {
 	case err == nil:
-		draft = &sidecarFirstConfigDraft{}
+		draft = &sidecarFirstConfigDraft{name: sidecarFirstConfigDraftName}
 		if err := json.Unmarshal(record, draft); err != nil {
 			return nil, err
 		}

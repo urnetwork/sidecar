@@ -780,8 +780,9 @@ func TestStorageExportFailsClosed(t *testing.T) {
 		t.Fatalf("a snapshot of a store with no log: %v", err)
 	}
 	folder, _ := sidecar.NewStorageDirFolder(t.TempDir())
-	if _, err := (&sidecar.Sidecar{}).StorageExport(context.Background(), folder, nil); !errors.Is(err, sidecar.ErrStorageExportIncomplete) {
-		t.Fatalf("an export with no held store: %v", err)
+	// one that is enrolled and holds none asks its holder (TestRemoteExportIsAnOwnersAct)
+	if _, err := (&sidecar.Sidecar{}).StorageExport(context.Background(), folder, nil); !errors.Is(err, sidecar.ErrSidecarNoIdentity) {
+		t.Fatalf("an export by a device that is in no network: %v", err)
 	}
 }
 

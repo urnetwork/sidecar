@@ -126,8 +126,9 @@ func TestTheStoresNextHolderListensAsItsLogArrives(t *testing.T) {
 	}
 }
 
-// The device the log names proposes the store's whole move to itself, once; the holder, a device not named and one with
-// no store open to it propose nothing, and a log that names the old holder again takes the proposal back.
+// The device the log names begins the store's whole move to itself, once, on the Owner's word in the log alone; the
+// holder, a device not named and one with no store open to it propose nothing, and a log that names the old holder again
+// takes the move back.
 func TestStoreMoveIsProposedByTheDeviceTheLogNames(t *testing.T) {
 	across := newStorageAcrossTestNet(t)
 	held := across.store(across.holder)
@@ -167,7 +168,7 @@ func TestStoreMoveIsProposedByTheDeviceTheLogNames(t *testing.T) {
 		return migration
 	}
 	first := propose()
-	if first == nil || !first.Whole || first.State != SidecarMigrationPending || first.Reason != SidecarMigrationStoreMoved {
+	if first == nil || !first.Whole || first.State != SidecarMigrationRunning || first.Reason != SidecarMigrationStoreMoved {
 		t.Fatalf("the move recorded: %+v", first)
 	}
 	if again := propose(); again == nil || again.MigrationId != first.MigrationId {
@@ -495,8 +496,8 @@ func TestTheHoldersStoreServesUntilItsLogIsReleased(t *testing.T) {
 	}
 }
 
-// A device that uses another's store offers the move at the pass that reads the log naming it, with no limits answer
-// between, and takes the offer back at the pass that reads the old holder named again.
+// A device that uses another's store begins the move at the pass that reads the log naming it, with no limits answer
+// between, and takes it back at the pass that reads the old holder named again.
 func TestANamedDeviceOffersTheStoresMoveAsItReadsTheLog(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
 	log := world.net
@@ -536,8 +537,8 @@ func TestANamedDeviceOffersTheStoresMoveAsItReadsTheLog(t *testing.T) {
 	designate(next, world.holder)
 	device.pass()
 	moves := offered()
-	if len(moves) != 1 || moves[0].State != SidecarMigrationPending || storageMigrateHolder(moves[0].Destinations[0]) != next.sidecarId {
-		t.Fatalf("the device the log names offers %+v", moves)
+	if len(moves) != 1 || moves[0].State == SidecarMigrationPending || moves[0].State == SidecarMigrationDone || storageMigrateHolder(moves[0].Destinations[0]) != next.sidecarId {
+		t.Fatalf("the device the log names has begun %d moves: %+v", len(moves), moves)
 	}
 	if status := device.sidecar.StorageStatus(); status.HolderThis || status.HolderId == nil || *status.HolderId != world.holder.sidecarId {
 		t.Fatalf("a store named to this device and not moved yet reads as held by %v, this device %t", status.HolderId, status.HolderThis)
@@ -545,7 +546,7 @@ func TestANamedDeviceOffersTheStoresMoveAsItReadsTheLog(t *testing.T) {
 	designate(world.holder, next)
 	device.pass()
 	if moves := offered(); len(moves) != 0 {
-		t.Fatalf("the offer stands with the old holder named again: %+v", moves[0])
+		t.Fatalf("the move stands with the old holder named again: %+v", moves[0])
 	}
 }
 

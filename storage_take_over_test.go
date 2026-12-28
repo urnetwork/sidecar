@@ -60,6 +60,8 @@ func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.Memb
 	if status := take.device.pass(); status.Joined == nil || status.Joined.HolderId != world.holder.sidecarId {
 		t.Fatalf("the copy's device does not use the network's storage: %+v", status)
 	}
+	// the clients of the storage that it joined follow its log, as the ones before did
+	take.device.ownIsland(log)
 	sidecar := take.device.sidecar
 	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{newTestStorageComponent(t, sidecar, false)}}
 
@@ -558,6 +560,8 @@ func TestAYesIsHeldUntilTheCopysDeviceTookIt(t *testing.T) {
 	if status := device.pass(); status.Joined == nil {
 		t.Fatalf("the person's device does not use the network's storage: %+v", status)
 	}
+	// its clients follow the log of the storage that it joined
+	device.ownIsland(log)
 	sidecar := device.sidecar
 	copies, content := sidecar.storageCopies(), sha256.Sum256([]byte("what the copy holds"))
 	take := &storageTakeTestCopy{t: t, world: world, keeper: keeper, device: device}
