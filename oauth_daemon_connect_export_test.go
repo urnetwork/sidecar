@@ -29,13 +29,18 @@ func (self *ConnectDeviceForTest) Daemon(t *testing.T) *ConnectDaemonForTest {
 	return startTestConnectDaemon(t, core, DaemonConnectionMethods())
 }
 
-// The device behind a daemon that serves DaemonPlanMethods, its plans' sign-ins and ends being end's (TestSignin).
+// The device behind a daemon that serves DaemonPlanMethods, its plans' sign-ins and ends being end's (TestSignin). Its
+// person has a models key that names no exit: a sign-in reads there how it leaves (DESIGN-COMPUTE §30.8).
 func (self *PlanDeviceForTest) Daemon(t *testing.T, end *PlanEnd) *ConnectDaemonForTest {
 	t.Helper()
 	core := withTestRuns(t, testComputeSidecar(), NewId())
+	person := newTestMemberConfigWorld(t)
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(planComponentName, func(*Sidecar) (*sidecarPlans, error) {
 			return &sidecarPlans{store: self.Plans, end: end}, nil
+		}, nil),
+		newSidecarComputeRegistration(sidecarModelsComponentName, func(core *Sidecar) (*sidecarModels, error) {
+			return &sidecarModels{sidecar: core, settings: person.settings, infer: person.infer, store: person.store}, nil
 		}, nil),
 	}))
 	return startTestConnectDaemon(t, core, DaemonPlanMethods())
