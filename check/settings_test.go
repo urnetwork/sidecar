@@ -291,9 +291,9 @@ func defaultCheckSettings() *checkSettings {
 				sidecarBasePath + ".(*cloudAwsAdapter).",
 			}},
 			{name: "sidecar-whole.wasm", target: "build_sidecar_whole_wasm", measuredByteCount: 156366077, replacesMain: true, ownFunctions: []string{
-				"github.com/urnetwork/sidecar/storageengines.",
-				"github.com/urnetwork/sidecar/evsservice.",
-				"github.com/urnetwork/sidecar/gkmservice.",
+				sidecarBasePath + "/storageengines.",
+				sidecarBasePath + "/evsservice.",
+				sidecarBasePath + "/gkmservice.",
 			}},
 		},
 		sidecarPageLinkerFlags:        "-s -w",
