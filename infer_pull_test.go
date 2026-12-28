@@ -375,3 +375,39 @@ func TestLocalInferenceMakesNoServerRequest(t *testing.T) {
 		t.Errorf("the host loaded %+v, not the whole file", loads)
 	}
 }
+
+// The engine's release is another company's server, so it is reached by its own transport, and the api by the api's.
+func TestPullReachesTheEnginesReleaseByItsOwnTransport(t *testing.T) {
+	world := newTestInferDownloadWorld(t, 4096, 4096)
+	hosts := func(transport http.RoundTripper, seen *[]string, stateLock *sync.Mutex) http.RoundTripper {
+		return evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			func() {
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				if host := request.URL.Hostname(); !slices.Contains(*seen, host) {
+					*seen = append(*seen, host)
+				}
+			}()
+			return transport.RoundTrip(request)
+		})
+	}
+	stateLock, apiHosts, engineHosts := sync.Mutex{}, []string{}, []string{}
+	release := newTestInferRelease(t, world)
+	pull, err := NewInferPull(&InferPullArgs{
+		ApiUrl: "https://api.example", Transport: hosts(world.transport, &apiHosts, &stateLock), EngineTransport: hosts(world.transport, &engineHosts, &stateLock),
+		ModelDirectory: filepath.Join(t.TempDir(), "models"), EngineDirectory: filepath.Join(t.TempDir(), "engine"), Manifest: testInferPullManifest(world, release.file),
+		Device: func(ctx context.Context) (*InferDeviceCapabilities, error) {
+			return testInferDevice("darwin/arm64", InferDeviceClassDesktop, 32, true), nil
+		},
+		Settings: world.settings, Log: NewNoopLogger(), FreeByteCount: func(directory string) (int64, error) { return 1024 * 1024 * 1024 * 1024, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pull.Pull(t.Context(), "local-test-model", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(apiHosts, []string{"api.example"}) || !slices.Equal(engineHosts, []string{"release.example"}) {
+		t.Fatalf("the api's transport reached %v, the engine's %v", apiHosts, engineHosts)
+	}
+}
