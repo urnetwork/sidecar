@@ -288,9 +288,9 @@ func TestEveryNumberMustBePositive(t *testing.T) {
 		"settings.Search.CacheByteCount",
 		"settings.Search.AllCacheByteCount",
 		"settings.Search.UnusedAllAge",
+		"settings.Search.RemoteOpenedSearchCount",
 		"settings.Evs.ReadShareByteCount",
 		"settings.Evs.ReadShareValueByteCount",
-		"settings.Search.RemoteOpenedSearchCount",
 		"settings.Evs.CacheByteCount",
 		"settings.Evs.NamesCacheByteCount",
 		"settings.EvsLfsPrunes.IndexerStart",
@@ -301,6 +301,8 @@ func TestEveryNumberMustBePositive(t *testing.T) {
 	}
 	// the compute components' own, on the legs that build them (enclave_settings_zero_test.go)
 	want = append(want, testComputeZeroSettingNames...)
+	// the cloud wizard's own, on the legs that run it (cloud_settings_zero_test.go)
+	want = append(want, testCloudZeroSettingNames...)
 	if !reflect.DeepEqual(zeroFieldNames, want) {
 		t.Errorf("zero means something in %q, want %q", zeroFieldNames, want)
 	}
