@@ -16904,9 +16904,10 @@ gateway with scripted models.
    each release", and its turns go through the Messages front.
 3. Under the release without the two runs, `--harness grok` and `--harness copilot` each show "Not yet", offering
    Codex, and nothing is made; `--harness gemini` says it waits for a Gemini front.
-4. Under the release with them, `--harness grok` imports: `ur install grok --gateway` writes a model entry for each
-   tier into `~/.grok/config.toml`; with `--harness copilot`, it writes `providers.json`; each harness's turns reach
-   only the container's loopback gateway.
+4. Later (Q-IMP-28: Claude Code and Codex run imports at launch, and the others follow). Under the release with the two
+   runs, `--harness grok` imports: `ur install grok --gateway` writes a model entry for each tier into
+   `~/.grok/config.toml`; with `--harness copilot`, it writes `providers.json`; each harness's turns reach only the
+   container's loopback gateway.
 5. Dana's ChatGPT plan isn't among the import's models, and no token of her plan enters the enclave.
 
 **Holds**
@@ -16915,7 +16916,7 @@ gateway with scripted models.
   any gateway grant's.
 - The enclave image's Claude Code is 2.1.84 or later.
 
-**Also:** The conformance run, among the release's tests, runs each joining harness with the gateway's grant alone, no
+**Also:** Later, with step 4: the conformance run, among the release's tests, runs each joining harness with the gateway's grant alone, no
 vendor login, every model call to the loopback gateway and its own auto-update off; a stand-in that calls its vendor's
 address fails it, and `agy` joins only if its enterprise gateway setting passes the same run.
 
@@ -24294,7 +24295,7 @@ count of passes stands here.
 | PICK | 18 | 10 | 8 | 0 | 19 | 19 | 2 | 0 | 1 |
 | TMPL | 19 | 7 | 12 | 0 | 19 | 18 | 31 | 1 | 0 |
 | HSTR | 19 | 10 | 9 | 0 | 20 | 20 | 8 | 0 | 0 |
-| IMP | 23 | 12 | 11 | 0 | 23 | 22 | 14 | 1 | 0 |
+| IMP | 23 | 12 | 11 | 0 | 23 | 23 | 13 | 0 | 0 |
 | OVR | 10 | 7 | 3 | 0 | 10 | 9 | 7 | 1 | 0 |
 | UPD | 13 | 8 | 5 | 0 | 13 | 13 | 0 | 1 | 0 |
 | BW | 16 | 8 | 7 | 1 | 32 | 32 | 8 | 2 | 1 |
@@ -24309,7 +24310,7 @@ count of passes stands here.
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **613** | **289** | **303** | **21** | **703** | **693** | **611** | **40** | **51** |
+| **All** | **613** | **289** | **303** | **21** | **703** | **694** | **610** | **39** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -24936,7 +24937,7 @@ No row of build 869 had run when this was written.
 | [IMP-3](#imp-3) | P1 | default | — | — |
 | [IMP-4](#imp-4) | P0 | default | — | — |
 | [IMP-5](#imp-5) | P1 | default | `StartsAgain` (default) | — |
-| [IMP-6](#imp-6) | P0 | none | `Gateway` (default) | every variant: no release has a gateway installer for Grok Build, GitHub Copilot CLI or Antigravity |
+| [IMP-6](#imp-6) | P0 | default | — | — |
 | [IMP-7](#imp-7) | P0 | default | `Driven` (default) | — |
 | [IMP-8](#imp-8) | P0 | default | — | — |
 | [IMP-9](#imp-9) | P0 | default | `Undecided` (default) | — |
