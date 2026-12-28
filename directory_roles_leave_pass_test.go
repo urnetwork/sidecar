@@ -54,7 +54,11 @@ func newTestDirectoryLeaveWorld(t *testing.T) *testDirectoryLeaveWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := strings.Replace(self.policy(), `"grants": [`, `"roles": `+string(roles)+`, "grants": [`, 1)
+	before := self.policy()
+	policy := strings.Replace(before, `"grants": [`, `"roles": `+string(roles)+`, "grants": [`, 1)
+	if policy == before {
+		t.Fatalf("the policy has no grants to stand after: %s", before)
+	}
 	network.SaveAclPolicy([]byte(policy), sidecartest.AclSaveMembers{"dana@team.example": self.dana, "sam@team.example": self.sam})
 	for _, follow := range []*bridge.RoleFollow{
 		{BuiltIn: bridge.MemberRole_MEMBER_ROLE_AUDITOR, GroupSha256: sidecar.ConfigFollowGroupSha256(auditorsName)},

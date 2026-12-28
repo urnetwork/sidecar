@@ -263,6 +263,17 @@ func (self *Sidecar) leaveDirectoryRolesBy(ctx context.Context, groups *Director
 	if scimSigner && !self.mayGiveRights(read.state) || len(edits) == 0 {
 		return pass, failed
 	}
+	if 0 < pass.Left {
+		// the log moved by what was just signed, and a save planned on the state before that is refused. SidecarAuthorityCatchUp,
+		// which the page Worker's leg does not name
+		if catchUp, ok := self.authority().(interface {
+			CatchUp(ctx context.Context) error
+		}); ok {
+			if err := catchUp.CatchUp(ctx); err != nil {
+				return pass, errors.Join(failed, err)
+			}
+		}
+	}
 	pass.Removed, err = self.removeFromPolicyGroups(ctx, edits)
 	return pass, errors.Join(failed, err)
 }
