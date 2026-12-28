@@ -102,6 +102,51 @@ func TestALaterDeviceNamingAnInviteIsItsMembersToLetIn(t *testing.T) {
 	}
 }
 
+// A device that nothing names as another person's is still not let in as this person's own unless api lists it as one that
+// they set up: a colleague's second device while each member lets in their own, which api names to nobody else. No list is
+// a refusal too, and a device that the log has under this person already needs none.
+func TestADeviceNobodySaysIsOnesOwnIsNotLetInAsOnesOwn(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		notOwn       bool
+		waitingError int
+		paired       bool
+		allowed      bool
+	}{
+		{name: "their own", allowed: true},
+		{name: "a colleague's second device", notOwn: true},
+		{name: "no answer", waitingError: http.StatusServiceUnavailable},
+		{name: "their own, paired already", notOwn: true, paired: true, allowed: true},
+	} {
+		world := newTestDeviceAdmission(t)
+		world.consentSelf()
+		running, target := world.sidecar, world.api.target
+		running.waitingDevices.set(nil)
+		world.api.notOwn, world.api.waitingError = c.notOwn, c.waitingError
+		if c.paired {
+			world.stand(func(row *bridge.SidecarRow) { row.Capabilities = configCapabilityPaired })
+		}
+		refused := func(err error) bool {
+			if c.waitingError != 0 {
+				return err != nil
+			}
+			return errors.Is(err, ErrSidecarAdmissionMember)
+		}
+		if _, err := running.PreviewDeviceAdmission(t.Context(), target); c.allowed && err != nil || !c.allowed && !refused(err) {
+			t.Errorf("%s: previewed: %v", c.name, err)
+		}
+		if _, err := running.OpenDeviceAdmission(t.Context(), target, world.memberId); c.allowed && err != nil || !c.allowed && !refused(err) {
+			t.Errorf("%s: opened: %v", c.name, err)
+		}
+		if items := world.pending(t); !c.allowed && len(items) != 0 {
+			t.Errorf("%s: %+v waits to be approved", c.name, items[0])
+		}
+		if posts := world.api.delta.postsSoFar(); len(posts) != 0 {
+			t.Errorf("%s: %d statements were signed", c.name, len(posts))
+		}
+	}
+}
+
 // Somebody else's device is never let in as this person's own, whoever asks for it and by which way: one that api names under
 // another member, one that a verified invitation brought, and one that either named only after its question was opened.
 func TestAnothersDeviceIsNeverLetInAsOnesOwn(t *testing.T) {

@@ -153,11 +153,11 @@ func TestPolicyBuilderRefusesMissingAndMadeUpValues(t *testing.T) {
 		{name: "an empty search line", edit: func(t *testing.T, changes *ComputePolicyChangeSet) { changes.Search = json.RawMessage(`{}`) },
 			says: []string{"search is no line a device can read"}},
 		{name: "a payer of zeros", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
-			line := testWebSearchLine(t)
+			line := testAttestSearchEngines(t)
 			changes.Search = json.RawMessage(strings.Replace(string(changes.Search), line.Payer.Hex(), "0x"+zeros(20), 1))
 		}, says: []string{"search.payer is all zeros: put in the address of our payer"}},
 		{name: "Brave's payment address of zeros", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
-			testAttestSearchEdit(t, changes, testWebSearchLine(t).Engine(WebSearchEngineBrave).Payees[0].Hex(), "0x"+zeros(20))
+			testAttestSearchEdit(t, changes, testAttestSearchEngines(t).Engine(WebSearchEngineBrave).Payees[0].Hex(), "0x"+zeros(20))
 		}, says: []string{"search.engines, brave, payees is all zeros: put in the address that brave names in its own offer"}},
 		{name: "a misspelt engine", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
 			testAttestSearchEdit(t, changes, `"engine":"brave"`, `"engine":"brvae"`)
@@ -224,7 +224,7 @@ func TestPolicyBuilderWantsATextForEachSearchEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engines := testWebSearchLine(t).Engines
+	engines := testAttestSearchEngines(t).Engines
 	if len(engines) < 2 {
 		t.Fatalf("the line has %d engines, want the default and one more", len(engines))
 	}

@@ -274,18 +274,24 @@ func TestDaemonConnectionOriginIsAPersonsAlone(t *testing.T) {
 func TestDaemonConnectionReadsWaitOutAChange(t *testing.T) {
 	read := newTestConnectionStatusRead(t)
 	began := errors.New("the sign-in began")
+	clock := &testConnectionWaitClock{Clock: RealClock{}, now: time.Now()}
 	read.core.compute.Store(newSidecarComputeComponents(read.core, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(connectionComponentName, func(*Sidecar) (*ConnectionStore, error) {
 			return read.device.store, nil
 		}, nil),
 		newSidecarComputeRegistration(connectComponentName, func(*Sidecar) (*connectComponent, error) {
-			return &connectComponent{connector: &Connector{store: func() (*ConnectionStore, error) { return nil, began }}}, nil
+			// asked for the member first, and by the sign-in once the connection was found
+			return &connectComponent{connector: &Connector{store: func() (*ConnectionStore, error) {
+				if clock.waits == 0 {
+					return read.device.store, nil
+				}
+				return nil, began
+			}}}, nil
 		}, nil),
 	}))
 	catalogue := newTestConnectionServiceWorld(t)
 	catalogue.offer(1, testConnectionServiceDefinitions(),
 		testConnectionServiceDisclosure("connect:zeta", 1, "Zeta summary"), testConnectionServiceDisclosure("connect:alpha", 1, "Alpha summary"))
-	clock := &testConnectionWaitClock{Clock: RealClock{}, now: time.Now()}
 	read.core.clock, catalogue.core.clock = clock, clock
 	methods := map[string]*DaemonMethod{}
 	for _, method := range DaemonConnectionMethods() {

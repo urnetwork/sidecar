@@ -239,7 +239,19 @@ type gkmPinnedFormReader interface {
 
 // Reads a single current or pinned form. Only old in-memory adapters which lack that method
 // may use Forms. A failed lookup, an empty success or a mismatched identity never falls back.
+//
+// Nil with no error where gkm answers 404, as for a repo without a group. placedServiceForm passes that answer on.
 func (self *GkmGroupClient) serviceForm(ctx context.Context, repoId Id, groupId Id) (*bridge.Signed, error) {
+	signed, err := self.placedServiceForm(ctx, repoId, groupId)
+	if IsGkmStatus(err, http.StatusNotFound) {
+		return nil, nil
+	}
+	return signed, err
+}
+
+// serviceForm for a caller that tells a repo gkm has not placed, or not yet, whose 404 it gets, from one placed with no
+// form, which is nil with no error.
+func (self *GkmGroupClient) placedServiceForm(ctx context.Context, repoId Id, groupId Id) (*bridge.Signed, error) {
 	var signed *bridge.Signed
 	var err error
 	latest, readsLatest := self.args.Api.(gkmLatestGroupFormReader)
@@ -248,7 +260,7 @@ func (self *GkmGroupClient) serviceForm(ctx context.Context, repoId Id, groupId 
 	switch {
 	case groupId == (Id{}) && readsLatest:
 		signed, err = latest.LatestGroupForm(ctx, repoId)
-		if signed == nil && !IsGkmStatus(err, http.StatusNotFound) {
+		if signed == nil {
 			return nil, err
 		}
 	case groupId == (Id{}) && readsMigration:
@@ -272,9 +284,6 @@ func (self *GkmGroupClient) serviceForm(ctx context.Context, repoId Id, groupId 
 		} else {
 			signed = forms.GetForms()[len(forms.GetForms())-1]
 		}
-	}
-	if IsGkmStatus(err, http.StatusNotFound) {
-		return nil, nil
 	}
 	if err != nil {
 		return nil, err

@@ -173,9 +173,10 @@ func TestGkmEnclaveCannotSubmitOrAdoptOwnRotationDraft(t *testing.T) {
 		if landed {
 			generation = 2
 		}
-		if !rotator.client.TestHasRotateDraft(world.repoId) || world.store.newestGeneration(world.groupId) != generation ||
-			world.store.callCount("UploadWraps") != 0 {
-			t.Fatalf("expected a cached rotation with no signed wraps, landed %t", landed)
+		// a rotation stages its deliveries before the claim
+		staged := world.store.callCount("UploadWraps")
+		if !rotator.client.TestHasRotateDraft(world.repoId) || world.store.newestGeneration(world.groupId) != generation || staged == 0 {
+			t.Fatalf("expected a cached rotation with its deliveries staged, landed %t: %d uploads", landed, staged)
 		}
 
 		// Use the same draft in the fake keychain after the client reads a bit-3 row.
@@ -185,7 +186,8 @@ func TestGkmEnclaveCannotSubmitOrAdoptOwnRotationDraft(t *testing.T) {
 		if _, err := rotator.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
 			t.Fatalf("resumed rotation by an enclave, landed %t: %v", landed, err)
 		}
-		if world.store.callCount("ClaimGeneration") != claims || !rotator.client.TestHasRotateDraft(world.repoId) {
+		if world.store.callCount("ClaimGeneration") != claims || world.store.callCount("UploadWraps") != staged ||
+			!rotator.client.TestHasRotateDraft(world.repoId) {
 			t.Fatalf("a cached rotation was submitted or removed, landed %t", landed)
 		}
 		if _, _, found, err := rotator.client.TestHeldGeneration(world.repoId, 2); found || err != nil {

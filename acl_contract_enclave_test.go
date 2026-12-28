@@ -27,7 +27,9 @@ func TestAclContractGateAgentsEnclave(t *testing.T) {
 	net := newAclContractTestNet()
 	fixture := net.fixture
 	member, laptop := fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
-	_, stranger := fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	colleague, stranger := fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	// the log's row of a person's device names its person
+	fixture.admission(laptop).Row.MemberId, fixture.admission(stranger).Row.MemberId = member.Bytes(), colleague.Bytes()
 	enclave := testPredicateEnclave(fixture, member, laptop)
 	fixture.admission(enclave).Row.Sponsor = member.Bytes()
 	fixture.view.sponsors[enclave] = member

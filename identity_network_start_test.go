@@ -612,7 +612,7 @@ func (self *networkStartWorld) draft(running *Sidecar) *sidecarFirstConfigDraft 
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil
 	}
-	draft := &sidecarFirstConfigDraft{}
+	draft := &sidecarFirstConfigDraft{name: sidecarFirstConfigDraftName}
 	if err == nil {
 		err = json.Unmarshal(record, draft)
 	}

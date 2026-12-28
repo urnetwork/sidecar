@@ -106,7 +106,7 @@ func (self *testRefusedBaseWorld) expectStopped(label string, client *ConfigClie
 // A device that refused a base starts on the base before it, however often it restarts, meets the refused one and
 // refuses it again, with an alarm that names who signed it. api serves nothing older than the base before, so a start
 // from api alone would begin at the refused one and believe it. Once api's log holds another entry there the device
-// follows on, and a phone keeps no more than it did.
+// follows on, and a phone keeps no more than its bound.
 func TestARefusedBaseIsRefusedAgainAfterEveryRestart(t *testing.T) {
 	for _, fullTail := range []bool{false, true} {
 		world := newTestRefusedBaseWorld(t)
@@ -117,8 +117,9 @@ func TestARefusedBaseIsRefusedAgainAfterEveryRestart(t *testing.T) {
 		}
 		client := world.client(settings())
 		held := world.caughtUp(client).Pin().GetVersion()
-		if document := world.store.document(t); (0 < len(document.Rows)) != fullTail {
-			t.Fatalf("full tail %t: %d rows kept while it follows", fullTail, len(document.Rows))
+		// a phone keeps the newest base's rows too, where they fit (config_client_store.go)
+		if document := world.store.document(t); len(document.Rows) == 0 {
+			t.Fatalf("full tail %t: no rows kept while it follows", fullTail)
 		}
 		world.forge()
 		world.projection.stateLock.Lock()
@@ -143,8 +144,16 @@ func TestARefusedBaseIsRefusedAgainAfterEveryRestart(t *testing.T) {
 		if fork := client.Fork(); fork != nil {
 			t.Errorf("full tail %t: with another entry there the stop is %v", fullTail, fork)
 		}
-		if document := world.store.document(t); document.RefusedBase != nil || (0 < len(document.Rows)) != fullTail {
+		document := world.store.document(t)
+		if document.RefusedBase != nil || len(document.Rows) == 0 {
 			t.Errorf("full tail %t: after the stop the store holds the refusal %v and %d rows", fullTail, document.RefusedBase, len(document.Rows))
+		}
+		keptByteCount := 0
+		for _, rows := range document.Rows {
+			keptByteCount += len(rows)
+		}
+		if limit := settings().RetainedEntryByteCount; !fullTail && limit < keptByteCount {
+			t.Errorf("a phone keeps %d bytes of rows, past %d", keptByteCount, limit)
 		}
 	}
 }

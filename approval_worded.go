@@ -111,6 +111,7 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteDoesWriteEvents: true, ApprovalNoteDoesInternetOpen: true, ApprovalNoteDoesInternetExits: true,
 	ApprovalNoteDoesInternetKept: true, ApprovalNoteDoesInternetNone: true, ApprovalNoteDoesInternetChange: true,
 	ApprovalNoteDoesInternetAfter: true, ApprovalNoteDoesShareOut: true, ApprovalNoteDoesShareIn: true,
+	ApprovalNoteDoesExposeInternet: true, ApprovalNoteDoesExposeAddresses: true, ApprovalNoteDoesExposePort: true, ApprovalNoteDoesReceiveMail: true,
 	ApprovalNoteDoesManageAgents: true, ApprovalNoteDoesSeeAgent: true, ApprovalNoteDoesPromptAgent: true, ApprovalNoteDoesCreateEnclave: true, ApprovalNoteDoesOwnCloud: true,
 	ApprovalNoteDoesPriceUnknown: true, ApprovalNoteDoesImport: true, ApprovalNoteDoesStraight: true,
 	ApprovalNoteDoesDeleteEnclave: true, ApprovalNoteDoesSupport: true, ApprovalNoteDoesShareProgram: true,
@@ -183,7 +184,8 @@ var approvalWordedLines = map[string]bool{
 	ApprovalLineAddressRanges: true, ApprovalLineOtherNetwork: true, ApprovalLineExits: true,
 	ApprovalLineSocketName: true, ApprovalLineLocalPort: true, ApprovalLineProtocols: true, ApprovalLineWeight: true,
 	ApprovalLinePublicName: true, ApprovalLinePublicNameAlso: true, ApprovalLinePortProgram: true, ApprovalLineStrangers: true,
-	ApprovalLineSupportItem: true, ApprovalLineSupportKind: true, ApprovalLineReadBy: true,
+	ApprovalLineSupportItem: true, ApprovalLineSupportKind: true, ApprovalLineReadBy: true, ApprovalLineSupportRating: true,
+	ApprovalLineSupportWorked: true, ApprovalLineSetupMinutes: true,
 	ApprovalLineLogEvents: true, ApprovalLineLogFrom: true, ApprovalLineLogTo: true, ApprovalLineLogSize: true,
 	ApprovalLineFileType: true, ApprovalLineFileSize: true, ApprovalLineEnclaveFor: true, ApprovalLineIdleStop: true,
 	ApprovalLineImportSource: true, ApprovalLineImportVersion: true, ApprovalLineImportFormats: true,
@@ -236,5 +238,5 @@ var approvalWordedChoices = map[string]bool{
 var approvalWordedValues = map[string]bool{
 	ApprovalValueContent: true, ApprovalValueCount: true, ApprovalValueTime: true, ApprovalValueAmount: true,
 	ApprovalValueSize: true, ApprovalValueDevice: true, ApprovalValueMember: true, ApprovalValueWord: true,
-	ApprovalValueCode: true,
+	ApprovalValueCode: true, ApprovalValueDay: true,
 }

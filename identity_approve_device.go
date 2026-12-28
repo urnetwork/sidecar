@@ -108,6 +108,9 @@ func (self *Sidecar) memberDeviceAdmissionRequest(ctx context.Context, target Id
 			return nil, nil, ErrDeviceAdmissionStands
 		}
 	}
+	if err := self.ownDeviceRefusal(ctx, target, memberId); err != nil {
+		return nil, nil, err
+	}
 	anchor, err := self.LogAnchor()
 	if err != nil {
 		return nil, nil, err

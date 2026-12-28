@@ -289,8 +289,8 @@ func TestConnectionSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
 		}
 		created := len(desktop.repos.created)
 		other := world.newRepo(member)
-		// runs act while the other repo answers in turn, and checks the waits it spent
-		beside := func(act func() error) error {
+		// runs act while the other repo answers in turn, and checks the waits it spent, and the bounds of its own it set
+		beside := func(bounds int, act func() error) error {
 			reads := 0
 			desktop.repos.failReads(func(repoId Id) error {
 				if repoId != other {
@@ -311,19 +311,24 @@ func TestConnectionSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
 				world.clock.Advance(desktop.store.settings.ListRepoWait)
 			}
 			err := <-done
-			if waitCount := world.clock.waitCount.Value() - waited; waitCount != c.waits {
-				t.Fatalf("%s: %d waits, want %d", c.name, waitCount, c.waits)
+			if waitCount := world.clock.waitCount.Value() - waited; waitCount != c.waits+bounds {
+				t.Fatalf("%s: %d waits, want %d", c.name, waitCount, c.waits+bounds)
 			}
 			return err
 		}
 
 		listed := 0
-		listErr := beside(func() error {
+		listErr := beside(0, func() error {
 			entries, err := desktop.store.List(t.Context())
 			listed = len(entries)
 			return err
 		})
-		saveErr := beside(func() error {
+		// SaveTimeout's, once the repo is to be made
+		bounds := 1
+		if c.fails {
+			bounds = 0
+		}
+		saveErr := beside(bounds, func() error {
 			_, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "new", []byte("renewal-2")))
 			return err
 		})

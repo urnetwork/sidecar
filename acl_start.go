@@ -12,8 +12,9 @@
 //	          network turns on, which compile for a network with no document alone, and in words a person can edit by.
 //	          acl_start_test.go holds it to both, rule for rule
 //	plan      a plan's documents may not say all the implicit one does (ValidateAclPolicy): where they hold no standing
-//	          publish, the first rule names its other actions, a publish being asked for as before; where they name no
-//	          other network, the rule by which another network's people ask is left out. Limits unknown, as on a device
+//	          publish, the first rule names its other actions, a publish being asked for as before, and the rule for a
+//	          name with no end is left out, since the plan ends each; where they name no other network, the rule by
+//	          which another network's people ask is left out. Limits unknown, as on a device
 //	          with no connection, are taken as Community's, whose document every plan saves; the answer says so
 //	tags      under implicit_tag_owners the network's Owners and Admins apply the ordinary tags of its tags file, which a
 //	          document's tagOwners alone gives (acl_compile_implicit_tags.go): each gets its row, so an agent that starts
@@ -38,11 +39,14 @@ import (
 //go:embed acl_start.hujson
 var aclStartSource []byte
 
-// The blocks of acl_start.hujson that a plan and not a feature keeps.
+// The blocks of acl_start.hujson that a plan and not a feature keeps, that a plan may leave out beside its feature, and
+// that a feature takes out.
 const (
 	aclStartBlockStandingPublishes   = "standing_publishes"
 	aclStartBlockNoStandingPublishes = "no_standing_publishes"
 	aclStartBlockNetworkShares       = "network_shares"
+	aclStartBlockPublishUntilEnded   = "publish_until_ended"
+	aclStartBlockNoMailRules         = "no_mail_rules"
 )
 
 // Where the tagOwners row goes, before the document's grants.
@@ -59,6 +63,11 @@ func aclStartDocumentFor(features AuthFeature, limits *AclLimits, adminTags []st
 			return limits != nil && !limits.StandingPublishes, nil
 		case aclStartBlockNetworkShares:
 			return limits == nil || limits.NetworkShares != 0, nil
+		case aclStartBlockPublishUntilEnded:
+			// a save refuses the rule where the plan ends each public name after a time (AclLimits.PublishMaxExpiry)
+			return features&AuthFeaturePublishUntilEnded != 0 && (limits == nil || limits.StandingPublishes && limits.PublishMaxExpiry <= 0), nil
+		case aclStartBlockNoMailRules:
+			return features&AuthFeatureMailRules == 0, nil
 		}
 		feature, err := aclTeamStartBlockFeatures(name)
 		return features&feature == feature, err
