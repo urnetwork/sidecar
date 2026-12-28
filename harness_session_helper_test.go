@@ -19,31 +19,41 @@ func TestHarnessHelpersStandInTheirSession(t *testing.T) {
 	openRuns := newHarnessTestOpenRuns()
 	router := newHarnessScriptedRouter(t)
 	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{OpenRuns: openRuns})
-	launch := func(parent HarnessAgent, name string) HarnessAgent {
+	// an agent's answer wakes the one that launched it (DESIGN-COMPUTE 34.8), so no call here waits for a script of its own
+	router.scriptedId = NewId()
+	called := func(agentId Id) {
 		t.Helper()
-		router.script(harnessTextCall("done"))
-		child, err := world.harness.Launch(ctx, parent.Id(), &HarnessLaunchSpec{Name: name, Model: harnessTestModel, Instructions: "help"})
+		for {
+			if request := harnessLaunchRequest(t, router); request.AgentId != nil && *request.AgentId == agentId {
+				return
+			}
+		}
+	}
+	launch := func(name string, above ...HarnessAgent) HarnessAgent {
+		t.Helper()
+		child, err := world.harness.Launch(ctx, above[0].Id(), &HarnessLaunchSpec{Name: name, Model: harnessTestModel, Instructions: "help"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		harnessLaunchRequest(t, router)
-		if err := child.WaitForIdle(ctx); err != nil {
-			t.Fatal(err)
+		called(child.Id())
+		settled := child
+		for _, parent := range above {
+			harnessAwaitFamily(t, settled, parent)
+			settled = parent
 		}
 		return child
 	}
 	lead := world.agent(t, &HarnessAgentSpec{Name: "lead"})
-	helper := launch(lead, "helper")
-	below := launch(helper, "below")
+	helper := launch("helper", lead)
+	below := launch("below", helper, lead)
 	other := world.agent(t, &HarnessAgentSpec{Name: "other"})
 	askerRunId := NewId()
-	router.script(harnessTextCall("the summary"))
 	subagent, err := world.harness.StartSubagent(ctx, &HarnessSubagentStart{Asker: &RunAsker{Harness: "claude", RunId: &askerRunId, Depth: 1},
 		Model: harnessTestModel, Task: "summarize"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	harnessLaunchRequest(t, router)
+	called(subagent.agent.Id())
 	if err := subagent.agent.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
