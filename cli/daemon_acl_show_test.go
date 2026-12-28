@@ -12,9 +12,9 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
-// A Community owner's first policy through the stock daemon: ur acl show prints what holds without one, ur acl push
-// takes that file as it came, and ur acl show then prints the policy saved. The binary's implicit document, which was
-// all there was to start from, is refused on Community.
+// A Community owner's first policy through the stock daemon: ur acl show --file prints what holds without one, ur acl
+// push takes that file as it came, and ur acl show --file then prints the policy saved. The binary's implicit document,
+// which was all there was to start from, is refused on Community.
 func TestDaemonOwnerStartsAPolicyFromTheOneShown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
 	defer cancel()
@@ -56,7 +56,7 @@ func TestDaemonOwnerStartsAPolicyFromTheOneShown(t *testing.T) {
 	if _, said := run(urExitFailed, "push", testUrAclPolicyFile(t, string(sidecar.AclImplicitPolicySource()))); !strings.Contains(said, "Pro or Team") {
 		t.Fatalf("the implicit document on Community: %s", said)
 	}
-	start, said := run(urExitOk, "show")
+	start, said := run(urExitOk, "show", "--file")
 	if !strings.Contains(said, "no policy of its own yet") || strings.Contains(said, "could not be read") {
 		t.Fatalf("before the first save: %s", said)
 	}
@@ -65,7 +65,7 @@ func TestDaemonOwnerStartsAPolicyFromTheOneShown(t *testing.T) {
 	if err != nil || !acl.HasDocument() {
 		t.Fatalf("no document stands after the save: %v", err)
 	}
-	saved, said := run(urExitOk, "show")
+	saved, said := run(urExitOk, "show", "--file")
 	if saved != start || !strings.Contains(said, "config version") {
 		t.Fatalf("the policy saved is not the one shown: %s\n%s", said, saved)
 	}
