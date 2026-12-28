@@ -88,8 +88,9 @@ func testGitHostAppAddress() *GitHostAddress {
 	return &GitHostAddress{User: "git", Host: "code.example", Path: "acme/app.git"}
 }
 
-// A key made on one device signs there and, once its keeper has shared it, on the person's others. Another member, a
-// tagged sidecar, a cloud computer and a page get no copy, and no file holds it in the clear.
+// A key made on one device signs there and at once on the person's others, and on one that joins later as soon as a
+// device that holds it has shared it. Another member, a tagged sidecar, a cloud computer and a page get no copy, and no
+// file holds it in the clear.
 func TestGitHostKeyOnOwnDevicesOnly(t *testing.T) {
 	world, member, phone, laptop := newTestGitHostSetup(t)
 	ctx := t.Context()
@@ -119,19 +120,28 @@ func TestGitHostKeyOnOwnDevicesOnly(t *testing.T) {
 		t.Error("a released key stays in the matcher")
 	}
 
-	if _, _, err := laptop.setup.Signer(ctx, entry.KeyId); !errors.Is(err, ErrGitHostKeyWaiting) || laptop.pokes != 1 {
-		t.Fatalf("a device with no copy: %v, %d pokes", err, laptop.pokes)
+	signs := func(name string, device *testGitHostSetupDevice, wantPokes int) {
+		t.Helper()
+		other, release, err := device.setup.Signer(ctx, entry.KeyId)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		release()
+		if !bytes.Equal(other.PublicKey().Marshal(), signer.PublicKey().Marshal()) {
+			t.Errorf("%s has another key", name)
+		}
+		if device.pokes != wantPokes {
+			t.Errorf("%s: %d pokes, want %d", name, device.pokes, wantPokes)
+		}
 	}
-	laptop.sync(entry.KeyId)
+	signs("the laptop", laptop, 0)
+	tablet := newTestGitHostSetupDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true})
+	if _, _, err := tablet.setup.Signer(ctx, entry.KeyId); !errors.Is(err, ErrGitHostKeyWaiting) || tablet.pokes != 1 {
+		t.Fatalf("a device with no copy: %v, %d pokes", err, tablet.pokes)
+	}
+	tablet.sync(entry.KeyId)
 	phone.sync(entry.KeyId)
-	other, release, err := laptop.setup.Signer(ctx, entry.KeyId)
-	if err != nil {
-		t.Fatal(err)
-	}
-	release()
-	if !bytes.Equal(other.PublicKey().Marshal(), signer.PublicKey().Marshal()) {
-		t.Error("the laptop has another key")
-	}
+	signs("the tablet", tablet, 1)
 
 	stranger := NewId()
 	cloud := newTestGitHostSetupDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true})
@@ -426,9 +436,9 @@ func TestGitHostSetupBroughtKey(t *testing.T) {
 // No part of a private key stands in a log line, an error, what a page is given or a stored file, whatever goes wrong
 // with the key: a file that doesn't read, a store that takes nothing, a copy this device can't open, a host that refuses.
 func TestGitHostKeyInNoWords(t *testing.T) {
-	world, _, phone, laptop := newTestGitHostSetup(t)
+	world, member, phone, _ := newTestGitHostSetup(t)
 	ctx, said := t.Context(), &testLineLogger{}
-	phone.setup.log, laptop.setup.log = said, said
+	phone.setup.log = said
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -461,7 +471,9 @@ func TestGitHostKeyInNoWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = laptop.setup.Signer(ctx, entry.KeyId)
+	tablet := newTestGitHostSetupDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true})
+	tablet.setup.log = said
+	_, _, err = tablet.setup.Signer(ctx, entry.KeyId)
 	note(err)
 	signer, release, err := phone.setup.Signer(ctx, entry.KeyId)
 	if err != nil {

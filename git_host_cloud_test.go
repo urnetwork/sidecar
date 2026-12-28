@@ -388,6 +388,8 @@ func TestGitHostDeviceSigns(t *testing.T) {
 		t.Helper()
 		made := *push
 		made.Repository = repository
+		// a push names no repository beside its own twice
+		made.AlsoRead = slices.DeleteFunc(slices.Clone(push.AlsoRead), func(name string) bool { return name == repository })
 		action, err := NewGitPushAction(&made)
 		if err != nil {
 			t.Fatal(err)
