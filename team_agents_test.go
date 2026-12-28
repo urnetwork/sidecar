@@ -99,6 +99,8 @@ func newTestTeamAgents(t *testing.T) *testTeamAgents {
 		{registration: &sidecarComputeRegistration{name: agentsComponentName}, component: client},
 	}})
 	world.gate = installTestGrantGate(t, world.testBridgeFileWorld)
+	// what a use of a request for a session came to is asked of the grants' filer, as on a device that approves (approval_host.go)
+	t.Cleanup(NewAclGrantFiler(sidecar, world.engine).registerRequested())
 	world.gate.inbox.args.SignCancel = func(approvalId Id) ([]byte, error) {
 		body, err := proto.Marshal(&protocol.ApprovalCancel{ApprovalId: approvalId.Bytes()})
 		if err != nil {
