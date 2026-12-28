@@ -462,7 +462,13 @@ func (self *storageMigrationRun) wholeStep(ctx context.Context, repo *SidecarMig
 			return SidecarMigrationStepPlaced, err
 		}
 		migrationId := self.migration.MigrationId
-		return SidecarMigrationStepPlaced, self.homeStillFrees(self.whole.Arrive(ctx, migrationId, repo.arrivesUnder(migrationId), repo.RepoId))
+		arriveErr := self.whole.Arrive(ctx, migrationId, repo.arrivesUnder(migrationId), repo.RepoId)
+		if opened, err := self.partOpened(ctx, repo.RepoId, arriveErr); err != nil {
+			return SidecarMigrationStepPlaced, err
+		} else if opened {
+			return SidecarMigrationStepFreed, self.free(ctx, repo)
+		}
+		return SidecarMigrationStepPlaced, self.homeStillFrees(arriveErr)
 	case SidecarMigrationStepPlaced:
 		return SidecarMigrationStepFinal, self.copyRound(ctx, repo)
 	case SidecarMigrationStepFinal:
