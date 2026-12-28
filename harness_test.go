@@ -284,6 +284,42 @@ func (self *harnessTestJournal) Render(ctx context.Context, args *HarnessRenderA
 		id = parentId
 	}
 	request := &InferRequest{Model: args.Model, MaxOutput: args.MaxOutput}
+	// the system messages on the path, each over the ones before it, as the product's renderer takes them
+	// (sessionHarnessSystem): a run whose declarations pass HarnessSettings.SystemToolByteCount starts with several
+	hasSystem := false
+	var sections []*HarnessPiSection
+	var tools []*HarnessPiTool
+	for _, node := range path {
+		message := node.Entry.Message()
+		if message == nil || message.Role() != HarnessPiRoleSystem {
+			continue
+		}
+		hasSystem = true
+		patch, _ := harnessPiSystemSections(message)
+		sections = harnessMergeSections(sections, patch)
+		removed := message.toolsRemoved()
+		tools = slices.DeleteFunc(tools, func(held *HarnessPiTool) bool { return slices.Contains(removed, held.Name) })
+		added := []*HarnessPiTool{}
+		message.object.decode("toolsAdded", &added)
+		for _, tool := range added {
+			if at := slices.IndexFunc(tools, func(held *HarnessPiTool) bool { return held.Name == tool.Name }); 0 <= at {
+				tools[at] = tool
+			} else {
+				tools = append(tools, tool)
+			}
+		}
+	}
+	if hasSystem {
+		texts := []string{}
+		for _, section := range sections {
+			texts = append(texts, section.Text)
+		}
+		request.Messages = append(request.Messages, &InferMessage{Role: InferRoleSystem,
+			Parts: []*InferPart{{Kind: InferPartText, Text: strings.Join(texts, "\n\n")}}})
+	}
+	for _, tool := range tools {
+		request.Tools = append(request.Tools, &InferTool{Name: tool.Name, Description: tool.Description, Schema: tool.Parameters})
+	}
 	compactionAt := -1
 	for i, node := range path {
 		if node.Entry.Type() == HarnessPiEntryCompaction {
@@ -302,34 +338,8 @@ func (self *harnessTestJournal) Render(ctx context.Context, args *HarnessRenderA
 			}
 		}
 	}
-	// the newest system message on the path is the one in force: the Harness writes each whole
-	systemAt := -1
 	for i, node := range path {
-		if node.Entry.Type() == HarnessPiEntryMessage && node.Entry.Message().Role() == HarnessPiRoleSystem {
-			systemAt = i
-		}
-	}
-	for i, node := range path {
-		if node.Entry.Type() == HarnessPiEntryMessage && node.Entry.Message().Role() == HarnessPiRoleSystem {
-			if i != systemAt {
-				continue
-			}
-			message := node.Entry.Message()
-			sections := harnessPiObject{}
-			message.object.decode("sections", &sections)
-			texts := []string{}
-			for _, field := range sections {
-				text := ""
-				json.Unmarshal(field.value, &text)
-				texts = append(texts, text)
-			}
-			request.Messages = append([]*InferMessage{{Role: InferRoleSystem,
-				Parts: []*InferPart{{Kind: InferPartText, Text: strings.Join(texts, "\n\n")}}}}, request.Messages...)
-			tools := []*HarnessPiTool{}
-			message.object.decode("toolsAdded", &tools)
-			for _, tool := range tools {
-				request.Tools = append(request.Tools, &InferTool{Name: tool.Name, Description: tool.Description, Schema: tool.Parameters})
-			}
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleSystem {
 			continue
 		}
 		if 0 <= compactionAt && (i < keepFrom || i == compactionAt) {

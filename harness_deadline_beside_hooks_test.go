@@ -86,8 +86,7 @@ func testLaterItemsPlan(t *testing.T, done bool, items ...testLaterItem) [3]stri
 	return [3]string{"plan-" + state, AgentToolWorkPlan, string(plan)}
 }
 
-// Declares a run's tools in one system message. The test journal takes the last one for the whole head, so where agent_launch
-// makes the head two, a run would be offered only the tools of the second.
+// Declares a run's tools in one system message, however many bytes agent_launch makes them.
 func testWholeHeadSettings() *HarnessSettings {
 	settings := DefaultHarnessSettings()
 	settings.SystemToolByteCount = 0
