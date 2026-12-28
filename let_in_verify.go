@@ -60,11 +60,12 @@ type LetInDevice struct {
 // Whom a statement lets in, or takes out of a park.
 type LetInAdmission struct {
 	SidecarId Id
-	// It confirms a device that was let in before, and says nothing else of it: the fields below are an admission's.
+	// It confirms a device that was let in before, and says nothing else of it: the fields after At are an admission's.
 	Confirms bool
 	// a confirmation that only a device of the same person's gives
 	OwnPerson bool
-	// a confirmation's position in the log as it was signed
+	// The log's position as it was signed. An admission that names none that the log can have is at 0: a device paired with
+	// an island may be let in whole later, and one that the store left may be paired again, so the later one says which.
 	At                uint64
 	MemberId          Id
 	IdentityPublicKey []byte
@@ -213,6 +214,9 @@ func (self *LetInDevice) VerifyAdmission(signedBytes []byte, proposalBytes []byt
 		}
 		letIn.Invited = body.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED) != 0
 		letIn.Limited = body.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY|bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED) != 0
+		if statement.placed() {
+			letIn.At = statement.at
+		}
 		letIn.SidecarId, letIn.MemberId = admission.sidecarId, admission.memberId
 		letIn.IdentityPublicKey = bytes.Clone(body.GetIdentityPublicKey())
 		letIn.Browser = body.GetCapabilities()&configCapabilityBrowser != 0
