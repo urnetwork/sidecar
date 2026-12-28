@@ -277,7 +277,8 @@ type EvsSettings struct {
 	SearchIndexCacheByteCount int64
 	SearchIndexKeepTimeout    time.Duration
 	// The text a client keeps in memory of the files its reads showed, against which its device's searches confirm
-	// their hits: 16 MiB, none of a file past 4 MiB, each for an hour after its last use.
+	// their hits: 16 MiB, 5 on a phone (ApplyMobileEvsSettings), none of a file past 4 MiB, each for an hour after its
+	// last use.
 	SearchTextCacheByteCount int64
 	SearchTextMaxByteCount   int64
 	SearchTextKeepTimeout    time.Duration
@@ -879,8 +880,9 @@ func ApplyWorkerEvsSettings(settings *EvsSettings) {
 // segments and parts 2 at a time, as a phone runs at most 2 transfers (§11.11's mobile row); the mapper's parts closed
 // at 1 MiB, as signing one holds it about twice, within R-EVS-14's 4 MiB, and uploaded 2 at a time (DESIGN-DETAILS
 // 9.2.2), and held to §11.6's 100,000 names; and no wait after an incomplete reset, which only a background daemon
-// takes (§11.10's gap row); and a smaller queue. The phone legs' DefaultEvsSettings applies it; exported so a host keeps
-// no second copy of a number.
+// takes (§11.10's gap row); a smaller queue; and 5 MiB of the texts its reads showed, one file of the largest that is kept
+// among them, since what a phone keeps in memory may not grow with what it reads. The phone legs' DefaultEvsSettings
+// applies it; exported so a host keeps no second copy of a number.
 func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.DiffMaxByteCount = 1024 * 1024
 	settings.UploadConcurrency = 2
@@ -893,6 +895,7 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.SubscribeWakesOnly = true
 	settings.ReadShareByteCount = 2 * 1024 * 1024
 	settings.ReadShareValueByteCount = 256 * 1024
+	settings.SearchTextCacheByteCount = 5 * 1024 * 1024
 	settings.QueueByteCount = 4 * 1024 * 1024 * 1024
 	ApplyNamesCacheEvsSettings(settings, "on this phone")
 }
