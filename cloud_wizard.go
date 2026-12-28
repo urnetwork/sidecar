@@ -2040,6 +2040,9 @@ func (self *Sidecar) newCloudEnclaveProvider(settings *CloudSettings) (*CloudEnc
 	if err != nil {
 		return nil, err
 	}
+	if settings != nil && settings.enclaveCollateral != nil {
+		collateral = settings.enclaveCollateral
+	}
 	offers := settings
 	if offers == nil {
 		offers = DefaultCloudSettings()

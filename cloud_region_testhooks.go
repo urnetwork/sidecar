@@ -40,6 +40,13 @@ func (self *CloudSettings) SetEnclaveReleaseForTest(source CloudEnclaveReleaseSo
 	self.enclaveRelease, self.enclaveReleaseKeys = source, keys
 }
 
+// Stands collateral, a client that asks no cache, in for the one that fetches the chip makers' and Google's certificates
+// over the Sidecar's own egress, which reaches no test's stand-ins: the evidence of an enclave in the person's own cloud
+// is checked as on every device. Set it before the Sidecar is made.
+func (self *CloudSettings) SetEnclaveCollateralForTest(collateral *AttestCollateralClient) {
+	self.enclaveCollateral = collateral
+}
+
 // Sets what the wizard sets on a sign-in it holds (CloudWizard.SignInBegin), for a test that drives an adapter alone: the
 // stack the sign-in is for, the zero Id for a new stack, and when it lapses.
 func (self *CloudSignInStart) HoldForTest(stackId Id, expiresAt time.Time) {
