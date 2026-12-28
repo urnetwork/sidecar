@@ -32,6 +32,7 @@ var harnessParityMcpRows = map[string]string{
 	"MCP never writes the vault's harness config: run ur install in your own terminal":                                      "harness config",
 	"MCP never reaches editor drafts":                                                                                       "editor draft",
 	"what a Go app may do is the person's alone: they say so in the app":                                                    "go apps",
+	"what the person answered to a proposed event is theirs alone: they say so in the app":                                  "calendar answers",
 	"MCP never reaches a mailbox's vault entries":                                                                           "mailbox vault",
 	"only the device daemon accesses session leases":                                                                        "session leases",
 	"only the device daemon writes session offers":                                                                          "session offers",

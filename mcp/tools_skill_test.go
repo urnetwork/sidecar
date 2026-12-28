@@ -157,7 +157,8 @@ func TestSkillReadMcpAnswersWithoutANetwork(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	server := newTestMcpServer(newFakeMcpDaemon(), clock)
 	catalog := NewMcpCatalog(server.settings.Mcp, clock, &testCallSink{})
-	addSkillReadTool(catalog, server.settings)
+	// the set of the goldens, without Support's skill
+	addSkillReadTool(catalog, &McpServerSettings{Skill: server.settings.Skill})
 	catalog.Install(server)
 	installTestEcho(server)
 	bare := startTestMcpConn(t, server, &sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp})

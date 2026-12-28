@@ -40,7 +40,7 @@ func TestToolErrorsTellWhatPassesOrWhatThePersonDoes(t *testing.T) {
 		{name: "a first key", err: sidecar.ErrEvsFirstKeyWaits, code: McpCodeUnavailable, part: "no key of the repo yet", retryable: true},
 		{name: "a key not delivered", err: sidecar.ErrGkmKeyMissing, code: McpCodeUnavailable, part: "no key of the repo yet", retryable: true},
 		{name: "the log unread", err: fmt.Errorf("%w: %w", sidecar.ErrGkmWait, sidecar.ErrConfigStartUnread), code: McpCodeUnavailable, part: "has not read the network's log", retryable: true},
-		{name: "locked", err: sidecar.ErrSidecarStoreLocked, code: McpCodeFailedPrecondition, part: "run ur unlock"},
+		{name: "locked", err: sidecar.ErrSidecarStoreLocked, code: McpCodeFailedPrecondition, part: "ur unlock in their own terminal"},
 		{name: "signed out", err: sidecar.ErrSidecarNoIdentity, code: McpCodeFailedPrecondition, part: "run ur login"},
 		{name: "canceled", err: context.Canceled, code: McpCodeFailed, part: "canceled", retryable: true},
 		{name: "no class", err: errors.New("something else"), code: McpCodeFailed, part: "the tool failed"},
@@ -68,7 +68,7 @@ func TestToolErrorAfterALockSaysTheKeychainIsLocked(t *testing.T) {
 		code int64
 		part string
 	}{
-		{err: fmt.Errorf("secret matcher: %w", sidecar.ErrSidecarStoreLocked), code: McpCodeFailedPrecondition, part: "run ur unlock"},
+		{err: fmt.Errorf("secret matcher: %w", sidecar.ErrSidecarStoreLocked), code: McpCodeFailedPrecondition, part: "ur unlock in their own terminal"},
 		{err: fmt.Errorf("secret matcher: %w", sidecar.ErrSidecarNoIdentity), code: McpCodeFailedPrecondition, part: "run ur login"},
 		{err: errors.New("secret matcher: a record that does not decode"), code: McpCodeFailed, part: "the tool failed"},
 	} {

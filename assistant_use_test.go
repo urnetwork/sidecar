@@ -13,7 +13,7 @@ import (
 )
 
 func newTestAssistantUse() *AssistantUse {
-	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "claude.ai", SidecarId: NewId(), Address: "https://assistant-x.net.example/mcp",
+	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "claude.ai", SidecarId: NewId(), Address: "https://" + testAssistantHost + "/mcp",
 		Areas: []AssistantArea{AssistantAreaFiles}, Days: 30, Code: "123456"}
 }
 

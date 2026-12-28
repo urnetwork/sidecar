@@ -37,7 +37,8 @@ func TestAFullPagesReplicaRunsTheEvsComponent(t *testing.T) {
 				if err := persistSidecarAnchor(enrollment.secrets, &SidecarAnchor{GenesisSha256: anchor[:], Source: SidecarAnchorInvite}); err != nil {
 					t.Fatal(err)
 				}
-				local, _, _ := openForegroundTestInstance(t, instance, &enrollment.networkId, SidecarForegroundSettings{})
+				local, _, _ := openForegroundTestInstance(t, instance, &enrollment.networkId, SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true})
+				awaitSidecarStatus(t, local, atStatus(SidecarStateOffline, 1))
 				local.sidecarApi.setTransport(evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 					return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 				}))

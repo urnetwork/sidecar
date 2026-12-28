@@ -40,8 +40,9 @@ var testRegexpsComputed = map[string]func() error{
 		}
 		return nil
 	},
-	"listenersMarkerPattern": func() error { listenersMarkerPattern(); return nil },
-	"redactCompiledRules":    func() error { redactCompiledRules(); return nil },
+	"programFeaturedScanPatterns": func() error { programFeaturedScanPatterns(); return nil },
+	"listenersMarkerPattern":      func() error { listenersMarkerPattern(); return nil },
+	"redactCompiledRules":         func() error { redactCompiledRules(); return nil },
 	"rgDefaultTypeExpressions": func() error {
 		_, err := rgDefaultTypeExpressions()
 		return err

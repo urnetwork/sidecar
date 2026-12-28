@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	testAssistantHost     = "assistant-test.net.example"
+	testAssistantHost     = "assistant-testtesttesttest.net.example"
 	testAssistantRedirect = "https://assistant.example/callback"
 	testAssistantVerifier = "a-verifier-of-the-assistant-that-is-long-enough-0123456789"
 )

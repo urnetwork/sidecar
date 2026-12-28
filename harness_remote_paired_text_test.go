@@ -224,6 +224,8 @@ func TestHarnessPairedTextReachesNoOtherRun(t *testing.T) {
 	} {
 		paired := newTestSshPaired(t)
 		paired.running(t)
+		// at work, so that its run takes the text and no new one starts for it
+		paired.agent.running = true
 		caller, host := paired.laptop, paired.net.owner
 		row, _ := paired.agent.manageListRow()
 		link := &sshDeviceLink{

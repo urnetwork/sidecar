@@ -187,25 +187,30 @@ func (self *templateEvalTestAgents) Work(ctx context.Context, room *programTempl
 		return nil, self.fail
 	}
 	self.works++
-	module := 0
+	// a note's change is in a folder of its own
+	module, folder := 0, "m%d"
 	if _, err := fmt.Sscanf(task, "Fill module %d", &module); err != nil {
-		self.t.Errorf("the task reads %q", task)
+		folder = "n%d"
+		if _, err := fmt.Sscanf(task, "Write the note number %d of the widgets", &module); err != nil {
+			self.t.Errorf("the task reads %q", task)
+		}
 	}
+	folder = fmt.Sprintf(folder, module)
 	self.rooms.stateLock.Lock()
 	defer self.rooms.stateLock.Unlock()
 	if self.works == 1 {
 		self.rooms.mined = self.rooms.checks
 	}
 	tree := self.rooms.trees[room]
-	if tree[fmt.Sprintf("m%d/a_test.go", module)] != "" || strings.Contains(task, "test") {
-		self.t.Errorf("the agent of module %d has its hidden test", module)
+	if tree[folder+"/a_test.go"] != "" || strings.Contains(task, "test") {
+		self.t.Errorf("the agent of %s has its hidden test", folder)
 	}
 	file, section, _ := strings.Cut(name, "#")
 	if _, stands := tree[file]; rule == "" && section == "" && stands || rule == "" && strings.Contains(tree[file], "# "+section+"\n") || !strings.Contains(tree[file], rule) {
 		self.t.Errorf("the room of an agent with the rule %q of %s holds %q", rule, name, tree[file])
 	}
 	if self.solves(rule, module) {
-		tree[fmt.Sprintf("m%d/a.go", module)] = "value\n"
+		tree[folder+"/a.go"] = "value\n"
 	}
 	tokens := int64(100)
 	if self.tokens != nil {

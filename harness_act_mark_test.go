@@ -542,15 +542,18 @@ func TestHarnessParkedActEndsWithItsLaterMessage(t *testing.T) {
 			testAwaitParkedWorkers(t, world.keeper)
 			world.idle()
 			world.restart()
+			// a call that was still waiting tries again under its own approval, which says how the act ended, and the agent hears that
+			testAwaitParkedWorkers(t, world.keeper)
+			world.idle()
+			world.wantSent(1, "a retry under the act's own approval")
+			if told := world.told(); !strings.Contains(told, testActResult) {
+				t.Fatalf("the agent does not hear how the act ended: %s", told)
+			}
 			world.approval.grants.covers = true
 
-			// the same act: once it is known to be done it is a second act of its own, else the approval says how it ended
+			// known to be done, the same act is a second one of its own
 			world.ask(testActTo)
-			if dies {
-				world.wantSent(1, "a retry under the act's own approval")
-			} else {
-				world.wantSent(2, "the result was in the record")
-			}
+			world.wantSent(2, "the result was in the record")
 			world.ask("bob@example.test")
 			world.wantSent(world.sent(), "another act")
 			if count := len(world.requests()); count != 1 {
@@ -597,7 +600,7 @@ func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
 			world.wantSent(1, "after a restart")
 			waiting(3)
 
-			// with the question ends what waited because of it: Carol's mail goes out under the standing grant
+			// with the question ends what waited because of it: Bob's and Carol's mails go out under the standing grant
 			asked := len(world.router.made())
 			if isRevoked {
 				world.keeper.Run().lease = &harnessSessionLease{claims: &harnessSessionClaims{isRevoked: func(deviceId Id) bool {
@@ -607,17 +610,17 @@ func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
 				if err := world.keeper.(*harnessAgent).harness.StopAskingAwayActs(t.Context(), world.keeper.Id()); err != nil {
 					t.Fatal(err)
 				}
-				world.awaitSent(world.keeper, 2, asked)
+				world.awaitSent(world.keeper, 3, asked)
 			}
 			// the first act after a device was revoked is what finds that out
 			world.ask("dan@example.test")
-			world.awaitSent(world.keeper, 3, asked)
-			// Dan's mail has its result by now, and Carol's may still be on the way into the record
+			world.awaitSent(world.keeper, 4, asked)
+			// Dan's mail has its result by now, and the other two may still be on the way into the record
 			world.awaitResults(world.keeper)
 			world.clock.Advance(1)
 			world.restart()
 			world.ask("eve@example.test")
-			world.wantSent(4, "after another restart")
+			world.wantSent(5, "after another restart")
 			if count := len(world.requests()); count != 3 {
 				t.Fatalf("%d requests in all, want 3", count)
 			}

@@ -183,10 +183,10 @@ func TestHarnessRegistersAnUnnamedAgentByItsFirstWords(t *testing.T) {
 	env := newTestAgentThreadEnv(t)
 	skill := NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: func() (*AgentsClient, error) { return env.laptop, nil }, Harness: "ur test"})
 	for _, c := range []struct{ asked, words, want string }{
-		{"", "Fix the login, please", string(DeriveAgentName("Fix the login, please", DefaultSkillSettings()))},
-		{"helper", "Fix the login, please", "helper"},
-		{"", "me", "me-2"},
-		{"", "", agentNameDerivedFallback},
+		{words: "Fix the login, please", want: string(DeriveAgentName("Fix the login, please", DefaultSkillSettings()))},
+		{asked: "helper", words: "Fix the login, please", want: "helper"},
+		{words: "me", want: "me-2"},
+		{want: agentNameDerivedFallback},
 	} {
 		name, err := skill.Register(env.world.ctx, &HarnessAgentRegistration{AgentId: NewId(), RunId: NewId(), Name: c.asked, firstWords: c.words, Model: "local-gemma"})
 		if err != nil || name != c.want {

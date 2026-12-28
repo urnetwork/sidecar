@@ -614,9 +614,9 @@ func TestOtherVersionAnsweredVersion(t *testing.T) {
 		if sent.timeout != 0 {
 			t.Errorf("version %d: the shared sender waited %v", version, sent.timeout)
 		}
+		// the request's own lane, the stream lane too while the network lets its devices reach each other directly
 		want := peer.TransferKey
 		want.CompanionContract = false
-		want.ForceStream = false
 		if transferKey := sent.transferKey(t); transferKey != want {
 			t.Errorf("version %d: reply key %+v, want %+v", version, transferKey, want)
 		}

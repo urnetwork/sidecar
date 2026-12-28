@@ -24,7 +24,7 @@ func TestProgramPullCard(t *testing.T) {
 		}
 		return (&ApprovalRender{Kind: kind, Summary: ApprovalPrintable(string(summary))}).Text()
 	}
-	want := `untrusted text the agent wrote, which is not the action:
+	want := `untrusted text that came with the request, which is not the action:
   summary: Open pull request: gstack, Add rate limits in acme/api
     | Keeps each key to its limit.
     | asked by sidecar 1[2J

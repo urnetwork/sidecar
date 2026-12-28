@@ -3,10 +3,10 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
@@ -33,7 +33,8 @@ func TestAComputerServesAssistantsAfterTheFirstSignIn(t *testing.T) {
 			return mcp.ServeOwnAssistants(world.ctx, running, settings)
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world := newTestUrFollowWorld(t, 1)
 			network := world.networks[0]
 			var stop func()
@@ -57,6 +58,15 @@ func TestAComputerServesAssistantsAfterTheFirstSignIn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			changed := make(chan struct{}, 1)
+			defer running.AddEventCallback(func(sidecar.SidecarEvent) {
+				select {
+				case changed <- struct{}{}:
+				default:
+				}
+			})()
+			waitCtx, cancel := context.WithTimeout(world.ctx, urTestTimeout)
+			defer cancel()
 			network.AdmitSidecar(network.Owner(), running.Identity(), network.Owner().MemberId, 0)
 			world.standing(running, network)
 			here := func() *sidecar.AssistantServerStatus {
@@ -70,8 +80,10 @@ func TestAComputerServesAssistantsAfterTheFirstSignIn(t *testing.T) {
 				}
 				return view.Here
 			}
-			for end := time.Now().Add(urTestTimeout); here().Refusal != sidecar.AssistantServes; time.Sleep(10 * time.Millisecond) {
-				if !time.Now().Before(end) {
+			for here().Refusal != sidecar.AssistantServes {
+				select {
+				case <-changed:
+				case <-waitCtx.Done():
 					t.Fatalf("the computer can't serve after the sign-in: %q", here().Refusal)
 				}
 			}
@@ -82,6 +94,6 @@ func TestAComputerServesAssistantsAfterTheFirstSignIn(t *testing.T) {
 			if got := here().Refusal; got != sidecar.AssistantServeRefusedApp {
 				t.Errorf("a computer whose server ended answers %q", got)
 			}
-		})
+		}()
 	}
 }

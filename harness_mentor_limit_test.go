@@ -28,7 +28,7 @@ func TestHarnessMentorPlanLimitAsksBesideWorker(t *testing.T) {
 	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
 	reset := world.clock.Now().Add(time.Hour).UnixMilli()
 	refused := func() *harnessScriptedCall {
-		return &harnessScriptedCall{refuse: (&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: reset}).failure(testPlanLimitStore(), Id{})}
+		return &harnessScriptedCall{refuse: (&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: reset, RetryAtMs: reset}).failure(testPlanLimitStore(), Id{})}
 	}
 	// each question is its own, or the loop guard consults the mentor too
 	consult := func(id string) *harnessScriptedCall {
@@ -169,7 +169,8 @@ func TestHarnessMentorPlanLimitOffersStandIns(t *testing.T) {
 				events <- event
 			}
 		})
-		agent.mentorLimited((&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: world.clock.Now().Add(time.Hour).UnixMilli()}).failure(testPlanLimitStore(), Id{}), false)
+		reset := world.clock.Now().Add(time.Hour).UnixMilli()
+		agent.mentorLimited((&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: reset, RetryAtMs: reset}).failure(testPlanLimitStore(), Id{}), false)
 		options := []string{}
 		if event := <-events; event.Type != HarnessEventPlanLimit || !event.Decode("options", &options) || !slices.Equal(options, test.want) {
 			t.Errorf("%s: the limit's event offers %q, want %q", test.name, options, test.want)
@@ -243,7 +244,8 @@ func TestHarnessMentorStandInAcceptsNoOtherLabel(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			agent.mentorLimited((&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: world.clock.Now().Add(time.Hour).UnixMilli()}).failure(testPlanLimitStore(), Id{}), false)
+			reset := world.clock.Now().Add(time.Hour).UnixMilli()
+			agent.mentorLimited((&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: reset, RetryAtMs: reset}).failure(testPlanLimitStore(), Id{}), false)
 			agent.stateLock.Lock()
 			ask := agent.mentor.ask
 			agent.stateLock.Unlock()
@@ -332,7 +334,8 @@ func TestHarnessMentorPlanLimitUnattended(t *testing.T) {
 		if attached {
 			defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
 		}
-		failure := (&PlanLimit{Plan: PlanIdGrok, ResetAtMs: world.clock.Now().Add(time.Hour).UnixMilli(), Wait: attached}).failure(testPlanLimitStore(), Id{})
+		reset := world.clock.Now().Add(time.Hour).UnixMilli()
+		failure := (&PlanLimit{Plan: PlanIdGrok, ResetAtMs: reset, RetryAtMs: reset, Wait: attached}).failure(testPlanLimitStore(), Id{})
 		router.script(harnessTextCall("Finished."), &harnessScriptedCall{refuse: failure})
 		log := harnessCollect(t, agent)
 		if err := agent.Prompt(t.Context(), "Plan the week.", nil); err != nil {

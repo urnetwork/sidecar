@@ -558,7 +558,7 @@ type testAttachedNoCardsRepo struct {
 	withheld bool
 }
 
-// No answer for a card, or its history without all of it.
+// No answer for a card, or its history without its newest versions or an end.
 func (self *testAttachedNoCardsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	if !strings.HasPrefix(args.Path, agentCardDirectory) {
 		return self.AgentsRepoAccess.History(ctx, args)
@@ -571,7 +571,7 @@ func (self *testAttachedNoCardsRepo) History(ctx context.Context, args *EvsReadA
 		return nil, err
 	}
 	part := *history
-	part.Whole = false
+	part.Versions, part.Whole, part.next = nil, false, nil
 	return &part, nil
 }
 

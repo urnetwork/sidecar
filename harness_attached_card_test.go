@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// Counts how often one file's history is read in a repo.
+// Counts how often one file's history is walked in a repo, however many answers a walk takes.
 type testCountedHistoryRepo struct {
 	AgentsRepoAccess
 	path  string
@@ -18,7 +18,7 @@ type testCountedHistoryRepo struct {
 
 // See AgentsRepoAccess.
 func (self *testCountedHistoryRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
-	if args.Path == self.path {
+	if args.Path == self.path && args.After == nil {
 		*self.count++
 	}
 	return self.AgentsRepoAccess.History(ctx, args)

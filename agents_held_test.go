@@ -29,7 +29,10 @@ func (self *testHeldAgentsRepo) History(ctx context.Context, args *EvsReadArgs) 
 	if self.err != nil {
 		return nil, self.err
 	}
-	history, err := self.testAgentsRepoAs.History(ctx, args)
+	// as HarnessAgentRepo does, which walks every version whatever a page of them is
+	every := *args
+	every.VersionCount, every.After = 0, nil
+	history, err := self.testAgentsRepoAs.History(ctx, &every)
 	if err != nil {
 		return nil, err
 	}
