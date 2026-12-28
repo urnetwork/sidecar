@@ -120,7 +120,8 @@ due      the first commit whose generation pin crosses a REMOVE generation (§10
          creation or a new name, in the push that crosses it or after, a refusal records no due, and
          due_blocks_creation stays in the format unused, evs writing it false and every reader reading past it;
          until the epoch lands, a removed holder can test the names created meanwhile under the current epoch
-         (11.5), so the block (below) is the only creation refusal a due brings; writers alarm 1 h past
+         (11.5), and read none: a push seals each name it adds under its own generation (11.7), which that holder
+         never gets (owner decision 1657); so the block (below) is the only creation refusal a due brings; writers alarm 1 h past
          due_by_ms, a REMOVE generation no head has recorded falling due, for a device that holds it, 24 h after it
          first held it, but not while the commit row defers the epoch, which §19.8 reports, nor within 1 h of that
          deferral's end
@@ -225,7 +226,7 @@ costs    a 1M-file ref moves in about 17 h at 50 operations a second (3 per entr
          read takes a HEAD per prefix and, for an unmoved path, a GET per listed source, in the same round
 ```
 
-**Removal: tokens first, content later (owner decisions 2, 64).** Tokens re-key server-side at the path epoch, which every removal makes due within 24 h: the server sees them, a removed key holder could keep testing them, and the copy moves no content. Until the epoch lands, new names on every ref are tokenized under the current epoch, which the removed holder can test, since no due holds a creation (owner decision 585); a new ref starts in the newest epoch its creator holds (owner decision 232), so no new ref's first names are tokenized under a removed key. Content rewraps lazily: the removed reader already holds every version it could decrypt, so a file's first write checkpoints it under the new generation (11.7 (4)), or `ur evs rekey` does; moved entries keep their bodies under their old generation, which the ladder opens for current readers.
+**Removal: tokens first, content later (owner decisions 2, 64).** Tokens re-key server-side at the path epoch, which every removal makes due within 24 h: the server sees them, a removed key holder could keep testing them, and the copy moves no content. Until the epoch lands, new names on every ref are tokenized under the current epoch, which the removed holder can test, since no due holds a creation (owner decision 585), and sealed under the generation of the push that adds them, so that with every byte of the store it reads none of them (owner decision 1657); a new ref starts in the newest epoch its creator holds (owner decision 232), so no new ref's first names are tokenized under a removed key. Content rewraps lazily: the removed reader already holds every version it could decrypt, so a file's first write checkpoints it under the new generation (11.7 (4)), or `ur evs rekey` does; moved entries keep their bodies under their old generation, which the ladder opens for current readers.
 
 **Nonces.** Every AEAD is XChaCha20-Poly1305 with random 192-bit nonces, so writers share no counter, wasm needs no lookup tables (§10.4), and nothing is encrypted deterministically.
 
@@ -366,6 +367,7 @@ message EvsNameTable { repeated EvsName names = 1; repeated bytes removed_tokens
 message EvsName {                       // sealed as 11.7's name row
   bytes token = 1; uint32 kind = 2; bytes sealed_name = 3;
   uint64 epoch = 4;                     // 0, or the source epoch whose token and AAD a carried row keeps (11.6)
+  uint64 generation = 5;                // 0: the row's epoch; else the generation, above it, that seals its name
 }
 message EvsLocator {
   uint32 kind = 1;                      // 1 segment, 2 inline, 5 versionless segment (format 2, 11.7); 3
@@ -988,14 +990,18 @@ directory a push's directory change is a delta {names added, child tokens remove
           directory's own versions may repeat and fall when writers overlap, its newest being the delta committed
           last, and readers hold it by that delta's commit version (11.9's reader row; owner decision 685); at
           most 4,096 children and 448 KiB of name table (its EvsName rows: tokens, kinds, sealed names with nonce
-          and tag; a carried row counted at its untagged size, so the bound holds through a copy, its epoch adding
-          3-5 B, under 466 KiB at the bound, within idx/'s 512 KiB), checked in step 5g against the folded table
+          and tag; a carried row counted at its size with neither its epoch nor its generation, so the bound holds
+          through a copy, each adding 2-5 B, under 484 KiB at the bound, within idx/'s 512 KiB), checked in step 5g against the folded table
           plus the deltas after h (newest, above; 409 DIRECTORY_FULL), which is v0's git limit; the bytes bind
           first, at 3,584 children whose names are under 64 B; `layout` reserves paging; §15 and §16 shard by
           sequence and size directories by these bytes
 name      sealed alone: the name, then 0x80 and zeros to the next multiple of 64 B, under a random 24 B nonce with
-          a 16 B tag; AAD repo_id || path epoch || parent and child tokens; with its token, kind and framing, an
-          untagged row takes 128 B for a name under 64 B, 194 B under 128 B, and 64 B more per further 64 B
+          a 16 B tag, by the manifest key of the generation of the push that adds it, which the row names, 0 where
+          that is the path epoch's own (owner decision 1657); AAD repo_id || path epoch || generation, unless 0 ||
+          parent and child tokens; so what a push names between a removal and its epoch is read by nobody removed.
+          evs refuses a push naming a generation above its own, or at or below the epoch, and so does a reader; a
+          fold and a copy carry the number, and an epoch's map seals every name again under the epoch's generation,
+          its row then 0. A removal seals no name. With its token, kind and framing, an untagged row takes 128 B for a name under 64 B, 194 B under 128 B, and 64 B more per further 64 B
 repair    an entry that lacks its path's newest committed version older than the window is refolded from that push's
           record; a version a newer one replaced is reached by the history walk, a dropped one as `dropped` (11.9);
           push records, log pages, packs and parcels are the record, idx/ the cache

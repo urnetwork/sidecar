@@ -103,6 +103,7 @@ message EvsNameTable { repeated EvsName names = 1; repeated bytes removed_tokens
 message EvsName {                       // sealed as 11.7's name row
   bytes token = 1; uint32 kind = 2; bytes sealed_name = 3;
   uint64 epoch = 4;                     // 0, or the source epoch whose token and AAD a carried row keeps (11.6)
+  uint64 generation = 5;                // 0: the row's epoch; else the generation, above it, that seals its name
 }
 message EvsLocator {
   uint32 kind = 1;                      // 1 segment, 2 inline, 5 versionless segment (format 2, 11.7); 3

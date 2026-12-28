@@ -499,6 +499,7 @@ fields:
   EvsName.kind: evs-11
   EvsName.sealed_name: evs-11
   EvsName.epoch: evs-11
+  EvsName.generation: evs-11
   EvsLocator.kind: evs-11
   EvsLocator.id: evs-11
   EvsLocator.offset: evs-11

@@ -2482,7 +2482,8 @@ type EvsName struct {
 	Token         []byte                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
 	Kind          uint32                 `protobuf:"varint,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	SealedName    []byte                 `protobuf:"bytes,3,opt,name=sealed_name,json=sealedName,proto3" json:"sealed_name,omitempty"`
-	Epoch         uint64                 `protobuf:"varint,4,opt,name=epoch,proto3" json:"epoch,omitempty"` // 0, or the source epoch whose token and AAD a carried row keeps (11.6)
+	Epoch         uint64                 `protobuf:"varint,4,opt,name=epoch,proto3" json:"epoch,omitempty"`           // 0, or the source epoch whose token and AAD a carried row keeps (11.6)
+	Generation    uint64                 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"` // 0: the row's epoch; else the generation, above it, that seals its name
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2541,6 +2542,13 @@ func (x *EvsName) GetSealedName() []byte {
 func (x *EvsName) GetEpoch() uint64 {
 	if x != nil {
 		return x.Epoch
+	}
+	return 0
+}
+
+func (x *EvsName) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
 	}
 	return 0
 }
@@ -9875,13 +9883,16 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"versioning\"g\n" +
 	"\fEvsNameTable\x120\n" +
 	"\x05names\x18\x01 \x03(\v2\x1a.urnetwork.sidecar.EvsNameR\x05names\x12%\n" +
-	"\x0eremoved_tokens\x18\x02 \x03(\fR\rremovedTokens\"j\n" +
+	"\x0eremoved_tokens\x18\x02 \x03(\fR\rremovedTokens\"\x8a\x01\n" +
 	"\aEvsName\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\fR\x05token\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\rR\x04kind\x12\x1f\n" +
 	"\vsealed_name\x18\x03 \x01(\fR\n" +
 	"sealedName\x12\x14\n" +
-	"\x05epoch\x18\x04 \x01(\x04R\x05epoch\"\x90\x01\n" +
+	"\x05epoch\x18\x04 \x01(\x04R\x05epoch\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x05 \x01(\x04R\n" +
+	"generation\"\x90\x01\n" +
 	"\n" +
 	"EvsLocator\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x0e\n" +

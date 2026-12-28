@@ -859,10 +859,6 @@ func (self *evsConfigHeadReplay) apply(ctx context.Context, keys *evsReadKeys, s
 		}
 		self.epoch, self.tokenPathKeys = epoch, tokenPathKeys
 	}
-	nameKey, err := keys.manifest(ctx, epoch)
-	if err != nil {
-		return err
-	}
 	pathKey, err := keys.path(ctx, epoch)
 	if err != nil {
 		return err
@@ -912,7 +908,7 @@ func (self *evsConfigHeadReplay) apply(ctx context.Context, keys *evsReadKeys, s
 				if err != nil {
 					return err
 				}
-				name, err := EvsNameOpen(nameKey, pathKey, change.TokenPath.Last(), child, row.GetSealedName())
+				name, err := keys.openRow(ctx, row, epoch, push.GetGeneration(), pathKey, change.TokenPath.Last(), child)
 				if err != nil {
 					return err
 				}

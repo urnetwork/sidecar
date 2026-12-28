@@ -1116,10 +1116,6 @@ func (self *evsPrefixJudge) foldPush(ctx context.Context, repo *EvsRepo, refId I
 				}
 			}
 			if named {
-				manifest, err := keys.manifest(ctx, epoch)
-				if err != nil {
-					return nil, err
-				}
 				pathKey, err := keys.path(ctx, epoch)
 				if err != nil {
 					return nil, err
@@ -1129,9 +1125,12 @@ func (self *evsPrefixJudge) foldPush(ctx context.Context, repo *EvsRepo, refId I
 					if err != nil {
 						continue
 					}
-					name, err := EvsNameOpen(manifest, pathKey, change.TokenPath.Last(), child, row.GetSealedName())
+					name, err := keys.openRow(ctx, row, epoch, statement.Statement.Push.GetGeneration(), pathKey, change.TokenPath.Last(), child)
+					if err != nil && !evsNameTampered(err) {
+						return nil, err
+					}
 					if err != nil {
-						// a row this device cannot open names nothing: its path is journalled unnamed
+						// a row that isn't what it says names nothing: its path is journalled unnamed
 						continue
 					}
 					childKey := evsPrefixFoldKey(epoch, append(slices.Clone(change.TokenPath), child))

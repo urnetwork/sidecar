@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -429,6 +430,121 @@ func evsTestMapNamesSealed(t *testing.T, writer *evsTestWriter, held []uint64, s
 	if named == 0 {
 		t.Error("the store was sent no map's names")
 	}
+}
+
+// A device that was removed holds generation 1, and the removal's generation 2 went to the others. Until the path epoch
+// lands, up to a day later, new names go on under the epoch that it knows, so that it could test a guessed one; with every
+// byte that the store was sent it reads none of them, only those from before its removal. The others list them all, before
+// the epoch and after.
+func TestARemovedDeviceReadsNoNameWrittenAfterItsRemoval(t *testing.T) {
+	ctx := context.Background()
+	writer := newEvsTestMapperWriter(t)
+	repoId := writer.world.repoId
+	for _, path := range []string{"payroll.txt", "d/new/deep.txt"} {
+		if _, err := writer.write(t, path, []byte("content of "+path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := writer.write(t, "d/c", nil); err != nil {
+		t.Fatal(err)
+	}
+	if writer.world.currentEpoch != 1 {
+		t.Fatalf("the ref at epoch %d before its map", writer.world.currentEpoch)
+	}
+	// every name that generation opens, of all that the store was sent
+	readWith := func(generation uint64) map[string]bool {
+		read := map[string]bool{}
+		open := func(epoch uint64, parent EvsToken, child EvsToken, sealed []byte) {
+			keys := evsTestKeys(t, repoId, generation)
+			for pathEpoch := uint64(1); pathEpoch <= generation; pathEpoch += 1 {
+				if name, err := EvsNameOpen(keys.manifest, evsTestPathKey(t, repoId, pathEpoch), parent, child, sealed); err == nil {
+					read[string(name)] = true
+				}
+			}
+		}
+		openMove := func(move *protocol.EvsPathMove) {
+			tokenPath, err := ParseEvsTokenPath(move.GetNewTokenPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if 0 < len(move.GetSealedName()) {
+				open(0, tokenPath.Parent(), tokenPath.Last(), move.GetSealedName())
+			}
+		}
+		for _, parts := range writer.server.mapParts {
+			for _, part := range parts {
+				for _, move := range evsTestMapMoves(t, [][]byte{part}) {
+					openMove(move)
+				}
+			}
+		}
+		for _, commit := range writer.world.commits {
+			checked, err := EvsCheckPayload(commit.parsed, commit.built.Payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range checked.TailMoves {
+				move := &protocol.EvsPathMove{}
+				if err := proto.Unmarshal(item, move); err != nil {
+					t.Fatal(err)
+				}
+				openMove(move)
+			}
+			for _, change := range checked.Changes {
+				entry := &protocol.EvsEntryVersion{}
+				if !change.WritesEntry() || proto.Unmarshal(change.EntryVersion, entry) != nil {
+					continue
+				}
+				for _, row := range entry.GetNames().GetNames() {
+					open(commit.parsed.Push.GetPathEpoch(), change.TokenPath.Last(), EvsToken(row.GetToken()), row.GetSealedName())
+				}
+			}
+		}
+		return read
+	}
+	before, after := []string{"a", "d", "b", "c"}, []string{"payroll.txt", "new", "deep.txt"}
+	check := func(when string, written []string) {
+		t.Helper()
+		removed, others := readWith(1), readWith(2)
+		for _, name := range before {
+			if !removed[name] {
+				t.Errorf("%s: a device that held generation 1 doesn't read %q, from before its removal", when, name)
+			}
+		}
+		for _, name := range written {
+			if removed[name] || !others[name] {
+				t.Errorf("%s: %q, written after a removal: the removed device reads it %t, the others %t", when, name, removed[name], others[name])
+			}
+		}
+		for path, want := range map[string]string{"": "a d payroll.txt", "d": "b new", "d/new": "deep.txt"} {
+			listing, err := writer.world.reader(t, evsTestId("lister "+when+path)).client.Repo(repoId).List(ctx, &EvsReadArgs{Path: path})
+			if err != nil {
+				t.Fatalf("%s: the listing of %q: %v", when, path, err)
+			}
+			names := []string{}
+			for _, entry := range listing.Entries {
+				if name := string(entry.Name); name != "later.txt" {
+					names = append(names, name)
+				}
+			}
+			slices.Sort(names)
+			if strings.Join(names, " ") != want {
+				t.Errorf("%s: %q lists %q", when, path, names)
+			}
+		}
+	}
+	check("before the epoch", after)
+
+	if err := writer.repo.TickMapper(ctx, writer.world.refId); err != nil {
+		t.Fatalf("the map: %v", err)
+	}
+	if _, err := writer.write(t, "later.txt", []byte("later")); err != nil {
+		t.Fatal(err)
+	}
+	if writer.world.currentEpoch != 2 {
+		t.Fatalf("the ref at epoch %d after its map", writer.world.currentEpoch)
+	}
+	check("after the epoch", append(slices.Clone(after), "later.txt"))
 }
 
 // A device removed since holds generation 1, and generation 2 where a hostile rotation was made for it, which the others
