@@ -607,7 +607,7 @@ type recordApprovalAnswers struct {
 	// each approval's denials and cancels: one closes its request where recordAnswerStops says so
 	closings map[Id][]*RecordReadEntry
 	// each approval that a sidecar filed a use of, with that sidecar: a used approval asks nobody again, whether or not
-	// its decision is here
+	// its decision is here. That nobody waits for one any more is no use (approvalUseTaken)
 	used map[[2]Id]bool
 	// each approval's Signed as stored, in the logs' order, the same bytes in two logs once
 	approvals map[Id][][]byte
@@ -621,7 +621,7 @@ func (self *RecordApprovals) answersIn(logIds ...Id) *recordApprovalAnswers {
 		for _, entry := range self.reader.shownEntriesOfKinds(logId, RecordKindApprovalDecision, RecordKindApprovalCancel, RecordKindApprovalUse) {
 			if entry.Kind() == RecordKindApprovalUse {
 				use := &protocol.ApprovalUseBody{}
-				if entry.Body != nil && proto.Unmarshal(entry.Body, use) == nil && len(use.GetApprovalId()) == recordIdByteCount {
+				if entry.Body != nil && proto.Unmarshal(entry.Body, use) == nil && approvalUseTaken(use) && len(use.GetApprovalId()) == recordIdByteCount {
 					answers.used[[2]Id{recordIdOf(use.GetApprovalId()), recordIdOf(entry.Header.Header.GetWriterSidecarId())}] = true
 				}
 				continue
@@ -762,7 +762,8 @@ func recordAnswerStops(auth RecordAuthView, request *StoredApprovalRequest, answ
 // Whether answer, a denial or a cancel entry of request, is the word of a member the request asks: the identity key of an
 // approving device of theirs signs it, also of one revoked since, and a denial names them and the request's bytes. A
 // harness's denial is the requesting sidecar's own, for its member, asked or not, as its requester takes it
-// (approvalVerifyDecision); and a member may cancel what a sidecar of theirs asked. A log holds whatever its writers
+// (approvalVerifyDecision); a member may cancel what a sidecar of theirs asked; and any sidecar takes back what it asked
+// itself, a tagged one too, which may approve nothing (§16.6's withdrawn row). A log holds whatever its writers
 // file, a tagged sidecar that deposits in its sponsor's vault and a colleague's that deposits in the team record among
 // them, and no such answer takes a request from its approvers' lists or from its requester.
 func recordAnswerCloses(auth RecordAuthView, request *StoredApprovalRequest, answer *RecordReadEntry) bool {
@@ -793,7 +794,8 @@ func recordAnswerCloses(auth RecordAuthView, request *StoredApprovalRequest, ans
 		// a presence key alone answers nothing (D-MCP-43)
 		return false
 	}
-	if memberId, ok := recordApproverMember(auth, signerId); !ok || !may(signerId, memberId) {
+	own := answer.Kind() == RecordKindApprovalCancel && bytes.Equal(request.Request.GetRequesterSidecarId(), signerId[:])
+	if memberId, ok := recordApproverMember(auth, signerId); !own && (!ok || !may(signerId, memberId)) {
 		return false
 	}
 	identityKey := auth.IdentityKey(signerId)
