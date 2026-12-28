@@ -574,7 +574,8 @@ func newTestErasureSeed(t *testing.T) *testErasureSeed {
 	t.Helper()
 	world, evs := newTestErasureWorld(t)
 	seed := &testErasureSeed{world: world, evs: evs, memberId: sidecar.NewId(), runId: sidecar.NewId()}
-	seed.owner, seed.repoId = world.announcedRepo(testErasureRepoTitle)
+	// an entry that a build before format 2 wrote, moved onto the r/ file: both carriers held the name
+	seed.owner, seed.repoId = world.announcedRepoOnEntry(testErasureRepoTitle)
 	world.cards.RaiseFormat(world.directoryId)
 	seed.owner.mustSync(t)
 	if writes, err := seed.owner.client.MaintainRepos(t.Context()); err != nil || len(writes) != 1 {

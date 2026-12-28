@@ -8,7 +8,8 @@
 // showed it and a restart (owner decision 472); the superseded rule (QD-1061), on a directory admin's device admitted
 // after the later request's ERASEs, and for a request whose marker a later request erased before it was worked, never
 // for a revocation its revoker has not read back, with expiry keeping the marker of a request inside its delay; two runners racing, one ERASE committing; the indexer rule;
-// and expiry holding an item's newest copy.
+// and expiry holding an item's newest copy. The copies are announce entries, which a build before storage format 2
+// wrote (directory_entries_export_test.go); the files' half is directory_erasure_index_test.go's.
 
 package sidecar_test
 
@@ -178,7 +179,7 @@ func (self *testDirectoryDevice) liveAnnouncements(t *testing.T) map[sidecar.Id]
 
 func TestDirectoryAdminErasesAnEntry(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	_, repoId := world.announcedRepo("design notes")
+	_, repoId := world.announcedRepoOnEntry("design notes")
 	admin := world.adminDevice()
 	admin.client.BindEraser(admin.record.Eraser().Erase)
 	admin.mustSync(t)
@@ -232,11 +233,11 @@ func TestDirectoryAdminErasesAnEntry(t *testing.T) {
 
 func TestDirectoryRunnerErasesExactlyTheCopiesNamingTheRepo(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
-	_, otherRepoId := world.announcedRepo("billing")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
+	_, otherRepoId := world.announcedRepoOnEntry("billing")
 	owner.mustSync(t)
 	// a second version of the item, and two members' runs, one in each repo
-	if _, err := owner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Description: "the redesign", Confirmed: true}); err != nil {
+	if _, err := owner.client.AnnounceRepoOnEntryForTest(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Description: "the redesign", Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	owner.flush(t)
@@ -247,7 +248,7 @@ func TestDirectoryRunnerErasesExactlyTheCopiesNamingTheRepo(t *testing.T) {
 	otherRunId := runWriter.announceRunIn(otherRepoId, memberId)
 
 	owner.mustSync(t)
-	revocation, err := owner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	revocation, err := owner.client.RevokeRepoOnEntriesForTest(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil || revocation.MarkerVersion != 3 {
 		t.Fatalf("the revocation: %+v, %v", revocation, err)
 	}
@@ -445,7 +446,7 @@ func TestDirectoryRunnerRefusesARequestThatFailsItsCheck(t *testing.T) {
 // sweep, which goes under request 2, and through a restart of the runner's client over its own copy.
 func TestDirectoryRunnerKeepsALapsedRequestLapsed(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
 	memberId := sidecar.NewId()
 	runWriter := world.memberWriter(memberId)
 	world.publish()
@@ -454,11 +455,11 @@ func TestDirectoryRunnerKeepsALapsedRequestLapsed(t *testing.T) {
 	runner, raises := admin.runner(t, 4*time.Minute, nil)
 
 	owner.mustSync(t)
-	first, err := owner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	first, err := owner.client.RevokeRepoOnEntriesForTest(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil || first.MarkerVersion != 2 {
 		t.Fatalf("the first revocation: %+v, %v", first, err)
 	}
-	if _, err := owner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
+	if _, err := owner.client.AnnounceRepoOnEntryForTest(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	owner.flush(t)
@@ -472,7 +473,7 @@ func TestDirectoryRunnerKeepsALapsedRequestLapsed(t *testing.T) {
 
 	// the second revocation's marker, a higher version, revives nothing: request 2 alone is work
 	owner.mustSync(t)
-	second, err := owner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	second, err := owner.client.RevokeRepoOnEntriesForTest(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil || second.RequestId == first.RequestId || second.MarkerVersion != 4 || second.State != sidecar.DirectoryRevocationPending {
 		t.Fatalf("the second revocation: %+v, %v", second, err)
 	}
@@ -566,7 +567,7 @@ func TestDirectoryRunnerKeepsALapsedRequestLapsed(t *testing.T) {
 // request first.
 func TestDirectoryRunnerReadsARequestSupersededOnACopyAdmittedAfterTheErasure(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
 	memberId := sidecar.NewId()
 	runWriter := world.memberWriter(memberId)
 	world.publish()
@@ -575,16 +576,16 @@ func TestDirectoryRunnerReadsARequestSupersededOnACopyAdmittedAfterTheErasure(t 
 	runner, _ := admin.runner(t, 0, nil)
 
 	owner.mustSync(t)
-	first, err := owner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	first, err := owner.client.RevokeRepoOnEntriesForTest(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil || first.MarkerVersion != 2 {
 		t.Fatalf("the first revocation: %+v, %v", first, err)
 	}
-	if _, err := owner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
+	if _, err := owner.client.AnnounceRepoOnEntryForTest(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	owner.flush(t)
 	owner.mustSync(t)
-	second, err := owner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	second, err := owner.client.RevokeRepoOnEntriesForTest(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil || second.RequestId == first.RequestId || second.MarkerVersion != 4 {
 		t.Fatalf("the second revocation: %+v, %v", second, err)
 	}
@@ -661,7 +662,7 @@ func TestDirectoryRunnerSupersedesARequestWhoseMarkerALaterRequestErased(t *test
 	runner, raises := admin.runner(t, 0, nil)
 
 	firstOwner.mustSync(t)
-	first, err := firstOwner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	first, err := firstOwner.client.RevokeRepoOnEntriesForTest(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil || first.MarkerVersion != 1 {
 		t.Fatalf("the first revocation: %+v, %v", first, err)
 	}
@@ -677,7 +678,7 @@ func TestDirectoryRunnerSupersedesARequestWhoseMarkerALaterRequestErased(t *test
 	}
 
 	secondOwner.mustSync(t)
-	second, err := secondOwner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	second, err := secondOwner.client.RevokeRepoOnEntriesForTest(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil || second.RequestId == first.RequestId || second.MarkerVersion != 2 {
 		t.Fatalf("the second revocation: %+v, %v", second, err)
 	}
@@ -740,25 +741,25 @@ func TestDirectoryRevokeNotReadBackIsNotSuperseded(t *testing.T) {
 	repoId := world.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, firstWriter, secondWriter)
 	firstOwner := world.device(firstWriter)
 	secondOwner := world.device(secondWriter)
-	if _, err := firstOwner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
+	if _, err := firstOwner.client.AnnounceRepoOnEntryForTest(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	firstOwner.flush(t)
 	firstOwner.mustSync(t)
 	secondOwner.mustSync(t)
-	if _, err := secondOwner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Description: "the redesign", Confirmed: true}); err != nil {
+	if _, err := secondOwner.client.AnnounceRepoOnEntryForTest(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Description: "the redesign", Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	secondOwner.flush(t)
 	secondOwner.mustSync(t)
-	second, err := secondOwner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	second, err := secondOwner.client.RevokeRepoOnEntriesForTest(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil || second.MarkerVersion != 3 {
 		t.Fatalf("the second admin's revocation: %+v, %v", second, err)
 	}
 	secondOwner.flush(t)
 
 	// the first admin's copy still shows version 1: its marker is version 2, and waits unpushed
-	first, err := firstOwner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	first, err := firstOwner.client.RevokeRepoOnEntriesForTest(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil || first.MarkerVersion != 2 || first.RequestId == second.RequestId {
 		t.Fatalf("the first admin's revocation: %+v, %v", first, err)
 	}
@@ -795,18 +796,18 @@ func TestDirectoryRevokeNotReadBackIsNotSuperseded(t *testing.T) {
 // through the delay, erases the copy under the request, and only then lets the marker go.
 func TestDirectoryRunnerExpiryKeepsTheMarkerOfARequestInsideItsDelay(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
 	memberId := sidecar.NewId()
 	runWriter := world.memberWriter(memberId)
 	world.publish()
 	owner.mustSync(t)
-	first, err := owner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	first, err := owner.client.RevokeRepoOnEntriesForTest(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil || first.MarkerVersion != 2 {
 		t.Fatalf("the revocation: %+v, %v", first, err)
 	}
 	owner.flush(t)
 	owner.mustSync(t)
-	if _, err := owner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, Private: true, Confirmed: true}); err != nil {
+	if _, err := owner.client.AnnounceRepoOnEntryForTest(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, Private: true, Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	owner.flush(t)
@@ -890,7 +891,7 @@ func TestDirectoryRunnerExpiryKeepsTheMarkerOfARequestInsideItsDelay(t *testing.
 
 func TestDirectoryRunnersRacingCommitOneErase(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
 	owner.mustSync(t)
 	revocation, err := owner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil {
@@ -928,7 +929,7 @@ func TestDirectoryRunnersRacingCommitOneErase(t *testing.T) {
 
 func TestDirectoryRunnerIsTheIndexerAdminElseEveryAdmin(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
 	owner.mustSync(t)
 	if _, err := owner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true}); err != nil {
 		t.Fatal(err)
@@ -964,7 +965,7 @@ func TestDirectoryRunnerIsTheIndexerAdminElseEveryAdmin(t *testing.T) {
 
 func TestDirectoryRunnerExpiryHoldsAnItemsNewestCopy(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
 	memberId := sidecar.NewId()
 	runWriter := world.memberWriter(memberId)
 	world.publish()
@@ -972,7 +973,7 @@ func TestDirectoryRunnerExpiryHoldsAnItemsNewestCopy(t *testing.T) {
 	world.clock.Advance(10 * 24 * time.Hour)
 	world.publish()
 	owner.mustSync(t)
-	if _, err := owner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Description: "ten days on", Confirmed: true}); err != nil {
+	if _, err := owner.client.AnnounceRepoOnEntryForTest(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Description: "ten days on", Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	owner.flush(t)

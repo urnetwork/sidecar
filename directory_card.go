@@ -597,6 +597,21 @@ func (self *directoryFiles) breached(path string) bool {
 	return self.refused[path]
 }
 
+// The repos whose r/ file the copy holds in a version not judged yet: its push's pin ahead of the state, or a file that
+// did not open or was not kept.
+func (self *directoryFiles) unjudgedRepos() map[Id]bool {
+	files := self.client.store.filesForFold()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	repoIds := map[Id]bool{}
+	for _, file := range files {
+		if repoId, ok := directoryRepoPathRepo(file.Path); ok && self.judged[file.Path] < file.PushVersion {
+			repoIds[repoId] = true
+		}
+	}
+	return repoIds
+}
+
 // The seq a version at path must rise above: the last accepted there, 0 for none.
 func (self *directoryFiles) seqAt(path string) uint64 {
 	if accepted := self.acceptedAt(path); accepted != nil {
@@ -1359,9 +1374,12 @@ func (self *DirectoryClient) putCard(ctx context.Context, items []*protocol.Anno
 	}
 }
 
-// The versions every accepted card and repo file holds, for the fold, judging what is new first; set for every leg
-// that links this file.
+// The versions every accepted card and repo file holds, for the fold, judging what is new first, and the repos whose
+// file is not judged yet, for the repos' upkeep; set for every leg that links this file.
 func init() {
+	directoryRepoFilesUnjudged = func(client *DirectoryClient, fold *DirectoryFold) map[Id]bool {
+		return client.filesOf(fold).unjudgedRepos()
+	}
 	directoryFoldFiles = func(client *DirectoryClient, fold *DirectoryFold) []*directoryVersion {
 		// whatever a sync judges, the loop's next pass repairs (directory_repair.go)
 		client.repairs()

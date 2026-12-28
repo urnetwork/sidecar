@@ -511,7 +511,7 @@ func TestDirectoryListFilters(t *testing.T) {
 // its signer; the request keeps no lapse; the marker stands; and the runner works the request, its ERASE naming it.
 func TestDirectoryFoldLapsesNoRevocationOnARefusedItem(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
 	owner.mustSync(t)
 	revocation, err := owner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil || revocation.MarkerVersion != 2 {
@@ -552,13 +552,13 @@ func TestDirectoryFoldLapsesNoRevocationOnARefusedItem(t *testing.T) {
 // took those entries; it still finds request 1 lapsed at version 3, and request 2 standing.
 func TestDirectoryFoldKeepsAFullVersionPastItsErasure(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
 	owner.mustSync(t)
-	first, err := owner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	first, err := owner.client.RevokeRepoOnEntriesForTest(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := owner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
+	if _, err := owner.client.AnnounceRepoOnEntryForTest(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	owner.flush(t)
