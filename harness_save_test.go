@@ -502,12 +502,14 @@ func newTestHarnessSaveMemory(t *testing.T, world *testSafetyApprovalWorld) *har
 		project: func(text []byte) ([]byte, int, error) { return text, 0, nil }}
 }
 
-// A browser refuses what nobody declared and what nobody can be asked for. An app saves both.
+// A browser refuses what nobody declared, what no line says (owner decision 1463) and what nobody can be asked for. An app
+// saves all of it.
 func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 	change := func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return []*MemberHarnessConfigEdit{{Path: []string{"later"}, Value: []byte(`"a screen added later"`)}}, nil
 	}
-	declared := testMemberConfigConfirmed.of(&harnessSaving{save: "later", content: []byte("later")})
+	declared := testMemberConfigConfirmed.of(&harnessSaving{save: "later", content: []byte("later"), facts: testHarnessSaveFacts("later")})
+	unsaid := testMemberConfigConfirmed.of(&harnessSaving{save: "later", content: []byte("later")})
 	for name, current := range map[string]struct {
 		app    bool
 		args   *MemberHarnessConfigUpdateArgs
@@ -516,8 +518,10 @@ func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 	}{
 		"an app's":                      {app: true, args: testMemberConfigConfirmed},
 		"an app's, declared":            {app: true, args: declared},
+		"an app's that no line says":    {app: true, args: unsaid},
 		"a browser's":                   {args: testMemberConfigConfirmed, want: ErrHarnessConfigRefused},
 		"a browser's, declared":         {args: declared},
+		"a browser's that no line says": {args: unsaid, want: ErrHarnessConfigRefused},
 		"a browser's with nobody there": {args: declared, silent: true, want: ErrSidecarActPresence},
 	} {
 		t.Log(name)
@@ -533,12 +537,14 @@ func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = store.Update(t.Context(), current.args, change)
-		pushes := 1
+		pushes, asked := 1, 0
 		if current.want != nil {
 			pushes = 0
+		} else if !current.app {
+			asked = 1
 		}
-		if !errors.Is(err, current.want) || len(server.postedStatements) != pushes {
-			t.Fatalf("%v, %d pushes", err, len(server.postedStatements))
+		if !errors.Is(err, current.want) || len(server.postedStatements) != pushes || len(saver.asked) != asked {
+			t.Fatalf("%v, %d pushes, asked %v", err, len(server.postedStatements), saver.asked)
 		}
 	}
 	// a store of its own has nobody to ask, and is a browser's only where the platform is one
