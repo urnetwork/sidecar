@@ -61,6 +61,7 @@ func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.Memb
 		t.Fatalf("the copy's device does not use the network's storage: %+v", status)
 	}
 	take.device.reads(log, take.readThrough)
+	take.device.signsIn()
 	sidecar := take.device.sidecar
 	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{newTestStorageComponent(t, sidecar, false)}}
 
@@ -115,6 +116,33 @@ func (self *storageJoinTestDevice) reads(log *testConfigNet, through uint64) {
 		follower.client, follower.storeState = client, read.State()
 	}()
 	self.sidecar.InstallAuthority(&storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: read.State()})
+}
+
+// The device's Sidecar has the whole identity that a sign-in leaves: its network's id, by which it finds its copy's directory
+// and log, and in the network's keychain the keys that sign for it.
+func (self *storageJoinTestDevice) signsIn() {
+	self.t.Helper()
+	binding := testBindingFields()
+	binding.NetworkId, binding.SidecarId = self.networkId, self.device.sidecarId
+	clientLabel := "client of " + self.device.sidecarId.String()
+	binding.ClientId = testConfigId(clientLabel)
+	keys := &sidecarIdentityKeys{identitySeed: self.device.key.Seed(), clientKeySeed: testConfigDeviceKey(clientLabel).Seed()}
+	defer keys.erase()
+	signed, err := NewSidecarIdentityBinding(binding, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	secrets := self.instance.secrets(self.networkId, sidecarCoreSecretsNamespace)
+	identity, err := persistSidecarIdentity(secrets, keys, signed)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.sidecar.setIdentity(secrets, identity)
+	for _, transition := range []sidecarTransition{{to: SidecarStateUnenrolled}, {to: SidecarStateOffline, generation: identity.Generation}} {
+		if !self.sidecar.applyTransition(transition) {
+			self.t.Fatalf("the device did not move to %s", transition.to)
+		}
+	}
 }
 
 // The holder's store as it was when it was copied: its log alone.
