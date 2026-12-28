@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -334,5 +335,29 @@ func TestEvsRepoActivated(t *testing.T) {
 		if active != each.want || (err != nil) != each.fails || asked != "GET /evs/v1/repos/"+evsUrlId(repoId) {
 			t.Errorf("%s: %t, %v, by %q", each.name, active, err, asked)
 		}
+	}
+}
+
+// A store that the network's storage has moved to says nothing of a mailbox that isn't there: it stayed where the storage
+// was, until a device of its member's brings it. Nobody is offered to replace it, and a yes from before deletes nothing.
+func TestMailReposUnfinishedIsNotWhatStayedBehind(t *testing.T) {
+	world := newMailReposTestWorld(t)
+	ctx := t.Context()
+	memberId, phone := world.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	laptop := world.fixture.device(memberId, phone.Bytes())
+	world.rebuild()
+	left := world.begin(phone, protocol.RepoKind_REPO_KIND_MAILBOX)
+	world.setEvsState(left, protocol.EvsRepoState_EVS_REPO_STATE_UNSPECIFIED)
+	repos := world.repos(laptop)
+	if unfinished, err := repos.Unfinished(ctx, memberId); err != nil || unfinished == nil || unfinished.RepoId != left {
+		t.Fatalf("in the store that the network began with: %+v, %v", unfinished, err)
+	}
+	world.configActiveMs = (24 * time.Hour).Milliseconds()
+	filedCount := len(world.filedTypes())
+	if unfinished, err := repos.Unfinished(ctx, memberId); err != nil || unfinished != nil {
+		t.Fatalf("in a store that came later: %+v, %v", unfinished, err)
+	}
+	if err := repos.ReplaceUnfinished(ctx, left); !errors.Is(err, ErrMailNotUnfinished) || len(world.filedTypes()) != filedCount {
+		t.Fatalf("a yes to it: %v", err)
 	}
 }

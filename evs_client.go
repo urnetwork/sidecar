@@ -303,6 +303,8 @@ type EvsClient struct {
 	erasureJudges any
 	// what reads do once and share (evs_read_shared.go), nil where each works alone
 	sharing evsReadSharing
+	// follows the executed drops of what this device holds (evs_drop_executed.go), nil where no host is bound
+	dropFollow evsDropFollow
 	// the cap the cache starts at when it is first used (evs_mirror_cache.go), set once by NewEvsClient
 	cacheCapByteCount int64
 	// a guard every plan passes after the inbox refusal (evs_plan.go's SetWriteGuard), nil for none

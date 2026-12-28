@@ -92,6 +92,9 @@ type StorageStateRecord struct {
 	// The network store this device held went whole to the device its log names: it stays open to give what is left of
 	// it and to say where it went, and it is no store in use (storage_migrate_whole_across.go).
 	StoreLeft bool `json:"store_left,omitempty"`
+	// One that this device gave went on here, since its new place was lost: storage.copies says what is still brought to it
+	// (storage_take_left.go).
+	StoreTakenAgain bool `json:"store_taken_again,omitempty"`
 	// The network store in use is this device's own island, become it in place for another device to take over
 	// (storage_give_island.go). An app's or a browser's opens its store by it before its log is read.
 	IslandGiven bool `json:"island_given,omitempty"`
@@ -107,6 +110,13 @@ type StorageStateRecord struct {
 	// hosted one, or the hosted store had a repo move down there. False for a device that joined while the store moved up;
 	// nil where neither was kept (storage_follow.go's own row).
 	NetworkStoreUsed *bool `json:"network_store_used,omitempty"`
+	// The stores of this network that this device's clients left for the one of a device, the newest last, until nothing of
+	// its member's is left there (storage_own_part.go).
+	StoresLeft []storageStateStoreLeft `json:"stores_left,omitempty"`
+	// The tags of the enclaves that this device saw the log name as the storage's holder, and the log's last position before
+	// which it can have missed one (enclave_store_leave_held.go).
+	EnclavesHeld     []Id   `json:"enclaves_held,omitempty"`
+	EnclavesUnseenAt uint64 `json:"enclaves_unseen_at,omitempty"`
 	// The network store this device held and moved up whole, and when its own clients left it: until MovedAnswerTime later it
 	// answers the Owner's other devices how that move ended (storage_follow.go).
 	StoreMovedUp *storageStateMovedUp `json:"store_moved_up,omitempty"`
@@ -136,6 +146,12 @@ func newStorageStatePin(pin *bridge.AuthPin) *storageStatePin {
 // The entry as the log names it.
 func (self *storageStatePin) pin() *bridge.AuthPin {
 	return &bridge.AuthPin{Version: self.Version, Chain: bytes.Clone(self.Chain)}
+}
+
+// A store that this device's clients left for another one of the same network, and when.
+type storageStateStoreLeft struct {
+	Store  storageStateStoreRef `json:"store"`
+	LeftMs int64                `json:"left_ms"`
 }
 
 // A holder's device name. It stands apart from the store refs, which are compared by their names: a name learned or
@@ -285,6 +301,11 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 		record.NetworkStoreUsed = &used
 	}
 	record.StoreMovedUp = self.StoreMovedUp.clone()
+	record.StoresLeft = nil
+	for _, left := range self.StoresLeft {
+		record.StoresLeft = append(record.StoresLeft, storageStateStoreLeft{Store: *left.Store.clone(), LeftMs: left.LeftMs})
+	}
+	record.EnclavesHeld = slices.Clone(self.EnclavesHeld)
 	record.StoreRestored = self.StoreRestored.clone()
 	if self.HostedLogClaim != nil {
 		record.HostedLogClaim = newStorageStatePin(self.HostedLogClaim.pin())
@@ -391,6 +412,7 @@ func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
 		(len(record.NewReposAtHosted) != 0 && len(record.NewReposAtHosted) != sha256.Size) ||
 		(record.StoreFollowed != nil && !record.StoreFollowed.valid()) || (record.StoreFollowOver != nil && !record.StoreFollowOver.valid()) ||
 		(record.StoreMovedUp != nil && !record.StoreMovedUp.Store.valid()) || (record.StoreRestored != nil && !record.StoreRestored.valid()) ||
+		slices.ContainsFunc(record.StoresLeft, func(left storageStateStoreLeft) bool { return !left.Store.valid() }) ||
 		slices.ContainsFunc(record.StoresBeside, func(genesisSha256 []byte) bool { return len(genesisSha256) != sha256.Size }) ||
 		slices.ContainsFunc(record.StoresOwn, func(own storageStateOwnStore) bool {
 			return len(own.Directory) != sha256.Size || len(own.GenesisSha256) != 0 && len(own.GenesisSha256) != sha256.Size

@@ -29,8 +29,9 @@
 // Google Cloud alone moves. On AWS the design has the person approve a stack update in their console, and it is not
 // built: CloudFormation has no console link that fills an update in, a volume attachment is not replaced while the
 // volume is in use, and the kept role may neither attach nor detach one. A plain indexer's update, which has no
-// evidence to check, is not this file's either. The enclave that holds the network's store answers CLOUD_HOLDS_STORE as
-// for a restart: the store moves to another holder and back (DESIGN §11.12).
+// evidence to check, is not this file's either. The enclave that holds the network's store moves too, and its next one
+// opens the disk by the person's yes, as after a restart (enclave_store_reopen_device.go): the storage is closed from the
+// disk's move until then.
 
 package sidecar
 
@@ -73,6 +74,10 @@ func sameCloudStackResources(a *CloudStackResources, b *CloudStackResources) boo
 // that still waits for the person's decision is that same update.
 func (self *CloudWizard) prepareUpdate(ctx context.Context, read *CloudStackRead) (*CloudStackRead, error) {
 	record := read.Record
+	selfId, err := self.network.cloudWizardSidecarId()
+	if err != nil {
+		return nil, err
+	}
 	if !cloudEnclaveKind(record.Kind) {
 		return nil, cloudRefusal(CloudCodeNotOffered, "only an enclave is moved to a newer image by the wizard")
 	}
@@ -96,8 +101,14 @@ func (self *CloudWizard) prepareUpdate(ctx context.Context, read *CloudStackRead
 	if record.updating() && record.awaitsNext() && self.requestStands(ctx, record, adapter) {
 		return read, nil
 	}
-	if err := self.checkHoldsNoStore(record); err != nil {
+	holds, err := self.holdsStore(record)
+	if err != nil {
 		return nil, err
+	}
+	if holds {
+		if err := self.checkOpensStore(); err != nil {
+			return nil, err
+		}
 	}
 	if !record.updating() {
 		newest, err := self.args.Enclaves.onNewestImage(record)
@@ -116,7 +127,7 @@ func (self *CloudWizard) prepareUpdate(ctx context.Context, read *CloudStackRead
 	}
 	bootstrap, nonce, err := self.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{
 		Cloud: record.Cloud, Cpu: cloudEnclaveCpu(record), Role: cloudEnclaveRole(record.Kind), EnclaveId: *record.EnclaveId,
-		Incarnation: record.incarnation() + 1,
+		Incarnation: record.incarnation() + 1, ReopensStore: holds,
 	})
 	if err != nil {
 		return nil, cloudBootstrapRefusal(err)
@@ -125,6 +136,9 @@ func (self *CloudWizard) prepareUpdate(ctx context.Context, read *CloudStackRead
 		return nil, err
 	}
 	next := nextCloudIncarnation(record, bootstrap, nonce)
+	if holds {
+		next.CreatorSidecarId = selfId
+	}
 	if !record.updating() {
 		next.Prior.Resources = cloneCloudStackResources(record.Resources)
 	}
@@ -178,7 +192,7 @@ func (self *cloudCreateRun) makeNextVm(ctx context.Context, record *CloudStackRe
 	if err != nil {
 		return err
 	}
-	if err := self.wizard.checkHoldsNoStore(record); err != nil {
+	if err := self.wizard.checkStoreAsAsked(record); err != nil {
 		return err
 	}
 	if err := mover.MoveReady(record.Prior.Resources); err != nil {
@@ -199,8 +213,10 @@ func (self *cloudCreateRun) makeNextVm(ctx context.Context, record *CloudStackRe
 			return err
 		}
 	}
-	if err := self.wizard.retire(ctx, record, record.Prior.SidecarId); err != nil {
-		return err
+	if !self.wizard.reopensStore(record) {
+		if err := self.wizard.retire(ctx, record, record.Prior.SidecarId); err != nil {
+			return err
+		}
 	}
 	if self.invite == nil || !self.wizard.args.Now().Before(self.invite.expiresAt) {
 		if err := self.mintInvite(ctx, record); err != nil {
@@ -224,7 +240,7 @@ func (self *cloudCreateRun) takeDataDisk(ctx context.Context, record *CloudStack
 		return err
 	}
 	if !record.Prior.Taken {
-		if err := self.wizard.checkHoldsNoStore(record); err != nil {
+		if err := self.wizard.checkStoreAsAsked(record); err != nil {
 			return err
 		}
 		if err := mover.MoveReady(record.Prior.Resources); err != nil {

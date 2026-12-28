@@ -12,10 +12,12 @@
 //	absent    a segment or slot the source did not serve, or the mirror no longer holds, is left out where every version
 //	          of its push naming it is listed by a DROP whose window passed by this device's clock. One no entry left
 //	          names was named by a version held as zeros
-//	withheld  a mirror that copied the versions before the DROP still holds their bytes: a re-seed sends the inline
-//	          content of a version such a DROP lists as zeros, and leaves out the segments and slots no kept version of
-//	          any ref names, so that no store is given back what was erased. A move copies its source as it stands, and
-//	          what a round took over before the erasure goes with it: the DROP takes that at the destination too
+//	held      whatever the mirror still holds goes back, whatever DROP lists it. A mirror takes what a DROP listed out of
+//	          its own copies once evs reported that DROP done, so what it holds is of a DROP it never learned the end of,
+//	          which a cancel this device never saw may have called off. The DROP takes it at the store it goes to
+//	withheld  only a DROP that the store the walk goes to reports done, which nothing undoes, holds back what a mirror
+//	          still holds: the inline content of a version it lists goes as zeros, and the segments and slots that no
+//	          kept version of any ref names stay out, so that store is not given again what its own job deleted
 //	source    while a move copies its source (evs_migration_objects.go), a DROP may commit past the head it lists: content
 //	          missing that no DROP below it took makes the copy list the source again, ErrEvsReadStale, where the head
 //	          has moved
@@ -277,7 +279,7 @@ func (self *evsMirrorRun) migrationListAgain(ctx context.Context, head *EvsVerif
 }
 
 // Holds what a version comes without to the DROPs that took it, answered by version: an entry version held as zeros, and
-// one the mirror still holds whose inline content an executed DROP took, which the calls then carry as zeros too.
+// one the mirror still holds whose inline content a DROP done there took, which the calls then carry as zeros too.
 func (self *evsReseedRun) holdDropped(ctx context.Context, ref *EvsReseedRef, version uint64, held *evsReseedHeld, walk evsChangeWalk) (map[uint64]bool, error) {
 	drops := self.refDrops(ref)
 	took, err := drops.elided(ctx, version, held.statement, walk)
@@ -308,7 +310,7 @@ func (self *evsReseedRun) holdDropped(ctx context.Context, ref *EvsReseedRef, ve
 		}) {
 			return nil
 		}
-		if drop := drops.executed(version, epoch, change.TokenPath, entry.GetVersion()); drop != nil {
+		if drop := self.doneThere(drops, version, epoch, change.TokenPath, entry.GetVersion()); drop != nil {
 			held.zeroed[index] = true
 			took[drop.version] = true
 		}
@@ -342,10 +344,36 @@ func (self *evsReseedHeld) zeroEntries(payload []byte, part bool, writes int) ([
 	return payload, writes + len(entries), nil
 }
 
-// Reads which segments and slots the mirror may still hold that executed DROPs took: those a version such a DROP lists
-// names and no other version of any ref the mirror holds. A mirror of a store that ran no erasure reads its statements
-// alone. One the mirror holds only in part tells nothing of what a missing version names, so there everything it holds
-// is sent, and the DROP, in its turn, takes it at the destination.
+// The DROP past commitVersion listing a path's version that the store the walk goes to reports done, nil for none. The
+// DROPs are read.
+func (self *evsReseedRun) doneThere(drops *evsReplayDrops, commitVersion uint64, epoch uint64, tokenPath EvsTokenPath, version uint64) *evsHeldDrop {
+	drop := drops.held.listing(commitVersion, epoch, tokenPath, version)
+	if drop == nil || !self.doneDropIds[string(drop.lists.History().GetDropId())] {
+		return nil
+	}
+	return drop
+}
+
+// Asks the store the walk goes to which of the repo's DROPs are done there. One that does not say has none: what the
+// mirror holds is then sent, and nothing is lost by it.
+func (self *evsReseedRun) readDoneDrops(ctx context.Context) error {
+	self.doneDropIds = map[string]bool{}
+	statuses, err := self.repo.dropStatuses(ctx)
+	if err != nil {
+		return ctx.Err()
+	}
+	for _, status := range statuses {
+		if status.GetState() == protocol.EvsDropState_EVS_DROP_DONE {
+			self.doneDropIds[string(status.GetDropId())] = true
+		}
+	}
+	return nil
+}
+
+// Reads which segments and slots the mirror still holds that a DROP done at the store the walk goes to took: those a
+// version such a DROP lists names and no other version of any ref the mirror holds. A mirror of a store that ran no
+// erasure reads its statements alone. One the mirror holds only in part tells nothing of what a missing version names,
+// so there everything it holds is sent.
 func (self *evsReseedRun) readWithheld(ctx context.Context, refs []*EvsMirrorRef) error {
 	if !self.format2 {
 		return nil
@@ -370,7 +398,10 @@ func (self *evsReseedRun) readWithheld(ctx context.Context, refs []*EvsMirrorRef
 	if !dropping {
 		return nil
 	}
-	// each version's names to visit, whether an executed DROP lists it told; false where one could not be read
+	if err := self.readDoneDrops(ctx); err != nil || len(self.doneDropIds) == 0 {
+		return err
+	}
+	// each version's names to visit, whether a DROP done there lists it told; false where one could not be read
 	names := func(i int, visit func(id []byte, taken bool)) (bool, error) {
 		walk := &EvsReseedRef{RefId: refs[i].RefId, MirrorVersion: refs[i].Version}
 		for version := uint64(1); version <= walk.MirrorVersion; version += 1 {
@@ -396,7 +427,7 @@ func (self *evsReseedRun) readWithheld(ctx context.Context, refs []*EvsMirrorRef
 				if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
 					return false, nil
 				}
-				taken := refDrops[i].executed(version, epoch, change.TokenPath, entry.GetVersion()) != nil
+				taken := self.doneThere(refDrops[i], version, epoch, change.TokenPath, entry.GetVersion()) != nil
 				for _, locator := range entry.GetChain() {
 					if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_INLINE) {
 						visit(locator.GetId(), taken)

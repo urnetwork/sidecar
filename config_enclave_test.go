@@ -34,7 +34,12 @@ func newTestEnclaveNet(t *testing.T) *testEnclaveNet {
 	if AuthFeaturesImplemented()&AuthFeatureEnclaves == 0 {
 		t.Fatal("this build does not implement the enclaves feature")
 	}
-	net := newTestConfigNet(t)
+	return newTestEnclaveNetOn(t, newTestConfigNet(t))
+}
+
+// newTestEnclaveNet's on net, a network at its first base.
+func newTestEnclaveNetOn(t *testing.T, net *testConfigNet) *testEnclaveNet {
+	t.Helper()
 	for configVersion := uint64(2); configVersion <= testEnclaveConfigVersionCount; configVersion += 1 {
 		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(configVersion))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureEnclaves)}
 	}
@@ -59,6 +64,16 @@ func (self *testConfigNet) enclaveAdmission(incarnation testConfigDevice, sponso
 // The indexer enclave's incarnation's admission: the two tags, no member, no capability bit.
 func (self *testConfigNet) indexerEnclaveAdmission(incarnation testConfigDevice, enclaveId Id) *protocol.SidecarAdmit {
 	return self.admission(incarnation, []Id{EnclaveTagAtom(), EnclaveIdTagAtom(enclaveId)}, false, self.timeMs+7*24*60*60*1000, 0)
+}
+
+// Admits an enclave with a disk of its own to net, and answers its start.
+func admitTestStoreEnclave(net *testEnclaveNet, label string) testConfigDevice {
+	net.t.Helper()
+	start := net.incarnation(label + "'s start")
+	admit := net.indexerEnclaveAdmission(start, testConfigId(label))
+	admit.Capabilities = configCapabilityPersistentDisk
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+	return start
 }
 
 // A device of no member yet, an incarnation's sidecar.

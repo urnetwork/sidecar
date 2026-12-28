@@ -42,6 +42,9 @@ const (
 	StorageHomeToDevice StorageHomeDirection = "device"
 	// The same, to an enclave of the network's own.
 	StorageHomeToEnclave StorageHomeDirection = "enclave"
+	// What a person's own device brings to where the network's storage went, since the device that has it could not move it
+	// (storage_own_part.go).
+	StorageHomeOwnPart StorageHomeDirection = "part"
 )
 
 // Where such a move is (SidecarMigrationHome.Stage).
@@ -74,6 +77,12 @@ type SidecarMigrationHome struct {
 	Elsewhere bool `json:"elsewhere,omitempty"`
 	// With Elsewhere, the log was read naming that device: a naming of another one since ends this move.
 	Named bool `json:"named,omitempty"`
+	// The enclave that the storage goes into (storage_push_enclave.go), nil for any other move.
+	Enclave *SidecarMigrationEnclave `json:"enclave,omitempty"`
+	// A member's own part whose repos open at their source again, since it can't go on (storage_part_stores.go).
+	GivesBack bool `json:"gives_back,omitempty"`
+	// The person's yes was to our servers, and this device is only on the way there: the move up follows by itself.
+	ThenUp bool `json:"then_up,omitempty"`
 	// What this device fetched of each repo and what it proved, by repo.
 	Repos []*SidecarMigrationHomeRepo `json:"repos,omitempty"`
 }
@@ -102,6 +111,7 @@ func (self *SidecarMigrationHome) clone() *SidecarMigrationHome {
 		repoCopy := *repo
 		copied.Repos = append(copied.Repos, &repoCopy)
 	}
+	copied.Enclave = self.Enclave.clone()
 	return &copied
 }
 
@@ -119,7 +129,7 @@ func (self *SidecarMigrationHome) repo(repoId Id) *SidecarMigrationHomeRepo {
 
 // What of the move is done, for the person: what was fetched, then what was proven, then what is open here.
 func (self *SidecarMigration) HomeProgress() (repoCount int64, byteCount int64) {
-	for _, repo := range self.Repos {
+	for _, repo := range self.MovingRepos() {
 		row := self.Home.repo(repo.RepoId)
 		switch {
 		case repo.Finished():
@@ -129,7 +139,7 @@ func (self *SidecarMigration) HomeProgress() (repoCount int64, byteCount int64) 
 				repoCount += 1
 			}
 			continue
-		case self.Home.Stage == StorageHomeStageClear, row.Proven:
+		case self.Home.Stage == StorageHomeStageClear, row.Proven, repo.Step == SidecarMigrationStepActivated:
 		default:
 			continue
 		}
@@ -140,7 +150,7 @@ func (self *SidecarMigration) HomeProgress() (repoCount int64, byteCount int64) 
 
 // Whether Cancel takes the move back with nothing changed for anybody.
 func (self *SidecarMigration) HomeCancels() bool {
-	return self.Home != nil && !self.Home.Committed && self.State != SidecarMigrationDone
+	return self.Home != nil && !self.Home.Committed && self.State != SidecarMigrationDone && !self.pushedInto().opens()
 }
 
 // Whether the person can still call the move off, whichever way it goes: one to our servers only while it waits for a
@@ -150,19 +160,32 @@ func (self *SidecarMigration) Cancels() bool {
 		self.State == SidecarMigrationRunning
 }
 
+// The ClientId of the place that is our servers: no device has it, and it isn't empty, so that a yes that names no place is
+// never one to it.
+var StorageHomeServersId = Id{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+
 // A device that can hold the storage.
 type StorageHomePlace struct {
 	// How the network's log names it.
 	sidecarId Id
-	ClientId  Id
-	Name      string
-	This      bool
-	Phone     bool
-	Browser   bool
-	Enclave   bool
+	// What an enclave's every start is admitted with, zero for any other device.
+	enclaveTagId Id
+	ClientId     Id
+	Name         string
+	This         bool
+	Phone        bool
+	Browser      bool
+	Enclave      bool
+	// When an enclave's image is no longer allowed, ms since the epoch, where nothing brings its computer to a newer one:
+	// a storage that is still there then is lost for good. The person confirms that day (StorageHomeYes). 0 for no such day.
+	EndsMs int64
+	// Our servers, by way of this device: an enclave gives its storage to a device alone. ClientId is StorageHomeServersId.
+	Servers bool
 	// The move makes it an admin of repos that only the person's other devices administer, for good. The person is told
 	// before the yes.
 	JoinsAdmins bool
+	// Whose folders stay where the storage is, since this device may not move them. Their own devices do that.
+	Stays []*StorageStaysMember
 	// Why it can't be chosen now, "" for it can.
 	Blocked string
 	// The space that it is short of (Blocked room), 0 for not known.
@@ -232,5 +255,6 @@ func (self *SidecarMigration) home() bool {
 // Whether the source has stopped for everybody and this device alone can open it again: the run goes on after a failure
 // too, as it does for a repo that a move up has closed here (owner decision 1396).
 func (self *SidecarMigration) homeStopped() bool {
-	return self.home() && self.Home.Committed && !self.Home.Elsewhere && self.State != SidecarMigrationDone
+	return self.home() && (self.Home.Committed || self.pushedInto().stopped()) && !self.Home.Elsewhere && !self.Home.GivesBack &&
+		self.State != SidecarMigrationDone
 }

@@ -29,7 +29,10 @@
 // its method is a Confirm one, never run through MCP.
 //
 // What it prints is counts and opaque ids: each ref's version returned of the versions mirrored, why a ref stopped,
-// the segments sent and the slots taken, and each slot evs did not take.
+// the segments sent and the slots taken, and each slot evs did not take. A version that came back without its content,
+// with nothing in its history to explain it, is lost (sidecar.EvsReseedLost), and its line names the file where this
+// device can, to the person at the terminal alone. Another device that holds the content can still send it, so a
+// re-seed with one is not whole.
 
 package cli
 
@@ -130,10 +133,47 @@ type urEvsReseedParams struct {
 	Sign     bool   `json:"sign,omitempty"`
 }
 
-// evs.reseed's answer: what ur prints, a line each, and whether everything the mirror holds went.
+// evs.reseed's answer: what ur prints, a line each, whether everything the mirror holds went with nothing lost, and how
+// many versions are lost where all else went.
 type urEvsReseedReply struct {
-	Lines []string `json:"lines"`
-	Whole bool     `json:"whole"`
+	Lines     []string `json:"lines"`
+	Whole     bool     `json:"whole"`
+	LostCount uint64   `json:"lost_count,omitempty"`
+}
+
+// What the command ends with, nil for a whole re-seed.
+func (self *urEvsReseedReply) err() error {
+	switch {
+	case self.Whole:
+		return nil
+	case self.LostCount != 0:
+		return fmt.Errorf("all that this device holds is back, and %s", urEvsReseedLostWords(self.LostCount))
+	}
+	return errors.New("the re-seed is partial")
+}
+
+// How many versions came back without their content, in words.
+func urEvsReseedLostWords(count uint64) string {
+	if count == 1 {
+		return "1 version of a file came back without its content"
+	}
+	return fmt.Sprintf("%d versions of files came back without their content", count)
+}
+
+// A ref's versions that came back without their content, a line each.
+func urEvsReseedLostLines(ref *sidecar.EvsReseedRef) []string {
+	lines := []string{}
+	for _, lost := range ref.Lost {
+		name := lost.Path
+		if name == "" {
+			name = fmt.Sprintf("a file this device can't name (%x)", lost.TokenPath.Bytes())
+		}
+		lines = append(lines, fmt.Sprintf("    lost: version %d of %s: %s", lost.PathVersion, name, lost.Words()))
+	}
+	if uint64(len(ref.Lost)) < ref.LostCount {
+		lines = append(lines, fmt.Sprintf("    lost: %d more", ref.LostCount-uint64(len(ref.Lost))))
+	}
+	return lines
 }
 
 // A groups step's result as a line: what it did, its restore and its mend among them.
@@ -169,7 +209,14 @@ func urEvsReseedLines(repoId sidecar.Id, result *sidecar.EvsReseedResult) []stri
 		case ref.FileError != nil:
 			line += fmt.Sprintf(", EvsReseed not filed: %v", ref.FileError)
 		}
+		if ref.EndError != nil {
+			line += fmt.Sprintf(", what of it is lost is not known: %v", ref.EndError)
+		}
 		lines = append(lines, line)
+		lines = append(lines, urEvsReseedLostLines(ref)...)
+	}
+	if 0 < result.LackingCount {
+		lines = append(lines, fmt.Sprintf("  %d segments of files that keep no old versions are not in this mirror, and went unsent", result.LackingCount))
 	}
 	for _, slot := range result.Slots {
 		if slot.Refused == nil {
@@ -178,7 +225,11 @@ func urEvsReseedLines(repoId sidecar.Id, result *sidecar.EvsReseedResult) []stri
 		}
 		lines = append(lines, fmt.Sprintf("  slot %s: not taken: %v", slot.SlotId, slot.Refused))
 	}
-	if !result.Whole() {
+	switch {
+	case result.Whole():
+	case result.Returned() && 0 < result.LostCount():
+		lines = append(lines, urEvsReseedLostWords(result.LostCount())+"; another device that mirrors the repo may still hold it: run this there")
+	default:
 		lines = append(lines, "the re-seed is partial; run it again once what stopped it is mended")
 	}
 	return lines
@@ -239,6 +290,9 @@ func urEvsReseedMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				reply := &urEvsReseedReply{Lines: urEvsReseedNetworkLines(result), Whole: err == nil && result.Whole()}
+				if err == nil {
+					reply.LostCount = result.LostCount()
+				}
 				if err != nil {
 					reply.Lines = append(reply.Lines, fmt.Sprintf("the re-seed ended early: %v", err))
 				}
@@ -265,6 +319,9 @@ func urEvsReseedMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return nil, err
 			}
 			reply := &urEvsReseedReply{Lines: append(placedLines, urEvsReseedLines(repoId, result)...), Whole: err == nil && result.Whole()}
+			if err == nil && result.Returned() {
+				reply.LostCount = result.LostCount()
+			}
 			if err != nil {
 				// what went before the walk ended is still what evs now holds
 				reply.Lines = append(reply.Lines, fmt.Sprintf("the re-seed ended early: %v", err))
@@ -320,8 +377,5 @@ func runUrEvsReseed(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	for _, line := range reply.Lines {
 		cli.printf("%s\n", line)
 	}
-	if !reply.Whole {
-		return errors.New("the re-seed is partial")
-	}
-	return nil
+	return reply.err()
 }

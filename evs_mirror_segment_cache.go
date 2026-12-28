@@ -459,9 +459,12 @@ func (self *EvsMirrorStore) isFullWithLock() (bool, error) {
 	return len(refs) != 0, err
 }
 
-// Takes away an object an executed drop's listed versions alone name, false where it stays: in a full mirror, which
-// sends evs its history back after a site loss and stops at the first version it lacks content of (§11.13's re-seed
-// row), and where a queued write holds the segment.
+// A queued write holds a segment that a drop takes from a full mirror, so the drop waits for the write.
+var ErrEvsMirrorSegmentQueued = errors.New("evs: a queued write holds a segment the drop takes")
+
+// Takes away an object an executed drop's listed versions alone name, false where a queued write holds the segment. In
+// a full mirror, which evicts nothing, that is ErrEvsMirrorSegmentQueued, and the drop is applied again at a later
+// sync. The caller proved the drop over every version the store holds.
 func (self *EvsMirrorStore) RemoveDropped(key EvsMirrorKey) (bool, error) {
 	name, err := key.Name()
 	if err != nil {
@@ -469,13 +472,16 @@ func (self *EvsMirrorStore) RemoveDropped(key EvsMirrorKey) (bool, error) {
 	}
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
-	full, err := self.isFullWithLock()
-	if err != nil || full {
-		return false, err
-	}
 	if key.Family == EvsMirrorSegments {
 		holds, err := self.store.List(evsMirrorCacheHoldPrefix([sha256.Size]byte(key.ObjectId)))
-		if err != nil || len(holds) != 0 {
+		if err != nil {
+			return false, err
+		}
+		if len(holds) != 0 {
+			full, err := self.isFullWithLock()
+			if err == nil && full {
+				err = ErrEvsMirrorSegmentQueued
+			}
 			return false, err
 		}
 		self.cacheRevision++

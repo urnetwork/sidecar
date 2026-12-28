@@ -44,6 +44,12 @@ type wholeWorld struct {
 	switched   int
 	arrivals   int
 	sourceOpen int
+	// what the destination answers in place of the next arrival, nil for it
+	arriveError error
+	// an enclave's restart, for a move into one (storage_enclave_world_test.go), nil for every other move
+	restarts func(enclave *sidecar.SidecarMigrationEnclave) error
+	// the destination as the last run opened it
+	opened sidecar.StorageStoreRef
 }
 
 // The cut source's objects, as the held store's export snapshot gives them.
@@ -146,7 +152,18 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 				return access, nil
 			}
 			self.sourceOpen += 1
-			access.Source, access.Destination = source, destination
+			access.Source, access.Destination, self.opened = source, destination, to
+			if self.restarts != nil {
+				access.Restarts = func(ctx context.Context, migrationId sidecar.Id, enclave *sidecar.SidecarMigrationEnclave, check func([]*sidecar.SidecarMigrationRepo) error, save func() error) error {
+					if err := check(self.list()); err != nil {
+						return err
+					}
+					if err := self.restarts(enclave); err != nil {
+						return err
+					}
+					return save()
+				}
+			}
 			access.Repos = func(ctx context.Context) ([]*sidecar.SidecarMigrationRepo, error) { return self.list(), nil }
 			access.Administer = self.administer
 			access.HandOver = func(ctx context.Context, migrationId sidecar.Id, check func([]*sidecar.SidecarMigrationRepo) error) error {
@@ -165,6 +182,9 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 				}
 				if self.handed == 0 {
 					return errors.New("a repo arrived before the log was handed over")
+				}
+				if self.arriveError != nil {
+					return self.arriveError
 				}
 				self.arrivals += 1
 				if err := destination.Repo(repoId).PlaceWholeMigration(ctx, migrationId); err != nil {

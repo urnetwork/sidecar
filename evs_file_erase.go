@@ -262,6 +262,9 @@ func (self *evsFileEraseTarget) removed() bool {
 
 // Whether evs still serves the version's content: a drop's versions are served to nobody once its waiting time has
 // passed, and until then to everybody, and a replaced versionless one's content is gone.
+//
+// A version a re-seed brought back without its content stands: evs has nothing of it, but a device that has not synced
+// since may, and nothing proves it gone.
 func evsFileEraseStands(version *EvsHistoryVersion) bool {
 	return version.State != EvsVersionStateDropped && version.State != "collected"
 }

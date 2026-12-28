@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Personal import controls use the registered device's keeper, the signed
 // installation and the enrolled guest. A card never supplies a provider.

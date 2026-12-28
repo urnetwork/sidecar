@@ -1,8 +1,9 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
-// A person's own Start of a stopped import (DESIGN-COMPUTE §43.7, §16.3). A launch source that can prove the person's word
-// starts it with no approval. The shipped client's cannot (enclave_broker_source.go), so there the Start asks kind 19 as
-// any other start does, and waits for the answer: it never starts on less than one of the two.
+// A person's own Start of a stopped import (DESIGN-COMPUTE §43.7, §16.3). The shipped launch source proves the person's
+// word, their press on a device that may approve for them (AuthorizeEnclaveStart), so it starts with no approval. With a
+// source that proves none the Start asks kind 19 as any other start does, and waits for the answer: it never starts on less
+// than one of the two. A run's message to a stopped import always asks kind 19 (harnessImportWakes).
 package sidecar
 
 import "context"

@@ -28,14 +28,24 @@ func (self *Sidecar) cloudEndIndexer(ctx context.Context, record *CloudStackReco
 	if state.enclaveLetIn(enclaveId, self.clock.Now().UnixMilli()) {
 		return cloudRefusal(CloudCodeRevokeFirst, "revoke the VM's device before its VM and disk are deleted")
 	}
-	if presence := self.savePresence.Load(); presence != nil && ctx.Value(enclavePresenceKey{}) == nil {
-		saving, err := (&cloudAct{word: HarnessSaveWordCloudDeleted, record: record}).saving(self.deviceNames())
-		if err != nil {
-			return err
-		}
-		ctx = WithEnclavePresence(ctx, (*presence)(ctx, &HarnessSaveStep{Save: saving.save, Facts: saving.facts}))
+	ctx, err = self.withCloudPresence(ctx, &cloudAct{word: HarnessSaveWordCloudDeleted, record: record})
+	if err != nil {
+		return err
 	}
 	return self.retireEnclaveIndexer(ctx, enclaveId)
+}
+
+// ctx with what asks for the person's key where a statement of act needs one, by the page's own way where it has one.
+func (self *Sidecar) withCloudPresence(ctx context.Context, act *cloudAct) (context.Context, error) {
+	presence := self.savePresence.Load()
+	if presence == nil || ctx.Value(enclavePresenceKey{}) != nil {
+		return ctx, nil
+	}
+	saving, err := act.saving(self.deviceNames())
+	if err != nil {
+		return nil, err
+	}
+	return WithEnclavePresence(ctx, (*presence)(ctx, &HarnessSaveStep{Save: saving.save, Facts: saving.facts})), nil
 }
 
 // Whether any device of the enclave is let in at nowMs.

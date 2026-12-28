@@ -180,8 +180,11 @@ type SidecarMigrationRepo struct {
 	// A whole move's repo this device cannot move, whose log would take it among the repo's admins by its own statement,
 	// and one of those bound to its own member, which every device of theirs reads and writes already, as the proposal
 	// named it to the person: a vault, say.
-	Joins bool                 `json:"joins,omitempty"`
-	Own   bool                 `json:"own,omitempty"`
+	Joins bool `json:"joins,omitempty"`
+	Own   bool `json:"own,omitempty"`
+	// The member whose own device moves it, since this one gets no right to it: it stays where it is until then
+	// (storage_stays.go).
+	Stays *Id                  `json:"stays,omitempty"`
 	Step  SidecarMigrationStep `json:"step"`
 	// Its copy began, in this run or an earlier one (storage_migrate_estimate.go).
 	CopyBegan bool `json:"copy_began,omitempty"`
@@ -458,6 +461,7 @@ func (self *SidecarMigrationRepo) clone() *SidecarMigrationRepo {
 	copied.ClashId = storageMigrateCloneId(self.ClashId)
 	copied.SourceCutId = storageMigrateCloneId(self.SourceCutId)
 	copied.ArrivalId = storageMigrateCloneId(self.ArrivalId)
+	copied.Stays = storageMigrateCloneId(self.Stays)
 	copied.ActivationDigest = bytes.Clone(self.ActivationDigest)
 	copied.ReaderIds = slices.Clone(self.ReaderIds)
 	copied.RefsSha256, copied.GroupFormSha256 = bytes.Clone(self.RefsSha256), bytes.Clone(self.GroupFormSha256)
@@ -859,7 +863,7 @@ func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStor
 	if current == nil {
 		return nil, fmt.Errorf("%w: no evs client", ErrStorageStoreUnreachable)
 	}
-	handle := self.StoreHandle(ref)
+	handle := self.StoreHandle(self.storageRefNow(ref))
 	if err := handle.Err(); err != nil {
 		return nil, err
 	}

@@ -20,8 +20,9 @@
 //	          mode has no local tier and no pass that fetches content, so only ReadHead and ReadVersion ask for a
 //	          versionless file's ranges; List, its settings and History read entries alone
 //
-// Not built: `dropped` and `drop_pending` are EVS2-M10-22's, and a path in either state is refused before it gets
-// here (evs_proof.go). The search index's fetch policy, the aside to the head-mode rule, is SEARCH's.
+// A dropped version, a pending one and one a re-seed brought back without its content are decided before a read gets
+// here (evs_drop_state.go, evs_read_lacking.go). The search index's fetch policy, the aside to the head-mode rule, is
+// the index's own.
 //
 // Not on the ios_extension leg, which reads format 1. Safe for concurrent use.
 

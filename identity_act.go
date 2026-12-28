@@ -235,6 +235,8 @@ type sidecarAct struct {
 	// the person's key confirms the act though the log asks none of it, which it then carries as it carries one the log
 	// asks for; never the other way round
 	keyed bool
+	// what a browser's sheet says of the act beside its statements' own lines
+	adds []*ApprovalLine
 	// Asked once the presence check or the hold has answered, right before anything is signed: a person may take minutes
 	// over either, the log moves on meanwhile, and what they confirmed may no longer hold. Its error signs nothing. Nil
 	// where the act means the same wherever the log stands.

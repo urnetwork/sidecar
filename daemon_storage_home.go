@@ -39,8 +39,15 @@ type DaemonStoragePlace struct {
 	Phone    bool   `json:"phone,omitempty"`
 	Browser  bool   `json:"browser,omitempty"`
 	Enclave  bool   `json:"enclave,omitempty"`
+	// When a storage in that enclave closes for good, in unix milliseconds, 0 where its computer renews itself. The yes names
+	// it (DaemonStorageMigrateParams).
+	EndsMs int64 `json:"ends_ms,omitempty"`
+	// Our servers, by way of this device: ClientId is StorageHomeServersId.
+	Servers bool `json:"servers,omitempty"`
 	// The move makes it an admin of what only the person's other devices administer, for good.
 	JoinsAdmins bool `json:"joins_admins,omitempty"`
+	// Whose folders stay where the storage is now, until a device of theirs has moved them.
+	Stays []*StorageStaysMember `json:"stays,omitempty"`
 	// Why it can't be chosen now, "" for it can.
 	Blocked string `json:"blocked,omitempty"`
 	// When it was last heard from, in unix milliseconds, 0 for not known.
@@ -118,14 +125,15 @@ func (self *daemonStorageJobs) lookHome(ctx context.Context, running *Sidecar, d
 		Blocked: look.Blocked, BlockedName: look.BlockedName, NeedByteCount: look.NeedByteCount, NeedsSecond: look.NeedsSecond,
 	}
 	reply.Migration = newDaemonStorageMigration(&StorageMigrationJobState{Migration: &SidecarMigration{
-		MigrationId: look.MigrationId, State: SidecarMigrationPending, Source: look.Source, Repos: look.Repos,
+		MigrationId: look.MigrationId, State: SidecarMigrationPending, Source: look.Source, Repos: StorageMovingRepos(look.Repos),
 		ByteCount: look.ByteCount, RoomByteCount: -1, Estimate: look.Estimate, Whole: true,
 	}}, daemonStorageDriver(running))
-	reply.Migration.Direction, reply.Migration.RepoCount = string(look.Direction), len(look.Repos)
+	reply.Migration.Direction, reply.Migration.RepoCount = string(look.Direction), len(reply.Migration.Repos)
+	reply.Migration.StaysDeleteTime = running.StorageStaysDeleteTime(look.Source)
 	for _, place := range look.Places {
 		row := &DaemonStoragePlace{
 			ClientId: place.ClientId, Name: place.Name, This: place.This, Phone: place.Phone, Browser: place.Browser,
-			Enclave: place.Enclave, JoinsAdmins: place.JoinsAdmins, Blocked: place.Blocked,
+			Enclave: place.Enclave, EndsMs: place.EndsMs, Servers: place.Servers, JoinsAdmins: place.JoinsAdmins, Stays: place.Stays, Blocked: place.Blocked,
 		}
 		if !place.HeardAt.IsZero() {
 			row.HeardAtMs = place.HeardAt.UnixMilli()
@@ -136,7 +144,7 @@ func (self *daemonStorageJobs) lookHome(ctx context.Context, running *Sidecar, d
 }
 
 // storage.migrate of such a move: the yes to what was looked at and to the device named, or going on with one.
-func (self *daemonStorageJobs) homeOn(ctx context.Context, call *DaemonCall, moves *StorageMoves, migrationId Id, named string) (*DaemonStorageMigrateReply, error) {
+func (self *daemonStorageJobs) homeOn(ctx context.Context, call *DaemonCall, moves *StorageMoves, migrationId Id, named string, endsMs int64) (*DaemonStorageMigrateReply, error) {
 	origin := daemonStorageOrigin(call)
 	migration, err := moves.Resume(migrationId, origin)
 	if !errors.Is(err, ErrStorageMigrationUnknown) {
@@ -154,7 +162,7 @@ func (self *daemonStorageJobs) homeOn(ctx context.Context, call *DaemonCall, mov
 		err = nil
 	}
 	if err == nil {
-		migration, err = moves.StartAt(ctx, migrationId, placeId, origin, daemonStorageMoveCheck(ctx, call))
+		migration, err = moves.StartAt(ctx, migrationId, StorageHomeYes{PlaceId: placeId, EndsMs: endsMs}, origin, daemonStorageMoveCheck(ctx, call))
 	}
 	return self.homeReply(call.Sidecar, migration, err)
 }
@@ -181,8 +189,8 @@ func (self *daemonStorageJobs) showHome(running *Sidecar, migration *SidecarMigr
 	view := running.StorageMoves().View(migration.MigrationId)
 	repoCount, byteCount := migration.HomeProgress()
 	wire.Direction, wire.Phase, wire.CanCancel = string(migration.Home.Direction), string(migration.Home.Stage), migration.HomeCancels()
-	wire.WaitsFor, wire.Running = string(view.WaitsFor), view.Active
-	wire.RepoCount = len(migration.Repos)
+	wire.WaitsFor, wire.Running, wire.Stays = string(view.WaitsFor), view.Active, running.StorageStays(migration)
+	wire.StaysDeleteTime, wire.RepoCount = running.StorageStaysDeleteTime(migration.Source), len(migration.MovingRepos())
 	wire.FinishedRepoCount, wire.FinishedByteCount = int(repoCount), byteCount
-	wire.InApp = self.inApp
+	wire.InApp, wire.ThenUp, wire.StoppedCode = self.inApp, migration.Home.ThenUp, StorageEnclaveStopped(migration)
 }

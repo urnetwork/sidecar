@@ -56,6 +56,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"time"
 	"weak"
 )
 
@@ -112,6 +113,8 @@ type DaemonStorageMigrateParams struct {
 	Migration string `json:"migration,omitempty"`
 	// A holder's sidecar_id, or hosted; "" where the migration offers one store.
 	Destination string `json:"destination,omitempty"`
+	// The place's ends_ms as the person was shown it and confirmed it by itself, 0 for a place without one.
+	EndsMs int64 `json:"ends_ms,omitempty"`
 	// A detected clash's id, or the repo id of a clash a repo's run raised.
 	Clash string `json:"clash,omitempty"`
 	// keep-both, merge or skip for a detected clash; retry, skip or an offered take for a raised one.
@@ -232,6 +235,16 @@ type DaemonStorageMigration struct {
 	Direction string `json:"direction,omitempty"`
 	Phase     string `json:"phase,omitempty"`
 	CanCancel bool   `json:"can_cancel,omitempty"`
+	// Once the storage is on this device it goes on to our servers by itself (storage_home.go).
+	ThenUp bool `json:"then_up,omitempty"`
+	// Why a move into an enclave stopped (StorageEnclaveStopped).
+	StoppedCode string `json:"stopped_code,omitempty"`
+	// Whose folders a move leaves where they are, until a device of theirs has moved them (owner decision 1619).
+	Stays []*StorageStaysMember `json:"stays,omitempty"`
+	// When our servers delete what a move from them leaves, nil where no day is set.
+	StaysDeleteTime *time.Time `json:"stays_delete_time,omitempty"`
+	// An offered move up makes this device an admin of what the person's other devices made.
+	JoinsAdmins bool `json:"joins_admins,omitempty"`
 
 	// A move to a Team's storage alone (daemon_storage_move.go). Before its files: offer, account or unpaid, "" once they
 	// move.
@@ -489,7 +502,7 @@ func newDaemonStorageMigration(state *StorageMigrationJobState, driverId *Id) *D
 		destination := newDaemonStorageStore(*migration.Destination)
 		wire.Destination = &destination
 	}
-	for _, repo := range migration.Repos {
+	for _, repo := range migration.MovingRepos() {
 		wireRepo := &DaemonStorageMigrationRepo{
 			RepoId: repo.RepoId, Name: repo.Name, ObjectCount: repo.ObjectCount, ByteCount: repo.ByteCount,
 			Vault: repo.Vault, Admin: repo.Movable(), AdminDeviceId: storageMigrateCloneId(repo.AdminDeviceId), JoinsAdmins: repo.JoinsAdmins(),

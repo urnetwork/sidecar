@@ -63,6 +63,7 @@ func ComputeDeleteNetworkTables() []*ComputeNetworkTable {
 				"monthly_credits", "payer_member_id", "stripe_customer_id", "stripe_payment_method_id",
 				"stripe_subscription_id", "off_reason", "top_up_day", "top_up_day_count", "failure_day_count",
 				"failure_run_count", "top_up_month", "top_up_month_nano_usd", "next_retry_time", "update_time",
+				"monthly_start_time",
 			},
 		},
 		{

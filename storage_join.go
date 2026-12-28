@@ -346,7 +346,12 @@ type storageJoin struct {
 	// when it is next looked for whether another device's store moved up while its holder answers (lookForStoreUpgrade),
 	// zero for at once
 	upgradeLookAt time.Time
-	rebinding     atomic.Bool
+	// when this member's own part of the storage's move is next looked for, for which store in use, and how long the look
+	// after that waits (bringOwnPart)
+	partInUse  *StorageStoreRef
+	partLookAt time.Time
+	partWait   time.Duration
+	rebinding  atomic.Bool
 
 	stateLock sync.Mutex
 	started   bool
@@ -965,6 +970,8 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 			})
 		}
 		self.offerTierMove(ctx, interval)
+		// what this person alone may bring after the storage once it is with our servers
+		self.bringOwnPart(ctx)
 		// After an upgrade this device's network store serves its devices until its move completes (D-EVS-80). A device
 		// with no network store open stops listening here.
 		if wait, waits := self.storageJoinServe(ctx, settings, device); waits {
@@ -986,11 +993,22 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 		self.RefreshCurrentStore()
 	}
 	self.storageJoinRestore()
+	if wait, arrives := self.arriveEnclaveStore(ctx, device); arrives {
+		// the network's storage comes into this enclave, which others find once it has restarted (enclave_store_arrive.go)
+		join.listIdentities.close()
+		join.closeNetworkListener()
+		return wait
+	}
 	self.leaveHeldStore(ctx)
 	self.offerStoreTake(ctx)
+	self.offerStorePush(ctx)
 	self.offerTierMove(ctx, interval)
+	self.bringOwnPart(ctx)
 	self.storageJoinObserve()
 	self.storageJoinKeep()
+	if enclaveHolderPass != nil {
+		enclaveHolderPass(ctx, self)
+	}
 	if wait, waits := self.storageJoinServe(ctx, settings, device); waits {
 		// what waited for this device's own store needs no listener
 		self.takeLeftNamed(ctx)
@@ -1108,6 +1126,10 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 		return nil
 	}
 
+	if self.storeLogArrives(ctx, component) {
+		join.closeNetworkListener()
+		return nil
+	}
 	listenCtx, cancel := context.WithTimeout(ctx, timeout)
 	stop := context.AfterFunc(service.Context(), cancel)
 	defer stop()

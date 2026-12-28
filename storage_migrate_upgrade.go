@@ -141,6 +141,7 @@ func storageMigrationWholeReposFrom(state *ConfigState, sidecarId Id, now time.T
 		}
 		repo.Joins = acl.takesRepoAdmin(sidecarId, repo.RepoId, state.Pin().GetVersion()+1, now)
 		repo.Own = repo.Joins && access.Rights.Has(AclEvsRead) && acl.repos[repo.RepoId].ownerBound()
+		repo.Stays = storageRepoStays(state, acl.Repo(repo.RepoId), sidecarId)
 	}
 	return repos, nil
 }

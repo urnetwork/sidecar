@@ -80,6 +80,13 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 		return running, evs
 	}
 	running, evs := open()
+	// api can't ask that log, so the laptop says that it began it
+	if err := laptop.api.AwaitRouteCount(ctx, sidecartest.FakeApiLetInRoute, 1); err != nil {
+		t.Fatal(err)
+	}
+	if letIn := laptop.api.LetIn(running.Identity().SidecarId); letIn == nil || letIn.Browser {
+		t.Fatalf("api knows of the device that began the network: %+v", letIn)
+	}
 	create := func(kind protocol.RepoKind, ownerId *sidecar.Id) sidecar.Id {
 		t.Helper()
 		created, err := evs.CreateRepo(ctx, &sidecar.EvsCreateRepoArgs{Kind: kind, OwnerMemberId: ownerId})

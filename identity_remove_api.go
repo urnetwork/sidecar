@@ -22,8 +22,12 @@
 //	        with the removal in it, as after a person started over on the same app (owner decision 1592). api holds no
 //	        log and believes no row of its own there, so each post names the member's other devices that stand in this
 //	        device's verified log; none is named after a compromise, or where no log is at hand, and the sign-in ends
+//	parked  a compromise parks in the log what the removed device let in since. The post names them, and api counts them as
+//	        let in no more from the same moment; this device says it again once its log carries the removal
+//	        (identity_let_in_api.go)
 //	refused what api refused is told where the act was a person's (DeviceRevocation.StillSignedIn): the log takes the
-//	        device out all the same, but its app stays signed in until somebody else removes it
+//	        device out all the same, but its app stays signed in until somebody else removes it. Where api only doesn't
+//	        count this device as let in yet (not_let_in, identity_let_in_api.go), the record stays and goes again later
 //	replaced  the client a re-enrollment or a re-pair replaced (§5.6) goes the same way, with no statement: where api
 //	        leaves its removal unanswered (finishBinding), its record, kind 2, holds that client's own token, the only
 //	        credential that removes it. Its post goes with that token on every tier, and any refusal but a 408 or a 429
@@ -54,6 +58,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -414,10 +419,13 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 			return secrets.Delete(remove.recordName())
 		}
 	}
+	if left := self.removeWaitsLetIn(remove); 0 < left {
+		return fmt.Errorf("%w: api takes this removal once it counts this device as let in, and is asked again in %s", ErrSidecarActPending, left)
+	}
 	testHookBarrier("identity.remove_api.post.before", remove.id)
-	err := self.sidecarApi.RemoveClientSigned(ctx, remove.signed, self.admittedWith(remove))
+	err := self.sidecarApi.RemoveClientSigned(ctx, remove.signed, self.admittedWith(remove), self.cascadeWith(remove))
 	testHookBarrier("identity.remove_api.post.after", remove.id)
-	if err != nil && !sidecarRemoveAnswered(err) {
+	if err != nil && (!sidecarRemoveAnswered(err) || self.removeNotLetIn(remove, err)) {
 		return err
 	}
 	remove.answered = true
@@ -522,6 +530,10 @@ func (self *Sidecar) ownClientRemoved(clientId Id) bool {
 // Posts each of removes once, in order, whatever the holder's state. Answers how many stay, and the first error that
 // left one.
 func (self *Sidecar) postRemoves(ctx context.Context, removes []*sidecarPendingRemove) (int, error) {
+	if slices.ContainsFunc(removes, func(remove *sidecarPendingRemove) bool { return remove.name == "" }) {
+		// api judges the signer of somebody else's removal by it
+		self.letInsNow(ctx)
+	}
 	left := 0
 	var firstErr error
 	for _, remove := range removes {

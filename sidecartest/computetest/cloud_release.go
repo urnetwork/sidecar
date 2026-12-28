@@ -142,8 +142,10 @@ type fakeCloudReleaseSigner struct {
 	mldsaKey   *mldsa.PrivateKey
 }
 
+// Both keys are drawn from seed, so a program that was built with their public halves trusts what a later run signs
+// (server's sidecare2e, alone_world_cloud_test.go).
 func newFakeCloudReleaseSigner(seed string) (*fakeCloudReleaseSigner, error) {
-	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	mldsaKey, err := mldsa.NewPrivateKey(mldsa.MLDSA87(), fakeBytes(seed, "cloud release ml-dsa-87", mldsa.PrivateKeySize))
 	if err != nil {
 		return nil, err
 	}

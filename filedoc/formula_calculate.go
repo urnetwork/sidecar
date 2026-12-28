@@ -101,6 +101,15 @@ func (self *evaluation) spend(count int) bool {
 	return self.work > 0
 }
 
+// The work of a table before it is filled. Whoever fills it also ends once the work runs out, since its texts cost more.
+func (self *evaluation) spendTable(rows int, columns int) bool {
+	if int64(rows)*int64(columns) >= int64(self.work) {
+		self.work = min(self.work, 0)
+		return false
+	}
+	return self.spend(rows * columns)
+}
+
 // A text that the formula makes: a value where a cell can hold it.
 func (self *evaluation) made(text string) cellValue {
 	self.work -= len(text) / madeByteCount
@@ -287,14 +296,16 @@ func (self *evaluation) each(value formulaValue, change func(cellValue) cellValu
 		return single(change(self.single(value)))
 	}
 	rows, columns := self.size(value)
-	if !self.spend(rows * columns) {
+	if !self.spendTable(rows, columns) {
 		return single(errorValue("#N/A"))
 	}
 	out := make([][]cellValue, rows)
 	for i := range out {
 		out[i] = make([]cellValue, columns)
 		for j := range out[i] {
-			out[i][j] = change(self.at(value, i, j))
+			if out[i][j] = change(self.at(value, i, j)); self.work <= 0 {
+				return single(errorValue("#N/A"))
+			}
 		}
 	}
 	return formulaValue{rows: out}
@@ -313,7 +324,7 @@ func (self *evaluation) binary(sign string, left formulaValue, right formulaValu
 	leftRows, leftColumns := self.size(left)
 	rightRows, rightColumns := self.size(right)
 	rows, columns := max(leftRows, rightRows), max(leftColumns, rightColumns)
-	if !self.spend(rows * columns) {
+	if !self.spendTable(rows, columns) {
 		return single(errorValue("#N/A"))
 	}
 	pick := func(value formulaValue, rows int, columns int, row int, column int) cellValue {
@@ -334,6 +345,9 @@ func (self *evaluation) binary(sign string, left formulaValue, right formulaValu
 		out[i] = make([]cellValue, columns)
 		for j := range out[i] {
 			out[i][j] = self.calculated(sign, pick(left, leftRows, leftColumns, i, j), pick(right, rightRows, rightColumns, i, j))
+			if self.work <= 0 {
+				return single(errorValue("#N/A"))
+			}
 		}
 	}
 	return formulaValue{rows: out}

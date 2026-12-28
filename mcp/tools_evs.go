@@ -40,10 +40,12 @@
 //	           rebasing; off is refused FAILED_PRECONDITION in a locked repo and on a
 //	           git-mode ref (§11.7's refused row), and an outward write that names one carries it as field 37 at
 //	           version 2. evs_list, evs_history and evs_read name each version's setting, on, off or index, and a
-//	           replaced versionless version reads collected. evs_history and evs_read mark a version a checked DROP
-//	           lists drop_pending, with not_before, or dropped, with the drop's id and signer; a dropped version's
-//	           read answers EVS_DROPPED, FAILED_PRECONDITION, its data naming the drop, and a pending one reads with
-//	           a warning. evs_drop_preview runs §11.13's dry run for a sidecar §8 lets administer the repo, within
+//	           replaced versionless version reads collected. After a site loss a version the history came back
+//	           without its content reads lost, or provisional while the history still returns, and a read of either
+//	           is refused FAILED_PRECONDITION, a provisional one's retryable. evs_history and evs_read mark a version
+//	           a checked DROP lists drop_pending, with not_before, or dropped, with the drop's id and signer; a
+//	           dropped version's read answers EVS_DROPPED, FAILED_PRECONDITION, its data naming the drop, and a
+//	           pending one reads with a warning. evs_drop_preview runs §11.13's dry run for a sidecar §8 lets administer the repo, within
 //	           evs_drop_previews_per_day, which evs counts, and never drops: no MCP path signs a DROP or its cancel
 //	           (D-MCP-32; the guard's DROP row)
 //	outward    a write or delete of Ingest.AgentConfigPaths in a shared repo goes through §5.4's gate with the evs
@@ -230,6 +232,8 @@ var (
 	errMcpEvsQueueFull   = NewMcpError(McpCodeUnavailable, "nothing was written: the store's holder is away, and this device has no more room for changes that wait for it. The person can make room in Storage", true)
 	errMcpEvsGitRef      = NewMcpError(McpCodeFailedPrecondition, "EVS_GIT_REF: the repo's ref is git-mode, and this daemon has no local tier to commit through", false)
 	errMcpEvsVersioning  = NewMcpError(McpCodeFailedPrecondition, "versioning off is refused here: in a locked repo or on a git-mode ref every version is kept", false)
+	errMcpEvsLost        = NewMcpError(McpCodeFailedPrecondition, "this version's content was lost with the server that held it: read another version of the path, or write the file again", false)
+	errMcpEvsProvisional = NewMcpError(McpCodeFailedPrecondition, "this version's content has not come back yet: the project's history is still returning to the server", true)
 	errMcpEvsCollected   = NewMcpError(McpCodeFailedPrecondition, "this version was replaced and is versionless, so evs keeps none of its content: read the path's newest version", false)
 	errMcpEvsDropped     = NewMcpError(McpCodeFailedPrecondition, "EVS_DROPPED: this version's history was dropped, so nothing of it is read", false)
 	errMcpEvsNoRoom      = NewMcpError(McpCodeFailedPrecondition, "EVS_QUOTA_LIMIT: the store has no room for this write, so nothing of it was kept: a person may make room there, or raise its cap", false)
@@ -358,6 +362,10 @@ func mcpEvsError(err error) error {
 		return errMcpEvsDropped
 	case errors.Is(err, sidecar.ErrEvsCollected):
 		return errMcpEvsCollected
+	case errors.Is(err, sidecar.ErrEvsContentLost):
+		return errMcpEvsLost
+	case errors.Is(err, sidecar.ErrEvsContentProvisional):
+		return errMcpEvsProvisional
 	case errors.Is(err, sidecar.ErrEvsPathAbsent):
 		return errMcpEvsAbsent
 	case errors.Is(err, sidecar.ErrEvsFormatUnsupported):
@@ -571,7 +579,8 @@ type mcpEvsVersionOut struct {
 	// on, off or index (§11.7): the version's setting
 	Versioning string `json:"versioning"`
 	// kept; collected, a replaced versionless version's whose content evs no longer serves; drop_pending, listed by a
-	// DROP whose window has not ended; or dropped (§11.9)
+	// DROP whose window has not ended; dropped (§11.9); lost, its content gone with the store that held it; or
+	// provisional, its content not back yet while the history returns to that store
 	State string `json:"state"`
 	// A listed version's drop, its signer and its window's end, ms; empty for any other version.
 	DropId          string `json:"drop_id,omitempty"`

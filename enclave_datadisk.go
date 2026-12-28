@@ -117,7 +117,7 @@ type EnclaveDataDiskPlan struct {
 	DevicePath     string
 	StoreDirectory string
 	Probe          []string
-	// Only after a probe that found nothing.
+	// Only after a probe that found nothing; none where the disk holds a store already.
 	Format []string
 	// Only after a probe that found the store's file system.
 	Check []string
@@ -179,6 +179,8 @@ type EnclaveDataDiskArgs struct {
 	StoreDirectory string
 	// Nil is the build's, and on a build with none Mount refuses (ErrEnclaveDataDiskUnsupported).
 	Runner EnclaveDataDiskRunner
+	// The disk holds a store already (enclave_store_reopen.go): one with no file system is refused, never formatted.
+	Kept bool
 }
 
 // See the file header.
@@ -235,6 +237,9 @@ func (self *EnclaveDataDisk) Mount(ctx context.Context) (bool, error) {
 	formatted := false
 	switch probe.ExitCode {
 	case enclaveDataDiskProbeNothing:
+		if self.args.Kept {
+			return false, fmt.Errorf("%w: the disk is blank, and its store was to be opened again", ErrEnclaveDataDiskForeign)
+		}
 		if err := self.runOk(ctx, plan.Format); err != nil {
 			return false, err
 		}

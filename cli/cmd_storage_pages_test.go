@@ -269,6 +269,41 @@ func TestUrStorageCopiesUseSaysWhatIsLost(t *testing.T) {
 	}
 }
 
+// While the storage's enclave may only be locked nothing takes its place, and ur says how to unlock it. The device that had the
+// storage before the move is no copy.
+func TestUrStorageCopiesAsksToUnlockFirst(t *testing.T) {
+	holder, oldId := sidecar.NewId(), sidecar.NewId()
+	pages := &testUrStoragePages{pages: []any{&sidecar.StorageCopies{
+		Offered: true, HolderId: &holder, HolderName: "vault", AwaySinceMs: 1_800_000_100_000, HolderLocked: true,
+		Copies: []*sidecar.StorageCopy{{SidecarId: oldId, Name: "desk", State: sidecar.StorageCopyLeft, CurrentAtMs: 1_800_000_000_000}},
+	}}}
+	started := pages.start(t, sidecar.DaemonMethodStorageCopiesPage, sidecar.DaemonMethodStorageCopiesAct)
+	for _, each := range []struct {
+		argv []string
+		code int
+		want []string
+	}{
+		{[]string{"ur", "storage", "copies"}, urExitOk, []string{
+			"vault may only be locked, with everything on it. Unlock it: ur storage unlock", oldId.String() + "  desk  has your storage from before it moved",
+			"Your files are on one device only.",
+		}},
+		{[]string{"ur", "storage", "copies", "use", "desk"}, urExitFailed, []string{"vault may only be locked", "delete it on the device that made it"}},
+	} {
+		cli, stdout, _, stderr := newTestMigrateUrCli(started.socketPath, "y")
+		if code := cli.main(t.Context(), each.argv); code != each.code {
+			t.Errorf("%q: exit %d, %q", each.argv, code, stderr.String())
+		}
+		for _, want := range each.want {
+			if said := stdout.String() + stderr.String(); !strings.Contains(said, want) {
+				t.Errorf("%q: %q is missing in %q", each.argv, want, said)
+			}
+		}
+	}
+	if len(pages.acts) != 0 {
+		t.Errorf("%d acts were sent", len(pages.acts))
+	}
+}
+
 // ur storage copies lists who keeps one, and who could; ur indexer add --copy is this device's, by the same act. A no sends nothing.
 func TestUrStorageCopiesListsAndAdds(t *testing.T) {
 	thisId, holder, otherId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()

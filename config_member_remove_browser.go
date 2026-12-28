@@ -167,13 +167,14 @@ func (self *Sidecar) PlanMemberRemoval(ctx context.Context, memberId Id, address
 // This device, and the log as it verified it, where its person may remove memberId.
 func (self *Sidecar) personActState(memberId Id) (*SidecarIdentity, *ConfigState, error) {
 	identity := self.currentIdentity()
-	own, held := self.OwnMemberId()
-	if identity == nil || !held {
+	state, err := self.memberRevokeState()
+	if identity == nil || err != nil {
 		return nil, nil, ErrSidecarApprovalAuthority
 	}
-	state, err := self.memberRevokeState()
-	if err != nil {
-		return nil, nil, err
+	// the person and what they may do, by one and the same state
+	own, held := state.deviceMember(identity.SidecarId)
+	if !held {
+		return nil, nil, ErrSidecarApprovalAuthority
 	}
 	if err := state.removalRefusal(identity.SidecarId, own, memberId, max(state.timeMs, self.statementTime().UnixMilli())); err != nil {
 		return nil, nil, err

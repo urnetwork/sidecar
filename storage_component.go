@@ -240,6 +240,12 @@ func (self *storageComponent) Attach(env *SidecarEnv) error {
 	if err := self.sidecar.attachStorageCopies(env); err != nil {
 		return err
 	}
+	// an enclave's own storage answers the same call itself, to the device that started it (enclave_store_reopen_guest.go)
+	if _, confined := self.fs.(storageIndexerVolume); !confined {
+		if err := self.sidecar.attachEnclaveStoreRead(env); err != nil {
+			return err
+		}
+	}
 	self.stateLock.Lock()
 	self.api = env.SidecarApi
 	service := self.service
@@ -739,11 +745,15 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 			return err
 		}
 	}
+	takeOverId, err := self.sidecar.storageTakeOverAt(record, directoryGenesis)
+	if err != nil {
+		return err
+	}
 	settings := *self.sidecar.storageSettings()
 	settings.CapByteCount = record.capByteCount(self.sidecar.storageSettings())
 	service, err := keeper.OpenHeld(context.Background(), &StorageHeldArgs{
 		NetworkId: networkId, PlaceId: placeId, GenesisSha256: directoryGenesis, Settings: &settings, AppHost: self.appHost,
-		Network: network, SupportLog: self.openSupportLog(), Host: storageHeldHost{sidecar: self.sidecar},
+		Network: network, TakeOverId: takeOverId, SupportLog: self.openSupportLog(), Host: storageHeldHost{sidecar: self.sidecar},
 	})
 	if err != nil {
 		return err

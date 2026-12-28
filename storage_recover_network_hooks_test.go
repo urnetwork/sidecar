@@ -158,13 +158,23 @@ func (self *ReseedNetworkTestDevice) serveEvs(writer http.ResponseWriter, reques
 	case route == "activate":
 		self.steps = append(self.steps, "activate")
 	case route == "reseed":
-		self.steps = append(self.steps, "reseed")
 		body, err := io.ReadAll(request.Body)
-		if err != nil || proto.Unmarshal(body, &protocol.EvsReseedRequest{}) != nil {
+		call := &protocol.EvsReseedRequest{}
+		if err != nil || proto.Unmarshal(body, call) != nil {
 			writer.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		self.version += 1
+		if end := call.GetEnd(); end != nil {
+			// all that the device holds of the ref is back, and evs says that nothing of it is lost
+			self.steps = append(self.steps, "reseed end")
+			if end.GetVersion() != self.version {
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+		} else {
+			self.steps = append(self.steps, "reseed")
+			self.version += 1
+		}
 		reply, err := proto.Marshal(&protocol.EvsPushReply{Version: self.version})
 		if err != nil {
 			writer.WriteHeader(http.StatusInternalServerError)

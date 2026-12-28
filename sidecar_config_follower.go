@@ -183,9 +183,9 @@ type SidecarConfigFollowerArgs struct {
 	// With BootstrapFirstOwner in a daemon that is an app's own: a device that the app paired starts its log only as its
 	// person asked on the app's set-up page, where they can restore an export in its place.
 	PairedWaits bool
-	// This host is a page Worker admitted as a full member device, whose first use may make the Genesis of the island
-	// this browser holds (§18.8's Islands; D-SDK-36) and no other: never at api, nor in a store another device holds,
-	// nor before the network's storage mode is known.
+	// This host is a page Worker admitted as a full member device, whose browser may hold its own island (§18.8's
+	// Islands; D-SDK-36). It reads no log before the network's storage mode is known, and starts one only as its person
+	// asked on the set-up page (StartNetwork), which says first what clearing the site's data takes (owner decision 1637).
 	BootstrapOwnIsland bool
 	// The config repo's head reader through evs: each base's head is checked by it, and the acl follower's local
 	// policy and the bridge's compile read heads through it. Nil holds every base withheld.
@@ -1236,11 +1236,11 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 // Whether this device starts the log of a store in mode that answers none. An app's device does only as its person
 // asked (StartNetwork); `ur`'s does on its own client, and on a paired one where it holds its own Community store, whose
 // log takes its Genesis from any client (D-TEAM-34), unless it is the app's own daemon that runs it (PairedWaits) or it
-// waits for its person's export (NetworkStartHeld). A full member page starts its own browser's island and no other log.
+// waits for its person's export (NetworkStartHeld). A full member page is an app's device here: its browser's own island
+// waits for the person too (owner decision 1637).
 func (self *SidecarConfigFollower) bootstraps(mode StorageMode) bool {
 	pairedStarts := mode == StorageModeIsland && !self.args.PairedWaits
-	ownIsland := self.args.BootstrapOwnIsland && mode == StorageModeIsland && self.sidecar.StorageIslandFirstUse()
-	if (self.args.BootstrapFirstOwner && (pairedStarts || !self.sidecar.Paired()) || ownIsland) && !self.sidecar.NetworkStartHeld() {
+	if self.args.BootstrapFirstOwner && (pairedStarts || !self.sidecar.Paired()) && !self.sidecar.NetworkStartHeld() {
 		return true
 	}
 	return self.sidecar.startsNetwork(mode)
@@ -1291,7 +1291,8 @@ func (self *SidecarConfigFollower) trustFirstUseGenesis(source *storageFirstUse,
 // The settings of the client on anchor, nil for the settings of any, a copy: the default ones where none are given, and
 // the Sidecar's log where they name none. A joined store's log is kept with its full tail on a phone too: once that
 // store is merged into another, this device judges by what it kept here whose form may take its keys along
-// (gkm_source_log.go).
+// (gkm_source_log.go). So is that of a device which has the network's storage: should the place that it gives it to be lost,
+// its own log goes on with what it read since (storage_take_left.go).
 func (self *SidecarConfigFollower) clientSettings(anchor *SidecarAnchor) *ConfigClientSettings {
 	settings := DefaultConfigClientSettings()
 	if self.settings.ConfigClient != nil {
@@ -1301,10 +1302,21 @@ func (self *SidecarConfigFollower) clientSettings(anchor *SidecarAnchor) *Config
 	if settings.Log == nil {
 		settings.Log = self.log
 	}
-	if anchor != nil && anchor.Source == SidecarAnchorStoreJoin {
+	if anchor != nil && anchor.Source == SidecarAnchorStoreJoin || self.sidecar != nil && self.sidecar.keepsNetworkStore() {
 		settings.RetainFullTail = true
 	}
 	return settings
+}
+
+// Whether this device has the network's storage, or what it gave of it.
+func (self *Sidecar) keepsNetworkStore() bool {
+	identity := self.currentIdentity()
+	record, err := self.storageStateRecord()
+	if err != nil || identity == nil {
+		return false
+	}
+	inUse := record.StoreInUse
+	return record.StoreLeft || inUse != nil && inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && *inUse.HolderId == identity.SidecarId
 }
 
 // The client on the anchored genesis, its store authlog/, its reads checked for the anchored genesis.

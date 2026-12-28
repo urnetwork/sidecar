@@ -174,8 +174,6 @@ type ComputePolicy struct {
 	// The lines a build from before them may ignore, each of which only offers something (attest_policy_optional.go).
 	Optional ComputePolicyOptionalLines `json:"optional,omitempty"`
 
-	// The enclaves line's pins by provider, as readEnclavePolicyLine read them.
-	enclaves map[string]*EnclavePolicyProvider
 	// The optional lines this build doesn't know or can't read.
 	ignoredOptional []string
 	// The bytes the signature covers, exactly as verified.

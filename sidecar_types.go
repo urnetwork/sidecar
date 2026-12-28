@@ -164,6 +164,8 @@ type Sidecar struct {
 	apiRemovalRetry sidecarRetryLoop
 	// What api said of a restore, and the removals sent again since (identity_remove_again.go).
 	removesAgain sidecarRemovesAgain
+	// What api was told of who is let in, one round at a time (identity_let_in_api.go).
+	letIns sidecarLetIns
 	// The statements a post left pending, retried one loop at a time (identity_pending.go).
 	pendingStatementRetry sidecarRetryLoop
 	// The binding that a start did not finish, tried again by one loop at a time (identity_binding_retry.go).
@@ -294,6 +296,8 @@ type Sidecar struct {
 	// what is picked to be brought back (storage_bring_back.go)
 	storageBringingBack sidecarPart
 	storageCopying      sidecarPart
+	// this device's copy of what starts the enclave that holds the network's storage (enclave_store_reopen_kept.go)
+	enclaveHolding sidecarPart
 }
 
 // A part of a Sidecar that some legs do not link, so of no type here: its own file makes it at first use. The Sidecar

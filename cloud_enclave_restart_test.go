@@ -219,9 +219,9 @@ func TestCloudEnclaveRestartDeniedLeavesTheEnclaveRunning(t *testing.T) {
 	}
 }
 
-// The enclave that holds the network's store is not restarted, since nothing could file its next incarnation's
-// admission while it is stopped; nor is a plain cloud indexer, which starts as itself, or an enclave whose create never
-// finished. Nothing is written, minted or asked of the cloud.
+// The enclave that holds the network's store is restarted only from an Owner's device that is not suspended, since no
+// other opens the store again; and a plain cloud indexer, which starts as itself, or an enclave whose create never
+// finished, never is. Nothing is written, minted or asked of the cloud.
 func TestCloudEnclaveRestartRefusals(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
 	wizard := world.currentWizard()
@@ -235,8 +235,12 @@ func TestCloudEnclaveRestartRefusals(t *testing.T) {
 	}
 	finished := world.admitted(t, stackId)
 	wizard.network = &testCloudStoreKeeper{cloudWizardNetwork: wizard.network, holderId: *finished.SidecarId}
-	if _, err := wizard.Restart(t.Context(), stackId); CloudErrorCode(err) != CloudCodeHoldsStore {
-		t.Fatalf("the store's holder restarted: %v", err)
+	net := world.admit.net
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: net.header(), Subject: world.admit.device.sidecarId.Bytes(), SuspendId: aclTestSuspendId("the device was lost"),
+	})
+	if _, err := wizard.Restart(t.Context(), stackId); CloudErrorCode(err) != EnclaveStoreRefusedSigner {
+		t.Fatalf("a suspended device restarted the store's holder: %v", err)
 	}
 	read, err := world.stacks.Read(t.Context(), stackId)
 	if err != nil || !cloudStackRecordsEqual(read.Record, finished) || world.adapter.count("restart")+world.adapter.count("start") != 0 {
@@ -434,27 +438,33 @@ func TestCloudEnclaveRestartWithdrawnLeavesTheEnclaveRunning(t *testing.T) {
 	}
 }
 
-// The network whose store comes to holderId's sidecar once it was asked about clearCount times.
+// The network whose store comes to holderId's sidecar once arrived says so.
 type testCloudStoreArrives struct {
 	cloudWizardNetwork
-	holderId   Id
-	clearCount int
+	holderId Id
+	arrived  func() bool
+}
+
+// The world's network, whose store comes to first's enclave as soon as its next start is on the record.
+func (self *testCloudEnclaveDaemonWorld) storeArrives(t *testing.T, network cloudWizardNetwork, first *CloudStackRecord) *testCloudStoreArrives {
+	return &testCloudStoreArrives{cloudWizardNetwork: network, holderId: *first.SidecarId, arrived: func() bool {
+		return self.stackRecord(t, first.StackId).Prior != nil
+	}}
 }
 
 // Whether the sidecar is the holder by now.
 func (self *testCloudStoreArrives) cloudKeepsStore(sidecarId Id) (bool, error) {
-	self.clearCount -= 1
-	return self.clearCount < 0 && sidecarId == self.holderId, nil
+	return sidecarId == self.holderId && self.arrived(), nil
 }
 
 // The store moves to the enclave while the person decides on its restart. The restart finds it there before anything is
-// revoked or stopped, since nothing could admit the next incarnation, and the record goes back to the one that runs.
+// revoked or stopped, since its B opens no store, and the record goes back to the incarnation that runs.
 func TestCloudEnclaveRestartFindsAStoreThatCameMeanwhile(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
 	first := world.finished(t, CloudKindIndexerEnclave)
 	posted := len(world.posted(t))
 	wizard := world.currentWizard()
-	wizard.network = &testCloudStoreArrives{cloudWizardNetwork: wizard.network, holderId: *first.SidecarId, clearCount: 1}
+	wizard.network = world.storeArrives(t, wizard.network, first)
 	refused, err := wizard.Restart(t.Context(), first.StackId)
 	if CloudErrorCode(err) != CloudCodeHoldsStore || refused == nil || !cloudStackRecordsEqual(refused.Record, first) {
 		t.Fatalf("the restart of the store's new holder: %+v, %v", refused, err)
@@ -466,23 +476,12 @@ func TestCloudEnclaveRestartFindsAStoreThatCameMeanwhile(t *testing.T) {
 }
 
 // The person's stop ends the incarnation with its VM: revoked first, and by one revocation however often it is asked. The
-// store's holder is not stopped, since no later start could be admitted, and nor is an enclave whose revocation the log
-// wants more for than the confirmed act.
+// store's holder ends nothing (TestAStoppedEnclaveKeepsTheStorage).
 func TestCloudEnclaveStopEndsTheIncarnation(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
 	first := world.finished(t, CloudKindIndexerEnclave)
 	posted := len(world.posted(t))
 	wizard := world.currentWizard()
-	network := wizard.network
-	wizard.network = &testCloudStoreKeeper{cloudWizardNetwork: network, holderId: *first.SidecarId}
-	if err := wizard.Stop(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeHoldsStore {
-		t.Fatalf("the store's holder stopped: %v", err)
-	}
-	world.runsAs(t, first, 2)
-	if len(world.posted(t)) != posted {
-		t.Fatal("the store's holder was revoked")
-	}
-	wizard.network = network
 
 	world.adapter.stateLock.Lock()
 	world.adapter.failOnce["stop"] = cloudRefusal(CloudCodeRefused, "a synthetic refusal of the stop")

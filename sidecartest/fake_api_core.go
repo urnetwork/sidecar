@@ -8,6 +8,7 @@
 //	POST /sidecar/bind                      Client: the bearer's own binding, under plan-CORE-binding-wire's rules
 //	GET  /sidecar/identity/<sidecar_id>     Client: a sidecar of the caller's network, with a page of its bindings
 //	GET  /sidecar/identity?client_id=<id>   Client: the sidecar a client of any generation binds
+//	POST /sidecar/let-in                    Client: who a home log let in, and presence keys (fake_api_let_in.go)
 //	POST /network/member-invite-join        Client: the join proof of the bearer's own bound sidecar
 //	                                        (fake_api_invite_join.go)
 //	GET  /network/member-invite-joins       Client: the joins of the devices the test gave a member, a page at a time
@@ -178,6 +179,10 @@ type fakeApiCoreState struct {
 	inviteJoins map[sidecar.Id]*FakeApiInviteJoin
 	// what every refusal of a waiting device is answered with (RefuseWaitingWith)
 	waitingRefuseCode string
+	// the devices that a home log let in, as they told api (fake_api_let_in.go)
+	letIn map[sidecar.Id]*sidecar.LetInDevice
+	// what parked them, and what lifted that
+	letInParks map[sidecar.Id]*fakeApiLetInPark
 }
 
 // A forwarding client's source client and key.
@@ -215,6 +220,8 @@ func newFakeApiCoreState() fakeApiCoreState {
 		pageSigners:             map[sidecar.Id]sidecar.Id{},
 		clientTokens:            map[sidecar.Id][]string{},
 		localStoreNetworkIds:    map[sidecar.Id]bool{},
+		letIn:                   map[sidecar.Id]*sidecar.LetInDevice{},
+		letInParks:              map[sidecar.Id]*fakeApiLetInPark{},
 	}
 }
 
@@ -289,6 +296,7 @@ func (self *FakeApi) addCoreRoutes() {
 	self.mux.HandleFunc("POST /network/auth-client", self.counted("POST /network/auth-client", self.handleAuthClient))
 	self.mux.HandleFunc("POST /network/remove-client", self.counted("POST /network/remove-client", self.handleRemoveClient))
 	self.mux.HandleFunc("POST /sidecar/bind", self.counted("POST /sidecar/bind", self.handleBind))
+	self.mux.HandleFunc(FakeApiLetInRoute, self.counted(FakeApiLetInRoute, self.handleLetIn))
 	self.mux.HandleFunc("GET /sidecar/identity/{sidecarId}", self.counted("GET /sidecar/identity/<sidecar_id>", self.handleIdentity))
 	self.mux.HandleFunc("GET /sidecar/identity", self.counted("GET /sidecar/identity", self.handleIdentityByClient))
 	self.mux.HandleFunc(fakeApiInviteJoinRoute, self.counted(fakeApiInviteJoinRoute, self.handleInviteJoin))

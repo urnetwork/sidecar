@@ -1290,7 +1290,7 @@ func (self *agentsMergeRun) message(ctx context.Context, filePath string) (*agen
 	}
 	buffer := &agentCardBuffer{maxByteCount: settings.MessageMaxByteCount}
 	info, err := self.source.ReadHead(ctx, &EvsReadArgs{Path: filePath, Version: first.Version, Provenance: true}, buffer)
-	if errors.Is(err, errAgentCardOversize) || errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsCollected) {
+	if errors.Is(err, errAgentCardOversize) || errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsCollected) || errors.Is(err, ErrEvsContentLost) {
 		return nil, nil
 	}
 	if err != nil {

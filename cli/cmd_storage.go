@@ -19,6 +19,8 @@
 //	                           the storage brought to this computer or another device, and taken back (cmd_storage_home.go)
 //	ur storage restore         an export brought back with the 12 words where no other device is left
 //	                           (cmd_storage_restore.go)
+//	ur storage unlock          opens the storage in an enclave in the person's own cloud again after its computer
+//	                           restarted (cmd_storage_unlock.go)
 //	ur storage left            what stays here for a store that left this device, and its export (cmd_storage_left.go)
 //
 // A size is a whole number of bytes with an optional unit: B, KiB, MiB, GiB, TiB (powers of 1,024) or KB, MB, GB, TB
@@ -65,6 +67,7 @@ func init() {
 			"  ur storage home [--network=<name>]",
 			"  ur storage move [<device>] [--network=<name>]",
 			"  ur storage cancel [--network=<name>]",
+			"  ur storage unlock [--network=<name>]",
 			"  ur storage kept [delete <id>]",
 			"  ur storage left [<dir>] [--network=<name>]",
 		}, "\n"),
@@ -99,7 +102,7 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if reply.Refusal != nil {
 			return urStorageRefusalError(reply.Refusal)
 		}
-		for _, line := range slices.Concat(urStorageStatusLines(reply.Storage), urStorageNotOpenReplyLines(reply), urStorageKeptOfflineLines(reply.KeptOffline), urStorageStatusMoveLines(ctx, cli, network)) {
+		for _, line := range slices.Concat(urStorageStatusLines(reply.Storage), urStorageNotOpenReplyLines(reply), urStorageKeptOfflineLines(reply.KeptOffline), urStorageStatusMoveLines(ctx, cli, network), urStorageEnclaveStatusLines(ctx, cli, network)) {
 			cli.printf("%s\n", line)
 		}
 		if reply.Storage != nil && reply.Storage.Mode == "hosted" {
@@ -137,6 +140,8 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrStorageHome(ctx, cli, network, urOptionBool(options, "home"), urOptionString(options, "<device>"))
 	case urOptionBool(options, "cancel"):
 		return runUrStorageCancel(ctx, cli, network)
+	case urOptionBool(options, "unlock"):
+		return runUrStorageUnlock(ctx, cli, network)
 	case urOptionBool(options, "kept"):
 		return runUrStorageKept(ctx, cli, urOptionString(options, "<id>"))
 	case urOptionBool(options, "left"):
@@ -265,6 +270,9 @@ func urStorageKeptOfflineLines(repoIds []sidecar.Id) []string {
 
 // A refusal as ur's error.
 func urStorageRefusalError(refusal *sidecar.DaemonStorageRefusal) error {
+	if text := urStorageEnclaveStoppedText(refusal.Code); text != "" {
+		return errors.New(strings.TrimSuffix(text, "."))
+	}
 	if refusal.Message == "" {
 		return errors.New(refusal.Code)
 	}

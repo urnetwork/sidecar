@@ -182,7 +182,7 @@ func init() {
 			}
 			return true
 		})
-		return float64(rows*columns - filled)
+		return float64(rows)*float64(columns) - float64(filled)
 	}, "COUNTBLANK")
 	number(2, manyArguments, func(self *evaluation, args []*formulaNode) float64 {
 		kind := self.whole(args[0])
@@ -202,6 +202,9 @@ func init() {
 					self.isKept = true
 				}
 				for j := range columns {
+					if self.work <= 0 {
+						return 0
+					}
 					value := self.at(formulaValue{area: area}, i, j)
 					if value.kind == valueError {
 						self.fail(value.text)
@@ -663,7 +666,7 @@ func init() {
 	}, "TEXTJOIN")
 	text(2, 2, func(self *evaluation, args []*formulaNode) string {
 		held, count := self.text(args[0]), self.whole(args[1])
-		if count < 0 || count*len(held) > cellByteCount {
+		if count < 0 || int64(count)*int64(len(held)) > cellByteCount {
 			self.fail("#VALUE!")
 			return ""
 		}
@@ -675,7 +678,7 @@ func init() {
 			return held
 		}
 		if len(args) < 4 {
-			if len(to)*strings.Count(held, from) > cellByteCount {
+			if int64(len(to))*int64(strings.Count(held, from)) > cellByteCount {
 				self.fail("#VALUE!")
 				return ""
 			}

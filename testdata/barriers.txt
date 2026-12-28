@@ -428,6 +428,12 @@ barrier enclave.guest_cloud.settings.after enclave_guest_cloud.go
 barrier enclave.guest_cloud.settings.before enclave_guest_cloud.go
 barrier enclave.settings.write.after enclave_store.go
 barrier enclave.settings.write.before enclave_store.go
+barrier enclave.store.reopen.answered enclave_store_reopen_device.go
+barrier enclave.store.reopen.keep enclave_store_reopen_kept.go
+barrier enclave.store.reopen.send enclave_store_reopen_device.go
+barrier enclave.store.reopen.serve enclave_store_reopen_guest.go
+barrier enclave.store.reopen.statement enclave_store_reopen_log.go
+barrier enclave.store.reopen.written enclave_store_reopen_log.go
 barrier enclave_container_socket.answer.after enclave_container_socket.go
 barrier enclave_container_socket.answer.before enclave_container_socket.go
 barrier envelope.reassembly_complete.after envelope_reassembly.go

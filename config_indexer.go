@@ -812,8 +812,7 @@ const (
 	indexerStoreRefusedDisk     = "an indexer enclave holds the store only on a persistent disk (bit 4)"
 	indexerStoreRefusedEnclave  = "the indexer enclave has no one standing incarnation"
 	indexerStoreRefusedBoth     = "a designation names a sidecar or the indexer enclave, not both"
-	indexerStoreRefusedMove     = "another device is the store indexer: the store moves to no enclave, from none, and to no paired device"
-	indexerStoreRefusedPulls    = "an enclave can't take the network's storage over, so the storage stays with the device that has it"
+	indexerStoreRefusedMove     = "another device is the store indexer: the store moves to no paired device"
 	indexerStoreRefusedTaker    = "the network's storage goes only to an Owner's own device, which takes it over itself"
 	indexerStoreRefusedMover    = "another device is the store indexer: the store moves only to an Owner's own device, which takes it over itself"
 	indexerStoreRefusedRetire   = "this device is the store indexer: its designation goes only with the store's move (ur indexer rm --store, then ur storage migrate)"
@@ -921,7 +920,8 @@ func indexerAppHostLeg() bool {
 // device is the store indexer the subject must be an Owner's own device, since it takes the store over by its own hand
 // (storage_migrate_whole_across.go), and so must the first one named be, to take the signer's island over
 // (storage_give_island.go), though its member's signature may still be on its way. A paired device named so holds nothing
-// until it joins, so the signer may name itself in its place. Answers the subject's sidecar_id; a refusal
+// until it joins, so the signer may name itself in its place. An enclave takes the store, or gives it up, in a move of
+// the storage alone (config_indexer_enclave.go). Answers the subject's sidecar_id; a refusal
 // wraps ErrIndexerStoreRefused. nowMs is the signer's clock. The tier and the leg are the Sidecar's to judge
 // (DesignateIndexerSidecar), since a state knows neither.
 func CheckStoreDesignation(state *ConfigState, signerId Id, designation *IndexerDesignation, nowMs int64) (Id, error) {
@@ -968,6 +968,11 @@ func CheckStoreDesignation(state *ConfigState, signerId Id, designation *Indexer
 		}
 	}
 	indexer, designated := state.StoreIndexer()
+	if into, refused := state.checkStoreEnclaves(designation, subjectId, max(state.timeMs, nowMs)); refused != "" {
+		return Id{}, indexerStoreRefused(refused)
+	} else if into {
+		return subjectId, nil
+	}
 	if !designated && subjectId != signerId && !isEnclave {
 		if memberId, untagged := configRowMember(subject); !untagged || state.members[memberId].GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER {
 			return Id{}, indexerStoreRefused(indexerStoreRefusedTaker)
@@ -975,8 +980,7 @@ func CheckStoreDesignation(state *ConfigState, signerId Id, designation *Indexer
 	}
 	if designated && indexer.SidecarId != subjectId {
 		holder := state.SidecarRow(indexer.SidecarId)
-		_, holderEnclave := ConfigRowEnclaveAdmission(holder)
-		if isEnclave || holderEnclave || configRowPaired(subject) || configRowPaired(holder) && subjectId != signerId {
+		if configRowPaired(subject) || configRowPaired(holder) && subjectId != signerId {
 			return Id{}, indexerStoreRefused(indexerStoreRefusedMove)
 		}
 		if _, ok := state.anyMemberDevice([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: subjectId}}, max(state.timeMs, nowMs), func(_ Id, _ Id, role bridge.MemberRole) bool {
@@ -1173,9 +1177,11 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		}
 		// the one that is the store indexer already is only confirmed
 		holder, stands := state.StoreIndexer()
-		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(subjectId)); enclave && (!stands || holder.SidecarId != subjectId) {
-			// it administers no folder, so it pulls none: every other device would wait for a store that never fills
-			return indexerStoreRefused(indexerStoreRefusedPulls)
+		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(subjectId)); enclave && (!stands || holder.SidecarId != subjectId) &&
+			(!designation.home || !enclaveStoreMoves()) {
+			// it administers no folder, so it pulls none: without the move that brings them, every other device would wait
+			// for a store that never fills
+			return indexerStoreRefused(indexerStoreRefusedEnclaveMove)
 		}
 		if !stands && designation.thisDeviceAlone && subjectId != identity.SidecarId {
 			return indexerStoreRefused(indexerStoreRefusedElsewhere)

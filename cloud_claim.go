@@ -435,6 +435,9 @@ func (self *CloudWizard) deleteClaimed(ctx context.Context, read *CloudStackRead
 
 // This device's part of a claimed server that is off the cloud or the list: its key and the claim.
 func (self *CloudWizard) endClaimedDelete(ctx context.Context, read *CloudStackRead) error {
+	if err := self.claimedStoreGone(ctx, read.Claim.Record); err != nil {
+		return err
+	}
 	if err := self.dropStack(ctx, read); err != nil {
 		return err
 	}
@@ -481,4 +484,17 @@ func (self *CloudWizard) Forget(ctx context.Context, stackId Id) error {
 		return err
 	}
 	return self.endClaimedDelete(ctx, read)
+}
+
+// storeGone for a stack that only a removed device wrote down, where no record that counts names its enclave. Which
+// enclave it was is that device's word alone, so also a deleted one counts no more than the person's word.
+func (self *CloudWizard) claimedStoreGone(ctx context.Context, record *CloudStackRecord) error {
+	if self.args.Sidecar == nil || record == nil || record.Kind != CloudKindIndexerEnclave || record.EnclaveId == nil {
+		return nil
+	}
+	counts, err := self.args.Sidecar.enclaveHolder().recordOf(ctx, EnclaveIdTagAtom(*record.EnclaveId))
+	if err != nil || counts != nil {
+		return err
+	}
+	return self.storeGone(ctx, record, false)
 }

@@ -187,19 +187,6 @@ func TestASignInForAnotherNetworkDoesNothing(t *testing.T) {
 		return len(roles.changed)
 	}
 
-	enclave := &testUrEnclaveLaunch{needsKey: true}
-	enclavePath := enclave.daemon(t).socketPath
-	enclaveDid := func() int {
-		if launched, _ := enclave.result(); launched != nil {
-			return 1
-		}
-		return 0
-	}
-	keyCommand, err := sidecar.EnclaveIndexerKeyCommand(enclave.id, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	invited := `{"invite_id":"i-1","invite_bearer":"` + newTestUrInviteBearer(t) + `","expire_time":"2026-12-31T09:00:00Z"}`
 	fake := installTestUrSignIn(t)
 	for _, one := range []struct {
@@ -219,8 +206,6 @@ func TestASignInForAnotherNetworkDoesNothing(t *testing.T) {
 		{[]string{"acl", "push", policy, "--network=alpha"}, aclPath, testUrAdminNetworkId, directory, "GET /network/members", aclDid},
 		{[]string{"acl", "push", policy}, aclPath, testUrAdminNetworkId, directory, "GET /network/members", aclDid},
 		{[]string{"admin", "members", "role", roleEmail, "auditor"}, rolesPath, world.networkId, rolesDirectory, "GET /network/members", rolesDid},
-		{[]string{"enclave", "create", "mail", "--provider=cathedral", "--shape=cpu-1", "--role=indexer", "--network=work"}, enclavePath,
-			enclave.networkId, `{"auth_key":"a synthetic key"}`, keyCommand.Method + " " + keyCommand.Path, enclaveDid},
 	} {
 		line := strings.Join(one.args, " ")
 		fake.answer = one.answer

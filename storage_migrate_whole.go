@@ -78,6 +78,9 @@ type StorageMigrationWholeAccess struct {
 	// Has this device join repoId's admins in the source's log by its own statement, which that log judges; nil where a
 	// person may not have it do so. A repo whose log already names it an admin stays as it is.
 	Administer func(ctx context.Context, repoId Id) error
+	// Brings the log to an enclave and waits for its one restart, before anything has moved: nil once enclave says which
+	// start of it has proven that (storage_push_enclave.go). save keeps what it changed. nil for every other move.
+	Restarts func(ctx context.Context, migrationId Id, enclave *SidecarMigrationEnclave, check func(repos []*SidecarMigrationRepo) error, save func() error) error
 	// Hands the source's log over whole, once and again to the same end: nil once the destination sequences it. check
 	// judges the repos the log names where it stopped, and its error gives the log back before anything is sent. An
 	// ErrStorageMigrationHandoverRefused leaves the source sequencing as before.
@@ -139,7 +142,7 @@ func (self *SidecarMigration) unplaced() bool {
 // Why the store's holder does not run migration for the device that drives it: a store moves to another device by that
 // one's own hand alone. Nil for a move the holder runs, whole or not.
 func (self *SidecarMigration) heldRefusal() error {
-	if self.Whole && slices.ContainsFunc(self.Destinations, func(destination StorageStoreRef) bool {
+	if self.Whole && self.pushedInto() == nil && slices.ContainsFunc(self.Destinations, func(destination StorageStoreRef) bool {
 		return storageWholeAcrossStores(self.Source, self.removalArrival(destination))
 	}) {
 		return errStorageWholeNotHolder
@@ -169,6 +172,9 @@ func (self *StorageMigrationEngine) newWholeRun(ctx context.Context, migration *
 		return &storageMigrationRun{engine: self, migration: migration, whole: &StorageMigrationWholeAccess{
 			Switch: func(context.Context) error { return nil },
 		}}, nil
+	}
+	if migration.Home.part() {
+		ctx = withStoragePart(ctx)
 	}
 	access, err := self.args.WholeAccess(ctx, migration.Source.clone(), migration.Destination.clone(), sourceNeeded)
 	if err != nil {
@@ -230,7 +236,7 @@ func (self *StorageMigrationEngine) wholeUnopened(migration *SidecarMigration, c
 // way to grant the right in the source.
 func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 	migration := self.migration
-	if migration.LogHandedOver {
+	if migration.LogHandedOver || migration.pushedInto().stopped() {
 		return nil
 	}
 	listed, err := self.whole.Repos(ctx)
@@ -257,6 +263,10 @@ func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 		}
 		held.Name, held.Kind, held.Vault, held.Mail = repo.Name, repo.Kind, repo.Vault, repo.Mail
 		held.Admin, held.AdminDeviceId, held.Joins, held.Own = repo.Admin, repo.AdminDeviceId, repo.Joins, held.Own && repo.Own
+		if held.Stays = repo.Stays; migration.leavesToMembers() && held.Stays != nil && !held.Admin && !held.Finished() {
+			// its member's own device moves it, once this move is over
+			held.Step, held.Stayed = SidecarMigrationStepSkipped, StorageStaysOtherMember
+		}
 		repos = append(repos, held)
 	}
 	migration.Repos = repos
@@ -464,6 +474,11 @@ func (self *storageMigrationRun) wholeStep(ctx context.Context, repo *SidecarMig
 		if err := self.barrier(ctx, StorageMigrateBarrierActivate, repo.RepoId); err != nil {
 			return SidecarMigrationStepFreed, err
 		}
+		if self.homeKeeps() {
+			return SidecarMigrationStepActivated, nil
+		}
+		return SidecarMigrationStepFreed, self.free(ctx, repo)
+	case SidecarMigrationStepActivated:
 		return SidecarMigrationStepFreed, self.free(ctx, repo)
 	}
 	return repo.Step, fmt.Errorf("%w: step %q", ErrStorageMigrationState, repo.Step)

@@ -335,6 +335,11 @@ func (self *urStorageWizard) walk(ctx context.Context, migration *sidecar.Daemon
 			self.printDone(migration)
 			return true, nil
 		case string(sidecar.SidecarMigrationFailed):
+			if text := urStorageEnclaveStoppedText(migration.StoppedCode); text != "" {
+				next, err = self.ask(ctx, text+" Try it again?", sidecar.DaemonMethodStorageMigrate,
+					&sidecar.DaemonStorageMigrateParams{Network: self.network, Migration: migration.MigrationId.String()})
+				break
+			}
 			if migration.Stage == "" {
 				next, err = self.ask(ctx, fmt.Sprintf("The move stopped: %s. Try it again from where it stopped?", urSearchSafe(migration.Error)), sidecar.DaemonMethodStorageMigrate,
 					&sidecar.DaemonStorageMigrateParams{Network: self.network, Migration: migration.MigrationId.String()})

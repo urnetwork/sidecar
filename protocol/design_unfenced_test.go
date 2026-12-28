@@ -74,10 +74,6 @@ message HeadCheckResult {
 // plan-SOCK-ksock-rotation #2's K_sock file, which the owner's answer gives with its numbers, and what its newest
 // rotation covered, which outlives the overlap so that no later head rotates again for the same departure.
 message SocketKeyFile { bytes current_key = 1; bytes previous_key = 2; int64 rotated_at_ms = 3; uint64 covered_n = 4; int64 covered_ms = 5; }
-// Whether the members' Go apps join the network (CO-201; DESIGN-COMPUTE.md §58.6).
-enum GoAppsMode { GO_APPS_MODE_UNSPECIFIED = 0; GO_APPS_MODE_ON = 1; GO_APPS_MODE_OFF = 2; }
-// Whether two devices of the network reach each other directly (owner decision 296; D-BRIDGE-5; §17.5).
-enum DirectLinksMode { DIRECT_LINKS_MODE_UNSPECIFIED = 0; DIRECT_LINKS_MODE_ON = 1; DIRECT_LINKS_MODE_OFF = 2; }
 // plan-TEAM-config-head-format #1's fold records, which the owner's answer gives with their numbers.
 message ConfigRecord { bytes id = 1; uint64 n = 2; int64 time_ms = 3; uint32 kind = 4; bytes body = 5; }
 message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated ConfigRecord records = 3; }
@@ -311,7 +307,7 @@ enum EvsVersioning { EVS_VERSIONING_KEPT = 0; EVS_VERSIONING_VERSIONLESS = 1; EV
 enum EvsWindowFlag {
   EVS_WINDOW_FLAG_NONE = 0; EVS_WINDOW_CREATES_PATH = 1; EVS_WINDOW_CHANGES_IN_PAYLOAD = 2;
   EVS_WINDOW_PATH_EPOCH = 4; EVS_WINDOW_REWRITES_HISTORY = 8; EVS_WINDOW_VERSIONLESS_REPLACED = 16;
-  EVS_WINDOW_DROP = 32;
+  EVS_WINDOW_DROP = 32; EVS_WINDOW_CONTENT_ABSENT = 64;
 }
 // plan-EVS1-format-bytes's answer, rows 3 and 6 to 9, the answers EVS-FORMAT.md cites beside it, and what that file
 // proposes past them, as it says: 11.8's refs table, EvsPush.ref_mode's comment, the kinds of entries, records, key
@@ -388,7 +384,11 @@ enum EvsRefusalCode {
 enum EvsPushOutcome { EVS_PUSH_OUTCOME_SETTLED = 0; EVS_PUSH_OUTCOME_UNKNOWN = 1; }
 enum EvsReadPathState {
   EVS_READ_PATH_STATE_UNSPECIFIED = 0; EVS_READ_PATH_COLLECTED = 1; EVS_READ_PATH_DROP_PENDING = 2;
-  EVS_READ_PATH_DROPPED = 3;
+  EVS_READ_PATH_DROPPED = 3; EVS_READ_PATH_PROVISIONAL = 4; EVS_READ_PATH_LOST = 5;
+}
+// 11.13's re-seed row: why a version that came back without its content is lost (owner decision 1612).
+enum EvsLossReason {
+  EVS_LOSS_REASON_UNSPECIFIED = 0; EVS_LOSS_NOT_REPLACED = 1; EVS_LOSS_DROP_MISSING = 2; EVS_LOSS_DROP_CANCELLED = 3;
 }
 enum EvsReadObjectKind {
   EVS_READ_OBJECT_KIND_UNSPECIFIED = 0; EVS_READ_OBJECT_SEGMENT = 1; EVS_READ_OBJECT_SLOT = 2;
@@ -408,6 +408,8 @@ message EvsRepoObject {
   bytes migration_source_genesis = 13; bytes migration_witness_update = 14; uint64 moved_gkm_floor = 15;
   uint64 migration_witness_revision = 16; bytes migration_group_forms = 17; bytes migration_activation_receipt = 18;
   bytes migration_source_cut = 19; EvsMovedFrees moved_frees = 20; EvsMoveProof move_proof = 22;
+  // 11.13's re-seed row: the refs that came back without content nothing explains (owner decision 1612).
+  repeated bytes lost_ref_ids = 23; bool lost_refs_more = 24;
 }
 // §11.13.1's move to a store of the network's own: how far the mover proved, key by key, what the destination holds
 // before the source lets the repo go, and the route that takes each run of keys. Not told in the design yet.
@@ -485,8 +487,22 @@ message EvsReseedRequest {
   uint32 part_number = 6; repeated EvsPlace part_places = 7;
   // EVS2-M10-22: what a DROP took of an earlier push is proven by the DROP itself.
   repeated EvsReseedDrop drops = 8;
+  // Owner decision 1612: the end of a ref's re-seed from one device, alone in its call.
+  EvsReseedEnd end = 9;
 }
 message EvsReseedDrop { bytes statement = 1; bytes body = 2; }
+message EvsReseedEnd { bytes ref_id = 1; uint64 version = 2; bytes chain = 3; }
+// 11.13's re-seed row (owner decision 1612): what a version came back without, the last item of its batch record, and
+// what of a ref is lost, which the end of its re-seed answers.
+message EvsReseedAbsent {
+  repeated EvsAbsentSegment segments = 1; repeated bytes elided_drops = 2; bool unlisted = 3;
+}
+message EvsAbsentSegment { bytes segment_id = 1; bytes drop_push_id = 2; }
+message EvsReseedLosses { repeated EvsReseedLoss losses = 1; uint64 count = 2; }
+message EvsReseedLoss {
+  uint64 version = 1; uint64 path_epoch = 2; repeated bytes token_path = 3; uint64 path_version = 4;
+  EvsLossReason reason = 5;
+}
 // 11.12's Migration's take, list, cut and store rows (owner decision 816), the storage plan's bodies
 // (storage-plan-wire-numbers, QD-1580): take is the re-seed body with the merge's Signed EvsMoved after it, the list
 // pages logical keys hashed as served (QD-1558), and the cut is the row's {migration_id, to} with the destination's mode
@@ -515,7 +531,9 @@ message EvsSubscriptionsReply { repeated EvsSubscription subscriptions = 1; }
 // Which of a network's repos a store holds, while its storage moves (11.12's Migration).
 message EvsActiveReposRequest { repeated bytes repo_ids = 1; }
 message EvsActiveReposReply { repeated bytes repo_ids = 1; }
-message EvsPushReply { uint64 version = 1; EvsPlace place = 2; EvsDepositHead deposit_head = 3; }
+message EvsPushReply {
+  uint64 version = 1; EvsPlace place = 2; EvsDepositHead deposit_head = 3; EvsReseedLosses losses = 4;
+}
 message EvsRefusalReply {
   bytes push_id = 1; EvsRefusalCode code = 2; bool recorded = 3; uint32 retry_after_ms = 4;
   repeated EvsTokenPath paths = 5; EvsPushOutcome outcome = 6; uint32 needs_format = 7; EvsQuotaRefusal quota = 8;
@@ -714,6 +732,8 @@ enum EnclaveStopCause {
 message EnclaveBootstrap {
   bytes enclave_id = 1; uint64 incarnation = 2; bytes network_id = 3; EnclaveRole role = 4; string image_version = 5;
   bytes payload_root_sha256 = 6; string broker_url = 7; bytes sidecar_id = 8; string cloud = 9;
+  // The formats by which an Owner's device opens the storage on an enclave's disk again (owner decision 1620)
+  bool reopens_store = 10;
 }
 message EnclaveCreateRequest {
   string shape = 1; repeated string provider_preference = 2; EnclaveRole role = 3; bytes bootstrap = 4;
@@ -792,6 +812,26 @@ message EnclaveCatalogShape {
   string provider = 1; string shape_id = 2; string cpu = 3; string label = 4; int64 hour_nano_usd = 5;
   string region_claim = 6;
 }
+// The formats by which an Owner's device opens the storage on an enclave's disk again (owner decision 1620)
+message EnclaveStoreHead { bytes repo_id = 1; bytes ref_id = 2; uint64 version = 3; bytes chain = 4; }
+// The formats by which an Owner's device opens the storage on an enclave's disk again (owner decision 1620)
+message EnclaveStoreLook { uint64 after = 1; bool read = 2; bytes rows_sha256 = 3; uint64 rows_from = 4; }
+// The formats by which an Owner's device opens the storage on an enclave's disk again (owner decision 1620)
+message EnclaveStoreLookResult {
+  bytes signed_genesis = 1; repeated bytes entries = 2; bytes rows = 3; AuthPin pin = 4; bool more = 5;
+  repeated EnclaveStoreHead heads = 6;
+}
+// The formats by which an Owner's device opens the storage on an enclave's disk again (owner decision 1620)
+message EnclaveStoreReopen {
+  bytes network_id = 1; bytes genesis_sha256 = 2; bytes enclave_id = 3; uint64 incarnation = 4; bytes sidecar_id = 5;
+  bytes identity_key_sha256 = 6; bytes bootstrap_sha256 = 7; bytes evidence_sha256 = 8; bytes holder_sidecar_id = 9;
+  AuthPin read = 10; AuthPin tip = 11; repeated EnclaveStoreHead heads = 12; bytes statements_sha256 = 13;
+  bytes settings_sha256 = 14; int64 not_after_ms = 15;
+}
+// The formats by which an Owner's device opens the storage on an enclave's disk again (owner decision 1620)
+message EnclaveStoreOpen { bytes signed_reopen = 1; repeated bytes statements = 2; bytes sealed_settings = 3; }
+// The formats by which an Owner's device opens the storage on an enclave's disk again (owner decision 1620)
+message EnclaveStoreOpenResult { AuthPin tip = 1; string refusal = 2; }
 
 // sidecar/protocol/infer.proto
 // DESIGN-COMPUTE.md §6.3's remote catalog, its fields, sources and version rows written as field lists without numbers:
@@ -1252,12 +1292,7 @@ var testFenceAdditions = []struct {
 	{message: "RecoveryBindingRow", field: testFenceField{name: "kept_at", number: 5, typeName: "uint64"}, question: "owner decision 1381"},
 	{message: "RecoveryBindingRow", field: testFenceField{name: "time_ms", number: 6, typeName: "int64"}, question: "owner decision 1381"},
 	{message: "RecoveryBindingRow", field: testFenceField{name: "contested_at", number: 7, typeName: "uint64"}, question: "owner decision 1381"},
-	// Go apps on the network, and a Go app's own Delegation (DESIGN-COMPUTE.md §58.6)
-	{message: "ServiceSettings", field: testFenceField{name: "go_apps", number: 14, typeName: "GoAppsMode"}, question: "CO-201"},
-	{message: "ProjectionSettings", field: testFenceField{name: "go_apps", number: 4, typeName: "uint32"}, question: "CO-201"},
-	// direct links between the network's own devices, on unless this says off
-	{message: "ServiceSettings", field: testFenceField{name: "direct_links", number: 15, typeName: "DirectLinksMode"}, question: "owner decision 296"},
-	{message: "ProjectionSettings", field: testFenceField{name: "direct_links", number: 5, typeName: "uint32"}, question: "owner decision 296"},
+	// a Go app's own Delegation (DESIGN-COMPUTE.md §58.6)
 	{message: "Delegation", field: testFenceField{name: "go_app", number: 8, typeName: "bytes"}, question: "CO-200"},
 	{message: "DelegationRow", field: testFenceField{name: "go_app", number: 17, typeName: "bytes"}, question: "CO-200"},
 	// the privacy tiers that a network's members may use (DESIGN-COMPUTE.md §59.5)
@@ -1331,6 +1366,11 @@ type testFenceValueAddition struct {
 var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
+	// the storage on the disk of an enclave that restarted: how far its log goes, and an Owner's yes that opens it
+	{enum: "MessageType", name: "ENCLAVE_STORE_LOOK", number: 0x140f, question: "owner decision 1620"},
+	{enum: "MessageType", name: "ENCLAVE_STORE_LOOK_RESULT", number: 0x1410, question: "owner decision 1620"},
+	{enum: "MessageType", name: "ENCLAVE_STORE_OPEN", number: 0x1411, question: "owner decision 1620"},
+	{enum: "MessageType", name: "ENCLAVE_STORE_OPEN_RESULT", number: 0x1412, question: "owner decision 1620"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.

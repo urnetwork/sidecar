@@ -149,6 +149,8 @@ type DaemonRpcErrorData struct {
 	Used  int64 `json:"used,omitempty"`
 	// program_run_refused's: why a program's run did not start.
 	ProgramRun *ProgramRunRefusedError `json:"program_run,omitempty"`
+	// template_repository_refused's: why a repository gets no plan of a template.
+	TemplateRepository *ProgramTemplateRefusedError `json:"template_repository,omitempty"`
 }
 
 // DaemonRpcErrorData.Start's values.
@@ -164,6 +166,8 @@ const (
 	DaemonReasonTierOff            = "tier_off"
 	// A program's run that did not start: ProgramRun says why.
 	DaemonReasonProgramRunRefused = "program_run_refused"
+	// A template that got no plan for a repository: TemplateRepository says why.
+	DaemonReasonTemplateRepositoryRefused = "template_repository_refused"
 )
 
 // The failure of an act on a share with another network. Its answer says why it was refused (BridgeShareRefusalReason),
@@ -200,6 +204,9 @@ func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
 func daemonRpcReasonOf(err error) *DaemonRpcErrorData {
 	if refused := (*ProgramRunRefusedError)(nil); errors.As(err, &refused) {
 		return &DaemonRpcErrorData{Reason: DaemonReasonProgramRunRefused, ProgramRun: refused}
+	}
+	if refused := (*ProgramTemplateRefusedError)(nil); errors.As(err, &refused) {
+		return &DaemonRpcErrorData{Reason: DaemonReasonTemplateRepositoryRefused, TemplateRepository: refused}
 	}
 	reason := cmp.Or(RecordVaultWaitingReason(err), SidecarDeletionRefusalReason(err), SidecarTakeBackRefusalReason(err))
 	if required := (*DisclosureRequiredError)(nil); reason == "" && errors.As(err, &required) && required.cause == nil {
@@ -257,6 +264,10 @@ func (self *DaemonRpcError) Unwrap() error {
 	case DaemonReasonProgramRunRefused:
 		if self.Data.ProgramRun != nil {
 			return self.Data.ProgramRun
+		}
+	case DaemonReasonTemplateRepositoryRefused:
+		if self.Data.TemplateRepository != nil {
+			return self.Data.TemplateRepository
 		}
 	case DaemonReasonOwnStorage:
 		return ErrEnclaveOwnStorage

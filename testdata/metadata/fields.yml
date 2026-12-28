@@ -550,6 +550,7 @@ fields:
   EvsHead.fence_ms: evs-3
   EvsHead.collect: evs-3
   EvsHead.index_epoch: evs-3
+  EvsHead.absent_from: evs-3
   EvsHead.refused: evs-3
   EvsHead.refused_ms: evs-3
   EvsOverlay.ref_id: evs-3
@@ -914,6 +915,7 @@ enum_values:
   EvsWindowFlag.EVS_WINDOW_REWRITES_HISTORY: evs-3
   EvsWindowFlag.EVS_WINDOW_VERSIONLESS_REPLACED: evs-3
   EvsWindowFlag.EVS_WINDOW_DROP: evs-3
+  EvsWindowFlag.EVS_WINDOW_CONTENT_ABSENT: evs-3
 
 values:
   "a transfer frame's outer client ids, size, timing, sequence and acks": connect-2

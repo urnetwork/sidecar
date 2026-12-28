@@ -168,6 +168,10 @@ type EvsMovedFiled struct {
 	Signed []byte
 	// Why the destination did not take it; nil when it did.
 	Refused error
+	// The versions the ref holds without their content with nothing to explain it, as the destination answered: what its
+	// source had lost before (evs_reseed_lost.go).
+	Lost      []*EvsReseedLost
+	LostCount uint64
 }
 
 // Whether every ref's EvsMoved was taken.
@@ -290,7 +294,7 @@ func (self *EvsRepo) fileMoved(ctx context.Context, entry *EvsMovedFiled) error 
 	if version := reply.GetVersion(); version != entry.Version {
 		return fmt.Errorf("%w: at %d, signed over %d", ErrEvsMovedHead, version, entry.Version)
 	}
-	return nil
+	return self.takeMovedLosses(ctx, entry, reply)
 }
 
 // Whether signedBytes carry the Signed EvsMoved type, which a read's reseed frame may carry in place of an EvsReseed.

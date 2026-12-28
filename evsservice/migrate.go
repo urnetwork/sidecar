@@ -314,5 +314,10 @@ func (self *EvsEngine) serveMovedStatement(request *EvsRequest, repo *protocol.E
 		}
 		merge = &mergeWitnessOffer{arrival: repo, view: view, ownDevice: own}
 	}
-	self.fileReseedStatement(request, boundary.RefId, boundary.Version, boundary.Chain, boundary.Signed, merge)
+	losses, ok := self.readReseedEnd(request, boundary.RefId, boundary.Version, boundary.Chain)
+	if !ok {
+		return
+	}
+	self.fileReseedStatement(request, boundary.RefId, boundary.Version, boundary.Chain, boundary.Signed, merge,
+		&protocol.EvsPushReply{Version: boundary.Version, Losses: evsReseedLossesReply(losses)})
 }

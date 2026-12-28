@@ -31,17 +31,27 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 	if err := storageWholeBuilt(source, destination); err != nil {
 		return nil, err
 	}
+	if storagePartOf(ctx) {
+		return openStorageWholePart(ctx, sidecar, source, destination, sourceNeeded)
+	}
 	if storageRefHosted(destination) {
 		// storage_upgrade_run.go's
 		return nil, errStorageMigrateWholeIncomplete
 	}
 	access := &StorageMigrationWholeAccess{Switch: func(ctx context.Context) error { return sidecar.switchWholeStore(ctx, destination) }}
+	pushes := sidecar.pushesFrom(source)
+	if pushes {
+		access.Switch = func(ctx context.Context) error { return sidecar.followPushedStore(ctx, destination) }
+	}
 	if !sourceNeeded {
 		access.SourceOver = sidecar.wholeStoreSwitched(destination)
 		return access, nil
 	}
 	if storageRefHosted(source) {
 		return openStorageWholeDown(ctx, sidecar, source, destination, access)
+	}
+	if pushes {
+		return openStorageWholePush(ctx, sidecar, source, destination, access)
 	}
 	return openStorageWholeAcross(ctx, sidecar, source, destination, access)
 }

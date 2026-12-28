@@ -295,7 +295,8 @@ type NetClient struct {
 // A receive route's carrier and, on a carrier the platform does not attribute, the one source its lane is bound to.
 // Since connect's main (QD-1462) such a carrier, P2P or unknown, takes a plaintext Pack only from the peer its lane is
 // bound to (TransferCarrierProperties.WithAuthenticatedSource), as a P2P association binds its lanes to the adjacent
-// peer, and drops every other source as forged: the control id among them.
+// peer, and drops every other source as forged: the control id among them. A sidecar's client also asks a P2P lane for
+// the name of its peer (ClientSettings.P2pPeerSourceOnly), which a real association gives.
 type netReceiveRouteKey struct {
 	transportType connect.TransportType
 	source        connect.Id
@@ -502,7 +503,7 @@ func (self *NetClient) receiveRoute(transportType connect.TransportType, source 
 		self.Client.RouteManager().UpdateTransportWithProperties(
 			transport,
 			[]connect.Route{route},
-			connect.TransferCarrierProperties{}.WithAuthenticatedSource(source),
+			connect.TransferCarrierProperties{}.WithAuthenticatedSource(source).WithReceivePeer(source),
 		)
 	}
 	return route

@@ -32,7 +32,8 @@ Each is an `evs.proto` enum, so the numbers live in one place. Fields the design
 | Moved repo's frees (`EvsMovedFrees`) | 1 begun, 2 done; none until they delete its history | §11.12's Migration |
 | Payload section (`EvsPayloadSection`) | 1 to 14, below | #7 |
 | New-object kind (`EvsNewObjectKind`) | 1 segment, 2 staged segment (format 2), 3 slot | #7 |
-| Read path state (`EvsReadPathState`) | 1 collected, 2 drop_pending, 3 dropped, all format 2's | #8, protos-services-read-states |
+| Why content is lost (`EvsLossReason`) | 1 not_replaced, 2 drop_missing, 3 drop_cancelled | owner decision 1612 |
+| Read path state (`EvsReadPathState`) | 1 collected, 2 drop_pending, 3 dropped, 4 provisional, 5 lost, all format 2's | #8, protos-services-read-states |
 | Read object kind (`EvsReadObjectKind`) | 1 segment, 2 slot, 3 map part, 4 log page, 5 batch record | this file |
 | Push outcome (`EvsPushOutcome`) | 0 settled, 1 unknown | this file |
 
@@ -233,7 +234,7 @@ A record's body is its items in the order §11.8's record row lists them, each u
 ## Places, window entries and refusal records
 
 - `EvsPlace` packs to 20 B: minute, instance, seq, offset and length, each u32 (#7).
-- `EvsWindowEntry`, 64 B (§11.8's entry row): push_id 16 | statement_sha256[0:16] | place 20 | paths_digest u64 | flags u32. Flag bits are `EvsWindowFlag`'s, bits 16-31 the change count, saturating. Format 1 ignores bits 4 and 5.
+- `EvsWindowEntry`, 64 B (§11.8's entry row): push_id 16 | statement_sha256[0:16] | place 20 | paths_digest u64 | flags u32. Flag bits are `EvsWindowFlag`'s, bits 16-31 the change count, saturating. Format 1 reads past bits 4 to 6.
 - `EvsRefusal`, 16 B (§11.8's refusal row): push_id[0:8] | statement_sha256[0:2] | code u16 | until_s u32, until_s UTC seconds rounded up.
 
 ## Stored objects
@@ -264,7 +265,7 @@ Bodies are `evs.proto` messages, `application/x-protobuf`, except a segment PUT'
 | `POST .../push` | `EvsPushRequest`: a one-part push's statement, payload, receipts and staged bytes, or a seal's statement, `part_places` and `slot_bodies` | `EvsPushReply`: `version` |
 | `POST .../push/<push_id>/<k>` | `EvsPartRequest` | `EvsPushReply`: `place` |
 | `POST .../push/<push_id>/lease` | `EvsLeaseRequest` | no body |
-| `POST .../reseed` | `EvsReseedRequest`: a re-seeded one-part push's statement with its payload; a push in parts' statement with one part and its `part_number`, a call a part, then with its parts' `part_places` (QD-836); a slot with the statement of a re-seeded version naming it; or a Signed `EvsReseed` alone | `EvsPushReply`: `version`; `place` for a part call, or `version` when its push stands committed; empty for a slot |
+| `POST .../reseed` | `EvsReseedRequest`: a re-seeded one-part push's statement with its payload; a push in parts' statement with one part and its `part_number`, a call a part, then with its parts' `part_places` (QD-836); a slot with the statement of a re-seeded version naming it; a Signed `EvsReseed` alone; or a ref's `end` alone (Absent content, below) | `EvsPushReply`: `version`; `place` for a part call, or `version` when its push stands committed; empty for a slot; `losses` with an `end` or a Signed `EvsReseed` |
 | `POST .../read` | `EvsReadRequest` | the framed reply, below |
 | `GET .../refs[?moved_after=<push sequence>]` | none | `EvsRefsReply` |
 | `GET .../log?ref=<ref_id hex>&since=<version>` | none | `EvsLogReply`, at most 1,000 statements |
@@ -352,10 +353,10 @@ A Community store's holder runs evs's own code over a local backend (§11.13.1),
 | Staged bytes after a payload: `EvsPushRequest.staged`, `EvsPartRequest.staged` | field 4 of each, which the walk added to the list | refuses a body holding any, alike |
 | A DROP or CUT: flags 256 and 512, `drop_sha256`, `index_epoch`, payload sections 9 and 10 | flags, fields 33 and 34, sections 9 and 10 | refuses the push, alike |
 | A head's `index_epoch`, which a CUT sets | `EvsHead.index_epoch` 24, `EvsHeadSummary.index_epoch` 15 | a format-1 commit carries the head's forward, evs's head rule keeping it from falling, and a reader reads past the summary's (question evs1-m2-39-head-index-epoch, option 1; QD-640) |
-| Window bits 4 and 5, `EvsProvenance.tainted` | flag values 16 and 32, field 2 | reads past each, applying nothing |
+| Window bits 4 to 6, `EvsProvenance.tainted` | flag values 16, 32 and 64, field 2 | reads past each, applying nothing |
 | A record's staged segments and purge list, after its payload | batch header format 2 and record format 2, the only way to that tail | refuses a format-2 batch or record as needing format 2 |
 | A kind-5 segment | segment header format 2 | refuses it as needing format 2 |
-| A read reply's `collected`, `drop_pending` and `dropped`, and a drop's five fields | `EvsReadPathState` 1 to 3, `EvsReadPathReply` 11 to 16 | a reader refuses the path as FORMAT_UNSUPPORTED, with no fork, tamper or missing-segment alarm |
+| A read reply's `collected`, `drop_pending`, `dropped`, `provisional` and `lost`, and a drop's five fields | `EvsReadPathState` 1 to 5, `EvsReadPathReply` 11 to 16 | a reader refuses the path as FORMAT_UNSUPPORTED, with no fork, tamper or missing-segment alarm |
 | An entry's drop mark and a marker's carried segment and slot ids | `EvsIndexEntry.drop_mark` 5, `EvsRemovalMarker` 4 and 5 | a fold or copy carries them unchanged; a newer marker over an older one inherits its ids; a write that cannot keep a marker's ids on a standing entry alarms `fold_carried_ids` and deletes no content (plan-EVS2-marker-carried-ids's interim) |
 | `repo/`'s format 2 | `EvsRepoObject.format` 8, `EvsRefsReply.format` 1 | answers a push 503 with Retry-After before any check, serves stored bytes, and issues no fold, page-out or path-epoch copy write |
 | `sealed_fields`' `content_sha256` | `EvsSealedFields` 6, optional | cannot see it, the fields being sealed; a format-1 client leaves it empty |
@@ -411,7 +412,7 @@ For design-records, each is a reading that changes no D- item:
 | Part hashes | Never carried; the seal computes `parts_sha256` from the parts it reads |
 | Parts | Numbered 1 to `part_count`, each with a change; leaves are field 3's bytes as received |
 | Covering prefixes | 512 B of token bytes; the empty path allowed; the deepest that keep the statement within its bound |
-| Window flags | Bits 6 to 15 refused on read |
+| Window flags | Bits 7 to 15 refused on read |
 | Refusal records | Only codes below 64; until_s the ceiling of the milliseconds over 1,000 |
 
 # evs format 2
@@ -439,8 +440,8 @@ Format-1 code meeting a format-2 construct in a push refuses it 409 FORMAT_UNSUP
 | `EvsSealedFields.content_sha256` | the SHA-256 of the file's whole plaintext, in versioning 1 and 2 only, required there and refused elsewhere |
 | `EvsPush` flags 256 DROP and 512 CUT, fields 33 `drop_sha256` and 34 `index_epoch` | below for the DROP; the CUT and `index_epoch` are §11.12's and §11.14's, on evs EVS2-M10-11's |
 | Payload sections 9 and 10 | a DROP's body and lists, below |
-| Window bits 4 and 5 | below |
-| `EvsReadPathState` 1 to 3 and `EvsReadPathReply` fields 12 to 16 | the read states, below |
+| Window bits 4 to 6 | below |
+| `EvsReadPathState` 1 to 5 and `EvsReadPathReply` fields 12 to 16 | the read states, below |
 | `EvsProvenance.tainted` | the writing run's tainted bit (§16.6) |
 | Segment header format 2, batch header format 2, record format 2 | below |
 
@@ -476,6 +477,18 @@ A **format-2 record** is a batch record that stages segments or lists purge cand
 
 Format-1 code refuses a batch of format 2 and a record whose byte 1 is 2 as FORMAT_UNSUPPORTED.
 
+## Absent content
+
+A version that a re-seed or a store's move brings back without content (§11.13's re-seed row; owner decision 1612) says so in its record: the seal's for a push in parts, else its reseed record. No other record may. The record's header byte 2, zero in every other record, is 1, and its body ends with one item more, past any tail: u32 length | its `EvsReseedAbsent`'s deterministic bytes. A reader splits it off the end before it reads the items, so what a record's items say is the same with and without it. The record header's byte 3 stays zero.
+
+- `segments` (1): each segment that the version's entries name and evs's store does not hold, once, in the order they name it. `EvsAbsentSegment` is `segment_id` (1), 32 B, and `drop_push_id` (2), the 16 B push id of the DROP that came for it, empty for versionless content that no DROP took.
+- `elided_drops` (2): the push ids of the DROPs that took the entry versions that came as zeros, each once. The record shows which those are.
+- `unlisted` (3): past 2,048 segments (`EvsReseedAbsentMaxSegmentCount`) or the record's room, alone. Who judges the version then asks the store for every segment it names. A builder leaves these 2 bytes free in every record (`evsBatchPushFramingByteCount`), so a push that fitted once fits again.
+
+An empty `EvsReseedAbsent`, `unlisted` beside a list, an id cut short or named twice, and one in a record of another type are refused. Evacuation carries the item with its record into packs and parcels. Its staged bytes go; the item stays.
+
+`EvsReseedRequest.end` (9), an `EvsReseedEnd` of `ref_id` (1), `version` (2) and `chain` (3), stands alone in its call and says that this device has sent all it holds of the ref, whose head it names. The answer to it, and to a Signed `EvsReseed` or `EvsMoved`, holds `EvsPushReply.losses` (4) where something is lost: `EvsReseedLosses`' `count` (2) of them all and at most 1,000 `losses` (1), each an `EvsReseedLoss` of the ref `version` (1), its `path_epoch` (2), `token_path` (3), `path_version` (4) and `reason` (5). `repo/` names the refs that came back so: `EvsRepoObject.lost_ref_ids` (23), at most 64, and `lost_refs_more` (24) once there were more.
+
 ## Purge lists
 
 `EvsPurgeList` is a record's purge candidates (§11.13's purge row), unsealed, since it says only what the push's own entries and their bases show:
@@ -488,7 +501,7 @@ A version of the push names an id through any locator, staged or not and of any 
 
 ## Window entries
 
-Bit 4 (`EVS_WINDOW_VERSIONLESS_REPLACED`) marks a push that replaces or removes a versionless version, whose record's purge list lists the candidates or is marked; bit 5 (`EVS_WINDOW_DROP`) a DROP push, a cancel included. Readers take both as hints, the statement deciding; format-1 readers ignore them, and bits 6 to 15 stay refused.
+Bit 4 (`EVS_WINDOW_VERSIONLESS_REPLACED`) marks a push that replaces or removes a versionless version, whose record's purge list lists the candidates or is marked; bit 5 (`EVS_WINDOW_DROP`) a DROP push, a cancel included. Readers take both as hints, the statement deciding; format-1 readers read past them. Bit 6 (`EVS_WINDOW_CONTENT_ABSENT`) marks a version that a re-seed or a move brought back without content, whose record names it (Absent content, above). `EvsHead.absent_from` (28) is the first such version of the ref, 0 for none, and never changes once set. Bits 7 to 15 stay refused.
 
 ## DROP pushes
 
@@ -521,6 +534,7 @@ The body's rules, which `EvsCheckDropPayload` runs before anything needs the hea
 
 - 1 `collected`: a replaced versionless version from T, the end of the UTC minute of the replacing record's `EvsPlace` plus 60 s, whether or not its bytes remain, and any version whose kind-5 segment or staged range 404s (plan-EVS2-small-readings#5). The frame keeps the version's signed entry version and statement, and its content is not served.
 - 2 `drop_pending` {`drop_id`, `not_before_ms`} and 3 `dropped` {`drop_id`, `drop_version`}, each with the DROP's statement in `drop_statement` when the reply returns it nowhere else, and its body in `drop_body` on the first path of the reply naming that drop, unless `EvsReadRequest.held_drops`, at most 64 ref versions of this ref's DROP pushes whose bodies the reader holds and has checked, names it (DESIGN-DETAILS 10.2.3). No list range is served (plan-EVS2-drop-list-proof).
+- 4 `provisional` and 5 `lost`: a version whose record names it as absent content and whose content evs's store still lacks, that no later version collected and no DROP takes. It is provisional while its repo arrives from another store, or its ref's re-seed is not over, and lost from then on: the move has ended, the ref's Signed `EvsReseed` names it or a later version, or re-seeding is off. The frame keeps the statement, and the entry version unless that came as zeros.
 
 ## Drop routes
 
@@ -546,7 +560,7 @@ The body's rules, which `EvsCheckDropPayload` runs before anything needs the hea
 | dry run, 64 B each | preview_id 16 \| ref_id 16 \| state u8 (`EvsDropPreviewState`) \| 7 zero bytes \| created_ms i64 \| until_ms i64 (its run's lease while running, its end once ended) \| snapshot version u64 |
 | trailer, 32 B | SHA-256 of every byte before it |
 
-A drop's state byte is 1 pending, 2 cancelled, 3 executing, 4 done, 5 refused {locked}, 6 refused {mismatch}, 7 refused {verify}, 8 held, 9 observed; its phase, while executing, `EvsDropPhase`'s value. `seen_ms` is the appender's checked clock read after the answer that showed it the DROP committed (step 7's 200, or a cluster read), never earlier. `ended_day` is the UTC day since the epoch the drop ended, which the entry's 30-day life needs and 10.2.2's 126 B lack, keeping QD-179's 128 B; a held drop's is the day it moved to held, which its move to done keeps, and `ended_day` 1 on a held entry means the bound unlisted it where it would have evicted its done twin, so its 30 days have passed (QD-1126). A void record's state is one of 2, 5, 6 and 7. The job record is the repo's one running job, the slot (one job a repo); a job whose deletes a hold stops moves its record to the held jobs, with no owner and its retry_ms when it next reads the holds, and gives up the slot, so a drop made during the hold starts, runs and moves to held under it as its no-hold twin starts and ends (QD-1127; §11.13's table row, whose running job "also points at any job still holding ids"). Once a held job's retry_ms has come and no hold covers the repo, the oldest held job takes the free slot back, before any new job, its resumed bit set and its phase horizon, for a round over the ids its own files hold; its drops read done throughout and move to done at its end, and the jobs left held wait behind it, their retry_ms 0, each taking the slot in turn as soon as it is free. Header bytes 5 to 7 were zero before QD-1127, so a table written then reads with no held job. A held job's files, like the running job's, are kept by tidy and withhold their ids from reads. The table holds every record kind at once and no repeated id of a kind, a job's id once among the running and held jobs; a write evicts ended entries and dry runs 30 d after they end, or sooner, ended entries oldest first and none evs saw committed under 27 h ago, when it would pass 64 KiB. A held entry is never evicted until its deletions finish (owner decision 643): the bound counts and orders it as its done twin while it is listed, and unlists it, its `ended_day` set to 1, where it would evict that twin, but neither held entries nor the record of a job whose twin has ended, held or resumed, count toward a refusal, so the table passes 64 KiB by them alone. `GET .../drops` leaves out every entry whose 30 days have passed, a held one's counted from its `ended_day`, so a held drop leaves the listing when its done twin's entry would.
+A drop's state byte is 1 pending, 2 cancelled, 3 executing, 4 done, 5 refused {locked}, 6 refused {mismatch}, 7 refused {verify}, 8 held, 9 observed, with its high bit (0x80) set where a re-seed brought the DROP and the DROP had a window, so that a cancel of it may still come with the rest of its ref's history and its job waits for the end of re-seeding; its phase, while executing, `EvsDropPhase`'s value. `seen_ms` is the appender's checked clock read after the answer that showed it the DROP committed (step 7's 200, or a cluster read), never earlier. `ended_day` is the UTC day since the epoch the drop ended, which the entry's 30-day life needs and 10.2.2's 126 B lack, keeping QD-179's 128 B; a held drop's is the day it moved to held, which its move to done keeps, and `ended_day` 1 on a held entry means the bound unlisted it where it would have evicted its done twin, so its 30 days have passed (QD-1126). A void record's state is one of 2, 5, 6 and 7. The job record is the repo's one running job, the slot (one job a repo); a job whose deletes a hold stops moves its record to the held jobs, with no owner and its retry_ms when it next reads the holds, and gives up the slot, so a drop made during the hold starts, runs and moves to held under it as its no-hold twin starts and ends (QD-1127; §11.13's table row, whose running job "also points at any job still holding ids"). Once a held job's retry_ms has come and no hold covers the repo, the oldest held job takes the free slot back, before any new job, its resumed bit set and its phase horizon, for a round over the ids its own files hold; its drops read done throughout and move to done at its end, and the jobs left held wait behind it, their retry_ms 0, each taking the slot in turn as soon as it is free. Header bytes 5 to 7 were zero before QD-1127, so a table written then reads with no held job. A held job's files, like the running job's, are kept by tidy and withhold their ids from reads. The table holds every record kind at once and no repeated id of a kind, a job's id once among the running and held jobs; a write evicts ended entries and dry runs 30 d after they end, or sooner, ended entries oldest first and none evs saw committed under 27 h ago, when it would pass 64 KiB. A held entry is never evicted until its deletions finish (owner decision 643): the bound counts and orders it as its done twin while it is listed, and unlists it, its `ended_day` set to 1, where it would evict that twin, but neither held entries nor the record of a job whose twin has ended, held or resumed, count toward a refusal, so the table passes 64 KiB by them alone. `GET .../drops` leaves out every entry whose 30 days have passed, a held one's counted from its `ended_day`, so a held drop leaves the listing when its done twin's entry would.
 
 A drop job's and a dry run's files are `dropscan/<repo>/<id>/<kind>-<sequence>` on the segment cluster (QD-562), each created If-None-Match: "URds" \| format u8 (1) \| kind u8 \| 2 zero bytes \| repo_id 16 \| job_id 16 \| sequence u32 \| row count u32, its rows, then SHA-256 of every byte before it. The kinds are DESIGN-DETAILS 10.2.2's: 1 snap (sequence 0: per covered drop drop_id 16 \| ref_id 16 \| version u64 \| push_id 16 \| place 20 \| seen_ms i64, and in the first of its header's 2 zero bytes what the job's listed versions show of the repo's history, bit 0 renames, a listed version's push removed one path and created another citing its kind-5 content, and bit 1 cross-ref copies, a listed version's chain named a reuse source of another ref, its other bits zero (owner decision 513, which `sidecarctl evs observe-report` counts for D-TEST-18's soak; a snap-0 written before it reads neither, and every other file keeps both bytes zero); sequence r: horizon_ms i64 and 24 zero bytes, then per ref ref_id 16 \| version at M_r u64 \| at V_r u64), 2 cand (id 32, a slot's 16 B zero-filled on the right, \| kind u8, 1 segment and 2 slot, ascending), 3 list (10.2.9's listed index), 4 mark (a cursor row ref_id 16 \| version u64 \| 9 zero bytes, then ids as cand's), 5 del (id 32 \| kind u8 \| outcome u8: 1 deleted, 2 absent, 3 packed, 4 young, 5 replaced, 6 held, 7 observed; an id's newest row its outcome) and 6 held (ids as cand's); and two this file adds for a dry run, which QD-179 puts in dropscan/ with no layout: 7 ask, its `EvsDropPreviewRequest`'s bytes, and 8 res, its `EvsDropPreviewReply`'s, each with the row count its length. A dry run's GET answers its res file's reply as stored.
 

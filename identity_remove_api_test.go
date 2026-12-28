@@ -38,7 +38,7 @@ type removeTestApi struct {
 	admitted [][]Id
 	// "remove" or "delta", each post in turn
 	order []string
-	// "ok", "lost", "refused" (in the 200), "auth_key" and "no_subject" (refused with that code), "unauthorized" (a 401)
+	// "ok", "lost", "refused" (in the 200), "auth_key", "no_subject" and "not_let_in" (refused with that code), "unauthorized" (a 401)
 	// or "unavailable" (a 503); ok when it runs out
 	answers []string
 }
@@ -76,8 +76,12 @@ func (self *removeTestApi) RoundTrip(request *http.Request) (*http.Response, err
 		return nil, errors.New("the answer was lost")
 	case "refused":
 		reply["error"] = map[string]string{"message": "Invalid client."}
-	case "auth_key", "no_subject":
-		reply["error"] = map[string]string{"message": "Refused.", "code": map[string]string{"auth_key": "caller_auth_key", "no_subject": "no_subject"}[answer]}
+	case "auth_key", "no_subject", "not_let_in":
+		code := answer
+		if answer == "auth_key" {
+			code = "caller_auth_key"
+		}
+		reply["error"] = map[string]string{"message": "Refused.", "code": code}
 	case "unauthorized":
 		status = http.StatusUnauthorized
 	case "unavailable":
