@@ -234,21 +234,25 @@ func TestEnclaveKeepingEndsBetweenTheEnclavesSteps(t *testing.T) {
 // appointed it on another device, which the end's own read of the settings then finds.
 func TestEnclaveKeepingLeavesAnAppointmentMadeAfterTheRetirement(t *testing.T) {
 	const scope = protocol.IndexerScope_INDEXER_SCOPE_MEMBER
-	test := newTestEnclaveKeeping(t)
-	test.designate(scope, false)
-	test.enclave(t, "build", &test.device.sidecarId)
-	test.enclave(t, "studio", &test.device.sidecarId)
-	// the log takes the retirement at the world's next position, and the appointment is written one later
+	// the log takes the retirement at the world's next position
 	retiredAt := uint64(101)
-	test.vault.paths[EnclaveSettingsPath(test.files["studio"].EnclaveId)][0].authPosition = retiredAt + 1
+	appointed := func(position uint64) *testEnclaveKeeping {
+		test := newTestEnclaveKeeping(t)
+		test.designate(scope, false)
+		test.enclave(t, "build", &test.device.sidecarId)
+		test.enclave(t, "studio", &test.device.sidecarId)
+		test.vault.paths[EnclaveSettingsPath(test.files["studio"].EnclaveId)][0].authPosition = position
+		return test
+	}
+	test := appointed(retiredAt + 1)
 	if err := test.sidecar.RetireIndexerScope(t.Context(), scope, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	test.checkEnded(t, "with one appointed after the retirement", "build")
 	// one written by a device that knew of the retirement and of nothing later rests on nothing
-	test.vault.paths[EnclaveSettingsPath(test.files["studio"].EnclaveId)][0].authPosition = retiredAt
+	test = appointed(retiredAt)
 	test.sidecar.endRetiredEnclaveKeeping(t.Context(), []*bridge.AuthPin{nil}, scope)
-	test.checkEnded(t, "with no position of a retirement", "build")
+	test.checkEnded(t, "with no position of a retirement")
 	test.sidecar.endRetiredEnclaveKeeping(t.Context(), []*bridge.AuthPin{{Version: retiredAt}, nil}, scope)
 	test.checkEnded(t, "with one appointed at the retirement", "build", "studio")
 }
