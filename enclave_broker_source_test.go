@@ -574,6 +574,9 @@ func TestEnclaveBrokerProvisionStaysClosed(t *testing.T) {
 	review := EnclaveLaunchReview{EnclaveId: testConfigId("closed enclave"), Provider: EnclaveProviderCathedral, Shape: "cpu-2", Role: "agents", Incarnation: 1}
 	refusal := func(provision func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error)) string {
 		instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+		if err := instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
 		settings := testSidecarSettings(newTestSidecarPlatform())
 		settings.Enclave = DefaultEnclaveSettings()
 		settings.Enclave.Client.Provision = provision
