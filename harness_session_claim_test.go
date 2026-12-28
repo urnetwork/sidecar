@@ -1128,6 +1128,7 @@ func TestSessionClaimMakesTheFirstVault(t *testing.T) {
 // The device's own Harness makes that vault: without it the first session of a member with none could take no claim.
 func TestSessionClaimOfADeviceMakesItsVault(t *testing.T) {
 	device, _, _ := newIdentityTestSidecar(t)
+	device.ctx = t.Context()
 	component, err := newSidecarHarness(device)
 	if err != nil {
 		t.Fatal(err)
