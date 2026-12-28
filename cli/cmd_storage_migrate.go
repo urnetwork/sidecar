@@ -348,11 +348,11 @@ func (self *urStorageWizard) walk(ctx context.Context, migration *sidecar.Daemon
 				break
 			}
 			if migration.Stage == "" {
-				next, err = self.ask(ctx, fmt.Sprintf("The move stopped: %s. Try it again from where it stopped?", urSearchSafe(migration.Error)), sidecar.DaemonMethodStorageMigrate,
+				next, err = self.ask(ctx, fmt.Sprintf("The move stopped: %s. Try it again from where it stopped?", urSearchSafe(urStorageMoveReason(migration))), sidecar.DaemonMethodStorageMigrate,
 					&sidecar.DaemonStorageMigrateParams{Network: self.network, Migration: migration.MigrationId.String()})
 				break
 			}
-			self.cli.printf("The move stopped: %s\n%s If it stops again, ur support send reaches URnetwork.\n", urLastingName(migration.Error), urStorageMoveStaysWords)
+			self.cli.printf("The move stopped: %s\n%s If it stops again, ur support send reaches URnetwork.\n", urLastingName(urStorageMoveReason(migration)), urStorageMoveStaysWords)
 			next, err = self.ask(ctx, "Try again?", sidecar.DaemonMethodStorageMigrate,
 				&sidecar.DaemonStorageMigrateParams{Network: self.network, Migration: migration.MigrationId.String()})
 		case string(sidecar.SidecarMigrationPending):
