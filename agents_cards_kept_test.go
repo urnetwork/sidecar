@@ -252,15 +252,17 @@ func TestAgentStatusReadsACardAgainOnlyOnceItMoved(t *testing.T) {
 	}
 }
 
-// A repo that counts the reads of each path's history.
+// A repo that counts the walks of each path's history, however many answers each takes.
 type testAgentsCountedRepo struct {
 	AgentsRepoAccess
 	historyCounts map[string]int
 }
 
-// Counts the read by its path.
+// Counts the walk by its path.
 func (self *testAgentsCountedRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
-	self.historyCounts[args.Path] += 1
+	if args.After == nil {
+		self.historyCounts[args.Path] += 1
+	}
 	return self.AgentsRepoAccess.History(ctx, args)
 }
 
