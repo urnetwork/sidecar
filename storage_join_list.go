@@ -37,6 +37,7 @@ func newStorageJoinListing() *storageJoinListing {
 
 // A discovery read always supplies the holder's key. Only a legacy restart, which
 // has a saved join instead of a live registration, can read without a listed key.
+// The listing's entries are the live registrations of the network's storage alone (offer).
 func (self storageJoinListHolder) listener() (*SocketListenerInfo, error) {
 	if self.key == nil || self.key.Size() != bridge.SigningPublicKeyByteCount {
 		return nil, storageJoinRefused("the listing names no holder key")
@@ -45,7 +46,9 @@ func (self storageJoinListHolder) listener() (*SocketListenerInfo, error) {
 	if _, err := self.key.ReadAt(key, 0); err != nil {
 		return nil, err
 	}
-	return &SocketListenerInfo{SidecarId: self.sidecarId, StoreGenesis: self.genesis[:], IdentityPublicKey: key}, nil
+	return &SocketListenerInfo{
+		SidecarId: self.sidecarId, AppMode: SocketStoreAppModeNetwork, StoreGenesis: self.genesis[:], IdentityPublicKey: key,
+	}, nil
 }
 
 // Expands the fields that the legacy in-process listing seam and the signed page both use.
