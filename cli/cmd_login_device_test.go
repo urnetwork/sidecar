@@ -196,8 +196,9 @@ func installTestUrcliDeviceEnv(t *testing.T, fake *testUrcliDeviceServer) (*stri
 }
 
 // ur login --device gets a single-use key through the device grant and one admin command, polling as RFC 8628 says,
-// and drops the token before the daemon is reached: the daemon gets the key alone, the dropped grant can neither show
-// its token nor prove its key again, and the terminal shows the codes the person needs and no secret.
+// and drops the token before the daemon is reached again: what ur asks the daemon first, whether the app or lost keys
+// change what the login is, it asks before there is a token. The daemon gets the key alone, the dropped grant can neither
+// show its token nor prove its key again, and the terminal shows the codes the person needs and no secret.
 func TestDeviceGrantDropsToken(t *testing.T) {
 	fake := newTestUrcliDeviceServer(t, urcliDeviceAuthorizationPending, urcliDeviceSlowDown, urcliDeviceAuthorizationPending)
 	terminal, waits := installTestUrcliDeviceEnv(t, fake)
@@ -242,7 +243,7 @@ func TestDeviceGrantDropsToken(t *testing.T) {
 		t.Fatalf("the terminal lacks the page, the user code or the consent code:\n%s", text)
 	}
 
-	// through ur login --device and the daemon: the token is dropped before the daemon is dialed
+	// through ur login --device and the daemon: no dial of the daemon falls between the sign-in's start and the token's drop
 	func() {
 		fake.deviceStateLock.Lock()
 		defer fake.deviceStateLock.Unlock()
@@ -251,11 +252,12 @@ func TestDeviceGrantDropsToken(t *testing.T) {
 	target := &testUrDaemonTarget{}
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	signsIn := false
 	dropped := false
 	calledBeforeDrop := false
 	dial := cli.dialDaemon
 	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
-		if !dropped {
+		if signsIn && !dropped {
 			calledBeforeDrop = true
 		}
 		return dial(ctx, socketPath, hello)
@@ -265,6 +267,7 @@ func TestDeviceGrantDropsToken(t *testing.T) {
 		return "", nil, errors.New("not this login")
 	}
 	cli.loginDevice = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
+		signsIn = true
 		authKey, drop, err := urcliDeviceLogin(ctx, cli, invite)
 		return authKey, func() {
 			if drop != nil {
