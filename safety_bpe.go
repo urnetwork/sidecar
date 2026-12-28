@@ -26,6 +26,7 @@ package sidecar
 import (
 	"bytes"
 	"container/heap"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -249,7 +250,7 @@ var (
 
 // The terminal's escape sequences and what the publishers' normalizer writes for each, in its order.
 var safetyGuardEscapes = []struct {
-	expression *lazyRegexp
+	expression interface{ get() *regexp.Regexp }
 	by         string
 }{
 	{expression: safetyGuardColorEscape, by: ""},
