@@ -236,6 +236,8 @@ type sshEnclaveWindow struct {
 	core    *Sidecar
 	network Id
 	device  Id
+	// the connection ends once the server has proved its host key, before this side signs in (enclaveSshHostKey)
+	hostKey bool
 	allowed func() bool
 }
 

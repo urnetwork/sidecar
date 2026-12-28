@@ -39,11 +39,18 @@ func (self *Sidecar) ImportModelPrice(ctx context.Context, model string) (Progra
 	if err != nil || router == nil {
 		return ProgramImportModelPrice{}, ErrProgramImportUnavailable
 	}
+	if own, ok := router.(*inferRouter); ok {
+		own.readFirst(ctx, model)
+	}
 	catalog, err := router.Catalog(ctx)
 	if err != nil || catalog == nil {
 		return ProgramImportModelPrice{}, ErrProgramImportUnavailable
 	}
 	resolved, err := catalog.Resolve(model, "")
+	if catalog.remoteUnread && errors.Is(err, ErrInferModelUnknown) {
+		// no price was read, so none changed
+		return ProgramImportModelPrice{}, ErrProgramImportUnavailable
+	}
 	if err != nil || resolved == nil || resolved.Entry == nil || resolved.Alias || resolved.Name != model {
 		return ProgramImportModelPrice{}, ErrProgramImportChanged
 	}

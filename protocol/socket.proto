@@ -33,6 +33,16 @@ message SocketRegistrationClaim { // §9.5's Claim: the body of SocketRegistrati
   string app_mode = 6;
   bytes store_genesis = 7;       // evs/store: SHA-256 of its store's Signed Genesis, 32 B, beside its mark in app_mode
                                  // (9.9; owner decision 816's answer 23); other names: empty
+  SocketProgramShareClaim program_share = 8; // tls/443/programs- hosts that no log at our servers proves: whose host the
+                                 // name is, and until when (DESIGN-COMPUTE 29.11, QD-1984); other names: absent
+}
+
+message SocketProgramShareClaim { // the serving device's word, which counts by the member's own yes to that device alone
+  bytes member_id = 1;           // 16 B: whose shares the host answers for
+  bytes store_genesis = 2;       // the island the host was made on: SHA-256 of its Signed Genesis, 32 B; empty: a host
+                                 // of the member alone
+  uint64 issue_time_millis = 3;
+  uint64 expire_time_millis = 4; // at most an hour after issue; the device signs again at half of it
 }
 
 message SocketTicket {           // signed: <= 370 B with a 112-byte name and dialer_sidecar_id, or an 8-segment token path

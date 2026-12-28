@@ -112,6 +112,21 @@ func testMailListenAction(t *testing.T, subject Id, edit func(action *protocol.C
 	return buildTestAction(t, action)
 }
 
+// ur says of the same request that it is approved here, under the network's own rules: a policy that names no list of proofs takes
+// the unlock, and one that leaves it out sends the person to another device.
+func TestUnlockCountsHereWhereThePolicyTakesIt(t *testing.T) {
+	world := newTestUnlockWorld(t)
+	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{args: &ApprovalArgs{States: func() (ApprovalStates, error) { return world.states, nil }}}))
+	own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "").ApprovalId()
+	if item := world.listed(world.approver, own); item.Channel != ApprovalChannelUnlock || item.Uncounted || !slices.Contains(item.Decisions, SidecarDecisionApprove) {
+		t.Errorf("under a policy that names no list: %+v", item)
+	}
+	world.states.rule.evidence = []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE}
+	if item := world.listed(world.approver, own); item.Channel == ApprovalChannelUnlock || !item.Uncounted || slices.Contains(item.Decisions, SidecarDecisionApprove) {
+		t.Errorf("under a policy that takes another device alone: %+v", item)
+	}
+}
+
 // A person approves what their own agent asked for with one unlock: the app lists the request with the review it gives
 // back and the code the prompt shows, and the approval is one use of one request, on a channel and at a version of its
 // own, signed over the request's stored bytes by this computer. Another computer's request is approved as before.

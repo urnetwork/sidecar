@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
@@ -414,6 +415,9 @@ func TestFakePlayTierChangesAtTheRenewal(t *testing.T) {
 	}
 	if next["productId"] != mini || next["expiryTime"] != nil || sub["linkedPurchaseToken"] != first || play.LatestOrderId(waits) != "" {
 		t.Fatalf("the plan that waits: %v of %v", next, sub)
+	}
+	if _, over := testPlayCall(t, play, http.MethodGet, "purchases/subscriptionsv2/tokens/"+first); over["subscriptionState"] != "SUBSCRIPTION_STATE_EXPIRED" || !reflect.DeepEqual(over["canceledStateContext"], map[string]any{"replacementCancellation": map[string]any{}}) {
+		t.Fatalf("the subscription that was replaced: %v", over)
 	}
 	if status, answer := testPlayCall(t, play, http.MethodPost, "orders/:refund?revoke=true"); status != http.StatusNotFound {
 		t.Fatalf("a refund of a change that made no order: %d %v", status, answer)

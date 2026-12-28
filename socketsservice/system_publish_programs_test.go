@@ -2,13 +2,20 @@
 package socketsservice
 
 import (
+	"bytes"
+	"context"
+	"crypto/sha256"
 	"errors"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A fixed instant. The facts are warm and no worker or timer runs.
@@ -65,7 +72,10 @@ func newTestShareHost(t *testing.T) *testShareHost {
 	facts := &TlsListenFacts{Verified: true, Standing: sidecar.AbuseStandingStandard, Tier: tlsNamespaceTierCommunity,
 		Certs: []*TlsListenCert{{SidecarId: device, NotAfter: now.Add(time.Hour), NetworkPair: true}}}
 	hooks := &TlsNamespaceHooks{clock: &testProgramShareClock{now: now}, settings: DefaultTlsNamespaceSettings(),
-		networkEntries: map[connect.Id]*tlsListenFactsEntry{network: {facts: facts, loadTime: now}}}
+		networkEntries: map[connect.Id]*tlsListenFactsEntry{network: {facts: facts, loadTime: now}},
+		// the one read again that a missing certificate or device asks for
+		source:    TlsListenFactsFunc(func(ctx context.Context, networkId connect.Id) (*TlsListenFacts, error) { return facts, nil }),
+		loadCount: sidecar.NewMonitorValue[uint64](0), sidecarRereadTimes: map[tlsListenRereadKey]time.Time{}, shareClaims: newSocketClaimMemo(8)}
 	check := &SocketListenCheck{NetworkId: network, SidecarId: &device, ListenerClientId: client, Namespace: sidecar.SocketNamespaceTls,
 		Name: "tls/443/" + label, View: view, Registration: &sidecar.SocketRegistration{Name: "tls/443/" + label, AppMode: socketDefaultTlsAppMode}}
 	service := &SocketsService{namespaces: newSocketNamespaceRegistry(), removedClients: newSocketRemovedClients(time.Hour), killSet: newSocketKillSet()}
@@ -133,6 +143,211 @@ func TestShareHostRefusedForAnotherMembersDevice(t *testing.T) {
 	if h.reusable() {
 		t.Fatal("another member could reuse the page")
 	}
+}
+
+// A network that keeps its own storage, one person of it, and the device
+// that serves their page. Nothing here is in a log that the service reads.
+type testLocalShare struct {
+	*testShareHost
+	member  sidecar.Id
+	genesis []byte
+	key     *bridge.SigningSeamKey
+	device  *TlsListenShareDevice
+}
+
+// The device's own statement stands, and the facts count the device.
+func newTestLocalShare(t *testing.T) *testLocalShare {
+	t.Helper()
+	h := newTestShareHost(t)
+	genesis := sha256.Sum256([]byte("synthetic island"))
+	self := &testLocalShare{testShareHost: h, member: h.gate.evidence.Member, genesis: genesis[:], key: bridge.TestSigningKey("share device")}
+	self.device = &TlsListenShareDevice{SidecarId: h.gate.device, MemberId: connect.Id(self.member), IdentityPublicKey: self.key.PublicKey()}
+	h.facts.ProgramShareDevices = []*TlsListenShareDevice{self.device}
+	h.check.View = NewSocketCommunityView(h.gate.network, nil)
+	self.host(t, self.member, self.genesis)
+	self.sign(t, self.key, self.claim())
+	return self
+}
+
+// Registers the host of member and genesis.
+func (self *testLocalShare) host(t *testing.T, member sidecar.Id, genesis []byte) {
+	t.Helper()
+	ref := sidecar.StorageStoreRef{Mode: sidecar.StorageModeNetwork}
+	if len(genesis) != 0 {
+		ref = sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, GenesisSha256: genesis}
+	}
+	label, err := sidecar.ProgramCommunityShareHost(member, ref, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.check.Name, self.check.Registration.Name = "tls/443/"+label, "tls/443/"+label
+}
+
+// The person's statement of their island's host, issued now for an hour.
+func (self *testLocalShare) claim() *protocol.SocketProgramShareClaim {
+	return &protocol.SocketProgramShareClaim{MemberId: self.member.Bytes(), StoreGenesis: self.genesis,
+		IssueTimeMillis: uint64(self.now.UnixMilli()), ExpireTimeMillis: uint64(self.now.Add(sidecar.ProgramShareClaimLifetime).UnixMilli())}
+}
+
+// Puts share under key on the registration.
+func (self *testLocalShare) sign(t *testing.T, key *bridge.SigningSeamKey, share *protocol.SocketProgramShareClaim) {
+	t.Helper()
+	body, err := proto.Marshal(&protocol.SocketRegistrationClaim{NetworkId: self.gate.network.Bytes(), Name: self.check.Name,
+		AppMode: socketDefaultTlsAppMode, ProgramShare: share})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := proto.Marshal(&bridge.Signed{Body: body, Type: uint32(bridge.SignedType_SIGNED_SOCKET_REGISTRATION),
+		Signature: key.Sign(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.check.Registration.Claim = claim
+}
+
+// Neither the registration nor the lease of an earlier one stands.
+func (self *testLocalShare) refused(t *testing.T, why string) {
+	t.Helper()
+	self.validate(t, false)
+	if self.reusable() {
+		t.Fatalf("%s: a lease goes on", why)
+	}
+}
+
+// The person, the host, the device and the hour together let a link to a
+// program from the network's own storage answer (QD-1984), with no log here.
+func TestShareHostOfOwnStorage(t *testing.T) {
+	h := newTestLocalShare(t)
+	h.validate(t, true)
+	if !h.reusable() {
+		t.Fatal("the lease does not stand")
+	}
+	// a network store's host is the person's alone, and says so
+	h.genesis = nil
+	h.host(t, h.member, nil)
+	h.sign(t, h.key, h.claim())
+	h.validate(t, true)
+	if !h.reusable() {
+		t.Fatal("the lease of a network store's host does not stand")
+	}
+	// the network's own facts are asked all the same
+	h.facts.Verified = false
+	h.refused(t, "an unverified network")
+}
+
+// No statement, or none that the device's own key signed.
+func TestShareHostOfOwnStorageMissingEvidence(t *testing.T) {
+	h := newTestLocalShare(t)
+	h.sign(t, h.key, nil)
+	h.refused(t, "no statement")
+	h.sign(t, bridge.TestSigningKey("another device"), h.claim())
+	h.refused(t, "another device's signature")
+	h.sign(t, h.key, h.claim())
+	h.check.Registration.Claim = bytes.Clone(h.check.Registration.Claim[:len(h.check.Registration.Claim)-1])
+	h.refused(t, "a cut claim")
+	h.sign(t, h.key, h.claim())
+	h.validate(t, true)
+	// api no longer counts the device: it was removed, or the person never said yes to it
+	h.facts.ProgramShareDevices = nil
+	h.refused(t, "a device that does not count")
+	h.facts.ProgramShareDevices = []*TlsListenShareDevice{{SidecarId: connect.NewId(), MemberId: h.device.MemberId, IdentityPublicKey: h.device.IdentityPublicKey}}
+	h.refused(t, "another device's row")
+	h.facts.ProgramShareDevices = []*TlsListenShareDevice{h.device}
+	h.validate(t, true)
+}
+
+// A statement past its hour, for longer than an hour or from too far ahead,
+// and an enclave past its end.
+func TestShareHostOfOwnStorageStaleEvidence(t *testing.T) {
+	h := newTestLocalShare(t)
+	at := func(issue time.Duration, expire time.Duration) *protocol.SocketProgramShareClaim {
+		claim := h.claim()
+		claim.IssueTimeMillis, claim.ExpireTimeMillis = uint64(h.now.Add(issue).UnixMilli()), uint64(h.now.Add(expire).UnixMilli())
+		return claim
+	}
+	for _, claim := range []*protocol.SocketProgramShareClaim{at(-time.Hour, 0), at(-2*time.Hour, -time.Hour), at(-time.Minute, time.Hour),
+		at(6*time.Minute, time.Hour), at(0, 0), {MemberId: h.member.Bytes(), StoreGenesis: h.genesis}} {
+		h.sign(t, h.key, claim)
+		h.refused(t, claim.String())
+	}
+	h.sign(t, h.key, at(-59*time.Minute, time.Minute))
+	h.validate(t, true)
+	h.device.NotAfter = h.now.Add(time.Second)
+	h.validate(t, true)
+	h.device.NotAfter = h.now
+	h.refused(t, "an enclave past its end")
+}
+
+// One person's device can neither serve another's host nor say it is theirs.
+func TestShareHostOfOwnStorageAnotherMembersEvidence(t *testing.T) {
+	h := newTestLocalShare(t)
+	other := sidecar.NewId()
+	// their own host, stated truly by a device that isn't theirs
+	h.host(t, other, h.genesis)
+	claim := h.claim()
+	claim.MemberId = other.Bytes()
+	h.sign(t, h.key, claim)
+	h.refused(t, "another person's host under their name")
+	// the same host under the device's own person
+	h.sign(t, h.key, h.claim())
+	h.refused(t, "another person's host under the device's own")
+	// a person who lost the device to another account
+	h.host(t, h.member, h.genesis)
+	h.device.MemberId = connect.Id(other)
+	h.refused(t, "a device that is another person's now")
+}
+
+// A statement counts for its own host alone, and for the bare one.
+func TestShareHostOfOwnStorageAnotherHostsEvidence(t *testing.T) {
+	h := newTestLocalShare(t)
+	genesis := sha256.Sum256([]byte("another island"))
+	h.host(t, h.member, genesis[:])
+	h.sign(t, h.key, h.claim())
+	h.refused(t, "another island's host")
+	h.host(t, h.member, nil)
+	h.sign(t, h.key, h.claim())
+	h.refused(t, "a network store's host under an island's statement")
+	h.host(t, h.member, h.genesis)
+	h.check.Name += ".design"
+	h.check.Registration.Name = h.check.Name
+	h.facts.Certs[0].ScopePairs = []string{"design"}
+	h.sign(t, h.key, h.claim())
+	h.refused(t, "a Team scope that no log here knows")
+}
+
+// The network moved its storage to us: the person's consent is the log's to
+// say, and an island's link goes on under the same statement.
+func TestShareHostSurvivesAStorageMove(t *testing.T) {
+	h := newTestLocalShare(t)
+	h.validate(t, true)
+	h.check.View = h.gate
+	h.facts.ProgramShareDevices = nil
+	h.validate(t, true)
+	if !h.reusable() {
+		t.Fatal("the link's lease does not stand after the move")
+	}
+	h.gate.evidence.Mode = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF
+	h.refused(t, "sharing is off")
+	h.gate.evidence.Mode = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE
+	h.validate(t, true)
+	h.sign(t, h.key, nil)
+	h.refused(t, "an island's host without a statement")
+	h.sign(t, h.key, h.claim())
+	h.gate.evidence.Member = sidecar.NewId()
+	h.refused(t, "another person's device")
+	h.gate.evidence = nil
+	h.refused(t, "no consent in the log")
+}
+
+// A device let in since the facts were read is counted at its first try.
+func TestShareHostOfOwnStorageReadsAgain(t *testing.T) {
+	h := newTestLocalShare(t)
+	stale := *h.facts
+	stale.ProgramShareDevices = nil
+	h.hooks.networkEntries[h.gate.network].facts = &stale
+	h.validate(t, true)
+	h.hooks.networkEntries[h.gate.network].facts = &stale
+	h.validate(t, false)
 }
 
 // No admission based on network membership alone, even with a wildcard

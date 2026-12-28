@@ -109,15 +109,16 @@ func TestWebSearchEveryWayWaitsForTheTerms(t *testing.T) {
 			world.terms.set(refusal.terms, refusal.err)
 			ask, err := search()
 			if name == "ur" && refusal.code == sidecar.WebSearchCodeTermsRequired {
-				if err != nil || ask == nil || ask.Code != sidecar.DaemonWebSearchAskTerms || ask.TermsVersion != 2 {
-					t.Fatalf("%s: asked %+v, %v", label, ask, err)
+				// also of a person whose device may not accept them: ur finds out whether they may themselves
+				for _, may := range []bool{true, false} {
+					terms := testWebSearchTermsAt(0, true)
+					terms.MayAccept = may
+					world.terms.set(terms, nil)
+					if ask, err = search(); err != nil || ask == nil || ask.Code != sidecar.DaemonWebSearchAskTerms || ask.TermsVersion != 2 {
+						t.Fatalf("%s: asked %+v, %v, where the device may accept them %t", label, ask, err, may)
+					}
 				}
-				unable := testWebSearchTermsAt(0, true)
-				unable.MayAccept = false
-				world.terms.set(unable, nil)
-				ask, err = search()
-			}
-			if ask != nil || sidecar.WebSearchErrorCode(err) != refusal.code {
+			} else if ask != nil || sidecar.WebSearchErrorCode(err) != refusal.code {
 				t.Fatalf("%s: asked %+v, %v, want %s", label, ask, err, refusal.code)
 			}
 			world.checkNothingLeft(label)

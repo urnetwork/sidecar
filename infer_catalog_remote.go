@@ -520,6 +520,24 @@ func (self *inferRemoteCatalog) current(ctx context.Context) (*protocol.InferCat
 	return nil, nil, ErrInferCatalogFetching
 }
 
+// Before a check, which says once whether a model is there, where a list is read again by its page: with no catalog kept yet,
+// waits at most RemoteCatalogFirstFetchWait for the fetch in flight, or for a new one where the last failed longer ago than that.
+func (self *inferRemoteCatalog) readFirst(ctx context.Context) {
+	wait := self.settings.RemoteCatalogFirstFetchWait
+	if unread := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.answer == nil && (self.fetching != nil || self.failure == nil || wait <= self.clock.Now().Sub(self.failureAt))
+	}(); !unread {
+		return
+	}
+	select {
+	case <-self.fetch():
+	case <-ctx.Done():
+	case <-self.clock.After(wait):
+	}
+}
+
 // The kept answer and entries, whether they are fresh, and the last failure while it stands.
 func (self *inferRemoteCatalog) kept() (*protocol.InferCatalogAnswer, []*InferCatalogAnswerEntry, bool, error) {
 	self.stateLock.Lock()

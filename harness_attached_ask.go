@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"slices"
 	"strings"
 )
@@ -326,6 +327,10 @@ func (self *Sidecar) AttachedRunAsPerson(ctx context.Context, method string, inp
 			var offers []*attachedOffer
 			if offers, err = vault.offers(ctx); err == nil {
 				result, err = vault.cards(ctx, offers)
+			}
+			if errors.Is(err, ErrAgentsRepoAbsent) {
+				// nothing was ever asked of an agent here
+				result, err = []*attachedCard{}, nil
 			}
 		}
 	case "runs.start":

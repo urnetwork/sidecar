@@ -76,7 +76,7 @@ func authorityRemoved(authority SidecarAuthority, sidecarId Id) bool {
 // Signs and posts this sidecar's SidecarRevoke{removed}, or posts again one an earlier logout kept: what ur logout runs
 // before it removes the client (§5.6). Answers whether the log holds this sidecar removed, by this sign-out or another
 // device's word, or left by the network's store, which says nothing of its client; false with no error where the verified
-// log never admitted it, so there is nothing to revoke.
+// log never admitted it, or its store says that the network has no log, so there is nothing to revoke.
 // ErrSidecarLogoutPending while api does not answer; ErrSidecarLogoutUnverified with no verified state; api's or the
 // act's refusal otherwise.
 func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) (removed bool, err error) {
@@ -102,6 +102,10 @@ func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) (re
 	}
 	authority := self.authority()
 	if authority == nil || authority.Pin() == nil {
+		if self.NetworkStart() == SidecarNetworkStartAbsent {
+			// nobody started the network, as its store says: no log admitted this device, so there is nothing to revoke
+			return false, nil
+		}
 		return false, ErrSidecarLogoutUnverified
 	}
 	if refresher, ok := authority.(SidecarAuthorityRefresher); ok {

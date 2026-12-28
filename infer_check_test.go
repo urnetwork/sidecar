@@ -711,6 +711,16 @@ func testInferHarnessStrengthResolution(t *testing.T, world *testInferCheckWorld
 	return resolution
 }
 
+// A device fetches the newest policy with its first remote work, which a check is as well: the check resolves the model again under
+// it and answers for that one, and sends nothing.
+func TestCheckResolvesAgainUnderAPolicyThatCameDuringIt(t *testing.T) {
+	world, _, changeAfterJoin := testInferHarnessStrengthCheck(t)
+	changeAfterJoin(testInferHarnessStrengthReplacement(t), nil)
+	if err := world.router.Check(t.Context(), testInferRequest("directtest-test-model-35b-high", "")); err != nil || world.dispatched() != 0 {
+		t.Fatalf("%v, %d calls", err, world.dispatched())
+	}
+}
+
 // Admission accepts a separately verified copy of the same policy. A policy that repins the model during admission
 // requires another resolution before the path can receive the new pin and its own strength.
 func TestCheckHarnessStrengthRefusesPolicyTurnover(t *testing.T) {

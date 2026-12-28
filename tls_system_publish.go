@@ -117,8 +117,9 @@ func (self *Sidecar) ServeTlsSystemPublish(ctx context.Context, handler http.Han
 
 // A program share host's system publish (the file header's second paragraph): host's front, its registration through
 // ListenProgramSharePublish under held, its grant and routes from policy, and handler, ProgramShareServer's page.
-// ErrTlsComponentAbsent on a Sidecar that runs no tls component.
-func (self *Sidecar) serveProgramSharePublish(ctx context.Context, host string, handler http.Handler, policy TlsFrontPolicy, held func(now time.Time) bool) (*TlsSystemPublish, error) {
+// origin, what the host was made from, is what the registration says for it; nil for an assistants' address, which says
+// itself whose it is. ErrTlsComponentAbsent on a Sidecar that runs no tls component.
+func (self *Sidecar) serveProgramSharePublish(ctx context.Context, host string, origin *ProgramShareHostOrigin, handler http.Handler, policy TlsFrontPolicy, held func(now time.Time) bool) (*TlsSystemPublish, error) {
 	component := self.tlsComponent()
 	if component == nil {
 		return nil, ErrTlsComponentAbsent
@@ -136,7 +137,7 @@ func (self *Sidecar) serveProgramSharePublish(ctx context.Context, host string, 
 		NetworkId: *networkId,
 		SidecarId: identity.SidecarId,
 		Register: func(ctx context.Context, address string, listenSettings *SocketListenSettings) (tlsListenRegistration, error) {
-			listener, err := self.ListenProgramSharePublish(ctx, host, listenSettings, held)
+			listener, err := self.ListenProgramSharePublish(ctx, host, origin, listenSettings, held)
 			if err != nil {
 				return nil, err
 			}

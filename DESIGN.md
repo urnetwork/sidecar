@@ -2582,6 +2582,11 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # gkm-6 and gkm-10 are withdrawn, since there are no commits, Welcomes, external commits or acks; gkm-1 loses epoch 0, gkm-4
 # the KeyPackages and their claims, gkm-7 the GroupInfo and the leaf wraps. gkm-4 keeps a lapsed ReaderKey for 400 days,
 # whose age says when a browser was last open (owner decision 1593). Written, and in no release.
+# v126, updated 2026-12-28 for the link to a program that a network's own storage serves (QD-1984), adds no row. sock-1 takes
+# with the host of a program page, under the listener's signed claim, whose page it is, on which island the host was made and
+# from when and until when the device says so. api-5 keeps, only for a network whose log is at home, whether a device was let
+# in by its own person's word, and the agents' enclaves that a person's own device let in. Neither says anything of a program
+# or a share. Written, and in no release.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -2685,8 +2690,8 @@ api-4:
   owner: §7.7
 api-5:
   service: api
-  store: sidecar_identity, sidecar_identity_binding, sidecar_let_in, sidecar_presence_key
-  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time, whether the device says that it runs in a browser, and, for a device that a person signed in on, its app's own client and the session of the sign-in it lives on, so that its removal ends that sign-in); only for a network whose log is at home, which of its devices were let in, whose they are, by which device and how, whether it is a browser, and when, and the public halves of their presence keys with their end (POST /sidecar/let-in; owner decision 1610); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record); and kept nowhere, the other devices of its member that a device's verified log admits, which it names with a removal it signed on Community and with the question what a removal would sign out (POST /sidecar/removal-preview, asked before a person confirms one and for an approval that would remove a device), with the device it is about
+  store: sidecar_identity, sidecar_identity_binding, sidecar_let_in, sidecar_enclave_let_in, sidecar_presence_key
+  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time, whether the device says that it runs in a browser, and, for a device that a person signed in on, its app's own client and the session of the sign-in it lives on, so that its removal ends that sign-in); only for a network whose log is at home, which of its devices were let in, whose they are, by which device and how, whether by that person's own word, whether it is a browser, and when, the agents' enclaves that a person's own device let in, with their end (QD-1984), and the public halves of their presence keys with their end (POST /sidecar/let-in; owner decision 1610); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record); and kept nowhere, the other devices of its member that a device's verified log admits, which it names with a removal it signed on Community and with the question what a removal would sign out (POST /sidecar/removal-preview, asked before a person confirms one and for an approval that would remove a device), with the device it is about
   why: durable identity across the reaper; peer binding checks (§5.5, §6.4); git committer resolution (owner decision 81)
   ttl: never reaped; deleted with their network; lookups only in ops-1's logs
   owner: §5.15
@@ -2772,7 +2777,7 @@ api-18:
 sock-1:
   service: sockets
   store: Redis {sg_<network_id>_<h16(name)>} (listener fields m, r, i and e, and x, a removal's tombstone; version v) and its lease-ordered ZSET (suffix ix)
-  sees: network_id; the name as a token path (16 B a segment, HMAC under a key from the config repo's K_sock, owner decision 67) or, for tls/, smtp/ and ur/, in plaintext; per listener the sealed name, client_id, listen_id, protocol, version, ALPN, application mode (http or raw), weight, max_streams, flags (exclusive, affinity, serving, draining), reported in-flight and issued counts, ejection state and its Signed claim (the sidecar's identity key); per tls/ listener the custom hosts and aliases it is certified for, and the names it holds an ACME claim for with the claim sequence, and the expiry its registration states, which a Community network's time box reads at each call (D-TLS-16; owner decision 816); per lease the listener's sidecar_id, the authorization log position it was admitted at and the set_version of the page that wrote it; for 10 min after a removal for cause (60 s after an unlisten), the listener's client_id with the position and set version of the removal; the group version; per Community local store, its holder's evs/store listener, in plaintext, marked network or island and carrying the SHA-256 of its store's Signed Genesis under its signed claim (§9.4, §9.5), so which client holds which kind of store and which listeners hold one store, and each dial naming that holder, an unadmitted client's for the pre-admission routes alone, an island device's pairing request among them (owner decision 816, answers 19 and 23)
+  sees: network_id; the name as a token path (16 B a segment, HMAC under a key from the config repo's K_sock, owner decision 67) or, for tls/, smtp/ and ur/, in plaintext; per listener the sealed name, client_id, listen_id, protocol, version, ALPN, application mode (http or raw), weight, max_streams, flags (exclusive, affinity, serving, draining), reported in-flight and issued counts, ejection state and its Signed claim (the sidecar's identity key); per tls/ listener the custom hosts and aliases it is certified for, and the names it holds an ACME claim for with the claim sequence, and the expiry its registration states, which a Community network's time box reads at each call (D-TLS-16; owner decision 816); per host of a person's program page, under the signed claim, the member it belongs to, the SHA-256 of the Genesis of the island it was made on, if it was, and from when and until when the device says so, at most an hour (QD-1984); per lease the listener's sidecar_id, the authorization log position it was admitted at and the set_version of the page that wrote it; for 10 min after a removal for cause (60 s after an unlisten), the listener's client_id with the position and set version of the removal; the group version; per Community local store, its holder's evs/store listener, in plaintext, marked network or island and carrying the SHA-256 of its store's Signed Genesis under its signed claim (§9.4, §9.5), so which client holds which kind of store and which listeners hold one store, and each dial naming that holder, an unadmitted client's for the pre-admission routes alone, an island device's pairing request among them (owner decision 816, answers 19 and 23)
   why: Find, scheduling and sampling (§9.5-§9.8); the listeners list, POST /socket/listeners, which answers a network's own clients from these fields (§9.6; owner decision 816's answer 23); a tombstone refuses a later write admitted below the removal's position or from an older set
   ttl: 45 s lease renewed by heartbeat; ejections at most 300 s; tombstones 10 min after a removal for cause or the client's removal, 60 s after an unlisten; a K_sock rotation's dual registration, until rotated_at_ms + 10 min by each listener's clock, links old and new token paths; outside the Redis bundles (D-OPS-16)
   owner: §9.5
@@ -9810,7 +9815,12 @@ let-in   where the log is at home (owner decision 1610). POST /sidecar/let-in, f
          proposal. The device it names counts from then on, if the caller counts and is the same person's, or an
          Owner's or Admin's, or an IT admin's for a device of neither. The device that signed it sends it, not the new
          one, and only once its own verified log shows that the new one stands in it by that statement, since api
-         can't know whether the Team's threshold was reached. Or the caller's own KeyRegister or KeyRevoke of a
+         can't know whether the Team's threshold was reached. For the person's program pages (DESIGN-COMPUTE 29.11,
+         QD-1984) api keeps beside that whether the device was let in by its own person's word, as the log's consent
+         is (8.5): it began the network, one of the same person's that was let in so signed for it, or it is an
+         invited member's first; a park ends that until one of theirs confirms the device. And it takes the
+         SidecarAdmit of the caller's own person's agents' enclave, until its not_after, for these pages alone. Or the
+         caller's own KeyRegister or KeyRevoke of a
          presence key, whose public half api keeps
          stands: the caller stands in the log, with began where the Genesis is its admission. The first Owner's device
          to say began counts at once, and nobody after it. Any other counts once it signed up 7 days ago and its
@@ -11370,8 +11380,10 @@ type SocketRegistration struct {
                                                  // out of the JSON (QD-1714)
     Claim      []byte      `json:"claim"`       // §6 Signed by the identity key, purpose socket-registration, over
                                                  // (network_id, name or token path, listen_id, protocol, app_mode,
-                                                 // store_genesis); Find returns it with tickets for the dialer's
-                                                 // check, and the listeners list with each listener (9.6)
+                                                 // store_genesis, and program_share for a program page's host, whose
+                                                 // host it is, for at most an hour: DESIGN-COMPUTE 29.11); Find
+                                                 // returns it with tickets for the dialer's check, and the listeners
+                                                 // list with each listener (9.6)
     CertifiedNames []string          `json:"certified_names"` // tls/: the custom hosts and aliases mapped to this
                                                  // name for which the listener has an unexpired certificate
                                                  // installed; outside the signed claim, since they only route
@@ -29699,7 +29711,7 @@ MG0     §7's P0: network_client_owner; altered account_api_key and auth_code; t
         competition_v2_source_graph_valid and competition_v2_source_authorized, replaced to pass a source
         graph of ten keys or of twelve with sidecar and operator-core (owner decisions 267, 503, 779), a
         cleanup migration later requiring twelve
-MG1     §5: sidecar_identity, sidecar_identity_binding; §7: sidecar_let_in, sidecar_presence_key, network_auth_key, network_admin_event,
+MG1     §5: sidecar_identity, sidecar_identity_binding; §7: sidecar_let_in, sidecar_enclave_let_in, sidecar_presence_key, network_auth_key, network_admin_event,
         admin_token_use (ur-cli's admin tokens), network_client_owner.client_public_key (nullable, §7.7);
         §18: network_client_lease; §20: network_sidecar_limit
 MG2     §8: network_acl_head, network_acl_ack, network_client.acl_subject_client_id; §12: dns_label alone,

@@ -66,5 +66,5 @@ func (self *Sidecar) serveAssistantPublish(ctx context.Context, host string, han
 	if !ok || label != AssistantLabel(*networkId, identity.SidecarId) {
 		return nil, &net.OpError{Op: "listen", Net: "ur", Err: &SocketCodeError{Err: ErrSocketDenied}}
 	}
-	return self.serveProgramSharePublish(ctx, host, handler, &assistantFrontPolicy{TlsFrontPolicy: self.tlsFrontConfigPolicy(), host: host, held: held}, held)
+	return self.serveProgramSharePublish(ctx, host, nil, handler, &assistantFrontPolicy{TlsFrontPolicy: self.tlsFrontConfigPolicy(), host: host, held: held}, held)
 }

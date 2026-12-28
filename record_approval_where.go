@@ -88,7 +88,12 @@ func (self *ApprovalApprover) readWhere(ctx context.Context, item *SidecarReques
 	if !ok {
 		return
 	}
-	if item.Uncounted = !slices.Contains(evidence, item.Channel); item.Uncounted {
+	counted := slices.Contains(evidence, item.Channel)
+	if item.Channel == ApprovalChannelUnlock {
+		// a policy that names no list takes one too
+		counted = approvalUnlockListed(evidence)
+	}
+	if item.Uncounted = !counted; item.Uncounted {
 		item.Decisions = slices.DeleteFunc(item.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
 	}
 	if approvalFilesNamed(request) != nil {

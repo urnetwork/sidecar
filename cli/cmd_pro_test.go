@@ -13,6 +13,7 @@ import (
 
 const (
 	testUrProDetails = "GET /subscription/details"
+	testUrProBalance = "GET /subscription/balance"
 	testUrProPrices  = "GET /subscription/stripe/prices"
 	testUrProOpen    = "POST /stripe/create-checkout-session"
 	testUrProReport  = "POST /subscription/verify-stripe-checkout"
@@ -58,6 +59,7 @@ func newTestUrProStand(t *testing.T) *testUrProStand {
 func testUrProAnswers() map[string]string {
 	return map[string]string{
 		testUrProDetails:  testUrProNone,
+		testUrProBalance:  `{"current_subscription":{"store":"stripe","plan":"supporter"}}`,
 		testUrTeamBilling: `{"team":false}`,
 		testUrProPrices:   `{"currency":"usd","monthly_usd":4.99,"yearly_usd":39.99,"yearly_trial_days":14}`,
 		testUrProOpen:     `{"ui_mode":"hosted","checkout_url":"https://checkout.example/c/synthetic","session_id":"cs_synthetic"}`,
@@ -88,6 +90,8 @@ func TestUrProBuys(t *testing.T) {
 		{name: "no price", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProPrices: `{"error":{"message":"Prices are not configured."}}`}, says: []string{"isn't for sale right now"}},
 		{name: "a price in another money", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProPrices: `{"currency":"eur","monthly_usd":4.99,"yearly_usd":39.99}`}, says: []string{"isn't for sale right now"}},
 		{name: "Pro already", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProRunning}, says: []string{"You already have Pro, so nothing was charged", "It renews on 2027-01-26"}},
+		{name: "a plan whose payment came back", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProRunning, testUrProBalance: `{}`},
+			says: []string{"doesn't have Pro now", "ur pro end", "A second plan isn't sold beside it. Nothing was charged"}, never: []string{"already have Pro"}},
 		{name: "Pro in a store", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProInStore}, says: []string{"paid in the App Store", "nothing was charged"}},
 		{name: "a plan that ends", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProEnding}, says: []string{"until 2027-01-26 already", "ur pro resume"}},
 		{name: "a payment that failed", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProPastDue}, says: []string{"didn't go through", "https://pay.example/invoice"}},
@@ -149,6 +153,10 @@ func TestUrProShows(t *testing.T) {
 	runTestUrAccess(t, []string{testUrProOpen, testUrProCancel, testUrProResume}, testUrProAnswers(), nil, []*testUrAccessCase{
 		{name: "none", args: []string{"pro"}, says: []string{"No Pro plan is billed to dana-net.", "$4.99 a month", "$39.99 a year", "ur pro buy monthly"}},
 		{name: "renewing", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProRunning}, says: []string{"Pro, paid by card. It renews on 2027-01-26.\nIts invoices and its card: ur compute billing\n"}, never: []string{"$"}},
+		{name: "renewing after its payment came back", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProRunning, testUrProBalance: `{"plan_label":"Free"}`},
+			says: []string{"This network doesn't have Pro now, but its plan goes on, paid by card: it renews on 2027-01-26 and is charged then.\nTo stop that, run ur pro end.\n"}, never: []string{"Pro, paid by card. It"}},
+		{name: "not paid, and without Pro", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProPastDue, testUrProBalance: `{}`}, says: []string{"Pay it here to keep Pro"}, never: []string{"doesn't have Pro now"}},
+		{name: "a network whose Pro can't be read", args: []string{"pro"}, exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProRunning, testUrProBalance: `503 {"error":"Synthetic no."}`}, never: []string{"Pro, paid by card"}},
 		{name: "ending", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProEnding}, says: []string{"It ends on 2027-01-26 and doesn't renew."}},
 		{name: "paid ahead", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProAhead}, says: []string{"Pro, paid ahead. It ends on 2027-05-01 and doesn't renew."}},
 		{name: "not paid", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProPastDue}, says: []string{"Your payment didn't go through.\nPay it here to keep Pro: https://pay.example/invoice\n"}},

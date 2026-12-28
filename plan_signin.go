@@ -194,13 +194,12 @@ func (self *PlanSignin) oauth() *OauthSettings {
 // A sign-in's checks done and its company reached: this device, the plan's definition, the client over its exit and
 // the company's metadata.
 type planSigninStart struct {
-	me            *deviceSealSelf
-	definition    *PlanDefinition
-	policyVersion uint64
-	egress        ModelEgress
-	exit          func() *ServiceExit
-	doer          connectHttpDoer
-	discovery     *planDiscovery
+	me         *deviceSealSelf
+	definition *PlanDefinition
+	egress     ModelEgress
+	exit       func() *ServiceExit
+	doer       connectHttpDoer
+	discovery  *planDiscovery
 }
 
 // Holds a sign-in of kind to the file header's who and before rows, then reads the company's metadata through the
@@ -221,7 +220,7 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 		return nil, fmt.Errorf("%w: %w", ErrPlanSigninRefused, err)
 	}
 	self.store.wantDefinitions()
-	definition, policyVersion, err := self.store.Definition(args.PlanId)
+	definition, _, err := self.store.Definition(args.PlanId)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +277,7 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 		}
 		return nil
 	}
-	return &planSigninStart{me: me, definition: definition, policyVersion: policyVersion, egress: egress, doer: doer, exit: exit,
+	return &planSigninStart{me: me, definition: definition, egress: egress, doer: doer, exit: exit,
 		discovery: discovery}, nil
 }
 
@@ -478,7 +477,8 @@ func (self *planSigninCore) expiresAt(answer *connectTokenAnswer) (time.Time, er
 }
 
 // Rechecks the acting device, policy and disclosure after waiting for a person or a company.
-// Changing policy invalidates the flow, including the addresses the old policy allowed.
+// Another definition of the plan ends the flow, with the addresses that the old one allowed. A newer policy that kept it
+// doesn't: a device that never worked remotely fetches its first one while the person signs in.
 func (self *planSigninCore) check(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -492,7 +492,7 @@ func (self *planSigninCore) check(ctx context.Context) error {
 		return ErrPlanSigninRefused
 	}
 	planId := self.start.definition.Id
-	if _, version, err := signin.store.Definition(planId); err != nil || version != self.start.policyVersion {
+	if definition, _, err := signin.store.Definition(planId); err != nil || !definition.equal(self.start.definition) {
 		return ErrPlanOff
 	}
 	disclosures, err := signin.disclosures()
@@ -595,9 +595,13 @@ func (self *planSigninCore) write(ctx context.Context, repoId Id, got *planSigni
 	if err != nil {
 		return nil, err
 	}
+	_, policyVersion, err := self.signin.store.Definition(self.start.definition.Id)
+	if err != nil {
+		return nil, err
+	}
 	entry, err := self.signin.store.writeSignIn(ctx, &planSignInWrite{
 		RepoId:          repoId,
-		PolicyVersion:   self.start.policyVersion,
+		PolicyVersion:   policyVersion,
 		Iss:             got.identity.iss,
 		Subject:         got.identity.subject,
 		Account:         got.identity.account,

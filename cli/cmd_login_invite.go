@@ -32,9 +32,13 @@ type urLoginInvite struct {
 // The invite of the link --invite names, whole: one without its fragment could never get a device let in.
 func newUrLoginInvite(link string) (*urLoginInvite, error) {
 	link = strings.TrimSpace(link)
+	// what the apps send is a page's address, which has the invite behind its "#"
+	if page, invite, ok := strings.Cut(link, "#"); ok && strings.HasPrefix(page, "https://") {
+		link = invite
+	}
 	invite, err := sidecar.ParseMemberInvite(link, nil)
 	if err != nil || invite.Fragment() == nil {
-		return nil, errors.New("--invite takes the whole link that you were sent, from ur-invite- to its end, in quotes")
+		return nil, errors.New("--invite takes the whole link that you were sent, from its start to its end, in quotes")
 	}
 	return &urLoginInvite{link: link, invite: invite}, nil
 }

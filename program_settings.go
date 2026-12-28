@@ -182,6 +182,8 @@ type ProgramSettings struct {
 	ShareIdByteCount int
 	// Base32 characters in the share host's member hash. The format requires a positive count.
 	HostHashCharCount int
+	// The same in the hash of a member and the island a share is made on. The format requires a positive count.
+	IslandHostHashCharCount int
 	// Declared steps a frozen share's page lists in one plain list. A longer declaration gets the compact layout.
 	// Zero gives every declaration with steps the compact layout.
 	ShareStepListMaxCount int
@@ -320,6 +322,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		PauseLimitMax:              72 * time.Hour,
 		ShareIdByteCount:           16,
 		HostHashCharCount:          DefaultProgramActionSettings().HostHashCharCount,
+		IslandHostHashCharCount:    DefaultProgramActionSettings().IslandHostHashCharCount,
 		ShareStepListMaxCount:      12,
 		ShareCompactTodoCount:      3,
 		SharePieceMaxCount:         8,
