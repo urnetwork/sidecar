@@ -63,6 +63,10 @@ type threadDropStat struct {
 	Mode    fs.FileMode
 	Changed int64
 	Digest  [sha256.Size]byte
+	// An ignored file's, in the place of Digest: which file it is and when anything of it last changed. Its content, which
+	// may be gigabytes, is not read then. 0 for every other, and where the system says neither.
+	FileId     uint64
+	FileChange int64
 }
 
 // Enforce the same path form on capture and restoration. Opaque names, nested repositories, links and
@@ -617,18 +621,23 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 				if t.What != ThreadWhatWorktree {
 					continue
 				}
-				// Stream without retaining ignored content. Same-size writes still invalidate confirmation.
-				file, err := view.Open(name)
-				if err != nil {
-					return err
+				open := func() (io.ReadCloser, error) { return view.Open(name) }
+				var known bool
+				if stat.FileId, stat.FileChange, known = threadDropChangeOf(info, open); !known {
+					stat.FileId, stat.FileChange = 0, 0
+					// Stream without retaining ignored content. Same-size writes still invalidate confirmation.
+					file, err := open()
+					if err != nil {
+						return err
+					}
+					hash := sha256.New()
+					n, readErr := io.Copy(hash, file)
+					file.Close()
+					if readErr != nil || n != info.Size() {
+						return ErrThreadReviewChanged
+					}
+					copy(stat.Digest[:], hash.Sum(nil))
 				}
-				hash := sha256.New()
-				n, readErr := io.Copy(hash, file)
-				file.Close()
-				if readErr != nil || n != info.Size() {
-					return ErrThreadReviewChanged
-				}
-				copy(stat.Digest[:], hash.Sum(nil))
 				if t.What == ThreadWhatWorktree {
 					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: threadDropIgnoredState, Change: "ignored"})
 				}
