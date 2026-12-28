@@ -248,7 +248,7 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 	switch record.Resources.Names[CloudNameLeft] {
 	case CloudLeftDisk, CloudLeftNothing:
 		// refused before, and its VM is gone: there is no evidence to wait for
-		return cloudEnclaveRefused(record, "")
+		return cloudEnclaveRefused(record)
 	}
 	// verified by this wizard already, the step not yet written: the nonce is spent, so the pass is taken as kept
 	if run := wizard.enclaveRun(record.StackId); run != nil && run.verified != nil && bytes.Equal(run.nonce, record.Nonce) &&
@@ -283,11 +283,11 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 	case vm.stops && (errors.Is(err, ErrCloudEnclaveVmStands) || errors.Is(err, ErrCloudEnclaveEvidence) || errors.Is(err, ErrCloudEnclaveEnrolled)):
 		return cloudRefusal(CloudCodeEvidence, "the computer's evidence was refused"+cloudEvidenceChecks(err)+": it was stopped, and the storage on its disk was kept, closed")
 	case errors.Is(err, ErrCloudEnclaveVmStands):
-		record.keepLeft(CloudLeftVm)
-		return cloudEnclaveRefused(record, cloudEvidenceChecks(err))
+		record.keepLeft(CloudLeftVm, cloudEvidenceChecks(err))
+		return cloudEnclaveRefused(record)
 	case errors.Is(err, ErrCloudEnclaveEvidence), errors.Is(err, ErrCloudEnclaveEnrolled):
-		record.keepLeft(vm.left)
-		return cloudEnclaveRefused(record, cloudEvidenceChecks(err))
+		record.keepLeft(vm.left, cloudEvidenceChecks(err))
+		return cloudEnclaveRefused(record)
 	case errors.Is(err, ErrCloudEnclaveInvalid):
 		return cloudRefusal(CloudCodeEvidence, "the stack's B is no enclave's in the person's own cloud")
 	case errors.Is(err, ErrCloudEnclaveUnanswered):

@@ -483,14 +483,29 @@ func (self *testCloudConsoleAccountAdapter) FindStack(ctx context.Context, stack
 	return self.testCloudConsoleAdapter.FindStack(ctx, stackId)
 }
 
+// A world whose cloud is Amazon's, the one that makes a stack in its console and names the account only there: Google's
+// project is known before anything is made, and a record without it does not read.
+func newTestCloudConsoleAccountWorld(t *testing.T) (*testCloudWizardWorld, *testCloudConsoleAccountAdapter) {
+	t.Helper()
+	world := newTestCloudWizardWorld(t)
+	world.adapter = newTestCloudAdapter(CloudAws)
+	adapter := &testCloudConsoleAccountAdapter{testCloudConsoleAdapter: &testCloudConsoleAdapter{testCloudAdapter: world.adapter}}
+	world.rebuild(t, adapter)
+	return world, adapter
+}
+
+// A plain indexer's create on AWS.
+func testCloudConsoleCreateParams() *CloudCreateParams {
+	return &CloudCreateParams{Plan: CloudPlanArgs{Cloud: CloudAws, Kind: CloudKindIndexer, Shape: "cpu-2", Region: "us-east-2"}}
+}
+
 // Amazon's account is named by its console's answer alone, so the machine is taken in only after the passkey over it, and
 // an answer that came from another account is seen there.
 func TestCloudBrowserConsoleMakingNamesItsAccountBeforeItIsTakenIn(t *testing.T) {
-	world, person := newTestCloudWizardWorld(t), &testCloudPerson{}
-	adapter := &testCloudConsoleAccountAdapter{testCloudConsoleAdapter: &testCloudConsoleAdapter{testCloudAdapter: world.adapter}}
-	world.rebuild(t, adapter)
+	person := &testCloudPerson{}
+	world, adapter := newTestCloudConsoleAccountWorld(t)
 	world.network.confirms = person.confirm
-	result, err := world.wizard.Create(t.Context(), testCloudCreateParams())
+	result, err := world.wizard.Create(t.Context(), testCloudConsoleCreateParams())
 	if err != nil || result.Pending != CloudPendingSignIn {
 		t.Fatalf("%+v, %v", result, err)
 	}
@@ -502,7 +517,7 @@ func TestCloudBrowserConsoleMakingNamesItsAccountBeforeItIsTakenIn(t *testing.T)
 	}
 	stackId := result.Record.StackId
 	// the person makes it in their console and comes back
-	if _, err := world.adapter.CreateStack(t.Context(), &CloudCreateArgs{StackId: stackId, Plan: &CloudPlan{Cloud: CloudGcp, Kind: CloudKindIndexer, Region: "us-central1"}}); err != nil {
+	if _, err := world.adapter.CreateStack(t.Context(), &CloudCreateArgs{StackId: stackId, Plan: &CloudPlan{Cloud: CloudAws, Kind: CloudKindIndexer, Region: "us-east-2"}}); err != nil {
 		t.Fatal(err)
 	}
 	adapter.isMade = true
@@ -532,14 +547,13 @@ func TestCloudBrowserConsoleMakingNamesItsAccountBeforeItIsTakenIn(t *testing.T)
 // Amazon's console may be opened again by a press, but not at a price that the sheet can't name.
 func TestCloudBrowserConsoleOpensAgainAtAPriceThatIsKnown(t *testing.T) {
 	for asked, isPriced := range map[string]bool{"cloud_goes_on press": true, "cloud_goes_on passkey": false} {
-		world, person := newTestCloudWizardWorld(t), &testCloudPerson{}
-		adapter := &testCloudConsoleAccountAdapter{testCloudConsoleAdapter: &testCloudConsoleAdapter{testCloudAdapter: world.adapter}}
-		world.rebuild(t, adapter)
+		person := &testCloudPerson{}
+		world, adapter := newTestCloudConsoleAccountWorld(t)
 		if !isPriced {
 			world.rebuild(t, &testCloudUnpricedConsoleAdapter{testCloudConsoleAccountAdapter: adapter})
 		}
 		world.network.confirms = person.confirm
-		result, err := world.wizard.Create(t.Context(), testCloudCreateParams())
+		result, err := world.wizard.Create(t.Context(), testCloudConsoleCreateParams())
 		if err != nil || result.Pending != CloudPendingSignIn {
 			t.Fatalf("%+v, %v", result, err)
 		}

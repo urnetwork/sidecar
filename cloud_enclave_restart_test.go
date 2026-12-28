@@ -276,7 +276,7 @@ func TestCloudEnclaveRestartKeepsTheVmsImage(t *testing.T) {
 	first := world.finished(t, CloudKindAgentsEnclave)
 	own := world.verify.profile
 	newer := *own
-	newer.Id, newer.GuestVersion, newer.PayloadRootSha256 = own.Id+"-newer", "9.9.9", strings.Repeat("ab", 32)
+	newer.Id, newer.GuestVersion, newer.PayloadRootSha256 = own.Id+"-newer", "2027.4.1", strings.Repeat("ab", 32)
 	world.verify.provider.Profiles = []*ComputePolicyProfile{&newer, own}
 	bootstrap, _, err := world.provider.NewBootstrap(&CloudEnclaveBootstrapArgs{
 		Cloud: CloudGcp, Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, EnclaveId: *first.EnclaveId, Incarnation: 2, Current: first.Bootstrap,
@@ -290,9 +290,17 @@ func TestCloudEnclaveRestartKeepsTheVmsImage(t *testing.T) {
 	// this device could not check what the image shows on Google's SEV-SNP machines
 	unpin := testPinShielded(world.verify.provider, own)
 	world.onMachine(t, first.StackId, "n2d-standard-2")
+	release := world.provider.args.Release
+	world.provider.args.Release = nil
 	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
 		!strings.Contains(err.Error(), "no signed measurements") {
 		t.Fatalf("an SEV-SNP machine started with no release source: %v", err)
+	}
+	// and with one, whose release lists no measurement for that machine
+	world.provider.args.Release = release
+	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
+		!strings.Contains(err.Error(), "against its signed release") {
+		t.Fatalf("an SEV-SNP machine started that the release lists nothing for: %v", err)
 	}
 	unpin()
 	world.onMachine(t, first.StackId, first.MachineType)
@@ -517,6 +525,12 @@ func TestCloudEnclaveDeleteWithItsStoreEndsTheIncarnation(t *testing.T) {
 	posted := len(world.posted(t))
 	wizard := world.currentWizard()
 	wizard.network = &testCloudStoreKeeper{cloudWizardNetwork: wizard.network, holderId: *first.SidecarId}
+	// this device uses that store too, so it knows that nobody else has to hear of its end
+	if err := world.admit.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: first.SidecarId}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := wizard.Delete(t.Context(), first.StackId, false); CloudErrorCode(err) != CloudCodeHoldsStore {
 		t.Fatalf("the store's holder was deleted without a word on the store: %v", err)
 	}

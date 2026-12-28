@@ -756,7 +756,7 @@ func (self *testCloudWizardWorld) rebuild(t *testing.T, adapter CloudAdapter) {
 		t.Fatal(err)
 	}
 	wizard, err := newCloudWizard(&CloudWizardArgs{
-		Adapters: map[string]CloudAdapter{CloudGcp: adapter}, Stacks: stacks, Keyring: keyring,
+		Adapters: map[string]CloudAdapter{adapter.Cloud(): adapter}, Stacks: stacks, Keyring: keyring,
 		Credentials: NewCloudCredentialStore(self.secrets), Minter: self.minter, Now: self.clock.Now, Wait: self.clock.Wait,
 		Settings: self.settings,
 	}, self.network)

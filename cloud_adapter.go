@@ -84,6 +84,9 @@ const (
 	CloudNameMadeDisk = "made_disk"
 	// What a start whose enclave was refused left (cloud_enclave_refused.go): one of the values below.
 	CloudNameLeft = "left"
+	// The checks that refused it, as cloudEvidenceChecks names them, so that a rerun and each of the person's devices say
+	// what the create said. Absent where no check did.
+	CloudNameRefusedBy = "refused_by"
 )
 
 // CloudNameLeft's values: the VM, which could not be deleted, with its disk; the disk alone; neither.

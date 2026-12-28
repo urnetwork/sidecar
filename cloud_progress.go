@@ -428,7 +428,7 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 		}
 		if err == nil && status.Code == "" && !status.Running && status.Record.Resources.Names[CloudNameLeft] != "" {
 			// the refusal outlives the process that ran the create, on each of the person's devices
-			status.Code, status.Message = cloudProgressError(cloudEnclaveRefused(status.Record, ""))
+			status.Code, status.Message = cloudProgressError(cloudEnclaveRefused(status.Record))
 		}
 	}
 	if left && ctx.Err() == nil {

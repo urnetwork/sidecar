@@ -105,6 +105,11 @@ func TestCloudGcpUpdateMovesTheStackToItsNextVm(t *testing.T) {
 	nextInstance := stack.Instance + "-2"
 	wantNames := maps.Clone(resources.Names)
 	wantNames["instance"] = nextInstance
+	// the create made the data disk, and the next VM takes it over: no refusal of that one's start may take it away
+	if wantNames[sidecar.CloudNameMadeDisk] == "" {
+		t.Fatalf("the create names no disk that it made: %q", wantNames)
+	}
+	delete(wantNames, sidecar.CloudNameMadeDisk)
 	if !maps.Equal(next.Names, wantNames) || len(nextInstance) > 63 {
 		t.Fatalf("the next VM's names: %q", next.Names)
 	}

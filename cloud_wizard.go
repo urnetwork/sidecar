@@ -1371,18 +1371,18 @@ func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStor
 	if err != nil {
 		return nil, err
 	}
-	isOnItsWay := false
 	if stands {
 		if !self.endsWithDelete(record, store.holds) {
 			return nil, cloudRefusal(CloudCodeRevokeFirst, "revoke the VM's device before its VM and disk are deleted")
 		}
-		if isOnItsWay, err = self.end(ctx, record); err != nil {
+		if err := self.end(ctx, record); err != nil {
 			return nil, err
 		}
 	}
 	indexerStands, err := self.endIndexer(ctx, record, false)
-	if isOnItsWay && store.holds && CloudErrorCode(err) == CloudCodeRevokeFirst {
-		// the log that would take the revocation is on the disk that goes, by the person's word, with everything it let in
+	if stands && store.holds && CloudErrorCode(err) == CloudCodeRevokeFirst {
+		// the log that takes the revocation is on the disk that goes, by the person's word, with everything it let in: whether
+		// this device reads it there first or not changes nothing
 		indexerStands, err = true, nil
 	}
 	if stands && CloudErrorCode(err) == CloudCodeRevokeFirst {
