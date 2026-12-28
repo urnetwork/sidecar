@@ -137,6 +137,9 @@ func TestRestrictedAdmitsOnlyItsList(t *testing.T) {
 		protocol.MessageType_PING:        true,
 		protocol.MessageType_LISTENERS:   true,
 		protocol.MessageType_STREAM_OPEN: true,
+		// an enclave's storage opened again, whose handlers name the one peer they answer (owner decision 1620)
+		protocol.MessageType_ENCLAVE_STORE_LOOK: true,
+		protocol.MessageType_ENCLAVE_STORE_OPEN: true,
 	}
 	for number := range protocol.MessageType_name {
 		messageType := uint32(number)
