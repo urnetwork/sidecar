@@ -151,8 +151,17 @@ func TestDirectoryFormat2FirstCardWithdrawsOneRetainedRun(t *testing.T) {
 	writer := world.memberWriter(sidecar.NewId())
 	world.publish()
 	device := world.device(writer)
-	kept := world.startRun(device.client, "keep this run")
-	drop := world.startRun(device.client, "withdraw this run")
+	// the device's daemon before format 2: its runs, kept in the same store, wrote announce entries
+	earlier, err := sidecar.NewDirectoryRuns(&sidecar.DirectoryRunsArgs{
+		SidecarId: writer.sidecarId, Writer: device.record.Writer(), Store: device.store, Clock: world.clock,
+		Auth: func() sidecar.DirectoryAuthView { return world.directoryAuth.Tip() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := world.startRunOn(earlier, "keep this run")
+	drop := world.startRunOn(earlier, "withdraw this run")
+	earlier.Close()
 	device.flush(t)
 	if entries := device.entriesAtEvs(t, sidecar.RecordKindAnnounce); len(entries) != 2 {
 		t.Fatalf("before migration: %d retained announcements", len(entries))
@@ -188,7 +197,7 @@ func TestDirectoryFormat2FirstCardWithdrawsOneRetainedRun(t *testing.T) {
 // which the runner erases, and the item still shows from its file.
 func TestDirectoryFormat2ReaderAcrossTheSwitch(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
 	reader := world.reader(nil)
 	reader.mustSync(t)
 	if item := testRepoItemShown(t, reader, repoId); item == nil || item.EntryId == (sidecar.Id{}) || reader.client.Format2() {

@@ -84,8 +84,14 @@ func (self *testDirectoryWorld) restartClient(device *testDirectoryDevice) *side
 // A run started on client under claims auto, announced as its start delay passes.
 func (self *testDirectoryWorld) startRun(client *sidecar.DirectoryClient, title string) sidecar.Id {
 	self.t.Helper()
+	return self.startRunOn(client.Runs(), title)
+}
+
+// startRun on runs.
+func (self *testDirectoryWorld) startRunOn(runs *sidecar.DirectoryRuns, title string) sidecar.Id {
+	self.t.Helper()
 	runId := sidecar.NewId()
-	if err := client.Runs().Started(&sidecar.DirectoryRunStart{
+	if err := runs.Started(&sidecar.DirectoryRunStart{
 		RunId: runId, Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "example.org/team/app", AgentLabel: "builder", Harness: "codex",
 		Title: title, Project: "example.org/team/app", Branch: "main",
 	}); err != nil {
