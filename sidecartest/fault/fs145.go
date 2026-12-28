@@ -708,8 +708,8 @@ func fs145Kept(ctx context.Context, world *fs145World, record *sidecar.CloudStac
 // The device creates name's enclave of kind on cloud, signed in first, while it reads a release with fault: the create is
 // refused CLOUD_EVIDENCE before the person is asked, with no invite, no call that makes anything and no line in the
 // support log, since there was no evidence. Then the person deletes the record. It runs before any enclave is made, on a
-// daemon that has just started: a release that verified is kept, whatever images it names, and its bytes cannot change
-// under their version.
+// daemon that has just started and that is started again after it: a release that verified is kept, whatever images it
+// names, and its bytes cannot change under their version.
 func fs145Unmade(world *fs145World, cloud string, kind string, name string, fault computetest.FakeCloudReleaseFault) *Step {
 	return fsCloudDo("device", world.fsCloudWorld, func(ctx context.Context) error {
 		world.world.DropWizard()
@@ -753,6 +753,7 @@ func fs145Unmade(world *fs145World, cloud string, kind string, name string, faul
 		if err := fs145Delete(ctx, world, stackId, false); err != nil {
 			return fmt.Errorf("cloud.delete of %s: %w", name, err)
 		}
+		world.world.DropWizard()
 		return nil
 	})
 }
