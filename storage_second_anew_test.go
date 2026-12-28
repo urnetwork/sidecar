@@ -555,6 +555,8 @@ func TestStorageMergeReplacedVersionlessSegmentIsNoDifference(t *testing.T) {
 		{name: "the newest version's", one: next, here: true, there: true},
 		{name: "of an older version that the newest one goes on from", one: grown, here: true, there: true},
 		{name: "of a file that has another name now", one: moved, here: true, there: true},
+		// the hosted store has to have it; the store here lists it only from its evacuation on
+		{name: "staged, the newest version's", one: small, here: true},
 		{name: "staged and replaced", one: smallReplaced},
 	} {
 		for _, isHere := range []bool{true, false} {

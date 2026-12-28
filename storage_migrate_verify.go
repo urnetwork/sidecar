@@ -11,7 +11,8 @@
 // it refuses every one once the repo is moving, until its collection takes them. evs files a push's slots before the head
 // they go with, so a push that lost its head to another device's leaves its slots too, which no collection takes. No
 // version names any of these, so they are no part of the history that moves and the compare passes them over: those the
-// destination lacks that the move's mirror, caught up to the source's heads once more, does not hold.
+// destination lacks that the move's mirror, caught up to the source's heads once more, holds neither as an object nor
+// staged in a push's record.
 //
 // A merge's copy is held to its source in both directions, since what was erased at the source has to be gone there too.
 // Two differences are none:
@@ -112,6 +113,10 @@ func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string
 			caught = true
 		}
 		held, err := mirror.Store().Has(object)
+		if err == nil && !held && object.Family == EvsMirrorSegments {
+			// evacuated at the source since the mirror read it with its push's record
+			held, err = mirror.store.migrationStaged(object.ObjectId)
+		}
 		if err != nil || !held {
 			return err == nil, err
 		}
