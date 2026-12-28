@@ -1365,7 +1365,8 @@ func TestAServerThatHidesTheLogOnlyMakesARecoveryWait(t *testing.T) {
 }
 
 // A server that shows a restarted device no entry at all tells it nothing of its request either, whether the device kept
-// what it read or lost it: it stays out, and the words file nothing over a log that holds no binding of them.
+// what it read or lost it: it stays out, and the words file nothing over a log that holds no binding of them. A device
+// that kept its newest base's rows has the binding still, so the words file again once the first request's time is over.
 func TestAServerThatShowsNoEntryLeavesARecoveryWaiting(t *testing.T) {
 	for _, kept := range []bool{false, true} {
 		world := newRecoverTestWorld(t, true)
@@ -1386,8 +1387,14 @@ func TestAServerThatShowsNoEntryLeavesARecoveryWaiting(t *testing.T) {
 		world.readByClient(projection, store)
 		world.mustStayOut("a log without an entry", SidecarRecoveryEndNone)
 		world.wait(8 * 24 * testConfigHourMs)
-		world.recover()
-		if posts := world.api.postsSoFar(t); len(posts) != 1 || world.sidecar.admittedBy(world.joining) || world.sidecar.removedBy(world.joining) {
+		want := 1
+		if again, err := world.recover(); kept {
+			want = 2
+			if err != nil || again.Phase != SidecarRecoveryPending || again.Ended != SidecarRecoveryEndNone {
+				t.Fatalf("the words over the kept rows: %+v, %v", again, err)
+			}
+		}
+		if posts := world.api.postsSoFar(t); len(posts) != want || world.sidecar.admittedBy(world.joining) || world.sidecar.removedBy(world.joining) {
 			t.Fatalf("kept %t: the words over a log without an entry: %d posts", kept, len(posts))
 		}
 

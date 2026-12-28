@@ -577,6 +577,8 @@ func TestAClosedFullBrowserIsRevokedAndNoOtherDevice(t *testing.T) {
 // waiting for it; one that runs again is live at the next read. A device that is no browser is neither.
 func TestDevicesShowsAClosedBrowserAsStale(t *testing.T) {
 	world := newTestStaleWorld(t, true)
+	// the read of the list runs on for as long as the device does
+	world.sidecar.ctx = t.Context()
 	browser, laptop := world.admitWorker(), world.admitWorker()
 	world.authority.stateLock.Lock()
 	world.authority.sidecars[laptop].Row.Capabilities = 0
