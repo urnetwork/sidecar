@@ -184,8 +184,11 @@ func (self *Sidecar) ProviderKeyViews(ctx context.Context) ([]*ProviderKeyView, 
 	return views, nil
 }
 
-// The name of the component that counts what the keys cost, and of its class in a network's store.
+// The component that counts what the keys cost.
 const providerKeySpendingComponentName = "provider_key_spending"
+
+// Its directory in a network's store and the class of its files, whose names take no underscore.
+const providerKeySpendingStoreName = "provider-key-spending"
 
 // What the keys cost, one count for each network this Sidecar is enrolled in, made at its first use.
 type sidecarProviderKeySpending struct {
@@ -217,7 +220,7 @@ func (self *sidecarProviderKeySpending) of(networkId Id) (*providerKeySpending, 
 	if err != nil {
 		return nil, err
 	}
-	store, err := self.sidecar.instance.Store(&networkId).Directory(providerKeySpendingComponentName, providerKeySpendingComponentName)
+	store, err := self.sidecar.instance.Store(&networkId).Directory(providerKeySpendingStoreName, providerKeySpendingStoreName)
 	if err != nil {
 		return nil, err
 	}
