@@ -24,6 +24,9 @@ type aclEnclavePublishWorld struct {
 
 func newAclEnclavePublishWorld() *aclEnclavePublishWorld {
 	cast := newAclStatementCast()
+	// the address for assistants is made of the network's id, which its Genesis names
+	cast.fixture.configRepo(cast.ownerDevice, cast.owner)
+	cast.fixture.view.genesis.NetworkId = NewId().Bytes()
 	enclave := testPredicateEnclave(cast.fixture, cast.member, cast.laptop)
 	cast.fixture.admission(enclave).Row.Sponsor = cast.member.Bytes()
 	cast.fixture.view.sponsors[enclave] = cast.member

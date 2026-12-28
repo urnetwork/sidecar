@@ -125,7 +125,7 @@ func (self *AclState) agentsEnclaveAdmission(sidecar *aclSidecarState) bool {
 	if !configRowAgentsShape(row) || self.view.Member(sidecar.memberId) == nil {
 		return false
 	}
-	if features, tells := self.view.(aclAuthFeatureView); !tells || !features.AuthFeatureOn(AuthFeatureEnclaves) {
+	if !self.enclavesFeatureOn() {
 		return false
 	}
 	enclave, ok := ConfigRowEnclaveAdmission(row)
@@ -135,6 +135,16 @@ func (self *AclState) agentsEnclaveAdmission(sidecar *aclSidecarState) bool {
 	// a nonempty admission interval with a start: only the genesis device has no admission time
 	admittedMs := row.GetAdmittedTimeMs()
 	return !sidecar.ephemeral && !row.GetEphemeral() && 0 < admittedMs && admittedMs < row.GetNotAfter()
+}
+
+// Whether the enclaves feature is on where this view was read. A check of the log asks it too, for an agents' enclave's
+// RepoCreate, so a replay of the head's records gives what it knows of the feature (ConfigState.recordedFeatureOn).
+func (self *AclState) enclavesFeatureOn() bool {
+	if view, tells := self.view.(aclRecordedFeatureView); tells {
+		return view.recordedFeatureOn(AuthFeatureEnclaves)
+	}
+	view, tells := self.view.(aclAuthFeatureView)
+	return tells && view.AuthFeatureOn(AuthFeatureEnclaves)
 }
 
 // Whether nowMs lies in the incarnation's admission interval. The signed admission takes effect at its entry's time,

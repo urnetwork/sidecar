@@ -73,7 +73,8 @@ func TestAclStartDocumentIsWhatHoldsWithoutOne(t *testing.T) {
 }
 
 // On Community the starting document is one a save takes as it stands, which the implicit one is not: its first rule
-// names each action but publish, and no rule names another network. All else is the implicit document's.
+// names each action but publish, no rule names another network, and none asks for a public name with no end (§13.9). All
+// else is the implicit document's and its features'.
 func TestAclStartDocumentSavesOnCommunity(t *testing.T) {
 	limits := aclTestFreePlanLimits()
 	validate := func(source []byte) error {
@@ -102,7 +103,7 @@ func TestAclStartDocumentSavesOnCommunity(t *testing.T) {
 	here, full := aclTestRuleForms(t, start), aclTestRuleForms(t, paid)
 	missing := slices.DeleteFunc(slices.Clone(full), func(form string) bool { return slices.Contains(here, form) })
 	added := slices.DeleteFunc(slices.Clone(here), func(form string) bool { return slices.Contains(full, form) })
-	if len(missing) != 2 || len(added) != 1 {
+	if len(missing) != 3 || len(added) != 1 {
 		t.Errorf("Community's differs by %d rules left out and %d of its own", len(missing), len(added))
 	}
 	policy, err := ParseAclPolicy(start)

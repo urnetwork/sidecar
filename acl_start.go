@@ -12,9 +12,10 @@
 //	          network turns on, which compile for a network with no document alone, and in words a person can edit by.
 //	          acl_start_test.go holds it to both, rule for rule
 //	plan      a plan's documents may not say all the implicit one does (ValidateAclPolicy): where they hold no standing
-//	          publish, the first rule names its other actions, a publish being asked for as before; where they name no
-//	          other network, the rule by which another network's people ask is left out. Limits unknown, as on a device
-//	          with no connection, are taken as Community's, whose document every plan saves; the answer says so
+//	          publish, the first rule names its other actions, a publish being asked for as before, and the rule by
+//	          which a name is asked for with no end is left out, a week being the longest there (§13.9); where they name
+//	          no other network, the rule by which another network's people ask is left out. Limits unknown, as on a
+//	          device with no connection, are taken as Community's, whose document every plan saves; the answer says so
 //	tags      under implicit_tag_owners the network's Owners and Admins apply the ordinary tags of its tags file, which a
 //	          document's tagOwners alone gives (acl_compile_implicit_tags.go): each gets its row, so an agent that starts
 //	          after the save still gets its tag
@@ -61,6 +62,10 @@ func aclStartDocumentFor(features AuthFeature, limits *AclLimits, adminTags []st
 			return limits == nil || limits.NetworkShares != 0, nil
 		}
 		feature, err := aclTeamStartBlockFeatures(name)
+		if feature == AuthFeaturePublishUntilEnded && limits != nil && !limits.StandingPublishes {
+			// a plan that holds no standing publish bounds how long one may be asked for
+			return false, err
+		}
 		return features&feature == feature, err
 	})
 	if err != nil {

@@ -13,8 +13,9 @@
 //	             network is, or holds a scope of their own, under which the address then is. Any other member's needs an
 //	             admin's yes beside theirs: a name right under the network's own brings its computer the certificate of the
 //	             whole network (§13.8), which only an admin gives, on a computer of the member's own too (§13.9)
-//	while        until it is revoked, by the person or by the incarnation, or until the incarnation's admission ends. The next
-//	             incarnation is another subject with another address, so it starts turned off
+//	while        until it is revoked, by the person or by the incarnation, or until the incarnation's admission ends, and
+//	             not while the person is suspended (enclaveNameSponsor). The next incarnation is another subject with
+//	             another address, so it starts turned off
 //	the plan     it takes no address of the plan's (tls_endpoints), as a person's own computer's doesn't
 //
 // The grant opens nothing by itself: Listen refuses every assistant- host, and the sockets service holds the system
@@ -118,7 +119,7 @@ func (self *AclState) ownsAssistantHost(sidecarId Id, host string) bool {
 // The grant under which a person's cloud computer serves assistants at host now, nil for none: its sponsor stands, and so
 // does the yes.
 func (self *AclState) assistantGrant(sidecarId Id, host string, now time.Time) []byte {
-	if self == nil || self.harnessEnclaveMember(AclSidecarSubject(sidecarId), now) == (Id{}) {
+	if self == nil || self.enclaveNameSponsor(AclSidecarSubject(sidecarId), now) == (Id{}) {
 		return nil
 	}
 	sidecar := self.sidecarState(sidecarId)

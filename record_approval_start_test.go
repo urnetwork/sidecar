@@ -57,7 +57,8 @@ func testStarts(t *testing.T, hostId Id) []*testStart {
 	raise := func(period uint32) *StoredCanonicalAction {
 		action := proto.Clone(testComputeActions(t)[SidecarActionComputeBudgetRaise]).(*protocol.CanonicalAction)
 		action.Budget.Period = period
-		return buildTestAction(t, action)
+		// a raise always carries its sealed detail, which names a gateway grant where it is of one
+		return testComputeBuilt(t, action, &protocol.CanonicalActionDetail5{})
 	}
 	spender, err := IdFromBytes(testComputeId(0x55))
 	if err != nil {
@@ -101,7 +102,7 @@ func newTestStartWorld(t *testing.T, started func(request *StoredApprovalRequest
 	t.Helper()
 	world := newTestUnlockWorld(t)
 	states := world.approver.unlockStates
-	world.approver = world.approver.WithDetailOpener(newTestActionDetailOpener(testActionDetailGeneration)).
+	world.approver = world.approver.WithDetailOpener(newTestActionDetailOpener(testActionDetailGeneration)).WithDetailOpener5(testComputeDetailOpener{}).
 		WithDisclosureLines(testDeviceActionDisclosures{"inference:other": "Other runs the model outside any enclave"})
 	world.approver.startedHere, world.approver.unlockStates = started, states
 	world.remote = world.approver.ForHost(ApprovalHostAppRemote)
