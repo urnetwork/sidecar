@@ -200,7 +200,7 @@ func (self *threadWorkHost) refreshDrop(ctx context.Context, decision *threadDec
 	}
 	if held := self.containerOf(ctx, version); held != nil {
 		// its path is one of the enclave's container, which reads it itself
-		again := self.lookAgain(ctx, store, held, version)
+		again := self.lookAgain(ctx, store, held.look, version)
 		if again == nil {
 			return false
 		}
@@ -240,8 +240,8 @@ func (self *threadDecision) renew(version *ThreadVersion) {
 // Has the enclave read version's repository again, where the work there is no longer what the thread says and no run is
 // there whose end would say so, and answers how the thread stands since. nil where it names nothing there any more, or the
 // enclave could not look: the review then shows what does.
-func (self *threadWorkHost) lookAgain(ctx context.Context, store *ThreadStore, held *threadContainerFiles, version *ThreadVersion) *ThreadVersion {
-	if version.Forked || held.look(ctx, version.Thread) != nil {
+func (self *threadWorkHost) lookAgain(ctx context.Context, store *ThreadStore, look func(ctx context.Context, thread *Thread) error, version *ThreadVersion) *ThreadVersion {
+	if version.Forked || look(ctx, version.Thread) != nil {
 		return nil
 	}
 	newest, syncErr, err := store.newest(ctx)

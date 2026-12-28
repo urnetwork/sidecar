@@ -22,13 +22,13 @@ type threadMemberAccess func(ctx context.Context, v *ThreadVersion) (*GitEvsArgs
 // One fresh runner per approved item. An inspection carries no persistent state or write access.
 type threadMemberFinish struct {
 	program *programBranchProof
-	// the branch is one an enclave's container holds (thread_finish_container.go)
-	container *threadContainerBranch
-	access    threadMemberAccess
-	settings  *ThreadSettings
-	version   *ThreadVersion
-	prepared  *threadMemberMerge
-	checked   bool
+	// who holds the branch, nil where EVS does
+	held     threadHeldBranch
+	access   threadMemberAccess
+	settings *ThreadSettings
+	version  *ThreadVersion
+	prepared *threadMemberMerge
+	checked  bool
 	// the merge this one builds on, in a Finish all (follow), and the target as this one's own merge left it
 	prior     *threadFinishPredecessor
 	published *EvsGitReplayState
@@ -118,8 +118,8 @@ func (self *threadMemberFinish) read(ctx context.Context, v *ThreadVersion) (*th
 	if v == nil || v.Thread == nil {
 		return nil, ErrThreadInvalid
 	}
-	if self.container != nil {
-		return self.container.read(ctx, v, self.settings)
+	if self.held != nil {
+		return self.held.read(ctx, v, self.settings)
 	}
 	t := v.Thread
 	if self.program != nil {
@@ -196,7 +196,7 @@ func (self *threadMemberFinish) Inspect(ctx context.Context, v *ThreadVersion, p
 		}
 	}
 	if practice == ThreadFinishPull {
-		if self.container != nil {
+		if self.held != nil {
 			return nil, errThreadContainerPull
 		}
 		return nil, ErrThreadNeedsOwner
@@ -207,8 +207,8 @@ func (self *threadMemberFinish) Inspect(ctx context.Context, v *ThreadVersion, p
 		Branch: t.Where.Branch, Tip: snap.branch.Tip.String(), Target: string(snap.target.Name), Base: snap.target.Tip.String(),
 		Remote: "origin", Destination: t.Where.Repository, Practice: practice, Update: snap.updated, Conflict: snap.conflict,
 		Run: threadReviewId(*t.Source.RunId), Where: "Harness on this device", Checks: []string{"Verify both signed tips and parse each changed file supported by the local Harness"}}
-	if self.container != nil {
-		self.container.describe(step)
+	if self.held != nil {
+		self.held.describe(step)
 	}
 	return step, nil
 }
@@ -228,8 +228,7 @@ func (self *threadMemberFinish) Prepare(ctx context.Context, s ThreadFinishStep,
 		s.Update != snap.updated || s.Conflict || snap.conflict {
 		return ErrThreadReviewChanged
 	}
-	if self.container != nil && (s.Content != "" || len(self.container.commit) != 0) &&
-		(s.Content != self.container.inventory || !slices.Equal(s.Commit, self.container.commit)) {
+	if self.held != nil && !self.held.commits(s) {
 		return ErrThreadReviewChanged
 	}
 	self.checked = false
@@ -272,10 +271,10 @@ func (self *threadMemberFinish) checkedThreadFinish(ctx context.Context, step Th
 	return self.published.RefId, nil
 }
 
-// Where s is published: the repository itself, or the origin a container's repository names.
+// Where s is published: the repository itself, or the origin that the repository of the branch's holder names.
 func (self *threadMemberFinish) destination(s ThreadFinishStep) string {
-	if self.container != nil {
-		return self.container.remote
+	if self.held != nil {
+		return self.held.origin()
 	}
 	return s.Repository
 }
@@ -338,8 +337,8 @@ func (self *threadMemberFinish) current(ctx context.Context) error {
 		return ErrSidecarApprovalAuthority
 	}
 	for _, ref := range []*EvsGitReplayState{snap.branch, snap.target} {
-		if self.container != nil && ref.Passed == 0 {
-			// the container's branch, not pushed yet
+		if self.held != nil && ref.Passed == 0 {
+			// the holder's branch, which EVS doesn't have
 			continue
 		}
 		head, err := snap.vault.readHeadAlone(ctx, ref.RefId, true)
@@ -363,8 +362,8 @@ func (self *threadMemberFinish) Publish(ctx context.Context, s ThreadFinishStep,
 	if err := self.current(ctx); err != nil {
 		return nil, err
 	}
-	if self.container != nil {
-		if err := self.container.publish(ctx, self.version, snap); err != nil {
+	if self.held != nil {
+		if err := self.held.publish(ctx, self.version, snap); err != nil {
 			return nil, err
 		}
 	}
@@ -418,7 +417,7 @@ func (self *threadMemberFinish) Publish(ctx context.Context, s ThreadFinishStep,
 
 // See threadFinishSettler.
 func (self *threadMemberFinish) settle(ctx context.Context, version *ThreadVersion) {
-	if self.container != nil {
-		self.container.settle(ctx, version, self.settings)
+	if self.held != nil {
+		self.held.settle(ctx, version, self.settings)
 	}
 }

@@ -49,7 +49,9 @@ type threadWorkHost struct {
 	// the files of the enclave of the person's that writes as holder, nil where none does (thread_container_work.go)
 	container func(ctx context.Context, holder Id) *threadContainerFiles
 	// the merge of a branch such a container holds (thread_finish_container.go)
-	branch  func(files *threadContainerFiles) ThreadFinishRunner
+	branch func(files *threadContainerFiles) ThreadFinishRunner
+	// the folder of an agent of this device that the work is in, and its merge; nil for any other (thread_agent_folder.go)
+	folder  func(v *ThreadVersion) (*threadAgentFolder, ThreadFinishRunner)
 	approve func(ctx context.Context, action *SidecarAction) error
 	// takes Harness.threadFinishLookup from the gate again; nil where none was put there
 	unregister func()
@@ -67,7 +69,7 @@ type threadWorkDecision struct {
 	versions map[string]*ThreadVersion
 	runners  map[string]ThreadFinishRunner
 	standing map[string]bool
-	// the items whose work an enclave holds
+	// the items whose work an enclave or an agent's own folder holds
 	held map[string]bool
 	drop *threadDropDecision
 }
@@ -101,6 +103,14 @@ func (self *threadWorkHost) containerOf(ctx context.Context, v *ThreadVersion) *
 		return nil
 	}
 	return self.container(ctx, threadHolder(v))
+}
+
+// The folder of an agent of this device that holds v's work, and what merges it there; nil for any other work.
+func (self *threadWorkHost) folderOf(v *ThreadVersion) (*threadAgentFolder, ThreadFinishRunner) {
+	if self.folder == nil || v.Thread.What == ThreadWhatWorkspace {
+		return nil, nil
+	}
+	return self.folder(v)
 }
 
 // Neither a question nor an editor draft, job or parked call can become a work command.
@@ -220,8 +230,14 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			d.preview.Untrusted = true
 		}
 		held, practice := host.containerOf(ctx, v), ""
+		var folder *threadAgentFolder
+		var merger ThreadFinishRunner
 		if held == nil {
-			// a container's path is one many enclaves have, so no practice is kept under it: the merges tell it
+			folder, merger = host.folderOf(v)
+		}
+		if held == nil && folder == nil {
+			// a container's path is one many enclaves have, and an agent's folder goes with its run, so no practice is kept
+			// under either: the merges tell it
 			var err error
 			if practice, err = host.policy.practice(ctx, t.Where.Repository); err != nil {
 				return err
@@ -244,6 +260,13 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			}
 			runner = host.branch(held)
 		}
+		if folder != nil {
+			if choice.Always {
+				// nor does a repository's standing approval say anything of an agent's own clone
+				return ErrSidecarApprovalAuthority
+			}
+			runner = merger
+		}
 		if runner == nil {
 			if blocked(v, "", ThreadBlock{Id: ThreadBlockedOpenHarness, Text: host.holderDevice(v)}, host.noSession(v)) {
 				continue
@@ -251,8 +274,15 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			return nil
 		}
 		step, err := runner.Inspect(ctx, v.clone(), practice)
-		if held != nil && errors.Is(err, ErrThreadReviewChanged) {
-			if again := host.lookAgain(ctx, d.store, held, v); again != nil {
+		look := (func(ctx context.Context, thread *Thread) error)(nil)
+		switch {
+		case held != nil:
+			look = held.look
+		case folder != nil:
+			look = folder.look
+		}
+		if look != nil && errors.Is(err, ErrThreadReviewChanged) {
+			if again := host.lookAgain(ctx, d.store, look, v); again != nil {
 				v, t = again, again.Thread
 				d.preview.Untrusted = d.preview.Untrusted || v.Flagged
 				if !choice.All {
@@ -267,6 +297,14 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 				if errors.Is(err, errThreadContainerPull) {
 					need, by = "practice", ThreadBlock{Id: ThreadBlockedPractice}
 				}
+				if blocked(v, need, by, why) {
+					continue
+				}
+				return nil
+			}
+		}
+		if folder != nil {
+			if need, by, why := folder.finishBlocked(err); why != "" {
 				if blocked(v, need, by, why) {
 					continue
 				}
@@ -330,7 +368,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			return err
 		}
 		covered := false
-		if held == nil {
+		if held == nil && folder == nil {
 			if covered, err = host.policy.standing(ctx, *step); err != nil {
 				return err
 			}
@@ -365,7 +403,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		previous[step.lane()] = *step
 		d.work.versions[step.Thread] = v
 		d.work.runners[step.Thread] = runner
-		d.work.held[step.Thread] = held != nil
+		d.work.held[step.Thread] = held != nil || folder != nil
 		plan.Items = append(plan.Items, *step)
 	}
 	if len(plan.Items) == 0 {

@@ -15583,6 +15583,14 @@ work      a run with the thread as its task: check, commit, merge by the reposit
           where the open one is busy; with no session open there, the row says "Open Claude Code or another
           harness with sidecar on dana-laptop to finish this", and the thread stays open, nothing waiting on
           it
+          an agent's own folder on the device it runs on is no such folder, as no other harness ever opens
+          there: that device's Harness merges its branch itself, in every app, as it does an enclave's (below),
+          but reads the clone itself, commits there what the sheet listed, and publishes the merge with the
+          branch's commits and no push of the branch. The merge is untrusted data where the run that left the
+          work or the clone it stands in is, and no standing approval covers it. It is taken where the clone's
+          origin is a listed repository in EVS that the device may read and write; else a merge would publish
+          nothing, and the row says "book isn't in your network's storage. Ask the agent that left this to
+          merge it there"
           while a Finish of the same repository still holds that session, the sheet waits for it, up to 5
           seconds, and then says "The harness on dana-laptop is still finishing other work in this
           repository": a session is open, so opening one is not what helps
@@ -15678,7 +15686,8 @@ removed   only then the branch, the worktree or the stash the thread names, and 
           changed after the sheet listed it, the removal stops and the sheet shows it again
 who       the removal is the person's act: on the device that holds the folder, the daemon carries it out with
           the bundled git (§13.4), which runs nothing a repository names; for the Harness's own work in EVS,
-          the Harness; never an agent; dropped from a phone for a laptop's folder, it is carried out when the
+          the Harness, and in its agents' own folders on this device too, which nobody adds; never an agent;
+          dropped from a phone for a laptop's folder, it is carried out when the
           laptop is next online, the row saying so; where the work has changed by then, or its folder isn't
           there, as on a disk that isn't plugged in, the laptop removes and closes nothing and asks again (QD-2064)
 restore   Restore, under the review's Dropped or `ur threads restore <id>`, puts the branch, worktree, changes
