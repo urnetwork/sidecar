@@ -228,6 +228,28 @@ func TestAUseBringsTheSidecarBackAfterTheIdleTime(t *testing.T) {
 	}
 }
 
+// An app sets a device up where it reads that it isn't enrolled, which ends the client it has. So an enrolled one never
+// says that while it starts, as after the person's own lock or a restart.
+func TestAnEnrolledSidecarNeverStartsAsNotEnrolled(t *testing.T) {
+	sidecar, _, _, _ := newIdleLockSidecar(t)
+	sidecar.instance.Lock()
+	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateLocked && !status.IdleLocked })
+	unenrolled := atomic.Bool{}
+	remove := sidecar.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventState && event.State == SidecarStateUnenrolled {
+			unenrolled.Store(true)
+		}
+	})
+	defer remove()
+	if err := sidecar.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateOnline })
+	if unenrolled.Load() {
+		t.Error("it showed as not enrolled on its way online")
+	}
+}
+
 // A program or a session, whatever serves: nobody touches the screen for an hour, and it goes on.
 func TestARunGoesOnThroughTheIdleTime(t *testing.T) {
 	sidecar, clock, component, _ := newIdleLockSidecar(t)
