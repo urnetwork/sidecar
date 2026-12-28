@@ -167,9 +167,10 @@ func (self *M8Api) Calls() map[string]int {
 }
 
 // §5.4's gate as another approval-capable device's decision leaves it (the file header's gate row): each action's
-// effect run once under a use key drawn from its bytes, a recorded outcome answered again for the same bytes, and each
-// kind's Lookup kept as Sidecar.RegisterEffectLookup keeps it, a registration replacing the kind's last and a removal
-// taking only the one it added, so a component's stale removal leaves a newer one standing. Safe for concurrent use.
+// effect run once under a use key drawn from its bytes, a recorded outcome answered again with that key for the same
+// bytes, and each kind's Lookup kept as Sidecar.RegisterEffectLookup keeps it, a registration replacing the kind's last
+// and a removal taking only the one it added, so a component's stale removal leaves a newer one standing. Safe for
+// concurrent use.
 type M8Gate struct {
 	stateLock sync.Mutex
 	lookups   map[sidecar.SidecarActionKind]*m8GateLookup
@@ -201,7 +202,7 @@ func (self *M8Gate) Authorize(ctx context.Context, action *sidecar.SidecarAction
 			return nil, errors.New("a kind with no registered lookup is refused before its reserve")
 		}
 		if outcome := self.outcomes[string(action.Canonical)]; outcome != nil && outcome.State != sidecar.ApprovalOutcomeUncertain {
-			return &sidecar.SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef)}, nil
+			return sidecar.RecordedOutcomeForTest(outcome.State, outcome.EffectRef, m8EffectKey(action.Canonical)), nil
 		}
 		return nil, nil
 	}()
