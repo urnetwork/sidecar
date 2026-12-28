@@ -59,7 +59,7 @@ func TestApprovalSaysWhereItCounts(t *testing.T) {
 	world := newTestApproverWorld(t)
 	here, phoneId, unnamedId := world.sidecar.currentIdentity().SidecarId, NewId(), NewId()
 	states := &testWhereStates{devices: []Id{here, phoneId, unnamedId, world.requesterId}}
-	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{args: &ApprovalArgs{States: func() (ApprovalStates, error) { return states, nil }}}))
+	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{inbox: &ApprovalInbox{}, args: &ApprovalArgs{States: func() (ApprovalStates, error) { return states, nil }}}))
 	world.approver.deviceNames = testWhereNames{here: "sam-laptop", phoneId: "sam-phone", world.requesterId: "build1"}
 	own := world.put(here, testApproverDnsSet(t, "198.51.100.7"), "").ApprovalId()
 	other := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.8"), "").ApprovalId()

@@ -43,7 +43,7 @@ func testGitHostActions(t *testing.T) map[string]*StoredCanonicalAction {
 		}
 		actions[name] = stored
 	}
-	for _, reason := range []GitHostAskReason{GitHostAskFirst, GitHostAskCloud, GitHostAskAgain, GitHostAskScheduled} {
+	for _, reason := range []GitHostAskReason{GitHostAskFirst, GitHostAskCloud, GitHostAskAgain, GitHostAskScheduled, GitHostAskAway} {
 		stored, err := NewGitRepositoryUseAction(&GitRepositoryUse{Repository: "code.example/acme/app", Reason: reason, AlsoRead: []string{"code.example/acme/private"}})
 		keep("git_repository_use_"+string(reason), stored, err)
 	}

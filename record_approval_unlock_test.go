@@ -116,7 +116,7 @@ func testMailListenAction(t *testing.T, subject Id, edit func(action *protocol.C
 // the unlock, and one that leaves it out sends the person to another device.
 func TestUnlockCountsHereWhereThePolicyTakesIt(t *testing.T) {
 	world := newTestUnlockWorld(t)
-	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{args: &ApprovalArgs{States: func() (ApprovalStates, error) { return world.states, nil }}}))
+	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{inbox: &ApprovalInbox{}, args: &ApprovalArgs{States: func() (ApprovalStates, error) { return world.states, nil }}}))
 	own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "").ApprovalId()
 	if item := world.listed(world.approver, own); item.Channel != ApprovalChannelUnlock || item.Uncounted || !slices.Contains(item.Decisions, SidecarDecisionApprove) {
 		t.Errorf("under a policy that names no list: %+v", item)

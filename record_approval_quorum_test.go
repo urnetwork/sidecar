@@ -113,7 +113,7 @@ func newTestQuorumWorld(t *testing.T) *testQuorumWorld {
 	world.states = &testQuorumStates{testApprovalStates: &testApprovalStates{testSpendFixtureState: state}}
 	world.quorum = &testQuorumLog{testApproverLog: world.log}
 	world.approver = NewApprovalApprover(world.sidecar, world.quorum)
-	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{args: &ApprovalArgs{States: func() (ApprovalStates, error) { return world.states, nil }}}))
+	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{inbox: &ApprovalInbox{}, args: &ApprovalArgs{States: func() (ApprovalStates, error) { return world.states, nil }}}))
 	return world
 }
 
@@ -170,7 +170,7 @@ func (self *testQuorumWorld) activations() []int {
 
 // This device's member approves.
 func (self *testQuorumWorld) approve(request *StoredApprovalRequest) error {
-	return self.approver.Decide(self.t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil)
+	return self.approver.Decide(self.t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil)
 }
 
 // Under a rule that asks two approvers, the first one's device activates nothing and the request stays with the second,

@@ -17,6 +17,18 @@ func newTestAssistantUse() *AssistantUse {
 		Areas: []AssistantArea{AssistantAreaFiles}, Days: 30, Code: "123456"}
 }
 
+// The action that asks for it, which also changes things where changes is set.
+func testAssistantUseAction(t *testing.T, changes bool) *StoredCanonicalAction {
+	t.Helper()
+	use := newTestAssistantUse()
+	use.Change = changes
+	stored, err := NewAssistantUseAction(use)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored
+}
+
 // What is asked is what is stored, and the card says all of it: who, where it goes, what it may do, until when and the code.
 func TestAssistantUseIsWhatIsAsked(t *testing.T) {
 	use := newTestAssistantUse()
