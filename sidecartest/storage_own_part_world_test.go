@@ -21,6 +21,7 @@ func newPartWorld(t *testing.T, down bool) *wholeWorld {
 
 func (self *wholeWorld) beginPart(engine *sidecar.StorageMigrationEngine) *sidecar.SidecarMigration {
 	self.t.Helper()
+	self.holdStores()
 	holderId := self.holderId
 	source := sidecar.StorageStoreRef{Mode: sidecar.StorageModeNetwork, HolderId: &holderId, GenesisSha256: self.log.GenesisSha256()}
 	destination := sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: self.log.GenesisSha256()}

@@ -42,6 +42,8 @@ type migrateStore struct {
 	host    *FakeHost
 	cluster sidecar.BlobCluster
 	engine  *evsservice.EvsEngine
+	// what engine reads at each request
+	settings *evsservice.EvsSettings
 	// The response presented to the mover, after the store completes its request.
 	reply func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error)
 	// Called with each of the mover's requests before the store takes it.
@@ -54,14 +56,20 @@ type migrateStore struct {
 
 // The world's current site as a store.
 func (self *epochWorld) currentStore() *migrateStore {
-	return &migrateStore{host: self.host, cluster: self.cluster, engine: self.engine}
+	return &migrateStore{host: self.host, cluster: self.cluster, engine: self.engine, settings: self.settings}
+}
+
+// Runs the store as the one that a device holds for its network, or as the hosted one: only the hosted store asks for the
+// proof of a copy before it lets a repo go (owner decision 1593; storageengines/engines.go sets a holder's).
+func (self *migrateStore) hold(held bool) {
+	self.settings.LocalStoreRoutes = held
 }
 
 // Makes the world's evs the store's.
 func (self *epochWorld) useStore(store *migrateStore) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.host, self.cluster, self.engine = store.host, store.cluster, store.engine
+	self.host, self.cluster, self.engine, self.settings = store.host, store.cluster, store.engine, store.settings
 }
 
 // A second, empty store beside the world's, its groups returned as §19.10's groups row leaves them; the world's evs

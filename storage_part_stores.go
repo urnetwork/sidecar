@@ -4,8 +4,9 @@
 //
 //	given up  first the other store gives up the copy that is hidden there, under the id that it arrived by. That store
 //	          refuses it where no such copy is hidden, and says then where the repo stands
-//	opened    a repo whose copy was proven, and that is open there, went over: only the answer of that was lost. It is
-//	          freed at its source. One that has gone on from there is asked for in the store that is in use now, and is freed
+//	opened    a repo that is open there went over: only the answer of that was lost, or another device of the person's
+//	          opened it under the same id, of which this one's record says nothing. It is freed at its source. One whose
+//	          copy was proven and that has gone on from there is asked for in the store that is in use now, and is freed
 //	          once it is open there. As long as nobody says that, it stays closed at its source, which has it whole
 //	back      every other repo opens at its source again. "Moved" at the other store alone frees nothing: it may be from an
 //	          earlier stay there, or from the copy that was given up
@@ -178,16 +179,20 @@ func settlePartRepo(ctx context.Context, part *SidecarMigration, repo *SidecarMi
 	if ctx.Err() != nil {
 		return givenUp
 	}
-	verified, silent, there := repo.Step == SidecarMigrationStepVerified, errors.Is(givenUp, ErrStorageStoreUnreachable) || StoreUnanswered(givenUp), storagePartAbsent
+	verified, there := repo.Step == SidecarMigrationStepVerified, storagePartAbsent
+	// "busy" is the store's own answer about the repo, as of one that is open there
+	silent := errors.Is(givenUp, ErrStorageStoreUnreachable) ||
+		StoreUnanswered(givenUp) && !IsEvsRefusal(givenUp, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
 	if !silent {
 		if there, _, err = storagePartStandingAt(ctx, stores.To, repo.RepoId); err != nil {
 			return errors.Join(givenUp, err)
 		}
 		switch {
+		case there == storagePartOpen:
+			// before what the record says, since a repo never opens at its source beside that
+			return free()
 		case !verified:
 			return open()
-		case there == storagePartOpen:
-			return free()
 		case there != storagePartClosed && there != storagePartGone:
 			return open()
 		}
