@@ -124,6 +124,7 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteDoesGivenFolderReplace: true, ApprovalNoteDoesGivenFolderDelete: true,
 	ApprovalNoteActUncertain: true, ApprovalNoteActUncertainSimilar: true, ApprovalNoteActDone: true,
 	ApprovalNoteActDoneSimilar: true, ApprovalNoteActOffline: true,
+	ApprovalNoteDoesExpose: true, ApprovalNoteDoesExposeInternet: true, ApprovalNoteDoesExposeUnnamed: true,
 }
 
 // The labels, a note's field among them.

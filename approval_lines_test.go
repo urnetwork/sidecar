@@ -838,6 +838,11 @@ func TestApprovalMeanings(t *testing.T) {
 			action.EgressMode = uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE)
 		}), want: []string{ApprovalNoteDoesInternetNone}},
 		{action: kind(SidecarActionEgressChange, nil), want: []string{ApprovalNoteDoesInternetChange}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Cidrs = []string{"192.0.2.0/24"} }), want: []string{ApprovalNoteDoesExpose}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Cidrs = []string{"192.0.2.0/24", "0.0.0.0/0"} }),
+			want: []string{ApprovalNoteDoesExposeInternet}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Host, action.TargetPort = "192.0.2.7/tcp", 22 }), want: []string{ApprovalNoteDoesExpose}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.TargetPort = 22 }), want: []string{ApprovalNoteDoesExpose, ApprovalNoteDoesExposeUnnamed}},
 		{action: kind(SidecarActionPublish, nil), want: []string{}},
 		{action: kind(SidecarActionPublish, func(action *protocol.CanonicalAction) { action.Host = assistantHostPrefix + "a" }),
 			want: []string{ApprovalNoteDoesAssistantsOpen, ApprovalNoteDoesAssistantsWho}},

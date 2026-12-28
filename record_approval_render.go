@@ -267,6 +267,15 @@ func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 	return ""
 }
 
+// The range of a bridge_expose that is the whole internet.
+const bridgeExposeInternetCidr = "0.0.0.0/0"
+
+// The machine a bridge_expose's map dials, empty where the request doesn't name it.
+func bridgeExposeHost(action *protocol.CanonicalAction) string {
+	host, _, _ := strings.Cut(action.GetHost(), "/")
+	return host
+}
+
 // What approving a bridge_expose allows (§17.9): the internet through the device, its subnets, or one port, on the
 // machine the map dials. A map's request filed by a device older than its host says that it does not name the machine,
 // since that device may dial any it reaches.
@@ -275,7 +284,7 @@ func bridgeExposeMeaning(action *protocol.CanonicalAction) string {
 	const reachers = "Let the devices your network's policy allows"
 	cidrs := action.GetCidrs()
 	switch {
-	case slices.Contains(cidrs, "0.0.0.0/0"):
+	case slices.Contains(cidrs, bridgeExposeInternetCidr):
 		return fmt.Sprintf("%s reach the internet through sidecar %s", reachers, device)
 	case len(cidrs) != 0:
 		return fmt.Sprintf("%s reach %s through sidecar %s", reachers, ApprovalPrintable(strings.Join(cidrs, ", ")), device)
@@ -284,17 +293,16 @@ func bridgeExposeMeaning(action *protocol.CanonicalAction) string {
 	if port := action.GetTargetPort(); port != 0 {
 		what = fmt.Sprintf("port %d", port)
 	}
-	host, protocolName, named := strings.Cut(action.GetHost(), "/")
-	if named {
+	if _, protocolName, named := strings.Cut(action.GetHost(), "/"); named {
 		what = fmt.Sprintf("%s over %s", what, ApprovalPrintable(protocolName))
 	}
-	switch host {
+	switch host := bridgeExposeHost(action); host {
 	case "":
 		return fmt.Sprintf("%s reach %s through sidecar %s, on a machine the request does not name", reachers, what, device)
 	case "127.0.0.1", "::1":
 		return fmt.Sprintf("%s reach %s of sidecar %s itself", reachers, what, device)
 	}
-	return fmt.Sprintf("%s reach %s of %s, another machine sidecar %s reaches", reachers, what, ApprovalPrintable(host), device)
+	return fmt.Sprintf("%s reach %s of %s, another machine sidecar %s reaches", reachers, what, ApprovalPrintable(bridgeExposeHost(action)), device)
 }
 
 // Whether every field an action of versions 1 to 4 sets shows as one value: none holds a nested message, which only
