@@ -42,7 +42,8 @@ func TestASearchRunsAFreshHelloWhereTheStandingOneLacksBitZero(t *testing.T) {
 		t.Fatal(err)
 	}
 	peer, ok := app.subprotocol.PeerIdentity(Id(laptop.clientId))
-	if !ok || peer.Features != 0 {
+	// every Hello carries bit 2, which says that this device reads hosted storage (DESIGN.md §6.11); it serves nothing by it
+	if !ok || peer.Features != SubprotocolFeatureReadsHostedStorage {
 		t.Fatalf("the Hello before the designation shows %+v, %t", peer, ok)
 	}
 	transport.remember(peer.SidecarId, laptop.clientId)
