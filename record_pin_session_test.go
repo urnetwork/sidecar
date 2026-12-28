@@ -19,7 +19,7 @@ func testPinSession(t *testing.T, logId Id) (*Sidecar, *RecordReader, *recordPin
 	writer := Id{15: 1}
 	host := &Sidecar{
 		instance: disk.instance, networkId: disk.networkId, ctx: t.Context(), done: make(chan struct{}),
-		settings: testDefaultSettings(), log: NewNoopLogger(),
+		settings: testDefaultSettings(), clock: RealClock{}, log: NewNoopLogger(),
 		identity: &SidecarIdentity{NetworkId: *disk.networkId, SidecarId: writer},
 	}
 	record, err := host.Record()
