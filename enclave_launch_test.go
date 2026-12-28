@@ -497,8 +497,14 @@ func TestEnclaveLaunchStartRechecksStoppedIncarnation(t *testing.T) {
 		test.quote.StoppedIncarnation = kept
 	}
 	test.quote.StoppedIncarnation--
+	// this process made the enclave itself: its later start is no launch on its way, which the list would never lose
+	test.launch.starts.add(EnclaveLaunchReview{EnclaveId: file.EnclaveId, Name: file.Name, Incarnation: 1}, 0)
+	test.launch.starts.end(file.EnclaveId, nil, "", 1)
 	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
 		t.Fatal(err)
+	}
+	if shown := test.launch.starts.shown(); len(shown) != 0 {
+		t.Fatalf("a started enclave is on its way for good: %+v", shown)
 	}
 	stored, err := ParseStoredCanonicalAction(test.request)
 	if err != nil || stored.Action.GetEnclave().GetReserveMonth() != 2 || stored.Action.GetEnclave().GetReserveNanoUsd() != 0 {
