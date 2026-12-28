@@ -359,6 +359,9 @@ func (self *evsMirrorRun) findNamed(ctx context.Context, due []string) (*evsMirr
 		}
 		// of the paths an earlier version names one by
 		changes.note(statement.Version, checked.Changes)
+		if err := changes.noteMoves(self.mirror.store, refId, statement, checked); err != nil {
+			return err
+		}
 		for segmentId, named := range evsMirrorHeldNames(statement, checked) {
 			if !isDue[segmentId] {
 				continue

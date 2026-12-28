@@ -376,7 +376,9 @@ type EvsCheckedPayload struct {
 	SlotBodies [][]byte
 	Erased     []*EvsErasedKey
 	TailMoves  [][]byte
-	ReuseList  []*EvsReuse
+	// the tail's section where its moves were checked and not listed (EvsCheckMappedRecordPayload); eachTailMove reads either
+	tailSection []byte
+	ReuseList   []*EvsReuse
 	// a creating push's section 15, its sealed ref name as received, and section 16, its overlay base (DESIGN-DETAILS
 	// 8.2.2); nil when absent
 	RefName []byte

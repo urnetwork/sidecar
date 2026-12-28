@@ -86,7 +86,7 @@ func TestStorageMigrationColdReplayResumes(t *testing.T) {
 		t.Fatalf("a ref copied with a record missing: %+v, %v", held, err)
 	}
 	log := &evsMigrationLog{store: mirror.store.store, repoId: world.repoId, refId: world.refId}
-	if indexed, err := evsMigrationReadVersion(log.store, log.name("indexed-paths")); err != nil || indexed != 2 {
+	if indexed, err := evsMigrationReadVersion(log.store, log.name("indexed-epochs")); err != nil || indexed != 2 {
 		t.Fatalf("the records checked below the missing one: %d, %v", indexed, err)
 	}
 	logPagesAfterVerification := world.logPageCount

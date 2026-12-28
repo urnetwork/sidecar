@@ -136,7 +136,7 @@ func TestStorageMigrationNotesTheStagedSegmentsOfAnEarlierProgramsCopy(t *testin
 	evsTestStagedIntoRecord(t, mirror, Id(statement.Statement.Push.GetPushId()), segmentIds[1])
 	// what the earlier program kept no rows of
 	for _, name := range evsTestMirrorNames(t, mirror) {
-		if strings.HasPrefix(name, "replay/staged-") || strings.HasPrefix(name, "replay/names/") || strings.HasSuffix(name, "/indexed-paths") {
+		if strings.HasPrefix(name, "replay/staged-") || strings.HasPrefix(name, "replay/naming/") || strings.HasSuffix(name, "/indexed-epochs") {
 			if err := mirror.store.store.Remove(name); err != nil {
 				t.Fatal(err)
 			}
