@@ -101,6 +101,8 @@ type searchRemoteCandidate struct {
 	// whether its display fields confirm it; what a too-broad page gives
 	header          *protocol.SearchHit
 	headerConfirmed bool
+	// no candidate, but where an all shard begins that the page had no room to read
+	unread bool
 	// the corpus's own handle on it
 	handle any
 }
@@ -122,14 +124,16 @@ type searchRemoteView interface {
 	// Up to k candidates of the text-served refs after watermark, in 7.2.5's order, each its document's current entry,
 	// not erased and inside since and until; the one after them, nil where none is left; and whether the pass counted
 	// a partition past TooBroadCandidateCount, once, at page 0 for the buckets and at the first pass that reads an all
-	// shard.
-	CandidatesAfter(ctx context.Context, watermark searchWatermark, k int) ([]*searchRemoteCandidate, *searchRemoteCandidate, bool, error)
+	// shard. Each all shard read is a step of meter's: without room for the next, the candidates are those newer than
+	// any row of it, and the one after them is unread, at its newest time.
+	CandidatesAfter(ctx context.Context, watermark searchWatermark, k int, meter *SidecarRemotePage) ([]*searchRemoteCandidate, *searchRemoteCandidate, bool, error)
 	// The candidate checked against this device's text: matched, with its hit, verified; or, where the text view does
 	// not hold that version, the hit as a phone would judge it, confirmed or possible.
 	Verify(ctx context.Context, candidate *searchRemoteCandidate) (*protocol.SearchHit, bool, error)
 	// The next of the tail, at most k: the hits of the refs served from the index, confirmed then possible, ranked as a
-	// phone ranks them; and whether it is exhausted.
-	Tail(ctx context.Context, k int) ([]*protocol.SearchHit, bool, error)
+	// phone ranks them; and whether it is exhausted. Each all shard read is a step of meter's: without room for the
+	// next, the tail goes on at the next page.
+	Tail(ctx context.Context, k int, meter *SidecarRemotePage) ([]*protocol.SearchHit, bool, error)
 	// The newest time of any row of any all partition of the text-served refs, 0 for none.
 	AllNewestMs() int64
 	// Whether an ERASE, a CUT or an executed drop ended a snapshot the view holds.

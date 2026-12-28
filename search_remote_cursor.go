@@ -442,7 +442,7 @@ func (self *SearchRemoteServer) computePageWithLock(ctx context.Context, cursor 
 	if !cursor.candidatesDone && !cursor.tooBroad && view != nil {
 		var err error
 		var tooBroad bool
-		candidates, next, tooBroad, err = view.CandidatesAfter(ctx, cursor.watermark, settings.PageCandidateCount)
+		candidates, next, tooBroad, err = view.CandidatesAfter(ctx, cursor.watermark, settings.PageCandidateCount, meter)
 		if err != nil {
 			return nil, err
 		}
@@ -480,13 +480,15 @@ func (self *SearchRemoteServer) computePageWithLock(ctx context.Context, cursor 
 		firstAfterExamined = candidates[len(examined)]
 	}
 	candidatesLeft := firstAfterExamined != nil
+	// an all shard the page had no room to read is its budget spent too
+	stoppedOnBudget = stoppedOnBudget || candidatesLeft && firstAfterExamined.unread
 	// the tail, once every candidate is examined: the hits of repos served from the index
 	tailHits := slices.Clone(cursor.tailHeld)
 	// with nothing served there is no tail
 	tailDone := cursor.tailDone || view == nil
 	if !candidatesLeft && hitCount < wire.HitMaxCount && !stoppedOnBudget && view != nil {
 		for !tailDone && hitCount+len(tailHits) < wire.HitMaxCount {
-			taken, done, err := view.Tail(ctx, wire.HitMaxCount-hitCount-len(tailHits))
+			taken, done, err := view.Tail(ctx, wire.HitMaxCount-hitCount-len(tailHits), meter)
 			if err != nil {
 				return nil, err
 			}

@@ -309,45 +309,55 @@ func newSearchRanker(args *searchRankerArgs) (*searchRanker, error) {
 	}, nil
 }
 
-// The candidates of inputs read ahead and sorted newest first, those past the time filters left out. An exact
-// phase's are counted; a near tier's add to its own count alone.
-func (self *searchRanker) collect(inputs []*searchRankInput, exact bool) ([]*searchRankCandidate, error) {
-	candidates := []*searchRankCandidate{}
-	for _, input := range inputs {
-		result := input.result
-		if exact && result.tooBroad {
-			self.counts.tooBroad = true
-			self.counts.tooBroadUncounted += result.candidateCount - len(result.candidates)
-		}
-		for _, candidate := range result.candidates {
-			ranked := &searchRankCandidate{
-				source:     input.source,
-				candidate:  candidate,
-				step:       input.step,
-				partition:  input.partition,
-				headerOnly: result.tooBroad,
-			}
-			if candidate.entry != nil {
-				ranked.key, ranked.version, ranked.timeSeconds = candidate.entry.key, candidate.entry.version, candidate.entry.timeSeconds
-			} else {
-				key, version, timeSeconds, err := searchShardHeader(candidate.shard.reader, candidate.docId)
-				if err != nil {
-					return nil, err
-				}
-				ranked.key, ranked.version, ranked.timeSeconds = key, version, timeSeconds
-			}
-			if exact {
-				self.counts.candidates += 1
-			}
-			if !input.source.confirmer.filters.timeHolds(ranked.timeSeconds) {
-				if exact {
-					self.counts.filtered += 1
-				}
-				continue
-			}
-			candidates = append(candidates, ranked)
-		}
+// A phase's candidates while its partitions are read one after another, as a remote search reads its archive over as
+// many pages as it takes (search_remote_corpus.go), and what they add to the phase's counts.
+type searchRankGathering struct {
+	candidates []*searchRankCandidate
+	counts     searchRankCounts
+}
+
+// Reads one partition's candidates ahead, those past the time filters left out. An exact phase's are counted; a near
+// tier's add to its own count alone.
+func (self *searchRankGathering) gather(input *searchRankInput, exact bool) error {
+	result := input.result
+	if exact && result.tooBroad {
+		self.counts.tooBroad = true
+		self.counts.tooBroadUncounted += result.candidateCount - len(result.candidates)
 	}
+	for _, candidate := range result.candidates {
+		ranked := &searchRankCandidate{
+			source:     input.source,
+			candidate:  candidate,
+			step:       input.step,
+			partition:  input.partition,
+			headerOnly: result.tooBroad,
+		}
+		if candidate.entry != nil {
+			ranked.key, ranked.version, ranked.timeSeconds = candidate.entry.key, candidate.entry.version, candidate.entry.timeSeconds
+		} else {
+			key, version, timeSeconds, err := searchShardHeader(candidate.shard.reader, candidate.docId)
+			if err != nil {
+				return err
+			}
+			ranked.key, ranked.version, ranked.timeSeconds = key, version, timeSeconds
+		}
+		if exact {
+			self.counts.candidates += 1
+		}
+		if !input.source.confirmer.filters.timeHolds(ranked.timeSeconds) {
+			if exact {
+				self.counts.filtered += 1
+			}
+			continue
+		}
+		self.candidates = append(self.candidates, ranked)
+	}
+	return nil
+}
+
+// The candidates newest first.
+func (self *searchRankGathering) ordered() []*searchRankCandidate {
+	candidates := self.candidates
 	slices.SortStableFunc(candidates, func(a *searchRankCandidate, b *searchRankCandidate) int {
 		return cmp.Or(
 			cmp.Compare(b.timeSeconds, a.timeSeconds),
@@ -356,11 +366,22 @@ func (self *searchRanker) collect(inputs []*searchRankInput, exact bool) ([]*sea
 			cmp.Compare(b.version, a.version),
 		)
 	})
-	return candidates, nil
+	return candidates
 }
 
 // Starts the next phase over its partitions' candidates. The phase before must be done.
 func (self *searchRanker) beginPhase(inputs []*searchRankInput) error {
+	gathering := &searchRankGathering{}
+	for _, input := range inputs {
+		if err := gathering.gather(input, true); err != nil {
+			return err
+		}
+	}
+	return self.beginGathered(gathering)
+}
+
+// beginPhase over candidates gathered one partition after another.
+func (self *searchRanker) beginGathered(gathering *searchRankGathering) error {
 	if self.phase != 0 && !self.phaseDone() {
 		return fmt.Errorf("%w: a phase begun before the last was given", ErrSearchCacheArgs)
 	}
@@ -370,12 +391,8 @@ func (self *searchRanker) beginPhase(inputs []*searchRankInput) error {
 	self.nearPending, self.nearNext, self.nearSettled, self.nearHits = nil, 0, false, nil
 	self.nearCorrection, self.nearTrigramCount = "", 0
 	self.sortedTiers, self.sortedNear = false, false
-	self.counts = searchRankCounts{}
-	pending, err := self.collect(inputs, true)
-	if err != nil {
-		return err
-	}
-	self.pending = pending
+	self.counts = gathering.counts
+	self.pending = gathering.ordered()
 	return nil
 }
 
@@ -391,11 +408,13 @@ func (self *searchRanker) settleNear(inputs []*searchRankInput, correction strin
 	if len(inputs) == 0 {
 		return nil
 	}
-	near, err := self.collect(inputs, false)
-	if err != nil {
-		return err
+	gathering := &searchRankGathering{}
+	for _, input := range inputs {
+		if err := gathering.gather(input, false); err != nil {
+			return err
+		}
 	}
-	self.nearPending = near
+	self.nearPending = gathering.ordered()
 	return nil
 }
 

@@ -411,25 +411,41 @@ func (self *searchOpenedRef) phaseOne(ctx context.Context, query *SearchQuery, s
 // Phase 2's inputs where all is usable: each held all shard the plan names, youngest first.
 func (self *searchOpenedRef) phaseTwo(ctx context.Context, query *SearchQuery, step *int) ([]*searchRankInput, error) {
 	inputs := []*searchRankInput{}
-	for _, planStep := range self.plan.steps {
-		if planStep.partition != searchPartitionAll || !planStep.held {
-			continue
-		}
-		source, err := self.allSource(ctx, planStep.shardNumber)
+	for _, shardNumber := range self.phaseTwoShards() {
+		input, err := self.phaseTwoInput(ctx, query, shardNumber, step)
 		if err != nil {
 			return nil, err
 		}
-		if source == nil {
-			continue
+		if input != nil {
+			inputs = append(inputs, input)
 		}
-		input, err := self.match(query, source, *step)
-		if err != nil {
-			return nil, err
-		}
-		*step += 1
-		inputs = append(inputs, input)
 	}
 	return inputs, nil
+}
+
+// The all shards phase 2 reads, in its order.
+func (self *searchOpenedRef) phaseTwoShards() []uint32 {
+	shardNumbers := []uint32{}
+	for _, planStep := range self.plan.steps {
+		if planStep.partition == searchPartitionAll && planStep.held {
+			shardNumbers = append(shardNumbers, planStep.shardNumber)
+		}
+	}
+	return shardNumbers
+}
+
+// One of them as phase 2's input at step, which it counts; nil where the snapshot has no such shard.
+func (self *searchOpenedRef) phaseTwoInput(ctx context.Context, query *SearchQuery, shardNumber uint32, step *int) (*searchRankInput, error) {
+	source, err := self.allSource(ctx, shardNumber)
+	if err != nil || source == nil {
+		return nil, err
+	}
+	input, err := self.match(query, source, *step)
+	if err != nil {
+		return nil, err
+	}
+	*step += 1
+	return input, nil
 }
 
 // Ends the search's hold: its reads closed, its snapshot released.
