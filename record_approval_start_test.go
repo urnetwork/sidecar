@@ -105,8 +105,7 @@ func newTestStartWorld(t *testing.T, started func(request *StoredApprovalRequest
 	t.Helper()
 	world := newTestUnlockWorld(t)
 	states := world.approver.unlockStates
-	world.approver = world.approver.WithDetailOpener(newTestActionDetailOpener(testActionDetailGeneration)).
-		WithDetailOpener5(testComputeDetailOpener{}).
+	world.approver = world.approver.WithDetailOpener(newTestActionDetailOpener(testActionDetailGeneration)).WithDetailOpener5(testComputeDetailOpener{}).
 		WithDisclosureLines(testDeviceActionDisclosures{"inference:other": "Other runs the model outside any enclave"})
 	world.approver.startedHere, world.approver.unlockStates = started, states
 	world.remote = world.approver.ForHost(ApprovalHostAppRemote)
@@ -256,9 +255,10 @@ func TestNoStartOpensEverything(t *testing.T) {
 // start joins no request without it, and a decision by the unlock is kept for the marked request alone.
 func TestTheLedgerKeepsWhoStartedWhatLasts(t *testing.T) {
 	world := newTestApprovalWorld(t)
-	exposure := proto.Clone(testBuildableActions()["bridge_expose"]).(*protocol.CanonicalAction)
-	exposure.TargetSidecarId, exposure.ExpiresMillis = world.spend.laptop.Bytes(), world.clock.Now().Add(24*time.Hour).UnixMilli()
-	stored := buildTestAction(t, exposure)
+	port := proto.Clone(testStarts(t, world.spend.laptop)[4].action.Action).(*protocol.CanonicalAction)
+	// an end that lies ahead in this world
+	port.ExpiresMillis = world.clock.Now().Add(24 * time.Hour).UnixMilli()
+	stored := buildTestAction(t, port)
 	own := func() *SidecarAction {
 		action := world.action(stored)
 		action.RunId, action.AgentId = nil, nil

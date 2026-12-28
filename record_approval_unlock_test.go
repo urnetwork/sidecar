@@ -116,7 +116,7 @@ func testMailListenAction(t *testing.T, subject Id, edit func(action *protocol.C
 // the unlock, and one that leaves it out sends the person to another device.
 func TestUnlockCountsHereWhereThePolicyTakesIt(t *testing.T) {
 	world := newTestUnlockWorld(t)
-	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{inbox: &ApprovalInbox{}, args: &ApprovalArgs{States: func() (ApprovalStates, error) { return world.states, nil }}}))
+	t.Cleanup(world.sidecar.InstallGate(testStatesGate(world.states)))
 	own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "").ApprovalId()
 	if item := world.listed(world.approver, own); item.Channel != ApprovalChannelUnlock || item.Uncounted || !slices.Contains(item.Decisions, SidecarDecisionApprove) {
 		t.Errorf("under a policy that names no list: %+v", item)
@@ -307,8 +307,10 @@ var testUnlockKinds = map[SidecarActionKind]bool{
 	// one plan alone: TestUnlockTakesOneFinishAndNoStandingOne
 	SidecarActionThreadsFinish: false,
 	// by why it is asked: TestUnlockTakesARepositoryOfTheListForOneSession
-	SidecarActionGitRepositoryUse:  false,
-	SidecarActionGitPush:           true,
+	SidecarActionGitRepositoryUse: false,
+	SidecarActionGitPush:          true,
+	// the assistant reads from then on (owner decision 1597)
+	SidecarActionAssistantUse:      false,
 	SidecarActionGivenFolderChange: true,
 }
 
