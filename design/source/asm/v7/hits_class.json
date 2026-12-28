@@ -2418,19 +2418,6 @@
   "source": "carried"
  },
  {
-  "family": "window_14d_weekly",
-  "file": "15-MAIL.md",
-  "line": 130,
-  "col": 920,
-  "match": "once a week",
-  "snippet": " of the receiver's `MailReceiverSettings` gives, 7 days by default, held to the rule's `maxExpiry`, so a receiver under the implicit document's requests rule is approved once a week, not every hour (§9.9's `Expires`, §8.6; owner decision 687). That changes with owner decision 1152 (not built, 2026-12-23): one approval is to last until mail is turned",
-  "reading": "UNCLASSIFIED",
-  "live": false,
-  "gap": false,
-  "stated": false,
-  "source": "unread"
- },
- {
   "family": "offsite",
   "file": "15-MAIL.md",
   "line": 439,
