@@ -85,11 +85,13 @@ func TestAuthFeatureFieldsReserved(t *testing.T) {
 		{feature: AuthFeatureComputePolicy, value: 2, name: "compute_policy"},
 		{feature: AuthFeatureListeners, value: 4, name: "listeners"},
 		{feature: AuthFeatureEnclaves, value: 8, name: "enclaves"},
-		{feature: AuthFeatureMailRules, value: 32, name: "mail_rules"},
+		{feature: AuthFeatureImplicitTagOwners, value: 16, name: "implicit_tag_owners"},
+		{feature: AuthFeatureAddressMoves, value: 32, name: "address_moves"},
 		{feature: AuthFeatureTeamRoles, value: 64, name: "team_roles"},
 		{feature: AuthFeatureAgentRequests, value: 128, name: "agent_requests"},
 		{feature: AuthFeatureEnclaveMail, value: 256, name: "enclave_mail"},
 		{feature: AuthFeaturePublishUntilEnded, value: 512, name: "publish_until_ended"},
+		{feature: AuthFeatureMailRules, value: 1024, name: "mail_rules"},
 	} {
 		parsed, err := ParseAuthFeature(c.name)
 		if uint32(c.feature) != c.value || c.feature.String() != c.name || err != nil || parsed != c.feature {
