@@ -58,12 +58,11 @@ func cloudStackLeft(record *CloudStackRecord) *CloudStackLeft {
 	return nil
 }
 
-// The refusal of record's enclave as the person reads it, once CloudNameLeft says what is left, checks naming what
-// refused it (cloudEvidenceChecks), "" where no one knows any more. The account is CloudStackLeft's alone: a refusal's
-// words never name one (I-13).
-func cloudEnclaveRefused(record *CloudStackRecord, checks string) error {
+// The refusal of record's enclave as the person reads it, once CloudNameLeft says what is left and CloudNameRefusedBy what
+// refused it. The account is CloudStackLeft's alone: a refusal's words never name one (I-13).
+func cloudEnclaveRefused(record *CloudStackRecord) error {
 	left := cloudStackLeft(record)
-	refused := "the VM's evidence was refused" + checks
+	refused := "the VM's evidence was refused" + record.Resources.Names[CloudNameRefusedBy]
 	switch {
 	case record.updating():
 		// the enclave runs on where it was, and its stack is not to be deleted for the VM of its newer image
@@ -92,12 +91,17 @@ func cloudPersonName(cloud string) string {
 	return cloud
 }
 
-// Keeps in record what the refusal of its enclave left.
-func (self *CloudStackRecord) keepLeft(left string) {
+// Keeps in record what the refusal of its enclave left, and the checks that refused it (cloudEvidenceChecks).
+func (self *CloudStackRecord) keepLeft(left string, checks string) {
 	if self.Resources.Names == nil {
 		self.Resources.Names = map[string]string{}
 	}
 	self.Resources.Names[CloudNameLeft] = left
+	if checks == "" {
+		delete(self.Resources.Names, CloudNameRefusedBy)
+		return
+	}
+	self.Resources.Names[CloudNameRefusedBy] = checks
 }
 
 // Takes the mark of the disk this start made out of record: from its passed evidence on the disk may hold the person's
@@ -105,6 +109,7 @@ func (self *CloudStackRecord) keepLeft(left string) {
 func (self *CloudStackRecord) dropMadeDisk() {
 	delete(self.Resources.Names, CloudNameMadeDisk)
 	delete(self.Resources.Names, CloudNameLeft)
+	delete(self.Resources.Names, CloudNameRefusedBy)
 }
 
 // See CloudEnclaveVm: the VM, and its data disk where the file's comment lets it go. An error means the VM stands.
