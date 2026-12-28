@@ -21,7 +21,8 @@ import (
 )
 
 const (
-	testAssistantHost     = "assistant-test.net.example"
+	testAssistantLabel    = "assistant-abcdefghijklmnop"
+	testAssistantHost     = testAssistantLabel + ".net.example"
 	testAssistantRedirect = "https://assistant.example/callback"
 	testAssistantVerifier = "a-verifier-of-the-assistant-that-is-long-enough-0123456789"
 )
@@ -79,7 +80,7 @@ func newTestAssistantComputer(t *testing.T) *testAssistantComputer {
 			return self.refusal
 		},
 		Host: func(ctx context.Context) (string, []string, error) {
-			return "assistant-test", []string{testAssistantHost}, nil
+			return testAssistantLabel, []string{testAssistantHost}, nil
 		},
 		Publish: func(ctx context.Context, host string, handler http.Handler, held func(now time.Time) bool) (io.Closer, error) {
 			self.stateLock.Lock()
