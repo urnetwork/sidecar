@@ -25,6 +25,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A mail repo's files in memory, as both ends of the merge read them.
@@ -36,6 +37,8 @@ type fs133MailRepo struct {
 	flags    [][]byte
 	// the paths that stood and were removed
 	removed map[string]bool
+	// the devices whose waiting sends the repo's network takes: those that its log knows
+	senderIds []sidecar.Id
 }
 
 func newFs133MailRepo() *fs133MailRepo {
@@ -170,9 +173,9 @@ func (self *fs133MailRepo) UnfiledCount(ctx context.Context, isErased func(messa
 	return 0, nil
 }
 
-// No message waits to be sent here, so no signer is anybody's.
+// Whether signerId is one of the devices that the repo's network knows.
 func (self *fs133MailRepo) SendsFor(signerId sidecar.Id) bool {
-	return false
+	return slices.Contains(self.senderIds, signerId)
 }
 
 // Removes path, which then stood once.
@@ -269,10 +272,11 @@ func TestFs133MailMergeUnitesEachMessageOnce(t *testing.T) {
 	}
 }
 
-// The mail that waits to be sent moves with its mailbox: each entry of the source's outbox stands in the destination with
-// its send's outcomes, and the forwarding beside them, the destination's own kept; the approved recipients stay with the
-// source, since they let a mail go unasked and the destination's settings count (owner decision 1347); and one a host of
-// the member's sent there is not brought back by a rerun, which would send it twice.
+// The mail that waits to be sent moves with its mailbox: each entry of the source's outbox that a device known to the
+// destination signed stands there with its send's outcomes, and the forwarding and the spam model beside them, the
+// destination's own kept (owner decision 1593 brings a mailbox over whole); the approved recipients stay with the source,
+// since they let a mail go unasked and the destination's settings count (owner decision 1347); and one a host of the
+// member's sent there is not brought back by a rerun, which would send it twice.
 func TestFs133MailMergeCarriesTheMailThatWaits(t *testing.T) {
 	ctx := context.Background()
 	key := bytes.Repeat([]byte{7}, 32)
@@ -285,23 +289,32 @@ func TestFs133MailMergeCarriesTheMailThatWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	approvalPath := sidecar.MailRecipientApprovalPath("ada", "someone@outside.example")
+	senderId := sidecar.NewId()
+	signed, err := proto.Marshal(&bridge.Signed{SignerId: senderId.Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// an entry as MAIL-FORMAT.md has it: the length of its Signed, the Signed and the message
+	entry := append(binary.BigEndian.AppendUint32(nil, uint32(len(signed))), signed...)
+	entry = append(entry, "the message that waits"...)
 	source := newFs133MailRepo()
-	source.put(outboxPath, []byte("a signed entry and its message"))
+	source.put(outboxPath, entry)
 	source.put(outcomePath, []byte("its outcomes so far"))
 	source.put(approvalPath, []byte("the source's approval"))
 	source.put(sidecar.MailForwardPath, []byte("the source's forwarding"))
 	source.put(sidecar.MailSpamModelPath, []byte("the source's model"))
 	destination := newFs133MailRepo()
+	destination.senderIds = []sidecar.Id{senderId}
 	destination.put(sidecar.MailForwardPath, []byte("the destination's forwarding"))
 
 	merge := &sidecar.MailMergeArgs{Source: source, Destination: destination}
 	result, err := sidecar.MailMerge(ctx, merge)
-	if err != nil || result.Written != 2 || result.Kept != 1 {
+	if err != nil || result.Written != 3 || result.Kept != 1 {
 		t.Fatalf("the merge: %+v, %v", result, err)
 	}
 	for path, want := range map[string]string{
-		outboxPath: "a signed entry and its message", outcomePath: "its outcomes so far", approvalPath: "",
-		sidecar.MailForwardPath: "the destination's forwarding", sidecar.MailSpamModelPath: "",
+		outboxPath: string(entry), outcomePath: "its outcomes so far", approvalPath: "",
+		sidecar.MailForwardPath: "the destination's forwarding", sidecar.MailSpamModelPath: "the source's model",
 	} {
 		if got := string(destination.files[path]); got != want {
 			t.Errorf("%s: %q, want %q", path, got, want)
