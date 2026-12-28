@@ -279,7 +279,7 @@ func (self *pgSearchSignerStore) nonce(ctx context.Context, nonce []byte) (*sear
 	var row *searchSignerNonce
 	err := self.db.Db(ctx, func(conn operator.DbConn) error {
 		rows, err := conn.Query(ctx, `
-			SELECT nonce, value, engine, payee_named, minute_time, valid_after, valid_before, outcome, COALESCE(final_block, 0), answer
+			SELECT nonce, value, engine, address_named, minute_time, valid_after, valid_before, outcome, COALESCE(final_block, 0), answer
 			FROM search_signer_nonce
 			WHERE nonce = $1
 		`, nonce)
@@ -300,7 +300,7 @@ func (self *pgSearchSignerStore) nonce(ctx context.Context, nonce []byte) (*sear
 	return row, nil
 }
 
-// One nonce row from rows in the order nonce, value, engine, payee_named, minute_time, valid_after, valid_before,
+// One nonce row from rows in the order nonce, value, engine, address_named, minute_time, valid_after, valid_before,
 // outcome, final_block, answer.
 func scanSearchSignerNonce(rows operator.DbRows) (*searchSignerNonce, error) {
 	var nonce []byte
@@ -405,7 +405,7 @@ func (self *pgSearchSignerStore) issue(ctx context.Context, issue *searchSignerI
 			return nil
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO search_signer_nonce (nonce, value, engine, payee_named, minute_time, valid_after, valid_before)
+			INSERT INTO search_signer_nonce (nonce, value, engine, address_named, minute_time, valid_after, valid_before)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)
 		`, issue.nonce, value, issue.engine, issue.payeeNamed, issue.minute.UTC(), issue.validAfter.UTC(), issue.validBefore.UTC()); err != nil {
 			return err
@@ -707,7 +707,7 @@ func (self *pgSearchSignerStore) unanswered(ctx context.Context, limit int) ([]*
 	err := self.db.Db(ctx, func(conn operator.DbConn) error {
 		rowsOut = rowsOut[:0]
 		rows, err := conn.Query(ctx, `
-			SELECT nonce, value, engine, payee_named, minute_time, valid_after, valid_before, outcome, COALESCE(final_block, 0), answer
+			SELECT nonce, value, engine, address_named, minute_time, valid_after, valid_before, outcome, COALESCE(final_block, 0), answer
 			FROM search_signer_nonce
 			WHERE outcome <> 0 AND answer = 0
 			ORDER BY final_block, nonce
@@ -738,7 +738,7 @@ func (self *pgSearchSignerStore) answer(ctx context.Context, nonce []byte, choos
 	err := self.db.Tx(ctx, func(tx operator.DbTx) error {
 		answered = &searchSignerAnswered{}
 		rows, err := tx.Query(ctx, `
-			SELECT nonce, value, engine, payee_named, minute_time, valid_after, valid_before, outcome, COALESCE(final_block, 0), answer
+			SELECT nonce, value, engine, address_named, minute_time, valid_after, valid_before, outcome, COALESCE(final_block, 0), answer
 			FROM search_signer_nonce
 			WHERE nonce = $1
 			FOR UPDATE
