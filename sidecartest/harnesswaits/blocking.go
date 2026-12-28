@@ -180,6 +180,8 @@ var Exceptions = map[string]string{
 	"harness.go:Close:self.followers.Wait()":                     "Join the canceled followers of lost sessions before the shared resources close.",
 	"harness_host.go:reopenHosted:<-self.hostSet":                "A start on a phone reopens the runs once the app has said where their folders are. No agent stands yet.",
 	"harness_host.go:reopenHosted:<-ctx.Done()":                  "The Harness closed before the app set its host.",
+	"harness_session_moved.go:namedOpenAgent:<-self.hostSet":     "A start by name on a phone waits for what the start's reopening waits for. No agent of the name stands yet.",
+	"harness_session_moved.go:namedOpenAgent:<-ctx.Done()":       "The start's caller left before the app set its host.",
 	"harness_session_rest.go:rest:<-self.taking":                 "The call gives back the turn that it holds, so this receive never blocks.",
 	"harness_settings_confirm.go:awaitSettings:<-waitCtx.Done()": "End the poll of the models' key when the agent's own wait for it, which has its row, ends.",
 	"harness_settings_confirm.go:awaitSettings:<-ClockAfterAt(self.harness.clock, self.harness.clock.Now().Add(max(self.harness.settings.SettingsPollInterval, time.Second)))": "The time between two looks at the models' key, under the agent's own wait for it.",

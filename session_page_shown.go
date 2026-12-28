@@ -48,6 +48,8 @@ func (self *Sidecar) shownSessionPart(ctx context.Context, reader *SessionReader
 	return sessionPartShown(ctx, self.historyList(), args, reader.Part)
 }
 
+// What read answers of a part, with list's values masked in it: nothing more than asked is shown, and a value that lies
+// across the range's ends is found by reading a little around it.
 func sessionPartShown(ctx context.Context, list *RedactionList, args *SessionPartArgs,
 	read func(ctx context.Context, args *SessionPartArgs) (*SessionPartRange, error)) (*SessionPartRange, error) {
 	part, err := read(ctx, args)

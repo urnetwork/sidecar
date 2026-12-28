@@ -1374,6 +1374,8 @@ func (self *Sidecar) storageJoinListedApart(ctx context.Context, networkId Id, l
 	return listing, cache.close, nil
 }
 
+// The stores that evs/store's listeners list names now, with cache's identities: asked of the network where no list is
+// installed. Nil for no list.
 func (self *Sidecar) storageJoinListedWith(ctx context.Context, networkId Id, localId Id, cache *storageJoinListCache) (*storageJoinListing, error) {
 	join := self.storageJoin()
 	join.stateLock.Lock()

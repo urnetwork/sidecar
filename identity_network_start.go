@@ -40,6 +40,7 @@ var (
 // NetworkStart changed. The event names nothing: the host reads it.
 const SidecarEventNetworkStart SidecarEventKind = "network_start"
 
+// Sets what the core asks before it goes by a network that this device has yet to start.
 func init() {
 	sidecarNetworkAbsent = func(sidecar *Sidecar) bool { return sidecar.NetworkStart() == SidecarNetworkStartAbsent }
 }
