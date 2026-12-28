@@ -32,6 +32,10 @@ import (
 // server/oauth's ErrInvalidScope).
 const sidecarExchangeCodeInvalidScope = "invalid_scope"
 
+// The exchange's 400 code for a client that the newest state api's gate holds doesn't admit, no longer or not yet (§7.8;
+// server/oauth's ErrInvalidGrant).
+const sidecarExchangeCodeInvalidGrant = "invalid_grant"
+
 var (
 	// ServiceToken's refusal while Locked: no key is open, so no client's token can be presented. An unlock lifts it,
 	// so a caller asks again within its bound. It is ErrSidecarStoreLocked too.
