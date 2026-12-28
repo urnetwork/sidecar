@@ -4,7 +4,8 @@
 // template's approval waits for the answer and then files the approved schedule, as the person's second press would. It
 // decides nothing: only the exact action the person approved is spent, once, and anything that changed since leaves the
 // approval unused for the person to look at again. So does a schedule they turned off or narrowed: no approval of an
-// update turns it on by itself, and their own press does.
+// update turns it on by itself, and their own press does. One that paused only because no approval covered its program
+// goes on with that approval.
 package sidecar
 
 import (
