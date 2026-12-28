@@ -18,6 +18,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -220,7 +221,7 @@ func TestDirectoryEvsCardsRefsNamesEachRef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !listing.All || listing.Sequence == 0 || listing.Format != 1 {
+	if !listing.All || listing.Sequence == 0 || listing.Format != sidecar.EvsRepoFormat2 {
 		t.Fatalf("every ref: all %v, sequence %d, format %d", listing.All, listing.Sequence, listing.Format)
 	}
 	streams := map[sidecar.Id]uint64{}
@@ -536,6 +537,20 @@ func (self *directoryEvsHookTransport) erasureHeadReads(repoId sidecar.Id) int {
 		headAlone := len(read.GetPaths()) == 0 && len(read.GetRanges()) == 0 && len(read.GetSlotIds()) == 0 &&
 			len(read.GetMaps()) == 0 && len(read.GetLogPages()) == 0 && len(read.GetPushes()) == 0 && len(read.GetRefs()) == 0
 		if bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) && headAlone {
+			count += 1
+		}
+	}
+	return count
+}
+
+// The reads the device sent that name a path at the head, as a listing does for its directory; a version's content is
+// asked for by its path and version.
+func (self *directoryEvsHookTransport) headPathReads() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	count := 0
+	for _, read := range self.reads {
+		if slices.ContainsFunc(read.GetPaths(), func(path *protocol.EvsReadPath) bool { return path.GetVersion() == 0 }) {
 			count += 1
 		}
 	}
@@ -866,18 +881,33 @@ func TestDirectoryEvsCardsReadCardsNamesWhatNoRowNames(t *testing.T) {
 		!fromCopy.Files[2].Removed || fromCopy.Files[2].Path != notices[0] {
 		t.Fatalf("from the copy's paths: %+v", fromCopy.Files)
 	}
-	// the head and window, the push records, and the slots: no listing
-	if after, _, _ := directory.requestCounts(); after-before != 3 {
+	// the head and window, the push records, the slots, and each of the two rewritten notices' content, replaced in
+	// place at its path and so asked for by its path and version (§11.7's reads row)
+	if after, _, _ := directory.requestCounts(); after-before != 5 {
 		t.Errorf("a read from the copy's paths made %d reads", after-before)
 	}
+	// the same read by a client of the reader's that read nothing yet lists no directory
+	hook := &directoryEvsHookTransport{world: directory.world}
+	hooked := directory.world.newClient(directory.readerId, sidecartest.NewFakeStore().Root(), func(args *sidecar.EvsClientArgs) { args.Transport = hook })
+	seededAgain := directory.binding(t, hooked, nil)
+	seededAgain.KnowCopyPaths(directory.directoryId, notices)
+	if again, err := seededAgain.ReadCards(ctx, directory.directoryId, 2); err != nil || len(again.Files) != 3 {
+		t.Fatalf("from the copy's paths again: %+v, %v", again, err)
+	}
+	if listings := hook.headPathReads(); listings != 0 {
+		t.Errorf("a read from the copy's paths read %d paths at the head", listings)
+	}
 
-	listed := directory.binding(t, directory.reader, nil)
+	listed := directory.binding(t, hooked, nil)
 	if listed.CopyPathsKnown(directory.directoryId) {
 		t.Fatal("a new binding holds the copy's paths")
 	}
 	fromListing, err := listed.ReadCards(ctx, directory.directoryId, 2)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if hook.headPathReads() == 0 {
+		t.Error("a read that knows no path listed no directory")
 	}
 	// the second notice stands at the head, so its directory's listing names it; the first is gone
 	if len(fromListing.Files) != 1 || fromListing.Files[0].Path != notices[1] || string(fromListing.Files[0].Content) != "second, rewritten" {
