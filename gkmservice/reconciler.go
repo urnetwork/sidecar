@@ -1140,7 +1140,7 @@ func (self *GkmReconciler) sweepDueDelegationKeys(now time.Time) {
 // One network's sweep: one LIST of gkm/dkey/<network_id>/, paged, and each object that no forwarding row in state's
 // rows and no tracked end names handed to the deleter at once. An object written at or after the time of state's
 // newest entry, less DelegationKeySweepClockSkew, stays, and so does every object when that time is unknown, since
-// its row may be one the state has not reached; so does a key in no form this family writes, and one a sweep already
+// its row may be one the state has not reached; so does one that came in raw, whose date isn't its own; so does a key in no form this family writes, and one a sweep already
 // handed over and the deleter has not finished. A full queue leaves the rest for the network's next sweep.
 func (self *GkmReconciler) sweepNetworkDelegationKeys(networkId sidecar.Id, state *GkmNetworkState) {
 	if state == nil || state.View == nil || state.PositionTime == nil {
@@ -1163,6 +1163,10 @@ func (self *GkmReconciler) sweepNetworkDelegationKeys(networkId sidecar.Id, stat
 		}
 		return
 	}
+	rawUntil, err := sidecar.BlobsRawUntil(self.ctx, self.blobs)
+	if err != nil {
+		return
+	}
 	// every forwarding row names its object, live, ended or superseded: an ended one goes on its end's schedule
 	namedIds := map[string]bool{}
 	for _, row := range state.View.Delegations() {
@@ -1172,7 +1176,7 @@ func (self *GkmReconciler) sweepNetworkDelegationKeys(networkId sidecar.Id, stat
 	}
 	for _, info := range infos {
 		delegationIdBytes, ok := parseGkmDelegationKeyListKey(prefix, info.Key)
-		if !ok || namedIds[string(delegationIdBytes)] || !info.LastModified.Before(writtenBefore) {
+		if !ok || namedIds[string(delegationIdBytes)] || !info.LastModified.Before(writtenBefore) || !info.LastModified.After(rawUntil) {
 			continue
 		}
 		delegationId := string(delegationIdBytes)

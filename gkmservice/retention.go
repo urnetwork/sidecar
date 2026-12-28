@@ -14,6 +14,9 @@
 // deletion in it (§21.9, owner decision 133), and so does anything whose network or repo the sweep cannot tell:
 // every doubt keeps data. A user's shred is not a sweep and no hold pauses it (shred.go).
 //
+// An object that came in raw, with an export brought back or a full copy (sidecar.BlobsRawUntil), is judged by no date and
+// by no gen/ object that isn't there: its date is the copying's, in key order, and gen/<g> may have been left out.
+//
 // A group's gen/ objects, its owner marker, its closing marker and its closings' verdicts are in no row: they live until
 // the repo's shred (shred.go).
 //
@@ -353,6 +356,10 @@ func (self *GkmReconciler) generationFacts(ctx context.Context, cluster sidecar.
 
 // gkm-7's deliveries and §10.6's staged GC for one group.
 func (self *GkmReconciler) collectWraps(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, listing *gkmGroupListing, now time.Time) error {
+	rawUntil, err := sidecar.BlobsRawUntil(ctx, self.blobs)
+	if err != nil {
+		return err
+	}
 	generationC8s := map[uint64]string{}
 	for generation := range listing.generations {
 		facts, err := self.generationFacts(ctx, cluster, groupId, generation)
@@ -385,13 +392,16 @@ func (self *GkmReconciler) collectWraps(ctx context.Context, cluster sidecar.Blo
 		case listing.generations[wrap.generation+1]:
 			// the next generation's deliveries all exist once it is claimed (gkm-7)
 			remove = true
+		case !claimed && listing.generations[wrap.generation]:
+			// gen/<g> stands and didn't read, so whose claim it is can't be told
 		case !claimed || c8 != wrap.c8:
-			// a lost claim's staged delivery
-			remove = self.settings.StagedGcAge <= now.Sub(wrap.info.LastModified)
+			// a lost claim's staged delivery, unless it came in raw and gen/<g> was left out
+			remove = wrap.info.LastModified.After(rawUntil) && self.settings.StagedGcAge <= now.Sub(wrap.info.LastModified)
 			rank = sidecar.WriteP2RankGc
 		default:
+			// of two that came in raw nothing tells the newer
 			newest := newestWritten[recipientKey{generation: wrap.generation, recipient: wrap.recipient}]
-			remove = wrap.info.LastModified.Before(newest) && self.settings.OlderKeyDeliveryAge <= now.Sub(newest)
+			remove = wrap.info.LastModified.Before(newest) && newest.After(rawUntil) && self.settings.OlderKeyDeliveryAge <= now.Sub(newest)
 		}
 		if remove {
 			if err := self.deleteKey(ctx, cluster, wrap.info.Key, rank); err != nil {
@@ -410,6 +420,10 @@ func (self *GkmReconciler) sweepRecoveryWraps(ctx context.Context, cluster sidec
 	if err != nil {
 		return err
 	}
+	rawUntil, err := sidecar.BlobsRawUntil(ctx, self.blobs)
+	if err != nil {
+		return err
+	}
 	type groupHeld struct {
 		known  bool
 		held   bool
@@ -418,7 +432,7 @@ func (self *GkmReconciler) sweepRecoveryWraps(ctx context.Context, cluster sidec
 	groupHelds := map[sidecar.Id]*groupHeld{}
 	for _, info := range infos {
 		groupId, generation, c8, _, ok := parseGkmRecoveryWrapKey(prefix, info.Key)
-		if !ok || now.Sub(info.LastModified) < self.settings.StagedGcAge {
+		if !ok || now.Sub(info.LastModified) < self.settings.StagedGcAge || !info.LastModified.After(rawUntil) {
 			continue
 		}
 		facts, err := self.generationFacts(ctx, cluster, groupId, generation)
