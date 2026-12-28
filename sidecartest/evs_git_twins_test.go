@@ -24,8 +24,10 @@
 package sidecartest_test
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -195,6 +197,28 @@ func evsGitTwinAwait(t *testing.T, arrived <-chan struct{}, why string) {
 	}
 }
 
+// Returns once a receive waits for a ref's apply lock, which settle holds. A push that is answered before fails the test:
+// its receive went past the lock, or git refused it by itself. Real time bounds the wait only to fail it.
+func evsGitTwinAwaitReceiveAtApplyLock(t *testing.T, answered <-chan string) {
+	t.Helper()
+	timeout := time.After(sidecartest.Scaled(30 * time.Second))
+	stacks := make([]byte, 4*1024*1024)
+	for {
+		for _, stack := range bytes.Split(stacks[:runtime.Stack(stacks, true)], []byte("\n\n")) {
+			if bytes.Contains(stack, []byte(".(*EvsGitReceiver).receive(")) && bytes.Contains(stack, []byte(".(*EvsRefLocks).LockApply(")) {
+				return
+			}
+		}
+		select {
+		case out := <-answered:
+			t.Fatalf("the push was answered while settle held the apply lock: %s", out)
+		case <-timeout:
+			t.Fatal("the push's receive never came to the apply lock")
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
 // A barrier the tests arm: the named site's next arrival signals arrived and waits for release.
 type evsGitTwinBarrier struct {
 	stateLock sync.Mutex
@@ -305,10 +329,6 @@ func TestEvsGitTwinNoApplyLock(t *testing.T) {
 	if out, ok := b.Push(dirB, "origin", "HEAD:refs/heads/main"); !ok {
 		t.Fatalf("b's push: %s", out)
 	}
-	refId, err := a.RefId("main")
-	if err != nil {
-		t.Fatal(err)
-	}
 	arrived, release := barrier.arm("evs.local.apply.state")
 	defer release()
 	replayed := make(chan error, 1)
@@ -327,13 +347,8 @@ func TestEvsGitTwinNoApplyLock(t *testing.T) {
 		answered <- out
 	}()
 	// git judges the push by itself where the mount shows it main already, so settle goes on only once the receive has
-	// come: it takes the ref's publish lock, then waits for the apply lock
-	for deadline := time.Now().Add(sidecartest.Scaled(30 * time.Second)); !a.Mount.Locks().PublishHeld(refId); {
-		if deadline.Before(time.Now()) {
-			t.Fatal("the push never reached its receive")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	// come and waits for the apply lock, which it first takes to read the ref's record
+	evsGitTwinAwaitReceiveAtApplyLock(t, answered)
 	release()
 	if err := <-replayed; err != nil {
 		t.Fatal(err)
