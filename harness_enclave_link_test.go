@@ -425,10 +425,10 @@ func TestLinkPermitsOpenTheirOwnKindAlone(t *testing.T) {
 	}
 }
 
-// An enclave that the person has a session in takes the steps of this computer's own agents, as in an app and as their
-// other device does (harness_device_link_hosts_test.go), and of no connected harness's. Managing it gives no place, and the
-// place ends with the session.
-func TestDaemonEnclaveSessionIsAPlaceForSteps(t *testing.T) {
+// An enclave that the person has a session in shows its free capacity to this computer's own agents, as in an app and as
+// their other device does (harness_device_link_hosts_test.go), and to no connected harness's. Managing it shows none, and
+// it ends with the session. That a step of a plan goes there isn't said here: stepTargets leaves cloud computers out.
+func TestDaemonEnclaveSessionShowsItsCapacityToOwnAgents(t *testing.T) {
 	world := newTestEnclaveLinkWorld(t)
 	local := testHarnessHostSample(world.core.clock, world.devices.local.device)
 	harness := testHarnessHostPool(t, world.core.clock, &local)
@@ -437,31 +437,31 @@ func TestDaemonEnclaveSessionIsAPlaceForSteps(t *testing.T) {
 	testAddComputeEntries(world.core, testAreasEntry(harnessComponentName, component))
 	remote, err := sidecarComputeComponent[remoteHarnessComponent](world.core, remoteHarnessComponentName)
 	if err != nil || remote.current().scheduler == nil {
-		t.Fatalf("no host could be a place here: %v", err)
+		t.Fatalf("no host could show its capacity here: %v", err)
 	}
 	client := dialTestDaemon(t, world.started, DaemonModeControl)
-	place := func() (HarnessHostSource, bool) {
+	capacity := func() (HarnessHostSource, bool) {
 		source, ok := harness.hosts.sourceSnapshot()[world.host.device]
 		return source, ok
 	}
 	if _, err := world.call(t, client, "enclave:studio", "manage", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := place(); ok {
-		t.Error("the managed enclave is a place for steps")
+	if _, ok := capacity(); ok {
+		t.Error("the managed enclave shows its capacity")
 	}
 	view := world.attach(t, client)
-	source, ok := place()
+	source, ok := capacity()
 	if !ok || !source.Enclave || !source.Allowed(t.Context()) || !source.takesStepsOf(&harnessAgent{}) {
-		t.Fatalf("the enclave as a place: %t, %+v", ok, source)
+		t.Fatalf("the enclave's capacity: %t, %+v", ok, source)
 	}
 	if source.takesStepsOf(&harnessAgent{sessionElsewhere: true}) || source.takesStepsOf(&harnessAgent{driver: &testDaemonLinkDriver{}}) {
-		t.Error("a connected harness's agent gets the place")
+		t.Error("a connected harness's agent sees the capacity")
 	}
 	if _, err := world.call(t, client, "enclave:studio", "unmanage", view, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := place(); ok || source.Allowed(t.Context()) {
-		t.Error("the place outlived the session")
+	if _, ok := capacity(); ok || source.Allowed(t.Context()) {
+		t.Error("the enclave's capacity outlived the session")
 	}
 }
