@@ -96,6 +96,7 @@ func newTestEnclaveVerifyWorldOf(t *testing.T, cpu string, bootstrap []byte) *te
 // newTestEnclaveVerifyWorldOf's world on the TDX world tdx, or on the SEV-SNP world snp where tdx is nil.
 func newTestEnclaveVerifyWorldOn(t *testing.T, tdx *testTdxWorld, snp *testSnpWorld, bootstrap []byte) *testEnclaveVerifyWorld {
 	t.Helper()
+	testStandInsOnly(t)
 	parsed, err := ParseEnclaveBootstrap(bootstrap, DefaultEnclaveFormatSettings())
 	if err != nil {
 		t.Fatal(err)

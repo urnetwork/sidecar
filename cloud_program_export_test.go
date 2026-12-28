@@ -46,6 +46,7 @@ type CloudProgramForTest struct {
 
 func newCloudProgramForTest(t *testing.T, clock Clock, endpointUrls map[string]string, handler http.Handler) *CloudProgramForTest {
 	t.Helper()
+	testStandInsOnly(t)
 	names := []string{}
 	for _, endpoint := range endpointUrls {
 		parsed, err := url.Parse(endpoint)
