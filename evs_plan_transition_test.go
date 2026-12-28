@@ -207,6 +207,37 @@ func TestEvsPlanTransitionsOffAndOn(t *testing.T) {
 	}
 	evsTestRequireCitable(t, "off, one chunk changed", links, versionless, &protocol.EvsEntryVersion{Version: 5, Chain: versionedChunks})
 
+	// then the other two changed: the chunk written while versioning was off stays, but in a slot-keyed repo, where its slot
+	// lies beside the versioned chunks' and may be named with them alone, it is written anew
+	mixedChunks := []*protocol.EvsLocator{
+		evsTestPreviousChain("own chunk", 1, protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT, false)[0], versionedChunks[1], versionedChunks[2],
+	}
+	rest := bytes.Clone(edited)
+	rest[4*1024*1024] ^= 1
+	for _, c := range []struct {
+		slotKeyed bool
+		// whether the last chunk changes too
+		isLast             bool
+		kept, kind5, kind1 int
+	}{
+		{kept: 2, kind5: 2, kind1: 1}, {isLast: true, kept: 1, kind5: 3},
+		{slotKeyed: true, kept: 2, kind5: 2, kind1: 1}, {slotKeyed: true, isLast: true, kind5: 3},
+	} {
+		content := bytes.Clone(rest)
+		if c.isLast {
+			content[8*1024*1024] ^= 1
+		}
+		links, _, err = EvsPlanFormat2Links(&EvsPlanFormat2Args{
+			Versioning: versionless, Size: uint64(len(big)), Content: bytes.NewReader(content), SlotKeyed: c.slotKeyed,
+			Previous: &EvsChainState{RecordCount: 3, Chunked: true, Size: uint64(len(big))}, PreviousVersioning: versionless,
+			PreviousChain: mixedChunks, PreviousContent: bytes.NewReader(edited),
+		})
+		if k, written, _, kind5, kind1 := evsTestLinkKinds(links); err != nil || k != c.kept || written != 3-c.kept || kind5 != c.kind5 || kind1 != c.kind1 {
+			t.Errorf("versioned chunks left, slots %t, last %t: kept %d written %d kind5 %d kind1 %d %v", c.slotKeyed, c.isLast, k, written, kind5, kind1, err)
+		}
+		evsTestRequireCitable(t, "versioned chunks left", links, versionless, &protocol.EvsEntryVersion{Version: 6, Versioning: versionless, Chain: mixedChunks})
+	}
+
 	// on, unchanged: k's uploaded kind-5 segments adopted as kind 1, no re-upload
 	kind5Chunks := evsTestPreviousChain("versionless chunks", 3, protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT, false)
 	on := &EvsPlanFormat2Args{
