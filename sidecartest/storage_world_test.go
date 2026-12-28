@@ -171,31 +171,61 @@ type migrateWorldView struct {
 }
 
 func (self *migrateWorldView) HostedStorageSources() []sidecar.ConfigIndexer {
-	return []sidecar.ConfigIndexer{{SidecarId: self.world.signers["w"].SidecarId, At: 1}}
+	return self.world.hostedStorageSources()
 }
 
 func (self *migrateWorldView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
-	world := self.world
-	if world.notGiven || world.keys == nil || world.keys.sourceGenesis != sourceGenesisSha256 {
+	return self.world.hostedStoreMergeOf(self.FakeGkmAuthView, sourceGenesisSha256)
+}
+
+// migrateWorldView over the newest state of a real log, which holds neither the designation nor the entry itself.
+type migrateWorldLogView struct {
+	*sidecar.ConfigState
+	world *migrateWorld
+}
+
+func (self *migrateWorldLogView) HostedStorageSources() []sidecar.ConfigIndexer {
+	return self.world.hostedStorageSources()
+}
+
+func (self *migrateWorldLogView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	return self.world.hostedStoreMergeOf(self.ConfigState, sourceGenesisSha256)
+}
+
+// What the destination's evs reads for view, the network's newest state.
+func (self *migrateWorld) destinationView(view sidecar.GkmAuthView) sidecar.GkmAuthView {
+	if state, ok := view.(*sidecar.ConfigState); ok {
+		return &migrateWorldLogView{ConfigState: state, world: self}
+	}
+	return &migrateWorldView{FakeGkmAuthView: view.(*FakeGkmAuthView), world: self}
+}
+
+// The mover's store, on its way to the destination.
+func (self *migrateWorld) hostedStorageSources() []sidecar.ConfigIndexer {
+	return []sidecar.ConfigIndexer{{SidecarId: self.signers["w"].SidecarId, At: 1}}
+}
+
+// The migration's entry over state, of the store that sourceGenesisSha256 names.
+func (self *migrateWorld) hostedStoreMergeOf(state sidecar.GkmAuthView, sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	if self.notGiven || self.keys == nil || self.keys.sourceGenesis != sourceGenesisSha256 {
 		return sidecar.ConfigHostedMerge{}, false
 	}
 	return sidecar.ConfigHostedMerge{
-		SourceGenesisSha256: sourceGenesisSha256, SidecarId: world.signers["w"].SidecarId, MigrationId: world.migrationId, At: 2,
-		Repos: []sidecar.ConfigHostedMergeRepo{{RepoId: world.repoId, RefsSha256: self.filedRefs(), GroupFormSha256: world.keys.groupFormDigest}},
+		SourceGenesisSha256: sourceGenesisSha256, SidecarId: self.signers["w"].SidecarId, MigrationId: self.migrationId, At: 2,
+		Repos: []sidecar.ConfigHostedMergeRepo{{RepoId: self.repoId, RefsSha256: self.filedRefs(state), GroupFormSha256: self.keys.groupFormDigest}},
 	}, true
 }
 
-// The root that the boundaries on the destination prove themselves under, as the mover filed them.
-func (self *migrateWorldView) filedRefs() [sha256.Size]byte {
-	world := self.world
-	prefix := evsservice.ReseedKey(world.repoId, sidecar.Id{})
+// The root that the boundaries on the destination prove themselves under, as the mover filed them and state takes them.
+func (self *migrateWorld) filedRefs(state sidecar.GkmAuthView) [sha256.Size]byte {
+	prefix := evsservice.ReseedKey(self.repoId, sidecar.Id{})
 	prefix = prefix[:strings.LastIndexByte(prefix, '/')+1]
-	infos, _, err := world.destination.cluster.List(world.ctx, prefix, "", 1000)
+	infos, _, err := self.destination.cluster.List(self.ctx, prefix, "", 1000)
 	if err != nil {
 		return [sha256.Size]byte{}
 	}
 	for _, info := range infos {
-		object, err := world.destination.cluster.Get(world.ctx, info.Key)
+		object, err := self.destination.cluster.Get(self.ctx, info.Key)
 		if err != nil {
 			continue
 		}
@@ -203,13 +233,13 @@ func (self *migrateWorldView) filedRefs() [sha256.Size]byte {
 		if err != nil {
 			continue
 		}
-		if boundary, err := sidecar.VerifyEvsMovedInRepo(self.FakeGkmAuthView, raw, world.repoId); err == nil {
+		if boundary, err := sidecar.VerifyEvsMovedInRepo(state, raw, self.repoId); err == nil {
 			if root, err := boundary.RefsRoot(); err == nil {
 				return root
 			}
 		}
 	}
-	return sidecar.NewEvsMovedRefs(world.repoId).Digest()
+	return sidecar.NewEvsMovedRefs(self.repoId).Digest()
 }
 
 // The merge world's authenticated GKM seam, with a destination holder waiting for its reader key.
@@ -364,9 +394,7 @@ func newMigrateWorldOf(t *testing.T, world *epochWorld, writer *epochDevice) *mi
 		verified: map[sidecar.Id]bool{},
 	}
 	world.gate.stateLock.Lock()
-	world.gate.with = func(view sidecar.GkmAuthView) sidecar.GkmAuthView {
-		return &migrateWorldView{FakeGkmAuthView: view.(*FakeGkmAuthView), world: migrate}
-	}
+	world.gate.with = migrate.destinationView
 	world.gate.stateLock.Unlock()
 	migrate.formGroup()
 	return migrate
