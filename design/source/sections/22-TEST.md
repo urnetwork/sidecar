@@ -138,7 +138,7 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       two stores, exchanging no auth rows, vetoes or proven or unverified pins (D-PROTO-26): FS-148
 §7    (config-repo replay; rows vectors byte-equal on every leg with open proposals, the ring, settings and
       confirmations; the fold history walked one record at a time under the heap probe, with the verdicts a
-      whole decode gave, owner decision 815) 403 for marked tokens on §7.4's 37 routes, for unmarked device
+      whole decode gave, owner decision 815) 403 for marked tokens on §7.4's 38 routes, for unmarked device
       tokens on stage 2's six, and for a strict_exp bearer on each payment route; strict_exp only on
       sidecar-held tokens
       (owner decision 131), an expired one refused by api, the exchange and connect's transport auth with

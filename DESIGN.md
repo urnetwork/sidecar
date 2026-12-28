@@ -7525,7 +7525,7 @@ Android’s `SidecarAppGate` grants no token, administrator, preview or forwardi
 
 **Client sessions (QD-1620, QD-1622).** Register an `auth_key_client` as a client session in the same class as `api_key_client`. Removing the client frees its sessions. Refuse a top-level no-egress mint without `strict_exp`. For the session cap, exempt only an eligible top-level `strict_exp` client declaring no egress for its entire life (QD-1699). It takes a device's place in `concurrent_clients` (§20.8; [owner decision 1515](#od-1515)). This rule does not enable enforcement.
 
-**Stage 1** of [owner decision 45](#od-45)'s fix, before any sidecar ships: `refuseClientAdmin` (server/api/route_authz.go:365) also refuses child and admin-refused clients on the 27 AppAdmin and 10 OwnClientPayout routes, and a fail-closed allowlist confines `strict_exp` bearers:
+**Stage 1** of [owner decision 45](#od-45)'s fix, before any sidecar ships: `refuseClientAdmin` (server/api/route_authz.go:365) also refuses child and admin-refused clients on the 28 AppAdmin and 10 OwnClientPayout routes, and a fail-closed allowlist confines `strict_exp` bearers:
 
 ```go
 func refuseClientAdmin(ctx context.Context, byJwt *session.ByJwt) bool {
@@ -7602,7 +7602,7 @@ auth code  auth_code gains api_key_id; /auth/code-login refuses a code whose key
             while peers refuse it at Hello for lack of the identity key
   ```
 - **Stage 2**, before the first desktop sidecar and after the app and extension releases (§18.7, D-SDK-11) that stop persisting a readable network credential, `.auth_state`'s and the extension's `by_jwt` in `chrome.storage.local` (extension/src/background/index.ts:134, :201-206), which the moved routes still take: `/auth/code-create`, `/auth/add-auth`, `/auth/remove-auth`, `/auth/regenerate-seedphrase`, `/auth/generate-seedphrase` and `/auth/network-delete` become `routeAccessNetwork` (server/api/route_authz.go:122-131; sdk/api_network_credential.go:57), refusing app device tokens that same-user agents can read ([owner decision 47](#od-47)). `ur` refuses to enroll beside either store while it holds a readable network `by_jwt`, whatever the stage, by a check of the host's state that takes no signal from api (§5.6, D-TRUST-3; [owner decision 283](#od-283)). The build tag `sidecar_stage2` switches stage 2, never `sidecar.yml` ([owner decision 328](#od-328)): route_authz.go's table holds the six routes as `routeAccessNetwork`, their end state, which sdk's copy matches; `routeAccessFor` keeps them AppAdmin while `model.SidecarStage2Live()`, a constant the tag chooses, is false, and `model.SidecarPreviewAllowed` stops refusing outside `preview_networks` once it is true. Without the tag stage 2 is off, so every binary built before M3-out keeps stage 1's routes and the preview gate; a config push turns stage 2 neither on early nor off late, turning it on is a deploy of an api built with the tag (§23.7), and §19.11 has no key for it. The releases go out in this order: the api without the tag, then the desktop apps, `ur` and the browser extension, then the api with it ([owner decision 1300](#od-1300)).
-- **Stage 3, the hard gate** (server/session/AUTH.md:164-169): all 27 AppAdmin routes refuse client credentials once under 1% of active app clients send them there for 14 days, or `upgrade_required` enforces SDK `bc72b109`.
+- **Stage 3, the hard gate** (server/session/AUTH.md:164-169): all 28 AppAdmin routes refuse client credentials once under 1% of active app clients send them there for 14 days, or `upgrade_required` enforces SDK `bc72b109`.
 
 ### 7.5 Networks, members, roles, invitations
 
@@ -9973,7 +9973,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 
 ### 7.14 Decisions proposed
 
-**D-TEAM-1 (proposed).** P0 stage 1 refuses child and admin-refused tokens on all 37 routes before any sidecar, after 14 days log-only, confines `strict_exp` bearers to 7.4's route allowlist and closes AUTH.md:202. *Why:* [owner decision 45](#od-45).
+**D-TEAM-1 (proposed).** P0 stage 1 refuses child and admin-refused tokens on all 38 routes before any sidecar, after 14 days log-only, confines `strict_exp` bearers to 7.4's route allowlist and closes AUTH.md:202. *Why:* [owner decision 45](#od-45).
 
 **D-TEAM-2 (proposed).** `admin_user_id` moves once, when a team is created or a personal network converts into one, to a synthetic owner-of-record, and stays immutable under it from then on ([owner decision 934](#od-934)); a team's tagged clients are minted on it, and api takes a credential naming it only as a client credential of an active tagged client of that team or of that client's window and forwarding clients, refusing every other token that names it ([owner decision 700](#od-700)). The account permission remains personal. Team deletion requires Owner. A personal network still checks `admin_user_id` (§7.5, QD-1722). *Why:* the refusal cache stays sound, the exception keyed by client; tagged agents are the network's ([owner decision 83](#od-83)).
 
@@ -31906,7 +31906,7 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       two stores, exchanging no auth rows, vetoes or proven or unverified pins (D-PROTO-26): FS-148
 §7    (config-repo replay; rows vectors byte-equal on every leg with open proposals, the ring, settings and
       confirmations; the fold history walked one record at a time under the heap probe, with the verdicts a
-      whole decode gave, owner decision 815) 403 for marked tokens on §7.4's 37 routes, for unmarked device
+      whole decode gave, owner decision 815) 403 for marked tokens on §7.4's 38 routes, for unmarked device
       tokens on stage 2's six, and for a strict_exp bearer on each payment route; strict_exp only on
       sidecar-held tokens
       (owner decision 131), an expired one refused by api, the exchange and connect's transport auth with
@@ -36404,7 +36404,7 @@ Every D- item, in section order: 615 items, 23 of them withdrawn and 27 decided 
 | D-PROTO-27 | Every `Signed` is a double signature, Ed25519 and ML-DSA-65; layouts hold the key's hash. | [§6](#613-decisions-proposed) |
 | D-PROTO-28 | A `Hello` proves its session's exporter and epoch. Streams keep the opening slot and await a fresh proof after rekey. | [§6](#613-decisions-proposed) |
 | D-PROTO-29 | Between URnetwork ends require X25519MLKEM768 after Chrome’s greeting and RSA or P-384 service certificate chains. | [§6](#613-decisions-proposed) |
-| D-TEAM-1 | P0 stage 1, before any sidecar, refuses child and admin-refused tokens on 37 routes, confining `strict_exp` bearers to an allowlist. | [§7](#714-decisions-proposed) |
+| D-TEAM-1 | P0 stage 1, before any sidecar, refuses child and admin-refused tokens on 38 routes, confining `strict_exp` bearers to an allowlist. | [§7](#714-decisions-proposed) |
 | D-TEAM-2 | At Team creation or conversion, admin_user_id moves once to a synthetic owner. Account authority stays personal. Only Owners delete Teams. | [§7](#714-decisions-proposed) |
 | D-TEAM-3 | Seven built-in roles beside a team's own, compiled into the policy, several a person; unmapped routes owner-only. | [§7](#714-decisions-proposed) |
 | D-TEAM-4 | Team SSO is OIDC only, with identities keyed (idp_id, sub) to block IdP-asserted and pre-registration takeover. | [§7](#714-decisions-proposed) |
