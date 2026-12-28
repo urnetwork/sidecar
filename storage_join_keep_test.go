@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -248,5 +249,30 @@ func TestStorageApartFromTheHostedStore(t *testing.T) {
 	mover.tellApart(home.component, false)
 	if state := home.sidecar.StorageStatus(); state.Apart != "" {
 		t.Fatalf("once a move is offered: %+v", state)
+	}
+}
+
+// What a device couldn't bring into the network's storage is told with the repositories' names, the first of them, and an empty
+// line for one without a name. What keeps the device apart as a whole comes first.
+func TestAStorageNamesWhatDidntComeIn(t *testing.T) {
+	names := []string{"taxes", "", "no\ntes"}
+	for range storageNotBroughtNamed {
+		names = append(names, "photos")
+	}
+	state := &SidecarStorageState{}
+	state.tellNotBrought(names)
+	if state.Apart != StorageApartSomeLeft || !strings.HasPrefix(state.ApartRepos, "taxes\n\nno tes\nphotos\n") ||
+		strings.Count(state.ApartRepos, "\n") != storageNotBroughtNamed-1 || state.ApartMoreCount != 3 {
+		t.Fatalf("%+v", state)
+	}
+	if wire := NewDaemonStorageState(state); wire.Apart != state.Apart || wire.ApartRepos != state.ApartRepos || wire.ApartMoreCount != state.ApartMoreCount {
+		t.Fatalf("the daemon says %+v", wire)
+	}
+	unnamed, whole, further := &SidecarStorageState{}, &SidecarStorageState{}, &SidecarStorageState{Apart: StorageApartFurther}
+	unnamed.tellNotBrought([]string{""})
+	whole.tellNotBrought(nil)
+	further.tellNotBrought(names)
+	if unnamed.Apart != StorageApartSomeLeft || unnamed.ApartMoreCount != 0 || whole.Apart != "" || further.Apart != StorageApartFurther || further.ApartRepos != "" {
+		t.Fatalf("%+v, %+v, %+v", unnamed, whole, further)
 	}
 }

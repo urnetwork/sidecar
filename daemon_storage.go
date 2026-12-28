@@ -105,6 +105,8 @@ type DaemonStorageState struct {
 	PlanEnd        *QuotaPlanEnd `json:"plan_end,omitempty"`
 	MoveVersion    int64         `json:"move_version,omitempty"`
 	Apart          string        `json:"apart,omitempty"`
+	ApartRepos     string        `json:"apart_repos,omitempty"`
+	ApartMoreCount int64         `json:"apart_more_count,omitempty"`
 	Restored       string        `json:"restored,omitempty"`
 	RestoredMs     int64         `json:"restored_export_ms,omitempty"`
 	JoinStage      string        `json:"join_stage,omitempty"`
@@ -185,6 +187,8 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		PlanEnd:         state.PlanEnd,
 		MoveVersion:     state.MoveVersion,
 		Apart:           state.Apart,
+		ApartRepos:      state.ApartRepos,
+		ApartMoreCount:  state.ApartMoreCount,
 		Restored:        state.Restored,
 		RestoredMs:      daemonStorageMs(state.RestoredExport),
 		JoinStage:       string(state.JoinStage),

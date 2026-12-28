@@ -451,6 +451,19 @@ func urStorageApartText(state *sidecar.DaemonStorageState) string {
 	case sidecar.StorageApartFurther:
 		return "Your network's storage goes on at another device, which doesn't have all that this device has read, so this one stays with what it has. " +
 			"To use the storage there, save elsewhere what only this device has, then: ur logout, and ur login"
+	case sidecar.StorageApartSomeLeft:
+		names := []string{}
+		for name := range strings.SplitSeq(state.ApartRepos, "\n") {
+			if name = urSearchSafe(name); name == "" {
+				name = "a repository without a name"
+			}
+			names = append(names, name)
+		}
+		if 0 < state.ApartMoreCount {
+			names = append(names, fmt.Sprintf("%d more", state.ApartMoreCount))
+		}
+		return "Some of what was saved only on this device couldn't be added to your network's storage. It's still on this device, in " +
+			strings.Join(names, ", ")
 	}
 	return "This device keeps its own storage, so your other devices don't show its files. To bring them in: ur storage join"
 }

@@ -20,6 +20,7 @@ package sidecar
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -171,6 +172,10 @@ type SidecarStorageState struct {
 	// Why this device goes on with a storage of its own beside its network's, or apart from where that goes on, one of
 	// StorageApart's, "" where it doesn't.
 	Apart string
+	// With StorageApartSomeLeft: the names of the repositories that didn't all come in, one a line, an empty one for a
+	// repository without a name here, and how many more there are. A string, since states are compared.
+	ApartRepos     string
+	ApartMoreCount int64
 	// What this device holds of the network's files and couldn't bring to the full copy that took the lost holder's place, by
 	// repository, empty for nothing. It is on this device alone, and tried again until the storage has it
 	// (storage_take_part.go).
@@ -229,7 +234,26 @@ const (
 	// The network's storage goes on at another device, with a log that ends before what this one read of it. This one stays with
 	// what it has, and goes over only as a new device: once it is signed out and in again.
 	StorageApartFurther = "further"
+	// It uses the network's storage, and some of what was saved only here couldn't be brought into that. It stays on this device,
+	// and ApartRepos names the repositories.
+	StorageApartSomeLeft = "some_left"
 )
+
+// The most repositories that ApartRepos names.
+const storageNotBroughtNamed = 8
+
+// Has the state say that some of what was saved only here couldn't be brought into the network's storage: of the repositories
+// with these names, each once, "" for one without a name here. Nothing for none, and where Apart says something else already.
+func (self *SidecarStorageState) tellNotBrought(repoNames []string) {
+	if len(repoNames) == 0 || self.Apart != "" {
+		return
+	}
+	named := []string{}
+	for _, name := range repoNames[:min(len(repoNames), storageNotBroughtNamed)] {
+		named = append(named, strings.Join(strings.Fields(name), " "))
+	}
+	self.Apart, self.ApartRepos, self.ApartMoreCount = StorageApartSomeLeft, strings.Join(named, "\n"), int64(len(repoNames)-len(named))
+}
 
 // What the store an export brought back waits for, on every leg.
 const (

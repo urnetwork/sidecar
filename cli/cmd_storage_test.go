@@ -299,6 +299,12 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 			}
 		}
 	}
+	left = strings.Join(urStorageStatusLines(&sidecar.DaemonStorageState{
+		Mode: "network", Holder: "nas", Apart: sidecar.StorageApartSomeLeft, ApartRepos: "taxes\n\nno\x1btes", ApartMoreCount: 2,
+	}), "\n")
+	if !strings.Contains(left, "still on this device, in taxes, a repository without a name, notes, 2 more") {
+		t.Errorf("what didn't come in: %q", left)
+	}
 	hosted := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted"})
 	if len(hosted) != 2 || hosted[0] != "Compute plans and Team keep a hosted copy of your storage, encrypted so only your devices can read it." ||
 		hosted[1] != "mode:       hosted" {
