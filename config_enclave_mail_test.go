@@ -1,3 +1,5 @@
+//go:build !sidecar_http && !ios_extension
+
 // The yes to the network's mail in one enclave (config_enclave_mail.go), through the log: who holds it and what it gives,
 // repo by repo and name by name, before and after; when it ends, and that mailcfg's keys then move on; the forms that are
 // refused, and that every reader judges alike.
