@@ -284,6 +284,12 @@ sealed_messages:
   EnclaveEvidenceResult: "EVIDENCE_RESULT, as EnclaveEvidenceRequest"
   EnclaveSettingsRequest: "ENCLAVE_SETTINGS, peer to peer over a Required overlay session between the device that made B and an incarnation in the person's own cloud, its one field sealed to the incarnation's provisioning key, so only sizes and timing show (DESIGN-COMPUTE §11.7; QD-1543)"
   EnclaveSettingsResult: "ENCLAVE_SETTINGS_RESULT, as EnclaveSettingsRequest"
+  EnclaveStoreLook: "ENCLAVE_STORE_LOOK, peer to peer over a Required overlay session between a person's device and an enclave, or another device of the network, so only sizes and timing show (owner decision 1620)"
+  EnclaveStoreLookResult: "ENCLAVE_STORE_LOOK_RESULT, as EnclaveStoreLook"
+  EnclaveStoreHead: "carried by EnclaveStoreLookResult and EnclaveStoreReopen"
+  EnclaveStoreOpen: "ENCLAVE_STORE_OPEN, as EnclaveStoreLook, from the device that made B alone"
+  EnclaveStoreOpenResult: "ENCLAVE_STORE_OPEN_RESULT, as EnclaveStoreOpen"
+  EnclaveStoreReopen: "the Signed payload in EnclaveStoreOpen.signed_reopen, which goes nowhere else"
   EnclaveModelOpen: "only the sponsor's authenticated device and its enclave exchange the policy hostname over a peer data stream. The enclave refuses edge sessions (DESIGN-COMPUTE §30.8, QD-2023)"
 
 sealed_files:
