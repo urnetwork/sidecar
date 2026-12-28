@@ -337,6 +337,11 @@ func TestFakeStripeWebhooksVerifyUnderTheTestSecret(t *testing.T) {
 		if status != http.StatusOK || len(listed) != count || 0 < count && listed[0].(map[string]any)["id"] != disputeId {
 			t.Fatalf("the disputes of %s: %d %v", charge, status, disputes)
 		}
+		status, refunds := testStripeCall(t, stripe, http.MethodGet, "/v1/refunds", url.Values{"charge": {charge}}, "")
+		listed, _ = refunds["data"].([]any)
+		if status != http.StatusOK || len(listed) != count || 0 < count && listed[0].(map[string]any)["id"] != refund["id"] {
+			t.Fatalf("the refunds of %s: %d %v", charge, status, refunds)
+		}
 	}
 	if stripe.Events().Last("charge.dispute.funds_withdrawn") == nil {
 		t.Fatal("a chargeback queued no funds_withdrawn")
