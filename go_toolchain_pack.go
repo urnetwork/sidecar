@@ -194,10 +194,12 @@ func (self *GoToolchain) PackPath() string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.readWithLock()
-	if !self.isWhole {
+	file, err := self.file()
+	if !self.isWhole || err != nil {
 		return ""
 	}
-	return filepath.Join(self.directory, self.pin.Sha256)
+	// named by the download, as every whole file of its is
+	return file.Path()
 }
 
 // What is still to be downloaded, 0 once it is here.
