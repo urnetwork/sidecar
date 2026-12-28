@@ -7,8 +7,10 @@ package sidecar
 
 import (
 	"errors"
+	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -91,6 +93,64 @@ func TestARemovedDeviceComesInAgainOnceItIsSignedOut(t *testing.T) {
 	}
 }
 
+// Only our servers' answer to a sign-in that this device was revoked has the sign-out ask about its storage: no other
+// refusal, no error and no answer that came too late, and only until a sign-in succeeds. Their word alone moves nothing: the
+// device keeps its keys and signs its export.
+func TestOnlyARevokedAnswerIsOurServersWordForTheSignOut(t *testing.T) {
+	world := newTestAskAgainWorld(t)
+	world.sidecar.settings.Bundle.AskTimeout = 30 * time.Millisecond
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.platform.connected.Set(true)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	identity := world.sidecar.currentIdentity()
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+	if world.sidecar.refusedAsRevoked() {
+		t.Fatal("a refused token is no word of a revocation")
+	}
+	answers := func(refusal *testApiRefusal) {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.bindRefusal = refusal
+	}
+	for _, refusal := range []*testApiRefusal{
+		{status: http.StatusInternalServerError, code: "unavailable"},
+		{status: http.StatusGatewayTimeout, code: "timeout"},
+		{status: http.StatusConflict, code: SidecarApiCodeGenerationConflict},
+	} {
+		answers(refusal)
+		if err := world.enroll(t.Context()); err == nil || world.sidecar.refusedAsRevoked() {
+			t.Errorf("%s: %v, and it counts as revoked: %t", refusal.code, err, world.sidecar.refusedAsRevoked())
+		}
+	}
+	answers(&testApiRefusal{status: http.StatusForbidden, code: SidecarApiCodeSidecarRevoked})
+	if err := world.enroll(t.Context()); err == nil || !world.sidecar.refusedAsRevoked() {
+		t.Fatalf("a sign-in refused as revoked: %v", err)
+	}
+	if status := world.sidecar.Status(); status.State != SidecarStateUnenrolled || status.Reason != SidecarReasonRefused {
+		t.Errorf("our servers' word made it %s %s", status.State, status.Reason)
+	}
+	if after := world.sidecar.currentIdentity(); after == nil || after.SidecarId != identity.SidecarId {
+		t.Fatalf("their word took the identity: %+v", after)
+	}
+	body, err := proto.Marshal(&protocol.EvsStoreManifest{Format: StorageExportManifestFormat, NetworkId: identity.NetworkId.Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.sidecar.Sign(StorageExportManifestPurpose, bridge.SignedType_SIGNED_EVS_STORE_MANIFEST, body, nil); err != nil {
+		t.Errorf("the export of a refused device: %v", err)
+	}
+	answers(nil)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if world.sidecar.refusedAsRevoked() {
+		t.Error("a sign-in that succeeded left it revoked")
+	}
+}
+
 // The log of the storage it held can name its removal: another device posted it there. Its export comes back all the same.
 func TestAnExportOfARemovedDeviceComesBack(t *testing.T) {
 	loss := newStorageRestoreTestLossWith(t, func(net *testConfigNet) {
@@ -133,6 +193,27 @@ func TestARemovedDevicesStorageHoldsItBackForNobody(t *testing.T) {
 			t.Errorf("%+v, which no signed removal says: %+v, %v", away, held, err)
 		}
 	}
+	// our servers' word that it was revoked, for the sign-in it is refused in: the person is asked, and nothing goes without
+	// their yes (owner decision 1683). testListedStore fails for a store that is removed
+	sidecar.stateLock.Lock()
+	sidecar.lifecycle = sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonRefused, generation: 1}
+	identity := sidecar.identity
+	sidecar.stateLock.Unlock()
+	sidecar.noteRevokedAnswer(identity.SidecarId)
+	held, err = component.logoutStorage(t.Context(), loss.net.networkId)
+	if err != nil || held.State != SidecarLogoutStorageOwn || len(held.Others) != 0 || !held.Removed {
+		t.Fatalf("once our servers say that it was revoked: %+v, %v", held, err)
+	}
+	if err := held.refusal(&SidecarLogoutArgs{}); !errors.Is(err, ErrSidecarLogoutStorageOwn) || component.Service() == nil {
+		t.Errorf("our servers' word stood for the person's yes: %v", err)
+	}
+	sidecar.stateLock.Lock()
+	sidecar.lifecycle.generation = 2
+	sidecar.stateLock.Unlock()
+	if held, err := component.logoutStorage(t.Context(), loss.net.networkId); err != nil || held.State != SidecarLogoutStorageShared || held.Removed {
+		t.Errorf("their word on an earlier sign-in: %+v, %v", held, err)
+	}
+
 	sidecar.stateLock.Lock()
 	sidecar.lifecycle = sidecarLifecycle{state: SidecarStateRevoked, reason: SidecarReasonSigned, generation: 1}
 	sidecar.stateLock.Unlock()

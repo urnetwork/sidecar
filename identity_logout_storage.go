@@ -65,7 +65,7 @@ type SidecarLogoutStorage struct {
 	Others []SidecarLogoutOther `json:"others,omitempty"`
 	// Unknown because the storage is being moved, which the person can finish first.
 	Moving bool `json:"moving,omitempty"`
-	// This device was removed from the network. Nobody else can use the storage here any more, whoever its log names, and what
+	// This device was removed from the network, as its log says or, once they refused its sign-in, our servers. Nobody else can use the storage here any more, whoever its log names, and what
 	// was saved only here goes with it: the page offers the export first.
 	Removed bool `json:"removed,omitempty"`
 }

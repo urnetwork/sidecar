@@ -4701,7 +4701,10 @@ back      the lost device that comes back finds itself signed out. Its page of t
           network's log removed while it held the storage. That page and its export are all such a device has of the
           network: every other page stays closed, and the page itself opens for the same person's sign-in alone, so with
           nobody signed in there is no way to it. A device that the log it reads removed comes back into the network by its
-          sign-out, which deletes that storage after the person's yes, whoever else used it, and then as a new device
+          sign-out, which deletes that storage after the person's yes, whoever else used it, and then as a new device. One
+          whose own log can't say it, as once another device went on with its storage, has that sign-out too, once our
+          servers refused its sign-in with `sidecar_revoked` (owner decision 1683). Their word opens the question and
+          nothing else: it deletes nothing and stands for no yes, and an error or no answer doesn't count as it
 further   a device that read more of the log than the one that goes on with it stays with what it has: it would have to
           forget what it knows to be so. Its page says that, and that signing out and in takes it over
 gap       a copy or an export that lacks what the disk didn't give is never said to be whole: a copy like that is
