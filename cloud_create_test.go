@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 const (
@@ -228,5 +230,47 @@ func TestCloudConsoleMatchChecksBeforeLookup(t *testing.T) {
 	got, err = f.device.cloudBootIdentity(ctx, []byte(cloudTestLine), int64(len(cloudTestLine)))
 	if got != nil || !errors.Is(err, context.Canceled) || f.transport.requestCount() != 0 {
 		t.Fatal("unexpected lookup or identity on cancellation")
+	}
+}
+
+// What the network's state says may change while api answers for the VM's identity. The approval that lands meanwhile
+// ends the step; a VM revoked by then, and a device whose own say ended, stay refused.
+func TestCloudAdmitReadsTheStateAgainAfterTheLookup(t *testing.T) {
+	target, memberId := testBindingFields(), Id{10}
+	admission := func(sidecarId Id, revokedAt uint64) *AclSidecar {
+		row := &bridge.SidecarRow{SidecarId: sidecarId.Bytes(), MemberId: memberId.Bytes(), AdmittedAt: 41, RevokedAt: revokedAt}
+		return &AclSidecar{Row: row, MemberId: memberId}
+	}
+	for _, c := range []struct {
+		name      string
+		meanwhile func(authority *testActAuthority, selfId Id)
+		want      error
+	}{
+		{name: "the approval lands", meanwhile: func(authority *testActAuthority, selfId Id) {
+			authority.sidecars[target.SidecarId] = admission(target.SidecarId, 0)
+		}},
+		{name: "the VM is revoked", want: ErrSidecarApprovalAuthority, meanwhile: func(authority *testActAuthority, selfId Id) {
+			authority.sidecars[target.SidecarId] = admission(target.SidecarId, 42)
+		}},
+		{name: "this device's say ends", want: ErrSidecarApprovalAuthority, meanwhile: func(authority *testActAuthority, selfId Id) {
+			delete(authority.consents, [2]Id{selfId, memberId})
+		}},
+	} {
+		f := newCloudIdentityFixture(t)
+		selfId, authority := f.device.identity.SidecarId, newTestActAuthority()
+		authority.sidecars[selfId] = admission(selfId, 0)
+		authority.consents[[2]Id{selfId, memberId}] = true
+		f.device.setAuthority(authority)
+		f.duringGet = func() {
+			authority.stateLock.Lock()
+			defer authority.stateLock.Unlock()
+			c.meanwhile(authority, selfId)
+		}
+		run := &cloudCreateRun{wizard: &CloudWizard{network: f.device}}
+		record := &CloudStackRecord{SidecarId: &target.SidecarId, SafetyNumber: cloudTestDigits}
+		pending, err := run.admit(t.Context(), record)
+		if pending != "" || !errors.Is(err, c.want) || record.ApprovalId != nil || f.transport.requestCount() != 1 {
+			t.Errorf("%s: pending %q, %v after %d lookups", c.name, pending, err, f.transport.requestCount())
+		}
 	}
 }
