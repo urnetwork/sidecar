@@ -32,17 +32,21 @@ type EnclaveRecorder struct {
 	Append func(draft *RecordDraft) ([]*RecordEntryRef, error)
 }
 
-// Use the device's already bound writer. The typed body is a vault action,
-// distinct from the record projection's prose coordination entries.
+// Use the device's bound writer, looked up for each entry: the launcher stands
+// before the device joined a network (DESIGN-COMPUTE 11.7), and has no record
+// until then. The typed body is a vault action, distinct from the record
+// projection's prose coordination entries.
 func (self *Sidecar) EnclaveRecorder(store *EnclaveSettingsStore) (*EnclaveRecorder, error) {
 	if store == nil {
 		return nil, ErrEnclaveSettingsUnavailable
 	}
-	record, err := self.Record()
-	if err != nil {
-		return nil, err
-	}
-	return &EnclaveRecorder{Store: store, Append: record.writer.Append}, nil
+	return &EnclaveRecorder{Store: store, Append: func(draft *RecordDraft) ([]*RecordEntryRef, error) {
+		record, err := self.Record()
+		if err != nil {
+			return nil, err
+		}
+		return record.writer.Append(draft)
+	}}, nil
 }
 
 // Resolve the exact saved subject before writing. Replacements cannot
