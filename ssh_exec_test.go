@@ -286,40 +286,25 @@ func TestSshExecRunMoves(t *testing.T) {
 // The same over the whole check a command that runs is held to: its person's submitted value is half used by then, so what
 // the run reads beside it doesn't end it.
 func TestSshExecSubmittedCommandOutlivesWhatItsRunReads(t *testing.T) {
-	core, devices, host := newTestSshCommandCore(t)
+	core, _, host := newTestSshCommandCore(t)
 	route, err := core.sshCommandRouteNow(t.Context(), "studio", "agent")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// the person acknowledged what the enclave's provider is told, and its tier is on, without which no command goes there
-	disclosures, id := newTestDisclosureAckWorld(t), "enclave:"+host.provider()
-	policy := disclosures.source.policy
-	told := *policy.Disclosure("enclave:hippius")
-	told.Id = id
-	policy.Providers = append(policy.Providers, &ComputePolicyProvider{Id: host.provider(), Label: ComputeLabelAp})
-	policy.Disclosures = append(policy.Disclosures, &told)
-	disclosure, err := disclosures.registry.Disclosure(id)
+	// the person acknowledged what the enclave's provider is told, without which no command goes there; its tier is on
+	id := "enclave:" + host.provider()
+	registry, err := core.ComputeDisclosureRegistry()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := disclosures.acks.Ack(t.Context(), testDisclosureConfirmed(id, disclosure.Version())); err != nil {
-		t.Fatal(err)
-	}
-	testAddComputeEntries(core, testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{
-		registry: disclosures.registry, acks: disclosures.acks, check: disclosures.check,
-	}))
-	models, err := core.models()
+	disclosure, err := registry.Disclosure(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	models.sidecar, models.store = core, disclosures.config.store
-	models.settings, models.infer = DefaultModelsKeySettings(), DefaultInferSettings()
-	engine := NewAclEngine(core.Identity().SidecarId, nil, nil, nil)
-	if err := engine.Install(testConsentReplayAcl(t, devices.net.log.State()), &AclLocalPolicy{Compute: &AclComputeBlock{}}); err != nil {
+	if err := core.AckComputeDisclosure(t.Context(), testDisclosureConfirmed(id, disclosure.Version())); err != nil {
 		t.Fatal(err)
 	}
-	core.ConfigFollower().aclEngine = engine
 	view, err := route.reach(t.Context())
 	if err != nil {
 		t.Fatal(err)

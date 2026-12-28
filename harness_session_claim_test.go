@@ -1201,7 +1201,7 @@ func testSessionClaimSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSes
 	first.owner = ctx
 	harness.sessionClaims = first
 	registration := newSidecarComputeRegistration(harnessComponentName, func(sidecar *Sidecar) (*sidecarHarness, error) {
-		return &sidecarHarness{sidecar: sidecar, harness: harness, unwatchFinishes: func() {}}, nil
+		return &sidecarHarness{sidecar: sidecar, harness: harness, unwatchFinishes: func() {}, unwatchEnds: func() {}}, nil
 	}, (*sidecarHarness).close)
 	owner.compute.Store(newSidecarComputeComponents(owner, []*sidecarComputeRegistration{registration}))
 	// The run loop closes compute components after cancellation.
