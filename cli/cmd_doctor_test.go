@@ -944,9 +944,15 @@ func TestDoctorNamesWhatIsGone(t *testing.T) {
 		t.Fatal("no manifests", err)
 	}
 	for _, file := range host.files {
-		if file.browser == "Edge" {
+		switch file.browser {
+		case "Edge":
 			testInstallFile(t, file.path, "changed", 0600)
-		} else if file.browser != "Chrome" {
+		case "Chrome":
+			// here by its folder, without the manifest: a browser that isn't here needs none
+			if err := os.MkdirAll(filepath.Dir(filepath.Dir(file.path)), 0700); err != nil {
+				t.Fatal(err)
+			}
+		default:
 			testInstallFile(t, file.path, string(file.content), 0600)
 		}
 	}

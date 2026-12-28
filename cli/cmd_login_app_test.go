@@ -34,6 +34,11 @@ func (self *testUrAppTarget) loginApp(ctx context.Context, params *urLoginAppPar
 	return &urLoginAppReply{State: testUrNext(&self.states)}, nil
 }
 
+// The network that a login names, which its sign-in must be for.
+func (self *testUrAppTarget) adminNetwork(hello *sidecar.DaemonHello, network string) (*urAdminNetworkReply, error) {
+	return &urAdminNetworkReply{NetworkId: &self.networkId, Name: network}, nil
+}
+
 func (self *testUrAppTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error) {
 	self.stateLock.Lock()
 	self.enrolled += 1

@@ -430,7 +430,7 @@ func TestUrProviderKeyUsage(t *testing.T) {
 
 // Every method is there for a daemon that hosts networks, and for no other.
 func TestUrProviderKeyMethodsHosted(t *testing.T) {
-	if methods := urProviderKeyMethods(&urDaemonNetwork{}); len(methods) != 13 {
+	if methods := urProviderKeyMethods(&urDaemonNetwork{}); len(methods) != 15 {
 		t.Errorf("%d methods", len(methods))
 	}
 	if methods := urProviderKeyMethods(nil); methods != nil {

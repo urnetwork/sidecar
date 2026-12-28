@@ -170,6 +170,13 @@ func TestUrStorageMoveIntoAnEnclaveAndOutToURnetwork(t *testing.T) {
 	restarts.Direction, restarts.WaitsFor = string(sidecar.StorageHomeToEnclave), string(sidecar.StorageMoveWaitEnclaveRestart)
 	thenUp := scene.moveHome(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageFetch, scene.readmitId, "sam-laptop")
 	thenUp.Direction, thenUp.ThenUp = string(sidecar.StorageHomeToDevice), true
+	// ur follows a move that runs, one that waits for the restart too, until it runs no more
+	ended := func(move *sidecar.DaemonStorageMigration) *sidecar.DaemonStorageMigration {
+		done := *move
+		done.State, done.Running, done.WaitsFor = string(sidecar.SidecarMigrationDone), false, ""
+		done.Phase, done.CanCancel = string(sidecar.StorageHomeStageClear), false
+		return &done
+	}
 	for name, test := range map[string]struct {
 		device      string
 		move        *sidecar.DaemonStorageMigration
@@ -194,7 +201,7 @@ func TestUrStorageMoveIntoAnEnclaveAndOutToURnetwork(t *testing.T) {
 			unsaid: "restarts",
 		},
 	} {
-		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {test.move}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: test.move}}}
+		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {test.move}, {ended(test.move)}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: test.move}}}
 		out, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"move", test.device}, "y")
 		if !strings.HasPrefix(asked, test.asked) || strings.Contains(out, test.unsaid) {
 			t.Errorf("%s: asked %q, said:\n%s%s", name, asked, out, refusal)
@@ -222,7 +229,7 @@ func TestUrStorageMoveIntoAnEnclaveAndOutToURnetwork(t *testing.T) {
 		"yes to the two":     {answers: []string{"y", "y"}, moves: true},
 		"one yes, then none": {answers: []string{"y"}},
 	} {
-		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {restarts}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: restarts}}}
+		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {restarts}, {ended(restarts)}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: restarts}}}
 		out, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"move", "sealed"}, test.answers...)
 		if !strings.Contains(out, "  "+ends+"\n") || !strings.HasPrefix(asked, ends+" Do you want to go on? [y/N] ") {
 			t.Errorf("%s: asked %q, said:\n%s%s", name, asked, out, refusal)

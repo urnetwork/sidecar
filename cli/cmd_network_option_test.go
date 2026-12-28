@@ -374,10 +374,15 @@ func (self *testUrNamedTarget) recordRetentionSet(ctx context.Context, params *u
 // refuses (TestEveryNamedActIsRefusedUnnamedAmongSeveral). An invite and a removal, whose other half is the api's, ask
 // which network that is first, and every later call names it by its id.
 func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
-	bearer := newTestUrInviteBearer(t)
+	bearer, id := newTestUrInviteBearer(t), sidecar.NewId().String()
 	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
-		if command.Path == "/network/member-invite" {
+		switch command.Path {
+		case "/network/member-invite":
 			return `{"invite_id":"i-1","invite_bearer":"` + bearer + `","expire_time":"2026-12-31T09:00:00Z"}`
+		case "/network/member-suspend":
+			return `{"member_id":"` + id + `","suspended":true}`
+		case "/network/member-restore":
+			return `{"member_id":"` + id + `","suspended":false}`
 		}
 		return `{}`
 	})
@@ -398,7 +403,7 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 	sshLine, _ := testUrSshEd25519Line(t, "named")
 	sshFile := testUrAclPolicyFile(t, sshLine)
 	words, _, _ := testRecoveryBindCode(t)
-	id, delegationId := sidecar.NewId().String(), strings.Repeat("0d", 32)
+	delegationId := strings.Repeat("0d", 32)
 	for _, network := range []string{"alpha", ""} {
 		// the files a run writes, which none replaces
 		directory := t.TempDir()
@@ -411,7 +416,8 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			asks string
 		}{
 			{line: "admin members invite person@example.com", want: []string{"invite keep"}, asks: "inviter"},
-			{line: "admin members remove " + id, want: []string{"member plan", "member hold", "member act", "approvals"}, asks: "network"},
+			// the plan is read again after the yes, so that one which changed meanwhile denies nothing
+			{line: "admin members remove " + id, want: []string{"member plan", "member plan", "member hold", "member act", "approvals"}, asks: "network"},
 			{line: "admin members suspend " + id, want: []string{"member statement"}, asks: "network"},
 			{line: "admin members restore " + id, want: []string{"member statement"}, asks: "network"},
 			{line: "admin members role " + id + " member", want: []string{"team access", "role plan", "role act"}},
@@ -425,7 +431,8 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			{line: "keychain recovery-rotate", want: []string{"recovery anchor", "recovery bind", "approvals"}},
 			{line: "keychain recovery-bind", typed: []string{words}, want: []string{"recovery anchor", "recovery bind", "approvals"}},
 			{line: "keys rotate " + id, want: []string{"keys rotate"}},
-			{line: "keys add-presence", want: []string{"presence key add"}},
+			// it lists the keys first: a person without a recovery code is asked for one before their first key
+			{line: "keys add-presence", want: []string{"presence keys", "presence keys pending", "ssh keys", "presence key add"}},
 			{line: "keys add-ssh " + sshFile, want: []string{"ssh key add"}},
 			{line: "keys rm abcd", want: []string{"key remove"}},
 			{line: "keys ls", want: []string{"presence keys", "presence keys pending", "ssh keys"}},
@@ -513,7 +520,7 @@ func TestLoginOffersActOnTheNetworkSignedInTo(t *testing.T) {
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	code := cli.main(t.Context(), []string{"ur", "login"})
 	want := []string{}
-	for _, call := range []string{"recovery anchor", "recovery bind", "approvals", "presence keys", "ssh keys", "presence key add"} {
+	for _, call := range []string{"recovery anchor", "recovery bind", "approvals", "presence keys", "presence keys pending", "ssh keys", "presence key add"} {
 		want = append(want, call+" "+target.networkId.String())
 	}
 	if calls := target.take(); code != urExitOk || !slices.Equal(calls, want) {
