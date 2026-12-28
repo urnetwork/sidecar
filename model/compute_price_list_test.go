@@ -382,7 +382,8 @@ func TestComputePriceListPlansCreditsAndStorageFromTheLedger(t *testing.T) {
 	}
 	ledger.StorageGbMonthNanoUsd = testPriceListUsd(0.06)
 	ledger.CryptoStepMaxCount = 10
-	list, err = ComputePriceListOf(&ComputePriceListArgs{Catalog: &protocol.InferCatalogAnswer{Version: 1}, Ledger: ledger})
+	list, err = ComputePriceListOf(&ComputePriceListArgs{Catalog: &protocol.InferCatalogAnswer{Version: 1}, Ledger: ledger,
+		SearchNanoUsd: map[string]int64{"brave": 6_000_000}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,6 +408,9 @@ func TestComputePriceListPlansCreditsAndStorageFromTheLedger(t *testing.T) {
 		if _, found := fields[name]; !found {
 			t.Errorf("the list's JSON has no %s: %s", name, encoded)
 		}
+	}
+	if string(fields["searches"]) != `[{"engine":"brave","nano_usd":6000000}]` {
+		t.Errorf("the searches' JSON: %s", fields["searches"])
 	}
 	if !strings.Contains(string(fields["plans"]), `"tier":"mini","month_nano_usd":14990000000,"compute_credits":5`) {
 		t.Errorf("the plans' JSON: %s", fields["plans"])

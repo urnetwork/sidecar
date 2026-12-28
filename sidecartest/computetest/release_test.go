@@ -20,6 +20,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/urnetwork/connect/releasesig"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
@@ -193,6 +195,36 @@ func TestFakeReleaseBreaksOneThing(t *testing.T) {
 	}
 }
 
+// What a release publishes passes the check that every updater of ours makes, under its pair's keys alone, and one whose
+// sums lack a signature, or have one that isn't theirs, does not. The one signature a break of the namespace is about is
+// install.sh's, which that check never reads.
+func TestFakeReleasePublishedPassesTheProductsCheck(t *testing.T) {
+	const version = "2026.12.10-2"
+	const archive = "ur-" + version + "-linux-amd64.tar.gz"
+	pair := releasePair(t, 1)
+	check := func(release *computetest.FakeRelease, keys releasesig.Keys) error {
+		published := release.Published()
+		_, err := releasesig.Check(releasesig.Policy{State: releasesig.State2}, keys, releasesig.Release{
+			Version: version, Sha256Sums: published[releasesig.Sha256SumsName], Sig: published[releasesig.SigName], Sigs: published[releasesig.SigsName],
+		}, archive)
+		return err
+	}
+	good := newRelease(t, &computetest.FakeReleaseArgs{Version: version, Pair: pair})
+	if err := check(good, pair.Keys()); err != nil {
+		t.Errorf("a good release: %v", err)
+	}
+	if err := check(good, releasePair(t, 2).Keys()); err == nil {
+		t.Error("pair 2's keys take pair 1's release")
+	}
+	for _, how := range computetest.FakeReleaseBreaks() {
+		release := newRelease(t, &computetest.FakeReleaseArgs{Version: version, Pair: pair, Break: how})
+		wantRefused := strings.Contains(string(how), "sa-signature") && how != computetest.FakeReleaseOtherRsaNamespace
+		if err := check(release, pair.Keys()); (err != nil) != wantRefused {
+			t.Errorf("%s: %v, wanted refused %t", how, err, wantRefused)
+		}
+	}
+}
+
 func TestFakeKeyStatementBreaksOneSignature(t *testing.T) {
 	previous, pair := releasePair(t, 1), releasePair(t, 2)
 	for _, broken := range append([]computetest.FakeKeyStatementSignature{""}, computetest.FakeKeyStatementSignatures()...) {
@@ -245,19 +277,32 @@ func TestFakeReleaseVerifiesWithSshKeygen(t *testing.T) {
 	}
 	pair := releasePair(t, 1)
 	release := newRelease(t, &computetest.FakeReleaseArgs{Version: "0.4.2-1", Pair: pair})
-	directory := t.TempDir()
-	signers, signature := filepath.Join(directory, "signers"), filepath.Join(directory, "sums.sig")
-	for path, content := range map[string][]byte{signers: []byte(pair.SignerLine() + "\n"), signature: release.RsaSignature} {
-		if err := os.WriteFile(path, content, 0o600); err != nil {
-			t.Fatal(err)
-		}
+	installLine, err := pair.InstallSignerLine()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, sums := range [][]byte{release.Sums, append([]byte("x"), release.Sums...)} {
-		command := exec.CommandContext(t.Context(), program, "-Y", "verify", "-f", signers, "-I", "ur-release", "-n", "ur-release", "-s", signature)
-		command.Stdin = bytes.NewReader(sums)
-		output, err := command.CombinedOutput()
-		if good := bytes.Equal(sums, release.Sums); (err == nil) != good {
-			t.Errorf("ssh-keygen over the signed bytes is %t: %v\n%s", good, err, output)
+	for _, signed := range []struct {
+		namespace string
+		line      string
+		signature []byte
+	}{
+		{namespace: computetest.FakeReleaseContext, line: pair.SignerLine(), signature: release.RsaSignature},
+		{namespace: computetest.FakeInstallNamespace, line: installLine, signature: release.InstallSignature},
+	} {
+		directory := t.TempDir()
+		signers, signature := filepath.Join(directory, "signers"), filepath.Join(directory, "sums.sig")
+		for path, content := range map[string][]byte{signers: []byte(signed.line + "\n"), signature: signed.signature} {
+			if err := os.WriteFile(path, content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, sums := range [][]byte{release.Sums, append([]byte("x"), release.Sums...)} {
+			command := exec.CommandContext(t.Context(), program, "-Y", "verify", "-f", signers, "-I", signed.namespace, "-n", signed.namespace, "-s", signature)
+			command.Stdin = bytes.NewReader(sums)
+			output, err := command.CombinedOutput()
+			if good := bytes.Equal(sums, release.Sums); (err == nil) != good {
+				t.Errorf("%s: ssh-keygen over the signed bytes is %t: %v\n%s", signed.namespace, good, err, output)
+			}
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package computeservice
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
@@ -29,7 +30,8 @@ func TestDirectSettlementOpensWithItsProvider(t *testing.T) {
 
 // The process's run finds a provider's open calls under the hotkey compute_gamma.yml lists for it, asks the provider
 // about each past its window and keeps the hold of one still in progress. It asks nothing of a provider whose row was
-// never gated, and does not build without the file.
+// never gated, and answers that a call is due there which it cannot ask about (DESIGN-COMPUTE 14.5). It does not build
+// without the file.
 func TestTheDirectSettleRunReachesTheListedHotkeysCalls(t *testing.T) {
 	world := newTestSettleWorld(t, nil)
 	request, authorized := world.admit(testComputeId("request-1"), `{"n":1}`, 1)
@@ -72,15 +74,20 @@ providers:
 	for _, c := range []struct {
 		status ComputeProviderStatus
 		asked  int
-	}{{status: ComputeProviderStatusListed, asked: 0}, {status: ComputeProviderStatusSuspended, asked: 1}} {
+		// what the run answers, nil where it could ask
+		unread error
+	}{
+		{status: ComputeProviderStatusListed, asked: 0, unread: ErrComputeProviderDisabled},
+		{status: ComputeProviderStatusSuspended, asked: 1},
+	} {
 		statuses.set(map[ComputeProviderId]ComputeProviderStatus{testDirectProvider: c.status}, nil)
 		// each builds its own registry, so it reads the status now
 		run, err := NewComputeDirectSettleRun(args)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := run(t.Context()); err != nil {
-			t.Fatal(err)
+		if err := run(t.Context()); !errors.Is(err, c.unread) {
+			t.Fatalf("with its row %s the run answered %v, want %v", c.status, err, c.unread)
 		}
 		if asked := len(world.adapter.asked()); asked != c.asked {
 			t.Fatalf("with its row %s the provider was asked %d times, want %d", c.status, asked, c.asked)

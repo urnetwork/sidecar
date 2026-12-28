@@ -1,8 +1,11 @@
 //go:build !js
 
-// computetest.FakeReleaseKeys (INTEGRATION.md §10.8 item 16; DESIGN §4.10, owner decisions 821 and 822): test release
-// key pairs, each one RSA-4096 and one ML-DSA-87 key, numbered from 1 as a build's pins number them, and the key
-// statements that carry trust from one pair to the next (DESIGN-COMPUTE §45.7).
+// computetest.FakeReleaseKeys (INTEGRATION.md §10.8 item 16; DESIGN §4.10, DESIGN-COMPUTE §45.7, owner decision 1149):
+// test release key pairs, each an Ed25519 and an ML-DSA-87 key, which sign SHA256SUMS in the form connect's releasesig
+// checks for every updater of ours (FakeRelease.Published).
+//
+// Beside them each pair still has the RSA-4096 key, the number and the key statements of before that decision, which no
+// `ur` reads any more. FakeReleaseSite and the end-to-end cases on it still publish releases in that form.
 //
 // Every key is drawn from the seed, so a `ur` built with pair 1's public lines (release_ur.go) trusts what a test signs
 // in another process, on another machine or a day later, and no private key is kept in a file. The same seed and number
@@ -13,6 +16,7 @@
 package computetest
 
 import (
+	"crypto/ed25519"
 	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -28,6 +32,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/urnetwork/connect/releasesig"
+
 	"github.com/urnetwork/sidecar"
 )
 
@@ -39,14 +45,17 @@ const (
 	FakeReleaseSeed = "test release"
 	// Both signatures' namespace and FIPS 204 context (an identifier).
 	FakeReleaseContext = "ur-release"
+	// The namespace of SHA256SUMS.sshsig, install.sh's own (an identifier).
+	FakeInstallNamespace = "ur-install"
 )
 
 // One test release key pair.
 type FakeReleasePair struct {
 	// 1 for the pair a first build pins.
-	Number   int
-	RsaKey   *rsa.PrivateKey
-	MldsaKey *mldsa.PrivateKey
+	Number     int
+	Ed25519Key ed25519.PrivateKey
+	RsaKey     *rsa.PrivateKey
+	MldsaKey   *mldsa.PrivateKey
 
 	signer ssh.Signer
 }
@@ -82,7 +91,55 @@ func newFakeReleasePair(name string, number int) (*FakeReleasePair, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &FakeReleasePair{Number: number, RsaKey: rsaKey, MldsaKey: mldsaKey, signer: signer}, nil
+	return &FakeReleasePair{
+		Number: number, Ed25519Key: ed25519.NewKeyFromSeed(fakeBytes(name, "ed25519", ed25519.SeedSize)),
+		RsaKey: rsaKey, MldsaKey: mldsaKey, signer: signer,
+	}, nil
+}
+
+// The pair's public keys as an updater of ours holds the release keys.
+func (self *FakeReleasePair) Keys() releasesig.Keys {
+	return releasesig.Keys{
+		Ed25519: []ed25519.PublicKey{self.Ed25519Key.Public().(ed25519.PublicKey)}, MlDsa87: []*mldsa.PublicKey{self.MldsaKey.PublicKey()},
+	}
+}
+
+// A signature over message by the Ed25519 key, as a line of SHA256SUMS.sigs.
+func (self *FakeReleasePair) ed25519Line(message []byte) releasesig.SigLine {
+	public := self.Ed25519Key.Public().(ed25519.PublicKey)
+	return releasesig.SigLine{
+		Name: releasesig.Ed25519Name, KeyId: releasesig.KeyId(releasesig.Ed25519Name, public), Signature: ed25519.Sign(self.Ed25519Key, message),
+	}
+}
+
+// The same by the ML-DSA-87 key under context, a release's being releasesig.ReleaseContext.
+func (self *FakeReleasePair) mldsaLine(context string, message []byte) (releasesig.SigLine, error) {
+	signature, err := self.MldsaKey.SignDeterministic(message, &mldsa.Options{Context: context})
+	if err != nil {
+		return releasesig.SigLine{}, err
+	}
+	return releasesig.SigLine{
+		Name: releasesig.MlDsa87Name, KeyId: releasesig.KeyId(releasesig.MlDsa87Name, self.MldsaKey.PublicKey().Bytes()), Signature: signature,
+	}, nil
+}
+
+// message's SHA256SUMS.sshsig by the Ed25519 key, as `ssh-keygen -Y sign -n <namespace>` writes it: what install.sh, which
+// runs before there is any ur, verifies under FakeInstallNamespace.
+func (self *FakeReleasePair) SignInstall(namespace string, message []byte) ([]byte, error) {
+	signer, err := ssh.NewSignerFromKey(self.Ed25519Key)
+	if err != nil {
+		return nil, err
+	}
+	return sidecar.ComputeSshsigSign(newFakeStream("sshsig", namespace), signer, namespace, message)
+}
+
+// The allowed_signers line install.sh pins for that signature.
+func (self *FakeReleasePair) InstallSignerLine() (string, error) {
+	public, err := ssh.NewPublicKey(self.Ed25519Key.Public())
+	if err != nil {
+		return "", err
+	}
+	return FakeInstallNamespace + ` namespaces="` + FakeInstallNamespace + `" ` + strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(public)), "\n"), nil
 }
 
 // An RSA-4096 key whose two primes are the first ones past each of two draws of stream.

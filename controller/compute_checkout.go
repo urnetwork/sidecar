@@ -253,6 +253,10 @@ func computeCheckoutCheck(settings *model.ComputeLedgerSettings, request *Comput
 		if _, ok := computeTierProduct(settings, request.Tier); !ok {
 			return fmt.Errorf("%w: a compute tier is mini, pro or ultra", ErrComputeCheckoutArgs)
 		}
+		// any of the three, since a plan may still renew as one that the settings sell no more
+		if _, ok := sidecar.ParseComputeTier(request.RenewsTier.String()); !ok && request.RenewsTier != 0 {
+			return fmt.Errorf("%w: a compute tier that renews is mini, pro or ultra", ErrComputeCheckoutArgs)
+		}
 		return nil
 	}
 	switch request.AutoRenew {

@@ -37,6 +37,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -142,7 +143,13 @@ type ComputeStandingWaiter interface {
 }
 
 // networkId's standing from the host's gate, waited for no longer than the settings say. ok false is not loaded.
+//
+// The network that isn't made yet has a new network's: only a seller's question asks for it (sales_answer.go), no request
+// comes from it, and no gate can load a network that nobody has (DESIGN-COMPUTE §9.5).
 func (self *ComputeEngine) networkStanding(ctx context.Context, networkId sidecar.Id) (sidecar.AbuseStanding, bool) {
+	if networkId == sidecar.Id(controller.ComputeSalesNewNetworkId) {
+		return sidecar.AbuseStandingProbation, true
+	}
 	gate, wait := self.host.AbuseOrUnloaded(), self.abuseSettings().StandingWait
 	waiter, waits := gate.(ComputeStandingWaiter)
 	if !waits || wait <= 0 {

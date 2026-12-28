@@ -89,7 +89,7 @@ func TestFakeReleaseUrIsStamped(t *testing.T) {
 	if err := json.Unmarshal(written[8:8+binary.BigEndian.Uint64(written)], got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Version != "2026.12.10+2" || got.Rsa != pair.RsaLine() || got.Mldsa != pair.MldsaLine() || got.Number != 3 || string(got.Featured) != "[]" ||
+	if got.Version != "2026.12.10+2" || !bytes.Equal(got.Ed25519, pair.Keys().Ed25519[0]) || !bytes.Equal(got.Mldsa, pair.Keys().MlDsa87[0].Bytes()) || string(got.Featured) != "[]" ||
 		got.Identities["stackpack"] != "stackpack/stackpack\nEngineering" || len(got.Harnesses) != 2 || got.Harnesses[1] != "agy" || !got.GrokTui || string(got.Models) != `{"version":7}` ||
 		len(got.Lacks) != 1 || got.Lacks[0] != "implicit_tag_owners" {
 		t.Fatalf("the region holds %+v", got)
