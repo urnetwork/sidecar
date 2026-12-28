@@ -3371,7 +3371,9 @@ existing  if the segment exists (412), evs HEADs it (one HDD operation, only on 
           with its LastModified as upload_ms, or 409 SEGMENT_STALE when that is over 23 h old: the client re-seals
           the chain under a new key and nonce, so a new segment id
           In a repo that is arriving a receipt of any age stands: a migration's mover sends each segment as its source
-          has it, and orphan GC passes over a repo that is neither active nor deleted
+          has it, and orphan GC passes over a repo that is neither active nor deleted. So does one an admin's upload is
+          answered while re-seed mode is on (re-seed, below): a device sends each segment of the history it kept as its
+          statement names it and can't seal it anew, and the mode skips the 24 h receipt rule
 push      the push request (step 3) and each part carry one receipt per new segment, unsigned and outside the
           statement; check h: each receipt's mac is valid, for this repo, its uploader is the push's signer, and
           upload_ms is under 24 h old by evs's clock; parts are checked at part time, and their records keep their
