@@ -70,6 +70,7 @@ func newTestHarnessContinueLink(t *testing.T) (*harnessContinueLink, *testSshDev
 func TestHarnessContinueWaitsForABusyScope(t *testing.T) {
 	link, devices, _, host := newTestHarnessContinueLink(t)
 	core, net := link.owner, devices.net
+	testEnclaveTiers(t, core, net, host.result.GetProvider())
 	want, err := link.resolveAs(t.Context(), devices.local, "studio", nil)
 	if err != nil || want.EnclaveId != host.id || want.SidecarId != host.device || want.SponsorId != net.member ||
 		want.Incarnation != host.incarnation || want.Name != "studio" || want.Role != "agents" {
@@ -115,10 +116,19 @@ func TestHarnessContinueWaitsForABusyScope(t *testing.T) {
 }
 
 // ENC-3. The agent's new repo moves the configuration while the enclave is looked for, and takes nobody's right to reach
-// it away. Another device of the member may, so that look refuses and the next is judged by it. An ended enclave is none.
+// it away: the look waits for the policy of that configuration, which says whether the enclave's privacy tier is on.
+// Another device of the member may, so that look refuses and the next is judged by it. An ended enclave is none.
 func TestHarnessContinueStandsThroughANewRepo(t *testing.T) {
 	link, devices, directory, host := newTestHarnessContinueLink(t)
 	net := devices.net
+	setTiers := testEnclaveTiers(t, link.owner, net, host.result.GetProvider())
+	waits := 0
+	link.owner.clock = &testReadRuleClock{now: link.owner.clock.Now(), waited: func() {
+		waits += 1
+		if waits == 2 {
+			setTiers(nil)
+		}
+	}}
 	during := func(change func()) (*harnessCrossingView, error) {
 		moved := false
 		directory.pushed = func() {
@@ -141,12 +151,13 @@ func TestHarnessContinueStandsThroughANewRepo(t *testing.T) {
 			Header: net.header(), RepoId: testConfigId("the agent's repo").Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
 		})
 	})
-	if err != nil || view.guest != host.device || net.log.State() == before {
-		t.Fatalf("a new repo ended the look: %v", err)
+	if err != nil || view.guest != host.device || net.log.State() == before || waits != 2 {
+		t.Fatalf("a new repo ended the look: %v, after %d waits for its policy", err, waits)
 	}
 	if _, err := during(func() { net.admitRemoteHarnessDevice("tablet") }); !errors.Is(err, ErrSessionContinueEnclave) {
 		t.Fatalf("a device admitted during the look: %v", err)
 	}
+	waits = 0
 	if _, err := during(func() {}); err != nil {
 		t.Fatalf("the look after that device: %v", err)
 	}

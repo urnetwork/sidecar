@@ -197,6 +197,7 @@ func TestStartedEnclaveChildOutlivesALaterConfiguration(t *testing.T) {
 	core.compute.Store(&sidecarComputeComponents{entries: append(slices.Clone(components.entries), &sidecarComputeEntry{
 		registration: &sidecarComputeRegistration{name: sidecarModelsComponentName}, component: &sidecarModels{enclaves: vault.storeOf(t, caller)}})})
 	t.Cleanup(func() { core.compute.Store(components) })
+	setTiers := testEnclaveTiers(t, core, net, "reference")
 
 	_, targets, _, err := core.remoteHarnessList(t.Context(), "")
 	if err != nil {
@@ -212,6 +213,15 @@ func TestStartedEnclaveChildOutlivesALaterConfiguration(t *testing.T) {
 	net.admitRemoteHarnessDevice("tablet")
 	if started.target.currentScope() || !started.stands(t.Context()) {
 		t.Fatal("an agent in an enclave ended as a tablet joined")
+	}
+	// the enclave's tier is asked of new work alone: what runs there goes on (DESIGN-COMPUTE 59.5)
+	setTiers([]ModelTier{ModelTierLight})
+	tierOff := (*ComputeModelRefusedError)(nil)
+	if _, err := started.changed(t.Context()); !errors.As(err, &tierOff) || tierOff.Rule != ComputeModelRuleTier {
+		t.Fatalf("a request for an enclave whose tier is off: %v", err)
+	}
+	if !started.stands(t.Context()) {
+		t.Fatal("an agent in an enclave ended as the enclave's tier was switched off")
 	}
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
 		net.revocation(incarnation, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))

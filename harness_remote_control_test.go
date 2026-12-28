@@ -184,13 +184,30 @@ func testHarnessRemoteEnclaveSettings(t *testing.T, core *Sidecar, network *test
 	}
 	directory.save(t, deviceId, file.EnclaveId, name)
 	directory.put(EnclaveSettingsPath(file.EnclaveId), deviceId, data)
-	disclosures := newTestDisclosureAckWorld(t)
-	testAddComputeEntries(core,
-		testAreasEntry(sidecarModelsComponentName, &sidecarModels{
-			sidecar: core, settings: DefaultModelsKeySettings(), infer: DefaultInferSettings(), store: disclosures.config.store, enclaves: enclaves,
-		}),
-		testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{check: disclosures.check}))
-	engine := NewAclEngine(deviceId, nil, nil, nil)
+	testAddComputeEntries(core, testAreasEntry(sidecarModelsComponentName, &sidecarModels{enclaves: enclaves}))
+	return testEnclaveTiers(t, core, network, file.Provider)
+}
+
+// Gives core, which holds its person's enclaves, what admits new work in one of provider (DESIGN-COMPUTE §59.5): the
+// person's settings, the provider's disclosure, and the policy of the network's newest head with every tier on. The
+// answer installs the policy of the head as it is by then, as the device's follower does, with the network's tiers, nil
+// for every one.
+func testEnclaveTiers(t *testing.T, core *Sidecar, network *testEnclaveNet, provider string) (setTiers func(tiers []ModelTier)) {
+	t.Helper()
+	disclosures, id := newTestDisclosureAckWorld(t), string(ComputeDisclosureFamilyEnclave)+":"+provider
+	if policy := disclosures.source.policy; policy.Disclosure(id) == nil {
+		told := *policy.Disclosure("enclave:hippius")
+		told.Id = id
+		policy.Providers = append(policy.Providers, &ComputePolicyProvider{Id: provider, Label: ComputeLabelAp})
+		policy.Disclosures = append(policy.Disclosures, &told)
+	}
+	models, err := core.models()
+	if err != nil {
+		t.Fatal(err)
+	}
+	models.sidecar, models.settings, models.infer, models.store = core, DefaultModelsKeySettings(), DefaultInferSettings(), disclosures.config.store
+	testAddComputeEntries(core, testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{check: disclosures.check}))
+	engine := NewAclEngine(core.Identity().SidecarId, nil, nil, nil)
 	core.ConfigFollower().aclEngine = engine
 	setTiers = func(tiers []ModelTier) {
 		t.Helper()
