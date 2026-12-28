@@ -158,6 +158,10 @@ func (self *storageBackTestPhone) ownExport() *storageRestoreTestLoss {
 	if err := service.ConfigSequencer().WriteRun(self.t.Context(), self.networkId, run); err != nil {
 		self.t.Fatal(err)
 	}
+	// what the device kept of this log as it enrolled, by which it knows the export for its own
+	if err := self.sidecar.TrustFirstUse(storageJoinTestGenesis(self.own)); err != nil {
+		self.t.Fatal(err)
+	}
 	own := &storageRestoreTestLoss{net: self.own}
 	own.export = own.exportOf(self.t, service, self.t.TempDir())
 	return own
