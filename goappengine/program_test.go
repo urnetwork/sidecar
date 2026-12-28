@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -266,7 +267,7 @@ func TestProgramIsLoadedOnce(t *testing.T) {
 		t.Errorf("the folder's rights: %v, %v", info, err)
 	}
 	kept := testKeptFiles(t, directory)
-	if len(kept) != 1 {
+	if len(kept) != testCompiledCount() {
 		t.Fatalf("kept %q", kept)
 	}
 	program.Close()
@@ -276,22 +277,23 @@ func TestProgramIsLoadedOnce(t *testing.T) {
 
 	// another version's file goes once this one's is written, and a damaged one is replaced
 	hourAgo := time.Now().Add(-time.Hour)
-	old := filepath.Join(filepath.Dir(kept[0]), "old")
-	content, err := os.ReadFile(kept[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	content[len(content)/2] ^= 0xff
-	for path, content := range map[string][]byte{old: []byte("old"), kept[0]: content} {
-		if err := errors.Join(os.WriteFile(path, content, 0o600), os.Chtimes(path, hourAgo, hourAgo)); err != nil {
+	for _, path := range kept {
+		content, err := os.ReadFile(path)
+		if err != nil {
 			t.Fatal(err)
+		}
+		content[len(content)/2] ^= 0xff
+		for path, content := range map[string][]byte{filepath.Join(filepath.Dir(path), "old"): []byte("old"), path: content} {
+			if err := errors.Join(os.WriteFile(path, content, 0o600), os.Chtimes(path, hourAgo, hourAgo)); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	program, readCount = newTestProgram(t, directory, func(settings *ProgramSettings) { settings.IdleTimeout = 10 * time.Millisecond })
 	if err := fail(program); err != nil {
 		t.Errorf("with a damaged file: %v", err)
 	}
-	if left := testKeptFiles(t, directory); len(left) != 1 || left[0] != kept[0] {
+	if left := testKeptFiles(t, directory); !slices.Equal(left, kept) {
 		t.Errorf("left %q", left)
 	}
 	// the idle one is gone, and the next run loads it again
@@ -366,7 +368,7 @@ func TestProgramsLoadIsStopped(t *testing.T) {
 		t.Errorf("the file was read %d times", *readCount)
 	}
 	kept := testKeptFiles(t, directory)
-	if len(kept) != 1 || strings.HasSuffix(kept[0], ".tmp") || program.KeptByteCount() < 1024 {
+	if len(kept) != testCompiledCount() || slices.Contains(kept, filepath.Join(directory, "half.123.tmp")) || canCompile() && program.KeptByteCount() < 1024 {
 		t.Errorf("kept %q of %d bytes", kept, program.KeptByteCount())
 	}
 	// it is loaded, so it runs without what is on the disk
