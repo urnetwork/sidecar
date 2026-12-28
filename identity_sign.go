@@ -240,9 +240,11 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 // Unsuspend, as QD-1732 lists it; a WindowDelegation, which a host checks under the subject's
 // BridgeIdentity.identity_key_sha256 (§17.9's verify); an enclave's setup statement, which an incarnation hands
 // members' devices with its evidence, to be checked under the hash its signer's row holds (QD-1736); a paired device's
-// two statements, which the other island checks under its bit-5 row's hash (pairing_statement.go); and a share's
-// statement, which another network's devices check under the hash the invite's table named (decision 1593). A statement
-// outside these carries none: its verifiers find the key by its row's hash (SigningKeyStore).
+// two statements, which the other island checks under its bit-5 row's hash (pairing_statement.go); a share's
+// statement, which another network's devices check under the hash the invite's table named (decision 1593); and an
+// Owner's yes to an enclave's store, which the enclave checks under the hash that the log on its disk holds
+// (enclave_store_reopen.go). A statement outside these carries none: its verifiers find the key by its row's hash
+// (SigningKeyStore).
 func SignedCarriesSignerKey(signedType bridge.SignedType) bool {
 	switch signedType {
 	case bridge.SignedType_SIGNED_PROJECTION_HEADER,
@@ -251,7 +253,7 @@ func SignedCarriesSignerKey(signedType bridge.SignedType) bool {
 		bridge.SignedType_SIGNED_DELEGATION_REVOKE, bridge.SignedType_SIGNED_DELEGATION,
 		bridge.SignedType_SIGNED_WINDOW_DELEGATION, bridge.SignedType_SIGNED_ENCLAVE_SETUP,
 		bridge.SignedType_SIGNED_PAIRED_REACH, bridge.SignedType_SIGNED_PAIRED_SSH_KEY,
-		bridge.SignedType_SIGNED_SHARE_STATEMENT:
+		bridge.SignedType_SIGNED_SHARE_STATEMENT, bridge.SignedType_SIGNED_ENCLAVE_STORE_REOPEN:
 		return true
 	}
 	return false
