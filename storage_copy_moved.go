@@ -5,8 +5,9 @@
 //
 //	log      the network's log, which moved with the storage, holds the copy's end, and the copy was not ahead of its holder
 //	holder   from that end on the log names no other device for the storage than the one the copy is of: neither at that end,
-//	         by the copy's own log, nor in an entry since. So what moved is the storage the copy is of, later than the copy,
-//	         and the move held each of its objects to a proof before it counted
+//	         by the copy's own log, nor in an entry since. One that was named and stands behind the holder at that end counts
+//	         too, since the end of the holder's own word alone gives it the storage. So what moved is the storage the copy is
+//	         of, later than the copy, and the move held each of its objects to a proof before it counted
 //
 // Where another device had it, or this device no longer has the entries that would say so, or the copy's log doesn't read, the
 // copy stays, and the page of the copies has its row (StorageCopyAhead). An island in use says nothing of the network's storage:
@@ -134,8 +135,9 @@ func (self *Sidecar) storageMovedWithCopy(ctx context.Context, state *ConfigStat
 	return nil, nil
 }
 
-// Whether the copy's own log, at the end that last has for it, names another device than holderId for the network's storage. True
-// also for a log that doesn't read as far as that end, which says nothing for the copy.
+// Whether the copy's own log, at the end that last has for it, names another device than holderId for the network's storage, be it
+// behind holderId (ConfigState.otherStoreDesignations). True also for a log that doesn't read as far as that end, which says
+// nothing for the copy.
 func (self *storageCopy) endNamesAnother(ctx context.Context, last *storageCopyState, holderId Id) (bool, error) {
 	cluster, err := self.backend.BlobStore().FirstCluster()
 	if err != nil {
@@ -154,7 +156,7 @@ func (self *storageCopy) endNamesAnother(ctx context.Context, last *storageCopyS
 		return true, nil
 	}
 	indexer, named := end.StoreIndexer()
-	return named && indexer.SidecarId != holderId, nil
+	return named && indexer.SidecarId != holderId || 0 < len(end.otherStoreDesignations(holderId)), nil
 }
 
 // Whether body, one entry of a network's log, names another device than holderId for the network's storage.

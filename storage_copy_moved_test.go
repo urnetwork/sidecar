@@ -65,6 +65,46 @@ func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
 	}
 }
 
+// A naming signs the next holder's word first and the end of the old one's after it (indexerStoreEnds), so a copy may end between
+// the two: the old holder has the storage at that end, and what gives it to the next one is an entry that names nobody else.
+func TestACopyStaysWhereTheNextHolderWasNamedBeforeItsEnd(t *testing.T) {
+	take := newStorageTakeTestCopy(t, false)
+	log, sidecar, holderId := take.world.net, take.device.sidecar, take.world.holder.sidecarId
+	other := log.device("the next holder", log.ownerMemberId)
+	log.admitDevice(log.owner, other, 0)
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(other))
+	take.copiedThrough = uint64(len(log.entries))
+	own := *take.record().Own
+	own.HolderId = &holderId
+	copied, err := sidecar.openOwnStorageCopy(t.Context(), &own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copied.pass(t.Context(), take.source(), storageCopyTestStands, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := copied.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if indexer, _ := log.log.State().StoreIndexer(); indexer.SidecarId != holderId {
+		t.Fatalf("at the copy's end the storage is %s's", indexer.SidecarId)
+	}
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: log.header(), SidecarId: holderId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+	take.device.reads(log, uint64(len(log.entries)))
+	state, err := sidecar.verifiedConfigState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if indexer, _ := state.StoreIndexer(); indexer.SidecarId != other.sidecarId {
+		t.Fatalf("after the old holder's end the storage is %s's", indexer.SidecarId)
+	}
+	if answer, err := sidecar.storageMovedWithCopy(t.Context(), state, &own); err != nil || answer == nil || answer.State != StorageCopyAhead {
+		t.Errorf("the copy of the old holder's storage: %+v %v", answer, err)
+	}
+}
+
 // Which entries of a log say that the storage was at another device.
 func TestEntriesThatNameAnotherHolder(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
