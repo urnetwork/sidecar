@@ -4620,20 +4620,43 @@ end       the device's own store is kept until the store in use has each reposit
 
 ```text
 when      the holder hasn't answered for 5 min, or was removed, and doesn't answer a last question
-question  it names the time the copy is from and each repository that isn't in it, or how many have no name on this
-          device, and says that they are gone. The yes carries a digest of exactly that; a copy that changed since asks
-          again
+question  it names the time the copy is from, each repository that isn't whole in it, or how many have no name on this
+          device, and what the holder's disk didn't give when it was copied. What is missing stays with the lost device,
+          and nothing says that it is gone (owner decision 1655). The yes carries a digest of exactly that; a copy that
+          changed since asks again
 who       an Owner's own device signs that the copy's device holds the network's storage and the lost one doesn't, with
           a presence key where the network asks for one. The copy's device believes nothing of it: it checks the asker,
           the holder's silence, the copy and the signatures by its own verified log
 log       the copy's log goes on with every entry that either device read, each under the log's own rules, and then
           takes the signatures as from any holder. A log short of what the signer read, or another one, refuses, and
           the copy stays what it was
+ready     nobody is signed out before the copy could go on (owner decision 1654). The copy's device makes every check
+          first, and answers that it is ready. It writes nothing for that
+servers   api has which device holds the storage of a network whose own device does. The Owner's device ends the lost
+          one's sign-in there, and the same call names the device that goes on (POST /network/remove-client,
+          `storage_to`). api writes both in one transaction, or neither: while another standing device has the storage
+          than the one removed, nothing is removed, the refusal names that one, and the copy stays a copy. So two copies
+          that reach neither each other nor a third can't both do it, and one Owner's device that alone can't reach a
+          healthy holder has to be answered by the others first (where). Where the new holder is itself removed, the
+          next goes on in its place
+moves     api hears of every other change of the holder too (owner decision 1661), or a copy that was off during a move
+          could go on in the place of the device from before. An Owner's device signs who has the storage, under a
+          purpose of its own, so that it is no statement of the log (POST /sidecar/storage-holder). Nobody is signed
+          out. Before the log names another device, api has the one with the storage. Before that one's log stops for
+          the new one, api has the new one, and while api doesn't answer the move waits and the old holder goes on. An
+          enclave's start is told before its disk can open, with its enclave's tag, so that a later start goes on from
+          it. A move home from our servers is written as they let go of the storage. A move that is given back or
+          called off names the holder that stays. The storage may come back to a device that had it before: the newest
+          word counts. A caller that names another device before it than api has is refused with that one's name,
+          and saying the same again changes nothing
+where     before that, the asking device asks every standing device of the network's members where the storage is, 64 at
+          a time. One that answers for the holder, or names another new one, ends it. A device that lists the log and
+          doesn't answer may have taken it over: the page says "no answer yet", and nobody is signed out
 alone     of two copies that two Owners press at the same moment one goes on. A device that lists the log, serves it
           and is named by it has taken it over: the asking device looks before its person signs, the copy's device
           before its log takes anything. Then the copy's device asks each other device that keeps one: the one that
           asked before goes first, else the smaller id; it asks once more after its own record says that it goes on,
-          and there the smaller id goes first. Two that can't reach each other can still both do it
+          and there the smaller id goes first
 refusal   takes away what the taking over wrote into the copy's log, newest entry first
 after     the copy's directory becomes that device's store. Each other device that finds the holder silent and the same
           log there, holding all that it read, goes over by itself. For up to 30 days every device sends what it has
@@ -4642,6 +4665,13 @@ after     the copy's directory becomes that device's store. Each other device th
           versions that had its window runs there, also after a restart: its cancel may be in what is still to come
 lost      the lost device is removed from the network, so that it can't serve its old store. Where that needs a key the
           page keeps "Remove <device>" until it is done. Nothing here deletes any of the network's content
+back      the lost device that comes back finds itself signed out. Its page of the storage says so, and that what was
+          saved only there is still on it, and it can export it (owner decision 1655)
+further   a device that read more of the log than the one that goes on with it stays with what it has: it would have to
+          forget what it knows to be so. Its page says that, and that signing out and in takes it over
+gap       a copy or an export that lacks what the disk didn't give is never said to be whole: a copy like that is
+          "partial", its row, the question, an export's end and an import's check say how much is missing and of which
+          repositories (owner decision 1656)
 ```
 
 **A move whose mover is lost** (D-EVS-83; the owner, 2026-12-25; not built). The device that moves a store can be lost in the middle. Another Owner's device then finishes the move, or takes the old store into use again, after a wait and on that Owner's own confirmation there:
