@@ -428,6 +428,11 @@ type mailConfigTestGate struct {
 	answered bool
 	refusal  error
 	standing bool
+	// Whether a finished use answers its action asked again only while what it did stands, as ApprovalGate.answersAgain
+	// has it (SidecarEffectStanding); unset, it always answers. A use made afresh has a key of its own.
+	asksOnceUnstanding bool
+	// How many uses of an action's bytes such a fresh one followed.
+	earlierUses map[string]int
 }
 
 // Where a held action's request stands, its log asked first.
@@ -444,7 +449,9 @@ func (self *mailConfigTestGate) ApprovalStatus(ctx context.Context, approvalId I
 }
 
 func newMailConfigTestGate() *mailConfigTestGate {
-	return &mailConfigTestGate{lookups: map[SidecarActionKind]SidecarEffectLookup{}, outcomes: map[string]*SidecarOutcome{}}
+	return &mailConfigTestGate{
+		lookups: map[SidecarActionKind]SidecarEffectLookup{}, outcomes: map[string]*SidecarOutcome{}, earlierUses: map[string]int{},
+	}
 }
 
 // The key of the use an action's bytes are spent under.
@@ -453,7 +460,17 @@ func mailConfigTestEffectKey(canonical []byte) []byte {
 	return key[:]
 }
 
+// The key of the newest use of an action's bytes: the first one's, or a fresh one's.
+func (self *mailConfigTestGate) effectKeyWithLock(canonical []byte) []byte {
+	earlier := self.earlierUses[string(canonical)]
+	if earlier == 0 {
+		return mailConfigTestEffectKey(canonical)
+	}
+	return mailConfigTestEffectKey(fmt.Appendf(bytes.Clone(canonical), " after %d more", earlier))
+}
+
 func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	var useKey []byte
 	recorded, err := func() (*SidecarOutcome, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -476,6 +493,14 @@ func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAc
 			// the use did nothing, and the person, asked again, says yes
 			outcome = nil
 		}
+		useKey = self.effectKeyWithLock(action.Canonical)
+		if effect, ok := action.Effect.(SidecarEffectStanding); ok && self.asksOnceUnstanding && outcome != nil && outcome.State == ApprovalOutcomeDone {
+			if stands, err := effect.Stands(ctx, useKey, bytes.Clone(outcome.EffectRef)); err != nil || !stands {
+				outcome = nil
+				self.earlierUses[string(action.Canonical)] += 1
+				useKey = self.effectKeyWithLock(action.Canonical)
+			}
+		}
 		if outcome != nil && outcome.State != ApprovalOutcomeUncertain {
 			return &SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef), RecordedTime: outcome.RecordedTime}, nil
 		}
@@ -486,13 +511,13 @@ func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAc
 		return err
 	}
 	if recorded != nil {
-		recorded.effectKey = mailConfigTestEffectKey(action.Canonical)
+		recorded.effectKey = useKey
 		action.Outcome = recorded
 		return nil
 	}
 	var effectKey []byte
 	if !self.standing {
-		effectKey = mailConfigTestEffectKey(action.Canonical)
+		effectKey = useKey
 	}
 	effectRef, runErr := action.Effect.Run(ctx, effectKey)
 	outcome := &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: runErr}
