@@ -191,6 +191,10 @@ type EvsWorldSettings struct {
 	// unknown rule loses one at a time, fell short of the dry run's, and the rerun losing the last found none (FS-1's
 	// "never fired"). Non-positive leaves a report to the producer's context.
 	UsageReportTimeout time.Duration
+	// How long each instance's usage producer gathers a window before it reports it
+	// (sidecar.QuotaUsageBatcherSettings.WindowTimeout), 0 for the producer's own 60 s. A schedule sets a longer one
+	// where a window's end would fall on another moment it orders, as the purge's, whose allowance is 60 s too.
+	UsageWindowTimeout time.Duration
 	// The balance Setup gives the world's network in the fake Quota: 1 TiB, past what any schedule writes, so no
 	// push meets a spent balance its schedule did not plan.
 	QuotaBalanceByteCount int64
@@ -1004,10 +1008,12 @@ func (self *EvsWorld) awaitReady(host EvsTierHost) error {
 	}
 }
 
-// An instance's usage producer's settings: sidecar's, a report bounded as settings.UsageReportTimeout says.
+// An instance's usage producer's settings: sidecar's, a report bounded as settings.UsageReportTimeout says and a window
+// as long as settings.UsageWindowTimeout says.
 func evsWorldUsageSettings(settings *EvsWorldSettings) *sidecar.QuotaUsageBatcherSettings {
 	usage := sidecar.DefaultQuotaUsageBatcherSettings()
 	usage.ReportTimeout = settings.UsageReportTimeout
+	usage.WindowTimeout = cmp.Or(settings.UsageWindowTimeout, usage.WindowTimeout)
 	return usage
 }
 

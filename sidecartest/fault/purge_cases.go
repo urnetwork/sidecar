@@ -4,12 +4,13 @@
 // read of the newest version follows each deletion, and evacuation's sweep runs a day on.
 //
 //	FS-64  Fs64ReaderAcrossAPurge, the registered case: p.bin, 9 MiB in two chunks, versionless. The reader holds the
-//	       first version's locators (evsr held after it read the entry) while evs1 commits the replacement; nothing goes
-//	       before the 60 s allowance, then both replaced chunks do, and the reader, released, reads the replacement and
-//	       alarms on nothing. The replaced version reads collected, its signed entry still in the history. The twin,
+//	       first version's locators from a head read, paused with that answer in hand (purgeCaseReaderHolds) and no
+//	       request open, which the client itself would end before the allowance does, while evs1 commits the
+//	       replacement; nothing goes before the 60 s allowance, then both replaced chunks do, and the reader, released,
+//	       reads the replacement and alarms on nothing. The replaced version reads collected, its signed entry still in the history. The twin,
 //	       Fs64NothingReplaced, writes once and deletes nothing.
 //	       Fs64CachedHead: the replacement's write of the head cache fails, so evsr serves the replaced head after the
-//	       purge; the reader is answered the replacement.
+//	       purge; the reader, which never had the replaced content, is answered the replacement.
 //	       Fs64CitedElsewhere: a device that still holds the replaced version, as one that was away does, pushes a new
 //	       path naming its segment, inside the allowance and after the purge: refused 409 VERSIONING both times, so no
 //	       version ever names what the purge takes
@@ -31,7 +32,7 @@
 //	FS-67  Fs67DirectoryRemoved, the registered case (T2): dir, holding a kind-5 file and a staged one, removed by one
 //	       push that lists them: the kind-5 content goes after the allowance, the staged one's with its batch, and
 //	       dir/a.bin written again below the removed directory keeps its own content through the fold, the sweep and the
-//	       markers' collection. The twin, Fs67NothingRemoved, removes nothing and deletes nothing.
+//	       markers' collection, due once the fold has passed the removal by a base range. The twin, Fs67NothingRemoved, removes nothing and deletes nothing.
 //	       Fs67RemovalRacesAWrite: the removal held before its head CAS while another device replaces a listed file: the
 //	       survivor's content stays whole
 //
@@ -64,11 +65,22 @@ var (
 // Past the 25 h a minute's batch stays, and a minute more: the evacuation then takes it.
 const purgeCaseAged = 25*time.Hour + 2*time.Minute
 
+// Where the reader stands with a head read's answer verified and the head pinned, its segments not asked for yet: the
+// evs client's own barrier.
+const purgeCaseReaderHolds = "evs.pin.raise.after"
+
+// How long an instance gathers its usage here: past the readers' allowance, on whose end the producer's own 60 s window
+// would close. The purge that falls due there counts what it deletes in that window, and in FS-65's killed cases ends the
+// instance, so a run's reports, which are host writes that §22.8's unknown rule loses one at a time, would differ from
+// the dry run's.
+const purgeCaseUsageWindow = time.Hour
+
 // A general repo whose instances purge: admin writes through adminInstances, evs1 then evs2 with none given, writer
 // through evs2 then evs1, and reader reads through evsr.
 func newPurgeCaseWorld(net *Net, adminInstances ...string) *EvsWorld {
 	settings := fsDropWorldSettings(protocol.RepoKind_REPO_KIND_GENERAL, false)
 	settings.Purge = true
+	settings.UsageWindowTimeout = purgeCaseUsageWindow
 	if 0 < len(adminInstances) {
 		settings.Devices[0].Instances = adminInstances
 	}
@@ -124,7 +136,7 @@ func fs64Schedule(net *Net, replaced bool) *Schedule {
 		{Actor: "check", Action: world.MarkStore(mark)},
 		// the reader holds the first version's locators, its segments not asked for yet
 		{Actor: "reader", Action: world.VerifyAcross("reader", "p.bin"), Background: true},
-		{Actor: "evsr", Await: evsservice.BarrierReadEntriesAfter},
+		{Actor: "reader", Await: purgeCaseReaderHolds},
 	}
 	if replaced {
 		steps = append(steps, []*Step{
@@ -140,7 +152,7 @@ func fs64Schedule(net *Net, replaced bool) *Schedule {
 		steps = append(steps, purgeCaseAllowance(world, "evs1")...)
 	}
 	steps = append(steps, []*Step{
-		{Release: []string{sidecartest.ActorBarrierSite("evsr", evsservice.BarrierReadEntriesAfter)}},
+		{Release: []string{sidecartest.ActorBarrierSite("reader", purgeCaseReaderHolds)}},
 		{Actor: "reader", Join: true},
 		{Actor: "reader", Action: world.Verify("reader", "p.bin")},
 		{Actor: "reader", Action: world.VerifyCached("reader", "p.bin")},
@@ -162,7 +174,8 @@ func Fs64CachedHead(net *Net) *Schedule {
 	steps := []*Step{
 		{Actor: "admin", Action: world.Setup},
 		{Actor: "admin", Action: world.WriteVersioning("admin", "p.bin", fs72Kind5Content("fs64 cached 1"), sidecar.EvsVersioningOff)},
-		{Actor: "reader", Action: world.VerifyCached("reader", "p.bin")},
+		// by another device: the reader's own would keep the content, and read it on a cached head with nothing asked of evs
+		{Actor: "writer", Action: world.VerifyCached("writer", "p.bin")},
 		// the replacement's step 8 fails its write of the head's cache entry, which keeps the replaced head
 		{Fault: &FaultPlan{Op: sidecartest.FaultOpRedis, KeyPrefix: evsservice.HeadCacheKey(world.RepoId), Result: FailBeforeApply, Actor: "evs1", WritesOnly: true}},
 		{Actor: "admin", Action: world.WriteVersioning("admin", "p.bin", fs72Kind5Content("fs64 cached 2"), "")},
@@ -518,7 +531,12 @@ func fs67Schedule(net *Net, removed bool) *Schedule {
 		{Actor: "check", Action: holdCaseVersionStored(world, "dir/b.txt", 1, false)},
 		{Actor: "check", Action: holdCaseVersionStored(world, "dir/a.bin", 2, true)},
 		{Actor: "reader", Action: world.Verify("reader", "dir/a.bin", "keep.bin")},
-		{Advance: 31 * 24 * time.Hour},
+		// a marker is collectable once the fold has passed its removal by a base range, whatever time has gone by
+		{Actor: "writer", Action: world.WriteMany("writer", "n/%03d.txt", 0, 35)},
+		{Actor: "writer", Action: world.WriteMany("writer", "n/%03d.txt", 35, 35)},
+		{Actor: "evs1", Action: world.Fold("evs1")},
+		// raises folded_through past dir's removal by that range
+		{Actor: "admin", Action: world.WriteVersioning("admin", "y.txt", fs72StagedContent("fs67 y"), sidecar.EvsVersioningOff)},
 		{Actor: "taskworker", Action: world.CollectMarkers()},
 		{Actor: "reader", Action: world.Verify("reader", "dir/a.bin", "keep.bin")},
 	}...)
