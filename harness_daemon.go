@@ -367,28 +367,6 @@ func harnessDaemonAgent(harness *Harness, agentId string) (HarnessAgent, error) 
 	return agent, nil
 }
 
-// The open agent of the registered name, or nil. A program's runs share its name: the one at work answers to it, else
-// the one that began last.
-func (self *Harness) agentNamed(name string) HarnessAgent {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	var named *harnessAgent
-	atWork := false
-	for _, agent := range self.agents {
-		if agent.name != name || agent.isClosed() {
-			continue
-		}
-		running := agent.Running()
-		if named == nil || running && !atWork || running == atWork && named.Run().Id().Less(agent.Run().Id()) {
-			named, atWork = agent, running
-		}
-	}
-	if named == nil {
-		return nil
-	}
-	return named
-}
-
 // The reply naming agent.
 func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 	model := ""

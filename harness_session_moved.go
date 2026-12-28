@@ -327,6 +327,28 @@ func (self *Harness) reopenLost(ctx context.Context, runId Id) error {
 	return err
 }
 
+// The open agent of the registered name, or nil. A program's runs share its name: the one at work answers to it, else
+// the one that began last.
+func (self *Harness) agentNamed(name string) HarnessAgent {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	var named *harnessAgent
+	atWork := false
+	for _, agent := range self.agents {
+		if agent.name != name || agent.isClosed() {
+			continue
+		}
+		running := agent.Running()
+		if named == nil || running && !atWork || running == atWork && named.Run().Id().Less(agent.Run().Id()) {
+			named, atWork = agent, running
+		}
+	}
+	if named == nil {
+		return nil
+	}
+	return named
+}
+
 // The agent of that name whose run is open on this device: this Harness has it, or its start hasn't come to it yet. Without this a
 // person who returns to their session right after a start would get a new one of its name that knows nothing of it. An error where the
 // run can't be reopened now, nil where there is none of the name.
