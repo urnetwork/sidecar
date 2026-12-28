@@ -29,6 +29,7 @@ var testStorageFields = map[protoreflect.Name][]string{
 	"EvsStoreManifest": {
 		"1 format uint32", "2 network_id bytes", "3 genesis_sha256 bytes", "4 export_id bytes", "5 time_ms int64",
 		"6 tip AuthPin", "7 repos repeated EvsStoreManifestRepo", "8 objects_sha256 bytes", "9 object_count uint64",
+		"10 left_out_keys repeated string", "11 left_out_count uint64",
 	},
 	"EvsStoreManifestRepo": {"1 repo_id bytes", "2 kind RepoKind", "3 refs repeated EvsStoreManifestRef"},
 	"EvsStoreManifestRef":  {"1 ref_id bytes", "2 version uint64", "3 chain bytes"},
@@ -69,7 +70,7 @@ var testStorageEvsFields = map[protoreflect.Name][]string{
 		"9 drops repeated EvsReseedDrop", "10 imported EvsImported",
 	},
 	"EvsObjectsReply":      {"1 objects repeated EvsListedObject", "2 after string"},
-	"EvsListedObject":      {"1 key string", "2 byte_count uint64", "3 sha256 bytes", "4 entry_state string"},
+	"EvsListedObject":      {"1 key string", "2 byte_count uint64", "3 sha256 bytes", "4 entry_state string", "5 damaged bool"},
 	"EvsMoveRequest":       {"1 migration_id bytes", "2 to EvsRepoState", "3 moved_to EvsStoreMode"},
 	"EvsStoreObjectsReply": {"1 objects repeated EvsListedObject", "2 after string"},
 }

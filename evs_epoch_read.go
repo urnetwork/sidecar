@@ -1008,9 +1008,10 @@ type evsOpenedRow struct {
 // open under entry_epoch (0: the head's current one) and carried rows under their own epoch, then each delta after it
 // in version order, a walked delta's rows under its statement's epoch and one below the walk under the current epoch
 // (DESIGN-DETAILS 9.3's W1), each delta adding or replacing rows and removing the tokens it lists. Every row opens
-// under its own epoch's keys and AAD and is checked against its token, recomputed from the directory's token in that
-// epoch, since evs folds the table itself and only the token ties a row to a path. Any failure refuses the whole
-// listing, alarmed as tamper. This is the table as evs holds it, which a lookup and a floor read (9.2.3's E2).
+// under its own epoch's path key, its own generation's manifest key and their AAD, and is checked against its token,
+// recomputed from the directory's token in that epoch, since evs folds the table itself and only the token ties a row to
+// a path. A row above the generation of its push, or of the head for the fold, is refused. Any failure refuses the whole
+// listing, one that no missing key explains alarmed as tamper. This is the table as evs holds it, which a lookup and a floor read (9.2.3's E2).
 func (self *EvsRepo) openListing(ctx context.Context, result *evsReadResult, index int) (map[EvsToken]*evsOpenedRow, error) {
 	rows, _, err := self.openListingRuled(ctx, result, index, nil)
 	return rows, err
@@ -1022,8 +1023,8 @@ func (self *EvsRepo) openListing(ctx context.Context, result *evsReadResult, ind
 func (self *EvsRepo) openListingRuled(ctx context.Context, result *evsReadResult, index int, ruled evsPrefixReader) (map[EvsToken]*evsOpenedRow, map[EvsToken]*evsOpenedRow, error) {
 	verified := result.replies[index]
 	names := result.paths[index].names
-	epochKeys := func(epoch uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
-		manifest, err := result.keys.manifest(ctx, epoch)
+	epochKeys := func(epoch uint64, generation uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
+		manifest, err := result.keys.manifest(ctx, generation)
 		if err != nil {
 			return nil, nil, EvsToken{}, err
 		}
@@ -1048,9 +1049,15 @@ func (self *EvsRepo) openListingRuled(ctx context.Context, result *evsReadResult
 		if table == nil {
 			return nil
 		}
-		opened, err := EvsOpenNameTable(table, tableEpoch, epochKeys)
+		most := result.head.Head.GetGeneration()
+		if delta != nil && delta.Statement != nil {
+			most = delta.Statement.Push.GetGeneration()
+		}
+		opened, err := EvsOpenNameTable(table, tableEpoch, most, epochKeys)
 		if err != nil {
-			self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, result.paths[index].path, nil)
+			if evsNameTampered(err) {
+				self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, result.paths[index].path, nil)
+			}
 			return err
 		}
 		ignored := false

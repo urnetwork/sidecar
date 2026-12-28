@@ -515,7 +515,7 @@ message EvsMigrateRequest {
 // 11.13.1's older row: an import's Signed EvsReseed over the whole repo and the refs it covers.
 message EvsImported { bytes statement = 1; bytes refs = 2; }
 message EvsObjectsReply { repeated EvsListedObject objects = 1; string after = 2; }
-message EvsListedObject { string key = 1; uint64 byte_count = 2; bytes sha256 = 3; string entry_state = 4; }
+message EvsListedObject { string key = 1; uint64 byte_count = 2; bytes sha256 = 3; string entry_state = 4; bool damaged = 5; }
 message EvsMoveRequest { bytes migration_id = 1; EvsRepoState to = 2; EvsStoreMode moved_to = 3; }
 message EvsStoreObjectsReply { repeated EvsListedObject objects = 1; string after = 2; }
 message EvsLeaseRequest { bytes ref_id = 1; uint64 base_version = 2; uint32 ms = 3; }

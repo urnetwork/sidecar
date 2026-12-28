@@ -88,7 +88,7 @@ func (self *EvsClient) PrepareConfigHead(ctx context.Context, key *EvsRepoKey, g
 	if plan.pathKey, err = keys.path(ctx, plan.PathEpoch); err != nil {
 		return nil, err
 	}
-	if plan.nameKey, err = keys.manifest(ctx, plan.PathEpoch); err != nil {
+	if plan.nameKey, err = keys.manifest(ctx, plan.Generation); err != nil {
 		return nil, err
 	}
 

@@ -138,6 +138,16 @@ func TestARefusedRotationIsPoisonedAndRotatedPast(t *testing.T) {
 		if err := flow.client.RunPending(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
 			t.Errorf("%s, which may not rotate, at a refused rotation: %v", device.label, err)
 		}
+		// what it reads with stays the generation before, and what others sealed to the refused one is read by its number
+		if key, err := flow.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+			t.Errorf("%s's current key after a refused rotation: %+v %v", device.label, key, err)
+		} else if second.Repo(world.repoId).GetHoldersShrunkAt() <= key.Auth().GetVersion() {
+			// what a group's removal and an enclave's seat judge by
+			t.Errorf("%s's current key covers the removal, which has no generation yet", device.label)
+		}
+		if key, err := flow.client.RepoKey(world.ctx, world.repoId, 2); err != nil || key.Generation() != 2 {
+			t.Errorf("%s's key of the refused generation, by its number: %v", device.label, err)
+		}
 	}
 	if world.store.callCount("ClaimGeneration") != 0 {
 		t.Fatalf("a device that may not rotate claimed")
@@ -165,6 +175,9 @@ func TestARefusedRotationIsPoisonedAndRotatedPast(t *testing.T) {
 		}
 		if held, poisoned, found, err := flow.client.TestHeldGeneration(world.repoId, 3); err != nil || !found || held == nil || poisoned {
 			t.Errorf("%s's generation 3: found %t, poisoned %t, %v", device.label, found, poisoned, err)
+		}
+		if key, err := flow.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || key.Generation() != 3 {
+			t.Errorf("%s's current key past the refused rotation: %+v %v", device.label, key, err)
 		}
 	}
 	if world.store.newestGeneration(world.groupId) != 3 {

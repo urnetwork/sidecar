@@ -56,6 +56,11 @@ type searchRemoteHeldKeys struct {
 	heldRepoKey func(Id, uint64) *EvsRepoKey
 }
 
+var (
+	_ GkmClient          = (*searchRemoteHeldKeys)(nil)
+	_ GkmStatementSealer = (*searchRemoteHeldKeys)(nil)
+)
+
 // A context that has already ended.
 func searchRemoteEndedContext() context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -84,6 +89,16 @@ func (self *searchRemoteHeldKeys) RepoKey(ctx context.Context, repoId Id, genera
 
 // Refused: serving writes nothing.
 func (self *searchRemoteHeldKeys) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	return nil, ErrGkmUnavailable
+}
+
+// Refused: serving writes nothing.
+func (self *searchRemoteHeldKeys) EnsureSealable(ctx context.Context, configRepoId Id) (*EvsRepoKey, error) {
+	return nil, ErrGkmUnavailable
+}
+
+// Refused: serving writes nothing.
+func (self *searchRemoteHeldKeys) EnsureRulesSealable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	return nil, ErrGkmUnavailable
 }
 

@@ -1242,7 +1242,7 @@ func (self *DirectoryEvsCards) resolvePath(ctx context.Context, read *directoryE
 // Learns the names a directory's delta adds, its rows opened under their epochs' keys and checked against their
 // tokens. A delta whose directory no name places is passed by, its children found later by listing if they stand; one
 // whose rows do not open alarms tamper, naming its signer, and teaches nothing.
-func (self *DirectoryEvsCards) learnDelta(ctx context.Context, read *directoryEvsCardsRead, change *EvsCheckedChange, entry *protocol.EvsEntryVersion, epoch uint64, signerId *Id) error {
+func (self *DirectoryEvsCards) learnDelta(ctx context.Context, read *directoryEvsCardsRead, change *EvsCheckedChange, entry *protocol.EvsEntryVersion, epoch uint64, generation uint64, signerId *Id) error {
 	if entry.GetNames() == nil || len(entry.GetNames().GetNames()) == 0 {
 		return nil
 	}
@@ -1250,8 +1250,8 @@ func (self *DirectoryEvsCards) learnDelta(ctx context.Context, read *directoryEv
 	if err != nil || !ok {
 		return err
 	}
-	epochKeys := func(rowEpoch uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
-		manifest, err := read.keys.manifest(ctx, rowEpoch)
+	epochKeys := func(rowEpoch uint64, rowGeneration uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
+		manifest, err := read.keys.manifest(ctx, rowGeneration)
 		if err != nil {
 			return nil, nil, EvsToken{}, err
 		}
@@ -1273,8 +1273,8 @@ func (self *DirectoryEvsCards) learnDelta(ctx context.Context, read *directoryEv
 		}
 		return manifest, pathKey, tokens.Last(), nil
 	}
-	opened, err := EvsOpenNameTable(entry.GetNames(), epoch, epochKeys)
-	if errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsTokenInvalid) {
+	opened, err := EvsOpenNameTable(entry.GetNames(), epoch, generation, epochKeys)
+	if evsNameTampered(err) {
 		self.client.alarm(read.repo.repoId, read.refId, SidecarEvsAlarmTamper, "", signerId)
 		return nil
 	}
@@ -1540,7 +1540,7 @@ func (self *DirectoryEvsCards) cardFiles(ctx context.Context, read *directoryEvs
 				if err != nil {
 					return err
 				}
-				return self.learnDelta(ctx, read, delta.change, delta.entry, push.GetPathEpoch(), signerId)
+				return self.learnDelta(ctx, read, delta.change, delta.entry, push.GetPathEpoch(), push.GetGeneration(), signerId)
 			})
 		}
 		deltas.close()

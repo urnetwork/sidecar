@@ -177,7 +177,8 @@ func evsDirectoryChanges(ctx context.Context, plan *EvsWritePlan, planned map[st
 }
 
 // The rows a directory change adds and the child tokens it removes, in the plan's current epoch: each added child's
-// token, kind and name sealed alone under manifest_p, the directory's token its parent; each removed child's token in
+// token, kind and name sealed alone under the push's generation, which the row says, the directory's token its parent;
+// a removal seals no name; each removed child's token in
 // the current epoch and in each listed source at or above the child's floor, so a fold drops a carried row too
 // (DESIGN-DETAILS 9.2.5's G). Rows sort by token, as a table's do.
 func (self *EvsWritePlan) directoryRows(ctx context.Context, change *EvsPlannedPath) error {
@@ -201,11 +202,14 @@ func (self *EvsWritePlan) directoryRows(ctx context.Context, change *EvsPlannedP
 			}
 			continue
 		}
-		sealedName, err := EvsNameSeal(self.nameKey, parent, token, child.name)
+		sealedName, err := EvsNameSealIn(self.nameKey, self.PathEpoch, parent, token, child.name)
 		if err != nil {
 			return err
 		}
-		change.Names = append(change.Names, &protocol.EvsName{Token: token.Bytes(), Kind: uint32(child.kind), SealedName: sealedName})
+		change.Names = append(change.Names, &protocol.EvsName{
+			Token: token.Bytes(), Kind: uint32(child.kind), SealedName: sealedName,
+			Generation: EvsRowGenerationOf(self.PathEpoch, self.nameKey.generation),
+		})
 	}
 	slices.SortFunc(change.Names, func(a *protocol.EvsName, b *protocol.EvsName) int {
 		return strings.Compare(string(a.GetToken()), string(b.GetToken()))
