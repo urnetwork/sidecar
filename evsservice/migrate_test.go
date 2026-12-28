@@ -151,9 +151,11 @@ func TestMigrateTakesFormat2History(t *testing.T) {
 	fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE})
 	next := fixture.plan()
 	next.PushId = testId("a push after the move")
-	upload(reseedTestKind5Bytes(next, "new"), next.PushId)
-	fixture.createVersionless(next, "new")
-	fixture.requireCommitted(fixture.post(fixture.token(fixture.check.signerId), fixture.bodyFormat2(next)), 3)
+	newId, receipt := history.upload(fixture.pushFixture, next, checkTestPath("new"), 0, 3, "new")
+	upload(history.segments[newId], next.PushId)
+	body := fixture.bodyFormat2(next)
+	body.Receipts = append(body.Receipts, receipt)
+	fixture.requireCommitted(fixture.post(fixture.token(fixture.check.signerId), body), 3)
 }
 
 // A mover that comes back days later with nothing of its first try sends every segment again as its source has it, and evs
