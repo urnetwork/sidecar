@@ -531,9 +531,10 @@ func fs67Schedule(net *Net, removed bool) *Schedule {
 		{Actor: "check", Action: holdCaseVersionStored(world, "dir/b.txt", 1, false)},
 		{Actor: "check", Action: holdCaseVersionStored(world, "dir/a.bin", 2, true)},
 		{Actor: "reader", Action: world.Verify("reader", "dir/a.bin", "keep.bin")},
-		// the fold passes the removal by a base range, from which its markers are due
+		// the fold passes the removal by a base range, from which its markers are due: on the writer's own instance,
+		// whose next commit raises the head's folded_through over it
 		{Actor: "writer", Action: world.WriteMany("writer", "n/%03d.txt", 0, 70)},
-		{Actor: "evs1", Action: world.Fold("evs1")},
+		{Actor: "evs2", Action: world.Fold("evs2")},
 		{Actor: "writer", Action: world.Write("writer", "y.txt", EvsWorldContent("fs67 y", 200))},
 		{Advance: 31 * 24 * time.Hour},
 		{Actor: "taskworker", Action: world.CollectMarkers()},

@@ -193,7 +193,8 @@ func (self *FsKeysWorld) BackOnline(device *FsKeysDevice) {
 }
 
 // The device comes back online after its ReaderKey ran out, so no generation claimed meanwhile was wrapped to it: it
-// publishes a fresh ReaderKey, writer delivers the newest generation to it late (KF2), and it comes back by that delivery.
+// publishes a fresh ReaderKey, writer answers the ask for the newest generation that gkm hints it with a late delivery,
+// and the device comes back by that delivery.
 func (self *FsKeysWorld) BackOnlineWithAFreshReaderKey(device *FsKeysDevice, writer *FsKeysDevice) {
 	self.t.Helper()
 	if self.WrapRecipients(uint64(self.GenerationCount()))[device.SidecarId()] {
@@ -202,7 +203,9 @@ func (self *FsKeysWorld) BackOnlineWithAFreshReaderKey(device *FsKeysDevice, wri
 	device.Offline = false
 	device.Take(self.Log.Tip())
 	device.PublishReaderKey()
-	self.DeliverPending(writer)
+	self.Again(writer.Label+"'s late delivery to "+device.Label, func() error {
+		return writer.Client.DeliverLate(self.Ctx, self.RepoId, fsKeysRecipient(device.SidecarId()))
+	})
 	self.BackOnline(device)
 }
 
