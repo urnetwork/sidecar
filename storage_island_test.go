@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func TestIslandFirstUseFollowsTheTier(t *testing.T) {
@@ -88,31 +90,42 @@ func TestIslandFirstUseOfAnAppsChild(t *testing.T) {
 	}
 }
 
-// A full member page makes the Genesis of the island its browser holds and no other: not before it knows the store, not
-// at api, and not in a store another device holds. Before M13a, and on the HTTPS-only leg, a page makes none.
+// The person's press on the set-up page, for a store of this device's own.
+func askTestIslandStart(t *testing.T, instance *SidecarInstance) {
+	t.Helper()
+	if err := instance.secrets(testNetworkId, sidecarCoreSecretsNamespace).Put(sidecarNetworkStartName, []byte{sidecarNetworkStartIsland}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A full member page makes the Genesis of the island its browser holds only once its person asked (owner decision 1637),
+// and by that ask of no other: not before it knows the store, not at api, and not in a store another device holds.
 func TestIslandFirstUseOfAFullMemberPage(t *testing.T) {
-	for _, page := range []bool{false, true} {
+	for _, asked := range []bool{false, true} {
 		instance, _, _ := enrolledInstance(t)
 		thisId, indexerId := NewId(), NewId()
 		device := newTestStorageSidecar(t, instance, thisId)
 		follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: device, settings: DefaultSidecarConfigFollowerSettings(),
-			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapOwnIsland: page}}
+			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapOwnIsland: true, PairedWaits: true}}
+		if asked {
+			askTestIslandStart(t, instance)
+		}
 		if follower.bootstraps(device.CurrentStore().Ref().Mode) {
-			t.Fatalf("page %t before any limits read", page)
+			t.Fatalf("asked %t before any limits read", asked)
 		}
 		for _, tier := range []string{"pro", "team"} {
 			device.setStorageLimits(&QuotaLimits{Tier: tier})
 			if follower.bootstraps(device.CurrentStore().Ref().Mode) {
-				t.Fatalf("page %t makes the Genesis of a %s network at api", page, tier)
+				t.Fatalf("asked %t it makes the Genesis of a %s network at api", asked, tier)
 			}
 		}
 		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
-		if follower.bootstraps(device.CurrentStore().Ref().Mode) != page {
-			t.Fatalf("page %t on the island its browser holds", page)
+		if follower.bootstraps(device.CurrentStore().Ref().Mode) != asked {
+			t.Fatalf("asked %t on the island its browser holds", asked)
 		}
 		device.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
 		if follower.bootstraps(device.CurrentStore().Ref().Mode) {
-			t.Fatalf("page %t in a store another device holds", page)
+			t.Fatalf("asked %t in a store another device holds", asked)
 		}
 	}
 }
@@ -473,44 +486,78 @@ func TestIslandFirstUseOfAPageAsksTheTierFirst(t *testing.T) {
 	}
 }
 
-// An empty log of its own.
-type testIslandEmptyLog struct {
+// A log of its own, empty without a Genesis.
+type testIslandLog struct {
 	ConfigLogClient
+	signedGenesis []byte
 }
 
-func (self testIslandEmptyLog) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
-	return &ConfigProjection{}, nil
+func (self testIslandLog) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	return &ConfigProjection{SignedGenesis: self.signedGenesis}, nil
 }
 
-// On its own browser's empty island the page's first use begins that island's Genesis, whose draft it keeps before
-// anything is signed, and a host that makes none asks again.
-func TestIslandFirstUseOfAPageBeginsItsGenesis(t *testing.T) {
-	for _, page := range []bool{false, true} {
-		instance, _, _ := enrolledInstance(t)
-		thisId := NewId()
-		device := newTestStorageSidecar(t, instance, thisId)
-		device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
-		previous := storageIslandStoreHandle
-		storageIslandStoreHandle = func(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreHandle {
-			if sidecar != device {
-				return unreachableStoreHandle(ref, nil)
-			}
-			return &StorageStoreHandle{ref: ref.clone(), log: StorageEndpoint{PeerAuthenticated: true}, logClient: testIslandEmptyLog{}}
+// A full member page on the free plan, whose browser holds its own island with log in it.
+func newTestIslandPage(t *testing.T, thisId Id, log testIslandLog) (*SidecarInstance, *Sidecar, *SidecarConfigFollower) {
+	t.Helper()
+	instance, _, _ := enrolledInstance(t)
+	device := newTestStorageSidecar(t, instance, thisId)
+	device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
+	previous := storageIslandStoreHandle
+	storageIslandStoreHandle = func(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreHandle {
+		if sidecar != device {
+			return unreachableStoreHandle(ref, nil)
 		}
-		t.Cleanup(func() { storageIslandStoreHandle = previous })
-		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
-		device.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusServiceUnavailable, "{}"))
-		device.sidecarApi.SetByJwt(testClientJwt(fmt.Sprintf(`{"user_id":%q}`, NewId())))
-		follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: device, settings: DefaultSidecarConfigFollowerSettings(), clock: device.clock,
-			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapOwnIsland: page}}
-		// no key client is open here, which is as far as a Genesis gets
-		err := follower.trustFirstUse(testNetworkId)
-		if errors.Is(err, ErrGkmUnavailable) != page || err == nil {
-			t.Fatalf("page %t: %v", page, err)
-		}
-		secrets := instance.secrets(testNetworkId, sidecarCoreSecretsNamespace)
-		if _, err := secrets.Get(sidecarFirstConfigDraftName); page && err != nil || !page && !errors.Is(err, ErrSidecarStoreAbsent) {
-			t.Fatalf("page %t: the Genesis's draft: %v", page, err)
-		}
+		return &StorageStoreHandle{ref: ref.clone(), log: StorageEndpoint{PeerAuthenticated: true}, logClient: log}
+	}
+	t.Cleanup(func() { storageIslandStoreHandle = previous })
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	device.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusServiceUnavailable, "{}"))
+	device.sidecarApi.SetByJwt(testClientJwt(fmt.Sprintf(`{"user_id":%q}`, NewId())))
+	return instance, device, &SidecarConfigFollower{ctx: t.Context(), sidecar: device, settings: DefaultSidecarConfigFollowerSettings(),
+		clock: device.clock, log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapOwnIsland: true, PairedWaits: true}}
+}
+
+// On its own browser's empty island a page signs and keeps nothing by itself: it says that nobody started the network,
+// which brings the set-up page. The person's press there begins the island's Genesis, whose draft is kept before anything
+// is signed.
+func TestIslandFirstUseOfAPageWaitsForItsPerson(t *testing.T) {
+	instance, device, follower := newTestIslandPage(t, NewId(), testIslandLog{})
+	secrets := instance.secrets(testNetworkId, sidecarCoreSecretsNamespace)
+	if err := follower.trustFirstUse(testNetworkId); err == nil || errors.Is(err, ErrGkmUnavailable) {
+		t.Fatalf("unasked: %v", err)
+	}
+	if start := device.NetworkStart(); start != SidecarNetworkStartAbsent {
+		t.Fatalf("unasked, the page is told %q", start)
+	}
+	if _, err := secrets.Get(sidecarFirstConfigDraftName); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Fatalf("unasked, the Genesis's draft: %v", err)
+	}
+	askTestIslandStart(t, instance)
+	// no key client is open here, which is as far as a Genesis gets
+	if err := follower.trustFirstUse(testNetworkId); !errors.Is(err, ErrGkmUnavailable) {
+		t.Fatalf("asked: %v", err)
+	}
+	if _, err := secrets.Get(sidecarFirstConfigDraftName); err != nil {
+		t.Fatalf("asked, the Genesis's draft: %v", err)
+	}
+}
+
+// A network that has its storage in this browser goes on without a press, and no set-up page comes.
+func TestAPageGoesOnWithTheIslandItsBrowserHas(t *testing.T) {
+	owner := testConfigDevice{sidecarId: NewId(), memberId: NewId(), key: testConfigDeviceKey("a browser's island")}
+	genesis := (&testConfigNet{t: t}).sign(owner, bridge.SignedType_SIGNED_GENESIS, &bridge.Genesis{
+		NetworkId: testNetworkId.Bytes(), ConfigRepoId: NewEvsRepoId().Bytes(), OwnerMemberId: owner.memberId.Bytes(),
+		OwnerSidecarId: owner.sidecarId.Bytes(), OwnerIdentityPublicKey: owner.publicKey(), TimeMs: testConfigStartMs,
+	})
+	_, device, follower := newTestIslandPage(t, owner.sidecarId, testIslandLog{signedGenesis: genesis})
+	if err := follower.trustFirstUse(testNetworkId); err != nil {
+		t.Fatal(err)
+	}
+	chain := bridge.GenesisChain(genesis)
+	if anchor, err := device.Anchor(); err != nil || !bytes.Equal(anchor.GenesisSha256, chain[:]) {
+		t.Fatalf("the browser's own log: %+v, %v", anchor, err)
+	}
+	if start := device.NetworkStart(); start != SidecarNetworkStartNone {
+		t.Fatalf("the page is told %q", start)
 	}
 }

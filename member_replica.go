@@ -462,7 +462,7 @@ func (self *MemberReplica) open() error {
 		BootstrapFirstOwner: self.running.Paired(),
 		// but an app's starts one only as its person asked, who may restore an export in its place
 		PairedWaits: true,
-		// a full member page signs no network's Genesis but its own browser island's
+		// a full member page's browser may hold its own island, which its person starts too
 		BootstrapOwnIsland: self.pageConfigWrites,
 	})
 	if err != nil {

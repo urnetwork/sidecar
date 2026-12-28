@@ -183,9 +183,9 @@ type SidecarConfigFollowerArgs struct {
 	// With BootstrapFirstOwner in a daemon that is an app's own: a device that the app paired starts its log only as its
 	// person asked on the app's set-up page, where they can restore an export in its place.
 	PairedWaits bool
-	// This host is a page Worker admitted as a full member device, whose first use may make the Genesis of the island
-	// this browser holds (§18.8's Islands; D-SDK-36) and no other: never at api, nor in a store another device holds,
-	// nor before the network's storage mode is known.
+	// This host is a page Worker admitted as a full member device, whose browser may hold its own island (§18.8's
+	// Islands; D-SDK-36). It reads no log before the network's storage mode is known, and starts one only as its person
+	// asked on the set-up page (StartNetwork), which says first what clearing the site's data takes (owner decision 1637).
 	BootstrapOwnIsland bool
 	// The config repo's head reader through evs: each base's head is checked by it, and the acl follower's local
 	// policy and the bridge's compile read heads through it. Nil holds every base withheld.
@@ -1236,11 +1236,11 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 // Whether this device starts the log of a store in mode that answers none. An app's device does only as its person
 // asked (StartNetwork); `ur`'s does on its own client, and on a paired one where it holds its own Community store, whose
 // log takes its Genesis from any client (D-TEAM-34), unless it is the app's own daemon that runs it (PairedWaits) or it
-// waits for its person's export (NetworkStartHeld). A full member page starts its own browser's island and no other log.
+// waits for its person's export (NetworkStartHeld). A full member page is an app's device here: its browser's own island
+// waits for the person too (owner decision 1637).
 func (self *SidecarConfigFollower) bootstraps(mode StorageMode) bool {
 	pairedStarts := mode == StorageModeIsland && !self.args.PairedWaits
-	ownIsland := self.args.BootstrapOwnIsland && mode == StorageModeIsland && self.sidecar.StorageIslandFirstUse()
-	if (self.args.BootstrapFirstOwner && (pairedStarts || !self.sidecar.Paired()) || ownIsland) && !self.sidecar.NetworkStartHeld() {
+	if self.args.BootstrapFirstOwner && (pairedStarts || !self.sidecar.Paired()) && !self.sidecar.NetworkStartHeld() {
 		return true
 	}
 	return self.sidecar.startsNetwork(mode)
