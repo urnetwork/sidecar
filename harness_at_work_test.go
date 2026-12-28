@@ -29,7 +29,7 @@ func (self *harnessTestModelHost) setOwnModelsRun(run bool) {
 // nothing, and another one goes on. A paused one is not at work and hasn't ended.
 func TestHarnessSessionsAtWorkAfterThePersonLeft(t *testing.T) {
 	local := testInferRemoteEntry(computeLocalProvider, "test", ComputeLabelLocal, InferEffortOff)
-	local.Kind = InferCatalogKindLocal
+	local.Kind, local.Remote, local.Local = InferCatalogKindLocal, nil, &InferLocalModel{}
 	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), local)
 	world := newHarnessTestWorld(t, router, nil, nil)
 	host := &harnessTestModelHost{harnessTestHost: harnessTestHost{directory: t.TempDir(), mobile: true, foreground: true}}

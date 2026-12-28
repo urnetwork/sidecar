@@ -26,6 +26,8 @@ func newTestSafetyCheckSidecar(t *testing.T) *Sidecar {
 		t.Fatal(err)
 	}
 	record.Bind(nil, func() RecordAuthView { return NewRecordAuthView(world.config.log.State()) })
+	// the check asks the device's own follower whether it may decide for its member
+	world.core.configFollower.Store(world.core.MemberReplica().follower)
 	return world.core
 }
 

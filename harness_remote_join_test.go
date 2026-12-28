@@ -105,9 +105,8 @@ func TestHarnessJoinOnlyHeldSession(t *testing.T) {
 	if _, err := call("watch", &HarnessWatchOptions{Agents: []string{agent}, From: map[string]uint64{agent: 0}}); err != nil {
 		t.Fatal("watch from the oldest event", err)
 	}
-	if _, err := call("watch", &HarnessWatchOptions{Agents: []string{agent}}); err != nil {
-		t.Fatal("watch", err)
-	}
+	// one watch holds the connection, and a second doesn't take its place
+	refuse("watch", &HarnessWatchOptions{Agents: []string{agent}})
 	prompt := &HarnessRemoteCommand{Agent: agent, Mode: HarnessRpcPrompt, Text: "review when ready"}
 	id, _ := ParseId(view)
 	live := control.views[id]
