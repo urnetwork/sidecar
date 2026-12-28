@@ -41,6 +41,8 @@ func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
 		{name: "Team, told", limits: &QuotaLimits{Tier: storageTierTeam, StorageHosted: &told.hosted}, local: false, known: true, tier: storageTierTeam},
 		// our servers hold its log and files still, whatever its plan: nothing on the device treats it as its own store
 		{name: "Community, its log still with us", limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &told.hosted, StorageRule: QuotaStorageRuleStays}, local: false, known: true, tier: storageTierPro},
+		// the log went home and the person pays again: the store is the network's own until our servers have the log
+		{name: "a compute plan, its log not back", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}, StorageHosted: &told.local, StorageRule: QuotaStorageRuleReleased}, local: true, known: true, tier: storageTierCommunity},
 		{name: "Pro, its log still with us", limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &told.hosted, StorageRule: QuotaStorageRuleStays}, local: false, known: true, tier: storageTierPro},
 	}
 	for _, c := range cases {
@@ -62,6 +64,48 @@ func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
 		}
 		if tier := storageLimitsStoreTier(c.limits); tier != c.tier {
 			t.Errorf("%s: the store reads tier %q", c.name, tier)
+		}
+	}
+}
+
+// Our servers take the log that they wait for, and no other one of a network that keeps its own store. A stopped log that
+// no device took is handed back to them then, and not while a move of this device is open.
+func TestStorageLimitsLeaveTheLogUntilThePlanIsBack(t *testing.T) {
+	hosted, local := true, false
+	for _, c := range []struct {
+		name    string
+		limits  *QuotaLimits
+		leave   bool
+		known   bool
+		awaited bool
+	}{
+		{name: "no answer"},
+		{name: "a tier this build does not know", limits: &QuotaLimits{Tier: "enterprise"}},
+		{name: "Pro", limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &local, StorageRule: QuotaStorageRuleLocalStore}, leave: true, known: true},
+		{name: "Community from an older api", limits: &QuotaLimits{Tier: storageTierCommunity}, leave: true, known: true},
+		{name: "a compute plan, its log not back", limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &local, StorageRule: QuotaStorageRuleReleased}, known: true, awaited: true},
+		{name: "a compute plan", limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted}, known: true},
+		{name: "Pro, its log still with us", limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted, StorageRule: QuotaStorageRuleStays}, known: true},
+	} {
+		if leave, known := storageLimitsLeaveLog(c.limits); leave != c.leave || known != c.known {
+			t.Errorf("%s: left %t known %t", c.name, leave, known)
+		}
+		if awaited := storageLimitsLogAwaited(c.limits); awaited != c.awaited {
+			t.Errorf("%s: awaited %t", c.name, awaited)
+		}
+	}
+	for _, c := range []struct {
+		record *StorageStateRecord
+		paid   bool
+		due    bool
+	}{
+		{record: &StorageStateRecord{HostedLogStopped: true}, paid: true, due: true},
+		{record: &StorageStateRecord{HostedLogStopped: true}},
+		{record: &StorageStateRecord{}, paid: true},
+		{record: &StorageStateRecord{HostedLogStopped: true, StoreMoveOpen: true}, paid: true},
+	} {
+		if due := storageHandbackDue(c.record, c.paid); due != c.due {
+			t.Errorf("%+v, paid %t: due %t", c.record, c.paid, due)
 		}
 	}
 }

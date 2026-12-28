@@ -62,7 +62,8 @@ type QuotaLimits struct {
 	// network's own.
 	StorageHosted *bool `json:"storage_hosted,omitempty"`
 	// By which rule, where the plan keeps no hosted storage: QuotaStorageRuleLocalStore or QuotaStorageRuleStays, for
-	// what a screen says. "" and left out on a compute plan and a Team, and where api does not say.
+	// what a screen says; and QuotaStorageRuleReleased where it does, and the log that went home is not back. "" and left
+	// out on every other compute plan and Team, and where api does not say.
 	StorageRule string `json:"storage_rule,omitempty"`
 	// Set while the network's storage may still be on its way here from its own devices: its log came that way.
 	Move *QuotaStorageMove `json:"move,omitempty"`
@@ -110,6 +111,7 @@ const (
 const (
 	QuotaStorageRuleLocalStore = "local_store"
 	QuotaStorageRuleStays      = "stays"
+	QuotaStorageRuleReleased   = "released"
 )
 
 // A local store's refusals' limit_key, as api_quota.go declares them on every other leg: the holder's cap and its

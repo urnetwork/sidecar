@@ -16,8 +16,30 @@ import (
 
 // A plan ended, the storage came home to the person's only device, which the network's log names since, and the device is lost
 // while our servers still keep their old copy. A new device offers the restore to its page and to ur, takes the export, and
-// has our servers sign the lost device out before it removes it, so that nobody else has the storage.
+// has our servers sign the lost device out before it removes it, so that nobody else has the storage. So it does where the
+// person paid again before: our servers wait for the log then, and call the storage the network's own until they have it.
 func TestAStorageThatCameHomeIsRestoredAfterItsDeviceIsLost(t *testing.T) {
+	hosted := false
+	for name, limits := range map[string]func(now time.Time) *sidecar.QuotaLimits{
+		"in the days after the plan": func(now time.Time) *sidecar.QuotaLimits {
+			end := now.Add(-24 * time.Hour)
+			deleted := end.Add(90 * 24 * time.Hour)
+			return &sidecar.QuotaLimits{
+				Tier: "free", StorageHosted: &hosted,
+				PlanEnd: &sidecar.QuotaPlanEnd{State: sidecar.QuotaPlanEndStateKept, EndTime: end, DeleteTime: &deleted, ByteCount: 1 << 20},
+			}
+		},
+		"paid again": func(time.Time) *sidecar.QuotaLimits {
+			return &sidecar.QuotaLimits{
+				Tier: "pro", StorageHosted: &hosted, StorageRule: sidecar.QuotaStorageRuleReleased, Limits: map[string]int64{"storage": 0},
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) { requireStorageRestoredAlone(t, limits) })
+	}
+}
+
+func requireStorageRestoredAlone(t *testing.T, limits func(now time.Time) *sidecar.QuotaLimits) {
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
 	net := sidecartest.NewNet(ctx, nil)
@@ -29,12 +51,7 @@ func TestAStorageThatCameHomeIsRestoredAfterItsDeviceIsLost(t *testing.T) {
 	networkId := sidecar.NewId()
 	api.SetPersonalOwner(networkId, sidecar.NewId())
 	api.SetLocalStore(networkId, true)
-	hosted, ended := false, net.Clock().Now().Add(-24*time.Hour)
-	deleted := ended.Add(90 * 24 * time.Hour)
-	net.Fakes().Quota.SetLimits(connect.Id(networkId), &sidecar.QuotaLimits{
-		Tier: "free", StorageHosted: &hosted,
-		PlanEnd: &sidecar.QuotaPlanEnd{State: sidecar.QuotaPlanEndStateKept, EndTime: ended, DeleteTime: &deleted, ByteCount: 1 << 20},
-	})
+	net.Fakes().Quota.SetLimits(connect.Id(networkId), limits(net.Clock().Now()))
 	stopTime := passTestTimeAt(ctx, net, restoreTestSecond)
 	defer func() { stopTime() }()
 	code, err := sidecar.NewRecoveryCode(rand.Reader)

@@ -5,8 +5,9 @@
 // continues it: the holder that took the log hands back what it added since (storage_migrate_whole_access.go), and
 // where none took it an Owner's device says so, with the tip it verified.
 //
-//	when      the tier names the hosted store again, this Owner's device still uses it with no move of its own open,
-//	          and the log was seen stopped: the tier named another store meanwhile, or api refused an entry with
+//	when      the plan keeps the storage with the hosted store again, which api calls the network's own until it has the
+//	          log (storageLimitsLogAwaited), this Owner's device still uses the hosted store with no move of its own
+//	          open, and the log was seen stopped: the tier named another store meanwhile, or api refused an entry with
 //	          local_store
 //	claim     the config repo is cut first under an id every Owner's device derives from the tip, and opened again after
 //	          the answer. A move down cuts it too before it takes the log, and evs takes one move's cut, so a log a
@@ -57,7 +58,7 @@ func (self *Sidecar) handBackHostedLog(ctx context.Context) error {
 		}
 		record.HostedLogStopped = true
 	}
-	due := hosted && record.HostedLogStopped && !record.StoreMoveOpen
+	due := storageHandbackDue(record, hosted || self.storageLogAwaited())
 	left := hosted && !record.HostedLogStopped && !record.StoreMoveOpen && self.hostedConfigStopped() && self.storageGraceOwnerDevice()
 	if !due && !left && record.HostedLogClaim == nil || follower == nil || follower.Client() == nil {
 		return nil
@@ -90,7 +91,16 @@ func (self *Sidecar) handBackHostedLog(ctx context.Context) error {
 		}
 		return self.endHostedLogClaimMet(ctx, from, configRepoId, state.Pin().GetVersion(), state.pinAt)
 	}
-	return self.handBackHostedLogAt(ctx, from, configRepoId, state.Pin(), state.pinAt)
+	if err := self.handBackHostedLogAt(ctx, from, configRepoId, state.Pin(), state.pinAt); err != nil {
+		return err
+	}
+	self.storageLogCameBack(ctx)
+	return nil
+}
+
+// Whether record leaves the hosted log to be handed back; paid says that the plan keeps the storage with the hosted store.
+func storageHandbackDue(record *StorageStateRecord, paid bool) bool {
+	return paid && record.HostedLogStopped && !record.StoreMoveOpen
 }
 
 // Ends the claim this device kept from a try before, if any. moved says that a device's store has the log.
