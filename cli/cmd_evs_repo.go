@@ -504,7 +504,7 @@ func runUrEvsRepo(ctx context.Context, cli *urCli, options docopt.Opts, part str
 			question = fmt.Sprintf("restore repo %s?", params.RepoId)
 		}
 		holds := &urEvsRepoReply{}
-		if err := cli.callDaemon(ctx, urMethodEvsHolds, &urEvsRepoParams{RepoId: params.RepoId, Restore: part == urMethodEvsRestore}, false, holds); err != nil {
+		if err := cli.callDaemon(ctx, urMethodEvsHolds, &urEvsRepoParams{Network: params.Network, RepoId: params.RepoId, Restore: part == urMethodEvsRestore}, false, holds); err != nil {
 			return err
 		}
 		yes, err := confirmOnTty(cli, urEvsQuestion(holds.Lines, question))
