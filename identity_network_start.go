@@ -290,7 +290,9 @@ func (self *Sidecar) AskNetworkLog() {
 }
 
 // The ask that stands, 0 for none: kept, and with the client that may start the network, bound or on its way. One kept
-// by an ask that got no client counts for nothing, nor does a Community store's in a network that keeps none.
+// by an ask that got no client counts for nothing, nor does a Community store's in a network that keeps none. Nor does one
+// for the log at api where the network keeps its storage on its devices by now: the person never read what that loses, so
+// the set-up page comes again. The client made for a start still goes back on its own ask, which stands.
 func (self *Sidecar) networkStartAsk() byte {
 	networkId := self.enrolledNetworkId()
 	if self.instance == nil || networkId == nil {
@@ -306,6 +308,8 @@ func (self *Sidecar) networkStartAsk() byte {
 			return 0
 		}
 		return kept[0]
+	case kept[0] == sidecarNetworkStartStays && self.StorageMode() != StorageModeHosted:
+		return 0
 	case !self.Paired():
 		return kept[0]
 	}
