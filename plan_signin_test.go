@@ -625,9 +625,9 @@ func TestPlanCloseDuringRevocation(t *testing.T) {
 	}
 }
 
-// The first refusal removed the login from active use. Confirmation may
-// retry the same revocation without handing its tokens to another account.
-func TestPlanSecondAccountRetriesFailedRevocation(t *testing.T) {
+// The person takes the other account though the company can't be told that the first one's login ended: that one goes from
+// this device as well, the result says that the company wasn't told, and the new one stands. A confirmation is spent then.
+func TestPlanSecondAccountGoesOnWithoutTheCompany(t *testing.T) {
 	fixture := newTestSigninWorld(t)
 	first := fixture.connect()
 	fixture.route.person = testPlanSecondPerson
@@ -637,13 +637,15 @@ func TestPlanSecondAccountRetriesFailedRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.route.refuseRevocation = true
-	if _, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrPlanNotRevoked) || fixture.deviceA.Login(first.Entry.RepoId) == nil {
-		t.Fatal(err)
-	}
-	fixture.route.refuseRevocation = false
 	result, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed)
-	if err != nil || !result.Ended.Revoked || fixture.deviceA.Login(first.Entry.RepoId) != nil {
-		t.Fatal(err)
+	if err != nil || result.Ended == nil || result.Ended.Revoked || !result.Ended.Deleted || result.Ended.RepoId != first.Entry.RepoId || fixture.deviceA.Login(first.Entry.RepoId) != nil {
+		t.Fatalf("a login that the company wasn't told of: %+v, %v", result, err)
+	}
+	if login := fixture.deviceA.Login(result.Entry.RepoId); login == nil || login.State != sidecar.ConnectionStateActive {
+		t.Fatalf("the new account's login: %+v", login)
+	}
+	if _, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrPlanSigninSpent) {
+		t.Fatalf("a second confirmation: %v", err)
 	}
 }
 

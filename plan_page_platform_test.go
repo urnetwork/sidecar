@@ -9,7 +9,8 @@ import (
 )
 
 // Only a full js/wasm page Worker can enter the page admission checks. The
-// forwarding legs have neither host. A page tag alone on a native app is inert.
+// forwarding legs have neither host: they build with the switch off, but for the iOS extension, which has none. A page tag
+// alone on a native app is inert.
 func TestPlanPagePlatformConstraints(t *testing.T) {
 	for _, target := range []struct {
 		goos   string
@@ -21,8 +22,8 @@ func TestPlanPagePlatformConstraints(t *testing.T) {
 		{goos: "js", goarch: "wasm", tags: []string{"sidecar_page"}, worker: true},
 		{goos: "js", goarch: "wasm", tags: []string{"sidecar_page", "sidecar_testhooks"}, worker: true},
 		{goos: "js", goarch: "wasm", other: true},
-		{goos: "js", goarch: "wasm", tags: []string{"sidecar_http"}},
-		{goos: "js", goarch: "wasm", tags: []string{"sidecar_page", "sidecar_http"}},
+		{goos: "js", goarch: "wasm", tags: []string{"sidecar_http"}, other: true},
+		{goos: "js", goarch: "wasm", tags: []string{"sidecar_page", "sidecar_http"}, other: true},
 		{goos: "ios", goarch: "arm64", tags: []string{"ios_extension"}},
 		{goos: "darwin", goarch: "arm64", other: true},
 		{goos: "linux", goarch: "amd64", tags: []string{"sidecar_page"}, other: true},

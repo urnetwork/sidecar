@@ -304,6 +304,7 @@ func TestEnclaveLaunchOutcome(t *testing.T) {
 // A real test config and the existing in-memory member settings world.
 func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 	t.Helper()
+	testStandInsOnly(t)
 	net := newTestEnclaveNet(t)
 	// Compile both features into the signed base that the real grant
 	// reader will use. A non-owner can create only in a Team.
@@ -336,7 +337,7 @@ func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 	}
 	world := newTestEnclaveStoreWorld()
 	world.authority.members[deviceId] = memberId
-	world.authority.consented[deviceId] = true
+	world.authority.consented[deviceId], world.authority.approvalCapable[deviceId] = true, true
 	world.authority.vaults[memberId] = world.vaultId
 	store, directory := testEnclaveDirectoryStore(t, world, deviceId)
 	device := newSidecarBase(nil, cheapKeychainSettings())
@@ -723,7 +724,8 @@ func TestEnclaveLaunchSavedPolicy(t *testing.T) {
 		sign := func(purpose string, kind bridge.SignedType, body []byte) (*bridge.Signed, error) {
 			return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: net.owner.signingKey().Sign(purpose, kind, body), Type: uint32(kind)}, nil
 		}
-		if head, err = configHeadWithAuthFeatures(head, sign, AuthFeatureEnclaves|AuthFeatureComputePolicy); err != nil {
+		// no base clears a feature that the one before it turned on (newTestEnclaveLaunch)
+		if head, err = configHeadWithAuthFeatures(head, sign, AuthFeatureEnclaves|AuthFeatureComputePolicy|AuthFeatureEnclaveMail); err != nil {
 			t.Fatal(err)
 		}
 		settings, _, err := head.ServiceSettings()

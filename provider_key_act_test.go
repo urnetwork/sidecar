@@ -207,11 +207,15 @@ func TestProviderKeyViewStates(t *testing.T) {
 	if raw, _ := json.Marshal(own); !strings.Contains(string(raw), `"spent_nano_usd":null`) || !strings.Contains(string(raw), `"price":null`) {
 		t.Errorf("what isn't known has to be null: %s", raw)
 	}
-	if other := view(laptop); other.State != ProviderKeyViewWaiting {
+	if other := view(laptop); other.State != ProviderKeyViewActive {
+		t.Errorf("another device of the person's: %s", other.State)
+	}
+	tablet := testProviderKeyAnotherDevice(t, world, member)
+	if other := view(tablet); other.State != ProviderKeyViewWaiting {
 		t.Errorf("a device without its copy: %s", other.State)
 	}
-	testProviderKeyShare(t, entry.RepoId, desktop, laptop)
-	if other := view(laptop); other.State != ProviderKeyViewActive {
+	testProviderKeyShare(t, entry.RepoId, desktop, tablet)
+	if other := view(tablet); other.State != ProviderKeyViewActive {
 		t.Errorf("a device with its copy: %s", other.State)
 	}
 	if err := desktop.keys.Refused(ctx, entry.RepoId, entry.Generation); err != nil {
@@ -235,17 +239,18 @@ func TestProviderKeyViewStates(t *testing.T) {
 
 // The address that a removed device typed is not shown as the key's: a key typed again would go there.
 func TestProviderKeyViewForgetsARemovedDevicesAddress(t *testing.T) {
-	world, member, desktop, laptop := newTestProviderKeyWorld(t, nil)
+	world, member, desktop, _ := newTestProviderKeyWorld(t, nil)
 	desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com/v1", testProviderKeyCanaryWork))
+	tablet := testProviderKeyAnotherDevice(t, world, member)
 	for _, test := range []struct {
 		state   string
 		address string
 	}{{state: ProviderKeyViewWaiting, address: "https://models.acme-hosting.example.com/v1"}, {state: ProviderKeyViewTypeAgain, address: ""}} {
-		entry, err := laptop.keys.Get(t.Context(), "workkey")
+		entry, err := tablet.keys.Get(t.Context(), "workkey")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if view := providerKeyViewOf(entry, laptop.id); view.State != test.state || view.Address != test.address || view.Label != "work" || view.Slug != "workkey" {
+		if view := providerKeyViewOf(entry, tablet.id); view.State != test.state || view.Address != test.address || view.Label != "work" || view.Slug != "workkey" {
 			t.Errorf("%s: %+v", test.state, view)
 		}
 		world.withdraw(member, desktop.id)

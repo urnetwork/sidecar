@@ -90,6 +90,7 @@ func newTestCloudDaemonWorld(t *testing.T) *testCloudDaemonWorld {
 // enrollment and safety number are in the world.
 func newTestCloudDaemonWorldWith(t *testing.T, adapters func(world *testCloudDaemonWorld, keyring *CloudKeyring, credentials *CloudCredentialStore, now func() time.Time) map[string]CloudAdapter) *testCloudDaemonWorld {
 	t.Helper()
+	testStandInsOnly(t)
 	revoke := newRevokeTestWorld(t)
 	sidecar := revoke.sidecar
 	identity := sidecar.currentIdentity()

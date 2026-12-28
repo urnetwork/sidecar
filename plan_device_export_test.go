@@ -130,6 +130,7 @@ func (self *testPlanSecrets) List(prefix string) ([]string, error) {
 // person consented to it. repos are what it would share a login through, which it does not.
 func newTestPlanConnections(t testing.TB, repos *testConnectionRepos, state *testPlanState, settings *OauthSettings, log Logger, capable bool) *ConnectionStore {
 	t.Helper()
+	testStandInsOnly(t)
 	device := repos.testDeviceSealDevice
 	store, err := newConnectionStore(&connectionStoreArgs{Sealer: device.sealer, Repos: repos,
 		Settings: settings, Clock: device.world.clock, Log: log})
