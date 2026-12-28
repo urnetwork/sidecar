@@ -1133,7 +1133,8 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 		if self.args.ReaderRepoIds == nil {
 			return
 		}
-		// an agent repo its member's enclave created and no device has formed yet (DESIGN-COMPUTE §16.6)
+		// a repo a tagged sidecar or its member's enclave created and no device has formed yet (QD-638, DESIGN-COMPUTE
+		// §16.6)
 		self.hintWork(ctx, gkmHintWorkForm, Id{}, func() {
 			self.logFlowError("form", self.FormAgentRepos(ctx))
 		})
@@ -1205,13 +1206,14 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 	})
 }
 
-// QD-638's member step: for each repo this device reads and holds no group of, made by an agents' enclave for this
-// device's member, which signs no GroupForm (DESIGN-COMPUTE §16.6; a tagged creator forms its own repo's group), the
-// device judges the repo's RepoCreate at its state (GkmFormsAgentRepo) and, when it may form the group and gkm holds no
-// form of the repo yet, runs KF1's steps 2 to 4 as the group's creator: the owner marker, the form, generation 1 and
-// its deliveries, the agent's ReaderWrap among them. The agent activates the repo once it holds generation 1, and every
-// other holder is the late delivery's, as for any repo. A RepoCreate this device refuses is alarmed once per state and
-// left keying; a race another device won ends this one's creation (ErrGkmGroupFormed), which is no error here. A
+// QD-638's member step: for each repo this device reads and holds no group of, made by a tagged or ephemeral sidecar
+// (owner decision 365), or by an agents' enclave for this device's member, which signs no GroupForm (DESIGN-COMPUTE
+// §16.6), the device judges the repo's RepoCreate at its state (GkmFormsAgentRepo) and, when it may form the group and
+// gkm holds no form of the repo yet, runs KF1's steps 2 to 4 as the group's creator: the owner marker, the form,
+// generation 1 and its deliveries, the agent's ReaderWrap among them. The agent activates the repo once it holds
+// generation 1, and every other holder is the late delivery's, as for any repo. A RepoCreate this device refuses, of a
+// repo gkm holds no form of, is alarmed once per state and left keying: a creator that left after its repo's group was
+// formed is no fault. A race another device won ends this one's creation (ErrGkmGroupFormed), which is no error here. A
 // creation of its own that a kill or a lost answer cut short is finished here too, though its group stands: no other
 // device can stage generation 1's deliveries, and gkm takes no other delivery while the repo is keying.
 func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
@@ -1243,19 +1245,7 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if !agentRepo.Enclave {
-			continue
-		}
-		if agentRepo.Verdict.Refused {
-			if self.noteAgentRepoRefused(repoId, state.Pin().GetVersion()) {
-				self.alarm(&GkmAlarm{
-					Kind: GkmAlarmRefused, RepoId: repoId, SidecarId: agentRepo.CreatorId,
-					Reason: agentRepo.Verdict.Reason, Detail: agentRepo.Verdict.Detail,
-				})
-			}
-			continue
-		}
-		if !agentRepo.Form {
+		if !agentRepo.Form && !agentRepo.Verdict.Refused {
 			continue
 		}
 		if !unfinished {
@@ -1270,6 +1260,15 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 				// formed already: this device reads by a late delivery
 				continue
 			}
+		}
+		if agentRepo.Verdict.Refused {
+			if self.noteAgentRepoRefused(repoId, state.Pin().GetVersion()) {
+				self.alarm(&GkmAlarm{
+					Kind: GkmAlarmRefused, RepoId: repoId, SidecarId: agentRepo.CreatorId,
+					Reason: agentRepo.Verdict.Reason, Detail: agentRepo.Verdict.Detail,
+				})
+			}
+			continue
 		}
 		repo := state.Repo(repoId)
 		groupArgs := &GkmCreateGroupArgs{NetworkId: self.args.NetworkId, RepoId: repoId, Kind: repo.GetKind()}
