@@ -124,7 +124,7 @@ func TestSko2RarelyOpened(t *testing.T) {
 			t.Errorf("%s: the report lost its openings %+v", name, view.Report.Arms[1].Openings)
 		}
 		input.removal = &ProgramTemplatePullStatus{Pull: "3", Ci: "pending"}
-		if _, err := input.view(version); (err == nil) != (c.verdict == templateVerdictHurts) {
+		if _, err := input.view(version); (err == nil) != (c.verdict == templateVerdictHurts || c.verdict == templateVerdictCosts) {
 			t.Errorf("%s: a pull request that removes the skill: %v", name, err)
 		}
 		input.removal = nil
