@@ -61,8 +61,10 @@ func TestHarnessJoinOnlyHeldSession(t *testing.T) {
 	lease := testJoinLease(t, devices)
 	devices.agent.running = true
 	// the conversation went on before any view was open, so its Harness keeps none of these events
-	if err := devices.server.target.Emit(devices.agent.id, NewHarnessEvent(HarnessEventMessageUpdate)); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := devices.server.target.Emit(devices.agent.id, NewHarnessEvent(HarnessEventMessageUpdate)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -99,9 +101,11 @@ func TestHarnessJoinOnlyHeldSession(t *testing.T) {
 	for _, mode := range []string{HarnessRpcAbort, HarnessRpcFollowUp, HarnessRpcSteer, HarnessRpcContinue, HarnessRpcUiResponse, "edit"} {
 		refuse("command", &HarnessRemoteCommand{Agent: agent, Mode: mode, Text: "denied"})
 	}
-	refuse("watch", &HarnessWatchOptions{Agents: []string{agent}, From: map[string]uint64{agent: 0}})
-	if _, err := call("watch", &HarnessWatchOptions{Agents: []string{agent}}); err != nil {
-		t.Fatal("watch", err)
+	// the event after the first is gone, which one who saw the first is told
+	refuse("watch", &HarnessWatchOptions{Agents: []string{agent}, From: map[string]uint64{agent: 1}})
+	// from 0 is from the oldest kept, and the answer says that what came before it is gone
+	if watched, err := call("watch", &HarnessWatchOptions{Agents: []string{agent}, From: map[string]uint64{agent: 0}}); err != nil || watched.Starts[agent] != 2 {
+		t.Fatalf("a watch from 0: %+v %v", watched, err)
 	}
 	prompt := &HarnessRemoteCommand{Agent: agent, Mode: HarnessRpcPrompt, Text: "review when ready"}
 	id, _ := ParseId(view)
