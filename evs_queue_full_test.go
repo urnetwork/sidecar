@@ -339,8 +339,8 @@ func TestEvsQueueTakesOnlyTheHoldersWordForFull(t *testing.T) {
 	requireEvsQueueTestStatus(t, "a change got through", device, 1, false)
 }
 
-// The delivery loop asks a full holder again by itself, no later than the interval any waiting change has: with room
-// again the change lands and nothing says full.
+// The delivery loop asks a full holder again by itself, after the interval any waiting change has and then after twice as
+// long each time: with room again the change lands and nothing says full.
 func TestEvsQueueAsksAFullHolderAgainAtItsInterval(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	client := writer.test.client
@@ -389,9 +389,14 @@ func TestEvsQueueAsksAFullHolderAgainAtItsInterval(t *testing.T) {
 	if !full.Load() || status().Full {
 		t.Fatalf("full was shown %t, and is now %t", full.Load(), status().Full)
 	}
-	waits := writer.test.clock.waited()[waited:]
-	if interval := client.settings.QueueRetryInterval; !slices.Contains(waits, interval) || interval < slices.Max(waits) {
-		t.Fatalf("the rounds waited %v, not %s at most", waits, interval)
+	waits, interval := writer.test.clock.waited()[waited:], client.settings.QueueRetryInterval
+	if !slices.Contains(waits, interval) {
+		t.Fatalf("the rounds waited %v, the first not %s", waits, interval)
+	}
+	// the look at the holder's room beside each wait has the interval too
+	longer := slices.DeleteFunc(slices.Clone(waits), func(wait time.Duration) bool { return wait == interval })
+	if want := []time.Duration{2 * interval, 4 * interval, 8 * interval}; !slices.Equal(longer, want) || client.settings.QueueRetryMaxInterval < slices.Max(longer) {
+		t.Fatalf("the rounds waited %v, not %s and then %v", waits, interval, want)
 	}
 }
 

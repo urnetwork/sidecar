@@ -869,7 +869,7 @@ func TestDropIsAppliedAfterASyncThatFailedPastIt(t *testing.T) {
 			branch = world.otherRef(name)
 		}
 	}
-	branch.omitVersion = branch.push(&evsTestChange{path: "notes/branch.md", content: evsTestDropContent("on the branch"), segment: true})
+	branch.omitVersion = branch.push(&evsTestChange{path: "notes/branch.md", content: evsTestDropContent("on the branch"), segment: true, introduced: true})
 	for _, id := range device.listedOnly {
 		device.deletes(id)
 	}

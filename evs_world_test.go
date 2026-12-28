@@ -817,6 +817,9 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 			p.slotId = change.slotId
 			plan.NewObjects = append(plan.NewObjects, &EvsNewObject{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT, Id: change.slotId.Bytes()})
 			plan.SlotBodies = append(plan.SlotBodies, p.slotBody)
+			if change.introduced {
+				plan.NewObjects = append(plan.NewObjects, self.introducedSegment(p.entry))
+			}
 		case change.locator != nil:
 			p.entry = self.chainEntry(change.content, change.fileId, []*protocol.EvsLocator{change.locator}, pushId, baseVersion, entryVersion)
 		case change.content != nil:
@@ -1376,6 +1379,16 @@ func (self *evsTestWorld) reader(t *testing.T, readerId Id) *evsTestClient {
 	identity := &SidecarIdentity{NetworkId: testNetworkId, SidecarId: readerId, ClientId: evsTestId("reader client")}
 	test.client.args.Identity = func() *SidecarIdentity { return identity }
 	return test
+}
+
+// The readers of format 1 alone: one with no format-2 reader, as the ios_extension leg makes every client (NewEvsClient),
+// and one whose settings hold it to format 1.
+func evsTestFormat1Readers(t *testing.T, world *evsTestWorld) map[string]*evsTestClient {
+	t.Helper()
+	plain, held := world.reader(t, evsTestId("plain reader")), world.reader(t, evsTestId("format 1 reader"))
+	plain.client.format2Reads = nil
+	held.client.settings.MaxFormat = 1
+	return map[string]*evsTestClient{"no format-2 reader": plain, "MaxFormat 1": held}
 }
 
 // The events a test client saw of kind.

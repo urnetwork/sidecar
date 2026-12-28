@@ -19,10 +19,12 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// A copy that stops goes on where it stopped, in a process of its own: past the log it verified, the records it checked
+// and the versions it holds whole.
 func TestStorageMigrationColdReplayResumes(t *testing.T) {
 	world := newEvsTestWorld(t)
 	for version := 1; version <= 5; version++ {
-		world.push(&evsTestChange{path: "a.txt", content: []byte(fmt.Sprint(version))})
+		world.push(&evsTestChange{path: "a.txt", content: []byte(fmt.Sprint(version)), segment: version == 3, introduced: version == 3})
 	}
 	store := newEvsTestStore(t)
 	missingRecord := false
@@ -79,12 +81,27 @@ func TestStorageMigrationColdReplayResumes(t *testing.T) {
 	if _, err := mirror.syncMigration(t.Context()); !errors.Is(err, ErrEvsReseedMirrorPartial) {
 		t.Fatalf("accepted a missing record: %v", err)
 	}
-	if held, ok, err := mirror.store.Ref(world.refId); err != nil || !ok || held.Version != 2 {
-		t.Fatalf("completed prefix: %+v, %v", held, err)
+	// every record is checked before an object is copied, since a later one shows what was replaced
+	if held, ok, err := mirror.store.Ref(world.refId); err != nil || ok {
+		t.Fatalf("a ref copied with a record missing: %+v, %v", held, err)
+	}
+	log := &evsMigrationLog{store: mirror.store.store, repoId: world.repoId, refId: world.refId}
+	if indexed, err := evsMigrationReadVersion(log.store, log.name("indexed-records")); err != nil || indexed != 2 {
+		t.Fatalf("the records checked below the missing one: %d, %v", indexed, err)
 	}
 	logPagesAfterVerification := world.logPageCount
 
 	missingRecord = false
+	world.missingObjects = true
+	mirror = open()
+	if _, err := mirror.syncMigration(t.Context()); !errors.Is(err, ErrEvsReseedMirrorPartial) {
+		t.Fatalf("accepted a missing segment: %v", err)
+	}
+	if held, ok, err := mirror.store.Ref(world.refId); err != nil || !ok || held.Version != 2 {
+		t.Fatalf("completed prefix: %+v, %v", held, err)
+	}
+
+	world.missingObjects = false
 	omitCopiedRef = true
 	mirror = open()
 	if _, err := mirror.syncMigration(t.Context()); !errors.Is(err, ErrEvsMirrorHeadLower) {

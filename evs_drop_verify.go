@@ -346,8 +346,9 @@ func (self *evsFormat2Rules) dropOf(ctx context.Context, verifier *EvsVerifier, 
 // evsDropSignedBy's refusal for one that might not, and ErrEvsDropUnproved where this device cannot judge it, its state
 // not holding the repo, as after leaving it. This device keeps the states of a few days, and a window is longer: where
 // it no longer retains the one the DROP was signed at, a signer who may drop here now is shown, since what the DROP
-// takes the signer might take today, and any other is unproved. A read takes such a DROP as evs did (QD-1178); a
-// deletion does not.
+// takes the signer might take today, and any other is unproved. A DROP that a merge brought in is unproved whoever
+// signed it: its pin lies in the log that its store left. A read takes such a DROP as evs did (QD-1178); a deletion
+// does not.
 func evsDropSignerProved(verifier *EvsVerifier, statement *EvsStatement, repoId Id) error {
 	newest, err := verifier.config()
 	if err != nil {
@@ -356,15 +357,14 @@ func evsDropSignerProved(verifier *EvsVerifier, statement *EvsStatement, repoId 
 	if newest.Repo(repoId) == nil {
 		return fmt.Errorf("%w: its repo is not in this device's state", ErrEvsDropUnproved)
 	}
-	unjudged := statement.movedUnjudged
-	if !unjudged {
-		_, err = newest.At(statement.Push.GetAuth())
-		unjudged = errors.Is(err, ErrGkmAuthNotRetained)
-	}
 	if err := evsDropSignedBy(verifier, statement, repoId, false); err != nil {
 		return err
 	}
-	if !unjudged {
+	if statement.movedUnjudged {
+		return fmt.Errorf("%w: a merge brought it in, signed in the log that its store left", ErrEvsDropUnproved)
+	}
+	if _, err := newest.At(statement.Push.GetAuth()); !errors.Is(err, ErrGkmAuthNotRetained) {
+		// judged at its own state
 		return nil
 	}
 	signerId, err := IdFromBytes(statement.Push.GetSignerSidecarId())

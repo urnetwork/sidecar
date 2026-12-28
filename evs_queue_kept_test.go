@@ -357,6 +357,8 @@ func TestEvsQueueKeepsADepositTheStoreRefuses(t *testing.T) {
 				}
 			}
 			writer.test.clock.advance(5 * writer.test.client.settings.QueueOutcomeKeep)
+			// gkm gives a drop key that hasn't lapsed by then
+			writer.test.client.args.Gkm = queuedDepositGkm(t, writer)
 			writer.restart(t)
 			client := writer.test.client
 			row := writer.kept(t, 1)[0]
@@ -531,6 +533,8 @@ func TestEvsQueueAsksTheHolderWhereARefusalWouldLoseAChange(t *testing.T) {
 	writer.requireCommitted(t, queueId)
 	writer.kept(t, 0)
 	writer.world.config.repo = repo
+	// read back by another device of the mailbox's owner: nobody else reads one
+	writer.world.config.writers = append(writer.world.config.writers, evsTestId("check reader"))
 	writer.requireRead(t, path, []byte("later marks"))
 }
 
@@ -745,14 +749,13 @@ func TestEvsQueueSendsAgainAtTheStoreItReachesNow(t *testing.T) {
 
 // This device's disk, whose reads of what the queue keeps fail while failing is set.
 type evsQueueTestDisk struct {
-	SidecarStoreBackend
-	SidecarStoreLogBackend
+	*memoryStoreBackend
 
 	failing atomic.Bool
 }
 
 func (self *evsQueueTestDisk) Open(name string) (io.ReadCloser, error) {
-	in, err := self.SidecarStoreBackend.Open(name)
+	in, err := self.memoryStoreBackend.Open(name)
 	if err != nil || !self.failing.Load() || !strings.Contains(name, "/"+evsCacheSegmentDirectory) {
 		return in, err
 	}
@@ -763,11 +766,11 @@ func (self *evsQueueTestDisk) Open(name string) (io.ReadCloser, error) {
 func (self *evsQueueTestWriter) disk(t *testing.T) *evsQueueTestDisk {
 	t.Helper()
 	instance := self.test.client.args.Store.(*sealedStore).instance
-	backend, ok := instance.backend.(SidecarStoreLogBackend)
+	backend, ok := instance.backend.(*memoryStoreBackend)
 	if !ok {
 		t.Fatalf("the test's backend is a %T", instance.backend)
 	}
-	disk := &evsQueueTestDisk{SidecarStoreBackend: instance.backend, SidecarStoreLogBackend: backend}
+	disk := &evsQueueTestDisk{memoryStoreBackend: backend}
 	instance.backend = disk
 	return disk
 }

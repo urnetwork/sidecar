@@ -899,25 +899,34 @@ func TestEvsWriteCreationAfterRemovalContinuesVersions(t *testing.T) {
 	}
 }
 
-// Reserved names and refs, versioning off, and a git-mode ref are refused before anything is sent.
+// Reserved names and refs, a versioning evs has none of, versioning off of a client held to format 1, which cannot write
+// it, and a git-mode ref are refused before anything is sent.
 func TestEvsWriteRefusesReservedAndUnsupported(t *testing.T) {
 	writer := newEvsTestWriter(t)
 	reads := writer.world.reads
 	cases := []struct {
-		name string
-		args *EvsWriteArgs
-		is   error
+		name    string
+		args    *EvsWriteArgs
+		format1 bool
+		is      error
 	}{
 		{name: ".ur-index/", args: &EvsWriteArgs{Path: ".ur-index/postings", Content: bytes.NewReader([]byte("x")), Size: 1}, is: ErrEvsReservedPath},
 		{name: "ur/index", args: &EvsWriteArgs{RefName: []byte("ur/index"), Path: "a", Content: bytes.NewReader([]byte("x")), Size: 1}, is: ErrEvsReservedPath},
 		{name: "ur/lfs", args: &EvsWriteArgs{RefName: []byte("ur/lfs"), Path: "a", Content: bytes.NewReader([]byte("x")), Size: 1}, is: ErrEvsReservedPath},
-		{name: "versioning off", args: &EvsWriteArgs{Path: "a", Content: bytes.NewReader([]byte("x")), Size: 1, Versioning: "off"}, is: ErrEvsFormatUnsupported},
+		{name: "versioning sometimes", args: &EvsWriteArgs{Path: "a", Content: bytes.NewReader([]byte("x")), Size: 1, Versioning: "sometimes"}, is: ErrEvsWriteInvalid},
+		{name: "versioning off", args: &EvsWriteArgs{Path: "a", Content: bytes.NewReader([]byte("x")), Size: 1, Versioning: EvsVersioningOff}, format1: true, is: ErrEvsFormatUnsupported},
 		{name: "content shorter than its size", args: &EvsWriteArgs{Path: "a", Content: bytes.NewReader([]byte("x")), Size: 2}, is: ErrEvsWriteInvalid},
 	}
+	settings := writer.test.client.settings
+	newestFormat := settings.MaxFormat
 	for _, c := range cases {
+		if c.format1 {
+			settings.MaxFormat = 1
+		}
 		if _, err := writer.repo.Write(context.Background(), c.args); !errors.Is(err, c.is) {
 			t.Errorf("%s: %v", c.name, err)
 		}
+		settings.MaxFormat = newestFormat
 	}
 	if writer.world.reads != reads || 0 < len(writer.server.postedStatements) {
 		t.Error("a refused write sent something")

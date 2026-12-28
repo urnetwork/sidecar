@@ -66,6 +66,7 @@ func TestEvsReadStreamsUsesAdmittedFormatForStoredRecords(t *testing.T) {
 		if _, err := repo.streamVersion(t.Context(), read, group, verified, nil); !errors.Is(err, ErrEvsEntryRefused) {
 			t.Fatalf("format-1 reader accepted a format-2 record or returned a different refusal: %v", err)
 		}
+		client.format2Reads = evsNewFormat2Reader()
 		version, err := repo.streamVersion(t.Context(), read, group, verified, nil)
 		if err != nil || !bytes.Equal(version.Payload.SealedMetadata, plan.SealedMetadata) {
 			t.Fatalf("format-2 reader failed to recover the signed payload, multipart %t: %v", parted, err)

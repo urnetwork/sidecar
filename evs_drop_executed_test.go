@@ -41,7 +41,8 @@ func newEvsTestFollowDevice(t *testing.T, now bool) *evsTestFollowDevice {
 	for version := uint64(1); version <= 5; version += 1 {
 		device.read(t, "notes/plan.md", version)
 	}
-	device.read(t, "notes/kept.md", 1)
+	// the second push made it, on the ref's version 1, which numbers its first version 2
+	device.read(t, "notes/kept.md", 2)
 	device.read(t, "notes/kept.md", 0)
 	device.read(t, "notes/plan.md", 0)
 	device.ended(t)
@@ -426,7 +427,7 @@ func TestFollowedDropLeavesSharedAndQueuedFiles(t *testing.T) {
 		if err := cache.pinWithLock(repoId, []string{queued}, EvsCachePinQueued); err != nil {
 			t.Fatal(err)
 		}
-		other, _, err := cache.versionWithLock(repoId, refId, "notes/kept.md", 1)
+		other, _, err := cache.versionWithLock(repoId, refId, "notes/kept.md", 2)
 		if err != nil || other == nil {
 			t.Fatalf("another path's version: %v", err)
 		}
