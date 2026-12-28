@@ -521,7 +521,7 @@ func (self *TestSidecar) stop() error {
 	var err error
 	if running != nil {
 		closeCtx, closeCancel := self.net.clientCloseContext()
-		if closeErr := running.CloseAndWait(closeCtx); closeErr != nil {
+		if closeErr := self.net.CloseSidecar(closeCtx, running); closeErr != nil {
 			err = fmt.Errorf("sidecar %s did not close within %s: %w", self.Name, self.net.settings.ClientCloseTimeout, closeErr)
 		}
 		closeCancel()

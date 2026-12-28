@@ -138,7 +138,7 @@ func TestDaemonFollowsAJoinedStoreAndADeviceThatLeaves(t *testing.T) {
 	hosting := &urDaemonNetwork{
 		daemon: world.daemon(running).daemon, bridges: world.bridges, further: running,
 		stop: func(running *sidecar.Sidecar) {
-			if err := running.CloseAndWait(world.ctx); err != nil {
+			if err := world.net.CloseSidecar(world.ctx, running); err != nil {
 				t.Error(err)
 			}
 		},

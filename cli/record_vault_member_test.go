@@ -736,7 +736,7 @@ func TestMemberReadOnlyDeviceMakesNoVault(t *testing.T) {
 	world, first := newTestMemberVaultWorld(t)
 	reader := world.join("reader", first, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
 	vaultId := world.awaitVault(first)
-	if err := first.CloseAndWait(world.ctx); err != nil {
+	if err := world.net.CloseSidecar(world.ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	tip, err := world.engines.Api().Tip(world.ctx, world.networkId)
