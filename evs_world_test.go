@@ -817,6 +817,9 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 			p.slotId = change.slotId
 			plan.NewObjects = append(plan.NewObjects, &EvsNewObject{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT, Id: change.slotId.Bytes()})
 			plan.SlotBodies = append(plan.SlotBodies, p.slotBody)
+			if change.introduced {
+				plan.NewObjects = append(plan.NewObjects, self.introducedSegment(p.entry))
+			}
 		case change.locator != nil:
 			p.entry = self.chainEntry(change.content, change.fileId, []*protocol.EvsLocator{change.locator}, pushId, baseVersion, entryVersion)
 		case change.content != nil:
