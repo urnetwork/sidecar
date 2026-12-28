@@ -47,6 +47,15 @@ func TestHarnessHelpersStandInTheirSession(t *testing.T) {
 	helper := launch("helper", lead)
 	below := launch("below", helper, lead)
 	other := world.agent(t, &HarnessAgentSpec{Name: "other"})
+	answered := func(agentId Id) {
+		router.stateLock.Lock()
+		defer router.stateLock.Unlock()
+		router.scriptedId = agentId
+	}
+	// a subagent's agent closes by itself once its run is over (harness_subagent.go), so this one is at work until the end:
+	// everything else is at rest, and the next call is its own
+	answered(Id{})
+	router.script(&harnessScriptedCall{events: harnessTextCall("the summary").events, release: make(chan struct{})})
 	askerRunId := NewId()
 	subagent, err := world.harness.StartSubagent(ctx, &HarnessSubagentStart{Asker: &RunAsker{Harness: "claude", RunId: &askerRunId, Depth: 1},
 		Model: harnessTestModel, Task: "summarize"})
@@ -54,9 +63,7 @@ func TestHarnessHelpersStandInTheirSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	called(subagent.agent.Id())
-	if err := subagent.agent.WaitForIdle(ctx); err != nil {
-		t.Fatal(err)
-	}
+	answered(NewId())
 
 	check := func(when string, harness *Harness, agentCount int) {
 		t.Helper()
