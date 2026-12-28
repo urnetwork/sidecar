@@ -152,6 +152,10 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		{name: "kept.send", confirm: true},
 		{name: "approvals.standing"},
 		{name: "approvals.take_back", confirm: true},
+		{name: "assistants.status"},
+		{name: "assistants.turn_on", confirm: true},
+		{name: "assistants.turn_off", confirm: true},
+		{name: "assistants.connect", confirm: true},
 	}
 	methods := HarnessDaemonMethods()
 	if len(methods) != len(want) {
@@ -170,7 +174,8 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		refusal := ErrComputeComponentUnavailable
 		if want[i].name == HarnessDaemonMethodReviewer {
 			refusal = ErrHarnessReviewPersonOnly
-		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") || strings.HasPrefix(want[i].name, "kept.") || strings.HasPrefix(want[i].name, "approvals.") || slices.Contains([]string{
+		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") || strings.HasPrefix(want[i].name, "kept.") || strings.HasPrefix(want[i].name, "approvals.") ||
+			strings.HasPrefix(want[i].name, "assistants.") || slices.Contains([]string{
 			HarnessDaemonMethodAgents, HarnessDaemonMethodWorkState, HarnessDaemonMethodWorkItems}, want[i].name) {
 			refusal = ErrHarnessPersonOnly
 		}

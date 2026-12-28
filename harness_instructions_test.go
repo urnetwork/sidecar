@@ -892,8 +892,10 @@ func TestHarnessStandingInstructionsDate(t *testing.T) {
 	}
 }
 
-// A run opens while the member's store is away: it takes the instructions, the cache mode and the models key the store
-// gave last, and goes on without a memory this device has never read (D-PAR-10). Each is the Sidecar's own read.
+// A run opens while the member's store is away: it takes the instructions and the cache mode the store gave last, and
+// goes on without a memory this device has never read (D-PAR-10). The models key is read now or not at all, since a
+// model elsewhere starts only on what the person allows now, and a store whose front refuses has answered (owner
+// decision 1142). Each is the Sidecar's own read.
 func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 	ctx := t.Context()
 	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Dana's standing text","harness":{"cache_longer":"auto"},"models":{"default":"kept-model"}}`)
@@ -906,11 +908,14 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 		if mode := core.HarnessCacheLonger(ctx); mode != HarnessCacheLongerAuto {
 			t.Errorf("%s, the cache mode reads %q", when, mode)
 		}
-		if read, err := core.ModelsKey(ctx); err != nil || read.Key.Default != "kept-model" {
-			t.Errorf("%s, the models key reads %+v: %v", when, read, err)
-		}
 	}
 	check("with the store there")
+	keys := map[string]func(ctx context.Context) (*HarnessModelsKeyRead, error){"any model": core.ModelsKey, "a model on this device": core.ModelsKeyOnDevice}
+	for name, read := range keys {
+		if key, err := read(ctx); err != nil || key.Key.Default != "kept-model" {
+			t.Errorf("with the store there, the models key for %s reads %+v: %v", name, key, err)
+		}
+	}
 
 	var asks atomic.Int64
 	core.MemberReplica().evs.http.transport = wrapSidecarApiTransport(&evsTestTransport{
@@ -920,6 +925,11 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 		}),
 	})
 	check("with the store away")
+	for name, read := range keys {
+		if key, err := read(ctx); key != nil || !harnessStoreAway(err) {
+			t.Errorf("with the store away, the models key for %s reads %+v: %v", name, key, err)
+		}
+	}
 	if asks.Load() == 0 {
 		t.Error("no read asked the store that is away")
 	}

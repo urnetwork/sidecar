@@ -25,8 +25,26 @@ func (self *Sidecar) childReach(ctx context.Context, target RemoteHarnessTarget)
 }
 
 // childReach while the target holds: under one configuration for a request,
-// and past it for an agent already started (RemoteHarnessTarget.standing).
+// and past it for one that is judged again (RemoteHarnessTarget.standing). It
+// is for new work, which the enclave's privacy tier and the tiers' page have
+// to admit (DESIGN-COMPUTE 59.5).
 func (self *Sidecar) childReachWhile(ctx context.Context, target RemoteHarnessTarget, holds func() bool) (*harnessCrossingView, error) {
+	view, err := self.childReachHeld(ctx, target, holds)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := self.enclaveTierAllowed(ctx, view.enclave.Provider, ComputeLabel(view.enclave.Label)); err != nil {
+		return nil, err
+	}
+	if !holds() {
+		return nil, ErrHarnessRpcRefused
+	}
+	return view, nil
+}
+
+// What the target reaches now, for work that already runs there: it goes on
+// where the enclave's tier is switched off (DESIGN-COMPUTE 59.5).
+func (self *Sidecar) childReachHeld(ctx context.Context, target RemoteHarnessTarget, holds func() bool) (*harnessCrossingView, error) {
 	store, err := self.EnclaveSettingsStore()
 	if err != nil || store == nil || target.scope == nil || !holds() {
 		return nil, ErrHarnessRpcRefused
@@ -44,13 +62,8 @@ func (self *Sidecar) childReachWhile(ctx context.Context, target RemoteHarnessTa
 		return nil, ErrHarnessRpcRefused
 	}
 	view, err := sponsorCrossingView(self, read, target.MemberId, state, self.clock.Now())
-	if err != nil || view.guest != target.writer || view.enclave.Incarnation != target.Incarnation || "enclave:"+view.enclave.Name != target.Name {
-		return nil, ErrHarnessRpcRefused
-	}
-	if _, err := self.enclaveTierAllowed(ctx, view.enclave.Provider, ComputeLabel(view.enclave.Label)); err != nil {
-		return nil, err
-	}
-	if !holds() {
+	if err != nil || view.guest != target.writer || view.enclave.Incarnation != target.Incarnation || "enclave:"+view.enclave.Name != target.Name ||
+		!holds() {
 		return nil, ErrHarnessRpcRefused
 	}
 	return view, nil
@@ -144,6 +157,7 @@ func (self *harnessChildGrant) changed(ctx context.Context) ([]string, error) {
 // configuration, and the work outlives it, as on a device: an agent that
 // writes its first message makes its own repo, a statement in the network's
 // log. The enclave, its settings and what it reaches must still be the same.
+// Its privacy tier is asked of new work alone.
 func (self *harnessChildGrant) stands(ctx context.Context) bool {
 	if !self.target.standing() || self.parent.isClosed() {
 		return false
@@ -151,7 +165,7 @@ func (self *harnessChildGrant) stands(ctx context.Context) bool {
 	if self.target.EnclaveId == (Id{}) {
 		return self.target.DeviceId != (Id{}) && self.target.DeviceId == self.target.writer
 	}
-	fresh, err := self.owner.childReachWhile(ctx, self.target, self.target.standing)
+	fresh, err := self.owner.childReachHeld(ctx, self.target, self.target.standing)
 	return err == nil && fresh.sameReach(self.reach)
 }
 

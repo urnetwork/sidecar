@@ -126,23 +126,30 @@ func TestHarnessGuestBudgetTakesWork(t *testing.T) {
 	}
 }
 
-// A helper launched for a guest spends their limit, also after the person has taken its launcher back; no agent on
-// another device is launched for them.
+// A text from an agent that works for a guest makes a helper that it has already work for them too, on the same limit, also
+// after the person has taken its launcher back. For a guest no other helper is launched, here or on another device.
 func TestHarnessGuestBudgetFollowsHelpers(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
-	world := newHarnessLaunchTestWorld(t, router, nil)
+	settings := DefaultHarnessSettings()
+	// the helper's answer starts no turn of its launcher
+	settings.PushChildAnswers = false
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Settings: settings})
 	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
-	limit := harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge/2
-	guest := testGuestOrigin(limit)
-	parent.takeWork(guest, true)
-	router.script(harnessRunBudgetTextCall("done", harnessRunBudgetTestCharge))
-	launched, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel, Instructions: "go"})
+	launched, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel})
 	if err != nil {
 		t.Fatal(err)
 	}
 	child := launched.(*harnessAgent)
-	if err := child.WaitForIdle(t.Context()); err != nil {
-		t.Fatal(err)
+	limit := harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge/2
+	guest := testGuestOrigin(limit)
+	parent.takeWork(guest, true)
+	if _, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "another", Model: harnessTestModel, Instructions: "go"}); !errors.Is(err, ErrHarnessGuestTool) {
+		t.Errorf("a launch for a guest: %v", err)
+	}
+	router.script(harnessRunBudgetTextCall("done", harnessRunBudgetTestCharge))
+	told := HarnessRunOrigin(parent.run.Id(), parent.id, false).workOf(parent)
+	if stop, message := testGuestPrompt(t, child, harnessCollect(t, child), told, "go"); stop != HarnessStopEnded {
+		t.Fatalf("the helper's work stopped %q: %s", stop, message)
 	}
 	if room := testGuestRoom(world.runBudgets, guest); room != limit-harnessRunBudgetTestCharge {
 		t.Errorf("the helper's call left the guest %d", room)

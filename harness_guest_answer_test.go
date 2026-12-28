@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"encoding/hex"
 	"errors"
 	"slices"
 	"strings"
@@ -38,7 +39,14 @@ func newTestGuestAnswers(t *testing.T) *testGuestAnswers {
 
 // A guest with a grant of an hour.
 func (self *testGuestAnswers) guest() harnessGuest {
-	return harnessGuest{Grant: NewId(), Agent: NewId(), Device: NewId(), LimitNanoUsd: 1_000_000_000, EndsMs: self.clock.Now().Add(time.Hour).UnixMilli()}
+	grantId := append(NewId().Bytes(), NewId().Bytes()...)
+	return harnessGuestWork(testGuestGrant(grantId, NewId(), 1_000_000_000, self.clock.Now().Add(time.Hour).UnixMilli()), NewId()).guests[0]
+}
+
+// A grant that lets its member prompt agentId.
+func testGuestGrant(grantId []byte, agentId Id, limitNanoUsd uint64, expiresMs int64) *aclAgentGrant {
+	return &aclAgentGrant{grantId: grantId, expiresMs: expiresMs,
+		aclAgentTerms: aclAgentTerms{agentId: agentId, level: protocol.AclAgentLevel_ACL_AGENT_LEVEL_PROMPT, spendLimitNanoUsd: limitNanoUsd}}
 }
 
 func (self *testGuestAnswers) begun(t *testing.T, guest harnessGuest, text string) func() {
@@ -63,8 +71,11 @@ func (self *testGuestAnswers) one(t *testing.T) *harnessGuestTask {
 // What the guest's device is told while its session rests.
 func (self *testGuestAnswers) toldOf(t *testing.T, guest harnessGuest) *HarnessGuestState {
 	t.Helper()
-	grant := &aclAgentGrant{grantId: append(guest.Grant.Bytes(), guest.Grant.Bytes()...), expiresMs: guest.EndsMs,
-		aclAgentTerms: aclAgentTerms{agentId: guest.Agent, level: protocol.AclAgentLevel_ACL_AGENT_LEVEL_PROMPT, spendLimitNanoUsd: guest.LimitNanoUsd}}
+	grantId, err := hex.DecodeString(guest.Rule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := testGuestGrant(grantId, guest.Agent, guest.LimitNanoUsd, guest.EndsMs)
 	if harnessGuestWork(grant, guest.Device).guests[0].Grant != guest.Grant {
 		t.Fatal("the grant isn't the guest's")
 	}

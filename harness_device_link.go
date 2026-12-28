@@ -105,12 +105,16 @@ func (self *harnessDeviceLinks) permit(ctx context.Context, name string) (*harne
 	if !self.admitted(ctx) {
 		return nil, ErrHarnessPersonOnly
 	}
-	target, shortId, err := self.find(ctx, deviceId)
+	target, shortId, away, err := self.find(ctx, deviceId)
 	if err != nil {
 		return nil, err
 	}
 	if permit := self.standing(target); permit != nil {
+		// nobody is asked, so a device last heard asleep is dialed, as an app's own link does
 		return permit, nil
+	}
+	if away {
+		return nil, ErrRemoteHarnessUnavailable
 	}
 	ask := self.ask()
 	if ask == nil {
@@ -123,7 +127,7 @@ func (self *harnessDeviceLinks) permit(ctx context.Context, name string) (*harne
 	if !self.admitted(ctx) {
 		return nil, ErrHarnessPersonOnly
 	}
-	found, foundShortId, err := self.find(ctx, deviceId)
+	found, foundShortId, _, err := self.find(ctx, deviceId)
 	if err != nil {
 		return nil, err
 	}
@@ -133,15 +137,15 @@ func (self *harnessDeviceLinks) permit(ctx context.Context, name string) (*harne
 	return self.grant(target)
 }
 
-// The member's own device of deviceId, which answers and which no setting keeps apart, with its short id where its name
-// alone does not tell it. A device that was removed or is kept apart loses its permission, one that is away keeps it.
-func (self *harnessDeviceLinks) find(ctx context.Context, deviceId Id) (HarnessDeviceTarget, string, error) {
+// The member's own device of deviceId, which no setting keeps apart, with its short id where its name alone does not tell
+// it, and whether it is away. A device that was removed or is kept apart loses its permission, one that is away keeps it.
+func (self *harnessDeviceLinks) find(ctx context.Context, deviceId Id) (target HarnessDeviceTarget, shortId string, away bool, err error) {
 	capture := harnessDaemonScope(self.core)
 	identity := self.core.currentIdentity()
 	if identity == nil {
-		return HarnessDeviceTarget{}, "", ErrRemoteHarnessUnavailable
+		return HarnessDeviceTarget{}, "", false, ErrRemoteHarnessUnavailable
 	}
-	target, err := self.core.currentHarnessDevice(ctx, capture, identity.SidecarId, deviceId)
+	target, err = self.core.currentHarnessDevice(ctx, capture, identity.SidecarId, deviceId)
 	if err != nil {
 		if state, stateErr := self.core.verifiedConfigState(); stateErr == nil {
 			nowMs := max(state.TimeMs(), clockOrReal(self.core.clock).Now().UnixMilli())
@@ -149,15 +153,14 @@ func (self *harnessDeviceLinks) find(ctx context.Context, deviceId Id) (HarnessD
 				self.revoke(deviceId)
 			}
 		}
-		return HarnessDeviceTarget{}, "", err
+		return HarnessDeviceTarget{}, "", false, err
 	}
 	name := "device:" + deviceId.String()
 	list, targets, _, err := self.core.remoteHarnessTargetsFor(ctx, capture, name, target.Member)
 	if err != nil {
-		return HarnessDeviceTarget{}, "", err
+		return HarnessDeviceTarget{}, "", false, err
 	}
 	var found *RemoteHarnessListEntry
-	shortId := ""
 	for _, row := range list.Harnesses {
 		switch {
 		case row.Id == name:
@@ -171,15 +174,15 @@ func (self *harnessDeviceLinks) find(ctx context.Context, deviceId Id) (HarnessD
 	}
 	if found == nil {
 		self.revoke(deviceId)
-		return HarnessDeviceTarget{}, "", self.core.harnessAbsence(ctx, capture, list, name)
+		return HarnessDeviceTarget{}, "", false, self.core.harnessAbsence(ctx, capture, list, name)
 	}
 	if err := found.refusal(targets[name]); err != nil {
 		if found.DeniedBy != "" {
 			self.revoke(deviceId)
 		}
-		return HarnessDeviceTarget{}, "", err
+		return HarnessDeviceTarget{}, "", false, err
 	}
-	return target, shortId, nil
+	return target, shortId, found.away(), nil
 }
 
 // Whether a person may have given two devices one name: the signed config's names tell a second one of a name apart by
