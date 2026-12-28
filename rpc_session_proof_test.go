@@ -4,7 +4,7 @@
 // that passes, a Hello's and a HelloResult's; two sessions joined in the middle never passing, though each side's
 // binding and key are true; a proof replayed on another session or to another peer; a Hello ending with its
 // session's epoch and a call meeting that once with a fresh Hello; a Hello run once more when its own session moved
-// under it; a side with no signer; and a restricted peer showing the proof too. A pair delivers each side's frames
+// under it, also where the peer ended that rekey first; a side with no signer; and a restricted peer showing the proof too. A pair delivers each side's frames
 // as connect would, under the C15 key its binding names and the session epoch the pair holds (rpc_hello_test.go).
 
 package sidecar
@@ -15,7 +15,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -618,6 +620,87 @@ func TestHelloRunsAgainWhenItsOwnSessionMoved(t *testing.T) {
 		if a.subprotocol.peerVerified(b.clientId) || b.subprotocol.peerVerified(a.clientId) {
 			t.Errorf("moved twice: a gate opened")
 		}
+	}
+}
+
+// A rekey the peer's side ends first: b, at the new epoch, refuses a's proof over the old one, and its refusal comes
+// before a's own session has moved. a waits for the rekey's end and its Hello runs once more over the new epoch, or,
+// with the new epoch established and its exporter withheld until a's identity proof is handed off, at once; a refusal
+// under a rekey that leaves a's session where it was stands, and nothing runs again.
+func TestHelloRunsAgainWhenThePeerEndsARekeyFirst(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// a's exporter is withheld, rather than the old epoch's, until the next Hello's wait for its session
+		withheld bool
+		// a's own session moves as the rekey ends
+		moves       bool
+		settleCount int
+		helloCount  int
+	}{
+		{name: "the rekey ends after the refusal", moves: true, settleCount: 1, helloCount: 2},
+		{name: "the new epoch waits for its proof's hand-off", withheld: true, settleCount: 0, helloCount: 2},
+		{name: "the rekey ends with the session where it was", settleCount: 1, helloCount: 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			pair := newTestRpcPair(t)
+			a := pair.add(nil, nil)
+			b := pair.add(nil, nil)
+			first := pair.epochOf(a.clientId, b.clientId)
+			var behind atomic.Bool
+			settleCount := 0
+			exporter := a.subprotocol.sessionExporter
+			a.subprotocol.sessionExporter = func(clientId connect.Id, epoch connect.Id) ([]byte, connect.Id, error) {
+				if epoch == (connect.Id{}) && behind.Load() {
+					if c.withheld {
+						return nil, connect.Id{}, connect.ErrSessionExporterUnavailable
+					}
+					epoch = first
+				}
+				return exporter(clientId, epoch)
+			}
+			a.subprotocol.sessionReady = func(ctx context.Context, clientId connect.Id, deadline time.Time) error {
+				if c.withheld {
+					behind.Store(false)
+				}
+				return nil
+			}
+			a.subprotocol.sessionSettled = func(ctx context.Context, clientId connect.Id, deadline time.Time) {
+				settleCount += 1
+				if c.moves {
+					behind.Store(false)
+				}
+			}
+			rekeyed := false
+			a.setDeliver(func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+				if from == a && envelope.Type == uint32(protocol.MessageType_HELLO) && !rekeyed {
+					rekeyed = true
+					behind.Store(true)
+					pair.rekey(a.clientId, b.clientId)
+				}
+				return envelope
+			})
+
+			err := a.subprotocol.EnsureHello(t.Context(), Id(b.clientId))
+			if helloCount := len(testSentMessages(a.sent(), protocol.MessageType_HELLO)); helloCount != c.helloCount {
+				t.Errorf("%d Hellos, want %d", helloCount, c.helloCount)
+			}
+			if settleCount != c.settleCount {
+				t.Errorf("waited for a rekey's end %d times, want %d", settleCount, c.settleCount)
+			}
+			verified := a.subprotocol.peerVerified(b.clientId) && b.subprotocol.peerVerified(a.clientId)
+			if c.helloCount == 2 {
+				if err != nil || !verified {
+					t.Errorf("the Hello over the new epoch: verified %t, %v", verified, err)
+				}
+				return
+			}
+			if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_UNAUTHENTICATED {
+				t.Errorf("the refusal: %v", err)
+			}
+			if a.subprotocol.peerVerified(b.clientId) || b.subprotocol.peerVerified(a.clientId) {
+				t.Error("a gate opened")
+			}
+		})
 	}
 }
 

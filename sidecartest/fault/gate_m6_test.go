@@ -34,7 +34,7 @@ func TestGateFileShowsFs126BySidecartestsP2pTests(t *testing.T) {
 	}
 	t2 := fs126.Tests[0]
 	if t2.Repo != "sidecar" || t2.Package != "./sidecartest" || t2.Tags != "" || t2.Stores ||
-		!slices.Equal(t2.Names, []string{"TestP2pOffByDefault", "TestP2pPairMovesAndBackUnderALiveRpcAndStream", "TestP2pForgedControlIdStaysDroppedWithP2pOn"}) {
+		!slices.Equal(t2.Names, []string{"TestP2pOnByDefault", "TestP2pPairMovesAndBackUnderALiveRpcAndStream", "TestP2pForgedControlIdStaysDroppedWithP2pOn"}) {
 		t.Errorf("FS-126's T2 tests: %+v", t2)
 	}
 	// the T3 entry is the convention's, so the row reads missing until a T3 test of the schedule is named

@@ -57,12 +57,12 @@ const (
 	gateM6OutGate = "M6-out"
 )
 
-// FS-126 on T2, as sidecartest/p2p_test.go runs it: off by default, the move to P2P and back under a live RPC and
+// FS-126 on T2, as sidecartest/p2p_test.go runs it: on by default, the move to P2P and back under a live RPC and
 // stream, and a ControlId frame forged over P2P dropped.
 var gateFs126T2Test = &GateTest{
 	Repo:    "sidecar",
 	Package: "./sidecartest",
-	Names:   []string{"TestP2pOffByDefault", "TestP2pPairMovesAndBackUnderALiveRpcAndStream", "TestP2pForgedControlIdStaysDroppedWithP2pOn"},
+	Names:   []string{"TestP2pOnByDefault", "TestP2pPairMovesAndBackUnderALiveRpcAndStream", "TestP2pForgedControlIdStaysDroppedWithP2pOn"},
 }
 
 // FS-126 on T3, the convention's test under the convention's tags (QD-1085), which reads missing until it is written

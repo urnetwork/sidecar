@@ -16,6 +16,11 @@ package fault
 //	expiry    with no runner, an announce entry past its 30 days waits, and the directory admin's ur status lines name
 //	          the oldest one waiting
 //
+// P's item and M's runs are announce entries, as a build before storage format 2 wrote them (dirWorld.announceRepoOnEntry,
+// entryRuns): this build writes P's file and M's card from its first write (owner decision 163), and the runner erases and expires the
+// entries an earlier one left (§16.11's M6 carrier row). The revocation is this build's: its marker on P's file, its
+// request an entry.
+//
 // After every step, FI-26 as the directory world holds it. FI-19 and FI-21 are TEST-M10-02's oracles and FI-25
 // RECORD-M6-25's: until they are bound this case checks their M6 clauses itself (no copy naming a revoked repo keeps a
 // readable key; a masked writer's request shows nowhere). Not here: the group's Removes and rotation (KEYS-M6-03's
@@ -66,6 +71,7 @@ func Fs87RemovalAndRetention(net *Net) *Schedule {
 	var runner *sidecar.DirectoryErasureRunner
 	var removal *sidecar.DirectoryRemoval
 	member := &dirDevice{}
+	var memberRuns *sidecar.DirectoryRuns
 	runId := sidecar.NewId()
 	return dirSchedule(state, "FI-26/removal", []*Step{
 		dirStep(state, "daemonR", func(ctx context.Context, world *dirWorld) error {
@@ -134,10 +140,7 @@ func Fs87RemovalAndRetention(net *Net) *Schedule {
 		}),
 		dirStep(state, "daemonA", func(ctx context.Context, world *dirWorld) error {
 			// P announced by its admin; a member's device runs in P
-			if _, err := world.approver.client.AnnounceRepo(ctx, &sidecar.DirectoryRepoAnnounceArgs{RepoId: world.repoId, DisplayName: "launch plans", Confirmed: true}); err != nil {
-				return err
-			}
-			if err := world.approver.record.Flush(ctx); err != nil {
+			if err := world.announceRepoOnEntry(ctx, world.approver, "launch plans"); err != nil {
 				return err
 			}
 			var err error
@@ -151,15 +154,18 @@ func Fs87RemovalAndRetention(net *Net) *Schedule {
 			if err := member.client.Sync(ctx); err != nil {
 				return err
 			}
+			if memberRuns, err = world.entryRuns(member); err != nil {
+				return err
+			}
 			repoId := world.repoId
-			if err := member.client.Runs().Started(&sidecar.DirectoryRunStart{
+			if err := memberRuns.Started(&sidecar.DirectoryRunStart{
 				RunId: runId, Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "launch", AgentLabel: "planner", Harness: "codex",
 				Title: "draft the launch", RepoId: &repoId, Branch: "main",
 			}); err != nil {
 				return err
 			}
 			// a second run in no repo, which stops renewing and expires: what retention later erases
-			if err := member.client.Runs().Started(&sidecar.DirectoryRunStart{
+			if err := memberRuns.Started(&sidecar.DirectoryRunStart{
 				RunId: sidecar.NewId(), Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "notes", AgentLabel: "scribe", Harness: "codex",
 				Title: "tidy the notes", Project: "example.org/team/notes", Branch: "main",
 			}); err != nil {
@@ -183,7 +189,7 @@ func Fs87RemovalAndRetention(net *Net) *Schedule {
 		}),
 		dirStep(state, "daemonM", func(ctx context.Context, world *dirWorld) error {
 			// the run's daemon renews before it reads the marker: a copy naming P written after the request
-			member.client.Runs().Moved(runId)
+			memberRuns.Moved(runId)
 			world.clock.Advance(66 * time.Minute)
 			return member.record.Flush(ctx)
 		}),

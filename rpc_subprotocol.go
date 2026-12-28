@@ -141,10 +141,11 @@ type Subprotocol struct {
 	clientPublicKeyOf func(peer connect.Peer) ([ed25519.PublicKeySize]byte, bool)
 	// the session that opened a frame, and its epoch (C25): connectSessionOf outside internal tests
 	sessionOf func(peer connect.Peer) subprotocolSession
-	// a session's exporter under §6.4's label, and the wait for this side's own session before a Hello names it:
-	// connect's outside internal tests (rpc_session_proof.go)
+	// a session's exporter under §6.4's label, the wait for this side's own session before a Hello names it, and the
+	// wait for a rekey's end once a Hello was refused: connect's outside internal tests (rpc_session_proof.go)
 	sessionExporter subprotocolSessionExporterFunction
 	sessionReady    subprotocolSessionReadyFunction
+	sessionSettled  subprotocolSessionSettledFunction
 	send            subprotocolSendFunction
 	// asks for a new contract with a silent peer (stream_keepalive.go): the client's RenewContract outside internal tests
 	renewContract func(peerId connect.Id) bool
@@ -410,6 +411,7 @@ type subprotocolSeams struct {
 	sessionOf         func(peer connect.Peer) subprotocolSession
 	sessionExporter   subprotocolSessionExporterFunction
 	sessionReady      subprotocolSessionReadyFunction
+	sessionSettled    subprotocolSessionSettledFunction
 	send              subprotocolSendFunction
 	renewContract     func(peerId connect.Id) bool
 	pins              identityPinSource
@@ -476,6 +478,7 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		sessionOf:             seams.sessionOf,
 		sessionExporter:       seams.sessionExporter,
 		sessionReady:          seams.sessionReady,
+		sessionSettled:        seams.sessionSettled,
 		send:                  seams.send,
 		renewContract:         seams.renewContract,
 		replies:               make(chan subprotocolReply, env.Settings.PeerQueueMessageCount),
@@ -526,6 +529,9 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 	}
 	if self.sessionReady == nil {
 		self.sessionReady = self.connectSessionReady
+	}
+	if self.sessionSettled == nil {
+		self.sessionSettled = self.connectSessionSettled
 	}
 	if 0 < len(env.Binding) {
 		// a binding that does not verify leaves no proof to show, and every peer refuses it anyway

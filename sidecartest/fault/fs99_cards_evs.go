@@ -96,6 +96,8 @@ type fs99Cards struct {
 	noted              *DirEvsNoted
 	revocation         *sidecar.DirectoryRevocation
 	firstPassCompleted bool
+	// the directory admin's device that goes on with the request once D's was removed as compromised, "" while D runs it
+	successor string
 }
 
 func (self *fs99Cards) repoPath() string {
@@ -160,7 +162,8 @@ func (self *fs99Cards) refused(what string, attempt func(ctx context.Context, er
 }
 
 // The committed ERASEs and cards ref CLOSUREs, as reader reads them, are the request's, by D, and
-// each ERASE's note that carries a body names the request as a revocation.
+// each ERASE's note that carries a body names the request as a revocation. A successor of D's may end the request's
+// erasure by a completion, which destroys nothing (§11.12's push row), and by no other ERASE and no CLOSURE.
 func (self *fs99Cards) erasuresNameRequest(ctx context.Context, reader string) error {
 	requestId := self.revocation.RequestId
 	eraserId := self.world.Device(fs99CardsAdmin).SidecarId
@@ -172,7 +175,8 @@ func (self *fs99Cards) erasuresNameRequest(ctx context.Context, reader string) e
 		return errors.New("the reader found no committed ERASE after the admin's pass")
 	}
 	for _, erasure := range erasures {
-		if erasure.ErasureId != requestId || erasure.EraserSidecarId != eraserId {
+		ended := self.successor != "" && erasure.Completion && erasure.EraserSidecarId == self.world.Device(self.successor).SidecarId
+		if erasure.ErasureId != requestId || erasure.EraserSidecarId != eraserId && !ended {
 			return fmt.Errorf("an ERASE of %s by %s: not the request's by its runner", erasure.ErasureId, erasure.EraserSidecarId)
 		}
 		// an index pair's ERASE short of the completing one carries no caller bytes

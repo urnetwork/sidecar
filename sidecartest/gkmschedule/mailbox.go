@@ -181,14 +181,41 @@ func (self *FsKeysWorld) receiverDropKey(receiver *FsKeysDevice) (*sidecar.GkmDr
 	return dropKey, err
 }
 
-// The device comes back online: it takes the newest state, as its log applier catches up on reconnecting, and runs
-// its resync's work on the repo with nothing of its own to write: catch-up and the drop key's renewal
-// (GkmGroupClient.AttachHints' resync).
+// The device comes back online after weeks: it takes the newest state, as its log applier catches up on reconnecting, its
+// upkeep publishes a ReaderKey in the place of the one that lapsed (D-KEYS-25), and it runs its resync's work on the repo
+// with nothing of its own to write: catch-up and the drop key's renewal (GkmGroupClient.AttachHints' resync). A
+// generation claimed while it was away found its ReaderKey lapsed and staged it no delivery, so its catch-up asks for one
+// (§10.6's late wraps); each holder online that gkm hinted delivers, as its hint intake does, and the device catches up
+// again, as gkm's wake for that delivery has it.
 func (self *FsKeysWorld) BackOnline(device *FsKeysDevice) {
 	self.t.Helper()
 	device.Offline = false
 	device.Take(self.Log.Tip())
-	self.Again(device.Label+"'s catch-up", func() error { return device.Client.SyncRepo(self.Ctx, self.RepoId) })
+	device.PublishReaderKey()
+	catchUp := func() {
+		self.t.Helper()
+		self.Again(device.Label+"'s catch-up", func() error { return device.Client.SyncRepo(self.Ctx, self.RepoId) })
+	}
+	asked := fsKeysWrapPendingFor(device)
+	hinted := map[*FsKeysDevice]int{}
+	for _, holder := range self.Devices {
+		hinted[holder] = self.HintCount(holder, asked)
+	}
+	catchUp()
+	self.awaitHintsSent()
+	delivered := false
+	for _, holder := range self.Devices {
+		if holder == device || holder.Offline || self.HintCount(holder, asked) <= hinted[holder] {
+			continue
+		}
+		self.Again(holder.Label+"'s late delivery", func() error {
+			return holder.Client.DeliverLate(self.Ctx, self.RepoId, fsKeysRecipient(device.SidecarId()))
+		})
+		delivered = true
+	}
+	if delivered {
+		catchUp()
+	}
 	self.Again(device.Label+"'s drop key renewal", func() error { return device.Client.RenewDropKey(self.Ctx, self.RepoId) })
 }
 
