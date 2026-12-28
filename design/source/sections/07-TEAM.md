@@ -2342,7 +2342,12 @@ let-in   where the log is at home (owner decision 1610). POST /sidecar/let-in, f
          proposal. The device it names counts from then on, if the caller counts and is the same person's, or an
          Owner's or Admin's, or an IT admin's for a device of neither. The device that signed it sends it, not the new
          one, and only once its own verified log shows that the new one stands in it by that statement, since api
-         can't know whether the Team's threshold was reached. Or the caller's own KeyRegister or KeyRevoke of a
+         can't know whether the Team's threshold was reached. For the person's program pages (DESIGN-COMPUTE 29.11,
+         QD-1984) api keeps beside that whether the device was let in by its own person's word, as the log's consent
+         is (8.5): it began the network, one of the same person's that was let in so signed for it, or it is an
+         invited member's first; a park ends that until one of theirs confirms the device. And it takes the
+         SidecarAdmit of the caller's own person's agents' enclave, until its not_after, for these pages alone. Or the
+         caller's own KeyRegister or KeyRevoke of a
          presence key, whose public half api keeps
          stands: the caller stands in the log, with began where the Genesis is its admission. The first Owner's device
          to say began counts at once, and nobody after it. Any other counts once it signed up 7 days ago and its
