@@ -136,11 +136,18 @@ func TestUrLocalGitTierOpensPastHooksItCannotWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// each has its record and no folder for its hooks
+	// each has its record, and in the place of the first one's hooks lies a file: a folder that is gone is made again
 	first, second := sidecar.NewId(), sidecar.NewId()
+	directory := sidecar.EvsGitDirectory(urDaemonClients.StateDirectory, network.NetworkId())
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, sidecar.EvsKeyId(first)+".hooks"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	record(first)
 	if err := clients.startLocalTier(client, args); err == nil || !strings.Contains(err.Error(), first.String()) {
-		t.Fatalf("a mount with no folder for its hooks: %v", err)
+		t.Fatalf("a mount whose hooks cannot be written: %v", err)
 	}
 	if _, open := mounts.Get(first); !open {
 		t.Fatal("the first mount is not open")
