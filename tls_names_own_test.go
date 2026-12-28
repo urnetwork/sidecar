@@ -403,7 +403,11 @@ func TestTlsNamesOwnAddressIsLookedAtByItself(t *testing.T) {
 	world := newTlsNamesTestWorld(t)
 	own := newTlsNameOwnTestBackend(world)
 	name := world.openOwn(t, DnsCustomHostModeWeak)
-	if err := world.clock.AwaitTimerAt(t.Context(), world.clock.Now().Add(tlsNameOwnWait)); err != nil {
+	// the publish waited for its request until the same moment (tlsNamesFileTimeout), and its timer still stands beside the look's
+	if tlsNamesFileTimeout != tlsNameOwnWait {
+		t.Fatalf("a publish waits %s and a look %s: only one timer stands at the look's", tlsNamesFileTimeout, tlsNameOwnWait)
+	}
+	if err := world.clock.AwaitTimersAt(t.Context(), world.clock.Now().Add(tlsNameOwnWait), 2); err != nil {
 		t.Fatal(err)
 	}
 	own.mapped(DnsCustomHostStateActive, DnsCustomHostModeWeak)
