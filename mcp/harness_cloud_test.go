@@ -51,21 +51,28 @@ var testCloudEnvironmentReaders = []string{
 	"cli/cmd_gateway_run.go",
 	// asks an installed harness for its version, with the environment that the person's programs have
 	"cli/cmd_gateway_status.go",
+	// ur install, which copies its environment and looks at the names of Claude Code's telemetry alone, to leave a
+	// person's own exporter as it is (harness_telemetry_own.go)
+	"cli/cmd_install.go",
+	// ur plan connect reads SSH_CONNECTION alone: whether the person sits at another computer, which has the browser
+	"cli/cmd_plan.go",
 	"cli/commands.go",
 	// APPIMAGE alone, the file that the Linux app was started from
 	"cli/in_app.go",
 	"cli/keychain_linux.go",
+	// DISPLAY and WAYLAND_DISPLAY alone, whether the desktop's keyring can show its own dialog (owner decision 1134)
+	"cli/keychain_noted.go",
 	"cli/unit_linux.go",
 	// The Linux file editor uses only XDG_RUNTIME_DIR for its temporary directory.
 	"daemon_file_editor_copy_unix.go",
 	"daemon_socket_unix.go",
 	// the enclave's seccomp shim, which passes its whole environment on to the program it execs, reading no variable
 	"enclave_container_linux.go",
+	// the same shim of a private command (HUMAN-5; DESIGN-COMPUTE 37.16), whose values come on descriptors instead
+	"enclave_container_private_linux.go",
 	// ur jj setup, which passes its whole environment on to the person's jj and compares its PATH, reading no other
 	// variable. testCloudJjInheritors holds who may leave it to do so.
 	"evs_local_jj.go",
-	// the same shim of a private command (HUMAN-5; DESIGN-COMPUTE 37.16), whose values come on descriptors instead
-	"enclave_container_private_linux.go",
 	// a test binary's stand-in for the agents' container, which reads PATH alone for the commands it starts
 	"harness_container_process_testhooks.go",
 	"identity_host_stores.go",

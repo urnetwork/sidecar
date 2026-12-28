@@ -435,10 +435,17 @@ func testRefreshSupportOn() *sidecar.SidecarSettings {
 	return settings
 }
 
-// A user install of the current default set, before the feature switch or file change under test.
+// The release's set with the Support service switched off, which the release has on (36af8ca5fa).
+func testRefreshSupportOff() *sidecar.SidecarSettings {
+	settings := sidecar.DefaultSidecarSettings()
+	settings.Support.ServiceEnabled = false
+	return settings
+}
+
+// A user install of the set without Support, before the feature switch or file change under test.
 func testRefreshInstall(t *testing.T) (*HarnessInstallArgs, string, *HarnessInstallPlan) {
 	t.Helper()
-	return testReleaseInstallWithSettings(t, sidecar.DefaultSidecarSettings())
+	return testReleaseInstallWithSettings(t, testRefreshSupportOff())
 }
 
 // Refreshes the user installs under args' state, as the daemon of args' person and ur does, to the set settings select.
@@ -529,7 +536,7 @@ func TestRefreshAddsDefaultAreaSkills(t *testing.T) {
 // release's rendering and claimed anew; a file already holding its rendering is left as it is; the config check reads
 // unchanged throughout; and a second refresh writes nothing.
 func TestRefreshRewritesOnUpdate(t *testing.T) {
-	args, gitPath, plan := testRefreshInstall(t)
+	args, gitPath, plan := testReleaseInstallWithSettings(t, sidecar.DefaultSidecarSettings())
 	corePath := testRefreshSkillPath(args.Home, sidecar.SkillName)
 	older := []byte("the sidecar skill as an older release rendered it\n")
 	if err := os.WriteFile(corePath, older, 0o600); err != nil {
@@ -585,7 +592,7 @@ func TestRefreshFollowsSwitch(t *testing.T) {
 		t.Fatalf("status with the switch on: %+v", status)
 	}
 
-	off := sidecar.DefaultSidecarSettings()
+	off := testRefreshSupportOff()
 	refresh = testRefreshedHarness(t, testRefreshHarnessSkills(t, args, off))
 	if !slices.Equal(refresh.Written, []string{sidecar.SkillName}) || !slices.Equal(refresh.Removed, []string{sidecar.SupportSkillName}) || len(refresh.Left) != 0 {
 		t.Fatalf("switched off: %+v", refresh)
@@ -704,7 +711,7 @@ func TestRefreshNotProject(t *testing.T) {
 	}
 	args := testHarnessArgs(codexHookHarness, home, t.TempDir())
 	args.ProjectDirectory = project
-	args.SetSkills(sidecar.DefaultSidecarSettings())
+	args.SetSkills(testRefreshSupportOff())
 	testInstallHarness(t, args)
 	corePath := testRefreshSkillPath(project, sidecar.SkillName)
 	core, err := os.ReadFile(corePath)
@@ -765,7 +772,7 @@ func TestRefreshAfterCrash(t *testing.T) {
 		if entry, _ := settled.find(sidecar.SupportSkillName); settled.Pending != nil || entry.WrittenSha256 != harnessWrittenSkill(rendering) {
 			t.Fatalf("consumed %t: the settled record: %+v", consumed, settled)
 		}
-		refresh = testRefreshedHarness(t, testRefreshHarnessSkills(t, args, sidecar.DefaultSidecarSettings()))
+		refresh = testRefreshedHarness(t, testRefreshHarnessSkills(t, args, testRefreshSupportOff()))
 		if !slices.Equal(refresh.Removed, []string{sidecar.SupportSkillName}) {
 			t.Fatalf("consumed %t: switched off after settling: %+v", consumed, refresh)
 		}

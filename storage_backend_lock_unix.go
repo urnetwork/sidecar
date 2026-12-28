@@ -21,3 +21,8 @@ func lockStorageOsFile(file *os.File) error {
 	}
 	return storageFsError(err)
 }
+
+// Gives up the lock on file, whoever else holds a copy of the open file.
+func unlockStorageOsFile(file *os.File) error {
+	return storageFsError(unix.Flock(int(file.Fd()), unix.LOCK_UN))
+}
