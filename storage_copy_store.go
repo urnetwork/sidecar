@@ -112,6 +112,9 @@ type storageCopyEntry struct {
 	ByteCount  int64  `json:"n,omitempty"`
 	Sha256     []byte `json:"s,omitempty"`
 	EntryState string `json:"e,omitempty"`
+	// What the copy has at the key didn't read at the last check. Its header still says what it was, so only its bytes tell
+	// whether it is mended.
+	Mends bool `json:"m,omitempty"`
 }
 
 // How far a pass is.
@@ -333,7 +336,10 @@ func (self *storageCopy) pass(ctx context.Context, source StorageExportSource, s
 		if last == nil || held == nil && self.settings.DirectMinByteCount <= object.ByteCount {
 			err = self.put(ctx, cluster, object, body)
 		} else {
-			err = journal.add(&storageCopyEntry{Key: object.Key, ByteCount: object.ByteCount, Sha256: object.Sha256, EntryState: object.EntryState}, body)
+			err = journal.add(&storageCopyEntry{
+				Key: object.Key, ByteCount: object.ByteCount, Sha256: object.Sha256, EntryState: object.EntryState,
+				Mends: held != nil && held.Sha256 == nil,
+			}, body)
 		}
 		if err != nil {
 			return err
@@ -549,6 +555,11 @@ func (self *storageCopy) apply(ctx context.Context, commit *storageCopyCommit) e
 			}
 		} else {
 			object := &StorageObject{Key: entry.Key, ByteCount: entry.ByteCount, Sha256: entry.Sha256, EntryState: entry.EntryState}
+			if entry.Mends && storageCopyReads(ctx, cluster, object) != nil {
+				if err := cluster.Delete(ctx, entry.Key); err != nil && !errors.Is(err, ErrBlobNotFound) {
+					return err
+				}
+			}
 			info, err := cluster.Head(ctx, entry.Key)
 			if err != nil || info.ByteCount != entry.ByteCount || info.Etag != hex.EncodeToString(entry.Sha256) || info.Metadata[EvsEntryStateMetadataKey] != entry.EntryState {
 				if err := self.put(ctx, cluster, object, reader); err != nil {
