@@ -17,7 +17,7 @@ import (
 // Settings whose every endpoint is server.
 func cloudAwsTestServerSettings(server *httptest.Server) *cloudAwsConfig {
 	settings := cloudAwsTestSettings()
-	for _, service := range []string{cloudAwsServiceEc2, cloudAwsServiceCloudFormation, cloudAwsServiceRolesAnywhere} {
+	for service := range settings.offer.EndpointUrls {
 		settings.offer.EndpointUrls[service] = server.URL
 	}
 	return settings
