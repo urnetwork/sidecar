@@ -960,13 +960,33 @@ func Fs145Evidence(net *Net) *Schedule {
 	return &Schedule{Id: "FS-145", Steps: steps, Check: []Invariant{FI(35), fs145Deletes(world)}, Tiers: []Tier{TierT2, TierT3}}
 }
 
+// The AWS region whose country no device's settings hold, in which a machine has no custodian to name (DESIGN-COMPUTE
+// §4.3.1's first row).
+const tee10UnplacedRegion = "eu-central-1"
+
+// What the card of an enclave on AWS in the person's own account reads, in the plan's own region.
+const fs145AwsCustodian = "AP · custodian: AWS, us-east-2"
+
+// Has the wizard offer cloud's enclaves in region too, which no build's does.
+func fs145OfferRegion(settings *sidecartest.CloudWorldSettings, cloud string, region string) {
+	offer := settings.Cloud.Clouds[cloud]
+	for kind, regions := range offer.KindRegions {
+		offer.KindRegions[kind] = append(slices.Clone(regions), region)
+	}
+}
+
 // The SEV-SNP states an enclave's device refuses in the person's own cloud (DESIGN-COMPUTE §5.3, D-TEE-13;
 // INTEGRATION.md TEE-10): each an indexer enclave on AWS, one state at a time, refused by the check beside it, after one
 // in none of them that passes and before another. An enclave's guest holds keys, so SMT is refused here at a microcode
-// level that would pass it for any other guest; a Milan chip is refused with no custodian to name for it. The device's
-// daemon restarts before the state restartAt counts from 0, and never for one past them.
+// level that would pass it for any other guest. A Milan chip is refused where the device has no custodian to name for it,
+// in a region of no country it knows; in the person's own account in a region it knows AWS is the custodian (§4.3.1, owner
+// decision 1593), and the last enclave, on such a chip, passes and names it. The device's daemon restarts before the state
+// restartAt counts from 0, and never for one past them.
 func Fs145SnpFloors(net *Net, restartAt int) *Schedule {
 	world := &fs145World{fsCloudWorld: newFsCloudWorld(), refused: map[sidecar.Id]bool{}}
+	world.offer = func(policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings) {
+		fs145OfferRegion(settings, sidecar.CloudAws, tee10UnplacedRegion)
+	}
 	steps := []*Step{fs145Setup(world), fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindIndexerEnclave, "sound")}
 	for index, fault := range []fs145Fault{
 		{vector: computetest.FakeTeeFaultPageSwap, check: sidecar.AttestTeeCheckGuestPolicy},
@@ -976,7 +996,7 @@ func Fs145SnpFloors(net *Net, restartAt int) *Schedule {
 		{vector: computetest.FakeTeeFaultHostRequested, check: sidecar.AttestTeeCheckVmpl},
 		{vector: computetest.FakeTeeFaultSmt, check: sidecar.AttestTeeCheckPlatformInfo},
 		{publicVcek: true, check: sidecar.AttestTeeCheckChipRevoked},
-		{family: sidecar.ComputePolicyAmdMilan, check: sidecar.AttestTeeCheckPolicy},
+		{family: sidecar.ComputePolicyAmdMilan, region: tee10UnplacedRegion, check: sidecar.AttestTeeCheckPolicy},
 	} {
 		if index == restartAt {
 			steps = append(steps, fsCloudDo("device", world.fsCloudWorld, func(context.Context) error {
@@ -986,6 +1006,16 @@ func Fs145SnpFloors(net *Net, restartAt int) *Schedule {
 		}
 		steps = append(steps, fs145Refused(world, sidecar.CloudAws, fmt.Sprintf("refused%d", index), fault))
 	}
-	steps = append(steps, fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents"), fs145Teardown(world))
+	steps = append(steps,
+		fsCloudDo("device", world.fsCloudWorld, func(context.Context) error {
+			world.tee.arm(fs145Fault{family: sidecar.ComputePolicyAmdMilan})
+			return nil
+		}),
+		fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents"),
+		fsCloudDo("person", world.fsCloudWorld, func(context.Context) error {
+			return tee3Card(world, "agents", fs145AwsCustodian)
+		}),
+		fs145Teardown(world),
+	)
 	return &Schedule{Id: "TEE-10", Steps: steps, Check: []Invariant{FI(35), fs145Deletes(world)}, Tiers: []Tier{TierT2, TierT3}}
 }
