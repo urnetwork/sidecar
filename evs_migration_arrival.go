@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -331,16 +332,35 @@ func (self *evsMigrationSlots) note(slotId []byte, refId Id, version uint64) err
 	return self.finishAppend(row)
 }
 
-// Indexes the new slot references of one checked payload.
+// Indexes the new slot references of one checked payload, and marks its staged segments for the comparison.
 func (self *evsMigrationSlots) noteVersion(refId Id, version uint64, checked *EvsCheckedPayload) error {
 	for _, object := range checked.NewObjects {
-		if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT {
+		switch object.Kind {
+		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT:
 			if err := self.note(object.Id, refId, version); err != nil {
+				return err
+			}
+		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT:
+			if err := aclPrefixWriteStoreFile(self.store, evsMigrationStagedName(object.Id), []byte{1}); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// The sealed mark of a segment that a replayed version introduced as staged.
+func evsMigrationStagedName(segmentId []byte) string {
+	return "replay/staged/" + hex.EncodeToString(segmentId)
+}
+
+// Whether a version that the replay sent introduced segmentId as a staged segment (§11.7's staged row). The source holds
+// it in its push's record until evacuation, up to 26 h, and lists nothing of it meanwhile, while the re-seed brought it to
+// the destination as an upload (§11.13's re-seed row), which the destination lists.
+func (self *EvsMirrorStore) migrationStaged(segmentId []byte) (bool, error) {
+	var mark [1]byte
+	found, err := evsMigrationReadRow(self.store, evsMigrationStagedName(segmentId), mark[:])
+	return found && mark[0] == 1, err
 }
 
 // Slots are copied after every participating ref's history has been acknowledged. An ERASE can change a slot during
