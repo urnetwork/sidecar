@@ -1,8 +1,8 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // What the person does to one thing inside a run that goes on (DESIGN-COMPUTE §7.10; DESIGN-UI T25): stop one job of it, and take back a
 // message of theirs that the model has not been given. The names and shapes are here, without the harness, so that every build of the sdk
-// has them; harness_run_act.go does it.
+// that shows a run has them; harness_run_act.go does it. The extension's Worker shows none (§15.4).
 package sidecar
 
 import (
