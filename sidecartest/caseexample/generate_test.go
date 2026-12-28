@@ -290,3 +290,43 @@ func TestDraftIsNoExampleUntilItIsWritten(t *testing.T) {
 		t.Errorf("a draft passes for an example:\n%s", said)
 	}
 }
+
+func TestTheStackThatIsShownIsTheStorysOrTheHostedOne(t *testing.T) {
+	generator := newTestGenerator(t, greenRound, nil)
+	hosted := generator.Records[0]
+	hosted.Replay = map[string]string{replayVariant: "hosted"}
+	store := recordTestRun("dana-0123456789abcdef", "ur serve")
+	store.Replay = map[string]string{replayVariant: "store"}
+	generator.Records = []*Record{store, hosted}
+	folder := t.TempDir()
+	for _, record := range generator.Records {
+		if err := record.Write(folder); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if records, err := ReadRecords(folder); err != nil || len(records) != 2 {
+		t.Fatalf("one stack's record replaced the other's: %d, %v", len(records), err)
+	}
+	if made := makeAndWrite(t, generator); 0 < len(made.Problems) {
+		t.Fatal(made.Problems)
+	}
+	if run, err := ReadRun(generator.Folder, "START-1"); err != nil || run.Variant != "hosted" {
+		t.Fatalf("the run is %+v, %v", run, err)
+	}
+	// the other stack types a command more, and is no difference
+	for record, want := range map[*Record]int{store: 0, hosted: 0, recordTestRun("dana-0123456789abcdef", "ur serve"): 1} {
+		if differences, err := Check(generator.Folder, record); err != nil || len(differences) != want {
+			t.Errorf("stack %q: %v, %v", record.Variant(), differences, err)
+		}
+	}
+	generator.Records = []*Record{store}
+	if made := makeAndWrite(t, generator); 0 < len(made.Problems) || !slices.Equal(made.Recorded, []string{"START-1"}) {
+		t.Errorf("the only stack isn't taken: %v", made.Problems)
+	}
+	island := recordTestRun("dana-0123456789abcdef")
+	island.Replay = map[string]string{replayVariant: "island"}
+	generator.Records = []*Record{island, store}
+	if made := makeAndWrite(t, generator); !strings.Contains(errors.Join(made.Problems...).Error(), "variant: say which of island, store") {
+		t.Errorf("problems %v", made.Problems)
+	}
+}

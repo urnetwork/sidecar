@@ -185,11 +185,10 @@ func (self *Generator) runOf(example *Example) (*Run, []error) {
 	if !self.Results.Green(example.Test) {
 		return nil, nil
 	}
-	at := slices.IndexFunc(self.Records, func(record *Record) bool { return record.Case == example.Case && record.Test == example.Test })
-	if at < 0 {
-		return nil, problem("%s was green and left no record: %s wasn't set, or names another folder", example.Test, RecordsEnv)
+	record, err := example.recordOf(self.Records)
+	if err != nil {
+		return nil, problem("%w", err)
 	}
-	record := self.Records[at]
 	if !record.Passed {
 		return nil, nil
 	}

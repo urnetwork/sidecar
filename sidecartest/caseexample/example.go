@@ -35,6 +35,8 @@ type Example struct {
 	// The case and the test whose run is shown.
 	Case string `json:"case"`
 	Test string `json:"test"`
+	// The stack whose run is shown, where the test runs on several and it isn't the hosted one: store, island.
+	Variant string `json:"variant,omitempty"`
 	// Where the example stands, as area/name, in words a new person looks for.
 	Folder string `json:"folder"`
 	Title  string `json:"title"`

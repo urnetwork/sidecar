@@ -13,6 +13,8 @@ type Run struct {
 	Format int    `json:"format"`
 	Case   string `json:"case"`
 	Test   string `json:"test"`
+	// The stack that the test ran on.
+	Variant string `json:"variant,omitempty"`
 	// Every command the person typed in the case, once each and sorted, whether the example shows it or not. A case that
 	// types another one is found by this.
 	Commands []string   `json:"commands"`
@@ -81,7 +83,7 @@ func typedIs(typed string, command string) bool {
 // What the record has for each of the example's steps, and what it doesn't have. The commands must come in the example's
 // order. A screen may stand anywhere: a case often reads its screens again at its end.
 func (self *Example) RunOf(record *Record) (*Run, []string) {
-	run := &Run{Format: RecordFormat, Case: self.Case, Test: self.Test, Commands: self.commands(record), Steps: []*RunStep{}}
+	run := &Run{Format: RecordFormat, Case: self.Case, Test: self.Test, Variant: record.Variant(), Commands: self.commands(record), Steps: []*RunStep{}}
 	missing := []string{}
 	next, terminal := 0, ""
 	for index, step := range self.Steps {
@@ -155,8 +157,8 @@ func (self *Example) screen(record *Record, show *ExampleShow) *RunScreen {
 
 // What of the run no longer fits the example's steps, because the example was written anew after the run was taken.
 func (self *Example) misfits(run *Run) []string {
-	if run.Test != self.Test {
-		return []string{fmt.Sprintf("the run that is kept is one of %s", run.Test)}
+	if run.Test != self.Test || self.Variant != "" && self.Variant != run.Variant {
+		return []string{fmt.Sprintf("the run that is kept is one of %s %s", run.Test, run.Variant)}
 	}
 	if len(run.Steps) != len(self.Steps) {
 		return []string{fmt.Sprintf("the run that is kept has %d steps, and the example %d", len(run.Steps), len(self.Steps))}
@@ -188,9 +190,36 @@ func ReadRun(examples string, caseId string) (*Run, error) {
 	return run, nil
 }
 
+// Whether variant is the stack that an example shows with no word about it: a network that URnetwork hosts.
+func isUsualVariant(variant string) bool {
+	return variant == "" || variant == "default" || variant == "hosted"
+}
+
+// The record that the example shows, of a round's.
+func (self *Example) recordOf(records []*Record) (*Record, error) {
+	variants, shown := []string{}, []*Record{}
+	for _, record := range records {
+		if record.Case != self.Case || record.Test != self.Test {
+			continue
+		}
+		variants = append(variants, record.Variant())
+		if record.Variant() == self.Variant || self.Variant == "" && isUsualVariant(record.Variant()) {
+			return record, nil
+		}
+		shown = append(shown, record)
+	}
+	switch {
+	case len(shown) == 1 && self.Variant == "":
+		return shown[0], nil
+	case len(shown) == 0:
+		return nil, fmt.Errorf("%s was green and left no record: %s wasn't set, or names another folder", self.Test, RecordsEnv)
+	}
+	return nil, fmt.Errorf("variant: say which of %s is shown", strings.Join(variants, ", "))
+}
+
 // Holds what a case just did to its example: what the example says that the case no longer does, and each command that
-// one of them has and the other hasn't. A case with no example, and a test that isn't the example's own, are held to
-// nothing.
+// one of them has and the other hasn't. A case with no example, a test that isn't the example's own, and another stack's
+// run are held to nothing.
 func Check(examples string, record *Record) ([]string, error) {
 	if _, err := os.Stat(filepath.Join(examples, CasesFolder)); err != nil {
 		return nil, fmt.Errorf("the examples: %w", err)
@@ -199,10 +228,19 @@ func Check(examples string, record *Record) ([]string, error) {
 	if example == nil || err != nil || example.Test != record.Test {
 		return nil, err
 	}
-	now, differences := example.RunOf(record)
 	before, err := ReadRun(examples, record.Case)
-	if before == nil || err != nil {
-		return differences, err
+	if err != nil {
+		return nil, err
+	}
+	switch variant := record.Variant(); {
+	case example.Variant != "" && example.Variant != variant,
+		example.Variant == "" && before != nil && before.Variant != variant && !(isUsualVariant(before.Variant) && isUsualVariant(variant)),
+		example.Variant == "" && before == nil && !isUsualVariant(variant):
+		return nil, nil
+	}
+	now, differences := example.RunOf(record)
+	if before == nil {
+		return differences, nil
 	}
 	for _, command := range now.Commands {
 		if !slices.Contains(before.Commands, command) {

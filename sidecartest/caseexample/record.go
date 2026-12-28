@@ -180,9 +180,20 @@ func clipText(text string, byteCount int) (string, int) {
 	return text[:end], len(text) - end
 }
 
-// The name of the record of one test's run.
-func recordName(caseId string, test string) string {
+// What the replay calls the stack that the test ran on: hosted, store, island.
+const replayVariant = "variant"
+
+// The stack that the test ran on, empty where it names none.
+func (self *Record) Variant() string {
+	return self.Replay[replayVariant]
+}
+
+// The name of the record of one test's run on one stack.
+func recordName(caseId string, test string, variant string) string {
 	name := caseId + "." + test
+	if variant != "" {
+		name += "." + variant
+	}
 	return strings.Map(func(letter rune) rune {
 		if letter == '/' || letter == '\\' || letter <= ' ' {
 			return '_'
@@ -191,7 +202,7 @@ func recordName(caseId string, test string) string {
 	}, name) + ".json"
 }
 
-// Writes the record into directory, whole or not at all. A test that runs again replaces its own.
+// Writes the record into directory, whole or not at all. A test that runs again on the same stack replaces its own.
 func (self *Record) Write(directory string) (returnErr error) {
 	encoded, err := json.MarshalIndent(self, "", " ")
 	if err != nil {
@@ -213,10 +224,10 @@ func (self *Record) Write(directory string) (returnErr error) {
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), filepath.Join(directory, recordName(self.Case, self.Test)))
+	return os.Rename(file.Name(), filepath.Join(directory, recordName(self.Case, self.Test, self.Variant())))
 }
 
-// The records in directory, by case and then by test.
+// The records in directory, by case, then by test and stack.
 func ReadRecords(directory string) ([]*Record, error) {
 	paths, err := filepath.Glob(filepath.Join(directory, "*.json"))
 	if err != nil {
@@ -238,7 +249,7 @@ func ReadRecords(directory string) ([]*Record, error) {
 		records = append(records, record)
 	}
 	slices.SortFunc(records, func(a *Record, b *Record) int {
-		return cmp.Or(cmp.Compare(a.Case, b.Case), cmp.Compare(a.Test, b.Test))
+		return cmp.Or(cmp.Compare(a.Case, b.Case), cmp.Compare(a.Test, b.Test), cmp.Compare(a.Variant(), b.Variant()))
 	})
 	return records, nil
 }
