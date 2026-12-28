@@ -246,10 +246,21 @@ func TestStorageMigrationStorePreservesSelectedSigningKeyLookup(t *testing.T) {
 	}
 }
 
+// A test log's view on whose chain one pin more stands.
+type ownKeysTestView struct {
+	GkmAuthView
+	stands *bridge.AuthPin
+}
+
+func (self *ownKeysTestView) OnChain(pin *bridge.AuthPin) bool {
+	return proto.Equal(pin, self.stands) || self.GkmAuthView.OnChain(pin)
+}
+
 // A commitment is public to a store, so a log with another Genesis can state this device's own for the same repo and
-// generation, under its own members. The store a merge writes into takes nothing from this device's keychain, the very
-// statement the key was kept with included; a store of this device's own log takes it for that statement alone; and a
-// merge refuses a destination that looks there.
+// generation, under its own members. The store a merge writes into takes nothing from this device's keychain for what
+// another log states, the very statement the key was kept with included: only for one that this device signed at a pin of
+// the destination's own chain, as a merged repo's first write does (GkmGroupClientArgs.OwnKey). A store of this device's
+// own log takes it for that statement alone; and a merge refuses a destination that looks there.
 func TestAMergesDestinationOpensNothingByThisDevicesOwnKeys(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	signer := newGkmTestSigner("merge destination")
@@ -290,20 +301,30 @@ func TestAMergesDestinationOpensNothingByThisDevicesOwnKeys(t *testing.T) {
 		return gkm.GkmGroupClient
 	}
 	own, destination := open("own", sidecar.GkmHeldKey), open("destination", nil)
+	// neither log's chain has the pin of what this device signed at its own, but for the one that is told to
+	pin := generations[0].Rotate.GetAuth()
+	other := newGkmTestView(t, newAclTestFixture(), nil, pin.GetVersion()+1)
+	if gkmPinStanding(other, pin) == nil {
+		t.Fatal("the destination's log needs a chain of its own")
+	}
+	ownLog := &ownKeysTestView{GkmAuthView: other, stands: pin}
 	for _, c := range []struct {
 		name       string
 		client     *GkmGroupClient
+		state      GkmAuthView
 		generation *GkmGeneration
 		opens      bool
 	}{
-		{name: "the device's own log", client: own, generation: generations[0], opens: true},
-		{name: "its own log with another pin", client: own, generation: otherPin},
-		{name: "its own log with another group", client: own, generation: otherGroup},
-		{name: "the destination", client: destination, generation: otherPin},
-		{name: "the destination with the statement copied whole", client: destination, generation: generations[0]},
+		{name: "the device's own log", client: own, state: ownLog, generation: generations[0], opens: true},
+		{name: "its own log with another pin", client: own, state: ownLog, generation: otherPin},
+		{name: "its own log with another group", client: own, state: ownLog, generation: otherGroup},
+		{name: "the destination", client: destination, state: other, generation: otherPin},
+		{name: "the destination with the statement copied whole", client: destination, state: other, generation: generations[0]},
+		{name: "the destination with what this device signed there", client: destination, state: ownLog, generation: generations[0], opens: true},
+		{name: "the destination with another's statement at that pin", client: destination, state: ownLog, generation: otherGroup},
 	} {
 		groupId := Id(c.generation.Rotate.GetGroupId())
-		key, _, err := c.client.manager(repoId).openGenerationKey(nil, groupId, c.generation, nil, gkmTestTime)
+		key, _, err := c.client.manager(repoId).openGenerationKey(c.state, groupId, c.generation, nil, gkmTestTime)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
