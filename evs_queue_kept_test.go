@@ -749,14 +749,13 @@ func TestEvsQueueSendsAgainAtTheStoreItReachesNow(t *testing.T) {
 
 // This device's disk, whose reads of what the queue keeps fail while failing is set.
 type evsQueueTestDisk struct {
-	SidecarStoreBackend
-	SidecarStoreLogBackend
+	*memoryStoreBackend
 
 	failing atomic.Bool
 }
 
 func (self *evsQueueTestDisk) Open(name string) (io.ReadCloser, error) {
-	in, err := self.SidecarStoreBackend.Open(name)
+	in, err := self.memoryStoreBackend.Open(name)
 	if err != nil || !self.failing.Load() || !strings.Contains(name, "/"+evsCacheSegmentDirectory) {
 		return in, err
 	}
@@ -767,11 +766,11 @@ func (self *evsQueueTestDisk) Open(name string) (io.ReadCloser, error) {
 func (self *evsQueueTestWriter) disk(t *testing.T) *evsQueueTestDisk {
 	t.Helper()
 	instance := self.test.client.args.Store.(*sealedStore).instance
-	backend, ok := instance.backend.(SidecarStoreLogBackend)
+	backend, ok := instance.backend.(*memoryStoreBackend)
 	if !ok {
 		t.Fatalf("the test's backend is a %T", instance.backend)
 	}
-	disk := &evsQueueTestDisk{SidecarStoreBackend: instance.backend, SidecarStoreLogBackend: backend}
+	disk := &evsQueueTestDisk{memoryStoreBackend: backend}
 	instance.backend = disk
 	return disk
 }
