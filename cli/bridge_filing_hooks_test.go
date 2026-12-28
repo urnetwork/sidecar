@@ -136,6 +136,8 @@ func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
 		}
 	}
 	testUrBuiltBridge(world, network, running)
+	// a pass waits a few seconds after an entry of the log for those that follow it
+	defer passTestTime(ctx, world.net)()
 	for _, site := range []string{before, after} {
 		if err := barriers.AwaitHeld(ctx, site, ""); err != nil {
 			t.Fatalf("no renewal of the accepted share's signer came to %s: %v", site, err)
