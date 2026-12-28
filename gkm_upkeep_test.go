@@ -704,19 +704,19 @@ func TestGkmUpkeepSendsItsKeyToTheStoreItBeginsAt(t *testing.T) {
 	}
 }
 
-// Secrets whose deletes fail as often as told.
+// Secrets whose writes fail as often as told.
 type gkmTestFailingSecrets struct {
 	*gkmTestSecrets
-	deleteFailures chan error
+	putFailures chan error
 }
 
-// The next failure told, or the delete.
-func (self *gkmTestFailingSecrets) Delete(name string) error {
+// The next failure told, or the write.
+func (self *gkmTestFailingSecrets) Put(name string, value []byte) error {
 	select {
-	case err := <-self.deleteFailures:
+	case err := <-self.putFailures:
 		return err
 	default:
-		return self.gkmTestSecrets.Delete(name)
+		return self.gkmTestSecrets.Put(name, value)
 	}
 }
 
@@ -726,8 +726,8 @@ func (self *gkmTestFailingSecrets) Delete(name string) error {
 func TestGkmUpkeepReadsAStoreAgainWhereItsKeychainFailed(t *testing.T) {
 	fixture := newGkmUpkeepFixture(t)
 	fixture.pass()
-	secrets := &gkmTestFailingSecrets{gkmTestSecrets: fixture.secrets, deleteFailures: make(chan error, 1)}
-	secrets.deleteFailures <- errors.New("the keychain is locked")
+	secrets := &gkmTestFailingSecrets{gkmTestSecrets: fixture.secrets, putFailures: make(chan error, 1)}
+	secrets.putFailures <- errors.New("the keychain is locked")
 	joined := &gkmTestUpkeepApi{}
 	args := *fixture.upkeep.args
 	args.Api, args.Secrets = joined, secrets
