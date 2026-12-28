@@ -84,7 +84,7 @@ func TestCloudRegionDialClock(t *testing.T) {
 }
 
 // The cheapest overall can be slower than the cutoff by a nanosecond.
-// A single chosen shape includes the confidential fee and its disk.
+// A single chosen shape includes the confidential fee, its data disk and the 52 GiB of its boot and scratch disks.
 func TestCloudRegionDeviceRead(t *testing.T) {
 	wizard := testRegionWizard(t)
 	question := CloudPlanArgs{Cloud: CloudAws, Kind: CloudKindAgentsEnclave, Shape: "cpu-2"}
@@ -122,7 +122,7 @@ func TestCloudRegionDeviceRead(t *testing.T) {
 		return rows
 	}
 	rows := read()
-	if len(rows) != 2 || calls != 2 || rows[0].HourNanoUsd != 23_000_000 || rows[1].HourNanoUsd != 25_200_000 ||
+	if len(rows) != 2 || calls != 2 || rows[0].HourNanoUsd != 28_200_000 || rows[1].HourNanoUsd != 30_400_000 ||
 		rows[0].Preferred || !rows[1].Preferred || rows[0].RoundTripMicros != 50_001 || rows[1].RoundTripMicros != 50_000 ||
 		rows[1].Label != ComputeLabelAp || rows[1].Holder != "AWS" || rows[1].Disclosure == "" {
 		t.Fatal(rows, calls)
