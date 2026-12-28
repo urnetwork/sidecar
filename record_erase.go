@@ -2147,11 +2147,12 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 	}
 	if self.privateReads(logId) == nil {
 		// an erasure that found no key of its entries, a copy of which was still on its way, made no ERASE: its entry alone
-		// names them, and every reader counts them erased by it
+		// names them, and every reader counts them erased by it. One that only hides them destroys nothing (record_hidden.go)
 		entries, _ := self.record.reader.EntriesOfKinds(logId, 0, RecordKindErasure)
 		for _, entry := range entries {
 			body := &protocol.ErasureBody{}
-			if _, merged := entry.SourceLogId(); merged || !self.record.reader.erasureStands(logId, entry) || proto.Unmarshal(entry.Body, body) != nil {
+			if _, merged := entry.SourceLogId(); merged || !self.record.reader.erasureStands(logId, entry) || self.record.reader.erasureHides(entry) ||
+				proto.Unmarshal(entry.Body, body) != nil {
 				continue
 			}
 			erasureId := recordIdOf(body.GetErasureId())

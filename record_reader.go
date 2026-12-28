@@ -3152,14 +3152,11 @@ func (self *RecordReader) applyErasureEntry(log *recordReadLog, erasure *RecordR
 	}
 	sourceLogId, merged := erasure.SourceLogId()
 	eraserId := recordIdOf(erasure.Header.Header.GetWriterSidecarId())
-	compromised := false
-	if auth := self.auth(); auth != nil {
-		_, compromised = auth.CompromisedSince(eraserId)
-	}
+	hides := self.erasureHides(erasure)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	log.searchChangedWithLock()
-	if compromised && !merged {
+	if hides {
 		log.hideNamedWithLock(eraserId, nil, body.GetEntryIds())
 		for _, entry := range log.shownWithLock() {
 			log.hideWithLock(entry)
