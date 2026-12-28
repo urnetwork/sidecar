@@ -393,8 +393,9 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		t.Fatalf("reading the sole durable erasure before hint delivery: %v", err)
 	}
 	erase := erasures[0]
+	// it destroys the note's key, and the erasure goes on into the vault's search index before an ERASE ends it
 	if erase.Version == 0 || erase.PushId == (sidecar.Id{}) || erase.ErasureId == (sidecar.Id{}) ||
-		erase.EraserSidecarId != writerId || !erase.Complete || erase.Completion || len(erase.Keys) != 1 ||
+		erase.EraserSidecarId != writerId || erase.Complete || erase.Completion || len(erase.Keys) != 1 ||
 		erase.Keys[0] == nil || erase.Keys[0].SlotId != targetCopy.SlotId || uint32(erase.Keys[0].KeyIndex) != targetCopy.KeyIndex {
 		t.Fatal("the sole signed erasure did not destroy only the requested note's key")
 	}
@@ -459,8 +460,11 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		t.Fatalf("waiting for the writer's finished erasure: %v", ctx.Err())
 	}
 	if eraseErr != nil || eraseResult == nil || eraseResult.LogId != vault || eraseResult.ErasureId != erase.ErasureId ||
-		!slices.Equal(eraseResult.Erased, []sidecar.Id{target.EntryId}) || len(eraseResult.Missing) != 0 || eraseResult.Index != nil {
-		t.Fatalf("the writer did not finish the same format-1 erasure: %v", eraseErr)
+		!slices.Equal(eraseResult.Erased, []sidecar.Id{target.EntryId}) || len(eraseResult.Missing) != 0 {
+		t.Fatalf("the writer did not finish the same erasure: %v", eraseErr)
+	}
+	if index := eraseResult.Index; index == nil || !index.Fenced || !index.Completed || index.Unproven || index.DocumentCount != 1 {
+		t.Fatalf("the erasure did not end in the vault's search index: %+v", index)
 	}
 	t.Log("verified the passive signed ERASE, old cursor expiry, and the surviving signed note")
 }
