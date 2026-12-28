@@ -70,7 +70,10 @@ func newTestUrComputeTermsStand(mayAccept bool) *testUrComputeTermsStand {
 	compute := &sidecar.ComputeTermsAcceptance{Clause: sidecar.ComputeTermsClauseCompute, Version: 1, MemberId: earlier.MemberId, AcceptTime: time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC)}
 	clause := &sidecar.ComputeTermsClause{Version: 3, Text: testUrComputeTermsText}
 	now := &sidecar.ComputeTermsAcceptance{Clause: sidecar.ComputeTermsClauseWebSearch, Version: 3, MemberId: sidecar.NewId(), AcceptTime: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)}
+	networkId := sidecar.NewId()
 	return &testUrComputeTermsStand{replies: map[string]any{
+		// a network whose members api knows by their devices
+		sidecar.DaemonMethodComputeTiers: &sidecar.ComputeTiers{NetworkId: &networkId},
 		sidecar.DaemonMethodComputeTerms: &sidecar.ComputeTerms{
 			TermsVersion: 1, WebSearchClause: clause, Accepted: []*sidecar.ComputeTermsAcceptance{compute, earlier},
 			MayAccept: mayAccept, SearchAccepted: true,
@@ -295,6 +298,50 @@ func TestTermsReadAndAcceptedWithTheOwnersSignIn(t *testing.T) {
 	}
 	if !strings.Contains(tty.written.String(), "Synthetic clause.") || !strings.Contains(output.stdout.String(), "accepted    web_search version 3, by member "+memberId.String()) {
 		t.Errorf("the terminal showed %q, and ur printed %q", tty.written.String(), output.stdout.String())
+	}
+}
+
+// A network that keeps its own storage: api reads the terms to its device and knows nobody by it. The owner accepts them
+// with one sign-in, after their yes, and ur says so where it shows them. Another network's member, and a program that an
+// agent started, hear who accepts them, and no one signs in.
+func TestTermsTheDeviceReadsAreAcceptedWithTheOwnersSignIn(t *testing.T) {
+	networkId, memberId := sidecar.NewId(), sidecar.NewId()
+	reads := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return testUrComputeTermsBody(nil) })
+	acts := installTestUrComputeAct(t, func(command *sidecar.AdminCommand) (string, error) { return testUrComputeTermsBody(&memberId), nil })
+	for _, c := range []struct {
+		name         string
+		underHarness bool
+		hosted       bool
+		says         string
+	}{
+		{name: "the owner"},
+		{name: "a harness", underHarness: true, says: "not accepted: an Owner or an Admin accepts the terms"},
+		{name: "a member of a network whose log api holds", hosted: true, says: "not accepted: an Owner or an Admin accepts the terms"},
+	} {
+		installTestUrComputeSignIn(t, c.underHarness)
+		*reads, *acts = nil, nil
+		stand := newTestUrComputeTermsStand(false)
+		stand.replies[sidecar.DaemonMethodComputeTiers] = &sidecar.ComputeTiers{NetworkId: &networkId, OwnerSignIn: !c.hosted}
+		cli, output, tty := testUrComputeTermsCli(t, stand, []string{"yes"})
+		code := cli.main(t.Context(), []string{"ur", "compute", "terms", "accept"})
+		calls, _, _ := stand.recorded()
+		if len(*reads) != 0 || slices.Contains(calls, sidecar.DaemonMethodComputeTermsAccept) {
+			t.Errorf("%s: %d reads with a sign-in, and the daemon was asked for %v", c.name, len(*reads), calls)
+		}
+		if c.says != "" {
+			if code == urExitOk || !strings.Contains(output.stderr.String(), c.says) || len(*acts) != 0 || tty.written.Len() != 0 {
+				t.Errorf("%s: exit %d, %d acceptances, %q", c.name, code, len(*acts), output.stderr.String())
+			}
+			continue
+		}
+		if code != urExitOk || len(*acts) != 1 || !strings.Contains(tty.written.String(), "Searches run under Parallel's terms.") ||
+			!strings.Contains(output.stdout.String(), "accepted    web_search version 3, by member "+memberId.String()) {
+			t.Errorf("%s: exit %d, %d acceptances, the terminal showed %q: %s", c.name, code, len(*acts), tty.written.String(), output.stderr.String())
+		}
+		cli, output, _ = testUrComputeTermsCli(t, stand, nil)
+		if code := cli.main(t.Context(), []string{"ur", "compute", "terms"}); code != urExitOk || !strings.Contains(output.stdout.String(), "with their own sign-in") {
+			t.Errorf("ur compute terms: exit %d: %s", code, output.stdout.String())
+		}
 	}
 }
 
