@@ -77,6 +77,16 @@ func (self *Sidecar) enclaveGives(ctx context.Context, tagId Id) (bool, error) {
 		// named, the storage goes with the machine, which is asked about on its own
 		return !self.logNamesStore(storageMigrateHolder(inUse)), nil
 	}
+	if _, initialized, isModeUnknown := self.storageJoinTracked(); !initialized || isModeUnknown {
+		record, err := self.storageStateRecord()
+		if err != nil {
+			return false, err
+		}
+		if slices.Contains(record.EnclavesHeld, tagId) {
+			// it had the storage, and the device that may still be fetching it from there isn't known yet
+			return false, ErrStorageStoreUnreachable
+		}
+	}
 	migrations := []*SidecarMigration{}
 	if engine := self.StorageMigrations(); engine != nil {
 		if migrations, err = engine.List(); err != nil {

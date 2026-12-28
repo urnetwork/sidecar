@@ -166,7 +166,11 @@ func (self *Sidecar) pushInto(ctx context.Context, tagId Id) (*SidecarMigration,
 	if err != nil {
 		return nil, nil, err
 	}
-	inUse, initialized := self.storageJoinInUse()
+	inUse, initialized, isModeUnknown := self.storageJoinTracked()
+	if isModeUnknown {
+		// a store taken before this device could read the network's mode says nothing of who has the storage
+		inUse, initialized = StorageStoreRef{}, false
+	}
 	if !initialized || inUse.Mode == "" {
 		// the one that this device keeps from before its start, which its first look takes
 		record, err := self.storageStateRecord()

@@ -219,7 +219,9 @@ func testHarnessRemoteEnclaveTiers(t *testing.T, core *Sidecar, network *testEnc
 		testAreasEntry(sidecarModelsComponentName, &sidecarModels{
 			sidecar: core, settings: DefaultModelsKeySettings(), infer: DefaultInferSettings(), store: disclosures.config.store, enclaves: enclaves,
 		}),
-		testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{check: disclosures.check}),
+		testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{
+			registry: disclosures.registry, acks: disclosures.acks, check: disclosures.check,
+		}),
 	}, setTiers
 }
 

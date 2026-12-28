@@ -236,6 +236,7 @@ func TestHarnessManagementThreadWithoutAnAgentRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
+	testHarnessAtWork(world.agent)
 	if _, err := session.ManageAgent(ctx, registration.AgentId, HarnessRpcSteer, "review the patch"); err != nil {
 		t.Fatal(err)
 	}

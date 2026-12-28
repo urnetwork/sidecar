@@ -190,11 +190,14 @@ func (self *testReopenWorld) reopen(statements [][]byte, settings []byte) *proto
 // reopen as the call that key signs for signerId.
 func (self *testReopenWorld) call(signerId Id, key testConfigDevice, reopen *protocol.EnclaveStoreReopen, statements [][]byte, settings []byte) *protocol.EnclaveStoreOpen {
 	body := testConfigMarshal(self.t, reopen)
-	signed := testConfigMarshal(self.t, &bridge.Signed{
+	signed := &bridge.Signed{
 		Body: body, SignerId: signerId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_ENCLAVE_STORE_REOPEN),
 		Signature: key.signingKey().Sign(enclaveStoreReopenPurpose, bridge.SignedType_SIGNED_ENCLAVE_STORE_REOPEN, body),
-	})
-	return &protocol.EnclaveStoreOpen{SignedReopen: signed, Statements: statements, SealedSettings: settings}
+	}
+	if SignedCarriesSignerKey(bridge.SignedType_SIGNED_ENCLAVE_STORE_REOPEN) {
+		signed.PublicKey = key.publicKey()
+	}
+	return &protocol.EnclaveStoreOpen{SignedReopen: testConfigMarshal(self.t, signed), Statements: statements, SealedSettings: settings}
 }
 
 // The Owner's yes to the enclave's second start.
