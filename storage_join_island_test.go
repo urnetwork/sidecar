@@ -212,6 +212,30 @@ func (self *storageRetireTestTransport) RoundTrip(request *http.Request) (*http.
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: request}, nil
 }
 
+// The storage's status says which stage the join is in, and the join's status what change of stores is under way. A device
+// that goes over with nothing of its own to bring is asked for both, and neither asks the other in a circle.
+func TestStorageStatusOfADeviceThatGoesOverWithNothingToBring(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	device := newTestStorageSidecar(t, instance, NewId())
+	asked := 0
+	device.RegisterStorageStatusSource("a count", func(*SidecarStorageState) {
+		if asked += 1; 8 < asked {
+			t.Fatal("the storage's status asks for itself")
+		}
+	})
+	device.RegisterStorageStatusSource("bring", device.fillStorageBringStatus)
+	for _, switching := range []bool{true, false} {
+		asked = 0
+		device.storageJoin().rebinding.Store(switching)
+		if state := device.StorageStatus(); state.Switching != switching || state.JoinStage != StorageJoinPageNone {
+			t.Errorf("going over %t: the storage's status is %+v", switching, state)
+		}
+		if status := device.StoreJoinStatus(); status.Switching != switching {
+			t.Errorf("going over %t: the join's status is %+v", switching, status)
+		}
+	}
+}
+
 // A retired client's write that was under way is answered before the join goes on, which its status says meanwhile, and
 // none follows it. A read under way holds nothing up.
 func TestStorageRetiredClientsWritesAreAnsweredFirst(t *testing.T) {
