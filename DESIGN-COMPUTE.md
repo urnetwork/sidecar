@@ -785,8 +785,9 @@ Private
   charge.
 
 inference:chutes · version 3 · AP: in a TEE, Chutes trusted · anonymous holder · asks nothing
-Summary: In a TEE on a machine a miner you don't know holds, somewhere Chutes doesn't say. It keeps the
-miner out, short of a physical attack; Chutes itself is trusted.
+Summary: In a TEE on a machine a miner you don't know holds, somewhere Chutes doesn't say. If the GPU is
+in that machine too, as Chutes says, the miner is kept out, short of a physical attack. Chutes itself is
+trusted.
 
 Could be exposed
 - Chutes itself. The check does not cover its code that reads your conversation inside the TEE, and
@@ -813,7 +814,8 @@ Could be exposed
 
 Private
 - Your conversation is encrypted on this device to a key made inside a Chutes TEE whose evidence this
-  device checked. URnetwork, Chutes' API and the miner who holds the machine see only ciphertext.
+  device checked. URnetwork and Chutes' API see only ciphertext. So does the miner who holds the
+  machine, if the GPU is in it too, for which we rely on Chutes.
 - Chutes sees URnetwork's account, never you, your device or your address.
 - Chutes' terms say it doesn't train on what you send, and keeps nothing of it past the request in
   this encrypted mode (2026-11-01).
