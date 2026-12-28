@@ -87,13 +87,13 @@ func TestAnotherListThanTheOneShownSignsNothing(t *testing.T) {
 		change func(world *testStaleWorld, closed []Id, open Id)
 		after  int
 	}{
-		{"one more closed", 1, func(world *testStaleWorld, closed []Id, open Id) { world.view.set(open, true) }, 2},
-		{"the first one closed", 0, func(world *testStaleWorld, closed []Id, open Id) { world.view.set(open, true) }, 1},
-		{"one ran again", 2, func(world *testStaleWorld, closed []Id, open Id) { world.view.set(closed[0], false) }, 1},
-		{"another in its place", 1, func(world *testStaleWorld, closed []Id, open Id) {
+		{name: "one more closed", before: 1, change: func(world *testStaleWorld, closed []Id, open Id) { world.view.set(open, true) }, after: 2},
+		{name: "the first one closed", before: 0, change: func(world *testStaleWorld, closed []Id, open Id) { world.view.set(open, true) }, after: 1},
+		{name: "one ran again", before: 2, change: func(world *testStaleWorld, closed []Id, open Id) { world.view.set(closed[0], false) }, after: 1},
+		{name: "another in its place", before: 1, change: func(world *testStaleWorld, closed []Id, open Id) {
 			world.view.set(closed[0], false)
 			world.view.set(open, true)
-		}, 1},
+		}, after: 1},
 	} {
 		t.Log(each.name)
 		{

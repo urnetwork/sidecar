@@ -180,7 +180,7 @@ func (self *Sidecar) settlePart(ctx context.Context, engine *StorageMigrationEng
 	for _, each := range []struct {
 		client **EvsClient
 		store  StorageStoreRef
-	}{{&stores.From, part.Source}, {&stores.To, *part.Destination}, {&stores.InUse, inUse}} {
+	}{{client: &stores.From, store: part.Source}, {client: &stores.To, store: *part.Destination}, {client: &stores.InUse, store: inUse}} {
 		client, err := self.storageMigrationClient(ctx, each.store)
 		if err != nil && each.client != &stores.To {
 			return err

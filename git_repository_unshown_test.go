@@ -238,7 +238,7 @@ func TestGitRepositoryNoteOfADeletedOne(t *testing.T) {
 		for _, c := range []struct {
 			after time.Duration
 			gone  bool
-		}{{0, now}, {window, now}, {window + time.Millisecond, true}} {
+		}{{after: 0, gone: now}, {after: window, gone: now}, {after: window + time.Millisecond, gone: true}} {
 			test.sidecar.clock = &testUnshownClock{Clock: RealClock{}, now: time.UnixMilli(deletedMs).Add(c.after)}
 			if gone := test.sidecar.repoGoneForGood(test.repoId); gone != c.gone {
 				t.Errorf("at once %t, %s after its deletion: gone %t", now, c.after, gone)

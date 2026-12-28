@@ -39,7 +39,7 @@ func (self *takeoutGitSection) walk(ctx context.Context, walk takeoutWalk) error
 	names := newTakeoutNames()
 	begun := false
 	for _, repo := range list.repos {
-		standing, ok, err := repo.refs(ctx, takeoutQuietWalk{walk}, TakeoutPartRepositories)
+		standing, ok, err := repo.refs(ctx, takeoutQuietWalk{takeoutWalk: walk}, TakeoutPartRepositories)
 		if err != nil {
 			return err
 		}
@@ -80,7 +80,7 @@ func (self *takeoutGitSection) walk(ctx context.Context, walk takeoutWalk) error
 		}
 		if standing.Lfs != nil {
 			files := &takeoutRefFiles{
-				repo: repo.repo, refName: EvsLfsRefName, erased: standing.erased(), walk: takeoutLfsWalk{walk}, names: names,
+				repo: repo.repo, refName: EvsLfsRefName, erased: standing.erased(), walk: takeoutLfsWalk{takeoutWalk: walk}, names: names,
 				folder: base + ".lfs/objects", key: repo.key(TakeoutPartRepositories) + "1/",
 			}
 			if err := files.directory(ctx, ""); err != nil {

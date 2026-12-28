@@ -232,9 +232,9 @@ func TestMailForwardStopsAtTheAddresssWord(t *testing.T) {
 		subject string
 		dmarc   protocol.DmarcVerdict
 	}{
-		{"store@shop.example", "stop", protocol.DmarcVerdict_DMARC_PASS},
-		{testMailForwardAddress, "stop", protocol.DmarcVerdict_DMARC_FAIL},
-		{testMailForwardAddress, "stop it", protocol.DmarcVerdict_DMARC_PASS},
+		{from: "store@shop.example", subject: "stop", dmarc: protocol.DmarcVerdict_DMARC_PASS},
+		{from: testMailForwardAddress, subject: "stop", dmarc: protocol.DmarcVerdict_DMARC_FAIL},
+		{from: testMailForwardAddress, subject: "stop it", dmarc: protocol.DmarcVerdict_DMARC_PASS},
 	} {
 		if decision := stop(other.from, other.subject, other.dmarc); decision == mailForwardStopped {
 			t.Errorf("%+v stopped it", other)

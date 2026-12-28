@@ -484,11 +484,11 @@ func TestConfigRowSignsOut(t *testing.T) {
 		row      *bridge.SidecarRow
 		signsOut bool
 	}{
-		"a person's device":           {&bridge.SidecarRow{MemberId: memberId}, true},
-		"a server":                    {&bridge.SidecarRow{TagIds: [][]byte{{1}}}, false},
-		"a quick burner":              {&bridge.SidecarRow{MemberId: memberId, Ephemeral: true}, false},
-		"one that an auth key let in": {&bridge.SidecarRow{MemberId: memberId, DelegationId: []byte{1}}, false},
-		"no row":                      {nil, false},
+		"a person's device":           {row: &bridge.SidecarRow{MemberId: memberId}, signsOut: true},
+		"a server":                    {row: &bridge.SidecarRow{TagIds: [][]byte{{1}}}, signsOut: false},
+		"a quick burner":              {row: &bridge.SidecarRow{MemberId: memberId, Ephemeral: true}, signsOut: false},
+		"one that an auth key let in": {row: &bridge.SidecarRow{MemberId: memberId, DelegationId: []byte{1}}, signsOut: false},
+		"no row":                      {row: nil, signsOut: false},
 	} {
 		if signsOut := configRowSignsOut(one.row); signsOut != one.signsOut {
 			t.Errorf("%s: %v", name, signsOut)

@@ -313,7 +313,7 @@ func TestTheStartsOfALostEnclaveLoseTheirSignIn(t *testing.T) {
 		answers []string
 		isEnded bool
 	}{
-		{nil, true}, {[]string{"ok", "lost"}, false}, {[]string{"unavailable"}, false}, {[]string{"ok", "refused"}, false},
+		{answers: nil, isEnded: true}, {answers: []string{"ok", "lost"}, isEnded: false}, {answers: []string{"unavailable"}, isEnded: false}, {answers: []string{"ok", "refused"}, isEnded: false},
 	} {
 		world, api := newRemoveTestWorld(t, true)
 		api.answers = one.answers
@@ -357,7 +357,7 @@ func TestTheStoragesLastDayIsItsImagesEnd(t *testing.T) {
 		t.Fatalf("the enclave's admission ends at %d", admittedMs)
 	}
 	for _, one := range []struct{ imageMs, atMs int64 }{
-		{admittedMs, admittedMs}, {admittedMs - day, admittedMs - day}, {admittedMs + day, admittedMs},
+		{imageMs: admittedMs, atMs: admittedMs}, {imageMs: admittedMs - day, atMs: admittedMs - day}, {imageMs: admittedMs + day, atMs: admittedMs},
 	} {
 		profile.ExpiresMs = one.imageMs
 		if end := wizard.storeEnd(row, world.first); end.AtMs != one.atMs || !end.Renews || end.imageEndsMs != one.imageMs {
@@ -367,7 +367,7 @@ func TestTheStoragesLastDayIsItsImagesEnd(t *testing.T) {
 	for _, one := range []struct {
 		left time.Duration
 		soon bool
-	}{{8 * 24 * time.Hour, false}, {6 * 24 * time.Hour, true}} {
+	}{{left: 8 * 24 * time.Hour, soon: false}, {left: 6 * 24 * time.Hour, soon: true}} {
 		profile.ExpiresMs = now.Add(one.left).UnixMilli()
 		if status, err := wizard.EnclaveStore(t.Context()); err != nil || status.EndsSoon != one.soon || status.EndsMs != profile.ExpiresMs || !status.Renews || status.Ended {
 			t.Fatalf("%s before its end: %+v, %v", one.left, status, err)
@@ -406,8 +406,8 @@ func TestTheLastDayIsSaidInTime(t *testing.T) {
 		renews bool
 		soon   bool
 	}{
-		{31 * day, false, false}, {30 * day, false, true}, {-day, false, true},
-		{30 * day, true, false}, {8 * day, true, false}, {7 * day, true, true}, {-day, true, true},
+		{left: 31 * day, renews: false, soon: false}, {left: 30 * day, renews: false, soon: true}, {left: -day, renews: false, soon: true},
+		{left: 30 * day, renews: true, soon: false}, {left: 8 * day, renews: true, soon: false}, {left: 7 * day, renews: true, soon: true}, {left: -day, renews: true, soon: true},
 	} {
 		end := &EnclaveStoreEnd{AtMs: now.Add(one.left).UnixMilli(), Renews: one.renews}
 		if end.soon(now) != one.soon {

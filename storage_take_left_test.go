@@ -424,13 +424,13 @@ func TestAnEnclavePastItsAdmissionMayStillBeLocked(t *testing.T) {
 		err   error
 		given bool
 	}{
-		{"at Google", time.Hour, &EnclaveStoreEnd{AtMs: ends.UnixMilli(), Renews: true, imageEndsMs: ends.UnixMilli()}, nil, false},
-		{"at Amazon", time.Hour, &EnclaveStoreEnd{AtMs: ends.UnixMilli(), imageEndsMs: ends.UnixMilli()}, nil, true},
-		{"at Amazon, within the hour", time.Hour - time.Minute, &EnclaveStoreEnd{AtMs: ends.UnixMilli(), imageEndsMs: ends.UnixMilli()}, nil, false},
-		{"at Amazon, with an image that is allowed for longer", time.Hour, &EnclaveStoreEnd{AtMs: ends.UnixMilli(), imageEndsMs: ends.Add(24 * time.Hour).UnixMilli()}, nil, false},
-		{"at Amazon, with an image whose end isn't known", time.Hour, &EnclaveStoreEnd{AtMs: ends.UnixMilli()}, nil, false},
-		{"a computer that isn't known here", time.Hour, nil, nil, false},
-		{"a computer that doesn't read", time.Hour, nil, errors.New("away"), false},
+		{name: "at Google", past: time.Hour, end: &EnclaveStoreEnd{AtMs: ends.UnixMilli(), Renews: true, imageEndsMs: ends.UnixMilli()}, err: nil, given: false},
+		{name: "at Amazon", past: time.Hour, end: &EnclaveStoreEnd{AtMs: ends.UnixMilli(), imageEndsMs: ends.UnixMilli()}, err: nil, given: true},
+		{name: "at Amazon, within the hour", past: time.Hour - time.Minute, end: &EnclaveStoreEnd{AtMs: ends.UnixMilli(), imageEndsMs: ends.UnixMilli()}, err: nil, given: false},
+		{name: "at Amazon, with an image that is allowed for longer", past: time.Hour, end: &EnclaveStoreEnd{AtMs: ends.UnixMilli(), imageEndsMs: ends.Add(24 * time.Hour).UnixMilli()}, err: nil, given: false},
+		{name: "at Amazon, with an image whose end isn't known", past: time.Hour, end: &EnclaveStoreEnd{AtMs: ends.UnixMilli()}, err: nil, given: false},
+		{name: "a computer that isn't known here", past: time.Hour, end: nil, err: nil, given: false},
+		{name: "a computer that doesn't read", past: time.Hour, end: nil, err: errors.New("away"), given: false},
 	} {
 		sidecar.clock = &testCloudEnclaveClock{now: ends.Add(one.past + time.Second)}
 		EnclaveStoreEndOf = func(ctx context.Context, sidecar *Sidecar, sidecarId Id) (*EnclaveStoreEnd, error) {

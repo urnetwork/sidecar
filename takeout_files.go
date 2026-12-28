@@ -48,7 +48,7 @@ func (self *takeoutFilesSection) walk(ctx context.Context, walk takeoutWalk) err
 	for _, left := range []struct {
 		kind  TakeoutLeftKind
 		names []string
-	}{{TakeoutLeftElsewhere, list.closed}, {TakeoutLeftTeam, list.team}, {TakeoutLeftTeamClosed, list.teamClosed}} {
+	}{{kind: TakeoutLeftElsewhere, names: list.closed}, {kind: TakeoutLeftTeam, names: list.team}, {kind: TakeoutLeftTeamClosed, names: list.teamClosed}} {
 		for _, name := range left.names {
 			walk.leaveNamed(left.kind, name)
 		}
