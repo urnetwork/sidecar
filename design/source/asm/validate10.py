@@ -53,9 +53,12 @@ wrong_sec = [(k, v) for k, v in defs.items() if k[0] in 'DQR' and owning_section
 inv = sorted(int(k.split('-')[1]) for k in defs if k.startswith('I-'))
 # references to undefined ids anywhere in the doc (outside code)
 # Only actual definitions in the two companion documents resolve their own identifiers.
-companion_ids = set(re.findall(r'^\| (Q-UI-\d+) \|', (design.parent.parent / 'DESIGN-UI.md').read_text(), re.M))
+ui_doc = (design.parent.parent / 'DESIGN-UI.md').read_text()
+companion_ids = set(re.findall(r'^\| (Q-UI-\d+) \|', ui_doc, re.M))
+# A D-UI- row carries who took it and when in its first cell: "| D-UI-62 (taken 2026-12-23, UI-115) |".
+companion_ids.update(re.findall(r'^\| (D-UI-\d+) \([^|]*\) \|', ui_doc, re.M))
 compute_doc = (design.parent.parent / 'DESIGN-COMPUTE.md').read_text()
-companion_ids.update(re.findall(r'^\*\*(D-ENC-\d+|Q-PROG-\d+)[ .]', compute_doc, re.M))
+companion_ids.update(re.findall(r'^\*\*(D-ENC-\d+|D-GAMMA-\d+|Q-PROG-\d+)[ .]', compute_doc, re.M))
 program_refs = set(re.findall(r'^#{2,4} (29(?:\.\d+)*)[. ]', compute_doc, re.M))
 undefined = collections.Counter()
 for k, l in enumerate(lines):
@@ -369,6 +372,11 @@ for source in ('DESIGN-COMPUTE.md', 'DESIGN-UI.md', 'design/reports/Cathedral en
             match = re.match(r'^\s*- \*\*(Q-CATH-\d+)[,:]', line)
         if match:
             companion_answers[match[1]] = source
+        # A question whose section left DESIGN-COMPUTE.md keeps its answer in Appendix B's row, which names the
+        # owner's statement that decided it (Q-GPLAN-1: CO-109). It settles the question for that statement alone.
+        match = re.match(r'^\| (Q-[A-Z]+-\d+) \| §[^|]*\|[^|]*\| \([a-z]\), decided by the owner \((CO-\d+)\)', line)
+        if match and source == 'DESIGN-COMPUTE.md':
+            companion_refs.add((match[2], match[1]))
         # Q-OB references are to the onboarding review. Verify the attribution against the
         # very same owner statement, without treating a quotation as a local question.
         statement = re.match(r'^(?:\| |> )((?:CO|UI)-\d+)\b', line)
