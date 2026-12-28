@@ -378,9 +378,12 @@ func storageDesignateRefusal(err error) *StorageRefusalError {
 	return &StorageRefusalError{Code: StorageRefusalRefused, Message: message}
 }
 
-// A storage act's error as its refusal, nil for any other error, which is the caller's to surface as a fault: the
-// cap's and the backup's own refusals, a migration's, an export's and an import's, by section 3's codes.
+// A storage act's error as its refusal, nil for none and for any other error, which is the caller's to surface as a
+// fault: the cap's and the backup's own refusals, a migration's, an export's and an import's, by section 3's codes.
 func StorageActRefusal(err error) *StorageRefusalError {
+	if err == nil {
+		return nil
+	}
 	var refusal *StorageRefusalError
 	if errors.As(err, &refusal) {
 		return &StorageRefusalError{Code: refusal.Code, Message: refusal.Message}
