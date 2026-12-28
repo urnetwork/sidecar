@@ -542,6 +542,30 @@ func TestIslandFirstUseOfAPageWaitsForItsPerson(t *testing.T) {
 	}
 }
 
+// An ask made while the network's log belonged at api starts no store of the browser's own once the plan changed: the
+// person never read what that loses, so the set-up page comes again.
+func TestAnAskForTheHostedLogStartsNoIsland(t *testing.T) {
+	instance, device, follower := newTestIslandPage(t, NewId(), testIslandLog{})
+	secrets := instance.secrets(testNetworkId, sidecarCoreSecretsNamespace)
+	if err := secrets.Put(sidecarNetworkStartName, []byte{sidecarNetworkStartStays}); err != nil {
+		t.Fatal(err)
+	}
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierTeam})
+	if !follower.bootstraps(StorageModeHosted) {
+		t.Fatal("the ask starts no log at api")
+	}
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	if err := follower.trustFirstUse(testNetworkId); err == nil || errors.Is(err, ErrGkmUnavailable) {
+		t.Fatalf("after the plan changed: %v", err)
+	}
+	if start := device.NetworkStart(); start != SidecarNetworkStartAbsent {
+		t.Fatalf("after the plan changed, the page is told %q", start)
+	}
+	if _, err := secrets.Get(sidecarFirstConfigDraftName); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Fatalf("after the plan changed, the Genesis's draft: %v", err)
+	}
+}
+
 // A network that has its storage in this browser goes on without a press, and no set-up page comes.
 func TestAPageGoesOnWithTheIslandItsBrowserHas(t *testing.T) {
 	owner := testConfigDevice{sidecarId: NewId(), memberId: NewId(), key: testConfigDeviceKey("a browser's island")}
