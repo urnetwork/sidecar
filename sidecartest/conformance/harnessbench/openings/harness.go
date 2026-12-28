@@ -190,11 +190,15 @@ func (self *eventRecord) bytes() []byte {
 var harnessOwnTools = []string{"read", "write", "edit", "ls", "grep", "find", sidecar.HarnessToolRg, sidecar.HarnessToolResultRead,
 	sidecar.HarnessToolSkillRead}
 
+// The tools of a phone's agents alone: they reach the folders that the person picked there (DESIGN-COMPUTE.md §16.8, owner
+// decision 1593). The made-up person works on a laptop, where the release offers none of them.
+var phoneTools = []string{sidecar.HarnessToolFolderList, sidecar.HarnessToolFolderRead, sidecar.HarnessToolFolderWrite, sidecar.HarnessToolFolderDelete}
+
 var errNoSupportHere = errors.New("no support service is reached from a check")
 
-// The tools of a run: every one that the release registers for a person's own device, as it describes them. Those above
-// work as they are. The rest answer from the fakes, and so do those that need a network, which are described as ur's
-// MCP server describes them.
+// The tools of a run: every one that the release registers for a person's own device and offers on a laptop, as it
+// describes them. The Harness's own above work as they are. The rest answer from the fakes, and so do those that need a
+// network, which are described as ur's MCP server describes them.
 func (self *harnessRunner) tools() (map[string]*sidecar.HarnessToolSpec, error) {
 	// a Harness that never runs an agent, for the tools it builds
 	template, err := sidecar.NewHarness(&sidecar.HarnessArgs{
@@ -227,6 +231,9 @@ func (self *harnessRunner) tools() (map[string]*sidecar.HarnessToolSpec, error) 
 		return nil
 	}
 	for _, name := range template.Tools().Names(sidecar.HarnessProfileLocal) {
+		if slices.Contains(phoneTools, name) {
+			continue
+		}
 		tool, spec, _ := template.Tools().Tool(name, sidecar.HarnessProfileLocal)
 		if spec.WeakOnly || slices.Contains(harnessOwnTools, name) {
 			tools[name] = spec
