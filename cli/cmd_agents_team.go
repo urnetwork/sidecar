@@ -90,7 +90,7 @@ func urAgentsTeamAct(ctx context.Context, cli *urCli, method string, params any,
 
 // The team's sessions, each printed text safe.
 func urAgentsTeamList(ctx context.Context, cli *urCli, network string) (*sidecar.TeamAgents, error) {
-	if !urDirectoryStdoutIsTerminal(cli) {
+	if !cli.stdoutIsTerminal() {
 		return nil, errUrAgentsTeamTerminal
 	}
 	list := &sidecar.TeamAgents{}
@@ -447,7 +447,7 @@ func runUrAgentsAnswer(ctx context.Context, cli *urCli, options docopt.Opts) err
 	if err != nil {
 		return err
 	}
-	if !urDirectoryStdoutIsTerminal(cli) {
+	if !cli.stdoutIsTerminal() {
 		return errUrAgentsTeamTerminal
 	}
 	waiting, err := urAgentsTeamWaiting(ctx, cli, urOptionString(options, "--network"))
@@ -576,7 +576,7 @@ func runUrAgentsAnswers(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if named == "" && (send || keep) {
 		return &urExitError{code: urExitUsage, err: errors.New("--send and --keep take an answer's id")}
 	}
-	if !urDirectoryStdoutIsTerminal(cli) {
+	if !cli.stdoutIsTerminal() {
 		return errUrAgentsTeamTerminal
 	}
 	reply := &sidecar.DaemonTeamAgentAnswersReply{}
@@ -652,7 +652,7 @@ func urAgentsAnswerBlocked(answer *sidecar.TeamAgentWaitingAnswer, now time.Time
 
 // A session of this person's by its name, on this device.
 func urAgentsTeamOwn(ctx context.Context, cli *urCli, network string, name string) (*sidecar.TeamAgentPage, error) {
-	if !urDirectoryStdoutIsTerminal(cli) {
+	if !cli.stdoutIsTerminal() {
 		return nil, errUrAgentsTeamTerminal
 	}
 	page := &sidecar.TeamAgentPage{}

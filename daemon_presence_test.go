@@ -552,7 +552,7 @@ func TestThePersonsTimeAtThePromptIsOutsideTheRequestsBound(t *testing.T) {
 			return err
 		}},
 		{name: "a decision", askedCount: 1, run: func(ctx context.Context) error {
-			return approverWorld.approver.Decide(ctx, request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, prompt)
+			return approverWorld.approver.Decide(ctx, request.ApprovalId(), testShownApproval(request), SidecarActConfirmed, prompt)
 		}},
 		{name: "a second key's registration", askedCount: 3, run: func(ctx context.Context) error {
 			_, err := world.sidecar.RegisterPresenceKey(ctx, world.provider, SidecarActConfirmed, prompt)

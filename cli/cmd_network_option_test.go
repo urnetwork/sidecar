@@ -376,8 +376,21 @@ func (self *testUrNamedTarget) recordRetentionSet(ctx context.Context, params *u
 func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 	bearer := newTestUrInviteBearer(t)
 	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
-		if command.Path == "/network/member-invite" {
+		switch command.Path {
+		case "/network/member-invite":
 			return `{"invite_id":"i-1","invite_bearer":"` + bearer + `","expire_time":"2026-12-31T09:00:00Z"}`
+		case "/network/member-suspend", "/network/member-restore":
+			// the server says of whom, and what holds now
+			answer := map[string]any{}
+			if err := json.Unmarshal(command.Body, &answer); err != nil {
+				t.Error(err)
+			}
+			answer["suspended"] = command.Path == "/network/member-suspend"
+			encoded, err := json.Marshal(answer)
+			if err != nil {
+				t.Error(err)
+			}
+			return string(encoded)
 		}
 		return `{}`
 	})
@@ -411,7 +424,7 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			asks string
 		}{
 			{line: "admin members invite person@example.com", want: []string{"invite keep"}, asks: "inviter"},
-			{line: "admin members remove " + id, want: []string{"member plan", "member hold", "member act", "approvals"}, asks: "network"},
+			{line: "admin members remove " + id, want: []string{"member plan", "member plan", "member hold", "member act", "approvals"}, asks: "network"},
 			{line: "admin members suspend " + id, want: []string{"member statement"}, asks: "network"},
 			{line: "admin members restore " + id, want: []string{"member statement"}, asks: "network"},
 			{line: "admin members role " + id + " member", want: []string{"team access", "role plan", "role act"}},
@@ -425,7 +438,7 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			{line: "keychain recovery-rotate", want: []string{"recovery anchor", "recovery bind", "approvals"}},
 			{line: "keychain recovery-bind", typed: []string{words}, want: []string{"recovery anchor", "recovery bind", "approvals"}},
 			{line: "keys rotate " + id, want: []string{"keys rotate"}},
-			{line: "keys add-presence", want: []string{"presence key add"}},
+			{line: "keys add-presence", want: []string{"presence keys", "presence keys pending", "ssh keys", "presence key add"}},
 			{line: "keys add-ssh " + sshFile, want: []string{"ssh key add"}},
 			{line: "keys rm abcd", want: []string{"key remove"}},
 			{line: "keys ls", want: []string{"presence keys", "presence keys pending", "ssh keys"}},
@@ -513,7 +526,7 @@ func TestLoginOffersActOnTheNetworkSignedInTo(t *testing.T) {
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	code := cli.main(t.Context(), []string{"ur", "login"})
 	want := []string{}
-	for _, call := range []string{"recovery anchor", "recovery bind", "approvals", "presence keys", "ssh keys", "presence key add"} {
+	for _, call := range []string{"recovery anchor", "recovery bind", "approvals", "presence keys", "presence keys pending", "ssh keys", "presence key add"} {
 		want = append(want, call+" "+target.networkId.String())
 	}
 	if calls := target.take(); code != urExitOk || !slices.Equal(calls, want) {

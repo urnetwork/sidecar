@@ -323,7 +323,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		}
 	}
 	slices.Sort(words)
-	if !slices.Equal(words, []string{"checks", "edit", "export", "favorite", "import", "keep", "ls", "narrow", "new", "notify", "refine", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
+	if !slices.Equal(words, []string{"checks", "edit", "export", "favorite", "import", "keep", "ls", "narrow", "new", "notify", "pick", "refine", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
 		t.Fatalf("ur program subcommands = %v", words)
 	}
 	func() {
@@ -498,7 +498,9 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 		"needs you (1) · oldest approval since 2026-12-15 12:00Z",
 		"Reported by the program · Migrate the repos\n  [Done] Scan\n",
 		"  [Doing] Migrate · 2 of 3 items finished · 1 failed\n      [Failed] search-ui · tests time out\n",
-		"Shared at programs-whole\nShared at programs-pruned, unavailable: a piece of its file was removed, so its link answers 404\n",
+		"Shared at programs-whole with your network's members, closed to everyone while your network's sharing is off or unread: whole\n",
+		"Shared at programs-pruned with your network's members, closed to everyone while your network's sharing is off or unread: pruned\n" +
+			"  unavailable: a piece of its file was removed, so its link answers 404\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("show lacks %q:\n%s", want, text)

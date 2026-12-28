@@ -473,7 +473,7 @@ func mailRemoteServerErrorCode(err error) (int, string) {
 	case errors.Is(err, ErrMailBurnerInvalid), errors.Is(err, ErrSearchQueryTooLong):
 		return http.StatusBadRequest, mailRemoteCodeInvalid
 	case errors.Is(err, ErrMailSearchUnavailable), errors.Is(err, ErrSidecarSearchUnavailable):
-		return http.StatusServiceUnavailable, mailRemoteCodeUnavailable
+		return http.StatusServiceUnavailable, mailRemoteCodeNoSearch
 	}
 	return mailRemoteErrorCode(err)
 }

@@ -503,7 +503,7 @@ func TestMailMergeRefusesBeforeItWrites(t *testing.T) {
 	source.ingest(source.ingestor(nil))
 	source.store.put("vault/aa/one", []byte("one"))
 	source.store.put("vault/aa/two", []byte("two"))
-	source.store.put("rcpt/aa/one", []byte("one"))
+	source.store.put("ra/aa/one", []byte("one"))
 	source.store.put("o/aa/two", []byte("two"))
 	for name, settings := range map[string]*MailMergeSettings{
 		"past the rows": func() *MailMergeSettings {

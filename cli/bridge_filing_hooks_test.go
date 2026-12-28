@@ -97,7 +97,8 @@ func TestBuiltBridgeAnswersUnderItsNetworksLabel(t *testing.T) {
 	}
 }
 
-// A share accepted on this device has its signer written by the daemon itself, with nobody asking.
+// A share accepted on this device has its signer renewed by the daemon itself, with nobody asking, for as long as the
+// other network has it on.
 func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
 	// the head reader ur daemon's follower has, whose ref takes the saves a signer is written by
@@ -118,14 +119,39 @@ func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
-	shareArgs, err := running.BridgeShareFilerArgs()
+	server := newTestUrShareServer(world, network)
+	shares, err := running.NetworkShares()
 	if err != nil {
 		t.Fatal(err)
 	}
-	shareId := network.Id("accepted share")
-	if _, err := shareArgs.Keys.Create(ctx, shareId); err != nil {
+	origin := &sidecar.BridgeFileOrigin{Act: sidecar.SidecarActConfirmed}
+	look, err := shares.LookInvite(ctx, origin, server.code)
+	if err != nil {
 		t.Fatal(err)
 	}
+	// a save goes again after a wait, and a pass waits a few seconds after an entry of the log for those that follow it
+	defer passTestTime(ctx, world.net)()
+	accepted, err := shares.AcceptInvite(ctx, origin, server.code, look.Digest)
+	if err != nil || accepted.Status != sidecar.BridgeShareAcceptStatusActive {
+		t.Fatalf("the share was not accepted: %+v, %v", accepted, err)
+	}
+	shareId := accepted.ShareId
+	signerOf := func() *sidecar.BridgeShareSignerFile {
+		t.Helper()
+		base := running.ConfigFollower().Client().State().Base()
+		head, err := network.Heads().ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
+		if err != nil {
+			t.Fatal(err)
+		}
+		signer, err := sidecar.ReadBridgeShareSigner(head, shareId)
+		if err != nil || signer == nil {
+			t.Fatalf("the network's head holds the share's signer as %v: %v", signer, err)
+		}
+		return signer
+	}
+	first := signerOf()
+	now := world.net.Clock().Now()
+	server.turnOn(now, now.Add(30*24*time.Hour))
 
 	barriers := world.net.Barriers()
 	before := sidecartest.BarrierSite("bridge_share_signer.renew.write.before", shareId.String())
@@ -136,6 +162,8 @@ func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
 		}
 	}
 	testUrBuiltBridge(world, network, running)
+	// a signer runs a week, and is renewed from its second day on
+	world.net.Clock().Advance(30 * time.Hour)
 	for _, site := range []string{before, after} {
 		if err := barriers.AwaitHeld(ctx, site, ""); err != nil {
 			t.Fatalf("no renewal of the accepted share's signer came to %s: %v", site, err)
@@ -144,13 +172,8 @@ func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	base := running.ConfigFollower().Client().State().Base()
-	head, err := network.Heads().ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if signer, err := sidecar.ReadBridgeShareSigner(head, shareId); err != nil || signer == nil {
-		t.Fatalf("the network's head holds the share's signer as %v: %v", signer, err)
+	if renewed := signerOf(); renewed.NotAfterMs <= first.NotAfterMs {
+		t.Fatalf("the signer ran to %d and runs to %d", first.NotAfterMs, renewed.NotAfterMs)
 	}
 }
 

@@ -37,6 +37,8 @@ func TestListenersFileKeepsItsNewestListAlone(t *testing.T) {
 	path := ListenersFilePath(writerId)
 	settings := DefaultListenersSettings()
 	writer.server.know(listenersFileDirectory, path)
+	// as the hosted store does with a versionless file's replaced content
+	writer.world.collectedPaths = map[string]bool{path: true}
 	reader := writer.world.reader(t, readerId)
 	readerRepo := reader.client.Repo(writer.world.repoId)
 

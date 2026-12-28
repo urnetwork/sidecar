@@ -234,13 +234,25 @@ func TestUrSearchFiltersVerifiedVaultStream(t *testing.T) {
 		result, exit, stderr := fixture.search(t, append(slices.Clone(scopeFlags), test.flags...)...)
 		// the stream scanned, its one repo searched and none left out, so a filter that keeps no hit is told apart from a
 		// scan that never ran
-		if exit != urSearchExitPartial || !result.Status.Complete || result.Status.Tainted || len(result.Hits) != len(test.want) ||
-			result.Counts.Repos != 1 || result.Counts.Excluded != 0 ||
-			!slices.ContainsFunc(result.Coverage, func(row *sidecar.SearchToolCoverage) bool {
-				return row.RepoId == fixture.vault.String() && row.RefId == fixture.stream.String() && row.State == sidecar.SearchExcludedUnbuilt
-			}) {
-			t.Fatalf("%s: expected a completed scan of the unbuilt stream with %d hits: exit=%d, stderr=%q, result=%+v",
-				test.name, len(test.want), exit, stderr, result)
+		// The writer pushes its index files beside its stream some time after the entries: until then the scan says that
+		// the stream has no index, and from then on that it is searched. What is found is the same
+		state, wantExit := "", urExitOk
+		for _, row := range result.Coverage {
+			if row.RepoId == fixture.vault.String() && row.RefId == fixture.stream.String() {
+				state = row.State
+			}
+		}
+		switch {
+		case state == sidecar.SearchExcludedUnbuilt:
+			wantExit = urSearchExitPartial
+		case len(test.want) == 0:
+			wantExit = urSearchExitNone
+		}
+		if exit != wantExit || state != sidecar.SearchExcludedUnbuilt && state != "searched" ||
+			!result.Status.Complete || result.Status.Tainted || len(result.Hits) != len(test.want) ||
+			result.Counts.Repos != 1 || result.Counts.Excluded != 0 {
+			t.Fatalf("%s: expected a completed scan of the stream with %d hits: exit=%d, state=%q, stderr=%q, result=%+v",
+				test.name, len(test.want), exit, state, stderr, result)
 		}
 		hits := make(map[string]*sidecar.SearchToolHit, len(result.Hits))
 		for _, hit := range result.Hits {

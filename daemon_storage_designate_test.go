@@ -580,6 +580,11 @@ func TestStoreDesignationEndsEveryOtherOne(t *testing.T) {
 	// the holder suspended as another is named does not hold the store again once the suspension ends
 	log := newStoreDesignationLogTest(t)
 	net := log.net
+	// with no holder that stands, a device names another one only where what the devices saved is brought over
+	networkId := log.sidecar.currentIdentity().NetworkId
+	log.sidecar.instance, _ = newIdentityTestSecrets(t, networkId)
+	log.sidecar.networkId = &networkId
+	installTestStorageMerge(t, log.sidecar)
 	suspendId := aclTestSuspendId("the holder")
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: log.holder.sidecarId.Bytes(), SuspendId: suspendId})
 	log.follow()

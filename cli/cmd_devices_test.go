@@ -74,6 +74,8 @@ func (self *testUrDevices) methods() []*sidecar.DaemonMethod {
 		method(sidecar.DaemonMethodDevicesRefuse, true, func() any { return &self.refuse }),
 		method(sidecar.DaemonMethodDevicesProposal, false, func() any { return self.proposal }),
 		method(sidecar.DaemonMethodDevicesCosign, true, func() any { return self.cosign }),
+		// what ur approve asks of an id that is no revocation's
+		method(sidecar.DaemonMethodTeamAccess, false, func() any { return &sidecar.TeamAccess{} }),
 	}
 }
 
@@ -732,7 +734,7 @@ func TestRevokeSaysWhatASharedInboxLoses(t *testing.T) {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
 		tty := &testTty{lines: []string{"n"}}
 		cli.openTty = func() (urTty, error) { return tty, nil }
-		if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String()}); code != urExitOk {
+		if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String(), "--still-have"}); code != urExitOk {
 			t.Fatalf("exit %d: %q", code, stderr.String())
 		}
 		shown := tty.written.String()
@@ -832,7 +834,7 @@ func TestApproveProposalCosignsOnTheTerminal(t *testing.T) {
 	devices.proposal = &sidecar.DaemonDevicesProposalReply{Unknown: true}
 	devices.stateLock.Unlock()
 	stderr.Reset()
-	if code := cli.main(context.Background(), []string{"ur", "approve", proposalId}); code != urExitFailed || !strings.Contains(stderr.String(), "no open revocation proposal") {
+	if code := cli.main(context.Background(), []string{"ur", "approve", proposalId}); code != urExitFailed || !strings.Contains(stderr.String(), "no open proposal has that id") {
 		t.Errorf("an unknown proposal: exit %d: %q", code, stderr.String())
 	}
 }
@@ -911,7 +913,7 @@ func TestDevicesSigningMethodsAreConfirmOnly(t *testing.T) {
 		sidecar.DaemonMethodDevicesWaiting,
 	}
 	signers := []string{
-		sidecar.DaemonMethodDevicesName, sidecar.DaemonMethodDevicesRevoke, sidecar.DaemonMethodDevicesCosign,
+		sidecar.DaemonMethodDevicesName, sidecar.DaemonMethodDevicesRevoke, sidecar.DaemonMethodDevicesCosign, sidecar.DaemonMethodDevicesRefuse,
 		sidecar.DaemonMethodDevicesRevokeBegin, sidecar.DaemonMethodDevicesRevokeFinish,
 		sidecar.DaemonMethodDevicesCosignBegin, sidecar.DaemonMethodDevicesCosignFinish,
 		sidecar.DaemonMethodApprovalsDecideBegin, sidecar.DaemonMethodApprovalsDecideFinish,

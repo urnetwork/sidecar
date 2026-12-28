@@ -19,6 +19,10 @@ func TestDaemonStorageStateCarriesEveryField(t *testing.T) {
 			// told by an empty mode, below
 			continue
 		}
+		if !fields.Type().Field(i).IsExported() {
+			// the device's own, which counts Queued and Left by it before either is read
+			continue
+		}
 		filled += 1
 		switch field := fields.Field(i).Addr().Interface().(type) {
 		case *string:
@@ -33,6 +37,8 @@ func TestDaemonStorageStateCarriesEveryField(t *testing.T) {
 			*field = 1
 		case *time.Time:
 			*field = time.UnixMilli(1)
+		case **QuotaPlanEnd:
+			*field = &QuotaPlanEnd{State: "synthetic"}
 		case **Id:
 			id := NewId()
 			*field = &id

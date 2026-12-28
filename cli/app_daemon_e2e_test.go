@@ -710,7 +710,18 @@ func TestAppDaemonLeavesAStateItCannotRead(t *testing.T) {
 	if err := writeUrDaemonRelease(state, release); err != nil {
 		t.Fatal(err)
 	}
-	before := testUrTree(t, state)
+	logPath, _ := urDaemonLogPath(state)
+	// the state as it stands, and its log, which holds what each start said and whose lines stay
+	read := func() (map[string]string, string) {
+		log, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree := testUrTree(t, state)
+		delete(tree, logPath)
+		return tree, string(log)
+	}
+	before, logBefore := read()
 
 	computer.install(testAppPath)
 	computer.mustAppDaemon(path, testAppOldVersion, "start", testAppOldVersion,
@@ -724,8 +735,12 @@ func TestAppDaemonLeavesAStateItCannotRead(t *testing.T) {
 		}
 	}
 	computer.awaitProcessCount(0)
-	if after := testUrTree(t, state); !maps.Equal(before, after) {
+	after, logAfter := read()
+	if !maps.Equal(before, after) {
 		t.Fatalf("an older ur changed the state: %v, was %v", after, before)
+	}
+	if !strings.HasPrefix(logAfter, logBefore) {
+		t.Fatalf("an older ur dropped lines of the log: %s, was %s", logAfter, logBefore)
 	}
 
 	release.Format = urDaemonStateFormat

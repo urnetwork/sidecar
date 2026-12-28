@@ -218,7 +218,7 @@ func TestAclSaveIsThePlanThatWasAsked(t *testing.T) {
 		digests := []byte{1, second}
 		_, err := world.core.aclSaveAsked(t.Context(), HarnessSaveAccessRule, func() (*ConfigWriter, *AclSavePlan, error) {
 			// the save itself refuses it for its tests, which nobody ran
-			plan := &AclSavePlan{Head: head, ref: &ConfigHeadTip{Version: 7}, Digest: [sha256.Size]byte{digests[0]}}
+			plan := &AclSavePlan{BaseHead: head, Head: head, ref: &ConfigHeadTip{Version: 7}, Digest: [sha256.Size]byte{digests[0]}}
 			digests = digests[1:]
 			return &ConfigWriter{}, plan, nil
 		})

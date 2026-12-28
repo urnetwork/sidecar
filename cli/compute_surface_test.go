@@ -57,7 +57,6 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "plan ls --json", owner: "PLAN-M12-15"},
 	{form: "plan connect", owner: "PLAN-M12-15"},
 	{form: "plan disconnect", owner: "PLAN-M12-15"},
-	{form: "plan replace", owner: "PLAN-M12-15"},
 	{form: "plan gateway --harness", owner: "PLAN-M12-17"},
 	{form: "models set --egress --provider", owner: "PLAN-M12-15"},
 	// disclosures (§2.8)

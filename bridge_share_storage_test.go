@@ -24,6 +24,7 @@ const testBridgeShareStorageName = "attic"
 type testBridgeShareStorage struct {
 	testBridgeFileConfig
 	holder  *storageCurrentRemoteTestHolder
+	sidecar *Sidecar
 	offline bool
 }
 
@@ -34,12 +35,20 @@ func (self *testBridgeShareStorage) CatchUp(ctx context.Context) error {
 	return nil
 }
 
-func (self *testBridgeShareStorage) goes(offline bool) {
+// The device goes offline, or is back and answers, as the config's own look finds it by the same link.
+func (self *testBridgeShareStorage) goes(t *testing.T, offline bool) {
+	t.Helper()
 	self.offline = offline
 	self.holder.stateLock.Lock()
 	self.holder.away = offline
 	self.holder.stateLock.Unlock()
 	self.holder.restart()
+	if offline {
+		return
+	}
+	if err := self.sidecar.RetryStoreHolder(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Puts the world's storage on a device of its network, as its limits and its holder say it: what the world's own device
@@ -70,7 +79,7 @@ func (self *testBridgeShareWorld) ownStorage() *testBridgeShareStorage {
 	if ref, err := self.sidecar.CompleteStoreJoin(holder.genesis); err != nil || ref.Mode != StorageModeNetwork {
 		self.t.Fatalf("the storage at home: %+v, %v", ref, err)
 	}
-	storage := &testBridgeShareStorage{testBridgeFileConfig: testBridgeFileConfig{net: self.net}, holder: holder}
+	storage := &testBridgeShareStorage{testBridgeFileConfig: testBridgeFileConfig{net: self.net}, holder: holder, sidecar: self.sidecar}
 	self.filer.args.Config = storage
 	return storage
 }
@@ -194,7 +203,7 @@ func TestAShareEndsWhileTheStorageIsOffline(t *testing.T) {
 		}
 		code, _, _ := world.invited(testBridgeShareTargets(32))
 
-		storage.goes(true)
+		storage.goes(t, true)
 		refused := func(what string, err error) {
 			t.Helper()
 			if !errors.Is(err, ErrBridgeFileRefused) || BridgeShareRefusalReason(err) != BridgeShareRefusedStorageAway {
@@ -238,7 +247,7 @@ func TestAShareEndsWhileTheStorageIsOffline(t *testing.T) {
 			t.Errorf("given %t: a pass while the storage is offline: %t, %v", given, waiting, err)
 		}
 
-		storage.goes(false)
+		storage.goes(t, false)
 		if waiting, err := again.finishShareEnds(ctx); err != nil || waiting {
 			t.Fatalf("given %t: the pass once the storage is back: %t, %v", given, waiting, err)
 		}

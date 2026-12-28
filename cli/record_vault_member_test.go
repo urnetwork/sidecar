@@ -200,6 +200,17 @@ func (self *testMemberVaultWorld) during(what string, act func() error) {
 	})
 }
 
+// Closes running as its daemon does, time going on: what it still tries to send then has a limit on the network's clock.
+func (self *testMemberVaultWorld) close(running *sidecar.Sidecar) {
+	self.t.Helper()
+	stopTime := passTestTime(self.ctx, self.net)
+	err := running.CloseAndWait(self.ctx)
+	stopTime()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+}
+
 // Sets the member's recovery code on running, which holds the vault's key; its words once gkm keeps the copies for it.
 // A device that has no key of the network's config yet waits for it, and the copies follow the code by themselves.
 func (self *testMemberVaultWorld) setCode(running *sidecar.Sidecar) string {
@@ -736,9 +747,7 @@ func TestMemberReadOnlyDeviceMakesNoVault(t *testing.T) {
 	world, first := newTestMemberVaultWorld(t)
 	reader := world.join("reader", first, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
 	vaultId := world.awaitVault(first)
-	if err := first.CloseAndWait(world.ctx); err != nil {
-		t.Fatal(err)
-	}
+	world.close(first)
 	tip, err := world.engines.Api().Tip(world.ctx, world.networkId)
 	if err != nil {
 		t.Fatal(err)

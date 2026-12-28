@@ -83,7 +83,8 @@ func TestSetupNamesDoctorBesideAStepsOwnWords(t *testing.T) {
 }
 
 // An auto-spawned daemon ends when it is idle. An instance that was signed in is still found signed in: setup starts
-// its daemon to ask, and signs in nowhere again. A fresh instance starts none to ask.
+// its daemon to ask, and signs in nowhere again. Of a fresh instance setup asks nothing: its login does, whether the app
+// of this computer is there (cmd_login_app.go), and that starts the one daemon.
 func TestSetupFindsAnIdleInstanceSignedIn(t *testing.T) {
 	const label = "k7q2m9"
 	networkId, sidecarId := sidecar.NewId(), sidecar.NewId()
@@ -113,7 +114,7 @@ func TestSetupFindsAnIdleInstanceSignedIn(t *testing.T) {
 		}
 		code := cli.main(t.Context(), []string{"ur", "setup"})
 		skipped := strings.Contains(tty.written.String(), "already signed in to "+label+" on ")
-		if ran && (code != 0 || spawned != 1 || asked || !skipped) || !ran && (code == 0 || spawned != 0 || !asked || skipped) {
+		if ran && (code != 0 || spawned != 1 || asked || !skipped) || !ran && (code == 0 || spawned != 1 || !asked || skipped) {
 			t.Fatalf("an instance that ran before (%t): exit %d, %d daemons started, sign-in asked %t: %s%s", ran, code, spawned, asked, tty.written.String(), cli.stderr)
 		}
 	}

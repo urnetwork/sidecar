@@ -30,7 +30,10 @@ func TestDaemonReformHasItsReaderKeyChecked(t *testing.T) {
 	if _, err := running.ConfigFollower().WaitStanding(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// gkm may not have read the repo's creation yet, and is asked again after a wait
+	stopTime := passTestTime(ctx, net)
 	repoId, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{Sidecar: running, Gkm: gkm, Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+	stopTime()
 	if err != nil {
 		t.Fatal(err)
 	}
