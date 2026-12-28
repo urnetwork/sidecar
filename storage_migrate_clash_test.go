@@ -206,12 +206,13 @@ func (self *storageClashTestConfig) landMeanwhile() {
 	}
 }
 
-// Records what it signs, and makes it the destination's config, as the config writer's save would, over held alone.
+// Records what it signs, and makes it the destination's config, as the config writer's save would, over held alone. Nil for
+// held and policy leaves the policy as it stands (StorageConfigMergeSeam).
 func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination *EvsRepo, held []byte, policy []byte, names []*StorageConfigName) error {
 	self.landMeanwhile()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if config := self.configs[destination.repoId]; config != nil && !bytes.Equal(config.Policy, held) {
+	if config := self.configs[destination.repoId]; config != nil && (held != nil || policy != nil) && !bytes.Equal(config.Policy, held) {
 		return errors.Join(errStorageMigrateSourcePending, ErrAclSaveStale)
 	}
 	self.signed = append(self.signed, &StorageConfigState{Policy: bytes.Clone(policy), Names: slices.Clone(names)})
