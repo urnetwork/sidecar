@@ -2864,7 +2864,7 @@ config     the source's device names, tags and rules offered to a config writer 
            signed into the destination's config
 ```
 
-The store export (`ur storage export`) is the other export: a store's sealed objects as they are with a manifest, restored only through the wizard as a migration source (11.13.1), where `ur evs export` above writes one repo's plain git for use outside URnetwork.
+The store export (`ur storage export`) is the other export: a store's sealed objects as they are with a manifest, restored only through the wizard as a migration source (11.13.1), where `ur evs export` above writes one repo's plain git for use outside URnetwork. It is always of the storage in use. A device that gave the storage to another, or only gets it, exports through the holder, though a store of its own is still open there, and where the holder doesn't answer the export ends with that and writes no manifest.
 
 ### 11.13 Backend, IOPS, GC, quotas, durability
 
@@ -3568,8 +3568,15 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           and names each such DROP in drops {statement 1, body 2} on every call of the push. What the mirror still
           holds under a DROP goes back whole, since a mirror gives up its copies only once evs reported the DROP
           done, so of any other the device can't know that no cancel came, and the DROP takes it at the new store in
-          its turn; only what a DROP done at that store itself took is held back; and evs verifies the DROP's
-          signature and its admin, that its base is at or past the version, and that
+          its turn; only what a DROP done at that store itself took is held back. A device that was off may never
+          have heard of such a DROP. So a device that brings what it holds into a store with a history looks first
+          at that history past its own: with a DROP there the whole repo waits until its mirror read it, as it does
+          while the store doesn't answer what it deleted. A ref that went on with other changes there sends nothing,
+          for no sync brings that DROP here, and its person is told. evs itself refuses a slot that only versions a
+          DROP there took name, 409 DROPPED, for as long as it has the repo, by the lists of its drop jobs. A
+          segment's upload names no version, and a later version may bring the same bytes, so that refusal is the
+          device's alone. The end of a ref that evs has nothing of is answered 404 NOT_FOUND; and evs verifies the
+          DROP's signature and its admin, that its base is at or past the version, and that
           it lists each change it lets pass, refusing zeros or a missing kind-1 segment no DROP covers; what stands
           for the version from then on says only its hash and that it is gone, and its record names what it came back
           without (EvsReseedAbsent, below);
@@ -4684,7 +4691,7 @@ left      a device that couldn't bring all it holds hasn't brought its part. It 
           those to its person, and tries again, first after a minute and then every 6 h at the latest. No device signs a
           repository as all there is while another holds more of it that a try may bring. What no try brings, since the
           device's own copy lacks it or the storage went on with other changes in its place, is told, and nobody waits
-          for it
+          for it. What was deleted for good in the storage doesn't come back that way (re-seed, above)
 lost      the lost device is removed from the network, so that it can't serve its old store. Where that needs a key the
           page keeps "Remove <device>" until it is done. Nothing here deletes any of the network's content
 back      the lost device that comes back finds itself signed out. Its page of the storage says so, and that what was

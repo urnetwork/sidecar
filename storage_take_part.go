@@ -10,7 +10,9 @@
 //	         storage says that and how to go over (StorageApartFurther)
 //	groups   a repo whose keys changed after the copy was taken has its group formed again from a device that holds them all
 //	bring    each repo this device administers is sent as its mirror holds it, the config repo first: the store takes what it
-//	         lacks, and answers what it has. What a person erased goes ahead of all else, so nothing erased comes back
+//	         lacks, and answers what it has. What a person erased goes ahead of all else, so nothing erased comes back. A repo
+//	         where the store deleted old versions for good that this device hasn't heard of waits for its mirror's sync
+//	         (evs_reseed_dropped.go)
 //	left     what a try couldn't bring is kept by repo and told by name (StorageApartSomeLeft). It is tried again, ever more
 //	         seldom, for as long as the store takes it. Until then this device hasn't brought its part, and the new holder hears
 //	         of which repos it holds more, so that nobody signs their shorter history as all there is (signStorageLoss). What no
