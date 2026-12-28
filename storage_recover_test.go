@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 
@@ -393,6 +394,18 @@ func TestStorageRecoverFinishesAloneAtTheExportsTip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// whether no night judges what a device sends
+			going := func() bool {
+				t.Helper()
+				until, err := destination.RawUntil(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return until.UnixMilli() == math.MaxInt64
+			}
+			if !going() {
+				t.Fatal("the store isn't raw while its gate is on")
+			}
 			if raised {
 				later := &bridge.AuthPin{Version: loss.tip.GetVersion() + 1, Chain: bytes.Repeat([]byte{7}, len(loss.tip.GetChain()))}
 				if err := host.sequencer.RequireRestore(ctx, networkId, later); err != nil {
@@ -406,7 +419,7 @@ func TestStorageRecoverFinishesAloneAtTheExportsTip(t *testing.T) {
 			world := loss.store.world
 			owner := sidecar.NewConfigSequencerClient(sidecar.NewConfigLogRoutes(host.sequencer, networkId, nil), sidecar.ConfigLogCaller{SidecarId: world.OwnerSidecarId()})
 			if raised {
-				if !errors.Is(err, sidecar.ErrStorageRecoveryLogPending) || !host.gates.Reseed() {
+				if !errors.Is(err, sidecar.ErrStorageRecoveryLogPending) || !host.gates.Reseed() || !going() {
 					t.Fatalf("a finish below a position a device holds: %v", err)
 				}
 				if _, err := owner.PostConfigDelta(ctx, world.MemberAdmit()); !errors.Is(err, sidecar.ErrConfigRestoreRequired) {
@@ -417,8 +430,8 @@ func TestStorageRecoverFinishesAloneAtTheExportsTip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if slices.Contains(host.gates.InboundMigrations(), recoveryId) {
-				t.Fatal("the finished recovery left the gate on")
+			if slices.Contains(host.gates.InboundMigrations(), recoveryId) || going() {
+				t.Fatal("the finished recovery left the gate on, or the store raw")
 			}
 			// the device that types the words knows the log only to the export's tip
 			world.SetTip(loss.store.tip)

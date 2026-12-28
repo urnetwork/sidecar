@@ -16,7 +16,9 @@
 //	slot      each slot the mirror holds, under the statement of the last re-seeded version that names it, which is
 //	          what evs takes a slot by; evs strips what its ERASEs cover (QD-096)
 //	statement with SignReseed, for each ref re-seeded as far as the mirror holds it, a Signed EvsReseed over that
-//	          head, which a reader whose pin lies above it accepts the shorter history under (§11.6)
+//	          head, which a reader whose pin lies above it accepts the shorter history under (§11.6). None for a ref whose
+//	          further versions the mirror holds and evs didn't take this time (ErrEvsReseedShorter): they would be lost to
+//	          every reader by it, though the next walk may bring them
 //	end       for each ref with no such statement, an end that signs nothing: evs answers either with the versions
 //	          that came back without their content and that nothing in the ref's history explains, which are lost
 //	          (evs_reseed_lost.go)
@@ -31,7 +33,10 @@
 //
 // A ref stops at the first version the mirror cannot send or evs does not take, and says why: a version past it cannot
 // chain. So does a PATH_EPOCH push whose map evs does not hold, whose parts this walk does not send. One ref's stop
-// never ends the walk: the other refs and the slots go on, and the result names each.
+// never ends the walk: the other refs and the slots go on, and the result names each. Where the caller says what the
+// store holds of the ref (EvsReseedArgs.Stored), as one does that brings a store what it lacks, a version the store has
+// stops nothing: one that the mirror can't send, or evs doesn't take again, is passed over, and those after the store's
+// head go.
 //
 // Nothing here reads evs: a head below this device's pin is what a re-seed mends, and the verifier refuses it until
 // the EvsReseed is filed. The walk starts each ref at version 1 and lets 5a answer what evs already holds.
@@ -123,6 +128,10 @@ var (
 	ErrEvsReseedMirrorPartial = errors.New("evs: the mirror does not hold the version whole")
 	// evs answered a version another than the one the mirror holds the statement at.
 	ErrEvsReseedVersion = errors.New("evs: a re-seeded push committed at another version")
+	// The store holds the ref with other pushes than the mirror, from some version on.
+	ErrEvsReseedForked = errors.New("evs: the store went on with another history of the ref")
+	// No EvsReseed was signed over a ref: the mirror holds more of it, which evs didn't take this time.
+	ErrEvsReseedShorter = errors.New("evs: the ref ends in the store before what this device can bring")
 	// A repo this device's verified state shows no re-seed can return: one it does not hold, or one shredded by a
 	// RepoDelete with now.
 	ErrEvsReseedNotRestorable = errors.New("evs: the repo is not one a re-seed returns")
@@ -177,6 +186,17 @@ type EvsReseedArgs struct {
 	MigrationId Id
 	// The mirror the walk reads, nil for this client's own: a migration reads the mirror its source's client synced.
 	Mirror *EvsMirrorStore
+	// By ref, the head the store has of it as the walk begins, nil where that isn't known (see the file header).
+	Stored map[Id]*EvsReseedStored
+	// By ref, how far an earlier walk of this mirror into the same store went: what of that Stored says it has is not sent
+	// again.
+	Sent map[Id]uint64
+}
+
+// A ref's head in the store that a re-seed goes to.
+type EvsReseedStored struct {
+	Version uint64
+	Chain   [32]byte
 }
 
 // One ref of a re-seed.
@@ -197,6 +217,26 @@ type EvsReseedRef struct {
 	// The Signed EvsReseed filed over Version, and why none was when SignReseed asked for one.
 	Filed     bool
 	FileError error
+	// the mirror's, at MirrorVersion
+	mirrorChain [32]byte
+}
+
+// What evs answers a push of a history that the ref doesn't have, or not at that place.
+var evsReseedForkCodes = []protocol.EvsRefusalCode{
+	protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, protocol.EvsRefusalCode_EVS_REFUSAL_NON_FAST_FORWARD,
+	protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH,
+}
+
+// Whether no later walk of this mirror takes the ref further than this one that stopped: the mirror lacks the version, or
+// the store went on with another history. Anything else may pass, and the versions are on this device still.
+func (self *EvsReseedRef) Ended() bool {
+	for _, end := range []error{ErrEvsReseedMirrorPartial, ErrEvsMirrorRecordInvalid, ErrEvsReseedVersion, ErrEvsReseedForked} {
+		if errors.Is(self.Stopped, end) {
+			return true
+		}
+	}
+	refusal, refused := EvsErrorOf(self.Stopped)
+	return refused && slices.Contains(evsReseedForkCodes, refusal.Code)
 }
 
 // One slot evs did not take.
@@ -389,6 +429,9 @@ type evsReseedRun struct {
 	migrationId  Id
 	mapStage     Id
 	priorVersion uint64
+	// EvsReseedArgs's
+	stored map[Id]*EvsReseedStored
+	sent   map[Id]uint64
 	// the DROPs of the ref the walk is at, the ids of the repo's DROPs that the store the walk goes to reports done, and
 	// the segment and slot ids that the mirror holds past what those left of them, nil where there is none
 	// (evs_reseed_dropped.go)
@@ -419,12 +462,15 @@ func (self *EvsRepo) Reseed(ctx context.Context, args *EvsReseedArgs) (*EvsResee
 		return nil, err
 	}
 	evsReseedSortRefs(self.repoId, refs)
-	run := &evsReseedRun{repo: self, store: store, result: &EvsReseedResult{}, slotStatements: map[string][]byte{}, format2: self.client.format2Reader() != nil, migrationId: args.MigrationId}
+	run := &evsReseedRun{
+		repo: self, store: store, result: &EvsReseedResult{}, slotStatements: map[string][]byte{}, format2: self.client.format2Reader() != nil,
+		migrationId: args.MigrationId, stored: args.Stored, sent: args.Sent,
+	}
 	if err := run.readWithheld(ctx, refs); err != nil {
 		return run.result, err
 	}
 	for _, ref := range refs {
-		refResult := &EvsReseedRef{RefId: ref.RefId, MirrorVersion: ref.Version, Chain: EvsChainStart(self.repoId, ref.RefId)}
+		refResult := &EvsReseedRef{RefId: ref.RefId, MirrorVersion: ref.Version, Chain: EvsChainStart(self.repoId, ref.RefId), mirrorChain: ref.Chain}
 		run.result.Refs = append(run.result.Refs, refResult)
 		refResult.Stopped = run.reseedRef(ctx, refResult)
 		if err := ctx.Err(); err != nil {
@@ -437,6 +483,10 @@ func (self *EvsRepo) Reseed(ctx context.Context, args *EvsReseedArgs) (*EvsResee
 	if args.SignReseed {
 		for _, refResult := range run.result.Refs {
 			if refResult.Version == 0 {
+				continue
+			}
+			if refResult.Stopped != nil && !refResult.Ended() {
+				refResult.FileError = fmt.Errorf("%w: %w", ErrEvsReseedShorter, refResult.Stopped)
 				continue
 			}
 			refResult.FileError = run.fileReseed(ctx, refResult, args.IncidentId)
@@ -535,22 +585,64 @@ func (self *evsReseedRun) reseedRef(ctx context.Context, ref *EvsReseedRef) erro
 	if self.format2 {
 		lastChanges = self.lastChanges(ref)
 	}
+	stored, chained := self.stored[ref.RefId], true
 	for version := uint64(1); version <= ref.MirrorVersion; version += 1 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		held, err := self.heldVersion(ref, version)
-		if err != nil {
-			return err
+		if err := self.reseedHeld(ctx, ref, version, lastChanges); err != nil {
+			if ctx.Err() != nil || stored == nil || stored.Version < version || !evsReseedPasses(err) {
+				return err
+			}
+			statement, statementErr := self.heldStatement(ref, version)
+			if statementErr == nil {
+				var pushId Id
+				if pushId, statementErr = IdFromBytes(statement.Push.GetPushId()); statementErr == nil {
+					ref.Chain = EvsChainNext(ref.Chain, pushId, statement.Sha256)
+				}
+			}
+			chained = chained && statementErr == nil
+			ref.Version = version
 		}
+		if stored != nil && stored.Version == version {
+			if chained && ref.Chain != stored.Chain {
+				return ErrEvsReseedForked
+			}
+			ref.Chain, chained = stored.Chain, true
+		}
+	}
+	if !chained {
+		ref.Chain = ref.mirrorChain
+	}
+	return nil
+}
+
+// Whether a version that the store has may be passed over for err: the mirror can't send it, or evs doesn't take it again.
+func evsReseedPasses(err error) bool {
+	if refusal, refused := EvsErrorOf(err); refused {
+		return !refusal.RefusesNothing() && !refusal.OutcomeUnknown && !slices.Contains(evsReseedForkCodes, refusal.Code)
+	}
+	return errors.Is(err, ErrEvsReseedMirrorPartial) || errors.Is(err, ErrEvsMirrorRecordInvalid) || errors.Is(err, ErrSidecarStoreFailed) ||
+		errors.Is(err, errEvsRawBodyUnread)
+}
+
+// Sends the ref's version as the mirror holds it, or only reads it where an earlier walk sent it.
+func (self *evsReseedRun) reseedHeld(ctx context.Context, ref *EvsReseedRef, version uint64, lastChanges map[string]uint64) error {
+	held, err := self.heldVersion(ref, version)
+	if err != nil {
+		return err
+	}
+	if stored := self.stored[ref.RefId]; stored != nil && version <= min(stored.Version, self.sent[ref.RefId]) {
+		ref.Version, ref.Chain = version, EvsChainNext(ref.Chain, held.pushId, held.statement.Sha256)
+	} else {
 		content := newEvsReseedContent(version, held.checked)
 		if err := self.reseedVersion(ctx, ref, version, held, evsChangesWalk(held.checked.Changes), func(segmentId []byte) (bool, error) {
 			return content.collected(segmentId, func(path string) (uint64, error) { return lastChanges[path], nil })
 		}); err != nil {
 			return err
 		}
-		self.noteSlots(held.statementBytes, held.checked)
 	}
+	self.noteSlots(held.statementBytes, held.checked)
 	return nil
 }
 
