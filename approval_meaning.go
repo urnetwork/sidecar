@@ -111,6 +111,16 @@ const (
 	// A file in a folder that the person gave their agents: what was in it is gone, or the file is.
 	ApprovalNoteDoesGivenFolderReplace = "does_given_folder_replace"
 	ApprovalNoteDoesGivenFolderDelete  = "does_given_folder_delete"
+
+	// An assistant outside URnetwork: what it reads, that it may change things, and the code to compare. Whoever has the
+	// address can ask at the same time, under the same name and site: the code alone tells them apart.
+	ApprovalNoteDoesAssistantRead   = "does_assistant_read"
+	ApprovalNoteDoesAssistantChange = "does_assistant_change"
+	ApprovalNoteDoesAssistantCode   = "does_assistant_code"
+	// The request for a cloud computer's address for them (acl_assistant_publish.go), which that computer files itself:
+	// the approver's own device says these, by the address alone, and so also where it doesn't know who runs the computer.
+	ApprovalNoteDoesAssistantsOpen = "does_assistants_open"
+	ApprovalNoteDoesAssistantsWho  = "does_assistants_provider"
 )
 
 // The English sentences by id.
