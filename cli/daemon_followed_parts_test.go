@@ -143,7 +143,11 @@ func TestDaemonFollowsAJoinedStoreAndADeviceThatLeaves(t *testing.T) {
 			}
 		},
 	}
-	if err := hosting.stopHosting(networkId); err != nil {
+	// what its record still tries to send as it closes has a limit on the network's clock
+	stopTime := passTestTime(world.ctx, world.net)
+	err = hosting.stopHosting(networkId)
+	stopTime()
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(world.heldBridges()) != 0 {

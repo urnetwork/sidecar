@@ -262,7 +262,7 @@ func TestUrUninstallDaemonPurgeEndsTheDaemonFirst(t *testing.T) {
 		_, stateErr := os.Stat(state)
 		_, unitErr := os.Stat(unitPath)
 		if hangs {
-			if code == urExitOk || stateErr != nil || !strings.Contains(stderr.String(), "the daemon of instance work did not end, and "+state+" is kept") {
+			if code == urExitOk || stateErr != nil || !strings.Contains(stderr.String(), "a daemon of instance work still runs, so its state stays in "+state+": end its process") {
 				t.Errorf("beside a daemon that does not end: exit %d %q, the state %v", code, stderr.String(), stateErr)
 			}
 			release()

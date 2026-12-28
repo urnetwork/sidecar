@@ -30,6 +30,8 @@ func TestDaemonOwnerStartsAPolicyFromTheOneShown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// a save goes again after a wait where a service has not read yet what its token is judged by
+	defer passTestTime(ctx, net)()
 	quota := net.Fakes().Quota
 	quota.SetEnforced(true)
 	quota.SetLimits(connect.Id(running.Identity().NetworkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{"acl_rules": 50, "acl_requests": 1}})
