@@ -309,7 +309,7 @@ func testVaultMakerBackAfterAnotherDevice(t *testing.T, plan sidecartest.FaultPl
 	begun := world.stopMaker(first, plan)
 	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
-	if err := first.CloseAndWait(world.ctx); err != nil {
+	if err := world.net.CloseSidecar(world.ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	world.net.Faults().Clear()
@@ -349,7 +349,7 @@ func testVaultFinishedAsAnotherDevicePutsItAway(t *testing.T, stops bool) {
 	world, maker := newTestMemberVaultNetwork(t)
 	first, second := world.admitStandingBy("second", maker)
 	begun := world.stopMaker(first, testVaultStopKeyed)
-	if err := first.CloseAndWait(world.ctx); err != nil {
+	if err := world.net.CloseSidecar(world.ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	world.net.Faults().Clear()
@@ -398,7 +398,7 @@ func TestVaultFinishedBetweenTheTwoLooksIsRestored(t *testing.T) {
 	begun := world.stopMaker(first, testVaultStopKeyed)
 	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
-	if err := first.CloseAndWait(world.ctx); err != nil {
+	if err := world.net.CloseSidecar(world.ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	world.net.Faults().Clear()

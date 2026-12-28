@@ -56,7 +56,7 @@ func TestUrProgramTemplateConsole(t *testing.T) {
 		}
 	})
 	cli, _, _ := newTestUrCli(started.socketPath)
-	view := &urHarnessView{cli: cli, network: "net", person: true}
+	view := &urHarnessView{cli: cli, agent: &sidecar.HarnessAgentReply{Agent: "agent"}, network: "net", person: true}
 	size := urHarnessConsoleSize{columns: 90, rows: 15}
 	ctx := t.Context()
 	screen := &urHarnessLiveScreen{view: view}

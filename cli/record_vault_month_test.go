@@ -103,6 +103,9 @@ func TestAPhoneBackAfterAMonthOpensWhatTheLaptopWroteMeanwhile(t *testing.T) {
 	world.awaitChat(phone, before.RunId, "the delivery comes on Tuesday")
 	generation := world.awaitGeneration(laptop, vaultId, 0)
 
+	// the member's computer, whose daemon folds the network's log once a day: no app does that by itself (§7.9's fold row)
+	world.follow(world.admit("computer", laptop, 0))
+
 	readTo := phone.ConfigFollower().VerifiedState().Pin().GetVersion()
 	world.putAway("phone")
 	for day := 0; day < testVaultMonthDays; day += 5 {
@@ -114,6 +117,9 @@ func TestAPhoneBackAfterAMonthOpensWhatTheLaptopWroteMeanwhile(t *testing.T) {
 	if point := laptop.ConfigFollower().VerifiedState().RetentionPoint(); point <= readTo {
 		t.Fatalf("the log is kept from entry %d on, and the phone read to %d: this tests nothing", point, readTo)
 	}
+	// off from here on, so that the laptop alone has what the phone needs
+	world.instances["computer"].Close()
+	delete(world.instances, "computer")
 	meanwhile := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	refs := world.vaultRefCount(laptop, vaultId)
 	world.say(laptop, meanwhile, "0000000b", "", "it came on Thursday")

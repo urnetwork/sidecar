@@ -145,7 +145,7 @@ func (self *recordVaultMember) settleUnfinished(ctx context.Context, vaultId Id)
 		return err
 	}
 	self.replacingAsked = false
-	return self.judgeReplaced(ctx, vaultId, self.evs.Repo(vaultId).Delete(ctx, false))
+	return self.judgeReplaced(ctx, vaultId, self.evs.Repo(vaultId).deleteAnswered(ctx, false))
 }
 
 // Whether evs, asked to delete a repo, says that it was never active.

@@ -670,6 +670,16 @@ func TestDaemonSearchAllReadsSyncedIndexesAcrossHostedNetworks(t *testing.T) {
 	if len(networkIdRepos) != 2 {
 		t.Fatalf("expected two distinct hosted networks, got %d", len(networkIdRepos))
 	}
+	// the kind of a repo of a network, as the reader's verified log names it
+	kindOf := func(network string, repoId string) protocol.RepoKind {
+		t.Helper()
+		id, err := sidecar.ParseId(repoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(devices, func(pair daemonSearchReaderDevices) bool { return pair.networkId.String() == network })
+		return devices[index].reader.ConfigFollower().VerifiedState().Repo(id).GetKind()
+	}
 
 	// Both indexes are already present when either individual network is searched.
 	docKeys := map[string]bool{}
@@ -721,9 +731,15 @@ func TestDaemonSearchAllReadsSyncedIndexesAcrossHostedNetworks(t *testing.T) {
 			if row.State != "searched" {
 				continue
 			}
+			kind := kindOf(row.Network, row.RepoId)
+			if kind == protocol.RepoKind_REPO_KIND_VAULT {
+				// the reader's own record, which their device makes as it stands and searches once a first push is indexed
+				continue
+			}
 			if coveredNetworkIds[row.Network] || row.RepoId != fixture.repoId.String() ||
 				row.RefId != fixture.refId.String() || row.IndexedThrough != fixture.commit.Version {
-				t.Fatalf("unexpected host-wide coverage on page %d: %+v", pageNumber, row)
+				t.Fatalf("unexpected host-wide coverage on page %d, of a repo of kind %s beside %s at %d: %+v",
+					pageNumber, kind, fixture.repoId, fixture.commit.Version, row)
 			}
 			coveredNetworkIds[row.Network] = true
 		}
