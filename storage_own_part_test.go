@@ -201,10 +201,10 @@ func TestAMoveTakesNoFolderWhoseDeviceIsGone(t *testing.T) {
 func TestAMoveTakesTheTeamsMailOfWhoeverLeft(t *testing.T) {
 	stays := newStorageStaysTestNet(t)
 	net := stays.net
-	colleagueId := testConfigId("a colleague")
-	net.admitMember(net.owner, colleagueId, bridge.MemberRole_MEMBER_ROLE_ADMIN)
-	colleague := net.device("the colleague's device", colleagueId)
-	net.admitDevice(net.owner, colleague, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
+	colleagueId, colleague := net.consentedMember("a colleague")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{colleagueId.Bytes()},
+	})
 	mailcfgId, now := NewId(), time.UnixMilli(net.timeMs)
 	net.mustPost(colleague, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 		Header: net.header(), RepoId: mailcfgId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILCFG,
