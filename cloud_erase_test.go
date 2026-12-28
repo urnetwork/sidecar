@@ -41,6 +41,12 @@ func (self *testCloudErasingAdapter) EraseRest(ctx context.Context, stack *Cloud
 	return self.left, nil
 }
 
+// Makes record that of the indexer enclave enclaveId, with the B and the nonce that its making wrote beside the id.
+func testCloudIndexerEnclave(record *CloudStackRecord, enclaveId Id) {
+	record.Kind, record.EnclaveId = CloudKindIndexerEnclave, &enclaveId
+	record.Bootstrap, record.Nonce = []byte("a synthetic bootstrap B"), []byte("a synthetic 32-byte nonce for it")
+}
+
 // A world with this device's own indexer enclave, its record, and the network naming it as its mail computer.
 func newTestCloudEraseWorld(t *testing.T) (*testCloudClaimWorld, *testCloudErasingAdapter, Id, Id) {
 	t.Helper()
@@ -48,9 +54,7 @@ func newTestCloudEraseWorld(t *testing.T) (*testCloudClaimWorld, *testCloudErasi
 	adapter := &testCloudErasingAdapter{testCloudClaimAdapter: world.cloud}
 	world.rebuild(t, adapter)
 	stackId, enclaveId := testConfigId("the phone's stack"), testConfigId("the phone's enclave")
-	world.write(t, stackId, world.store.phone, func(record *CloudStackRecord) {
-		record.Kind, record.EnclaveId = CloudKindIndexerEnclave, &enclaveId
-	})
+	world.write(t, stackId, world.store.phone, func(record *CloudStackRecord) { testCloudIndexerEnclave(record, enclaveId) })
 	world.network.indexers = map[Id]bool{enclaveId: true}
 	return world, adapter, stackId, enclaveId
 }
@@ -97,9 +101,7 @@ func TestCloudClaimedDeleteEndsTheIndexersDesignation(t *testing.T) {
 		world, _, _, _ := newTestCloudEraseWorld(t)
 		enclaveId := testConfigId("the laptop's enclave")
 		world.network.indexers = map[Id]bool{enclaveId: true}
-		world.write(t, world.stackId, world.store.laptop, func(record *CloudStackRecord) {
-			record.Kind, record.EnclaveId = CloudKindIndexerEnclave, &enclaveId
-		})
+		world.write(t, world.stackId, world.store.laptop, func(record *CloudStackRecord) { testCloudIndexerEnclave(record, enclaveId) })
 		var err error
 		if way == "deleted" {
 			facts := world.shown(t)
