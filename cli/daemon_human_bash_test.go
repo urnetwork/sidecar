@@ -78,7 +78,7 @@ func TestDaemonReadsAnUrBashsAgentFromItsOwnRelays(t *testing.T) {
 	// the daemon starts here, not by a spawn: the first call waits until it answers
 	cli.spawnDaemon = func(args []string) error { return nil }
 	enroll := &urEnrollParams{AuthKey: api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: net.DefaultNetworkId()})}
-	if err := cli.callDaemon(ctx, urMethodEnroll, enroll, false, &urEnrollReply{}); err != nil {
+	if err := cli.callDaemon(ctx, urMethodEnroll, enroll, true, &urEnrollReply{}); err != nil {
 		t.Fatal(err)
 	}
 	bash := func() (*sidecar.DaemonHumanBashReply, error) {
