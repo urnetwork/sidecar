@@ -34,9 +34,10 @@
 // Deferred, failing closed or unchecked as each says: a table's rows across a path-epoch cut-over are checked by
 // names_through alone; QD-011's orphan markers under idx/<repo>/<ref>/_o/, which carry format 2's ids, are left to
 // FI-16 and FI-27; a batch written and deleted within one step, which no check saw, is not judged, and a statement
-// whose only record went so reads as one no batch held, so its slot is excused; a format-2 repo's segment deletes
-// (the versionless purge, a drop job) are FI-16's and FI-27's (TEST-M10-01), so the horizon clause skips a repo of
-// format 2; a staged wrap's 24 h is gkm's reconciler's and is not checked here.
+// whose only record went so reads as one no batch held, so its slot is excused; in a format-2 repo the deletes of a
+// segment some committed version names (the versionless purge, a drop job) are FI-16's and FI-27's (TEST-M10-01), so
+// the horizon clause judges there only the segments no version names, which those two leave to it; a staged wrap's
+// 24 h is gkm's reconciler's and is not checked here.
 
 package fault
 
@@ -1092,7 +1093,9 @@ func fi6CheckReclaims(ctx context.Context, oracle *Oracle, settings *Fi6Settings
 			}
 			if entry.ClusterId == segmentClusterId && strings.HasPrefix(entry.Key, "seg/") {
 				repo := repoById[repoId]
-				if repo != nil && repo.object != nil && repo.object.GetFormat() == sidecar.EvsRepoFormat2 {
+				if repo != nil && repo.object != nil && sidecar.EvsRepoFormat2 <= repo.object.GetFormat() &&
+					(committed || evsFormat2Of(ctx, oracle).named(repoId, entry.ClusterId+" "+entry.Key)) {
+					// a purge's or a drop's, by no horizon of an orphan's
 					continue
 				}
 				lastModified, known := previous.segmentTimes[objectKey]
