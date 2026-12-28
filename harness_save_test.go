@@ -218,15 +218,21 @@ func TestHarnessSaveAnsweredTooLateIsRefused(t *testing.T) {
 	}
 }
 
-// Nothing is written, and no window opens, for a device that may not save.
+// Nothing is written, and no window opens, for a device that may not save. One that only waits for its person's consent
+// hears that, and not that it may never save (DESIGN 8.5).
 func TestHarnessSaveRefusedToADeviceThatMayNotApprove(t *testing.T) {
 	key := newTestPresenceKey(t, "harness saves", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
-	for name, capabilities := range map[string]uint32{
-		"read-only":            uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY),
-		"not approval-capable": 0,
+	for name, device := range map[string]struct {
+		capabilities uint32
+		refusal      error
+		other        error
+	}{
+		"read-only": {capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY),
+			refusal: ErrHarnessConfigRefused, other: ErrDeviceUnconsented},
+		"not consented yet": {refusal: ErrDeviceUnconsented, other: ErrHarnessConfigRefused},
 	} {
 		t.Log(name)
-		world, core, _ := newTestHarnessInstructionsUnconsented(t, capabilities)
+		world, core, _ := newTestHarnessInstructionsUnconsented(t, device.capabilities)
 		head, _ := world.vault.head()
 		saver := &testHarnessSaver{t: t, key: key}
 		saver.on(core)
@@ -240,7 +246,7 @@ func TestHarnessSaveRefusedToADeviceThatMayNotApprove(t *testing.T) {
 				return err
 			}(),
 		} {
-			if !errors.Is(err, ErrHarnessConfigRefused) {
+			if !errors.Is(err, device.refusal) || errors.Is(err, device.other) {
 				t.Errorf("%s: %v", save, err)
 			}
 		}
