@@ -131,8 +131,10 @@ func TestHarnessMentorPlanLimitOffersStandIns(t *testing.T) {
 		{Model: "glm-5.2", ProviderModelId: "glm-5.2"}, {Model: "mentor", ProviderModelId: "mentor"}}}}}
 	listed := func(entry *InferCatalogEntry) *InferCatalogEntry {
 		under := *entry
+		// the join names the strength in the entry and in its selection, and a catalog drops a selection that differs
+		under.HarnessStrength = HarnessStrengthStrong
 		under.policyModel = &inferCatalogPolicyModel{policy: policy, provider: entry.Provider, model: entry.Model, kind: entry.Kind, label: entry.Label,
-			defaultEffort: entry.DefaultEffort, providerEffort: entry.DefaultEffort, providerModelId: entry.Remote.ProviderModelId}
+			harnessStrength: under.HarnessStrength, defaultEffort: entry.DefaultEffort, providerEffort: entry.DefaultEffort, providerModelId: entry.Remote.ProviderModelId}
 		return &under
 	}
 	for _, test := range []struct {

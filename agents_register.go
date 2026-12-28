@@ -66,6 +66,10 @@ type AgentRegisterArgs struct {
 	// A schedule of Program's started the session. Its agent then has a card, a repo and budgets of its own: a name that
 	// stands for another program's agent is taken, though this sidecar gave it.
 	Scheduled bool
+	// Takes a name for the agent before its card is read, false for one it can't have though this sidecar gave it: an agent
+	// that stands for a subagent on another device shares no card or status with one at work (harness_subagent_remote.go).
+	// Nil takes any.
+	TakeName func(name AgentName) bool
 	// Files the RepoCreates of the member's agents repo and the agent's own (EvsCreateRepoArgs.FileStatement): what a
 	// person's confirmed command brings. Nil leaves them to the evs client, a daemon's filing these two alone unasked.
 	FileStatement EvsFileStatementFunction
@@ -183,7 +187,7 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 	if err != nil {
 		return nil, err
 	}
-	registration, err := self.claimNameSettled(ctx, place, base, args.Scheduled, func(name AgentName, agentId Id) *AgentCard {
+	registration, err := self.claimNameSettled(ctx, place, base, args.Scheduled, args.TakeName, func(name AgentName, agentId Id) *AgentCard {
 		return &AgentCard{
 			Name: name, AgentId: agentId, SidecarId: place.sidecarId, Host: args.Host, Harness: args.Harness,
 			Model: args.Model, Started: self.clock.Now(), Parent: parent, Program: args.Program,
@@ -229,9 +233,9 @@ func (self *AgentsClient) parentRepo(ctx context.Context, place *agentsPlace, pa
 // (connectionRepoUnsettled), AgentsRepoWaitCount times AgentsRepoWait: a program due as the member's first agent starts
 // would else end before its first model call.
 func (self *AgentsClient) claimNameSettled(ctx context.Context, place *agentsPlace, base AgentName, scheduled bool,
-	newCard func(name AgentName, agentId Id) *AgentCard) (*AgentRegistration, error) {
+	takeName func(name AgentName) bool, newCard func(name AgentName, agentId Id) *AgentCard) (*AgentRegistration, error) {
 	for waitCount := 0; ; waitCount += 1 {
-		registration, err := self.claimName(ctx, place, base, scheduled, newCard)
+		registration, err := self.claimName(ctx, place, base, scheduled, takeName, newCard)
 		if err == nil || !connectionRepoUnsettled(err) || self.settings.AgentsRepoWaitCount <= waitCount {
 			return registration, err
 		}
@@ -244,16 +248,16 @@ func (self *AgentsClient) claimNameSettled(ctx context.Context, place *agentsPla
 }
 
 // Step 2: the first of base, base-2, ... up to NameSuffixMax that is free or this agent's own, its card written by
-// newCard for a name and the agent_id this sidecar keeps for it. The person's me is skipped. scheduled is
-// AgentRegisterArgs.Scheduled.
+// newCard for a name and the agent_id this sidecar keeps for it. The person's me is skipped. scheduled and takeName are
+// AgentRegisterArgs.Scheduled and TakeName.
 func (self *AgentsClient) claimName(ctx context.Context, place *agentsPlace, base AgentName, scheduled bool,
-	newCard func(name AgentName, agentId Id) *AgentCard) (*AgentRegistration, error) {
+	takeName func(name AgentName) bool, newCard func(name AgentName, agentId Id) *AgentCard) (*AgentRegistration, error) {
 	for suffix := 1; suffix <= max(self.settings.NameSuffixMax, 1); suffix += 1 {
 		name := base
 		if 1 < suffix {
 			name = AgentNameWithSuffix(base, suffix, self.settings)
 		}
-		if name == AgentNameMe {
+		if name == AgentNameMe || takeName != nil && !takeName(name) {
 			continue
 		}
 		registration, taken, err := self.claimOne(ctx, place, name, scheduled, newCard)

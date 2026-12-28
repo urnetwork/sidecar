@@ -83,6 +83,8 @@ type HarnessAgentRegistration struct {
 	statusCardId Id
 	// The spec's, for the agent's own repos.
 	fileStatement EvsFileStatementFunction
+	// AgentRegisterArgs.TakeName, nil for an agent that takes any name.
+	takeName func(name AgentName) bool
 }
 
 // One node the loop journals (§24.4, §24.5): an entry of the run's session tree, which CTXH's journal records as a
@@ -627,8 +629,10 @@ type Harness struct {
 	// Independent receiving connections share the durable confirmation registry.
 	continuationLock sync.Mutex
 	agents           map[Id]*harnessAgent
-	closed           bool
-	closeDone        chan struct{}
+	// The names of the agents that stand for subagents on other devices, each its subagent's until that is over.
+	carriedNames map[AgentName]harnessCarried
+	closed       bool
+	closeDone    chan struct{}
 	// the sessions that other devices took, followed until followCtx ends with the Harness (harness_session_moved.go), and
 	// the open questions whether a program keeps its approved plan (program_kept_work.go)
 	followCtx    context.Context

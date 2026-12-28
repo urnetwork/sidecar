@@ -120,6 +120,38 @@ func TestStatusRateLimited(t *testing.T) {
 	}
 }
 
+// Under a name whose run is over, another run's status is written at once from a minute after the last write on, and not
+// while the first run's is kept there.
+func TestStatusWritesAtOnce(t *testing.T) {
+	env := newTestAgentStatusEnv(t)
+	world := env.world
+	want := func(atOnce bool, when string) {
+		t.Helper()
+		if env.writer.writesAtOnce("fix") != atOnce {
+			t.Fatalf("%s: written at once is %t, want %t", when, !atOnce, atOnce)
+		}
+	}
+	want(true, "before any status")
+	over := make(chan struct{})
+	env.writer.Note(&AgentStatusNote{Name: "fix", Status: env.working("one"), Done: over})
+	want(false, "with a status on its way")
+	if written := env.next(t); written.err != nil {
+		t.Fatal(written.err)
+	}
+	world.timers.Advance(world.settings.StatusMinInterval)
+	want(false, "while the run goes on")
+	close(over)
+	want(true, "a minute after the write, the run over")
+	env.writer.Note(&AgentStatusNote{Name: "fix", Status: env.working("two"), Done: over})
+	if written := env.next(t); written.err != nil {
+		t.Fatal(written.err)
+	}
+	world.timers.Advance(world.settings.StatusMinInterval - time.Second)
+	want(false, "within a minute of the write")
+	world.timers.Advance(time.Second)
+	want(true, "a minute after it")
+}
+
 func TestStatusOfflineAfterFifteenMinutes(t *testing.T) {
 	env := newTestAgentStatusEnv(t)
 	world := env.world
