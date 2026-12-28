@@ -273,10 +273,16 @@ func TestGkmClientReachesTheEngineForItsUpkeepAndADelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	batch := &protocol.GkmWrapBatch{Deliveries: [][]byte{deliveryBytes}}
-	// the reader's r scope reaches the route, and gkm takes from it no delivery that another device signed
-	refused, err := reader.api.UploadWraps(ctx, repoId, groupId, 1, key.Commitment(), batch)
+	// the reader's r scope reaches the route, and gkm judges what it carries by the signature: this one is nobody's
+	unsigned := proto.CloneOf(signedDelivery)
+	unsigned.Signature[0] ^= 1
+	unsignedBytes, err := proto.Marshal(unsigned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused, err := reader.api.UploadWraps(ctx, repoId, groupId, 1, key.Commitment(), &protocol.GkmWrapBatch{Deliveries: [][]byte{unsignedBytes}})
 	if err != nil || len(refused.GetResults()) != 1 || refused.GetResults()[0].GetStatus() != http.StatusForbidden {
-		t.Errorf("the writer's delivery as the reader's upload: %v %v", refused, err)
+		t.Errorf("a delivery whose signature doesn't hold: %v %v", refused, err)
 	}
 	reply, err := writer.api.UploadWraps(ctx, repoId, groupId, 1, key.Commitment(), batch)
 	if err != nil || len(reply.GetResults()) != 1 || reply.GetResults()[0].GetStatus() != http.StatusCreated {
