@@ -329,6 +329,26 @@ func TestEvsAReadThatAnotherPassesAsksForNoImport(t *testing.T) {
 	}
 }
 
+// Nor does one that another passes while its content is on the way, which for a large file takes far longer than its head did.
+func TestEvsContentThatAnotherReadPassesAsksForNoImport(t *testing.T) {
+	first, second := evsTestContent("before", 100*1024), evsTestContent("another device's push", 100*1024)
+	world, reader, counts := newEvsTestSharedWorld(t, first)
+	repo := reader.client.Repo(world.repoId)
+	entered, _, release := counts.holdFirst(t, evsTestReadsContent)
+	earlier := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"})
+	<-entered
+	version := world.push(&evsTestChange{path: "docs/plan.md", content: second, segment: true})
+	reader.client.ReceiveHint(world.repoId, version, evsTestHeadChanged(t, world.refId, version))
+	if content, info, err := evsTestSharedRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"}); err != nil || !bytes.Equal(content, second) || info.HeadVersion != version {
+		t.Fatalf("the later read: %d bytes, %+v, %v", len(content), info, err)
+	}
+	release()
+	if read := <-earlier; read.err != nil || !bytes.Equal(read.content, first) || read.info.HeadVersion != version-1 {
+		t.Fatalf("the earlier read: %d bytes, %+v, %v", len(read.content), read.info, read.err)
+	}
+	evsTestRequireReads(t, "content that another read passed", counts.take(), map[evsTestReadKind]int{evsTestReadsPath: 2, evsTestReadsContent: 2})
+}
+
 // §32.4: a read that asks for what evs holds from now on joins nothing begun before it, another such read or one a
 // notice woke included, so it sees a push another device made meanwhile.
 func TestEvsAFreshReadJoinsNothing(t *testing.T) {
