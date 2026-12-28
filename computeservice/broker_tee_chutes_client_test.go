@@ -267,11 +267,11 @@ func TestComputeChutesProviderRelaysARefusalsStatus(t *testing.T) {
 			routes.awaitHandled()
 			answer, err := client.Invoke(ctx, testTeeDeviceInvoke(relay))
 			routes.awaitHandled()
-			refused, unproven := http.StatusTooManyRequests, 0
+			refused := http.StatusTooManyRequests
 			if status == http.StatusInternalServerError {
-				refused, unproven = 0, status
+				refused = 0
 			}
-			if err != nil || answer.Refused != refused || answer.StatusCode != unproven || answer.ReadError != nil || len(answer.Answer) != 0 || answer.ChargeId != nil {
+			if err != nil || answer.Refused != refused || answer.StatusCode != status || answer.ReadError != nil || len(answer.Answer) != 0 || answer.ChargeId != nil {
 				t.Fatalf("stream %v: a refusal with %d read %v, %+v", stream, status, err, answer)
 			}
 			if received := api.requests(); len(received) != 2 || relay.operations.finished || relay.operations.reopened != (refused != 0) {
