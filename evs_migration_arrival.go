@@ -13,6 +13,8 @@ import (
 	"io"
 	"net/http"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -227,7 +229,7 @@ func (self *evsReseedRun) reseedMigrationVersion(ctx context.Context, log *evsMi
 	}); err != nil {
 		return err
 	}
-	return slots.noteVersion(ref.RefId, next, held.checked)
+	return slots.noteVersion(ref.RefId, next, content)
 }
 
 // A sealed row gives a slot's signed reference; a numbered row enumerates that slot without listing a directory
@@ -332,9 +334,9 @@ func (self *evsMigrationSlots) note(slotId []byte, refId Id, version uint64) err
 	return self.finishAppend(row)
 }
 
-// Indexes the new slot references of one checked payload, and marks its staged segments for the comparison.
-func (self *evsMigrationSlots) noteVersion(refId Id, version uint64, checked *EvsCheckedPayload) error {
-	for _, object := range checked.NewObjects {
+// Indexes the new slot references of one replayed version, and marks its staged and versionless segments for the comparison.
+func (self *evsMigrationSlots) noteVersion(refId Id, version uint64, content *evsPushContent) error {
+	for _, object := range content.Payload.NewObjects {
 		switch object.Kind {
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT:
 			if err := self.note(object.Id, refId, version); err != nil {
@@ -346,7 +348,52 @@ func (self *evsMigrationSlots) noteVersion(refId Id, version uint64, checked *Ev
 			}
 		}
 	}
-	return nil
+	return content.EachChange(func(change *EvsCheckedChange) error {
+		if !change.WritesEntry() || change.Elided {
+			return nil
+		}
+		entry := &protocol.EvsEntryVersion{}
+		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
+			return err
+		}
+		for _, locator := range entry.GetChain() {
+			if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT) {
+				continue
+			}
+			var row [evsMigrationVersionlessRowSize]byte
+			pathSha256 := sha256.Sum256([]byte(change.TokenPath.KeyString()))
+			copy(row[:16], refId.Bytes())
+			binary.BigEndian.PutUint64(row[16:24], version)
+			copy(row[24:], pathSha256[:])
+			if err := aclPrefixWriteStoreFile(self.store, evsMigrationVersionlessName(locator.GetId()), row[:]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// The sealed row of a versionless segment, staged or uploaded: the ref, the last replayed version that names the segment,
+// and the SHA-256 of that version's token path.
+func evsMigrationVersionlessName(segmentId []byte) string {
+	return "replay/versionless/" + hex.EncodeToString(segmentId)
+}
+
+// The size of such a row.
+const evsMigrationVersionlessRowSize = 16 + 8 + sha256.Size
+
+// Whether the replayed history has replaced the versionless content in segmentId: the path of the last version that names
+// it changed again since. Nothing else may name such a segment (§11.8's I-EVS-10), so each store lets go of it by itself, at
+// a time of its own (§11.13's purge row; a re-seeded replacement purges as a commit does).
+func (self *EvsMirrorStore) migrationReplaced(segmentId []byte) (bool, error) {
+	var row [evsMigrationVersionlessRowSize]byte
+	found, err := evsMigrationReadRow(self.store, evsMigrationVersionlessName(segmentId), row[:])
+	if err != nil || !found {
+		return false, err
+	}
+	log := &evsMigrationLog{store: self.store, repoId: self.repoId, refId: Id(row[:16])}
+	newest, err := evsMigrationReadVersion(log.store, log.name(evsMigrationLatestNameOf([sha256.Size]byte(row[24:]))))
+	return binary.BigEndian.Uint64(row[16:24]) < newest, err
 }
 
 // The sealed mark of a segment that a replayed version introduced as staged.

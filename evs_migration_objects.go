@@ -68,8 +68,12 @@ func (self *EvsMirror) copyMigrationRef(ctx context.Context, log *evsMigrationLo
 
 // The newest checked change of a token path is a point lookup, independent of a ref's or repository's size.
 func evsMigrationLatestName(path string) string {
-	hash := sha256.Sum256([]byte(path))
-	return "latest/" + hex.EncodeToString(hash[:])
+	return evsMigrationLatestNameOf(sha256.Sum256([]byte(path)))
+}
+
+// evsMigrationLatestName for a token path's SHA-256.
+func evsMigrationLatestNameOf(pathSha256 [sha256.Size]byte) string {
+	return "latest/" + hex.EncodeToString(pathSha256[:])
 }
 
 // Reads the last checked version that changes a token path in this ref.

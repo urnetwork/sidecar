@@ -14,9 +14,14 @@
 // destination lacks that the move's mirror, caught up to the source's heads once more, does not hold.
 //
 // A merge's copy is held to its source in both directions, since what was erased at the source has to be gone there too.
-// One difference is none: a small versionless version's segment, which its source keeps staged in the push's record until
-// evacuation and the destination holds as an upload from the re-seed on. Once such a version is replaced, each store lets
-// go of the segment by itself.
+// Two differences are none:
+//
+//	staged     a small versionless version's segment, which its source keeps staged in the push's record until evacuation
+//	           and the destination holds as an upload from the re-seed on
+//	replaced   a versionless version's segment that no version of the history names any more, by the replay's own rows
+//	           (migrationReplaced). Each store lets go of it by itself, a minute after the replacement came to it, or with
+//	           its sweep. So a file that is replaced while it is copied is held by one of the two alone for a while,
+//	           whichever that is
 //
 // The destination stays arriving while its admin lists it for verification. Each signed statement is compared byte
 // for byte via its SHA-256, as are the path maps, reseed markers, segments and slots.
@@ -77,17 +82,20 @@ func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string
 		return "", err
 	}
 	caught := false
-	var staged func(object *protocol.EvsListedObject) (bool, error)
+	var extra func(object *protocol.EvsListedObject) (bool, error)
 	if self.mergeAccess != nil {
-		staged = func(object *protocol.EvsListedObject) (bool, error) {
+		extra = func(object *protocol.EvsListedObject) (bool, error) {
 			name, err := ParseEvsMirrorName(object.GetKey())
 			if err != nil || name.Family != EvsMirrorSegments || !bytes.Equal(name.ObjectId, object.GetSha256()) {
 				return false, nil
 			}
-			return mirror.store.migrationStaged(name.ObjectId)
+			if staged, err := mirror.store.migrationStaged(name.ObjectId); err != nil || staged {
+				return staged, err
+			}
+			return mirror.store.migrationReplaced(name.ObjectId)
 		}
 	}
-	return storageMigrateCompare(ctx, self.source, self.destination, repoId, staged, func(key string) (bool, error) {
+	return storageMigrateCompare(ctx, self.source, self.destination, repoId, extra, func(key string) (bool, error) {
 		object, err := ParseEvsMirrorName(key)
 		if err != nil || object.Family != EvsMirrorSegments && object.Family != EvsMirrorMapParts && object.Family != EvsMirrorSlots {
 			return false, nil
@@ -104,17 +112,23 @@ func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string
 			caught = true
 		}
 		held, err := mirror.Store().Has(object)
-		return err == nil && !held, err
+		if err != nil || !held {
+			return err == nil, err
+		}
+		if object.Family != EvsMirrorSegments {
+			return false, nil
+		}
+		return mirror.store.migrationReplaced(object.ObjectId)
 	}, func(*protocol.EvsListedObject) {})
 }
 
-// The first key whose copy differs. A fresh cross-log arrival, for which staged is given, must match in both directions.
-// The destination admin files a new boundary for each copied ref, which replaces its old source reseed marker. staged says
-// whether an object that only the destination lists is a staged segment of the source's, which holds it in a push's record
-// and lists it only from its evacuation on. unnamed says whether no version of the source names an object that the
-// destination lacks; matched gets each object that both hold, as the destination listed it.
-func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, staged func(object *protocol.EvsListedObject) (bool, error), unnamed func(key string) (bool, error), matched func(object *protocol.EvsListedObject)) (string, error) {
-	merge := staged != nil
+// The first key whose copy differs. A fresh cross-log arrival, for which extra is given, must match in both directions.
+// The destination admin files a new boundary for each copied ref, which replaces its old source reseed marker. extra says
+// whether an object that only the destination lists is no difference (the file header's rows). unnamed says whether no
+// version of the source names an object that the destination lacks, or none does any more; matched gets each object that
+// both hold, as the destination listed it.
+func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, extra func(object *protocol.EvsListedObject) (bool, error), unnamed func(key string) (bool, error), matched func(object *protocol.EvsListedObject)) (string, error) {
+	merge := extra != nil
 	// the destination's list streams beside the source's: a goroutine walks it, handing each object over one at a time
 	type listed struct {
 		object *protocol.EvsListedObject
@@ -167,7 +181,7 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 		}
 		for !ended && held.GetKey() < object.GetKey() {
 			if merge {
-				if passed, err := staged(held); err != nil {
+				if passed, err := extra(held); err != nil {
 					return err
 				} else if !passed {
 					mismatch = held.GetKey()
@@ -197,7 +211,7 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 		return "", err
 	}
 	for mismatch == "" && merge && !ended {
-		passed, err := staged(held)
+		passed, err := extra(held)
 		if err != nil {
 			return "", err
 		}
