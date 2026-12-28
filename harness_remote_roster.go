@@ -147,7 +147,8 @@ type RemoteHarnessTarget struct {
 	EnclaveId   Id
 	Incarnation uint64
 	// Opened by a person's permission for one control connection (harnessLinkPermit): the link serves that connection's
-	// views alone, and neither the files of its session nor a place for an agent's child is there for any other caller.
+	// views alone, and the files of its session are there for no other caller. This computer's own agents may place steps
+	// of their plans over it while the permission lasts (attachRemoteHost).
 	personOnly bool
 }
 

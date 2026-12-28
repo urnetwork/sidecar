@@ -111,6 +111,9 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 			opened.Close()
 			return nil, err
 		}
+		// Only now that the link is in the record: a place for the steps of this computer's own agents, while the
+		// permission and the session last.
+		opened.onClose(self.attachRemoteHost(host, target, permit, opened))
 	}
 	if joining {
 		// Keep event delivery bound to the identifier selected in T9. The
@@ -234,7 +237,8 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 		return newHarnessRemoteEndpoint(ctx, &options, HarnessRpcCaller, HarnessRpcModeManage)
 	}
 	if target.personOnly {
-		// the two registrations below are the whole process's: under ur daemon any caller could use them
+		// The files of a session are the whole process's: under ur daemon any caller could use them, so they stay
+		// closed. Its place for agents' steps is registered with the permission (openRemoteHarnessAs).
 		return NewHarnessRemoteSession(ctx, &options)
 	}
 	if editor, ok := any(self).(remoteHarnessFileHost); ok {
@@ -278,7 +282,7 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 				return disconnect, err
 			}
 		}
-		detach := self.attachRemoteHost(host, target, session)
+		detach := self.attachRemoteHost(host, target, nil, session)
 		return func() {
 			detach()
 			if disconnect != nil {
