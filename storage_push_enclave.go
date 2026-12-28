@@ -702,7 +702,7 @@ func (self *Sidecar) readRestartedEnclave(ctx context.Context, networkId Id, enc
 		if err != nil || entry.AppMode != SocketStoreAppModeNetwork {
 			continue
 		}
-		verified, err := self.storageJoinRead(readCtx, networkId, entry, settings, device)
+		verified, err := self.storageJoinRead(readCtx, networkId, entry, settings, device, held)
 		if err != nil {
 			if ctx.Err() == nil {
 				self.log.Infof("[storage]a device that serves the network's storage was not read: %s", err)
@@ -710,7 +710,7 @@ func (self *Sidecar) readRestartedEnclave(ctx context.Context, networkId Id, enc
 			continue
 		}
 		provenId, proven := EnclaveStoreRestartProven(verified.state, enclave.TagId, enclave.FirstId)
-		if !proven || provenId != holderId || !verified.state.OnChain(held) {
+		if !proven || provenId != holderId || !verified.holds(held) {
 			continue
 		}
 		client, closeClient, err := self.storageJoinLogClient(entry, settings, device)

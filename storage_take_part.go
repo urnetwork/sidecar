@@ -79,7 +79,7 @@ func (self *Sidecar) followStoreTakenOver(ctx context.Context, settings *Sidecar
 	}
 	began := false
 	self.visitStoresTakenOver(ctx, *networkId, identity.SidecarId, inUse, settings, device, func(holderId Id, verified *storageJoinVerified) bool {
-		if !verified.state.OnChain(own.Pin()) {
+		if !verified.holds(own.Pin()) {
 			self.log.Warningf("[storage]the network's storage goes on at another device, whose log ends before what this device read: this device stays where it is")
 			return true
 		}

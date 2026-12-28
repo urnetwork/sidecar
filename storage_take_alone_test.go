@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -175,19 +176,36 @@ func (self *storageTakeTestCopy) anotherTakesOver() testConfigDevice {
 	return other
 }
 
-// Each other device goes over to it by itself, and notes its part.
+// Each other device goes over to it by itself, and notes its part, though the log was folded more often meanwhile than a state
+// keeps the chain of.
 func TestADeviceGoesOverToTheCopyThatTookOver(t *testing.T) {
-	take := newStorageTakeTestCopy(t, true)
-	if _, silentFor := take.device.sidecar.silentNetworkStore(); silentFor == nil {
-		t.Fatal("the holder answers")
-	}
-	other := take.anotherTakesOver()
-	settings, device := take.device.sidecar.storageJoinSettings()
-	if !take.device.sidecar.followStoreTakenOver(t.Context(), settings, device) {
-		t.Fatal("it stays with the lost one")
-	}
-	if part := take.record().Part; part == nil || part.HolderId != other.sidecarId || !bytes.Equal(part.GenesisSha256, storageJoinTestGenesis(take.world.net)) {
-		t.Fatalf("its part: %+v", part)
+	for _, foldCount := range []int{0, 3} {
+		t.Logf("%d folds after what the device read", foldCount)
+		func() {
+			take := newStorageTakeTestCopy(t, true)
+			log, own := take.world.net, take.read().State().Pin()
+			if _, silentFor := take.device.sidecar.silentNetworkStore(); silentFor == nil {
+				t.Fatal("the holder answers")
+			}
+			other := take.anotherTakesOver()
+			for i := range foldCount {
+				log.admitDevice(log.owner, log.device(fmt.Sprintf("a device before fold %d", i), log.ownerMemberId), 0)
+				if verdict := log.fold(log.owner, log.n, uint64(i)+2); !verdict.Accepted() {
+					t.Fatalf("a fold: %v", verdict)
+				}
+			}
+			if state := log.log.State(); state.OnChain(own) != (foldCount == 0) {
+				t.Fatalf("after %d folds the state has the device's pin: %t", foldCount, state.OnChain(own))
+			}
+			take.device.holders.stores[other.sidecarId].publish(log)
+			settings, device := take.device.sidecar.storageJoinSettings()
+			if !take.device.sidecar.followStoreTakenOver(t.Context(), settings, device) {
+				t.Fatal("it stays with the lost one")
+			}
+			if part := take.record().Part; part == nil || part.HolderId != other.sidecarId || !bytes.Equal(part.GenesisSha256, storageJoinTestGenesis(log)) {
+				t.Fatalf("its part: %+v", part)
+			}
+		}()
 	}
 }
 
