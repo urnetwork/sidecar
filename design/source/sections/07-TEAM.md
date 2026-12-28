@@ -189,7 +189,7 @@ RoleLeave{member_id, role_id or built_in, follow_at}                          on
 ```
 
 1. **People come in by a person's hand.** Who is in the group and lacks the role is listed. An Owner or Admin confirms each by name, and signs what giving the role by hand takes: the policy for its access, `RoleRights` for its rights, `AdminSet` or `MemberAdmit` for a built-in one.
-2. **They go by themselves.** Who left the group loses the role by a `RoleLeave`, signed with nobody's press by a standing device of any Owner or Admin but the person's own, or by the indexer that `scim_signer` names. The policy's part goes by a save of an Owner's or Admin's device, never by the indexer.
+2. **They go by themselves.** Who left the group loses the role by a `RoleLeave`, signed with nobody's press by a standing device of any Owner or Admin but the person's own, or by the indexer that `scim_signer` names. The policy's part goes by a save of an Owner's or Admin's device, never by the indexer. ur.io does both too while an Owner or Admin has it open, and asks for no passkey, since they only take, on a follow that people signed (owner decision 1660). Every other change of a Team there asks for it (owner decision 1316).
 3. **A person signs in its place** where the policy's own tests refuse the save, where the save would do more than take that person out, and where an Admin's going would change how many signatures the network asks. They are listed under "Left the group" with the reason.
 4. **Billing takes an Owner's signature,** for the follow as for the right.
 5. **Never somebody whom the provider never named in the group,** and nobody when the group is gone at the provider or the provider is disconnected. Both are said, and nothing is taken.

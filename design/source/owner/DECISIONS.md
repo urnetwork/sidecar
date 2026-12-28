@@ -9400,3 +9400,7 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1625. **How many of the network's other devices may an iPhone's or iPad's VPN reach at the same moment?**
     - Answer: “Yes, four at once (Recommended)”: at most four, since iOS ends its process past about 50 MB. A fifth takes the place of the one that has been quiet longest. No other platform has the limit.
     - Statement: the owner's own answer, 2026-12-27.
+
+1660. **May ur.io take a role from somebody who left the group it follows, without the passkey?**
+    - Answer: “Yes, remove it by itself (Recommended)”: while an Owner or Admin has ur.io open, it takes the role as the apps and `ur` do. It only takes, never gives. Every other change of a Team on ur.io still asks for the passkey (owner decision 1316).
+    - Statement: the owner's own answer, 2026-12-28.

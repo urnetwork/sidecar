@@ -449,7 +449,8 @@ func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridg
 // Runs an act that changes who may do what in the network. The log asks a presence check for most of them, of a device
 // with a live presence key alone. In a browser the person's key confirms every one (owner decision 1316): where the log
 // asks nothing, it confirms the act's own countersigned bytes before anything is signed, and a browser without a key
-// signs nothing.
+// signs nothing. One act alone isn't run here and asks nobody: what takes a role from somebody who left the group that it
+// follows (signRoleLeave; owner decision 1660).
 func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check SidecarPresenceCheck) (*SidecarRoleResult, error) {
 	if err := act.confirmTeam(ctx, check); err != nil {
 		return nil, err

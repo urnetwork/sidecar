@@ -10,6 +10,9 @@
 //	         The scim_signer can't, so the access that a group gives ends when an Owner's or Admin's device is next on
 //	never    a gain; a role whose group the log doesn't name, or that the provider doesn't tell of; somebody whom the provider
 //	         never named in the group; an Owner's built-in role; an Admin whose going changes how many signatures are asked
+//	browser  ur.io's page takes it as an app does, and asks for no passkey (owner decision 1660): the act takes a role and
+//	         gives nobody anything, and k of the Owners and Admins signed that the role follows this group. Every other
+//	         change of a Team there asks for it (owner decision 1316)
 //	keys     somebody who loses Admin, Billing admin or Auditor may hold the only keys of the admin inbox or of the Team's
 //	         record (config_inbox_keys.go). A person's device that would lose them leaves the role to one that holds them, for
 //	         KeysWait from when the provider said that they left, and takes it then all the same
@@ -303,7 +306,8 @@ func (self *Sidecar) signRoleLeave(ctx context.Context, role ConfigFollowRole, m
 	if _, _, err := state.checkRoleLeaveBody(body, state.Pin().GetVersion()+1); err != nil {
 		return err
 	}
-	// the RoleFollow, which k of the Owners and Admins signed, is the confirmation that this stands on
+	// The RoleFollow, which k of the Owners and Admins signed, is the confirmation that this stands on. So it goes past
+	// runRoleAct, which has a browser ask for the passkey: the one change of a Team that doesn't (owner decision 1660)
 	act, err := self.newAct(SidecarActConfirmed)
 	if err != nil {
 		return err
@@ -311,7 +315,7 @@ func (self *Sidecar) signRoleLeave(ctx context.Context, role ConfigFollowRole, m
 	if err := act.Add(bridge.SignedType_SIGNED_ROLE_LEAVE, body); err != nil {
 		return err
 	}
-	_, err = self.runRoleAct(ctx, act, nil)
+	_, err = act.Run(ctx, nil)
 	return err
 }
 
