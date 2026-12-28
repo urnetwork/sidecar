@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -62,6 +63,16 @@ type testCloudNoStoreHolder struct {
 // See cloudWizardNetwork.
 func (self *testCloudNoStoreHolder) cloudStoreHolder() (Id, bool, error) {
 	return Id{}, false, nil
+}
+
+// See cloudWizardNetwork.
+func (self *testCloudNoStoreHolder) cloudKeepsStore(sidecarId Id) (bool, error) {
+	return false, nil
+}
+
+// See cloudWizardNetwork. An enclave that was refused was never named as the network's indexer.
+func (self *testCloudNoStoreHolder) cloudEndIndexer(ctx context.Context, record *CloudStackRecord) error {
+	return nil
 }
 
 // The refused start takes away the VM and the disk it made, and says that nothing is left. A rerun is refused at once,
