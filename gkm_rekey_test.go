@@ -115,6 +115,8 @@ type rekeyTestStore struct {
 	stateLock sync.Mutex
 	created   int
 	failAt    int
+	// what comes between a record's read and its reader's next step, nil for nothing
+	onRead func()
 }
 
 var errRekeyTestKilled = errors.New("killed before the record")
@@ -130,6 +132,37 @@ func (self *rekeyTestStore) Create(name string) (SidecarStoreWriter, error) {
 		return nil, errRekeyTestKilled
 	}
 	return self.SidecarStore.Create(name)
+}
+
+func (self *rekeyTestStore) setOnRead(onRead func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.onRead = onRead
+}
+
+func (self *rekeyTestStore) Open(name string) (io.ReadCloser, error) {
+	reader, err := self.SidecarStore.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return &rekeyTestStoreReader{ReadCloser: reader, onRead: self.onRead}, nil
+}
+
+// A record's reader, whose close, once the record is read, runs onRead.
+type rekeyTestStoreReader struct {
+	io.ReadCloser
+
+	onRead func()
+}
+
+func (self *rekeyTestStoreReader) Close() error {
+	err := self.ReadCloser.Close()
+	if self.onRead != nil {
+		self.onRead()
+	}
+	return err
 }
 
 // A repo of the write tests' world and a job over it.
@@ -791,6 +824,37 @@ func TestEvsRekeyStartRunsUntilClose(t *testing.T) {
 		t.Fatalf("the run after the close: %+v %v", finished, err)
 	}
 	test.requireRekeyed(2, paths...)
+}
+
+// A job that ends between the read of its record and the look at whether it runs is done, not stopped for no reason.
+func TestEvsRekeyProgressOfAJobThatEndsMeanwhile(t *testing.T) {
+	test := newRekeyTest(t)
+	test.writeFiles("a", 2)
+	test.rotate(2, GkmCauseRemove)
+	repoId := test.writer.world.repoId
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	test.gkm.setOnEnsure(func(call int) {
+		if call == 2 {
+			close(entered)
+			<-release
+		}
+	})
+	rekey := test.rekey()
+	if _, err := rekey.Start(&GkmRekeyRequest{RepoId: repoId, Paths: []string{"a"}}); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	end := sync.OnceFunc(func() {
+		close(release)
+		rekey.started.Wait()
+	})
+	t.Cleanup(end)
+	test.store.setOnRead(end)
+	progress, known, err := rekey.Progress(repoId)
+	if err != nil || !known || progress.State != GkmRekeyStateDone || progress.RewrittenCount != 2 {
+		t.Fatalf("the progress as the job ends: %+v %t %v", progress, known, err)
+	}
 }
 
 // The planner's hold a rekey's writes carry (EvsPathWrite.IfVersion): a write made on an entry version the path no
