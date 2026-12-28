@@ -400,10 +400,10 @@ func (self *FakeCloudRelease) googleSigner(name string, index int) (string, func
 		return protowire.AppendVarint(protowire.AppendTag(message, number, protowire.VarintType), value)
 	}
 	endorse := func(mrtd []byte) ([]byte, error) {
-		// VMGoldenMeasurement: timestamp 1, digest 4, cert 5, ca_bundle 6, tdx 8; its measurements 2: ram_gib 1, mrtd 3
+		// VMGoldenMeasurement: timestamp 1, cert 4, digest 5, ca_bundle 6, tdx 8; its measurements 2: ram_gib 1, mrtd 3
 		golden := field(nil, 1, number(nil, 1, uint64(self.tee.start.Add(-time.Hour).Unix())))
-		golden = field(golden, 4, fakeBytes(self.tee.seed, "firmware digest", sha512.Size384))
-		golden = field(golden, 5, leaf.Raw)
+		golden = field(golden, 4, leaf.Raw)
+		golden = field(golden, 5, fakeBytes(self.tee.seed, "firmware digest", sha512.Size384))
 		golden = field(golden, 6, root.Raw)
 		golden = field(golden, 8, field(nil, 2, field(number(nil, 1, 8), 3, mrtd)))
 		digest := sha256.Sum256(golden)
