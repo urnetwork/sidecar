@@ -723,7 +723,8 @@ func TestEnclaveLaunchSavedPolicy(t *testing.T) {
 		sign := func(purpose string, kind bridge.SignedType, body []byte) (*bridge.Signed, error) {
 			return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: net.owner.signingKey().Sign(purpose, kind, body), Type: uint32(kind)}, nil
 		}
-		if head, err = configHeadWithAuthFeatures(head, sign, AuthFeatureEnclaves|AuthFeatureComputePolicy); err != nil {
+		// a later base keeps every feature of the world's own (newTestEnclaveLaunch)
+		if head, err = configHeadWithAuthFeatures(head, sign, AuthFeatureEnclaves|AuthFeatureComputePolicy|AuthFeatureEnclaveMail); err != nil {
 			t.Fatal(err)
 		}
 		settings, _, err := head.ServiceSettings()
