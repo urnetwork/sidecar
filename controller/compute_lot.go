@@ -15,11 +15,12 @@
 //	                   purchase, a plan's grant and a pay-as-you-go block, from any market, move the account's
 //	                   credit_expire_time to a year on (DESIGN-SECOND-PASS.md §48.7, D-TIER-39, CO-140), never back;
 //	                   a promotion, an adjustment and a replay move nothing, and a reversal never does.
-//	ComputeReverseLot  a store's refund or a chargeback (§9.12): the lot's reversed_time set and its remaining
+//	ComputeReverseLot  a refund or a chargeback (§9.12): the lot's reversed_time set and its remaining
 //	                   removed, while what it paid for stays charged and is owed, so settled falls by the lot's whole
 //	                   paid amount and may go negative; what other unreversed lots have left pays what it can of that
 //	                   at once, as booking would have drawn them. A chargeback also suspends the network's compute and
-//	                   lapses its promotional lots at once (§9.11).
+//	                   lapses its promotional lots at once (§9.11), also where a refund had reversed the lot before; a
+//	                   refund after a chargeback, and either one told of again, changes nothing.
 //
 // A promotion pays no overrun: it pays no search (§9.11), and a reversed purchase's debt is not free credit's to settle,
 // so a promotion's credit leaves the overrun where it stands, and what of the promotion is left lapses with it.
@@ -388,7 +389,7 @@ type ComputeReverseRequest struct {
 	Market    model.ComputeMarket
 	MarketRef string
 	// A chargeback: beside the reversal, the network's compute suspended and its promotional lots lapsed at once
-	// (§9.11). A store's refund is no chargeback.
+	// (§9.11). A refund is no chargeback, a store's or one of a card's payment.
 	Chargeback bool
 }
 
@@ -396,8 +397,11 @@ type ComputeReverseRequest struct {
 type ComputeReverseAnswer struct {
 	// The lot of the reference, as it stands after; nil where no lot was credited for it, which reverses nothing.
 	Lot *model.ComputeLot
-	// This call reversed it; false where it stood reversed, which changes nothing.
+	// This call reversed it; false where it stood reversed, which changes nothing but for ChargedBack.
 	Reversed bool
+	// This call is the chargeback of a lot that a refund had reversed before: the money is gone already, and the network's
+	// compute is suspended and its promotional lots lapsed all the same.
+	ChargedBack bool
 	// What the lot had left, removed, and what it had paid for, which stays charged and is owed.
 	RemovedNanoUsd int64
 	OwedNanoUsd    int64
@@ -409,9 +413,9 @@ type ComputeReverseAnswer struct {
 	Projected bool
 }
 
-// Reverses request's lot (see the file header): a store's refund or a chargeback. A lot already reversed is answered as
-// it stands; no lot for the reference answers a nil Lot, reversing nothing. A promotion is no market's money and is
-// never reversed: it lapses.
+// Reverses request's lot (see the file header): a refund or a chargeback. A lot already reversed is answered as it
+// stands, but for the chargeback of a refunded one, which still suspends; no lot for the reference answers a nil Lot,
+// reversing nothing. A promotion is no market's money and is never reversed: it lapses.
 func ComputeReverseLot(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeReverseRequest) (*ComputeReverseAnswer, error) {
 	if !request.Market.Valid() || request.Market == model.ComputeMarketPromotion || request.MarketRef == "" {
 		return nil, fmt.Errorf("%w: a reversal names a market's money and its reference", ErrComputeLedgerArgs)
@@ -463,25 +467,35 @@ func ComputeReverseLotInTx(env operator.Env, ctx context.Context, tx operator.Db
 		}
 		answer.Lot = lot
 		if lot.ReversedTime != nil {
-			return nil
+			if !request.Chargeback {
+				return nil
+			}
+			recorded, err := model.ComputeLotChargebackInTx(env, ctx, tx, lot.LotId)
+			if err != nil || !recorded {
+				return err
+			}
 		}
 		before, err := model.ComputeAccountForUpdateInTx(env, ctx, tx, lot.NetworkId, now)
 		if err != nil {
 			return err
 		}
 		stateBefore = before.State
-		removed := lot.RemainingNanoUsd
-		owed := lot.AmountNanoUsd - lot.RemainingNanoUsd
-		if lot.LapsedNanoUsd != nil {
-			owed -= *lot.LapsedNanoUsd
-		}
-		if lot.RefundedNanoUsd != nil {
-			owed -= *lot.RefundedNanoUsd
-		}
-		owed = max(owed, 0)
-		reversed, err := model.ComputeLotReverseInTx(env, ctx, tx, lot.LotId, now)
-		if err != nil {
-			return err
+		// a lot reversed before took its money out of the balance then
+		reversed, removed, owed := lot, int64(0), int64(0)
+		if lot.ReversedTime == nil {
+			removed = lot.RemainingNanoUsd
+			owed = lot.AmountNanoUsd - lot.RemainingNanoUsd
+			if lot.LapsedNanoUsd != nil {
+				owed -= *lot.LapsedNanoUsd
+			}
+			if lot.RefundedNanoUsd != nil {
+				owed -= *lot.RefundedNanoUsd
+			}
+			owed = max(owed, 0)
+			reversed, err = model.ComputeLotReverseInTx(env, ctx, tx, lot.LotId, request.Chargeback, now)
+			if err != nil {
+				return err
+			}
 		}
 		lapsed := int64(0)
 		var state *model.ComputeAccountState
@@ -527,8 +541,8 @@ func ComputeReverseLotInTx(env operator.Env, ctx context.Context, tx operator.Db
 			return err
 		}
 		*answer = ComputeReverseAnswer{
-			Lot: reversed, Reversed: true, RemovedNanoUsd: removed, OwedNanoUsd: owed, OverrunDrawnNanoUsd: drawn,
-			LapsedNanoUsd: lapsed, Account: account,
+			Lot: reversed, Reversed: lot.ReversedTime == nil, ChargedBack: lot.ReversedTime != nil, RemovedNanoUsd: removed,
+			OwedNanoUsd: owed, OverrunDrawnNanoUsd: drawn, LapsedNanoUsd: lapsed, Account: account,
 		}
 		return nil
 	}()
@@ -536,7 +550,7 @@ func ComputeReverseLotInTx(env operator.Env, ctx context.Context, tx operator.Db
 		return nil, nil, err
 	}
 	finish := func() {
-		if !answer.Reversed {
+		if !answer.Reversed && !answer.ChargedBack {
 			return
 		}
 		answer.Projected = computeProjectionRefresh(env, ctx, settings, answer.Lot.NetworkId, now, true)

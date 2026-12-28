@@ -324,7 +324,7 @@ func ComputeCheckout(env operator.Env, ctx context.Context, settings *model.Comp
 }
 
 // Whether networkId holds no unreversed paid lot: its next purchase is its first (§9.11's 3-D Secure rule). A network
-// whose only lots were charged back buys as a first purchase again.
+// whose only lots were refunded or charged back buys as a first purchase again.
 func computeFirstPurchase(env operator.Env, ctx context.Context, networkId operator.Id) (bool, error) {
 	db, err := env.Db()
 	if err != nil {
