@@ -180,17 +180,21 @@ func testConfigUnknown() []byte {
 }
 
 // §6.11: exactly what §7.9, §8.8 and §17.8 put in the log or a head. A value added to one of those ranges fails here
-// until it registers a body, and a type from outside them fails if it does.
+// until it registers a body, and a type from outside them fails if it does. MemberAct stands in §7.9's range and is api's
+// alone (§7.10).
 func TestConfigTypesAreWhatTheLogCarries(t *testing.T) {
 	want := []bridge.SignedType{}
 	for number := range bridge.SignedType_name {
+		if bridge.SignedType(number) == bridge.SignedType_SIGNED_MEMBER_ACT {
+			continue
+		}
 		if number>>8 == 0x11 || number>>8 == 0x12 || (number >= 0x1901 && number <= 0x1907) {
 			want = append(want, bridge.SignedType(number))
 		}
 	}
 	slices.Sort(want)
-	// §8.8's fifteen, ApprovalDelivery and RepoPrefixRules (QD-212), §7.9's twenty-two, §17.8's seven
-	if len(want) != 17+22+7 {
+	// §8.8's fifteen, ApprovalDelivery and RepoPrefixRules (QD-212), §7.9's twenty-four, §17.8's seven
+	if len(want) != 17+24+7 {
 		t.Errorf("found %d types", len(want))
 	}
 	if got := testConfigTypes(); !slices.Equal(got, want) {
@@ -220,6 +224,7 @@ func TestConfigStatementPurposeIsTheOneEachSectionWrites(t *testing.T) {
 		bridge.SignedType_SIGNED_WINDOW_DELEGATION,
 		bridge.SignedType_SIGNED_SHARE_CERT,
 		bridge.SignedType_SIGNED_SHARE_STATEMENT,
+		bridge.SignedType_SIGNED_MEMBER_ACT,
 		bridge.SignedType(0x12FF),
 		bridge.SignedType(-1),
 	} {
