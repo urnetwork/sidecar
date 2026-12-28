@@ -46,7 +46,7 @@ func newTestTeamAgents(t *testing.T) *testTeamAgents {
 	world := &testTeamAgents{testBridgeFileWorld: newTestBridgeFileWorld(t, false)}
 	net, sidecar := world.net, world.sidecar
 	for version := net.log.State().Base().GetConfigVersion() + 1; version < net.log.State().Base().GetConfigVersion()+8; version += 1 {
-		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(version))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureAgentRequests)}
+		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(version))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureEnclaves | AuthFeatureAgentRequests)}
 	}
 	net.withAclRows(func(rows *protocol.AclRows) {
 		rows.HasDocument = true
