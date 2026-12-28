@@ -24,6 +24,8 @@ type sidecarStartWatch struct {
 	// moves with each progress it makes
 	since    time.Time
 	progress uint64
+	// when the device was first seen to stand, zero while it doesn't
+	stood time.Time
 }
 
 // One network's sidecar: its own Required client, durable sidecar_id and identity key (D-CORE-4,

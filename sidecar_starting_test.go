@@ -206,6 +206,43 @@ func TestStartThatTakesTooLongIsAFailure(t *testing.T) {
 	})
 }
 
+// A device that stands may read before another device handed it the keys: the read is made again quietly for as long as a
+// start takes, and then while its failure is shown. A device that is revoked waits for no key.
+func TestReadWaitsForAKeyOnItsWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newStartingTestWorld(t)
+		synctest.Wait()
+		missing := fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, ErrGkmKeyMissing)
+		require := func(step string, failure error, want string) {
+			t.Helper()
+			if got := startingTestAnswer(t, world.sidecar.StartOf(), failure); got != want {
+				t.Errorf("%s: %v is told as %q, want %q", step, failure, got, want)
+			}
+		}
+		world.follow(SidecarConfigFollowerCatchingUp, "")
+		require("the log is read", missing, DaemonStartRuns)
+		world.follow(SidecarConfigFollowerStanding, "")
+		require("the device stands", missing, DaemonStartRuns)
+		require("the device stands", ErrGkmUnavailable, "")
+		require("the vault says itself that it waits", fmt.Errorf("%w: %w", ErrRecordVaultKeyWaiting, missing), DaemonStartWaits)
+		world.clock.Advance(sidecarStartTimeout - time.Second)
+		require("before its time", missing, DaemonStartRuns)
+		world.clock.Advance(time.Second)
+		require("after its time", missing, DaemonStartWaits)
+
+		// it starts again, as after a lock
+		world.follow(SidecarConfigFollowerCatchingUp, "")
+		require("it starts again", missing, DaemonStartRuns)
+		world.follow(SidecarConfigFollowerStanding, "")
+		require("it stands again", missing, DaemonStartRuns)
+
+		world.sidecar.stateLock.Lock()
+		world.sidecar.lifecycle.state = SidecarStateRevoked
+		world.sidecar.stateLock.Unlock()
+		require("the device is revoked", missing, "")
+	})
+}
+
 // Mail binds as soon as the Sidecar tells that its log or its replica stands, with no wait for the next check, and what
 // waits for the mail hears that it is bound.
 func TestMailBindsAsTheSidecarStands(t *testing.T) {
