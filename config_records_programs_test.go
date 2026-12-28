@@ -44,6 +44,10 @@ func TestEachProgramHoldsTheFirstBaseItIsGivenToTheLog(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			api, err := world.net.Api()
+			if err != nil {
+				t.Fatal(err)
+			}
 			anchor := func(network *sidecartest.AdmissionNet) *sidecar.SidecarEnrollAnchor {
 				if program.firstTrust {
 					return nil
@@ -80,6 +84,12 @@ func TestEachProgramHoldsTheFirstBaseItIsGivenToTheLog(t *testing.T) {
 				network.AdmitDevice(owner, removed, 0)
 				second := network.Device("laptop", owner.MemberId)
 				network.AdmitDevice(owner, second, 0)
+				// the api that the device asks keeps the keys of the devices that were let in, as the one that took the log does
+				for _, device := range []*sidecartest.AdmissionDevice{removed, second} {
+					if err := api.KeepSigningKey(device.PublicKey()); err != nil {
+						t.Fatal(err)
+					}
+				}
 				network.MustLand(network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
 					network.Revocation(removed, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, 0)))
 				network.Fold(true)
