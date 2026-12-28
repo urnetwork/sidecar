@@ -6,10 +6,7 @@
 // human-input dialog on an attested session. No method returns a value.
 package sidecar
 
-import (
-	"context"
-	"slices"
-)
+import "context"
 
 // Read-only views and the two separately confirmed mutations.
 const (
@@ -22,12 +19,6 @@ const (
 // A personal control request on the selected network.
 type HumanSecretsParams struct {
 	Network string `json:"network,omitempty"`
-}
-
-// The terminal displays both the account's local label and the origin.
-type HumanSecretChoice struct {
-	Label       string           `json:"label"`
-	Destination HumanDestination `json:"destination"`
 }
 
 // Only the add call carries private bytes.
@@ -45,30 +36,6 @@ func (self *HumanSecretAddParams) daemonSecret() {}
 type HumanSecretRemoveParams struct {
 	Network string      `json:"network,omitempty"`
 	Shown   HumanSecret `json:"shown"`
-}
-
-// Intersect the record's hosts with the current definition on both the
-// list and the write. An arbitrary caller-supplied URL is never trusted.
-func (self *humanSecretStore) choices(ctx context.Context) ([]HumanSecretChoice, error) {
-	entries, err := self.store.List(ctx)
-	if err != nil {
-		return nil, ErrHumanInputUnavailable
-	}
-	result := []HumanSecretChoice{}
-	for _, entry := range entries {
-		connection := entry.Connection
-		definition, err := self.store.Definition(connection)
-		if err != nil || definition == nil {
-			continue
-		}
-		for _, host := range definition.Narrow(connection.ApiHosts, connection.FeatureNames()).ApiHosts {
-			destination := humanServiceDestination(host, entry.RepoId)
-			if destination.bound() {
-				result = append(result, HumanSecretChoice{Label: connection.Label, Destination: destination})
-			}
-		}
-	}
-	return result, nil
 }
 
 // Refuse every command, including list and choices, before attempting to
@@ -97,12 +64,7 @@ func HumanSecretsDaemonMethods(underHarness func(context.Context, *DaemonCall) b
 					if err := harnessDaemonParams(call, params); err != nil {
 						return nil, err
 					}
-					choices, err := store.choices(ctx)
-					if err != nil || !slices.Contains(choices, params.Choice) {
-						return nil, ErrHumanInputUnavailable
-					}
-					field := HumanInputField{Label: params.Name, Kind: "text"}
-					return struct{}{}, store.Save(ctx, params.Choice.Destination, field, params.Value)
+					return struct{}{}, store.saveChosen(ctx, params.Name, params.Choice, params.Value)
 				case HumanSecretsMethodRemove:
 					params := &HumanSecretRemoveParams{}
 					if err := harnessDaemonParams(call, params); err != nil {
