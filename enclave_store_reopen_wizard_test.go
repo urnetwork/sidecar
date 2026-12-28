@@ -167,6 +167,12 @@ func (self *testReopenCloud) stops() {
 	self.mounted, self.written, self.opens = nil, nil, nil
 }
 
+// The network's log is on the enclave's own disk, whose storage is closed, or is held for a move into it: the next
+// statement that the device files finds no holder that answers, and waits.
+func (self *testReopenCloud) logAway() {
+	self.admit.delta.answersNext("away")
+}
+
 // The cloud restarts the machine by itself: the guest writes evidence for the values it had, has nothing left to enroll
 // with, and serves nothing. The storage is closed, and the vault in it. The next start enrolls as label says.
 func (self *testReopenCloud) cloudRestarts(label string) {
@@ -565,6 +571,7 @@ func TestAClosedEnclaveIsDeletedWithItsStorageByThoseWordsAlone(t *testing.T) {
 	if err := wizard.Delete(t.Context(), world.first.StackId, false); CloudErrorCode(err) != CloudCodeHoldsStore || world.adapter.count("delete") != 0 {
 		t.Fatalf("the storage was deleted with nobody's word on it: %v", err)
 	}
+	world.logAway()
 	if err := wizard.Delete(t.Context(), world.first.StackId, true); err != nil || len(world.adapter.stacks) != 0 {
 		t.Fatalf("the delete with the storage: %v", err)
 	}
@@ -586,6 +593,7 @@ func TestAClosedEnclaveIsDeletedWithItsStorageByThoseWordsAlone(t *testing.T) {
 		t.Fatalf("a delete where nothing says who has the storage: %v", err)
 	}
 	waitsErr = nil
+	world.logAway()
 	if err := wizard.Delete(t.Context(), world.first.StackId, false); err != nil || len(world.adapter.stacks) != 0 || !slices.Equal(goneIds, []Id{*world.first.EnclaveId}) {
 		t.Fatalf("a delete while the old holder has everything: %v, told of %v", err, goneIds)
 	}

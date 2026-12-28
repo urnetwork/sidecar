@@ -375,9 +375,16 @@ func TestEnclaveAdmissionLooksAtTheConfigKeyFirst(t *testing.T) {
 		{registration: &sidecarComputeRegistration{name: enclaveClientComponentName}, component: &EnclaveClient{launch: test.launch}},
 	}})
 	memberId, _ := configRowMember(net.log.State().SidecarRow(deviceId))
+	// the enclave's settings, which stand as this attempt read them: nothing is admitted for one that was removed since
+	enclaveId := testConfigId("an enclave started again")
+	test.vault.save(t, deviceId, enclaveId, "studio")
+	read, err := host.store.Read(ctx, enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
 	attempt := &enclaveAttempt{
-		host: host, file: &EnclaveSettingsFile{}, state: &EnclaveProvisionState{EffectKey: enclaveWireKey(bytes.Repeat([]byte{7}, 32))},
-		review: EnclaveLaunchReview{EnclaveId: testConfigId("an enclave started again"), NetworkId: net.networkId, MemberId: memberId, DeviceId: deviceId,
+		host: host, file: read.File, read: read, state: &EnclaveProvisionState{EffectKey: enclaveWireKey(bytes.Repeat([]byte{7}, 32))},
+		review: EnclaveLaunchReview{EnclaveId: enclaveId, NetworkId: net.networkId, MemberId: memberId, DeviceId: deviceId,
 			Role: "agents", Provider: EnclaveProviderCathedral, Shape: "cpu-1", Incarnation: 2, DisclosureVersion: 2},
 	}
 	if err := attempt.current(ctx); err != nil {

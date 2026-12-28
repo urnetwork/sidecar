@@ -354,8 +354,10 @@ func (self *testMemberConfigWorld) storeOf(t *testing.T, sidecarId Id) *MemberHa
 // The person's act on the phone.
 var testMemberConfigConfirmed = &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
 
-// The same act with what it saves declared, which a browser refuses to write without.
-var testMemberConfigDeclared = testMemberConfigConfirmed.of(&harnessSaving{save: HarnessSaveModels})
+// The same act with what it saves declared and said in the lines of its sheet, which a browser refuses to write without.
+var testMemberConfigDeclared = testMemberConfigConfirmed.of(&harnessSaving{
+	save: HarnessSaveModels, facts: inferModelsFacts(&InferModelsChange{TeeOnly: new(true)}),
+})
 
 func TestHarnessConfigUnknownKeysKept(t *testing.T) {
 	world := newTestMemberConfigWorld(t)

@@ -247,8 +247,10 @@ func TestEnclavePolicyLineBuilder(t *testing.T) {
 		request := &ComputePolicyBuildArgs{Changes: changes, NotAfter: testAttestNow.Add(24 * time.Hour)}
 		line := testEnclavePolicyLineUntil(testAttestNow.Add(48 * time.Hour).UnixMilli())
 		changes.Enclaves = json.RawMessage(strings.Replace(line, "dedicated_host", "host", 1))
-		if _, err := compatible.Build(request); !errors.Is(err, errComputePolicyBuildFormat) {
-			t.Fatalf("a line the enclave component refuses: %v", err)
+		_, err := compatible.Build(request)
+		testAttestWantBuildRefused(t, "a line the enclave component refuses", err, errComputePolicyBuildValue)
+		if err != nil && !strings.Contains(err.Error(), "enclaves is no line a device can read") {
+			t.Fatalf("the refusal doesn't name the enclaves line: %v", err)
 		}
 		changes.Enclaves = json.RawMessage(line)
 		if _, err := guarded.Build(request); !errors.Is(err, errComputePolicyBuildEnclaves) {

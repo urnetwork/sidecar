@@ -130,10 +130,18 @@ func testAttestFirstChanges() *ComputePolicyChangeSet {
 // A search line and a services line as their readers take them, synthetic.
 func testAttestSearchLine(t *testing.T) json.RawMessage {
 	t.Helper()
-	line, err := WebSearchPolicyLineJson(testWebSearchLine(t))
+	line, err := WebSearchPolicyLineJson(testAttestSearchEngines(t))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return line
+}
+
+// The line that the builder's tests put in: both engines of the release, the default first (decision 1498).
+func testAttestSearchEngines(t *testing.T) *WebSearchPolicyLine {
+	t.Helper()
+	line := testWebSearchLine(t)
+	line.Engines = append([]*WebSearchPolicyEngine{testWebSearchBraveEntry()}, line.Engines...)
 	return line
 }
 
@@ -141,7 +149,7 @@ func testAttestSearchLine(t *testing.T) json.RawMessage {
 func testAttestSearchDisclosures(t *testing.T) []*ComputePolicyDisclosureChange {
 	t.Helper()
 	changes := []*ComputePolicyDisclosureChange{}
-	for _, entry := range testWebSearchLine(t).Engines {
+	for _, entry := range testAttestSearchEngines(t).Engines {
 		changes = append(changes, &ComputePolicyDisclosureChange{
 			Change:     ComputePolicyDisclosureFact,
 			Disclosure: testAttestBuildDisclosure(WebSearchDisclosureId(entry.Engine), 1, 0, 14, entry.Engine+" one"),

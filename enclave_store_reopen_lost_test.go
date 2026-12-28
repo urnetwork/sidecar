@@ -74,6 +74,7 @@ func TestTheWordThatAComputerIsGoneEndsItsMove(t *testing.T) {
 			if !one.answers {
 				world.adapter.failOnce["status"] = cloudRefusal(CloudCodeAccessRemoved, "synthetic")
 			}
+			world.logAway()
 			err := wizard.DeleteRemoved(t.Context(), stackId, false)
 			if CloudErrorCode(err) != one.code || (err == nil) != one.isDropped || err != nil && !strings.Contains(err.Error(), one.says) {
 				t.Fatalf("the word: %v", err)

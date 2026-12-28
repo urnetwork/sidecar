@@ -40,9 +40,9 @@ type testReopenHost struct {
 
 func newTestReopenHost(t *testing.T) *testReopenHost {
 	t.Helper()
-	world := &testReopenHost{testReopenWorld: newTestReopenWorld(t), attached: true}
-	net := world.net
 	local := newSearchTestSidecar(t, nil)
+	world := &testReopenHost{testReopenWorld: newTestReopenWorld(t), running: local.sidecar, attached: true}
+	net := world.net
 	local.clock.current = time.UnixMilli(net.timeMs)
 	if _, err := local.instance.createKeychain(net.networkId); err != nil {
 		t.Fatal(err)

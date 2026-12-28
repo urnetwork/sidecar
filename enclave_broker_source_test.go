@@ -573,11 +573,13 @@ func TestEnclaveBrokerSourceAnswersForItsMember(t *testing.T) {
 func TestEnclaveBrokerProvisionStaysClosed(t *testing.T) {
 	review := EnclaveLaunchReview{EnclaveId: testConfigId("closed enclave"), Provider: EnclaveProviderCathedral, Shape: "cpu-2", Role: "agents", Incarnation: 1}
 	refusal := func(provision func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error)) string {
-		instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+		// a launcher writes what it does into the network's record, so its device is one of a network
+		instance, enrollment := newTestEnrolledInstance(t)
 		settings := testSidecarSettings(newTestSidecarPlatform())
 		settings.Enclave = DefaultEnclaveSettings()
 		settings.Enclave.Client.Provision = provision
-		device := newTestRunningSidecar(t, instance, nil, settings)
+		device := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+		awaitSidecarStatus(t, device, func(status SidecarStatus) bool { return status.State != SidecarStateLocked })
 		words := ""
 		for range 2 {
 			launch, err := device.EnclaveLauncher()
