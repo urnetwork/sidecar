@@ -59,7 +59,7 @@ func TestPlanLoginHasTheDeviceFetchPolicies(t *testing.T) {
 	member := NewId()
 	desktop := newTestPlanDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, newTestPlanDefinitions(t), nil, false)
 	// the same logins on a device whose policy ran out, which has no definition of any plan
-	expired, err := newPlanStore(&planStoreArgs{Connections: desktop.store, Definitions: source})
+	expired, err := newPlanStore(&planStoreArgs{Connections: desktop.plans.connections, Definitions: source})
 	if err != nil {
 		t.Fatal(err)
 	}
