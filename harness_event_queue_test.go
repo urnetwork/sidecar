@@ -40,7 +40,7 @@ func mustEmit(t testing.TB, harness *Harness, agentId Id, event *HarnessEvent) {
 }
 
 // An agent that closes right after its run, as one whose session is on another device by now, still tells a listener that is
-// behind how the run ended.
+// behind all that it hadn't heard: the text, how the run ended and where the session went.
 func TestHarnessCloseStillTellsHowTheRunEnded(t *testing.T) {
 	harness := newHarnessEmitTestHarness(t, nil)
 	agentId := NewId()
@@ -54,13 +54,14 @@ func TestHarnessCloseStillTellsHowTheRunEnded(t *testing.T) {
 	})
 	mustEmit(t, harness, agentId, NewHarnessAgentStartEvent())
 	<-entered
-	mustEmit(t, harness, agentId, harnessTestDelta(0, "Text that nobody waits for."))
+	mustEmit(t, harness, agentId, harnessTestDelta(0, "The run's last words."))
 	mustEmit(t, harness, agentId, NewHarnessAgentEndEvent(nil, false))
 	mustEmit(t, harness, agentId, NewHarnessAgentSettledEvent(false, HarnessStopSessionHeld))
 	mustEmit(t, harness, agentId, NewHarnessSessionLeftEvent(NewId(), false))
 	harness.subscribers.close()
 	close(gate)
-	for _, want := range []HarnessEventType{HarnessEventAgentStart, HarnessEventAgentEnd, HarnessEventAgentSettled, HarnessEventSessionLeft} {
+	for _, want := range []HarnessEventType{HarnessEventAgentStart, HarnessEventMessageUpdate, HarnessEventAgentEnd, HarnessEventAgentSettled,
+		HarnessEventSessionLeft} {
 		if eventType := <-got; eventType != want {
 			t.Fatalf("got %s where %s was to come", eventType, want)
 		}
