@@ -95,6 +95,44 @@ func newTestProgramEditor(t *testing.T) *testProgramEditor {
 	return world
 }
 
+// On a computer that runs ur the daemon checked the person's session, and the member's scope is read by the form that
+// session has. The editor's run has a context of its own, and each check inside it reads by that same form.
+func TestProgramEditorRunKeepsTheCallersScope(t *testing.T) {
+	world := newTestProgramEditor(t)
+	world.args.AllowHistory = false
+	read := world.controller.read
+	refused := 0
+	world.controller.read = func(ctx context.Context, id Id) (*programExportSource, error) {
+		if checked, _ := ctx.Value(daemonMemberTeamScopeKey{}).(bool); !checked {
+			refused += 1
+			return nil, ErrMemberTeamScopeRefused
+		}
+		return read(ctx, id)
+	}
+	ctx, cancel := context.WithTimeout(withDaemonMemberTeamScope(t.Context()), 30*time.Second)
+	defer cancel()
+	review, err := world.controller.ReviewEditor(ctx, &world.args, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := world.args
+	args.EditorReview = review.ReviewId
+	draft, err := json.Marshal(&programEditorDraft{Name: "Report", Description: "Write a weekly report", Entry: "alpha",
+		Agents: []programEditorChoice{{Name: "alpha", Instructions: "Draft personal code"}}, Edges: []ProgramEdge{}, Inputs: []string{"query"}, Citations: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.router.script(harnessToolsCall([3]string{"manifest", "program_manifest", "{}"}))
+	world.router.script(harnessToolsCall([3]string{"propose", "program_propose", string(draft)}))
+	if preview, err := world.controller.Propose(ctx, &args, true); err != nil || preview == nil || refused != 0 {
+		t.Fatalf("a proposal asked through the daemon: %+v, %v, %d reads without its scope", preview, err, refused)
+	}
+	// a caller with no such session gets nothing by it
+	if review, err := world.controller.ReviewEditor(t.Context(), &world.args, true); err == nil || review != nil || refused == 0 {
+		t.Fatalf("a review with no session of the person: %+v, %v", review, err)
+	}
+}
+
 // A synthetic list with the same keyed spelling as a private redaction.
 type testProgramEditorProjector struct{}
 
