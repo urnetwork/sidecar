@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/urnetwork/sidecar/nativehost"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -603,113 +602,27 @@ func TestMailBrowserPromptsNameTheUse(t *testing.T) {
 	}
 }
 
-// The Mac app's way: the program that the browser starts relays to the app that runs, for our extension alone, says so where
-// the app is closed, and the extension can't pass for another one.
-func TestMailBrowserAppRelay(t *testing.T) {
+// An app that serves the browsers itself gets each reply as the JSON that ur daemon would send, its secret with it, and each
+// call counts as a use of this computer's networks.
+func TestMailBrowserServesAnAppJson(t *testing.T) {
 	world := newTestMailBrowserWorld()
-	folder := shortTestDirectory(t)
-	ids, err := nativehost.PublishedIds()
-	if err != nil {
-		t.Fatal(err)
+	browserId := world.pair(t)
+	uses := 0
+	world.desk.args.Use = func(context.Context) { uses += 1 }
+	request := &MailBrowserRequest{
+		BrowserId: browserId, Extension: testMailBrowserExtension, Origin: testMailBrowserOrigin, EntryId: Id{1}, Field: MailBrowserPassword,
 	}
-	extension := ids.Chrome[0]
-	opened := 0
-	ask := func(arguments []string, messages ...string) ([]map[string]any, error) {
-		stdin, stdout := &bytes.Buffer{}, &testMailBrowserStream{}
-		for _, message := range messages {
-			if err := nativehost.WriteFrame(stdin, []byte(message)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		// the stream stays open until each request has its answer, as a browser keeps it
-		reader := &testMailBrowserReader{data: stdin, answered: func() bool { return len(messages) <= stdout.count() }}
-		err := RunMailBrowserAppHost(t.Context(), &MailBrowserAppHostArgs{
-			Arguments: arguments, Stdin: reader, Stdout: stdout, Folder: folder, OpenApp: func() error { opened += 1; return nil },
-		})
-		answers := []map[string]any{}
-		for {
-			frame, frameErr := nativehost.ReadFrame(&stdout.data, 1<<20)
-			if frameErr != nil {
-				return answers, err
-			}
-			answer := map[string]any{}
-			if err := json.Unmarshal(frame, &answer); err != nil {
-				t.Fatal(err)
-			}
-			answers = append(answers, answer)
-		}
+	data, err := world.desk.ServeJson(t.Context(), DaemonMethodMailBrowserFill, request, testMailBrowserCaller())
+	fill := &MailBrowserFill{}
+	if err != nil || json.Unmarshal(data, fill) != nil || fill.Username != "mara" || string(fill.Password) != "synthetic password" || len(world.prompts) != 1 {
+		t.Fatalf("a password for the app: %s %v", data, err)
 	}
-	browser := []string{"chrome-extension://" + extension + "/"}
-	state := `{"jsonrpc":"2.0","id":1,"method":"` + DaemonMethodMailBrowserState + `","params":{"extension":"someone else"}}`
-	closed, err := ask(browser, state, `{"jsonrpc":"2.0","id":2,"method":"`+MailBrowserOpenAppMethod+`"}`)
-	if err != nil || len(closed) != 2 || closed[0]["result"].(map[string]any)["text"] != MailBrowserTextAppClosed || closed[1]["result"].(map[string]any)["opened"] != true || opened != 1 {
-		t.Fatalf("a closed app: %v %v", closed, err)
+	data, err = world.desk.ServeJson(t.Context(), DaemonMethodMailBrowserState, request, testMailBrowserCaller())
+	state := &MailBrowserState{}
+	if err != nil || json.Unmarshal(data, state) != nil || state.State != MailBrowserPaired || uses != 2 {
+		t.Fatalf("the popup's state for the app, after %d uses: %s %v", uses, data, err)
 	}
-	if answers, err := ask([]string{"chrome-extension://" + testMailBrowserExtension + "/"}, state); err == nil || len(answers) != 0 {
-		t.Fatalf("another extension was answered: %v", answers)
+	if data, err := world.desk.ServeJson(t.Context(), "vault.list", request, testMailBrowserCaller()); err == nil {
+		t.Fatalf("a method beside the browsers' was served: %s", data)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	served := make(chan error, 1)
-	go func() { served <- world.desk.ServeApp(ctx, folder) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		answers, err := ask(browser, `{"jsonrpc":"2.0","id":1,"method":"`+DaemonMethodMailBrowserPair+`","params":{"extension":"someone else"}}`)
-		if err == nil && len(answers) == 1 && answers[0]["result"].(map[string]any)["state"] == MailBrowserWaiting {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the app didn't answer: %v %v", answers, err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	list, err := world.desk.Browsers(world.network.Id)
-	if err != nil || len(list.Waiting) != 1 || list.Waiting[0].Name != "Google Chrome" {
-		t.Fatalf("who asks through the app: %+v %v", list, err)
-	}
-	if waiting := world.desk.waitingAs(list.Waiting[0].Id); waiting.browser.Extension != extension {
-		t.Fatalf("the extension named itself %q", waiting.browser.Extension)
-	}
-	refused, err := ask(browser, `{"jsonrpc":"2.0","id":7,"method":"vault.list"}`)
-	if err != nil || len(refused) != 1 || refused[0]["error"] == nil {
-		t.Fatalf("a method beside the browsers' was relayed: %v %v", refused, err)
-	}
-	cancel()
-	if err := <-served; err != nil {
-		t.Fatal(err)
-	}
-}
-
-// What the host writes, counted by whole answers.
-type testMailBrowserStream struct {
-	stateLock sync.Mutex
-	data      bytes.Buffer
-	writes    int
-}
-
-func (self *testMailBrowserStream) Write(p []byte) (int, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.writes += 1
-	return self.data.Write(p)
-}
-
-func (self *testMailBrowserStream) count() int {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.writes
-}
-
-// A browser's stream: it ends once every request is answered, or after a time that no answer takes.
-type testMailBrowserReader struct {
-	data     *bytes.Buffer
-	answered func() bool
-}
-
-func (self *testMailBrowserReader) Read(p []byte) (int, error) {
-	if self.data.Len() == 0 {
-		for deadline := time.Now().Add(2 * time.Second); !self.answered() && time.Now().Before(deadline); {
-			time.Sleep(time.Millisecond)
-		}
-	}
-	return self.data.Read(p)
 }
