@@ -933,9 +933,12 @@ func TestStorageMigrateLeavesAnUnkeyedRepoOut(t *testing.T) {
 			if slices.ContainsFunc(unkeyed, func(repo *SidecarMigrationRepo) bool {
 				return strings.Contains(request.URL.Path, evsUrlId(repo.RepoId))
 			}) {
-				evsTestRefuse(writer, &evsTestRefusal{
-					status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING},
-				})
+				code := protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING
+				if strings.HasSuffix(request.URL.Path, "/activate") {
+					// what tells it from a repo whose device made its keys and stopped before its last call
+					code = protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY
+				}
+				evsTestRefuse(writer, &evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: code}})
 				return
 			}
 			test.source.ServeHTTP(writer, request)
