@@ -31,8 +31,8 @@ func TestPlanLoginHasTheDeviceFetchPolicies(t *testing.T) {
 	ctx := t.Context()
 	attest := newTestAttestGateWorld(t, false)
 	source := NewPlanPolicyDefinitionSource(attest.gate, nil)
-	// the policy the device holds has run out, the certificate of the key that signs them has not, and the next policy
-	// runs for 90 days from here
+	// the policy the device holds has run out, and the next one, signed today, runs for 90 days from here, the longest that
+	// a device takes one for
 	now := testAttestSitting.Add(90 * 24 * time.Hour)
 	attest.clock.Set(now)
 	document := testAttestPolicyVersion(t, 4)
@@ -41,7 +41,7 @@ func TestPlanLoginHasTheDeviceFetchPolicies(t *testing.T) {
 		t.Fatal("policy.json has no deadline to rewrite")
 	}
 	document = bytes.Replace(document, held, fmt.Appendf(nil, `"not_after_ms": %d`, now.Add(90*24*time.Hour).UnixMilli()), 1)
-	signature := testAttestSign(t, attest.keys.release, attest.verifier.Namespace(), document)
+	signature := testAttestSignAt(t, attest.keys.release, attest.verifier.Namespace(), document, now)
 	asked := &testPlanAskedSource{testAttestMemorySource: &testAttestMemorySource{policies: map[uint64][2][]byte{4: {document, signature}}}, asked: make(chan uint64, 4)}
 	fetcher := attest.fetcher(t, asked)
 	fetching, stop := context.WithCancel(ctx)
