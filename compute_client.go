@@ -1011,9 +1011,9 @@ func registerComputeBudgetRaiseEffect(effect func(client *ComputeClient, action 
 // field 43 and its sealed detail naming a gateway grant where args does, which a person approves on an
 // approval-capable device, never an agent's own (§27.4: the classifier never decides kind 21). Answers
 // approval_pending with the approval's id while the person decides, done once the broker stored the approved raise, and
-// uncertain while its answer is missing; a retry presents the action its request was filed with, so after the decision it
-// spends it, after a restart too, one whose answer is missing goes on under its one use, and one while the raise holds is
-// done again. Once the raise ended, was taken back, came to nothing or ran out of time, the same args ask the person anew
+// uncertain while its answer is missing and may still come; a retry presents the action its request was filed with, so
+// after the decision it spends it, after a restart too, one whose answer is missing goes on under its one use, and one
+// while the raise holds is done again. Once the raise ended, was taken back, came to nothing or ran out of time, the same args ask the person anew
 // (budget_raises.go), unless they name the approval; so does the person's own next press after their no, which they hear
 // once (person_start.go). An approved raise the broker refused, or whose period ended before its answer came, is
 // ErrComputeBudgetRaiseNotDone. Refused before anything is filed while BAL-M12-16's effect is not in this build
@@ -1067,6 +1067,10 @@ func (self *ComputeClient) authorizeBudgetRaise(ctx context.Context, args *Compu
 	}
 	// the gate's nil says the approval was spent; what the raise came to is its outcome
 	outcome := action.Outcome
+	if outcome != nil && !outcome.State.final() && errors.Is(outcome.Err, ErrApprovalExpired) {
+		// its use can no longer be presented, so asking again would never learn more: whoever asks anew asks the person
+		return nil, outcome.Err
+	}
 	if outcome == nil || outcome.State != ApprovalOutcomeDone && outcome.State != ApprovalOutcomeNotDone {
 		return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseUncertain}, nil
 	}
