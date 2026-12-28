@@ -141,13 +141,11 @@ func TestTheRequestsLeaseIsNoneOfTheOthers(t *testing.T) {
 	}
 }
 
-// While members can't ask each other for access, which is the default, a phone holds what it held before and starts no
-// directory for it.
+// While members can't ask each other for access, which its settings turn off (owner decision 1490), a phone holds what it
+// held before and starts no directory for it.
 func TestAPhoneHoldsNoRequestsLeaseWhileRequestsAreOff(t *testing.T) {
 	world := newEvsPhoneWorld(t)
-	if world.sidecar.settings.Directory.AccessRequests {
-		t.Fatal("the requests are on by default")
-	}
+	world.sidecar.settings.Directory.AccessRequests = false
 	world.holdAll(t)
 	if held, _ := world.sidecar.HoldWakeLeases(t.Context(), testWakeLeasesAll); held == nil || held.RequestPathCount != 0 || held.Approvals == nil || !held.Mailbox {
 		t.Fatalf("held %+v", held)
