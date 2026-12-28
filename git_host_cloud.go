@@ -355,8 +355,7 @@ func (self *gitHostCloud) read(ctx context.Context, address *GitHostAddress) (*g
 		start(devices)
 		waiting = nil
 	}
-	headStart := time.NewTimer(gitHostCloudHeadStart)
-	defer headStart.Stop()
+	headStart := clockOrReal(self.args.Clock).After(gitHostCloudHeadStart)
 	others := func() {
 		start(waiting)
 		waiting = nil
@@ -368,7 +367,7 @@ func (self *gitHostCloud) read(ctx context.Context, address *GitHostAddress) (*g
 		for answer == nil {
 			select {
 			case answer = <-answers:
-			case <-headStart.C:
+			case <-headStart:
 				others()
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -495,7 +494,7 @@ func (self *gitHostCloud) Wake(ctx context.Context, address *GitHostAddress) {
 			return
 		}
 		select {
-		case <-time.After(gitHostCloudWakeInterval):
+		case <-clockOrReal(self.args.Clock).After(gitHostCloudWakeInterval):
 		case <-ctx.Done():
 		}
 	}

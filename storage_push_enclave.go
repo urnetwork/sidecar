@@ -223,7 +223,7 @@ func (self *StorageMigrationEngine) updateRecordInTurn(ctx context.Context, migr
 		select {
 		case <-waitCtx.Done():
 			return nil, err
-		case <-time.After(100 * time.Millisecond):
+		case <-clockOrReal(self.args.Waits).After(100 * time.Millisecond):
 		}
 	}
 }

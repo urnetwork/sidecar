@@ -220,7 +220,12 @@ func (self *QuotaRefusalText) English(location *time.Location) string {
 
 // The refusal in English for a person at a terminal.
 func (self *SidecarApiError) quotaWords() string {
-	return QuotaRefusalTextOf(self.QuotaRefusal, time.Now()).English(time.Local)
+	now := self.toldAt
+	if now.IsZero() {
+		// an error that no answer's read dated
+		now = RealClock{}.Now()
+	}
+	return QuotaRefusalTextOf(self.QuotaRefusal, now).English(time.Local)
 }
 
 // 2,000 for 2000.

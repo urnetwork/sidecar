@@ -66,7 +66,7 @@ func CalendarOfferProtectedPath(name string) bool {
 // The person's answers in their vault.
 func (self *Sidecar) CalendarOfferAnswers() *CalendarOfferAnswers {
 	store := &goAppVault{sidecar: self, maxByteCount: calendarOfferFileByteCount}
-	return &CalendarOfferAnswers{store: store, now: time.Now, watch: func(ctx context.Context, changed func()) func() {
+	return &CalendarOfferAnswers{store: store, now: clockOrReal(self.clock).Now, watch: func(ctx context.Context, changed func()) func() {
 		repo, err := store.repo()
 		if err != nil {
 			return func() {}

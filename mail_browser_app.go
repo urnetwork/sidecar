@@ -138,12 +138,12 @@ func (self *MailBrowserDesk) serveAppConn(ctx context.Context, conn net.Conn, id
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	context.AfterFunc(ctx, func() { conn.Close() })
-	conn.SetReadDeadline(time.Now().Add(mailBrowserHelloTimeout))
+	helloRead := self.clock.AfterFunc(mailBrowserHelloTimeout, func() { conn.Close() })
 	first, err := nativehost.ReadFrame(conn, mailBrowserMessageByteCount)
+	helloRead()
 	if err != nil {
 		return
 	}
-	conn.SetReadDeadline(time.Time{})
 	hello := &mailBrowserHello{}
 	if err := json.Unmarshal(first, hello); err != nil {
 		return

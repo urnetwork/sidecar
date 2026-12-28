@@ -128,6 +128,8 @@ type SidecarApiError struct {
 	// alike, read whole only where its limit_key is a well formed key and each field its type (api_limits.go).
 	// Nil for any other refusal. It holds numbers and a key, nothing of the server's text.
 	QuotaRefusal *QuotaRefusal
+	// When the answer was read, on the api's clock: a refusal's words say its times from then.
+	toldAt time.Time
 }
 
 // The local-store-moved disposition (§7.9). The reply does not identify a verified holder or
@@ -744,6 +746,7 @@ func newSidecarApiError(route string, response *http.Response, body []byte, now 
 	apiErr := &SidecarApiError{
 		Route:  route,
 		Status: response.StatusCode,
+		toldAt: now(),
 	}
 	errorBody := &sidecarApiErrorBody{}
 	if json.Unmarshal(body, errorBody) == nil {

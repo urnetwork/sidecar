@@ -107,7 +107,7 @@ type gitMemoryStoreHost struct {
 // Notes that a directory's entries changed, by which a store sees that its packs are others now.
 func (self *gitMemoryStoreHost) touch(names ...string) {
 	for _, name := range names {
-		self.setModTime(name, time.Now())
+		self.setModTime(name, self.workspace.clock.Now())
 	}
 }
 
@@ -309,7 +309,7 @@ func (self *gitMemoryStoreFile) put(data []byte) {
 	workspace := self.workspace
 	workspace.heldByteCount += int64(len(data)) - int64(len(self.entry.data))
 	workspace.changeCount++
-	self.entry = &harnessMemoryEntry{data: data, modTime: time.Now()}
+	self.entry = &harnessMemoryEntry{data: data, modTime: workspace.clock.Now()}
 	workspace.entries[self.held] = self.entry
 }
 

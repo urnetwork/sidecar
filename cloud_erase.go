@@ -17,7 +17,6 @@ package sidecar
 import (
 	"context"
 	"maps"
-	"time"
 )
 
 // An adapter that deletes a stack in the two halves above.
@@ -102,19 +101,4 @@ func (self *CloudWizard) markErasedOfPaid(ctx context.Context, read *CloudStackR
 		record.Planned = &place
 	}
 	return self.args.Stacks.Write(ctx, read, &record)
-}
-
-// Waits delay, or until ctx ends.
-func cloudEraseWait(ctx context.Context, delay time.Duration) error {
-	if delay <= 0 {
-		return ctx.Err()
-	}
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }
