@@ -69,6 +69,9 @@ type InferModelsEntry struct {
 	Attached *AttachedModelChoice `json:"attached,omitempty"`
 	// A conservative catalog description. A completed call uses its own receipt.
 	HolderLine string `json:"holder_line,omitempty"`
+	// What the check of its machines can't show, or their mode leaves open (attest_gpu_notes.go). Every list and card
+	// of the model carries these texts.
+	GpuNotes []AttestGpuNote `json:"gpu_notes,omitempty"`
 	// Offer the switch only for several sellers pinned to the same weights.
 	SellerEligible bool `json:"seller_eligible,omitempty"`
 	// The sellers a run could start at and what they ask, where there are at least two.
@@ -230,6 +233,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		}
 		listed := &InferModelsEntry{
 			HolderLine: InferCatalogHolderLine(entry.Label, entry.Remote),
+			GpuNotes:   inferGpuNotes(policy, entry),
 			Family:     entry.Family,
 			PlanName:   entry.PlanName, ModelsAtMs: entry.ModelsAtMs, Key: entry.Key.clone(),
 			Name:            entry.Name(entry.DefaultEffort),

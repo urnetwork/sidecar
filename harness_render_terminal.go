@@ -114,7 +114,9 @@ type harnessTerminalStatus struct {
 	cpu     string
 	profile string
 	// Who holds the TEE's machine and where its seller says it is (InferHolderLine), empty for a label with no TEE.
-	holder        string
+	holder string
+	// What its check doesn't show of its GPUs, or their mode leaves open (AttestGpuNotes), empty for nothing.
+	gpuNotes      string
 	chargeNanoUsd uint64
 	runNanoUsd    uint64
 }
@@ -687,7 +689,7 @@ func (self *HarnessTerminalRenderer) badgeWithLock() string {
 	case ComputeLabelNone:
 		return "not in a TEE: the provider can read this"
 	case ComputeLabelAp:
-		return self.status.holder + " · provider trusted"
+		return self.status.holder + " · provider trusted" + self.status.gpuNotes
 	case ComputeLabelA1, ComputeLabelA2:
 		badge := "TEE"
 		if self.status.cpu != "" {
@@ -696,7 +698,7 @@ func (self *HarnessTerminalRenderer) badgeWithLock() string {
 		if self.status.profile != "" {
 			badge += ", profile " + HarnessSanitizeLine(self.status.profile)
 		}
-		return badge + " (" + self.status.label.Words() + ") · " + self.status.holder
+		return badge + " (" + self.status.label.Words() + ") · " + self.status.holder + self.status.gpuNotes
 	case "":
 		return "label not shown yet"
 	}
@@ -739,6 +741,10 @@ func (self *HarnessTerminalRenderer) attestationWithLock(event *HarnessEvent) {
 	}{}
 	if event.Decode("result", &result) {
 		self.status.cpu, self.status.profile = result.Cpu, result.ProfileId
+	}
+	self.status.gpuNotes = ""
+	if notes := AttestGpuNotesText(AttestGpuNotesOfEvent(event.Field("result"))); notes != "" {
+		self.status.gpuNotes = " · " + HarnessSanitizeLine(notes)
 	}
 	self.status.holder = HarnessSanitizeLine(InferHolderLine(self.status.label, &protocol.AttestationResult{
 		Label: result.Label, Holder: result.Holder, Custodian: result.Custodian, RegionClaim: result.RegionClaim,

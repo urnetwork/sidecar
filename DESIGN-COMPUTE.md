@@ -785,8 +785,9 @@ Private
   charge.
 
 inference:chutes · version 3 · AP: in a TEE, Chutes trusted · anonymous holder · asks nothing
-Summary: In a TEE on a machine a miner you don't know holds, somewhere Chutes doesn't say. It keeps the
-miner out, short of a physical attack; Chutes itself is trusted.
+Summary: In a TEE on a machine a miner you don't know holds, somewhere Chutes doesn't say. If the GPU is
+in that machine too, as Chutes says, the miner is kept out, short of a physical attack. Chutes itself is
+trusted.
 
 Could be exposed
 - Chutes itself. The check does not cover its code that reads your conversation inside the TEE, and
@@ -799,6 +800,11 @@ Could be exposed
   machine they run.
 - The check rests on a signature from Intel's chip, of a kind that may have been broken (2026). If it
   has, someone could fake the check without touching a machine.
+- We can’t prove that the GPU is in the same machine as the processor we checked. For that we rely
+  on Chutes. If its own check of its machines fails, someone who holds one could answer our check
+  with a protected GPU elsewhere and read your conversation on an unprotected one.
+- On a machine with several GPUs of Nvidia's Hopper generation, such as the H200, the GPUs talk to
+  each other unencrypted, which whoever holds the machine could read there by a physical attack.
 - Who holds the machine, and where it is: neither Chutes nor this device can tell.
 - Without touching the machine, its holder can see the size and timing of each piece of the answer, as
   can the network it crosses, which can tell the conversation's topic. The holder can also read a
@@ -808,7 +814,8 @@ Could be exposed
 
 Private
 - Your conversation is encrypted on this device to a key made inside a Chutes TEE whose evidence this
-  device checked. URnetwork, Chutes' API and the miner who holds the machine see only ciphertext.
+  device checked. URnetwork and Chutes' API see only ciphertext. So does the miner who holds the
+  machine, if the GPU is in it too, for which we rely on Chutes.
 - Chutes sees URnetwork's account, never you, your device or your address.
 - Chutes' terms say it doesn't train on what you send, and keeps nothing of it past the request in
   this encrypted mode (2026-11-01).
@@ -2121,6 +2128,8 @@ message AttestationResult {
   string custodian = 17;               // the custodian and the place its evidence gives; empty when anonymous
   string region_claim = 18;            // the seller's own claim of where the instance is; never evidence
   repeated string gpu_ids = 19;        // each GPU's identity, recorded beside the chip identity (5.12)
+  bool gpu_placement_unproven = 20;    // the scheme's CPU report commits to no GPU report: the provider's word for it
+  string gpu_topology = 21;            // "single" | "ppcie", whose GPUs talk unencrypted; empty for no GPU
 }
 ```
 

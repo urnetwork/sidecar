@@ -129,6 +129,23 @@ func TestDaemonInferRunKeepsVerifiedTeeReceipt(t *testing.T) {
 	}
 }
 
+// The reply carries what the machine's check left open, for ur to say beside
+// the answer, and nothing for a machine that left nothing open.
+func TestDaemonInferRunSaysWhatNoGpuCheckShows(t *testing.T) {
+	for _, unproven := range []bool{false, true} {
+		result := testDaemonTeeReceiptAttestation()
+		result.GpuPlacementUnproven = unproven
+		_, reply := testDaemonTeeReceipt(t, testDaemonTeeReceiptPolicy(result, ComputeLabelAp, false), ComputeLabelAp, false, []*protocol.AttestationResult{result}, nil)
+		want := ""
+		if unproven {
+			want = attestGpuPlacementNote("chutes").Text
+		}
+		if got := AttestGpuNotesText(reply.GpuNotes); got != want {
+			t.Errorf("unproven %t: the reply says %q, wanted %q", unproven, got, want)
+		}
+	}
+}
+
 // A stale catalog's model ID and profile are not the policy that actually
 // checked this call. The record must keep the dispatched call's newer result.
 func TestDaemonInferRunUsesDispatchedPolicyForTeeReceipt(t *testing.T) {

@@ -224,6 +224,10 @@ func TestHarnessBadgeNamesTheHolder(t *testing.T) {
 		{label: ComputeLabelAp, result: &protocol.AttestationResult{Label: "AP", Holder: "custodian", Custodian: "Example Cloud", RegionClaim: "Finland"},
 			want: "AP · custodian: Example Cloud · seller says it’s in Finland · provider trusted"},
 		{label: ComputeLabelAp, result: nil, want: "AP · anonymous holder · provider trusted"},
+		{label: ComputeLabelAp, result: &protocol.AttestationResult{Label: "AP", Provider: "chutes", Holder: "anonymous", GpuTopology: "single", GpuPlacementUnproven: true},
+			want: "AP · anonymous holder · provider trusted · We can’t prove that the GPU is in the same machine as the processor we checked. For that we rely on Chutes."},
+		{label: ComputeLabelA1, result: &protocol.AttestationResult{Label: "A1", Provider: "chutes", Cpu: "tdx", GpuTopology: "ppcie"},
+			want: "TEE tdx (" + ComputeLabelA1.Words() + ") · A1 · anonymous holder · This machine’s GPUs talk to each other unencrypted."},
 		{label: ComputeLabelNone, result: nil, want: "not in a TEE: the provider can read this"},
 		{label: ComputeLabelLocal, result: nil, want: "on this device"},
 	} {

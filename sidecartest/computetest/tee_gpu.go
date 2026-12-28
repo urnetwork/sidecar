@@ -16,8 +16,9 @@
 //	          (ScriptNras), each taken by one attestation in order and noted in the call it acted on (NrasCalls)
 //
 // A genuine pass here says a token verifies under the pinned test root and nothing about the machine: no Chutes quote
-// commits to its GPUs' reports, so a chutes-e2e-v1 profile that names GPUs is refused whatever NRAS says (QD-2142). A
-// remote TEE instance that must pass runs on a profile naming none.
+// commits to its GPUs' reports, which the device says beside the model and no longer refuses (owner decision 1684). A
+// remote TEE instance with one GPU passes once its profile names the shape and the driver and VBIOS floors
+// (GpuFloor); with several it doesn't, since nothing here or in NRAS's claims proves their mode (QD-2142).
 
 package computetest
 
@@ -304,6 +305,21 @@ func (self *FakeTeeEvidence) ApplyGpuPolicy(policy *sidecar.ComputePolicy) {
 	roots := self.roots.PolicyRoots()
 	policy.Roots.NvidiaDevice = roots.NvidiaDevice
 	policy.Roots.NvidiaNras = roots.NvidiaNras
+}
+
+// Pins in profile, which names the GPUs' model and count, what a GPU policy asks of them: the shape that the count has,
+// and floors that the driver and VBIOS of the evidence stand at.
+func (self *FakeTeeEvidence) GpuFloor(profile *sidecar.ComputePolicyProfile) {
+	release := "1.8.0"
+	if self.settings.Attest.GpuArchitectures[profile.GpuModel] == "BLACKWELL" {
+		release = "1.2.1"
+	}
+	profile.GpuTopology = "single"
+	if 1 < profile.GpuCount {
+		profile.GpuTopology = "ppcie"
+	}
+	profile.GpuDriverMin = self.settings.GpuDriverVersion
+	profile.GpuVbiosReleases = []*sidecar.ComputePolicyGpuVbiosRelease{{Version: self.settings.GpuVbiosVersion, Release: release}}
 }
 
 // What one machine's GPU evidence says.

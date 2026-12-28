@@ -74,12 +74,13 @@ func callUrMailSpamReports(ctx context.Context, cli *urCli, network string) (*si
 	return reports, nil
 }
 
-// Who reads what a model of this entry gets, for a line beside its name.
+// Who reads what a model of this entry gets, for a line beside its name. A protected model is read by nobody else only
+// where the device's check covers all the code that reads the mail.
 func urMailSpamReader(entry *sidecar.InferModelsEntry) string {
-	switch entry.Kind {
-	case sidecar.InferCatalogKindTee:
+	switch {
+	case entry.Kind == sidecar.InferCatalogKindTee && entry.Tier == sidecar.ModelTierEnterprise:
 		return "sealed: nobody else can read it"
-	case sidecar.InferCatalogKindKey:
+	case entry.Kind == sidecar.InferCatalogKindKey:
 		return "your own key: " + entry.Provider + " can read it"
 	}
 	return entry.Provider + " can read it"

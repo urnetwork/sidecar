@@ -175,14 +175,9 @@ func testTdxSgxExtension(t *testing.T, ppid []byte, componentSvn byte, pceSvn in
 // The PPID of the world's PCK certificate.
 var testTdxPpid = bytes.Repeat([]byte{0x5a}, 16)
 
-// A world whose quotes, collateral and policy pass every check until a test changes one.
-func newTestTdxWorld(t *testing.T) *testTdxWorld {
+// The PCK certificate of the chip that ppid names, under the PCK CA.
+func newTestTdxPck(t *testing.T, platformCa *testCollateralPki, ppid []byte) *testCollateralPki {
 	t.Helper()
-	root := testTdxPki(t, "Intel SGX Root CA", nil, true, func(template *x509.Certificate) {
-		template.CRLDistributionPoints = []string{testTdxRootCrlPoint}
-	})
-	platformCa := testTdxPki(t, "Intel SGX PCK Platform CA", root, true, nil)
-	tcbSigner := testTdxPki(t, "Intel SGX TCB Signing", root, false, nil)
 	fmspc, err := hex.DecodeString(testTdxFmspc)
 	if err != nil {
 		t.Fatal(err)
@@ -191,13 +186,24 @@ func newTestTdxWorld(t *testing.T) *testTdxWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pck := testTdxPki(t, "Intel SGX PCK Certificate", platformCa, false, func(template *x509.Certificate) {
+	return testTdxPki(t, "Intel SGX PCK Certificate", platformCa, false, func(template *x509.Certificate) {
 		// Intel's PCK certificates carry six extensions, which the library counts
 		template.SubjectKeyId = bytes.Repeat([]byte{0x7c}, 20)
 		template.BasicConstraintsValid = true
 		template.CRLDistributionPoints = []string{"https://pcs.vendor.example/sgx/certification/v4/pckcrl?ca=platform"}
-		template.ExtraExtensions = []pkix.Extension{testTdxSgxExtension(t, testTdxPpid, 5, 13, pceId, fmspc)}
+		template.ExtraExtensions = []pkix.Extension{testTdxSgxExtension(t, ppid, 5, 13, pceId, fmspc)}
 	})
+}
+
+// A world whose quotes, collateral and policy pass every check until a test changes one.
+func newTestTdxWorld(t *testing.T) *testTdxWorld {
+	t.Helper()
+	root := testTdxPki(t, "Intel SGX Root CA", nil, true, func(template *x509.Certificate) {
+		template.CRLDistributionPoints = []string{testTdxRootCrlPoint}
+	})
+	platformCa := testTdxPki(t, "Intel SGX PCK Platform CA", root, true, nil)
+	tcbSigner := testTdxPki(t, "Intel SGX TCB Signing", root, false, nil)
+	pck := newTestTdxPck(t, platformCa, testTdxPpid)
 	attestationKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)

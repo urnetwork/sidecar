@@ -14,8 +14,8 @@
 //	who           the person's control session, with no agent among its ancestors, looked at anew for each link
 //	the files     of an attached session are open while it is attached, to the person's calls of the daemon and by the
 //	              enclave's own bounds for that session (file_open_remote.go). A joined one has none
-//	a place       for the steps of this computer's own agents, while a session there is attached, as a device is one and as
-//	              in an app. A step that starts there has the approvals and the limits of any agent started there
+//	its capacity  how much is free there is shown to this computer's own agents while a session there is attached, as in an
+//	              app. No step of a plan goes there for it: stepTargets leaves every cloud computer out
 //	the record    a link that opens is written into this device's record, as a link to a device is
 //
 // What proves the enclave, what a session there may ask for and what needs an approval is the link's and the enclave's own,

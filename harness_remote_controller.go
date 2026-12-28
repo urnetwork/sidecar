@@ -115,8 +115,8 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 			opened.Close()
 			return nil, err
 		}
-		// Only now that the link is in the record: a place for the steps of this computer's own agents, while the
-		// permission and the session last. A link that only manages is none.
+		// Only now that the link is in the record: a place for the steps of this computer's own agents, an enclave's
+		// its free capacity alone, while the permission and the session last. A link that only manages is none.
 		opened.onClose(self.attachRemoteHost(host, target, permit, opened))
 	}
 	if joining {
