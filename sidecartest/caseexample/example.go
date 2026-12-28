@@ -26,6 +26,9 @@ const (
 // <case>.run.json, which the generator takes from a record.
 const CasesFolder = ".cases"
 
+// What starts a text that Draft took from the case's test design, for the author to write anew.
+const DraftMark = "DRAFT: "
+
 // What a person wrote about one case. Do, See and the other texts name what the app's own words are by their
 // localization key, as [[sidecar_storage_title]], so that a changed word shows up.
 type Example struct {
@@ -56,7 +59,8 @@ type Example struct {
 // One step: what the person does, the commands it takes, and what they see.
 type ExampleStep struct {
 	Do string `json:"do"`
-	// The commands, as the record has them once its ids and names are steady words (Words). Their output comes from the record.
+	// The commands, as the record has them once its ids and names are steady words (Words). Their output comes from the
+	// record. One that ends in " …" is the beginning of a command, whose rest comes from the record too.
 	Types []string `json:"types,omitempty"`
 	// Leaves out what the commands print, where it is long and the step's See says what counts.
 	Quiet bool   `json:"quiet,omitempty"`
@@ -69,6 +73,8 @@ type ExampleStep struct {
 type ExampleShow struct {
 	Device string `json:"device"`
 	What   string `json:"what"`
+	// Whose device it is to the reader, such as "your colleague's laptop", where the record names a person's.
+	On string `json:"on,omitempty"`
 	// Shows the text of the screen in place of the parts the case requires of it.
 	Whole bool `json:"whole,omitempty"`
 }
@@ -129,16 +135,24 @@ func (self *Example) check() error {
 	require(0 < len(self.Steps), "steps: none")
 	for name, text := range map[string]string{"title": self.Title, "gives": self.Gives, "undo": self.Undo} {
 		require(strings.TrimSpace(text) != "", "%s: empty", name)
+		require(!strings.HasPrefix(text, DraftMark), "%s: still the draft's text", name)
 	}
 	require(!strings.Contains(self.Title, "\n") && !strings.Contains(self.Title, "[["), "title: one line, with no key in it")
 	require(self.Needs != nil, "needs: say what one needs, or [] for nothing but an account")
 	for index, step := range self.Steps {
 		require(strings.TrimSpace(step.Do) != "", "step %d: do is empty", index+1)
+		require(!strings.HasPrefix(step.Do, DraftMark), "step %d: still the draft's text", index+1)
 		require(!strings.HasPrefix(strings.TrimSpace(step.Do), "$"), "step %d: a command belongs into types", index+1)
 		require(!slices.Contains(step.Types, ""), "step %d: an empty command", index+1)
+		for _, show := range step.Shows {
+			require(show.On != "" || !strings.Contains(show.Device, "'s"), "step %d: on: say whose device %q is to the reader", index+1, show.Device)
+		}
 	}
 	require(!self.Script || self.Broke == "", "script: what goes wrong is told, not run")
 	require(!self.Script || slices.ContainsFunc(self.Steps, func(step *ExampleStep) bool { return 0 < len(step.Types) }), "script: no step types a command")
+	for index, need := range self.Needs {
+		require(strings.TrimSpace(need) != "" && !strings.HasPrefix(need, DraftMark), "needs: %d is empty or still the draft's text", index+1)
+	}
 	for _, placeholder := range self.Placeholders {
 		_, err := regexp.Compile(placeholder.Pattern)
 		require(err == nil && placeholder.Pattern != "", "placeholders: %q is no regular expression", placeholder.Pattern)

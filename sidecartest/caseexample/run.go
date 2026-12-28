@@ -67,21 +67,34 @@ func (self *Example) commands(record *Record) []string {
 	return slices.Compact(commands)
 }
 
+// What ends the beginning of a command, in Types.
+const typedRest = " …"
+
+// Whether command is the one that typed, one of a step's Types, names.
+func typedIs(typed string, command string) bool {
+	if beginning, cut := strings.CutSuffix(typed, typedRest); cut {
+		return command == beginning || strings.HasPrefix(command, beginning+" ")
+	}
+	return command == typed
+}
+
 // What the record has for each of the example's steps, and what it doesn't have. The commands must come in the example's
 // order. A screen may stand anywhere: a case often reads its screens again at its end.
 func (self *Example) RunOf(record *Record) (*Run, []string) {
 	run := &Run{Format: RecordFormat, Case: self.Case, Test: self.Test, Commands: self.commands(record), Steps: []*RunStep{}}
 	missing := []string{}
-	next := 0
+	next, terminal := 0, ""
 	for index, step := range self.Steps {
 		ran := &RunStep{}
 		run.Steps = append(run.Steps, ran)
 		for _, typed := range step.Types {
-			at := -1
+			at, command := -1, &RunCommand{}
 			for candidate := next; candidate < len(record.Steps); candidate++ {
-				if each := record.Steps[candidate]; each.Kind == StepTyped && self.Words(each.Text) == typed {
-					at = candidate
-					break
+				if each := record.Steps[candidate]; each.Kind == StepTyped {
+					if command.Typed = self.Words(each.Text); typedIs(typed, command.Typed) {
+						at = candidate
+						break
+					}
 				}
 			}
 			if at < 0 {
@@ -89,7 +102,11 @@ func (self *Example) RunOf(record *Record) (*Run, []string) {
 				continue
 			}
 			next = at + 1
-			command := &RunCommand{Typed: typed}
+			if device := record.Steps[at].Device; self.Script && terminal != "" && device != terminal {
+				missing = append(missing, fmt.Sprintf("step %d: script: %q is typed at another computer, which no one script can do", index+1, command.Typed))
+			} else {
+				terminal = device
+			}
 			for _, each := range record.Steps[next:] {
 				if each.Of == at+1 {
 					command.Printed = strings.Trim(self.Words(each.Text), "\n")
@@ -134,6 +151,28 @@ func (self *Example) screen(record *Record, show *ExampleShow) *RunScreen {
 		return nil
 	}
 	return screen
+}
+
+// What of the run no longer fits the example's steps, because the example was written anew after the run was taken.
+func (self *Example) misfits(run *Run) []string {
+	if run.Test != self.Test {
+		return []string{fmt.Sprintf("the run that is kept is one of %s", run.Test)}
+	}
+	if len(run.Steps) != len(self.Steps) {
+		return []string{fmt.Sprintf("the run that is kept has %d steps, and the example %d", len(run.Steps), len(self.Steps))}
+	}
+	misfits := []string{}
+	for index, step := range self.Steps {
+		ran := run.Steps[index]
+		same := slices.EqualFunc(step.Types, ran.Commands, func(typed string, command *RunCommand) bool { return typedIs(typed, command.Typed) }) &&
+			slices.EqualFunc(step.Shows, ran.Screens, func(show *ExampleShow, screen *RunScreen) bool {
+				return show.Device == screen.Device && show.What == screen.What
+			})
+		if !same {
+			misfits = append(misfits, fmt.Sprintf("step %d: the run that is kept has other commands or screens", index+1))
+		}
+	}
+	return misfits
 }
 
 func runPath(examples string, caseId string) string {

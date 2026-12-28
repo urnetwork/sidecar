@@ -5,7 +5,7 @@
 //	Example   what a person wrote about the case: what one gets, what one needs, and a line for each step (example.go)
 //	Run       what of the record the example shows, with steady words in place of ids, addresses, times and names
 //	          (run.go, words.go)
-//	README.md and run.sh, made of the two (render.go)
+//	README.md and run.sh, made of the two (render.go), in a folder that the generator keeps (generate.go)
 //
 // Commands and their output are written by no one: they come from a record. A case whose commands are other than its
 // example's is found by the case itself as it ends (Check), and by the generator, cmd/case-examples.
