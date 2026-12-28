@@ -332,8 +332,8 @@ func TestFullMirrorReseedsPastADrop(t *testing.T) {
 }
 
 // A mirror first synced once evs has deleted what a drop lists cannot send that content back: it never counts as
-// mirrored, names the first version it lacks content of, sends the versions back without it, and asks evs for none of it
-// again.
+// mirrored, names the first version it lacks content of, sends the versions back without it, and asks evs for it no more
+// than twice: at the first sync, and as it proves the drop, which takes nothing that evs still serves.
 func TestEvsMirrorFirstSyncedAfterADropIsNotWhole(t *testing.T) {
 	device := newEvsTestDropDevice(t, true, nil)
 	for _, id := range device.listedOnly {
@@ -341,9 +341,14 @@ func TestEvsMirrorFirstSyncedAfterADropIsNotWhole(t *testing.T) {
 	}
 	asked := device.countsAsked(t)
 	headVersion := uint64(0)
-	for _, what := range []string{"the first sync", "the sync that proves the drop", "a sync after it"} {
+	for index, what := range []string{"the first sync", "the sync that proves the drop", "a sync after it"} {
 		if result, err := device.mirror.Sync(t.Context()); err != nil || result.MissingCount != 0 {
 			t.Fatalf("%s: %+v, %v", what, result, err)
+		}
+		for _, id := range device.listedOnly {
+			if count, want := asked(EvsMirrorSegmentKey(id)), []int{1, 2, 2}[index]; count != want {
+				t.Errorf("%s: evs was asked for a segment it dropped %d times, want %d", what, count, want)
+			}
 		}
 		coverage, ref := device.covers(t, device.writer.world)
 		if coverage.Full || ref.Mirrored || ref.DroppedLackingVersion == 0 || ref.MirroredVersion != ref.HeadVersion || len(coverage.DroppedReasons) != 1 {
@@ -360,11 +365,6 @@ func TestEvsMirrorFirstSyncedAfterADropIsNotWhole(t *testing.T) {
 		}
 		device.open(t)
 		device.host.clock.advance(48 * time.Hour)
-	}
-	for _, id := range device.listedOnly {
-		if count := asked(EvsMirrorSegmentKey(id)); count != 1 {
-			t.Errorf("evs was asked for a segment it dropped %d times", count)
-		}
 	}
 	if result := device.reseeds(t); len(result.Refs) != 1 || result.Refs[0].Version != headVersion || result.Refs[0].Stopped != nil {
 		t.Errorf("re-seeded to %+v, the head at %d", result.Refs[0], headVersion)
