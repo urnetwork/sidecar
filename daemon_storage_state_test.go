@@ -39,6 +39,8 @@ func TestDaemonStorageStateCarriesEveryField(t *testing.T) {
 			*field = time.UnixMilli(1)
 		case **QuotaPlanEnd:
 			*field = &QuotaPlanEnd{State: "synthetic"}
+		case *StorageJoinPageStage:
+			*field = "synthetic"
 		case **Id:
 			id := NewId()
 			*field = &id
