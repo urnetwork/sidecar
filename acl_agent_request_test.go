@@ -187,12 +187,14 @@ func TestAgentRequestSaysWhatItGives(t *testing.T) {
 		note    string
 		meaning []string
 		lines   []string
+		// the limit as the terminal writes it
+		limit string
 	}{
 		{level: testAgentLevels[0], note: ApprovalNoteDoesSeeAgent, meaning: []string{"works or waits", "nothing of what it works on"},
 			lines: []string{"allows | word may_see_agent"}},
 		{level: testAgentLevels[1], note: ApprovalNoteDoesPromptAgent, meaning: []string{"prompt, steer and stop", "$2.50", "no plan of yours", "cannot reach another agent",
 			"only once you have read and sent it", "Files changed for them stay and may be run later", "reads it at your next prompt"},
-			lines: []string{"allows | word may_prompt_agent", "spend_limit | amount 2500000000USD"}},
+			lines: []string{"allows | word may_prompt_agent", "spend_limit | amount 2500000000USD"}, limit: "$2.50 (2500000000 nano-USD)"},
 	} {
 		stored, err := NewCanonicalAction(testAgentRequestAction(subject, target, agentId, each.level))
 		if err != nil {
@@ -230,6 +232,9 @@ func TestAgentRequestSaysWhatItGives(t *testing.T) {
 			t.Errorf("level %d says every agent there:\n%s", each.level, strings.Join(got, "\n"))
 		}
 		for _, field := range render.Fields {
+			if field.Name == "spend_limit_nano_usd" && field.Value != each.limit {
+				t.Errorf("level %d: the limit reads %q, not %q", each.level, field.Value, each.limit)
+			}
 			if !slices.ContainsFunc(page.Lines, func(line *ApprovalLine) bool { return line.Name == field.Name }) && !testApprovalFieldMeant(page, field.Name) && field.Name != "uses" {
 				t.Errorf("level %d: %s stands in the text alone", each.level, field.Name)
 			}

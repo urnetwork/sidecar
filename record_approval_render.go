@@ -349,6 +349,9 @@ func approvalRenderValues(field protoreflect.FieldDescriptor, value protoreflect
 		return values, texts
 	}
 	text := scalar(value)
+	if slices.Contains(approvalComputeUsdFields, string(field.ContainingMessage().Name())+"."+string(field.Name())) {
+		return []protoreflect.Value{value}, []string{approvalComputeUsd(value.Uint()) + " (" + text + " nano-USD)"}
+	}
 	if field.ContainingMessage().Name() != "CanonicalAction" {
 		return []protoreflect.Value{value}, []string{text}
 	}
