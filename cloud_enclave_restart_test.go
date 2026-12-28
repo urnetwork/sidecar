@@ -290,9 +290,17 @@ func TestCloudEnclaveRestartKeepsTheVmsImage(t *testing.T) {
 	// this device could not check what the image shows on Google's SEV-SNP machines
 	unpin := testPinShielded(world.verify.provider, own)
 	world.onMachine(t, first.StackId, "n2d-standard-2")
+	release := world.provider.args.Release
+	world.provider.args.Release = nil
 	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
 		!strings.Contains(err.Error(), "no signed measurements") {
 		t.Fatalf("an SEV-SNP machine started with no release source: %v", err)
+	}
+	// and with one, whose release lists no measurement for that machine
+	world.provider.args.Release = release
+	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
+		!strings.Contains(err.Error(), "against its signed release") {
+		t.Fatalf("an SEV-SNP machine started that the release lists nothing for: %v", err)
 	}
 	unpin()
 	world.onMachine(t, first.StackId, first.MachineType)

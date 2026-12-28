@@ -176,8 +176,15 @@ func TestCloudEnclaveUpdateRefusals(t *testing.T) {
 	wizard.args.Adapters[CloudGcp] = world.adapter
 	unpin := testPinShielded(world.verify.provider, newest)
 	world.onMachine(t, stackId, "n2d-standard-2")
+	release := world.provider.args.Release
+	world.provider.args.Release = nil
 	if _, err := wizard.Update(t.Context(), stackId); CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "no signed measurements") {
 		t.Fatalf("an SEV-SNP machine was updated with no release source: %v", err)
+	}
+	// and with one, whose release lists no measurement for that machine
+	world.provider.args.Release = release
+	if _, err := wizard.Update(t.Context(), stackId); CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "against its signed release") {
+		t.Fatalf("an SEV-SNP machine was updated that the release lists nothing for: %v", err)
 	}
 	unpin()
 	world.onMachine(t, stackId, first.MachineType)
