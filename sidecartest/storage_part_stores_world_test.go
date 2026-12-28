@@ -2,6 +2,7 @@ package sidecartest
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -84,6 +85,31 @@ func TestAPartWhoseStorageWentOnKeepsTheOnlyCopy(t *testing.T) {
 				}
 			}()
 		}
+	}
+}
+
+// The person's second device goes on with a repo that the first one had opened at the other store, and its part ends before
+// it learns that. Its record says nothing of the proof, and still the repo doesn't open at its source beside the open one.
+func TestASecondDevicesPartNeverOpensARepoTwice(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		func() {
+			defer nameTestCase(t, fmt.Sprintf("down %t", down))()
+			world := newPartWorld(t, down)
+			world.stoppedPart(sidecar.StorageMigrateBarrierActivate)
+			world.records, world.arriveError = NewFakeStore().Root(), errors.New("the other store answers nothing")
+			second := world.stoppedPart(storagePartKillArrival)
+			source, destination := world.repoState(world.source), world.repoState(world.destination)
+			if source != protocol.EvsRepoState_EVS_REPO_MOVING || destination != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+				t.Fatalf("before the part ends the source is %s and the other store %s", source, destination)
+			}
+			if err := world.settle(second, world.destinationStore()); err != nil {
+				t.Fatal(err)
+			}
+			source, destination = world.repoState(world.source), world.repoState(world.destination)
+			if source != protocol.EvsRepoState_EVS_REPO_MOVED || destination != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+				t.Fatalf("after the part the source is %s and the other store %s", source, destination)
+			}
+		}()
 	}
 }
 
