@@ -124,12 +124,13 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 	method := sidecar.DaemonRgSparseMethod(&sidecar.DaemonGitBackends{
 		Network: func(call *sidecar.DaemonCall, name string) (sidecar.DaemonGitNetwork, error) { return network, nil },
 	})
+	var answer any
 	ask := func(params *sidecar.DaemonRgSparseParams) error {
 		encoded, err := json.Marshal(params)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = method.Handler(t.Context(), &sidecar.DaemonCall{Hello: &sidecar.DaemonHello{PeerPid: 4242}, Params: encoded})
+		answer, err = method.Handler(t.Context(), &sidecar.DaemonCall{Hello: &sidecar.DaemonHello{PeerPid: 4242}, Params: encoded})
 		return err
 	}
 	groups := [][][]uint32{{{1}}}
@@ -140,6 +141,7 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 		"both at once":              {Dir: worktree, Paths: []string{"src/b.go"}, Groups: groups, Fetch: true},
 		"a full clone":              {Dir: whole, Paths: []string{"src/b.go"}, Fetch: true},
 		"a directory of no clone":   {Dir: t.TempDir(), Paths: []string{"src/b.go"}, Groups: groups},
+		"a size below nothing":      {Dir: worktree, Paths: []string{"src/b.go"}, Fetch: true, MaxByteCount: -1},
 	} {
 		if err := ask(params); err == nil {
 			t.Errorf("%s was taken", name)
@@ -148,7 +150,18 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 	if err := ask(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"docs/a.md", "../outside", ".git/config"}, Fetch: true}); err != nil {
 		t.Fatalf("paths the clone did not leave out: %v", err)
 	}
-	if oid := gitWorldBlobOid(t, writer, dir, "b\n"); repository.Objects().Local(oid) {
-		t.Fatal("a file nobody asked for was fetched")
+	// one past the size the search reads is told by its size alone, though only the device's store knows it
+	oid := gitWorldBlobOid(t, writer, dir, "b\n")
+	if err := ask(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"src/b.go"}, Fetch: true, MaxByteCount: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if large := answer.(*sidecar.DaemonRgSparseResult).Large; len(large) != 1 || large["src/b.go"] != 2 {
+		t.Fatalf("a file past the size: %v", large)
+	}
+	if gitWorldHolds(repository.Objects(), oid) {
+		t.Fatal("a file nobody asked for, or one past the size, was fetched")
+	}
+	if err := ask(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"src/b.go"}, Fetch: true, MaxByteCount: 2}); err != nil || !repository.Objects().Local(oid) {
+		t.Fatalf("a file of the size: %v", err)
 	}
 }

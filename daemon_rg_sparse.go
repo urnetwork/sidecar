@@ -5,7 +5,8 @@
 // for the two things that need one. files.rg_sparse names the worktree and paths of it its checkout left out:
 //
 //	narrow  with groups, what a match needs of the index's keys, it answers the paths the ref's index rules out
-//	fetch   with fetch, it brings their blobs into the worktree's own store, each held to its oid
+//	fetch   with fetch, it brings their blobs into the worktree's own store, each held to its oid, but for those past the
+//	        size the terminal reads, whose sizes it answers
 //
 // It answers no file's text, reads no path but the worktree's .git, and takes no path the worktree's index does not list
 // as left out. The network is the one the worktree's remote names, resolved as git.run resolves it (git_daemon.go), and
@@ -43,12 +44,16 @@ type DaemonRgSparseParams struct {
 	Groups [][][]uint32 `json:"groups,omitempty"`
 	// Bring the paths' blobs, in place of the question.
 	Fetch bool `json:"fetch,omitempty"`
+	// With Fetch, the most bytes of a blob to bring, 0 for no limit.
+	MaxByteCount int64 `json:"max_byte_count,omitempty"`
 }
 
 // files.rg_sparse's answer.
 type DaemonRgSparseResult struct {
 	// Those of the paths that hold no match.
 	RuledOut []string `json:"ruled_out,omitempty"`
+	// The sizes of those past MaxByteCount, whose blobs were not brought.
+	Large map[string]uint64 `json:"large,omitempty"`
 }
 
 // Asks the daemon files.rg_sparse: the terminal's control session.
@@ -62,7 +67,7 @@ func DaemonRgSparseMethod(backends *DaemonGitBackends) *DaemonMethod {
 	return &DaemonMethod{Name: DaemonMethodRgSparse, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 		params := &DaemonRgSparseParams{}
 		if err := json.Unmarshal(call.Params, params); err != nil || !filepath.IsAbs(params.Dir) || len(params.Paths) == 0 ||
-			params.Fetch == (0 < len(params.Groups)) {
+			params.Fetch == (0 < len(params.Groups)) || params.MaxByteCount < 0 {
 			return nil, errDaemonRgSparseParams
 		}
 		repository, closeRepository, err := openDaemonRgSparse(ctx, backends, call, params.Dir)
@@ -71,7 +76,11 @@ func DaemonRgSparseMethod(backends *DaemonGitBackends) *DaemonMethod {
 		}
 		defer closeRepository()
 		if params.Fetch {
-			return &DaemonRgSparseResult{}, repository.fetchUnfetched(ctx, params.Paths)
+			large, err := repository.fetchUnfetched(ctx, params.Paths, params.MaxByteCount)
+			if err != nil {
+				return nil, err
+			}
+			return &DaemonRgSparseResult{Large: large}, nil
 		}
 		query := &SearchQuery{}
 		for _, alternatives := range params.Groups {
@@ -95,7 +104,7 @@ func openDaemonRgSparse(ctx context.Context, backends *DaemonGitBackends, call *
 	if err != nil {
 		return nil, nil, err
 	}
-	repository, err := func() (*GitRepository, error) {
+	repository, err := func() (_ *GitRepository, returnErr error) {
 		repository, err := openGitSparseReader(fileSystem, backends.gitSettings())
 		if err != nil {
 			return nil, err
@@ -103,6 +112,11 @@ func openDaemonRgSparse(ctx context.Context, backends *DaemonGitBackends, call *
 		if repository == nil {
 			return nil, errDaemonRgSparseNone
 		}
+		defer func() {
+			if returnErr != nil {
+				repository.Close()
+			}
+		}()
 		remote, err := ParseGitRemoteUrl(repository.Remote())
 		if err != nil {
 			return nil, err
@@ -120,7 +134,7 @@ func openDaemonRgSparse(ctx context.Context, backends *DaemonGitBackends, call *
 				return nil, fmt.Errorf("%w: %w", errGitDaemonUntrusted, err)
 			}
 		}
-		args, err := gitDaemonConnection(ctx, call, network, remote, "", fileSystem)
+		args, err := gitDaemonConnection(ctx, call, network, remote, dir, fileSystem)
 		if err != nil {
 			return nil, err
 		}
@@ -129,7 +143,7 @@ func openDaemonRgSparse(ctx context.Context, backends *DaemonGitBackends, call *
 	if err != nil {
 		return nil, nil, errors.Join(err, closeFileSystem())
 	}
-	return repository, closeFileSystem, nil
+	return repository, func() error { return errors.Join(repository.Close(), closeFileSystem()) }, nil
 }
 
 // A terminal's directory as its search's host.
@@ -181,8 +195,10 @@ func (self *rgSparseTerminalHost) ruleOut(ctx context.Context, worktree *rgSpars
 }
 
 // See rgSparseHost.
-func (self *rgSparseTerminalHost) fetch(ctx context.Context, worktree *rgSparseWorktree, paths []string) error {
-	return self.asked(ctx, &DaemonRgSparseParams{Dir: worktree.dir, Paths: paths, Fetch: true}, &DaemonRgSparseResult{})
+func (self *rgSparseTerminalHost) fetch(ctx context.Context, worktree *rgSparseWorktree, paths []string, maxByteCount int64) (map[string]uint64, error) {
+	result := &DaemonRgSparseResult{}
+	err := self.asked(ctx, &DaemonRgSparseParams{Dir: worktree.dir, Paths: paths, Fetch: true, MaxByteCount: maxByteCount}, result)
+	return result.Large, err
 }
 
 // Asks the daemon, where the terminal reaches one.
