@@ -60,10 +60,10 @@ type SidecarRemovalAuthority interface {
 	TakeRemoval(ctx context.Context, sidecarId Id, entryBytes []byte) error
 }
 
-// Whether nobody started this device's network, as its store says (identity_network_start.go), and whether the device waits to be
-// let in, by a read of the network's log to its end now (identity_waiting.go). Each nil in a build without that.
+// Whether nobody started this device's network, as its store says now (identity_network_start.go), and whether the device waits to
+// be let in, by a read of the network's log to its end now (identity_waiting.go). Each nil in a build without that.
 var (
-	sidecarNetworkAbsent  func(sidecar *Sidecar) bool
+	sidecarNetworkAbsent  func(ctx context.Context, sidecar *Sidecar) bool
 	sidecarWaitsToBeLetIn func(ctx context.Context, sidecar *Sidecar) bool
 )
 
@@ -109,7 +109,7 @@ func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) (re
 	}
 	authority := self.authority()
 	if authority == nil || authority.Pin() == nil {
-		if sidecarNetworkAbsent != nil && sidecarNetworkAbsent(self) {
+		if sidecarNetworkAbsent != nil && sidecarNetworkAbsent(ctx, self) {
 			// nobody started the network, as its store says: no log admitted this device, so there is nothing to revoke
 			return false, nil
 		}

@@ -155,6 +155,24 @@ func TestASignInAloneStartsNoNetwork(t *testing.T) {
 	if _, err := secrets.Get(sidecarFirstConfigDraftName); !errors.Is(err, ErrSidecarStoreAbsent) {
 		t.Fatalf("a candidate Genesis was drafted: %v", err)
 	}
+	// the store's earlier answer isn't enough: it may not answer now, and somebody may have started the network since
+	for _, change := range []struct {
+		projection *sidecarConfigProjectionReply
+		start      SidecarNetworkStart
+	}{
+		{start: SidecarNetworkStartAbsent},
+		{projection: &sidecarConfigProjectionReply{Genesis: []byte("a genesis")}, start: SidecarNetworkStartNone},
+	} {
+		world.api.stateLock.Lock()
+		world.api.projection = change.projection
+		world.api.stateLock.Unlock()
+		if removed, err := world.sidecar.signOut(t.Context(), identity); !errors.Is(err, ErrSidecarLogoutUnverified) || removed {
+			t.Fatalf("it leaves without a word to the log, on the store's earlier answer: %t, %v", removed, err)
+		}
+		if start := world.sidecar.NetworkStart(); start != change.start {
+			t.Fatalf("the network's start is %q, not %q", start, change.start)
+		}
+	}
 }
 
 // `ur`'s device starts a log on its own client, and on a paired one only where it holds its own Community store.
