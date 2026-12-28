@@ -388,7 +388,9 @@ func TestACopyTakesTheLostDevicesPlaceAcrossKills(t *testing.T) {
 }
 
 // A store that was a full copy opens with its re-seed gate on while the devices may still bring what the copy lacked, so none of
-// its jobs runs without it, after each close too. Any other store opens with it off, and so does this one after BringTime.
+// its jobs runs without it, after each close too. Any other store opens with it off, and so does this one after BringTime. The
+// store is raw with no end from before the gate goes on until just before it goes off, and the gate stays on where that can't
+// be written.
 func TestAStoreThatWasACopyOpensWithItsGateOn(t *testing.T) {
 	take := newStorageTakeTestCopy(t, true)
 	sidecar, ask := take.device.sidecar, take.ask()
@@ -421,32 +423,91 @@ func TestAStoreThatWasACopyOpensWithItsGateOn(t *testing.T) {
 	if takeOverAt(directory) != ask.TakeOverId || takeOverAt(other[:]) != (Id{}) || takeOverAt(nil) != (Id{}) {
 		t.Fatalf("the gate is for %s, %s and %s", takeOverAt(directory), takeOverAt(other[:]), takeOverAt(nil))
 	}
-	for range 2 {
+	rawPath, err := storageControlPath(storageRawName, DefaultStorageBackendSettings().Format)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(takeOverId Id) *StorageService {
+		t.Helper()
 		held, err := sidecar.storageComponent().keeper().OpenHeld(t.Context(), &StorageHeldArgs{
 			NetworkId: take.world.net.networkId, GenesisSha256: directory, Settings: sidecar.storageSettings(), Network: true,
-			TakeOverId: takeOverAt(directory), Host: storageHeldHost{sidecar: sidecar},
+			TakeOverId: takeOverId, Host: storageHeldHost{sidecar: sidecar},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		service := held.(*StorageService)
-		// all that the copy brought came in raw, and what lands from here on is the store's own
-		if until, err := service.Backend().RawUntil(t.Context()); err != nil || until.IsZero() || until.UnixMilli() == storageRawGoing {
-			t.Errorf("the store is raw until %s, %v", until, err)
+		return held.(*StorageService)
+	}
+	// whether the store is raw with no end
+	going := func(service *StorageService) bool {
+		t.Helper()
+		until, err := service.Backend().RawUntil(t.Context())
+		if err != nil || until.IsZero() {
+			t.Fatalf("the store is raw until %s, %v", until, err)
+		}
+		return until.UnixMilli() == storageRawGoing
+	}
+	set := func(service *StorageService, takeOverId Id) {
+		t.Helper()
+		if err := service.setTakeOver(t.Context(), takeOverId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for round := range 2 {
+		service := open(takeOverAt(directory))
+		if !going(service) {
+			t.Error("what the devices bring would be judged by its date")
 		}
 		if !service.gates.Reseed() || !slices.Equal(service.gates.InboundMigrations(), []Id{ask.TakeOverId}) {
 			t.Errorf("the store opened with its gate on for %v", service.gates.InboundMigrations())
 		}
 		// the keeper holds the same one on, and ends it once
-		service.setTakeOver(ask.TakeOverId)
-		service.setTakeOver(Id{})
-		service.setTakeOver(Id{})
-		if service.gates.Reseed() {
-			t.Error("the gate is on after its end")
+		set(service, ask.TakeOverId)
+		if round == 0 {
+			storageFs, err := sidecar.storageComponent().storesFs()
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := storageFs.OpenStorageRoot(StorageStoreDirectoryName(take.world.net.networkId, directory))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			// a directory in the mark's place lets nothing be written there
+			if err := errors.Join(root.Remove(rawPath), root.MakeDirectory(rawPath)); err != nil {
+				t.Fatal(err)
+			}
+			if err := service.setTakeOver(t.Context(), Id{}); err == nil || !service.gates.Reseed() {
+				t.Fatalf("the gate went off before the mark had its end: %v", err)
+			}
+			if err := root.RemoveDirectory(rawPath); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set(service, Id{})
+		set(service, Id{})
+		if service.gates.Reseed() || going(service) {
+			t.Error("the gate is on after its end, or the store raw")
 		}
 		if err := service.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// it was off when the time to bring the rest ended: the keeper's first look gives the mark its end
+	service := open(ask.TakeOverId)
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	service = open(Id{})
+	if service.gates.Reseed() || !going(service) {
+		t.Error("a store that opens late")
+	}
+	set(service, Id{})
+	if going(service) {
+		t.Error("the store stays raw for good")
+	}
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
 	}
 	opened := func(before time.Duration) {
 		t.Helper()
@@ -596,6 +657,9 @@ func TestWhoAsksAFullCopy(t *testing.T) {
 		{who: "an Owner's", askerId: log.owner.sidecarId, ask: &storageCopyAsk{Ask: "something else"}, allowed: false},
 		{who: "a member's", askerId: member.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskBrought}, allowed: false},
 		{who: "a member's", askerId: member.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskBrought, TakeOverId: &takeOverId, LowerRepoIds: []byte{1}}, allowed: false},
+		{who: "a member's", askerId: member.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskBrought, TakeOverId: &takeOverId, HeldRepoIds: []byte{1}}, allowed: false},
+		{who: "a member's", askerId: member.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskSigned, TakeOverId: &takeOverId, LowerRepoIds: repoId.Bytes()}, allowed: false},
+		{who: "an Owner's", askerId: log.owner.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskSigned, LowerRepoIds: repoId.Bytes()}, allowed: false},
 	} {
 		if _, err := sidecar.answerStorageCopy(t.Context(), c.askerId, c.ask); (err == nil) != c.allowed {
 			t.Errorf("%s device asked %q: %v", c.who, c.ask.Ask, err)
@@ -608,8 +672,21 @@ func TestWhoAsksAFullCopy(t *testing.T) {
 		}
 	}
 
+	// a device that couldn't bring all it holds hasn't brought its part, and an Owner's device hears of which repos it holds more
+	lowerId, heldId := NewId(), NewId()
+	if _, err := sidecar.answerStorageCopy(t.Context(), member.sidecarId, &storageCopyAsk{Ask: storageCopyAskBrought, TakeOverId: &takeOverId, HeldRepoIds: heldId.Bytes()}); err != nil {
+		t.Fatal(err)
+	}
+	if kept := take.record().Take; len(kept.BroughtIds) != 0 || !slices.Contains(sidecar.storageTakeAwaited(log.log.State(), kept), member.sidecarId) {
+		t.Errorf("a device that holds more has brought its part: %+v", kept)
+	}
+	for askerId, sees := range map[Id][]byte{log.owner.sidecarId: heldId.Bytes(), member.sidecarId: nil} {
+		if answer, err := sidecar.answerStorageCopy(t.Context(), askerId, &storageCopyAsk{Ask: storageCopyAskPart}); err != nil || !bytes.Equal(answer.HeldRepoIds, sees) {
+			t.Errorf("%s hears of what a device holds: %+v, %v", askerId, answer, err)
+		}
+	}
+
 	// each device but the lost one brings its part once
-	lowerId := NewId()
 	for range 2 {
 		if _, err := sidecar.answerStorageCopy(t.Context(), member.sidecarId, &storageCopyAsk{Ask: storageCopyAskBrought, TakeOverId: &takeOverId, LowerRepoIds: lowerId.Bytes()}); err != nil {
 			t.Fatal(err)
@@ -619,9 +696,20 @@ func TestWhoAsksAFullCopy(t *testing.T) {
 	if !slices.Equal(kept.BroughtIds, []Id{member.sidecarId}) || !bytes.Equal(kept.LowerRepoIds, joinRepoIds(repoId.Bytes(), lowerId.Bytes())) {
 		t.Errorf("what was brought: %+v", kept)
 	}
+	if len(kept.Held) != 0 {
+		t.Errorf("a device that brought the rest still holds more: %+v", kept.Held)
+	}
 	awaited := sidecar.storageTakeAwaited(log.log.State(), kept)
 	if slices.Contains(awaited, take.world.holder.sidecarId) || slices.Contains(awaited, member.sidecarId) || !slices.Contains(awaited, log.owner.sidecarId) {
 		t.Errorf("still awaited: %v", awaited)
+	}
+
+	// what an Owner's device signed waits no longer
+	if _, err := sidecar.answerStorageCopy(t.Context(), log.owner.sidecarId, &storageCopyAsk{Ask: storageCopyAskSigned, TakeOverId: &takeOverId, LowerRepoIds: repoId.Bytes()}); err != nil {
+		t.Fatal(err)
+	}
+	if kept := take.record().Take; !bytes.Equal(kept.LowerRepoIds, lowerId.Bytes()) {
+		t.Errorf("what is still to be signed: %x", kept.LowerRepoIds)
 	}
 }
 
@@ -830,11 +918,14 @@ func TestThePageSaysWhereATakingOverStands(t *testing.T) {
 		{name: "the lost device goes", record: &storageCopiesRecord{Drive: drive(storageDriveRemove)}, want: StorageTakeOverRunning, wantId: &copyId},
 		{name: "the lost device's removal needs a key", record: &storageCopiesRecord{Drive: drive(storageDriveWaits)}, want: StorageTakeOverWaits, wantId: &copyId},
 		{name: "in use", record: &storageCopiesRecord{Drive: drive(storageDriveSign)}, want: StorageTakeOverDone, wantId: &copyId},
+		{name: "in use for long, with something still to sign", record: &storageCopiesRecord{Drive: &storageTakeDrive{CopyId: copyId, Stage: storageDriveSign, NextMs: 1}}, want: "", wantId: nil},
 		{name: "this device's copy", record: &storageCopiesRecord{Take: take(storageTakeLog, now)}, want: StorageTakeOverRunning, wantId: &thisId},
 		{name: "a refused one", record: &storageCopiesRecord{Take: take(storageTakeRefused, now)}, want: "", wantId: nil},
 		{name: "open today", record: &storageCopiesRecord{Take: take(storageTakeOpen, now.Add(-time.Hour))}, want: StorageTakeOverDone, wantId: &thisId},
 		{name: "open long ago", record: &storageCopiesRecord{Take: take(storageTakeOpen, now.Add(-48*time.Hour))}, want: "", wantId: nil},
 		{name: "another device went over", record: &storageCopiesRecord{Part: &storageTakePart{HolderId: copyId}}, want: StorageTakeOverDone, wantId: &copyId},
+		{name: "one that couldn't bring all today", record: &storageCopiesRecord{Part: &storageTakePart{HolderId: copyId, TryCount: 3, AtMs: now.Add(-time.Hour).UnixMilli()}}, want: StorageTakeOverDone, wantId: &copyId},
+		{name: "one that couldn't bring all long ago", record: &storageCopiesRecord{Part: &storageTakePart{HolderId: copyId, TryCount: 3, AtMs: now.Add(-48 * time.Hour).UnixMilli()}}, want: "", wantId: nil},
 	} {
 		page := &StorageCopies{}
 		c.record.fillTakeOver(page, now, thisId)
@@ -878,9 +969,10 @@ func TestTheQuestionsAboutALostDeviceSayWhatTheySignOut(t *testing.T) {
 	}
 }
 
-// All that a copy brought came in raw, and its mark has its end before the copy is a store, wherever the taking over was cut off
-// and went on later: the first night of the storage would delete the contents that no pidx/ entry seems to be older than.
-func TestACopyIsAStoreOnlyOnceItsRawMarkHasAnEnd(t *testing.T) {
+// All that a copy brought came in raw, and it is a store only with a mark that has no end while the devices bring the rest,
+// wherever the taking over was cut off and went on later: the first night of the storage would delete the contents that no
+// pidx/ entry seems to be older than, and a segment that a device sent days ago.
+func TestACopyIsAStoreOnlyWithItsRawMark(t *testing.T) {
 	rawPath, err := storageControlPath(storageRawName, DefaultStorageBackendSettings().Format)
 	if err != nil {
 		t.Fatal(err)
@@ -973,14 +1065,13 @@ func TestACopyIsAStoreOnlyOnceItsRawMarkHasAnEnd(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if until, store := looks(); store && (until.IsZero() || until.UnixMilli() == storageRawGoing) {
+			if until, store := looks(); store && until.UnixMilli() != storageRawGoing {
 				t.Fatalf("cut off, it is a store that is raw until %s", until)
 			}
-			begun := sidecar.clock.Now().Truncate(time.Millisecond)
 			if err := sidecar.placeStorageCopy(t.Context(), take.record().Take); err != nil {
 				t.Fatal(err)
 			}
-			if until, store := looks(); !store || until.Before(begun) || until.UnixMilli() == storageRawGoing {
+			if until, store := looks(); !store || until.UnixMilli() != storageRawGoing {
 				t.Errorf("in the holder's place: raw until %s, a store %t", until, store)
 			}
 		})

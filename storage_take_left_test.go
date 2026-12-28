@@ -315,6 +315,9 @@ func TestTheGateIsOnAcrossAKillBetweenTwoFolders(t *testing.T) {
 	if !take.service.gates.Reseed() || !slices.Equal(take.service.gates.InboundMigrations(), []Id{ask.TakeOverId}) {
 		t.Fatalf("the store opened with its gate on for %v", take.service.gates.InboundMigrations())
 	}
+	if until, err := take.service.Backend().RawUntil(t.Context()); err != nil || until.UnixMilli() != storageRawGoing {
+		t.Fatalf("what the devices bring would be judged by its date: raw until %s, %v", until, err)
+	}
 
 	if err := take.cluster().Delete(t.Context(), EvsRepoObjectKey(last)); err != nil {
 		t.Fatal(err)
@@ -411,6 +414,16 @@ func TestAYesNeedsTheLostHolderGivenUp(t *testing.T) {
 	}
 	if signIns := storageHolderSignIns(enclaves, holderId); !slices.Equal(signIns, []Id{holderId}) {
 		t.Errorf("the enclave's sign-ins: %v", signIns)
+	}
+	// after a restart the storage is the later start's, and the earlier one, whose removal isn't written yet, comes after it
+	net, next := world.net, world.next
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, world.admission(next))
+	if signIns := storageHolderSignIns(net.log.State(), next.sidecarId); !slices.Equal(signIns, []Id{next.sidecarId, holderId}) {
+		t.Errorf("the sign-ins of an enclave that restarted: %v", signIns)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(world.holder, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	if signIns := storageHolderSignIns(net.log.State(), next.sidecarId); !slices.Equal(signIns, []Id{next.sidecarId}) {
+		t.Errorf("the sign-ins of an enclave whose earlier start was removed: %v", signIns)
 	}
 	if err := errors.Join(sidecar.noteEnclaveGone(tagId), sidecar.noteEnclaveGone(tagId)); err != nil {
 		t.Fatal(err)

@@ -3380,6 +3380,10 @@ existing  if the segment exists (412), evs HEADs it (one HDD operation, only on 
           the chain under a new key and nonce, so a new segment id
           In a repo that is arriving a receipt of any age stands: a migration's mover sends each segment as its source
           has it, and orphan GC passes over a repo that is neither active nor deleted
+          An admin's upload while the reseed gate is on gets its receipt at any age too: the segment is there from an
+          earlier try, or came with the copy or the export. A re-seeded version that brings a new segment of over 23 h
+          is refused with 409 SEGMENT_STALE and nothing recorded, unless the store is raw (below) since before it: the
+          orphan job may be about to take it, and the next try after that uploads it anew
 push      the push request (step 3) and each part carry one receipt per new segment, unsigned and outside the
           statement; check h: each receipt's mac is valid, for this repo, its uploader is the push's signer, and
           upload_ms is under 24 h old by evs's clock; parts are checked at part time, and their records keep their
@@ -3398,7 +3402,9 @@ raw       a store that an export was brought back into, and a full copy that too
           objects in key order, each dated by the copying, and some may lack the pidx/ entry that named them; such a
           store keeps the time until which its objects came in so (migrate/raw-until), and no job that deletes judges
           an object from before it by its date or by a name that isn't there: orphans, unnamed containers, parcels a
-          pack would replace, staged key deliveries
+          pack would replace, staged key deliveries, records past their ref's head
+          It has no end from before the store's reseed gate goes on until just before it goes off, so what the devices
+          bring is covered as well; a store restored with no device to bring anything has it end with its own log
 why       a push, or a seal for its parts, adopts a segment only with a receipt under 24 h old at its last check,
           writes its batch record within 5 s of that check and before its head write, in a minute that began no
           later; so every record that can adopt the segment is in a batch from before its LastModified + 24 h +
@@ -4661,8 +4667,14 @@ refusal   takes away what the taking over wrote into the copy's log, newest entr
 after     the copy's directory becomes that device's store. Each other device that finds the holder silent and the same
           log there, holding all that it read, goes over by itself. For up to 30 days every device sends what it has
           past the copy. After all did, or after a day, an Owner's device signs what is still short as all there is,
-          for the repositories it administers. Until every device did, or the 30 days are over, no deletion of old
-          versions that had its window runs there, also after a restart: its cancel may be in what is still to come
+          for the repositories it administers. Until every device did and that is signed, or the 30 days are over, no
+          deletion of old versions that had its window runs there, also after a restart: its cancel may be in what is
+          still to come
+left      a device that couldn't bring all it holds hasn't brought its part. It keeps what is left by repository, says
+          so (BringLeft), and tries again, first after a minute and then every 6 h at the latest. No device signs a
+          repository as all there is while another holds more of it that a try may bring. What no try brings, since the
+          device's own copy lacks it or the storage went on with other changes in its place, is told, and nobody waits
+          for it
 lost      the lost device is removed from the network, so that it can't serve its old store. Where that needs a key the
           page keeps "Remove <device>" until it is done. Nothing here deletes any of the network's content
 back      the lost device that comes back finds itself signed out. Its page of the storage says so, and that what was

@@ -47,6 +47,12 @@
 // re-seed uploads while reseed is on). Step 6 writes no slot: the bodies a payload carries are as old as the push,
 // and slots come last, stripped.
 //
+// A new segment that has stood at seg/ longer than an upload's receipt would be given for (ExistingMaxAge, 23 h), an
+// earlier try's for one, is answered 409 SEGMENT_STALE, which records nothing: orphan GC judges it by its date, and
+// could take it before evacuation indexes the push that takes it up now. It is gone some days later, and the device
+// that sends the push again uploads it afresh. In a store of a device's own nothing is refused so: while its reseed gate
+// is on all it holds is raw (sidecar.BlobsRawUntil), which no job judges by its date. Nor in a repo that arrives.
+//
 // A statement whose auth pin lies before what evs's state retains is taken unjudged, as a reader takes one (QD-1178,
 // QD-1182; evs_verify.go's VerifyStatement): bases land with every confirmed ACL save and each fold, and a new site's
 // gate cache starts at the newest base, so otherwise every call of a history a day or two old would answer 503 and
@@ -159,6 +165,8 @@ type reseedAttempt struct {
 	// no entry.
 	segments     map[[32]byte]int64
 	segmentsRead bool
+	// those of them that orphan GC could take before the push is indexed: see the file header
+	staleSegments map[[32]byte]bool
 	// a format-2 push's: which new segments kind-5 and kind-1 locators name, and which held ones are its kind-5
 	// uploads (reseed_format2.go); nil until read, and for a format-1 push
 	format2 *reseedFormat2Segments
@@ -796,7 +804,9 @@ func (self *pushAttempt) readReseedSegments() *EvsCheckRefusal {
 	if reseed.segmentsRead {
 		return nil
 	}
-	segments := map[[32]byte]int64{}
+	segments, staleSegments := map[[32]byte]int64{}, map[[32]byte]bool{}
+	// read once, for the first segment that is old
+	var rawUntil *time.Time
 	var segmentCluster sidecar.BlobCluster
 	for _, object := range self.payload.NewObjects {
 		// a format-2 push's staged items come back as ordinary uploads (reseed_format2.go)
@@ -819,9 +829,22 @@ func (self *pushAttempt) readReseedSegments() *EvsCheckRefusal {
 			return newEvsCheckRefusal(EvsCheckReasonUnchecked, "a segment's HEAD that did not answer")
 		default:
 			segments[segmentId] = info.ByteCount
+			if reseed.arrival != nil || self.engine.clock.Now().Sub(info.LastModified) <= self.engine.segmentExistingMaxAge() {
+				continue
+			}
+			if rawUntil == nil {
+				until, err := sidecar.BlobsRawUntil(self.ctx, self.engine.host.Blobs)
+				if err != nil {
+					return newEvsCheckRefusal(EvsCheckReasonUnchecked, "until when the store is raw did not read")
+				}
+				rawUntil = &until
+			}
+			if info.LastModified.After(*rawUntil) {
+				staleSegments[segmentId] = true
+			}
 		}
 	}
-	reseed.segments = segments
+	reseed.segments, reseed.staleSegments = segments, staleSegments
 	reseed.segmentsRead = true
 	return self.readReseedFormat2Segments(self.engine.blobs.SegmentCluster)
 }
@@ -937,6 +960,8 @@ func (self *pushAttempt) checkReseedObjects(view *PushView) *EvsCheckRefusal {
 				return newEvsCheckRefusal(EvsCheckReasonSegmentGone, "a new segment seg/ does not hold")
 			case uint64(size) != object.PaddedSize:
 				return newEvsCheckRefusal(EvsCheckReasonReceiptInvalid, "a new segment unlike the object seg/ holds")
+			case self.reseed.staleSegments[segmentId]:
+				return newEvsCheckRefusal(EvsCheckReasonSegmentStale, "a new segment that orphan GC may take before the push is indexed")
 			}
 			newSegments[segmentId] = true
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT:
