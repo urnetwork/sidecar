@@ -99,6 +99,8 @@ func newTestTeamAgents(t *testing.T) *testTeamAgents {
 		{registration: &sidecarComputeRegistration{name: agentsComponentName}, component: client},
 	}})
 	world.gate = installTestGrantGate(t, world.testBridgeFileWorld)
+	// the lookups that a follower's host registers with its gate (approval_host.go): with none, no yes is spent
+	t.Cleanup(NewAclGrantFiler(sidecar, world.engine).registerRequested())
 	world.gate.inbox.args.SignCancel = func(approvalId Id) ([]byte, error) {
 		body, err := proto.Marshal(&protocol.ApprovalCancel{ApprovalId: approvalId.Bytes()})
 		if err != nil {
@@ -284,6 +286,9 @@ func TestTeamAgentAnsweredNo(t *testing.T) {
 		t.Errorf("an answered request was taken back: %v", err)
 	}
 
+	// who asks again does so later, as an app and ur do: the access asked for ends some hours after the press, so it is
+	// another act than the denied one
+	world.clock.advance(time.Second)
 	first := world.asked(t, TeamAgentLevelLook)
 	second := world.asked(t, TeamAgentLevelPrompt)
 	if status, err := world.gate.inbox.Status(first.ApprovalId()); err != nil || status.State == ApprovalStatusPending {

@@ -28,7 +28,9 @@
 // next version on its own ref (I-EVS-10), so no write on another head can make one reachable again, and FI-30, which
 // the 60 s allowance leans on, holds for DELETEs (DESIGN-DETAILS 2.3). A held key or an unknown outcome leaves the
 // candidate to the sweep, never counted as deleted or reported as freed. A stopping process drains its queue for up
-// to 70 s; what is left is the sweep's. Under observe it logs and counts its queue at once, since it deletes none of it.
+// to 70 s; what is left is the sweep's. What falls due only after the drain's end is left at once, so a held store, whose
+// drain is short (LocalEvsSettings), closes without waiting for its readers' allowance, and sweeps at its next open.
+// Under observe it logs and counts its queue at once, since it deletes none of it.
 //
 // Safe for concurrent use: Certain only queues, and one goroutine deletes.
 
@@ -131,7 +133,7 @@ type PurgerSettings struct {
 	DeleteRate int
 	// Candidate ids queued at most: 1M. A commit past it is the sweep's. Positive.
 	QueueIdCount int
-	// How long a stopping process drains its queue: 70 s.
+	// How long a stopping process drains its queue: 70 s. What falls due later than that is not waited for.
 	DrainTimeout time.Duration
 	// A candidate not deleted within this of its certainty is the sweep's: 10 min.
 	GiveUpAge time.Duration
@@ -220,6 +222,8 @@ type purgeItem struct {
 	// taken before the allowance passed, by a drain under observe: it is logged and counted, and nothing of it
 	// deletes, whatever the mode reads by then
 	observeOnly bool
+	// taken before the allowance passed, by a drain that ends before it does: the sweep's
+	dueAfterDrain bool
 }
 
 // See the file header.
@@ -248,6 +252,8 @@ type Purger struct {
 	// closed and replaced on each change to the queue
 	changed  chan struct{}
 	draining bool
+	// when the drain ends, once draining
+	drainEnd time.Time
 	stats    PurgeStats
 	// when the last DELETE issued, for the rate
 	lastDelete time.Time
@@ -327,12 +333,13 @@ func (self *Purger) Close() {
 }
 
 // Takes no more and deletes what falls due within DrainTimeout, then ends: what a stopping process does. The rest is
-// the sweep's.
+// the sweep's, and nothing waits for it.
 func (self *Purger) Drain() {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.draining = true
+		self.drainEnd = self.clock.Now().Add(self.settings.DrainTimeout)
 		self.notifyWithLock()
 	}()
 	select {
@@ -467,11 +474,18 @@ func (self *Purger) next() (item *purgeItem, wakeAt time.Time, changed chan stru
 	front := self.queue[0]
 	due := front.certainTime.Add(self.settings.Allowance)
 	if now.Before(due) {
-		if !self.draining || self.format2.PurgeMode() == sidecar.Format2On {
+		switch {
+		case !self.draining:
+			return nil, due, self.changed, false
+		case self.format2.PurgeMode() != sidecar.Format2On:
+			// the allowance is a DELETE's, and observe issues none: a stopping process need not wait it out
+			front.observeOnly = true
+		case self.drainEnd.Before(due):
+			// no DELETE of it can come before the drain's end
+			front.dueAfterDrain = true
+		default:
 			return nil, due, self.changed, false
 		}
-		// the allowance is a DELETE's, and observe issues none: a stopping process need not wait it out
-		front.observeOnly = true
 	}
 	self.queue = self.queue[1:]
 	return front, time.Time{}, nil, false
@@ -516,6 +530,9 @@ func (self *Purger) purgeItem(item *purgeItem) int {
 			self.log.Infof("[evs] purge: %d candidate ids of %s left to the sweep: %s", item.idCount, refKey, why)
 		}
 		return item.idCount
+	}
+	if item.dueAfterDrain {
+		return leftAll("due after the drain's end")
 	}
 	if self.settings.GiveUpAge <= self.clock.Now().Sub(item.certainTime) {
 		return leftAll("past the give-up age")

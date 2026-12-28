@@ -215,6 +215,8 @@ func TestTlsRefileRefusesWhatNoRefileTakes(t *testing.T) {
 func TestTlsRefileOfASuspendedPersonsDeviceIsRefused(t *testing.T) {
 	world := newAclGrantFileWorld(t)
 	cast, fixture := world.cast, world.cast.fixture
+	// a Suspend of a person stops the devices whose rows name them (configRowSuspended)
+	fixture.admission(cast.laptop).Row.MemberId = cast.member.Bytes()
 	grantId := world.publishActivate.GetGrantId()
 	start := func() error {
 		_, _, err := tlsRefilePredecessorAt(fixture.state(t), cast.laptop, aclGrantFileSocket, grantId, aclTestNow)
