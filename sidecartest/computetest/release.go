@@ -81,7 +81,7 @@ func DefaultFakeReleaseSettings() *FakeReleaseSettings {
 		Lifetime: 60 * 24 * time.Hour,
 		OtherArtifactNames: []string{
 			"uninstall.sh", "uninstall.ps1", "index.html", "loader.js", "worker.js", "sidecar.wasm", "sidecar-store.wasm",
-			"sidecar-proof.wasm", "sidecar-tuning.wasm", "sidecar-cloud.wasm", "cloud-return.html", "cloud-return.js",
+			"sidecar-proof.wasm", "sidecar-tuning.wasm", "sidecar-cloud.wasm", "sidecar-whole.wasm", "cloud-return.html", "cloud-return.js",
 		},
 	}
 }
