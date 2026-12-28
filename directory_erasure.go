@@ -2353,10 +2353,6 @@ func (self *DirectoryEvsErasure) index(ctx context.Context, repoId Id, refName [
 	if err != nil {
 		return nil, err
 	}
-	padKey, err := indexNewPadKey(repoKey)
-	if err != nil {
-		return nil, err
-	}
 	index, err := directoryNewErasureIndex(&indexEraserArgs{
 		store: store, eraseStore: store, repoId: repoId, refId: refId, repoKind: kind, companion: companion,
 		isAdmin:  func(file *indexFileVersion) bool { return self.isAdmin(file.signerSidecarId) },
@@ -2371,7 +2367,7 @@ func (self *DirectoryEvsErasure) index(ctx context.Context, repoId Id, refName [
 			return recordEraseCompleteByNewest(evsErasuresJudged(erasures), (*EvsErasure).completionState), nil
 		},
 		refKey: refKey, tables: indexLinkedTables(), mayMerge: func() bool { return true },
-		padKey: func(ctx context.Context) (*indexPadKey, error) { return padKey, nil },
+		padKey: client.indexSealPadKey(repoId),
 		clock:  client.clock, log: client.log,
 	})
 	if err != nil {

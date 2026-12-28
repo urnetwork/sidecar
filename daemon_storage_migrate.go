@@ -323,6 +323,8 @@ type DaemonStorageExportJob struct {
 	ByteCount        int64 `json:"byte_count"`
 	WrittenByteCount int64 `json:"written_byte_count"`
 	KeptByteCount    int64 `json:"kept_byte_count,omitempty"`
+	// Done: what the storage's disk didn't give any more, and isn't in the export.
+	LeftOut []*StorageLeftOut `json:"left_out,omitempty"`
 	// A failed job's refusal, or its error's text.
 	Refusal *DaemonStorageRefusal `json:"refusal,omitempty"`
 	Error   string                `json:"error,omitempty"`
@@ -831,6 +833,7 @@ func (self *daemonStorageJobs) startExport(running *Sidecar, networkId Id, dir s
 		job.wire.ExportId = &exportId
 		job.wire.Directory = result.Directory
 		job.wire.WrittenByteCount, job.wire.KeptByteCount = result.WrittenByteCount, result.KeptByteCount
+		job.wire.LeftOut = result.LeftOut
 	}()
 	return self.exportReply(networkId)
 }

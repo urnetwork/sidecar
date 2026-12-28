@@ -354,7 +354,7 @@ func TestEvsPushRetokenKeepsWhatItSealed(t *testing.T) {
 			if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
 				t.Fatal(err)
 			}
-			opened, err := EvsOpenNameTable(entry.GetNames(), 2, func(epoch uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
+			opened, err := EvsOpenNameTable(entry.GetNames(), 2, 2, func(epoch uint64, generation uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
 				return keys.manifest, evsTestPathKey(t, writer.world.repoId, epoch), EvsRootToken, nil
 			})
 			if err != nil || len(opened) != 1 || string(opened[0].Name) != "big.txt" || opened[0].Token != writer.world.tokensAt("big.txt", 2).Last() {

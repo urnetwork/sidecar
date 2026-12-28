@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -107,6 +108,8 @@ type evsTestMapperGkm struct {
 	GkmClient
 	afterCurrentRepoKey func()
 	afterEnsureWritable func()
+	// what the lookup of the key that names are sealed under answers instead, nil for the fixture's key
+	sealing func() (*EvsRepoKey, error)
 }
 
 // The key delivered between the first eligibility check and scheduling the map.
@@ -118,9 +121,12 @@ func (self *evsTestMapperGkm) CurrentRepoKey(ctx context.Context, repoId Id) (*E
 	return key, err
 }
 
-// The key available once the map parts have been uploaded and the mapper is preparing the commit.
+// The key that names are sealed under: asked before a map is built, before each of its parts and before its commit.
 func (self *evsTestMapperGkm) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	key, err := self.GkmClient.EnsureWritable(ctx, repoId)
+	if self.sealing != nil {
+		key, err = self.sealing()
+	}
 	if self.afterEnsureWritable != nil {
 		self.afterEnsureWritable()
 	}
@@ -282,8 +288,13 @@ func TestEvsMapperKeepsJobWhenIdentityWithdrawnBeforeCommit(t *testing.T) {
 	activeIdentity := identity
 	client.args.Identity = func() *SidecarIdentity { return activeIdentity }
 	keys := &evsTestMapperGkm{
-		GkmClient:           writer.gkm,
-		afterEnsureWritable: func() { activeIdentity = nil },
+		GkmClient: writer.gkm,
+		afterEnsureWritable: func() {
+			// the ask that the commit makes, its one part uploaded
+			if writer.server.partUploads[1] == 1 {
+				activeIdentity = nil
+			}
+		},
 	}
 	client.args.Gkm = keys
 	refId := writer.world.refId
@@ -336,6 +347,10 @@ func TestEvsMapperDropsJobWhenWriterRemovedBeforeCommit(t *testing.T) {
 	client.args.Gkm = &evsTestMapperGkm{
 		GkmClient: writer.gkm,
 		afterEnsureWritable: func() {
+			// the ask that the commit makes, its one part uploaded
+			if writer.server.partUploads[1] == 0 {
+				return
+			}
 			config.stateLock.Lock()
 			defer config.stateLock.Unlock()
 			config.writers = nil
@@ -362,6 +377,284 @@ func TestEvsMapperDropsJobWhenWriterRemovedBeforeCommit(t *testing.T) {
 	}
 	if len(writer.server.postedStatements) != posted+1 || len(writer.server.committedMap) != 1 || writer.server.partUploads[1] != 2 {
 		t.Fatalf("rebuilt map posted %d times, committed %d maps, uploaded its first part %d times", len(writer.server.postedStatements)-posted, len(writer.server.committedMap), writer.server.partUploads[1])
+	}
+}
+
+// Every name that the store was sent in a map or in a map's tail, which none of the generations in held opens and the
+// generation sealed does.
+func evsTestMapNamesSealed(t *testing.T, writer *evsTestWriter, held []uint64, sealed uint64) {
+	t.Helper()
+	moves := []*protocol.EvsPathMove{}
+	for _, parts := range writer.server.mapParts {
+		for _, part := range parts {
+			moves = append(moves, evsTestMapMoves(t, [][]byte{part})...)
+		}
+	}
+	for _, commit := range writer.world.commits {
+		checked, err := EvsCheckPayload(commit.parsed, commit.built.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range checked.TailMoves {
+			move := &protocol.EvsPathMove{}
+			if err := proto.Unmarshal(item, move); err != nil {
+				t.Fatal(err)
+			}
+			moves = append(moves, move)
+		}
+	}
+	named := 0
+	for _, move := range moves {
+		if len(move.GetSealedName()) == 0 {
+			continue
+		}
+		named += 1
+		tokenPath, err := ParseEvsTokenPath(move.GetNewTokenPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		opens := func(generation uint64) error {
+			keys := evsTestKeys(t, writer.world.repoId, generation)
+			_, err := EvsNameOpen(keys.manifest, keys.path, tokenPath.Parent(), tokenPath.Last(), move.GetSealedName())
+			return err
+		}
+		for _, generation := range held {
+			if opens(generation) == nil {
+				t.Errorf("a name in a map opens under generation %d, which a removed device holds", generation)
+			}
+		}
+		if err := opens(sealed); err != nil {
+			t.Errorf("a name in a map under generation %d: %v", sealed, err)
+		}
+	}
+	if named == 0 {
+		t.Error("the store was sent no map's names")
+	}
+}
+
+// A device that was removed holds generation 1, and the removal's generation 2 went to the others. Until the path epoch
+// lands, up to a day later, new names go on under the epoch that it knows, so that it could test a guessed one; with every
+// byte that the store was sent it reads none of them, only those from before its removal. The others list them all, before
+// the epoch and after.
+func TestARemovedDeviceReadsNoNameWrittenAfterItsRemoval(t *testing.T) {
+	ctx := context.Background()
+	writer := newEvsTestMapperWriter(t)
+	repoId := writer.world.repoId
+	for _, path := range []string{"payroll.txt", "d/new/deep.txt"} {
+		if _, err := writer.write(t, path, []byte("content of "+path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := writer.write(t, "d/c", nil); err != nil {
+		t.Fatal(err)
+	}
+	if writer.world.currentEpoch != 1 {
+		t.Fatalf("the ref at epoch %d before its map", writer.world.currentEpoch)
+	}
+	// every name that generation opens, of all that the store was sent
+	readWith := func(generation uint64) map[string]bool {
+		read := map[string]bool{}
+		open := func(epoch uint64, parent EvsToken, child EvsToken, sealed []byte) {
+			keys := evsTestKeys(t, repoId, generation)
+			for pathEpoch := uint64(1); pathEpoch <= generation; pathEpoch += 1 {
+				if name, err := EvsNameOpen(keys.manifest, evsTestPathKey(t, repoId, pathEpoch), parent, child, sealed); err == nil {
+					read[string(name)] = true
+				}
+			}
+		}
+		openMove := func(move *protocol.EvsPathMove) {
+			tokenPath, err := ParseEvsTokenPath(move.GetNewTokenPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if 0 < len(move.GetSealedName()) {
+				open(0, tokenPath.Parent(), tokenPath.Last(), move.GetSealedName())
+			}
+		}
+		for _, parts := range writer.server.mapParts {
+			for _, part := range parts {
+				for _, move := range evsTestMapMoves(t, [][]byte{part}) {
+					openMove(move)
+				}
+			}
+		}
+		for _, commit := range writer.world.commits {
+			checked, err := EvsCheckPayload(commit.parsed, commit.built.Payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range checked.TailMoves {
+				move := &protocol.EvsPathMove{}
+				if err := proto.Unmarshal(item, move); err != nil {
+					t.Fatal(err)
+				}
+				openMove(move)
+			}
+			for _, change := range checked.Changes {
+				entry := &protocol.EvsEntryVersion{}
+				if !change.WritesEntry() || proto.Unmarshal(change.EntryVersion, entry) != nil {
+					continue
+				}
+				for _, row := range entry.GetNames().GetNames() {
+					open(commit.parsed.Push.GetPathEpoch(), change.TokenPath.Last(), EvsToken(row.GetToken()), row.GetSealedName())
+				}
+			}
+		}
+		return read
+	}
+	before, after := []string{"a", "d", "b", "c"}, []string{"payroll.txt", "new", "deep.txt"}
+	check := func(when string, written []string) {
+		t.Helper()
+		removed, others := readWith(1), readWith(2)
+		for _, name := range before {
+			if !removed[name] {
+				t.Errorf("%s: a device that held generation 1 doesn't read %q, from before its removal", when, name)
+			}
+		}
+		for _, name := range written {
+			if removed[name] || !others[name] {
+				t.Errorf("%s: %q, written after a removal: the removed device reads it %t, the others %t", when, name, removed[name], others[name])
+			}
+		}
+		for path, want := range map[string]string{"": "a d payroll.txt", "d": "b new", "d/new": "deep.txt"} {
+			listing, err := writer.world.reader(t, evsTestId("lister "+when+path)).client.Repo(repoId).List(ctx, &EvsReadArgs{Path: path})
+			if err != nil {
+				t.Fatalf("%s: the listing of %q: %v", when, path, err)
+			}
+			names := []string{}
+			for _, entry := range listing.Entries {
+				if name := string(entry.Name); name != "later.txt" {
+					names = append(names, name)
+				}
+			}
+			slices.Sort(names)
+			if strings.Join(names, " ") != want {
+				t.Errorf("%s: %q lists %q", when, path, names)
+			}
+		}
+	}
+	check("before the epoch", after)
+
+	if err := writer.repo.TickMapper(ctx, writer.world.refId); err != nil {
+		t.Fatalf("the map: %v", err)
+	}
+	if _, err := writer.write(t, "later.txt", []byte("later")); err != nil {
+		t.Fatal(err)
+	}
+	if writer.world.currentEpoch != 2 {
+		t.Fatalf("the ref at epoch %d after its map", writer.world.currentEpoch)
+	}
+	check("after the epoch", append(slices.Clone(after), "later.txt"))
+}
+
+// A device removed since holds generation 1, and generation 2 where a hostile rotation was made for it, which the others
+// refused. No map goes out while the removal has no generation of its own, and the map then names its files under that
+// one, also where one under generation 2 was begun before: of all that the store was sent, the removed device opens no
+// name.
+func TestEvsMapperNamesNothingForARemovedDevice(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		// whether a map under generation 2 was half uploaded when the removal came
+		begun bool
+	}{{name: "no map begun"}, {name: "a map begun under the older generation", begun: true}} {
+		writer := newEvsTestMapperWriter(t)
+		client, refId := writer.test.client, writer.world.refId
+		client.settings.MapPartFillByteCount = 300
+		client.settings.MapUploadCount = 1
+		client.settings.PushRetryCount = 0
+		keys := &evsTestMapperGkm{GkmClient: writer.gkm}
+		client.args.Gkm = keys
+		held := []uint64{1, 2}
+		if c.begun {
+			// made while the device still read: it may hold these names
+			writer.server.onMapPart = func(part uint32) error {
+				if part == 2 {
+					return errors.New("the connection went")
+				}
+				return nil
+			}
+			if err := writer.repo.TickMapper(ctx, refId); err == nil {
+				t.Fatalf("%s: the interrupted map committed", c.name)
+			}
+			if job, err := writer.repo.loadMapJob(refId); err != nil || job == nil || job.PNew != 2 || !job.Uploaded[0] {
+				t.Fatalf("%s: the job begun: %+v %v", c.name, job, err)
+			}
+			writer.server.onMapPart = nil
+		}
+		if _, err := writer.write(t, "after the removal", []byte("new")); err != nil {
+			t.Fatal(err)
+		}
+		// generation 2 is what this device holds and what the removed one holds too; the removal has no generation yet
+		writer.server.mapParts, writer.server.partUploads = nil, nil
+		posted := len(writer.server.postedStatements)
+		keys.sealing = func() (*EvsRepoKey, error) { return nil, fmt.Errorf("a removal is not covered yet: %w", ErrGkmWait) }
+		if err := writer.repo.TickMapper(ctx, refId); !errors.Is(err, errEvsMapperWait) || !errors.Is(err, ErrGkmWait) {
+			t.Fatalf("%s: a tick while the removal has no generation: %v", c.name, err)
+		}
+		if len(writer.server.mapParts) != 0 || len(writer.server.postedStatements) != posted {
+			t.Fatalf("%s: a map went out while the removal has no generation", c.name)
+		}
+
+		keys.sealing = func() (*EvsRepoKey, error) { return writer.gkm.key(writer.world.repoId, 3), nil }
+		if err := writer.repo.TickMapper(ctx, refId); err != nil {
+			t.Fatalf("%s: the tick under the removal's generation: %v", c.name, err)
+		}
+		if writer.world.currentEpoch != 3 {
+			t.Fatalf("%s: the ref at epoch %d", c.name, writer.world.currentEpoch)
+		}
+		evsTestMapNamesSealed(t, writer, held, 3)
+	}
+}
+
+// A removal that comes while a map's parts go out, or while its commit is prepared, ends that map: no part and no tail
+// goes out under its generation from then on, and the next one is made under the removal's.
+func TestEvsMapperEndsItsMapAtARemoval(t *testing.T) {
+	ctx := context.Background()
+	for _, committing := range []bool{false, true} {
+		writer := newEvsTestMapperWriter(t)
+		client, refId := writer.test.client, writer.world.refId
+		client.settings.MapPartFillByteCount = 300
+		client.settings.MapUploadCount = 1
+		keys := &evsTestMapperGkm{GkmClient: writer.gkm}
+		client.args.Gkm = keys
+		sealing := uint64(2)
+		keys.sealing = func() (*EvsRepoKey, error) {
+			// the removal comes after the first part, or once every part is uploaded
+			if job, err := writer.repo.loadMapJob(refId); err == nil && job != nil && job.PNew == 2 {
+				uploaded := 0
+				for _, done := range job.Uploaded {
+					if done {
+						uploaded += 1
+					}
+				}
+				if !committing && uploaded == 1 || committing && uploaded == job.PartCount {
+					sealing = 3
+				}
+			}
+			return writer.gkm.key(writer.world.repoId, sealing), nil
+		}
+		posted := len(writer.server.postedStatements)
+		if err := writer.repo.TickMapper(ctx, refId); err != nil && !errors.Is(err, errEvsMapperWait) && !errors.Is(err, errEvsMapAbandoned) {
+			t.Fatalf("the tick that a removal ends, committing %t: %v", committing, err)
+		}
+		if sealing != 3 || len(writer.server.postedStatements) != posted {
+			t.Fatalf("the map of the older generation, committing %t: sealing at %d, %d pushes", committing, sealing, len(writer.server.postedStatements)-posted)
+		}
+		if job, err := writer.repo.loadMapJob(refId); err != nil || job != nil && job.PNew == 2 {
+			t.Fatalf("the older map's job, committing %t: %+v %v", committing, job, err)
+		}
+		if (writer.server.partUploads[2] != 0) != committing {
+			t.Fatalf("the second part uploaded %d times, committing %t", writer.server.partUploads[2], committing)
+		}
+		writer.server.mapParts, writer.server.partUploads = nil, nil
+		if err := writer.repo.TickMapper(ctx, refId); err != nil {
+			t.Fatalf("the tick after it, committing %t: %v", committing, err)
+		}
+		if writer.world.currentEpoch != 3 {
+			t.Fatalf("the ref at epoch %d, committing %t", writer.world.currentEpoch, committing)
+		}
+		evsTestMapNamesSealed(t, writer, []uint64{1, 2}, 3)
 	}
 }
 

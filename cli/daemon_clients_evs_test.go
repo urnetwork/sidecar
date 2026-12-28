@@ -893,11 +893,23 @@ func TestDaemonsFirstNetworkFinishesAfterAHoldUp(t *testing.T) {
 	}
 }
 
-// A new device publishes its ReaderKey, receives the config key by a signed LATE KeyDelivery under
-// its rows-only state, then verifies base one on real EVS. Both devices use the daemon's stock clients.
-func TestDaemonsSecondDeviceJoinsOverEvs(t *testing.T) {
+// Two devices of one network over the real EVS and GKM engines, each with the daemon's stock clients.
+type testDaemonJoinedDevices struct {
+	ctx           context.Context
+	first         *sidecar.Sidecar
+	second        *sidecar.Sidecar
+	secondClients *urNetworkClients
+	// the second device's follower's client, which stands
+	client    *sidecar.ConfigClient
+	bootstrap *enginenet.BootstrapResult
+}
+
+// The owner's first device and a second one that joined it: the owner's too, or a plain member's, who writes no config
+// head.
+func joinTestDaemonSecondDevice(t *testing.T, plainMember bool) *testDaemonJoinedDevices {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
-	defer cancel()
+	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)
 	engines := enginenet.NewEngines(t, net, nil)
@@ -942,6 +954,15 @@ func TestDaemonsSecondDeviceJoinsOverEvs(t *testing.T) {
 	}
 	standing(first)
 
+	memberId := ownerMemberId
+	if plainMember {
+		memberId = sidecar.NewId()
+		if _, err := engines.PostStatement(ctx, first, bridge.SignedType_SIGNED_MEMBER_ADMIT, func(header *bridge.StatementHeader) proto.Message {
+			return &protocol.MemberAdmit{Header: header, MemberId: memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER}
+		}); err != nil {
+			t.Fatalf("the second person's admission: %v", err)
+		}
+	}
 	second := host("second", &sidecar.SidecarEnrollAnchor{GenesisSha256: result.Bootstrap.GenesisChain[:]})
 	identity := second.Identity()
 	pin, err := engines.PostStatement(ctx, first, bridge.SignedType_SIGNED_SIDECAR_ADMIT, func(header *bridge.StatementHeader) proto.Message {
@@ -951,7 +972,7 @@ func TestDaemonsSecondDeviceJoinsOverEvs(t *testing.T) {
 			SidecarId:         identity.SidecarId.Bytes(),
 			IdentityPublicKey: identity.IdentityPublicKey,
 			IdentityAlg:       "mldsa65-ed25519",
-			MemberId:          ownerMemberId.Bytes(),
+			MemberId:          memberId.Bytes(),
 		}
 	})
 	if err != nil {
@@ -995,8 +1016,15 @@ func TestDaemonsSecondDeviceJoinsOverEvs(t *testing.T) {
 		t.Fatalf("the second device's first wrap: %v", err)
 	}
 
-	client := standing(second)
-	if !second.Admitted() || client.State().SidecarRow(identity.SidecarId) == nil {
+	return &testDaemonJoinedDevices{ctx: ctx, first: first, second: second, secondClients: secondClients, client: standing(second), bootstrap: result}
+}
+
+// A new device publishes its ReaderKey, receives the config key by a signed LATE KeyDelivery under
+// its rows-only state, then verifies base one on real EVS. Both devices use the daemon's stock clients.
+func TestDaemonsSecondDeviceJoinsOverEvs(t *testing.T) {
+	joined := joinTestDaemonSecondDevice(t, false)
+	ctx, second, secondClients, client, result := joined.ctx, joined.second, joined.secondClients, joined.client, joined.bootstrap
+	if !second.Admitted() || client.State().SidecarRow(second.Identity().SidecarId) == nil {
 		t.Fatal("the second device is not admitted once its follower stands")
 	}
 	if given := secondClients.gkm.newestState(); given == nil || given.Pin().GetVersion() != client.Pin().GetVersion() {
@@ -1005,5 +1033,30 @@ func TestDaemonsSecondDeviceJoinsOverEvs(t *testing.T) {
 	if head, err := second.ConfigFollower().Heads().ReadConfigHead(ctx, 1, result.Chain[:]); err != nil ||
 		!bytes.Equal(head.File(sidecar.ConfigHeadGenesisPath), result.Bootstrap.SignedGenesis) {
 		t.Fatalf("the second device's head reader at base 1: %v", err)
+	}
+}
+
+// A plain member's device writes no config head, and files statements all the same, whose sealed bodies go under the
+// config's generation (a recovery code, an approval's detail): the daemon's key client gives it that key, in the
+// config repo and for the folder rules of a repo that it reads.
+func TestDaemonSealsStatementsOnADeviceThatWritesNoConfigHead(t *testing.T) {
+	joined := joinTestDaemonSecondDevice(t, true)
+	configRepoId := joined.bootstrap.ConfigRepoId
+	keys, err := urDaemonGkmClient(joined.second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keys.EnsureWritable(joined.ctx, configRepoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a config head by a device that writes none: %v", err)
+	}
+	if key, err := joined.second.ConfigFollower().CurrentConfigKey(joined.ctx); err != nil || key.RepoId() != configRepoId || key.Generation() != 1 {
+		t.Fatalf("the key of the device's own statement: %v", err)
+	}
+	sealer, ok := keys.(sidecar.GkmStatementSealer)
+	if !ok {
+		t.Fatal("the daemon's key client seals no statement")
+	}
+	if key, err := sealer.EnsureRulesSealable(joined.ctx, configRepoId); err != nil || key.RepoId() != configRepoId || key.Generation() != 1 {
+		t.Fatalf("the key of a reader's folder rules: %v", err)
 	}
 }

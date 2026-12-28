@@ -36,8 +36,10 @@ const (
 // parameter of GET /evs/v1/store/objects and /evs/v1/store/object/<key>, EvsStoreSnapshotNew to take one and then its id,
 // and the reply headers that name it and when it was taken, in ms since the epoch.
 const (
-	EvsStoreSnapshotParameter  = "snapshot"
-	EvsStoreSnapshotNew        = "new"
+	EvsStoreSnapshotParameter = "snapshot"
+	EvsStoreSnapshotNew       = "new"
+	// ?snapshot=<id>&check=<key>: the object's own line, once the holder has read it whole; damaged where its disk doesn't give it
+	EvsStoreCheckParameter     = "check"
 	EvsStoreSnapshotHeader     = "Evs-Store-Snapshot"
 	EvsStoreSnapshotTimeHeader = "Evs-Store-Snapshot-Time"
 )

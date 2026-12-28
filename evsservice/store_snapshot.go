@@ -9,6 +9,9 @@
 //	read    every later page and object names it, ?snapshot=<id>, and is what the snapshot froze. A name that is not the
 //	        caller's standing snapshot is 404: it ended, or the store's writes outran the hold, and the export runs again
 //	        with a new one, writing only what it lacks
+//	damaged an object whose header the store's disk doesn't give stands in its page by its key, marked damaged, and the page
+//	        goes on after it. ?check=<key> beside the name answers that object's own line once the store has read it whole,
+//	        marked where its bytes don't read: the caller asks when an object's body broke off on the way
 //	end     StoreSnapshotIdleTimeout after the caller's last answer, at the caller's next snapshot, or with the engine.
 //	        What the hold kept aside goes then
 //
@@ -215,16 +218,20 @@ func (self *EvsEngine) serveStoreSnapshotObjects(request *EvsRequest, after stri
 		return named
 	}
 	defer self.releaseStoreSnapshot(snapshot)
+	if key := request.Http.URL.Query().Get(sidecar.EvsStoreCheckParameter); key != "" {
+		self.checkStoreSnapshotObject(request, snapshot, key)
+		return true
+	}
 	pageCount := min(self.settings.ObjectListPageCount, self.settings.ObjectListMaxCount)
 	reply := &protocol.EvsStoreObjectsReply{}
 	for more := true; more && len(reply.Objects) < pageCount; {
-		objects, next, following, err := snapshot.hold.List(request.Ctx, "", after, pageCount-len(reply.Objects))
+		objects, next, following, err := sidecar.StoragePageWithUnreadable(snapshot.hold.List(request.Ctx, "", after, pageCount-len(reply.Objects)))
 		if err != nil {
 			self.refuseStoreSnapshot(request, snapshot, err)
 			return true
 		}
 		for _, object := range objects {
-			reply.Objects = append(reply.Objects, &protocol.EvsListedObject{Key: object.Key, ByteCount: uint64(object.ByteCount), Sha256: object.Sha256, EntryState: object.EntryState})
+			reply.Objects = append(reply.Objects, &protocol.EvsListedObject{Key: object.Key, ByteCount: uint64(object.ByteCount), Sha256: object.Sha256, EntryState: object.EntryState, Damaged: object.Damaged})
 		}
 		if following && next <= after {
 			request.Unavailable(nil)
@@ -241,6 +248,34 @@ func (self *EvsEngine) serveStoreSnapshotObjects(request *EvsRequest, after stri
 	header.Set(sidecar.EvsStoreSnapshotTimeHeader, strconv.FormatInt(snapshot.hold.Time().UnixMilli(), 10))
 	request.Reply(reply)
 	return true
+}
+
+// GET /evs/v1/store/objects?snapshot=&check=<key>: the line of the object at key, damaged where the store's disk doesn't give it
+// whole.
+func (self *EvsEngine) checkStoreSnapshotObject(request *EvsRequest, snapshot *evsStoreSnapshot, key string) {
+	if !evsStoreObjectKeyValid(key, self.settings.StoreObjectKeyMaxByteCount) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
+	line := &protocol.EvsListedObject{Key: key}
+	object, err := snapshot.hold.Stat(request.Ctx, key)
+	if err == nil && object == nil {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		return
+	}
+	if err == nil {
+		line.ByteCount, line.Sha256, line.EntryState = uint64(object.ByteCount), object.Sha256, object.EntryState
+		var body io.ReadCloser
+		if body, err = snapshot.hold.Open(request.Ctx, object); err == nil {
+			_, err = io.CopyBuffer(struct{ io.Writer }{Writer: io.Discard}, struct{ io.Reader }{Reader: body}, make([]byte, self.settings.ObjectStreamChunkByteCount))
+			body.Close()
+		}
+	}
+	if line.Damaged = errors.Is(err, sidecar.ErrStorageDamaged); err != nil && !line.Damaged {
+		self.refuseStoreSnapshot(request, snapshot, err)
+		return
+	}
+	request.Reply(&protocol.EvsStoreObjectsReply{Objects: []*protocol.EvsListedObject{line}})
 }
 
 // GET /evs/v1/store/object/<key>?snapshot=: the snapshot's object at key. False for a request that names no snapshot,
