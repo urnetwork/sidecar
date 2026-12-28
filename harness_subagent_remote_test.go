@@ -448,30 +448,30 @@ func TestHarnessRemoteSubagentEndsWithItsLink(t *testing.T) {
 			return nil
 		}},
 	} {
-		t.Run(c.reason, func(t *testing.T) {
+		func() {
 			world := newTestRemoteSubagents(t)
 			before := world.budgets.ledger.Room(world.agentBudget())
 			world.right.router.script(&harnessScriptedCall{events: harnessTextCall("never read").events, release: make(chan struct{})})
 			subagent, err := world.start()
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(c.reason+":", err)
 			}
 			<-world.right.router.called
 			if err := c.end(world, subagent); err != nil {
-				t.Fatal(err)
+				t.Fatal(c.reason+":", err)
 			}
 			if progress := world.end(subagent); progress.State != HarnessSubagentDone || progress.Result != "" || progress.StopReason != c.reason {
-				t.Fatalf("the end: %+v", progress)
+				t.Fatalf("%s: the end: %+v", c.reason, progress)
 			}
 			if room := world.budgets.ledger.Room(world.agentBudget()); world.budgets.holds() != 0 || before <= room {
-				t.Fatalf("after it: %d holds, room %d of %d", world.budgets.holds(), room, before)
+				t.Fatalf("%s: after it: %d holds, room %d of %d", c.reason, world.budgets.holds(), room, before)
 			}
 			testAwaitDone(t, "the end of the run there", func() bool {
 				world.right.harness.stateLock.Lock()
 				defer world.right.harness.stateLock.Unlock()
 				return len(world.right.harness.agents) == 0
 			})
-		})
+		}()
 	}
 }
 

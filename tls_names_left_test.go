@@ -23,59 +23,59 @@ func tlsNamesTestLeft(grantId []byte, names ...string) *tlsNameLeft {
 // The three ways to leave one: ur was cut off before the name was open, between a change of who may open it and its row,
 // and with a file that no longer reads. Each is ended after the start.
 func TestTlsNamesEndWhatAnEarlierStartLeft(t *testing.T) {
+	world := newTlsNamesTestWorld(t)
+	world.gate.approve()
+	world.gate.onCertificate = func() error { return errors.New("no order") }
+	if _, err := world.publisher.publish(t.Context(), &TlsPublishSettings{Host: "demo", Target: world.target(), Expires: AclMaxExpiryNone, stays: true}); err == nil {
+		t.Fatal("a name opened with no certificate")
+	}
+	world.backend.endlessGrants = []*tlsNameLeft{tlsNamesTestLeft(world.gate.grantId, "tls/443/demo")}
+	world.restart(t)
+	world.names.endLeftOver(t.Context())
+	if revoked := world.revoked(); len(revoked) != 1 || !bytes.Equal(revoked[0], world.gate.grantId) || world.served() != 0 {
+		t.Fatalf("revoked %x, %d served", revoked, world.served())
+	}
+}
+
+func TestTlsNamesEndWhatAnEarlierStartLeftAfterAChange(t *testing.T) {
 	successor := bytes.Repeat([]byte{7}, 32)
-	t.Run("before it was open", func(t *testing.T) {
-		world := newTlsNamesTestWorld(t)
-		world.gate.approve()
-		world.gate.onCertificate = func() error { return errors.New("no order") }
-		if _, err := world.publisher.publish(t.Context(), &TlsPublishSettings{Host: "demo", Target: world.target(), Expires: AclMaxExpiryNone, stays: true}); err == nil {
-			t.Fatal("a name opened with no certificate")
-		}
+	world := newTlsNamesTestWorld(t)
+	world.openForGood(t, TlsPublishAudienceMembers)
+	world.restart(t, func() {
+		// the log has the new grant, which ended the one that the row names
+		world.gate.revoked = append(world.gate.revoked, world.gate.grantId)
+		world.backend.endlessGrants = []*tlsNameLeft{tlsNamesTestLeft(world.gate.grantId, "tls/443/demo"), tlsNamesTestLeft(successor, "tls/443/demo")}
+	})
+	if ended := world.until(t, TlsNameEnded); ended.Ended != TlsNameEndStopped {
+		t.Fatalf("%+v", ended)
+	}
+	world.names.endLeftOver(t.Context())
+	if revoked := world.revoked(); len(revoked) != 2 || !bytes.Equal(revoked[1], successor) {
+		t.Fatalf("revoked %x", revoked)
+	}
+}
+
+func TestTlsNamesEndWhatAnEarlierStartLeftInAFileThatDoesNotRead(t *testing.T) {
+	world := newTlsNamesTestWorld(t)
+	world.openForGood(t, TlsPublishAudienceMembers)
+	world.restart(t, func() {
 		world.backend.endlessGrants = []*tlsNameLeft{tlsNamesTestLeft(world.gate.grantId, "tls/443/demo")}
-		world.restart(t)
-		world.names.endLeftOver(t.Context())
-		if revoked := world.revoked(); len(revoked) != 1 || !bytes.Equal(revoked[0], world.gate.grantId) || world.served() != 0 {
-			t.Fatalf("revoked %x, %d served", revoked, world.served())
+		writer, err := world.store.Create(tlsNamesFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Close()
+		if _, err := writer.Write([]byte("{")); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Commit(); err != nil {
+			t.Fatal(err)
 		}
 	})
-	t.Run("after a change", func(t *testing.T) {
-		world := newTlsNamesTestWorld(t)
-		world.openForGood(t, TlsPublishAudienceMembers)
-		world.restart(t, func() {
-			// the log has the new grant, which ended the one that the row names
-			world.gate.revoked = append(world.gate.revoked, world.gate.grantId)
-			world.backend.endlessGrants = []*tlsNameLeft{tlsNamesTestLeft(world.gate.grantId, "tls/443/demo"), tlsNamesTestLeft(successor, "tls/443/demo")}
-		})
-		if ended := world.until(t, TlsNameEnded); ended.Ended != TlsNameEndStopped {
-			t.Fatalf("%+v", ended)
-		}
-		world.names.endLeftOver(t.Context())
-		if revoked := world.revoked(); len(revoked) != 2 || !bytes.Equal(revoked[1], successor) {
-			t.Fatalf("revoked %x", revoked)
-		}
-	})
-	t.Run("a file that doesn't read", func(t *testing.T) {
-		world := newTlsNamesTestWorld(t)
-		world.openForGood(t, TlsPublishAudienceMembers)
-		world.restart(t, func() {
-			world.backend.endlessGrants = []*tlsNameLeft{tlsNamesTestLeft(world.gate.grantId, "tls/443/demo")}
-			writer, err := world.store.Create(tlsNamesFile)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer writer.Close()
-			if _, err := writer.Write([]byte("{")); err != nil {
-				t.Fatal(err)
-			}
-			if err := writer.Commit(); err != nil {
-				t.Fatal(err)
-			}
-		})
-		world.names.endLeftOver(t.Context())
-		if revoked := world.revoked(); len(revoked) != 1 || !bytes.Equal(revoked[0], world.gate.grantId) || len(world.names.list().Names) != 0 {
-			t.Fatalf("revoked %x, %+v", revoked, world.names.list().Names)
-		}
-	})
+	world.names.endLeftOver(t.Context())
+	if revoked := world.revoked(); len(revoked) != 1 || !bytes.Equal(revoked[0], world.gate.grantId) || len(world.names.list().Names) != 0 {
+		t.Fatalf("revoked %x, %+v", revoked, world.names.list().Names)
+	}
 }
 
 // The grant of a name that is open, waits or still owes its end stays with its row, and so does the grant of what was

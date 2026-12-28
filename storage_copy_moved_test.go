@@ -30,38 +30,38 @@ func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
 		"of a device that nobody knows":       {change: func(own *storageCopyOwn, copied *storageCopy) { own.HolderId = nil }, stays: true},
 		"of another device than the last one": {change: func(own *storageCopyOwn, copied *storageCopy) { other := NewId(); own.HolderId = &other }, stays: true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
 			take := newStorageTakeTestCopy(t, true)
 			sidecar, holderId := take.device.sidecar, take.world.holder.sidecarId
 			own := *take.record().Own
 			own.HolderId = &holderId
 			copied, err := sidecar.openOwnStorageCopy(t.Context(), &own)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(name+":", err)
 			}
 			test.change(&own, copied)
 			if err := copied.Close(); err != nil {
-				t.Fatal(err)
+				t.Fatal(name+":", err)
 			}
 			state, err := sidecar.verifiedConfigState()
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(name+":", err)
 			}
 			answer, err := sidecar.storageMovedWithCopy(t.Context(), state, &own)
 			if err != nil || (answer != nil) != test.stays || answer != nil && (answer.State != StorageCopyAhead || answer.CurrentAtMs == 0) {
-				t.Fatalf("%+v %v", answer, err)
+				t.Fatalf("%s: %+v %v", name, answer, err)
 			}
 			if err := sidecar.removeMovedStorageCopy(t.Context(), &own); err != nil {
-				t.Fatal(err)
+				t.Fatal(name+":", err)
 			}
 			if copied, err = sidecar.openOwnStorageCopy(t.Context(), &own); err != nil {
-				t.Fatal(err)
+				t.Fatal(name+":", err)
 			}
 			defer copied.Close()
 			if state, err := copied.state(t.Context()); err != nil || state != nil {
-				t.Errorf("the deleted copy: %+v %v", state, err)
+				t.Errorf("%s: the deleted copy: %+v %v", name, state, err)
 			}
-		})
+		}()
 	}
 }
 

@@ -441,58 +441,59 @@ func TestEnclaveFirstStartStopsAtEachStep(t *testing.T) {
 		{stopsAt: testFirstStopTakenBack, does: testFirstRefuses, asked: 1},
 	} {
 		for _, then := range []string{"start", "remove"} {
-			t.Run(step.stopsAt+" "+step.does+", then "+then, func(t *testing.T) {
+			name := step.stopsAt + " " + step.does + ", then " + then
+			func() {
 				test := newTestFirstStart(t)
 				if step.does != "" {
 					test.does = step.does
 				}
 				test.stopsAt = step.stopsAt
 				if stopped, err := test.start(testFirstSpec); !stopped {
-					t.Fatal("the device didn't stop", err)
+					t.Fatal(name+": the device didn't stop", err)
 				}
 				test.boot()
 				test.does = testFirstTakes
 				card := test.listed()
 				if (card != nil) != step.file || len(test.asked) != step.asked {
-					t.Fatalf("left behind: %+v, asked %v", card, test.asked)
+					t.Fatalf("%s: left behind: %+v, asked %v", name, card, test.asked)
 				}
 				if card == nil {
 					// nothing was made, and the name is free
 					if _, err := test.start(testFirstSpec); test.listed() == nil {
-						t.Fatal("the same enclave can't be started afterwards", err)
+						t.Fatal(name+": the same enclave can't be started afterwards", err)
 					}
 					return
 				}
 				if card.Name != testFirstSpec.Name || card.Incarnation != 1 || card.SidecarId != nil {
-					t.Fatalf("the card %+v", card)
+					t.Fatalf("%s: the card %+v", name, card)
 				}
 				// the broker gives up a machine that nobody goes on with, and until then the enclave isn't removed
 				if room := test.rooms[EvsKeyId(card.EnclaveId)]; room != nil && room.State != protocol.EnclaveState_ENCLAVE_STATE_FAILED {
 					if err := test.remove(card.EnclaveId); !errors.Is(err, ErrEnclaveLaunchPending) {
-						t.Fatal("the removal of an enclave whose machine is on its way", err)
+						t.Fatal(name+": the removal of an enclave whose machine is on its way", err)
 					}
 					room.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
 				}
 				if then == "remove" {
 					if err := test.remove(card.EnclaveId); err != nil {
-						t.Fatal("it can't be removed", err)
+						t.Fatal(name+": it can't be removed", err)
 					}
 					if test.listed() != nil {
-						t.Fatal("it is still listed")
+						t.Fatal(name + ": it is still listed")
 					}
 					return
 				}
 				asked := len(test.asked)
 				if _, err := test.start(EnclaveLaunchSpec{Name: card.Name, StartId: card.EnclaveId}); err == nil || errors.Is(err, ErrSidecarEffectNotDone) {
-					t.Fatal("the broker wasn't asked again", err)
+					t.Fatal(name+": the broker wasn't asked again", err)
 				}
 				if len(test.asked) != asked+1 || test.asked[asked] != step.next {
-					t.Fatalf("asked for %v, the last of which should be %d", test.asked, step.next)
+					t.Fatalf("%s: asked for %v, the last of which should be %d", name, test.asked, step.next)
 				}
 				if again := test.listed(); again == nil || again.EnclaveId != card.EnclaveId || again.Incarnation != step.next {
-					t.Fatalf("listed after the second start: %+v", again)
+					t.Fatalf("%s: listed after the second start: %+v", name, again)
 				}
-			})
+			}()
 		}
 	}
 }
@@ -507,27 +508,25 @@ func TestEnclaveFirstStartRefused(t *testing.T) {
 		{does: testFirstRefuses}, {does: testFirstForbids}, {does: testFirstShowsFailed},
 		{does: testFirstGateway, stays: true}, {does: testFirstLost, stays: true},
 	} {
-		t.Run(test.does, func(t *testing.T) {
-			first := newTestFirstStart(t)
-			first.does = test.does
-			stopped, err := first.start(testFirstSpec)
-			if stopped || err == nil || len(first.asked) != 1 {
-				t.Fatal("the start", stopped, err, first.asked)
+		first := newTestFirstStart(t)
+		first.does = test.does
+		stopped, err := first.start(testFirstSpec)
+		if stopped || err == nil || len(first.asked) != 1 {
+			t.Fatal(test.does+":", "the start", stopped, err, first.asked)
+		}
+		var refusal *ComputeServiceError
+		if refused := test.does == testFirstRefuses || test.does == testFirstForbids; refused != errors.As(err, &refusal) {
+			t.Error(test.does+":", "the broker's own word is lost", err)
+		}
+		if card := first.listed(); (card != nil) != test.stays {
+			t.Fatalf("%s: listed: %+v", test.does, card)
+		}
+		if !test.stays {
+			first.does = testFirstLost
+			if _, _ = first.start(testFirstSpec); first.listed() == nil {
+				t.Fatal(test.does + ": the name isn't free again")
 			}
-			var refusal *ComputeServiceError
-			if refused := test.does == testFirstRefuses || test.does == testFirstForbids; refused != errors.As(err, &refusal) {
-				t.Error("the broker's own word is lost", err)
-			}
-			if card := first.listed(); (card != nil) != test.stays {
-				t.Fatalf("listed: %+v", card)
-			}
-			if !test.stays {
-				first.does = testFirstLost
-				if _, _ = first.start(testFirstSpec); first.listed() == nil {
-					t.Fatal("the name isn't free again")
-				}
-			}
-		})
+		}
 	}
 }
 

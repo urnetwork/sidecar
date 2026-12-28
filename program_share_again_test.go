@@ -36,7 +36,7 @@ func TestAShareReviewIsMadeAgainWhileTheRulesMove(t *testing.T) {
 		"they move, then no such":       {moved: 1, then: ErrProgramNotFound, want: ErrProgramNotFound, reads: 2},
 		"the person left while it read": {moved: 100, ended: true, want: errProgramExportUnavailable, reads: 1},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			settings := DefaultProgramShareSettings()
@@ -80,12 +80,12 @@ func TestAShareReviewIsMadeAgainWhileTheRulesMove(t *testing.T) {
 				},
 			})
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(name+":", err)
 			}
 			review, err := shares.Review(ctx, &ProgramShareArgs{ProgramId: program.Id, Audience: ProgramShareAudienceNameAnyone}, true)
 			if !errors.Is(err, test.want) || (err == nil) != (test.want == nil) || (review != nil) != (test.want == nil) || reads != test.reads {
-				t.Fatalf("%+v, %v after %d reads", review, err, reads)
+				t.Fatalf("%s: %+v, %v after %d reads", name, review, err, reads)
 			}
-		})
+		}()
 	}
 }

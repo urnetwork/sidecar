@@ -641,7 +641,7 @@ func TestHelloRunsAgainWhenThePeerEndsARekeyFirst(t *testing.T) {
 		{name: "the new epoch waits for its proof's hand-off", withheld: true, settleCount: 0, helloCount: 2},
 		{name: "the rekey ends with the session where it was", settleCount: 1, helloCount: 1},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		func() {
 			pair := newTestRpcPair(t)
 			a := pair.add(nil, nil)
 			b := pair.add(nil, nil)
@@ -682,25 +682,25 @@ func TestHelloRunsAgainWhenThePeerEndsARekeyFirst(t *testing.T) {
 
 			err := a.subprotocol.EnsureHello(t.Context(), Id(b.clientId))
 			if helloCount := len(testSentMessages(a.sent(), protocol.MessageType_HELLO)); helloCount != c.helloCount {
-				t.Errorf("%d Hellos, want %d", helloCount, c.helloCount)
+				t.Errorf("%s: %d Hellos, want %d", c.name, helloCount, c.helloCount)
 			}
 			if settleCount != c.settleCount {
-				t.Errorf("waited for a rekey's end %d times, want %d", settleCount, c.settleCount)
+				t.Errorf("%s: waited for a rekey's end %d times, want %d", c.name, settleCount, c.settleCount)
 			}
 			verified := a.subprotocol.peerVerified(b.clientId) && b.subprotocol.peerVerified(a.clientId)
 			if c.helloCount == 2 {
 				if err != nil || !verified {
-					t.Errorf("the Hello over the new epoch: verified %t, %v", verified, err)
+					t.Errorf("%s: the Hello over the new epoch: verified %t, %v", c.name, verified, err)
 				}
 				return
 			}
 			if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_UNAUTHENTICATED {
-				t.Errorf("the refusal: %v", err)
+				t.Errorf("%s: the refusal: %v", c.name, err)
 			}
 			if a.subprotocol.peerVerified(b.clientId) || b.subprotocol.peerVerified(a.clientId) {
-				t.Error("a gate opened")
+				t.Error(c.name + ": a gate opened")
 			}
-		})
+		}()
 	}
 }
 

@@ -230,31 +230,29 @@ func TestEnclaveMailEnds(t *testing.T) {
 			net.timeMs += (8 * 24 * time.Hour).Milliseconds()
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			net := newTestMailEnclaveNet(t)
-			net.turnEnclaveMailOn()
-			incarnation := net.letIn("mail incarnation", enclaveId)
-			bare := net.rights(incarnation)
-			net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.designation(enclaveId, true))
-			net.expectMail("while it stands", incarnation, bare, true)
-			before := net.acl().Repo(net.mailcfgId).GetHoldersShrunkAt()
+		net := newTestMailEnclaveNet(t)
+		net.turnEnclaveMailOn()
+		incarnation := net.letIn("mail incarnation", enclaveId)
+		bare := net.rights(incarnation)
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.designation(enclaveId, true))
+		net.expectMail("while it stands", incarnation, bare, true)
+		before := net.acl().Repo(net.mailcfgId).GetHoldersShrunkAt()
 
-			end.end(net, incarnation)
-			if name != "retired" && name != "named again without mail" {
-				bare = map[Id]AclEvsRights{}
+		end.end(net, incarnation)
+		if name != "retired" && name != "named again without mail" {
+			bare = map[Id]AclEvsRights{}
+		}
+		net.expectMail("once it ended", incarnation, bare, false)
+		shrunk := net.acl().Repo(net.mailcfgId).GetHoldersShrunkAt()
+		if end.shrinks && shrunk != net.n || !end.shrinks && shrunk != before {
+			t.Errorf("%s: mailcfg's holders shrank at %d, before %d, the end at %d", name, shrunk, before, net.n)
+		}
+		for _, repoId := range []Id{net.vaultId, net.mailboxId, net.generalId} {
+			if at := net.acl().Repo(repoId).GetHoldersShrunkAt(); at == net.n {
+				t.Errorf("%s: the end closed a generation of repo %s, which the enclave never read", name, repoId)
 			}
-			net.expectMail("once it ended", incarnation, bare, false)
-			shrunk := net.acl().Repo(net.mailcfgId).GetHoldersShrunkAt()
-			if end.shrinks && shrunk != net.n || !end.shrinks && shrunk != before {
-				t.Errorf("mailcfg's holders shrank at %d, before %d, the end at %d", shrunk, before, net.n)
-			}
-			for _, repoId := range []Id{net.vaultId, net.mailboxId, net.generalId} {
-				if at := net.acl().Repo(repoId).GetHoldersShrunkAt(); at == net.n {
-					t.Errorf("the end closed a generation of repo %s, which the enclave never read", repoId)
-				}
-			}
-			net.everyReaderAgrees()
-		})
+		}
+		net.everyReaderAgrees()
 	}
 }
 
@@ -342,7 +340,7 @@ func TestEnclaveMailToAReaderFromBeforeIt(t *testing.T) {
 			return designation
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
 			net := newTestMailEnclaveNet(t)
 			net.letIn("mail incarnation", enclaveId)
 			statement := c.statement(net)
@@ -353,7 +351,7 @@ func TestEnclaveMailToAReaderFromBeforeIt(t *testing.T) {
 					signers: []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: net.owner.sidecarId}},
 				})
 				if (err == nil) != (c.refused == nil) {
-					t.Errorf("%s: %v, want %v", reader, err, c.refused)
+					t.Errorf("%s: %s: %v, want %v", name, reader, err, c.refused)
 				}
 			}
 			if c.refused != nil {
@@ -363,11 +361,11 @@ func TestEnclaveMailToAReaderFromBeforeIt(t *testing.T) {
 			net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, statement)
 			for _, row := range net.log.State().indexers {
 				if row.GetMail() || !bytes.Equal(row.GetSealedServices(), statement.GetSealedServices()) {
-					t.Errorf("the row %v holds what an older reader's doesn't", row)
+					t.Errorf("%s: the row %v holds what an older reader's doesn't", name, row)
 				}
 			}
 			net.everyReaderAgrees()
-		})
+		}()
 	}
 	// a retirement with the field retires, at both
 	net := newTestMailEnclaveNet(t)

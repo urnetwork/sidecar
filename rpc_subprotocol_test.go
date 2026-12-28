@@ -656,7 +656,7 @@ func TestAnAnswersChunksRideOneLane(t *testing.T) {
 			}, &idempotencyOutcome{body: body}, false)
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
 			fixture := newTestSubprotocol(t, func(env *SubprotocolEnv) { env.Settings.EnablePeerP2p = true })
 			subprotocol, peerId, gate := fixture.subprotocol, connect.NewId(), make(chan struct{})
 			subprotocol.markPeerVerifiedAs(peerId, testClientKey("a"), &SubprotocolPeerIdentity{SidecarId: NewId()}, testFixtureSession)
@@ -680,15 +680,15 @@ func TestAnAnswersChunksRideOneLane(t *testing.T) {
 			second := fixture.nextSent(t)
 			testAwait(t, answered, "the answer's end")
 			if first.envelope.Chunk.GetIndex() != 0 || second.envelope.Chunk.GetIndex() != 1 {
-				t.Fatalf("sent %v and then %v", first.envelope.Chunk, second.envelope.Chunk)
+				t.Fatalf("%s: sent %v and then %v", name, first.envelope.Chunk, second.envelope.Chunk)
 			}
 			if !first.transferKey(t).ForceStream || second.transferKey(t) != first.transferKey(t) {
-				t.Errorf("the chunks ride %+v and %+v", first.transferKey(t), second.transferKey(t))
+				t.Errorf("%s: the chunks ride %+v and %+v", name, first.transferKey(t), second.transferKey(t))
 			}
 			if lane := subprotocol.replyLane(peerId, transferKey); lane.ForceStream {
-				t.Errorf("an answer after the Hello's end rides %+v", lane)
+				t.Errorf("%s: an answer after the Hello's end rides %+v", name, lane)
 			}
-		})
+		}()
 	}
 }
 

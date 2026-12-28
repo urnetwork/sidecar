@@ -139,7 +139,8 @@ func TestUrProgramTemplateConsole(t *testing.T) {
 // says so, one from before it had to say, and one from before the question.
 func TestUrProgramTemplateConsoleNotYet(t *testing.T) {
 	for name, answer := range map[string]map[string]any{"none": {"none": true, "templates": false}, "no word of templates": {"none": false}, "no such method": nil} {
-		t.Run(name, func(t *testing.T) { testUrProgramTemplateConsoleNotYet(t, answer) })
+		t.Log("the daemon answers", name)
+		testUrProgramTemplateConsoleNotYet(t, answer)
 	}
 }
 
