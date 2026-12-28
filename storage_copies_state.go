@@ -160,6 +160,10 @@ type storageCopies struct {
 	// the storage goes on at a device whose log ends before what this one read of it, as the last look at it found, so that this
 	// one doesn't go over (storage_take_part.go)
 	further bool
+	// the device that our servers refused by last, nil for none (storage_holder_other.go), and the loop that has them know the
+	// holder after a removal
+	otherHolder *storageOtherHolder
+	holderRetry sidecarRetryLoop
 	// how far this device's tries to bring its part of the taking over sentFor got, by repo and ref: not saved, since a store
 	// that is asked again takes all of it again (storage_take_part.go)
 	sentFor Id
@@ -928,6 +932,10 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 		return nil, ErrSidecarNoIdentity
 	}
 	page := &StorageCopies{Copies: []*StorageCopy{}}
+	if other := self.storageOtherHolderKept(); other != nil {
+		holderId := other.HolderId
+		page.OtherHolderId, page.OtherHolderName, page.OtherHolderSinceMs = &holderId, other.Name, other.SinceMs
+	}
 	inUse, network := self.storageCopiesOf()
 	if !network {
 		self.fillMovedStorageCopy(page, identity.SidecarId)
@@ -1134,6 +1142,10 @@ func (self *Sidecar) ActOnStorageCopies(ctx context.Context, act *StorageCopiesA
 	if act.Act == StorageCopiesActDelete {
 		// also of a storage that isn't in use any more
 		return self.deleteStorageCopyAhead(*act.SidecarId)
+	}
+	if act.Act == StorageCopiesActHolderLost {
+		// also for a restored storage, and for one in an enclave
+		return self.endStorageOtherHolder(ctx, *act.SidecarId, check)
 	}
 	inUse, network := self.storageCopiesOf()
 	if !network {

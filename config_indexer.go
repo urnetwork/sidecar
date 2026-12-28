@@ -484,6 +484,16 @@ func (self *ConfigState) keepsStore(sidecarId Id) bool {
 	return false
 }
 
+// Whether a store designation names the device, whatever became of the device since.
+func (self *ConfigState) storeWasNamed(sidecarId Id) bool {
+	for key, row := range self.indexers {
+		if key.sidecarId == sidecarId && row.GetStore() {
+			return true
+		}
+	}
+	return false
+}
+
 // The subjects of the store designations that hold, unrevoked and unparked, for the acl part's retire row
 // (acl_state.go), which judges suspensions itself: Indexers reads the acl part, so it cannot be asked here.
 func (self *ConfigState) aclStoreIndexerSubjects() []Id {
@@ -874,6 +884,10 @@ var storesElsewhere func(self *Sidecar, ctx context.Context) []*StoreElsewhere
 // Has our servers know which device has the storage before the log names subjectId in its place (storage_holder_tell.go), nil
 // on a build that moves none.
 var storeHolderBefore func(self *Sidecar, ctx context.Context, subjectId Id) error
+
+// Has our servers know which device has the storage after they took this device's removal of removedId (storage_holder_other.go),
+// nil on a build that moves none.
+var storeHolderAfterRemoval func(self *Sidecar, ctx context.Context, removedId Id)
 
 // The verified state of an authority that is the config follower's (ConfigAuthority), or embeds it.
 type configStateAuthority interface {

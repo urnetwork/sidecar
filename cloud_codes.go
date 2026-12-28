@@ -73,6 +73,9 @@ const (
 	CloudCodeOtherAccount = "CLOUD_OTHER_ACCOUNT"
 	// A delete took away everything that costs money, and the cloud didn't delete the rest (cloud_erase.go).
 	CloudCodeLeft = "CLOUD_LEFT"
+	// our servers have another device as the storage's, which this one doesn't know (SidecarStorageState.OtherHolderId): the person
+	// is asked whether that one is lost too, and the same unlock goes again after their word
+	CloudCodeOtherHolder = "CLOUD_OTHER_HOLDER"
 )
 
 // Every CloudError, for errors.Is.

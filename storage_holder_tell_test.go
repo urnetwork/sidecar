@@ -41,7 +41,7 @@ func (self *testStorageHolderApi) tell(ctx context.Context, tell *storageHolderT
 		return &SidecarApiError{Route: "POST /sidecar/storage-holder", Status: http.StatusServiceUnavailable}
 	case slices.Contains(self.removed, tell.HolderId):
 		return refused("storage_to", nil)
-	case self.named.HolderId == (Id{}), self.named.HolderId == tell.HolderId, slices.Contains(tell.From, self.named.HolderId),
+	case self.named.HolderId == (Id{}), slices.Contains(self.removed, self.named.HolderId), self.named.HolderId == tell.HolderId, slices.Contains(tell.From, self.named.HolderId),
 		self.named.EnclaveId != nil && slices.Contains(tell.From, *self.named.EnclaveId):
 		self.named = StorageHolderNamed{HolderId: tell.HolderId, EnclaveId: tell.EnclaveTagId}
 		return nil
@@ -230,7 +230,7 @@ func TestAnEnclavesDiskOpensOnceOurServersHaveItsStart(t *testing.T) {
 	}{
 		"our servers take it":                   {opens: true},
 		"our servers are away":                  {api: testStorageHolderApi{away: true}, code: CloudCodeUnavailable},
-		"a copy went on in the enclave's place": {api: testStorageHolderApi{named: StorageHolderNamed{HolderId: NewId()}}, code: EnclaveStoreRefusedMoved},
+		"a copy went on in the enclave's place": {api: testStorageHolderApi{named: StorageHolderNamed{HolderId: NewId()}}, code: CloudCodeOtherHolder},
 	} {
 		func() {
 			defer nameTestCase(t, name)()
@@ -254,6 +254,28 @@ func TestAnEnclavesDiskOpensOnceOurServersHaveItsStart(t *testing.T) {
 				t.Fatalf("the disk was opened %d times: %v", len(world.opens), err)
 			}
 			world.requireNothingFiled(posted)
+			otherId := api.named.HolderId
+			if shown := world.admit.sidecar.StorageStatus().OtherHolderId; shown != otherId {
+				t.Fatalf("the person is asked about %s", shown)
+			}
+			if otherId == (Id{}) {
+				return
+			}
+			// the device is lost too, by the person's word, and the same yes opens the disk
+			world.admit.sidecar.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id, succession *storageSuccession) error {
+				if succession != nil || !slices.Equal(signInIds, []Id{otherId}) {
+					t.Errorf("signed out %v with %+v", signInIds, succession)
+				}
+				api.removed = append(api.removed, signInIds...)
+				return nil
+			}
+			if err := world.admit.sidecar.endStorageOtherHolder(t.Context(), otherId, nil); err != nil {
+				t.Fatal(err)
+			}
+			result, err = world.currentWizard().unlockStore(t.Context(), world.first.StackId, nil)
+			if err != nil || world.written == nil || api.named.HolderId != world.enrolled.SidecarId {
+				t.Fatalf("after the word our servers have %s: %+v, %v", api.named.HolderId, result, err)
+			}
 		}()
 	}
 }

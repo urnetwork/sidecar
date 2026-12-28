@@ -206,8 +206,15 @@ func (self *Sidecar) tellEnclaveStart(ctx context.Context, enclaveId Id, startId
 	if err != nil {
 		return err
 	}
+	self.setStorageOtherHolder(nil)
 	if migration != nil && migration.pushedInto().ProvenId == nil && !migration.Home.Committed {
-		return self.passStorageHolder(ctx, tell, storageMigrateHolder(migration.Source))
+		err = self.passStorageHolder(ctx, tell, storageMigrateHolder(migration.Source))
+	} else {
+		err = self.tellStorageHolder(ctx, tell)
 	}
-	return self.tellStorageHolder(ctx, tell)
+	if elsewhere := (*storageHolderElsewhereError)(nil); errors.As(err, &elsewhere) && self.noteStorageOtherHolder(ctx, nil, elsewhere.HolderId) {
+		// the person is asked about it, and this start goes on after their word (storage_holder_other.go)
+		return fmt.Errorf("%w: %w", errStorageHolderRefused, errStorageOtherHolder)
+	}
+	return err
 }

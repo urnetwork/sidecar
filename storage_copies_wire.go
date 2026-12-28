@@ -129,6 +129,10 @@ type StorageCopies struct {
 	// a copy can take the holder's place, and within waits
 	OldSignOut string               `json:"old_sign_out,omitempty"`
 	Progress   StorageBringProgress `json:"progress"`
+	// SidecarStorageState.OtherHolderId, nil for none, and what is known of that device
+	OtherHolderId      *Id    `json:"other_holder_id,omitempty"`
+	OtherHolderName    string `json:"other_holder_name,omitempty"`
+	OtherHolderSinceMs int64  `json:"other_holder_since_ms,omitempty"`
 }
 
 // What a person does on the page (StorageCopiesAct.Act).
@@ -138,7 +142,13 @@ const (
 	StorageCopiesActTakeOver = "take_over"
 	// StorageCopy.CanDelete's
 	StorageCopiesActDelete = "delete"
+	// the device of SidecarStorageState.OtherHolderId is lost too: it is signed out for good, and what was refused for it goes
+	// again. In every mode, and from the pages of a restore and of an enclave too
+	StorageCopiesActHolderLost = "holder_lost"
 )
+
+// The refusal's code where SidecarStorageState.OtherHolderId has the storage by our servers: the person is asked about that device.
+const StorageRefusalOtherHolder = "STORAGE_OTHER_HOLDER"
 
 // One act of the page (Sidecar.ActOnStorageCopies). It is the person's alone, confirmed, and signed by this device; with a
 // presence key where the network's rules ask for one.

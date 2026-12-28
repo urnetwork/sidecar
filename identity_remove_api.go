@@ -439,6 +439,8 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 		self.log.Warningf("[identity]api refused the removal of statement %s: %s", remove.id, err)
 	} else if own {
 		self.noteOwnClientRemoved()
+	} else if removedId, reads := sidecarRevokedId(remove.signed); reads && storeHolderAfterRemoval != nil {
+		storeHolderAfterRemoval(self, ctx, removedId)
 	}
 	return secrets.Delete(remove.recordName())
 }
@@ -489,13 +491,19 @@ func (self *Sidecar) ownClientEnded(ctx context.Context, keys *sidecarIdentityKe
 // Whether signedBytes is a SidecarRevoke of this device itself.
 func (self *Sidecar) signsOutThisDevice(signedBytes []byte) bool {
 	identity := self.currentIdentity()
+	revokedId, reads := sidecarRevokedId(signedBytes)
+	return identity != nil && reads && revokedId == identity.SidecarId
+}
+
+// The device that signedBytes, a SidecarRevoke, removes.
+func sidecarRevokedId(signedBytes []byte) (revokedId Id, reads bool) {
 	signed, revoke := &bridge.Signed{}, &bridge.SidecarRevoke{}
-	if identity == nil || proto.Unmarshal(signedBytes, signed) != nil ||
-		bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_REVOKE || proto.Unmarshal(signed.GetBody(), revoke) != nil {
-		return false
+	if proto.Unmarshal(signedBytes, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_REVOKE ||
+		proto.Unmarshal(signed.GetBody(), revoke) != nil {
+		return Id{}, false
 	}
 	revokedId, err := IdFromBytes(revoke.GetSidecarId())
-	return err == nil && revokedId == identity.SidecarId
+	return revokedId, err == nil
 }
 
 // Drops the kept removal of this device's own sign-out, which the log refused: the log still admits the device, so api

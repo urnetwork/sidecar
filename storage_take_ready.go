@@ -216,7 +216,11 @@ func (self *Sidecar) endStorageHolder(ctx context.Context) error {
 	case errors.As(err, &taken):
 		// the storage is there by now, or will be
 		self.storageJoin().signal(false)
-		err = self.storageTakenBy(taken.SuccessorId)
+		if self.noteStorageOtherHolder(ctx, nil, taken.SuccessorId) {
+			err = &storageOtherHolderError{HolderId: taken.SuccessorId}
+		} else {
+			err = self.storageTakenBy(taken.SuccessorId)
+		}
 	case errors.Is(err, errEnclaveClientStands):
 		self.log.Infof("[storage]the lost holder of the storage was not signed out: %s", err)
 		err = errStorageHolderSignedIn

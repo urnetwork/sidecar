@@ -180,6 +180,12 @@ type SidecarStorageState struct {
 	// repository, empty for nothing. It is on this device alone, and tried again until the storage has it
 	// (storage_take_part.go).
 	BringLeft []*StorageLeftOut
+	// The device that our servers have as the one with the network's storage, where they refused by it and this device's log
+	// doesn't name it, the zero id for none: its own name, "" for one without, and since when it is in the network, 0 where that
+	// isn't known. If it is lost too the person says so (StorageCopiesActHolderLost), and what was refused goes again.
+	OtherHolderId      Id
+	OtherHolderName    string
+	OtherHolderSinceMs int64
 	// The store an export brought back beside the one in use, one of the StorageRestored values below, and when its
 	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
 	Restored       string
