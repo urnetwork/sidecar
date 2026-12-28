@@ -918,7 +918,8 @@ message BridgeShareStatement {         // 0x190A, purpose bridge
   uint64 log_version = 8;              // the position of its own log that the signer read
   int64 issued_ms = 9;
   repeated BridgeShareVoucher vouchers = 10;   // the admins' devices whose statements count (§17.9)
-  bytes vouched_by = 11;               // the device whose statement names this signer, at most 8 in a row
+  bytes vouched_by = 11;               // an earlier Signed statement of this share whose vouchers name this signer; it may
+                                       // carry one itself, 8 in all
 }
 ```
 
