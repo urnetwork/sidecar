@@ -172,9 +172,9 @@ type remoteHarnessComponent struct {
 	askTurn chan struct{}
 }
 
-// Why no link to another device was opened, as an id a page has words for: a RemoteHarnessDeniedBy id where a setting of
-// the network keeps the member's devices apart, or HarnessLinkUnlockPrefix with the reason a computer's unlock was not
-// given.
+// Why no link to another device was opened, or no login as root in an enclave, as an id a page has words for: a
+// RemoteHarnessDeniedBy id where a setting of the network keeps the member's devices apart, or HarnessLinkUnlockPrefix
+// with the reason a computer's unlock was not given.
 type HarnessLinkRefusal struct {
 	Reason string
 }
@@ -182,8 +182,9 @@ type HarnessLinkRefusal struct {
 // Before the reason of the computer's unlock (person_unlock.go) in a HarnessLinkRefusal.
 const HarnessLinkUnlockPrefix = "unlock_"
 
-// The reasons of an unlock that a link itself finds: this computer has none to ask with, what the person was asked for
-// changed while they were asked, and a network on this computer has lost its keys, for which a listing is refused too.
+// The reasons of an unlock that a link itself finds, or a login as root in an enclave: this computer has none to ask
+// with, what the person was asked for changed while they were asked, and a network on this computer has lost its keys,
+// for which a listing is refused too.
 const (
 	HarnessLinkUnlockUnsupported = HarnessLinkUnlockPrefix + "unsupported"
 	HarnessLinkUnlockChanged     = HarnessLinkUnlockPrefix + "changed"
@@ -693,13 +694,18 @@ func sshJoinHarnessName(selected string, targets map[string]RemoteHarnessTarget)
 // does. That says nothing of the host that was asked for, so it is waited out,
 // but not for ever.
 func (self *Sidecar) settledMemberScope(ctx context.Context, memberId Id) (*MemberTeamScope, error) {
+	return self.memberScopeWithin(ctx, self.captureSettledMemberTeamScope, memberId)
+}
+
+// The scope that capture gives within Ssh.ScopeBusyTimeout.
+func (self *Sidecar) memberScopeWithin(ctx context.Context, capture memberTeamScopeCapture, memberId Id) (*MemberTeamScope, error) {
 	settings := DefaultSshSettings()
 	if held := self.settings; held != nil && held.Ssh != nil {
 		settings = held.Ssh
 	}
 	ctx, cancel := context.WithTimeout(ctx, settings.ScopeBusyTimeout)
 	defer cancel()
-	return self.captureSettledMemberTeamScope(ctx, memberId)
+	return capture(ctx, memberId)
 }
 
 // Serialize checks on one live target. Its scope uses a nonblocking

@@ -7,9 +7,10 @@
 // (harness_remote_daemon.go), searches the member's sessions (session_search_member_daemon.go), or exports or shares a
 // program (withDaemonMemberTeamScope; program_export_daemon.go, program_share_daemon.go), and so does harness_run's
 // start on another device (harness_subagent_remote.go; DESIGN-MCP 51.11), which the person approves with its device,
-// model, limit and whole text. Nothing else does: opening an agent on another device, a device's management, an
-// enclave's tools, an agent's own listing and a program's export by any other call stay refused without a replica. A
-// capture pins this device's
+// model, limit and whole text, and so do commands in the member's own enclaves (captureEnclaveCommandScope; owner
+// decision 1664): a person's login there, the map of a port and an agent's enclave tools, each with the checks and the
+// approvals it has in an app. Nothing else does: opening an agent on another device, a device's management, an agent's
+// own listing and a program's export by any other call stay refused without a replica. A capture pins this device's
 // committed enrollment (its network row, the opened keychain and the hash of its signed identity record, whose inner
 // binding it verifies again), the standing config client with its log and state, and the installed ConfigAuthority, and
 // refuses unless the expected member is the signed, consented member this device's admission names, an admission with no
@@ -121,8 +122,8 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 
 // CaptureMemberTeamScope for ur daemon's own team.read and member.review.* methods, its listing of the member's other
 // devices, its search of the member's sessions and its program.export and program.share methods, which check the person's
-// own control session first: where no replica is registered, the verified config is the
-// daemon's own follower's.
+// own control session first, and for captureEnclaveCommandScope: where no replica is registered, the verified config is
+// the daemon's own follower's.
 func (self *Sidecar) captureDaemonMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
 	return self.captureMemberTeamScopeFrom(ctx, expectedMemberId, self.memberTeamFollower)
 }
@@ -261,6 +262,21 @@ func memberTeamAdmitted(state *ConfigState, sidecarId Id, memberId Id) bool {
 // CaptureMemberTeamScope, once every lock it reads that other work holds has been let go. See SettledCurrent.
 func (self *Sidecar) captureSettledMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
 	return self.settleMemberTeamScope(ctx, self.CaptureMemberTeamScope, expectedMemberId)
+}
+
+// The scope that a command in the member's own enclave stands on, for a computer that runs ur as for an app (owner
+// decision 1664; DESIGN-COMPUTE 7.10), once every lock it reads that other work holds has been let go. Who asks is the
+// caller's to check: the person's control session, a confirmed map or a live run of an agent. An enclave's own sidecar,
+// which carries a tag, commands no enclave.
+func (self *Sidecar) captureEnclaveCommandScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
+	scope, err := self.settleMemberTeamScope(ctx, self.captureDaemonMemberTeamScope, expectedMemberId)
+	if err != nil {
+		return nil, err
+	}
+	if memberId, untagged := configRowMember(scope.state.SidecarRow(scope.owner.identity.SidecarId)); !untagged || memberId != expectedMemberId {
+		return nil, ErrMemberTeamScopeRefused
+	}
+	return scope, nil
 }
 
 // The mark of a ctx whose caller is a daemon method that checked the person's control session.
