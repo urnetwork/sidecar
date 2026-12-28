@@ -1467,7 +1467,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1436"></a>1436 | 2026-12-26 | Does a Team’s record say which of a person’s devices run in a browser? | Yes, with one bit in the device’s admission. It only takes rights away, and it stays for as long as the device does. | §2, §5, §7, §9, §23 |
 | <a id="od-1437"></a>1437 | 2026-12-26 | Where on ur.io is a passkey’s yes given? | Inside the key origin’s own frame, so that ur.io’s page can’t change what is signed. | §16, §18, §23 |
 | <a id="od-1438"></a>1438 | 2026-12-26 | How long does a share with another network last? | 1 hour, or 1, 7 or 30 days, with 7 preset. It is looked at before it is accepted, its certificate is renewed without anybody, and either side ends it. | §23 |
-| <a id="od-1439"></a>1439 | 2026-12-26 | Does what a device brought into a network stay readable after that device is removed? | Yes, exactly what it brought, which the network’s log names by digests, and nothing that it signs later. | §23 |
+| <a id="od-1439"></a>1439 | 2026-12-26 | Does what a device brought into a network stay readable after that device is removed? | Yes, exactly what it brought, which the network’s log names by digests, and nothing that it signs later. | §10, §23 |
 | <a id="od-1440"></a>1440 | 2026-12-26 | What may ur.io’s page ask of sockets and dns, so that mail reaches a browser alone and leaves it? | Three calls of sockets (register, list the listeners of a name, find) and one more of dns (publish the key that receives mail), for the key origin alone. A browser listens for its network’s mail and for nothing else, with the person’s passkey, and stops while one of their other devices receives. | §4, §9, §15, §18, §23 |
 | <a id="od-1441"></a>1441 | 2026-12-26 | Where does a browser’s passkey count? | Only where ur.io’s key origin, https://sidecar.ur.io, asked for it in its own document, beside its own words: to make a key, to replace or remove one, and for whatever a browser signs with it. ur.io’s own page asks for none. Apps and `ur` stay as they were. For a browser’s new key this replaces [owner decision 1437](#od-1437)’s rule that a new key proves itself at the origins of before alone. | §7, §16, §18, §23 |
 | <a id="od-1442"></a>1442 | 2026-12-26 | What can an Owner do whom the Team’s required sign-in keeps out? | Sign in their own way for one thing, the repair of the Team’s sign-in provider. It is logged, and the Team’s Owners and Admins hear of it. | §7, §23 |
@@ -12240,7 +12240,11 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           over the whole ladder, and members follow the forms to the newest. The gkm takes a carried form over
           one of the same migration and source Genesis that carries no more generations, and over no other.
           The form's signer is judged at its pin, and by a reader that starts at a newer base in its newest
-          state, by the same rule (10.6). Once that signer may form the group no more, its device lost, the ladder counts for
+          state, by the same rule (10.6). Where the log has a merge entry of the source store, that entry names the
+          form's exact bytes and the reader takes it by them, also once its signer may form the group no more
+          (owner decision 1439). Where it has none, and that signer may form the group no more, its device lost, the
+          form waits for a voucher, whether or not the reader still retains its pin, one whose signer might not
+          form the group at a retained pin being refused: the ladder counts for
           such a reader where a generation after it, linked to C_g by the parent commitments between, was signed
           by a device that may form the group in that state: C_g is of the key whose GenLinks open all the
           ladder carried. So beside the EvsMoved it signs again (§11.13.1's vouch row) another repo admin's

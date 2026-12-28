@@ -319,7 +319,11 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           over the whole ladder, and members follow the forms to the newest. The gkm takes a carried form over
           one of the same migration and source Genesis that carries no more generations, and over no other.
           The form's signer is judged at its pin, and by a reader that starts at a newer base in its newest
-          state, by the same rule (10.6). Once that signer may form the group no more, its device lost, the ladder counts for
+          state, by the same rule (10.6). Where the log has a merge entry of the source store, that entry names the
+          form's exact bytes and the reader takes it by them, also once its signer may form the group no more
+          (owner decision 1439). Where it has none, and that signer may form the group no more, its device lost, the
+          form waits for a voucher, whether or not the reader still retains its pin, one whose signer might not
+          form the group at a retained pin being refused: the ladder counts for
           such a reader where a generation after it, linked to C_g by the parent commitments between, was signed
           by a device that may form the group in that state: C_g is of the key whose GenLinks open all the
           ladder carried. So beside the EvsMoved it signs again (§11.13.1's vouch row) another repo admin's

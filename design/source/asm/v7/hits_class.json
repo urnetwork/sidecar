@@ -1289,7 +1289,7 @@
  {
   "family": "decided_q_open",
   "file": "10-KEYS.md",
-  "line": 618,
+  "line": 622,
   "col": 71,
   "match": "confirmed them (Q-KEYS-12",
   "snippet": "**What GKM sees.** §2.8 adopts these rows verbatim; owner decision 115 confirmed them (Q-KEYS-12).",
@@ -1302,7 +1302,7 @@
  {
   "family": "offsite",
   "file": "10-KEYS.md",
-  "line": 690,
+  "line": 694,
   "col": 301,
   "match": "off-site",
   "snippet": "port bringing its gkm objects back with its log (§7.9's restore row, §11.13.1), and devices' keychains keep every RK_g as below (owner decision 816). gkm objects have no off-site copy (owner decisions 90, 94), but devices keep every RK_g: a device 10.6's GroupForm rules allow, a repo admin's and for owner-bound kinds the owner's consented device,",
@@ -1315,7 +1315,7 @@
  {
   "family": "device_cap_1000",
   "file": "10-KEYS.md",
-  "line": 819,
+  "line": 823,
   "col": 2,
   "match": "1,000 member devices",
   "snippet": "| 1,000 member devices per network | Smaller rotations | The cap refuses Teams past ~330 members | Rejected (owner decision 144) |",
@@ -1328,7 +1328,7 @@
  {
   "family": "audit_gate",
   "file": "10-KEYS.md",
-  "line": 844,
+  "line": 848,
   "col": 372,
   "match": "independently audit",
   "snippet": "sts and 10.6's sizes measured (§22.8), FS-15, FS-20, FS-24 and FS-104 running on deliveries (owner decision 627), and the security page says that the cryptography is not independently audited. *Why:* owner decisions 99, 101, 119 (§2.18), 610 and 627.",
@@ -1341,7 +1341,7 @@
  {
   "family": "offsite",
   "file": "10-KEYS.md",
-  "line": 850,
+  "line": 854,
   "col": 578,
   "match": "off-site",
   "snippet": "erified GroupForm chain; a re-form fences the old group first, so no claim or wrap lands there once its form stands (10.6's fence; owner decision 709). *Why:* gkm has no off-site copy (owner decisions 90, 94); a GenRotate's signature cannot be rebuilt, and GenLink's AAD and C_g hold no group_id.",
@@ -1354,7 +1354,7 @@
  {
   "family": "pg_redis_durable",
   "file": "10-KEYS.md",
-  "line": 993,
+  "line": 997,
   "col": 221,
   "match": "gkm, which reads no Postgres",
   "snippet": "bjects (owner decisions 2, 21, 145); on Community they are files of the local store (owner decision 816). §6.8's per-client hints need a client id for each `sidecar_id`: gkm, which reads no Postgres, resolves them through api's internal `POST /internal/gate/sidecar-identity-clients`, on its gate bearer (owner decision 686), behind the `Push.HintSidecars` seam, with ",
@@ -1367,7 +1367,7 @@
  {
   "family": "audit_gate",
   "file": "10-KEYS.md",
-  "line": 1006,
+  "line": 1010,
   "col": 74,
   "match": "audited",
   "snippet": "| The key deliveries, the ladder or the double signatures skip a check, unaudited (owner decision 99) | Medium | Critical | 10.9's checks, known-answer tests, the ladder written a second time in `mlsinterop/`; disclosure (§2.18, owner decision 119) |",
