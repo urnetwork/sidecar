@@ -364,8 +364,8 @@ func (self *testFirstSource) RoomImage(ctx context.Context, review EnclaveLaunch
 	return EnclaveRoomImage{Version: "1.0.0", PayloadRootSha256: [32]byte{1}, ProfileExpiresMs: self.expiresMs}, nil
 }
 
-func (self *testFirstSource) latestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
-	return (&enclaveBrokerSource{view: self.client.Get}).latestIncarnation(ctx, enclaveId)
+func (self *testFirstSource) LatestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
+	return (&enclaveBrokerSource{view: self.client.Get}).LatestIncarnation(ctx, enclaveId)
 }
 
 // The broker's word on a card.
