@@ -85,13 +85,19 @@ func TestEnclaveKeeperDaemonEndsWhatNothingHolds(t *testing.T) {
 	test.checkEnded(t, "with no store to write to")
 	test.away = false
 	path := EnclaveSettingsPath(test.files["build"].EnclaveId)
-	test.vault.paths[path][0].authPosition++
+	// one version is what it is for good, so a writer elsewhere at another position writes one more
+	written := func(position uint64) {
+		version := test.vault.put(path, test.device.sidecarId, test.vault.paths[path][0].data)
+		test.vault.paths[path][version-1].authPosition = position
+	}
+	position := test.vault.paths[path][0].authPosition
+	written(position + 1)
 	keeper.pass(t.Context(), identity)
 	test.checkEnded(t, "for a writer that had read more")
 	if !keeper.Active() {
 		t.Fatal("the daemon may idle out before the appointment ends")
 	}
-	test.vault.paths[path][0].authPosition--
+	written(position)
 	keeper.pass(t.Context(), identity)
 	test.checkEnded(t, "once the device can write", "build")
 	if keeper.Active() {

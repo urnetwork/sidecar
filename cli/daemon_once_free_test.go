@@ -15,17 +15,23 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A daemon of an instance whose state and socket lie in directory, not serving yet. beforeUnlock is what it closes under
 // the instance's lock.
 func newTestTurnDaemon(directory string, autoSpawned bool, beforeUnlock func()) (*sidecar.Daemon, error) {
+	// its callers are the test's own processes, whoever started the test
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	ingest.Processes = sidecartest.ProcessesFrom(os.Getpid())
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
 		Instance:       "work",
 		StateDirectory: filepath.Join(directory, "state"),
 		SocketPath:     filepath.Join(directory, "s"),
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
 		AutoSpawned:    autoSpawned,
+		Ingest:         ingest,
+		Processes:      ingest.Processes,
 		Version:        sidecar.Version,
 		BeforeUnlock:   beforeUnlock,
 	})

@@ -56,7 +56,7 @@ func TestUrProgramTemplateConsole(t *testing.T) {
 		}
 	})
 	cli, _, _ := newTestUrCli(started.socketPath)
-	view := &urHarnessView{cli: cli, network: "net", person: true}
+	view := &urHarnessView{cli: cli, network: "net", person: true, agent: &sidecar.HarnessAgentReply{}}
 	size := urHarnessConsoleSize{columns: 90, rows: 15}
 	ctx := t.Context()
 	screen := &urHarnessLiveScreen{view: view}
@@ -167,7 +167,7 @@ func testUrProgramTemplateConsoleNotYet(t *testing.T, answer map[string]any) {
 		}
 	})
 	cli, _, _ := newTestUrCli(started.socketPath)
-	view := &urHarnessView{cli: cli, network: "net", person: true}
+	view := &urHarnessView{cli: cli, network: "net", person: true, agent: &sidecar.HarnessAgentReply{}}
 	size := urHarnessConsoleSize{columns: 90, rows: 15}
 	for _, repository := range []string{"", "acme/api"} {
 		gallery, err := openUrTemplateConsole(view, repository)

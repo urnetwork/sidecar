@@ -421,7 +421,9 @@ type mailConfigTestGate struct {
 	stateLock sync.Mutex
 	lookups   map[SidecarActionKind]SidecarEffectLookup
 	outcomes  map[string]*SidecarOutcome
-	actions   []*SidecarAction
+	// how many uses of an action ended, each use having a key of its own
+	ended   map[string]int
+	actions []*SidecarAction
 	runCount  int
 	pending   bool
 	// Whether the person has answered yes in the request's log, which the gate reads as its status is asked alone.
@@ -444,13 +446,23 @@ func (self *mailConfigTestGate) ApprovalStatus(ctx context.Context, approvalId I
 }
 
 func newMailConfigTestGate() *mailConfigTestGate {
-	return &mailConfigTestGate{lookups: map[SidecarActionKind]SidecarEffectLookup{}, outcomes: map[string]*SidecarOutcome{}}
+	return &mailConfigTestGate{lookups: map[SidecarActionKind]SidecarEffectLookup{}, outcomes: map[string]*SidecarOutcome{}, ended: map[string]int{}}
 }
 
 // The key of the use an action's bytes are spent under.
 func mailConfigTestEffectKey(canonical []byte) []byte {
 	key := sha256.Sum256(append([]byte("use of "), canonical...))
 	return key[:]
+}
+
+// The key of the action's use that runs now: the first one's, and after an ended use another.
+func (self *mailConfigTestGate) effectKeyOf(canonical []byte) []byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if ended := self.ended[string(canonical)]; ended != 0 {
+		return mailConfigTestEffectKey(fmt.Appendf(bytes.Clone(canonical), " after %d", ended))
+	}
+	return mailConfigTestEffectKey(canonical)
 }
 
 func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
@@ -471,6 +483,7 @@ func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAc
 			ended.Ended(ctx, bytes.Clone(outcome.EffectRef), time.UnixMilli(1793923200000)) {
 			// what the use did has ended since, so it speaks for no call made now (ApprovalGate.candidate)
 			outcome = nil
+			self.ended[string(action.Canonical)] += 1
 		}
 		if again, ok := action.Effect.(SidecarReaskedEffect); ok && outcome != nil && outcome.State == ApprovalOutcomeNotDone && again.AsksAgain() {
 			// the use did nothing, and the person, asked again, says yes
@@ -486,13 +499,13 @@ func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAc
 		return err
 	}
 	if recorded != nil {
-		recorded.effectKey = mailConfigTestEffectKey(action.Canonical)
+		recorded.effectKey = self.effectKeyOf(action.Canonical)
 		action.Outcome = recorded
 		return nil
 	}
 	var effectKey []byte
 	if !self.standing {
-		effectKey = mailConfigTestEffectKey(action.Canonical)
+		effectKey = self.effectKeyOf(action.Canonical)
 	}
 	effectRef, runErr := action.Effect.Run(ctx, effectKey)
 	outcome := &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: runErr}

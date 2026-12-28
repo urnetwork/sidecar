@@ -206,8 +206,8 @@ func isTestMailOffline(err error, holder Id) bool {
 	return ok && held.HolderId == holder
 }
 
-// Forwarding is set on the device the mail is on: a paired one, which reads the mailbox's burners through it, mails no
-// code, since none could be confirmed there, and is told where the mail is.
+// Forwarding stands on the device the mail is on. A paired one sets it through that one (mail_forward_remote_test.go), and
+// where neither of them can mail the code, none is pending on it, none is asked of the gate, and nothing stands at the receiver.
 func TestMailRemoteForwardingIsTheReceivers(t *testing.T) {
 	ctx := t.Context()
 	pair, receiver := newMailRemoteAppsTestPair(t, true)
@@ -221,15 +221,22 @@ func TestMailRemoteForwardingIsTheReceivers(t *testing.T) {
 	}
 	actions, _ := pair.paired.gate.counts()
 	_, setErr := device.SetForward(ctx, &MailSetForwardArgs{Address: testMailForwardAddress, Burners: []string{created.Label}})
-	_, confirmErr := device.ConfirmForward(ctx, "123456")
-	_, readErr := device.Forward(ctx)
-	for name, err := range map[string]error{"set": setErr, "confirm": confirmErr, "read": readErr} {
-		if on, ok := MailOnReceiverOf(err); !ok || on.Receiver == nil || on.Receiver.SidecarId != receiver.device {
-			t.Errorf("%s: %v", name, err)
-		}
+	if !errors.Is(setErr, ErrMailRemoteSendInternet) {
+		t.Errorf("set where neither end mails the code: %v", setErr)
+	}
+	if _, err := device.ConfirmForward(ctx, "123456"); !errors.Is(err, ErrMailForwardNoCode) {
+		t.Errorf("a code that never left was confirmed: %v", err)
 	}
 	if count, _ := pair.paired.gate.counts(); count != actions {
 		t.Errorf("a code nobody could confirm asked the gate %d times", count-actions)
+	}
+	if forward, err := receiver.client.Forward(ctx); err != nil || forward != nil {
+		t.Errorf("R holds %+v: %v", forward, err)
+	}
+	// the entry itself is the receiver's to read
+	_, readErr := device.Forward(ctx)
+	if on, ok := MailOnReceiverOf(readErr); !ok || on.Receiver == nil || on.Receiver.SidecarId != receiver.device {
+		t.Errorf("read: %v", readErr)
 	}
 }
 

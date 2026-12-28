@@ -17,17 +17,19 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // What a *SidecarApiError of route, status, code and refusal says, which is all it may say: a refusal's part is the
 // limit's sentence (DESIGN 20.7).
 func sidecarApiErrorText(route string, status int, code string, refusal *QuotaRefusal) string {
+	if refusal != nil {
+		// a limit's refusal is the sentence that ur prints of it, at the clock of the answer
+		return QuotaRefusalTextOf(refusal, testApiClock()).English(time.Local)
+	}
 	text := fmt.Sprintf("sidecar api %s refused: %d", route, status)
 	if code != "" {
 		text += " " + code
-	}
-	if sentence := LimitSentence(refusal); sentence != "" {
-		text += ": " + sentence
 	}
 	return text
 }

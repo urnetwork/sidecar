@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"testing"
 	"time"
 )
@@ -31,7 +32,8 @@ func dispatchTestStorageImport(t *testing.T, loss *storageRestoreTestLoss, phone
 	opening func(ctx context.Context, copying bool)) *daemonRpcResponse {
 	t.Helper()
 	daemon := newDaemonOn(t.Context(), &DaemonSettings{
-		Instance: "default", StateDirectory: t.TempDir(), Local: DefaultSidecarSettings().LocalSettings, Version: "synthetic-version", Clock: clock,
+		Instance: "default", StateDirectory: t.TempDir(), Local: DefaultSidecarSettings().LocalSettings,
+		Ingest: cheapKeychainSettings().Ingest, Version: "synthetic-version", Clock: clock,
 	}, nopCloser{}, nil)
 	var callCtx context.Context
 	daemonStorageJobsOf(daemon).newFolder = func(dir string) (StorageFolder, error) {
@@ -52,7 +54,7 @@ func dispatchTestStorageImport(t *testing.T, loss *storageRestoreTestLoss, phone
 		t.Fatal(err)
 	}
 	line := `{"jsonrpc":"2.0","id":1,"method":"storage.import","ur_confirmed":true,"params":{"dir":"/synthetic/export"}}`
-	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version"}, done: done}
+	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version", PeerPid: int64(os.Getpid())}, done: done}
 	return daemon.dispatch([]byte(line), session, daemon.runBounded)
 }
 

@@ -251,15 +251,21 @@ func TestMailForwardDueTriedUnderAClockAheadGoesOn(t *testing.T) {
 }
 
 // What is due ends: a message no push filed after DueAbsentTimeout, and one no try could decide after DueLifetime, late
-// news being sent to nobody. Mail to a name alias is never due, and a file that does not decode goes.
+// news being sent to nobody. Mail to a name is due only until its try, which finds nothing set to forward it, and a file
+// that does not decode goes.
 func TestMailForwardDueEnds(t *testing.T) {
 	world, label, clock, args := newTestMailForwardDueWorld(t)
 	burner := "shop@" + label + ".acme.root.example"
 	settings := world.client.forwardSettings()
 	entries := len(testMailSendOutbox(t, world))
-	args.filing(testMailForwardIngested(t, world, testMailIngestRecipient, "store@shop.example", 10, protocol.DmarcVerdict_DMARC_PASS, ""))
+	named := testMailForwardIngested(t, world, testMailIngestRecipient, "store@shop.example", 10, protocol.DmarcVerdict_DMARC_PASS, "")
+	args.filing(named)
+	if count := testMailForwardDueCount(t, world.client); count != 1 {
+		t.Fatalf("%d due of mail to a name before its try", count)
+	}
+	args.Message(named)
 	if count := testMailForwardDueCount(t, world.client); count != 0 {
-		t.Fatalf("%d due of mail to a name", count)
+		t.Fatalf("%d due of mail to a name that nothing forwards", count)
 	}
 
 	absent := testMailForwardIngested(t, world, burner, "store@shop.example", 10, protocol.DmarcVerdict_DMARC_PASS, "")

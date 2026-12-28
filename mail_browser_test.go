@@ -12,6 +12,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -649,8 +652,18 @@ func TestMailBrowserAppRelay(t *testing.T) {
 		t.Fatalf("another extension was answered: %v", answers)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	served := make(chan error, 1)
-	go func() { served <- world.desk.ServeApp(ctx, folder) }()
+	if runtime.GOOS == "darwin" {
+		go func() { served <- world.desk.ServeApp(ctx, folder) }()
+	} else {
+		// only a Mac's app serves browsers itself and knows whose program connects: elsewhere the test says whose
+		listener, err := net.Listen("unix", filepath.Join(folder, mailBrowserSocketName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { served <- world.desk.serveApp(ctx, listener, func(conn net.Conn) error { return nil }) }()
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		answers, err := ask(browser, `{"jsonrpc":"2.0","id":1,"method":"`+DaemonMethodMailBrowserPair+`","params":{"extension":"someone else"}}`)

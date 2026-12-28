@@ -37,6 +37,10 @@ func (self *testUrNamedEvsTarget) prefixRulesSidecar(network string) (*sidecar.S
 	return nil, nil
 }
 
+func (self *testUrNamedEvsTarget) presenceCheck(ctx context.Context, running *sidecar.Sidecar) sidecar.SidecarPresenceCheck {
+	return nil
+}
+
 func (self *testUrNamedEvsTarget) repoNames(network string) (map[sidecar.Id]string, error) {
 	self.named("names", network)
 	return nil, nil
@@ -140,7 +144,7 @@ func TestEvsCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			{line: "evs reseed " + id + " --place", want: []string{"place", "reseed"}},
 			{line: "mount add /home/dana/notes", want: []string{"standing", "client"}, ends: true},
 			{line: "mount add /home/dana/notes --repo=" + id, want: []string{"client"}, ends: true},
-			{line: "mount share /home/dana/notes " + id, want: []string{"client"}, ends: true},
+			{line: "mount share /home/dana/notes " + id, want: []string{"standing", "client"}, ends: true},
 		} {
 			typed := one.typed
 			if typed == nil {

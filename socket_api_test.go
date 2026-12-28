@@ -90,6 +90,7 @@ func testSocketApiBodies() []any {
 			ServerTimeMillis: 1,
 			TicketKeys:       []*SocketTicketKey{key},
 			LeaseTicketKeys:  [][]byte{bytes.Repeat([]byte{0x06}, SocketTicketKeyByteCount), {}},
+			QuotaRefusals:    []*QuotaRefusal{{LimitKey: "sockets", Limit: 3, Used: 3, RetryAfterMs: 4, Upgrade: true, CaseId: "a hold's", UntilMs: 5}},
 			UrnetworkEdge:    &testSocketApiOtherId,
 			StreamsStopped:   true,
 			Error:            failure,

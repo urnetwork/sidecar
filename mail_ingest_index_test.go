@@ -525,10 +525,8 @@ func TestMailIngestIndexCutBetweenBuildAndPushRebuildsWithoutTheDocument(t *test
 	}
 }
 
-// One teach step of s/model's versioning: the build's format and the lock as it runs, the verdict's move, the versioning its
-// write must take.
+// One teach step of s/model's versioning: the lock as it runs, the verdict's move, the versioning its write must take.
 type mailSpamVersioningStep struct {
-	format int
 	locked bool
 	before MailSpamClass
 	after  MailSpamClass
@@ -558,7 +556,6 @@ func testMailSpamVersioning(t *testing.T, steps []mailSpamVersioningStep) {
 		world.writer.world.config.repo = repo
 	}
 	for index, step := range steps {
-		world.writer.test.client.settings.MaxFormat = step.format
 		lock(step.locked)
 		if err := scorer.Teach(ctx, parsed, step.before, step.after); err != nil {
 			t.Fatalf("step %d: %v", index, err)
@@ -579,14 +576,13 @@ func testMailSpamVersioning(t *testing.T, steps []mailSpamVersioningStep) {
 	}
 }
 
-// §15.7's s/model row: a format-1 writer's model is versioned; once the format2 gate opens, its next write turns it
-// versionless, and every write after keeps it so, each teach reading the versionless model back.
-func TestMailSpamModelTurnsVersionlessInTheGate(t *testing.T) {
-	kept, versionless := uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT), uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
+// §15.7's s/model row: the model is versionless from its first write on, each teach reading the versionless model back.
+func TestMailSpamModelIsVersionless(t *testing.T) {
+	versionless := uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
 	testMailSpamVersioning(t, []mailSpamVersioningStep{
-		{format: EvsRepoFormat1, before: MailSpamClassNone, after: MailSpamClassSpam, want: kept},
-		{format: EvsRepoFormat2, before: MailSpamClassSpam, after: MailSpamClassNotSpam, want: versionless},
-		{format: EvsRepoFormat2, before: MailSpamClassNotSpam, after: MailSpamClassSpam, want: versionless},
+		{before: MailSpamClassNone, after: MailSpamClassSpam, want: versionless},
+		{before: MailSpamClassSpam, after: MailSpamClassNotSpam, want: versionless},
+		{before: MailSpamClassNotSpam, after: MailSpamClassSpam, want: versionless},
 	})
 }
 
@@ -595,9 +591,9 @@ func TestMailSpamModelTurnsVersionlessInTheGate(t *testing.T) {
 func TestMailSpamModelIsVersionedInALockedRepo(t *testing.T) {
 	kept, versionless := uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT), uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
 	testMailSpamVersioning(t, []mailSpamVersioningStep{
-		{format: EvsRepoFormat2, locked: true, before: MailSpamClassNone, after: MailSpamClassSpam, want: kept},
-		{format: EvsRepoFormat2, locked: true, before: MailSpamClassSpam, after: MailSpamClassNotSpam, want: kept},
-		{format: EvsRepoFormat2, before: MailSpamClassNotSpam, after: MailSpamClassSpam, want: versionless},
+		{locked: true, before: MailSpamClassNone, after: MailSpamClassSpam, want: kept},
+		{locked: true, before: MailSpamClassSpam, after: MailSpamClassNotSpam, want: kept},
+		{before: MailSpamClassNotSpam, after: MailSpamClassSpam, want: versionless},
 	})
 }
 

@@ -732,7 +732,7 @@ func TestRevokeSaysWhatASharedInboxLoses(t *testing.T) {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
 		tty := &testTty{lines: []string{"n"}}
 		cli.openTty = func() (urTty, error) { return tty, nil }
-		if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String()}); code != urExitOk {
+		if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String(), "--still-have"}); code != urExitOk {
 			t.Fatalf("exit %d: %q", code, stderr.String())
 		}
 		shown := tty.written.String()
@@ -911,7 +911,7 @@ func TestDevicesSigningMethodsAreConfirmOnly(t *testing.T) {
 		sidecar.DaemonMethodDevicesWaiting,
 	}
 	signers := []string{
-		sidecar.DaemonMethodDevicesName, sidecar.DaemonMethodDevicesRevoke, sidecar.DaemonMethodDevicesCosign,
+		sidecar.DaemonMethodDevicesName, sidecar.DaemonMethodDevicesRevoke, sidecar.DaemonMethodDevicesCosign, sidecar.DaemonMethodDevicesRefuse,
 		sidecar.DaemonMethodDevicesRevokeBegin, sidecar.DaemonMethodDevicesRevokeFinish,
 		sidecar.DaemonMethodDevicesCosignBegin, sidecar.DaemonMethodDevicesCosignFinish,
 		sidecar.DaemonMethodApprovalsDecideBegin, sidecar.DaemonMethodApprovalsDecideFinish,
