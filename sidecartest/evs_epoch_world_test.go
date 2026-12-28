@@ -57,12 +57,14 @@ type epochWorld struct {
 	kind      protocol.RepoKind
 	inbox     protocol.RepoInbox
 	// the repo's versioning lock from the next position advance appends
-	lock    protocol.RepoVersioningLock
-	log     *FakeGkmAuthLog
-	gkm     *FakeGkm
-	engine  *evsservice.EvsEngine
-	gate    *epochGateViews
-	signers map[string]*FakeGkmSigner
+	lock   protocol.RepoVersioningLock
+	log    *FakeGkmAuthLog
+	gkm    *FakeGkm
+	engine *evsservice.EvsEngine
+	// engine's
+	settings *evsservice.EvsSettings
+	gate     *epochGateViews
+	signers  map[string]*FakeGkmSigner
 	// the engine's purge sink, which queues nothing until a test starts a purge (evs_erase_versionless_test.go)
 	purge *epochPurgeSink
 
@@ -216,6 +218,7 @@ func newEpochWorldWithInbox(t *testing.T, kind protocol.RepoKind, inbox protocol
 	settings.BatchFlushDelay = 0
 	settings.PushUnknownRereadInterval = 0
 	settings.RepoCacheTtl = 0
+	world.settings = settings
 	world.engine, err = evsservice.NewEvsEngine(ctx, host.ServiceHost(), settings, &evsservice.EvsEngineDeps{
 		AuthState: &depositAuthState{networkId: world.networkId, kind: kind},
 		Uploads:   &evsservice.EvsUploadDeps{Keys: receiptKeys, Quota: quota, Usage: usage},
