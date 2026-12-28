@@ -781,7 +781,7 @@ func TestUrStorageImportAndLeftOutlastTheCallTimeout(t *testing.T) {
 			case sidecar.DaemonMethodStorageBringBackAct:
 				ended = &sidecar.DaemonStoragePageReply{Refusal: &sidecar.DaemonStorageRefusal{Code: "asked-to-the-end"}}
 			case sidecar.DaemonMethodStorageBringBackPage:
-				ended = &sidecar.StorageBringBackPage{Stage: stage.Load().(sidecar.StorageBringBackStage)}
+				// read at each call below
 			case sidecar.DaemonMethodStorageLeftExport:
 				ended = &sidecar.DaemonStorageLeftReply{Dir: "kept-synthetic"}
 			case sidecar.DaemonMethodStorageLeft:
@@ -796,6 +796,9 @@ func TestUrStorageImportAndLeftOutlastTheCallTimeout(t *testing.T) {
 			method.Network = false
 			long := method.Long
 			method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				if method.Name == sidecar.DaemonMethodStorageBringBackPage {
+					return &sidecar.StorageBringBackPage{Stage: stage.Load().(sidecar.StorageBringBackStage)}, nil
+				}
 				if !long {
 					return ended, nil
 				}
