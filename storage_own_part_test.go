@@ -29,6 +29,7 @@ func newStorageStaysTestNet(t *testing.T) *storageStaysTestNet {
 	t.Helper()
 	across := newStorageAcrossTestNet(t)
 	net := across.net
+	net.teamPolicy()
 	for _, device := range []testConfigDevice{across.holder, across.next} {
 		net.mustPost(net.owner, bridge.SignedType_SIGNED_OWNER_CONFIRM, net.ownerConfirm(device))
 	}
@@ -46,6 +47,20 @@ func newStorageStaysTestNet(t *testing.T) *storageStaysTestNet {
 	stays.sharedId = make(stays.member, protocol.RepoKind_REPO_KIND_GENERAL)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_ADMIN, stays.adds(stays.sharedId, across.holder))
 	return stays
+}
+
+// Has the net's head hold the document that a Team starts with, as its Owner's device saves it before anybody else joins
+// (SaveAclTeamStart). With no document every member's device administers every folder, whoever made it
+// (acl_implicit.hujson), and none is another member's to keep.
+func (self *testConfigNet) teamPolicy() {
+	self.t.Helper()
+	plan, err := PlanAclSave(self.t.Context(), &AclSaveInput{
+		Policy: AclTeamStartDocument(), Head: testConfigHead(self.t, self), State: self.log.State(), Now: time.UnixMilli(self.timeMs),
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.writerFold(self.owner, plan.Head, self.n)
 }
 
 func (self *storageStaysTestNet) adds(repoId Id, device testConfigDevice) *protocol.RepoAdmin {
