@@ -84,7 +84,7 @@ func (self *Sidecar) searchHostedMemberSessions(ctx context.Context, networkId I
 		return nil, err
 	}
 	scope.files = self.sessionMemberFileSearch()
-	result, _, err := storage.search(ctx, &SessionSearchFilter{Query: query}, &scope)
+	result, _, err := storage.searchForPerson(ctx, &SessionSearchFilter{Query: query}, &scope)
 	if err != nil {
 		return nil, err
 	}

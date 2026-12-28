@@ -40,7 +40,7 @@ func (self *Sidecar) SearchSessionsForMember(ctx context.Context, expectedNetwor
 	defer stop()
 
 	admission.scope.files = self.sessionMemberFileSearch()
-	result, witness, err := storage.search(searchCtx, &SessionSearchFilter{Query: query}, &admission.scope)
+	result, witness, err := storage.searchForPerson(searchCtx, &SessionSearchFilter{Query: query}, &admission.scope)
 	answer := ""
 	if err == nil {
 		var encoded []byte
