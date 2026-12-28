@@ -88,11 +88,13 @@ func testGitHostAppAddress() *GitHostAddress {
 	return &GitHostAddress{User: "git", Host: "code.example", Path: "acme/app.git"}
 }
 
-// A key made on one device signs there and, once its keeper has shared it, on the person's others. Another member, a
-// tagged sidecar, a cloud computer and a page get no copy, and no file holds it in the clear.
+// A key made on one device signs there, on each other device the person has then, and on one that joins as it is made once
+// its keeper has shared it. Another member, a tagged sidecar, a cloud computer and a page get no copy, and no file holds
+// it in the clear.
 func TestGitHostKeyOnOwnDevicesOnly(t *testing.T) {
 	world, member, phone, laptop := newTestGitHostSetup(t)
 	ctx := t.Context()
+	world.unseen(laptop.id)
 	entry := phone.makeKey(t, "")
 	if !entry.Here || entry.Record.Brought || len(entry.FormerSidecarIds) != 0 || phone.pokes != 1 {
 		t.Fatalf("%+v, %d pokes", entry, phone.pokes)
@@ -158,6 +160,18 @@ func TestGitHostKeyOnOwnDevicesOnly(t *testing.T) {
 		if slices.Contains(record.Key.Holders(), device.id) {
 			t.Errorf("%s was sealed a copy", name)
 		}
+	}
+
+	// with all of them there, a new key is sealed at once for the person's own devices, and for none of the others
+	world.seen(laptop.id)
+	next := phone.makeKey(t, "next")
+	if holders := next.Record.Key.Holders(); len(holders) != 2 || !slices.Contains(holders, phone.id) || !slices.Contains(holders, laptop.id) {
+		t.Errorf("a key made beside every device is sealed for %v", holders)
+	}
+	if _, release, err := laptop.setup.Signer(ctx, next.KeyId); err != nil {
+		t.Errorf("a key made while the laptop was there: %v", err)
+	} else {
+		release()
 	}
 }
 
@@ -427,6 +441,8 @@ func TestGitHostSetupBroughtKey(t *testing.T) {
 // with the key: a file that doesn't read, a store that takes nothing, a copy this device can't open, a host that refuses.
 func TestGitHostKeyInNoWords(t *testing.T) {
 	world, _, phone, laptop := newTestGitHostSetup(t)
+	// it joins as the key is saved, so it has no copy
+	world.unseen(laptop.id)
 	ctx, said := t.Context(), &testLineLogger{}
 	phone.setup.log, laptop.setup.log = said, said
 	_, private, err := ed25519.GenerateKey(rand.Reader)
