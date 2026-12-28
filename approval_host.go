@@ -9,8 +9,9 @@
 //	           harness's own prompt decided where the host keeps that (ur daemon)
 //	installed  only where no gate stands, so a host's own is kept
 //	lookups    those of the kinds that no component of its own registers: a forward and the request to manage a
-//	           device's agents, by the network's grants, and a write to its zone, by its DnsClient. Each other kind's
-//	           component registers its own as it opens
+//	           device's agents, by the network's grants, a write to its zone, by its DnsClient, and a change of a cloud
+//	           computer, whose part of this device comes at its first use. Each other kind's component registers its own
+//	           as it opens
 //	serve      the uses an earlier run of the process left open reconciled once, then the inbox's poll, which takes the
 //	           decisions that came while the process slept or was gone
 //	removed    with the authority it judges by: as the follower closes, refuses its log or gives way to the next
@@ -89,16 +90,68 @@ func (self *SidecarConfigFollower) installHostedApprovals(ctx context.Context, e
 // The lookups that come with the gate, whatever else this device opens: without its kind's a person's yes could be spent
 // by nothing (ErrApprovalNoLookup). A device that has no client of its network's zone writes nothing there either.
 func (self *SidecarConfigFollower) registerHostedLookups(engine *AclEngine) func() {
-	removeGrants := NewAclGrantFiler(self.sidecar, engine).registerRequested()
-	zone, err := self.sidecar.Dns()
-	if err != nil {
+	removes := []func(){NewAclGrantFiler(self.sidecar, engine).registerRequested(), self.sidecar.registerCloudComputerLookups()}
+	if zone, err := self.sidecar.Dns(); err != nil {
 		loggerOrDefault(self.log).Infof("[approval]no write to the network's zone can be approved here: %s", err)
-		return removeGrants
+	} else {
+		removes = append(removes, RegisterDnsEffectLookups(self.sidecar, zone))
 	}
-	removeZone := RegisterDnsEffectLookups(self.sidecar, zone)
 	return func() {
-		removeGrants()
-		removeZone()
+		for _, remove := range removes {
+			remove()
+		}
+	}
+}
+
+// The lookups of a cloud computer's deletion and of its way to the internet, from the gate's start on: what was asked
+// before the app started again is answered with no page of these computers open. Each opens this device's part for them,
+// which registers its own in their place (InstallEnclaveLaunchHost), and tells nothing where the device has none.
+func (self *Sidecar) registerCloudComputerLookups() func() {
+	removes := []func(){}
+	for kind, lookupOf := range map[SidecarActionKind]func(launch *EnclaveLauncher) SidecarEffectLookup{
+		SidecarActionEnclaveDelete: func(launch *EnclaveLauncher) SidecarEffectLookup {
+			if !launch.lifecycle.removalAvailable() {
+				return nil
+			}
+			return launch.lifecycle.LookupRemoval
+		},
+		SidecarActionEnclaveEgressDirect: func(launch *EnclaveLauncher) SidecarEffectLookup {
+			if launch.egress == nil {
+				return nil
+			}
+			return launch.egress.egress.lookupDirect
+		},
+		SidecarActionEgressChange: func(launch *EnclaveLauncher) SidecarEffectLookup {
+			if launch.egress == nil {
+				return nil
+			}
+			filer, ok := launch.egress.egress.args.Filer.(*BridgeFiler)
+			if !ok || filer == nil {
+				return nil
+			}
+			return filer.LookupEgress
+		},
+	} {
+		remove := self.registerEffectLookup(kind, func(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
+			launch, err := self.EnclaveLauncher()
+			if err != nil {
+				return &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: err}, nil
+			}
+			lookup := lookupOf(launch)
+			if lookup == nil {
+				return &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: ErrEnclaveSettingsUnavailable}, nil
+			}
+			return lookup(ctx, canonical, effectKey)
+		}, true)
+		// nil where the device's own bridge looks its changes up already
+		if remove != nil {
+			removes = append(removes, remove)
+		}
+	}
+	return func() {
+		for _, remove := range removes {
+			remove()
+		}
 	}
 }
 
