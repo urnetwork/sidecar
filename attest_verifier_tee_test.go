@@ -3,8 +3,10 @@
 // The front door's vectors for the TEE inference path (DESIGN-SECOND-PASS entry 10: D-TEEP-1, TEEP-2): evidence goes
 // through AttestVerifier.Verify as the device's admission calls it, under chutes-e2e-v1, for a TEE provider the policy
 // names beside Chutes, a synthetic one under a neutral slug, whose machine carries two GPUs that a test NRAS attests.
-// The CPU-only vector passes. NRAS passes both GPUs separately. The CPU report does not bind the GPU reports,
-// so no combined pass is cached (QD-2142). Each invalid vector is refused at the check that names it: a measurement no profile pins, a
+// The CPU-only vector passes, and so does a machine of one GPU at the policy's floor, whose pass says that the CPU report
+// commits to no GPU report (owner decision 1684). NRAS passes the two GPUs separately, but their profile names no floor
+// and a shape no topology covers, so no combined pass is cached (QD-2142). Each invalid vector is refused at the check
+// that names it: a measurement no profile pins, a
 // TCB level or collateral the policy does not take, a debug TD or GPU, a key the quote does not bind, an instance the
 // device's own read does not list, evidence for another nonce, a GPU NRAS does not pass or whose token does not chain
 // to the pinned NRAS root, another provider's root, and a scheme this build does not bind. SEV-SNP's vectors go
@@ -27,11 +29,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	sevkds "github.com/google/go-sev-guest/kds"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The synthetic TEE provider's slug and its one TDX profile: neutral names, no vendor's.
@@ -52,21 +56,28 @@ type testVerifierTeeWorld struct {
 	gpus attestGpuVerifier
 }
 
-// A world whose instance, quote, collateral and GPUs independently pass. The legacy wrapper cannot bind those GPUs.
+// A world whose instance, quote, collateral and two GPUs independently pass. Their profile pins no GPU floor.
 func newTestVerifierTeeWorld(t *testing.T) *testVerifierTeeWorld {
+	t.Helper()
+	return newTestVerifierTeeGpuWorld(t, 2)
+}
+
+// The same with gpuCount GPUs.
+func newTestVerifierTeeGpuWorld(t *testing.T, gpuCount int) *testVerifierTeeWorld {
 	t.Helper()
 	chutes := newTestChutesWorld(t)
 	tdx := chutes.tdx
 	tdx.provider.Id = testVerifierTeeProvider
 	tdx.provider.Roots[0].Name = "synthtee-vm-root"
 	tdx.profile.Id = testVerifierTeeProfile
-	tdx.profile.GpuModel, tdx.profile.GpuCount = "b200", 2
-	encode := func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) }
-	chutes.gpus = []*AttestGpuEvidenceItem{
-		{Evidence: encode("spdm evidence 0"), Certificate: encode("gpu certificate 0")},
-		{Evidence: encode("spdm evidence 1"), Certificate: encode("gpu certificate 1")},
+	tdx.profile.GpuModel, tdx.profile.GpuCount = "b200", uint32(gpuCount)
+	encode := func(value string, index int) string {
+		return base64.StdEncoding.EncodeToString([]byte(value + " " + strconv.Itoa(index)))
 	}
-	nras := newTestNrasWorld(t, 2)
+	for index := range gpuCount {
+		chutes.gpus = append(chutes.gpus, &AttestGpuEvidenceItem{Evidence: encode("spdm evidence", index), Certificate: encode("gpu certificate", index)})
+	}
+	nras := newTestNrasWorld(t, gpuCount)
 	tdx.policy.Roots.NvidiaNras = nras.policy.Roots.NvidiaNras
 	tdx.settings.NrasUrl, tdx.settings.NrasIssuer = testNrasUrl, testNrasUrl
 	server := newTestNrasServer(t, nras)
@@ -139,10 +150,79 @@ func TestVerifierTeeVectorVerifies(t *testing.T) {
 	}
 }
 
+// A machine of one GPU at the policy's floor passes although Chutes' CPU report commits to no GPU report (owner decision
+// 1684), and its result says so for as long as the pass is kept, in the copy a run records too. The CPU's half has no say
+// in it: a profile without GPUs says nothing, and an enclave's scheme refuses the GPU.
+func TestVerifierTeeGpuPassSaysWhatItCannotProve(t *testing.T) {
+	floor := func(profile *ComputePolicyProfile) {
+		profile.GpuTopology, profile.GpuDriverMin = "single", "570.86.15"
+		profile.GpuVbiosReleases = []*ComputePolicyGpuVbiosRelease{{Version: "97.00.88.00.0f", Release: "1.2.1"}}
+	}
+	world := newTestVerifierTeeGpuWorld(t, 1)
+	floor(world.chutes.tdx.profile)
+	verifier := world.verifier()
+	pass, err := verifier.Verify(t.Context(), &AttestEvidence{Provider: testVerifierTeeProvider, InstanceId: world.chutes.instanceId, Chutes: world.chutes.evidence()},
+		AttestSchemeChutesE2e, world.chutes.expected())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := verifier.Pass(testVerifierTeeProvider, world.chutes.instanceId, sha256.Sum256(world.chutes.e2eKey))
+	if kept == nil {
+		t.Fatal("no pass kept")
+	}
+	want := "We can’t prove that the GPU is in the same machine as the processor we checked. For that we rely on " + testVerifierTeeProvider + "."
+	for name, result := range map[string]*protocol.AttestationResult{"the pass": pass.Result, "the kept one": kept.Result, "a run's copy": kept.ResultCopy()} {
+		if !result.GetGpuPlacementUnproven() || result.GetGpuTopology() != "single" || !slices.Equal(result.GetGpus(), []string{"b200"}) ||
+			AttestGpuNotesText(AttestGpuNotes(result)) != want {
+			t.Errorf("%s: %+v", name, result)
+		}
+	}
+
+	for name, edit := range map[string]func(world *testVerifierTeeWorld){
+		"no floor":        func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.GpuDriverMin = "" },
+		"an older driver": func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.GpuDriverMin = "570.86.16" },
+		"an unlisted VBIOS": func(world *testVerifierTeeWorld) {
+			world.chutes.tdx.profile.GpuVbiosReleases[0].Version = "97.00.88.00.10"
+		},
+		"an older VBIOS": func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.GpuVbiosReleases[0].Release = "1.2.0" },
+		"another shape":  func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.GpuTopology = "ppcie" },
+		"a revoked GPU": func(world *testVerifierTeeWorld) {
+			world.chutes.tdx.policy.Revoked.GpuSerials = []string{"1650035000000"}
+		},
+		"no GPU's evidence": func(world *testVerifierTeeWorld) { world.chutes.gpus = nil },
+		"a GPU of no profile": func(world *testVerifierTeeWorld) {
+			world.chutes.tdx.profile.GpuModel, world.chutes.tdx.profile.GpuCount = "", 0
+		},
+		"a debug GPU": func(world *testVerifierTeeWorld) {
+			world.server.edit(func(server *testNrasServer) { server.world.gpus[0][attestNrasClaimDebug] = "enabled" })
+		},
+		"another session's": func(world *testVerifierTeeWorld) {
+			world.server.edit(func(server *testNrasServer) {
+				server.signNonce = func(asked []byte) []byte { return append([]byte{asked[0] ^ 1}, asked[1:]...) }
+			})
+		},
+	} {
+		world := newTestVerifierTeeGpuWorld(t, 1)
+		floor(world.chutes.tdx.profile)
+		edit(world)
+		pass, err := world.verify()
+		if pass != nil {
+			t.Errorf("%s passed", name)
+			continue
+		}
+		requireAttestChecks(t, err, AttestCheckGpu)
+	}
+
+	plain, err := newTestVerifierTeeCpuWorld(t).verify()
+	if err != nil || plain.Result.GetGpuPlacementUnproven() || plain.Result.GetGpuTopology() != "" || AttestGpuNotes(plain.Result) != nil {
+		t.Errorf("a machine without a GPU: %+v, %v", plain, err)
+	}
+}
+
 // Vendor signatures, a nonce derived from the device and the instance
-// key, and two real test serials do not imply that the CPU bound the
-// GPU reports or that their topology meets the policy.
-func TestVerifierTeeRequiresGpuBinding(t *testing.T) {
+// key, and two real test serials do not imply that the policy takes the
+// machine: this profile names no driver, VBIOS or topology.
+func TestVerifierTeeRequiresGpuFloor(t *testing.T) {
 	world := newTestVerifierTeeWorld(t)
 	verifier := world.verifier()
 	evidence := world.chutes.evidence()
@@ -166,7 +246,7 @@ func TestVerifierTeeRequiresGpuBinding(t *testing.T) {
 	pass, err := verifier.Verify(t.Context(), &AttestEvidence{Provider: testVerifierTeeProvider, InstanceId: world.chutes.instanceId, Chutes: evidence}, AttestSchemeChutesE2e, world.chutes.expected())
 	requireAttestChecks(t, err, AttestCheckGpu)
 	if pass != nil || verifier.Pass(testVerifierTeeProvider, world.chutes.instanceId, key) != nil {
-		t.Fatal("unbound GPU evidence became a usable pass")
+		t.Fatal("GPUs without a floor became a usable pass")
 	}
 }
 

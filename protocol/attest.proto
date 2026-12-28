@@ -30,6 +30,8 @@ message AttestationResult {
   string custodian = 17;               // the custodian and the place its evidence gives; empty when anonymous
   string region_claim = 18;            // the seller's own claim of where the instance is; never evidence
   repeated string gpu_ids = 19;        // each GPU's identity, recorded beside the chip identity (5.12)
+  bool gpu_placement_unproven = 20;    // the scheme's CPU report commits to no GPU report: the provider's word for it
+  string gpu_topology = 21;            // "single" | "ppcie", whose GPUs talk unencrypted; empty for no GPU
 }
 
 // sidecar/protocol/attest.proto (§5.4's freshness tickets, compute-plan-ticket-distribution, QD-1379): one ticket of

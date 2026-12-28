@@ -290,8 +290,8 @@ func TestFakeChutesEnvelopeRoundTrip(t *testing.T) {
 	}
 }
 
-// The product's verifier passes every instance that names no GPU, under either provider, and refuses one that names
-// GPUs for want of a CPU report that commits to them (QD-2142), though NRAS passed them.
+// The product's verifier passes every instance that names no GPU, under either provider, and refuses one whose profile
+// names GPUs without a floor for them (QD-2142), though NRAS passed them.
 func TestFakeTeeProviderEvidenceVerifies(t *testing.T) {
 	world := newTestTeeProviderWorld(t, nil)
 	nonce := bytes.Repeat([]byte{7}, 32)
@@ -316,6 +316,53 @@ func TestFakeTeeProviderEvidenceVerifies(t *testing.T) {
 	calls := world.tee.NrasCalls()
 	if len(calls) != 1 || !calls[0].Passed || calls[0].GpuCount != 2 {
 		t.Fatalf("NRAS's attestations: %+v", calls)
+	}
+}
+
+// A machine of one GPU passes once its profile names its shape and its floors, though its CPU report commits to no GPU
+// report (owner decision 1684). With each of its GPU's faults it is refused still, and so is one of eight GPUs, whose mode
+// nothing measures (QD-2142).
+func TestFakeTeeProviderSingleGpuPasses(t *testing.T) {
+	world := newTestTeeProviderWorld(t, nil)
+	eight := []string{}
+	for index := range 8 {
+		eight = append(eight, fmt.Sprintf("many-%d", index))
+	}
+	provider, err := NewFakeInferenceProvider(&FakeInferenceProviderArgs{Kind: FakeInferenceProviderTee, Seed: t.Name(), Clock: world.clock, Host: "api.floor.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(provider.Close)
+	service, err := provider.ServeTee(&FakeTeeServeArgs{
+		Tee: world.tee, Slug: "floor", GpuModel: "h100",
+		Models: []*FakeTeeModel{testTeeModel(testTeeSecond, "testmodel", &FakeTeeInstanceArgs{Gpus: []string{"one"}}, &FakeTeeInstanceArgs{Gpus: eight})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.net = NewFakeEvidenceNet(world.tee, provider)
+	service.ApplyPolicy(world.policy)
+	for _, profile := range world.policy.Provider("floor").Profiles {
+		world.tee.GpuFloor(profile)
+	}
+	nonce := bytes.Repeat([]byte{21}, 32)
+	machines := service.Instances(testTeeSecond)
+	verify := func(machine *FakeTeeInstance) error {
+		return world.verify(service, world.evidence(service, testTeeSecond, nonce), machine.Id(), machine.PublicKey(), nonce)
+	}
+	if err := verify(machines[0]); err != nil {
+		t.Fatalf("a machine of one GPU: %v", err)
+	}
+	if err := verify(machines[1]); !slices.Equal(sidecar.AttestChecksOf(err), []string{sidecar.AttestCheckGpu}) || !strings.Contains(err.Error(), "topology") {
+		t.Fatalf("a machine of eight GPUs: %v", err)
+	}
+	for _, fault := range []FakeGpuFault{FakeGpuFaultNonce, FakeGpuFaultDebug, FakeGpuFaultDevTools, FakeGpuFaultCcOff, FakeGpuFaultRimHold} {
+		if err := machines[0].SetFaults(&FakeTeeInstanceFaults{Gpu: map[string][]FakeGpuFault{"one": {fault}}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := verify(machines[0]); !slices.Equal(sidecar.AttestChecksOf(err), []string{sidecar.AttestCheckGpu}) {
+			t.Errorf("a machine of one GPU with %s: %v", fault, err)
+		}
 	}
 }
 
@@ -448,8 +495,8 @@ func TestFakeTeeProviderCpuFaultsAreRefused(t *testing.T) {
 }
 
 // Every GPU fault reaches NRAS in the machine's own evidence, which fails it there and is counted, and a machine that
-// leaves its GPUs' evidence out is refused before NRAS is asked. The device refuses a sound machine with GPUs too
-// (QD-2142), so what tells them apart is NRAS's verdict and the reason, not the check.
+// leaves its GPUs' evidence out is refused before NRAS is asked. The device refuses a sound machine with two GPUs too,
+// whose profile names no floor (QD-2142), so what tells them apart is NRAS's verdict and the reason, not the check.
 func TestFakeTeeProviderGpuFaultsAreServed(t *testing.T) {
 	world := newTestTeeProviderWorld(t, nil)
 	nonce := bytes.Repeat([]byte{13}, 32)

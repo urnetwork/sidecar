@@ -18,7 +18,9 @@
 //     says so, ComputePolicyExternalAuditLine among what could be exposed; once the audit passes, none does;
 //   - each direct provider's inference disclosure says the same of the code that makes its calls
 //     (ComputePolicyDirectAuditLine), which that audit covers too, and each enclave disclosure of the code that sets an
-//     enclave up (ComputePolicyEnclaveAuditLine), whose audit is its own (§19.2; owner decision 1196).
+//     enclave up (ComputePolicyEnclaveAuditLine), whose audit is its own (§19.2; owner decision 1196);
+//   - a TEE provider whose word alone puts its GPUs into the machine checked says so in its disclosure, in the words
+//     that every app shows beside its models (attestGpuPlacementNote; owner decision 1684).
 //
 // The builder (attest_policy_build.go) holds the audit's line and the labels to versions as §2.8 holds a fact: putting
 // the line in or taking it out is a new version, never a revision of words, and so is a TEE provider's label moving
@@ -42,6 +44,8 @@ var (
 	errComputePolicyProductionIdentity = errors.New("the production policy names a display identity not approved for production")
 	// A TEE provider's disclosure is missing, or does not state the external audit as it stands (K-111).
 	errComputePolicyProductionAudit = errors.New("the production policy's disclosures do not state the external audits as they stand")
+	// A TEE provider's disclosure leaves out what the check of its machines can't show of their GPUs.
+	errComputePolicyProductionGpu = errors.New("the production policy's disclosures do not say what no check shows of the GPUs")
 )
 
 // The line each TEE provider's inference disclosure carries among what could be exposed until the external audit of
@@ -223,9 +227,16 @@ func computePolicyCarriedAuditLines(disclosure *ComputePolicyDisclosure) []strin
 	return carried
 }
 
+// Whether disclosure's English text says sentence among what could be exposed.
+func computePolicyExposes(disclosure *ComputePolicyDisclosure, sentence string) bool {
+	english := disclosure.English()
+	return english != nil && slices.ContainsFunc(english.Exposed, func(item string) bool { return strings.Contains(item, sentence) })
+}
+
 // Refuses a TEE provider serving models without its inference disclosure, and a TEE provider's inference disclosure
-// that does not state the external audit as it stands: its line while pending, none once passed. A direct provider's
-// disclosure and an enclave's are held to their own lines the same way.
+// that does not state the external audit as it stands: its line while pending, none once passed. One that leaves out what
+// no check shows of its GPUs is refused too. A direct provider's disclosure and an enclave's are held to their own lines
+// the same way.
 func (self *computePolicyProductionCheck) checkAudit(policy *ComputePolicy) error {
 	for _, provider := range policy.Providers {
 		id := string(ComputeDisclosureFamilyInference) + ":" + provider.Id
@@ -245,6 +256,10 @@ func (self *computePolicyProductionCheck) checkAudit(policy *ComputePolicy) erro
 		case self.auditPassed && carries:
 			return computePolicyBuildError(errComputePolicyProductionAudit,
 				"%s's English text still says the external audit is pending, and it has passed: a new version drops the line", id)
+		}
+		if note := attestGpuPlacementNote(provider.Id); provider.gpuPlacementByProvider() && !computePolicyExposes(disclosure, note.Text) {
+			return computePolicyBuildError(errComputePolicyProductionGpu,
+				"%s's English text does not say that only the provider's word puts a GPU into the machine checked", id)
 		}
 	}
 	for _, disclosure := range policy.Disclosures {

@@ -391,6 +391,50 @@ func TestPolicyBuilderProductionReleaseCarriesThePendingAuditLine(t *testing.T) 
 	}
 }
 
+// A TEE provider whose machines have GPUs that only its word puts there says so before anybody uses it: its English text
+// carries the sentence the apps show beside its models. One without GPUs has nothing to say.
+func TestPolicyBuilderProductionReleaseSaysWhatNoGpuCheckShows(t *testing.T) {
+	clock := newTestAttestClock(testAttestNow)
+	legacy := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: clock})
+	production := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: clock, ProductionRelease: testAttestProductionRelease("FixtureOnlyAlias")})
+	build := func(gpuCount uint32, says string) []byte {
+		t.Helper()
+		changes := testAttestReleaseChanges()
+		changes.Roots.NvidiaNras = []string{testAttestMeasured("nras certificate", 32)}
+		if 0 < gpuCount {
+			changes.Providers[0].Profiles[0].GpuModel, changes.Providers[0].Profiles[0].GpuCount = "b200", gpuCount
+		}
+		if says != "" {
+			english := changes.Disclosures[0].Disclosure.Locales[0]
+			english.Exposed = append(english.Exposed, says)
+		}
+		built, err := legacy.Build(&ComputePolicyBuildArgs{Changes: changes})
+		if err != nil {
+			t.Fatalf("the synthetic policy did not build: %v", err)
+		}
+		return built.Document
+	}
+	sentence := attestGpuPlacementNote("teetest").Text
+	for name, document := range map[string][]byte{"no GPU": build(0, ""), "with the sentence": build(1, sentence+" Synthetic text.")} {
+		if _, err := production.CheckSignable(document); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, document := range map[string][]byte{"without it": build(1, ""), "another provider's": build(1, attestGpuPlacementNote("chutes").Text)} {
+		if _, err := production.CheckSignable(document); !errors.Is(err, errComputePolicyProductionGpu) || !errors.Is(err, ErrComputePolicyBuildRefused) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := production.CheckProductionRelease(document); !errors.Is(err, errComputePolicyProductionGpu) {
+			t.Errorf("%s: the publish check did not refuse it: %v", name, err)
+		}
+	}
+	for _, disclosure := range testDisclosureFixture(t) {
+		if disclosure.Id == "inference:chutes" && !computePolicyExposes(disclosure, attestGpuPlacementNote("chutes").Text) {
+			t.Error("Chutes' own draft leaves the sentence out")
+		}
+	}
+}
+
 // The audit's line comes and goes only with a new version of its disclosure: when the audit passes, the next policy
 // drops it in version 2, which the passed release signs and the pending one refuses.
 func TestPolicyBuilderAuditLineChangesTakeANewVersion(t *testing.T) {

@@ -495,6 +495,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 		}
 		if entry.Kind == sidecar.InferCatalogKindTee {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(sidecar.InferCatalogHolderLine(entry.Label, entry.Remote)))
+			for _, note := range entry.GpuNotes {
+				lines = append(lines, "    "+sidecar.HarnessSanitizeLine(note.Text))
+			}
 		}
 		if entry.DisclosureLine != "" {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(entry.DisclosureLine))

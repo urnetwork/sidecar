@@ -799,6 +799,11 @@ Could be exposed
   machine they run.
 - The check rests on a signature from Intel's chip, of a kind that may have been broken (2026). If it
   has, someone could fake the check without touching a machine.
+- We can’t prove that the GPU is in the same machine as the processor we checked. For that we rely
+  on Chutes. If its own check of its machines fails, someone who holds one could answer our check
+  with a protected GPU elsewhere and read your conversation on an unprotected one.
+- On a machine with several GPUs of Nvidia's Hopper generation, such as the H200, the GPUs talk to
+  each other unencrypted, which whoever holds the machine could read there by a physical attack.
 - Who holds the machine, and where it is: neither Chutes nor this device can tell.
 - Without touching the machine, its holder can see the size and timing of each piece of the answer, as
   can the network it crosses, which can tell the conversation's topic. The holder can also read a
@@ -2121,6 +2126,8 @@ message AttestationResult {
   string custodian = 17;               // the custodian and the place its evidence gives; empty when anonymous
   string region_claim = 18;            // the seller's own claim of where the instance is; never evidence
   repeated string gpu_ids = 19;        // each GPU's identity, recorded beside the chip identity (5.12)
+  bool gpu_placement_unproven = 20;    // the scheme's CPU report commits to no GPU report: the provider's word for it
+  string gpu_topology = 21;            // "single" | "ppcie", whose GPUs talk unencrypted; empty for no GPU
 }
 ```
 

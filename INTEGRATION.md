@@ -19483,7 +19483,8 @@ mode the policy allows; a GPU seen behind two hosts is flagged.
 
 **Holds**
 
-- The CPU report data covers every GPU report's hash.
+- The CPU report data covers every GPU report's hash, where the scheme has a place for it. Chutes' has none: a sound
+  machine of one GPU passes, and the picker, the badge, the record and `ur` say what that leaves open.
 - OCSP answers come through the cache, never from the person's address.
 
 **Also:** The legacy evidence's unsigned mode flag, set to "on" with DevTools' measurements, still fails.
@@ -25041,7 +25042,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [TEE-8](#tee-8) | P0 | default | — | `SellerPrice`: no build reads a seller's own price (QD-2130) |
 | [TEE-9](#tee-9) | P1 | default | — | `CheapestBy`: nothing can offer Cheapest by without a second seller and a reader of its prices (QD-2179, QD-2181) |
 | [TEE-10](#tee-10) | P0 | default | `MilanCustodian`, `OwnCloudEnclave` (default) | `InferenceSmt`: a device reads a TEE seller's evidence of type tdx alone, so no seller's SEV-SNP machine can be called |
-| [TEE-11](#tee-11) | P0 | default | — | `VbiosFloor`: no machine with GPUs passes in any build (QD-2142). TestE2eUserTee11 holds the uncovered machines; `GpuBehindTwoHosts`: no machine with GPUs passes in any build (QD-2142); `Ppcie`: no machine with GPUs passes in any build (QD-2142), and nothing measures a machine's topology |
+| [TEE-11](#tee-11) | P0 | default | — | `GpuBehindTwoHosts`: no staging client compares hosts, and nothing outside unit tests reads the device's own note; `Ppcie`: a machine with eight GPUs passes in no build, since nothing measures their mode (QD-2142). TestE2eUserTee11 holds the refusal and what the picker says |
 | [TEE-12](#tee-12) | P1 | default | `Custodian` (default) | — |
 | [TEE-13](#tee-13) | P1 | default | — | — |
 | [TEE-14](#tee-14) | P1 | default | — | — |
