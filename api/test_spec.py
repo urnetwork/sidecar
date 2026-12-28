@@ -387,6 +387,7 @@ class RoutesTest(unittest.TestCase):
             "/evs/v1/repos/{repo_id}/objects": {"get"},
             "/evs/v1/repos/{repo_id}/move": {"post"},
             "/evs/v1/repos/{repo_id}/move/migration": {"post"},
+            "/evs/v1/repos/{repo_id}/move/proof": {"post"},
             "/evs/v1/repos/{repo_id}/segments/{segment_id}": {"put"},
             "/evs/v1/repos/{repo_id}/push": {"post"},
             "/evs/v1/repos/{repo_id}/push/{push_id}/{part}": {"post"},
