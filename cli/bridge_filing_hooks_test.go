@@ -206,12 +206,17 @@ func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
 	generationArgs := &sidecar.GkmGenerationArgs{
 		Cause: sidecar.GkmCauseRequest, Auth: network.Tip(), Time: network.Clock().Now(), HoldersSha256: make([]byte, sha256.Size),
 	}
-	first, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("share config group"), generationArgs)
+	first, firstRotate, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("share config group"), generationArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := first.NextGeneration(generationArgs)
+	second, secondRotate, err := first.NextGeneration(generationArgs)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// on the device too, where its follower opens what the accept seals in the log: a renewal is refused until a base has
+	// folded who took the share
+	if err := errors.Join(running.KeepRepoKeyForTest(firstRotate, first), running.KeepRepoKeyForTest(secondRotate, second)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(running.InstallConfigKeys(&testUrConfigKeyLadder{keys: []*sidecar.EvsRepoKey{first}}))
