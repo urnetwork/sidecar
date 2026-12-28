@@ -30,6 +30,7 @@ func TestDaemonOwnerStartsAPolicyFromTheOneShown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	awaitTestUrOwnVault(t, ctx, net, engines, running)
 	quota := net.Fakes().Quota
 	quota.SetEnforced(true)
 	quota.SetLimits(connect.Id(running.Identity().NetworkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{"acl_rules": 50, "acl_requests": 1}})

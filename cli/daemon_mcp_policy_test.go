@@ -52,14 +52,18 @@ func TestUrMcpChecksTheHostedNetworksStandingPolicy(t *testing.T) {
 	}))
 	// The personal starter otherwise grants every member every general repo.
 	network.SaveAclPolicy([]byte(`{"grants": []}`), nil)
-	engines := enginenet.NewEngines(t, world.net, nil)
+	engines := enginenet.NewEngines(t, world.net, testUrHostedEnginesSettings())
 	engines.OpenNetwork(network.NetworkId())
 	running := world.host(network, nil)
 	world.standing(running, network)
-	world.awaitMcpPolicy(running, network.Tip())
 	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}
+	awaitTestUrOwnVault(t, world.ctx, world.net, engines, running)
+	// the vault moved the log's end, at which the policy is awaited
+	network.Sync()
+	world.standing(running, network)
+	world.awaitMcpPolicy(running, network.Tip())
 	gkm, err := urDaemonGkmClient(running)
 	if err != nil {
 		t.Fatal(err)
