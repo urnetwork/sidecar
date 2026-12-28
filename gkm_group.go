@@ -1259,7 +1259,7 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 			continue
 		}
 		if !unfinished {
-			signed, err := self.serviceForm(ctx, repoId, Id{})
+			signed, err := self.newestServiceForm(ctx, repoId)
 			if err != nil && !IsGkmStatus(err, http.StatusNotFound) {
 				errs = append(errs, err)
 				continue

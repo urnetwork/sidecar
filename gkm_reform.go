@@ -682,7 +682,7 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 		if pins, err := client.repoPins(self.repoId); err == nil {
 			// a repo evs has just made again is one gkm goes on answering 404 for, for as long as it keeps an answer it
 			// gave another device before: no form stands, and the POST below has gkm read the repo's place again
-			signed, err := client.serviceForm(ctx, self.repoId, Id{})
+			signed, err := client.newestServiceForm(ctx, self.repoId)
 			if err != nil && !(args.Reseed && IsGkmStatus(err, http.StatusNotFound)) {
 				return Id{}, err
 			}
