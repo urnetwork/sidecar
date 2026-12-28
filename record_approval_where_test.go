@@ -59,7 +59,11 @@ func TestApprovalSaysWhereItCounts(t *testing.T) {
 	world := newTestApproverWorld(t)
 	here, phoneId, unnamedId := world.sidecar.currentIdentity().SidecarId, NewId(), NewId()
 	states := &testWhereStates{devices: []Id{here, phoneId, unnamedId, world.requesterId}}
-	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{args: &ApprovalArgs{States: func() (ApprovalStates, error) { return states, nil }}}))
+	// this device filed nothing through its gate, whose inbox so has no request that a decision made here would wake
+	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{
+		args:  &ApprovalArgs{States: func() (ApprovalStates, error) { return states, nil }},
+		inbox: &ApprovalInbox{},
+	}))
 	world.approver.deviceNames = testWhereNames{here: "sam-laptop", phoneId: "sam-phone", world.requesterId: "build1"}
 	own := world.put(here, testApproverDnsSet(t, "198.51.100.7"), "").ApprovalId()
 	asked := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.8"), "")
