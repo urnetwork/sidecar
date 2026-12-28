@@ -612,6 +612,28 @@ func TestRemoteCatalogFetchFailureKeepsLastGood(t *testing.T) {
 	}
 }
 
+// A check answers once whether a model is there, so it asks again for a catalog that none read yet, a moment after a failure and
+// not at once.
+func TestRemoteCatalogIsReadFirstForACheck(t *testing.T) {
+	clock := newTestEnvelopeClock()
+	fetcher := &testInferCatalogFetcher{
+		answers: []*protocol.InferCatalogAnswer{nil, {Version: 1}},
+		errs:    []error{errors.New("planted: the device isn't let in yet")},
+	}
+	catalog := newTestInferRemoteCatalog(t, fetcher, testInferCatalogPolicy(), clock)
+	catalog.readFirst(t.Context())
+	catalog.readFirst(t.Context())
+	if _, err := catalog.Version(t.Context()); err == nil || fetcher.fetches != 1 {
+		t.Fatalf("right after the failure: %v, %d fetches", err, fetcher.fetches)
+	}
+	clock.Advance(DefaultInferSettings().RemoteCatalogFirstFetchWait)
+	catalog.readFirst(t.Context())
+	catalog.readFirst(t.Context())
+	if version, err := catalog.Version(t.Context()); err != nil || version != 1 || fetcher.fetches != 2 {
+		t.Fatalf("a moment later: %d, %v, %d fetches", version, err, fetcher.fetches)
+	}
+}
+
 // The policy signer, never the provider or a model name heuristic, sets the initial strength and can replace
 // it with a measurement in either direction. Old measured rows stay readable.
 func TestRemoteCatalogHarnessStrengthFromSignedRows(t *testing.T) {
