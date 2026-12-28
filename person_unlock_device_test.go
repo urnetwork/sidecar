@@ -9,6 +9,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"strings"
 	"testing"
 	"time"
@@ -157,6 +158,10 @@ func (self *deviceUnlockWorld) waits(t *testing.T, approvalId Id) bool {
 
 func TestNobodyIsLetInWithoutTheComputersUnlock(t *testing.T) {
 	world := newDeviceUnlockWorld(t)
+	// a safety number names the log that this device follows, by its Genesis
+	if err := world.sidecar.TrustFirstUse(bytes.Repeat([]byte{7}, sha256.Size)); err != nil {
+		t.Fatal(err)
+	}
 	approvalId := world.waiting(t)
 	for _, reason := range []PersonUnlockReason{PersonUnlockDeclined, PersonUnlockFailed, PersonUnlockEnded} {
 		world.answer(reason)
