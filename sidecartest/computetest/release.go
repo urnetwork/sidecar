@@ -8,7 +8,11 @@
 //	                a line long, so the statement and the sums always list a whole release
 //	latest.json     ur-release.json's exact form: version, artifacts, signed, expires, sizes
 //	SHA256SUMS      `shasum -a 256`'s lines over the artifacts and ur-release.json, sorted by name
-//	SHA256SUMS.sig  the RSA-4096 key's SSH signature; SHA256SUMS.mldsa the ML-DSA-87 key's
+//	SHA256SUMS.sig  the Ed25519 key's signature, base64; SHA256SUMS.sigs both keys' with their keys' ids, connect's
+//	                releasesig form; SHA256SUMS.sshsig the Ed25519 key's again for install.sh (owner decision 1149)
+//
+// RsaSignature and MldsaSignature are the two signatures of before that decision. FakeReleaseSite still serves them under
+// the names they had, SHA256SUMS.sig and SHA256SUMS.mldsa, and no `ur` reads them any more.
 //
 // A release broken one way (FakeReleaseBreak) is a good one with that one thing wrong, so what refuses it refuses it
 // for that. release_site.go serves releases.
@@ -20,6 +24,7 @@ package computetest
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -27,6 +32,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/connect/releasesig"
 )
 
 // What is wrong with a release (identifiers).
@@ -166,6 +173,10 @@ type FakeRelease struct {
 	Sums           []byte
 	RsaSignature   []byte
 	MldsaSignature []byte
+	// SHA256SUMS.sig, SHA256SUMS.sigs and SHA256SUMS.sshsig.
+	Signature        []byte
+	Signatures       []byte
+	InstallSignature []byte
 }
 
 // ur-release.json as build's ursums and statement.py write it, its fields in their order.
@@ -270,10 +281,12 @@ func (self *FakeRelease) sum() {
 	}
 }
 
-// Signs the sums as Break leaves it.
+// Signs the sums as Break leaves it. What is wrong with the RSA key's signature is wrong with the Ed25519 key's too,
+// whose raw one has no namespace: that break is in the one for install.sh alone.
 func (self *FakeRelease) sign() error {
 	rsaPair, mldsaPair := self.Pair, self.Pair
 	rsaNamespace, mldsaContext := FakeReleaseContext, FakeReleaseContext
+	installNamespace, releaseContext := FakeInstallNamespace, releasesig.ReleaseContext
 	rsaMessage, mldsaMessage := self.Sums, self.Sums
 	otherMessage := append([]byte("other "), self.Sums...)
 	if self.Break == FakeReleaseOtherRsaKey || self.Break == FakeReleaseOtherMldsaKey {
@@ -290,9 +303,9 @@ func (self *FakeRelease) sign() error {
 	}
 	switch self.Break {
 	case FakeReleaseOtherRsaNamespace:
-		rsaNamespace = "ur-compute-policy"
+		rsaNamespace, installNamespace = "ur-compute-policy", "ur-compute-policy"
 	case FakeReleaseOtherMldsaContext:
-		mldsaContext = "ur-compute-policy"
+		mldsaContext, releaseContext = "ur-compute-policy", "ur-compute-policy"
 	case FakeReleaseRsaOverOtherBytes:
 		rsaMessage = otherMessage
 	case FakeReleaseMldsaOverOtherBytes:
@@ -306,12 +319,26 @@ func (self *FakeRelease) sign() error {
 	if err != nil {
 		return err
 	}
+	installSignature, err := rsaPair.SignInstall(installNamespace, rsaMessage)
+	if err != nil {
+		return err
+	}
+	mldsaLine, err := mldsaPair.mldsaLine(releaseContext, mldsaMessage)
+	if err != nil {
+		return err
+	}
+	sigLines := []releasesig.SigLine{}
 	if self.Break != FakeReleaseNoRsaSignature {
-		self.RsaSignature = rsaSignature
+		ed25519Line := rsaPair.ed25519Line(rsaMessage)
+		self.RsaSignature, self.InstallSignature = rsaSignature, installSignature
+		self.Signature = []byte(base64.StdEncoding.EncodeToString(ed25519Line.Signature) + "\n")
+		sigLines = append(sigLines, ed25519Line)
 	}
 	if self.Break != FakeReleaseNoMldsaSignature {
 		self.MldsaSignature = mldsaSignature
+		sigLines = append(sigLines, mldsaLine)
 	}
+	self.Signatures = releasesig.RenderSigs(sigLines)
 	return nil
 }
 
@@ -329,14 +356,11 @@ func (self *FakeRelease) Refresh(signed time.Time, pair *FakeReleasePair) (*Fake
 	})
 }
 
-// The published files `ur release verify` and ur-promote.zsh read, by name, for a folder of a release.
+// The published files `ur release verify` and install.sh read, by name, for a folder of a release.
 func (self *FakeRelease) Published() map[string][]byte {
-	published := map[string][]byte{"ur-release.json": self.Statement, "SHA256SUMS": self.Sums}
-	if self.RsaSignature != nil {
-		published["SHA256SUMS.sig"] = self.RsaSignature
-	}
-	if self.MldsaSignature != nil {
-		published["SHA256SUMS.mldsa"] = self.MldsaSignature
+	published := map[string][]byte{"ur-release.json": self.Statement, releasesig.Sha256SumsName: self.Sums, releasesig.SigsName: self.Signatures}
+	if self.Signature != nil {
+		published[releasesig.SigName], published["SHA256SUMS.sshsig"] = self.Signature, self.InstallSignature
 	}
 	return published
 }
