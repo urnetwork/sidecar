@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // attach stands alone, on autogroup:self, in a grant with no key of its own; `*` doesn't include it, no request asks for
@@ -119,8 +120,21 @@ func TestAclTeamStartLetsPeopleOpenTheirOwnDevices(t *testing.T) {
 		{name: "a document from before the rule", document: string(AclTeamStartDocument())},
 	} {
 		team := newAclTeamWorld(t, c.document)
-		amirSecond := team.world.device("amir second", team.amir)
+		amirSecond, amirStray := team.world.device("amir second", team.amir), team.world.device("amir stray", team.amir)
 		amirAgent := team.world.agent("amir's agent", team.amir, "sidecar")
+		// a person's first device was invited by the Owner's, and lets in their second one: a device is theirs by their own
+		// consent alone (DESIGN 8.5). Nobody of amir's let the stray one in
+		for _, row := range team.world.sidecars {
+			switch Id(row.SidecarId) {
+			case team.amirDevice:
+				row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
+				row.AdmissionSigners = [][]byte{team.ownerDevice.Bytes()}
+			case amirSecond:
+				row.AdmissionSigners = [][]byte{team.amirDevice.Bytes()}
+			case team.danaSecond:
+				row.AdmissionSigners = [][]byte{team.danaFirst.Bytes()}
+			}
+		}
 		input := team.world.input()
 		input.AuthFeatures = AuthFeatureEnclaves
 		if err := ValidateAclPolicy(&AclValidateInput{Compile: input, Limits: aclTestTeamLimits()}); err != nil {
@@ -157,7 +171,7 @@ func TestAclTeamStartLetsPeopleOpenTheirOwnDevices(t *testing.T) {
 		}
 		for _, pair := range [][2]Id{
 			{team.danaFirst, team.amirDevice}, {team.amirDevice, team.danaFirst}, {team.ownerDevice, team.danaFirst},
-			{amirAgent, team.amirDevice}, {team.amirDevice, amirAgent},
+			{amirAgent, team.amirDevice}, {team.amirDevice, amirAgent}, {amirStray, team.amirDevice}, {team.amirDevice, amirStray},
 		} {
 			if allowed(pair[0], pair[1]) {
 				t.Errorf("%s: %s opens %s", c.name, pair[0], pair[1])
