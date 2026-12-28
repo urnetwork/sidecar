@@ -3955,8 +3955,9 @@ moves     an island into the network store; a local store into the hosted one af
           another member keeps, whichever way the storage goes: their vault, mailbox and secrets, and a folder that
           only their devices administer. The person reads before the yes whose folders stay, and at the end again.
           Each member's own device then brings its member's part by itself: one repo at a time closes, is copied,
-          compared, proven, opens at the new place and is freed at the old one. Nobody is asked, no log moves, and
-          our servers get no report. The old store stays open to exactly that until nothing in it is in use. Another
+          compared, proven, opens at the new place and is freed at the old one, also where another device of the
+          member opened it there: the new store's word that it has the repo open is enough. Nobody is asked, no log
+          moves, and our servers get no report. The old store stays open to exactly that until nothing in it is in use. Another
           device of the same member goes on with a part whose device said nothing for a day. Until then such a repo
           can't be read at the new place. A repo whose only administering devices were removed stays where it was,
           which the page says before the yes
