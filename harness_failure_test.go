@@ -215,7 +215,7 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 	agent.Prompt(context.Background(), "go", nil)
 	request = asked(world, agent, log)
 	if slices.Contains(request.Options, HarnessFailureRaiseBudget) || !slices.Contains(request.Options, HarnessFailureRetry) ||
-		!strings.HasSuffix(request.Message, harnessFailureBudgetInSettings) {
+		!strings.HasSuffix(request.Message, harnessFailureBudgetInRules) {
 		t.Fatalf("the choice where every raise is refused: %+v", request)
 	}
 	world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Cancelled: true})
