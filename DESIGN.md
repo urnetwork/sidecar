@@ -7516,7 +7516,7 @@ This section owns the server's identity model (networks, members, roles, invitat
 | 30-day ByJwt; with `reject_expired` off an expired token passes, a root- or session-claim one until `exp` + 60 d (`AcceptUntil`); window clients never refresh | server/session/by_jwt.go:496-502; session_state.go:15,30-48; AUTH.md:224-229; connect/ip_remote_multi_client_api.go:1023-1046 | no expiring sidecar token |
 | `GET /auth/refresh` (Client) takes no proof; `POST /network/auth-client` (OwnClient) mints client tokens; payment routes take them | server/api/route_authz.go:115, :132, :192-232 | a copied token renews, mints and spends |
 | OAuth: code and refresh grants, `mcp:*` scopes, ID tokens, ES256 keys apart from jwt.yml; `oauth_client` has no network | server/oauth/handlers.go:120-148; keys.go:3-13; token.go:190-223 | no client-credentials, exchange or device grant |
-| 27 AppAdmin routes take client tokens except on Embed networks; code-create yields a network login, which outlives a removed API key | server/api/route_authz.go:122-131,365-394; server/session/AUTH.md:157-169, :202 | the P0 gap |
+| 28 AppAdmin routes take client tokens except on Embed networks; code-create yields a network login, which outlives a removed API key | server/api/route_authz.go:122-131,365-394; server/session/AUTH.md:157-169, :202 | the P0 gap |
 | `audit_network_event` logs only network create and delete | server/db_migrations.go:286-294 | no admin log |
 
 ### 7.4 P0: a client token never administers
