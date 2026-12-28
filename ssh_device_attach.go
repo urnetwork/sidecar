@@ -271,6 +271,9 @@ type sshDeviceLink struct {
 	idle     time.Duration
 	read     atomic.Uint64
 	written  atomic.Uint64
+	// Guards stopCheck, which stops the armed recheck, nil before the first.
+	checkLock sync.Mutex
+	stopCheck func() bool
 	// A person's texts to a paired device (harness_remote_paired_text.go): the caller's signature over one text's
 	// digest, nil at the host, and the place of the last text sent or taken.
 	signText func(exchange []byte) (*bridge.Signed, error)
@@ -351,25 +354,39 @@ func (self *sshDeviceLink) sent(n int) {
 }
 
 // Closes the link at the first interval that allowed no longer holds at. Each command and event is checked as it passes,
-// but a link nobody uses passes none, and it would stay open after a rule was removed or a device suspended.
+// but a link nobody uses passes none, and it would stay open after a rule was removed or a device suspended. A link that
+// closes leaves no check armed.
 func (self *sshDeviceLink) recheck(clock Clock, interval time.Duration, allowed func() bool) {
-	var check func()
-	check = func() {
+	self.checkLock.Lock()
+	defer self.checkLock.Unlock()
+	if self.closed.Load() {
+		return
+	}
+	self.stopCheck = clock.AfterFunc(interval, func() {
 		switch {
 		case self.closed.Load():
 		case !allowed():
 			self.Close()
 		default:
-			clock.AfterFunc(interval, check)
+			self.recheck(clock, interval, allowed)
 		}
+	})
+}
+
+// Stops the recheck that is armed.
+func (self *sshDeviceLink) endRecheck() {
+	self.checkLock.Lock()
+	defer self.checkLock.Unlock()
+	if self.stopCheck != nil {
+		self.stopCheck()
 	}
-	clock.AfterFunc(interval, check)
 }
 
 // End both directions exactly once.
 func (self *sshDeviceLink) Close() error {
 	self.once.Do(func() {
 		self.closed.Store(true)
+		self.endRecheck()
 		self.stop()
 		self.conn.Close()
 	})
