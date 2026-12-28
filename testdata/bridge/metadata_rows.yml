@@ -1,0 +1,22 @@
+# A network's signed statement of a share it gives or takes (protocol/bridge/share_statement.proto; §8.10, §8.11, §17.9;
+# owner decision 1593), for I-18: api takes one from an admin's device, checks it and keeps the newest of each side, so each
+# field has its number, its type and the words of api-9 that show it. What a share's tables hold is sealed and stays out
+# (testdata/metadata/fields.yml's sealed_messages).
+
+BridgeShareStatement.share_id: {number: 1, type: bytes, row: api-9, sees: "share_id, both network ids"}
+BridgeShareStatement.side: {number: 2, type: BridgeShareSide, row: api-9, sees: "for each side of a share the newest signed statement"}
+BridgeShareStatement.network_id: {number: 3, type: bytes, row: api-9, sees: "share_id, both network ids"}
+BridgeShareStatement.other_network_id: {number: 4, type: bytes, row: api-9, sees: "share_id, both network ids"}
+BridgeShareStatement.devices: {number: 5, type: repeated BridgeShareDevice, row: api-9, sees: "the ids of that network's devices with a part in the share, each with its end"}
+BridgeShareStatement.target_table_sha256: {number: 6, type: bytes, row: api-9, sees: "the hashes of the two sealed tables"}
+BridgeShareStatement.alias_table_sha256: {number: 7, type: bytes, row: api-9, sees: "the hashes of the two sealed tables"}
+BridgeShareStatement.log_version: {number: 8, type: uint64, row: api-9, sees: "the position of its log"}
+BridgeShareStatement.issued_ms: {number: 9, type: int64, row: api-9, sees: "the signing device and the time"}
+BridgeShareStatement.vouchers: {number: 10, type: repeated BridgeShareVoucher, row: api-9, sees: "the ids and key hashes of the sharing network's admins' devices"}
+BridgeShareStatement.vouched_by: {number: 11, type: bytes, row: api-9, pending: "owner decision 1593: api-9 names the newest statement of each side, and gains the earlier ones of the same share that it carries where the target table names no key of its signer's"}
+
+BridgeShareDevice.sidecar_id: {number: 1, type: bytes, row: api-9, sees: "the ids of that network's devices with a part in the share, each with its end"}
+BridgeShareDevice.ends_ms: {number: 2, type: int64, row: api-9, sees: "the ids of that network's devices with a part in the share, each with its end"}
+
+BridgeShareVoucher.sidecar_id: {number: 1, type: bytes, row: api-9, sees: "the ids and key hashes of the sharing network's admins' devices"}
+BridgeShareVoucher.identity_key_sha256: {number: 2, type: bytes, row: api-9, sees: "the ids and key hashes of the sharing network's admins' devices"}

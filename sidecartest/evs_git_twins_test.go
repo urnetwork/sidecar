@@ -305,6 +305,10 @@ func TestEvsGitTwinNoApplyLock(t *testing.T) {
 	if out, ok := b.Push(dirB, "origin", "HEAD:refs/heads/main"); !ok {
 		t.Fatalf("b's push: %s", out)
 	}
+	refId, err := a.RefId("main")
+	if err != nil {
+		t.Fatal(err)
+	}
 	arrived, release := barrier.arm("evs.local.apply.state")
 	defer release()
 	replayed := make(chan error, 1)
@@ -322,6 +326,14 @@ func TestEvsGitTwinNoApplyLock(t *testing.T) {
 		out, _ := a.Push(dir, "origin", "HEAD:refs/heads/main")
 		answered <- out
 	}()
+	// git judges the push by itself where the mount shows it main already, so settle goes on only once the receive has
+	// come: it takes the ref's publish lock, then waits for the apply lock
+	for deadline := time.Now().Add(sidecartest.Scaled(30 * time.Second)); !a.Mount.Locks().PublishHeld(refId); {
+		if deadline.Before(time.Now()) {
+			t.Fatal("the push never reached its receive")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	release()
 	if err := <-replayed; err != nil {
 		t.Fatal(err)

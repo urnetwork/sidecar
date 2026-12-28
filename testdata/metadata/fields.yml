@@ -272,6 +272,12 @@ sealed_messages:
   EnclaveSettingsRequest: "ENCLAVE_SETTINGS, peer to peer over a Required overlay session between the device that made B and an incarnation in the person's own cloud, its one field sealed to the incarnation's provisioning key, so only sizes and timing show (DESIGN-COMPUTE §11.7; QD-1543)"
   EnclaveSettingsResult: "ENCLAVE_SETTINGS_RESULT, as EnclaveSettingsRequest"
   EnclaveModelOpen: "only the sponsor's authenticated device and its enclave exchange the policy hostname over a peer data stream. The enclave refuses edge sessions (DESIGN-COMPUTE §30.8, QD-2023)"
+  EnclaveStoreHead: "inside EnclaveStoreLookResult and EnclaveStoreReopen: how far a device has read one ref of a repository"
+  EnclaveStoreLook: "ENCLAVE_STORE_LOOK, peer to peer over a Required overlay session between the device that made B and the incarnation that reopens a store, or between two devices of the network, so only sizes and timing show (owner decision 1620)"
+  EnclaveStoreLookResult: "ENCLAVE_STORE_LOOK_RESULT, as EnclaveStoreLook"
+  EnclaveStoreReopen: "the body of a Signed inside EnclaveStoreOpen, which only the incarnation that opens the disk verifies (owner decision 1620)"
+  EnclaveStoreOpen: "ENCLAVE_STORE_OPEN, as EnclaveStoreLook, from the device that made B alone"
+  EnclaveStoreOpenResult: "ENCLAVE_STORE_OPEN_RESULT, as EnclaveStoreOpen"
 
 sealed_files:
   protocol/compute_disclosure.proto: "a statement inside the ACL document's compute block, or a network's block-alone record, in the config head, which evs seals as any file of the config repo; it stays out of the projection and its rows (DESIGN-COMPUTE §2.8, §16.4, Q-CTRUST-2; CTRUST-M12-02)"
@@ -279,6 +285,7 @@ sealed_files:
   protocol/dns.proto: "peer to peer over a Required session on a data-class contract, so only sizes and timing show (§12.9.1, §17.7.1; connect-1, connect-2)"
   protocol/evsindex.proto: "plaintext inside index files, which evs seals as any file (§11.14)"
   protocol/exit_addresses.proto: "peer to peer over a Required session on a data-class contract, a device asking the exit its egress window reached, so only sizes and timing show (DESIGN-COMPUTE §22.4, QD-1467; connect-1, connect-2)"
+  protocol/git_host.proto: "GIT_HOST and GIT_HOST_RESULT, peer to peer over a Required session on the control class, an agents' enclave asking a device of the person who sponsors it, so only sizes and timing show (DESIGN-COMPUTE §57.4; owner decisions 1146, 1147, 1593)"
   protocol/harness.proto: "peer to peer in a session of the bundled SSH, over a Required overlay connection between a member's sidecar and its enclave, so only sizes and timing show (DESIGN-COMPUTE §7.10, §12.5, IC-2; HARN-M14-01)"
   protocol/listeners.proto: "a device's list as JSON inside its versionless s/<sidecar_id> in the network's listeners repo, which evs seals as any file, and the live ask peer to peer over a Required session on the control class, so only sizes and timing show (DESIGN-COMPUTE §26.6, §26.8, §26.11; LSTN-M13-01)"
   protocol/mail.proto: "only MailIngress and MailHint pass through a server, and the rest is sealed under §11 (§15.5, §15.7, §15.8)"
@@ -973,6 +980,7 @@ rows:
   api-14: {planned: M5}
   api-15: {planned: M2}
   api-17: {server: [account_preferences]}
+  api-18: {server: [network_name_binding, network_name_history, network_name_claim, network_name_case, network_name_case_entry, network_name_report, network_name_restriction, network_name_reserved, network_name_mail]}
   sock-1: {server: ["{sg_}", "{sg_}ix"]}
   sock-3: {server: ["{svc_}"]}
   sock-4: {server: ["{sn_}names"]}
