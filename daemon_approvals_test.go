@@ -1294,6 +1294,8 @@ func TestHostKeyCosignsByTwoCalls(t *testing.T) {
 // An app that decides a cleanup by the daemon's two calls reads which revocations wait for another admin, and in words what
 // was done: a plain "done" let the person believe that the Workers were revoked.
 func TestCleanupDecidedByTwoCallsTellsWhatWaits(t *testing.T) {
+	// the calls are the person's app's: a network without a store, as this one, takes every caller for an agent's
+	withoutTestDaemonRules(t)
 	cleanup, _, workerB, item := newTestCleanupProposalWorld(t)
 	daemon := newDispatchTestDaemon(t)
 	if err := daemon.AddSidecar(NewId(), cleanup.sidecar); err != nil {

@@ -112,7 +112,8 @@ func TestDaemonRequestSaysWhetherSomebodyWaits(t *testing.T) {
 	served, conn := net.Pipe()
 	defer served.Close()
 	go func() {
-		session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version"}}
+		// the test's own process, which stands for a person's app
+		session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version", PeerPid: int64(os.Getpid())}}
 		lines := bufio.NewScanner(served)
 		for lines.Scan() {
 			encoded, err := json.Marshal(daemon.dispatch(lines.Bytes(), session, daemon.runBounded))
