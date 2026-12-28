@@ -1,10 +1,11 @@
 //go:build !sidecar_http
 
 // RECORD-M6-20's revocation on sidecartest's fakes, FS-99's M6 cases at the revoker and at readers: a revoke with no
-// admin daemon running hides the name at once and reads pending with its age; its marker and its erasure_request
-// leave in one push; a second revoke, and a revoke resumed after a failed append, file one request id; a revocation
-// lapsed by its repo announced again stays lapsed under a later marker (owner decision 472); a person's act alone
-// revokes; and a reader takes a directory ERASE only from a directory admin, alarming on any other.
+// admin daemon running hides the name at once and reads pending with its age; its marker goes over the repo's file and
+// its erasure_request is an entry (§16.11's revoke row); a second revoke, and a revoke resumed after a failed append,
+// file one request id; a revocation lapsed by its repo announced again stays lapsed under a later marker (owner decision
+// 472); a person's act alone revokes; and a reader takes a directory ERASE only from a directory admin, alarming on any
+// other.
 
 package sidecar_test
 
@@ -129,19 +130,28 @@ func TestDirectoryRevokeHidesAtOnceAndWaitsForARunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if revocation.State != sidecar.DirectoryRevocationPending || revocation.MarkerVersion != 2 || revocation.MarkerEntryId == nil || revocation.RequestEntryId == nil ||
+	if revocation.State != sidecar.DirectoryRevocationPending || revocation.MarkerVersion != 2 || revocation.MarkerEntryId != nil || revocation.RequestEntryId == nil ||
 		!slices.Equal(revocation.Warnings, []string{sidecar.DirectoryRepoLabelWarning}) {
 		t.Fatalf("the revocation: %+v", revocation)
 	}
+	// the marker is over the repo's file already, before the request's push
+	early := world.reader(nil)
+	early.mustSync(t)
+	if marker := testRepoItemShown(t, early, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate || marker.Announcement.GetWhat().GetTitle() != "" {
+		t.Fatalf("the marker before the request's push: %v", marker)
+	}
 	owner.flush(t)
 
-	// the marker and the request left in one push
+	// the request alone is an entry of the owner's stream: neither the item nor its marker is
 	versions, err := world.streams.For(world.readerId).ReadStream(t.Context(), world.directoryId, owner.writer.sidecarId, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(versions) != 2 || len(versions[1].Entries) != 2 {
-		t.Fatalf("the owner's stream: %d pushes, the last of %d entries", len(versions), len(versions[len(versions)-1].Entries))
+	if len(versions) != 1 || len(versions[0].Entries) != 1 {
+		t.Fatalf("the owner's stream: %d pushes, not the request's alone", len(versions))
+	}
+	if entries := owner.entriesAtEvs(t, sidecar.RecordKindAnnounce); len(entries) != 0 {
+		t.Fatalf("%d announce entries of a repo whose item is its file", len(entries))
 	}
 	requests := owner.entriesAtEvs(t, sidecar.RecordKindErasureRequest)
 	if len(requests) != 1 {
@@ -187,9 +197,9 @@ func TestDirectoryRevokeResumedFilesOneRequest(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
 	owner, repoId := world.announcedRepo("design notes")
 	owner.mustSync(t)
-	// a client of the same device whose writer stops after the marker
-	failing := &testFailingWriter{next: owner.record.Writer(), failAfter: 1}
-	client := world.clientFor(owner.writer.sidecarId, failing, false)
+	// a client of the same device whose writer stops once the marker is on the repo's file
+	failing := &testFailingWriter{next: owner.record.Writer(), failAfter: 0}
+	client := world.clientWith(owner.writer.sidecarId, failing, false, &testDirectoryClientOptions{sign: owner.writer.sign})
 	client.mustSync(t)
 	if _, err := client.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true}); err == nil {
 		t.Fatal("a revoke whose request was not appended answered")
@@ -201,6 +211,11 @@ func TestDirectoryRevokeResumedFilesOneRequest(t *testing.T) {
 		revocations, _ := client.client.Revocations()
 		return revocations[0].RequestId
 	}()
+	reader := world.reader(nil)
+	reader.mustSync(t)
+	if marker := testRepoItemShown(t, reader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate || marker.Announcement.GetVersion() != 2 {
+		t.Fatalf("the marker after the stop: %v", marker)
+	}
 	failing.stateLock.Lock()
 	failing.failAfter = -1
 	failing.stateLock.Unlock()
@@ -213,29 +228,18 @@ func TestDirectoryRevokeResumedFilesOneRequest(t *testing.T) {
 	if len(requests) != 1 {
 		t.Fatalf("%d erasure_request entries", len(requests))
 	}
-	// the marker written twice is one version of the item
-	markers := 0
-	for _, entry := range owner.entriesAtEvs(t, sidecar.RecordKindAnnounce) {
-		item, err := sidecar.DirectoryDecodeAnnouncement(entry.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if item.GetWhere().GetPrivate() {
-			markers += 1
-			if item.GetVersion() != 2 {
-				t.Errorf("a marker at version %d", item.GetVersion())
-			}
-		}
+	// the marker written twice is one version of the item, the item, its marker and the marker again on the one file
+	if entries := owner.entriesAtEvs(t, sidecar.RecordKindAnnounce); len(entries) != 0 {
+		t.Errorf("%d announce entries", len(entries))
 	}
-	if markers != 2 {
-		t.Errorf("%d markers", markers)
+	if version := world.cardFileVersion(sidecar.DirectoryRepoPath(repoId)); version != 3 {
+		t.Errorf("the repo's file at version %d", version)
 	}
-	reader := world.reader(nil)
 	reader.mustSync(t)
 	if views := reader.client.ErasureRequests(); len(views) != 1 || views[0].RequestId != requestId {
 		t.Errorf("the request as a reader holds it: %+v", views)
 	}
-	if marker := testRepoItemShown(t, reader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate {
+	if marker := testRepoItemShown(t, reader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate || marker.Announcement.GetVersion() != 2 {
 		t.Errorf("the marker: %v", marker)
 	}
 }
