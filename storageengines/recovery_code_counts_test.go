@@ -35,7 +35,9 @@ func TestTheFirstDevicesCodeCountsWithoutAHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := code.Keys()
+	// deriving its keys erases a code, so the hash comes from a copy
+	copied := *code
+	keys, err := copied.Keys()
 	if err != nil {
 		t.Fatal(err)
 	}
