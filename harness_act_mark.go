@@ -732,6 +732,24 @@ func (self *harnessOpenActs) ended(act *harnessOpenAct, isDone bool) {
 	}
 }
 
+// The act id was done, as its approval told the very call that began it, which goes on after a restart. The model hears of it by the message
+// that brings the call's result, and until that is in the record the act is open, as in the process that began it. False where the act
+// isn't open.
+func (self *harnessOpenActs) answered(id Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	at := slices.IndexFunc(self.acts, func(act *harnessOpenAct) bool { return act.id == id })
+	if at < 0 {
+		return false
+	}
+	act := self.acts[at]
+	act.evidence = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+	if !slices.Contains(self.unrecorded, act) {
+		self.unrecorded = append(self.unrecorded, act)
+	}
+	return true
+}
+
 // message is in the record, and with it the results of its calls: a late one settles its act too.
 func (self *harnessOpenActs) recorded(message *HarnessPiMessage) {
 	self.stateLock.Lock()
@@ -1290,6 +1308,9 @@ func (self *harnessActStep) end(ctx context.Context, outcome *SidecarOutcome) {
 	if self.begun == nil {
 		if isFinal && self.open != nil && self.open.approvalId != (Id{}) && bytes.Equal(self.open.sha256, self.sha256) {
 			// a retry under the act's own approval, which answered with how it ended
+			if outcome.State == ApprovalOutcomeDone && self.call != "" && self.call == self.open.call && self.run.openActs.answered(self.open.id) {
+				return
+			}
 			self.settleOpen(ctx, self.open.id, outcome.State == ApprovalOutcomeDone)
 		}
 		return

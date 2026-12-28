@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -57,7 +58,7 @@ func (self *testActWorld) refuseResults() {
 func (self *testActWorld) resultOf(agent HarnessAgent, callId string) string {
 	self.t.Helper()
 	nodes, _ := (&harnessTestRunReader{journal: self.journal}).Nodes(self.t.Context(), agent.Run().Id())
-	for _, node := range nodes {
+	for _, node := range slices.Backward(nodes) {
 		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult && message.ToolCallId() == callId {
 			return message.Text()
 		}
