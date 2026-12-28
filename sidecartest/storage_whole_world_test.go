@@ -214,8 +214,15 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 	return engine
 }
 
+// Runs both stores as what the move's direction makes of them.
+func (self *wholeWorld) holdStores() {
+	self.source.hold(!self.down)
+	self.destination.hold(self.down)
+}
+
 func (self *wholeWorld) proposeWhole(engine *sidecar.StorageMigrationEngine) {
 	self.t.Helper()
+	self.holdStores()
 	holderId := self.holderId
 	reason := sidecar.SidecarMigrationUpgrade
 	source := sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: self.log.GenesisSha256()}
