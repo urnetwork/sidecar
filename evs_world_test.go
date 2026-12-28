@@ -220,7 +220,8 @@ type evsTestWorld struct {
 	headOnlyExact         bool
 	// for how long the store says it has taken the network's writes, nil as an older store that says nothing
 	takesWrites func() time.Duration
-	// Whether a read of the repo's erasure ref answers that nothing was ever erased, rather than a refusal.
+	// Whether a read of the repo's erasure ref and the list of its drops answer that nothing was ever erased, rather than
+	// a refusal.
 	nothingErased bool
 	// Whether a listing of the repo's refs says that the host takes back what a loss cost it.
 	reseeding    bool
@@ -1363,6 +1364,10 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 			reply.NextVersion = since + pageSize
 		}
 		body, _ := proto.Marshal(reply)
+		writer.WriteHeader(http.StatusOK)
+		writer.Write(body)
+	case self.nothingErased && request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/drops"):
+		body, _ := proto.Marshal(&protocol.EvsDropsReply{})
 		writer.WriteHeader(http.StatusOK)
 		writer.Write(body)
 	default:
