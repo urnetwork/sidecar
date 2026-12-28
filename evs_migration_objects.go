@@ -35,12 +35,10 @@ func (self *EvsMirror) copyMigrationRef(ctx context.Context, log *evsMigrationLo
 			return ErrEvsMirrorHeadLower
 		}
 	}
-	if ref.Version == copied {
-		return nil
-	}
 	head := &EvsVerifiedHead{RepoId: self.repoId, RefId: log.refId, Version: ref.Version}
 	run := &evsMirrorRun{mirror: self, result: result}
 	if self.client.format2Reader() != nil {
+		// also for a ref that is copied already, whose rows an earlier program may not have written
 		if err := run.indexMigrationRecords(ctx, log, head); err != nil {
 			return err
 		}
@@ -97,7 +95,7 @@ func evsMigrationWriteVersion(store SidecarStore, key string, version uint64) er
 
 // Indexes checked paths through the verified head before deciding whether content was replaced.
 func (self *evsMirrorRun) indexMigrationRecords(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead) error {
-	cursor := log.name("indexed-records")
+	cursor := log.name("indexed-names")
 	indexed, err := evsMigrationReadVersion(log.store, cursor)
 	if err != nil {
 		return err
@@ -122,16 +120,151 @@ func (self *evsMirrorRun) indexMigrationRecords(ctx context.Context, log *evsMig
 	return nil
 }
 
-// Writes the newest version for each token path this checked statement changes.
+// Indexes what one checked statement changes and names.
 func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) error {
 	content, err := self.migrationRecords(ctx, log, head, statement)
 	if err != nil {
 		return err
 	}
 	defer content.Close()
+	return log.index(statement.Version, content)
+}
+
+// Writes the newest version of each token path that a checked version changes, and what the version names of the objects
+// that a replacement takes: versionless segments, and slots.
+func (self *evsMigrationLog) index(version uint64, content *evsPushContent) error {
+	if err := content.EachChange(func(change *EvsCheckedChange) error {
+		return evsMigrationWriteVersion(self.store, self.name(evsMigrationLatestName(change.TokenPath.KeyString())), version)
+	}); err != nil {
+		return err
+	}
 	return content.EachChange(func(change *EvsCheckedChange) error {
-		return evsMigrationWriteVersion(log.store, log.name(evsMigrationLatestName(change.TokenPath.KeyString())), statement.Version)
+		if !change.WritesEntry() || change.Elided {
+			return nil
+		}
+		entry := &protocol.EvsEntryVersion{}
+		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
+			return err
+		}
+		named := evsMigrationNamed{refId: self.refId, version: version, pathSha256: sha256.Sum256([]byte(change.TokenPath.KeyString()))}
+		for _, locator := range entry.GetChain() {
+			var err error
+			switch locator.GetKind() {
+			case uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT):
+				err = self.noteNamed(EvsMirrorSegmentKey(locator.GetId()), named)
+			case uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT):
+				// a file whose versioning was turned on goes on with the versionless segments it had, which then stay (§11.7's on row)
+				err = self.keepNamed(EvsMirrorSegmentKey(locator.GetId()))
+			}
+			if err != nil {
+				return err
+			}
+		}
+		// a versioned version's slots stay with it
+		named.isKept = entry.GetVersioning() == uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
+		for _, slotId := range entry.GetSlotIds() {
+			if err := self.noteNamed(EvsMirrorSlotKey(slotId), named); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+}
+
+// The last checked version that names a versionless segment or a slot, and the SHA-256 of its token path. isKept says that
+// the object stays whatever becomes of that path.
+type evsMigrationNamed struct {
+	refId      Id
+	version    uint64
+	pathSha256 [sha256.Size]byte
+	isKept     bool
+}
+
+// The size of its sealed row.
+const evsMigrationNamedRowSize = 16 + 8 + sha256.Size + 1
+
+// The sealed row of the object under key, one for all refs of the repo.
+func evsMigrationNamedName(key EvsMirrorKey) (string, error) {
+	name, err := key.Name()
+	return "replay/named/" + name, err
+}
+
+// Reads the row under name. The boolean says whether there is one.
+func evsMigrationReadNamed(store SidecarStore, name string) (evsMigrationNamed, bool, error) {
+	var row [evsMigrationNamedRowSize]byte
+	found, err := evsMigrationReadRow(store, name, row[:])
+	return evsMigrationNamed{
+		refId: Id(row[:16]), version: binary.BigEndian.Uint64(row[16:24]), pathSha256: [sha256.Size]byte(row[24:56]), isKept: row[56] != 0,
+	}, found, err
+}
+
+// Writes the row under name.
+func evsMigrationWriteNamed(store SidecarStore, name string, named evsMigrationNamed) error {
+	var row [evsMigrationNamedRowSize]byte
+	copy(row[:16], named.refId.Bytes())
+	binary.BigEndian.PutUint64(row[16:24], named.version)
+	copy(row[24:56], named.pathSha256[:])
+	if named.isKept {
+		row[56] = 1
+	}
+	return aclPrefixWriteStoreFile(store, name, row[:])
+}
+
+// Notes that a version, whose paths are indexed, names the object under key. What one version keeps is kept, whatever
+// others say.
+func (self *evsMigrationLog) noteNamed(key EvsMirrorKey, named evsMigrationNamed) error {
+	name, err := evsMigrationNamedName(key)
+	if err != nil {
+		return err
+	}
+	held, found, err := evsMigrationReadNamed(self.store, name)
+	if err != nil || found && held.isKept {
+		return err
+	}
+	if found && held.refId != named.refId {
+		named.isKept = true
+	} else if found && held.pathSha256 != named.pathSha256 {
+		// a rename takes the object over, in the push that removes the path it had (§11.8's I-EVS-10). Where two paths name it
+		// otherwise, which evs refuses, the replacement of one says nothing
+		newest, err := evsMigrationReadVersion(self.store, self.name(evsMigrationLatestNameOf(held.pathSha256)))
+		if err != nil {
+			return err
+		}
+		named.isKept = named.isKept || held.version == named.version || newest != named.version
+	}
+	return evsMigrationWriteNamed(self.store, name, named)
+}
+
+// Notes that a version keeps the object under key, where a versionless version named it before.
+func (self *evsMigrationLog) keepNamed(key EvsMirrorKey) error {
+	name, err := evsMigrationNamedName(key)
+	if err != nil {
+		return err
+	}
+	held, found, err := evsMigrationReadNamed(self.store, name)
+	if err != nil || !found || held.isKept {
+		return err
+	}
+	held.isKept = true
+	return evsMigrationWriteNamed(self.store, name, held)
+}
+
+// Whether the source's checked history has replaced the versionless segment or the slot under key: only versionless
+// versions name it, and the path of the last one changed again since. No later version may name it (§11.8's I-EVS-10), so
+// each store lets go of it by itself, at a time of its own (§11.13's purge row; a re-seeded replacement purges as a commit
+// does).
+func (self *EvsMirrorStore) migrationReplaced(key EvsMirrorKey) (bool, error) {
+	name, err := evsMigrationNamedName(key)
+	if err != nil {
+		return false, err
+	}
+	named, found, err := evsMigrationReadNamed(self.store, name)
+	if err != nil || !found || named.isKept {
+		return false, err
+	}
+	log := &evsMigrationLog{store: self.store, repoId: self.repoId, refId: named.refId}
+	newest, err := evsMigrationReadVersion(log.store, log.name(evsMigrationLatestNameOf(named.pathSha256)))
+	return named.version < newest, err
 }
 
 // Verifies one version's records and spools multipart changes to sealed scratch.
@@ -222,7 +355,7 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 			}
 			replaced := false
 			if self.mirror.client.format2Reader() != nil {
-				replaced, err = evsMigrationReplaced(content, statement.Version, object.Id, log.newest)
+				replaced, err = store.migrationReplaced(key)
 			}
 			if err != nil {
 				return err
@@ -271,16 +404,24 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 					if err != nil {
 						return err
 					}
-					dropped := false
+					replaced, dropped := false, false
 					if !consumed {
+						if replaced, err = store.migrationReplaced(key); err != nil {
+							return err
+						}
+					}
+					if !consumed && !replaced {
 						if dropped, err = isDropped(evsEntryNamesSlot(object.Id)); err != nil {
 							return err
 						}
 					}
-					if consumed || dropped {
+					if consumed || replaced || dropped {
 						// the arrival leaves the slot out as it does one an ERASE took
 						if err := aclPrefixWriteStoreFile(store.store, evsMigrationErasedName(object.Id), []byte{1}); err != nil {
 							return err
+						}
+						if replaced {
+							self.result.ReplacedMissingCount++
 						}
 						if dropped {
 							self.result.DroppedMissingCount++
@@ -307,44 +448,7 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 	return store.Put(EvsMirrorStatementKey(log.refId, statement.Version), bytes.NewReader(statement.Statement.Bytes))
 }
 
-var errEvsMigrationSegmentNeeded = errors.New("evs: a checked version still needs the segment")
 var errEvsMigrationSlotNeeded = errors.New("evs: a checked version still needs the slot")
-
-// A missing segment can be omitted only when every reference is a versionless locator and every path has a later
-// checked change. The changes and latest-version lookups stream from sealed state, including pushes in parts.
-func evsMigrationReplaced(content *evsPushContent, version uint64, segmentId []byte, newest func(string) (uint64, error)) (bool, error) {
-	found := false
-	err := content.EachChange(func(change *EvsCheckedChange) error {
-		if !change.WritesEntry() {
-			return nil
-		}
-		entry := &protocol.EvsEntryVersion{}
-		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
-			return err
-		}
-		for _, locator := range entry.GetChain() {
-			if !bytes.Equal(locator.GetId(), segmentId) {
-				continue
-			}
-			if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT) {
-				return errEvsMigrationSegmentNeeded
-			}
-			later, err := newest(change.TokenPath.KeyString())
-			if err != nil {
-				return err
-			}
-			if later <= version {
-				return errEvsMigrationSegmentNeeded
-			}
-			found = true
-		}
-		return nil
-	})
-	if errors.Is(err, errEvsMigrationSegmentNeeded) {
-		return false, nil
-	}
-	return found && err == nil, err
-}
 
 // Whether later CONSUMEs of the same ref, through the verified head, removed every entry this version made under a slot:
 // a deposit's reader took it, and evs deleted the slot with it (§11.12's deposits rows), as each letter a mailbox ever

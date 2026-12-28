@@ -9,8 +9,9 @@
 //	again     a run that is proven already is answered with how far the repo is
 //	reset     a repo that is active again has proven nothing: its next move starts anew
 //
-// Admin, on a repo that is moving under the migration, whose keys nobody adds to. What the collection takes meanwhile no
-// version names. No object is read: a run is LISTs and its refs' heads.
+// Admin, on a repo that is moving under the migration, to which nobody pushes. What the collection and the purge take
+// meanwhile no version names, or none any more: the mover names such keys beside the run (unnamed), and a run is the same
+// whether this store still has them or not. No object is read: a run is LISTs and its refs' heads.
 
 package evsservice
 

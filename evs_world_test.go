@@ -828,21 +828,21 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 			if change.introduced {
 				plan.NewObjects = append(plan.NewObjects, self.introducedSegment(p.entry))
 			}
-			if change.format2 != nil {
-				entry := &protocol.EvsEntryVersion{}
-				if err := proto.Unmarshal(p.entry, entry); err != nil {
-					self.t.Fatal(err)
-				}
-				change.format2(entry)
-				p.entry, _ = proto.MarshalOptions{Deterministic: true}.Marshal(entry)
-				format2 = true
-			}
 		default:
 			if state == nil || state.removal != nil {
 				self.t.Fatalf("removing an absent %s", change.path)
 			}
 			p.version = state.newest + 1
 			p.removal = &protocol.EvsRemovalMarker{PushId: pushId.Bytes(), RemovalVersion: version, PathVersion: state.newest + 1}
+		}
+		if change.content != nil && change.locator == nil && change.format2 != nil {
+			entry := &protocol.EvsEntryVersion{}
+			if err := proto.Unmarshal(p.entry, entry); err != nil {
+				self.t.Fatal(err)
+			}
+			change.format2(entry)
+			p.entry, _ = proto.MarshalOptions{Deterministic: true}.Marshal(entry)
+			format2 = true
 		}
 		plan.Changes = append(plan.Changes, &EvsPlannedChange{
 			TokenPath: self.tokensAt(change.path, current), BaseEntryVersion: baseEntryVersion, EntryVersion: p.entry,

@@ -4000,21 +4000,28 @@ copy      per repo, the source's committed history in version order through the 
           in the destination's log first (§7.9's merge row); the source keeps serving and taking
           pushes while rounds copy what is new, and a cut-over moves its repo/ to moving, refusing pushes, while the
           last versions copy, so a write the source took mid-run moves before the source frees the repo
-verify    the destination checks every object as a re-seed does, statements by signature, chain and version (a
-          merge's by chain and the rules no right excuses alone, unjudged, as the boundary row says), segments
-          by content id and slots by the version naming them, and the engine compares each with the source repo's
-          object list (11.12's list route) by SHA-256, passing over a segment, map part or slot that no version
-          names, what a push the source refused left there (11.13's orphans row; a slot stays until the repo is
-          freed), which is no part of the history; only once every object of a repo verifies does the
-          destination activate it and the source move it to moved and free it (11.12's Migration); a mismatch stops
-          that repo, naming the object, and leaves the source untouched; nothing a person skipped is freed
+verify    the destination checks every object as a re-seed does, statements by signature, chain and version (a merge's
+          by chain and the rules no right excuses alone, unjudged, as the boundary row says), segments by content id
+          and slots by the version naming them, and the engine compares each with the source repo's object list
+          (11.12's list route) by SHA-256, passing over what is no part of the history: a segment, map part or slot
+          that no version names, what a push the source refused left there (11.13's orphans row; a slot stays until
+          the repo is freed), and a versionless path's segment or slot that no version names any more, since each
+          store lets go of it by itself (11.13's purge row) and one of the two may hold it alone for a while; a merge
+          is compared in both directions, and there a small segment that the destination holds as an upload while the
+          source still keeps it staged in its push's record (11.7's staged row) is no difference either; only once
+          every object of a repo verifies does the destination activate it and the source move it to moved and free it
+          (11.12's Migration); a mismatch stops that repo, naming the object, and leaves the source untouched; nothing
+          a person skipped is freed
 proof     where the destination pulls, the source frees nothing on its word: POST /evs/v1/repos/<id>/move/proof
-          {migration_id, after, through, object_count, sha256, unnamed} says, for a run of the repo's keys, about
-          256 MiB of hashed objects, what the mover read back from the destination's own disk: a count and a digest
-          over key, size, version and chain of each. The source folds the same run of what it holds, without hashing
-          its own objects again, and keeps how far it is proven beside MOVING (move_proof 22). MOVED is refused until
-          the proof is whole and of this cut; keys that no version names and the destination lacks are listed as
-          unnamed. A merge that has a source cut needs none
+          {migration_id, after, through, object_count, sha256, unnamed} says, for a run of the repo's keys, about 256
+          MiB of hashed objects, what the mover read back from the destination's own disk: a count and a digest over
+          key, size, version and chain of each. The source folds the same run of what it holds, without hashing its
+          own objects again, and keeps how far it is proven beside MOVING (move_proof 22). MOVED is refused until the
+          proof is whole and of this cut; keys that no version names and the destination lacks are listed as unnamed,
+          and so are those that none names any more, whether the destination holds them or not, and small segments
+          that it holds and the source has staged, which the source may purge or evacuate before it folds the run: it
+          leaves every key so listed out of its own fold, whether it still has it or not. A merge that has a source
+          cut needs none
 differs   a run whose digest differs changes nothing at the source. The copy is given up whole and made again under an
           id of its own, three times at most; then the move stops and says so, everything still at the source
 resume    each migration's state, its id and each repo's phase and cursor, lives in the source store's migrate/
