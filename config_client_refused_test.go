@@ -109,7 +109,7 @@ func (self *testRefusedBaseWorld) expectStopped(label string, client *ConfigClie
 // follows on, and a phone keeps no more than it did: its newest bases' rows where they fit in what it keeps (D-EVS-76),
 // and none where they do not.
 func TestARefusedBaseIsRefusedAgainAfterEveryRestart(t *testing.T) {
-	for _, keeps := range []struct{ fullTail, rows bool }{{false, false}, {false, true}, {true, true}} {
+	for _, keeps := range []struct{ fullTail, rows bool }{{fullTail: false, rows: false}, {fullTail: false, rows: true}, {fullTail: true, rows: true}} {
 		fullTail := keeps.fullTail
 		world := newTestRefusedBaseWorld(t)
 		newestRows := world.net.source.rows[[32]byte(world.net.log.State().Base().GetRowsSha256())]
