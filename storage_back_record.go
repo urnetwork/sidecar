@@ -96,6 +96,9 @@ type storageBackRecord struct {
 	// it is this device's own full copy (storage_copy_back.go), whose log may have gone another way than the storage's
 	Copy         bool  `json:"copy,omitempty"`
 	UnknownCount int64 `json:"unknown_count,omitempty"`
+	// what the export's manifest says that it lacks
+	LeftOutCount int64             `json:"left_out_count,omitempty"`
+	LeftOut      []*StorageLeftOut `json:"left_out,omitempty"`
 	// when the words' admission takes effect in the export's log, 0 for no wait
 	AdmitsAtMs int64 `json:"admits_at_ms,omitempty"`
 

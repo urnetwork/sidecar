@@ -107,6 +107,9 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 		isOwnerGone, isSecondGone bool
 		want                      error
 		asks                      bool
+		// a device that the export doesn't know, which our servers have as the storage's, and whether its clients are gone
+		laterId     Id
+		isLaterGone bool
 	}{
 		{name: "a log that names nobody"},
 		{name: "a log that names nobody, online", isOnline: true, want: ErrStorageRecoverElsewhere},
@@ -116,7 +119,10 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 		{name: "refused", isNamed: true, asks: true, endErr: errEnclaveClientStands, want: ErrStorageRecoverSignedIn},
 		{name: "refused, one is gone", isNamed: true, asks: true, endErr: errEnclaveClientStands, isOwnerGone: true, want: ErrStorageRecoverSignedIn},
 		{name: "refused, both are gone", isNamed: true, asks: true, endErr: errEnclaveClientStands, isOwnerGone: true, isSecondGone: true},
+		{name: "another device went on", isNamed: true, asks: true, laterId: NewId(), want: ErrStorageRecoverElsewhere},
 		{name: "the person said no", isNamed: true, asks: true, endErr: ErrSidecarActRefused, isOwnerGone: true, isSecondGone: true, want: ErrSidecarActRefused},
+		{name: "another device went on, and the person removed it at ur.io", isNamed: true, asks: true, laterId: NewId(), isLaterGone: true},
+		{name: "another device went on, and stands", isNamed: true, asks: true, laterId: NewId(), want: ErrStorageRecoverOtherHolder},
 	} {
 		t.Log(one.name)
 		func() {
@@ -133,7 +139,7 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 				joining.listing.fail(one.listErr)
 			}
 			gone, standing := []Id{}, []Id{}
-			for id, isGone := range map[Id]bool{net.owner.sidecarId: one.isOwnerGone, second.sidecarId: one.isSecondGone} {
+			for id, isGone := range map[Id]bool{net.owner.sidecarId: one.isOwnerGone, second.sidecarId: one.isSecondGone, one.laterId: one.isLaterGone} {
 				if isGone {
 					gone = append(gone, id)
 				} else {
@@ -141,14 +147,39 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 				}
 			}
 			device.sidecarApi = newTestAloneIdentities(t, gone, standing)
-			var asked []Id
-			device.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id) error {
+			var asked, later []Id
+			device.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id, succession *storageSuccession) error {
+				if one.laterId != (Id{}) {
+					// our servers have the later one, until its removal was signed
+					if succession == nil {
+						later = append(later, signInIds...)
+						return nil
+					}
+					if len(later) == 0 {
+						asked = append(asked, signInIds...)
+						return &storageSuccessorError{SuccessorId: one.laterId}
+					}
+					if !slices.Equal(signInIds, []Id{second.sidecarId}) {
+						t.Errorf("asked again for %v", signInIds)
+					}
+					return nil
+				}
+				if succession == nil || succession.HolderId != second.sidecarId || succession.SuccessorId != restored.sidecarId || signInIds[len(signInIds)-1] != second.sidecarId {
+					t.Errorf("the storage goes on as %+v, after %v", succession, signInIds)
+				}
 				asked = append(asked, signInIds...)
 				return one.endErr
 			}
 			err := device.endStorageAloneHolder(t.Context(), net.log.State(), device.currentIdentity(), nil)
 			if !errors.Is(err, one.want) || one.want == nil && err != nil {
 				t.Fatalf("the check: %v", err)
+			}
+			if one.laterId != (Id{}) {
+				shown, reason := device.StorageStatus().OtherHolderId, StorageRestoreAloneReasonOf(err)
+				if one.isLaterGone != slices.Equal(later, []Id{one.laterId}) || one.isLaterGone != (shown == Id{}) || one.isLaterGone != (reason == "") ||
+					!one.isLaterGone && (shown != one.laterId || reason != StorageRestoreAloneReasonOtherHolder) {
+					t.Fatalf("the later device: signed out %v, asked about %s for %q", later, shown, reason)
+				}
 			}
 			want := []Id{}
 			if one.asks {
@@ -192,8 +223,8 @@ func TestAnEnclavesExportIsNotRestored(t *testing.T) {
 // Each of the two says what a person can do, and the daemon's answer carries both.
 func TestTheReasonsOfAStorageThatMayStandElsewhere(t *testing.T) {
 	for err, want := range map[error]string{
-		ErrStorageRecoverElsewhere: StorageRestoreAloneReasonElsewhere,
-		ErrStorageRecoverSignedIn:  StorageRestoreAloneReasonSignedIn,
+		ErrStorageRecoverElsewhere: StorageRestoreAloneReasonElsewhere, ErrStorageRecoverOtherHolder: StorageRestoreAloneReasonOtherHolder,
+		ErrStorageRecoverSignedIn: StorageRestoreAloneReasonSignedIn,
 	} {
 		if got := StorageRestoreAloneReasonOf(errors.Join(errors.New("synthetic"), err)); got != want {
 			t.Errorf("%v: %q, not %q", err, got, want)

@@ -23,6 +23,9 @@ const (
 	StorageRestoreAloneReasonIndexer = "indexer"
 	// another device has the storage online: that one lets this one in, or is signed out first
 	StorageRestoreAloneReasonElsewhere = "elsewhere"
+	// our servers have another device as the one with the storage, which the export doesn't know (SidecarStorageState.OtherHolderId):
+	// the person is asked whether it is lost too
+	StorageRestoreAloneReasonOtherHolder = "other_holder"
 	// our servers haven't said that the export's devices are signed out: again, or the person signs them out at ur.io
 	StorageRestoreAloneReasonSignedIn = "signed_in"
 	// this device is in the export already
@@ -77,6 +80,8 @@ func StorageRestoreAloneReasonOf(err error) string {
 		return StorageRestoreAloneReasonMembers
 	case errors.Is(err, ErrStorageRecoverIndexer):
 		return StorageRestoreAloneReasonIndexer
+	case errors.Is(err, ErrStorageRecoverOtherHolder):
+		return StorageRestoreAloneReasonOtherHolder
 	case errors.Is(err, ErrStorageRecoverElsewhere):
 		return StorageRestoreAloneReasonElsewhere
 	case errors.Is(err, ErrStorageRecoverSignedIn):

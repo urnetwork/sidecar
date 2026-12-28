@@ -267,7 +267,10 @@ func TestAProvenEnclaveThatIsLostGivesTheLogBack(t *testing.T) {
 			enclave.ProvenId, migration.Home.Committed = &provenId, true
 		})
 		ended, endErr := []Id{}, errEnclaveClientStands
-		device.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id) error {
+		device.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id, succession *storageSuccession) error {
+			if succession != nil {
+				t.Errorf("a push that is given up names %+v", succession)
+			}
 			ended = append(ended, signInIds...)
 			return endErr
 		}
@@ -366,15 +369,29 @@ func TestTheStartsOfALostEnclaveLoseTheirSignIn(t *testing.T) {
 	for _, one := range []struct {
 		answers []string
 		isEnded bool
+		// the second of them had the storage, and another device went on with it before
+		isTaken bool
 	}{
 		{answers: nil, isEnded: true}, {answers: []string{"ok", "lost"}, isEnded: false}, {answers: []string{"unavailable"}, isEnded: false}, {answers: []string{"ok", "refused"}, isEnded: false},
+		{answers: []string{"ok", "storage_taken"}, isEnded: false, isTaken: true},
 	} {
 		world, api := newRemoveTestWorld(t, true)
 		api.answers = one.answers
-		starts := []Id{NewId(), NewId()}
-		err := world.sidecar.endEnclaveStarts(t.Context(), starts)
-		if (err == nil) != one.isEnded || err != nil && !errors.Is(err, errEnclaveClientStands) {
+		starts, successorId := []Id{NewId(), NewId()}, NewId()
+		api.successorId = NewId()
+		err := world.sidecar.endEnclaveStarts(t.Context(), starts, &storageSuccession{HolderId: starts[1], SuccessorId: successorId})
+		taken := (*storageSuccessorError)(nil)
+		if (err == nil) != one.isEnded || errors.As(err, &taken) != one.isTaken || err != nil && !one.isTaken && !errors.Is(err, errEnclaveClientStands) {
 			t.Fatalf("%v: %v", one.answers, err)
+		}
+		if one.isTaken && taken.SuccessorId != api.successorId {
+			t.Errorf("the device that went on: %s, not %s", taken.SuccessorId, api.successorId)
+		}
+		for i, storageTo := range api.storageTo {
+			// only the removal of the one that had the storage says where it goes on
+			if (storageTo != nil) != (i == 1) || storageTo != nil && *storageTo != successorId {
+				t.Errorf("%v: removal %d says that the storage goes on at %v", one.answers, i, storageTo)
+			}
 		}
 		if pending, err := world.sidecar.pendingStatements(); err != nil || len(pending) != 0 || len(world.deltaApi.postsSoFar()) != 0 {
 			t.Fatalf("%v: %d statements for the network's log, %v", one.answers, len(pending), err)

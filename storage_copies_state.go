@@ -157,6 +157,17 @@ type storageCopies struct {
 	leftReadAt time.Time
 	// ends the pass or the check that runs, nil for none
 	stop context.CancelFunc
+	// the storage goes on at a device whose log ends before what this one read of it, as the last look at it found, so that this
+	// one doesn't go over (storage_take_part.go)
+	further bool
+	// the device that our servers refused by last, nil for none (storage_holder_other.go), and the loop that has them know the
+	// holder after a removal
+	otherHolder *storageOtherHolder
+	holderRetry sidecarRetryLoop
+	// how far this device's tries to bring its part of the taking over sentFor got, by repo and ref: not saved, since a store
+	// that is asked again takes all of it again (storage_take_part.go)
+	sentFor Id
+	sent    map[Id]map[Id]uint64
 	// when the next pass is due, and the wait after one that failed
 	dueAt time.Time
 	retry time.Duration
@@ -171,7 +182,8 @@ type storageCopies struct {
 	askedOtherAt time.Time
 	// a test's own questions and disk, nil in production
 	ask        func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error)
-	endSignIns func(ctx context.Context, signInIds []Id) error
+	endSignIns func(ctx context.Context, signInIds []Id, succession *storageSuccession) error
+	tellHolder func(ctx context.Context, tell *storageHolderTell) error
 }
 
 // This Sidecar's copies, made at first use.
@@ -704,7 +716,7 @@ func (self *Sidecar) noteStorageCopy(answer *storageCopyAnswer, err error) error
 		now.State = StorageCopyAhead
 	case errors.Is(err, ErrStorageCopyRoom):
 		now.State = StorageCopyFull
-	case now.CurrentAtMs != 0 && now.State == StorageCopyCurrent:
+	case now.CurrentAtMs != 0 && (now.State == StorageCopyCurrent || now.State == StorageCopyPartial):
 		now.State = StorageCopyBehind
 	}
 	self.storageCopies().setOwn(&now)
@@ -729,6 +741,8 @@ func (self *Sidecar) readOwnStorageCopy(ctx context.Context, copied *storageCopy
 		answer.State = StorageCopyAhead
 	case len(state.Damaged) != 0:
 		answer.State = StorageCopyDamaged
+	case state.UnreadCount != 0:
+		answer.State = StorageCopyPartial
 	}
 	answer.DoneByteCount, answer.ByteCount, answer.RepoCount = state.ByteCount, state.ByteCount, int64(len(repoIds))
 	answer.CurrentAtMs, answer.CheckedAtMs = state.TakenMs, state.CheckedMs
@@ -891,7 +905,7 @@ func (self *Sidecar) removeStorageCopiesLeft(ctx context.Context) error {
 	return self.removeStorageCopyDirectories(ctx, func(record *storageCopiesRecord) *[][]byte { return &record.Left })
 }
 
-// The status's two fields for the storage page's row.
+// The status's two fields for the storage page's row, and which repositories this device couldn't bring there whole.
 func (self *Sidecar) fillStorageCopiesStatus(status *SidecarStorageState) {
 	if _, network := self.storageCopiesOf(); !network {
 		if self.movedStorageCopy() != nil {
@@ -900,6 +914,9 @@ func (self *Sidecar) fillStorageCopiesStatus(status *SidecarStorageState) {
 		return
 	}
 	status.CopiesOffered, status.CopyStays = true, self.keepsStorageCopyAhead()
+	if record, err := self.storageCopiesRecord(); err == nil && record.Part != nil && len(record.Part.Left) != 0 {
+		status.tellNotBrought(self.storageRepoNames(record.Part.leftRepoIds()))
+	}
 	if state, err := self.verifiedConfigState(); err == nil {
 		designated, _ := self.storageCopyDevices(state)
 		status.Copies = len(designated)
@@ -914,6 +931,10 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 		return nil, ErrSidecarNoIdentity
 	}
 	page := &StorageCopies{Copies: []*StorageCopy{}}
+	if other := self.storageOtherHolderKept(); other != nil {
+		holderId := other.HolderId
+		page.OtherHolderId, page.OtherHolderName, page.OtherHolderSinceMs = &holderId, other.Name, other.SinceMs
+	}
 	inUse, network := self.storageCopiesOf()
 	if !network {
 		self.fillMovedStorageCopy(page, identity.SidecarId)
@@ -1121,6 +1142,10 @@ func (self *Sidecar) ActOnStorageCopies(ctx context.Context, act *StorageCopiesA
 		// also of a storage that isn't in use any more
 		return self.deleteStorageCopyAhead(*act.SidecarId)
 	}
+	if act.Act == StorageCopiesActHolderLost {
+		// also for a restored storage, and for one in an enclave
+		return self.endStorageOtherHolder(ctx, *act.SidecarId, check)
+	}
 	inUse, network := self.storageCopiesOf()
 	if !network {
 		return errStorageCopiesOffered
@@ -1189,7 +1214,7 @@ func (self *Sidecar) retireStorageCopy(ctx context.Context, state *ConfigState, 
 	if err != nil {
 		return err
 	}
-	if record.Drive != nil && record.Drive.CopyId == sidecarId || record.Take != nil {
+	if record.Drive != nil && record.Drive.NextMs == 0 && record.Drive.CopyId == sidecarId || record.Take != nil {
 		return errStorageTakeOverRuns
 	}
 	left := slices.DeleteFunc(slices.Clone(services), func(service protocol.IndexerService) bool {

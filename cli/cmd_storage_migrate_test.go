@@ -329,6 +329,10 @@ func TestUrStorageMigrateWizardCarriesNoTerminalControl(t *testing.T) {
 	stopped.JobError = hostile
 	failed := scene.migration(sidecar.SidecarMigrationFailed, false, "copied", "")
 	failed.Error = hostile
+	damaged := scene.migration(sidecar.SidecarMigrationFailed, false, "copied", "")
+	damaged.Error, damaged.Repos[0].Error = "repo "+scene.notesId.String()+", toward copied: storage: a damaged file", sidecar.StorageRepoDamagedWords
+	named := scene.migration(sidecar.SidecarMigrationFailed, false, "copied", "")
+	named.Error = "repo " + scene.notesId.String() + ", toward copied: no answer"
 	reviewed := scene.migration(sidecar.SidecarMigrationClashed, false, "freed", "review", &sidecar.DaemonStorageMigrationClash{
 		Clash: scene.vaultClash.String(), Detected: true, RepoId: scene.vaultId, Reason: sidecar.SidecarMigrationClashSingleton,
 		Kind: "REPO_KIND_CONFIG", Order: 1, Choice: "merge", Review: true, Open: true,
@@ -340,6 +344,8 @@ func TestUrStorageMigrateWizardCarriesNoTerminalControl(t *testing.T) {
 	}{
 		"a move that stops": {lists: []*sidecar.DaemonStorageMigration{scene.migration(sidecar.SidecarMigrationRunning, true, "copied", ""), stopped}, want: "the migration stopped: " + shown + ";"},
 		"a failed move":     {lists: []*sidecar.DaemonStorageMigration{failed}, want: "The move stopped: " + shown + ". Try it again"},
+		"a damaged repo":    {lists: []*sidecar.DaemonStorageMigration{damaged}, want: "The move stopped: \"notes\": " + sidecar.StorageRepoDamagedWords + ". Try it again"},
+		"a repo by name":    {lists: []*sidecar.DaemonStorageMigration{named}, want: "The move stopped: repo \"notes\", toward copied: no answer. Try it again"},
 		"a review":          {lists: []*sidecar.DaemonStorageMigration{reviewed}, want: "  1) " + shown + "\n"},
 	} {
 		migrations := &testUrMigrations{}
@@ -746,6 +752,21 @@ func TestUrStorageMigrateExportPollsUntilDone(t *testing.T) {
 			t.Errorf("call %s %v %s", call.method, call.confirmed, call.params)
 		}
 	}
+
+	// what the storage's disk didn't give is said at the end
+	repoId := sidecar.NewId()
+	migrations.exports = []*sidecar.DaemonStorageExportReply{{Export: &sidecar.DaemonStorageExportJob{
+		Dir: dir, State: sidecar.DaemonStorageExportDone, ExportId: &exportId, Directory: "urnetwork-export", ObjectCount: 1, LeftOut: []*sidecar.StorageLeftOut{
+			{Kind: sidecar.StorageLeftOutHistory, RepoId: &repoId, Name: "taxes", Count: 1}, {Kind: sidecar.StorageLeftOutKeys, RepoId: &repoId, Count: 2},
+		},
+	}}}
+	cli, stdout, _, stderr = newTestMigrateUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "storage", "export", dir}); code != urExitOk || !strings.HasSuffix(stdout.String(),
+		"the storage's disk didn't give 3 parts of the storage, so the export doesn't have them. Run this again to try them once more:\n"+
+			"  history of taxes: 1\n  keys of a repository without a name here, "+repoId.String()+": 2\n") {
+		t.Errorf("an export that lacks something: exit %d, %q %q", code, stdout.String(), stderr.String())
+	}
+	migrations.taken()
 
 	// a relative folder goes absolute, against ur's working directory
 	migrations.exports = []*sidecar.DaemonStorageExportReply{{Refusal: &sidecar.DaemonStorageRefusal{Code: sidecar.StorageRefusalNotDriver, Message: "only the device that holds the store exports it"}}}

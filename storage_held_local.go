@@ -105,8 +105,12 @@ func (self *storageLocalKeeper) OpenHeld(ctx context.Context, args *StorageHeldA
 			serviceArgs.HandoffTo, serviceArgs.HandoffHolds = giver.HandoffTo, true
 		}
 		serviceArgs.ResumeMigrations = func(ctx context.Context, service *StorageService) error {
-			service.setTakeOver(args.TakeOverId)
-			return nil
+			if args.TakeOverId == (Id{}) {
+				// a mark that a taking over left is given its end by the keeper's first look (keepStorageTakeOpen), which can
+				// try again: here its reading would hold the store's opening up
+				return nil
+			}
+			return service.setTakeOver(ctx, args.TakeOverId)
 		}
 	}
 	service, err := OpenStorageService(serviceArgs)

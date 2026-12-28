@@ -205,6 +205,32 @@ func StorageCopyOfDaysForTest(t *testing.T, days []map[string]string, unread []s
 	return copied.backend.BlobStore()
 }
 
+// The store of a full copy that took the holder's place: contents without unread, on clock, landed called after each object that
+// came in. It is marked as raw from the first of them to the end.
+func StorageCopyInPlaceForTest(t *testing.T, clock Clock, contents map[string]string, unread []string, landed func()) BlobStore {
+	t.Helper()
+	disk := newStorageCopyTestDisk(t)
+	disk.clock = clock
+	copied := disk.open()
+	t.Cleanup(func() { disk.close(copied) })
+	copied.barrier = func(at string) error {
+		if until, err := copied.backend.RawUntil(t.Context()); err != nil || until.UnixMilli() != storageRawGoing {
+			t.Errorf("at %s the copy is raw until %s, %v", at, until, err)
+		}
+		if at == "object" || at == "apply" {
+			landed()
+		}
+		return nil
+	}
+	if _, err := copied.pass(t.Context(), newStorageCopyTestSource(contents).failing(nil, unread), storageCopyTestStands, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := copied.backend.MarkRaw(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	return copied.backend.BlobStore()
+}
+
 // Nothing goes from a repo whose ref's newest head doesn't read at the holder: the head that the copy keeps needs it.
 func TestStorageCopyKeepsTheRepoOfAHeadThatDoesNotRead(t *testing.T) {
 	ref := newStorageCopyTestRef("one", 3)

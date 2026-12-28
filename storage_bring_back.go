@@ -591,6 +591,8 @@ func (self *Sidecar) checkStorageBackExport(ctx context.Context, picked StorageF
 		record.SourceId, record.SignerId, record.RecoveryId = exportId, signerId, recoveryId
 		record.GenesisSha256 = slices.Clone(manifest.GetGenesisSha256())
 		record.MadeAtMs, record.DeviceName = manifest.GetTimeMs(), self.storageHolderConfigName(signerId)
+		record.LeftOutCount, record.LeftOut = int64(manifest.GetLeftOutCount()), storageLeftOutOf(manifest.GetLeftOutKeys())
+		record.LeftOut = record.LeftOut[:min(len(record.LeftOut), StorageCopyMissingNameMaxCount)]
 		return nil
 	}); err != nil {
 		return err
@@ -831,7 +833,12 @@ func (self *Sidecar) StorageBringBackPage(ctx context.Context) (*StorageBringBac
 		return page, nil
 	}
 	page.SourceKind, page.MadeAtMs, page.DeviceName = record.SourceKind, record.MadeAtMs, record.DeviceName
-	page.Own, page.UnknownCount = record.Own, record.UnknownCount
+	page.Own, page.UnknownCount, page.LeftOutCount = record.Own, record.UnknownCount, record.LeftOutCount
+	for _, each := range record.LeftOut {
+		leftOut := *each
+		page.LeftOut = append(page.LeftOut, &leftOut)
+	}
+	self.nameStorageLeftOut(page.LeftOut)
 	page.Progress.Waits = waits
 	switch page.Stage {
 	case StorageBringBackLetIn:

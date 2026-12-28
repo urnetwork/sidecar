@@ -138,7 +138,10 @@ func init() {
 		if err := sidecar.noteEnclaveGone(tagId); err != nil {
 			return err
 		}
-		return sidecar.actOnPush(ctx, tagId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveGone})
+		if err := sidecar.actOnPush(ctx, tagId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveGone}); err != nil {
+			return err
+		}
+		return sidecar.keepPushedHolder(ctx, tagId)
 	}
 }
 

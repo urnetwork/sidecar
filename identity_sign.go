@@ -148,6 +148,10 @@ const enclaveStoreReopenPurpose = "enclave-store-reopen"
 // agent_asserted, §5.5) and selects no key: an agent's subkey signs only sealed provenance (SignProvenance), never a
 // statement, so the identity key signs whatever it names. body is copied.
 func (self *Sidecar) Sign(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+	if purpose == storageHolderPurpose {
+		// signStorageHolder's alone
+		return nil, fmt.Errorf("%w: no caller's purpose", ErrSidecarSignRefused)
+	}
 	return self.signIdentityStatement(purpose, signedType, body, agentId, false)
 }
 
@@ -160,6 +164,10 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 	}
 	if presenceVerified && signedType == bridge.SignedType_SIGNED_ENCLAVE_STORE_REOPEN {
 		expectedPurpose, ok = enclaveStoreReopenPurpose, true
+	}
+	if purpose == storageHolderPurpose && signedType == bridge.SignedType_SIGNED_INDEXER_SET {
+		// told to our servers, and no statement of the log (storage_holder_api.go)
+		expectedPurpose, ok = storageHolderPurpose, true
 	}
 	if !ok {
 		return nil, fmt.Errorf("%w: the identity key signs no type %#x", ErrSidecarSignRefused, int32(signedType))

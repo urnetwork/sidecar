@@ -44,7 +44,7 @@ func daemonStorageCopiesParams(call *DaemonCall) (*DaemonStorageCopiesActParams,
 	if err := decodeDaemonStorageParams(call, params); err != nil {
 		return nil, err
 	}
-	known := []string{StorageCopiesActAdd, StorageCopiesActRemove, StorageCopiesActTakeOver, StorageCopiesActDelete}
+	known := []string{StorageCopiesActAdd, StorageCopiesActRemove, StorageCopiesActTakeOver, StorageCopiesActDelete, StorageCopiesActHolderLost}
 	if params.SidecarId == nil || !slices.Contains(known, params.Act) {
 		return nil, errDaemonStorageParams
 	}
@@ -189,5 +189,5 @@ func (self *Sidecar) storagePagesOpen() bool {
 		return true
 	}
 	record, err := self.storageCopiesRecord()
-	return err == nil && record.Drive != nil && record.Drive.Stage != storageDriveDone && record.Drive.Stage != storageDriveWaits
+	return err == nil && record.Drive != nil && !record.Drive.through() && record.Drive.Stage != storageDriveWaits
 }

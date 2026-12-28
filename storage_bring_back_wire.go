@@ -104,7 +104,11 @@ type StorageBringBackPage struct {
 	// the export is of the storage in use
 	Own bool `json:"own"`
 	// a newer app made it: what this one doesn't know is counted and stays out
-	UnknownCount int64                   `json:"unknown_count"`
+	UnknownCount int64 `json:"unknown_count"`
+	// how much of the storage didn't read on its disk when the export was made, so that it isn't in it, and what that is, at most
+	// StorageCopyMissingNameMaxCount lines
+	LeftOutCount int64                   `json:"left_out_count,omitempty"`
+	LeftOut      []*StorageLeftOut       `json:"left_out,omitempty"`
 	Parts        []*StorageBringBackPart `json:"parts"`
 	AdmitsAtMs   int64                   `json:"admits_at_ms"`
 	Progress     StorageBringProgress    `json:"progress"`

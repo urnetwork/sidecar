@@ -23,6 +23,11 @@
 //	           object under its own origin, or a committed version's that a refused push listed again (14.1's A and
 //	           B), and neither is the dead record's own. While the run may delete none (deletesSlots) none is queued
 //	           and every one stays, counted: a leak of objects of at most 8 KiB that loses no key
+//	raw        while a store is raw with no end (sidecar.BlobsRawUntil), as one of a device's own is until its devices have
+//	           brought what it lacks, a dead record whose push stands on the ref's head or past it waits in its batch as
+//	           under a hold: the head may be an earlier one than the batches beside it came with, which a full copy
+//	           keeps where the holder's disk didn't give a newer one, and such a record is all that this store has of
+//	           the versions after it. Once the mark has its end no device brings more, and it is dropped as any other
 //	pending    the ref's fence is raised, one head CAS with fence_ms, and the record resolved again on the fenced
 //	           head. While this process's clock is unsure no fence is raised and the record stays. A ref with no
 //	           head is fenced by a placeholder head created with its fence raised (DESIGN-DETAILS 2.2.3)
@@ -335,6 +340,15 @@ func (self *evacuateRun) resolveRecord(minute *evacuateMinute, place *protocol.E
 	}
 	switch resolution.State {
 	case EvsResolveDead:
+		waits, err := self.rawPastHead(record)
+		if err != nil {
+			wait("until when the store is raw", err)
+			return
+		}
+		if waits {
+			waitUnderHold("past its ref's head in a raw store")
+			return
+		}
 		if record.Type == protocol.EvsBatchRecordType_EVS_BATCH_RESEED {
 			// nothing else goes with a reseed record, and nothing of it is counted as left: the reseed mode writes
 			// no slot at step 6 or in a part call, so no slot its record lists is one its attempt made (QD-872,
@@ -433,6 +447,31 @@ func (self *evacuateRun) refHead(repoId sidecar.Id, refId sidecar.Id) (*EvsStore
 	}
 	self.refHeads[refKey] = head
 	return head, nil
+}
+
+// Whether a dead record stays: see the file header's raw row. One whose statement doesn't parse is of no push that a head
+// could come before.
+func (self *evacuateRun) rawPastHead(record *sidecar.EvsBatchRecord) (bool, error) {
+	if self.takesBack == nil {
+		rawUntil, err := sidecar.BlobsRawUntil(self.ctx, self.evacuator.host.Blobs)
+		if err != nil {
+			return false, err
+		}
+		takesBack := rawUntil.After(self.now)
+		self.takesBack = &takesBack
+	}
+	if !*self.takesBack {
+		return false, nil
+	}
+	statement, err := EvsBatchRecordStatement(record)
+	if err != nil {
+		return false, nil
+	}
+	head, err := self.refHead(record.RepoId, record.RefId)
+	if err != nil {
+		return false, err
+	}
+	return head.Version() <= statement.Push.GetBaseVersion(), nil
 }
 
 // One log page of a ref for Resolve: this process's cache, log/, or, once packed, its pack through pidx/.

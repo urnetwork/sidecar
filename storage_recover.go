@@ -17,7 +17,7 @@
 //	          every append answers restore_required until devices' retained runs carry the log to or past the copy
 //	          (§7.9's site-loss and restore rows; POST /network/config/reseed), and turns its reseed gate on under the
 //	          recovery's id (StorageService.BeginInbound), so evs and gkm take the devices' re-seeds (§11.13's re-seed
-//	          row)
+//	          row). From before that until just before it goes off the store is raw with no end (storage_backend_raw.go)
 //	devices   each member device's part (RecoverStorageDevice), in §19.10's order: its retained log run first
 //	          (ConfigClient.UploadReseed); then, once the holder answers the log restored, each repo the device
 //	          administers, the config repo first, placed (EvsRepo.ReseedPlace, which goes on to the walk where the
@@ -27,7 +27,7 @@
 //	          witness is still due, re-seeds no repo: the device runs its part again later. One repo's stop never
 //	          stops the others, and the result names each
 //	finish    the person ends the recovery (StorageRecovery.Finish), refused while the log still waits for its
-//	          restore: the record is removed, then the gate goes off. A person whose 12 words go to the store
+//	          restore: the raw mark has its end, the record is removed, then the gate goes off. A person whose 12 words go to the store
 //	          (FinishAlone) has no device left to run the devices row, so there the export's own log ends the wait
 //	designate where the new holder is an indexer, an Owner's device then files its IndexerSet with store, once the lost
 //	          holder's own designation has ended by its revocation; the recovery files nothing itself
@@ -325,6 +325,10 @@ func ResumeStorageRecovery(ctx context.Context, host StorageRecoverHost, network
 			return nil, err
 		}
 	}
+	// while the devices bring what the export lacked nothing here is judged by its date (storage_backend_raw.go)
+	if err := host.Backend().MarkRaw(ctx, true); err != nil {
+		return nil, err
+	}
 	return &StorageRecovery{
 		host: host, networkId: networkId, barrier: barrier, record: record,
 		end: host.BeginInbound(record.RecoveryId),
@@ -363,8 +367,8 @@ func (self *StorageRecovery) LogRestored(ctx context.Context) (bool, error) {
 }
 
 // Ends the recovery (the file header's finish row) as the person confirmed it: ErrStorageRecoveryLogPending while the
-// log waits for its restore; then the record is removed and the gate goes off. A kill between the two leaves no record,
-// so the next open turns no gate on.
+// log waits for its restore; then the store's raw mark has its end, the record is removed and the gate goes off. A kill
+// before the record goes leaves the recovery as it was, and one after it leaves none, so the next open turns no gate on.
 func (self *StorageRecovery) Finish(ctx context.Context, origin SidecarActOrigin) error {
 	return self.finish(ctx, origin, false)
 }
@@ -398,6 +402,9 @@ func (self *StorageRecovery) finish(ctx context.Context, origin SidecarActOrigin
 	}
 	if !restored {
 		return ErrStorageRecoveryLogPending
+	}
+	if err := self.host.Backend().MarkRaw(ctx, false); err != nil {
+		return err
 	}
 	if err := self.host.Backend().DeleteControl(ctx, storageRecoveryControlName(self.networkId)); err != nil {
 		return err
@@ -472,9 +479,44 @@ func (self *storageRecoverEvsRepos) Place(ctx context.Context, repoId Id) (*EvsR
 	return self.client.Repo(repoId).ReseedPlace(ctx, &EvsReseedPlaceArgs{ReformGroup: self.reform})
 }
 
-// See StorageRecoverDeviceRepos.
+// See StorageRecoverDeviceRepos. The holder says first what it has, so that nothing of that stops the walk, and nothing that
+// was deleted there for good goes back.
 func (self *storageRecoverEvsRepos) Reseed(ctx context.Context, repoId Id, args *EvsReseedArgs) (*EvsReseedResult, error) {
-	return self.client.Repo(repoId).Reseed(ctx, args)
+	stored, answered, err := storageStoredRefs(ctx, self.client, repoId)
+	if err != nil && !answered {
+		return nil, err
+	}
+	asked := EvsReseedArgs{}
+	if args != nil {
+		asked = *args
+	}
+	asked.Stored, asked.AskStored = stored, err != nil
+	return self.client.Repo(repoId).Reseed(ctx, &asked)
+}
+
+// The heads of repoId's refs as the store has them, by ref. answered: an error is the store's refusal of the repo, a deleted
+// one's for one, which may take what it lacks all the same.
+func storageStoredRefs(ctx context.Context, evs *EvsClient, repoId Id) (stored map[Id]*EvsReseedStored, answered bool, err error) {
+	listing, err := evs.Repo(repoId).ListRefs(ctx, nil)
+	if err != nil {
+		refusal, refused := EvsErrorOf(err)
+		return nil, refused && !refusal.RefusesNothing() && !refusal.OutcomeUnknown, err
+	}
+	stored = map[Id]*EvsReseedStored{}
+	for _, head := range listing.Refs {
+		refId, err := IdFromBytes(head.GetRefId())
+		if err != nil {
+			return nil, false, err
+		}
+		chain, err := EvsChainFromBytes(head.GetChain())
+		if err != nil {
+			return nil, false, err
+		}
+		if head.GetVersion() != 0 {
+			stored[refId] = &EvsReseedStored{Version: head.GetVersion(), Chain: chain}
+		}
+	}
+	return stored, true, nil
 }
 
 // What a device's part of a recovery is asked.

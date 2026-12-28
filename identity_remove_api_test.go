@@ -36,9 +36,13 @@ type removeTestApi struct {
 	removes   [][]byte
 	// the devices each post named as admitted
 	admitted [][]Id
+	// and the device that goes on with the removed one's storage, nil for none
+	storageTo []*Id
+	// the first one that went on, for "storage_taken"
+	successorId Id
 	// "remove" or "delta", each post in turn
 	order []string
-	// "ok", "lost", "refused" (in the 200), "auth_key", "no_subject" and "not_let_in" (refused with that code), "unauthorized" (a 401)
+	// "ok", "lost", "refused" (in the 200), "auth_key", "no_subject", "not_let_in" and "storage_taken" (refused with that code), "unauthorized" (a 401)
 	// or "unavailable" (a 503); ok when it runs out
 	answers []string
 }
@@ -62,6 +66,7 @@ func (self *removeTestApi) RoundTrip(request *http.Request) (*http.Response, err
 	self.stateLock.Lock()
 	self.removes = append(self.removes, wire.Signed)
 	self.admitted = append(self.admitted, wire.Admitted)
+	self.storageTo = append(self.storageTo, wire.StorageTo)
 	self.order = append(self.order, "remove")
 	answer := "ok"
 	if 0 < len(self.answers) {
@@ -82,6 +87,8 @@ func (self *removeTestApi) RoundTrip(request *http.Request) (*http.Response, err
 			code = "caller_auth_key"
 		}
 		reply["error"] = map[string]string{"message": "Refused.", "code": code}
+	case "storage_taken":
+		reply["error"] = map[string]string{"message": "Refused.", "code": answer, "successor_id": self.successorId.String()}
 	case "unauthorized":
 		status = http.StatusUnauthorized
 	case "unavailable":

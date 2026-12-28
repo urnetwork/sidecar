@@ -24,6 +24,8 @@ const (
 	StorageCopyCopying = "copying"
 	// it holds everything as of CurrentAtMs
 	StorageCopyCurrent = "current"
+	// it holds what the holder had at CurrentAtMs, but for what the holder's own disk didn't give (StorageCopy.HolderUnreadCount)
+	StorageCopyPartial = "partial"
 	// it holds an older state and goes on
 	StorageCopyBehind = "behind"
 	// its device has no room left
@@ -81,7 +83,7 @@ type StorageCopy struct {
 	// what it may not read, which it doesn't hold
 	UnreadCount int64 `json:"unread_count"`
 	// every repository of the network's that the copy doesn't hold whole, those it may not read and those it hasn't copied to
-	// their end: they are lost where it takes the holder's place. MissingNames are the names this device knows of them, at most
+	// their end: what is missing of them stays with the holder alone where the copy takes its place. MissingNames are the names this device knows of them, at most
 	// StorageCopyMissingNameMaxCount. Without MissingKnown nobody can say it now, and the copy takes no place
 	MissingKnown bool     `json:"missing_known"`
 	MissingCount int64    `json:"missing_count"`
@@ -137,6 +139,10 @@ type StorageCopies struct {
 	// a copy can take the holder's place, and within waits
 	OldSignOut string               `json:"old_sign_out,omitempty"`
 	Progress   StorageBringProgress `json:"progress"`
+	// SidecarStorageState.OtherHolderId, nil for none, and what is known of that device
+	OtherHolderId      *Id    `json:"other_holder_id,omitempty"`
+	OtherHolderName    string `json:"other_holder_name,omitempty"`
+	OtherHolderSinceMs int64  `json:"other_holder_since_ms,omitempty"`
 }
 
 // What a person does on the page (StorageCopiesAct.Act).
@@ -146,7 +152,13 @@ const (
 	StorageCopiesActTakeOver = "take_over"
 	// StorageCopy.CanDelete's
 	StorageCopiesActDelete = "delete"
+	// the device of SidecarStorageState.OtherHolderId is lost too: it is signed out for good, and what was refused for it goes
+	// again. In every mode, and from the pages of a restore and of an enclave too
+	StorageCopiesActHolderLost = "holder_lost"
 )
+
+// The refusal's code where SidecarStorageState.OtherHolderId has the storage by our servers: the person is asked about that device.
+const StorageRefusalOtherHolder = "STORAGE_OTHER_HOLDER"
 
 // One act of the page (Sidecar.ActOnStorageCopies). It is the person's alone, confirmed, and signed by this device; with a
 // presence key where the network's rules ask for one.

@@ -21,6 +21,9 @@
 //	         none of it goes while a container is out, and what pidx/ says of that container stays away with it, since a
 //	         store believes that a container holds what pidx/ says. slot/ goes at all times, since a person may have erased it
 //	ahead    but a pass that would take away a repo that stands, or pushes of one, changes nothing (storage_copy_ahead.go)
+//	raw      a copy is marked raw from before its first object (MarkRaw, storage_backend_raw.go), and the mark has its end once it
+//	         took the holder's place and the devices brought what it lacked: no nightly job of that store judges what the
+//	         passes and the devices brought by its date
 //	record   migrate/copy-state: the log's Genesis and tip, when the snapshot was taken, the objects' count, bytes and the
 //	         digest of their list, and the repos it holds. No name and no key of a person's
 //	check    every object is read again and held to its SHA-256. One that doesn't read is named in the record, its repo isn't
@@ -351,6 +354,10 @@ func (self *storageCopy) pass(ctx context.Context, source StorageExportSource, s
 func (self *storageCopy) passWith(ctx context.Context, source StorageExportSource, last *storageCopyState, unread *storageCopyUnreadKeys, progress func(doneByteCount int64)) (_ *storageCopyState, again bool, err error) {
 	cluster, err := self.backend.BlobStore().FirstCluster()
 	if err != nil {
+		return nil, false, err
+	}
+	// a copy is raw for as long as it is one, and until the devices brought what it lacks once it took the holder's place
+	if err := self.backend.MarkRaw(ctx, true); err != nil {
 		return nil, false, err
 	}
 	journal := &storageCopyJournal{copy: self, ctx: ctx, hash: sha256.New()}
