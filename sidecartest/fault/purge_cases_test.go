@@ -37,7 +37,7 @@ func TestFs65KilledAfterHalfItsDeletes(t *testing.T) {
 	RunRegisteredClause(t, "FS-65", "killed after half its deletes", nil)
 }
 
-func TestFs65ADeletesAnswerLost(t *testing.T) {
+func TestFs65ADeleteSAnswerLost(t *testing.T) {
 	RunRegisteredClause(t, "FS-65", "a delete's answer lost", nil)
 }
 
