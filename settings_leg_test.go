@@ -33,6 +33,8 @@ func testLegProtocolSettings(settings SidecarProtocolSettings) SidecarProtocolSe
 	if sidecarSettingsLeg == sidecarLegWorker {
 		// a browser alone asks again where its socket is refused (§6.8)
 		settings.UnhintedRefetchInterval = 15 * time.Second
+		// and a page's Worker has no peer connections (§6.6)
+		settings.EnablePeerP2p = false
 	}
 	return settings
 }

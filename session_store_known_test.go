@@ -31,9 +31,9 @@ type testStoreKnownClock struct {
 }
 
 func (self *testStoreKnownClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
-	stop = self.storageLimitsHostTestClock.AfterFunc(timeout, function)
+	stopTimer := self.storageLimitsHostTestClock.AfterFunc(timeout, function)
 	if timeout != self.soon {
-		return stop
+		return stopTimer
 	}
 	self.countLock.Lock()
 	defer self.countLock.Unlock()
@@ -45,7 +45,7 @@ func (self *testStoreKnownClock) AfterFunc(timeout time.Duration, function func(
 		self.countLock.Lock()
 		defer self.countLock.Unlock()
 		delete(self.standing, check)
-		return stop()
+		return stopTimer()
 	}
 }
 

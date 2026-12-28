@@ -131,7 +131,6 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 		t.Fatalf("the push: %s", out)
 	}
 	repository, _, worktree, _ := gitWorldClone(t, world, bundled, "main", "docs")
-	_, _, whole, _ := gitWorldClone(t, world, bundled, "main", "")
 	network := &gitDaemonNetwork{device: bundled, store: newGitMemoryStore()}
 	method := sidecar.DaemonRgSparseMethod(&sidecar.DaemonGitBackends{
 		Network: func(call *sidecar.DaemonCall, name string) (sidecar.DaemonGitNetwork, error) { return network, nil },
@@ -154,7 +153,6 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 		"neither question nor work": {Dir: worktree, Paths: []string{"src/b.go"}},
 		"both at once":              {Dir: worktree, Paths: []string{"src/b.go"}, Groups: groups, Fetch: true},
 		"sizes beside work":         {Dir: worktree, Paths: []string{"src/b.go"}, Sizes: true, Fetch: true},
-		"a full clone":              {Dir: whole, Paths: []string{"src/b.go"}, Fetch: true},
 		"a directory of no clone":   {Dir: t.TempDir(), Paths: []string{"src/b.go"}, Groups: groups},
 	} {
 		if err := ask(params); err == nil {
@@ -174,5 +172,10 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 	}
 	if oid := gitWorldBlobOid(t, writer, dir, "b\n"); gitWorldHolds(repository.Objects(), oid) {
 		t.Fatal("a file nobody asked for was fetched")
+	}
+	// only now, since a full clone brings every file into the store that both worktrees borrow
+	_, _, whole, _ := gitWorldClone(t, world, bundled, "main", "")
+	if err := ask(&sidecar.DaemonRgSparseParams{Dir: whole, Paths: []string{"src/b.go"}, Fetch: true}); err == nil {
+		t.Error("a full clone was taken")
 	}
 }
