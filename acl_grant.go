@@ -15,7 +15,8 @@
 // autogroup:public or accounts or with open routes (the owner's answer to tls-signin-plan-open-publish-approval,
 // QD-1506; invited stays as members), needs an admin's approval
 // whatever the rule says, except that a touched member who approves as autogroup:dst-owner meets it for reach to a
-// device it owns or sponsors (owner decision 180). An Owner's or Admin's approval meets the clause wherever it
+// device it owns or sponsors (owner decision 180) and for one agent on a device of theirs (§7.9's agent_requests, which
+// that person alone answers). An Owner's or Admin's approval meets the clause wherever it
 // applies, but counts toward k only as any approver's does, where the rule's approvers name it (the owner's answer to
 // acl-m6-05-admin-alone-reach, QD-863): autogroup:admin, a user or group listing the member, another role autogroup
 // it holds, or an owner slot that resolves to autogroup:admin because no one owner or sponsor stands, as
@@ -567,12 +568,14 @@ func (self *AclState) grantQuorum(statement *AclStatement, rule *protocol.AclReq
 		if owner == (Id{}) || !slices.Contains(counted, owner) {
 			return fmt.Errorf("%w: a Harness grant needs the destination owner's decision", ErrConfigAuthority)
 		}
-		// SSH also retains the independent admin clause below (§8.6).
+		// a grant of every agent there also retains the independent admin clause below (§8.6), one of a single agent not
+		// (dstOwnerApproved)
 	}
 	if !adminNeeded || adminApproved {
 		return nil
 	}
-	// a touched member approving as autogroup:dst-owner meets the clause for reach to its own devices
+	// a touched member approving as autogroup:dst-owner meets the clause for reach to its own devices, and for one agent
+	// on one of them
 	if !adminOnly && self.dstOwnerApproved(rule, ask, touchedMemberIds, counted, now) {
 		return nil
 	}
@@ -580,10 +583,11 @@ func (self *AclState) grantQuorum(statement *AclStatement, rule *protocol.AclReq
 }
 
 // Owner decision 180's exception: a reach grant (dial or route only) whose one touched member is the destinations'
-// one owner, autogroup:dst-owner in the rule's approvers, and that member among those who approved.
+// one owner, autogroup:dst-owner in the rule's approvers, and that member among those who approved. So it is for a
+// request for one agent (acl_agent_request.go), which its person alone answers (§7.9's agent_requests).
 func (self *AclState) dstOwnerApproved(rule *protocol.AclRequestRule, ask *AclGrantAsk, touchedMemberIds []Id, counted []Id, now time.Time) bool {
 	for _, action := range ask.Allow {
-		if action != protocol.AclAction_ACL_ACTION_DIAL && action != protocol.AclAction_ACL_ACTION_ROUTE {
+		if action != protocol.AclAction_ACL_ACTION_DIAL && action != protocol.AclAction_ACL_ACTION_ROUTE && ask.agent == nil {
 			return false
 		}
 	}
