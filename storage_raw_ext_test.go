@@ -273,6 +273,54 @@ func TestNightsAfterACopyTookOverKeepWhatItBrought(t *testing.T) {
 	}
 }
 
+// A try of a device to bring its part landed a segment and went no further. The store is raw with no end while the devices bring
+// theirs, so each of five nights leaves it. On the fifth day the device sends it again: the store has it, dated the first day,
+// and the version that names it goes in. Then every device is done and the mark has its end, past that segment: five more nights
+// leave it, and one that landed since and that nothing names goes.
+func TestASegmentSentAgainOnTheFifthDayStands(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	backend := newStorageExportTestBackend(t, clock, nil)
+	repos := newStorageRawTestRepos(t, sidecar.NewId())
+	if err := backend.MarkRaw(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	// the later repo's pack and what names it there come with the fifth day's push
+	for _, key := range slices.Sorted(maps.Keys(repos.contents)) {
+		if key != repos.packKey && key != repos.entryKey {
+			storageExportTestPut(t, backend, key, []byte(repos.contents[key]))
+		}
+	}
+	nights := func(when string) (deleted int) {
+		t.Helper()
+		for night := range 5 {
+			clock.Advance(25 * time.Hour)
+			result := storageRawTestNight(t, t.Context(), clock, backend.BlobStore())
+			if result.UnnamedDeletedCount != 0 {
+				t.Fatalf("%s, night %d: %+v", when, night, result)
+			}
+			deleted += result.Orphans.DeletedCount
+		}
+		return deleted
+	}
+	if deleted := nights("while the devices bring their part"); deleted != 0 {
+		t.Fatalf("%d segments of a try that broke were deleted", deleted)
+	}
+	storageExportTestPut(t, backend, repos.packKey, []byte(repos.contents[repos.packKey]))
+	storageExportTestPut(t, backend, repos.entryKey, []byte(repos.contents[repos.entryKey]))
+	if err := backend.MarkRaw(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Minute)
+	body := []byte("uploaded since, and never pushed")
+	storageExportTestPut(t, backend, evsservice.SegmentKey(repos.repoIds[1], sha256.Sum256(body)), body)
+	if deleted := nights("once every device is done"); deleted != 1 {
+		t.Fatalf("%d segments were deleted of the one that nothing names", deleted)
+	}
+	if got := storageExportTestLive(t, backend); !mapsEqual(got, repos.contents) {
+		t.Fatalf("%d objects of %d stand", len(got), len(repos.contents))
+	}
+}
+
 // The mark's end is no earlier than what stands, though the clock was put back since, and an object whose header doesn't read
 // doesn't keep it from its end.
 func TestTheRawMarkEndsPastWhatStands(t *testing.T) {

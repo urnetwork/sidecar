@@ -315,6 +315,9 @@ func TestTheGateIsOnAcrossAKillBetweenTwoFolders(t *testing.T) {
 	if !take.service.gates.Reseed() || !slices.Equal(take.service.gates.InboundMigrations(), []Id{ask.TakeOverId}) {
 		t.Fatalf("the store opened with its gate on for %v", take.service.gates.InboundMigrations())
 	}
+	if until, err := take.service.Backend().RawUntil(t.Context()); err != nil || until.UnixMilli() != storageRawGoing {
+		t.Fatalf("what the devices bring would be judged by its date: raw until %s, %v", until, err)
+	}
 
 	if err := take.cluster().Delete(t.Context(), EvsRepoObjectKey(last)); err != nil {
 		t.Fatal(err)

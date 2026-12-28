@@ -39,7 +39,7 @@ func (self *Sidecar) isStorageCopyOwner() bool {
 // Whether there is a copy of thisId's own that nothing is about to use.
 func (self *storageCopiesRecord) deletesOwn(thisId Id) bool {
 	return self.Own != nil && (self.Take == nil || self.Take.Stage == storageTakeRefused) &&
-		(self.Drive == nil || self.Drive.Stage == storageDriveDone || self.Drive.CopyId != thisId)
+		(self.Drive == nil || self.Drive.through() || self.Drive.CopyId != thisId)
 }
 
 // StorageCopiesActDelete.

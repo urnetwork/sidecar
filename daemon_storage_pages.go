@@ -189,5 +189,5 @@ func (self *Sidecar) storagePagesOpen() bool {
 		return true
 	}
 	record, err := self.storageCopiesRecord()
-	return err == nil && record.Drive != nil && record.Drive.Stage != storageDriveDone && record.Drive.Stage != storageDriveWaits
+	return err == nil && record.Drive != nil && !record.Drive.through() && record.Drive.Stage != storageDriveWaits
 }

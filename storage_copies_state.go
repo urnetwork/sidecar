@@ -160,6 +160,10 @@ type storageCopies struct {
 	// the storage goes on at a device whose log ends before what this one read of it, as the last look at it found, so that this
 	// one doesn't go over (storage_take_part.go)
 	further bool
+	// how far this device's tries to bring its part of the taking over sentFor got, by repo and ref: not saved, since a store
+	// that is asked again takes all of it again (storage_take_part.go)
+	sentFor Id
+	sent    map[Id]map[Id]uint64
 	// when the next pass is due, and the wait after one that failed
 	dueAt time.Time
 	retry time.Duration
@@ -896,7 +900,7 @@ func (self *Sidecar) removeStorageCopiesLeft(ctx context.Context) error {
 	return self.removeStorageCopyDirectories(ctx, func(record *storageCopiesRecord) *[][]byte { return &record.Left })
 }
 
-// The status's two fields for the storage page's row.
+// The status's fields for the storage page's row, and what this device couldn't bring there.
 func (self *Sidecar) fillStorageCopiesStatus(status *SidecarStorageState) {
 	if _, network := self.storageCopiesOf(); !network {
 		if self.movedStorageCopy() != nil {
@@ -905,6 +909,10 @@ func (self *Sidecar) fillStorageCopiesStatus(status *SidecarStorageState) {
 		return
 	}
 	status.CopiesOffered, status.CopyStays = true, self.keepsStorageCopyAhead()
+	if record, err := self.storageCopiesRecord(); err == nil && record.Part != nil && len(record.Part.Left) != 0 {
+		status.BringLeft = record.Part.leftOut()
+		self.nameStorageLeftOut(status.BringLeft)
+	}
 	if state, err := self.verifiedConfigState(); err == nil {
 		designated, _ := self.storageCopyDevices(state)
 		status.Copies = len(designated)
@@ -1194,7 +1202,7 @@ func (self *Sidecar) retireStorageCopy(ctx context.Context, state *ConfigState, 
 	if err != nil {
 		return err
 	}
-	if record.Drive != nil && record.Drive.CopyId == sidecarId || record.Take != nil {
+	if record.Drive != nil && record.Drive.NextMs == 0 && record.Drive.CopyId == sidecarId || record.Take != nil {
 		return errStorageTakeOverRuns
 	}
 	left := slices.DeleteFunc(slices.Clone(services), func(service protocol.IndexerService) bool {

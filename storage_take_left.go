@@ -435,7 +435,9 @@ func (self *Sidecar) placeStorageLeft(ctx context.Context, take *storageTake) er
 	}
 	// before the first of them opens, in the store that is open and for one that opens after a kill (storageTakeOverAt): a job
 	// would delete what a drop here lists, whose cancel is still to come
-	service.setTakeOver(take.Ask.TakeOverId)
+	if err := service.setTakeOver(ctx, take.Ask.TakeOverId); err != nil {
+		return err
+	}
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
 		// an app's own store stays one by the person's yes alone
 		record.StoreTakenAgain, record.StoreHere = true, record.StoreHere || self.storageComponent().appHost

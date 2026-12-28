@@ -18,6 +18,7 @@
 package sidecar
 
 import (
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -170,6 +171,10 @@ type SidecarStorageState struct {
 	// Why this device goes on with a storage of its own beside its network's, or apart from where that goes on, one of
 	// StorageApart's, "" where it doesn't.
 	Apart string
+	// What this device holds of the network's files and couldn't bring to the full copy that took the lost holder's place, by
+	// repository, empty for nothing. It is on this device alone, and tried again until the storage has it
+	// (storage_take_part.go).
+	BringLeft []*StorageLeftOut
 	// The store an export brought back beside the one in use, one of the StorageRestored values below, and when its
 	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
 	Restored       string
@@ -196,6 +201,17 @@ type SidecarStorageState struct {
 	// this device has a full copy with something that the storage doesn't have. Its page is then this person's too, though they
 	// are no Owner any more: only they can delete it
 	CopyStays bool
+}
+
+// How many objects of one kind and one repository didn't read and were left out, or are still on one device alone
+// (SidecarStorageState.BringLeft).
+type StorageLeftOut struct {
+	Kind string `json:"kind"`
+	// nil where the object belongs to none, or to several
+	RepoId *Id `json:"repo_id,omitempty"`
+	// the repository's name, as far as this device knows it
+	Name  string `json:"name,omitempty"`
+	Count int64  `json:"count"`
 }
 
 // The values of SidecarStorageState.Apart, on every leg. The person is told each, for the network's files aren't here and
@@ -275,6 +291,8 @@ func (self *SidecarStorageState) clone() *SidecarStorageState {
 		holderId := *self.HolderId
 		state.HolderId = &holderId
 	}
+	// an entry never changes
+	state.BringLeft = slices.Clone(self.BringLeft)
 	return &state
 }
 
@@ -291,7 +309,8 @@ func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState)
 		return false
 	}
 	left.HolderId, right.HolderId = nil, nil
-	return left == right
+	// not ==, for BringLeft
+	return reflect.DeepEqual(left, right)
 }
 
 // The mode as a page or a command shows it: "" while the plan isn't known, or a free network would read that it has a hosted

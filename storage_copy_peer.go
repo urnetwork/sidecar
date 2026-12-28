@@ -11,7 +11,8 @@
 //	part       whether the asked device's storage took a lost holder's place, and the id under which the others bring what the
 //	           copy lacks; where the asked device has the network's storage, and whether its holder answers it
 //	           (storage_take_where.go). To every standing device of the network's members
-//	brought    the asking device brought its part
+//	brought    the asking device brought its part, or what of it it couldn't bring yet
+//	signed     an Owner's consented device signed what came short as all there is (signStorageLoss)
 //
 // Each side reads who the other is from its own verified state. A body carries ids and digests, never a name or a path.
 
@@ -35,6 +36,7 @@ const (
 	storageCopyAskTakeOver = "take_over"
 	storageCopyAskPart     = "part"
 	storageCopyAskBrought  = "brought"
+	storageCopyAskSigned   = "signed"
 )
 
 // How many devices an open page asks at a time.
@@ -46,10 +48,12 @@ type storageCopyAsk struct {
 	TakeOver *storageTakeAsk `json:"take_over,omitempty"`
 	// part: ask the holder too, whether it answers you
 	Holder bool `json:"holder,omitempty"`
-	// brought: which taking over it was, and the repos, 16 bytes each, whose history there ends before what the asking device
-	// has read of it
+	// brought and signed: which taking over it was. brought: the repos, 16 bytes each, whose history there ends before what the
+	// asking device has read of it, and those of which it holds more than it could bring yet: with any of these it hasn't
+	// brought its part. signed: the repos whose shorter history is signed as all there is, or is another member's to sign
 	TakeOverId   *Id    `json:"take_over_id,omitempty"`
 	LowerRepoIds []byte `json:"lower_repo_ids,omitempty"`
+	HeldRepoIds  []byte `json:"held_repo_ids,omitempty"`
 }
 
 // What a device says of its copy, or to a question about a taking over.
@@ -89,6 +93,8 @@ type storageCopyAnswer struct {
 	TakeOverOpen     bool   `json:"take_over_open,omitempty"`
 	AllBrought       bool   `json:"all_brought,omitempty"`
 	LowerRepoIds     []byte `json:"lower_repo_ids,omitempty"`
+	// the repos of which some device holds more than it could bring yet
+	HeldRepoIds []byte `json:"held_repo_ids,omitempty"`
 	// part: which device has the network's storage as the asked one uses it, the one that it goes over to, and whether the first
 	// of them answered it just now
 	StoreHolderId *Id  `json:"store_holder_id,omitempty"`
@@ -155,7 +161,7 @@ func (self *Sidecar) answerStorageCopy(ctx context.Context, peerId Id, ask *stor
 		answer := self.takePartAnswer()
 		if !owner {
 			// which repos came short is for the one who signs it: another member may not know that they are there
-			answer.LowerRepoIds = nil
+			answer.LowerRepoIds, answer.HeldRepoIds = nil, nil
 		}
 		return answer
 	}
@@ -190,11 +196,20 @@ func (self *Sidecar) answerStorageCopy(ctx context.Context, peerId Id, ask *stor
 		answer := part()
 		answer.HolderAnswers = ask.Holder && self.storageHolderAnswers(ctx, self.storageCopies().settings.HolderAskTime/2)
 		return answer, nil
-	case storageCopyAskBrought:
-		if ask.TakeOverId == nil || len(ask.LowerRepoIds)%len(Id{}) != 0 || storageCopyNamedRepoMaxCount*len(Id{}) < len(ask.LowerRepoIds) {
-			return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT}
+	case storageCopyAskBrought, storageCopyAskSigned:
+		for _, repoIds := range [][]byte{ask.LowerRepoIds, ask.HeldRepoIds} {
+			if ask.TakeOverId == nil || len(repoIds)%len(Id{}) != 0 || storageCopyNamedRepoMaxCount*len(Id{}) < len(repoIds) {
+				return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT}
+			}
 		}
-		if err := self.noteStorageBrought(peerId, *ask.TakeOverId, ask.LowerRepoIds); err != nil {
+		note := self.noteStorageBrought
+		if ask.Ask == storageCopyAskSigned {
+			if !owner {
+				return nil, denied
+			}
+			note = self.noteStorageSigned
+		}
+		if err := note(peerId, ask); err != nil {
 			return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}
 		}
 		return part(), nil

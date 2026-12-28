@@ -8,8 +8,11 @@
 //	       all of pidx/ lands before the first of seg/. What names it may also have been left out, since the other store's
 //	       disk didn't give it (storage_unreadable.go)
 //	rule   so no job that deletes judges such an object by its date, nor by what nothing here says of it (BlobsRawUntil)
-//	when   MarkRaw stands before the first of them lands, with no end while they come in, and has its end as the store is the
-//	       one in use. What a kill leaves in the middle has no end, and nothing is judged there
+//	when   MarkRaw stands before the first of them lands, with no end while they come in, and while the network's devices bring
+//	       what the copy or the export lacked: a segment that one of them sends again may have landed at a first try days ago.
+//	       Its end is written just before the store's re-seed gate goes off (StorageService.setTakeOver, StorageRecovery), or
+//	       with the last object of an export that no device adds to. What a kill leaves in the middle has no end, and nothing
+//	       is judged there
 //	moves  a move between two stores goes push by push, and each lands as a push does: it needs no mark, and takes none along
 //
 // The mark is a control file (migrate/raw-until), which no export lists. Every store that is copied raw gets its own.
