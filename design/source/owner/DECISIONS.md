@@ -9389,6 +9389,10 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: The device that takes the storage gets no new right. The person reads before the yes whose folders stay, and each person's own device moves them.
     - Taken by the lead, 2026-12-27.
 
+1620. **May an enclave that holds the network's storage be restarted, stopped and updated?**
+    - Answer: Yes. After a restart or an update an Owner's device opens its disk again with its person's yes. A stop ends nothing in the network, and the storage is closed until the next start. The storage comes into an enclave in the person's own cloud account, and out of it, only as a move that a person agreed to. A delete still wants the storage moved away first, or the person's word to delete it too.
+    - Written down from the code and the commits of 2026-12-27 that name this decision (a7d6bacaff, 08301b97ad, 9b9318ac5f). The question and the answer in their own words aren't on file, nor whose they were.
+
 1621. **Where stands the rule that a key which lets devices in asks for an unlock?**
     - Answer: In the core's own rule (completes owner decision 1611), so that the server and every device judge alike, not the apps alone. A device without an approval key is treated as for every other act of that rule.
     - Taken by the lead, 2026-12-27.
@@ -9400,3 +9404,11 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1625. **How many of the network's other devices may an iPhone's or iPad's VPN reach at the same moment?**
     - Answer: “Yes, four at once (Recommended)”: at most four, since iOS ends its process past about 50 MB. A fifth takes the place of the one that has been quiet longest. No other platform has the limit.
     - Statement: the owner's own answer, 2026-12-27.
+
+1632. **What does a person read before their storage moves into their own enclave?**
+    - Answer: That after a restart only one of their own devices can unlock it, that a recovery code doesn't help then, and to sign in on a second device or write an export first.
+    - Written down from commit d386e7f112 of 2026-12-27, which names this decision. The question and the answer in their own words aren't on file, nor whose they were.
+
+1633. **What becomes of the storage in an enclave that nothing brings to a newer image?**
+    - Answer: It has to be moved out by a last day, or it is lost for good. The person is asked about that day by itself before the storage moves in, and each of their devices says it from 30 days ahead. On Google Cloud a running enclave goes over to a newer image with the person's yes, so it has no such day.
+    - Written down from commits d386e7f112, 93a00bee02 and 5ac0714683 of 2026-12-27, which name this decision. The question and the answer in their own words aren't on file, nor whose they were.

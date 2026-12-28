@@ -3741,6 +3741,22 @@ enclave   the indexer enclave (DESIGN-COMPUTE.md §11.10) may hold the store onl
           after the countdown's final warnings the adapter deletes the volume (DESIGN-COMPUTE.md §11.10), a cloud
           enclave's disk staying until the person deletes it; the host sees what hosted evs's servers would (11.5),
           never plaintext (I-2), and the storage screen names the provider
+reopened  an enclave in the person's own cloud (owner decision 1620). The cloud may restart it at any time, and each
+          start is another incarnation, which nothing has admitted, since the log that would admit it lies on the
+          closed disk. So an Owner's device opens the disk again with its person's yes, by `ur storage unlock` or in
+          the app (DESIGN-COMPUTE.md §11.7). Until then the storage is locked, as it is while the VM is stopped and
+          after an image update. The yes opens no other machine or image and no older disk
+into one  only as a move that a person agreed to (`ur storage move`), made by the Owner's device that has the storage,
+          never out of another enclave and never a Team's. The log is held there while the enclave restarts once, which
+          a person confirms, to show that its disk opens again. Then the folders go one after another, and every copy
+          stays until all of them are open and proven there. A restart that nobody confirms within 30 minutes ends the
+          hold, with everything where it was. Before the yes `ur` says that after a restart only one of the person's
+          own devices can unlock the storage, that a recovery code doesn't help then, and to sign in on a second device
+          or write an export first (owner decision 1632). Where nothing brings the enclave to a newer image, as on AWS,
+          the storage has to be moved out by a last day or is lost for good: `ur` asks about that day by itself, and each
+          of the person's devices says it from 30 days ahead (owner decision 1633)
+out of it to a device of the person's, which fetches it as from any holder, and from there on to our servers by the same
+          yes (owner decision 1620)
 cloud     the apps' cloud setup wizard may create the store indexer in the person's own GCP or AWS account, billed by
           that cloud and never through URnetwork (owner decision 817): a cloud indexer, a VM running `ur daemon` with
           the store on its persistent disk, a VPS the person runs, or a cloud enclave, a confidential VM admitted
@@ -4510,8 +4526,9 @@ asked     on the device that will keep the store, by an Owner's confirmed act: `
           consented daemon: never a phone, an app's host, a paired device or an enclave
 refused   while a tagged server or agent stands in the store, for an island admits its person's devices alone; under a
           compute plan; and where the store's log asks for more than this one signature
-terminal  `ur storage home` (from our servers to this computer), `ur storage move [<device>]` (to another device; an
-          enclave is never offered) and `ur storage cancel` (while nothing has changed for anybody);
+terminal  `ur storage home` (from our servers to this computer), `ur storage move [<device>]` (to another device, or into
+          an enclave in the person's own cloud account by 11.13.1's into one row; owner decision 1620) and
+          `ur storage cancel` (while nothing has changed for anybody);
           `ur storage status` and `ur storage migrate` show such a move too (owner decision 1593)
 review    `ur storage migrate` and the wizard say it in the same words (StoreRemovalNotice, the migration's notice):
           what moves and from where, that the old store stays until the keeper has checked every object, what each
