@@ -158,6 +158,8 @@ func TestAclGrantRefileReapplicationRetiresThePredecessor(t *testing.T) {
 func TestAclGrantRefileCountsAPersonsSuspendFromTeamRolesOn(t *testing.T) {
 	world := newAclGrantFileWorld(t)
 	cast, fixture := world.cast, world.cast.fixture
+	// a device's row names its member, as every admission writes it: a person's Suspend stops their devices by it
+	fixture.admission(cast.laptop).Row.MemberId, fixture.admission(cast.stranger).Row.MemberId = cast.member.Bytes(), cast.strangerUser.Bytes()
 	predecessorId := world.publishActivate.GetGrantId()
 	statement, _ := world.refileStatement(t, predecessorId, fixture.state(t).grantRule(predecessorId).expiresMs)
 
