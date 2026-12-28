@@ -49,6 +49,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
@@ -502,7 +503,15 @@ func (self *mailRemoteBurnerEffect) Run(ctx context.Context, effectKey []byte) (
 	return wire.EffectRef, nil
 }
 
-var _ SidecarEffectStanding = (*mailRemoteBurnerEffect)(nil)
+var (
+	_ SidecarEffectStanding = (*mailRemoteBurnerEffect)(nil)
+	_ SidecarEndedEffect    = (*mailRemoteBurnerEffect)(nil)
+)
+
+// See mailConfigCreateBurnerEffect.Ended.
+func (self *mailRemoteBurnerEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	return self.spare
+}
 
 // See SidecarEffectStanding: the receiver still lists the burner the use made, not burned.
 func (self *mailRemoteBurnerEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
