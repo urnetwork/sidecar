@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !ios_extension
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension
 
 // The daemon's IMAP server (R-MAIL-1, D-MAIL-11, I-7, I-17, owner decisions 47, 84, 130; MAIL-M8-07): emersion/go-imap
 // v2's imapserver, a pre-release (QD-470), behind a thin seam, each session on one network's MailImapStore

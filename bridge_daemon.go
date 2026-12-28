@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The daemon's bridge methods (§17.11; BRIDGE-M4-20; R-BRIDGE-6, R-BRIDGE-8, D-BRIDGE-10, D-BRIDGE-13, D-BRIDGE-16,
 // I-8, I-13): what `ur bridge` calls, each over one network's DaemonBridgeBackend, whose filings are BridgeFiler's, so

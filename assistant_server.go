@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // A person's own computer as the server of their private tools for assistants outside URnetwork (DESIGN-MCP.md §51.9; owner
 // decisions 1593, 1596 and 1597):

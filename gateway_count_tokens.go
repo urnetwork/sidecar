@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // POST /v1/messages/count_tokens (DESIGN-COMPUTE §8.4; GW-M13-01), and the count the Messages front's window check
 // takes (gateway_messages.go):
@@ -33,6 +33,9 @@ const GatewayRouteCountTokens = "POST /v1/messages/count_tokens"
 
 // Registers the route.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	gatewayFrontRoutes = append(gatewayFrontRoutes, &gatewayFrontRoute{
 		pattern: GatewayRouteCountTokens,
 		serve:   (*GatewayFronts).serveCountTokens,

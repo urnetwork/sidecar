@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Where a session's text had already gone when the capture saw it (DESIGN-COMPUTE §37.10, §37.13; D-SCRUB-7), noted on
 // the person's redaction list, whose question and caveats name it:

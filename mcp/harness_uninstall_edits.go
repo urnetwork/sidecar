@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Keep the exact insertions in shared configuration files separately from the daemon's seal.
 // Only paths derived from the adapter can be written. No old user values or telemetry tokens are saved.

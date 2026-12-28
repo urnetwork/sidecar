@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // A run in a session of its own, beside a busy one of the same harness
 // (§34.11's new; CO-68, Q-PAR-1). The harness's verified process owner starts

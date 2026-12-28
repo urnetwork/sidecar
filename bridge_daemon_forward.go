@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The daemon's port forwards (§17.11's `ur bridge forward client:port[:local ip]:local port`; BRIDGE-M4-20;
 // R-BRIDGE-6, D-BRIDGE-10, D-TRUST-8, owner decisions 74, 84): a local listener whose connections dial a target's

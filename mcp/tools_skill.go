@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // skill_read over MCP (DESIGN-COMPUTE §20.9, §20.10; second-pass entry 29 item 2; HARNESS-818 T24; QD-1869): the body of
 // one skill of the release's set, which an installed harness's agent reads when its task reaches an area the core skill

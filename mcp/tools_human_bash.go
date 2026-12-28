@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // enclave_exec (§37.16). The network's verified enclave runner owns the
 // policy and approval for the command. MCP can neither draw a dialog nor

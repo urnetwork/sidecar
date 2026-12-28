@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's Coverage (§16.8; RECORD.md sections 4.3 and 6.4; MCP.md's reading 8): at SessionEnd, or after
 // Record.CoverageIdleTimeout with no event, the run's coverage entry names its harness, ur's version, the sources

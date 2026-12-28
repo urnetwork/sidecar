@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // What every tool result carries (D-MCP-13, §16.6's prompt injection, I-9): its data inside one envelope whose
 // fields tag it,

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The daemon's Harness methods (DESIGN-COMPUTE §7.11, DESIGN §5.8's remote mode, R-HARN-1, R-HARN-2): `ur harness` is a
 // view of the daemon's Harness, so a run it starts stays open after its terminal closes and `/close` closes it, and a

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && unix
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension)) && unix
 
 // An inherited blocking pipe cannot be interrupted by os.File.Close on Unix. Give the Git helper its own
 // pollable descriptors so a pending read or write can end before the helper process exits.

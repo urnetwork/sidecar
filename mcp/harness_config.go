@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The harness config files `ur install` edits and the config check reads (§16.7; MCP-M3-16), read for exact
 // edits: a person's other settings stay byte for byte, so no file is ever parsed and written back. Each value's byte

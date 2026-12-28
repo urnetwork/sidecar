@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Whether a control-mode caller runs under a harness, for the acts RECORD.md gives to a person alone: a disclosure,
 // an opening and an export that needs a confirmation (sections 9 and 11's who rows). A caller is under a harness

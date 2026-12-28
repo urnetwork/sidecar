@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Antigravity's hook payloads, version 1, written from the design alone (§16.7's table, DESIGN-COMPUTE §7.12, QD-1592,
 // and the lane's reading of their names, QD-1789): ~/.gemini/config/hooks.json, which Antigravity's CLI, App and IDE

@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !ios_extension && !sidecar_http
+//go:build darwin && (!ios || macos) && !ios_extension && !sidecar_http
 
 // macOS's discoverer (DESIGN-COMPUTE §26.5's macOS row; LSTN-M13-03): `ur daemon`, and a desktop app where its sandbox
 // lets it read the tables, read their sockets from net.inet.tcp.pcblist_n and net.inet.udp.pcblist_n

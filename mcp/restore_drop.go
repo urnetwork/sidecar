@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // An executed drop on this device's restore points (§16.7, §5.9's dropped row; D-CORE-19, D-MCP-8, FI-8;
 // MCP-M10-01). The root cannot import mcp/, so RestorePoints hands each network's Sidecar a holder

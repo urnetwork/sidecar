@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Stock jj on an evs repo (DESIGN-THIRD-PASS.md 52.3; R-JJ-2, D-JJ-3). jj runs git for its transfers, so ur:// works
 // through git-remote-ur as it does for git. What jj lacks there is what git takes from the clone's git config, which
@@ -64,6 +64,9 @@ var (
 
 // Lets ur jj setup ask from an agents' container too, where the skill sends an agent.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	registerEnclaveContainerSocketMethod(DaemonModeControl, DaemonMethodJjIdentity)
 }
 

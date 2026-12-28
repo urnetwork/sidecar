@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Mounts (§11.11, owner decision 24): `ur mount add <dir>` serves a repo to stock git from a plain bare repository the
 // daemon owns, plaintext like the working tree (owner decision 47), while evs mirrors stay sealed. The registry keeps

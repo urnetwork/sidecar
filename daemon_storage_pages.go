@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's handlers of daemon_storage_pages_wire.go's methods. What a page says is read, and what a person does on one is a
 // Confirm method's: Confirm lets only a confirmed control call here, and the act checks it again (D-CORE-13). An agent's shell

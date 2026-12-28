@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // What the local tier keeps of each git-mode ref it replays, and settle, the one rule that moves a local ref
 // (DESIGN-DETAILS 8.2.2's local state, 8.2.7). Everything is in the evs component's sealed directory under

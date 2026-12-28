@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Hook coverage (§16.6's taint row, D-MCP-5): a run whose hooks lapse is tainted and its coverage names the gap, so a
 // removed or broken hook takes outward actions away rather than reopening them:

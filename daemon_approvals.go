@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §5.8's two calls (CORE-M8-03; D-CORE-20, D-CORE-13, D-SDK-30, I-4, I-7, FS-98, FS-124): where an act a remote-mode
 // app asks for signs a statement §7.9's presence row covers, the check runs where the key is, the app's

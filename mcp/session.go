@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // One relay connection's session (§16.4, D-MCP-2): its hello, its agent and the instructions text picked at its start,
 // its claims values (§16.11), its limits (limits.go), its run bindings, one per network (hook_bind.go), and its agent's

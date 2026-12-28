@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The binder and the runs that the daemon's other networks hold (record_run_beside.go). Hooks open a run in the network
 // of the folder's `.ur` alone, and every tool takes a network argument, so an agent whose run is in one network can read

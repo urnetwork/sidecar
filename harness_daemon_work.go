@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The daemon's methods for the bot tab's list of agents, a run's work and a compaction (DESIGN-UI.md's T5, T8, T11
 // and T25 to T27), so a desktop app shows what a phone's own Harness shows.

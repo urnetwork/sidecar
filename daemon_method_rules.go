@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // What each daemon method gives, and what stands between it and an agent's shell (§5.8, §16.6; I-7, I-9; owner decision
 // 47): one row a method, which the dispatch reads before the handler runs and TestDaemonMethodsHaveTheirRules (cli)

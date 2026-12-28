@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The git-lfs store's settings file (§11.11's prune row; plan-EVS2-lfs-settings, QD-258; EVS2-M10-28): a versioned file
 // `settings` at ur/lfs's root, one path component of those 8 bytes, which no object's 2-character first directory can

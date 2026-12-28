@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The host daemon binds its one attach endpoint to the bridge's verified
 // TCP flow (QD-2018). The two ends of a pipe are local to one accepted

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's pid ancestry (plan-MCP-taint-new-session, I-9): a process is its pid and its start time, so a pid the
 // system hands out again is another process, and a pid's ancestry is its own entry, then its parent's, and so on up

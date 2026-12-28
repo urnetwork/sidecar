@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's tls tools (TLS-M5-23; §13.10, D-TLS-5, D-TLS-13, D-MCP-17, I-7, I-8): tls_publish at O and tls_unpublish at
 // W, each acting through the call's network as `ur bridge public-tls` does (sidecar.Sidecar's PublishTls and

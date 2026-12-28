@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // A mount of a repo that an import of an older export brought back (§11.13.1's older row; evs_imported.go). The mount
 // applied versions of the old store that the store in use does not have, so its records of the ref start again:
@@ -28,6 +28,9 @@ import (
 
 // Has an import ask what this build's mounts applied (evs_imported.go).
 func init() {
+	if !daemonBuild {
+		return
+	}
 	evsImportedApplied = evsLocalApplied
 }
 

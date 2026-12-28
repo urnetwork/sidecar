@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The browser pages on which a person connects an assistant to their own computer (assistant_oauth.go). They are this
 // computer's: no script, no font and no picture from anywhere, and nothing in them that could say yes for the person.

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // What of a hook event waits for its answer (DESIGN-COMPUTE §53.2; §53.10's Q-MANY-5, decided (b)). The
 // answer always waits for the event's taint and for the holds of the paths it names, both durable. Its entry in the

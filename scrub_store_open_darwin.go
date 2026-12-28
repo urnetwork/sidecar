@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !ios_extension && !sidecar_http && !sdk_mobile_bind
+//go:build darwin && (!ios || macos) && !ios_extension && !sidecar_http && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // Whether another program has a harness's file open, on macOS (DESIGN-COMPUTE §37.13's there row): libproc's
 // proc_listpidspath, which lsof's answer comes from too, by purego with no cgo as listeners_discover_darwin.go does.

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's run_restore (MCP-M3-22; R-MCP-4, D-MCP-8, D-MCP-11, I-9, FI-8) and §16.6's restore effect component:
 //

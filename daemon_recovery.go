@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
 // A member's recovery code over ur daemon (§5.9's Recovery code, §7.9's Recovery; daemon_recovery_wire.go), for ur's own
 // commands and for a desktop app. What each call asks for before it does anything:

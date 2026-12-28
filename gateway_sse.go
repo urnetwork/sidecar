@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // A call's answer as its callers receive it (DESIGN-COMPUTE §8.5's keepalive and retries rows; D-GW-5; GW-M12-03): the
 // front's producer writes it from the router's events, and each caller follows it onto its own connection, the first

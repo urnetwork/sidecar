@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // A member desktop's inventory publisher (DESIGN-COMPUTE §26.6). Discovery and user/settings events wake it. Only the
 // native dedicated EVS repository writes the versionless inventory. This component registers no public entry point.

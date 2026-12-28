@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // git-remote-ur and the daemon's git service (§11.11's helper and names rows, §4.10; EVS1-M2-38): git runs
 // `git-remote-ur <remote> ur://<net>/<repo>`, which answers capabilities with connect (gitremote-helpers(7)) and, for

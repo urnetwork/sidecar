@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // What an attached session starts with (DESIGN-COMPUTE §36.14's attached): the open threads of the folder its
 // SessionStart reports, those dropped lately and the repository's open pull requests, as context its harness adds to

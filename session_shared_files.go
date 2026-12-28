@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The files of another harness's session, for the copy that goes on with it (session_shared.go): those that git tracks in
 // the session's folder, as they are there now. git isn't run and its folder isn't written to: the names come from its

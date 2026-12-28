@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !sidecar_page
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http && !sidecar_page
 
 // The daemon alone owns the unattended passes (QD-2135). Attach at
 // enrollment, never from a read-only screen. The network registration

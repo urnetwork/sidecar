@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The run tools' half that reaches a connected harness's session (§15.2, §7.12; entry 29 items 6 and 7), which
 // tools_harness_run.go registers with sidecar's own Harness's half. The MCP client can request a task but cannot

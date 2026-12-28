@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // One MCP session's search (§16.4's sessions row, §16.10's limits and pages rows; MCP-M10-02; R-MCP-12, D-MCP-25,
 // FS-80), from Search's settings:

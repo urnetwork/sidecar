@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The local tier's publish (DESIGN-DETAILS 8.2.5): EvsLocalPublish, which the receive path, an owned ref's queue and
 // an import call, each holding the ref's publish lock and having read old and the base version b under its apply lock

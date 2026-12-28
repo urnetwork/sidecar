@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // What was said in a session of another harness, as text for the copy that goes on with it (session_shared.go). Each maker
 // writes its own record: one JSON object a line, or one document with a list of messages. What is read of any of them is a
