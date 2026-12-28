@@ -164,6 +164,8 @@ type Net struct {
 	api              *FakeApi
 	defaultNetworkId sidecar.Id
 	testSidecars     []*TestSidecar
+	// the signing keys the Net's apis find by hash (fake_api_config.go), made at first use
+	configSigningKeys *sidecar.SigningKeyStore
 	// NetSettings.Sidecars' tier, built at first use (net_sidecars.go)
 	sidecars netSidecars
 
