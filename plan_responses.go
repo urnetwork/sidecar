@@ -324,7 +324,6 @@ func (self *planPath) responses(reader io.Reader, call *InferCall, emit InferEmi
 				response.Output = items
 			}
 			done = frame
-			return errPlanStream
 		}
 	}
 	if lines.Err() != nil || done == nil {
