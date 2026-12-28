@@ -9,9 +9,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -264,6 +266,106 @@ func TestInferTeeAdmissionRefusesClaimedMajorityWithOneVerifiedKey(t *testing.T)
 	key := sha256.Sum256(world.e2eKey)
 	if pass := verifier.Passes().Get(call.Entry.Provider, world.instanceId, key, call.Policy.Version); pass != nil {
 		t.Fatal("the failed quorum published its singleton pass in the shared verifier")
+	}
+}
+
+// A GPU verifier whose every report holds: each names its GPU as its evidence's own text.
+type testInferTeeGpus struct {
+	claims AttestGpuClaims
+}
+
+// See attestGpuVerifier.
+func (self *testInferTeeGpus) verifyGpus(ctx context.Context, args *attestGpuArgs) ([]*AttestGpuClaims, string, error) {
+	gpus := []*AttestGpuClaims{}
+	for index, item := range args.Evidence.Items {
+		serial, err := base64.StdEncoding.DecodeString(item.Evidence)
+		if err != nil {
+			return nil, "", err
+		}
+		gpu := self.claims
+		gpu.Index, gpu.Serial = index, string(serial)
+		gpus = append(gpus, &gpu)
+	}
+	return gpus, "synthetic", nil
+}
+
+// One GPU can answer for two machines, and each machine's own evidence holds. It is in one of them at most, so neither
+// gets the prompt while both checks are current, whether one call read them or two.
+func TestInferTeeAdmissionRefusesOneGpuBehindTwoMachines(t *testing.T) {
+	world, _, verifier, _ := testInferTeeAdmissionWorld(t, nil)
+	reviewed, _, _, gpus := testAttestGpuPlacement(1)
+	profile := world.tdx.policy.Provider(world.tdx.provider.Id).Profiles[0]
+	profile.GpuModel, profile.GpuCount, profile.GpuTopology = reviewed.GpuModel, reviewed.GpuCount, reviewed.GpuTopology
+	profile.GpuDriverMin, profile.GpuVbiosReleases = reviewed.GpuDriverMin, reviewed.GpuVbiosReleases
+	world.tdx.policy = testInferTeeAdmissionSign(t, world.tdx.policy)
+	call := testInferTeeCatalogCall(t, world.tdx.policy, world.tdx.provider.Id, world.tdx.clock.Now())
+	verifier.gpus = &testInferTeeGpus{claims: *gpus[0]}
+
+	type machine struct {
+		id  string
+		pck *testCollateralPki
+		gpu string
+	}
+	first := machine{id: "instance-first", pck: world.tdx.pck, gpu: "gpu-a"}
+	second := machine{id: "instance-second", pck: newTestTdxPck(t, world.tdx.platformCa, bytes.Repeat([]byte{0x5b}, 16)), gpu: "gpu-a"}
+	third := machine{id: "instance-third", pck: newTestTdxPck(t, world.tdx.platformCa, bytes.Repeat([]byte{0x5c}, 16)), gpu: "gpu-c"}
+	transport := world.tdx.provider.Transport
+	take := func(machines ...machine) (*inferTeeVerifiedInvocation, error) {
+		t.Helper()
+		verifier.dialer = newTestAttestDialer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			nonce, err := hex.DecodeString(request.URL.Query().Get("nonce"))
+			if err != nil {
+				t.Error(err)
+			}
+			entries := []any{}
+			for _, machine := range machines {
+				response, tdx := *world, *world.tdx
+				tdx.pck = machine.pck
+				response.tdx, response.instanceId, response.nonce, response.bodyNonce = &tdx, machine.id, nonce, hex.EncodeToString(nonce)
+				response.gpus = []*AttestGpuEvidenceItem{{Evidence: base64.StdEncoding.EncodeToString([]byte(machine.gpu)), Certificate: "Z3B1IGNlcnRpZmljYXRl"}}
+				entries = append(entries, response.entry())
+			}
+			if err := json.NewEncoder(writer).Encode(map[string]any{"evidence": entries, "failed_instance_ids": []string{}}); err != nil {
+				t.Error(err)
+			}
+		}))
+		admission, err := beginInferTeeAdmission(context.Background(), call, verifier)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepared := []inferTeePreparedInstance{}
+		for _, machine := range machines {
+			prepared = append(prepared, inferTeePreparedInstance{InstanceId: machine.id, E2ePublicKey: bytes.Clone(world.e2eKey), Nonces: []string{"nonce-of-" + machine.id}})
+		}
+		return admission.takeInvocation(context.Background(), prepared, http.MethodPost, transport.Invoke, transport.Envelope)
+	}
+	requireRefused := func(name string, count int, machines ...machine) {
+		t.Helper()
+		invoke, err := take(machines...)
+		want := fmt.Sprintf("verified 0 of %d independently listed TEE instances, need 1 (%s)", count, AttestCheckGpuHost)
+		if invoke != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s yielded %v, %v, wanted %q", name, invoke, err, want)
+		}
+	}
+
+	if invoke, err := take(first); err != nil || invoke.instanceId != first.id {
+		t.Fatalf("a machine with a GPU of its own: %v, %v", invoke, err)
+	}
+	requireRefused("a second machine the next call finds the GPU behind", 1, second)
+	requireRefused("the first one after it", 1, first)
+	requireRefused("both in one call", 2, first, second)
+	for range 3 {
+		if invoke, err := take(first, second, third); err == nil || !strings.Contains(err.Error(), "verified 1 of 3") {
+			t.Errorf("one sound machine beside the two yielded %v, %v", invoke, err)
+		}
+		if invoke, err := take(second, third); err != nil || invoke.instanceId != third.id {
+			t.Errorf("the prompt went to %v, %v, wanted the machine with a GPU of its own", invoke, err)
+		}
+	}
+	// what the checks saw counts as long as the checks do
+	world.tdx.clock.Set(world.tdx.clock.Now().Add(verifier.settings.PassLifetime))
+	if invoke, err := take(second); err != nil || invoke.instanceId != second.id {
+		t.Errorf("the GPU's one machine once the other's check has lapsed: %v, %v", invoke, err)
 	}
 }
 

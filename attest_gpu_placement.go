@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -168,27 +169,100 @@ func (self *attestBinding) verifyGpuPlacement(profile *ComputePolicyProfile, set
 	return nil
 }
 
-// Compare only current authenticated passes on this device. No serial
-// or CPU identity goes into the result, the support log or a remote call.
-func (self *AttestPassCache) gpuOnAnotherChipWithLock(next *AttestPass, now time.Time) bool {
-	if next.ChipId == "" || len(next.Gpus) == 0 {
-		return false
+// The chip whose CPU signed for a machine.
+type attestChip struct {
+	kind string
+	id   string
+}
+
+// Where this device's current passes saw each GPU: by its serial, the chips it stood behind and until when that pass
+// counts. A verifier's cache keeps one, and the caches of single admissions share their device's, so a GPU that one call
+// finds behind one machine and the next behind another is noticed. Nothing here goes into a result, the support log or a
+// remote call. Safe for concurrent use.
+type attestGpuPlaces struct {
+	settings *AttestSettings
+
+	stateLock sync.Mutex
+	chips     map[string]map[attestChip]time.Time
+}
+
+func newAttestGpuPlaces(settings *AttestSettings) *attestGpuPlaces {
+	return &attestGpuPlaces{settings: settings, chips: map[string]map[attestChip]time.Time{}}
+}
+
+// Notes where pass, just verified, saw its GPUs. A pass without a chip's identity says nothing of a place.
+func (self *attestGpuPlaces) note(pass *AttestPass, now time.Time) {
+	if pass.ChipId == "" || !clockBeforeEnd(now, pass.Expires) {
+		return
 	}
-	serials := map[string]bool{}
-	for _, gpu := range next.Gpus {
-		if gpu != nil && gpu.Serial != "" {
-			serials[gpu.Serial] = true
-		}
-	}
-	for _, other := range self.passes {
-		if !clockBeforeEnd(now, other.Expires) || other.ChipId == "" || other.ChipId == next.ChipId && other.ChipKind == next.ChipKind {
+	chip := attestChip{kind: pass.ChipKind, id: pass.ChipId}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, gpu := range pass.Gpus {
+		if gpu == nil || gpu.Serial == "" {
 			continue
 		}
-		for _, gpu := range other.Gpus {
-			if gpu != nil && serials[gpu.Serial] {
+		chips := self.chips[gpu.Serial]
+		if chips == nil {
+			chips = map[attestChip]time.Time{}
+			self.chips[gpu.Serial] = chips
+		}
+		if until, noted := chips[chip]; !noted || until.Before(pass.Expires) {
+			chips[chip] = pass.Expires
+		}
+	}
+	self.pruneWithLock(now)
+}
+
+// Whether a pass that is still current saw one of pass's GPUs behind another chip than pass's own.
+func (self *attestGpuPlaces) onAnotherChip(pass *AttestPass, now time.Time) bool {
+	if pass.ChipId == "" {
+		return false
+	}
+	own := attestChip{kind: pass.ChipKind, id: pass.ChipId}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, gpu := range pass.Gpus {
+		if gpu == nil || gpu.Serial == "" {
+			continue
+		}
+		for chip, until := range self.chips[gpu.Serial] {
+			if chip != own && clockBeforeEnd(now, until) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// Drops the places whose pass no longer counts, then those that end first while more than PassMaxCount remain.
+func (self *attestGpuPlaces) pruneWithLock(now time.Time) {
+	count := 0
+	for serial, chips := range self.chips {
+		for chip, until := range chips {
+			if !clockBeforeEnd(now, until) {
+				delete(chips, chip)
+			}
+		}
+		if len(chips) == 0 {
+			delete(self.chips, serial)
+		}
+		count += len(chips)
+	}
+	for ; max(self.settings.PassMaxCount, 0) < count; count -= 1 {
+		var firstSerial string
+		var firstChip attestChip
+		var first time.Time
+		for serial, chips := range self.chips {
+			for chip, until := range chips {
+				if first.IsZero() || until.Before(first) {
+					firstSerial, firstChip, first = serial, chip, until
+				}
+			}
+		}
+		delete(self.chips[firstSerial], firstChip)
+		if len(self.chips[firstSerial]) == 0 {
+			delete(self.chips, firstSerial)
+		}
+	}
 }

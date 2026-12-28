@@ -70,6 +70,9 @@ const (
 	// The GPUs: one missing, a count other than the profile's, a token that does not verify, a claim that fails,
 	// a revoked serial, or no GPU verifier on this build.
 	AttestCheckGpu = "gpu"
+	// The GPU's place, over every pass that is still current: one GPU behind two machines' chips. Each machine's own
+	// evidence holds, and an admission takes neither.
+	AttestCheckGpuHost = "gpu_host"
 	// An enclave in the person's own cloud: no check of its release beside its evidence, a release (§11.3) whose signed
 	// files are absent or refused, or one that does not hold what the evidence measured (cloud_enclave_release.go).
 	AttestCheckRelease = "release"

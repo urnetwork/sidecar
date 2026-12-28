@@ -525,7 +525,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 23 | 254 |
+| `sidecare2e` | 24 | 255 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -19469,7 +19469,7 @@ outside: FakeTeeEvidence.
 *P0 · second pass, on M12b · stack (FakeTeeEvidence) · from CO-113, CF-2*
 
 GPU evidence must be made for this session, cover every GPU the profile names, meet the version floors and fit the
-mode the policy allows; a GPU seen behind two hosts is flagged.
+mode the policy allows; a GPU seen behind two hosts serves nobody while both checks stand.
 
 **Who:** dana; FakeTeeEvidence with TDX quotes and NVIDIA evidence for one GPU and for eight; the staging client.
 
@@ -19478,7 +19478,7 @@ mode the policy allows; a GPU seen behind two hosts is flagged.
 2. An eight-GPU instance presenting seven reports, or another topology: refused.
 3. HGX Hopper VBIOS 1.7.1; a RIM on hold the policy doesn't allow; DevTools, which fails the RIM match; debug on: each
    refused.
-4. One GPU identity behind two hosts' evidence: the staging client flags it.
+4. One GPU identity behind two hosts' evidence: refused on both hosts, and hosts with a GPU of their own serve her.
 5. A Hopper PPCIe instance on an anonymous holder passes, and its disclosure line says the GPUs talk unencrypted.
 
 **Holds**
@@ -24289,7 +24289,7 @@ count of passes stands here.
 | UPD | 13 | 8 | 5 | 0 | 13 | 13 | 0 | 1 | 0 |
 | BW | 16 | 8 | 7 | 1 | 32 | 32 | 8 | 2 | 1 |
 | FL | 10 | 5 | 4 | 1 | 13 | 13 | 0 | 0 | 0 |
-| TEE | 14 | 10 | 4 | 0 | 14 | 14 | 10 | 14 | 0 |
+| TEE | 14 | 10 | 4 | 0 | 14 | 14 | 12 | 12 | 0 |
 | HIMP | 14 | 7 | 6 | 1 | 14 | 13 | 4 | 1 | 0 |
 | TIER | 30 | 19 | 10 | 1 | 30 | 28 | 16 | 2 | 3 |
 | IREV | 12 | 7 | 4 | 1 | 12 | 12 | 8 | 0 | 0 |
@@ -24299,7 +24299,7 @@ count of passes stands here.
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **613** | **289** | **303** | **21** | **703** | **686** | **617** | **47** | **51** |
+| **All** | **613** | **289** | **303** | **21** | **703** | **686** | **619** | **45** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -25042,7 +25042,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [TEE-8](#tee-8) | P0 | default | — | `SellerPrice`: no build reads a seller's own price (QD-2130) |
 | [TEE-9](#tee-9) | P1 | default | — | `CheapestBy`: nothing can offer Cheapest by without a second seller and a reader of its prices (QD-2179, QD-2181) |
 | [TEE-10](#tee-10) | P0 | default | `MilanCustodian`, `OwnCloudEnclave` (default) | `InferenceSmt`: a device reads a TEE seller's evidence of type tdx alone, so no seller's SEV-SNP machine can be called |
-| [TEE-11](#tee-11) | P0 | default | — | `GpuBehindTwoHosts`: no staging client compares hosts, and nothing outside unit tests reads the device's own note; `Ppcie`: a machine with eight GPUs passes in no build, since nothing measures their mode (QD-2142). TestE2eUserTee11 holds the refusal and what the picker says |
+| [TEE-11](#tee-11) | P0 | default | `GpuBehindTwoHosts`, `VbiosFloor` (default) | `Ppcie`: a machine with eight GPUs passes in no build, since nothing measures their mode (QD-2142). TestE2eUserTee11 holds the refusal and what the picker says |
 | [TEE-12](#tee-12) | P1 | default | `Custodian` (default) | — |
 | [TEE-13](#tee-13) | P1 | default | — | — |
 | [TEE-14](#tee-14) | P1 | default | — | — |
