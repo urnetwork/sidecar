@@ -31,6 +31,17 @@ type storageTakeTestLeft struct {
 	merged  Id
 }
 
+// A device that api told that our servers have none of its log: a store asks that before its first append, and refuses that one
+// while nothing answered (storage_log_hosted.go).
+type storageTakeTestHost struct {
+	storageHeldHost
+}
+
+// See StorageHeldHost: no log, and no reservation of one.
+func (self storageTakeTestHost) HostedLog(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error) {
+	return ConfigHostedLog{State: ConfigHostedLogNone}, nil
+}
+
 func newStorageTakeTestLeft(t *testing.T, readsPastStop bool) *storageTakeTestLeft {
 	t.Helper()
 	take := &storageTakeTestLeft{
@@ -40,7 +51,7 @@ func newStorageTakeTestLeft(t *testing.T, readsPastStop bool) *storageTakeTestLe
 	component := sidecar.storageComponent()
 	held, err := component.keeper().OpenHeld(t.Context(), &StorageHeldArgs{
 		NetworkId: networkId, GenesisSha256: storageJoinTestGenesis(take.world.net), Settings: sidecar.storageSettings(), Network: true,
-		Host: storageHeldHost{sidecar: sidecar},
+		Host: storageTakeTestHost{storageHeldHost: storageHeldHost{sidecar: sidecar}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -303,7 +314,7 @@ func TestTheGateIsOnAcrossAKillBetweenTwoFolders(t *testing.T) {
 	}
 	held, err := component.keeper().OpenHeld(t.Context(), &StorageHeldArgs{
 		NetworkId: log.networkId, GenesisSha256: storageJoinTestGenesis(log), Settings: sidecar.storageSettings(), Network: true,
-		TakeOverId: takeOverId, Host: storageHeldHost{sidecar: sidecar},
+		TakeOverId: takeOverId, Host: storageTakeTestHost{storageHeldHost: storageHeldHost{sidecar: sidecar}},
 	})
 	if err != nil {
 		t.Fatal(err)
