@@ -575,6 +575,9 @@ func (self *storageHomeMover) Cancel(ctx context.Context, migrationId Id) error 
 		}
 	}
 	if !storageRefHosted(migration.Source) {
+		if err := self.sidecar.keepCancelledHolder(ctx, migration); err != nil {
+			return err
+		}
 		// the device that has the storage is its holder again by name, or the other one would go on
 		designation := &IndexerDesignation{SidecarId: self.sidecar.storageHolderNow(storageMigrateHolder(migration.Source)), home: true}
 		if err := self.sidecar.designateStoreHolder(ctx, designation, nil); err != nil && !errors.Is(err, ErrSidecarActPending) {

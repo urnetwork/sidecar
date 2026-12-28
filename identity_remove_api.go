@@ -89,7 +89,7 @@ const (
 	sidecarRemoveNotLocal  = "not_local"
 )
 
-// api's refusal where another device went on with the storage of the removed one before (SidecarApiError.SuccessorId).
+// api's refusal where another device than the one named has the network's storage by now (SidecarApiError.SuccessorId).
 const sidecarRemoveStorageTaken = "storage_taken"
 
 // One removal at api not yet answered.

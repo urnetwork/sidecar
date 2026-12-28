@@ -206,6 +206,7 @@ func TestSignRefusesUnknownType(t *testing.T) {
 		{purpose: bridge.SignedPurposeAcl, signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE},
 		{purpose: "", signedType: bridge.SignedType_SIGNED_EVS_PUSH},
 		{purpose: "presence-act", signedType: bridge.SignedType_SIGNED_APPROVAL_DECISION},
+		{purpose: storageHolderPurpose, signedType: bridge.SignedType_SIGNED_INDEXER_SET},
 	}
 	for _, c := range cases {
 		signed, err := sidecar.Sign(c.purpose, c.signedType, []byte("synthetic"), nil)
