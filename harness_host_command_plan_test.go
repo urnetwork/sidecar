@@ -113,7 +113,7 @@ func TestHarnessHostsForecastPlacesCommands(t *testing.T) {
 	pool.hosts[other.SidecarId].source.launch = func(context.Context, *harnessAgent, *HarnessLaunchSpec) (harnessPlacedChild, error) {
 		return nil, errors.New("a forecast started a child")
 	}
-	if forecast, err := pool.forecast(plan, true, false); err != nil || forecast.Minutes != 45 {
+	if forecast, err := pool.forecast(nil, plan, true, false); err != nil || forecast.Minutes != 45 {
 		t.Fatalf("an enclave's builds ran elsewhere in the forecast: %+v, %v", forecast, err)
 	}
 }

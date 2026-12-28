@@ -1103,7 +1103,7 @@ func TestHarnessHostsForecastAdmittedBuilders(t *testing.T) {
 	plan := &AgentWorkPlan{Goal: "build", Steps: []AgentWorkStep{{Id: "src", Estimate: 6}, {Id: "docs", Estimate: 5}, {Id: "test", Estimate: 3, After: []string{"src", "docs"}}}}
 	check := func(cores, minutes int) {
 		t.Helper()
-		forecast, err := h.hosts.forecast(plan, true, false)
+		forecast, err := h.hosts.forecast(nil, plan, true, false)
 		if err != nil || forecast.Cores != cores || forecast.Minutes != minutes {
 			t.Fatalf("wanted %d cores over %d minutes, got %+v, %v", cores, minutes, forecast, err)
 		}

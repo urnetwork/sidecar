@@ -13,6 +13,9 @@
 //	              are refused before the person is asked
 //	no unlock     no link, with a reason a page has words for. There is no weaker way in its place
 //	the record    a link that opens is written into this device's record, as it is at the other end
+//	its agents    while a session of it is open, the agents of this computer's own Harness may place steps of their plans
+//	              on the device (owner, 2026-12-28; attachRemoteHost). No method of the daemon places one, and no helper
+//	              of a connected harness, of another device's agent or for a guest gets a place there
 
 package sidecar
 
