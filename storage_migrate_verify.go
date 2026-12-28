@@ -15,6 +15,10 @@
 //
 // The destination stays arriving while its admin lists it for verification. Each signed statement is compared byte
 // for byte via its SHA-256, as are the path maps, reseed markers, segments and slots.
+//
+// A copy in a store of the network's own is proven to the source too, whatever kind of move brought it there
+// (storage_home_proof.go; §11.13.1's proof row, owner decision 1593): the hosted store refuses to let a repo go on the
+// mover's word alone. A merge into another log has its source's own cut instead.
 
 package sidecar
 
@@ -37,7 +41,11 @@ var ErrStorageMigrateMismatch = errors.New("storage: the destination's object di
 
 // See the file header.
 func (self *storageMigrationRun) verify(ctx context.Context, repo *SidecarMigrationRepo) error {
-	key, err := self.compare(ctx, repo.RepoId)
+	compare := self.compare
+	if self.mergeAccess == nil && !storageRefHosted(*self.migration.Destination) {
+		compare = self.prove
+	}
+	key, err := compare(ctx, repo.RepoId)
 	if err != nil {
 		return err
 	}
