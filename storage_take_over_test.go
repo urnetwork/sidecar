@@ -54,6 +54,10 @@ func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.Memb
 	take.readThrough = uint64(len(log.entries))
 	world.store.publish(log)
 	take.device = newStorageJoinTestDevice(t, log.networkId, take.keeper)
+	// as an enrolled device's does, its identity names its network, whose log the copy holds
+	identity := take.device.sidecar.currentIdentity()
+	identity.NetworkId = log.networkId
+	take.device.sidecar.setIdentity(nil, identity)
 	take.device.ownIsland(log)
 	take.device.holders.serve(world.holder.sidecarId, world.store)
 	take.device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log)))

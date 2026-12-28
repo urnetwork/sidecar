@@ -9,10 +9,38 @@ import (
 	"errors"
 	"io/fs"
 	"testing"
+	"time"
 )
+
+// The copy's device is unlocked and has its keys in its keychain, with which it signs what it exports.
+func (self *storageTakeTestCopy) signs() {
+	self.t.Helper()
+	sidecar, networkId := self.device.sidecar, self.world.net.networkId
+	keys := &sidecarIdentityKeys{identitySeed: self.keeper.key.Seed(), clientKeySeed: testConfigDeviceKey("client of a copy's keeper").Seed()}
+	defer keys.erase()
+	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+		NetworkId: networkId, SidecarId: self.keeper.sidecarId, ClientId: testConfigId("client of a copy's keeper"), Generation: 1,
+		IssuedAt: time.UnixMilli(self.world.net.timeMs),
+	}, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	secrets := self.device.instance.secrets(networkId, sidecarCoreSecretsNamespace)
+	if _, err := persistSidecarIdentity(secrets, keys, binding); err != nil {
+		self.t.Fatal(err)
+	}
+	if err := sidecar.adoptIdentity(secrets); err != nil {
+		self.t.Fatal(err)
+	}
+	if !sidecar.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) ||
+		!sidecar.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: 1}) {
+		self.t.Fatal("the copy's device didn't unlock")
+	}
+}
 
 func TestACopyThatIsAheadIsPickedAsAnExport(t *testing.T) {
 	take := newStorageTakeTestCopy(t, true)
+	take.signs()
 	sidecar, ctx := take.device.sidecar, t.Context()
 	picks := func() bool {
 		page, err := sidecar.StorageBringBackPage(ctx)
@@ -97,6 +125,7 @@ func TestACopyThatIsAheadIsPickedAsAnExport(t *testing.T) {
 // all the same, and an export of such a log is refused as before.
 func TestACopyWhoseLogTheStorageLostComesBack(t *testing.T) {
 	take := newStorageTakeTestCopy(t, true)
+	take.signs()
 	sidecar, ctx := take.device.sidecar, t.Context()
 	ahead := *take.answer
 	ahead.State = StorageCopyAhead
