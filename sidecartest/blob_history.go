@@ -162,6 +162,10 @@ func (self *BlobRecorder) SegmentCluster() (sidecar.BlobCluster, error) {
 	return self.wrap(self.store.SegmentCluster())
 }
 
+func (self *BlobRecorder) RawUntil(ctx context.Context) (time.Time, error) {
+	return sidecar.BlobsRawUntil(ctx, self.store)
+}
+
 func (self *BlobRecorder) MetadataClusterIds() []string {
 	return self.store.MetadataClusterIds()
 }

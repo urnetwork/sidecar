@@ -815,7 +815,11 @@ func (self *Sidecar) placeStorageCopy(ctx context.Context, take *storageTake) er
 		if err != nil {
 			return err
 		}
-		if err := errors.Join(copied.clear(ctx), copied.Close()); err != nil {
+		// everything here came in raw until now, and what lands from now on is the store's own
+		if err = copied.backend.MarkRaw(ctx, false); err == nil {
+			err = copied.clear(ctx)
+		}
+		if err := errors.Join(err, copied.Close()); err != nil {
 			return err
 		}
 	}

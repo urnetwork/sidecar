@@ -1635,3 +1635,40 @@ func TestHoldCacheCoversByTheReposNetwork(t *testing.T) {
 		t.Fatalf("an unread hold/: %+v %v", cover, err)
 	}
 }
+
+// A parcel that came in raw and lacks the entry of one of its refs stays: no batch has that ref's records, and a pack takes only
+// those that an entry names. Elsewhere such a ref's records are in their batches still, and the parcel is packed.
+func TestEvacuationPacksNoRawParcelThatLacksAnEntry(t *testing.T) {
+	fixture := newEvacuateFixture(t, nil)
+	repoId := fixture.check.repoId
+	refIds := []sidecar.Id{fixture.check.refId, testId("another ref")}
+	records := []*ContainerRecord{}
+	for i, refId := range refIds {
+		recordBytes := append([]byte{byte(protocol.EvsBatchRecordType_EVS_BATCH_PUSH)}, "a small push"...)
+		records = append(records, &ContainerRecord{RefId: refId, Version: 1, Bytes: recordBytes, Place: &protocol.EvsPlace{
+			Minute: 29_000_000, Instance: 7, Seq: uint32(i), Offset: sidecar.EvsBatchHeaderByteCount, Length: uint32(len(recordBytes)),
+		}})
+	}
+	parcel, err := BuildContainer(protocol.EvsContainerKind_EVS_CONTAINER_PARCEL, records, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryBytes, err := encodeEvsPidxEntry(parcel.RefEntries[refIds[0]])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, body := range map[string][]byte{ParcelKey(repoId, parcel.Id): parcel.Bytes, PidxKey(repoId, refIds[0], 1, parcel.Id): entryBytes} {
+		if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, key, body, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, raw := range []bool{false, true} {
+		if raw {
+			fixture.host.Blobs.SetRawUntil(fixture.clock.Now())
+		}
+		parcels, err := fixture.format2Run(nil, nil, nil).readParcels(repoId)
+		if err != nil || len(parcels) != 1 || parcels[0].usable == raw {
+			t.Fatalf("raw %t: %+v, %v", raw, parcels, err)
+		}
+	}
+}

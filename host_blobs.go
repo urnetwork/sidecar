@@ -265,6 +265,23 @@ func PutImmutable(ctx context.Context, cluster BlobCluster, key string, body []b
 // The clusters of one deployment, by cluster id.
 type BlobStore = operator.BlobStore
 
+// A store some of whose objects may have come in raw: copied from another store in the order of their keys, so that none has
+// its own date, and without those that the other store's disk didn't give (storage_backend_raw.go).
+type BlobRawStore interface {
+	BlobStore
+	// The date up to which objects landed so, zero for none, and one that no object is past while they still come in.
+	RawUntil(ctx context.Context) (time.Time, error)
+}
+
+// The RawUntil of a store that has one, zero for every other. A job that deletes judges no object dated at or before it by
+// that date, nor by the lack of another object that would name it, and deletes nothing where this fails.
+func BlobsRawUntil(ctx context.Context, blobs BlobStore) (time.Time, error) {
+	if raw, ok := blobs.(BlobRawStore); ok {
+		return raw.RawUntil(ctx)
+	}
+	return time.Time{}, nil
+}
+
 // One cluster's bucket. See the file header for what every method promises.
 type BlobCluster = operator.BlobCluster
 

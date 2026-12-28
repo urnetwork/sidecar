@@ -124,6 +124,8 @@ type storageCopyTestDisk struct {
 	t         *testing.T
 	directory string
 	settings  *StorageCopySettings
+	// real time where none is given
+	clock Clock
 }
 
 func newStorageCopyTestDisk(t *testing.T) *storageCopyTestDisk {
@@ -140,7 +142,7 @@ func (self *storageCopyTestDisk) open() *storageCopy {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	copied, err := openStorageCopy(self.t.Context(), storageFs, "copy", clockOrReal(nil), self.settings)
+	copied, err := openStorageCopy(self.t.Context(), storageFs, "copy", clockOrReal(self.clock), self.settings)
 	if err != nil {
 		self.t.Fatal(err)
 	}

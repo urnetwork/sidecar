@@ -3394,6 +3394,11 @@ orphans   the nightly pass first takes each metadata cluster's horizon, from one
           (§19.6; owner decision 225), at most 10 a second a segment cluster, on clusters whose build passed §19.6's settle cases; it
           raises no fence and reads no batch, so an orphan goes 49 to 75 h after its upload (owner decision 203);
           an uncommitted path map above its ref's current epoch goes the same way, by its oldest part (11.6)
+raw       a store that an export was brought back into, and a full copy that took the holder's place, got their
+          objects in key order, each dated by the copying, and some may lack the pidx/ entry that named them; such a
+          store keeps the time until which its objects came in so (migrate/raw-until), and no job that deletes judges
+          an object from before it by its date or by a name that isn't there: orphans, unnamed containers, parcels a
+          pack would replace, staged key deliveries
 why       a push, or a seal for its parts, adopts a segment only with a receipt under 24 h old at its last check,
           writes its batch record within 5 s of that check and before its head write, in a minute that began no
           later; so every record that can adopt the segment is in a batch from before its LastModified + 24 h +
@@ -3942,9 +3947,10 @@ moves     an island into the network store; a local store into the hosted one af
           network of several people (owner decision 1619) the device that takes the storage gets no right to what
           another member keeps, whichever way the storage goes: their vault, mailbox and secrets, and a folder that
           only their devices administer. The person reads before the yes whose folders stay, and at the end again.
-          Each member's own device then brings its member's part by itself: one repo at a time closes, is copied,
-          compared, proven, opens at the new place and is freed at the old one. Nobody is asked, no log moves, and
-          our servers get no report. The old store stays open to exactly that until nothing in it is in use. Another
+          Each member's own device then brings its member's part by itself, and with it a folder that its member
+          administers beside the person who said yes and that this person left behind: one repo at a time closes, is
+          copied, compared, proven, opens at the new place and is freed at the old one. Nobody is asked, no log moves,
+          and our servers get no report. The old store stays open to exactly that until nothing in it is in use. Another
           device of the same member goes on with a part whose device said nothing for a day. Until then such a repo
           can't be read at the new place. A repo whose only administering devices were removed stays where it was,
           which the page says before the yes

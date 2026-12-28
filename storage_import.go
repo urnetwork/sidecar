@@ -21,6 +21,9 @@
 //	          StorageImportOffer.RestoreInto: every object at its key, create-once and held to its SHA-256, into a
 //	          store that holds nothing else, so a rerun after a kill writes what it lacks. The repos of a store
 //	          restored so move into one with a log of its own by the migration engine (storage_restore_merge.go)
+//	raw       what lands so has the day of the restoring and pidx/ before the segments it names, so the store is marked
+//	          from before the first object to the end of the run that brings the last (MarkRaw, storage_backend_raw.go):
+//	          no nightly job judges any of it by its date
 //	picked    what the person picks may be the folder around the export, the export's own directory or the parts a browser
 //	          saves it as (storage_import_folder.go)
 //	progress  a check and a restore say how many of the export's bytes they are through (StorageImportProgress)
@@ -693,6 +696,10 @@ func (self *StorageImportOffer) RestoreInto(ctx context.Context, destination *St
 	if err != nil {
 		return 0, err
 	}
+	// before the first object: none that comes in here has a date of its own, and a night in the middle judges none
+	if err := destination.MarkRaw(ctx, true); err != nil {
+		return 0, err
+	}
 	written := int64(0)
 	progress := StorageImportProgress{TotalByteCount: reader.byteCount}
 	exported = newStorageObjectPager(ctx, exportPage)
@@ -702,7 +709,7 @@ func (self *StorageImportOffer) RestoreInto(ctx context.Context, destination *St
 			return written, err
 		}
 		if object == nil {
-			return written, nil
+			return written, destination.MarkRaw(ctx, false)
 		}
 		wrote, err := self.restore(ctx, cluster, object)
 		if err != nil {
