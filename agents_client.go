@@ -448,7 +448,7 @@ func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name
 
 // readCard for a caller that reads many: one read of each, ErrAgentCardUnfinished where a card needs another.
 func (self *AgentsClient) readListedCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
-	return self.readCardBy(ctx, place, place.agentsRepo, name, self.walks.readCard)
+	return self.readCardBy(ctx, place, evsLooked(ctx, place.agentsRepo), name, self.walks.readCard)
 }
 
 // readCard, of place's agents repo as repo reads it.
