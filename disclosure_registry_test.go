@@ -608,14 +608,15 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 }
 
 // Each plan's whole text is §30.13's, byte for byte: its header line, its summary and both lists, in the fixture the
-// signed policy carries and as the registry renders it, with the label none and "asks before connecting".
+// signed policy carries and as the registry renders it, with the label none and "asks before connecting". Grok's has one
+// item more, on the sign-in at ur.io, which ChatGPT does not offer.
 func TestPlanDisclosureTextsAreSection3013(t *testing.T) {
 	version1 := testDisclosureDesignVersion1(t)
 	registry := newTestDisclosureRegistry(t, &testDisclosureSource{policy: testDisclosurePolicy(t)})
-	for _, planId := range []string{PlanIdChatGpt, PlanIdGrok} {
+	for planId, exposed := range map[string]int{PlanIdChatGpt: 4, PlanIdGrok: 5} {
 		id := PlanDisclosureId(planId)
 		want := version1[id]
-		if want == nil || len(want.exposed) != 5 || len(want.private) != 2 {
+		if want == nil || len(want.exposed) != exposed || len(want.private) != 2 {
 			t.Fatalf("§30.13's text of %s: %+v", id, want)
 		}
 		view, err := registry.View(id, "en")
