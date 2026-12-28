@@ -301,7 +301,9 @@ func TestHeldRemovalReachesTheEngineAndTheKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer follower.Close()
-	keys := &GkmGroupClient{args: &GkmGroupClientArgs{}, clock: RealClock{}, rebindWake: make(chan struct{}, 1), log: NewNoopLogger()}
+	keys := &GkmGroupClient{
+		args: &GkmGroupClientArgs{}, clock: RealClock{}, rebindWake: make(chan struct{}, 1), statePosition: NewMonitorValue(uint64(0)), log: NewNoopLogger(),
+	}
 	before := client.State()
 	keys.AuthAdvanced(before)
 	if !engine.State().ConsentedFor(world.second.sidecarId, world.member) {
