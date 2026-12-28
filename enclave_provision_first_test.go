@@ -98,6 +98,12 @@ func newTestFirstStart(t *testing.T) *testFirstStart {
 	test.expiresMs = clock.Now().Add(time.Hour).UnixMilli()
 	device.identity = &SidecarIdentity{NetworkId: test.net.networkId, SidecarId: test.net.sponsorDevice.sidecarId}
 	test.vault.writer = test.net.sponsorDevice.sidecarId
+	// the person approves on this device, which a removal asks of the store's own reading of the network too
+	authority, err := test.launch.store.args.Authority()
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority.(*testMemberConfigAuthority).approvalCapable[test.net.sponsorDevice.sidecarId] = true
 	test.launch.store.args.Vault = func(Id) MemberHarnessConfigVault {
 		return &testFirstVault{testEnclaveDirectory: test.vault, test: test}
 	}
