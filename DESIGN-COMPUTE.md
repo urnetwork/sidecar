@@ -12072,7 +12072,7 @@ The Harness screen gains a program list, built from the person's program records
 | Part | Shows |
 |---|---|
 | Running | every program with an agent running on any of the person's harnesses: its name, kind, agents running of its total, where they run (this device, another device by name, an enclave), today's spend from its agents' charges (§9.13), and, in its menu, Stop. A program that isn't running leaves out its agents and its spend (DESIGN-UI.md UI-112) |
-| Scheduled | its trigger, runner, next run and the last run's outcome, a paused run first with what it waits on (29.10) |
+| Scheduled | its trigger, runner, next run and the last run's outcome, a paused run first with what it waits on (29.10); a schedule whose runner was removed or whose program changed is paused until the person approves it again, and shows no next run |
 | Favorites | the person's starred programs |
 | Recent | programs run in the last 30 days, then All programs, with search |
 | A program | its agents, live while it runs: as rows on a phone, and from 600 wide as the graph (29.11's view, with each agent's state; DESIGN-UI.md UI-112); its runs; its schedule; its shares; and Run again, Stop, Schedule, Favorite, Export, Share and, for an untrusted program, Trust |
