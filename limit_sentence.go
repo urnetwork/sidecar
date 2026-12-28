@@ -207,9 +207,9 @@ func limitWaitWords(wait time.Duration) string {
 		return fmt.Sprintf("%d %s", count, many)
 	}
 	switch {
-	case wait <= time.Minute:
+	case wait < time.Minute:
 		return in(time.Second, "second", "seconds")
-	case wait <= time.Hour:
+	case wait < time.Hour:
 		return in(time.Minute, "minute", "minutes")
 	default:
 		return in(time.Hour, "hour", "hours")

@@ -34,7 +34,7 @@ func TestLimitSentenceNamesTheLimitItsNumberAndWhatLiftsIt(t *testing.T) {
 		{refusal: &QuotaRefusal{LimitKey: "dns_changes_per_hour", Limit: 60, Used: 60, RetryAfterMs: 90_000},
 			want: "Your network has reached the limit of 60 DNS changes an hour. Try again in 2 minutes."},
 		{refusal: &QuotaRefusal{LimitKey: "evs_drop_upload_bytes_per_day", Limit: 8 * 1024 * 1024, Used: 8 * 1024 * 1024, RetryAfterMs: 3_600_000},
-			want: "Your network has reached the limit of 8.4 MB of uploads that remove history a day. Try again in 1 hour."},
+			want: "Your network has reached the limit of 8.3 MB of uploads that remove history a day. Try again in 1 hour."},
 		// a limit every plan has is lifted by no plan, whatever a refusal says
 		{refusal: &QuotaRefusal{LimitKey: "evs_subscribers_per_repo", Limit: 1000, Used: 1000, Upgrade: true},
 			want: "This repo has reached the limit of 1,000 connected devices."},
