@@ -32,6 +32,8 @@ type harnessDaemonRemote struct {
 	person   func(context.Context, *DaemonCall) bool
 	// how the computer's unlock is asked for before a link now, nil or answering nil for a computer with none
 	askLink func() harnessLinkAsk
+	// how the person is asked for a login as root in an enclave, nil for a daemon with no way to
+	askRoot sshRootAsk
 	// where this device's end of a link is written
 	linkRecord func(*Sidecar) (RecordWriter, error)
 	// the hosted network whose lost keys alone keep a call's caller from being told from an agent, nil for none and where
@@ -81,7 +83,9 @@ func (self *harnessDaemonRemote) control(call *DaemonCall) *HarnessRemoteControl
 	ctx, cancel := context.WithCancel(context.Background())
 	control := call.Sidecar.NewHarnessRemoteControl(ctx)
 	control.listScope = harnessDaemonScope(call.Sidecar)
-	control.permitLink = self.deviceLinks(control.owner, call).permit
+	links := self.deviceLinks(control.owner, call)
+	control.permitLink = links.permit
+	control.rootLogin = self.rootLogin(links)
 	control.presence = self.presence
 	control.terminalOwner = self.terminalOwner(call)
 	self.controls[key] = control
@@ -148,8 +152,9 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 
 // The member scope over the daemon's own follower, for the person's own control session (decided 2026-12-23, §7.10): it
 // lists the member's other devices, which asks nothing and opens no link, and opens links to one by the person's
-// permission (harness_device_link.go). An agent's own tools, an enclave's commands and a program's export keep the replica's
-// form, which ur daemon has none of.
+// permission (harness_device_link.go). A command in the member's own enclave takes the same follower's scope by a name of
+// its own (captureEnclaveCommandScope). An agent's own listing of devices keeps the replica's form, which ur daemon has none
+// of.
 func harnessDaemonScope(core *Sidecar) memberTeamScopeCapture {
 	return core.captureDaemonMemberTeamScope
 }

@@ -201,6 +201,16 @@ func (self *sshPersonTerminals) open(ctx context.Context, raw json.RawMessage) (
 		!clockOrReal(self.control.core.clock).Now().Before(candidate.expires) || !self.current(ctx) || !candidate.route.current(ctx) {
 		return nil, ErrSshCommandRefused
 	}
+	if ask := self.control.rootLogin; ask != nil && candidate.op.user != "agent" {
+		login := candidate.review
+		if err := ask(ctx, &login); err != nil {
+			return nil, err
+		}
+		// the prompt may have stood for minutes, and the yes was for what it said
+		if !self.current(ctx) || !candidate.route.current(ctx) {
+			return nil, &HarnessLinkRefusal{Reason: HarnessLinkUnlockChanged}
+		}
+	}
 	life, cancel := context.WithCancel(self.control.owner)
 	view := &sshPersonSession{owner: self, route: candidate.route, ctx: life, cancel: cancel}
 	settings := self.control.core.settings.Ssh

@@ -108,13 +108,17 @@ type HarnessRemoteCommand struct {
 // no locks with the transport's event callback.
 type HarnessRemoteControl struct {
 	terminalOwner func(context.Context) bool
-	terminals     *sshPersonTerminals
-	key           *sshKeyReview
-	presence      func(*Sidecar) SidecarPresenceCheck
-	settings      *HarnessSettings
-	owner         context.Context
-	end           context.CancelFunc
-	core          *Sidecar
+	// Asks the person for one login as root in an enclave, before it opens: nil once they said yes. Nil is an app's own
+	// control, whose UI asked them itself. ur daemon's is ssh_root_login.go's, since a confirmed call is any program's to
+	// send.
+	rootLogin func(ctx context.Context, login *SshReview) error
+	terminals *sshPersonTerminals
+	key       *sshKeyReview
+	presence  func(*Sidecar) SidecarPresenceCheck
+	settings  *HarnessSettings
+	owner     context.Context
+	end       context.CancelFunc
+	core      *Sidecar
 	// The member scope a listing is read over: an app's own replica, or ur daemon's follower for a person's control
 	// session, which harness_remote_daemon.go alone sets. An opened view never takes it.
 	listScope memberTeamScopeCapture

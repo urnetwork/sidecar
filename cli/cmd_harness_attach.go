@@ -47,6 +47,13 @@ func (self *urHarnessAttach) request(ctx context.Context, operation string, body
 
 // The same on another view this connection owns, or for a new one where view is empty.
 func (self *urHarnessAttach) requestOn(ctx context.Context, view, operation string, body any) (*sidecar.HarnessRemoteReply, error) {
+	call, cancel := context.WithTimeout(ctx, self.view.cli.settings.CallTimeout)
+	defer cancel()
+	return self.requestUnbound(call, view, operation, body)
+}
+
+// The same with no bound of its own, for a request in which ur daemon may be asking the person: Ctrl-C takes that back.
+func (self *urHarnessAttach) requestUnbound(ctx context.Context, view, operation string, body any) (*sidecar.HarnessRemoteReply, error) {
 	p := &sidecar.HarnessRemoteParams{Network: self.view.network, Harness: self.name, View: view, Operation: operation}
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -56,9 +63,7 @@ func (self *urHarnessAttach) requestOn(ctx context.Context, view, operation stri
 		p.Body = data
 	}
 	reply := &sidecar.HarnessRemoteReply{}
-	call, cancel := context.WithTimeout(ctx, self.view.cli.settings.CallTimeout)
-	defer cancel()
-	err := self.client.Call(call, sidecar.HarnessDaemonMethodRemote, p, true, reply)
+	err := self.client.Call(ctx, sidecar.HarnessDaemonMethodRemote, p, true, reply)
 	if err != nil {
 		return nil, err
 	}
