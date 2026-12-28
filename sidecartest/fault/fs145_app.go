@@ -11,8 +11,10 @@
 //	            region that has no such machine, which plans and makes nothing on either cloud
 //	refused     another measurement, a rewritten boot disk, another machine's report and old collateral, on the clouds
 //	            that can show each: the app says which check refused it, the VM is gone and its disk is kept
-//	store       the holder of the network's store: no stop and no delete before the store moved, or before the person
-//	            said "delete the store too"; the stop after the move revokes its device, and no delete comes before that
+//	store       the holder of the network's store: no delete before the store moved, or before the person said "delete the
+//	            store too". Its stop ends nothing in the network, whose log is on the stopped disk, and the store stays
+//	            there, closed (owner decision 1620); the stop after the move revokes its device, and no delete comes
+//	            before that
 //	update      a newer image: fs145_app_update.go
 //
 // What the schedule leaves out: the store's designation and its move are the Owner's signed statements, posted as another
@@ -546,32 +548,30 @@ func fs145AppHolds(world *fs145World, subject *sidecartest.AdmissionDevice, reti
 	world.world.Settle()
 }
 
-// The person's stop of the machine: refused with code, the machine running on and admitted, or for none its device
-// revoked and its VM stopped.
-func fs145AppStop(ctx context.Context, world *fs145World, name string, code string) error {
+// The person's stop of the machine: its VM stopped, its disk kept, and its device revoked. The one that holds the
+// network's store, holds, keeps its device and the store: the log that would take the revocation is on the stopped disk
+// (owner decision 1620).
+func fs145AppStop(ctx context.Context, world *fs145World, name string, holds bool) error {
 	machine, stackId, err := fs145AppMachine(world, name)
 	if err != nil {
 		return err
 	}
-	err = world.app.Stop(ctx, stackId)
-	world.world.Settle()
-	state := sidecartest.FakeCloudStopped
-	if code != "" {
-		state = sidecartest.FakeCloudRunning
-		var refusal *Fs145AppError
-		if !errors.As(err, &refusal) || refusal.Code != code || refusal.Message == "" {
-			return fmt.Errorf("the stop of %s was not refused %s: %w", name, code, err)
-		}
-	} else if err != nil {
+	if err := world.app.Stop(ctx, stackId); err != nil {
 		return fmt.Errorf("the stop of %s: %w", name, err)
 	}
+	world.world.Settle()
 	row := world.world.Admission().State().SidecarRow(machine.SidecarId)
-	if row == nil || (row.GetRevokedAt() != 0) != (code == "") {
-		return fmt.Errorf("%s's device after its stop, refused %q: %v", name, code, row)
+	if row == nil || (row.GetRevokedAt() == 0) != holds {
+		return fmt.Errorf("%s's device after its stop, holding the store %t: %v", name, holds, row)
+	}
+	if holds {
+		if err := fsStorageStoreIndexer(world.world.Admission(), machine, 0); err != nil {
+			return fmt.Errorf("after the stop of %s: %w", name, err)
+		}
 	}
 	_, held, err := fsCloudStackOf(world.fsCloudWorld, world.world.Stacks().Record(stackId).Cloud, name)
-	if err != nil || held == nil || held.VmDeleted || held.State != state {
-		return fmt.Errorf("%s after its stop, refused %q: %+v, %v", name, code, held, err)
+	if err != nil || held == nil || held.VmDeleted || held.DiskDeleted || held.State != sidecartest.FakeCloudStopped {
+		return fmt.Errorf("%s after its stop: %+v, %v", name, held, err)
 	}
 	return nil
 }
@@ -583,14 +583,18 @@ func fs145AppKept(ctx context.Context, world *fs145World, name string, deleteSto
 		return err
 	}
 	record := world.world.Stacks().Record(stackId)
+	_, before, err := fsCloudStackOf(world.fsCloudWorld, record.Cloud, name)
+	if err != nil || before == nil {
+		return fmt.Errorf("%s before a delete: %+v, %v", name, before, err)
+	}
 	err = fs145AppDelete(ctx, world, stackId, deleteStore)
 	var refusal *Fs145AppError
 	if !errors.As(err, &refusal) || refusal.Code != code || refusal.Message == "" {
 		return fmt.Errorf("the delete of %s, the store too %t, was not refused %s: %w", name, deleteStore, code, err)
 	}
 	_, held, err := fsCloudStackOf(world.fsCloudWorld, record.Cloud, name)
-	if err != nil || held == nil || held.VmDeleted || held.State != sidecartest.FakeCloudRunning {
-		return fmt.Errorf("%s after a refused delete: %+v, %v", name, held, err)
+	if err != nil || held == nil || held.VmDeleted || held.DiskDeleted || held.State != before.State {
+		return fmt.Errorf("%s after a refused delete: %+v, %v, was %+v", name, held, err, before)
 	}
 	return nil
 }
@@ -616,7 +620,8 @@ func fs145AppGone(ctx context.Context, world *fs145World, name string, deleteSto
 }
 
 // ENC-6's store rules (the file's header): Google Cloud's enclave holds the store until it moves to a device at home,
-// and AWS's until the person gives the store up. restart starts the device's daemon again while the first holds it.
+// and AWS's, stopped meanwhile, until the person gives the store up. restart starts the device's daemon again while the
+// first holds it.
 func Fs145AppStore(net *Net, app Fs145App, restart bool) *Schedule {
 	world, steps := newFs145AppWorld(app)
 	steps = append(steps,
@@ -627,10 +632,7 @@ func Fs145AppStore(net *Net, app Fs145App, restart bool) *Schedule {
 				return err
 			}
 			fs145AppHolds(world, machine, false)
-			if err := fs145AppKept(ctx, world, "indexer", false, sidecar.CloudCodeHoldsStore); err != nil {
-				return err
-			}
-			return fs145AppStop(ctx, world, "indexer", sidecar.CloudCodeHoldsStore)
+			return fs145AppKept(ctx, world, "indexer", false, sidecar.CloudCodeHoldsStore)
 		}),
 	)
 	if restart {
@@ -648,7 +650,7 @@ func Fs145AppStore(net *Net, app Fs145App, restart bool) *Schedule {
 			if err := fs145AppKept(ctx, world, "indexer", false, sidecar.CloudCodeRevokeFirst); err != nil {
 				return err
 			}
-			if err := fs145AppStop(ctx, world, "indexer", ""); err != nil {
+			if err := fs145AppStop(ctx, world, "indexer", false); err != nil {
 				return err
 			}
 			return fs145AppGone(ctx, world, "indexer", false)
@@ -661,6 +663,13 @@ func Fs145AppStore(net *Net, app Fs145App, restart bool) *Schedule {
 			}
 			fs145AppHolds(world, machine, false)
 			fs145AppHolds(world, world.world.Admission().Owner(), true)
+			if err := fs145AppKept(ctx, world, "second", false, sidecar.CloudCodeHoldsStore); err != nil {
+				return err
+			}
+			// stopped, it keeps the store on its disk, which goes by the person's word alone still
+			if err := fs145AppStop(ctx, world, "second", true); err != nil {
+				return err
+			}
 			if err := fs145AppKept(ctx, world, "second", false, sidecar.CloudCodeHoldsStore); err != nil {
 				return err
 			}

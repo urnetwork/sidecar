@@ -20,17 +20,19 @@
 //	          they registered; a test may add a registration no device holds (a modified client's) and script a
 //	          lister's next answers, as when two devices each read the list empty before either registered
 //	find      the router's Find (MailWorldSettings.Front): the first serving registration in the list's order that a
-//	          device of the world holds, else ErrSocketNoListener, so the router closes the sender's handshake as it
-//	          does for a lapsed receiver: a temporary failure, the edge holding nothing. Which of two serving listeners
-//	          sockets' own Find dials, and its load and weights, are SOCK's
+//	          device of the world holds, else ErrSocketNoListener, so the router holds the sender's handshake as it
+//	          does for a lapsed receiver, finding again until its wake hold ends (§15.6), and then closes it: a
+//	          temporary failure, the edge holding nothing. A step moves the clock through the hold from find to find
+//	          (StartTlsHeld). Which of two serving listeners sockets' own Find dials, and its load and weights, are
+//	          SOCK's
 //	route     the route names D's sidecar_id, as model.ProjectMailRoutes writes it once D's key is published
 //	admit     evs's binding check stands for the store's admission of its callers (FS-129's evs/store check): a sidecar
 //	          of the network passes and one of another network, which the store's config names nowhere, is refused.
 //	          The fake host's per-network evs gate, which stands for Pro's hosted gate, is opened for that other
 //	          network by OtherNetworkDepositor, so its request reaches the admission rather than a closed gate
 //
-// What this world leaves to other tests: §15.6's wake of an offline receiver (sidecartest's mail_m8_test.go, FS-36's
-// forced miss), the receiver's move with the mail repos' migration (the sidecar package's mail_receiver_move_test.go),
+// What this world leaves to other tests: the wake that a hold's hint gives an offline receiver (sidecartest's
+// mail_m8_test.go, FS-36's forced miss), the receiver's move with the mail repos' migration (the sidecar package's mail_receiver_move_test.go),
 // a reader's alarms (mail_receiver_community_test.go) and the same-network deposits the write queue keeps (FS-130's
 // builder and TestMailSameNetworkDepositWaitsForTheHolder). Nothing sleeps: a step waits on the list, a timer of the
 // world's clock or the router's answer.
@@ -41,6 +43,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -483,6 +486,8 @@ type MailCommunityWorld struct {
 	stateLock sync.Mutex
 	devices   []*MailCommunityDevice
 	published []*MailCommunityPublish
+	// when each of the router's Finds that found no receiver ran, in order
+	missTimes []time.Time
 }
 
 // The world: D's island store on the local backend, MailWorld's router, session and evs on it, and D. A nil settings
@@ -632,7 +637,74 @@ func (self *MailCommunityWorld) find(world *MailWorld, request *mxedgeservice.Mx
 		}()
 		return listener.TlsFrontTestListener, nil
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.missTimes = append(self.missTimes, self.Mail.Clock.Now())
+	}()
+	self.notifier.notify()
 	return nil, &sidecar.SocketCodeError{Err: sidecar.ErrSocketNoListener}
+}
+
+// How many of the router's Finds found no receiver so far.
+func (self *MailCommunityWorld) missCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.missTimes)
+}
+
+// When the router's wake hold (§15.6) that began at the miss of index first finds a receiver again, its end being the
+// last such time: a WakeHoldFindInterval past its latest miss, cut at WakeHoldTimeout past its first. held is false
+// before that miss, and once the clock has reached the time and the router has not missed again.
+func (self *MailCommunityWorld) holdFindTime(first int) (findTime time.Time, endTime time.Time, held bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if len(self.missTimes) <= first {
+		return time.Time{}, time.Time{}, false
+	}
+	settings := mxedgeservice.DefaultMxEdgeSettings()
+	endTime = self.missTimes[first].Add(settings.WakeHoldTimeout)
+	findTime = self.missTimes[len(self.missTimes)-1].Add(settings.WakeHoldFindInterval)
+	if endTime.Before(findTime) {
+		findTime = endTime
+	}
+	return findTime, endTime, self.Mail.Clock.Now().Before(findTime)
+}
+
+// STARTTLS from a sender while no device serves: the router holds the handshake (see the file header's find row), and
+// the clock moves through the hold from one find to the next, each finding no receiver, to its end, where the router
+// closes the handshake. Returns the handshake's error, nil where it went through. Fails the test where the router did
+// not hold it to the end.
+func (self *MailCommunityWorld) StartTlsHeld(mta *sidecartest.ScriptedMta, config *tls.Config) error {
+	self.t.Helper()
+	first := self.missCount()
+	quietAt := self.Mail.Clock.Now().Add(mxedgeservice.DefaultMxEdgeSettings().StartTlsQuietTimeout)
+	done := make(chan error, 1)
+	go func() {
+		_, err := mta.StartTls(config)
+		done <- err
+	}()
+	self.AdvanceTo(quietAt)
+	for {
+		// the miss first: the router's other waits may stand at the same time before it
+		var findTime, endTime time.Time
+		self.Await("the router's find with no device serving", func() bool {
+			var held bool
+			findTime, endTime, held = self.holdFindTime(first)
+			return held
+		})
+		self.AdvanceTo(findTime)
+		if findTime.Equal(endTime) {
+			break
+		}
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(self.Mail.settings.StepTimeout):
+		self.t.Fatalf("the handshake outlived the router's wake hold; %s", self.snapshot())
+		return nil
+	}
 }
 
 // Waits until done answers true, rechecking it at each change of the world and each timer set on its clock: every step
