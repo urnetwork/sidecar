@@ -295,7 +295,7 @@ func BuildFakeReleaseUr(ctx context.Context, args *FakeReleaseUrBuildArgs, log i
 	if goos == "" {
 		goos = "linux"
 	}
-	command := exec.CommandContext(ctx, program, "build", "-trimpath", "-ldflags=-s -w", "-overlay", overlayPath, "-o", output, ".")
+	command := exec.CommandContext(ctx, program, "build", "-trimpath", "-ldflags=-s -w", "-overlay", overlayPath, "-o", output, "./ur")
 	command.Dir = filepath.Join(source, "cli")
 	command.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOWORK=off")
 	if args.Goarch != "" {
