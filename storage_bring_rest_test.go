@@ -153,7 +153,10 @@ func TestStorageBringAsksBeforeItMergesIntoARepo(t *testing.T) {
 		}
 		mailcfg.Step, mailcfg.ClashId = SidecarMigrationStepInventoried, &clashId
 		if cut {
-			mailcfg.Step = SidecarMigrationStepCut
+			// a merge gives its source back by the cut that it recorded with the step
+			cutId := NewId()
+			mailcfg.Step, mailcfg.SourceCutId = SidecarMigrationStepCut, &cutId
+			test.source.cuts[evsUrlId(mailcfg.RepoId)] = cutId
 		}
 		run.migration.Clashes = []*SidecarMigrationClash{{
 			ClashId: &clashId, RepoId: mailcfg.RepoId, WithRepoId: &held.RepoId, Kind: mailcfg.Kind, Choice: SidecarMigrationMerge,
