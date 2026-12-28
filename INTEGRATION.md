@@ -525,7 +525,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 26 | 257 |
+| `sidecare2e` | 26 | 270 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
