@@ -97,16 +97,22 @@ func (self *Sidecar) signEnclaveEnd(ctx context.Context, signedType bridge.Signe
 	return self.awaitConfigEntry(ctx, pins)
 }
 
-// Waits until the follower's own verified state holds the newest of pins.
+// Waits until this device's own verified state holds the newest of pins.
 func (self *Sidecar) awaitConfigEntry(ctx context.Context, pins []*bridge.AuthPin) error {
 	version := uint64(0)
 	for _, pin := range pins {
 		version = max(version, pin.GetVersion())
 	}
-	follower := self.ConfigFollower()
-	if version == 0 || follower == nil || follower.Client() == nil {
+	var client *ConfigClient
+	if follower := self.ConfigFollower(); follower != nil {
+		client = follower.Client()
+	} else if authority, ok := self.authority().(*ConfigAuthority); ok && authority != nil {
+		// a Sidecar that was given a log's client without a follower of its own reads its state there (verifiedConfigState)
+		client = authority.client
+	}
+	if version == 0 || client == nil {
 		return ctx.Err()
 	}
-	_, err := follower.Client().WaitFor(ctx, version)
+	_, err := client.WaitFor(ctx, version)
 	return err
 }

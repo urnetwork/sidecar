@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // An enclave world whose VM's evidence is refused.
@@ -72,6 +73,11 @@ func (self *testCloudNoStoreHolder) cloudKeepsStore(sidecarId Id) (bool, error) 
 
 // See cloudWizardNetwork. An enclave that was refused was never named as the network's indexer.
 func (self *testCloudNoStoreHolder) cloudEndIndexer(ctx context.Context, record *CloudStackRecord) error {
+	return nil
+}
+
+// See cloudWizardNetwork.
+func (self *testCloudNoStoreHolder) cloudAwaitEnded(ctx context.Context, ended []*bridge.AuthPin) error {
 	return nil
 }
 

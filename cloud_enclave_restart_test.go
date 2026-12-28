@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -537,6 +538,74 @@ func TestCloudEnclaveDeleteWithItsStoreEndsTheIncarnation(t *testing.T) {
 	world.logRevocation(t, posted, *first.SidecarId)
 	if err := wizard.Delete(t.Context(), first.StackId, true); err != nil || len(world.adapter.stacks) != 0 {
 		t.Fatalf("the delete with the store: %v, %d stacks", err, len(world.adapter.stacks))
+	}
+}
+
+// The network whose log this device doesn't get to read, or takes the designation's end no more, as the test says.
+type testCloudClosedLog struct {
+	*testCloudStoreKeeper
+	isUnread  bool
+	isPending bool
+}
+
+// Ends with the wait where the log's word never comes.
+func (self *testCloudClosedLog) cloudAwaitEnded(ctx context.Context, ended []*bridge.AuthPin) error {
+	if self.isUnread {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return self.testCloudStoreKeeper.cloudAwaitEnded(ctx, ended)
+}
+
+// The end signed and not taken, where the test says so.
+func (self *testCloudClosedLog) cloudEndIndexer(ctx context.Context, record *CloudStackRecord) error {
+	if self.isPending {
+		return ErrSidecarActPending
+	}
+	return self.testCloudStoreKeeper.cloudEndIndexer(ctx, record)
+}
+
+// The network's log on the enclave's own disk closes with its device: one press still ends the wait and what the person
+// pays for. Where the disk has nothing of the storage alone, the log is elsewhere: nothing goes before it has both ends,
+// and the next press goes on.
+func TestCloudEnclaveDeleteEndsThoughItsLogClosed(t *testing.T) {
+	moveWaits := enclaveStoreMoveWaits
+	t.Cleanup(func() { enclaveStoreMoveWaits = moveWaits })
+	for _, c := range []struct {
+		name string
+		log  testCloudClosedLog
+		// the storage goes with the machine
+		loses bool
+	}{
+		{name: "unread, with the storage", log: testCloudClosedLog{isUnread: true}, loses: true},
+		{name: "unread, without the storage", log: testCloudClosedLog{isUnread: true}},
+		{name: "pending, with the storage", log: testCloudClosedLog{isPending: true}, loses: true},
+		{name: "pending, without the storage", log: testCloudClosedLog{isPending: true}},
+	} {
+		enclaveStoreMoveWaits = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (bool, error) { return !c.loses, nil }
+		world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
+		first := world.finished(t, CloudKindIndexerEnclave)
+		posted := len(world.posted(t))
+		wizard, log := world.currentWizard(), c.log
+		wizard.settings.EndReadTimeout = 20 * time.Millisecond
+		log.testCloudStoreKeeper = &testCloudStoreKeeper{cloudWizardNetwork: wizard.network, holderId: *first.SidecarId}
+		wizard.network = &log
+		args := &CloudDeleteArgs{CloudFactsArgs: CloudFactsArgs{StackId: first.StackId}, DeleteStore: c.loses}
+		erased, err := wizard.Erase(t.Context(), args)
+		if c.loses {
+			if err != nil || !erased.IndexerStands || len(world.adapter.stacks) != 0 {
+				t.Errorf("%s: %+v, %v, %d stacks", c.name, erased, err, len(world.adapter.stacks))
+			}
+			continue
+		}
+		if refused := CloudErrorCode(err) == CloudCodeConflict || c.log.isPending && errors.Is(err, ErrSidecarActPending); !refused || len(world.adapter.stacks) != 1 {
+			t.Fatalf("%s: %v, %d stacks", c.name, err, len(world.adapter.stacks))
+		}
+		world.logRevocation(t, posted, *first.SidecarId)
+		log.isUnread, log.isPending = false, false
+		if erased, err = wizard.Erase(t.Context(), args); err != nil || erased.IndexerStands || len(world.adapter.stacks) != 0 {
+			t.Errorf("%s, pressed again: %+v, %v, %d stacks", c.name, erased, err, len(world.adapter.stacks))
+		}
 	}
 }
 

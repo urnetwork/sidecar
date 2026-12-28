@@ -591,7 +591,7 @@ func (self *enclaveBrokerSource) observe(ctx context.Context, target EnclaveLife
 }
 
 // See enclaveIncarnationHost.
-func (self *enclaveBrokerSource) latestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
+func (self *enclaveBrokerSource) LatestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
 	view, err := self.view(ctx, enclaveId)
 	if enclaveRoomUnknown(err) {
 		return 0, nil

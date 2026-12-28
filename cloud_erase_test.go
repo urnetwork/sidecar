@@ -8,6 +8,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Ends the designation that the test set, or answers the error it was given once.
@@ -22,6 +24,11 @@ func (self *testCloudNetwork) cloudEndIndexer(ctx context.Context, record *Cloud
 		self.ended = append(self.ended, *record.EnclaveId)
 	}
 	return nil
+}
+
+// See cloudWizardNetwork: what the test's network ends, it has read.
+func (self *testCloudNetwork) cloudAwaitEnded(ctx context.Context, ended []*bridge.AuthPin) error {
+	return self.fail("await_ended")
 }
 
 // A cloud whose delete has its two halves.

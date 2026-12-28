@@ -72,6 +72,10 @@ type CloudSettings struct {
 	// The longest one of create's steps may run before it fails and the stack record keeps the step before it, beside
 	// what the boot and evidence steps themselves wait for (stepTimeout).
 	StepTimeout time.Duration
+	// How long a delete waits for this device to read that the enclave's device is out. A log on the enclave's own disk
+	// closes with that device, so the word of it may never come. Under the daemon's own limit for a call (30 seconds), so
+	// that one press goes through.
+	EndReadTimeout time.Duration
 	// How many times one step's call to the cloud is tried before the step fails.
 	StepTryCount int
 	// How long create waits for the VM's boot line on its serial console before the invite is replaced or CLOUD_ENROLL
@@ -205,6 +209,7 @@ func DefaultCloudSettings() *CloudSettings {
 		InviteMinLifetime:        5 * time.Minute,
 		InviteReplacementCount:   1,
 		StepTimeout:              10 * time.Minute,
+		EndReadTimeout:           20 * time.Second,
 		StepTryCount:             3,
 		ConsoleWaitTimeout:       15 * time.Minute,
 		ConsolePollInterval:      10 * time.Second,
