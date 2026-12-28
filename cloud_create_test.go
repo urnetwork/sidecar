@@ -274,3 +274,51 @@ func TestCloudAdmitReadsTheStateAgainAfterTheLookup(t *testing.T) {
 		}
 	}
 }
+
+// A create that waits for its approval waits on where one look at api goes unanswered, as when a phone changes networks.
+// Before the approval is open, on api's own refusal and once the person gave the create up, the step fails as before.
+func TestCloudAdmitWaitsOnWhereApiGivesNoAnswer(t *testing.T) {
+	target, memberId, approvalId := testBindingFields(), Id{10}, Id{11}
+	for _, c := range []struct {
+		name    string
+		opened  bool
+		status  int
+		givesUp bool
+		pending string
+	}{
+		{name: "no reply", opened: true, pending: "admission"},
+		{name: "a server that fails", opened: true, status: http.StatusServiceUnavailable, pending: "admission"},
+		{name: "no reply before the approval is open"},
+		{name: "a refusal", opened: true, status: http.StatusForbidden},
+		{name: "the person gives it up", opened: true, givesUp: true},
+	} {
+		f := newCloudIdentityFixture(t)
+		selfId, authority := f.device.identity.SidecarId, newTestActAuthority()
+		row := &bridge.SidecarRow{SidecarId: selfId.Bytes(), MemberId: memberId.Bytes(), AdmittedAt: 41}
+		authority.sidecars[selfId] = &AclSidecar{Row: row, MemberId: memberId}
+		authority.consents[[2]Id{selfId, memberId}] = true
+		f.device.setAuthority(authority)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.transport.answer = func(request *http.Request, _ []byte) (*http.Response, error) {
+			if c.givesUp {
+				cancel()
+			}
+			if c.status == 0 {
+				return nil, errors.New("the network is unreachable")
+			}
+			return syntheticResponse(request, c.status, `{"code":"synthetic","error":"synthetic"}`, nil), nil
+		}
+		record := &CloudStackRecord{SidecarId: &target.SidecarId, SafetyNumber: cloudTestDigits}
+		if c.opened {
+			record.ApprovalId = &approvalId
+		}
+		pending, err := (&cloudCreateRun{wizard: &CloudWizard{network: f.device}}).admit(ctx, record)
+		cancel()
+		if pending != c.pending || (err == nil) != (c.pending != "") {
+			t.Errorf("%s: pending %q, %v", c.name, pending, err)
+		}
+		if c.opened != (record.ApprovalId != nil) || c.opened && *record.ApprovalId != approvalId {
+			t.Errorf("%s: the approval is %v", c.name, record.ApprovalId)
+		}
+	}
+}

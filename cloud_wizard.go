@@ -1063,6 +1063,9 @@ func (self *cloudCreateRun) admit(ctx context.Context, record *CloudStackRecord)
 	case errors.Is(err, ErrSidecarApprovalAuthority) && network.cloudAdmitted(*record.SidecarId):
 		// the person's approval landed since the look above, while api was asked for the VM's identity
 		return "", nil
+	case record.ApprovalId != nil && errors.Is(err, errCloudIdentityUnread) && !errors.Is(ctx.Err(), context.Canceled):
+		// the approval is open already, and a phone that changes networks misses an answer: the next look asks again
+		return "admission", nil
 	case errors.Is(err, ErrCloudIndexerAdmissionDenied):
 		return "", cloudRefusal(CloudCodeDenied, "the VM's admission was denied")
 	case errors.Is(err, ErrCloudIndexerAdmissionDecided):
