@@ -78,6 +78,8 @@ var harnessGuestTools = map[string]bool{
 	CalendarToolList: false, CalendarToolAdd: false, CalendarToolUpdate: false, CalendarToolDelete: false,
 	ServiceToolConnectionsList: false, ServiceToolConnectionRequest: false, ServiceToolCall: false,
 	HarnessToolComputeBudgetRaise: false,
+	// the person's own connected harnesses: another agent does the work there, on a plan that serves its person alone
+	"harness_models": false, "harness_run": false, "harness_run_wait": false, "harness_run_steer": false, "harness_run_stop": false,
 	// the folders of the person's phone
 	HarnessToolFolderList: false, HarnessToolFolderRead: false, HarnessToolFolderWrite: false, HarnessToolFolderDelete: false,
 }
