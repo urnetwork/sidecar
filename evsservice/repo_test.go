@@ -346,7 +346,8 @@ func TestRepoRestoreRacedAgainstNowHasOneWinner(t *testing.T) {
 	}
 }
 
-// The repo's objects of every family, written by hand on its cluster and the segment cluster, and its Redis keys.
+// The repo's objects of every family, written by hand on its cluster and the segment cluster, and its Redis keys. The head
+// is a placeholder's, which every reader takes for a ref with nothing in it; the others are no object of their family.
 func (self *evsFixture) plantRepoObjects(repoId sidecar.Id) {
 	cluster := self.rawCluster("meta-1")
 	refId := testId("ref")
@@ -354,7 +355,6 @@ func (self *evsFixture) plantRepoObjects(repoId sidecar.Id) {
 	keys := []string{
 		SlotKey(repoId, testId("slot")),
 		IndexEntryKey(repoId, refId, 1, sidecar.EvsTokenPath{token}),
-		HeadKey(repoId, refId),
 		LogPageKey(repoId, refId, 0),
 		PathMapKey(repoId, refId, 2, make([]byte, 32), 1),
 		PidxKey(repoId, refId, 1, testId("container")),
@@ -366,6 +366,13 @@ func (self *evsFixture) plantRepoObjects(repoId sidecar.Id) {
 		if _, err := cluster.PutIfNoneMatch(self.ctx, key, []byte("ciphertext"), nil); err != nil {
 			self.t.Fatal(err)
 		}
+	}
+	placeholder, err := proto.Marshal(&protocol.EvsHead{Fence: 1, FenceMs: self.clock.Now().UnixMilli()})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if _, err := cluster.PutIfNoneMatch(self.ctx, HeadKey(repoId, refId), placeholder, nil); err != nil {
+		self.t.Fatal(err)
 	}
 	segmentCluster, err := self.host.Blobs.SegmentCluster()
 	if err != nil {
