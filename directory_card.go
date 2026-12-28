@@ -600,16 +600,25 @@ func (self *directoryFiles) breached(path string) bool {
 // The repos whose r/ file the copy holds in a version not judged yet: its push's pin ahead of the state, or a file that
 // did not open or was not kept.
 func (self *directoryFiles) unjudgedRepos() map[Id]bool {
-	files := self.client.store.filesForFold()
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	repoIds := map[Id]bool{}
-	for _, file := range files {
-		if repoId, ok := directoryRepoPathRepo(file.Path); ok && self.judged[file.Path] < file.PushVersion {
+	for _, file := range self.client.store.filesForFold() {
+		if repoId, ok := directoryRepoPathRepo(file.Path); ok && self.unjudged(file) {
 			repoIds[repoId] = true
 		}
 	}
 	return repoIds
+}
+
+// Whether file, a version the copy holds, nil for none, is not judged yet.
+func (self *directoryFiles) unjudged(file *DirectoryCardFile) bool {
+	if file == nil {
+		return false
+	}
+	// what was accepted before a restart is judged, once it is read
+	self.acceptedAt(file.Path)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.judged[file.Path] < file.PushVersion
 }
 
 // The seq a version at path must rise above: the last accepted there, 0 for none.
@@ -926,10 +935,15 @@ func (self *directoryFiles) judgeCardRemoval(auth DirectoryAuthView, file *Direc
 // The cards ref's file at path as this copy holds it: its version, 0 where the path holds none or a removal, which is
 // what a path CAS write from it names.
 func (self *DirectoryClient) cardPathVersion(path string) uint64 {
-	if file := self.cardPathFile(path); file != nil && !file.Removed {
-		return file.Version
+	return directoryFileCasVersion(self.cardPathFile(path))
+}
+
+// The version a path CAS write over file names, the newest a copy holds at its path: 0 for nil or a removal.
+func directoryFileCasVersion(file *DirectoryCardFile) uint64 {
+	if file == nil || file.Removed {
+		return 0
 	}
-	return 0
+	return file.Version
 }
 
 // The newest version this copy holds at path, a removal among them; nil where it holds none.
