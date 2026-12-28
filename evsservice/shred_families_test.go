@@ -54,6 +54,9 @@ func TestShredNamesEveryKeyFamily(t *testing.T) {
 		batchKeyPrefix: "holds many repos' records, and goes whole within 26 h of its minute",
 		slotKeyPrefix:  "step 2",
 		dropsKeyPrefix: "step 5, by its one key",
+		heldKeyPrefix:  "the final pass, once no hold covers the repo (TestReconcileQueuesTheHoldsFolders)",
+		// a place inside a folder under held/
+		heldRecordKeyPart: "with its folder",
 	}
 	for _, family := range append(append([]string{}, evsShredMetadataFamilies...), evsShredSegmentFamilies...) {
 		handled[family] = "step 5"

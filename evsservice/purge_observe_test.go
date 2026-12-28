@@ -7,6 +7,7 @@ package evsservice
 // sample before the sweep's DELETEs keeps a list that names what a version that stays names (owner decision 1586).
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -157,6 +158,15 @@ func TestSweepUnderOnKeepsAListTheSampleFindsRetained(t *testing.T) {
 	fixture := newPushFixture(t, nil)
 	fixture.checkFormat2Pushes()
 	firstId, secondId := fixture.versionlessTwice()
+	segmentCluster, err := fixture.host.Blobs.SegmentCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range [][32]byte{firstId, secondId} {
+		if _, err := segmentCluster.PutIfNoneMatch(fixture.ctx, SegmentKey(fixture.check.repoId, id), bytes.Repeat([]byte{1}, 4096), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	check, lines := fixture.observeCheck()
 	sweep, err := NewSweep(fixture.host.ServiceHost(), &SweepDeps{
 		Format2: &testFormat2Gate{purge: sidecar.Format2On}, EvsSettings: fixture.settings, Observe: check,

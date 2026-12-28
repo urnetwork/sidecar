@@ -202,7 +202,8 @@ func TestDroppedVersionReadersOfAPushInParts(t *testing.T) {
 	world.checkDroppedVersionReaders(early, 2, "beta")
 }
 
-// Zeros evs sends for a version no DROP took refuse the record, whatever else the ref dropped.
+// Zeros evs sends for a version no DROP took refuse the record, whatever else the ref dropped. A mirror names that record
+// missing, keeps none of it and stays below its version (evs_mirror_elided.go's missing row).
 func TestZerosNoDropTookAreRefused(t *testing.T) {
 	world := newDropIndexClientWorld(t)
 	preview := world.historyAndPreview()
@@ -214,8 +215,11 @@ func TestZerosNoDropTookAreRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mirror.Sync(world.ctx); !errors.Is(err, sidecar.ErrEvsEntryRefused) {
-		t.Errorf("a mirror took zeros no DROP covers: %v", err)
+	if synced, err := mirror.Sync(world.ctx); err != nil || synced.MissingCount != 1 {
+		t.Errorf("a mirror took zeros no DROP covers: %+v, %v", synced, err)
+	}
+	if coverage, err := mirror.Coverage(world.ctx); err != nil || coverage.Full || len(coverage.Refs) != 1 || coverage.Refs[0].HeadVersion <= coverage.Refs[0].MirroredVersion {
+		t.Errorf("a mirror covers zeros no DROP covers: %+v, %v", coverage, err)
 	}
 	if _, err := client.Repo(world.repoId).StorageStatus(world.ctx, nil); !errors.Is(err, sidecar.ErrEvsEntryRefused) {
 		t.Errorf("a storage status took zeros no DROP covers: %v", err)
