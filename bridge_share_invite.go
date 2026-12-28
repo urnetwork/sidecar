@@ -305,6 +305,10 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	if err := self.shareGrantable(acts, targets); err != nil {
 		return nil, err
 	}
+	// nor can anything be written for a share while the storage's device is away
+	if err := self.shareStorageThere(ctx); err != nil {
+		return nil, err
+	}
 	// whose word on the share the other network takes from here on (bridge_share_statement.go)
 	targets.Vouchers = acts.view.shareVouchers()
 	code := make([]byte, bridgeShareCodeByteCount)
