@@ -106,19 +106,29 @@ func (self *testRefusedBaseWorld) expectStopped(label string, client *ConfigClie
 // A device that refused a base starts on the base before it, however often it restarts, meets the refused one and
 // refuses it again, with an alarm that names who signed it. api serves nothing older than the base before, so a start
 // from api alone would begin at the refused one and believe it. Once api's log holds another entry there the device
-// follows on, and a phone keeps no more than it did.
+// follows on, and a phone keeps no more than it did: its newest bases' rows where they fit in what it keeps (D-EVS-76),
+// and none where they do not.
 func TestARefusedBaseIsRefusedAgainAfterEveryRestart(t *testing.T) {
-	for _, fullTail := range []bool{false, true} {
+	for _, keeps := range []struct{ fullTail, rows bool }{{false, false}, {false, true}, {true, true}} {
+		fullTail := keeps.fullTail
 		world := newTestRefusedBaseWorld(t)
+		newestRows := world.net.source.rows[[32]byte(world.net.log.State().Base().GetRowsSha256())]
+		if len(newestRows) == 0 {
+			t.Fatal("the net has no rows of its newest base")
+		}
 		settings := func() *ConfigClientSettings {
 			settings := DefaultConfigClientSettings()
 			settings.RetainFullTail = fullTail
+			if !keeps.rows {
+				settings.RetainedEntryByteCount = len(newestRows) - 1
+			}
 			return settings
 		}
 		client := world.client(settings())
 		held := world.caughtUp(client).Pin().GetVersion()
-		if document := world.store.document(t); (0 < len(document.Rows)) != fullTail {
-			t.Fatalf("full tail %t: %d rows kept while it follows", fullTail, len(document.Rows))
+		rowsCount := len(world.store.document(t).Rows)
+		if (0 < rowsCount) != keeps.rows {
+			t.Fatalf("full tail %t, rows that fit %t: %d rows kept while it follows", fullTail, keeps.rows, rowsCount)
 		}
 		world.forge()
 		world.projection.stateLock.Lock()
@@ -143,8 +153,10 @@ func TestARefusedBaseIsRefusedAgainAfterEveryRestart(t *testing.T) {
 		if fork := client.Fork(); fork != nil {
 			t.Errorf("full tail %t: with another entry there the stop is %v", fullTail, fork)
 		}
-		if document := world.store.document(t); document.RefusedBase != nil || (0 < len(document.Rows)) != fullTail {
-			t.Errorf("full tail %t: after the stop the store holds the refusal %v and %d rows", fullTail, document.RefusedBase, len(document.Rows))
+		if document := world.store.document(t); document.RefusedBase != nil || (0 < len(document.Rows)) != keeps.rows ||
+			!fullTail && rowsCount < len(document.Rows) {
+			t.Errorf("full tail %t, rows that fit %t: after the stop the store holds the refusal %v and %d rows, before it %d",
+				fullTail, keeps.rows, document.RefusedBase, len(document.Rows), rowsCount)
 		}
 	}
 }
