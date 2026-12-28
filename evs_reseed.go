@@ -38,10 +38,11 @@
 //
 // A format-2 repo, on a client whose format-2 reader is installed (§11.13's re-seed row; EVS2-M10-13): a versionless
 // path re-seeds content only for versions this device holds. A version whose path a later version the mirror holds
-// writes or removes is replaced: its kind-5 content the mirror no longer holds is not sent, and the version goes as its
-// statement and entry versions, which read `collected`, as do its staged segments, which no later version cites. A
-// segment that later versions go on with is replaced only with the last of them, and never once a versioned one took it
-// over: until then the version goes without it, as the next row says. A
+// writes or removes, or one that removes a directory above it (evs_path_changes.go), is replaced: its kind-5 content the
+// mirror no longer holds is not sent, and the version goes as its statement and entry versions, which read `collected`,
+// as do its staged segments, which no later version cites. A segment that later versions go on with is replaced only with
+// the last of them, and never once a versioned one took it over: until then the version goes without it, as the next row
+// says. A
 // version no held version replaces sends its kind-5 content, and goes without a kind-5 segment the mirror lacks for it,
 // which evs then reports lost unless another device sends it (evs_reseed_lost.go); its staged segments, which ride its
 // record's tail in the mirror, or lie in its seg/ where
@@ -751,9 +752,8 @@ func (self *evsReseedRun) heldVersionWithin(ref *EvsReseedRef, version uint64, s
 
 // For a format-2 mirror, what the versions it holds of a ref say became of each other's kind-5 content.
 type evsReseedHistory struct {
-	// by token path's KeyString, the newest version that writes or removes the path, and the paths among them whose
-	// newest version is versionless
-	lastChanges      map[string]uint64
+	changes *evsPathChanges
+	// by token path's KeyString, the paths whose newest version is versionless
 	versionlessPaths map[string]bool
 	// by segment id, the newest version that goes on with a segment an earlier one introduced: the kept chunks of large
 	// files. The rest are named by the version that introduced them alone
@@ -770,7 +770,7 @@ type evsReseedCited struct {
 
 // A history of no version.
 func newEvsReseedHistory() *evsReseedHistory {
-	return &evsReseedHistory{lastChanges: map[string]uint64{}, versionlessPaths: map[string]bool{}, cited: map[string]*evsReseedCited{}}
+	return &evsReseedHistory{changes: newEvsPathChanges(), versionlessPaths: map[string]bool{}, cited: map[string]*evsReseedCited{}}
 }
 
 // The history of a ref, read before the walk as far as the mirror holds the ref whole.
@@ -796,9 +796,9 @@ func (self *evsReseedHistory) note(version uint64, checked *EvsCheckedPayload) {
 	overVersionless := slices.ContainsFunc(checked.Changes, func(change *EvsCheckedChange) bool {
 		return self.versionlessPaths[change.TokenPath.KeyString()]
 	})
+	self.changes.note(version, checked.Changes)
 	for _, change := range checked.Changes {
 		path := change.TokenPath.KeyString()
-		self.lastChanges[path] = version
 		delete(self.versionlessPaths, path)
 		entry := &protocol.EvsEntryVersion{}
 		if !change.WritesEntry() || proto.Unmarshal(change.EntryVersion, entry) != nil {
@@ -861,7 +861,7 @@ func newEvsReseedContent(version uint64, checked *EvsCheckedPayload) *evsReseedC
 }
 
 // Whether segmentId, which this version names, is content only of replaced versionless versions: kind-5 locators alone
-// name it, and a later version the mirror holds writes or removes each path by which the last version naming it does.
+// name it, and a later version the mirror holds replaced the last one naming it at each of its paths.
 func (self *evsReseedContent) collected(segmentId []byte, history *evsReseedHistory) bool {
 	named, paths := self.version, self.kind5Paths[string(segmentId)]
 	if len(paths) == 0 || self.kind1[string(segmentId)] {
@@ -874,7 +874,7 @@ func (self *evsReseedContent) collected(segmentId []byte, history *evsReseedHist
 		named, paths = cited.version, cited.paths
 	}
 	for _, path := range paths {
-		if history.lastChanges[path] <= named {
+		if !history.changes.replacedSince(named, path) {
 			return false
 		}
 	}

@@ -86,7 +86,7 @@ func TestStorageMigrationColdReplayResumes(t *testing.T) {
 		t.Fatalf("a ref copied with a record missing: %+v, %v", held, err)
 	}
 	log := &evsMigrationLog{store: mirror.store.store, repoId: world.repoId, refId: world.refId}
-	if indexed, err := evsMigrationReadVersion(log.store, log.name("indexed-names")); err != nil || indexed != 2 {
+	if indexed, err := evsMigrationReadVersion(log.store, log.name("indexed-paths")); err != nil || indexed != 2 {
 		t.Fatalf("the records checked below the missing one: %d, %v", indexed, err)
 	}
 	logPagesAfterVerification := world.logPageCount
@@ -515,6 +515,18 @@ func evsTestSlotHistories(slotId Id, freshSlotId Id) []*evsTestSlotHistory {
 			{write("a", true, "1")}, {evsTestSlottedVersionless("a", freshSlotId, true, "2")},
 		}, left: []Id{freshSlotId}},
 		{name: "renamed and removed", pushes: [][]*evsTestChange{{write("a", true, "1")}, {{path: "a"}, write("b", false, "1")}, {{path: "b"}}}, left: []Id{}},
+		{name: "its directory removed", pushes: [][]*evsTestChange{
+			{{path: "d", children: []string{"a"}}, write("d/a", true, "1")}, {write("d/a", false, "2")}, {{path: "d"}},
+		}, left: []Id{}},
+		{name: "a directory above its own removed", pushes: [][]*evsTestChange{
+			{{path: "d", children: []string{"e/"}}, {path: "d/e", children: []string{"a"}}, write("d/e/a", true, "1")}, {{path: "d"}},
+		}, left: []Id{}},
+		{name: "written in the push that removes its directory", pushes: [][]*evsTestChange{
+			{{path: "d", children: []string{"a"}}, write("d/a", true, "1")}, {{path: "d"}, write("d/a", false, "2")},
+		}},
+		{name: "another directory removed", pushes: [][]*evsTestChange{
+			{{path: "d", children: []string{"a"}}, write("d/a", true, "1"), {path: "e", children: []string{"b"}}}, {{path: "e"}},
+		}},
 		{name: "written again", pushes: [][]*evsTestChange{{write("a", true, "1")}, {write("a", false, "2")}}},
 		{name: "renamed", pushes: [][]*evsTestChange{{write("a", true, "1")}, {{path: "a"}, write("b", false, "1")}}},
 		{name: "in a history that is kept", pushes: [][]*evsTestChange{
@@ -526,8 +538,9 @@ func evsTestSlotHistories(slotId Id, freshSlotId Id) []*evsTestSlotHistory {
 }
 
 // evs deletes the slot of a file whose versioning is off a minute after no version names it any more, as when the file was
-// removed (§11.13's purge row, I-EVS-9). The copy passes the slot and sends none for it, and has each of the file's
-// versions. A slot that a version still needs stops it.
+// removed (§11.13's purge row, I-EVS-9), and of one that went with its directory, which the removing push did not list, at
+// its marker's collection (§11.7's removal row). The copy passes the slot and sends none for it, and has each of the
+// file's versions. A slot that a version still needs stops it.
 func TestStorageMigrationPassesTheSlotOfARemovedVersionlessFile(t *testing.T) {
 	slotId, freshSlotId := evsTestId("the file's slot"), evsTestId("a fresh slot")
 	for _, c := range evsTestSlotHistories(slotId, freshSlotId) {

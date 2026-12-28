@@ -541,10 +541,10 @@ type evsMirrorRun struct {
 	erasures *evsMirrorErasures
 	// a storage move's judge of the source's ERASEs (evs_migration_objects.go), nil before its first
 	erasureRule *evsErasureRule
-	// format 2, per ref: the segments and slots evs did not serve whose versions the walk's end judges, the newest version the
-	// walk held the records of that changes each token path, and whether the ref's head was read again
+	// format 2, per ref: the segments and slots evs did not serve whose versions the walk's end judges, what the versions
+	// the walk held the records of changed, and whether the ref's head was read again
 	pending map[Id][]*evsMirrorPending
-	changes map[Id]map[string]uint64
+	changes map[Id]*evsPathChanges
 	// the slots among pending, by id, to which later versions of the walk add themselves
 	pendingSlots map[Id]map[string]*evsMirrorPending
 	reread       map[Id]bool

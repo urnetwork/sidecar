@@ -52,7 +52,8 @@
 //
 //	missing  a segment evs does not serve is judged at the walk's end, once the mirror holds what follows its version
 //	         (FS-70's syncing mirror): complete with no content when kind-5 locators alone name it and a later version
-//	         whose records the walk holds writes or removes each path naming it, the replaced version reading
+//	         whose records the walk holds writes or removes each path naming it, or removes a directory above it with
+//	         or without listing it (evs_path_changes.go), the replaced version reading
 //	         `collected`, or when a held DROP whose window passed with no cancel held lists each version naming it. Where
 //	         the push's record says that it came back to evs without the segment after a site loss
 //	         (evs_reseed_absent.go), the version is held all the same, and the segment is named with what else the
@@ -766,17 +767,12 @@ func (self *evsMirrorRun) noteChanges(refId Id, version uint64, checked *EvsChec
 		return
 	}
 	if self.changes == nil {
-		self.changes = map[Id]map[string]uint64{}
+		self.changes = map[Id]*evsPathChanges{}
 	}
-	changes := self.changes[refId]
-	if changes == nil {
-		changes = map[string]uint64{}
-		self.changes[refId] = changes
+	if self.changes[refId] == nil {
+		self.changes[refId] = newEvsPathChanges()
 	}
-	for _, change := range checked.Changes {
-		key := change.TokenPath.KeyString()
-		changes[key] = max(changes[key], version)
-	}
+	self.changes[refId].note(version, checked.Changes)
 }
 
 // For a format-2 reader, by segment id: the versions of the push naming each segment. nil for format 1 alone.
@@ -1008,14 +1004,11 @@ func (self *evsMirrorRun) cameWithout(refId Id, item *evsMirrorPending) (bool, e
 	return self.mirror.store.cameWithout(statement, key.ObjectId, item.named.isVersionless)
 }
 
-// Whether a later version the walk holds the records of writes or removes each path naming the segment or the slot.
-func evsMirrorReplacedAll(item *evsMirrorPending, changes map[string]uint64) bool {
-	for _, path := range item.named.paths {
-		if changes[path.tokenPath.KeyString()] <= path.statementVersion {
-			return false
-		}
-	}
-	return true
+// Whether a later version the walk holds the records of replaced each version naming the segment or the slot.
+func evsMirrorReplacedAll(item *evsMirrorPending, changes *evsPathChanges) bool {
+	return !slices.ContainsFunc(item.named.paths, func(path *evsMirrorNamedPath) bool {
+		return !changes.replacedSince(path.statementVersion, path.tokenPath.KeyString())
+	})
 }
 
 // Whether an executed drop the mirror holds lists each version naming the segment.
@@ -1095,7 +1088,7 @@ type evsMirrorCheckLack struct {
 	now time.Time
 	// whether a DROP's signer might sign it, or cancel one: one that might not counts for neither
 	signed  func(statement *EvsStatement, cancel bool) bool
-	changes map[string]uint64
+	changes *evsPathChanges
 	// by drop id in hex
 	drops     map[string]*evsMirrorHeldDrop
 	cancelled map[string]bool
@@ -1124,16 +1117,13 @@ func (self *EvsMirror) newCheckLack() *evsMirrorCheckLack {
 	}
 	return &evsMirrorCheckLack{
 		now: self.client.clock.Now(), signed: signed,
-		changes: map[string]uint64{}, drops: map[string]*evsMirrorHeldDrop{}, cancelled: map[string]bool{},
+		changes: newEvsPathChanges(), drops: map[string]*evsMirrorHeldDrop{}, cancelled: map[string]bool{},
 	}
 }
 
 // Notes a walked version's changes and DROP.
 func (self *evsMirrorCheckLack) note(refId Id, statement *EvsVerifiedStatement, checked *EvsCheckedPayload) {
-	for _, change := range checked.Changes {
-		key := change.TokenPath.KeyString()
-		self.changes[key] = max(self.changes[key], statement.Version)
-	}
+	self.changes.note(statement.Version, checked.Changes)
 	self.elided = append(self.elided, evsMirrorElidedOf(refId, statement, checked)...)
 	push := statement.Statement.Push
 	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) == 0 || checked.Drop == nil {

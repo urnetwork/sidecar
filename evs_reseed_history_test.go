@@ -65,6 +65,13 @@ func TestEvsReseedTakesNoContentForCollectedThatALaterVersionNames(t *testing.T)
 		{name: "taken over by a versioned version, then removed", later: [][]*EvsCheckedChange{
 			{evsTestHistoryChange(t, "d/a", on, "k1:c1", "k1:c2")}, {remove("d/a")},
 		}},
+		{name: "its directory removed", later: [][]*EvsCheckedChange{{remove("d")}}, collected: true},
+		{name: "written again with it, then its directory removed", later: [][]*EvsCheckedChange{
+			{evsTestHistoryChange(t, "d/a", off, "k5:c1", "k5:n2")}, {remove("d")},
+		}, collected: true},
+		{name: "written with it in the push that removes its directory", later: [][]*EvsCheckedChange{
+			{remove("d"), evsTestHistoryChange(t, "d/a", off, "k5:c1", "k5:n2")},
+		}},
 		{name: "renamed", later: [][]*EvsCheckedChange{{remove("d/a"), evsTestHistoryChange(t, "b", off, "k5:c1", "k5:c2")}}},
 		{name: "renamed, then removed", later: [][]*EvsCheckedChange{
 			{remove("d/a"), evsTestHistoryChange(t, "b", off, "k5:c1", "k5:c2")}, {remove("b")},
@@ -88,5 +95,49 @@ func TestEvsReseedTakesNoContentForCollectedThatALaterVersionNames(t *testing.T)
 		if collected := content.collected(evsTestBytes("c1", 32), history); collected != c.collected {
 			t.Errorf("%s: taken for collected: %t", c.name, collected)
 		}
+	}
+}
+
+// What replaced a path: its next change, or the removal of a directory above it, whichever paths are noted.
+func TestEvsPathChangesTellWhatReplacedAPath(t *testing.T) {
+	const off = protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS
+	versions := [][]*EvsCheckedChange{
+		{evsTestHistoryChange(t, "d/e/a", off, "k5:c1"), evsTestHistoryChange(t, "d/b", off, "k5:c2"), evsTestHistoryChange(t, "f", off, "k5:c3")},
+		{evsTestHistoryChange(t, "d/b", off, "k5:n1")},
+		{evsTestHistoryChange(t, "d", off), evsTestHistoryChange(t, "d/b", off, "k5:n2")},
+	}
+	key := func(path string) string { return evsTestHistoryChange(t, path, off).TokenPath.KeyString() }
+	all, followed := newEvsPathChanges(), newEvsFollowedPathChanges()
+	for i, changes := range versions {
+		version := uint64(i + 1)
+		all.note(version, changes)
+		followed.note(version, changes)
+		if version == 1 {
+			for _, path := range []string{"d/e/a", "d/b"} {
+				followed.follow(key(path), version)
+			}
+		}
+	}
+	for _, c := range []struct {
+		path     string
+		version  uint64
+		replaced bool
+	}{
+		{path: "d/e/a", version: 1, replaced: true}, {path: "d/e/a", version: 3},
+		{path: "d/b", version: 1, replaced: true}, {path: "d/b", version: 2, replaced: true}, {path: "d/b", version: 3},
+		{path: "f", version: 1},
+	} {
+		if replaced := all.replacedSince(c.version, key(c.path)); replaced != c.replaced {
+			t.Errorf("%s at %d: replaced %t", c.path, c.version, replaced)
+		}
+		if replaced := followed.replacedSince(c.version, key(c.path)); c.path != "f" && replaced != c.replaced {
+			t.Errorf("%s at %d, followed: replaced %t", c.path, c.version, replaced)
+		}
+	}
+	if len(followed.newest) != 2 || len(followed.removed) != 1 {
+		t.Errorf("two followed paths note %d changed and %d removed", len(followed.newest), len(followed.removed))
+	}
+	if (*evsPathChanges)(nil).replacedSince(0, key("f")) {
+		t.Error("a ref with nothing noted replaced a path")
 	}
 }

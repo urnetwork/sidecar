@@ -4015,7 +4015,8 @@ verify    the destination checks every object as a re-seed does, statements by s
           and slots by the version naming them, and the engine compares each with the source repo's object list
           (11.12's list route) by SHA-256, passing over what is no part of the history: a segment, map part or slot
           that no version names, what a push the source refused left there (11.13's orphans row; a slot stays until
-          the repo is freed), and a versionless path's segment or slot that no version names any more, since each
+          the repo is freed), and a versionless path's segment or slot that no version names any more, the path written
+          again or removed, or a directory above it removed with or without listing it (11.7's removal row), since each
           store lets go of it by itself (11.13's purge row) and one of the two may hold it alone for a while; a merge
           is compared in both directions, and there a small segment that the destination holds as an upload while the
           source still keeps it staged in its push's record (11.7's staged row) is no difference either; since no list
