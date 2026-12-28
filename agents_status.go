@@ -1570,7 +1570,11 @@ func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 		}
 		summary = clock.MechanicalSummary(facts)
 	case outcome.Remind:
-		agent.Steer(AgentSummaryReminderText)
+		if native, ok := agent.(*harnessAgent); ok {
+			native.steerOwn(AgentSummaryReminderText)
+		} else {
+			agent.Steer(AgentSummaryReminderText)
+		}
 	}
 	if native, ok := agent.(*harnessAgent); ok {
 		self.noteMeasured(native, summary)

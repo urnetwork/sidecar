@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/mldsa"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,9 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
+	"github.com/urnetwork/connect/releasesig"
 
-	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
@@ -58,28 +56,13 @@ func newReleaseSite(t *testing.T) *computetest.FakeReleaseSite {
 	return site
 }
 
-// Whether both of a release's signatures verify over its sums under pair, read as `ur release verify` reads them.
-func releaseSignaturesGood(t *testing.T, release *computetest.FakeRelease, pair *computetest.FakeReleasePair) (bool, bool) {
-	t.Helper()
-	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pair.RsaLine()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rsaGood := sidecar.VerifyComputeReleaseSignature(release.Sums, release.RsaSignature, []ssh.PublicKey{key}) == nil
-	return rsaGood, releaseMldsaGood(t, pair, release.Sums, release.MldsaSignature)
-}
-
-func releaseMldsaGood(t *testing.T, pair *computetest.FakeReleasePair, message []byte, line []byte) bool {
-	t.Helper()
-	encoded, ok := bytes.CutPrefix(bytes.TrimSuffix(line, []byte("\n")), []byte("ml-dsa-87 ur-release "))
-	if !ok {
-		return false
-	}
-	signature, err := base64.StdEncoding.Strict().DecodeString(string(encoded))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return mldsa.Verify(pair.MldsaKey.PublicKey(), message, signature, &mldsa.Options{Context: computetest.FakeReleaseContext}) == nil
+// Nil where ur's own check takes a release's signatures under pair's keys: connect's releasesig, demanding both kinds as
+// cli/cmd_update_keys.go does.
+func releaseCheck(release *computetest.FakeRelease, pair *computetest.FakeReleasePair, spares ...*computetest.FakeReleasePair) error {
+	_, err := releasesig.Check(releasesig.Policy{State: releasesig.State2}, pair.Keys(spares...), releasesig.Release{
+		Version: release.Version, Sha256Sums: release.Sums, Sig: release.Sig, Sigs: release.Sigs,
+	}, computetest.FakeReleaseArtifactName(release.Version, computetest.FakeReleaseTarGz, "linux", "amd64"))
+	return err
 }
 
 // A GET that follows redirects, its status and body.
@@ -102,20 +85,23 @@ func releaseGet(t *testing.T, client *http.Client, address string) (int, []byte,
 
 func TestFakeReleasePairsRepeatAndDiffer(t *testing.T) {
 	first := releasePair(t, 1)
-	if first.RsaKey.N.BitLen() != 4096 || first.MldsaKey.PublicKey().Parameters() != mldsa.MLDSA87() {
-		t.Fatalf("pair 1 is RSA-%d and %s", first.RsaKey.N.BitLen(), first.MldsaKey.PublicKey().Parameters())
+	id := func(pair *computetest.FakeReleasePair) string {
+		return releasesig.KeyId(releasesig.MlDsa87Name, pair.MldsaKey.PublicKey().Bytes())
 	}
-	// a `ur` built on one machine pins what a test signs with on another, so the lines never change
-	if first.RsaFingerprint() != "SHA256:4WzwIOarZ5zk9O3+oaF22BTjBDgDkHf7w8LozKSiMV4" || first.MldsaFingerprint() != "SHA256:adrkNBoX9Uqr4m8KWCKcmf8HeRl6KemWdlkr+FU2p1o" {
-		t.Fatalf("pair 1 is no longer the pair test builds pin: %s %s", first.RsaFingerprint(), first.MldsaFingerprint())
+	if first.MldsaKey.PublicKey().Parameters() != mldsa.MLDSA87() {
+		t.Fatalf("pair 1 holds a key of %s", first.MldsaKey.PublicKey().Parameters())
 	}
-	seen := map[string]bool{first.RsaLine(): true, first.MldsaLine(): true}
+	// a `ur` built on one machine pins what a test signs with on another, so the keys never change
+	if first.Fingerprint() != "SHA256:gOen+0/Lyyr5FNoIAt/FJgEyevwGp6JW2u7hstBb1aw" || id(first) != "75379a08f83803ed" {
+		t.Fatalf("pair 1 is no longer the pair test builds pin: %s %s", first.Fingerprint(), id(first))
+	}
+	seen := map[string]bool{first.PublicLine(): true, id(first): true}
 	for _, number := range []int{2, 3} {
 		pair := releasePair(t, number)
-		if pair.Number != number || seen[pair.RsaLine()] || seen[pair.MldsaLine()] {
+		if pair.Number != number || seen[pair.PublicLine()] || seen[id(pair)] {
 			t.Fatalf("pair %d repeats a key", number)
 		}
-		seen[pair.RsaLine()], seen[pair.MldsaLine()] = true, true
+		seen[pair.PublicLine()], seen[id(pair)] = true, true
 	}
 	if _, err := computetest.NewFakeReleasePair("", 0); !errors.Is(err, computetest.ErrFakeReleaseArgs) {
 		t.Fatalf("a pair numbered 0: %v", err)
@@ -125,17 +111,21 @@ func TestFakeReleasePairsRepeatAndDiffer(t *testing.T) {
 func TestFakeReleaseIsSignedByBothKeys(t *testing.T) {
 	pair := releasePair(t, 1)
 	release := newRelease(t, &computetest.FakeReleaseArgs{
-		Version: "0.4.2-1", Pair: pair,
-		Files: map[string][]byte{"ur-0.4.2-1-linux-arm64.tar.gz": []byte("an archive\n")},
+		Version: "2026.4.2-1", Pair: pair,
+		Files: map[string][]byte{"ur-2026.4.2-1-linux-arm64.tar.gz": []byte("an archive\n")},
 	})
-	if rsaGood, mldsaGood := releaseSignaturesGood(t, release, pair); !rsaGood || !mldsaGood {
-		t.Fatalf("a good release's signatures: rsa %t mldsa %t", rsaGood, mldsaGood)
+	if err := releaseCheck(release, pair); err != nil {
+		t.Fatalf("a good release: %v", err)
 	}
-	if rsaGood, mldsaGood := releaseSignaturesGood(t, release, releasePair(t, 2)); rsaGood || mldsaGood {
-		t.Fatalf("pair 2 verifies pair 1's release: rsa %t mldsa %t", rsaGood, mldsaGood)
+	// a build pins a spare beside today's pair, and takes what either signed
+	if err := releaseCheck(release, releasePair(t, 2), pair); err != nil {
+		t.Fatalf("a release signed by the spare: %v", err)
+	}
+	if err := releaseCheck(release, releasePair(t, 2)); err == nil || !strings.Contains(err.Error(), "ed25519 bad, ml-dsa-87 missing") {
+		t.Fatalf("pair 2 takes pair 1's release: %v", err)
 	}
 	statement := struct {
-		Version         string
+		Version, Commit string
 		Artifacts       []string
 		Signed, Expires time.Time
 		Sizes           map[string]int64
@@ -143,22 +133,23 @@ func TestFakeReleaseIsSignedByBothKeys(t *testing.T) {
 	if err := json.Unmarshal(release.Statement, &statement); err != nil {
 		t.Fatal(err)
 	}
-	if statement.Version != "0.4.2-1" || !statement.Signed.Equal(releaseSigned) ||
-		statement.Expires.Sub(statement.Signed) != 60*24*time.Hour || len(statement.Artifacts) != 20 ||
-		statement.Sizes["ur-0.4.2-1-linux-arm64.tar.gz"] != 11 {
+	if statement.Version != "2026.4.2-1" || len(statement.Commit) != 40 || !statement.Signed.Equal(releaseSigned) ||
+		statement.Expires.Sub(statement.Signed) != 60*24*time.Hour || len(statement.Artifacts) != 26 ||
+		statement.Sizes["ur-2026.4.2-1-linux-arm64.tar.gz"] != 11 {
 		t.Fatalf("the statement: %+v", statement)
 	}
 	lines := strings.Split(strings.TrimSuffix(string(release.Sums), "\n"), "\n")
-	if len(lines) != 21 || !strings.Contains(string(release.Sums), "  ur-release.json\n") {
+	if len(lines) != 27 || !strings.Contains(string(release.Sums), "  ur-release.json\n") {
 		t.Fatalf("the sums list %d files", len(lines))
 	}
 	for _, args := range []*computetest.FakeReleaseArgs{
-		{Version: "0.4.2", Pair: pair, Signed: releaseSigned},
-		{Version: "0.4.2-1", Signed: releaseSigned},
-		{Version: "0.4.2-1", Pair: pair},
-		{Version: "0.4.2-1", Pair: pair, Signed: releaseSigned, Files: map[string][]byte{"other": nil}},
-		{Version: "0.4.2-1", Pair: pair, Signed: releaseSigned, Files: map[string][]byte{"ur-0.4.2-1-linux-arm64.tar.gz": {}}},
-		{Version: "0.4.2-1", Pair: pair, Signed: releaseSigned, Break: "other"},
+		{Version: "2026.4.2", Pair: pair, Signed: releaseSigned},
+		{Version: "26.4.2-1", Pair: pair, Signed: releaseSigned},
+		{Version: "2026.4.2-1", Signed: releaseSigned},
+		{Version: "2026.4.2-1", Pair: pair},
+		{Version: "2026.4.2-1", Pair: pair, Signed: releaseSigned, Files: map[string][]byte{"other": nil}},
+		{Version: "2026.4.2-1", Pair: pair, Signed: releaseSigned, Files: map[string][]byte{"ur-2026.4.2-1-linux-arm64.tar.gz": {}}},
+		{Version: "2026.4.2-1", Pair: pair, Signed: releaseSigned, Break: "other"},
 	} {
 		if _, err := computetest.NewFakeRelease(args); !errors.Is(err, computetest.ErrFakeReleaseArgs) {
 			t.Errorf("%+v: %v", args, err)
@@ -169,14 +160,26 @@ func TestFakeReleaseIsSignedByBothKeys(t *testing.T) {
 // Each broken release is wrong in its own way and no other.
 func TestFakeReleaseBreaksOneThing(t *testing.T) {
 	pair := releasePair(t, 1)
-	good := newRelease(t, &computetest.FakeReleaseArgs{Version: "0.4.3-1", Pair: pair})
+	good := newRelease(t, &computetest.FakeReleaseArgs{Version: "2026.4.3-1", Pair: pair})
+	// what ur's check of the signatures says of each, nothing where both are good. SHA256SUMS.sigs holds both, so without
+	// SHA256SUMS.sig it is ur's own demand for the file that refuses
+	broken := map[computetest.FakeReleaseBreak]string{
+		computetest.FakeReleaseNoSigs:                "ed25519 good, ml-dsa-87 missing",
+		computetest.FakeReleaseNoMldsaSignature:      "ed25519 good, ml-dsa-87 missing",
+		computetest.FakeReleaseOtherEd25519Key:       "ed25519 bad, ml-dsa-87 good",
+		computetest.FakeReleaseOtherMldsaKey:         "ed25519 good, ml-dsa-87 missing",
+		computetest.FakeReleaseOtherMldsaContext:     "ed25519 good, ml-dsa-87 bad",
+		computetest.FakeReleaseEd25519OverOtherBytes: "ed25519 bad, ml-dsa-87 good",
+		computetest.FakeReleaseMldsaOverOtherBytes:   "ed25519 good, ml-dsa-87 bad",
+	}
 	for _, how := range computetest.FakeReleaseBreaks() {
-		release := newRelease(t, &computetest.FakeReleaseArgs{Version: "0.4.3-1", Pair: pair, Break: how})
-		rsaGood, mldsaGood := releaseSignaturesGood(t, release, pair)
-		wantRsa := !strings.Contains(string(how), "rsa-signature")
-		wantMldsa := !strings.Contains(string(how), "mldsa-signature")
-		if rsaGood != wantRsa || mldsaGood != wantMldsa {
-			t.Errorf("%s: rsa %t, wanted %t; mldsa %t, wanted %t", how, rsaGood, wantRsa, mldsaGood, wantMldsa)
+		release := newRelease(t, &computetest.FakeReleaseArgs{Version: "2026.4.3-1", Pair: pair, Break: how})
+		words, err := broken[how], releaseCheck(release, pair)
+		if words == "" && err != nil || words != "" && (err == nil || !strings.Contains(err.Error(), words)) {
+			t.Errorf("%s: %v, want %q", how, err, words)
+		}
+		if missing := release.Sig == nil || release.Sigs == nil; missing != (how == computetest.FakeReleaseNoSig || how == computetest.FakeReleaseNoSigs) {
+			t.Errorf("%s: a signature file is missing: %t", how, missing)
 		}
 		if !bytes.Equal(release.Statement, good.Statement) {
 			t.Errorf("%s: another statement", how)
@@ -185,55 +188,11 @@ func TestFakeReleaseBreaksOneThing(t *testing.T) {
 		if bytes.Equal(release.Sums, good.Sums) == sumsChanged {
 			t.Errorf("%s: the sums changed is %t", how, !sumsChanged)
 		}
-		name := "ur-0.4.3-1-linux-amd64.tar.gz"
+		name := "ur-2026.4.3-1-linux-amd64.tar.gz"
 		if bytes.Equal(release.Files[name], good.Files[name]) == (how == computetest.FakeReleaseOtherArtifacts) ||
 			len(release.Files[name]) != len(good.Files[name]) {
 			t.Errorf("%s: %s is %q", how, name, release.Files[name])
 		}
-	}
-}
-
-func TestFakeKeyStatementBreaksOneSignature(t *testing.T) {
-	previous, pair := releasePair(t, 1), releasePair(t, 2)
-	for _, broken := range append([]computetest.FakeKeyStatementSignature{""}, computetest.FakeKeyStatementSignatures()...) {
-		data, err := computetest.NewFakeKeyStatement(&computetest.FakeKeyStatementArgs{Pair: pair, Previous: previous, Broken: broken})
-		if err != nil {
-			t.Fatal(err)
-		}
-		statement := struct {
-			N          int
-			Rsa, Mldsa string
-			Signatures map[computetest.FakeKeyStatementSignature]string
-		}{}
-		if err := json.Unmarshal(data, &statement); err != nil {
-			t.Fatal(err)
-		}
-		if statement.N != 2 || statement.Rsa != pair.RsaLine() || statement.Mldsa != pair.MldsaLine() {
-			t.Fatalf("statement 2 announces other keys")
-		}
-		body := []byte("ur-release-keys 2\n" + statement.Rsa + "\n" + statement.Mldsa + "\n")
-		for _, signature := range computetest.FakeKeyStatementSignatures() {
-			signer := pair
-			if strings.HasPrefix(string(signature), "previous") {
-				signer = previous
-			}
-			good := false
-			if strings.HasSuffix(string(signature), "mldsa") {
-				good = releaseMldsaGood(t, signer, body, []byte(statement.Signatures[signature]))
-			} else {
-				key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(signer.RsaLine()))
-				if err != nil {
-					t.Fatal(err)
-				}
-				good = sidecar.VerifyComputeReleaseSignature(body, []byte(statement.Signatures[signature]), []ssh.PublicKey{key}) == nil
-			}
-			if good != (signature != broken) {
-				t.Errorf("with %q broken, %s verifies is %t", broken, signature, good)
-			}
-		}
-	}
-	if _, err := computetest.NewFakeKeyStatement(&computetest.FakeKeyStatementArgs{Pair: pair, Previous: previous, Broken: "other"}); !errors.Is(err, computetest.ErrFakeReleaseArgs) {
-		t.Fatalf("a statement broken no known way: %v", err)
 	}
 }
 
@@ -244,16 +203,16 @@ func TestFakeReleaseVerifiesWithSshKeygen(t *testing.T) {
 		t.Skip("ssh-keygen is not on this machine")
 	}
 	pair := releasePair(t, 1)
-	release := newRelease(t, &computetest.FakeReleaseArgs{Version: "0.4.2-1", Pair: pair})
+	release := newRelease(t, &computetest.FakeReleaseArgs{Version: "2026.4.2-1", Pair: pair})
 	directory := t.TempDir()
-	signers, signature := filepath.Join(directory, "signers"), filepath.Join(directory, "sums.sig")
-	for path, content := range map[string][]byte{signers: []byte(pair.SignerLine() + "\n"), signature: release.RsaSignature} {
+	signers, signature := filepath.Join(directory, "signers"), filepath.Join(directory, "sums.sshsig")
+	for path, content := range map[string][]byte{signers: []byte(pair.SignerLine() + "\n"), signature: release.Sshsig} {
 		if err := os.WriteFile(path, content, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, sums := range [][]byte{release.Sums, append([]byte("x"), release.Sums...)} {
-		command := exec.CommandContext(t.Context(), program, "-Y", "verify", "-f", signers, "-I", "ur-release", "-n", "ur-release", "-s", signature)
+		command := exec.CommandContext(t.Context(), program, "-Y", "verify", "-f", signers, "-I", "ur-install", "-n", "ur-install", "-s", signature)
 		command.Stdin = bytes.NewReader(sums)
 		output, err := command.CombinedOutput()
 		if good := bytes.Equal(sums, release.Sums); (err == nil) != good {
@@ -265,41 +224,46 @@ func TestFakeReleaseVerifiesWithSshKeygen(t *testing.T) {
 func TestFakeReleaseSiteServesReplaysAndLogs(t *testing.T) {
 	site := newReleaseSite(t)
 	pair := releasePair(t, 1)
-	latest := computetest.FakeReleaseStatementUrl + "/latest.json"
+	latest := computetest.FakeReleaseLatestUrl
 	if status, _, err := releaseGet(t, site.Client(), latest); err != nil || status != http.StatusNotFound {
-		t.Fatalf("before a promotion latest.json answers %d: %v", status, err)
+		t.Fatalf("before a promotion the newest statement answers %d: %v", status, err)
 	}
-	older := newRelease(t, &computetest.FakeReleaseArgs{Version: "0.4.4-1", Pair: pair})
-	newer := newRelease(t, &computetest.FakeReleaseArgs{Version: "0.4.5-1", Pair: pair, Signed: releaseSigned.Add(time.Hour)})
+	older := newRelease(t, &computetest.FakeReleaseArgs{Version: "2026.4.4-1", Pair: pair})
+	newer := newRelease(t, &computetest.FakeReleaseArgs{Version: "2026.4.5-1", Pair: pair, Signed: releaseSigned.Add(time.Hour)})
 	for _, release := range []*computetest.FakeRelease{older, newer} {
 		if err := site.Promote(release); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, body, err := releaseGet(t, site.Client(), latest); err != nil || !bytes.Equal(body, newer.Statement) {
-		t.Fatalf("latest.json is not the newest promoted: %v", err)
+		t.Fatalf("the newest statement is not the newest promoted: %v", err)
 	}
-	if err := site.Replay("0.4.4-1"); err != nil {
+	if err := site.Replay("2026.4.4-1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, body, err := releaseGet(t, site.Client(), latest); err != nil || !bytes.Equal(body, older.Statement) {
 		t.Fatalf("a replay does not serve the older statement: %v", err)
 	}
-	if err := site.Replay("0.4.6-1"); !errors.Is(err, computetest.ErrFakeReleaseArgs) {
+	if err := site.Replay("2026.4.6-1"); !errors.Is(err, computetest.ErrFakeReleaseArgs) {
 		t.Fatalf("a replay of a release never promoted: %v", err)
 	}
 
 	index := len(site.Requests())
-	name := computetest.FakeReleaseArtifactName("0.4.5-1", computetest.FakeReleaseTarGz, "linux", "arm64")
-	status, body, err := releaseGet(t, site.Client(), computetest.FakeReleaseArtifactUrl+"/v0.4.5-1/"+name)
+	name := computetest.FakeReleaseArtifactName("2026.4.5-1", computetest.FakeReleaseTarGz, "linux", "arm64")
+	status, body, err := releaseGet(t, site.Client(), computetest.FakeReleaseArtifactUrl+"/v2026.4.5-1/"+name)
 	if err != nil || status != http.StatusOK || !bytes.Equal(body, newer.Files[name]) {
 		t.Fatalf("the archive answers %d: %v", status, err)
 	}
-	requests := site.RequestsSince(index)
+	for name, content := range newer.Published() {
+		if status, body, err := releaseGet(t, site.Client(), computetest.FakeReleaseArtifactUrl+"/v2026.4.5-1/"+name); err != nil || status != http.StatusOK || !bytes.Equal(body, content) {
+			t.Fatalf("%s answers %d: %v", name, status, err)
+		}
+	}
+	requests := site.RequestsSince(index)[:2]
 	if len(requests) != 2 || requests[0].Status != http.StatusFound || requests[1].ByteCount != int64(len(newer.Files[name])) {
 		t.Fatalf("a download is a redirect and a file: %+v", requests)
 	}
-	if err := site.CheckAnonymous(0, "0.4.2", "dana"); err != nil {
+	if err := site.CheckAnonymous(0, "2026.4.2", "dana"); err != nil {
 		t.Fatalf("Go's own client names someone: %v", err)
 	}
 	if err := site.Err(); err != nil {
@@ -310,11 +274,11 @@ func TestFakeReleaseSiteServesReplaysAndLogs(t *testing.T) {
 // UPD-8's check fails for each thing a request could say about who sent it.
 func TestFakeReleaseSiteFindsWhatNamesSomeone(t *testing.T) {
 	site := newReleaseSite(t)
-	address := computetest.FakeReleaseStatementUrl + "/latest.json"
+	address := computetest.FakeReleaseLatestUrl
 	for name, change := range map[string]func(request *http.Request){
-		"a query":      func(request *http.Request) { request.URL.RawQuery = "from=0.4.2-1" },
+		"a query":      func(request *http.Request) { request.URL.RawQuery = "from=2026.4.2-1" },
 		"a cookie":     func(request *http.Request) { request.Header.Set("Cookie", "id=1") },
-		"a version":    func(request *http.Request) { request.Header.Set("User-Agent", "ur/0.4.2-1") },
+		"a version":    func(request *http.Request) { request.Header.Set("User-Agent", "ur/2026.4.2-1") },
 		"an account":   func(request *http.Request) { request.Header.Set("X-Network", "dana") },
 		"another name": func(request *http.Request) { request.Header.Set("Accept", "dana") },
 		"a HEAD":       func(request *http.Request) { request.Method = http.MethodHead },
@@ -337,18 +301,20 @@ func TestFakeReleaseSiteFindsWhatNamesSomeone(t *testing.T) {
 	}
 }
 
-func TestFakeInstallScriptFillsBothPins(t *testing.T) {
+func TestFakeInstallScriptPinsTheTestKey(t *testing.T) {
 	pair := releasePair(t, 1)
-	script, err := computetest.FakeInstallScript([]byte("main() {\n    release_signer=''\n    release_mldsa_fingerprint=''\n}\n"), pair)
+	const other = "main() {\n    release_signer='ur-install namespaces=\"ur-install\" ssh-ed25519 AAAA'\n    signer_prefix='ur-install'\n}\n"
+	script, err := computetest.FakeInstallScript([]byte(other), pair)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "main() {\n    release_signer='" + pair.SignerLine() + "'\n    release_mldsa_fingerprint='" + pair.MldsaFingerprint() + "'\n}\n"
-	if string(script) != want {
-		t.Fatalf("the filled script:\n%s", script)
+	if want := "main() {\n    release_signer='" + pair.SignerLine() + "'\n    signer_prefix='ur-install'\n}\n"; string(script) != want {
+		t.Fatalf("the script with the test's pin:\n%s", script)
 	}
-	if _, err := computetest.FakeInstallScript(script, pair); !errors.Is(err, computetest.ErrFakeReleaseScript) {
-		t.Fatalf("a script with no empty pin: %v", err)
+	for _, script := range []string{"main() {\n}\n", other + other} {
+		if _, err := computetest.FakeInstallScript([]byte(script), pair); !errors.Is(err, computetest.ErrFakeReleaseScript) {
+			t.Fatalf("a script without one pin: %v", err)
+		}
 	}
 }
 
@@ -532,7 +498,7 @@ func TestFakeFileSiteEndlessAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(site.Close)
-	address := "https://files.example/latest.json"
+	address := "https://files.example/ur-release.json"
 	if err := site.PutBytes(address, []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +533,7 @@ func TestFakeFileSiteEndlessAnswer(t *testing.T) {
 
 func TestFakeFileSiteHoldsAnAnswer(t *testing.T) {
 	site := newReleaseSite(t)
-	if err := site.Promote(newRelease(t, &computetest.FakeReleaseArgs{Version: "0.4.3-1", Pair: releasePair(t, 1)})); err != nil {
+	if err := site.Promote(newRelease(t, &computetest.FakeReleaseArgs{Version: "2026.4.3-1", Pair: releasePair(t, 1)})); err != nil {
 		t.Fatal(err)
 	}
 	fault, err := site.Fault("SHA256SUMS", computetest.FakeFileHeld)
@@ -624,7 +590,7 @@ func TestFakeFileSiteServesARealProgram(t *testing.T) {
 		t.Skip("curl is not on this machine")
 	}
 	site := newReleaseSite(t)
-	release := newRelease(t, &computetest.FakeReleaseArgs{Version: "0.4.3-1", Pair: releasePair(t, 1)})
+	release := newRelease(t, &computetest.FakeReleaseArgs{Version: "2026.4.3-1", Pair: releasePair(t, 1)})
 	if err := site.Promote(release); err != nil {
 		t.Fatal(err)
 	}
@@ -640,13 +606,13 @@ func TestFakeFileSiteServesARealProgram(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, _, _ := strings.Cut(strings.TrimPrefix(site.Address("latest.json"), "https://"), "/")
+	host, _, _ := strings.Cut(strings.TrimPrefix(site.Address("ur-release.json"), "https://"), "/")
 	for name, route := range map[string][]string{
 		"proxy":  {"--proxy", proxy},
 		"listen": {"--connect-to", host + ":443:" + listener.String()},
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-		command := exec.CommandContext(ctx, program, append([]string{"-q", "-fsS", "--cacert", root}, append(route, site.Address("latest.json"))...)...)
+		command := exec.CommandContext(ctx, program, append([]string{"-q", "-fsS", "--cacert", root}, append(route, site.Address("ur-release.json"))...)...)
 		command.Env = []string{"PATH=/usr/bin:/bin"}
 		output, err := command.CombinedOutput()
 		cancel()

@@ -30,11 +30,11 @@ type BridgeAppHost struct {
 
 var _ BridgeHost = (*BridgeAppHost)(nil)
 
-// A model exit requires direct links off, regardless of bridge policy.
+// A model exit requires direct links off: settings that allow one are refused, whatever the network allows its devices.
 // All app windows refuse dialing from the local network stack.
 func (self *BridgeAppHost) linkSettings() (*connect.MultiClientSettings, error) {
 	settings := BridgeLinkMultiClientSettings(self.Settings)
-	if err := CheckBridgeLinkMultiClientSettings(settings, self.Settings.LinkAllowDirect); err != nil {
+	if err := CheckBridgeLinkMultiClientSettings(settings, false); err != nil {
 		return nil, err
 	}
 	settings.LocalDialContextSettings = &connect.DialContextSettings{DialContext: func(context.Context, string, string) (net.Conn, error) {

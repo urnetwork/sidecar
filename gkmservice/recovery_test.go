@@ -54,15 +54,18 @@ func TestGkmRecoveryWrapsStageReadRewrapAndDelete(t *testing.T) {
 	fixture := world.fixture
 	oldBinding := bytes.Repeat([]byte{0xb1}, gkmPrefixByteCount)
 	newBinding := bytes.Repeat([]byte{0xb2}, gkmPrefixByteCount)
-	fixture.auth.recovery[world.memberId] = &RecoveryWrapCoverage{
-		Current: bytes.Repeat([]byte{0xb2}, 32), Retired: [][]byte{bytes.Repeat([]byte{0xb1}, 32)}, RepoIds: []sidecar.Id{world.repoId},
-	}
+	coverage := &RecoveryWrapCoverage{Current: bytes.Repeat([]byte{0xb1}, 32), RepoIds: []sidecar.Id{world.repoId}}
+	fixture.auth.recovery[world.memberId] = coverage
 	key2, claim2 := world.nextGeneration(world.admin, world.key1, nil)
 	lostKey, _ := world.nextGeneration(world.admin, world.key1, nil)
 	item := &protocol.GkmRecoveryWrapItem{MemberId: world.memberId.Bytes(), BindingPrefix: oldBinding, Ciphertext: gkmTestRecoveryCiphertext(1)}
 	code, results := world.postRecoveryWraps(world.adminToken, 2, gkmTestC8(key2), item, &protocol.GkmRecoveryWrapItem{MemberId: world.memberId.Bytes(), BindingPrefix: oldBinding, Ciphertext: []byte("short")})
 	if code != http.StatusOK || results[0].GetStatus() != http.StatusCreated || results[1].GetStatus() != http.StatusForbidden {
 		t.Fatalf("staging a recovery wrap and a malformed one: %d", code)
+	}
+	unbound := &protocol.GkmRecoveryWrapItem{MemberId: world.memberId.Bytes(), BindingPrefix: newBinding, Ciphertext: gkmTestRecoveryCiphertext(3)}
+	if code, results := world.postRecoveryWraps(world.adminToken, 2, gkmTestC8(key2), unbound); code != http.StatusOK || results[0].GetStatus() != http.StatusConflict {
+		t.Fatalf("staging to a binding the member does not hold: %d", code)
 	}
 	if code, results := world.postRecoveryWraps(world.adminToken, 2, gkmTestC8(lostKey), item); code != http.StatusOK || results[0].GetStatus() != http.StatusCreated {
 		t.Fatalf("staging a lost claim's recovery wrap: %d", code)
@@ -77,6 +80,8 @@ func TestGkmRecoveryWrapsStageReadRewrapAndDelete(t *testing.T) {
 	if code, results := world.postRecoveryWraps(world.adminToken, 2, gkmTestC8(key2), item); code != http.StatusOK || results[0].GetStatus() != http.StatusConflict {
 		t.Errorf("a staged recovery wrap once gen/2 exists: %d", code)
 	}
+	// the member rebinds
+	coverage.Current, coverage.Retired = bytes.Repeat([]byte{0xb2}, 32), [][]byte{bytes.Repeat([]byte{0xb1}, 32)}
 
 	device := fixture.newSidecar("sc-device", memberDeviceFacts(world.memberId))
 	fixture.auth.grant(device.sidecarId, world.repoId, sidecar.AclEvsRead)

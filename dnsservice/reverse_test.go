@@ -316,8 +316,9 @@ func TestFcrdnsHoldsForEverySendingAddressOnAFixture(t *testing.T) {
 }
 
 // config/main's dns.yml, once its three open numbers are set, gives reverse and delegated their forms:
-// no reverse zone until HE's delegation names one, and delegated zones off.
-func TestConfigMainDnsYmlServesNoReverseOrDelegatedZoneYet(t *testing.T) {
+// no reverse zone and so no sending address until HE's delegation names one, and a Team's delegated zones on, as the
+// release opens every gate.
+func TestConfigMainDnsYmlServesDelegatedZonesAndNoReverseZoneYet(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "config", "main", "dns.yml"))
 	if errors.Is(err, os.ErrNotExist) {
 		t.Skip("not read: no config checkout beside this one")
@@ -339,7 +340,7 @@ func TestConfigMainDnsYmlServesNoReverseOrDelegatedZoneYet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(settings.Reverse.Zones) != 0 || settings.Delegated.Enabled || len(settings.SendingAddresses) != 0 {
+	if len(settings.Reverse.Zones) != 0 || !settings.Delegated.Enabled || len(settings.SendingAddresses) != 0 {
 		t.Errorf("reverse %+v delegated %+v sending %v", settings.Reverse, settings.Delegated, settings.SendingAddresses)
 	}
 }

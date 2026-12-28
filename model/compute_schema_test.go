@@ -35,7 +35,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"device_units", "provider_units", "pack_credits", "monthly_credits", "top_up_day_count", "failure_day_count",
 		"failure_run_count", "redeem_max_count", "redeem_count", "search_cap_override", "attempt", "approval_use",
 		"cache_write_tokens", "held_bytes", "storage_warned_lead_days",
-		"overrun_count", "since_answer", "try_count",
+		"overrun_count", "since_answer", "try_count", "extended_days",
 	},
 	// times and UTC days
 	"time": {
@@ -46,7 +46,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"storage_deleted_time",
 		"credit_expire_time",
 		"anchor",
-		"first_time", "latest_time", "window_start", "answer_time", "passed_end", "move_from", "move_to", "next_try_time", "monthly_start_time",
+		"first_time", "latest_time", "window_start", "answer_time", "passed_end", "move_from", "move_to", "next_try_time", "monthly_start_time", "seen_time",
 	},
 	// identifiers, enums, flags and versions
 	"code": {

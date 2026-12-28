@@ -162,12 +162,12 @@ func TestGkmSweepHonorsEachTtl(t *testing.T) {
 		t.Errorf("a delivery to an older key 30 days after one to a newer key")
 	}
 
-	fixture.clock.Advance(369 * 24 * time.Hour)
+	fixture.clock.Advance(start.Add((7+400)*24*time.Hour - time.Hour).Sub(fixture.clock.Now()))
 	world.sweep()
 	if !stands("meta-1", readerKeyKey) {
 		t.Errorf("a ReaderKey went before 400 days past its not_after")
 	}
-	fixture.clock.Advance(2 * 24 * time.Hour)
+	fixture.clock.Advance(time.Hour)
 	world.sweep()
 	if stands("meta-1", readerKeyKey) {
 		t.Errorf("a ReaderKey stayed 400 days past its not_after")

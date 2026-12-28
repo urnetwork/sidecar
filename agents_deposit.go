@@ -586,8 +586,9 @@ type AgentDepositWatch struct {
 	stateLock     sync.Mutex
 	subscriptions map[Id]*EvsSubscription
 
-	// the pass's goroutine's alone
-	cards *agentCardsKept
+	// the pass's goroutine's alone: the cards it keeps, and whether the pass went on without a lease of a repo
+	cards    *agentCardsKept
+	unleased bool
 }
 
 // Starts a deposit watch over args, its first pass at once.
@@ -632,15 +633,19 @@ func (self *AgentDepositWatch) signal() {
 }
 
 // The watch's rounds, as AgentInboxWatch's: a pass at each signal, at most once a WatchPassMinInterval, WatchRetryWait
-// after a failure, none once the watch has ended.
+// after a failure or without a lease, none once the watch has ended.
 func (self *AgentDepositWatch) run() {
 	defer close(self.done)
 	settings := self.client.settings
+	// ends the wait for the read after a pass that went on without a lease
+	stopAgain := func() bool { return false }
+	defer func() { stopAgain() }()
 	for self.ctx.Err() == nil {
 		select {
 		case <-self.ctx.Done():
 		case <-self.wake:
 		}
+		stopAgain()
 		if self.ctx.Err() != nil {
 			return
 		}
@@ -655,6 +660,8 @@ func (self *AgentDepositWatch) run() {
 		if err != nil {
 			wait = settings.WatchRetryWait
 			self.signal()
+		} else if self.unleased {
+			stopAgain = self.client.clock.AfterFunc(settings.WatchRetryWait, self.signal)
 		}
 		if 0 < wait {
 			paused := make(chan struct{})
@@ -670,6 +677,7 @@ func (self *AgentDepositWatch) run() {
 
 // One pass: each repo leased whole, then ingested.
 func (self *AgentDepositWatch) pass() (*AgentIngestResult, error) {
+	self.unleased = false
 	place, err := self.client.placeWithRepo()
 	if err != nil {
 		return nil, err
@@ -694,7 +702,8 @@ func (self *AgentDepositWatch) pass() (*AgentIngestResult, error) {
 	return result, err
 }
 
-// Leases repoId once, whole, every ref, where paths names none: a deposit ref's change signals the watch.
+// Leases repoId once, whole, every ref, where paths names none: a deposit ref's change signals the watch. A lease that is
+// refused is asked for again, as AgentInboxWatch's.
 func (self *AgentDepositWatch) lease(repoId Id, paths ...string) {
 	self.stateLock.Lock()
 	_, leased := self.subscriptions[repoId]
@@ -709,6 +718,7 @@ func (self *AgentDepositWatch) lease(repoId Id, paths ...string) {
 	}
 	subscription, err := subscriber.Subscribe(self.ctx, &EvsSubscribeArgs{Paths: paths, Changes: func(change *EvsRepoChange) { self.signal() }})
 	if err != nil {
+		self.unleased = true
 		return
 	}
 	self.stateLock.Lock()

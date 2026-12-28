@@ -61,7 +61,8 @@ func TestZoneAliasWithoutMailStillServesItsWebNames(t *testing.T) {
 	view, healthy, alias := testNoMailView(t), testAliasHealthy(), testAliasApex
 	requireAliasAnswer(t, view, healthy, "shop."+alias, dns.TypeA, dns.RcodeSuccess, "A 11.22.33.44")
 	requireAliasAnswer(t, view, healthy, "www."+alias, dns.TypeA, dns.RcodeSuccess, "A 11.22.33.44", "CNAME shop."+alias)
-	requireAliasAnswer(t, view, healthy, "any."+alias, dns.TypeA, dns.RcodeSuccess, "A 192.0.2.1")
+	// the wildcard's addresses, every healthy edge's as at an alias with mail
+	requireAliasAnswer(t, view, healthy, "any."+alias, dns.TypeA, dns.RcodeSuccess, "A 192.0.2.1", "A 192.0.2.2")
 }
 
 // The signed denial of another type says that the name has an MX, so a resolver never concludes it has none.

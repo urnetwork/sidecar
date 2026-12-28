@@ -6,8 +6,7 @@
 //
 //	go run ./sidecartest/cmd/releaseur -source . -output /tmp/release-ur -goarch arm64
 //
-// It is not a release and holds no release's key: until a test writes the region it refuses every update, as any build
-// from source does.
+// It is not a release and trusts no release's key: until a test writes the region it refuses every update.
 package main
 
 import (

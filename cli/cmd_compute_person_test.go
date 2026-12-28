@@ -184,7 +184,7 @@ func TestUrComputeAgentNeverAsksForTheSignIn(t *testing.T) {
 			tty := startTestUrPerson(t, cli, api, testUrPersonAddress, testUrPersonPassword, "yes")
 			cli.updateHost.underHarness = underHarness
 			if code := cli.main(t.Context(), append([]string{"ur"}, args...)); code == urExitOk || len(api.calls) != 0 || tty.written.Len() != 0 || len(out.opened) != 0 {
-				t.Errorf("%v for %s: exit %d, %d calls, asked %q", args, name, code, len(api.calls), tty.written)
+				t.Errorf("%v for %s: exit %d, %d calls, asked %q", args, name, code, len(api.calls), tty.written.String())
 			}
 			if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodComputeCheckout) || slices.Contains(calls, sidecar.DaemonMethodComputeInvoice) {
 				t.Errorf("%v for %s: %v", args, name, calls)
