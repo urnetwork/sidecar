@@ -65,7 +65,7 @@ func (self *Sidecar) storageJoinViewNow() *storageJoinView {
 		}
 		return view
 	}
-	status := self.StoreJoinStatus()
+	status := self.storageJoinStanding()
 	if status.Joined != nil {
 		// this device uses its network's storage, and nothing of its own waits
 		return view

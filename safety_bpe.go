@@ -232,15 +232,26 @@ func (self *SafetyVocabulary) mergeable(id int32) bool {
 	return self.pieces[id].kind == safetyPieceNormal
 }
 
-// The terminal's escape sequences and what the publishers' normalizer writes for each, in its order.
-var safetyGuardEscapes = []struct {
+// One kind of the terminal's escape sequences, and what the publishers' normalizer writes for it.
+type safetyGuardEscape struct {
 	expression *lazyRegexp
 	by         string
-}{
-	{&lazyRegexp{expression: `\x1b\[[0-9;:]*m`}, ""},
-	{&lazyRegexp{expression: `\x1b\\|\x07`}, " "},
-	{&lazyRegexp{expression: `\x1b\][0-9]*;?`}, " "},
-	{&lazyRegexp{expression: `\x1b`}, ""},
+}
+
+// The terminal's escape sequences: a style, the end of a command, the start of one, and what is left of any other.
+var (
+	safetyGuardStyle        = &lazyRegexp{expression: `\x1b\[[0-9;:]*m`}
+	safetyGuardCommandEnd   = &lazyRegexp{expression: `\x1b\\|\x07`}
+	safetyGuardCommandStart = &lazyRegexp{expression: `\x1b\][0-9]*;?`}
+	safetyGuardEscapeLeft   = &lazyRegexp{expression: `\x1b`}
+)
+
+// What is written for each, in the publishers' order.
+var safetyGuardEscapes = []safetyGuardEscape{
+	{expression: safetyGuardStyle, by: ""},
+	{expression: safetyGuardCommandEnd, by: " "},
+	{expression: safetyGuardCommandStart, by: " "},
+	{expression: safetyGuardEscapeLeft, by: ""},
 }
 
 // text as the guard models that name this preparation were trained to read it: a terminal's escape sequences taken out,

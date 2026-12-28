@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"unsafe"
 
@@ -43,7 +42,7 @@ const (
 )
 
 // A whole NVMe namespace as the kernel names it, no partition and no path of a multipath device.
-var enclaveNvmeDiskName = regexp.MustCompile(`^nvme[0-9]+n[0-9]+$`)
+var enclaveNvmeDiskName = &lazyRegexp{expression: `^nvme[0-9]+n[0-9]+$`}
 
 // The node behind name: the disk that the cloud attached by it, or the node that name itself is.
 func enclaveCloudDiskNode(name string) (string, error) {

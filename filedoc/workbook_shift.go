@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -897,7 +898,9 @@ func (self *Workbook) addSheet(step *Step, undos *[]func()) error {
 	return nil
 }
 
-var sheetTitles = regexp.MustCompile(`(?s)<(TitlesOfParts|HeadingPairs)>.*?</(TitlesOfParts|HeadingPairs)>`)
+var sheetTitles = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?s)<(TitlesOfParts|HeadingPairs)>.*?</(TitlesOfParts|HeadingPairs)>`)
+})
 
 // Names a sheet or takes it out.
 func (self *Workbook) changeSheet(step *Step, undos *[]func()) (int, error) {
@@ -927,7 +930,7 @@ func (self *Workbook) changeSheet(step *Step, undos *[]func()) (int, error) {
 			if err != nil {
 				return 0, err
 			}
-			if changed := sheetTitles.ReplaceAll(data, nil); !bytes.Equal(changed, data) && xmlIsWhole(changed, self.limits.XmlDepth) {
+			if changed := sheetTitles().ReplaceAll(data, nil); !bytes.Equal(changed, data) && xmlIsWhole(changed, self.limits.XmlDepth) {
 				*undos = append(*undos, self.pack.set(name, changed))
 			}
 		}

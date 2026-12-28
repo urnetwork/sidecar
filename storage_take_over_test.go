@@ -60,6 +60,7 @@ func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.Memb
 	if status := take.device.pass(); status.Joined == nil || status.Joined.HolderId != world.holder.sidecarId {
 		t.Fatalf("the copy's device does not use the network's storage: %+v", status)
 	}
+	take.device.reads(log, take.readThrough)
 	sidecar := take.device.sidecar
 	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{newTestStorageComponent(t, sidecar, false)}}
 
@@ -87,6 +88,33 @@ func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.Memb
 	take.designate(take.keeper.sidecarId)
 	take.holderIsSilent(copies.settings.SilentTime)
 	return take
+}
+
+// The device's clients stand on the store in use and read log through position through, with all of its tail, and what they
+// verified is the authority: a device that takes a store into use retires the island's (prepareStorageJoinFollower), and
+// the new follower installs its own (installJoinedAuthority).
+func (self *storageJoinTestDevice) reads(log *testConfigNet, through uint64) {
+	self.t.Helper()
+	read, err := NewConfigLog(testConfigLogSettings(), log.signedGenesis)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	for i, entry := range log.entries[:through] {
+		if verdict, err := read.Apply(entry, log.source); err != nil || !verdict.Accepted() {
+			self.t.Fatalf("entry %d: %v, %v", i+1, verdict.Refusal, err)
+		}
+	}
+	settings := DefaultConfigClientSettings()
+	settings.RetainFullTail = true
+	follower := self.sidecar.ConfigFollower()
+	client := &ConfigClient{settings: settings, cancel: follower.cancel, position: NewMonitorValue(through)}
+	client.configLog.Store(read)
+	func() {
+		follower.stateLock.Lock()
+		defer follower.stateLock.Unlock()
+		follower.client, follower.storeState = client, read.State()
+	}()
+	self.sidecar.InstallAuthority(&storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: read.State()})
 }
 
 // The holder's store as it was when it was copied: its log alone.
@@ -552,6 +580,7 @@ func TestAYesIsHeldUntilTheCopysDeviceTookIt(t *testing.T) {
 	if status := device.pass(); status.Joined == nil {
 		t.Fatalf("the person's device does not use the network's storage: %+v", status)
 	}
+	device.reads(log, uint64(len(log.entries)))
 	sidecar := device.sidecar
 	copies, content := sidecar.storageCopies(), sha256.Sum256([]byte("what the copy holds"))
 	take := &storageTakeTestCopy{t: t, world: world, keeper: keeper, device: device}

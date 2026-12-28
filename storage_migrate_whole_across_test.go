@@ -166,19 +166,73 @@ func TestStoreMoveIsProposedByTheDeviceTheLogNames(t *testing.T) {
 		}
 		return migration
 	}
+	// the Owner's word in the log is the yes, so the move is begun as it is recorded (3552ca3a7a)
 	first := propose()
-	if first == nil || !first.Whole || first.State != SidecarMigrationPending || first.Reason != SidecarMigrationStoreMoved {
+	if first == nil || !first.Whole || first.State != SidecarMigrationRunning || first.Reason != SidecarMigrationStoreMoved ||
+		first.Home == nil || !first.Home.Named || !first.HomeCancels() {
 		t.Fatalf("the move recorded: %+v", first)
 	}
 	if again := propose(); again == nil || again.MigrationId != first.MigrationId {
 		t.Fatalf("recorded twice: %+v", again)
 	}
+	// a start that hasn't read the store in use yet gives up nothing that is under way
+	if _, err := device.sidecar.proposeStoreTake(t.Context(), engine, device.sidecar.currentIdentity(), StorageStoreRef{}, false, across.net.log.State()); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := engine.List(); err != nil || len(left) != 1 || left[0].MigrationId != first.MigrationId {
+		t.Fatalf("a device that can't judge the log now is left with %+v, %v", left, err)
+	}
+	mirrors, err := device.sidecar.LocalStore().Directory(evsComponentName, evsComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetched, err := evsMigrationMirrorStore(mirrors, first.Repos[0].RepoId, first.MigrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := fetched.store.Create("fetched")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte("a part")); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(writer.Commit(), writer.Close()); err != nil {
+		t.Fatal(err)
+	}
 	across.designate(across.holder, across.next)
+	// while its run holds the record, the run ends it
+	release, err := engine.claimRun(first.MigrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migration := propose(); migration != nil {
+		t.Fatalf("a move the log no longer names: %+v", migration)
+	}
+	release()
 	if migration := propose(); migration != nil {
 		t.Fatalf("a move the log no longer names: %+v", migration)
 	}
 	if left, err := engine.List(); err != nil || len(left) != 0 {
 		t.Fatalf("the proposal was not taken back: %+v, %v", left, err)
+	}
+	if left, err := fetched.store.List(""); err != nil || len(left) != 0 {
+		t.Fatalf("what it had fetched stays: %+v, %v", left, err)
+	}
+
+	// a move that the person began on this device ends with its reason, and they put it away
+	across.designate(across.next, across.holder)
+	own := propose()
+	if own == nil {
+		t.Fatal("the device named again records no move")
+	}
+	if _, err := engine.updateRecord(own.MigrationId, func(migration *SidecarMigration) { migration.Home.ByLog = false }); err != nil {
+		t.Fatal(err)
+	}
+	across.designate(across.holder, across.next)
+	propose()
+	if left, err := engine.List(); err != nil || len(left) != 1 || left[0].MigrationId != own.MigrationId {
+		t.Fatalf("a person's own move went: %+v, %v", left, err)
 	}
 }
 
@@ -536,7 +590,7 @@ func TestANamedDeviceOffersTheStoresMoveAsItReadsTheLog(t *testing.T) {
 	designate(next, world.holder)
 	device.pass()
 	moves := offered()
-	if len(moves) != 1 || moves[0].State != SidecarMigrationPending || storageMigrateHolder(moves[0].Destinations[0]) != next.sidecarId {
+	if len(moves) != 1 || moves[0].State != SidecarMigrationRunning || storageMigrateHolder(moves[0].Destinations[0]) != next.sidecarId {
 		t.Fatalf("the device the log names offers %+v", moves)
 	}
 	if status := device.sidecar.StorageStatus(); status.HolderThis || status.HolderId == nil || *status.HolderId != world.holder.sidecarId {

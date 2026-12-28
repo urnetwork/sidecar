@@ -47,34 +47,44 @@ func TestIslandFirstUseFollowsTheTier(t *testing.T) {
 
 // The device client's child of `ur` makes the Genesis of its own island as any device does. At api's log, before it knows
 // the store and in a store another device holds, only a device on its own client does: a child waits for its person's ask
-// (StartNetwork).
+// (StartNetwork). A device stays with the store it uses until a move or a join (storageRefreshMoves), so each store is a
+// device's of its own.
 func TestIslandFirstUseOfAnAppsChild(t *testing.T) {
 	for _, child := range []bool{false, true} {
-		instance, _, _ := enrolledInstance(t)
-		thisId, indexerId := NewId(), NewId()
-		sidecar := newTestStorageSidecar(t, instance, thisId)
-		record, ok := sidecar.networkRecordOf(testNetworkId)
-		if !ok {
-			t.Fatal("the device has no network record")
+		device := func() (*Sidecar, *SidecarConfigFollower, func() bool) {
+			t.Helper()
+			instance, _, _ := enrolledInstance(t)
+			sidecar := newTestStorageSidecar(t, instance, NewId())
+			record, ok := sidecar.networkRecordOf(testNetworkId)
+			if !ok {
+				t.Fatal("the device has no network record")
+			}
+			record.Child = child
+			if err := instance.RecordNetwork(record); err != nil {
+				t.Fatal(err)
+			}
+			if sidecar.Paired() != child {
+				t.Fatalf("a recorded child %t reads paired %t", child, sidecar.Paired())
+			}
+			follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: sidecar, settings: DefaultSidecarConfigFollowerSettings(),
+				log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: true}}
+			return sidecar, follower, func() bool { return follower.bootstraps(sidecar.CurrentStore().Ref().Mode) }
 		}
-		record.Child = child
-		if err := instance.RecordNetwork(record); err != nil {
-			t.Fatal(err)
-		}
-		if sidecar.Paired() != child {
-			t.Fatalf("a recorded child %t reads paired %t", child, sidecar.Paired())
-		}
-		follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: sidecar, settings: DefaultSidecarConfigFollowerSettings(),
-			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: true}}
-		starts := func() bool { return follower.bootstraps(sidecar.CurrentStore().Ref().Mode) }
+
+		hosted, _, starts := device()
 		if starts() == child {
 			t.Fatalf("child %t before any limits read", child)
 		}
-		sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+		hosted.setStorageLimits(&QuotaLimits{Tier: "pro"})
 		if starts() == child {
 			t.Fatalf("child %t at api's log, unasked", child)
 		}
-		sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+
+		island, follower, starts := device()
+		island.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if mode := island.CurrentStore().Ref().Mode; mode != StorageModeIsland {
+			t.Fatalf("child %t of a Community network uses the %s store", child, mode)
+		}
 		if !starts() {
 			t.Fatalf("child %t makes no Genesis for its own island", child)
 		}
@@ -82,8 +92,14 @@ func TestIslandFirstUseOfAnAppsChild(t *testing.T) {
 		if starts() == child {
 			t.Fatalf("child %t of an app starts its island unasked", child)
 		}
-		follower.args.PairedWaits = false
-		sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
+
+		joined, _, starts := device()
+		indexerId := NewId()
+		joined.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
+		joined.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if ref := joined.CurrentStore().Ref(); ref.Mode != StorageModeNetwork || ref.HolderId == nil || *ref.HolderId != indexerId {
+			t.Fatalf("child %t of an indexer's network uses %+v", child, ref)
+		}
 		if starts() == child {
 			t.Fatalf("child %t in a store another device holds", child)
 		}

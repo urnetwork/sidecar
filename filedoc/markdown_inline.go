@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -72,11 +73,17 @@ const (
 )
 
 var (
-	markdownAutolink = regexp.MustCompile(`^<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]*|[a-zA-Z0-9.!#$%&'*+/=?^_{|}~-]+@[a-zA-Z0-9.-]+)>`)
-	markdownHtml     = regexp.MustCompile(`^(?:<!--[\s\S]*?-->|</?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[a-zA-Z_:][a-zA-Z0-9_.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>` + "`" + `]+))?)*\s*/?>)`)
-	markdownBreak    = regexp.MustCompile(`^<[bB][rR]\s*/?>`)
-	markdownEntity   = regexp.MustCompile(`^&(?:[a-zA-Z][a-zA-Z0-9]{1,31}|#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6});`)
-	markdownBareUrl  = regexp.MustCompile(`^(?:https?://|www\.)[^\s<]+`)
+	markdownAutolink = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]*|[a-zA-Z0-9.!#$%&'*+/=?^_{|}~-]+@[a-zA-Z0-9.-]+)>`)
+	})
+	markdownHtml = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(?:<!--[\s\S]*?-->|</?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[a-zA-Z_:][a-zA-Z0-9_.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>` + "`" + `]+))?)*\s*/?>)`)
+	})
+	markdownBreak  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^<[bB][rR]\s*/?>`) })
+	markdownEntity = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^&(?:[a-zA-Z][a-zA-Z0-9]{1,31}|#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6});`)
+	})
+	markdownBareUrl = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(?:https?://|www\.)[^\s<]+`) })
 )
 
 func isMarkdownPunctuation(c byte) bool {
@@ -120,7 +127,7 @@ func (self *markdownInlineParser) scan() {
 		case '`':
 			i = self.code(i)
 		case '<':
-			if match := markdownAutolink.FindStringSubmatch(rest); match != nil {
+			if match := markdownAutolink().FindStringSubmatch(rest); match != nil {
 				target := match[1]
 				if !strings.Contains(target, ":") {
 					target = "mailto:" + target
@@ -129,17 +136,17 @@ func (self *markdownInlineParser) scan() {
 				self.hidden[i], self.hidden[end-1] = true, true
 				self.marks = append(self.marks, Mark{Kind: MarkLink, Start: i + 1, End: end - 1, Target: target})
 				i = end
-			} else if match := markdownBreak.FindString(rest); match != "" {
+			} else if match := markdownBreak().FindString(rest); match != "" {
 				self.replace(i, i+len(match), "\n")
 				i += len(match)
-			} else if match := markdownHtml.FindString(rest); match != "" {
+			} else if match := markdownHtml().FindString(rest); match != "" {
 				self.marks = append(self.marks, Mark{Kind: MarkKept, Start: i, End: i + len(match)})
 				i += len(match)
 			} else {
 				i += 1
 			}
 		case '&':
-			match := markdownEntity.FindString(rest)
+			match := markdownEntity().FindString(rest)
 			if plain := html.UnescapeString(match); match != "" && plain != match && utf8.ValidString(plain) {
 				self.replace(i, i+len(match), plain)
 				i += len(match)
@@ -178,7 +185,7 @@ func (self *markdownInlineParser) scan() {
 			self.delimiter(i, end, c)
 			i = end
 		case 'h', 'w':
-			match := markdownBareUrl.FindString(rest)
+			match := markdownBareUrl().FindString(rest)
 			before, _ := utf8.DecodeLastRuneInString(source[:i])
 			if match == "" || i > 0 && (unicode.IsLetter(before) || unicode.IsDigit(before)) || len(self.brackets) > 0 {
 				i += 1

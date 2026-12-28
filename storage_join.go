@@ -507,8 +507,18 @@ func (self *Sidecar) RefreshStoreJoin() {
 
 // The join as it stands now.
 func (self *Sidecar) StoreJoinStatus() *StorageJoinStatus {
-	join := self.storageJoin()
 	switching := self.storageSwitching()
+	status := self.storageJoinStanding()
+	if switching != nil {
+		status.Switching, status.SwitchingWaitsFor = true, switching.HolderId
+	}
+	return status
+}
+
+// StoreJoinStatus without the change of stores under way, which is read from the storage's status: so a source of that
+// status can read this (fillStorageBringStatus).
+func (self *Sidecar) storageJoinStanding() *StorageJoinStatus {
+	join := self.storageJoin()
 	join.stateLock.Lock()
 	defer join.stateLock.Unlock()
 	status := &StorageJoinStatus{
@@ -520,11 +530,7 @@ func (self *Sidecar) StoreJoinStatus() *StorageJoinStatus {
 		Lists:          join.lists,
 		ListError:      join.listError,
 
-		Switching:       switching != nil,
 		FinishingWrites: join.finishingWrites,
-	}
-	if switching != nil {
-		status.SwitchingWaitsFor = switching.HolderId
 	}
 	if join.joined != nil {
 		status.Joined = join.joined.clone()

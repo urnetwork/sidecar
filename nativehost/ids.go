@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The host's name, which the extension's connectNative names: lowercase letters, digits, dots and underscores, as Chrome
@@ -19,10 +20,12 @@ const HostName = "network.ur.ur"
 var idsJson []byte
 
 // What a Chromium extension id is: 32 letters from a to p.
-var chromeIdPattern = regexp.MustCompile(`^[a-p]{32}$`)
+var chromeIdPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-p]{32}$`) })
 
 // What a Firefox add-on id is: an email-like id or a braced uuid.
-var firefoxIdPattern = regexp.MustCompile(`^([A-Za-z0-9._+-]+@[A-Za-z0-9.-]+|\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\})$`)
+var firefoxIdPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^([A-Za-z0-9._+-]+@[A-Za-z0-9.-]+|\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\})$`)
+})
 
 // URnetwork's extension ids, the only callers a manifest names.
 type Ids struct {
@@ -48,12 +51,12 @@ func ParseIds(data []byte) (*Ids, error) {
 		return nil, fmt.Errorf("the native host's extension ids: more than one value")
 	}
 	for _, id := range ids.Chrome {
-		if !chromeIdPattern.MatchString(id) {
+		if !chromeIdPattern().MatchString(id) {
 			return nil, fmt.Errorf("the native host's extension ids: %q is not a Chromium extension id", id)
 		}
 	}
 	for _, id := range ids.Firefox {
-		if !firefoxIdPattern.MatchString(id) {
+		if !firefoxIdPattern().MatchString(id) {
 			return nil, fmt.Errorf("the native host's extension ids: %q is not a Firefox add-on id", id)
 		}
 	}

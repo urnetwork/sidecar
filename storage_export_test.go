@@ -766,7 +766,8 @@ func TestStorageExportRefusesALogThatDoesNotReplay(t *testing.T) {
 	}
 }
 
-// A store with no log has no export, and a Sidecar that holds no store fails closed.
+// A store with no log has no export, and a Sidecar with no identity to sign one fails closed; so does one that holds no
+// store (TestStorageExportOfNoHeldStore).
 func TestStorageExportFailsClosed(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	backend := newStorageExportTestBackend(t, clock, nil)
@@ -780,8 +781,8 @@ func TestStorageExportFailsClosed(t *testing.T) {
 		t.Fatalf("a snapshot of a store with no log: %v", err)
 	}
 	folder, _ := sidecar.NewStorageDirFolder(t.TempDir())
-	if _, err := (&sidecar.Sidecar{}).StorageExport(context.Background(), folder, nil); !errors.Is(err, sidecar.ErrStorageExportIncomplete) {
-		t.Fatalf("an export with no held store: %v", err)
+	if _, err := (&sidecar.Sidecar{}).StorageExport(context.Background(), folder, nil); !errors.Is(err, sidecar.ErrSidecarNoIdentity) {
+		t.Fatalf("an export that no identity signs: %v", err)
 	}
 }
 

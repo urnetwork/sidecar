@@ -14,6 +14,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -156,12 +157,12 @@ func mcpAttachedModels(choices []*sidecar.AttachedModelChoice) []*McpHarnessMode
 }
 
 // A model id, an effort or a tool's name as harnesses write them.
-var mcpHarnessWordPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,127}$`)
+var mcpHarnessWordPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,127}$`) })
 
 // A session's word as the answer carries it: as it is where it is one identifier, which harness_run takes back, else
 // fenced as any other text of a session's.
 func mcpHarnessWord(result *McpResult, word string) string {
-	if word == "" || mcpHarnessWordPattern.MatchString(word) {
+	if word == "" || mcpHarnessWordPattern().MatchString(word) {
 		return word
 	}
 	return result.Fence(word)

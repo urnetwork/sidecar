@@ -29,6 +29,7 @@ func newStorageStaysTestNet(t *testing.T) *storageStaysTestNet {
 	t.Helper()
 	across := newStorageAcrossTestNet(t)
 	net := across.net
+	net.teamPolicy()
 	for _, device := range []testConfigDevice{across.holder, across.next} {
 		net.mustPost(net.owner, bridge.SignedType_SIGNED_OWNER_CONFIRM, net.ownerConfirm(device))
 	}
@@ -46,6 +47,20 @@ func newStorageStaysTestNet(t *testing.T) *storageStaysTestNet {
 	stays.sharedId = make(stays.member, protocol.RepoKind_REPO_KIND_GENERAL)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_ADMIN, stays.adds(stays.sharedId, across.holder))
 	return stays
+}
+
+// Has the net's head hold the document that a Team starts with, as its Owner's device saves it before anybody else joins
+// (SaveAclTeamStart). With no document every member's device administers every folder, whoever made it
+// (acl_implicit.hujson), and none is another member's to keep.
+func (self *testConfigNet) teamPolicy() {
+	self.t.Helper()
+	plan, err := PlanAclSave(self.t.Context(), &AclSaveInput{
+		Policy: AclTeamStartDocument(), Head: testConfigHead(self.t, self), State: self.log.State(), Now: time.UnixMilli(self.timeMs),
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.writerFold(self.owner, plan.Head, self.n)
 }
 
 func (self *storageStaysTestNet) adds(repoId Id, device testConfigDevice) *protocol.RepoAdmin {
@@ -186,10 +201,10 @@ func TestAMoveTakesNoFolderWhoseDeviceIsGone(t *testing.T) {
 func TestAMoveTakesTheTeamsMailOfWhoeverLeft(t *testing.T) {
 	stays := newStorageStaysTestNet(t)
 	net := stays.net
-	colleagueId := testConfigId("a colleague")
-	net.admitMember(net.owner, colleagueId, bridge.MemberRole_MEMBER_ROLE_ADMIN)
-	colleague := net.device("the colleague's device", colleagueId)
-	net.admitDevice(net.owner, colleague, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
+	colleagueId, colleague := net.consentedMember("a colleague")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{colleagueId.Bytes()},
+	})
 	mailcfgId, now := NewId(), time.UnixMilli(net.timeMs)
 	net.mustPost(colleague, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 		Header: net.header(), RepoId: mailcfgId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILCFG,

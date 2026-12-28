@@ -48,8 +48,30 @@ func newTestRepoAccess(t *testing.T) *testRepoAccess {
 	}
 	test.sidecar, test.authority, test.deltaApi, _ = newTestMemberRemoveSidecar(t, net)
 	t.Cleanup(test.sidecar.InstallAuthority(&testRepoAccessAuthority{testMemberRemoveAuthority: test.authority}))
-	test.sidecar.identity.SidecarId = net.owner.sidecarId
+	testDeviceIs(t, test.sidecar, net.owner.sidecarId)
 	return test
+}
+
+// The test's device is sidecarId from now on, in its keychain too, which names the signer of what it signs.
+func testDeviceIs(t *testing.T, sidecar *Sidecar, sidecarId Id) {
+	t.Helper()
+	secrets := sidecar.currentCoreSecrets()
+	record, err := loadSidecarIdentity(secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := testBindingFields()
+	fields.SidecarId = sidecarId
+	binding, err := NewSidecarIdentityBinding(fields, record.keys.identitySeed, record.keys.clientKeySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := persistSidecarIdentity(secrets, record.keys, binding); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.adoptIdentity(secrets); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The owner takes the writer's access back, as the log has it from then on.

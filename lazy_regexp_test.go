@@ -35,7 +35,13 @@ var testRegexpsAtStart = map[string][]string{
 var testRegexpsComputed = map[string]func() error{
 	"harnessMeterLinePattern": func() error { harnessMeterLinePattern(); return nil },
 	"listenersMarkerPattern":  func() error { listenersMarkerPattern(); return nil },
-	"redactCompiledRules":     func() error { redactCompiledRules(); return nil },
+	"programFeaturedForbiddenTexts": func() error {
+		for _, forbidden := range programFeaturedForbiddenTexts {
+			forbidden.pattern()
+		}
+		return nil
+	},
+	"redactCompiledRules": func() error { redactCompiledRules(); return nil },
 	"rgDefaultTypeExpressions": func() error {
 		_, err := rgDefaultTypeExpressions()
 		return err
