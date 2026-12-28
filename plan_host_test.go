@@ -126,7 +126,7 @@ func TestModelEgressPlanTrustsItsSidecarsRoots(t *testing.T) {
 			route: func(context.Context, *modelEgressRequest) (ServiceEgressDialer, string, error) {
 				return &testPlanHostRoute{listener: listener.Addr().String()}, "", nil
 			}}
-		transport := &planModelTransport{store: &PlanStore{definitions: source}, dialer: dialer, planId: PlanIdGrok, choice: ModelEgressDevice, version: 7}
+		transport := &planModelTransport{store: &PlanStore{definitions: source}, dialer: dialer, planId: PlanIdGrok, choice: ModelEgressDevice, definition: source.definitions.Get(PlanIdGrok)}
 		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+host+"/token", nil)
 		if err != nil {
 			t.Fatal(err)
