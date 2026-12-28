@@ -86,9 +86,14 @@ func AttestGpuNotesText(notes []AttestGpuNote) string {
 	return strings.Join(texts, " ")
 }
 
+// Whether one of the provider's schemes leaves it to its word that a GPU is in the machine checked.
+func (self *ComputePolicyProvider) gpuPlacementScheme() bool {
+	return slices.ContainsFunc(self.Schemes, func(scheme string) bool { return AttestScheme(scheme).gpuPlacementByProvider() })
+}
+
 // Whether only the provider's word puts the GPUs of a machine it may serve from into that machine.
 func (self *ComputePolicyProvider) gpuPlacementByProvider() bool {
-	return slices.ContainsFunc(self.Schemes, func(scheme string) bool { return AttestScheme(scheme).gpuPlacementByProvider() }) &&
+	return self.gpuPlacementScheme() &&
 		slices.ContainsFunc(self.Profiles, func(profile *ComputePolicyProfile) bool { return profile != nil && 0 < profile.GpuCount })
 }
 
