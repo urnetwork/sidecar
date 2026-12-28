@@ -184,6 +184,10 @@ func TestFileFindSaysWhatItDidNotSearch(t *testing.T) {
 	}
 	if paths, coverage := find(FileFindArgs{Pattern: "*.md"}); !slices.Equal(paths, []string{heldUrl + "/held.md"}) || coverage != "2 repos not searched on this phone: Search more" || !slices.Equal(calls, []string{"read held.md"}) {
 		t.Fatalf("a find gave %v, %q after %v", paths, coverage, calls)
+	} else if line := fileAwayLine([]string{"build1 not searched", coverage, "A repo was unavailable"}); line != coverage {
+		t.Fatalf("Search more answers %q, want %q", line, coverage)
+	} else if line := fileAwayLine([]string{"build1 not searched"}); line != "" {
+		t.Fatalf("Search more answers %q, which it can't", line)
 	}
 	if paths, coverage := find(FileFindArgs{Pattern: "*.md", More: true}); len(paths) != 3 || coverage != "" ||
 		!slices.Equal(calls, []string{"read held.md", "searched away.md", "read away.md", "searched other.md", "read other.md"}) {
