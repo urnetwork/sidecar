@@ -139,6 +139,34 @@ func TestMailReceiverListensAsSoonAsItsPersonSaidYes(t *testing.T) {
 	}
 }
 
+// The listen that a yes lets through takes its time. Until it answers nobody is sent to approve what they approved.
+func TestMailReceiverNamesNoApprovalThatWasGiven(t *testing.T) {
+	approvalId := NewId()
+	var world *mailReceiverTestWorld
+	asked, let := make(chan struct{}), make(chan struct{})
+	world, decisions := newTestMailReceiverDecisionWorld(t, approvalId, func() (MailReceiverListener, error) {
+		close(asked)
+		<-let
+		return world.listener, nil
+	})
+	start := world.clock.Now()
+	if err := world.start(); err == nil {
+		t.Fatal("the first listen went through")
+	}
+	world.clock.awaitWaitAt(start.Add(time.Minute))
+	if status := world.receiver.Status(); status.ApprovalId == nil || *status.ApprovalId != approvalId {
+		t.Fatalf("while its person is asked: %+v", status)
+	}
+	decisions.set(approvalId, ApprovalStatusApproved)
+	<-asked
+	status := world.receiver.Status()
+	close(let)
+	if status.ApprovalId != nil {
+		t.Fatalf("after the yes: %+v", status)
+	}
+	world.publisher.awaitCount(1)
+}
+
 // The yes comes between the request's filing and the listen's answer.
 func TestMailReceiverHearsAYesThatComesWhileItAsks(t *testing.T) {
 	approvalId := NewId()
