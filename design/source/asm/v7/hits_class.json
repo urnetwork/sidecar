@@ -2563,7 +2563,7 @@
  {
   "family": "window_14d_weekly",
   "file": "16-MCP.md",
-  "line": 2691,
+  "line": 2693,
   "col": 14,
   "match": "7-day window",
   "snippet": "latest index (7-day window)           ~48 MB              ~190 MB               ~480 MB",

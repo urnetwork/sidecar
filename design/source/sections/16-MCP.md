@@ -2413,7 +2413,9 @@ private     at creation the repo's owner (its creating repo admin; owner-bound, 
 revoke      the owner (a repo admin; owner-bound, a consented device of its owner) may revoke at any time (ur
             directory revoke <repo>, or the app): (1) it writes the private marker over the item (from format 2
             an r/ overwrite, purged about a minute later, owner decision 161; at M6 a newer announce entry), so
-            every honest reader stops showing the name at once; (2) it appends to its stream an erasure_request
+            every honest reader stops showing the name at once, and where another admin's marker that this device
+            hadn't read stands there already, it goes one version above that one under the same request, while an
+            item older than the version that stands is refused and never goes over it; (2) it appends to its stream an erasure_request
             entry, DirectoryErasureRequest (Requests), journaled before the marker so a restart files it once,
             in the marker's push at M6; (3) the directory's erasure runner (Erasure and removal) checks that the
             entry's signer is a repo admin of the repo at its push's pin (owner-bound: its owner's consented
