@@ -63,7 +63,9 @@ func TestEvsExportBundleIsClonedByGit(t *testing.T) {
 		t.Fatalf("bundled %+v", result)
 	}
 	dir := t.TempDir()
-	evsTestGit(t, dir, "bundle", "verify", path)
+	// git verifies a bundle only inside a repository, and an empty one has nothing that the bundle could lack
+	evsTestGit(t, dir, "init", "--quiet", "empty")
+	evsTestGit(t, filepath.Join(dir, "empty"), "bundle", "verify", path)
 	evsTestGit(t, dir, "clone", path, "clone")
 	clone := filepath.Join(dir, "clone")
 	evsTestGit(t, clone, "fsck", "--strict", "--no-dangling")
