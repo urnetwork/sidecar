@@ -593,8 +593,9 @@ func TestPlanCloseDuringRevocation(t *testing.T) {
 	}
 }
 
-// The first refusal removed the login from active use. Confirmation may
-// retry the same revocation without handing its tokens to another account.
+// A replacement that this device could not begin to write ends nothing and may be confirmed again. One whose former login
+// the company could not be told of goes on: the former login leaves this device as well, and the result says that it
+// was not ended there. That confirmation is spent.
 func TestPlanSecondAccountRetriesFailedRevocation(t *testing.T) {
 	fixture := newTestSigninWorld(t)
 	first := fixture.connect()
@@ -604,14 +605,32 @@ func TestPlanSecondAccountRetriesFailedRevocation(t *testing.T) {
 	if _, err := flow.Complete(t.Context(), fixture.authorize(flow, nil)); !errors.As(err, &ask) {
 		t.Fatal(err)
 	}
+	asked := 0
+	fixture.route.beforeRevoke = func() { asked += 1 }
 	fixture.route.refuseRevocation = true
-	if _, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrPlanNotRevoked) || fixture.deviceA.Login(first.Entry.RepoId) == nil {
+	full := errors.New("test: the disk is full")
+	fixture.deviceA.FailLoginWrites(full)
+	if _, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, full) || asked != 0 {
+		t.Fatalf("a replacement that could not be written: %v, the company asked %d times", err, asked)
+	}
+	fixture.deviceA.FailLoginWrites(nil)
+	if login := fixture.deviceA.Login(first.Entry.RepoId); login == nil || login.State != sidecar.ConnectionStateActive || fixture.deviceA.LoginCount() != 1 {
+		t.Fatalf("it changed the login that stands: %+v", login)
+	}
+	result, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed)
+	if err != nil {
 		t.Fatal(err)
 	}
-	fixture.route.refuseRevocation = false
-	result, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed)
-	if err != nil || !result.Ended.Revoked || fixture.deviceA.Login(first.Entry.RepoId) != nil {
-		t.Fatal(err)
+	if result.How != sidecar.PlanSigninReplaced || result.Ended == nil || result.Ended.RepoId != first.Entry.RepoId || result.Ended.Revoked || !result.Ended.Deleted || asked != 1 {
+		t.Fatalf("a replacement the company was not told of: %+v, asked %d times", result.Ended, asked)
+	}
+	current, err := fixture.deviceA.Plans.Get(t.Context(), sidecar.PlanIdChatGpt)
+	if err != nil || current.RepoId != result.Entry.RepoId || current.Connection.State != sidecar.ConnectionStateActive ||
+		current.Connection.Subject == first.Entry.Connection.Subject || fixture.deviceA.Login(first.Entry.RepoId) != nil || fixture.deviceA.LoginCount() != 1 {
+		t.Fatalf("the second account's login: %v", err)
+	}
+	if _, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrPlanSigninSpent) {
+		t.Fatalf("a spent confirmation: %v", err)
 	}
 }
 
