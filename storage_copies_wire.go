@@ -39,6 +39,33 @@ const (
 	StorageCopyLeft = "left"
 )
 
+// What an object is to a person (StorageLeftOut.Kind).
+const (
+	// the bytes of files
+	StorageLeftOutContent = "content"
+	// a branch, or a part of its history
+	StorageLeftOutHistory = "history"
+	// which files a branch has
+	StorageLeftOutIndex = "index"
+	// messages, settings and other records
+	StorageLeftOutRecord = "record"
+	// what the storage knows of the repository itself
+	StorageLeftOutRepo = "repo"
+	// keys to what it holds
+	StorageLeftOutKeys  = "keys"
+	StorageLeftOutOther = "other"
+)
+
+// How many objects of one kind and one repository didn't read and were left out.
+type StorageLeftOut struct {
+	Kind string `json:"kind"`
+	// nil where the object belongs to none, or to several
+	RepoId *Id `json:"repo_id,omitempty"`
+	// the repository's name, as far as this device knows it
+	Name  string `json:"name,omitempty"`
+	Count int64  `json:"count"`
+}
+
 // One device and the copy it keeps, or could.
 type StorageCopy struct {
 	SidecarId  Id     `json:"sidecar_id"`

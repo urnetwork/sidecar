@@ -151,7 +151,8 @@ func ExportStorage(ctx context.Context, args *StorageExportArgs) (*StorageExport
 		return nil, err
 	}
 	run := &storageExportRun{
-		ctx: ctx, args: args, settings: settings,
+		lacked: newStorageCopyUnreadKeys(nil),
+		ctx:    ctx, args: args, settings: settings,
 		directory: StorageExportDirectoryName(networkId, exportId),
 		progress:  StorageExportProgress{ExportId: exportId},
 		repos:     newStorageExportRepos(settings),
@@ -307,8 +308,9 @@ type storageExportRun struct {
 	kept      int64
 	repos     *storageExportRepos
 	chunk     []byte
-	// the keys of the objects that the source's disk didn't give, in order
+	// the keys of the objects that the source's disk didn't give, in order, and what goes with them
 	leftOut []string
+	lacked  *storageCopyUnreadKeys
 }
 
 // Tells the caller where the export stands.
@@ -369,7 +371,8 @@ func (self *storageExportRun) object(object *StorageObject) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if object.Damaged {
+	if object.Damaged || self.lacked.saysOfLacked(object.Key) {
+		// a store believes that a container holds what pidx/ says of it, so that goes with the container
 		return false, self.leaveOut(name, object, ErrStorageDamaged)
 	}
 	has, err := self.folderHas(name, object)
@@ -417,6 +420,7 @@ func (self *storageExportRun) leaveOut(name string, object *StorageObject, err e
 		}
 	}
 	self.leftOut = append(self.leftOut, object.Key)
+	self.lacked.lack(object.Key)
 	self.report()
 	return nil
 }

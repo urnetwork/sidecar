@@ -9,6 +9,8 @@
 //	         at a later one whose history has the copy's newest pushes at their versions. The window in the later head names
 //	         them, and where it begins after them the ref's log page does, at log/ or in a container that pidx/ names
 //	else     anything that can't be found there counts as missing
+//	unread   of a repo with an object that the storage's disk doesn't give and the copy lacks, the copy has everything still
+//	         that the storage has: the storage may have put into that object what is gone there (storageCopyUnreadKeys)
 //
 // A repo that the log deleted is nobody's loss, and the listeners' is every device's own to write again. A repo that the log at
 // the storage never heard of is another matter: the log's own newest entries were lost with it, so it counts. A copy that is ahead
@@ -55,8 +57,13 @@ func storageCopyRepoRowStands(row *protocol.AclRepo) bool {
 // source counts. Nothing is written. An object that source's disk doesn't give (storage_unreadable.go) and the copy has is one
 // that source doesn't have.
 func (self *storageCopy) ahead(ctx context.Context, source StorageExportObjects, last *storageCopyState, stands func(repoId Id) bool) error {
+	unread, gone := newStorageCopyUnreadKeys(last), &storageCopyGone{repoIds: map[Id]bool{}}
 	visit, err := self.aheadVisit(ctx, source, stands, func(object *StorageObject, held *StorageObject) error {
-		if repoId, ok := storageCopyKeyRepo(object.Key); held == nil || held.Sha256 == nil || !ok || !stands(repoId) {
+		if held == nil || held.Sha256 == nil {
+			unread.lack(object.Key)
+			return nil
+		}
+		if repoId, ok := storageCopyKeyRepo(object.Key); !ok || !stands(repoId) {
 			return nil
 		}
 		return fmt.Errorf("%w: an object that no longer reads there", ErrStorageCopyAhead)
@@ -64,7 +71,20 @@ func (self *storageCopy) ahead(ctx context.Context, source StorageExportObjects,
 	if err != nil {
 		return err
 	}
-	return self.walk(ctx, source, last, visit)
+	if err := self.walk(ctx, source, last, func(object *StorageObject, held *StorageObject) error {
+		if object == nil && held.Sha256 != nil {
+			if repoId, ok := storageCopyKeyRepo(held.Key); !ok || stands(repoId) {
+				gone.add(held.Key)
+			}
+		}
+		return visit(object, held)
+	}); err != nil {
+		return err
+	}
+	if unread.needs(gone) {
+		return fmt.Errorf("%w: what an object that no longer reads there may have been made of", ErrStorageCopyAhead)
+	}
+	return nil
 }
 
 // What ahead does with each pair of a walk. unread gets each object that source's disk doesn't give, with the one that the copy

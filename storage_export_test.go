@@ -996,3 +996,29 @@ func TestStorageExportLeavesOutWhatDoesNotRead(t *testing.T) {
 		t.Fatalf("a log that doesn't read: %v", err)
 	}
 }
+
+// What pidx/ says of a pack that doesn't read isn't in the export either: a store that is made of it would believe that the pack
+// holds those records, and delete the ones that it was made of.
+func TestStorageExportLeavesOutWhatIsSaidOfAPackThatDoesNotRead(t *testing.T) {
+	store := newStorageExportTestStore(t)
+	repo, ref, pack, parcel := sidecar.EvsKeyId(store.repoId), sidecar.EvsKeyId(store.refId), sidecar.EvsKeyId(sidecar.NewId()), sidecar.EvsKeyId(sidecar.NewId())
+	entryKey := func(container string) string { return fmt.Sprintf("pidx/%s/%s/%020d-%s", repo, ref, 1, container) }
+	packBody := bytes.Repeat([]byte("p"), 2500)
+	storageExportTestPut(t, store.backend, "pack/"+repo+"/"+pack, packBody)
+	storageExportTestPut(t, store.backend, entryKey(pack), []byte("what the pack holds"))
+	storageExportTestPut(t, store.backend, "hp/"+repo+"/"+parcel, []byte("what the pack was made of"))
+	storageExportTestPut(t, store.backend, entryKey(parcel), []byte("what the parcel holds"))
+	want := storageExportTestLive(t, store.backend)
+	storageExportTestDamage(t, store.directory, packBody, false)
+	delete(want, "pack/"+repo+"/"+pack)
+	delete(want, entryKey(pack))
+	root := t.TempDir()
+	result, err := store.export(t, root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageExportTestAlone(t, root, result.Directory, want)
+	if manifest := result.Manifest; !slices.Equal(manifest.GetLeftOutKeys(), []string{"pack/" + repo + "/" + pack, entryKey(pack)}) {
+		t.Fatalf("the manifest names %d: %q", manifest.GetLeftOutCount(), manifest.GetLeftOutKeys())
+	}
+}

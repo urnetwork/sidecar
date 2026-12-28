@@ -7,12 +7,14 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The same store on a later day, with a disk that begins to fail.
@@ -91,6 +93,116 @@ func TestStorageCopyKeepsWhatTheHolderCannotRead(t *testing.T) {
 		disk.is(name+", once the holder reads them", copied, next)
 		disk.close(copied)
 	}
+}
+
+// A holder that puts old records together into a new object deletes what it made it of. Where its disk doesn't give the new one,
+// the copy keeps what it was made of, and doesn't believe the entry that says what the new one holds. Whatever a person erased
+// goes all the same.
+func TestStorageCopyKeepsWhatWasPutTogetherIntoWhatDoesNotRead(t *testing.T) {
+	repo, other := EvsKeyId(testConfigId("a copied repo one")), EvsKeyId(testConfigId("a copied repo three"))
+	ref, parcel, pack := EvsKeyId(testConfigId("a ref")), EvsKeyId(testConfigId("a parcel")), EvsKeyId(testConfigId("a pack"))
+	made := map[string]string{
+		"hp/" + repo + "/" + parcel: "records", "pidx/" + repo + "/" + ref + "/" + fmt.Sprintf("%020d", 1) + "-" + parcel: "what the parcel holds",
+		"log/" + repo + "/" + ref + "/" + fmt.Sprintf("%020d", 0): "a page", "pb/202612280900/a/1": "a batch of several repos",
+	}
+	erased := map[string]string{"slot/" + repo + "/a": "an erased record", "seg/" + other + "/a": "of a repo where everything reads"}
+	packKey, entryKey := "pack/"+repo+"/"+pack, "pidx/"+repo+"/"+ref+"/"+fmt.Sprintf("%020d", 1)+"-"+pack
+	for _, test := range []struct{ inHeader, first bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		disk, source := newStorageCopyTestDisk(t), newStorageCopyTestSource(storageCopyTestContents())
+		maps.Copy(source.contents, made)
+		maps.Copy(source.contents, erased)
+		copied := disk.open()
+		if test.first {
+			// the first pass had all of it, and was cut off before its end
+			copied.barrier = func(at string) error {
+				if at == "journal" {
+					return errors.New("cut off")
+				}
+				return nil
+			}
+		}
+		if _, err := copied.pass(t.Context(), source, storageCopyTestStands, nil); (err != nil) != test.first {
+			t.Fatal(err)
+		}
+		copied.barrier = nil
+
+		next := storageCopyTestNextDay(source)
+		for key := range made {
+			delete(next.contents, key)
+		}
+		for key := range erased {
+			delete(next.contents, key)
+		}
+		next.contents[packKey], next.contents[entryKey] = "all of the records and the page", "what the pack holds"
+		failing := next.failing(nil, []string{packKey})
+		if test.inHeader {
+			failing = next.failing([]string{packKey}, nil)
+		}
+		// so on every later day too
+		for day := range 2 {
+			state, err := copied.pass(t.Context(), failing, storageCopyTestStands, nil)
+			if err != nil {
+				t.Fatalf("%+v, day %d: %v", test, day, err)
+			}
+			want := maps.Clone(next.contents)
+			maps.Copy(want, made)
+			delete(want, packKey)
+			delete(want, entryKey)
+			contents := disk.contents(copied)
+			if !maps.Equal(contents, want) {
+				t.Fatalf("%+v, day %d: the copy holds %q in place of %q", test, day, slices.Sorted(maps.Keys(contents)), slices.Sorted(maps.Keys(want)))
+			}
+			if state.UnreadCount != 1 || *state.Unread[0] != (storageCopyUnread{Key: packKey}) || state.ObjectCount != int64(len(want)) {
+				t.Fatalf("%+v, day %d: %+v", test, day, state)
+			}
+			if repoIds, err := copied.repoIds(t.Context()); err != nil || !slices.Equal(repoIds, []Id{testConfigId("a copied repo three")}) {
+				t.Fatalf("%+v, day %d: held whole are %v, %v", test, day, repoIds, err)
+			}
+			if err := copied.ahead(t.Context(), failing, state, storageCopyTestStands); !errors.Is(err, ErrStorageCopyAhead) {
+				t.Fatalf("%+v, day %d: the last good bytes would go with the copy: %v", test, day, err)
+			}
+		}
+		if _, err := copied.pass(t.Context(), next, storageCopyTestStands, nil); err != nil {
+			t.Fatal(err)
+		}
+		disk.is("once the new object reads", copied, next)
+		disk.close(copied)
+	}
+}
+
+// An object that the copy lacks and whose name tells no repo of its own leaves none that is known to be whole.
+func TestStorageCopyThatLacksKeysKnowsNoWholeRepo(t *testing.T) {
+	disk, source := newStorageCopyTestDisk(t), newStorageCopyTestSource(storageCopyTestContents())
+	key := "gkm/" + EvsKeyId(testConfigId("a group")) + "/gen/1"
+	source.contents[key] = "the keys of a repo"
+	copied := disk.open()
+	defer disk.close(copied)
+	if _, err := copied.pass(t.Context(), source.failing(nil, []string{key}), storageCopyTestStands, nil); err != nil {
+		t.Fatal(err)
+	}
+	if repoIds, err := copied.repoIds(t.Context()); err != nil || len(repoIds) != 0 {
+		t.Fatalf("held whole are %v, %v", repoIds, err)
+	}
+	if _, err := copied.pass(t.Context(), source, storageCopyTestStands, nil); err != nil {
+		t.Fatal(err)
+	}
+	disk.is("once the keys read", copied, source)
+}
+
+// A copy brought over each of days, whose holders' disks don't give unread: its store.
+func StorageCopyOfDaysForTest(t *testing.T, days []map[string]string, unread []string) BlobStore {
+	t.Helper()
+	disk := newStorageCopyTestDisk(t)
+	copied := disk.open()
+	t.Cleanup(func() { disk.close(copied) })
+	for i, contents := range days {
+		source := newStorageCopyTestSource(contents).failing(nil, unread)
+		source.taken = source.taken.Add(time.Duration(i) * time.Hour)
+		if _, err := copied.pass(t.Context(), source, func(repoId Id) bool { return true }, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return copied.backend.BlobStore()
 }
 
 // Nothing goes from a repo whose ref's newest head doesn't read at the holder: the head that the copy keeps needs it.
