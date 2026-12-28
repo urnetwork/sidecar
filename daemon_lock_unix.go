@@ -1,4 +1,4 @@
-//go:build !js && !windows && !android && (!ios || macos)
+//go:build !js && !windows && !android && (!ios || macos) && !ios_extension
 
 // The instance lock (§5.8): an exclusive flock on <state>/lock, held for the daemon's life, so one daemon serves an
 // instance. flock binds the lock to the open file, so a second open fails it even in one process, and the kernel
