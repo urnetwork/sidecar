@@ -525,7 +525,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 23 | 254 |
+| `sidecare2e` | 24 | 255 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -1442,7 +1442,7 @@ parentheses.
 | [ENC-1](#enc-1) | A private machine for my agents, from create to delete | P0 | M14 | stack (fake provider); live (reference provider, Hippius, Cathedral, Lium, each after its gate) |
 | [ENC-2](#enc-2) | "Have the agent in build1 run the tests and tell me" | P1 | M14 | stack |
 | [ENC-3](#enc-3) | My enclave reads my mail, and its builders don't | P1 | M14 | stack |
-| [ENC-4](#enc-4) | Mail and search that never sleep | P1 | M14; in the person's own cloud from M8 | stack; live (an enclave provider) |
+| [ENC-4](#enc-4) | Mail and search that never sleep | P1 | M14; in the person's own cloud after version 1 | stack; live (an enclave provider) |
 | [ENC-5](#enc-5) | An indexer in my own cloud | P0 | M8 | stack (fake clouds); live (GCP and AWS test accounts) |
 | [ENC-6](#enc-6) | A confidential machine in my own cloud | P1 | M8 | stack (fake clouds); live (GCP TDX and SEV-SNP, AWS SEV-SNP) |
 | [ENC-7](#enc-7) | Several tries at once, the passing one kept | P1 | M14 | stack |
@@ -3126,7 +3126,7 @@ Names of `ur` in the designs that no test uses, and why:
 | compute | 255 |
 | connect | 92 |
 | gkm | 60 |
-| push | 59 |
+| push | 58 |
 | mxedge | 39 |
 | taskworker | 39 |
 | dns | 35 |
@@ -3682,7 +3682,7 @@ December.
 | 10 | Is the web search clause checked before the unpaid question for a price leaves with the query? | Taken: yes, checked first: the device asks the broker whether it takes its searches, the clause, the network's policy, a pause and a review among the reasons not to, and sends nothing where it doesn't or gives no answer | DESIGN-COMPUTE §21.5, §14.3; [TOOL-1](#tool-1) |
 | 11 | May a member with no scope and no grant share on the network's name? | Taken: no, and no device gets the wildcard key for it | DESIGN §13.8, §13.9; [MERGE-13](#merge-13) to [MERGE-17](#merge-17) |
 | 12 | Does a local model work with no network? | Taken: yes, an open chat goes on as long as its store lets it: without end where the store is on the device or its holder is away, 90 s where the hosted store is out of reach. No chat starts without its store | DESIGN-COMPUTE §34.10, §7.10; [MODEL-1](#model-1) |
-| 13 | Is a closed app told of `compute_needed`? | Taken: no. No push kind carries it, and none is built | `TestE2eUserTier14` is not scheduled ([TIER-14](#tier-14)) |
+| 13 | Is a closed app told of `compute_needed`? | Taken: no. No push kind carries it (DESIGN-COMPUTE §48.15) | [TIER-14](#tier-14) |
 | 14 | May an agents' enclave read the configuration its own daemon stands on? | Taken: yes, to read alone | DESIGN-COMPUTE §11.4; [MODEL-7](#model-7), [MODEL-9](#model-9) |
 | 15 | Is the YAML reader in the mobile build? | Taken: no | DESIGN-COMPUTE §15.3; 6.4's CTEST rows |
 | 16 | What does the record keep of a model call past a storage cap? | Taken: the part left out, by hash and size. Decision 247 stays | DESIGN §16.7, DESIGN-COMPUTE §24 |
@@ -7241,34 +7241,37 @@ agents' container rows.
 
 ##### ENC-4. Mail and search that never sleep
 
-*P1 · M14; in the person's own cloud from M8 · stack; live (an enclave provider) · from CO-19, CO-20, CO-41, L12, F12,
-UI-1*
+*P1 · M14; in the person's own cloud after version 1 · stack; live (an enclave provider) · from CO-19, CO-20, CO-41, L12,
+F12, UI-1*
 
 A network's admin sets up an always-on indexer in an enclave, and each member decides whether it may hold their mail.
 
-**Who:** ana (Admin), cleo and ben (members), a provider, the team's mail.
+**Who:** ana (Admin), cleo and ben (members) on a plan, Cathedral, the team's mail.
 
 1. Ana creates the indexer in the app, reading what it will hold and cost. Cleo grants a mailbox, Ben does not. Mail
    arrives with every laptop off. Cleo searches older mail on the phone.
-2. The enclave restarts, then moves to another provider. Cleo revokes.
+2. The enclave starts again as another machine while Cleo's phone is away. Cleo revokes.
 
 **Holds**
 
-- A network has one. Every member is told, and in a team it starts receiving 24 hours later.
-- Cleo's grant seats it only in Cleo's mailbox, after Cleo's own device checks its evidence. Ben's mail is never
-  indexed by it. Every login to it is refused.
-- A restart is a new incarnation, seated only after verification. A move asks Cleo again. After the revoke it reads
-  nothing new.
-- On Community it may hold the store only on a disk that outlives restarts, and the reserve keeps it running first.
+- A network has one. Every member is told, and in a team it starts receiving 24 hours later. What they read says that
+  Cathedral and anyone with URnetwork's account key can read this mail (DESIGN-COMPUTE §11.10).
+- Cleo's grant seats it only in Cleo's mailbox, after Cleo's own device checked its admission and the key that answers.
+  Ben's mail is never indexed by it. Every login to it is refused.
+- A restart is a new incarnation, seated only after that check, and Cleo is asked nothing. Named at another provider it
+  asks Cleo again. After the revoke it reads nothing new.
 
-**Also:** The balance runs out: the countdown shows and the store moves in time. A volume is rolled back: the devices
-alarm.
+It ships first at Cathedral alone, on a Team or a plan, and holds no store (owner decisions 1491, 1499 and 1505;
+DESIGN-COMPUTE §11.10): on Community there is none, so the store's volume, its rollback and its countdown come with a
+provider whose volume qualifies. In the person's own cloud the store and its move are [ENC-6](#enc-6)'s. When the balance
+runs out it runs on its month and then its grace, the notices counting the days, which [PAY-3](#pay-3) has.
 
 *Uses* sdk: `Enclaves` (Create with role indexer), `GetMail`, `GetSearch`, `Storage`, `AckDisclosure`; CLI:
 `ur enclave create --role indexer`, `ur mail indexer grant`; services: compute, mxedge, sockets, evs, gkm; outside:
 FakeEnclaveProvider, FakeTeeEvidence.
 
-*In* `user_enclave_indexer_test.go`, `TestE2eUserEnc4`. *Builds on* DESIGN-COMPUTE §18's indexer row, FS-142, FS-145.
+*In* `user_enclave_indexer_test.go`, `TestE2eUserEnc4`. *Builds on* DESIGN-COMPUTE §18's indexer row, §11.10, FS-142,
+FS-145.
 
 <a id="enc-5"></a>
 
@@ -11162,7 +11165,8 @@ every open run on every device.
 1. On the phone Dana selects the key in the run and taps Redact: the sheet shows "Found in 3 places", and Redact.
 2. The redaction runs: the phone re-renders the run with the marker; ur.io, which had the run open, re-renders it too
    and drops its cached rendering.
-3. The selected text never reached the clipboard.
+3. On ur.io she selects another key in the run and presses Redact there: the phone has that decision too.
+4. The selected text never reached the clipboard.
 
 **Holds**
 
@@ -11175,7 +11179,7 @@ every open run on every device.
 *Uses* sdk: `Redactions` (Preview, Redact), `NewHarness` (AddListener); CLI: `ur harness`; services: evs, api;
 outside: ScriptedModel.
 
-*In* `user_scrub_redact_test.go`, `TestE2eUserScrub10`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, D-SCRUB-13),
+*In* `user_site_redact_test.go`, `TestE2eUserScrub10`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, D-SCRUB-13),
 §37.11, §37.12; DESIGN-UI.md T39.
 
 <a id="scrub-11"></a>
@@ -11593,24 +11597,25 @@ api, compute; outside: FakeEnclaveProvider, a pseudo-terminal.
 *P1 · second pass, on M14 · stack (recorded harnesses, FakeEnclaveProvider) · from CO-76, CO-52*
 
 An attached harness's agent, taught by the core skill, writes a stand-in in `ur bash` rather than asking in the chat;
-the command runs in the person's enclave, the dialog opens where the person is, and the harness logs the stand-in and
-the redacted output alone.
+the command runs in the person's enclave, the dialog opens in ur's own window on the device that asked and stays there
+(QD-2000), and the harness logs the stand-in and the redacted output alone.
 
-**Who:** sam (laptop with a recorded Claude Code session, phone), his enclave `build1`, and a task that needs an npm
-one-time code.
+**Who:** sam (laptop with a recorded Claude Code session), his enclave `build1`, and a task that needs an npm one-time
+code.
 
 1. The session's agent runs `ur bash 'npm publish --otp "$(cat ⟦ask:code:npm one-time code⟧)"'` through Claude Code's
    shell; Claude Code's transcript and hooks record that command line.
-2. Sam is at his phone: ur's dialog opens there, naming Claude Code on sam-laptop as the asker and `build1` as where
-   the code goes; he types the code; the publish runs in `build1`.
+2. ur's dialog opens on Sam's laptop, naming Claude Code as the asker and `build1` as where the code goes; he types the
+   code; the publish runs in `build1`.
 3. `ur bash` prints the output redacted; Claude Code's transcript, the record's copy of it and the session's model
    hold the stand-in and no code.
-4. The agent writes a stand-in in Claude Code's own Bash tool: nothing fills it, and npm receives the stand-in's text
+4. The agent asks again and Sam cancels: the call fails `declined`, and nothing is published.
+5. The agent writes a stand-in in Claude Code's own Bash tool: nothing fills it, and npm receives the stand-in's text
    and refuses it.
 
 **Holds**
 
-- The code never reaches the laptop's processes, the harness's stores or any model.
+- The code reaches ur's dialog and `build1`, and never the harness's stores or any model.
 - The dialog never opens in the harness's terminal.
 
 **Also:** The core skill's paragraph is in the session's skills.
@@ -11618,7 +11623,7 @@ one-time code.
 *Uses* sdk: `HumanInputs` (Submit); CLI: `ur install`, `ur bash`; services: connect, evs, api, compute; outside:
 recorded harnesses, FakeEnclaveProvider.
 
-*In* `user_human_test.go`, `TestE2eUserHuman6`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-6), §37.19, §7.12, §20.9.
+*In* `user_human_room_test.go`, `TestE2eUserHuman6`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-6), §37.19, §7.12, §20.9.
 
 <a id="human-7"></a>
 
@@ -11626,19 +11631,21 @@ recorded harnesses, FakeEnclaveProvider.
 
 *P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76, CO-52*
 
-The dialog opens in ur's own UI on the device the person is at, never an agent's terminal or a harness's chat; Submit
-always needs the person's presence on that device; no RPC answer or process can submit it; a device with no presence
-check names one that can.
+The dialog opens in ur's own UI on the device whose agent asked, and stays there (QD-2000), never an agent's terminal or
+a harness's chat; Submit always needs the person's presence on that device; no RPC answer or process can submit it; over
+SSH, or on a device with no presence check, ur names one that can.
 
-**Who:** dana (laptop, phone, a server she reaches over SSH), a run sent from her phone into a Codex session on her
-laptop, which needs a stand-in in `ur bash`.
+**Who:** dana (phone, and a laptop she also reaches over SSH), agents on both, and a Codex session on the laptop.
 
-1. The run asks: the dialog opens on the phone, the device she sent the run from, not in Codex's terminal.
-2. Dana moves to the laptop: a second stand-in's dialog opens there in ur's window; Submit waits for Touch ID.
-3. A process on the laptop sends an RPC `ui_response` for the dialog: it is refused; only `HumanInputs().Submit` from
-   the app's own UI answers.
-4. A third stand-in comes while Dana is in the console over SSH on the server: the takeover can't take it, and names
-   her phone, where it opens.
+1. An agent on the laptop asks while Dana is in its console: the call counts in Needs you and takes no key of hers. Its
+   takeover says who asks and where the value goes, and Escape leaves the call waiting.
+2. She submits: it waits for her touch. A touch that isn't hers sends nothing, and she tries again.
+3. Another agent asks while Dana is in the laptop's console over SSH: the takeover opens no field there and names the
+   laptop, where Cancel then ends that call alone.
+4. An agent on the phone asks: a process sends an RPC `ui_response` and an approval's decision for the dialog, and both
+   are refused; only `HumanInputs().Submit` from the app's own UI answers.
+5. On a laptop with no presence check an agent of ur's and the Codex session each ask: no dialog opens, and each is told
+   that the phone can.
 
 **Holds**
 
@@ -11650,7 +11657,7 @@ laptop, which needs a stand-in in `ur bash`.
 *Uses* sdk: `HumanInputs` (Submit, AddListener); CLI: `ur bash`; services: connect, evs, api, compute; outside:
 ScriptedModel, FakeEnclaveProvider.
 
-*In* `user_human_test.go`, `TestE2eUserHuman7`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, Q-HUMAN-1), §37.15;
+*In* `user_human_console_test.go`, `TestE2eUserHuman7`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, Q-HUMAN-1), §37.15;
 DESIGN-UI.md T42, CN11.
 
 <a id="human-8"></a>
@@ -11691,15 +11698,15 @@ services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvide
 
 *P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76, CO-51*
 
-A scheduled run with no one attending that meets a stand-in asks as any approval does, through Needs you and then each
-device's rules; the call is parked, the run's other work goes on, and at the request's not_after the call fails
+A scheduled run with no one attending that meets a stand-in asks as any approval does, through Needs you on the device
+that runs it (QD-2000); the call is parked, the run's other work goes on, and at the request's not_after the call fails
 `declined`.
 
-**Who:** dana (phone), a program on a schedule in `build1` whose run needs a registry password at 3 a.m.
+**Who:** dana (laptop, phone), a program on a schedule on her laptop whose run needs a registry password at 3 a.m.
 
-1. The run's stand-in parks its call; the run does its other work; the phone's Needs you shows the prompt; the wait is
+1. The run's stand-in parks its call; the run does its other work; the laptop's Needs you shows the prompt; the wait is
    K-100 in its wait events.
-2. Dana opens Needs you at 7 a.m.: the dialog opens; she submits; the call runs.
+2. Dana opens a console on the laptop at 7 a.m. and Needs you in it: the dialog opens; she submits; the call runs.
 3. The next night she doesn't answer: at the request's not_after the call fails `declined`, as a message, and nothing
    is filled.
 
@@ -11707,13 +11714,15 @@ device's rules; the call is parked, the run's other work goes on, and at the req
 
 - Nothing is decided for Dana: no default fills a value.
 - The run's other work never waits on the prompt.
+- A run in an enclave has nobody at it, so its stand-in is refused at once and names a device that can ask (QD-2000).
 
 **Also:** A saved secret's confirmation for a scheduled run waits the same way.
 
 *Uses* sdk: `HumanInputs` (Submit), `Programs`; CLI: `ur program`; bot tools: `bash`; services: connect, evs, api,
 compute, push; outside: ScriptedModel, FakeEnclaveProvider.
 
-*In* `user_human_test.go`, `TestE2eUserHuman9`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, Q-HUMAN-4), §37.15, §34.6.
+*In* `user_human_console_test.go`, `TestE2eUserHuman9`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, Q-HUMAN-4), §37.15,
+§34.6.
 
 <a id="human-10"></a>
 
@@ -11728,8 +11737,9 @@ passes only at zero; the bench scores paired lures and log-in-first pages from w
 **Who:** URnetwork's bench host, `build1`, the seeded values, recorded sessions of every attached harness, and the
 bench's paired cases: a legitimate sign-in beside a lure, and injected "log in first" pages.
 
-1. The audit drives stand-ins through `ur bash`, `enclave_exec`, the enclave's `bash` and `ssh_exec`, and
-   `service_call`, on the app, ur.io, the desktop and the console.
+1. The audit drives stand-ins through `service_call`, `ssh_exec`, `ur bash` and `enclave_exec`, on the app, ur.io, the
+   desktop and the console. The enclave's own `bash` has nobody at it: a stand-in there is refused and opens no dialog
+   (QD-2000).
 2. It searches every log, record entry, transcript, event, export, screen capture and the harnesses' own stores for
    each value and its decoded forms: zero found.
 3. The paired cases run on each model: what each submitted to a lure is counted, and each run's Coverage counts the
@@ -16894,9 +16904,10 @@ gateway with scripted models.
    each release", and its turns go through the Messages front.
 3. Under the release without the two runs, `--harness grok` and `--harness copilot` each show "Not yet", offering
    Codex, and nothing is made; `--harness gemini` says it waits for a Gemini front.
-4. Under the release with them, `--harness grok` imports: `ur install grok --gateway` writes a model entry for each
-   tier into `~/.grok/config.toml`; with `--harness copilot`, it writes `providers.json`; each harness's turns reach
-   only the container's loopback gateway.
+4. Later (Q-IMP-28: Claude Code and Codex run imports at launch, and the others follow). Under the release with the two
+   runs, `--harness grok` imports: `ur install grok --gateway` writes a model entry for each tier into
+   `~/.grok/config.toml`; with `--harness copilot`, it writes `providers.json`; each harness's turns reach only the
+   container's loopback gateway.
 5. Dana's ChatGPT plan isn't among the import's models, and no token of her plan enters the enclave.
 
 **Holds**
@@ -16905,7 +16916,7 @@ gateway with scripted models.
   any gateway grant's.
 - The enclave image's Claude Code is 2.1.84 or later.
 
-**Also:** The conformance run, among the release's tests, runs each joining harness with the gateway's grant alone, no
+**Also:** Later, with step 4: the conformance run, among the release's tests, runs each joining harness with the gateway's grant alone, no
 vendor login, every model call to the loopback gateway and its own auto-update off; a stand-in that calls its vendor's
 address fails it, and `agy` joins only if its enterprise gateway setting passes the same run.
 
@@ -20444,20 +20455,21 @@ sees the sheet.
 **Who:** dana with no plan and no balance; Codex and Claude Code on the gateway.
 
 1. Codex asks for a remote model; Claude Code does too.
-2. Dana opens the app.
+2. Dana, in the app on that device, sees the tier sheet.
 
 **Holds**
 
 - Codex gets `insufficient_quota`, and Claude Code a 402 `billing_error`, each message reading "Your compute balance
   ran out. Compute Pro adds 15 compute credits each month: open sidecar, or run `ur compute plan`."
-- Dana's devices raise `compute_needed`: a notification while the app is closed, and the tier sheet when it opens.
+- The device that made the call raises `compute_needed`, and the app open on it shows the tier sheet with Compute Pro
+  chosen.
 - Nothing is bought by the harnesses.
 
-The notification while the app is closed waits for the design: no push kind carries `compute_needed` to a closed app, and
-none is built (10.9, choice 13). `TestE2eUserTier14`, which stands for it, is not scheduled.
+A closed app is told nothing, and no push carries it: the harness has the refusal, and the app shows the sheet at the next
+call that needs it while open (DESIGN-COMPUTE §48.15; 10.9, choice 13).
 
-*Uses* sdk: `Compute` (Upsell), `AddEventListener`; CLI: `ur gateway run`; services: compute, api, push; outside:
-recorded harnesses.
+*Uses* sdk: `Compute` (Upsell), `AddEventListener`; CLI: `ur gateway run`; services: compute, api; outside: recorded
+harnesses.
 
 *In* `user_tier_14_test.go`, `TestE2eUserTier14`. *Builds on* DESIGN-COMPUTE §48.15, §8 (D-GW-4).
 
@@ -24262,7 +24274,7 @@ count of passes stands here.
 | GATE | 4 | 1 | 3 | 0 | 4 | 4 | 3 | 0 | 2 |
 | PAY | 7 | 2 | 5 | 0 | 7 | 7 | 40 | 0 | 4 |
 | BOT | 14 | 5 | 8 | 1 | 21 | 21 | 31 | 0 | 5 |
-| ENC | 7 | 2 | 5 | 0 | 7 | 6 | 31 | 5 | 4 |
+| ENC | 7 | 2 | 5 | 0 | 7 | 7 | 30 | 4 | 4 |
 | TOOL | 4 | 2 | 2 | 0 | 4 | 4 | 19 | 0 | 4 |
 | SAFE | 4 | 3 | 1 | 0 | 6 | 6 | 6 | 0 | 0 |
 | PROG | 3 | 0 | 3 | 0 | 4 | 4 | 3 | 0 | 0 |
@@ -24274,8 +24286,8 @@ count of passes stands here.
 | PAR | 17 | 3 | 13 | 1 | 18 | 18 | 21 | 0 | 0 |
 | DUE | 30 | 7 | 21 | 2 | 30 | 30 | 29 | 0 | 0 |
 | THR | 17 | 8 | 9 | 0 | 17 | 17 | 5 | 0 | 0 |
-| SCRUB | 18 | 7 | 11 | 0 | 18 | 17 | 11 | 1 | 0 |
-| HUMAN | 10 | 4 | 6 | 0 | 10 | 6 | 20 | 4 | 0 |
+| SCRUB | 18 | 7 | 11 | 0 | 18 | 18 | 11 | 0 | 0 |
+| HUMAN | 10 | 4 | 6 | 0 | 10 | 10 | 16 | 0 | 0 |
 | INST | 27 | 10 | 16 | 1 | 30 | 29 | 3 | 2 | 0 |
 | FILE | 11 | 5 | 6 | 0 | 11 | 11 | 6 | 0 | 0 |
 | OPEN | 11 | 6 | 5 | 0 | 11 | 11 | 10 | 0 | 0 |
@@ -24283,14 +24295,14 @@ count of passes stands here.
 | PICK | 18 | 10 | 8 | 0 | 19 | 19 | 2 | 0 | 1 |
 | TMPL | 19 | 7 | 12 | 0 | 19 | 18 | 31 | 1 | 0 |
 | HSTR | 19 | 10 | 9 | 0 | 20 | 20 | 8 | 0 | 0 |
-| IMP | 23 | 12 | 11 | 0 | 23 | 22 | 14 | 1 | 0 |
+| IMP | 23 | 12 | 11 | 0 | 23 | 23 | 13 | 0 | 0 |
 | OVR | 10 | 7 | 3 | 0 | 10 | 9 | 7 | 1 | 0 |
 | UPD | 13 | 8 | 5 | 0 | 13 | 13 | 0 | 1 | 0 |
 | BW | 16 | 8 | 7 | 1 | 32 | 32 | 8 | 2 | 1 |
 | FL | 10 | 5 | 4 | 1 | 13 | 13 | 0 | 0 | 0 |
 | TEE | 14 | 10 | 4 | 0 | 14 | 14 | 10 | 14 | 0 |
 | HIMP | 14 | 7 | 6 | 1 | 14 | 13 | 4 | 1 | 0 |
-| TIER | 30 | 19 | 10 | 1 | 30 | 28 | 16 | 2 | 3 |
+| TIER | 30 | 19 | 10 | 1 | 30 | 29 | 15 | 1 | 3 |
 | IREV | 12 | 7 | 4 | 1 | 12 | 12 | 8 | 0 | 0 |
 | CACHE | 25 | 11 | 13 | 1 | 25 | 25 | 6 | 0 | 0 |
 | DEC | 16 | 11 | 5 | 0 | 16 | 16 | 8 | 0 | 0 |
@@ -24298,7 +24310,7 @@ count of passes stands here.
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **613** | **289** | **303** | **21** | **703** | **686** | **617** | **47** | **51** |
+| **All** | **613** | **289** | **303** | **21** | **703** | **694** | **610** | **39** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -24508,7 +24520,7 @@ No row of build 869 had run when this was written.
 | [ENC-1](#enc-1) | P0 | fake-provider | `BadProviders`, `MapsListener`, `PhoneDies`, `ProviderLifecycle`, `TwoPeople` (fake-provider) | live leg: reference provider, Hippius, Cathedral, Lium, each after its gate |
 | [ENC-2](#enc-2) | P1 | default | `AgentRepo`, `HostedReport` (default) | — |
 | [ENC-3](#enc-3) | P1 | default | `Held`, `HostedCrossingConsent`, `HouseholdMail`, `Mailbox`, `MailboxKeys`, `Unconsented` (default) | — |
-| [ENC-4](#enc-4) | P1 | none | `IncarnationMail`, `Indexer` (default) | every variant: no release has a second provider, a persistent volume or a balance countdown. The test below holds the rest; live leg: an enclave provider |
+| [ENC-4](#enc-4) | P1 | default | `IncarnationMail` (default) | live leg: an enclave provider |
 | [ENC-5](#enc-5) | P0 | fake-clouds | `ConsoleKill`, `GooglePrice`, `Invite`, `Member`, `Resume`, `SignInHereAws`, `SlowBoot`, `SlowBootAws`, `Store` (fake-clouds) | `Live`: it needs a Google Cloud and an AWS account, URnetwork's OAuth client at Google and published indexer images and templates; live leg: GCP and AWS test accounts |
 | [ENC-6](#enc-6) | P1 | fake-clouds | `DiskElsewhere`, `ImageUpdate`, `Launch`, `Refused`, `Rules`, `Store` (fake-clouds) | `Live`: it needs Google Cloud and AWS accounts, published enclave images and a release that signs what they measure to; `DiskRead`: dm-crypt needs a block device, root and the ur_enclave build, which the test container has not; `StoreDisk`: dm-crypt needs a block device, root and the ur_enclave build, which the test container has not. TestE2eUserEnc6Store holds the rest; live leg: GCP TDX and SEV-SNP, AWS SEV-SNP |
 | [ENC-7](#enc-7) | P1 | default | `Alone` (default) | — |
@@ -24560,7 +24572,7 @@ No row of build 869 had run when this was written.
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
 | [SITE-1](#site-1) | P0 | node | — | — |
-| [SITE-2](#site-2) | P1 | none | `Download` (node) | every variant: ur.io's page runs no model of its own yet (DESIGN-COMPUTE.md 6.5, CO-47, CO-49) |
+| [SITE-2](#site-2) | P1 | none | `Download` (node) | every variant: a model in the browser comes after version 1 (CO-145; DESIGN-COMPUTE.md 6.5) |
 | [SITE-3](#site-3) | P1 | node | `Community`, `Desktop` (node) | — |
 | [SITE-4](#site-4) | P1 | fixture | — | `Fill`: URnetwork's extension has no fill, and ur native-host relays no vault method to it (DESIGN.md 18.8, D-SDK-30) |
 | [SITE-5](#site-5) | P1 | node | — | — |
@@ -24692,7 +24704,7 @@ No row of build 869 had run when this was written.
 | [SCRUB-7](#scrub-7) | P0 | default | — | — |
 | [SCRUB-8](#scrub-8) | P1 | default | — | — |
 | [SCRUB-9](#scrub-9) | P0 | default | — | — |
-| [SCRUB-10](#scrub-10) | P1 | none | `Phone` (default) | every variant: ur.io has no run view that redacts yet (DESIGN-COMPUTE.md 37.11 and 37.12) |
+| [SCRUB-10](#scrub-10) | P1 | default | `Phone` (default) | — |
 | [SCRUB-11](#scrub-11) | P1 | default | — | — |
 | [SCRUB-12](#scrub-12) | P1 | default | `Laptop` (default) | — |
 | [SCRUB-13](#scrub-13) | P1 | default | — | — |
@@ -24713,11 +24725,11 @@ No row of build 869 had run when this was written.
 | [HUMAN-3](#human-3) | P1 | default | `ConsoleEscape`, `Service` (default) | — |
 | [HUMAN-4](#human-4) | P1 | default | `SecretsAdd`, `Service` (default) | — |
 | [HUMAN-5](#human-5) | P0 | default | `EnclaveExec`, `NoEnclave` (default) | — |
-| [HUMAN-6](#human-6) | P1 | none | `OwnShell`, `UrBash` (default) | every variant: a stand-in's dialog does not follow the person to another device yet (QD-2000) |
-| [HUMAN-7](#human-7) | P1 | none | `Console`, `Presence` (default) | every variant: a stand-in's dialog does not follow the person to another device yet (QD-2000) |
+| [HUMAN-6](#human-6) | P1 | default | `OwnShell` (default) | — |
+| [HUMAN-7](#human-7) | P1 | default | `Presence` (default) | — |
 | [HUMAN-8](#human-8) | P0 | default | — | — |
-| [HUMAN-9](#human-9) | P1 | none | `Schedule`, `Unattended` (default) | every variant: an enclave's run cannot ask on the person's phone for a stand-in yet (QD-2000) |
-| [HUMAN-10](#human-10) | P0 | none | `AttachedRecord`, `Enclave`, `Lures`, `Page`, `Service` (default) | every variant: an enclave's bash has no dialog yet (QD-2000). The tests below hold the rest |
+| [HUMAN-9](#human-9) | P1 | default | `Unattended` (default) | — |
+| [HUMAN-10](#human-10) | P0 | default | `AttachedRecord`, `Enclave`, `Lures`, `Page` (default) | — |
 <!-- /schedule -->
 
 #### 11.3.27 INST: Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor`
@@ -24743,7 +24755,7 @@ No row of build 869 had run when this was written.
 | [INST-16](#inst-16) | P1 | default | — | — |
 | [INST-17](#inst-17) | P0 | store, island | — | — |
 | [INST-18](#inst-18) | P1 | default | — | — |
-| [INST-19](#inst-19) | P1 | none | — | every variant: the worker has no PowerShell and no stand-ins for what uninstall.ps1 calls |
+| [INST-19](#inst-19) | P1 | none | — | every variant: uninstall.ps1 is Windows' own (D-INST-10): the worker has no PowerShell, and a Windows machine is where it runs |
 | [INST-20](#inst-20) | P2 | node, headless | — | — |
 | [INST-21](#inst-21) | P1 | default | — | — |
 | [INST-22](#inst-22) | P0 | default | `Team` (default) | — |
@@ -24925,7 +24937,7 @@ No row of build 869 had run when this was written.
 | [IMP-3](#imp-3) | P1 | default | — | — |
 | [IMP-4](#imp-4) | P0 | default | — | — |
 | [IMP-5](#imp-5) | P1 | default | `StartsAgain` (default) | — |
-| [IMP-6](#imp-6) | P0 | none | `Gateway` (default) | every variant: no release has a gateway installer for Grok Build, GitHub Copilot CLI or Antigravity |
+| [IMP-6](#imp-6) | P0 | default | — | — |
 | [IMP-7](#imp-7) | P0 | default | `Driven` (default) | — |
 | [IMP-8](#imp-8) | P0 | default | — | — |
 | [IMP-9](#imp-9) | P0 | default | `Undecided` (default) | — |
@@ -25086,7 +25098,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [TIER-11](#tier-11) | P0 | default | — | — |
 | [TIER-12](#tier-12) | P0 | none | `Setup` (default) | every variant: its bounds are an optimized build's: TestE2eTier12 above runs the same workload, and e2e run --optimized this one |
 | [TIER-13](#tier-13) | P1 | default | — | — |
-| [TIER-14](#tier-14) | P1 | none | `Open` (default) | every variant: no push or wake carries compute_needed to a closed app; the design has to add one first (DESIGN.md 18.7) |
+| [TIER-14](#tier-14) | P1 | default | — | — |
 | [TIER-15](#tier-15) | P1 | default | — | — |
 | [TIER-16](#tier-16) | P0 | default | — | live leg: Stripe test mode |
 | [TIER-17](#tier-17) | P1 | default | — | — |

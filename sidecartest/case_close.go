@@ -18,10 +18,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/sidecartest/caseexample"
 )
 
 // One of 10.3's ten checks.
@@ -250,6 +253,8 @@ type CaseClose struct {
 	surprises *CaseSurprises
 	// nil when the settings read none
 	leftovers *CaseLeftovers
+	// what the person typed and saw, for the case's example
+	steps *caseexample.Recorder
 
 	// fires at the bound, to dump the world while it still stands, and what its firing closes
 	stallTimer *time.Timer
@@ -280,7 +285,7 @@ func NewCaseClose(reporter CaseReporter, caseId string, settings *CaseCloseSetti
 	if settings == nil {
 		settings = DefaultCaseCloseSettings()
 	}
-	log := NewCaseLog()
+	log, steps := NewCaseLog(), caseexample.NewRecorder()
 	self := &CaseClose{
 		reporter:     reporter,
 		caseId:       caseId,
@@ -290,8 +295,9 @@ func NewCaseClose(reporter CaseReporter, caseId string, settings *CaseCloseSetti
 		effects:      newCaseEffects(log),
 		ledgers:      newCaseLedgers(log),
 		records:      newCaseRecords(log),
-		screens:      newCaseScreens(log),
+		screens:      newCaseScreens(log, steps),
 		surprises:    newCaseSurprises(log),
+		steps:        steps,
 		checkReasons: map[CaseCheck]string{},
 		receipts:     map[CaseCheck]*CaseCheckReceipt{},
 		findings:     map[CaseCheck][]string{},
@@ -330,6 +336,11 @@ func (self *CaseClose) Records() *CaseRecords {
 // What each device showed.
 func (self *CaseClose) Screens() *CaseScreens {
 	return self.screens
+}
+
+// What the person typed at a terminal, for the case's example. What the devices showed it hears from Screens.
+func (self *CaseClose) Steps() *caseexample.Recorder {
+	return self.steps
 }
 
 // The alarms, errors and watchdogs seen, and which of them the case caused.
@@ -654,6 +665,44 @@ func (self *CaseClose) finish() {
 		return
 	}
 	self.reporter.Logf("%s %s", CaseReceiptMarker, encoded)
+	self.finishSteps()
+}
+
+// Leaves the case's record in the directory that the run names, and holds it to the case's example where the run names
+// the examples. A record that isn't written is said, and fails nothing. A case that no longer does what its example says
+// fails only in a run that asks for that.
+func (self *CaseClose) finishSteps() {
+	records, examples := os.Getenv(caseexample.RecordsEnv), os.Getenv(caseexample.ExamplesEnv)
+	named, ok := self.reporter.(interface{ Name() string })
+	if records == "" && examples == "" || !ok {
+		return
+	}
+	record := self.steps.Record()
+	record.Case, record.Test, record.Passed = self.caseId, named.Name(), !self.reporter.Failed() && !self.reporter.Skipped()
+	record.Replay = func() map[string]string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return maps.Clone(self.replays)
+	}()
+	if records != "" {
+		if err := record.Write(records); err != nil {
+			self.reporter.Logf("%s: the case's record: %v", self.caseId, err)
+		}
+	}
+	if examples == "" || !record.Passed {
+		return
+	}
+	differences, err := caseexample.Check(examples, record)
+	if err != nil {
+		differences = append(differences, err.Error())
+	}
+	report := self.reporter.Logf
+	if os.Getenv(caseexample.ExamplesMustEnv) != "" {
+		report = self.reporter.Errorf
+	}
+	for _, difference := range differences {
+		report("%s %s: %s", caseexample.DifferenceMarker, self.caseId, difference)
+	}
 }
 
 // Judges what was read, check by check, into the receipt and one line a finding.
