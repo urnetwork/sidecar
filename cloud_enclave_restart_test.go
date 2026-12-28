@@ -525,6 +525,12 @@ func TestCloudEnclaveDeleteWithItsStoreEndsTheIncarnation(t *testing.T) {
 	posted := len(world.posted(t))
 	wizard := world.currentWizard()
 	wizard.network = &testCloudStoreKeeper{cloudWizardNetwork: wizard.network, holderId: *first.SidecarId}
+	// this device uses that store too, so it knows that nobody else has to hear of its end
+	if err := world.admit.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: first.SidecarId}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := wizard.Delete(t.Context(), first.StackId, false); CloudErrorCode(err) != CloudCodeHoldsStore {
 		t.Fatalf("the store's holder was deleted without a word on the store: %v", err)
 	}
