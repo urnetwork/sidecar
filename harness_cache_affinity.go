@@ -321,8 +321,12 @@ func harnessEntryInputPrices(entry *InferCatalogEntry) (int64, int64) {
 }
 
 // What a remote entry charges to write a million tokens to its cache for the shortest time, its input price where it
-// lists no write price; zero for a local entry or one without prices.
+// lists no write price, and what a provider key's model does; zero for a local entry or one without prices.
 func harnessEntryWritePrice(entry *InferCatalogEntry) int64 {
+	if entry != nil && entry.Kind == InferCatalogKindKey && entry.Key != nil && entry.Key.Price != nil {
+		// the input's already where the provider names none, as the key's meter counts it
+		return entry.Key.Price.CacheWriteNanoUsdPerMillion
+	}
 	if entry == nil || entry.Remote == nil {
 		return 0
 	}
