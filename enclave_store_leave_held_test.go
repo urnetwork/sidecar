@@ -89,12 +89,22 @@ func TestTheLogSaysWhichFoldersAMoveLeaves(t *testing.T) {
 	}
 }
 
+// A device of a network, enrolled with a store of its own for what it saw of the storage, whose log is net's.
+func newTestHeldSidecar(t *testing.T, net *testEnclaveNet) *Sidecar {
+	t.Helper()
+	running, _, _ := newActTestSidecar(t)
+	networkId := running.currentIdentity().NetworkId
+	running.networkId = &networkId
+	running.instance, _ = newIdentityTestSecrets(t, networkId)
+	t.Cleanup(running.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: net}))
+	return running
+}
+
 // An opening is signed only where this device knows who has the storage: that one could wait for this very enclave with
 // its log held, and must be told before the enclave's log goes on.
 func TestNoOpeningIsAllowedWhileTheHolderIsUnknown(t *testing.T) {
 	world := newTestReopenWorld(t)
-	running, _, _ := newActTestSidecar(t)
-	running.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: world.net})
+	running := newTestHeldSidecar(t, world.net)
 	allow := func() error {
 		return enclaveStoreAllowRestart(t.Context(), running, world.enclaveId, &StorageEnclaveOpening{StartId: NewId()})
 	}
@@ -129,8 +139,7 @@ func TestAnEntryNamesTheEnclaveAfterTheStorageWentOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(net.owner))
-	running, _, _ := newActTestSidecar(t)
-	running.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: net})
+	running := newTestHeldSidecar(t, net)
 	record := func() *StorageStateRecord {
 		record, err := running.storageStateRecord()
 		if err != nil {
