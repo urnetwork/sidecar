@@ -35,6 +35,7 @@ func newTestRemoteHarnessCore(t *testing.T, net *testEnclaveNet, device testConf
 	core, replica, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{}, net.testConfigNet, net.member, device)
 	core.clock = fixedClock{at: time.UnixMilli(net.timeMs)}
 	follower := replica.follower
+	follower.client.clock = core.clock
 	follower.client.cancel()
 	follower.sidecar, follower.log = core, core.log
 	follower.ctx, follower.cancel = context.WithCancel(replica.ctx)

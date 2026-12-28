@@ -430,7 +430,7 @@ func newTestConnectionReplica(t *testing.T, args testConnectionStatusReplicaArgs
 	keys := &sidecarIdentityKeys{identitySeed: identitySeed, clientKeySeed: clientKeySeed}
 	core, _ := newTestConnectionStatusCore(t, owner.store, binding, keys, args.running)
 	_, cancelConfig := context.WithCancel(t.Context())
-	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, cancel: cancelConfig}
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, clock: core.clock, cancel: cancelConfig}
 	client.configLog.Store(net.log)
 	follower := &SidecarConfigFollower{
 		state: NewMonitorValue(SidecarConfigFollowerStanding), client: client, cancel: cancelConfig,
