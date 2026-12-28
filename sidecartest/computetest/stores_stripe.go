@@ -12,7 +12,7 @@
 //	payment methods   GET with card.fingerprint, the same for one test card across customers and networks (§9.11);
 //	                  detach; a card is saved to its customer only when its session asked setup_future_usage
 //	refunds           POST create (at most the charge's unrefunded amount), GET listed by payment_intent
-//	disputes          Dispute and CloseDispute: a chargeback opened and closed by the test
+//	disputes          Dispute and CloseDispute: a chargeback opened and closed by the test; GET listed by charge
 //
 // Every POST honors Idempotency-Key as Stripe does, the same key answering the same response. Every request must
 // carry the test API key (ApiKey) as its bearer, else 401. Each change makes the events Stripe would send, queued in
@@ -305,6 +305,7 @@ func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Cloc
 		"POST /v1/payment_methods/{id}/detach":         self.servePaymentMethodDetach,
 		"POST /v1/refunds":                             self.serveRefundCreate,
 		"GET /v1/refunds":                              self.serveRefundList,
+		"GET /v1/disputes":                             self.serveDisputeList,
 		"GET /v1/subscriptions/search":                 self.serveSubscriptionSearch,
 		"GET /v1/subscriptions/{id}":                   self.serveSubscriptionGet,
 		"POST /v1/subscriptions/{id}":                  self.serveSubscriptionUpdate,
@@ -1366,6 +1367,21 @@ func (self *FakeStripe) renderDispute(dispute *fakeStripeDispute) map[string]any
 		"currency":       "usd",
 		"livemode":       false,
 	}
+}
+
+func (self *FakeStripe) serveDisputeList(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	listed := []any{}
+	for _, dispute := range self.disputes {
+		if charge := form.Get("charge"); charge != "" && dispute.charge != charge {
+			continue
+		}
+		if len(listed) < self.limit(form) {
+			listed = append(listed, self.renderDispute(dispute))
+		}
+	}
+	return http.StatusOK, fakeStripeList(listed, "/v1/disputes")
 }
 
 // The card holder disputes intentId's charge with their bank, a chargeback: the dispute opened and its funds

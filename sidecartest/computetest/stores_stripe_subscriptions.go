@@ -597,6 +597,11 @@ func (self *FakeStripe) serveInvoicePayments(writer http.ResponseWriter, request
 	} else if _, metered := self.paygoInvoiceWithLock(form.Get("invoice")); metered != nil {
 		expanded = metered.renderWithLock(nil)
 		id, status, intentId = metered.id, metered.status, metered.paymentIntent
+	} else if slices.ContainsFunc(self.paygos, func(account *FakeStripePaygo) bool {
+		return account.named != nil && account.named["id"] == form.Get("invoice")
+	}) {
+		// one that InvoicePaygo named, which no payment of the fake's paid
+		return http.StatusOK, fakeStripeList([]any{}, "/v1/invoice_payments")
 	} else {
 		return fakeStripeMissing("invoice", form.Get("invoice"))
 	}
