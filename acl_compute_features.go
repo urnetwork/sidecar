@@ -7,7 +7,8 @@
 //	          compute_policy 2, listeners 4, enclaves 8, implicit_tag_owners 16 (AuthFeature; QD-1754, QD-1801, whose
 //	          activation is a reviewed act of its own, never a first head's default nor TurnOnAuthFeature's: see
 //	          acl_compile_implicit_tags.go), address_moves 32 (owner decisions 909, 911; bridge_statement_rules.go),
-//	          no first head's default either, enclave_mail 256 (config_enclave_mail.go), publish_until_ended 512
+//	          no first head's default either, team_roles 64 (config_rights.go), agent_requests 128
+//	          (acl_agent_request.go), enclave_mail 256 (config_enclave_mail.go), publish_until_ended 512
 //	          (acl_publish_rules.go), mail_rules 1024 (acl_mail_rules.go); SIDECAR_CAPABILITY_ENCLAVE
 //	          (8), capability bit 3, beside them, which admissions refuse as an unknown bit before the base that
 //	          turns enclaves on (config_enclave.go, which registers it)
@@ -109,7 +110,8 @@ const (
 	AuthFeatureMailRules AuthFeature = 1024
 )
 
-// Every feature the format names, in bit order, with its name (§16.6's table).
+// Every feature the format names, in bit order, with its name (DESIGN §7.9's Authorization features; §16.6's table has
+// the five that DESIGN-COMPUTE adds alone).
 var authFeatureNames = []struct {
 	feature AuthFeature
 	name    string
