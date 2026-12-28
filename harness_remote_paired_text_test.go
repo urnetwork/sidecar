@@ -15,7 +15,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Gives the paired laptop's agent a run of its own, as a launched one has.
+// Gives the paired laptop's agent a run of its own, as a launched one has, and has it at work: what a person writes to it
+// waits in its queue, and at rest it would begin a turn (harnessAgent.sendText).
 func (self *testSshPaired) running(t *testing.T) {
 	t.Helper()
 	h := self.harness
@@ -28,6 +29,7 @@ func (self *testSshPaired) running(t *testing.T) {
 	self.agent.run = run
 	self.agent.subscribers = newHarnessSubscribers(h.settings, h.log)
 	h.agents = map[Id]*harnessAgent{id: self.agent}
+	testHarnessAtWork(self.agent)
 }
 
 // The queued texts, steering first, each with whose it is.
@@ -76,12 +78,6 @@ func TestHarnessPersonTextReachesAPairedDevicesAgent(t *testing.T) {
 		}
 	}
 	// a prompt for an agent at work is refused and joins no queue, and the link takes the next text
-	working := func(running bool) {
-		paired.agent.stateLock.Lock()
-		defer paired.agent.stateLock.Unlock()
-		paired.agent.running = running
-	}
-	working(true)
 	if _, err := session.ManageAgent(ctx, paired.agent.id, HarnessRpcPrompt, "while it works"); !errors.Is(err, ErrHarnessRpcRefused) {
 		t.Fatalf("a prompt for an agent at work: %v", err)
 	}
@@ -91,7 +87,6 @@ func TestHarnessPersonTextReachesAPairedDevicesAgent(t *testing.T) {
 	if _, err := session.ManageAgent(ctx, paired.agent.id, HarnessRpcSteer, "one day more"); err != nil {
 		t.Fatalf("a steer after the refused prompt: %v", err)
 	}
-	working(false)
 	// the pairing's end is the texts' end, on the open link too
 	paired.net.mustPost(paired.net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, paired.net.revocation(paired.laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
 	if _, err := session.ManageAgent(ctx, paired.agent.id, HarnessRpcSteer, "after the unpairing"); err == nil {
