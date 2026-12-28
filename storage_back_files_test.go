@@ -22,6 +22,8 @@ type storageBackFilesTest struct {
 func newStorageBackFilesTest(t *testing.T) *storageBackFilesTest {
 	t.Helper()
 	test := &storageBackFilesTest{storageMergeTest: newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_GENERAL)}
+	// the comparing asks the present repo what a person deleted for good there: its store answers, with nothing
+	test.destination.world.nothingErased = true
 	test.made, _ = storageClashTestWriter(t, storageMergeTestWorld(t, "made repo"))
 	test.tree = &storageBackRepoTree{
 		repo: test.source.repo, refs: []*storageBackRef{{name: EvsMainRefName, mode: protocol.EvsRefMode_EVS_REF_FILE}},
