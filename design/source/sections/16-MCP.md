@@ -184,8 +184,9 @@ thread_file(threads) -> files up to 20 open questions or pieces of work. W. Each
                  characters), why (300), next and where, with a default for a question. Join the scan's
                  finding of the same work. Never close or drop one here (DESIGN-COMPUTE.md 36.5).
 record_append(kind: claim|handoff|ask|answer|check|note, action_id, targets, text, expires) -> entry_id
-                 in a team network claim and handoff update the calling run's announcement, and ask, answer,
-                 check and note write directory entries (16.11)
+                 in a team network claim and handoff update the calling run's announcement and answer log,
+                 announcement_id and version, since they write no entry, and ask, answer, check and note write
+                 directory entries (16.11)
 directory_list(kind?, member?, repo?, active_only?, query?, untrusted?, cursor?) -> announcements as stubs,
                  coverage (the directory's verified ref versions), next_cursor                   (16.11)
 directory_requests(view: mine | incoming, state?, cursor?) -> requests and decisions as stubs; incoming
@@ -795,8 +796,9 @@ cancel      an approver signs ApprovalCancel{approval_id}, delivered like a deci
             daemon that reads it later, since it opens nothing and the approvers list the request no more; a
             denial or a cancel in a record log closes nothing unless a device admitted to approve for a member
             the request names signed it, no read_only or ephemeral one, and a denial names that member and the
-            request's bytes (a harness's denial is the requesting sidecar's own, its member named or not, and a
-            member may cancel what a sidecar of theirs asked, also once another approved it): the approvers go on
+            request's bytes (a harness's denial is the requesting sidecar's own, its member named or not, a
+            member may cancel what a sidecar of theirs asked, also once another approved it, and the requester's
+            own cancel closes its request, by the withdrawn row): the approvers go on
             listing the request, and the daemon alarms bad_decision and reads the answers after it, each cancel
             until one counts; while the approvals it keeps do not make the set, a cancel of any member the
             request names counts, and one read together with the approval it takes away leaves no use between
