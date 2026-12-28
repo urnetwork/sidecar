@@ -20,7 +20,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -281,29 +283,43 @@ func TestHarnessSaveWithoutItsPresence(t *testing.T) {
 }
 
 // Whatever ends the owner of the save while the window is open ends the window too, and an answer that still comes writes
-// nothing.
+// nothing under that owner. Where a config stands again on this device, the save starts over under it (DESIGN-COMPUTE
+// 16.4), with the one answer that the person gave (owner decision 1179).
 func TestHarnessSaveWritesNothingOnceItsOwnerChanged(t *testing.T) {
 	for name, change := range map[string]struct {
 		change func(t *testing.T, world *testSafetyApprovalWorld)
 		// the window hears of it at once
 		ends bool
+		// no config stands again, and the save waits for one to its bound
+		waits bool
+		// another config stands already, and the save is written under it
+		lands bool
 	}{
 		"the device locks": {ends: true, change: func(t *testing.T, world *testSafetyApprovalWorld) { world.core.instance.Lock() }},
-		"the follower stops": {ends: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
+		"the follower stops": {ends: true, waits: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
 			world.core.MemberReplica().follower.state.Set(SidecarConfigFollowerCatchingUp)
 		}},
-		"another identity": {change: func(t *testing.T, world *testSafetyApprovalWorld) {
+		"the same identity read again": {lands: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
 			world.core.stateLock.Lock()
 			defer world.core.stateLock.Unlock()
 			world.core.identity = world.core.identity.clone()
 		}},
-		"another member was let in": {change: func(t *testing.T, world *testSafetyApprovalWorld) {
+		"another network's identity": {change: func(t *testing.T, world *testSafetyApprovalWorld) {
+			world.core.stateLock.Lock()
+			defer world.core.stateLock.Unlock()
+			world.core.identity = world.core.identity.clone()
+			world.core.identity.NetworkId = testConfigId("another network while the window is open")
+		}},
+		"another member was let in": {lands: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
 			world.config.admitMember(world.config.owner, testConfigId("new member while the window is open"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
 		}},
-		"the authority was replaced": {change: func(t *testing.T, world *testSafetyApprovalWorld) { world.core.InstallAuthority(nil) }},
+		"the authority was replaced": {waits: true, change: func(t *testing.T, world *testSafetyApprovalWorld) { world.core.InstallAuthority(nil) }},
 	} {
 		t.Log(name)
 		world, server, saver := newTestHarnessSaver(t, `{"version":1,"instructions":"old"}`)
+		settings := *world.core.settings.ModelsKey
+		settings.ConfigWriteMovedTimeout, settings.ConfigWriteMovedInterval = 20*time.Millisecond, time.Millisecond
+		world.core.settings.ModelsKey = &settings
 		head, _ := world.vault.head()
 		saver.open = func(ctx context.Context) {
 			change.change(t, world)
@@ -312,12 +328,42 @@ func TestHarnessSaveWritesNothingOnceItsOwnerChanged(t *testing.T) {
 			}
 		}
 		err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new")
-		if err == nil || len(saver.asked) != 1 {
+		if change.lands != (err == nil) || change.waits != errors.Is(err, ErrHarnessConfigMoving) || len(saver.asked) != 1 {
 			t.Fatalf("asked %v: %v", saver.asked, err)
 		}
-		if now, _ := world.vault.head(); now != head || len(server.postedStatements) != 0 {
+		now, _ := world.vault.head()
+		if change.lands {
+			if now != head+1 || len(server.postedStatements) != 1 || world.harnessPreferences(t).Text != "new" {
+				t.Fatalf("started over: version %d after %d, %d pushes", now, head, len(server.postedStatements))
+			}
+			continue
+		}
+		if now != head || len(server.postedStatements) != 0 {
 			t.Fatalf("version %d after %d, %d pushes", now, head, len(server.postedStatements))
 		}
+	}
+}
+
+// The answer stands for the attempt that starts over only while its key counts. One that is revoked as the config moves
+// on is asked for again, and confirms nothing any more.
+func TestHarnessSaveAnswerEndsWithItsKey(t *testing.T) {
+	world, server, saver := newTestHarnessSaver(t, `{"version":1,"instructions":"old"}`)
+	net, client := world.config, world.core.MemberReplica().evs
+	sign, revoked := client.args.Sign, false
+	client.args.Sign = func(purpose string, kind bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+		signed, err := sign(purpose, kind, body, agentId)
+		if !revoked && err == nil {
+			revoked = true
+			revoke := net.sign(net.owner, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: saver.key.keyId})
+			if verdict := net.pushSigned(testConfigAct(t, saver.key, net.owner, revoke)[0].signed); !verdict.Accepted() {
+				t.Errorf("the key's revocation: %v", verdict.Refusal)
+			}
+		}
+		return signed, err
+	}
+	err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new")
+	if !errors.Is(err, ErrSidecarActPresence) || !revoked || len(saver.asked) != 2 || len(server.postedStatements) != 0 || world.harnessPreferences(t).Text != "old" {
+		t.Fatalf("asked %v, %d pushes: %v", saver.asked, len(server.postedStatements), err)
 	}
 }
 

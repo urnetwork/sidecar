@@ -129,6 +129,8 @@ func (self *Sidecar) SetHarnessDeadlineDefaults(ctx context.Context, args *Membe
 // Preserve identity, authority and vault across preferences writes. A config that moves on under the write starts it
 // over, whole (harnessConfigAct).
 func (self *Sidecar) saveHarnessPreferences(ctx context.Context, vaultId Id, saving *harnessSaving, change MemberHarnessConfigChange) error {
+	// one save, however often its write starts over, so the person answers for it once (owner decision 1179)
+	saving.answer = &harnessSaveAnswer{}
 	return self.harnessConfigAct(ctx, change, ErrHarnessInstructionsChanged, func(act *harnessConfigAct) (func() error, error) {
 		owner, err := self.harnessInstructionsOwner()
 		if err != nil {
