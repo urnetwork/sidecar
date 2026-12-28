@@ -323,7 +323,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		}
 	}
 	slices.Sort(words)
-	if !slices.Equal(words, []string{"checks", "edit", "export", "favorite", "import", "keep", "ls", "narrow", "new", "notify", "refine", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
+	if !slices.Equal(words, []string{"checks", "edit", "export", "favorite", "import", "keep", "ls", "narrow", "new", "notify", "pick", "refine", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
 		t.Fatalf("ur program subcommands = %v", words)
 	}
 	func() {
@@ -442,8 +442,10 @@ func testUrProgramStatusList(t *testing.T, now time.Time, elsewhere ...*sidecar.
 		Agents:      func(ctx context.Context) ([]*sidecar.ProgramListAgent, error) { return elsewhere, nil },
 		LocalAgents: func() ([]*sidecar.ProgramLocalAgent, error) { return []*sidecar.ProgramLocalAgent{local}, nil },
 		Shares: func(ctx context.Context) ([]*sidecar.ProgramListShare, error) {
-			return []*sidecar.ProgramListShare{{ProgramId: program.Id, ShareId: "whole", Host: "programs-whole"},
-				{ProgramId: program.Id, ShareId: "pruned", Host: "programs-pruned", Unavailable: true}}, nil
+			return []*sidecar.ProgramListShare{{ProgramId: program.Id, ShareId: "whole", Host: "programs-whole",
+				Audience: sidecar.ProgramShareAudienceNameTeam, AudienceNow: sidecar.ProgramShareAudienceNameTeam},
+				{ProgramId: program.Id, ShareId: "pruned", Host: "programs-pruned", Unavailable: true,
+					Audience: sidecar.ProgramShareAudienceNameAnyone, AudienceNow: sidecar.ProgramShareAudienceNameAnyone}}, nil
 		},
 		Threads: func(ctx context.Context) ([]*sidecar.ThreadVersion, error) {
 			thread := &sidecar.Thread{Id: sidecar.NewId(), State: sidecar.ThreadStateOpen, Kind: sidecar.ThreadKindProblem, Title: "Compiler missing", Why: "Cannot build", Where: sidecar.ThreadWhere{Message: program.Id.String()}}
@@ -498,7 +500,8 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 		"needs you (1) · oldest approval since 2026-12-15 12:00Z",
 		"Reported by the program · Migrate the repos\n  [Done] Scan\n",
 		"  [Doing] Migrate · 2 of 3 items finished · 1 failed\n      [Failed] search-ui · tests time out\n",
-		"Shared at programs-whole\nShared at programs-pruned, unavailable: a piece of its file was removed, so its link answers 404\n",
+		"Shared at programs-whole with your network's members: whole\n" +
+			"Shared at programs-pruned with any URnetwork account: pruned\n  unavailable: a piece of its file was removed, so its link answers 404\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("show lacks %q:\n%s", want, text)
