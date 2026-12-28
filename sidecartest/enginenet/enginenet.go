@@ -176,6 +176,12 @@ func NewEngines(t testing.TB, net *sidecartest.Net, settings *EnginesSettings) *
 	return self
 }
 
+// Puts wrap around the key engine where the api serves it, for a test that holds or changes an answer.
+func (self *Engines) WrapGkm(wrap func(http.Handler) http.Handler) {
+	engine := self.net.Process("gkm").(interface{ Handler() http.Handler }).Handler()
+	self.api.ServeService(gkmservice.GkmAudience, wrap(engine))
+}
+
 // The Net's api, whose log the gate reads and whose origins serve the engines.
 func (self *Engines) Api() *sidecartest.FakeApi {
 	return self.api

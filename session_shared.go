@@ -90,6 +90,7 @@ type sharedSessions struct {
 	noted map[Id]sharedSessionNote
 }
 
+// Gives every Sidecar the keeper of its sessions of other harnesses that are shown to the team.
 func init() {
 	registerComputeComponent(sharedSessionsName, func(sidecar *Sidecar) (*sharedSessions, error) {
 		return &sharedSessions{store: func() (SidecarStore, error) {
@@ -104,6 +105,7 @@ func (self *Sidecar) sharedSessions() (*sharedSessions, error) {
 	return sidecarComputeComponent[sharedSessions](self, sharedSessionsName)
 }
 
+// The store's file for an agent, under the given prefix.
 func sharedSessionFile(prefix string, agentId Id) string {
 	return prefix + hex.EncodeToString(agentId[:]) + ".json"
 }
@@ -128,6 +130,7 @@ func sharedSessionRead(store SidecarStore, name string, value any) (bool, error)
 	return true, nil
 }
 
+// Writes a value as JSON into the sealed store.
 func sharedSessionWrite(store SidecarStore, name string, value any) error {
 	content, err := json.Marshal(value)
 	if err != nil {
@@ -155,6 +158,7 @@ func (self *sharedSessions) note(agentId Id) (*sharedSessionNote, error) {
 	return sharedSessionNoteIn(store, agentId)
 }
 
+// The note kept about an agent's shared session, nil where there is none, and an error where the file doesn't hold what it should.
 func sharedSessionNoteIn(store SidecarStore, agentId Id) (*sharedSessionNote, error) {
 	note := &sharedSessionNote{}
 	found, err := sharedSessionRead(store, sharedSessionFile(sharedSessionNotes, agentId), note)
@@ -242,6 +246,7 @@ func (self *sharedSessions) copies(fit func(copied *sharedSessionCopy) bool) ([]
 	return found, nil
 }
 
+// Removes the record of the copy that was made of an agent's session.
 func (self *sharedSessions) forgetCopy(agentId Id) error {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -252,6 +257,7 @@ func (self *sharedSessions) forgetCopy(agentId Id) error {
 	return store.Remove(sharedSessionFile(sharedSessionCopies, agentId))
 }
 
+// Saves the record of a session's copy.
 func (self *sharedSessions) keepCopy(copied *sharedSessionCopy) error {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -348,6 +354,7 @@ func (self *Sidecar) sharedSessionStart(note *sharedSessionNote) (*sharedSession
 	return start, nil
 }
 
+// The folder whose files a copy of the session takes, or none where the session ran contained or names no absolute path.
 func sharedSessionFolder(note *sharedSessionNote, run *RunFile) string {
 	if note.Contained {
 		return ""

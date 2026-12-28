@@ -10,8 +10,6 @@ import (
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/urnetwork/connect"
 )
 
 // The view and its newest answers, under their own lock.
@@ -122,10 +120,12 @@ func (self *Sidecar) setWorkerUses(devices []MemberDevice, pageIds []Id) {
 		return true
 	}()
 	if due {
-		go connect.HandleError(func() { self.readWorkerUsesForList(pageIds) })
+		goWorkerUseRead(func() { self.readWorkerUsesForList(pageIds) })
 	}
 }
 
+// Reads anew when the browsers on the device list last ran, within a short time, and tells the list's watchers where a stale one
+// changed.
 func (self *Sidecar) readWorkerUsesForList(pageIds []Id) {
 	stale := func() map[Id]bool {
 		self.workerUses.stateLock.Lock()

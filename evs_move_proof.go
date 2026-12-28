@@ -48,6 +48,7 @@ func NewEvsMoveProofFold(repoId Id, migrationId Id, after string) *EvsMoveProofF
 	return fold
 }
 
+// Adds a key to the fold, with its length first so that two keys can't run together.
 func (self *EvsMoveProofFold) write(key string) {
 	var length [8]byte
 	binary.BigEndian.PutUint64(length[:], uint64(len(key)))
@@ -55,6 +56,7 @@ func (self *EvsMoveProofFold) write(key string) {
 	self.digest.Write([]byte(key))
 }
 
+// Adds a number to the fold as eight bytes.
 func (self *EvsMoveProofFold) writeNumber(number uint64) {
 	var bytes [8]byte
 	binary.BigEndian.PutUint64(bytes[:], number)
@@ -84,6 +86,7 @@ func (self *EvsMoveProofFold) Count() uint64 {
 	return self.count
 }
 
+// The hash of everything added so far, which the mover's and the store's folds must agree on.
 func (self *EvsMoveProofFold) Digest() [sha256.Size]byte {
 	return [sha256.Size]byte(self.digest.Sum(nil))
 }

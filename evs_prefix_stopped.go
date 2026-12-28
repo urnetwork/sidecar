@@ -58,6 +58,7 @@ func (self *evsPrefixJudge) stops(repoId Id) ([]*EvsPrefixStop, error) {
 	return stops, err
 }
 
+// Applies a change to the list of a repo's stopped branches and writes it back, under the store's lock.
 func (self *evsPrefixJudge) changeStops(repoId Id, change func(stops []*EvsPrefixStop) ([]*EvsPrefixStop, bool)) error {
 	self.storeLock.Lock()
 	defer self.storeLock.Unlock()

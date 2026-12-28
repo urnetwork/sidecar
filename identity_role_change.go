@@ -201,6 +201,7 @@ func (self *Sidecar) PlanRoleChangeWithKeys(ctx context.Context, memberId Id, ro
 	return self.planRoleChangeWithKeys(ctx, memberId, role, map[Id]string{memberId: address})
 }
 
+// A role change's plan together with the mailboxes whose keys the member would lose by it.
 func (self *Sidecar) planRoleChangeWithKeys(ctx context.Context, memberId Id, role bridge.MemberRole, addresses map[Id]string) (*SidecarRolePlan, error) {
 	plan, err := self.planRoleChange(memberId, role, addresses)
 	if err != nil {

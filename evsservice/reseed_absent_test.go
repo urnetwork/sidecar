@@ -562,7 +562,8 @@ func TestReseedMarksWhatADropTook(t *testing.T) {
 
 // The same of small files, whose entries come as zeros, in a one-part push's record as in the seal's of one in parts.
 func TestReseedMarksTheEntriesADropTook(t *testing.T) {
-	t.Run("in one part", func(t *testing.T) {
+	t.Log("in one part")
+	{
 		world := newDropIndexClientWorld(t)
 		preview := world.historyAndPreview()
 		entries := world.entriesOf(3)
@@ -579,8 +580,9 @@ func TestReseedMarksTheEntriesADropTook(t *testing.T) {
 		if result.LostCount() != 0 || len(next.lostRefIds()) != 0 {
 			t.Errorf("%d versions lost, %d refs named", result.LostCount(), len(next.lostRefIds()))
 		}
-	})
-	t.Run("in parts", func(t *testing.T) {
+	}
+	t.Log("in parts")
+	{
 		world := newDropIndexClientWorld(t)
 		_, preview := world.partsAndPreview()
 		world.dropAndWriteOn(preview)
@@ -593,7 +595,7 @@ func TestReseedMarksTheEntriesADropTook(t *testing.T) {
 		if result.LostCount() != 0 {
 			t.Errorf("%d versions lost", result.LostCount())
 		}
-	})
+	}
 }
 
 // The person's side of a loss: the walk names the file, the alarm is raised for it, a read waits while the content may

@@ -16,8 +16,8 @@ func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
 		change func(own *storageCopyOwn, copied *storageCopy)
 		stays  bool
 	}{
-		"of the storage that moved": {func(own *storageCopyOwn, copied *storageCopy) {}, false},
-		"ahead of it": {func(own *storageCopyOwn, copied *storageCopy) {
+		"of the storage that moved": {change: func(own *storageCopyOwn, copied *storageCopy) {}, stays: false},
+		"ahead of it": {change: func(own *storageCopyOwn, copied *storageCopy) {
 			state, err := copied.state(t.Context())
 			if err != nil {
 				t.Fatal(err)
@@ -26,11 +26,12 @@ func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
 			if err := copied.writeState(t.Context(), state); err != nil {
 				t.Fatal(err)
 			}
-		}, true},
-		"of a device that nobody knows":       {func(own *storageCopyOwn, copied *storageCopy) { own.HolderId = nil }, true},
-		"of another device than the last one": {func(own *storageCopyOwn, copied *storageCopy) { other := NewId(); own.HolderId = &other }, true},
+		}, stays: true},
+		"of a device that nobody knows":       {change: func(own *storageCopyOwn, copied *storageCopy) { own.HolderId = nil }, stays: true},
+		"of another device than the last one": {change: func(own *storageCopyOwn, copied *storageCopy) { other := NewId(); own.HolderId = &other }, stays: true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			take := newStorageTakeTestCopy(t, true)
 			sidecar, holderId := take.device.sidecar, take.world.holder.sidecarId
 			own := *take.record().Own
@@ -61,7 +62,7 @@ func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
 			if state, err := copied.state(t.Context()); err != nil || state != nil {
 				t.Errorf("the deleted copy: %+v %v", state, err)
 			}
-		})
+		}()
 	}
 }
 

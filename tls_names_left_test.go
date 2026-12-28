@@ -24,7 +24,8 @@ func tlsNamesTestLeft(grantId []byte, names ...string) *tlsNameLeft {
 // and with a file that no longer reads. Each is ended after the start.
 func TestTlsNamesEndWhatAnEarlierStartLeft(t *testing.T) {
 	successor := bytes.Repeat([]byte{7}, 32)
-	t.Run("before it was open", func(t *testing.T) {
+	t.Log("before it was open")
+	{
 		world := newTlsNamesTestWorld(t)
 		world.gate.approve()
 		world.gate.onCertificate = func() error { return errors.New("no order") }
@@ -37,8 +38,9 @@ func TestTlsNamesEndWhatAnEarlierStartLeft(t *testing.T) {
 		if revoked := world.revoked(); len(revoked) != 1 || !bytes.Equal(revoked[0], world.gate.grantId) || world.served() != 0 {
 			t.Fatalf("revoked %x, %d served", revoked, world.served())
 		}
-	})
-	t.Run("after a change", func(t *testing.T) {
+	}
+	t.Log("after a change")
+	{
 		world := newTlsNamesTestWorld(t)
 		world.openForGood(t, TlsPublishAudienceMembers)
 		world.restart(t, func() {
@@ -53,8 +55,9 @@ func TestTlsNamesEndWhatAnEarlierStartLeft(t *testing.T) {
 		if revoked := world.revoked(); len(revoked) != 2 || !bytes.Equal(revoked[1], successor) {
 			t.Fatalf("revoked %x", revoked)
 		}
-	})
-	t.Run("a file that doesn't read", func(t *testing.T) {
+	}
+	t.Log("a file that doesn't read")
+	{
 		world := newTlsNamesTestWorld(t)
 		world.openForGood(t, TlsPublishAudienceMembers)
 		world.restart(t, func() {
@@ -75,7 +78,7 @@ func TestTlsNamesEndWhatAnEarlierStartLeft(t *testing.T) {
 		if revoked := world.revoked(); len(revoked) != 1 || !bytes.Equal(revoked[0], world.gate.grantId) || len(world.names.list().Names) != 0 {
 			t.Fatalf("revoked %x, %+v", revoked, world.names.list().Names)
 		}
-	})
+	}
 }
 
 // The grant of a name that is open, waits or still owes its end stays with its row, and so does the grant of what was

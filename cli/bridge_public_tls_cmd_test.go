@@ -703,7 +703,8 @@ func TestUrBridgePublicTlsRulesThatDontOpenSayWhatIsCertain(t *testing.T) {
 			return nil, sidecar.ErrTlsPublishUnavailable
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			setTestUrBridgeWait(t, &urBridgeSettings{ApprovalPollInterval: time.Second, ApprovalWaitTimeout: 2 * time.Second})
 			daemon := &testUrNameDaemon{
 				publish:   testUrNameUp("accounts"),
@@ -719,7 +720,7 @@ func TestUrBridgePublicTlsRulesThatDontOpenSayWhatIsCertain(t *testing.T) {
 				strings.Contains(out.String(), "routes may be open now") == test.closed || strings.Contains(out.String(), "open routes  yes") {
 				t.Errorf("printed %s", out.String())
 			}
-		})
+		}
 	}
 }
 
@@ -780,7 +781,8 @@ func TestUrBridgePublicTlsRulesAskNoGrantWhereNoneCanOpen(t *testing.T) {
 		"open there":    {route: "/docs=public", names: []string{"tls.set_routes!", "tls.status"}},
 		"opens nothing": {publish: testUrNameUp("accounts"), route: "/docs=required", names: []string{"tls.set_routes!"}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			daemon := &testUrNameDaemon{
 				publish:   test.publish,
 				rules:     &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesSaved, GrantNeeded: test.grantNeeded},
@@ -798,7 +800,7 @@ func TestUrBridgePublicTlsRulesAskNoGrantWhereNoneCanOpen(t *testing.T) {
 			if test.grantNeeded && strings.Contains(out.String(), "stop the name and publish it again") != here {
 				t.Errorf("printed %s", out.String())
 			}
-		})
+		}
 	}
 }
 
@@ -818,7 +820,8 @@ func TestUrBridgePublicTlsRulesOpenHereWhatAnAdminSaved(t *testing.T) {
 		"not here":             {flags: []string{"--route=/docs=public"}},
 		"with the invitations": {publish: testUrNameUp("invited", table...), flags: []string{"--route=/docs=public", "--no-invites"}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			daemon := &testUrNameDaemon{
 				publish:   test.publish,
 				rules:     &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesNotConfigWriter, RoleRefused: true},
@@ -833,7 +836,7 @@ func TestUrBridgePublicTlsRulesOpenHereWhatAnAdminSaved(t *testing.T) {
 			if !test.opens && !strings.Contains(stderr.String(), urAclPolicyRoleText+" Nothing was saved") {
 				t.Errorf("said %s", stderr.String())
 			}
-		})
+		}
 	}
 }
 

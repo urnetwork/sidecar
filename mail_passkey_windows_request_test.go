@@ -56,7 +56,7 @@ func TestVerifyWindowsPasskeyRequest(t *testing.T) {
 	for _, curve := range []struct {
 		curve elliptic.Curve
 		magic uint32
-	}{{elliptic.P256(), windowsKeyEcdsaP256Public}, {elliptic.P384(), windowsKeyEcdsaP384Public}, {elliptic.P521(), windowsKeyEcdsaP521Public}} {
+	}{{curve: elliptic.P256(), magic: windowsKeyEcdsaP256Public}, {curve: elliptic.P384(), magic: windowsKeyEcdsaP384Public}, {curve: elliptic.P521(), magic: windowsKeyEcdsaP521Public}} {
 		key, err := ecdsa.GenerateKey(curve.curve, cryptorand.Reader)
 		if err != nil {
 			t.Fatal(err)

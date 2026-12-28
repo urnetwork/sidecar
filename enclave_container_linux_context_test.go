@@ -276,7 +276,8 @@ func TestEnclaveContainerLinuxKillWaitsForTheScope(t *testing.T) {
 		"empty": {events: "populated 0\nfrozen 0\n"}, "gone": {}, "left behind": {events: "populated 1\nfrozen 0\n", left: true},
 		"slow to die": {events: "populated 1\nfrozen 0\n", later: "populated 0\nfrozen 0\n"},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			cmd := exec.Command("sleep", "600")
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
@@ -303,6 +304,6 @@ func TestEnclaveContainerLinuxKillWaitsForTheScope(t *testing.T) {
 			if _, err := process.Wait(); err != nil {
 				t.Error(err)
 			}
-		})
+		}
 	}
 }

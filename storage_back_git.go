@@ -18,6 +18,7 @@ import (
 
 const storageBackGitDirectory = "storage-back"
 
+// Sets how a takeout's git bundle is brought into a repo.
 func init() {
 	storageBackBundle = bringStorageBackBundle
 }

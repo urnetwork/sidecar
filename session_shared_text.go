@@ -38,6 +38,7 @@ type SharedSessionReader func(ctx context.Context, sidecar *Sidecar, run *RunFil
 // The hooks' own, which know where a harness keeps it (mcp/session_shared.go). Set while the package that has them starts.
 var sharedSessionReader SharedSessionReader
 
+// Sets how the record of another harness's session is read into text.
 func RegisterSharedSessionReader(read SharedSessionReader) {
 	sharedSessionReader = read
 }
@@ -111,6 +112,7 @@ type sharedSessionItem struct {
 	fields map[string]json.RawMessage
 }
 
+// One entry of another harness's record as its fields, or nil where it isn't a JSON object.
 func sharedSessionItemOf(raw json.RawMessage) *sharedSessionItem {
 	item := &sharedSessionItem{}
 	if json.Unmarshal(raw, &item.fields) != nil {
@@ -130,6 +132,7 @@ func (self *sharedSessionItem) text(names ...string) string {
 	return ""
 }
 
+// Whether the entry has this field and it is true.
 func (self *sharedSessionItem) isSet(name string) bool {
 	set := false
 	return json.Unmarshal(self.fields[name], &set) == nil && set
@@ -196,6 +199,7 @@ func sharedSessionParts(record []json.RawMessage) []sharedSessionPart {
 	return parts
 }
 
+// The messages, tool calls and tool answers that one entry holds, in whichever maker's shape.
 func (self *sharedSessionItem) parts() []sharedSessionPart {
 	switch self.text("type") {
 	case "function_call", "custom_tool_call", "local_shell_call", "tool_use", "toolCall":
@@ -220,6 +224,7 @@ func (self *sharedSessionItem) parts() []sharedSessionPart {
 	return nil
 }
 
+// A tool call as a line that names the tool and shows what it was given.
 func (self *sharedSessionItem) called() sharedSessionPart {
 	return sharedSessionPart{who: sharedSessionModel, text: "[" + self.text("name", "type") + "] " + self.shown("input", "arguments", "action"), tool: true}
 }

@@ -84,7 +84,8 @@ func (self *firstCodeWorld) refused(t *testing.T, first byte, code string) {
 func TestTheFirstCodeNeedsNoUnlockWhereNoneCanBeAskedFor(t *testing.T) {
 	const noUnlock = DaemonRecoveryUnlockPrefix + string(PersonUnlockNotInstalled)
 
-	t.Run("once", func(t *testing.T) {
+	t.Log("once")
+	{
 		world := newFirstCodeWorld(t)
 		world.clock.advance(firstRecoveryCodeWait - time.Second)
 		if signed, refusal := world.bind(t, 0x31); !signed {
@@ -92,30 +93,35 @@ func TestTheFirstCodeNeedsNoUnlockWhereNoneCanBeAskedFor(t *testing.T) {
 		}
 		// the log needn't have it yet
 		world.refused(t, 0x32, noUnlock)
-	})
-	t.Run("while the log holds none", func(t *testing.T) {
+	}
+	t.Log("while the log holds none")
+	{
 		world := newFirstCodeWorld(t)
 		world.authority.edit(func() {
 			world.authority.bindings[world.memberId] = &bridge.RecoveryBindingRow{KeySha256: testRecoveryKeys(t, 0x41).KeySha256(), At: 3}
 		})
 		world.refused(t, 0x33, noUnlock)
-	})
-	t.Run("for five minutes", func(t *testing.T) {
+	}
+	t.Log("for five minutes")
+	{
 		world := newFirstCodeWorld(t)
 		world.clock.advance(firstRecoveryCodeWait)
 		world.refused(t, 0x34, noUnlock)
-	})
-	t.Run("not after a restart", func(t *testing.T) {
+	}
+	t.Log("not after a restart")
+	{
 		world := newFirstCodeWorld(t)
 		world.sidecar.firstCode.startedAt = time.Time{}
 		world.refused(t, 0x35, noUnlock)
-	})
-	t.Run("not on a second device", func(t *testing.T) {
+	}
+	t.Log("not on a second device")
+	{
 		world := newFirstCodeWorld(t)
 		world.log.starterId = world.otherId
 		world.refused(t, 0x36, noUnlock)
-	})
-	t.Run("not where the computer asks", func(t *testing.T) {
+	}
+	t.Log("not where the computer asks")
+	{
 		world := newFirstCodeWorld(t)
 		// a prompt that fails is one of a computer that has it
 		world.answer(PersonUnlockFailed)
@@ -125,8 +131,9 @@ func TestTheFirstCodeNeedsNoUnlockWhereNoneCanBeAskedFor(t *testing.T) {
 		// and one that asked a person once can ask, whatever it says next
 		world.answer(PersonUnlockNoAgent)
 		world.refused(t, 0x37, DaemonRecoveryUnlockPrefix+string(PersonUnlockNoAgent))
-	})
-	t.Run("not for an agent", func(t *testing.T) {
+	}
+	t.Log("not for an agent")
+	{
 		world := newFirstCodeWorld(t)
 		anchor := &DaemonRecoveryAnchorReply{}
 		if err := world.client.Call(t.Context(), DaemonMethodRecoveryAnchor, &DaemonRecoveryScope{}, false, anchor); err != nil {
@@ -144,8 +151,9 @@ func TestTheFirstCodeNeedsNoUnlockWhereNoneCanBeAskedFor(t *testing.T) {
 		if posts := world.posted(t); len(posts) != 0 {
 			t.Errorf("%d statements for an agent", len(posts))
 		}
-	})
-	t.Run("not for a caller that nobody can name", func(t *testing.T) {
+	}
+	t.Log("not for a caller that nobody can name")
+	{
 		world := newFirstCodeWorld(t)
 		for name, hello := range map[string]*DaemonHello{
 			"no process": {Mode: DaemonModeControl}, "a hook": {Mode: DaemonModeHook, PeerPid: int64(os.Getpid())},
@@ -157,8 +165,9 @@ func TestTheFirstCodeNeedsNoUnlockWhereNoneCanBeAskedFor(t *testing.T) {
 				t.Errorf("%s took the first code", name)
 			}
 		}
-	})
-	t.Run("again where nothing was signed", func(t *testing.T) {
+	}
+	t.Log("again where nothing was signed")
+	{
 		world := newFirstCodeWorld(t)
 		world.deltaApi.answers = []string{"refused"}
 		if _, err := bindTestRecoveryCode(t, world.client, testRecoveryKeys(t, 0x39), true); err == nil {
@@ -168,8 +177,9 @@ func TestTheFirstCodeNeedsNoUnlockWhereNoneCanBeAskedFor(t *testing.T) {
 		if err != nil || len(reply.KeySha256) == 0 {
 			t.Errorf("the second try: %+v, %v", reply, err)
 		}
-	})
-	t.Run("in an app's two calls", func(t *testing.T) {
+	}
+	t.Log("in an app's two calls")
+	{
 		world := newFirstCodeWorld(t)
 		keys := testRecoveryKeys(t, 0x3a)
 		networkId, genesisSha256, err := world.sidecar.RecoveryAnchor()
@@ -189,7 +199,7 @@ func TestTheFirstCodeNeedsNoUnlockWhereNoneCanBeAskedFor(t *testing.T) {
 			!slices.Equal(bound.KeySha256, keys.KeySha256()) {
 			t.Fatalf("the second call: %+v, %v", bound, err)
 		}
-	})
+	}
 }
 
 // Only the process that anchored the network on its own device's draft started it. One that finds a network started, by
@@ -206,7 +216,8 @@ func TestAStartIsOfTheProcessThatMadeIt(t *testing.T) {
 		{name: "its own, started before", own: true},
 		{name: "another device was first", draft: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Log(test.name)
+		{
 			world := newNetworkStartWorld(t)
 			running, owner := world.sidecar, testNetworkStarter()
 			if test.restart {
@@ -229,7 +240,7 @@ func TestAStartIsOfTheProcessThatMadeIt(t *testing.T) {
 			if started := !running.firstCode.startedAt.IsZero(); started != test.starts {
 				t.Errorf("started here: %t", started)
 			}
-		})
+		}
 	}
 }
 

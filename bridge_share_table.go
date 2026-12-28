@@ -405,6 +405,7 @@ func (self *SidecarApi) ListBridgeSharesStanding(ctx context.Context) (*BridgeSh
 	return self.listBridgeShares(ctx, "?statements=false")
 }
 
+// One page of the server's share rows for this network, and whether more were left out.
 func (self *SidecarApi) listBridgeShares(ctx context.Context, query string) (*BridgeShareListing, error) {
 	route := "GET /network/bridge/shares"
 	reply := &bridgeShareListWire{}

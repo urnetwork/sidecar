@@ -517,29 +517,29 @@ func TestEnclaveEgressIsFollowed(t *testing.T) {
 			change func()
 			want   EnclaveEgressMode
 		}{
-			{"no row and auto in the file", func() { test.file, test.fileErr = fileOf(EnclaveEgressAuto, ""), nil }, EnclaveEgressAuto},
-			{"its own tag's row", func() {
+			{what: "no row and auto in the file", change: func() { test.file, test.fileErr = fileOf(EnclaveEgressAuto, ""), nil }, want: EnclaveEgressAuto},
+			{what: "its own tag's row", change: func() {
 				test.specs = []*BridgeLedgerEgress{{Subject: EnclaveIdTagAtom(enclaveId), Mode: none}}
-			}, EnclaveEgressNone},
-			{"the network's row before it", func() {
+			}, want: EnclaveEgressNone},
+			{what: "the network's row before it", change: func() {
 				test.specs = append(test.specs, &BridgeLedgerEgress{Subject: EnclaveTagAtom(), Mode: exits, ExitSidecarIds: []Id{exitId}})
-			}, EnclaveEgressExits},
-			{"the incarnation's row before both", func() {
+			}, want: EnclaveEgressExits},
+			{what: "the incarnation's row before both", change: func() {
 				test.specs = append(test.specs, &BridgeLedgerEgress{Subject: incarnationId, Mode: auto})
-			}, EnclaveEgressAuto},
-			{"direct, as approved", func() { test.file = direct }, EnclaveEgressDirect},
-			{"the settings unread for a moment", func() { test.fileErr = errors.New("offline") }, EnclaveEgressNone},
-			{"the settings unread for long", func() {}, EnclaveEgressNone},
-			{"read again", func() { test.fileErr = nil }, EnclaveEgressDirect},
-			{"direct with no approval's key", func() { test.file = fileOf(EnclaveEgressDirect, "") }, EnclaveEgressAuto},
-			{"a requirement on a row that isn't the first", func() {
+			}, want: EnclaveEgressAuto},
+			{what: "direct, as approved", change: func() { test.file = direct }, want: EnclaveEgressDirect},
+			{what: "the settings unread for a moment", change: func() { test.fileErr = errors.New("offline") }, want: EnclaveEgressNone},
+			{what: "the settings unread for long", change: func() {}, want: EnclaveEgressNone},
+			{what: "read again", change: func() { test.fileErr = nil }, want: EnclaveEgressDirect},
+			{what: "direct with no approval's key", change: func() { test.file = fileOf(EnclaveEgressDirect, "") }, want: EnclaveEgressAuto},
+			{what: "a requirement on a row that isn't the first", change: func() {
 				test.file = direct
 				test.specs[1].RequireDefaultEgress = true
-			}, EnclaveEgressAuto},
-			{"none in the file before every row but its own", func() { test.file = fileOf(EnclaveEgressNone, "") }, EnclaveEgressNone},
-			{"auto again", func() { test.file = fileOf(EnclaveEgressAuto, "") }, EnclaveEgressAuto},
-			{"the config unread", func() { test.specsErr = errors.New("behind") }, EnclaveEgressNone},
-			{"read again", func() { test.specsErr = nil }, EnclaveEgressAuto},
+			}, want: EnclaveEgressAuto},
+			{what: "none in the file before every row but its own", change: func() { test.file = fileOf(EnclaveEgressNone, "") }, want: EnclaveEgressNone},
+			{what: "auto again", change: func() { test.file = fileOf(EnclaveEgressAuto, "") }, want: EnclaveEgressAuto},
+			{what: "the config unread", change: func() { test.specsErr = errors.New("behind") }, want: EnclaveEgressNone},
+			{what: "read again", change: func() { test.specsErr = nil }, want: EnclaveEgressAuto},
 		} {
 			// the follower waits between two passes here, so nothing of it reads what changes
 			step.change()

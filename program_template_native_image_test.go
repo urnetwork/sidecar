@@ -60,7 +60,7 @@ func TestProgramTemplateToolsOfTheImage(t *testing.T) {
 		if data == nil {
 			return nil, ErrProgramTemplateUnavailable
 		}
-		return testTemplateImageTool{bytes.NewReader(data)}, nil
+		return testTemplateImageTool{Reader: bytes.NewReader(data)}, nil
 	}}
 	sandbox := newProgramTemplateSandbox(NewHarnessProcessContainerForTest(t, t.TempDir()), nil, settings, "")
 	defer sandbox.Close()
@@ -77,7 +77,7 @@ func TestProgramTemplateToolsOfTheImage(t *testing.T) {
 	for _, each := range []struct {
 		tool *ProgramTemplateTool
 		want string
-	}{{second, "lint 2 own node 1"}, {third, "lint 3"}, {second, "lint 2 own node 1"}} {
+	}{{tool: second, want: "lint 2 own node 1"}, {tool: third, want: "lint 3"}, {tool: second, want: "lint 2 own node 1"}} {
 		if err := tools.layImaged(ctx, sandbox, each.tool); err != nil {
 			t.Fatal(err)
 		}

@@ -266,7 +266,7 @@ func TestStorageCopyLaterPassIsWholeOrNotThere(t *testing.T) {
 		count int
 		isNew bool
 	}{
-		{"object", 1, false}, {"object", 3, false}, {"journal", 1, false}, {"commit", 1, true}, {"apply", 1, true}, {"apply", 3, true}, {"state", 1, true},
+		{at: "object", count: 1, isNew: false}, {at: "object", count: 3, isNew: false}, {at: "journal", count: 1, isNew: false}, {at: "commit", count: 1, isNew: true}, {at: "apply", count: 1, isNew: true}, {at: "apply", count: 3, isNew: true}, {at: "state", count: 1, isNew: true},
 	} {
 		name := fmt.Sprintf("%s %d", kill.at, kill.count)
 		disk, source := newStorageCopyTestDisk(t), newStorageCopyTestSource(storageCopyTestContents())
@@ -331,13 +331,13 @@ func TestStorageCopyRefusesWhatIsNotItsStore(t *testing.T) {
 		free   int64
 		err    error
 	}{
-		"another log":         {func(next *storageCopyTestSource) { next.genesis = otherGenesis[:] }, 0, errStorageCopyOther},
-		"another network":     {func(next *storageCopyTestSource) { next.networkId = testConfigId("another network") }, 0, errStorageCopyOther},
-		"an earlier day":      {func(next *storageCopyTestSource) { next.tip = &bridge.AuthPin{Version: 6, Chain: otherChain[:]} }, 0, ErrStorageExportInvalid},
-		"a fork of the log":   {func(next *storageCopyTestSource) { next.tip = &bridge.AuthPin{Version: 7, Chain: otherChain[:]} }, 0, ErrStorageExportInvalid},
-		"other bytes":         {func(next *storageCopyTestSource) { next.broken = map[string]string{"log/entry-3": "eerht"} }, 0, ErrStorageDamaged},
-		"too few bytes":       {func(next *storageCopyTestSource) { next.broken = map[string]string{"log/entry-3": "thr"} }, 0, ErrStorageDamaged},
-		"a disk that is full": {func(next *storageCopyTestSource) {}, 1 << 62, ErrStorageCopyRoom},
+		"another log":         {change: func(next *storageCopyTestSource) { next.genesis = otherGenesis[:] }, free: 0, err: errStorageCopyOther},
+		"another network":     {change: func(next *storageCopyTestSource) { next.networkId = testConfigId("another network") }, free: 0, err: errStorageCopyOther},
+		"an earlier day":      {change: func(next *storageCopyTestSource) { next.tip = &bridge.AuthPin{Version: 6, Chain: otherChain[:]} }, free: 0, err: ErrStorageExportInvalid},
+		"a fork of the log":   {change: func(next *storageCopyTestSource) { next.tip = &bridge.AuthPin{Version: 7, Chain: otherChain[:]} }, free: 0, err: ErrStorageExportInvalid},
+		"other bytes":         {change: func(next *storageCopyTestSource) { next.broken = map[string]string{"log/entry-3": "eerht"} }, free: 0, err: ErrStorageDamaged},
+		"too few bytes":       {change: func(next *storageCopyTestSource) { next.broken = map[string]string{"log/entry-3": "thr"} }, free: 0, err: ErrStorageDamaged},
+		"a disk that is full": {change: func(next *storageCopyTestSource) {}, free: 1 << 62, err: ErrStorageCopyRoom},
 	} {
 		next := storageCopyTestNextDay(source)
 		test.change(next)

@@ -47,6 +47,7 @@ type DirectoryRolesSettings struct {
 	PassMaxCount int
 }
 
+// How often the devices look for people who left a group, and how much one pass does, unless a host says otherwise.
 func DefaultDirectoryRolesSettings() *DirectoryRolesSettings {
 	return &DirectoryRolesSettings{PollInterval: 10 * time.Minute, ScimSignerPollInterval: time.Minute, LeaveDelay: 30 * time.Second, KeysWait: 24 * time.Hour, PassMaxCount: 64}
 }
@@ -61,6 +62,7 @@ type DirectoryRolesPass struct {
 	Removed    int
 }
 
+// The part of a device that takes a role from somebody who left its group, with nobody pressing anything.
 type directoryRolesComponent struct {
 	sidecar  *Sidecar
 	settings *DirectoryRolesSettings
@@ -79,8 +81,10 @@ func (self *Sidecar) NewDirectoryRolesComponent(settings *DirectoryRolesSettings
 		groups: func(ctx context.Context, api *SidecarApi) (*DirectoryGroups, error) { return api.DirectoryGroups(ctx) }}
 }
 
+// The component's name on the Sidecar.
 func (self *directoryRolesComponent) Name() string { return sidecarDirectoryRolesComponentName }
 
+// Starts the loop on a device that has an identity and a connection to api.
 func (self *directoryRolesComponent) Attach(env *SidecarEnv) error {
 	if env.Identity == nil || env.SidecarApi == nil {
 		// a generation that is in no network takes nothing from anybody
@@ -90,6 +94,7 @@ func (self *directoryRolesComponent) Attach(env *SidecarEnv) error {
 	return nil
 }
 
+// Stops the loop; calling it again does nothing.
 func (self *directoryRolesComponent) Close() {
 	self.closeOnce.Do(func() { close(self.closed) })
 }
@@ -117,6 +122,7 @@ func (self *directoryRolesComponent) delay(sidecarId Id) time.Duration {
 	return time.Duration(binary.BigEndian.Uint64(sidecarId[8:]) % uint64(self.settings.LeaveDelay))
 }
 
+// Makes a pass at each interval and on each change of what this device may sign, until it is closed.
 func (self *directoryRolesComponent) run(ctx context.Context, sidecarId Id, api *SidecarApi) {
 	wake := make(chan struct{}, 1)
 	poke := func() {
@@ -176,6 +182,7 @@ func (self *directoryRolesComponent) run(ctx context.Context, sidecarId Id, api 
 	}
 }
 
+// Reads the groups once and takes the roles of those who have left them.
 func (self *directoryRolesComponent) pass(ctx context.Context, api *SidecarApi) (*DirectoryRolesPass, error) {
 	groups, err := self.groups(ctx, api)
 	if err != nil {

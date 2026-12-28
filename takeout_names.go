@@ -82,6 +82,7 @@ type takeoutNames struct {
 	taken map[[16]byte][16]byte
 }
 
+// No names taken yet.
 func newTakeoutNames() *takeoutNames {
 	return &takeoutNames{taken: map[[16]byte][16]byte{}}
 }

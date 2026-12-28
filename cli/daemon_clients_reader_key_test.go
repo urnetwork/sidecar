@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
@@ -64,17 +63,18 @@ func TestDaemonReformHasItsReaderKeyChecked(t *testing.T) {
 	release := make(chan struct{})
 	released := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(released)
-	engine := net.Process("gkm").(interface{ Handler() http.Handler }).Handler()
 	path := "/gkm/reader-key/" + sidecar.EvsKeyId(running.Identity().SidecarId)
-	engines.Api().ServeService(gkmservice.GkmAudience, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if holds.Load() && request.Method == http.MethodGet && request.URL.Path == path {
-			select {
-			case <-release:
-			case <-request.Context().Done():
+	engines.WrapGkm(func(engine http.Handler) http.Handler {
+		return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if holds.Load() && request.Method == http.MethodGet && request.URL.Path == path {
+				select {
+				case <-release:
+				case <-request.Context().Done():
+				}
 			}
-		}
-		engine.ServeHTTP(writer, request)
-	}))
+			engine.ServeHTTP(writer, request)
+		})
+	})
 	holds.Store(true)
 	reformer, ok := gkm.(interface {
 		ReformGroup(ctx context.Context, args *sidecar.GkmReformArgs) (sidecar.Id, error)

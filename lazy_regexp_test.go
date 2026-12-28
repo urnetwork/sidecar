@@ -34,8 +34,14 @@ var testRegexpsAtStart = map[string][]string{
 // The package-level values that compile an expression the source does not spell out, or several, each by its first use.
 var testRegexpsComputed = map[string]func() error{
 	"harnessMeterLinePattern": func() error { harnessMeterLinePattern(); return nil },
-	"listenersMarkerPattern":  func() error { listenersMarkerPattern(); return nil },
-	"redactCompiledRules":     func() error { redactCompiledRules(); return nil },
+	"programFeaturedForbiddenTexts": func() error {
+		for _, forbidden := range programFeaturedForbiddenTexts {
+			forbidden.pattern()
+		}
+		return nil
+	},
+	"listenersMarkerPattern": func() error { listenersMarkerPattern(); return nil },
+	"redactCompiledRules":    func() error { redactCompiledRules(); return nil },
 	"rgDefaultTypeExpressions": func() error {
 		_, err := rgDefaultTypeExpressions()
 		return err

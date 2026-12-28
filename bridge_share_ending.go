@@ -48,6 +48,7 @@ type bridgeShareEndingRecord struct {
 	NeedsPerson bool `json:"needs_person,omitempty"`
 }
 
+// The name of the record that says this network ended the share, kept until the network's log says it too.
 func bridgeShareEndingRecordName(shareId Id) string {
 	return bridgeFileShareEndingPrefix + hex.EncodeToString(shareId.Bytes())
 }

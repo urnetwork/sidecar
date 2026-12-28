@@ -54,6 +54,7 @@ func (self *ComputePeriod) NextLine() string {
 	return next.Name() + " starts on " + computeDayText(self.RenewTime())
 }
 
+// A day in UTC as a person reads it, such as "Jan 2, 2006".
 func computeDayText(at time.Time) string {
 	return at.UTC().Format("Jan 2, 2006")
 }
@@ -96,6 +97,7 @@ func (self *ComputeTiers) RenewalRefusal(tier ComputeTier) error {
 	return self.PlanRefusal()
 }
 
+// Why the plan can't be bought or chosen as asked, at once or for the next renewal, or nil when it can.
 func (self *ComputeTiers) refusalOf(args *ComputeCheckoutArgs) error {
 	if args.AtRenewal {
 		return self.RenewalRefusal(args.Tier)

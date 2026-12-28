@@ -11,6 +11,7 @@ package sidecar
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -124,7 +125,7 @@ func (self *testPersonTurns) await(what string, done func() bool) {
 		if deadline.Before(time.Now()) {
 			self.t.Fatalf("waited too long for %s", what)
 		}
-		time.Sleep(time.Millisecond)
+		runtime.Gosched()
 	}
 }
 

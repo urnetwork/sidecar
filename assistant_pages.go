@@ -24,6 +24,7 @@ const (
 // the assistant is a load of its own, from the page that waits.
 const assistantPagePolicy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
+// What one of the sign-in pages shows: the assistant that asks, the code to compare, and how many days it may stay.
 type assistantPageData struct {
 	Page       string
 	Name       string

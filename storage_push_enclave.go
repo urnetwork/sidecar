@@ -80,6 +80,7 @@ type SidecarMigrationEnclave struct {
 	Stopped bool `json:"stopped,omitempty"`
 }
 
+// A copy of the enclave side of a move's progress that shares nothing that can change with the original.
 func (self *SidecarMigrationEnclave) clone() *SidecarMigrationEnclave {
 	if self == nil {
 		return nil
@@ -122,6 +123,8 @@ func (self *SidecarMigration) EnclaveRestarts() bool {
 	return enclave.held() && enclave.ProvenId == nil && self.State == SidecarMigrationRunning
 }
 
+// Gives the enclave's page its hooks for a move into an enclave: whether it still waits, allowing the restart, and saying that the
+// computer is gone.
 func init() {
 	enclaveStoreMoveWaits = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (bool, error) {
 		migration, _, err := sidecar.pushInto(ctx, EnclaveIdTagAtom(enclaveId))
@@ -225,7 +228,7 @@ func (self *StorageMigrationEngine) updateRecordInTurn(ctx context.Context, migr
 		select {
 		case <-waitCtx.Done():
 			return nil, err
-		case <-time.After(100 * time.Millisecond):
+		case <-clockOrReal(self.args.Waits).After(100 * time.Millisecond):
 		}
 	}
 }

@@ -14,16 +14,19 @@ import (
 	"strings"
 )
 
+// The git repositories' part of a takeout, with the size of each.
 type takeoutGitSection struct {
 	sidecar *Sidecar
 	// about how large each repository is, by its id and its refs' heads: the store tells it from the whole history
 	byteCounts map[string]int64
 }
 
+// Says that this section is the repositories.
 func (self *takeoutGitSection) partKind() TakeoutPartKind {
 	return TakeoutPartRepositories
 }
 
+// Visits each repository's bundle and its large files, and marks what couldn't be read.
 func (self *takeoutGitSection) walk(ctx context.Context, walk takeoutWalk) error {
 	// whose they are is said once, by the files
 	list, err := self.sidecar.takeoutRepos(ctx)
@@ -36,7 +39,7 @@ func (self *takeoutGitSection) walk(ctx context.Context, walk takeoutWalk) error
 	names := newTakeoutNames()
 	begun := false
 	for _, repo := range list.repos {
-		standing, ok, err := repo.refs(ctx, takeoutQuietWalk{walk}, TakeoutPartRepositories)
+		standing, ok, err := repo.refs(ctx, takeoutQuietWalk{takeoutWalk: walk}, TakeoutPartRepositories)
 		if err != nil {
 			return err
 		}
@@ -77,7 +80,7 @@ func (self *takeoutGitSection) walk(ctx context.Context, walk takeoutWalk) error
 		}
 		if standing.Lfs != nil {
 			files := &takeoutRefFiles{
-				repo: repo.repo, refName: EvsLfsRefName, erased: standing.erased(), walk: takeoutLfsWalk{walk}, names: names,
+				repo: repo.repo, refName: EvsLfsRefName, erased: standing.erased(), walk: takeoutLfsWalk{takeoutWalk: walk}, names: names,
 				folder: base + ".lfs/objects", key: repo.key(TakeoutPartRepositories) + "1/",
 			}
 			if err := files.directory(ctx, ""); err != nil {
@@ -111,6 +114,7 @@ type takeoutQuietWalk struct {
 	takeoutWalk
 }
 
+// Counts a part that is missing only as unknown, so that nothing of it is taken out of the copy.
 func (self takeoutQuietWalk) missing(below string, name string, count int64, err error) {
 	self.takeoutWalk.unknown(below)
 }
@@ -120,6 +124,7 @@ type takeoutLfsWalk struct {
 	takeoutWalk
 }
 
+// Passes on only the large files of a git LFS folder, which are named by their hashes.
 func (self takeoutLfsWalk) visit(item *takeoutItem) error {
 	parts := strings.Split(item.name, "/")
 	if len(parts[len(parts)-1]) != 2*sha256.Size {

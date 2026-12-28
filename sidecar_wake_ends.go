@@ -52,6 +52,8 @@ const (
 // The local file of the ends that this device has written down.
 const wakeEndsWrittenName = "wake_ends_written"
 
+// How what ended on a device is written for the person's phones: which sessions count, how often and how much is written, and how
+// long it is kept.
 type WakeEndsSettings struct {
 	SessionMinDuration time.Duration
 	WriteInterval      time.Duration
@@ -66,6 +68,7 @@ type WakeEndsSettings struct {
 	RetryInterval time.Duration
 }
 
+// The settings for writing what ended, as they are unless a host changes them.
 func DefaultWakeEndsSettings() *WakeEndsSettings {
 	return &WakeEndsSettings{
 		SessionMinDuration: 2 * time.Minute,
@@ -103,6 +106,7 @@ func (self *WakeEnd) Key() string {
 	return hex.EncodeToString(sum.Sum(nil)[:16])
 }
 
+// Whether an entry read or about to be written names its target and time and a reason that its kind can have.
 func (self *WakeEnd) valid() bool {
 	if self == nil || self.TargetId == (Id{}) || self.TimeMs <= 0 {
 		return false
@@ -125,6 +129,7 @@ type wakeEndsFile struct {
 	Ends []*WakeEnd `json:"ends"`
 }
 
+// The vault file that holds what ended on one device.
 func wakeEndsPath(sidecarId Id) string {
 	return wakeEndsDirectory + "/" + sidecarId.String() + ".json"
 }
@@ -159,6 +164,7 @@ func readWakeEnds(ctx context.Context, vault wakeEndsVault, sidecarId Id, settin
 	return wakeEndsNewest(ends, settings.MaxCount), nil
 }
 
+// The entries newest first, at most as many as asked for.
 func wakeEndsNewest(ends []*WakeEnd, maxCount int) []*WakeEnd {
 	slices.SortStableFunc(ends, func(a *WakeEnd, b *WakeEnd) int {
 		if a.TimeMs != b.TimeMs {
@@ -185,10 +191,12 @@ type wakeEndsWriter struct {
 	begun     map[Id]time.Time
 }
 
+// A writer that collects what ends on this device and writes it to the vault.
 func newWakeEndsWriter(ctx context.Context, vault wakeEndsVault, store func() SidecarStore, settings *WakeEndsSettings, clock Clock, log Logger) *wakeEndsWriter {
 	return &wakeEndsWriter{ctx: ctx, vault: vault, store: store, settings: settings, clock: clock, log: log, begun: map[Id]time.Time{}}
 }
 
+// Takes one thing that ended, stamped with the time now, into the next write, dropping the oldest where too many wait.
 func (self *wakeEndsWriter) note(end *WakeEnd) {
 	if end.TimeMs = self.clock.Now().UnixMilli(); !end.valid() {
 		return
@@ -248,6 +256,7 @@ func (self *wakeEndsWriter) sessionBegan(agentId Id) {
 	}
 }
 
+// Notes a session that stopped, where it worked long enough for its person's phone to be told.
 func (self *wakeEndsWriter) sessionSettled(agentId Id, runId Id, stopReason string) {
 	now := self.clock.Now()
 	begunAt, ok := func() (time.Time, bool) {
@@ -329,6 +338,8 @@ func (self *wakeEndsWriter) run() {
 	}
 }
 
+// Writes what ended into this device's file in the vault, where the person has another device to read it, leaving out what was
+// written before.
 func (self *wakeEndsWriter) write(ends []*WakeEnd) error {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.Timeout)
 	defer cancel()
@@ -379,6 +390,7 @@ type wakeEndsEvsVault struct {
 	sidecar *Sidecar
 }
 
+// This device and the person's other devices that may still write, so live, neither read-only nor short-lived.
 func (self *wakeEndsEvsVault) devices() (own Id, others []Id, err error) {
 	devices, err := self.sidecar.Devices()
 	if err != nil {
@@ -397,6 +409,7 @@ func (self *wakeEndsEvsVault) devices() (own Id, others []Id, err error) {
 	return own, others, nil
 }
 
+// The person's vault, unavailable where evs isn't.
 func (self *wakeEndsEvsVault) repo() (*EvsRepo, error) {
 	vaultId, err := self.sidecar.wakeEndsVaultId()
 	if err != nil {
@@ -409,6 +422,7 @@ func (self *wakeEndsEvsVault) repo() (*EvsRepo, error) {
 	return client.Repo(vaultId), nil
 }
 
+// One device's file of ends with its version, both empty where it has none.
 func (self *wakeEndsEvsVault) read(ctx context.Context, sidecarId Id, maxByteCount int) ([]byte, Id, error) {
 	repo, err := self.repo()
 	if err != nil {
@@ -425,6 +439,7 @@ func (self *wakeEndsEvsVault) read(ctx context.Context, sidecarId Id, maxByteCou
 	return buffer.data, info.SignerSidecarId, nil
 }
 
+// Replaces this device's file of ends, keeping no old versions.
 func (self *wakeEndsEvsVault) write(ctx context.Context, sidecarId Id, content []byte) error {
 	repo, err := self.repo()
 	if err != nil {
@@ -464,6 +479,7 @@ func (self *Sidecar) WakeEnds(ctx context.Context) ([]*WakeEnd, error) {
 	return readOthersWakeEnds(ctx, vault, DefaultWakeEndsSettings(), self.clock.Now())
 }
 
+// What ended on each of the person's other devices. A device whose file can't be read leaves its error beside the rest.
 func readOthersWakeEnds(ctx context.Context, vault wakeEndsVault, settings *WakeEndsSettings, now time.Time) ([]*WakeEnd, error) {
 	_, others, err := vault.devices()
 	if err != nil {

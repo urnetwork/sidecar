@@ -7,10 +7,12 @@ func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*Approv
 	return nil
 }
 
+// No lines: nobody is shown an act on these legs.
 func (self *sidecarAct) facts() []*ApprovalLine {
 	return nil
 }
 
+// Always true: without the network's policy an act is taken to be one that may lose something.
 func (self *sidecarAct) saysLosses() bool {
 	return true
 }
@@ -20,6 +22,7 @@ func (self *Sidecar) asksInBrowser() bool {
 	return false
 }
 
+// Always false on these legs, which read no policy that could tell.
 func (self *Sidecar) saysFilesLost(statements []*sidecarActStatement) bool {
 	return false
 }

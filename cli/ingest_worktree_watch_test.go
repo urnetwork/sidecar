@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -95,8 +96,14 @@ func TestWorktreeWatchReportsWhatIsTheWorktrees(t *testing.T) {
 		}
 	}
 	paths = append(paths, worktree.await("made")...)
+	watched := time.After(urTestTimeout)
 	for !watches.holds(filepath.Join(worktree.root, "made", "kept")) {
-		time.Sleep(time.Millisecond)
+		select {
+		case <-watched:
+			t.Fatal("a directory made since isn't watched")
+		default:
+			runtime.Gosched()
+		}
 	}
 	worktree.write("made/ignored/out")
 	worktree.write("made/kept/c.txt")
@@ -110,8 +117,14 @@ func TestWorktreeWatchReportsWhatIsTheWorktrees(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(worktree.root, "made")); err != nil {
 		t.Fatal(err)
 	}
+	letGo := time.After(urTestTimeout)
 	for watches.holds(filepath.Join(worktree.root, "made", "kept")) {
-		time.Sleep(time.Millisecond)
+		select {
+		case <-letGo:
+			t.Fatal("a removed directory stays watched")
+		default:
+			runtime.Gosched()
+		}
 	}
 	stop()
 	if len(watches.held) != 0 || watches.watcher != nil {

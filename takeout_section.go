@@ -82,13 +82,13 @@ var takeoutParts = []struct {
 	kind   TakeoutPartKind
 	folder string
 }{
-	{TakeoutPartFiles, "Files"},
-	{TakeoutPartRepositories, "Repositories"},
-	{TakeoutPartMail, "Mail"},
-	{TakeoutPartLogins, "Logins"},
-	{TakeoutPartSessions, "Sessions"},
-	{TakeoutPartPrograms, "Programs"},
-	{TakeoutPartSettings, "Notes and settings"},
+	{kind: TakeoutPartFiles, folder: "Files"},
+	{kind: TakeoutPartRepositories, folder: "Repositories"},
+	{kind: TakeoutPartMail, folder: "Mail"},
+	{kind: TakeoutPartLogins, folder: "Logins"},
+	{kind: TakeoutPartSessions, folder: "Sessions"},
+	{kind: TakeoutPartPrograms, folder: "Programs"},
+	{kind: TakeoutPartSettings, folder: "Notes and settings"},
 }
 
 // The folder of a part's things.

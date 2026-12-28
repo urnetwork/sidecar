@@ -331,7 +331,8 @@ func TestHarnessRemoteSubagentEndsWithItsLink(t *testing.T) {
 			return nil
 		}},
 	} {
-		t.Run(c.reason, func(t *testing.T) {
+		t.Log(c.reason)
+		{
 			world := newTestRemoteSubagents(t)
 			before := world.budgets.ledger.Room(world.agentBudget())
 			world.right.router.script(&harnessScriptedCall{events: harnessTextCall("never read").events, release: make(chan struct{})})
@@ -360,7 +361,7 @@ func TestHarnessRemoteSubagentEndsWithItsLink(t *testing.T) {
 					t.Fatal("the run there goes on")
 				}
 			}
-		})
+		}
 	}
 }
 

@@ -54,6 +54,7 @@ func init() {
 	registerInferRemotePath(InferCatalogKindKey, newProviderKeyPath)
 }
 
+// The path of a call on a person's own provider key, which reads the key, its spending and what is allowed from this Sidecar.
 func newProviderKeyPath(local *Sidecar, settings *InferSettings) (InferRemotePath, error) {
 	if local == nil {
 		return nil, errComputeComponentNil

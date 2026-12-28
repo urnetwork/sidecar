@@ -26,6 +26,7 @@ package sidecar
 import (
 	"bytes"
 	"container/heap"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -68,8 +69,10 @@ type safetyBpePair struct {
 // The pairs, the best first (see the file comment).
 type safetyBpePairs []safetyBpePair
 
+// The number of candidate pairs, for the heap.
 func (self safetyBpePairs) Len() int { return len(self) }
 
+// Puts the best score first, then the longer left piece for the same piece, then the earlier position.
 func (self safetyBpePairs) Less(i int, j int) bool {
 	a, b := &self[i], &self[j]
 	if a.score != b.score {
@@ -83,10 +86,13 @@ func (self safetyBpePairs) Less(i int, j int) bool {
 	return a.start < b.start
 }
 
+// Exchanges two pairs.
 func (self safetyBpePairs) Swap(i int, j int) { self[i], self[j] = self[j], self[i] }
 
+// Adds a pair to the heap's slice.
 func (self *safetyBpePairs) Push(pair any) { *self = append(*self, pair.(safetyBpePair)) }
 
+// Takes the last pair off the heap's slice.
 func (self *safetyBpePairs) Pop() any {
 	last := len(*self) - 1
 	pair := (*self)[last]
@@ -228,19 +234,29 @@ func (self *SafetyVocabulary) normalId(text []byte) int32 {
 	return -1
 }
 
+// Whether a piece is an ordinary one, which merging may build on.
 func (self *SafetyVocabulary) mergeable(id int32) bool {
 	return self.pieces[id].kind == safetyPieceNormal
 }
 
+// The guard preparation's expressions for a terminal's escape sequences: a colour or style, a string's end, the start
+// of an operating system command and an escape byte left over.
+var (
+	safetyGuardColorEscape = &lazyRegexp{expression: `\x1b\[[0-9;:]*m`}
+	safetyGuardStringEnd   = &lazyRegexp{expression: `\x1b\\|\x07`}
+	safetyGuardOscStart    = &lazyRegexp{expression: `\x1b\][0-9]*;?`}
+	safetyGuardEscapeByte  = &lazyRegexp{expression: `\x1b`}
+)
+
 // The terminal's escape sequences and what the publishers' normalizer writes for each, in its order.
 var safetyGuardEscapes = []struct {
-	expression *lazyRegexp
+	expression interface{ get() *regexp.Regexp }
 	by         string
 }{
-	{&lazyRegexp{expression: `\x1b\[[0-9;:]*m`}, ""},
-	{&lazyRegexp{expression: `\x1b\\|\x07`}, " "},
-	{&lazyRegexp{expression: `\x1b\][0-9]*;?`}, " "},
-	{&lazyRegexp{expression: `\x1b`}, ""},
+	{expression: safetyGuardColorEscape, by: ""},
+	{expression: safetyGuardStringEnd, by: " "},
+	{expression: safetyGuardOscStart, by: " "},
+	{expression: safetyGuardEscapeByte, by: ""},
 }
 
 // text as the guard models that name this preparation were trained to read it: a terminal's escape sequences taken out,

@@ -36,10 +36,12 @@ type DaemonTeamAgentParams struct {
 	RequestId *Id `json:"request_id,omitempty"`
 }
 
+// The answers of teammates' sessions that wait for this person.
 type DaemonTeamAgentAnswersReply struct {
 	Answers []*TeamAgentWaitingAnswer `json:"answers"`
 }
 
+// A request for access to a teammate's agent: which level, how much it may spend and until when.
 type DaemonTeamAgentAskParams struct {
 	Network        string         `json:"network,omitempty"`
 	Ref            TeamAgentRef   `json:"ref"`
@@ -50,21 +52,25 @@ type DaemonTeamAgentAskParams struct {
 	Reason         string         `json:"reason,omitempty"`
 }
 
+// The id of the request that was filed.
 type DaemonTeamAgentAskReply struct {
 	RequestId Id `json:"request_id"`
 }
 
+// Shows one of the person's sessions to the team, or hides it.
 type DaemonTeamAgentShowParams struct {
 	Network string `json:"network,omitempty"`
 	AgentId Id     `json:"agent_id"`
 	Shown   bool   `json:"shown"`
 }
 
+// Ends one access that was given.
 type DaemonTeamAgentEndParams struct {
 	Network  string `json:"network,omitempty"`
 	GrantKey string `json:"grant_key"`
 }
 
+// A task for a teammate's agent, under an id that keeps a repeat from giving it twice.
 type DaemonTeamAgentTaskParams struct {
 	Network string       `json:"network,omitempty"`
 	Ref     TeamAgentRef `json:"ref"`
@@ -72,6 +78,7 @@ type DaemonTeamAgentTaskParams struct {
 	Text    string       `json:"text"`
 }
 
+// The person's word on whether an answer is sent, with the digest of what they saw.
 type DaemonTeamAgentAnswerParams struct {
 	Network  string `json:"network,omitempty"`
 	AnswerId Id     `json:"answer_id"`

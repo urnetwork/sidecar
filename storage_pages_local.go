@@ -12,6 +12,7 @@ import (
 	"time"
 )
 
+// The storage pages' steps that need a store of their own on this device's disk.
 type storagePagesLocalSteps struct {
 	keepCopy    func(self *Sidecar, ctx context.Context) time.Duration
 	stepTake    func(self *Sidecar, ctx context.Context, take *storageTake) (time.Duration, error)
@@ -23,6 +24,7 @@ type storagePagesLocalSteps struct {
 // nil until LinkStorageService.
 var storagePagesLocal *storagePagesLocalSteps
 
+// Fills in those steps, for a program that links the storage services.
 func linkStoragePages() {
 	storagePagesLocal = &storagePagesLocalSteps{
 		keepCopy: (*Sidecar).keepStorageCopy, stepTake: (*Sidecar).stepStorageTake,

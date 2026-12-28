@@ -46,6 +46,7 @@ type storageCopyFrozen struct {
 	time time.Time
 }
 
+// The moment at which the copy was frozen.
 func (self *storageCopyFrozen) Time() time.Time {
 	return self.time
 }
@@ -68,6 +69,7 @@ type storageCopyFolderWriter struct {
 	name   string
 }
 
+// Keeps the written file in the folder's memory, under the export's directory that its name begins with.
 func (self *storageCopyFolderWriter) Commit() error {
 	directory, _, _ := strings.Cut(self.name, "/")
 	self.folder.stateLock.Lock()
@@ -76,6 +78,7 @@ func (self *storageCopyFolderWriter) Commit() error {
 	return nil
 }
 
+// Does nothing: an unfinished file is never kept.
 func (self *storageCopyFolderWriter) Abort() {}
 
 // Only for the list and the manifest: every object is there already.
@@ -87,6 +90,7 @@ func (self *storageCopyFolder) CreateFile(name string) (StorageFolderWriter, err
 	return &storageCopyFolderWriter{folder: self, name: name}, nil
 }
 
+// Opens a file of the export from what was written in memory, or else from the copy's objects.
 func (self *storageCopyFolder) OpenFile(name string) (io.ReadCloser, int64, error) {
 	self.stateLock.Lock()
 	content, held := self.files[name]
@@ -116,6 +120,7 @@ func (self *storageCopyFolder) OpenFile(name string) (io.ReadCloser, int64, erro
 	return body, object.ByteCount, nil
 }
 
+// Visits the export's files under a prefix, from memory and from the copy.
 func (self *storageCopyFolder) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
 	self.stateLock.Lock()
 	directory, own := self.directory, map[string]int64{}

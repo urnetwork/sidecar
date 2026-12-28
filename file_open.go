@@ -524,6 +524,7 @@ func (self *Sidecar) FileSave(ctx context.Context, id, text, choice string) (*Fi
 	return self.fileSaveChange(ctx, id, &fileEditorChange{text: text}, choice)
 }
 
+// Saves a change in an open editing session and tells what follows the session about the file as it now is.
 func (self *Sidecar) fileSaveChange(ctx context.Context, id string, change *fileEditorChange, choice string) (*FileEditorResult, error) {
 	editor, err := self.editor(id)
 	if err != nil {
@@ -544,6 +545,7 @@ func (self *Sidecar) FileDraft(ctx context.Context, id, text string) error {
 	return self.fileDraftChange(ctx, id, &fileEditorChange{text: text})
 }
 
+// Keeps an unsaved change of an open editing session as its draft.
 func (self *Sidecar) fileDraftChange(ctx context.Context, id string, change *fileEditorChange) error {
 	editor, err := self.editor(id)
 	if err != nil {

@@ -55,6 +55,7 @@ func (self *Sidecar) enclaveSettings() *EnclaveSettings {
 	return DefaultEnclaveSettings()
 }
 
+// This device's check of indexer enclaves, with no answer yet.
 func newEnclaveIndexerCheck(device *Sidecar) *enclaveIndexerCheck {
 	return &enclaveIndexerCheck{device: device, answers: map[Id]enclaveIndexerAnswer{}}
 }
@@ -86,6 +87,7 @@ func (self *enclaveIndexerCheck) receives(sidecarId Id) bool {
 	return ok && answer.receiving && self.device.clock.Now().Sub(answer.at) < self.device.enclaveSettings().UnreachableAfter
 }
 
+// What the check last found about an enclave, and whether it has looked at all.
 func (self *enclaveIndexerCheck) answer(sidecarId Id) (enclaveIndexerAnswer, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

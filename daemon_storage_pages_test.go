@@ -71,13 +71,13 @@ func TestTheStoragePagesParams(t *testing.T) {
 		method string
 		params any
 	}{
-		{DaemonMethodStorageCopiesAct, map[string]any{"act": StorageCopiesActAdd}},
-		{DaemonMethodStorageCopiesAct, map[string]any{"act": "something else", "sidecar_id": device}},
-		{DaemonMethodStorageCopiesBegin, map[string]any{"sidecar_id": device}},
-		{DaemonMethodStorageBringBackAct, map[string]any{"act": StorageBringBackActCheck}},
-		{DaemonMethodStorageBringBackAct, map[string]any{"act": StorageBringBackActCheck, "dir": "here"}},
-		{DaemonMethodStorageBringBackAct, map[string]any{"act": StorageBringBackActBring, "dir": t.TempDir()}},
-		{DaemonMethodStorageJoinAct, map[string]any{"act": StorageJoinActSeen, "unknown": 1}},
+		{method: DaemonMethodStorageCopiesAct, params: map[string]any{"act": StorageCopiesActAdd}},
+		{method: DaemonMethodStorageCopiesAct, params: map[string]any{"act": "something else", "sidecar_id": device}},
+		{method: DaemonMethodStorageCopiesBegin, params: map[string]any{"sidecar_id": device}},
+		{method: DaemonMethodStorageBringBackAct, params: map[string]any{"act": StorageBringBackActCheck}},
+		{method: DaemonMethodStorageBringBackAct, params: map[string]any{"act": StorageBringBackActCheck, "dir": "here"}},
+		{method: DaemonMethodStorageBringBackAct, params: map[string]any{"act": StorageBringBackActBring, "dir": t.TempDir()}},
+		{method: DaemonMethodStorageJoinAct, params: map[string]any{"act": StorageJoinActSeen, "unknown": 1}},
 	} {
 		if result, err := callDaemonStorageMigrate(t, methods[c.method], sidecar, c.params, true); err == nil {
 			t.Errorf("%s %v: %+v", c.method, c.params, result)

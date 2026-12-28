@@ -66,6 +66,7 @@ type DaemonStorageLookHomeReply struct {
 	Refusal       *DaemonStorageRefusal `json:"refusal,omitempty"`
 }
 
+// The daemon's methods for the moves only a person chooses, such as looking at and starting a move home.
 func (self *daemonStorageJobs) homeMethods() []*DaemonMethod {
 	return []*DaemonMethod{
 		{

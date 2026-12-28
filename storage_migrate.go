@@ -664,6 +664,8 @@ type StorageMigrationEngineArgs struct {
 	GitPath    string
 	// The merges' limits, nil for DefaultStorageMergeSettings (storage_migrate_merge.go's incomplete row).
 	MergeSettings *StorageMergeSettings
+	// What a short wait for a step under way is timed on; nil is real time.
+	Waits Clock
 }
 
 // The migration engine. See the file header.

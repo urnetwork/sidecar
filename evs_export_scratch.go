@@ -55,6 +55,7 @@ func newEvsGitScratchFiles(store SidecarStore) (*evsGitScratchFiles, error) {
 	}, nil
 }
 
+// The name of one numbered chunk of the spooled objects.
 func evsGitScratchChunkName(index int64) string {
 	return fmt.Sprintf("objects-%08d", index)
 }
@@ -145,6 +146,7 @@ func (self *evsGitScratchFiles) append(p []byte) error {
 	return nil
 }
 
+// Writes one sealed chunk to the scratch store.
 func (self *evsGitScratchFiles) writeChunk(index int64, chunk []byte) error {
 	writer, err := self.store.Create(evsGitScratchChunkName(index))
 	if err != nil {
@@ -247,6 +249,7 @@ type evsGitScratchReader struct {
 	chunk *[blobChunkByteCount]byte
 }
 
+// Reads the object back from its chunks, including the last one, which may still be in memory.
 func (self *evsGitScratchReader) Read(p []byte) (int, error) {
 	if self.left == 0 {
 		return 0, io.EOF
@@ -275,6 +278,7 @@ func (self *evsGitScratchReader) Read(p []byte) (int, error) {
 	return count, nil
 }
 
+// Gives the chunk's buffer back and ends the read.
 func (self *evsGitScratchReader) Close() error {
 	if self.chunk != nil {
 		blobGiveChunk(self.chunk)

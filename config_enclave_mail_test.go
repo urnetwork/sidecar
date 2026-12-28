@@ -232,7 +232,8 @@ func TestEnclaveMailEnds(t *testing.T) {
 			net.timeMs += (8 * 24 * time.Hour).Milliseconds()
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			net := newTestMailEnclaveNet(t)
 			net.turnEnclaveMailOn()
 			incarnation := net.letIn("mail incarnation", enclaveId)
@@ -256,7 +257,7 @@ func TestEnclaveMailEnds(t *testing.T) {
 				}
 			}
 			net.everyReaderAgrees()
-		})
+		}
 	}
 }
 
@@ -344,7 +345,8 @@ func TestEnclaveMailToAReaderFromBeforeIt(t *testing.T) {
 			return designation
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			net := newTestMailEnclaveNet(t)
 			net.letIn("mail incarnation", enclaveId)
 			statement := c.statement(net)
@@ -369,7 +371,7 @@ func TestEnclaveMailToAReaderFromBeforeIt(t *testing.T) {
 				}
 			}
 			net.everyReaderAgrees()
-		})
+		}()
 	}
 	// a retirement with the field retires, at both
 	net := newTestMailEnclaveNet(t)

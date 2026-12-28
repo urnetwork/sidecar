@@ -20,16 +20,16 @@ func TestSignsOutSentences(t *testing.T) {
 		text     string
 		lines    []string
 	}{
-		{&SidecarSignsOut{Browsers: []SidecarSignedOutBrowser{firefox}, Days: 90, Mine: true}, ApprovalNoteSignsOutBrowser,
-			"This also signs out Firefox on Linux, last used on 12 September 2026.", nil},
-		{&SidecarSignsOut{Browsers: []SidecarSignedOutBrowser{firefox, unnamed, unnamed}, Days: 90, Mine: true}, ApprovalNoteSignsOutBrowsers,
-			"This also signs out 3 browsers you haven't used for 90 days.",
-			[]string{"Firefox on Linux, last used on 12 September 2026", start + ", last used on 12 September 2026", start + ", last used on 12 September 2026"}},
-		{&SidecarSignsOut{Browsers: []SidecarSignedOutBrowser{unnamed}, Days: 90}, ApprovalNoteSignsOutTheirBrowser,
-			"This also signs out their browser " + start + ", last used on 12 September 2026.", nil},
-		{&SidecarSignsOut{Browsers: []SidecarSignedOutBrowser{unnamed, unnamed}, Days: 30}, ApprovalNoteSignsOutTheirBrowsers,
-			"This also signs out 2 browsers they haven't used for 30 days.",
-			[]string{start + ", last used on 12 September 2026", start + ", last used on 12 September 2026"}},
+		{signsOut: &SidecarSignsOut{Browsers: []SidecarSignedOutBrowser{firefox}, Days: 90, Mine: true}, id: ApprovalNoteSignsOutBrowser,
+			text: "This also signs out Firefox on Linux, last used on 12 September 2026.", lines: nil},
+		{signsOut: &SidecarSignsOut{Browsers: []SidecarSignedOutBrowser{firefox, unnamed, unnamed}, Days: 90, Mine: true}, id: ApprovalNoteSignsOutBrowsers,
+			text:  "This also signs out 3 browsers you haven't used for 90 days.",
+			lines: []string{"Firefox on Linux, last used on 12 September 2026", start + ", last used on 12 September 2026", start + ", last used on 12 September 2026"}},
+		{signsOut: &SidecarSignsOut{Browsers: []SidecarSignedOutBrowser{unnamed}, Days: 90}, id: ApprovalNoteSignsOutTheirBrowser,
+			text: "This also signs out their browser " + start + ", last used on 12 September 2026.", lines: nil},
+		{signsOut: &SidecarSignsOut{Browsers: []SidecarSignedOutBrowser{unnamed, unnamed}, Days: 30}, id: ApprovalNoteSignsOutTheirBrowsers,
+			text:  "This also signs out 2 browsers they haven't used for 30 days.",
+			lines: []string{start + ", last used on 12 September 2026", start + ", last used on 12 September 2026"}},
 	} {
 		note := each.signsOut.Note()
 		if note.Id != each.id || note.Text != each.text || len(note.Values) != 2 || !slices.Equal(each.signsOut.Lines(), each.lines) {

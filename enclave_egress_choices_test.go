@@ -292,7 +292,8 @@ func TestEnclaveEgressChoicesLeavesDirect(t *testing.T) {
 		// it passes none on the way, so what it took while it was offline before is said and signed
 		{name: "device after input offline", choice: "exit-a", exitId: exit, first: EnclaveEgressNone, filed: exits, mode: EnclaveEgressExits, tainted: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Log(test.name)
+		{
 			choices := newTestEnclaveEgressDirect(t)
 			id := choices.file.EnclaveId
 			if test.row != nil {
@@ -338,7 +339,7 @@ func TestEnclaveEgressChoicesLeavesDirect(t *testing.T) {
 					t.Fatal("input taken since was not checked", err)
 				}
 			}
-		})
+		}
 	}
 }
 

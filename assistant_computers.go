@@ -70,6 +70,7 @@ type AssistantsView struct {
 	Unread bool `json:"unread,omitempty"`
 }
 
+// What a serving computer writes about itself for the person's other devices: which computer it is, its address and since when.
 type assistantComputerRow struct {
 	Format    int    `json:"format"`
 	SidecarId Id     `json:"sidecar_id"`
@@ -96,6 +97,7 @@ type Assistants struct {
 	cloud atomic.Pointer[assistantsCloudHere]
 }
 
+// Gives every Sidecar its Assistants component, which seals what it keeps to the device.
 func init() {
 	registerComputeComponent(assistantComponentName, func(sidecar *Sidecar) (*Assistants, error) {
 		sealer, err := newSidecarDeviceSealer(sidecar)
@@ -147,6 +149,7 @@ func (self *Assistants) server() assistantsHere {
 	return nil
 }
 
+// Where the named computer's row stands among the files the person's devices share.
 func assistantComputerPath(sidecarId Id) string {
 	return gitHostRowPath(assistantComputerFolder, sidecarId.String())
 }
@@ -355,6 +358,7 @@ func (self *Assistants) Connect(ctx context.Context) (refused string, err error)
 	return self.act(func(here assistantsHere) error { return here.OpenWindow() })
 }
 
+// Runs an act on the assistants served here and answers with the word that says why it was refused, or none when it was done.
 func (self *Assistants) act(act func(here assistantsHere) error) (string, error) {
 	here := self.server()
 	if here == nil || self.Refusal() != AssistantServes {
@@ -382,6 +386,7 @@ const (
 	DaemonMethodAssistantsConnect = "assistants.connect"
 )
 
+// Which of the daemon's networks a call about outside assistants is for, or the default one.
 type DaemonAssistantsParams struct {
 	Network string `json:"network,omitempty"`
 }

@@ -291,9 +291,9 @@ func defaultCheckSettings() *checkSettings {
 				sidecarBasePath + ".(*cloudAwsAdapter).",
 			}},
 			{name: "sidecar-whole.wasm", target: "build_sidecar_whole_wasm", measuredByteCount: 156366077, replacesMain: true, ownFunctions: []string{
-				"github.com/urnetwork/sidecar/storageengines.",
-				"github.com/urnetwork/sidecar/evsservice.",
-				"github.com/urnetwork/sidecar/gkmservice.",
+				sidecarBasePath + "/storageengines.",
+				sidecarBasePath + "/evsservice.",
+				sidecarBasePath + "/gkmservice.",
 			}},
 		},
 		sidecarPageLinkerFlags:        "-s -w",
@@ -371,6 +371,62 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"sidecar_wake_ends_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"storage_home_run_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"enclave_egress_follow_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"filedoc/markdown_test.go time.AfterFunc": {
+				since: "2026-12-28",
+				why:   "the guard of a fuzzing run that hangs: its firing panics with the inputs, which fails the run",
+			},
+			"sidecar_device_limit_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "what must not happen, a refused device trying again at once, has no event to wait for; the other sleep only comes before the next look, whose own deadline fails the test",
+			},
+			"mail_browser_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "a browser's stream that is gone or still open has no event that the desk or the test can wait for over a real socket; each wait's end only takes the next look or closes the stream",
+			},
+			"harness_subagent_remote_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on beside two devices at work, neither of which says when it next waits on that clock, and a spin would take the processor from them; its end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/agents_inbox_daemon_test.go time.After": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on beside a daemon at work on a real socket and disk, none of which says when it next waits on that clock; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/agents_inbox_daemon_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "what must not happen, another call to the model, has no event to wait for over the daemon's real socket",
+			},
+			"cli/agents_upkeep_hooks_test.go time.After": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on beside a daemon at work on a real disk, which doesn't say when it next waits on that clock; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/agents_upkeep_hooks_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "a hook holds a flush until the daemon's close is under way, which no barrier says; its end only takes the next look",
+			},
+			"enclave_container_linux_context_test.go time.AfterFunc": {
+				since: "2026-12-28",
+				why:   "writes the stand-in of the kernel's cgroup.events a moment later, which the code under test polls in real time as it polls the kernel's",
+			},
+			"directory_notice_wake_test.go time.After": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on until the read that brings the notice has happened; a step's end proves nothing, and the test's own context fails it",
+			},
+			"storageengines/recovery_code_counts_test.go time.After": {
+				since: "2026-12-28",
+				why:   "looks again at storage engines at work on a real disk, and a spin would take the processor from them; its end only takes the next look, and the test's own deadline fails it",
+			},
 			"cli/cmd_enclave_change_test.go time.AfterFunc": {
 				since: "2026-12-23",
 				why:   "the person approves once urSettings.CallTimeout has run out, a context's deadline on a real socket that no clock of a test moves; the approval's firing proves nothing, the act's own end does",
@@ -609,6 +665,198 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		testDataExceptions: map[string]testRuleException{
+			"assistant_server_test.go mcp.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the product's own MCP host, which the test holds what ur shows to; nothing is dialed",
+			},
+			"assistant_use_test.go chatgpt.com": {
+				since: "2026-12-28",
+				why:   "an assistant's own host, which the product tells the assistant by; nothing is dialed",
+			},
+			"assistant_use_test.go claude.ai": {
+				since: "2026-12-28",
+				why:   "an assistant's own host, which the product tells the assistant by; nothing is dialed",
+			},
+			"calendar_private_name_test.go app": {
+				since: "2026-12-28",
+				why:   "a label under the test's own zone, a constant joined to the literal; no host",
+			},
+			"cli/cmd_compute_person_test.go checkout.stripe.com": {
+				since: "2026-12-28",
+				why:   "ComputeClientSettings.CheckoutHosts, Stripe's own host, which the test holds and nothing dials",
+			},
+			"cli/cmd_doctor_engine_test.go ur-engine.app": {
+				since: "2026-12-28",
+				why:   "the Mac engine's bundle directory, a file name and no host",
+			},
+			"cli/cmd_doctor_engine_test.go ur.app": {
+				since: "2026-12-28",
+				why:   "the Mac app's bundle directory, a file name and no host",
+			},
+			"cli/enclave_egress_room_linux_test.go 168.63.129.16": {
+				since: "2026-12-28",
+				why:   "Azure's platform address, which the egress rules name by itself; nothing is dialed",
+			},
+			"cloud_image_version_test.go templates-example.s3.us-east-2.amazonaws.com": {
+				since: "2026-12-28",
+				why:   "an example bucket in the URL form that the cloud template rule reads; nothing is fetched",
+			},
+			"cloud_release_values_test.go templates-example.s3.us-east-2.amazonaws.com": {
+				since: "2026-12-28",
+				why:   "an example bucket in the URL form that the cloud template rule reads; nothing is fetched",
+			},
+			"compute_client_person_test.go checkout.stripe.com": {
+				since: "2026-12-28",
+				why:   "ComputeClientSettings.CheckoutHosts, Stripe's own host, which the test holds and nothing dials",
+			},
+			"compute_tier_renewal_test.go checkout.stripe.com": {
+				since: "2026-12-28",
+				why:   "ComputeClientSettings.CheckoutHosts, Stripe's own host, which the test holds and nothing dials",
+			},
+			"computeservice/routes_openapi_test.go compute.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"device/bridge_egress_spec_test.go 168.63.129.16": {
+				since: "2026-12-28",
+				why:   "Azure's platform address, which the egress rules name by itself; nothing is dialed",
+			},
+			"dnsservice/open_api_test.go dns.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"dnsservice/zone_alias_mail_test.go 11.22.33.44": {
+				since: "2026-12-28",
+				why:   "an address the no-mail view's alias answers with, a routable one as a published web name's is; nothing is dialed",
+			},
+			"fetch_enclave_egress_test.go 168.63.129.16": {
+				since: "2026-12-28",
+				why:   "Azure's platform address, which the egress rules name by itself; nothing is dialed",
+			},
+			"filedoc/filedoc_harm_test.go schemas.openxmlformats.org": {
+				since: "2026-12-28",
+				why:   "the XML namespaces that Office files name, which are names and are never fetched",
+			},
+			"filedoc/picture_test.go ns.adobe.com": {
+				since: "2026-12-28",
+				why:   "the XMP namespace that pictures name, which is a name and is never fetched",
+			},
+			"filedoc/word_test.go schemas.openxmlformats.org": {
+				since: "2026-12-28",
+				why:   "the XML namespaces that Office files name, which are names and are never fetched",
+			},
+			"filedoc/workbook_test.go schemas.openxmlformats.org": {
+				since: "2026-12-28",
+				why:   "the XML namespaces that Office files name, which are names and are never fetched",
+			},
+			"fill/site_test.go a.b.ur.io": {
+				since: "2026-12-28",
+				why:   "a site under the product's own, which the matching rules are held to",
+			},
+			"fill/site_test.go co.uk": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"fill/site_test.go com": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"fill/site_test.go example.app": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"fill/site_test.go other.co.uk": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"fill/site_test.go our.io": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"fill/site_test.go shop.co.uk": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"fill/site_test.go sidecar.ur.io": {
+				since: "2026-12-28",
+				why:   "the key origin's host, which the matching and relying-party rules are held to",
+			},
+			"fill/site_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "the product's own site as a login's or passkey's site, which the matching and relying-party rules are held to",
+			},
+			"fill/site_test.go www.my-shop.co.uk": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"mail_browser_test.go sidecar.ur.io": {
+				since: "2026-12-28",
+				why:   "the key origin's host, which the matching and relying-party rules are held to",
+			},
+			"mail_browser_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "the product's own site as a login's or passkey's site, which the matching and relying-party rules are held to",
+			},
+			"mail_fill_copy_test.go sidecar.ur.io": {
+				since: "2026-12-28",
+				why:   "the key origin's host, which the matching and relying-party rules are held to",
+			},
+			"mail_fill_copy_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "the product's own site as a login's or passkey's site, which the matching and relying-party rules are held to",
+			},
+			"mail_fill_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "the product's own site as a login's or passkey's site, which the matching and relying-party rules are held to",
+			},
+			"mail_passkey_test.go sidecar.ur.io": {
+				since: "2026-12-28",
+				why:   "the key origin's host, which the matching and relying-party rules are held to",
+			},
+			"mail_passkey_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "the product's own site as a login's or passkey's site, which the matching and relying-party rules are held to",
+			},
+			"sidecartest/specroutes/spec_pair_test.go compute.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"sidecartest/specroutes/spec_pair_test.go dns.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"sidecartest/specroutes/spec_pair_test.go evs.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"sidecartest/specroutes/spec_pair_test.go gkm.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"sidecartest/specroutes/spec_pair_test.go sockets.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"tls_names_own_test.go letsencrypt.org": {
+				since: "2026-12-28",
+				why:   "a CA's CAA issuer domain name as RFC 8659 records carry it; nothing is dialed",
+			},
+			"tls_names_own_test.go wwwexample.com": {
+				since: "2026-12-28",
+				why:   "a name that only looks like it stands under example.com, which the test refuses",
+			},
+			"websearch_brave_test.go parallelmpp.dev": {
+				since: "2026-12-28",
+				why:   "Parallel's payment host as the engine's policy names it; nothing is dialed",
+			},
+			"websearch_brave_test.go search.agent.s.brave.app": {
+				since: "2026-12-28",
+				why:   "Brave's payment host as the engine's policy names it; nothing is dialed",
+			},
+			"check/compute_placement_test.go chatgpt.com": {
+				since: "2026-12-28",
+				why:   "plan_views.go's link to the usage page that a person opens themselves, which TestPlanFilesNameNoVendorHost names; nothing is sent there",
+			},
 			"acl_policy_host_test.go acme.com": {
 				since: "2026-11-09",
 				why:   "§8's worked example names acme.com, which the test reproduces as the design writes it",

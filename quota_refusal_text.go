@@ -24,51 +24,51 @@ type QuotaSentence struct {
 
 // The first sentence: the limit, and how much of it is used.
 var (
-	quotaFactDevices        = QuotaSentence{"limit_fact_devices", "Devices connected: {used} of {limit}."}
-	quotaFactAccess         = QuotaSentence{"limit_fact_access", "Entries in your network’s access list: {used} of {limit}."}
-	quotaFactStorage        = QuotaSentence{"limit_fact_storage", "Storage used: {used} of {limit}."}
-	quotaFactCredit         = QuotaSentence{"limit_fact_credit", "Your compute credit doesn’t cover this."}
-	quotaFactData           = QuotaSentence{"limit_fact_data", "Your data is used up."}
-	quotaFactPlan           = QuotaSentence{"limit_fact_plan", "Your plan doesn’t include this."}
-	quotaFactAddresses      = QuotaSentence{"limit_fact_addresses", "Public addresses in use: {used} of {limit}."}
-	quotaFactDns            = QuotaSentence{"limit_fact_dns", "DNS entries: {used} of {limit}."}
-	quotaFactVerify         = QuotaSentence{"limit_fact_verify", "This needs a verified email address or phone number."}
-	quotaFactReview         = QuotaSentence{"limit_fact_review", "Someone at URnetwork checks this name first."}
-	quotaFactRules          = QuotaSentence{"limit_fact_rules", "Rules: {used} of {limit}."}
-	quotaFactChanges        = QuotaSentence{"limit_fact_changes", "Changes so far: {used} of {limit}."}
-	quotaFactUploads        = QuotaSentence{"limit_fact_uploads", "Uploads today: {used} of {limit}."}
-	quotaFactMailDay        = QuotaSentence{"limit_fact_mail_day", "Emails sent today: {used} of {limit}."}
-	quotaFactMailPeopleDay  = QuotaSentence{"limit_fact_mail_people_day", "People emailed today: {used} of {limit}."}
-	quotaFactMailSizeDay    = QuotaSentence{"limit_fact_mail_size_day", "Mail sent today: {used} of {limit}."}
-	quotaFactMailPeople     = QuotaSentence{"limit_fact_mail_people", "People in this email: {used}, at most {limit}."}
-	quotaFactMailSize       = QuotaSentence{"limit_fact_mail_size", "Size of this email: {used}, at most {limit}."}
-	quotaFactMailBurst      = QuotaSentence{"limit_fact_mail_burst", "Emails sent in a short time: {used} of {limit}."}
-	quotaFactMailAddresses  = QuotaSentence{"limit_fact_mail_addresses", "Mail addresses: {used} of {limit}."}
-	quotaFactMailAddressDay = QuotaSentence{"limit_fact_mail_addresses_day", "Mail addresses created today: {used} of {limit}."}
-	quotaFactRequests       = QuotaSentence{"limit_fact_requests", "Access requests: {used} of {limit}."}
-	quotaFactStoreCap       = QuotaSentence{"limit_fact_store_cap", "Space on the device that keeps your files: {used} of {limit}."}
-	quotaFactStoreDisk      = QuotaSentence{"limit_fact_store_disk", "The device that keeps your files is almost full."}
-	quotaFactMailOutside    = QuotaSentence{"limit_fact_mail_outside", "Your network can’t send mail to addresses outside URnetwork yet."}
-	quotaFactOther          = QuotaSentence{"limit_fact_other", "Your network has reached one of its limits."}
-	quotaHelpDisconnect     = QuotaSentence{"limit_help_disconnect", "Disconnect URnetwork on another device, then try again."}
-	quotaHelpDisconnectPlan = QuotaSentence{"limit_help_disconnect_plan", "Disconnect URnetwork on another device, or change to a bigger plan."}
-	quotaHelpRemove         = QuotaSentence{"limit_help_remove", "Remove one you don’t need, then try again."}
-	quotaHelpRemovePlan     = QuotaSentence{"limit_help_remove_plan", "Remove one you don’t need, or change to a bigger plan."}
-	quotaHelpStop           = QuotaSentence{"limit_help_stop", "Stop one, then try again."}
-	quotaHelpStopPlan       = QuotaSentence{"limit_help_stop_plan", "Stop one, or change to a bigger plan."}
-	quotaHelpSpace          = QuotaSentence{"limit_help_space", "Delete files or mail you don’t need, then try again."}
-	quotaHelpSpacePlan      = QuotaSentence{"limit_help_space_plan", "Delete files or mail you don’t need, or change to a bigger plan."}
-	quotaHelpWait           = QuotaSentence{"limit_help_wait", "You can go on from {time}."}
-	quotaHelpWaitPlan       = QuotaSentence{"limit_help_wait_plan", "You can go on from {time}, or now with a bigger plan."}
-	quotaHelpLater          = QuotaSentence{"limit_help_later", "Try again later."}
-	quotaHelpSmaller        = QuotaSentence{"limit_help_smaller", "Make it smaller, or send it to fewer people."}
-	quotaHelpSmallerPlan    = QuotaSentence{"limit_help_smaller_plan", "Make it smaller, send it to fewer people, or change to a bigger plan."}
-	quotaHelpPlan           = QuotaSentence{"limit_help_plan", "A bigger plan includes it."}
-	quotaHelpCredit         = QuotaSentence{"limit_help_credit", "Add credit, then try again."}
-	quotaHelpVerify         = QuotaSentence{"limit_help_verify", "Verify one in your account, then try again."}
-	quotaHelpReview         = QuotaSentence{"limit_help_review", "Try again once that’s done."}
-	quotaHelpNew            = QuotaSentence{"limit_help_new", "Your network is new. To prevent abuse, this limit is lower until {date}. To add another before that, remove one."}
-	quotaHelpNewMail        = QuotaSentence{"limit_help_new_mail", "To prevent abuse, a new network waits until {date}."}
+	quotaFactDevices        = QuotaSentence{Key: "limit_fact_devices", English: "Devices connected: {used} of {limit}."}
+	quotaFactAccess         = QuotaSentence{Key: "limit_fact_access", English: "Entries in your network’s access list: {used} of {limit}."}
+	quotaFactStorage        = QuotaSentence{Key: "limit_fact_storage", English: "Storage used: {used} of {limit}."}
+	quotaFactCredit         = QuotaSentence{Key: "limit_fact_credit", English: "Your compute credit doesn’t cover this."}
+	quotaFactData           = QuotaSentence{Key: "limit_fact_data", English: "Your data is used up."}
+	quotaFactPlan           = QuotaSentence{Key: "limit_fact_plan", English: "Your plan doesn’t include this."}
+	quotaFactAddresses      = QuotaSentence{Key: "limit_fact_addresses", English: "Public addresses in use: {used} of {limit}."}
+	quotaFactDns            = QuotaSentence{Key: "limit_fact_dns", English: "DNS entries: {used} of {limit}."}
+	quotaFactVerify         = QuotaSentence{Key: "limit_fact_verify", English: "This needs a verified email address or phone number."}
+	quotaFactReview         = QuotaSentence{Key: "limit_fact_review", English: "Someone at URnetwork checks this name first."}
+	quotaFactRules          = QuotaSentence{Key: "limit_fact_rules", English: "Rules: {used} of {limit}."}
+	quotaFactChanges        = QuotaSentence{Key: "limit_fact_changes", English: "Changes so far: {used} of {limit}."}
+	quotaFactUploads        = QuotaSentence{Key: "limit_fact_uploads", English: "Uploads today: {used} of {limit}."}
+	quotaFactMailDay        = QuotaSentence{Key: "limit_fact_mail_day", English: "Emails sent today: {used} of {limit}."}
+	quotaFactMailPeopleDay  = QuotaSentence{Key: "limit_fact_mail_people_day", English: "People emailed today: {used} of {limit}."}
+	quotaFactMailSizeDay    = QuotaSentence{Key: "limit_fact_mail_size_day", English: "Mail sent today: {used} of {limit}."}
+	quotaFactMailPeople     = QuotaSentence{Key: "limit_fact_mail_people", English: "People in this email: {used}, at most {limit}."}
+	quotaFactMailSize       = QuotaSentence{Key: "limit_fact_mail_size", English: "Size of this email: {used}, at most {limit}."}
+	quotaFactMailBurst      = QuotaSentence{Key: "limit_fact_mail_burst", English: "Emails sent in a short time: {used} of {limit}."}
+	quotaFactMailAddresses  = QuotaSentence{Key: "limit_fact_mail_addresses", English: "Mail addresses: {used} of {limit}."}
+	quotaFactMailAddressDay = QuotaSentence{Key: "limit_fact_mail_addresses_day", English: "Mail addresses created today: {used} of {limit}."}
+	quotaFactRequests       = QuotaSentence{Key: "limit_fact_requests", English: "Access requests: {used} of {limit}."}
+	quotaFactStoreCap       = QuotaSentence{Key: "limit_fact_store_cap", English: "Space on the device that keeps your files: {used} of {limit}."}
+	quotaFactStoreDisk      = QuotaSentence{Key: "limit_fact_store_disk", English: "The device that keeps your files is almost full."}
+	quotaFactMailOutside    = QuotaSentence{Key: "limit_fact_mail_outside", English: "Your network can’t send mail to addresses outside URnetwork yet."}
+	quotaFactOther          = QuotaSentence{Key: "limit_fact_other", English: "Your network has reached one of its limits."}
+	quotaHelpDisconnect     = QuotaSentence{Key: "limit_help_disconnect", English: "Disconnect URnetwork on another device, then try again."}
+	quotaHelpDisconnectPlan = QuotaSentence{Key: "limit_help_disconnect_plan", English: "Disconnect URnetwork on another device, or change to a bigger plan."}
+	quotaHelpRemove         = QuotaSentence{Key: "limit_help_remove", English: "Remove one you don’t need, then try again."}
+	quotaHelpRemovePlan     = QuotaSentence{Key: "limit_help_remove_plan", English: "Remove one you don’t need, or change to a bigger plan."}
+	quotaHelpStop           = QuotaSentence{Key: "limit_help_stop", English: "Stop one, then try again."}
+	quotaHelpStopPlan       = QuotaSentence{Key: "limit_help_stop_plan", English: "Stop one, or change to a bigger plan."}
+	quotaHelpSpace          = QuotaSentence{Key: "limit_help_space", English: "Delete files or mail you don’t need, then try again."}
+	quotaHelpSpacePlan      = QuotaSentence{Key: "limit_help_space_plan", English: "Delete files or mail you don’t need, or change to a bigger plan."}
+	quotaHelpWait           = QuotaSentence{Key: "limit_help_wait", English: "You can go on from {time}."}
+	quotaHelpWaitPlan       = QuotaSentence{Key: "limit_help_wait_plan", English: "You can go on from {time}, or now with a bigger plan."}
+	quotaHelpLater          = QuotaSentence{Key: "limit_help_later", English: "Try again later."}
+	quotaHelpSmaller        = QuotaSentence{Key: "limit_help_smaller", English: "Make it smaller, or send it to fewer people."}
+	quotaHelpSmallerPlan    = QuotaSentence{Key: "limit_help_smaller_plan", English: "Make it smaller, send it to fewer people, or change to a bigger plan."}
+	quotaHelpPlan           = QuotaSentence{Key: "limit_help_plan", English: "A bigger plan includes it."}
+	quotaHelpCredit         = QuotaSentence{Key: "limit_help_credit", English: "Add credit, then try again."}
+	quotaHelpVerify         = QuotaSentence{Key: "limit_help_verify", English: "Verify one in your account, then try again."}
+	quotaHelpReview         = QuotaSentence{Key: "limit_help_review", English: "Try again once that’s done."}
+	quotaHelpNew            = QuotaSentence{Key: "limit_help_new", English: "Your network is new. To prevent abuse, this limit is lower until {date}. To add another before that, remove one."}
+	quotaHelpNewMail        = QuotaSentence{Key: "limit_help_new_mail", English: "To prevent abuse, a new network waits until {date}."}
 )
 
 // A row of the mapping: the sentences of one key.
@@ -220,7 +220,12 @@ func (self *QuotaRefusalText) English(location *time.Location) string {
 
 // The refusal in English for a person at a terminal.
 func (self *SidecarApiError) quotaWords() string {
-	return QuotaRefusalTextOf(self.QuotaRefusal, time.Now()).English(time.Local)
+	now := self.toldAt
+	if now.IsZero() {
+		// an error that no answer's read dated
+		now = RealClock{}.Now()
+	}
+	return QuotaRefusalTextOf(self.QuotaRefusal, now).English(time.Local)
 }
 
 // 2,000 for 2000.
@@ -237,7 +242,7 @@ func quotaByteWords(count int64) string {
 	for _, unit := range []struct {
 		name string
 		size int64
-	}{{"TB", 1e12}, {"GB", 1e9}, {"MB", 1e6}, {"KB", 1e3}} {
+	}{{name: "TB", size: 1e12}, {name: "GB", size: 1e9}, {name: "MB", size: 1e6}, {name: "KB", size: 1e3}} {
 		if unit.size <= count {
 			return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(count)/float64(unit.size)), ".0") + " " + unit.name
 		}

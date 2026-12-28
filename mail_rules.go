@@ -36,6 +36,7 @@ func (self *MailClient) rulesStatus() *MailRulesStatus {
 	return mailRulesStatusOf(config.AdminMemberIds(), memberId)
 }
 
+// Says whether this member can change the policy that gives nobody a mail address, and which admins can.
 func mailRulesStatusOf(adminMemberIds []Id, memberId Id) *MailRulesStatus {
 	return &MailRulesStatus{Admin: slices.Contains(adminMemberIds, memberId), AdminMemberIds: adminMemberIds}
 }

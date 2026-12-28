@@ -43,6 +43,7 @@ const (
 // The group, the role or the person is another one by now, or none.
 var ErrDirectoryRolesMoved = errors.New("the groups or the roles changed since this was shown: look at them again")
 
+// The change a person asked for: what to do, to which role and group, and for which people.
 type DirectoryRolesChange struct {
 	Act string `json:"act"`
 	// follow and unfollow: the role and, for follow, the group as DirectoryRoleGroup.Group has it
@@ -52,6 +53,7 @@ type DirectoryRolesChange struct {
 	People []*DirectoryRolePerson `json:"people,omitempty"`
 }
 
+// One act of such a change, with the values that this kind of step takes.
 type DirectoryRolesStep struct {
 	Kind      string           `json:"kind"`
 	Edits     []*AclPolicyEdit `json:"edits,omitempty"`
@@ -78,6 +80,7 @@ func (self *DirectoryRolesStep) memberRights() (rights MemberRights, err error) 
 	return rights, nil
 }
 
+// The role on the page under this key, or nil.
 func (self *DirectoryRoles) role(key string) *DirectoryRole {
 	for _, role := range self.Roles {
 		if role.Key == key {
@@ -118,6 +121,7 @@ func (self *DirectoryRoles) Steps(change *DirectoryRolesChange) ([]*DirectoryRol
 	return nil, ErrDirectoryRolesMoved
 }
 
+// The steps that make a role follow a group or stop following it, refused where the page the person saw no longer holds.
 func (self *DirectoryRoles) followSteps(change *DirectoryRolesChange) ([]*DirectoryRolesStep, error) {
 	role := self.role(change.RoleKey)
 	if role == nil {
@@ -159,6 +163,7 @@ func (self *DirectoryRoles) followSteps(change *DirectoryRolesChange) ([]*Direct
 	return append([]*DirectoryRolesStep{policy}, logged...), nil
 }
 
+// The steps that give or take roles for the chosen people, refused where the list the person saw has changed.
 func (self *DirectoryRoles) peopleSteps(change *DirectoryRolesChange) ([]*DirectoryRolesStep, error) {
 	gives, listed := change.Act == DirectoryRolesGive, self.Waiting
 	if !gives {

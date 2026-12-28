@@ -118,38 +118,38 @@ func TestAFullCopyAheadOfTheStorageLosesNothing(t *testing.T) {
 		change func(next *storageCopyTestSource)
 		ahead  bool
 	}{
-		"each history goes on": {func(next *storageCopyTestSource) {}, false},
-		"the same heads":       {func(next *storageCopyTestSource) { next.contents["head/"+short.key()] = contents["head/"+short.key()] }, false},
-		"a ref ends before the copy's": {func(next *storageCopyTestSource) {
+		"each history goes on": {change: func(next *storageCopyTestSource) {}, ahead: false},
+		"the same heads":       {change: func(next *storageCopyTestSource) { next.contents["head/"+short.key()] = contents["head/"+short.key()] }, ahead: false},
+		"a ref ends before the copy's": {change: func(next *storageCopyTestSource) {
 			next.contents["head/"+short.key()] = short.until(9).head(t, 64, 2)
-		}, true},
-		"a ref has another push at the copy's end": {func(next *storageCopyTestSource) {
+		}, ahead: true},
+		"a ref has another push at the copy's end": {change: func(next *storageCopyTestSource) {
 			next.contents["head/"+short.key()] = short.until(9).goesOn("another push", 1).head(t, 64, 2)
-		}, true},
-		"a ref went another way and further": {func(next *storageCopyTestSource) {
+		}, ahead: true},
+		"a ref went another way and further": {change: func(next *storageCopyTestSource) {
 			next.contents["head/"+short.key()] = short.until(8).goesOn("another push", 20).head(t, 64, 2)
-		}, true},
-		"a ref is gone": {func(next *storageCopyTestSource) { delete(next.contents, "head/"+short.key()) }, true},
-		"a repo is gone": {func(next *storageCopyTestSource) {
+		}, ahead: true},
+		"a ref is gone": {change: func(next *storageCopyTestSource) { delete(next.contents, "head/"+short.key()) }, ahead: true},
+		"a repo is gone": {change: func(next *storageCopyTestSource) {
 			delete(next.contents, EvsRepoObjectKeyPrefix+EvsKeyId(short.repoId))
-		}, true},
-		"far on, with the page": {func(next *storageCopyTestSource) {
+		}, ahead: true},
+		"far on, with the page": {change: func(next *storageCopyTestSource) {
 			next.contents["head/"+long.key()], next.contents[farKey] = far.head(t, 64, 2), far.logPage(t, 1)
-		}, false},
-		"far on, with the page in a container": {func(next *storageCopyTestSource) {
+		}, ahead: false},
+		"far on, with the page in a container": {change: func(next *storageCopyTestSource) {
 			next.contents["head/"+long.key()] = far.head(t, 64, 2)
 			packed(next, far.logPage(t, 1))
-		}, false},
-		"far on another way": {func(next *storageCopyTestSource) {
+		}, ahead: false},
+		"far on another way": {change: func(next *storageCopyTestSource) {
 			other := long.until(69).goesOn("another push", 300)
 			next.contents["head/"+long.key()], next.contents[farKey] = other.head(t, 64, 2), other.logPage(t, 1)
-		}, true},
-		"far on another way, in a container": {func(next *storageCopyTestSource) {
+		}, ahead: true},
+		"far on another way, in a container": {change: func(next *storageCopyTestSource) {
 			other := long.until(69).goesOn("another push", 300)
 			next.contents["head/"+long.key()] = other.head(t, 64, 2)
 			packed(next, other.logPage(t, 1))
-		}, true},
-		"far on, and nothing says how": {func(next *storageCopyTestSource) { next.contents["head/"+long.key()] = far.head(t, 64, 2) }, true},
+		}, ahead: true},
+		"far on, and nothing says how": {change: func(next *storageCopyTestSource) { next.contents["head/"+long.key()] = far.head(t, 64, 2) }, ahead: true},
 	} {
 		disk.directory = t.TempDir()
 		copied := disk.open()

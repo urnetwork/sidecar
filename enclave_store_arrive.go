@@ -35,6 +35,7 @@ const (
 	enclaveStoreStandingLeaving = "leaving"
 )
 
+// Gives the store the enclave's two acts for a storage that is moving into it: saying where it stands and finishing its restart.
 func init() {
 	enclaveStoreStandingOf = enclaveStoreStanding
 	enclaveStoreFinishRestart = func(ctx context.Context, log *ConfigSequencer, networkId Id) error {
@@ -42,6 +43,7 @@ func init() {
 	}
 }
 
+// Where the enclave stands with the network's storage by the log's newest checkpoint: leaving, arriving, holding it and the like.
 func enclaveStoreStanding(ctx context.Context, log *ConfigSequencer, networkId Id) (string, error) {
 	checkpoint, err := log.checkpointNow(ctx, networkId)
 	if err != nil {

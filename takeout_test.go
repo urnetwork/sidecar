@@ -328,7 +328,8 @@ func TestTakeoutGoesOnAfterAStop(t *testing.T) {
 // What is erased while the copy is made isn't in it, in a folder and in ZIP files, where the whole file is made again.
 func TestTakeoutHasNothingErasedMeanwhile(t *testing.T) {
 	for _, archiveByteCount := range []int64{0, 1 << 20} {
-		t.Run(fmt.Sprint(archiveByteCount), func(t *testing.T) {
+		t.Log(fmt.Sprint(archiveByteCount))
+		{
 			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"a": "first", "b": "the erased secret", "c": "third", "d": "fourth"})
 			world := newTestTakeoutWorld(t, files)
 			takeout := world.takeout()
@@ -348,7 +349,7 @@ func TestTakeoutHasNothingErasedMeanwhile(t *testing.T) {
 					t.Errorf("%s has what was erased", name)
 				}
 			}
-		})
+		}
 	}
 }
 
@@ -466,7 +467,8 @@ func TestTakeoutSaysWhatItCouldNotRead(t *testing.T) {
 // it isn't there.
 func TestTakeoutKeepsWhatItCannotTell(t *testing.T) {
 	for _, archiveByteCount := range []int64{0, 8} {
-		t.Run(fmt.Sprint(archiveByteCount), func(t *testing.T) {
+		t.Log(fmt.Sprint(archiveByteCount))
+		{
 			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"a": "a", "b": "b"})
 			mail := newTestTakeoutSection(TakeoutPartMail, map[string]string{"1.eml": "the first", "2.eml": "the second", "3.eml": "the third"})
 			world := newTestTakeoutWorld(t, files, mail)
@@ -500,7 +502,7 @@ func TestTakeoutKeepsWhatItCannotTell(t *testing.T) {
 			if len(finished.Missing) != 1 || finished.Missing[0].PartKind != TakeoutPartMail || finished.Missing[0].Name != "" || finished.Missing[0].Count != 1 {
 				t.Errorf("missing are %+v", finished.Missing)
 			}
-		})
+		}
 	}
 }
 
@@ -552,7 +554,8 @@ func TestTakeoutIsNotDoneWithoutAPartThatCloses(t *testing.T) {
 // erased in the last pass isn't in it.
 func TestTakeoutSettles(t *testing.T) {
 	for _, archiveByteCount := range []int64{0, 1 << 20} {
-		t.Run(fmt.Sprint(archiveByteCount), func(t *testing.T) {
+		t.Log(fmt.Sprint(archiveByteCount))
+		{
 			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"a secret": "the erased secret", "busy": "busy", "still": "still"})
 			world := newTestTakeoutWorld(t, files)
 			takeout := world.takeout()
@@ -574,7 +577,7 @@ func TestTakeoutSettles(t *testing.T) {
 			if count := files.written["busy"]; takeoutMostRoundCount < count {
 				t.Errorf("what changes all the time was copied %d times", count)
 			}
-		})
+		}
 	}
 }
 
@@ -582,7 +585,8 @@ func TestTakeoutSettles(t *testing.T) {
 // last round still copies something else is not in it. Nor is what goes just before the last pass.
 func TestTakeoutSettlesWithNoOldTable(t *testing.T) {
 	for _, archiveByteCount := range []int64{0, 1 << 20} {
-		t.Run(fmt.Sprint(archiveByteCount), func(t *testing.T) {
+		t.Log(fmt.Sprint(archiveByteCount))
+		{
 			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"busy": "busy", "letter": "letter", "zz": "zz"})
 			files.things["list"] = &testTakeoutThing{content: "kept\na secret\n", table: true}
 			files.things["roll"] = &testTakeoutThing{content: "kept\nanother secret\n", table: true}
@@ -626,7 +630,7 @@ func TestTakeoutSettlesWithNoOldTable(t *testing.T) {
 			if files.written["zz"] != takeoutRoundCount {
 				t.Errorf("zz was copied %d times", files.written["zz"])
 			}
-		})
+		}
 	}
 }
 
@@ -741,7 +745,7 @@ func TestTakeoutGoesOnBesideFilesThatWereHandedOut(t *testing.T) {
 	world := newTestTakeoutWorld(t, files)
 	takeout := world.takeout()
 	place := testTakeoutPlace(t, takeout, t.TempDir())
-	place.Folder, place.ArchiveByteCount = struct{ StorageFolder }{place.Folder}, 8
+	place.Folder, place.ArchiveByteCount = struct{ StorageFolder }{StorageFolder: place.Folder}, 8
 	files.onWrite = func(key string) {
 		if key == "c" {
 			takeout.Cancel()
@@ -877,7 +881,8 @@ func TestTakeoutNoRoom(t *testing.T) {
 // A disk that is taken out leaves the folder it was mounted at, on the computer's own disk: nothing is written there.
 func TestTakeoutStopsWhereThePlaceIsGone(t *testing.T) {
 	for _, mountPointStays := range []bool{false, true} {
-		t.Run(fmt.Sprint(mountPointStays), func(t *testing.T) {
+		t.Log(fmt.Sprint(mountPointStays))
+		{
 			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"a": "a", "b": "b", "c": "c"})
 			world := newTestTakeoutWorld(t, files)
 			takeout := world.takeout()
@@ -913,7 +918,7 @@ func TestTakeoutStopsWhereThePlaceIsGone(t *testing.T) {
 			} else if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("the place was made again: %v", err)
 			}
-		})
+		}
 	}
 }
 

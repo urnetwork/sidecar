@@ -349,6 +349,7 @@ func (self *Sidecar) noteNetworkName(record SidecarNetworkRecord, byJwt string) 
 	}
 }
 
+// Writes a network's name into the sidecar's state, on the record of that network and device.
 func (self *SidecarInstance) setNetworkName(networkId Id, sidecarId Id, name string) error {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()

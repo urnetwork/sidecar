@@ -243,6 +243,7 @@ func (self *Sidecar) startStorageBring() {
 	}
 }
 
+// Wakes the merge's answering at once, ending any wait before a retry.
 func (self *storageBring) signal() {
 	self.stateLock.Lock()
 	self.retry = 0
