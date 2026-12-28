@@ -409,6 +409,20 @@ func (self *harnessOpenActs) addUncertain(act *harnessOpenAct) {
 	self.acts = append(self.acts, act)
 }
 
+// The act id, of which no result was known, has ended uncertain. Whether that is news.
+func (self *harnessOpenActs) setUncertain(id Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	at := slices.IndexFunc(self.acts, func(act *harnessOpenAct) bool {
+		return act.id == id && act.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+	})
+	if at < 0 {
+		return false
+	}
+	self.acts[at].evidence = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN
+	return true
+}
+
 // The act id asks nobody any more. What the run's record has to say is settled: the act, and the child that did it where that was its last
 // open one and it can do no more.
 func (self *harnessOpenActs) settle(id Id) (recordIds []Id) {
@@ -737,12 +751,13 @@ func (self *harnessOpenActs) recorded(message *HarnessPiMessage) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.takeCallsWithLock(message)
-	if len(self.unrecorded) == 0 {
+	if len(self.unrecorded) == 0 && len(self.acts) == 0 {
 		return
 	}
 	callIds := harnessResultsIn(message)
-	for _, act := range slices.Clone(self.unrecorded) {
-		if act.call == "" || !slices.Contains(callIds, act.call) {
+	// a call that waited over a restart ends one that the last process began, as it does when the record is read again
+	for _, act := range slices.Concat(self.unrecorded, self.acts) {
+		if act.call == "" || act.runId != (Id{}) || act.childRunId != (Id{}) || !slices.Contains(callIds, act.call) {
 			continue
 		}
 		if act.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT {
@@ -1288,9 +1303,15 @@ func (self *harnessActStep) begin(ctx context.Context, approvalId Id) bool {
 func (self *harnessActStep) end(ctx context.Context, outcome *SidecarOutcome) {
 	isFinal := outcome != nil && outcome.State.final()
 	if self.begun == nil {
-		if isFinal && self.open != nil && self.open.approvalId != (Id{}) && bytes.Equal(self.open.sha256, self.sha256) {
-			// a retry under the act's own approval, which answered with how it ended
+		if outcome == nil || self.open == nil || self.open.approvalId == (Id{}) || !bytes.Equal(self.open.sha256, self.sha256) {
+			return
+		}
+		// a retry under the act's own approval, which answered with how it ended
+		if isFinal {
 			self.settleOpen(ctx, self.open.id, outcome.State == ApprovalOutcomeDone)
+		} else if self.run.openActs.setUncertain(self.open.id) {
+			// or doesn't know either: a call that is made again has the act's id, and its result must not end the act
+			self.close(ctx, &harnessActMark{Act: self.open.id, State: harnessActUncertain})
 		}
 		return
 	}

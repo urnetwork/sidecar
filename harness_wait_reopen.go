@@ -49,9 +49,10 @@ type harnessParkedRecord struct {
 	Outcome HarnessParkedOutcome `json:"outcome,omitempty"`
 }
 
-// The approvals that can say which action a request asked for.
+// The approvals that can say which action a request asked for, and how the use of an approval ended (harness_wait_effect.go).
 type harnessApprovalActions interface {
 	Action(approvalId Id) (*StoredCanonicalAction, error)
+	UsedFor(approvalId Id, payloadSha256 []byte) (ApprovalOutcomeState, error)
 }
 
 // The ledger's request for the approval, as its requester filed it.
@@ -331,9 +332,9 @@ func (self *harnessParkedCalls) reopen(agent *harnessAgent) {
 	}
 }
 
-// What a call that can't be taken up tells its agent. status is its request's, nil where it had none.
-func harnessParkedLostText(status *ApprovalStatus) string {
-	if status != nil && status.UsedCount == 0 {
+// What a call that can't be taken up tells its agent.
+func harnessParkedLostText(mayBeDone bool) string {
+	if !mayBeDone {
 		return "the daemon restarted while it waited, so it did not run. Make the call again if the work still needs it"
 	}
 	return "the daemon restarted before its result came, and nothing runs it now. Look whether it took effect before you make it again"

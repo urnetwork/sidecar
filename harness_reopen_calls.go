@@ -23,7 +23,7 @@ func (self *harnessAgent) answerCutCalls(ctx context.Context, path []*HarnessJou
 	}
 	for _, call := range calls {
 		// no result, so that an outward act which the call began stays open after the next restart too (harness_act_mark.go)
-		result := &harnessCallResult{toolCall: call, keep: true, isError: true, isReceipt: true, text: "[sidecar] This call has no result: " + harnessParkedLostText(nil) + "."}
+		result := &harnessCallResult{toolCall: call, keep: true, isError: true, isReceipt: true, text: "[sidecar] This call has no result: " + harnessParkedLostText(true) + "."}
 		// the newest first, since a model may give two calls one id
 		for i := len(self.reopenedParks) - 1; 0 <= i; i-- {
 			if park := &self.reopenedParks[i].view; park.CallId == call.Id {
