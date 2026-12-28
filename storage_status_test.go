@@ -230,7 +230,8 @@ func TestStorageEventsCoalesceTheQueueCount(t *testing.T) {
 	}
 }
 
-// "Storage full on" names the device whose own store is full: this one, where a Community network keeps its storage.
+// "Storage full on" names the device whose own store is full: this one, where a Community network keeps its storage. The
+// status has its name while there is room too (DESIGN.md §5.4's Holder: "island: this device's").
 func TestAFullStoreOfThisDeviceHasItsName(t *testing.T) {
 	net := newTestBridgeCompileNet(t)
 	net.namesFile = testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
@@ -247,11 +248,11 @@ func TestAFullStoreOfThisDeviceHasItsName(t *testing.T) {
 	device.authorities.authority = &ConfigAuthority{client: client}
 	full := false
 	device.RegisterStorageStatusSource("service", func(state *SidecarStorageState) { state.Full = full })
-	if state := device.StorageStatus(); state.Mode != string(StorageModeIsland) || !state.HolderThis || state.Holder != "" {
+	if state := device.StorageStatus(); state.Mode != string(StorageModeIsland) || !state.HolderThis || state.Holder != "studio" || state.Full {
 		t.Fatalf("a store with room is shown as %+v", state)
 	}
 	full = true
-	if state := device.StorageStatus(); state.Holder != "studio" {
+	if state := device.StorageStatus(); state.Holder != "studio" || !state.Full {
 		t.Fatalf("a full store is on %q", state.Holder)
 	}
 }
