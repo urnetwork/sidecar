@@ -616,8 +616,9 @@ func TestALostVersionIsNamedToThePerson(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	on := &sidecar.EvsWriteOptions{Versioning: sidecar.EvsVersioningOn}
 	off := &sidecar.EvsWriteOptions{Versioning: sidecar.EvsVersioningOff}
-	write(world.repo, "kept.txt", []byte("kept"), nil)
+	write(world.repo, "kept.txt", []byte("kept"), on)
 	write(world.repo, "video.bin", contentOf(), off)
 	mirror := world.mirrored()
 	entry, err := parseEvsEntryVersion(world.fileEntry(world.payloadEntries(1)))
@@ -653,7 +654,8 @@ func TestALostVersionIsNamedToThePerson(t *testing.T) {
 	if ref.Stopped != nil || ref.EndError != nil || ref.Version != 2 || len(ref.Lost) != 1 || result.Whole() {
 		t.Fatalf("the walk ended at %d with %d lost, stopped by %v, its end %v", ref.Version, len(ref.Lost), ref.Stopped, ref.EndError)
 	}
-	if lost := ref.Lost[0]; lost.Path != "video.bin" || lost.Version != 2 || lost.PathVersion != 1 || lost.Words() != "no device that sent this history holds it" {
+	// a path that a push creates starts at one past the push's base version, which was 1
+	if lost := ref.Lost[0]; lost.Path != "video.bin" || lost.Version != 2 || lost.PathVersion != 2 || lost.Words() != "no device that sent this history holds it" {
 		t.Errorf("lost: %+v, %s", lost, lost.Words())
 	}
 	if !slices.Equal(alarmed, []string{"video.bin"}) {
