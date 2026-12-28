@@ -79,7 +79,9 @@ func urLastingKindOf(kind sidecar.StandingApprovalKind) urLastingKind {
 
 // A name somebody else wrote, on one line.
 func urLastingName(name string) string {
-	return sidecar.ApprovalPrintable(strings.Join(strings.Fields(name), " "))
+	name = sidecar.ApprovalPrintable(strings.Join(strings.Fields(name), " "))
+	// what was dropped may have stood between two spaces, or been all that followed one
+	return strings.Join(strings.Fields(name), " ")
 }
 
 // A device by its name, or its id where this device knows none.
