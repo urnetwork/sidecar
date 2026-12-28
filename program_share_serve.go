@@ -830,13 +830,8 @@ func (self *programShareHandler) servePublic(w http.ResponseWriter, r *http.Requ
 		programShareNotFound(w)
 		return
 	}
-	var page bytes.Buffer
 	view := programSharePublicViewOf(share, share.audience, preview, self.server.publisher.NetworkName(r.Context()))
-	if err := programSharePageTemplate.ExecuteTemplate(&page, "public", view); err != nil {
-		programShareNotFound(w)
-		return
-	}
-	programShareWritePage(w, r, page.Bytes())
+	programShareWritePage(w, r, []byte(renderProgramSharePublic(view)))
 }
 
 // /<id>/graph: the signed-in page, its graph and declared steps.
@@ -850,16 +845,16 @@ func (self *programShareHandler) serveGraph(w http.ResponseWriter, r *http.Reque
 		programShareNotFound(w)
 		return
 	}
-	var page bytes.Buffer
+	page := ""
 	view, err := programShareGraphViewOf(share, share.audience, preview, self.server.publisher.NetworkName(r.Context()), self.server.settings)
 	if err == nil {
-		err = programSharePageTemplate.ExecuteTemplate(&page, "graph", view)
+		page, err = renderProgramShareGraph(view)
 	}
 	if err != nil {
 		programShareNotFound(w)
 		return
 	}
-	programShareWritePage(w, r, page.Bytes())
+	programShareWritePage(w, r, []byte(page))
 }
 
 // A rendered page, whole, as text/html.

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_page
+//go:build !ios_extension && !js
 
 // A phone keeps no copy and runs no sync (§16.11's phones row, D-MCP-31), so from M8 it holds its leases from what it
 // keeps itself (RECORD-M8-01; D-SDK-28, D-MCP-34, §18.7, FS-85, FS-100), through DirectoryPhoneNotices:
