@@ -59,6 +59,30 @@ func TestLimitSentenceNamesTheLimitItsNumberAndWhatLiftsIt(t *testing.T) {
 	}
 }
 
+// A wait is said in the largest unit it fills once it is rounded up, so none reads 60 seconds or 60 minutes: what is
+// left of an hour's window as its limit is reached is a little less than the hour.
+func TestLimitWaitIsSaidInItsLargestUnit(t *testing.T) {
+	for _, test := range []struct {
+		wait time.Duration
+		want string
+	}{
+		{wait: time.Millisecond, want: "1 second"},
+		{wait: 59 * time.Second, want: "59 seconds"},
+		{wait: 59*time.Second + time.Millisecond, want: "1 minute"},
+		{wait: time.Minute, want: "1 minute"},
+		{wait: time.Minute + time.Millisecond, want: "2 minutes"},
+		{wait: 59 * time.Minute, want: "59 minutes"},
+		{wait: 59*time.Minute + time.Millisecond, want: "1 hour"},
+		{wait: time.Hour - time.Millisecond, want: "1 hour"},
+		{wait: time.Hour, want: "1 hour"},
+		{wait: time.Hour + time.Millisecond, want: "2 hours"},
+	} {
+		if got := limitWaitWords(test.wait); got != test.want {
+			t.Errorf("a wait of %s reads %q, want %q", test.wait, got, test.want)
+		}
+	}
+}
+
 // No key's words leave a gap, a double space or an unfinished sentence, at any count.
 func TestLimitSentencesAreWhole(t *testing.T) {
 	for limitKey := range limitKeyWords {

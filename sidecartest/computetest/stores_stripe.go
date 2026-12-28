@@ -11,7 +11,7 @@
 //	                  succeeded, a decline (402 card_declined) or authentication_required (402) off session
 //	payment methods   GET with card.fingerprint, the same for one test card across customers and networks (§9.11);
 //	                  detach; a card is saved to its customer only when its session asked setup_future_usage
-//	refunds           POST create (at most the charge's unrefunded amount), GET listed by payment_intent
+//	refunds           POST create (at most the charge's unrefunded amount), GET listed by payment_intent or charge
 //	disputes          Dispute and CloseDispute: a chargeback opened and closed by the test; GET listed by charge
 //
 // Every POST honors Idempotency-Key as Stripe does, the same key answering the same response. Every request must
@@ -1344,6 +1344,9 @@ func (self *FakeStripe) serveRefundList(writer http.ResponseWriter, request *htt
 	listed := []any{}
 	for _, refund := range self.refunds {
 		if paymentIntent := form.Get("payment_intent"); paymentIntent != "" && refund.paymentIntent != paymentIntent {
+			continue
+		}
+		if charge := form.Get("charge"); charge != "" && refund.charge != charge {
 			continue
 		}
 		if len(listed) < self.limit(form) {

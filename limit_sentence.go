@@ -197,7 +197,7 @@ func limitCountWords(count int64) string {
 }
 
 // A wait in the largest whole unit of seconds, minutes and hours, rounded up, so a person who waits it out never comes
-// back early.
+// back early. One that rounds up to a whole minute or hour is said as that: 59 minutes and 1 second is 1 hour.
 func limitWaitWords(wait time.Duration) string {
 	in := func(unit time.Duration, one string, many string) string {
 		count := int64((wait + unit - 1) / unit)
@@ -207,9 +207,9 @@ func limitWaitWords(wait time.Duration) string {
 		return fmt.Sprintf("%d %s", count, many)
 	}
 	switch {
-	case wait < time.Minute:
+	case wait <= time.Minute-time.Second:
 		return in(time.Second, "second", "seconds")
-	case wait < time.Hour:
+	case wait <= time.Hour-time.Minute:
 		return in(time.Minute, "minute", "minutes")
 	default:
 		return in(time.Hour, "hour", "hours")
