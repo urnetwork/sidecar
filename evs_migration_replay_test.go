@@ -555,6 +555,50 @@ func TestStorageMigrationPassesTheSlotOfARemovedVersionlessFile(t *testing.T) {
 	}
 }
 
+// A versionless file's later version may go on with segments that an earlier one wrote (§11.7's cite and on rows). The copy
+// passes one that its source lacks where no version names it any more, and stops where one does.
+func TestStorageMigrationStopsAtASegmentThatALaterVersionStillNames(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// how the second version goes on with the first one's segment, and whether the file is removed then
+		kind       protocol.EvsLocatorKind
+		versioning protocol.EvsVersioning
+		removed    bool
+		passes     bool
+	}{
+		{name: "it stands", kind: protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT, versioning: protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS},
+		{name: "it is removed", kind: protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT, versioning: protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS, removed: true, passes: true},
+		{name: "it is versioned", kind: protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT, versioning: protocol.EvsVersioning_EVS_VERSIONING_KEPT, removed: true},
+	} {
+		world := newEvsTestWorld(t)
+		var first *protocol.EvsLocator
+		world.push(&evsTestChange{path: "a", content: []byte("1"), segment: true, introduced: true, format2: func(entry *protocol.EvsEntryVersion) {
+			entry.Versioning = uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
+			first = entry.GetChain()[0]
+			first.Kind = uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT)
+		}})
+		world.push(&evsTestChange{path: "a", content: []byte("2"), segment: true, introduced: true, format2: func(entry *protocol.EvsEntryVersion) {
+			entry.Versioning = uint32(c.versioning)
+			entry.GetChain()[0].Kind = uint32(c.kind)
+			next := proto.Clone(first).(*protocol.EvsLocator)
+			next.Kind = uint32(c.kind)
+			entry.Chain = append(entry.Chain, next)
+		}})
+		if c.removed {
+			world.push(&evsTestChange{path: "a"})
+		}
+		delete(world.segments, string(first.GetId()))
+		mirror, err := newEvsMigrationMirror(world.reader(t, evsTestId("migration reader")).client, world.repoId, evsTestId("migration"), DefaultEvsMirrorSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := mirror.syncMigration(t.Context())
+		if c.passes && (err != nil || result.ReplacedMissingCount != 1) || !c.passes && !errors.Is(err, ErrEvsReseedMirrorPartial) {
+			t.Errorf("%s: %+v, %v", c.name, result, err)
+		}
+	}
+}
+
 // A file that is removed after a round has taken its slot: the last round doesn't send it, whether the source still has the
 // slot, within its minute, or not. The destination would keep the key of deleted content for up to a day.
 func TestStorageMigrationSendsNoSlotThatWasReplacedBetweenRounds(t *testing.T) {

@@ -223,7 +223,7 @@ func (self *evsReseedRun) reseedMigrationVersion(ctx context.Context, log *evsMi
 	defer func() { self.mapStage = Id{} }()
 	content := &evsPushContent{Payload: held.checked, spool: spool}
 	if err := self.reseedVersion(ctx, ref, next, held, content.EachChange, func(segmentId []byte) (bool, error) {
-		return evsMigrationReplaced(content, next, segmentId, log.newest)
+		return self.store.migrationReplaced(EvsMirrorSegmentKey(segmentId))
 	}); err != nil {
 		return err
 	}

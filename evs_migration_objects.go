@@ -355,7 +355,7 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 			}
 			replaced := false
 			if self.mirror.client.format2Reader() != nil {
-				replaced, err = evsMigrationReplaced(content, statement.Version, object.Id, log.newest)
+				replaced, err = store.migrationReplaced(key)
 			}
 			if err != nil {
 				return err
@@ -448,44 +448,7 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 	return store.Put(EvsMirrorStatementKey(log.refId, statement.Version), bytes.NewReader(statement.Statement.Bytes))
 }
 
-var errEvsMigrationSegmentNeeded = errors.New("evs: a checked version still needs the segment")
 var errEvsMigrationSlotNeeded = errors.New("evs: a checked version still needs the slot")
-
-// A missing segment can be omitted only when every reference is a versionless locator and every path has a later
-// checked change. The changes and latest-version lookups stream from sealed state, including pushes in parts.
-func evsMigrationReplaced(content *evsPushContent, version uint64, segmentId []byte, newest func(string) (uint64, error)) (bool, error) {
-	found := false
-	err := content.EachChange(func(change *EvsCheckedChange) error {
-		if !change.WritesEntry() {
-			return nil
-		}
-		entry := &protocol.EvsEntryVersion{}
-		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
-			return err
-		}
-		for _, locator := range entry.GetChain() {
-			if !bytes.Equal(locator.GetId(), segmentId) {
-				continue
-			}
-			if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT) {
-				return errEvsMigrationSegmentNeeded
-			}
-			later, err := newest(change.TokenPath.KeyString())
-			if err != nil {
-				return err
-			}
-			if later <= version {
-				return errEvsMigrationSegmentNeeded
-			}
-			found = true
-		}
-		return nil
-	})
-	if errors.Is(err, errEvsMigrationSegmentNeeded) {
-		return false, nil
-	}
-	return found && err == nil, err
-}
 
 // Whether later CONSUMEs of the same ref, through the verified head, removed every entry this version made under a slot:
 // a deposit's reader took it, and evs deleted the slot with it (§11.12's deposits rows), as each letter a mailbox ever
