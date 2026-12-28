@@ -6,7 +6,9 @@
 //	kept     the plan the person's Go approved (§33.11), every step back to do, as the prompt program's next version
 //	         once that run settles. The Go is the person's act, which a later version needs (S-PROGRAMS-7), so a plan
 //	         nobody approved is not kept; nor one of a tainted run, one open to new steps, or one that holds text the
-//	         record would redact. A version whose plan is already this one stands
+//	         record would redact. A version whose plan is already this one stands. In a browser the page could say Go
+//	         itself, so the version takes the person's presence key there, as every one does (owner decision 1183): they
+//	         have the save's own time to answer, and nothing of the run waits for it
 //	started  a run of a program with a declared graph begins from it: journaled as the run's own work before its first
 //	         model call, so each step whose needs are met launches at once, under a launch's ordinary checks. A program
 //	         set to plan first, or another's whose prompt asks for it, stops at the declared plan's card, and nothing
@@ -34,6 +36,8 @@ type harnessProgramWork interface {
 	// Writes plan as the program's declared work where its newest version declares another. The caller answers for
 	// the person's approval.
 	KeepProgramWork(ctx context.Context, programId Id, plan *AgentWorkPlan) error
+	// Whether KeepProgramWork asks the person first and waits for their answer, as in a browser.
+	AsksForProgramWork() bool
 }
 
 var _ harnessProgramWork = (*ProgramSession)(nil)
@@ -52,8 +56,14 @@ func programStartingWork(plan *AgentWorkPlan) *AgentWorkPlan {
 	return work
 }
 
+// See harnessProgramWork.
+func (self *ProgramSession) AsksForProgramWork() bool {
+	store, err := self.store()
+	return err == nil && store != nil && store.saver.asksInBrowser()
+}
+
 // See harnessProgramWork. A write the writer's head or another version moved under is tried again, as a first version
-// is, up to PromptWriteCount writes in PromptRecordTimeout.
+// is, up to PromptWriteCount writes in PromptRecordTimeout, the time of the person's answer not counted.
 func (self *ProgramSession) KeepProgramWork(ctx context.Context, programId Id, plan *AgentWorkPlan) error {
 	work := programStartingWork(plan)
 	if work == nil {
@@ -78,21 +88,22 @@ func (self *ProgramSession) KeepProgramWork(ctx context.Context, programId Id, p
 	if store == nil {
 		return ErrProgramVaultUnavailable
 	}
-	ctx, cancel := context.WithTimeout(ctx, self.settings.PromptRecordTimeout)
-	defer cancel()
+	bound := &programWriteBound{left: self.settings.PromptRecordTimeout}
 	err = fmt.Errorf("%w: no write attempted", ErrProgramJournalUnavailable)
 	for range max(self.settings.PromptWriteCount, 0) {
-		err = self.keepWork(ctx, store, programId, work, encoded)
-		if !errors.Is(err, ErrProgramJournalUnavailable) && !errors.Is(err, ErrProgramVersionConflict) || ctx.Err() != nil {
+		err = self.keepWork(ctx, store, programId, work, encoded, bound)
+		if !errors.Is(err, ErrProgramJournalUnavailable) && !errors.Is(err, ErrProgramVersionConflict) || ctx.Err() != nil || bound.over() {
 			break
 		}
 	}
 	return err
 }
 
-// One attempt against the program's newest version.
-func (self *ProgramSession) keepWork(ctx context.Context, store *ProgramStore, programId Id, work *AgentWorkPlan, encoded []byte) error {
-	version, err := store.Get(ctx, programId)
+// One attempt against the program's newest version, its reads and writes within bound.
+func (self *ProgramSession) keepWork(ctx context.Context, store *ProgramStore, programId Id, work *AgentWorkPlan, encoded []byte, bound *programWriteBound) error {
+	readCtx, done := bound.step(ctx)
+	version, err := store.Get(readCtx, programId)
+	done()
 	if err != nil {
 		return err
 	}
@@ -110,7 +121,7 @@ func (self *ProgramSession) keepWork(ctx context.Context, store *ProgramStore, p
 	program := *version.Program
 	program.DeclaredWork = work
 	replaces := version.EntryId
-	_, err = store.Put(ctx, &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, save: HarnessSaveProgram})
+	_, err = store.Put(ctx, &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, save: HarnessSaveProgram, bound: bound})
 	return err
 }
 
@@ -137,7 +148,8 @@ func (self *harnessAgent) approveProgramWork() {
 }
 
 // Keeps the run's approved plan with its program. A write that does not land leaves the program as it stood, and the
-// person's next Go tries again.
+// person's next Go tries again. Where the person is asked first, the run goes on beside the question and may close before
+// the answer. The question ends with the Harness, and where the run asks about the plan of a later Go in its place.
 func (self *harnessAgent) keepProgramWork(ctx context.Context) {
 	self.stateLock.Lock()
 	work := self.approvedWork
@@ -147,9 +159,28 @@ func (self *harnessAgent) keepProgramWork(ctx context.Context) {
 	if work == nil || !ok || self.run.Tainted() {
 		return
 	}
-	if err := keeper.KeepProgramWork(context.WithoutCancel(ctx), *self.spec.Program, work); err != nil {
-		self.harness.log.Warningf("[harness]a program's approved plan was not kept: %v", err)
+	program := *self.spec.Program
+	keep := func(ctx context.Context) {
+		if err := keeper.KeepProgramWork(ctx, program, work); err != nil {
+			self.harness.log.Warningf("[harness]a program's approved plan was not kept: %v", err)
+		}
 	}
+	if !keeper.AsksForProgramWork() {
+		keep(context.WithoutCancel(ctx))
+		return
+	}
+	askCtx, cancel := context.WithCancel(self.harness.followCtx)
+	self.stateLock.Lock()
+	earlier := self.endWorkQuestion
+	self.endWorkQuestion = cancel
+	self.stateLock.Unlock()
+	if earlier != nil {
+		earlier()
+	}
+	self.harness.beside(func(context.Context) {
+		defer cancel()
+		keep(askCtx)
+	})
 }
 
 // Starts the run's work from its program's declared plan, and says whether it did.

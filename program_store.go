@@ -128,6 +128,32 @@ type ProgramPutArgs struct {
 	NoPending bool
 	// The person saves a version again that Replaces names and that may be an unchecked one (ProgramList.Keep).
 	keepsUnchecked bool
+	// What bounds the reads and writes of a version that no person's request waits for, nil for the caller's context alone.
+	bound *programWriteBound
+}
+
+// The time that the reads and writes of a version may take, one after the other. What a person takes to answer for the
+// version counts for none of it: a save's question has its own time (harnessSaveWait).
+type programWriteBound struct {
+	left time.Duration
+}
+
+// ctx until the rest of the time is used up. done gives back what the step didn't use.
+func (self *programWriteBound) step(ctx context.Context) (stepCtx context.Context, done func()) {
+	if self == nil {
+		return ctx, func() {}
+	}
+	start := time.Now()
+	stepCtx, cancel := context.WithTimeout(ctx, self.left)
+	return stepCtx, func() {
+		cancel()
+		self.left -= time.Since(start)
+	}
+}
+
+// Whether no time is left.
+func (self *programWriteBound) over() bool {
+	return self.left <= 0
 }
 
 // The member's program view over their verified vault record.
@@ -213,7 +239,16 @@ func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrProgramConfirmationRequired, err)
 	}
-	ref, terms, err := self.putAtHead(ctx, args, review, gate, nil)
+	var bound *programWriteBound
+	if args != nil {
+		bound = args.bound
+	}
+	attempt := func(confirmed *programSaveTerms) (*RecordEntryRef, *programSaveTerms, error) {
+		ctx, done := bound.step(ctx)
+		defer done()
+		return self.putAtHead(ctx, args, review, gate, confirmed)
+	}
+	ref, terms, err := attempt(nil)
 	if err != nil || terms == nil {
 		return ref, err
 	}
@@ -221,7 +256,7 @@ func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review 
 	if err := gate.confirm(ctx, terms.vaultId); err != nil {
 		return nil, err
 	}
-	ref, _, err = self.putAtHead(ctx, args, review, gate, terms)
+	ref, _, err = attempt(terms)
 	return ref, err
 }
 

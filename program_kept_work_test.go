@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -17,13 +18,23 @@ import (
 type testHarnessKeptPrograms struct {
 	*testHarnessPrograms
 	works chan *AgentWorkPlan
+	// how each question to the person ended, nil where nobody is asked. No answer comes
+	ended chan error
 }
 
 // Hands the plan to the test.
 func (self *testHarnessKeptPrograms) KeepProgramWork(ctx context.Context, programId Id, plan *AgentWorkPlan) error {
 	self.works <- plan
-	return nil
+	if self.ended == nil {
+		return nil
+	}
+	<-ctx.Done()
+	self.ended <- ctx.Err()
+	return ctx.Err()
 }
+
+// Whether the plan waits for the person's answer.
+func (self *testHarnessKeptPrograms) AsksForProgramWork() bool { return self.ended != nil }
 
 // A child agent for each step of testAgentReleasePlan, its first pass included.
 func testProgramReleaseWork(t *testing.T) *AgentWorkPlan {
@@ -222,6 +233,55 @@ func TestHarnessKeepsApprovedProgramWork(t *testing.T) {
 				t.Fatalf("%+v kept no plan", c)
 			}
 		}
+	}
+}
+
+// Where the person confirms the plan that is kept, as in a browser, the run doesn't wait for their answer: it is idle with
+// the question open. The question outlives the run, and ends with the Harness.
+func TestHarnessRunGoesOnWhileThePersonIsAskedToKeepItsPlan(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	programs := &testHarnessKeptPrograms{testHarnessPrograms: &testHarnessPrograms{}, works: make(chan *AgentWorkPlan, 4), ended: make(chan error, 4)}
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, &HarnessArgs{Programs: programs})
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	log := harnessCollect(t, agent)
+	router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
+		`{"goal":"Cut a release","steps":[{"id":"A","title":"Changelog","state":"todo"},{"id":"B","title":"Tag","state":"todo","after":["A"]}]}`}),
+		harnessTextCall("Complete."), harnessTextCall("Complete."))
+	if err := agent.Prompt(t.Context(), "/plan Cut a release", nil); err != nil {
+		t.Fatal(err)
+	}
+	events, choice := log.until(t, HarnessEventUiRequest), "Go"
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: events[len(events)-1].UiRequest().Id, Value: &choice}); err != nil {
+		t.Fatal(err)
+	}
+	guard, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	select {
+	case <-programs.works:
+	case <-guard.Done():
+		t.Fatal("nobody was asked about the plan")
+	}
+	if err := agent.WaitForIdle(guard); err != nil {
+		t.Fatalf("the run waits for the answer: %v", err)
+	}
+	world.clock.Advance(time.Second)
+	agent.Close()
+	select {
+	case err := <-programs.ended:
+		t.Fatalf("the question ended with the run: %v", err)
+	default:
+	}
+	world.harness.Close()
+	select {
+	case err := <-programs.ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("the question ended with %v", err)
+		}
+	default:
+		t.Fatal("the Harness closed with the question open")
 	}
 }
 
