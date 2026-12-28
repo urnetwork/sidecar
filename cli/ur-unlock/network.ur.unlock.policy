@@ -238,6 +238,16 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.enclave-root">
+    <description>Log in as root to a cloud computer of yours</description>
+    <message>ur was asked to log in as root to your cloud computer $(computer) in the network $(network), and $(act). Root can change everything there. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.auth-key">
     <description>Make a key that lets devices into your network</description>
     <message>ur was asked to make a key that lets $(devices) into the network $(network) without asking anybody. Whoever has the key can bring a device in. Unlock only if you asked for this just now.</message>

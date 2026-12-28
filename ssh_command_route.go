@@ -24,9 +24,10 @@ type sshCommandRoute struct {
 	lock  sync.Mutex
 }
 
-// The member's scope a route is pinned to, waited for as in each later check.
+// The member's scope a route is pinned to, waited for as in each later check. A computer that runs ur has it as an app
+// does (owner decision 1664).
 func (self *Sidecar) sshCommandScope(ctx context.Context, memberId Id) (*MemberTeamScope, error) {
-	scope, err := self.settledMemberScope(ctx, memberId)
+	scope, err := self.memberScopeWithin(ctx, self.captureEnclaveCommandScope, memberId)
 	if err != nil && self.log != nil {
 		self.log.Infof("[ssh]no route for a command: %v", err)
 	}

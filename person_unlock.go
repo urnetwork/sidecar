@@ -51,6 +51,8 @@ const (
 	// A link to another device of the person, whose agent sessions the app then opens and controls. Whoever asks keeps
 	// the end that the prompt says.
 	PersonUnlockDeviceLink PersonUnlockPurpose = "device_link"
+	// One login as root in an enclave of the person's, to open a terminal or to run one command (ssh_root_login.go).
+	PersonUnlockEnclaveRoot PersonUnlockPurpose = "enclave_root"
 	// One request of this computer's own (owner decision 1151): one act that is over once it ran, and the same for an
 	// agent that had read content from outside, which the prompt then says.
 	PersonUnlockApprove        PersonUnlockPurpose = "approve"
@@ -122,6 +124,7 @@ type PersonUnlockPrompt struct {
 	Purpose PersonUnlockPurpose
 	Site    string
 	Account string
+	// PersonUnlockEnclaveRoot's: the enclave's name.
 	// PersonUnlockDeviceLink's, PersonUnlockRemovedDelete's, PersonUnlockStorageMoveWithout's and
 	// PersonUnlockStorageMoveLeave's: the device's name, which
 	// is another computer's text, and for the first the eight hexadecimal digits of its short id where another device of the
@@ -136,8 +139,10 @@ type PersonUnlockPrompt struct {
 	Agent string
 	Code  string
 	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's, PersonUnlockStorageMove's, PersonUnlockDeviceAdmit's,
-	// PersonUnlockKeyAdd's, PersonUnlockAuthKey's and a takeout's: the network's name.
+	// PersonUnlockKeyAdd's, PersonUnlockAuthKey's, PersonUnlockEnclaveRoot's and a takeout's: the network's name.
 	Network string
+	// PersonUnlockEnclaveRoot's: the command, empty for a terminal.
+	Command string
 	// PersonUnlockAuthKey's: how many devices the key lets in.
 	DeviceCount int
 	// A takeout's: the whole path of the folder that the copy goes into.
@@ -158,6 +163,8 @@ type PersonUnlockPrompt struct {
 const (
 	personUnlockFolderNameMaxCount = 3
 	personUnlockFolderMaxCount     = 120
+	// how much of a command
+	personUnlockCommandMaxCount = 300
 )
 
 // How long a private value's destination may be, which a prompt never cuts: an https origin of the longest host name fits.
@@ -199,6 +206,8 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return mailSecretLine(self.Device) != "" && (self.DeviceShortId == "" || personUnlockShortId(self.DeviceShortId))
 	case self.request():
 		return promptLine(self.Act) != "" && self.Code != ""
+	case self.Purpose == PersonUnlockEnclaveRoot:
+		return mailSecretLine(self.Network) != "" && mailSecretLine(self.Device) != "" && self.DeviceShortId == "" && (self.Command == "" || promptLine(self.Command) != "")
 	case self.Purpose == PersonUnlockDeviceAdmit:
 		return mailSecretLine(self.Network) != "" && (personUnlockNumber(self.DeviceNumber) || self.DeviceNumber == "" && personUnlockShortId(self.DeviceShortId))
 	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove, self.Purpose == PersonUnlockStorageHome,
@@ -367,6 +376,9 @@ func (self *PersonUnlockPrompt) Words() string {
 		return words
 	}
 	switch self.Purpose {
+	case PersonUnlockEnclaveRoot:
+		return "log in as root to your cloud computer " + self.device() + " in the network " + self.network() + ", and " + self.CommandWords() +
+			". Root can change everything there"
 	case PersonUnlockFirstPass:
 		return "set a pass that opens all of ur's keys on this computer"
 	case PersonUnlockDeviceAdmit:
@@ -447,6 +459,19 @@ func (self *PersonUnlockPrompt) Words() string {
 		return words + " for account " + self.Account
 	}
 	return words + " for a login that has no name"
+}
+
+// What a PersonUnlockEnclaveRoot's login does there. A command stands in quotes that nothing in it closes, and one that is
+// too long to show says how long it is.
+func (self *PersonUnlockPrompt) CommandWords() string {
+	command := []rune(strings.ReplaceAll(promptLine(self.Command), "\"", "'"))
+	switch {
+	case len(command) == 0:
+		return "open a terminal there"
+	case personUnlockCommandMaxCount < len(command):
+		return fmt.Sprintf("run a command of %d characters there that begins \"%s…\"", len(command), string(command[:personUnlockCommandMaxCount]))
+	}
+	return "run \"" + string(command) + "\" there"
 }
 
 // The prompt as whole sentences, for a system's dialog that shows a text of its own.

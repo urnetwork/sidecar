@@ -101,6 +101,10 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 		return nil, err
 	}
 	target := targets[name]
+	if permit != nil && permit.ownEnclaves != (target.EnclaveId != (Id{})) {
+		// a permission opens nothing of the other kind, whatever name led there
+		return nil, ErrRemoteHarnessUnavailable
+	}
 	target.personOnly = permit != nil
 	opened, err := self.openRemoteHarnessTarget(ctx, host, target, sessionId)
 	if err != nil {
@@ -110,6 +114,11 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 		if err := permit.opened(opened); err != nil {
 			opened.Close()
 			return nil, err
+		}
+		// Only now that the link is in the record: a place for the steps of this computer's own agents, while the
+		// permission and the session last. An enclave that the person opened a session in is none.
+		if !permit.ownEnclaves {
+			opened.onClose(self.attachRemoteHost(host, target, permit, opened))
 		}
 	}
 	if joining {
@@ -233,8 +242,9 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 	if sessionId == (Id{}) {
 		return newHarnessRemoteEndpoint(ctx, &options, HarnessRpcCaller, HarnessRpcModeManage)
 	}
-	if target.personOnly {
-		// the two registrations below are the whole process's: under ur daemon any caller could use them
+	if target.personOnly && target.EnclaveId == (Id{}) {
+		// The files of a session are the whole process's: under ur daemon any caller could use them, so another device's
+		// stay closed. Its place for agents' steps is registered with the permission (openRemoteHarnessAs).
 		return NewHarnessRemoteSession(ctx, &options)
 	}
 	if editor, ok := any(self).(remoteHarnessFileHost); ok {
@@ -266,6 +276,11 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 			}, nil
 		}
 	}
+	if target.personOnly {
+		// The files of a session in the person's own enclave are open to their other calls of ur daemon too, which could
+		// open the session itself (harness_enclave_link.go).
+		return NewHarnessRemoteSession(ctx, &options)
+	}
 	// Keep status ownership exactly as long as this session's other
 	// registrations. The management transport above never invokes this hook.
 	previous := options.OnOpen
@@ -278,7 +293,7 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 				return disconnect, err
 			}
 		}
-		detach := self.attachRemoteHost(host, target, session)
+		detach := self.attachRemoteHost(host, target, nil, session)
 		return func() {
 			detach()
 			if disconnect != nil {

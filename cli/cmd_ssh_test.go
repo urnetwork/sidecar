@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -42,6 +43,10 @@ func (self *testUrSshCaller) Call(ctx context.Context, method string, params any
 		var confirmation sidecar.HarnessRemoteKeyConfirmation
 		if p.Operation != "ssh_open" || json.Unmarshal(p.Body, &confirmation) != nil || confirmation.Reference != "private-reference" || !confirmation.Confirmed {
 			self.t.Fatal("wrong decision")
+		}
+		// ur daemon asks the person meanwhile
+		if _, bounded := ctx.Deadline(); bounded {
+			self.t.Error("a login as root waits for the person no longer than for a program")
 		}
 		if self.lost {
 			return io.ErrUnexpectedEOF
@@ -89,6 +94,39 @@ func TestUrSshExactLogin(t *testing.T) {
 		text := tty.prompt.String()
 		if strings.Contains(text, "private-reference") || strings.Contains(text, "\x1b") || mode != "substitution" && (!strings.Contains(text, "SHA256:synthetic") || !strings.Contains(text, "incarnation 3") || !strings.Contains(text, "root")) {
 			t.Fatal("incorrect human review")
+		}
+	}
+}
+
+// A login as root that the daemon refused says why, and what the person can do where this computer has nothing to ask them
+// with. No other device answers for it, so none is named.
+func TestUrSshRootSaysWhatToDo(t *testing.T) {
+	refused := func(reason sidecar.PersonUnlockReason) error {
+		refusal := &sidecar.HarnessLinkRefusal{Reason: sidecar.HarnessLinkUnlockPrefix + string(reason)}
+		return urSshRootError(&sidecar.DaemonRpcError{Message: refusal.Error()}, "linux")
+	}
+	for reason, words := range map[sidecar.PersonUnlockReason][]string{
+		sidecar.PersonUnlockUnsupported: {"can't ask for this computer's unlock here", "each one needs your yes", "ur keys add-presence", "without --user root"},
+		sidecar.PersonUnlockNoAgent:     {"nothing in this session can ask for your password", "pkttyagent", "ur keys add-presence", "without --user root"},
+		sidecar.PersonUnlockDeclined:    {"no login as root: you did not unlock"},
+		sidecar.PersonUnlockChanged:     {"changed while you were asked: try again"},
+	} {
+		err := refused(reason)
+		if !errors.Is(err, sidecar.ErrSshCommandRefused) || strings.Contains(err.Error(), "another device") {
+			t.Errorf("%s: %v", reason, err)
+		}
+		for _, word := range words {
+			if !strings.Contains(err.Error(), word) {
+				t.Errorf("%s says %q, without %q", reason, err, word)
+			}
+		}
+		if len(words) == 1 && strings.Contains(err.Error(), "What you can do") {
+			t.Errorf("%s offers ways round the person's answer: %v", reason, err)
+		}
+	}
+	for _, other := range []error{nil, io.ErrUnexpectedEOF, &sidecar.DaemonRpcError{Message: "refused"}} {
+		if err := urSshRootError(other, "linux"); err != other {
+			t.Errorf("%v became %v", other, err)
 		}
 	}
 }

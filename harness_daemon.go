@@ -275,6 +275,7 @@ type harnessDaemonSource struct {
 	hosted       func() []DaemonNetwork
 	presence     func(*Sidecar) SidecarPresenceCheck
 	askLink      func() harnessLinkAsk
+	askRoot      sshRootAsk
 	linkRecord   func(*Sidecar) (RecordWriter, error)
 	lostNetwork  func(context.Context, *DaemonCall) *Id
 	harness      func(call *DaemonCall) (*Harness, error)
@@ -290,7 +291,8 @@ func HarnessDaemonMethods(hosted ...func() []DaemonNetwork) []*DaemonMethod {
 
 // Use this daemon's own presence provider after the person's explicit
 // device-key confirmation. No provider means no presence evidence.
-// Its own unlock stands before a link to another device.
+// Its own unlock stands before a link to another device and before a login
+// as root in an enclave.
 func (self *Daemon) HarnessMethods() []*DaemonMethod {
 	return harnessDaemonMethods(self.harnessSource())
 }
@@ -300,6 +302,7 @@ func (self *Daemon) harnessSource() *harnessDaemonSource {
 	source := harnessDaemonSourceOver(self.Sidecars)
 	source.presence = self.PresencePrompt
 	source.askLink = self.deviceLinkAsk
+	source.askRoot = self.askRootLogin
 	source.lostNetwork = programDaemonLostNetwork(self)
 	return source
 }
@@ -510,6 +513,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	}
 	remote := newHarnessDaemonRemote(person, source.presence, source.hosted)
 	remote.askLink = source.askLink
+	remote.askRoot = source.askRoot
 	remote.lostNetwork = source.lostNetwork
 	if source.linkRecord != nil {
 		remote.linkRecord = source.linkRecord
