@@ -15,7 +15,8 @@
 //	          ends, goes out later
 //	elsewhere another of the person's devices takes back what this one asked for, by the same ApprovalCancel under its own
 //	          key (CancelAsked). Read beside a decision, a cancel comes first: that decision is not taken up any more
-//	again     the same action asked later is a new request: a withdrawn one refuses nothing
+//	again     the same action asked later is a new request: one withdrawn here refuses nothing. The log says of a cancel
+//	          from elsewhere only that the person took the request back, so an agent's same action is refused by it
 //	refused   the person's no to what this sidecar itself asks (ApprovalApprover.Decide) is no withdrawal: the same Cancel
 //	          row, marked refused, and the same cancel in the log, but the request stands as denied, so the same act of
 //	          that run and agent is refused and not filed again, after a restart too. It opens nothing, so it needs no

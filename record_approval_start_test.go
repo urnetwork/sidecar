@@ -57,7 +57,10 @@ func testStarts(t *testing.T, hostId Id) []*testStart {
 	raise := func(period uint32) *StoredCanonicalAction {
 		action := proto.Clone(testComputeActions(t)[SidecarActionComputeBudgetRaise]).(*protocol.CanonicalAction)
 		action.Budget.Period = period
-		return buildTestAction(t, action)
+		stored, err := NewSealedCanonicalAction5(action, testComputeDetails()[SidecarActionComputeBudgetRaise], testConfigSealKey(testActionDetailGeneration),
+			testActionDetailNetworkId(), testActionDetailRandom())
+		testKeyAction(t, stored, err)
+		return stored
 	}
 	spender, err := IdFromBytes(testComputeId(0x55))
 	if err != nil {

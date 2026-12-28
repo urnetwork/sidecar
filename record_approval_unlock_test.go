@@ -307,8 +307,10 @@ var testUnlockKinds = map[SidecarActionKind]bool{
 	// one plan alone: TestUnlockTakesOneFinishAndNoStandingOne
 	SidecarActionThreadsFinish: false,
 	// by why it is asked: TestUnlockTakesARepositoryOfTheListForOneSession
-	SidecarActionGitRepositoryUse:  false,
-	SidecarActionGitPush:           true,
+	SidecarActionGitRepositoryUse: false,
+	SidecarActionGitPush:          true,
+	// the assistant reads from then on (owner decision 1597)
+	SidecarActionAssistantUse:      false,
 	SidecarActionGivenFolderChange: true,
 }
 
