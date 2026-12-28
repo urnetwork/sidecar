@@ -629,10 +629,11 @@ type Harness struct {
 	// Independent receiving connections share the durable confirmation registry.
 	continuationLock sync.Mutex
 	agents           map[Id]*harnessAgent
-	// The names of the agents that stand for subagents on other devices, each its subagent's until that is over.
-	carriedNames map[AgentName]harnessCarried
-	closed       bool
-	closeDone    chan struct{}
+	// The names that starts under way have, and those of the subagents on other devices until each is over
+	// (harness_agent_name.go).
+	heldNames map[AgentName]any
+	closed    bool
+	closeDone chan struct{}
 	// the sessions that other devices took, followed until followCtx ends with the Harness (harness_session_moved.go), and
 	// the open questions whether a program keeps its approved plan (program_kept_work.go)
 	followCtx    context.Context

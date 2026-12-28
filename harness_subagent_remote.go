@@ -33,7 +33,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -136,43 +135,15 @@ func (self *Harness) carriedName(asker *RunAsker) string {
 }
 
 // See harnessCarried: a name that no open agent here and no other subagent has, and under which a status is written at
-// once, since the start waits for it within its caller's time. It is this subagent's until leaveName, or until it takes
+// once, since the start waits for it within its caller's time. It is this subagent's until it is over, or until it takes
 // the next, which it does where another device's agent has the card.
 func (self *HarnessRemoteSubagent) takeName(name AgentName) bool {
-	h := self.harness
-	if skill, ok := h.skill.(*AgentsHarnessSkill); ok && skill.statusWriter != nil {
+	if skill, ok := self.harness.skill.(*AgentsHarnessSkill); ok && skill.statusWriter != nil {
 		if writer, _ := skill.statusWriter(); writer != nil && !writer.writesAtOnce(name) {
 			return false
 		}
 	}
-	h.stateLock.Lock()
-	defer h.stateLock.Unlock()
-	if holder := h.carriedNames[name]; holder != nil && holder != harnessCarried(self) {
-		return false
-	}
-	for _, agent := range h.agents {
-		if agent.name == string(name) && !agent.isClosed() {
-			return false
-		}
-	}
-	self.leaveNameWithLock()
-	if h.carriedNames == nil {
-		h.carriedNames = map[AgentName]harnessCarried{}
-	}
-	h.carriedNames[name] = self
-	return true
-}
-
-// Gives the name back, once the agent that had it is closed or never was.
-func (self *HarnessRemoteSubagent) leaveName() {
-	self.harness.stateLock.Lock()
-	defer self.harness.stateLock.Unlock()
-	self.leaveNameWithLock()
-}
-
-// leaveName with the Harness's stateLock held.
-func (self *HarnessRemoteSubagent) leaveNameWithLock() {
-	maps.DeleteFunc(self.harness.carriedNames, func(name AgentName, holder harnessCarried) bool { return holder == harnessCarried(self) })
+	return self.harness.holdName(name, self)
 }
 
 // The subagent elsewhere that agent stands for, nil for an agent that works here.
@@ -487,7 +458,7 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 	defer func() {
 		if !began {
 			self.budget.release()
-			self.leaveName()
+			h.leaveName(self)
 		}
 	}()
 	marks, err := self.askerMarks()
@@ -649,7 +620,7 @@ func (self *HarnessRemoteSubagent) finish() {
 	}
 	self.budget.settle(spent)
 	self.agent.endCarried(self.message, end)
-	self.leaveName()
+	self.harness.leaveName(self)
 	self.watch.end(text, stop, end.errorMessage)
 	close(self.finished)
 }

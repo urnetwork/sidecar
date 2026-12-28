@@ -67,8 +67,8 @@ type AgentRegisterArgs struct {
 	// stands for another program's agent is taken, though this sidecar gave it.
 	Scheduled bool
 	// Takes a name for the agent before its card is read, false for one it can't have though this sidecar gave it: an agent
-	// that stands for a subagent on another device shares no card or status with one at work (harness_subagent_remote.go).
-	// Nil takes any.
+	// that was given no name, or stands for a subagent on another device, shares no card or status with an open one
+	// (harness_agent_name.go). Nil takes any.
 	TakeName func(name AgentName) bool
 	// Files the RepoCreates of the member's agents repo and the agent's own (EvsCreateRepoArgs.FileStatement): what a
 	// person's confirmed command brings. Nil leaves them to the evs client, a daemon's filing these two alone unasked.

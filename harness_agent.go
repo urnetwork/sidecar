@@ -77,7 +77,8 @@ type HarnessAgentSpec struct {
 	itemDir string
 	// auto (the default) hedges only while a person attends the run.
 	Hedge HarnessHedge
-	// Registered at start (§20.5); empty takes the harness config's default.
+	// Registered at start (§20.5); empty takes the first of agent, agent-2, ... that no agent open here has
+	// (harness_agent_name.go).
 	Name string
 	// A canonical name (§6.3), or an alias.
 	Model string
@@ -766,12 +767,20 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		scheduled: scheduled != nil && program != nil, fileStatement: spec.fileStatement}
 	if start.carries != nil {
 		registration.takeName = start.carries.takeName
+	} else if spec.Name == "" {
+		registration.takeName = self.takeUnnamed(registration)
+		defer self.leaveName(registration)
 	}
 	var name string
 	if continuation != nil && continuation.reopen != nil {
 		name, err = continuation.reopen.register(ctx, self, registration)
 	} else {
 		name, err = self.skill.Register(ctx, registration)
+		if errors.Is(err, ErrAgentNameTaken) && spec.Name == "" {
+			// every suffix is an open agent's: this one shares rather than not start
+			registration.takeName = nil
+			name, err = self.skill.Register(ctx, registration)
+		}
 	}
 	if err != nil {
 		return nil, err
