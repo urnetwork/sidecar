@@ -12,7 +12,8 @@
 //	of no version   what a push that the source refused left there, which this device doesn't hold
 //	replaced        a versionless version's segment, or a versionless path's slot, that no version names any more
 //	                (migrationReplaced). Each store lets go of it by itself, at a time of its own, so it may be gone at one
-//	                of the two, or go at the source before that has folded the run
+//	                of the two, or go at the source before that has folded the run. Small content that neither lists is
+//	                named too: the source may evacuate it from its push's record before it has folded the run
 //	staged          small content that this device holds as an object with the right bytes, and that its source hasn't
 //	                evacuated from its push's record yet. It may, before it has folded the run
 //
@@ -24,6 +25,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -135,7 +137,12 @@ func (self *storageMigrationRun) prove(ctx context.Context, repoId Id) (string, 
 	if err := self.barrier(ctx, StorageMigrateBarrierVerify, repoId); err != nil {
 		return "", err
 	}
-	rows, err := written.rows()
+	staged, err := self.replacedStaged(ctx, mirror)
+	if err != nil {
+		return "", err
+	}
+	defer staged.Close()
+	rows, err := written.rows(staged)
 	if err != nil {
 		return "", err
 	}
@@ -146,6 +153,28 @@ func (self *storageMigrationRun) prove(ctx context.Context, repoId Id) (string, 
 		return "proof", nil
 	}
 	return "", err
+}
+
+// The staged segments of the source's pushes that the history has replaced, those among them that the source served nothing
+// of, in their keys' order.
+func (self *storageMigrationRun) replacedStaged(ctx context.Context, mirror *EvsMirror) (*EvsDropListed, error) {
+	staged, err := openEvsMigrationStaged(mirror.store.store)
+	if err != nil {
+		return nil, err
+	}
+	sorter := newEvsDropListSorter(mirror.store.store, NewBlobBudget(self.engine.settings.ProofMemoryByteCount))
+	defer sorter.removeRuns()
+	if err := staged.each(ctx, func(segmentId [sha256.Size]byte) error {
+		replaced, err := mirror.store.migrationReplaced(EvsMirrorSegmentKey(segmentId[:]))
+		if err != nil || !replaced {
+			return err
+		}
+		return sorter.add(segmentId[:])
+	}); err != nil {
+		return nil, err
+	}
+	listed, _, err := sorter.finish()
+	return listed, err
 }
 
 // Leaves out the rows that the source has proven, and reads on until those of one request are there and the one after it.

@@ -2,12 +2,15 @@
 
 // The rows of a repo's proof on their way to its source (storage_home_proof.go). A repo of millions of objects has as many
 // rows, so they are written in their keys' order as the two lists are walked, and read back a request at a time. What passes
-// SidecarStorageMigrateSettings.ProofMemoryByteCount lies sealed on disk meanwhile, beside the move's mirror (blob.go).
+// SidecarStorageMigrateSettings.ProofMemoryByteCount lies sealed on disk meanwhile, beside the move's mirror (blob.go). The
+// replaced staged segments, which come in no list's order, are sorted there (evs_drop_listed.go) and join the rest as they
+// are read.
 
 package sidecar
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -67,13 +70,27 @@ func (self *storageHomeRowWriter) add(row *storageHomeRow) error {
 	return err
 }
 
-// Reads the rows from the first. The writer is done, and close takes the rows away.
-func (self *storageHomeRowWriter) rows() (*storageHomeRowReader, error) {
-	blob, err := self.writer.Blob()
+// Reads the rows from the first, with one of its own for each segment of replaced that has none. The writer is done, and
+// close takes the rows away. replaced stays the caller's.
+func (self *storageHomeRowWriter) rows(replaced *EvsDropListed) (*storageHomeRowReader, error) {
+	segments, err := replaced.Open()
 	if err != nil {
 		return nil, err
 	}
-	return &storageHomeRowReader{blob: blob, reader: bufio.NewReader(blob.Reader())}, nil
+	blob, err := self.writer.Blob()
+	if err != nil {
+		segments.Close()
+		return nil, err
+	}
+	rows := &storageHomeRowReader{blob: blob, reader: bufio.NewReader(blob.Reader()), segments: segments}
+	if rows.row, err = rows.read(); err == nil {
+		rows.replaced, err = rows.readReplaced()
+	}
+	if err != nil {
+		rows.close()
+		return nil, err
+	}
+	return rows, nil
 }
 
 // Takes away what was written, where rows didn't.
@@ -85,10 +102,47 @@ func (self *storageHomeRowWriter) abort() {
 type storageHomeRowReader struct {
 	blob   *Blob
 	reader *bufio.Reader
+	// the ids of the replaced staged segments
+	segments io.ReadCloser
+	// the next of each, nil after the last
+	row      *storageHomeRow
+	replaced *storageHomeRow
 }
 
 // The next row, nil after the last.
 func (self *storageHomeRowReader) next() (*storageHomeRow, error) {
+	row, replaced := self.row, self.replaced
+	var err error
+	if replaced != nil && (row == nil || replaced.key <= row.key) {
+		if self.replaced, err = self.readReplaced(); err != nil {
+			return nil, err
+		}
+		if row == nil || replaced.key < row.key {
+			return replaced, nil
+		}
+		// one that a store lists has its row
+	}
+	if row != nil {
+		self.row, err = self.read()
+	}
+	return row, err
+}
+
+// The next replaced staged segment's row, nil after the last.
+func (self *storageHomeRowReader) readReplaced() (*storageHomeRow, error) {
+	segmentId := make([]byte, sha256.Size)
+	if _, err := io.ReadFull(self.segments, segmentId); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, nil
+		}
+		return nil, storageHomeRowCut(err)
+	}
+	key, err := EvsMirrorSegmentKey(segmentId).Name()
+	return &storageHomeRow{key: key, unnamed: true}, err
+}
+
+// The next written row, nil after the last.
+func (self *storageHomeRowReader) read() (*storageHomeRow, error) {
 	kind, err := self.reader.ReadByte()
 	if errors.Is(err, io.EOF) {
 		return nil, nil
@@ -131,5 +185,5 @@ func storageHomeRowCut(err error) error {
 
 // Takes the rows away.
 func (self *storageHomeRowReader) close() error {
-	return self.blob.Close()
+	return errors.Join(self.segments.Close(), self.blob.Close())
 }

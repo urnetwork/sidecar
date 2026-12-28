@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"io"
 	"slices"
 	"strings"
@@ -12,7 +13,7 @@ import (
 
 // Opens a move's mirror, as each run of the move does, of a repo with one file that was written twice with versioning off,
 // whose small content lies in its pushes' records.
-func newEvsTestStagedMigration(t *testing.T) (open func() *EvsMirror) {
+func newEvsTestStagedMigration(t *testing.T) (world *evsTestWorld, open func() *EvsMirror) {
 	t.Helper()
 	writer, _, _ := newEvsTestDropPusher(t)
 	path := "notes/off.md"
@@ -25,7 +26,7 @@ func newEvsTestStagedMigration(t *testing.T) (open func() *EvsMirror) {
 	}
 	reader := writer.world.reader(t, evsTestId("migration reader"))
 	reader.client.args.Gkm = writer.gkm
-	return func() *EvsMirror {
+	return writer.world, func() *EvsMirror {
 		t.Helper()
 		mirror, err := newEvsMigrationMirror(reader.client, writer.world.repoId, evsTestId("migration"), DefaultEvsMirrorSettings())
 		if err != nil {
@@ -101,7 +102,7 @@ func evsTestStagedIntoRecord(t *testing.T, mirror *EvsMirror, pushId Id, segment
 // A move that was under way as its device's program was replaced: the versions that are copied already have their staged
 // segments noted too, so that a copy that lacks one is found out (§11.13.1's verify row).
 func TestStorageMigrationNotesTheStagedSegmentsOfAnEarlierProgramsCopy(t *testing.T) {
-	open := newEvsTestStagedMigration(t)
+	_, open := newEvsTestStagedMigration(t)
 	mirror := open()
 	if result, err := mirror.syncMigration(t.Context()); err != nil || result.VersionCount != 2 {
 		t.Fatalf("the copy: %+v, %v", result, err)
@@ -160,6 +161,45 @@ func TestStorageMigrationNotesTheStagedSegmentsOfAnEarlierProgramsCopy(t *testin
 		// as the source evacuated it since, and lists it
 		if mayLack, err := mirror.store.migrationMayLack(EvsMirrorSegmentKey(segmentId)); err != nil || mayLack != isReplaced {
 			t.Errorf("a copy may lack version %d's segment: %t, %v", i+1, mayLack, err)
+		}
+	}
+}
+
+// Small content that was replaced, and that the source serves nothing of any more, is noted too, as one that the mirror
+// doesn't hold: the source may still have it in its push's record, and evacuate it later (§11.13.1's proof row).
+func TestStorageMigrationNotesAReplacedStagedSegmentThatTheSourceWithheld(t *testing.T) {
+	world, open := newEvsTestStagedMigration(t)
+	segmentIds := [][]byte{}
+	for _, commit := range world.commits {
+		checked, err := EvsCheckStoredPayload(commit.parsed, commit.built.Payload)
+		if err != nil || len(checked.NewObjects) != 1 {
+			t.Fatalf("a push's new objects: %+v, %v", checked, err)
+		}
+		segmentIds = append(segmentIds, checked.NewObjects[0].Id)
+	}
+	world.collectedIds = map[string]bool{string(segmentIds[0]): true}
+	mirror := open()
+	if result, err := mirror.syncMigration(t.Context()); err != nil || result.VersionCount != 2 || result.MissingCount != 0 {
+		t.Fatalf("the copy: %+v, %v", result, err)
+	}
+	staged, err := openEvsMigrationStaged(mirror.store.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noted := [][]byte{}
+	if err := staged.each(t.Context(), func(segmentId [sha256.Size]byte) error {
+		noted = append(noted, segmentId[:])
+		return nil
+	}); err != nil || !slices.EqualFunc(noted, segmentIds, bytes.Equal) {
+		t.Errorf("the staged segments %x are noted, want %x: %v", noted, segmentIds, err)
+	}
+	for i, segmentId := range segmentIds {
+		isHeld := i == 1
+		if held, err := mirror.store.migrationStaged(segmentId); err != nil || held != isHeld {
+			t.Errorf("version %d's segment is held: %t, %v", i+1, held, err)
+		}
+		if replaced, err := mirror.store.migrationReplaced(EvsMirrorSegmentKey(segmentId)); err != nil || replaced == isHeld {
+			t.Errorf("version %d's segment is replaced: %t, %v", i+1, replaced, err)
 		}
 	}
 }

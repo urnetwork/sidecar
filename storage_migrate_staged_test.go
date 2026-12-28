@@ -20,7 +20,7 @@ func TestStorageMigrationStagedIndexRepairsItsPendingRow(t *testing.T) {
 	}
 	one, two := sha256.Sum256([]byte("one")), sha256.Sum256([]byte("two"))
 	for range 2 {
-		if err := staged.note(one[:]); err != nil || staged.count != 1 {
+		if err := staged.note(one[:], true); err != nil || staged.count != 1 {
 			t.Fatalf("the first segment: count %d, %v", staged.count, err)
 		}
 	}
@@ -40,7 +40,7 @@ func TestStorageMigrationStagedIndexRepairsItsPendingRow(t *testing.T) {
 		if staged, err = openEvsMigrationStaged(store); err != nil || staged.count != 2 {
 			t.Fatalf("marked %t: the restart did not complete the pending row: %+v, %v", isMarked, staged, err)
 		}
-		if err := staged.note(two[:]); err != nil || staged.count != 2 {
+		if err := staged.note(two[:], true); err != nil || staged.count != 2 {
 			t.Fatalf("marked %t: a retry appended again: count %d, %v", isMarked, staged.count, err)
 		}
 		if segmentId, found, err := staged.numbered(2); err != nil || !found || segmentId != two {

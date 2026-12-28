@@ -258,8 +258,8 @@ func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigr
 	return self.noteMigrationStaged(content.Payload)
 }
 
-// Notes a version's staged segments that the mirror holds, in the push's record or as objects. The copy of a version notes
-// them too, but one that an earlier program copied has none noted.
+// Notes a version's staged segments, and which of them the mirror holds, in the push's record or as objects. The copy of a
+// version notes those that it brings, but one that an earlier program copied has none noted.
 func (self *evsMirrorRun) noteMigrationStaged(checked *EvsCheckedPayload) error {
 	for _, object := range checked.NewObjects {
 		if object.Kind != protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT {
@@ -272,10 +272,8 @@ func (self *evsMirrorRun) noteMigrationStaged(checked *EvsCheckedPayload) error 
 				return err
 			}
 		}
-		if held {
-			if err := self.replayStaged.note(object.Id); err != nil {
-				return err
-			}
+		if err := self.replayStaged.note(object.Id, held); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -531,7 +529,7 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 			isStaged := object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT
 			if checked.stagedWithin(object.Id) != nil {
 				// the checked record holds its staged content
-				if err := self.replayStaged.note(object.Id); err != nil {
+				if err := self.replayStaged.note(object.Id, true); err != nil {
 					return err
 				}
 				continue
@@ -544,7 +542,7 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 			}
 			if found {
 				if isStaged {
-					if err := self.replayStaged.note(object.Id); err != nil {
+					if err := self.replayStaged.note(object.Id, true); err != nil {
 						return err
 					}
 				}

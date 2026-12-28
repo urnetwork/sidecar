@@ -20,7 +20,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -68,28 +67,13 @@ func (self *storageStagedCheck) each(ctx context.Context, visit func(segmentId [
 	if err != nil {
 		return err
 	}
-	for number := uint64(1); number <= staged.count; number++ {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		segmentId, found, err := staged.numbered(number)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return fmt.Errorf("%w: the staged segments' index stopped at %d", ErrSidecarStoreFailed, number)
-		}
+	return staged.each(ctx, func(segmentId [sha256.Size]byte) error {
 		stands, err := self.store.migrationStagedStands(segmentId[:])
-		if err != nil {
+		if err != nil || !stands {
 			return err
 		}
-		if stands {
-			if err := visit(segmentId); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+		return visit(segmentId)
+	})
 }
 
 // The key of a staged segment that the copy lacks, "" for none, once the destination's list was seen to its end.

@@ -28,7 +28,7 @@ func (self *evsTestLosingStore) Remove(name string) error {
 // before that was recorded. Wherever the loss came, what is left of the mirror isn't gone on with: the next run has it
 // whole again.
 func TestStorageMigrationMirrorThatWasLeftInPartIsMadeAnew(t *testing.T) {
-	open := newEvsTestStagedMigration(t)
+	_, open := newEvsTestStagedMigration(t)
 	mirror := open()
 	if _, err := mirror.syncMigration(t.Context()); err != nil {
 		t.Fatal(err)

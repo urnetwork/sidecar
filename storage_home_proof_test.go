@@ -105,6 +105,7 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 	}
 	replaced, standing := segment("a removed file's", false), segment("a standing file's", false)
 	small, smallReplaced := segment("small", true), segment("small and replaced", true)
+	smallWithheld, smallUnheld := segment("small, replaced and withheld", true), segment("small and withheld", true)
 	replacedSlot, standingSlot := slot("a removed file's key"), slot("a standing file's key")
 	foreign := segment("of no version", true)
 	otherSmall := &protocol.EvsListedObject{Key: small.GetKey(), ByteCount: small.GetByteCount(), Sha256: foreign.GetSha256()}
@@ -134,7 +135,7 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 	}
 	log := &evsMigrationLog{store: mirror.store.store, repoId: repo.RepoId, refId: refId}
 	for i, changes := range [][]*EvsCheckedChange{
-		{write("a removed file", replacedSlot, replaced, smallReplaced), write("a standing file", standingSlot, standing, small)},
+		{write("a removed file", replacedSlot, replaced, smallReplaced, smallWithheld), write("a standing file", standingSlot, standing, small, smallUnheld)},
 		{removal},
 	} {
 		if err := log.index(uint64(i+1), &evsPushContent{Payload: &EvsCheckedPayload{Changes: changes}}); err != nil {
@@ -142,6 +143,16 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 		}
 	}
 	testNoteStaged(t, mirror, small, smallReplaced)
+	// small content that the source served nothing of: it said so of what was replaced, and may still have it in a record
+	staged, err := openEvsMigrationStaged(mirror.store.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, segment := range []*protocol.EvsListedObject{smallWithheld, smallUnheld} {
+		if err := staged.note(segment.GetSha256(), false); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	type objects = []*protocol.EvsListedObject
 	for _, c := range []struct {
@@ -158,6 +169,10 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 		{name: "a replaced slot is gone here", source: objects{replacedSlot}, folded: objects{replacedSlot}, here: objects{small}},
 		{name: "a replaced slot goes at the source", source: objects{replacedSlot}, here: objects{small, replacedSlot}},
 		{name: "small replaced content is gone here", source: objects{smallReplaced}, folded: objects{smallReplaced}, here: objects{small}},
+		{name: "small replaced content is evacuated before the source folds", folded: objects{smallReplaced}, here: objects{small}},
+		{name: "small replaced content that the source withheld is evacuated before it folds", folded: objects{smallWithheld}, here: objects{small}},
+		{name: "small replaced content is with both", source: objects{smallReplaced, smallWithheld}, folded: objects{smallReplaced}, here: objects{small, smallReplaced}},
+		{name: "small standing content that this device never had", folded: objects{smallUnheld}, here: objects{small}, key: "proof"},
 		{name: "a refused push's segment", source: objects{foreign}, folded: objects{foreign}, here: objects{small}},
 		{name: "small content stays staged at the source", here: objects{small}},
 		{name: "small content is evacuated before the source folds", folded: objects{small}, here: objects{small}},
