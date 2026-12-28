@@ -198,6 +198,24 @@ func (self *ConfigState) standingHostedMerge(sidecarId Id) *bridge.HostedMergeRo
 	return nil
 }
 
+// Whether a device of this row may have kept a store of its own that comes into the network's: a lasting device of the
+// network's own, which a paired one, a read-only one, an enclave and one for a while are not.
+func configRowKeepsStore(row *bridge.SidecarRow) bool {
+	_, isEnclave := ConfigRowEnclaveAdmission(row)
+	return !row.GetEphemeral() && !configRowReadOnly(row) && !configRowPaired(row) && !configRowEnclave(row) && !isEnclave
+}
+
+// Whether the device may bring what its own store holds into this log's store while a device holds that one (owner decision
+// 1593). No entry says so there: the device joins with all it has, or brings an export back, by its person's yes on it.
+func (self *ConfigState) BringsOwnStore(sidecarId Id, at time.Time) bool {
+	row, standing := self.standingSidecar(sidecarId, max(self.timeMs, at.UnixMilli()))
+	if !standing || !configRowKeepsStore(row) || self.suspendNames(sidecarId) {
+		return false
+	}
+	memberId, held := configRowMember(row)
+	return !held || !self.suspendNames(memberId)
+}
+
 // Whether the sidecar is an Owner's device at that time, by that Owner's own consent.
 func (self *ConfigState) OwnersOwnDevice(sidecarId Id, at time.Time) bool {
 	return self.ownersOwnDevice(sidecarId, max(self.timeMs, at.UnixMilli()))

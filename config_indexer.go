@@ -204,13 +204,12 @@ func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subje
 		return self.checkHostedMerge(statement, subjectId)
 	} else {
 		subject := self.sidecars[subjectId]
-		_, isEnclave := ConfigRowEnclaveAdmission(subject)
 		switch {
 		case moving:
 			return fmt.Errorf("%w: a hosted designation of that device stands", ErrConfigRule)
 		case subject == nil || subject.GetRevokedAt() != 0:
 			return fmt.Errorf("%w: a designation of no admitted sidecar", ErrConfigRule)
-		case subject.GetEphemeral() || configRowReadOnly(subject) || configRowPaired(subject) || configRowEnclave(subject) || isEnclave:
+		case !configRowKeepsStore(subject):
 			return fmt.Errorf("%w: storage comes from a lasting device of the network's own", ErrConfigRule)
 		case !self.ownersOwnDevice(subjectId, statement.timeMs):
 			return fmt.Errorf("%w: storage comes from a device that its Owner agreed to", ErrConfigRule)
