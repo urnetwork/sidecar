@@ -64,6 +64,7 @@ type AssistantServerSettings struct {
 	HoldsReadTimeout time.Duration
 }
 
+// The settings that ship.
 func DefaultAssistantServerSettings() *AssistantServerSettings {
 	return &AssistantServerSettings{
 		Use:                  DefaultAssistantUseSettings(),
@@ -143,6 +144,7 @@ type assistantHolding struct {
 	err  error
 }
 
+// One computer's server for assistants: its address, its open requests and the grants that it follows.
 type AssistantServer struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -192,6 +194,7 @@ func (self *assistantPace) take(now time.Time, maxCount int) bool {
 	return true
 }
 
+// A server that doesn't run yet.
 func newAssistantServer(ctx context.Context, args *assistantServerArgs) *AssistantServer {
 	runCtx, cancel := context.WithCancel(ctx)
 	return &AssistantServer{
@@ -213,6 +216,7 @@ func (self *AssistantServer) Attach(env *SidecarEnv) error {
 // See SidecarActiveComponent: a computer that serves assistants stays reachable for them.
 func (self *AssistantServer) Active() bool { return self.serving(self.args.Clock.Now()) }
 
+// Runs the server, once, unless it is closed.
 func (self *AssistantServer) start() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -222,6 +226,7 @@ func (self *AssistantServer) start() {
 	}
 }
 
+// Makes a pass at each check, at each wake and at the start, until the server ends.
 func (self *AssistantServer) run() {
 	defer close(self.done)
 	for {
@@ -377,10 +382,12 @@ func (self *AssistantServer) pass(ctx context.Context) {
 	self.args.Changed()
 }
 
+// The address that an assistant is given, at the first of the names.
 func assistantAddressOf(serverNames []string) string {
 	return "https://" + serverNames[0] + AssistantMcpPath
 }
 
+// Whether the address is open to the internet.
 func (self *AssistantServer) published() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

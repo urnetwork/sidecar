@@ -44,6 +44,7 @@ type assistantCloudBackend interface {
 	revoke(ctx context.Context, grantId []byte) error
 }
 
+// The grant that one press of the switch asks for, from its filing to its end.
 type assistantCloudAsk struct {
 	cancel context.CancelCauseFunc
 	// closed once the request waits or there is none, and once it is over
@@ -74,16 +75,19 @@ type assistantCloud struct {
 	ended map[string]bool
 }
 
+// The switch over changed, which is told of each change, clock and log.
 func newAssistantCloud(changed func(), clock Clock, log Logger) *assistantCloud {
 	return &assistantCloud{changed: changed, wake: make(chan struct{}, 1), clock: clockOrReal(clock), log: loggerOrDefault(log), ended: map[string]bool{}}
 }
 
+// Whether this device ended the grant itself.
 func (self *assistantCloud) isEnded(grantId []byte) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.ended[hex.EncodeToString(grantId)]
 }
 
+// Notes that this device ended the grant.
 func (self *assistantCloud) end(grantId []byte) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -139,6 +143,7 @@ func (self *assistantCloud) follow(ctx context.Context) {
 	}
 }
 
+// Ends the grant in the network's log, within a bound of its own. A failure is logged and answered.
 func (self *assistantCloud) revoke(ctx context.Context, grantId []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, assistantCloudRevokeTimeout)
 	defer cancel()
@@ -331,19 +336,23 @@ type sidecarAssistantCloudBackend struct {
 	host       func(ctx context.Context) (string, []string, error)
 }
 
+// Why this computer can't serve assistants, as the Sidecar's own assistants say it.
 func (self *sidecarAssistantCloudBackend) refusal() AssistantServeRefusal {
 	return self.assistants.Refusal()
 }
 
+// The grant that opens this cloud computer to assistants, nil for none.
 func (self *sidecarAssistantCloudBackend) grant() ([]byte, error) {
 	return self.assistants.cloudGrant(self.sidecarId)
 }
 
+// Whether the enclave may reach the internet. False where that can't be told.
 func (self *sidecarAssistantCloudBackend) internet() bool {
 	internet, err := self.sidecar.EnclaveInternet()
 	return err == nil && internet
 }
 
+// What files and withdraws the grant, at the policy in force.
 func (self *sidecarAssistantCloudBackend) filer() (*AclGrantFiler, *sidecarTlsPublishBackend, error) {
 	follower := self.sidecar.ConfigFollower()
 	if follower == nil || follower.AclEngine() == nil {
@@ -426,6 +435,7 @@ func (self *sidecarAssistantCloudBackend) ask(ctx context.Context, filed func(ap
 	}
 }
 
+// Takes the question back that waits for the person.
 func (self *sidecarAssistantCloudBackend) withdraw(approvalId Id) error {
 	return (&sidecarTlsPublishBackend{sidecar: self.sidecar}).withdraw(context.Background(), approvalId)
 }

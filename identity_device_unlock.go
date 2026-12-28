@@ -38,6 +38,8 @@ type sidecarDeviceUnlock func(ctx context.Context, running *Sidecar, device side
 
 // The context keys of a caller's asker, and of the one act it stands before.
 type sidecarDeviceUnlockKey struct{}
+
+// The context key of what asks for the computer's unlock.
 type sidecarActUnlockKey struct{}
 
 // ctx, with ask asked before any act under it lets in a device.

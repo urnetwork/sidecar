@@ -73,6 +73,7 @@ func (self *Sidecar) leaveMovedStorageCopy(ctx context.Context, state *ConfigSta
 	return settings.LookInterval
 }
 
+// Removes this device's full copy, which the network no longer names, from its disk.
 func (self *Sidecar) removeMovedStorageCopy(ctx context.Context, own *storageCopyOwn) error {
 	component, identity := self.storageComponent(), self.currentIdentity()
 	if component == nil || !component.holdsStores() || identity == nil {
@@ -157,6 +158,7 @@ func (self *Sidecar) movedStorageCopy() *storageCopyAnswer {
 	return copies.own
 }
 
+// Whether this device may remove its full copy after the storage went to our servers. Not where that can't be read.
 func (self *Sidecar) mayDeleteMovedStorageCopy(thisId Id) bool {
 	record, err := self.storageCopiesRecord()
 	return err == nil && self.mayDeleteStorageCopy(record, thisId)

@@ -26,16 +26,19 @@ import (
 // The most files whose versions one request asks for.
 const takeoutVersionCount = 64
 
+// The person's storage folders.
 type takeoutFilesSection struct {
 	sidecar *Sidecar
 	// how many old versions each ref has, by its repo, its id and its version: counting reads its whole history
 	oldCounts map[string]int64
 }
 
+// See takeoutSection.
 func (self *takeoutFilesSection) partKind() TakeoutPartKind {
 	return TakeoutPartFiles
 }
 
+// See takeoutSection.
 func (self *takeoutFilesSection) walk(ctx context.Context, walk takeoutWalk) error {
 	list, err := self.sidecar.takeoutRepos(ctx)
 	if err != nil {
@@ -205,6 +208,7 @@ func (self *takeoutRefFiles) directory(ctx context.Context, path string) error {
 	return nil
 }
 
+// The file at path as the copy takes it, at version.
 func (self *takeoutRefFiles) item(path string, version *takeoutVersion) *takeoutItem {
 	original := self.folder + "/" + path
 	item := &takeoutItem{
@@ -295,6 +299,7 @@ var takeoutPackedEndings = map[string]bool{
 	"rar": true, "tgz": true, "webm": true, "webp": true, "woff2": true, "xlsx": true, "xz": true, "zip": true, "zst": true,
 }
 
+// Whether a file with this ending is packed already, so that packing it again gains nothing.
 func takeoutPacked(path string) bool {
 	at := strings.LastIndexByte(path, '.')
 	return 0 <= at && takeoutPackedEndings[strings.ToLower(path[at+1:])]

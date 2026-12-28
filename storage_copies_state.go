@@ -229,6 +229,7 @@ func (self *storageCopies) start(sidecar *Sidecar) {
 	}
 }
 
+// Wakes the copies' loop, where it isn't woken already.
 func (self *storageCopies) signal() {
 	select {
 	case self.wake <- struct{}{}:
@@ -543,12 +544,14 @@ func (self *storageCopies) setOwn(own *storageCopyAnswer) {
 	self.own = own
 }
 
+// Sets when the next pass is due, and how long a failed one waits.
 func (self *storageCopies) setDue(dueAt time.Time, retry time.Duration) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.dueAt, self.retry = dueAt, retry
 }
 
+// When the next pass is due.
 func (self *storageCopies) dueTime() time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1189,6 +1192,7 @@ func (self *Sidecar) retireStorageCopy(ctx context.Context, state *ConfigState, 
 	return err
 }
 
+// Names the device in the network's log as one that has services for the whole network.
 func (self *Sidecar) signStorageCopy(ctx context.Context, sidecarId Id, services []protocol.IndexerService, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	designation := &IndexerDesignation{SidecarId: sidecarId, Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Services: services}
 	if follower := self.ConfigFollower(); follower != nil {

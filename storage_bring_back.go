@@ -105,6 +105,7 @@ func (self *Sidecar) storageBackContext() context.Context {
 	return self.ctx
 }
 
+// Sets what the bringing waits for, and tells the page of a change.
 func (self *storageBack) setWaits(sidecar *Sidecar, waits string) {
 	self.stateLock.Lock()
 	changed := self.waits != waits
@@ -115,24 +116,28 @@ func (self *storageBack) setWaits(sidecar *Sidecar, waits string) {
 	}
 }
 
+// Sets why the last act failed, "" for none.
 func (self *storageBack) setProblem(problem string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.problem = problem
 }
 
+// Sets how much of the part of key is in.
 func (self *storageBack) setDone(key string, byteCount int64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.doneByteCounts[key] = byteCount
 }
 
+// Adds to how much of the part of key is in.
 func (self *storageBack) addDone(key string, byteCount int64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.doneByteCounts[key] += byteCount
 }
 
+// Adds to how much of the source was read.
 func (self *storageBack) addRead(byteCount int64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -273,6 +278,7 @@ func (self *Sidecar) installStorageBack() {
 	}
 }
 
+// Goes on with a bringing that a restart cut off, or says that its files have to be picked again.
 func (self *Sidecar) resumeStorageBack() {
 	back := self.storageBack()
 	back.actLock.Lock()
@@ -395,6 +401,7 @@ type storageBackCounting struct {
 	told   func(byteCount int64)
 }
 
+// See StorageFolder. What is read of the file is told.
 func (self *storageBackCounting) OpenFile(name string) (io.ReadCloser, int64, error) {
 	file, byteCount, err := self.folder.OpenFile(name)
 	if err != nil {
@@ -403,15 +410,18 @@ func (self *storageBackCounting) OpenFile(name string) (io.ReadCloser, int64, er
 	return &storageBackCountingFile{ReadCloser: file, told: self.told}, byteCount, nil
 }
 
+// See StorageFolder.
 func (self *storageBackCounting) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
 	return self.folder.ListFiles(prefix, visit)
 }
 
+// An open file whose reads are told.
 type storageBackCountingFile struct {
 	io.ReadCloser
 	told func(byteCount int64)
 }
 
+// Reads, and tells how much.
 func (self *storageBackCountingFile) Read(p []byte) (int, error) {
 	count, err := self.ReadCloser.Read(p)
 	self.told(int64(count))
@@ -625,6 +635,7 @@ func (self *Sidecar) compareStorageBack(ctx context.Context) error {
 	}
 }
 
+// Holds the picked files against what is here once, and keeps the lines.
 func (self *Sidecar) compareStorageBackOnce(ctx context.Context) error {
 	record, err := self.storageBackRecord()
 	if err != nil {

@@ -73,6 +73,7 @@ type harnessFolderTool struct {
 	execute     func(self *harnessFolderTool, ctx context.Context, call *HarnessCall, args *harnessFolderArgs) (*HarnessToolResult, error)
 }
 
+// Registers the four tools for the given folders.
 func init() {
 	for _, tool := range []*harnessFolderTool{
 		{name: HarnessToolFolderList, description: harnessFolderListDescription, schema: harnessFolderListSchema,
@@ -105,22 +106,27 @@ func init() {
 
 var _ HarnessToolAvailable = (*harnessFolderTool)(nil)
 
+// See HarnessTool.
 func (self *harnessFolderTool) Name() string {
 	return self.name
 }
 
+// See HarnessTool.
 func (self *harnessFolderTool) Description() string {
 	return self.description
 }
 
+// See HarnessTool.
 func (self *harnessFolderTool) Schema() []byte {
 	return []byte(self.schema)
 }
 
+// See HarnessTool.
 func (self *harnessFolderTool) Mode() string {
 	return self.mode
 }
 
+// See HarnessTool.
 func (self *harnessFolderTool) Tier() string {
 	return self.tier
 }
@@ -137,6 +143,7 @@ func (self *harnessFolderTool) Available(ctx context.Context) bool {
 	return err == nil && len(folders) != 0
 }
 
+// Reads the arguments and runs the tool for the call's own run.
 func (self *harnessFolderTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	read := &harnessFolderArgs{}
 	if err := harnessToolArgs(args, read); err != nil {
@@ -176,6 +183,7 @@ func (self *harnessFolderTool) use(ctx context.Context, args *harnessFolderArgs)
 	return use, ctx, cancel, nil
 }
 
+// The folders that the person gave, or the entries of one of their directories.
 func (self *harnessFolderTool) list(ctx context.Context, call *HarnessCall, args *harnessFolderArgs) (*HarnessToolResult, error) {
 	if strings.TrimSpace(args.Folder) == "" {
 		folders, err := self.sidecar.GivenFolders()
@@ -231,6 +239,7 @@ func (self *harnessFolderTool) list(ctx context.Context, call *HarnessCall, args
 	return &HarnessToolResult{Text: HarnessUntrustedText("folder "+use.folder.Name, strings.Join(lines, "\n")), Trust: HarnessToolUntrusted}, nil
 }
 
+// A text file's text, or any file copied into the call's workspace.
 func (self *harnessFolderTool) read(ctx context.Context, call *HarnessCall, args *harnessFolderArgs) (*HarnessToolResult, error) {
 	use, ctx, cancel, err := self.use(ctx, args)
 	if err != nil {
@@ -279,6 +288,8 @@ func (self *harnessFolderTool) read(ctx context.Context, call *HarnessCall, args
 	return &HarnessToolResult{Text: text, Trust: HarnessToolUntrusted}, nil
 }
 
+// Writes a file in a folder that the agent may change. A file that this run didn't make is replaced only once the
+// person said yes.
 func (self *harnessFolderTool) write(ctx context.Context, call *HarnessCall, args *harnessFolderArgs) (*HarnessToolResult, error) {
 	use, reach, cancel, err := self.use(ctx, args)
 	if err != nil {
@@ -344,6 +355,8 @@ func (self *harnessFolderTool) write(ctx context.Context, call *HarnessCall, arg
 	return done, nil
 }
 
+// Deletes a file in a folder that the agent may change. One that this run didn't make goes only once the person said
+// yes.
 func (self *harnessFolderTool) remove(ctx context.Context, call *HarnessCall, args *harnessFolderArgs) (*HarnessToolResult, error) {
 	use, reach, cancel, err := self.use(ctx, args)
 	if err != nil {

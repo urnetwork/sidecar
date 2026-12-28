@@ -68,6 +68,7 @@ type HarnessRemoteSubagentError struct {
 	Reason string
 }
 
+// The code that the other device answered, and its reason where it gave one.
 func (self *HarnessRemoteSubagentError) Error() string {
 	if self.Reason != "" {
 		return "a subagent on another device: " + self.Code + " (" + self.Reason + ")"
@@ -203,6 +204,7 @@ func (self *harnessAgent) watchAsked(offer *harnessChildOffer) *harnessAskedChil
 	return asked
 }
 
+// Ends the child, where there is one.
 func (self *harnessAskedChild) close() {
 	if self != nil {
 		self.stop()

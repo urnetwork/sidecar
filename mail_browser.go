@@ -185,6 +185,7 @@ type mailBrowserPaired struct {
 	UsedMs    int64  `json:"used_ms,omitempty"`
 }
 
+// The paired browsers, as their file holds them.
 type mailBrowsersPaired struct {
 	Browsers []*mailBrowserPaired `json:"browsers"`
 }
@@ -229,10 +230,12 @@ type mailBrowserRefusal struct {
 	text    string
 }
 
+// Says why the page got nothing, without the sentence for the person.
 func (self *mailBrowserRefusal) Error() string {
 	return "a web page got nothing: " + self.refused
 }
 
+// The refusal of code refused, with the sentence that the person reads.
 func refuseMailBrowser(refused string, text string) error {
 	return &mailBrowserRefusal{refused: refused, text: text}
 }
@@ -346,6 +349,7 @@ func (self *MailBrowserDesk) noNetwork() string {
 	return mailBrowserTextNoNetwork
 }
 
+// The network of networkId among those that the desk serves, nil for none.
 func (self *MailBrowserDesk) network(networkId Id) *MailBrowserNetwork {
 	for _, network := range self.networks() {
 		if network.Id == networkId {
@@ -562,6 +566,7 @@ type mailBrowserPage struct {
 	host    string
 }
 
+// The page that the request comes from, once its browser is paired and its address can be filled.
 func (self *MailBrowserDesk) page(request *MailBrowserRequest, caller *MailBrowserCaller) (*mailBrowserPage, error) {
 	network, browser := self.pairedAs(request, caller)
 	if network == nil {

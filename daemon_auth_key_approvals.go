@@ -75,6 +75,7 @@ type DaemonAuthKeyApproveReply struct {
 	Refusal *DaemonDeviceRefusal `json:"refusal,omitempty"`
 }
 
+// The statement that the parameters ask for. An error for ones without a tag or an end.
 func (self *DaemonAuthKeyApproveParams) statement() (*PreApprovalStatement, error) {
 	if len(self.TagIds) == 0 || self.NotAfterMs <= 0 {
 		return nil, errDaemonAuthKeyParams
@@ -84,6 +85,7 @@ func (self *DaemonAuthKeyApproveParams) statement() (*PreApprovalStatement, erro
 	}, nil
 }
 
+// The daemon's answer to the approval: the signed statement, or the refusal that the person can do something about.
 func newDaemonAuthKeyApproveReply(signed *PreApprovalSigned, err error) (*DaemonAuthKeyApproveReply, error) {
 	if refusal := daemonPresenceRefusal(err); refusal != nil {
 		return &DaemonAuthKeyApproveReply{Refusal: refusal}, nil

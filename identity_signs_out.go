@@ -56,6 +56,7 @@ func (self *SidecarSignsOut) Ids() []Id {
 	return ids
 }
 
+// The context key of the browsers that the person was shown.
 type sidecarSignsOutShown struct{}
 
 // ctx for a decision whose person was shown that it signs out the browsers of ids, or, with none, that it signs out nobody.

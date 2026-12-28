@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 )
 
+// The folder that holds the file of path alone.
 type storageFileFolder struct {
 	path string
 }
@@ -35,10 +36,12 @@ func OpenStoragePicked(path string) (StorageFolder, error) {
 	return &storageFileFolder{path: path}, nil
 }
 
+// Refused: the picked file is only read.
 func (self *storageFileFolder) CreateFile(name string) (StorageFolderWriter, error) {
 	return nil, fs.ErrPermission
 }
 
+// See StorageFolder. Only the file's own name is there.
 func (self *storageFileFolder) OpenFile(name string) (io.ReadCloser, int64, error) {
 	if name != filepath.Base(self.path) {
 		return nil, 0, fs.ErrNotExist
@@ -58,6 +61,7 @@ func (self *storageFileFolder) OpenFile(name string) (io.ReadCloser, int64, erro
 	return file, info.Size(), nil
 }
 
+// See StorageFolder. The file alone, at the top.
 func (self *storageFileFolder) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
 	if prefix != "" {
 		return nil

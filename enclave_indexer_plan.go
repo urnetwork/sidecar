@@ -142,6 +142,7 @@ type enclaveMailboxComponent struct {
 	providerOf Id
 }
 
+// The newest verification of the indexer enclave: this component's own, else the one of its check.
 func (self *enclaveMailboxComponent) current() *EnclaveIndexerVerification {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

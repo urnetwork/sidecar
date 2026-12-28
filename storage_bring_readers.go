@@ -43,6 +43,7 @@ func (self *storageBringReadersError) Error() string {
 	return fmt.Sprintf("%s: %d devices", errStorageBringReaders, len(self.ids))
 }
 
+// The cause that callers ask for.
 func (self *storageBringReadersError) Unwrap() error {
 	return errStorageBringReaders
 }

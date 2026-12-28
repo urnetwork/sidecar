@@ -14,16 +14,19 @@ import (
 	"strings"
 )
 
+// The person's git repositories.
 type takeoutGitSection struct {
 	sidecar *Sidecar
 	// about how large each repository is, by its id and its refs' heads: the store tells it from the whole history
 	byteCounts map[string]int64
 }
 
+// See takeoutSection.
 func (self *takeoutGitSection) partKind() TakeoutPartKind {
 	return TakeoutPartRepositories
 }
 
+// See takeoutSection.
 func (self *takeoutGitSection) walk(ctx context.Context, walk takeoutWalk) error {
 	// whose they are is said once, by the files
 	list, err := self.sidecar.takeoutRepos(ctx)
@@ -111,6 +114,7 @@ type takeoutQuietWalk struct {
 	takeoutWalk
 }
 
+// Passes it on without its name, which the other section says.
 func (self takeoutQuietWalk) missing(below string, name string, count int64, err error) {
 	self.takeoutWalk.unknown(below)
 }
@@ -120,6 +124,7 @@ type takeoutLfsWalk struct {
 	takeoutWalk
 }
 
+// Passes a large file on, by the name that its content gives it, and nothing else.
 func (self takeoutLfsWalk) visit(item *takeoutItem) error {
 	parts := strings.Split(item.name, "/")
 	if len(parts[len(parts)-1]) != 2*sha256.Size {

@@ -110,14 +110,17 @@ type goAppLogAnswer struct {
 	More     bool            `json:"more,omitempty"`
 }
 
+// Where a question for the log of name, on the device, is in the vault.
 func goAppLogAskPath(deviceId Id, name string) string {
 	return goAppVaultLogAskDirectory + "/" + deviceId.String() + "/" + name
 }
 
+// Where the answer of the device to the question of name is in the vault.
 func goAppLogAnswerPath(deviceId Id, name string) string {
 	return goAppVaultLogAnswerDirectory + "/" + deviceId.String() + "/" + name
 }
 
+// Where the device says that the app of key ended, in the vault.
 func goAppLogEndPath(deviceId Id, key string) string {
 	return goAppVaultLogEndDirectory + "/" + deviceId.String() + "/" + goAppFileName(key)
 }
@@ -172,6 +175,7 @@ type goAppLogAnswering struct {
 	due bool
 }
 
+// The readings and answers of other devices' logs, with none yet.
 func newGoAppLogsElsewhere() *goAppLogsElsewhere {
 	return &goAppLogsElsewhere{pathReading: map[string]*goAppLogReading{}, nameAnswering: map[string]*goAppLogAnswering{}, wake: make(chan struct{}, 1)}
 }
@@ -199,6 +203,7 @@ func (self *GoApps) LogPage(ctx context.Context, args *GoAppLogArgs) (*GoAppLogP
 	return &GoAppLogPage{Lines: lines, More: more}, nil
 }
 
+// One page of an app's log that another device of the person's has, asked for through their vault.
 func (self *GoApps) logPageElsewhere(ctx context.Context, thisId Id, args *GoAppLogArgs) (*GoAppLogPage, error) {
 	if goAppLogSearchMaxByteCount < len(args.Search) {
 		return nil, goAppRefusal(GoAppRefusedFailed, "the words to look for are too long", nil)

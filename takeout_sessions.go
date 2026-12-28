@@ -29,14 +29,17 @@ import (
 // The most of a large part that one read asks for.
 const takeoutPartByteCount = 1024 * 1024
 
+// The sessions in the person's own vault.
 type takeoutSessionsSection struct {
 	sidecar *Sidecar
 }
 
+// See takeoutSection.
 func (self *takeoutSessionsSection) partKind() TakeoutPartKind {
 	return TakeoutPartSessions
 }
 
+// See takeoutSection.
 func (self *takeoutSessionsSection) walk(ctx context.Context, walk takeoutWalk) error {
 	storage, err := self.sidecar.SessionStorage()
 	if errors.Is(err, ErrComputeComponentUnavailable) {
@@ -254,6 +257,7 @@ func takeoutSessionWrite(ctx context.Context, reader *SessionReader, run *Sessio
 	})
 }
 
+// A time as a session's text has it.
 func takeoutSessionTime(millis int64) string {
 	return time.UnixMilli(millis).UTC().Format("2006-01-02 15:04:05 UTC")
 }

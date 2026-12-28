@@ -345,6 +345,8 @@ func (self *Sidecar) extendStorageLeft(ctx context.Context, take *storageTake) e
 	return self.extendStorageLeftLog(ctx, sequencer, networkId, identity, take)
 }
 
+// Has this device's own log go on from where it stopped for the move, once nobody else can have the storage. A refusal
+// stops it again.
 func (self *Sidecar) extendStorageLeftLog(ctx context.Context, sequencer *ConfigSequencer, networkId Id, identity *SidecarIdentity, take *storageTake) error {
 	refuse := func(refusal error) error {
 		return errors.Join(sequencer.stopAgain(ctx, networkId, take.Left), refusal)

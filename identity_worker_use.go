@@ -126,6 +126,7 @@ func (self *Sidecar) setWorkerUses(devices []MemberDevice, pageIds []Id) {
 	}
 }
 
+// Reads when the listed browsers last ran, where one of them was stale at the last look.
 func (self *Sidecar) readWorkerUsesForList(pageIds []Id) {
 	stale := func() map[Id]bool {
 		self.workerUses.stateLock.Lock()

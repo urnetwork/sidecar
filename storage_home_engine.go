@@ -84,6 +84,7 @@ func (self *storageMigrationRun) homeFetch(ctx context.Context) error {
 	return self.save()
 }
 
+// Fetches the repo into this device's mirror, on from what a run that was cut off left there.
 func (self *storageMigrationRun) homeFetchRepo(ctx context.Context, repo *SidecarMigrationRepo, row *SidecarMigrationHomeRepo) error {
 	mirror, err := self.mirror(repo.RepoId)
 	if err != nil {
@@ -198,6 +199,7 @@ func (self *storageMigrationRun) homeEnded(ctx context.Context, err error) (bool
 	return self.migration.homeEnded(err, self.save)
 }
 
+// Whether err is one that a move home answers for. It fails the move, or puts it off, and save keeps that.
 func (self *SidecarMigration) homeEnded(err error, save func() error) (bool, error) {
 	home := self.Home
 	switch {

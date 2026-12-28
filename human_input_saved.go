@@ -127,6 +127,7 @@ type humanSavedUses struct {
 	erased map[Id]bool
 }
 
+// The uses of saved inputs, with none yet.
 func newHumanSavedUses() *humanSavedUses {
 	return &humanSavedUses{watches: NewCallbackList[func()](), erased: map[Id]bool{}}
 }
@@ -148,6 +149,7 @@ func (self *humanSavedUses) end(entry Id) {
 	self.tell()
 }
 
+// Whether the entry was erased since this process began.
 func (self *humanSavedUses) isErased(entry Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

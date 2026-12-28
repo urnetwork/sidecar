@@ -146,10 +146,12 @@ func openStorageCopy(ctx context.Context, storageFs StorageFs, directory string,
 	return copy, nil
 }
 
+// Closes the store under the copy.
 func (self *storageCopy) Close() error {
 	return self.backend.Close()
 }
 
+// Runs a test's barrier of this name, where there is one.
 func (self *storageCopy) at(barrier string) error {
 	if self.barrier == nil {
 		return nil
@@ -169,6 +171,7 @@ func (self *storageCopy) recover(ctx context.Context) error {
 	return self.dropJournal(ctx)
 }
 
+// The copy's commit record, nil for none.
 func (self *storageCopy) readCommit(ctx context.Context) (*storageCopyCommit, error) {
 	content, err := self.backend.ReadControl(ctx, storageCopyCommitName)
 	if errors.Is(err, ErrBlobNotFound) {
@@ -184,6 +187,7 @@ func (self *storageCopy) readCommit(ctx context.Context) (*storageCopyCommit, er
 	return commit, nil
 }
 
+// Whether the state is of this version and whole.
 func (self *storageCopyState) valid() bool {
 	return self.Version == storageCopyVersion && len(self.GenesisSha256) == sha256.Size && self.Tip != nil && len(self.ListSha256) == sha256.Size
 }
@@ -204,6 +208,7 @@ func (self *storageCopy) state(ctx context.Context) (*storageCopyState, error) {
 	return state, nil
 }
 
+// Replaces the copy's state.
 func (self *storageCopy) writeState(ctx context.Context, state *storageCopyState) error {
 	content, err := json.Marshal(state)
 	if err != nil {
@@ -235,6 +240,7 @@ func (self *storageCopy) repoIds(ctx context.Context) ([]Id, error) {
 	return slices.DeleteFunc(repoIds, func(repoId Id) bool { return damaged[repoId] }), nil
 }
 
+// The repos that content lists, by their ids one after another.
 func parseStorageCopyRepos(content []byte) ([]Id, error) {
 	if len(content)%len(Id{}) != 0 {
 		return nil, fmt.Errorf("%w: a copy's repos", ErrStorageDamaged)
@@ -457,6 +463,7 @@ func (self *storageCopy) walk(ctx context.Context, source StorageExportObjects, 
 	return nil
 }
 
+// The next objects after a key, the key to go on from, and whether there are more.
 func (self *storageCopy) page(ctx context.Context, after string) ([]*StorageObject, string, bool, error) {
 	objects, more, err := self.backend.ListObjects(ctx, after, self.settings.PageCount)
 	next := after
@@ -643,6 +650,7 @@ func (self *storageCopy) check(ctx context.Context) (bool, error) {
 	return len(damaged) == 0, self.writeState(ctx, state)
 }
 
+// Reads the whole object, and refuses one whose bytes aren't those that its list says.
 func storageCopyReads(ctx context.Context, cluster BlobCluster, object *StorageObject) error {
 	opened, err := cluster.Get(ctx, object.Key)
 	if err != nil {
@@ -739,6 +747,7 @@ type storageCopyJournal struct {
 	pageCount int
 }
 
+// Appends to the journal, a page at a time.
 func (self *storageCopyJournal) Write(content []byte) (int, error) {
 	written := len(content)
 	for 0 < len(content) {
@@ -754,6 +763,7 @@ func (self *storageCopyJournal) Write(content []byte) (int, error) {
 	return written, nil
 }
 
+// Writes the page that is held, where it has anything.
 func (self *storageCopyJournal) flush() error {
 	if self.held.Len() == 0 {
 		return nil
@@ -790,6 +800,7 @@ func (self *storageCopyJournal) add(entry *storageCopyEntry, body io.Reader) err
 	return nil
 }
 
+// Writes the last page, and answers how many there are and the sum of them all.
 func (self *storageCopyJournal) end() (pageCount int, sum []byte, err error) {
 	if err := self.flush(); err != nil {
 		return 0, nil, err
@@ -811,6 +822,7 @@ type storageCopyJournalReader struct {
 // The longest line of an object: a key and a state are far shorter.
 const storageCopyEntryMaxByteCount = 64 << 10
 
+// Reads on, from one page into the next.
 func (self *storageCopyJournalReader) read(content []byte) (int, error) {
 	if len(self.held) == 0 {
 		if self.page == self.pageCount {
@@ -828,12 +840,15 @@ func (self *storageCopyJournalReader) read(content []byte) (int, error) {
 	return count, nil
 }
 
+// A read function as an io.Reader.
 type storageCopyReadFunction func(content []byte) (int, error)
 
+// Calls the function.
 func (self storageCopyReadFunction) Read(content []byte) (int, error) {
 	return self(content)
 }
 
+// The next entry, nil after the last.
 func (self *storageCopyJournalReader) next() (*storageCopyEntry, error) {
 	length := [4]byte{}
 	if _, err := io.ReadFull(storageCopyReadFunction(self.read), length[:]); errors.Is(err, io.EOF) {
@@ -867,6 +882,7 @@ func (self *storageCopyJournalReader) Read(content []byte) (int, error) {
 	return count, err
 }
 
+// Reads to the end, so that the sum is of every page.
 func (self *storageCopyJournalReader) skip() error {
 	_, err := io.Copy(io.Discard, self)
 	return err

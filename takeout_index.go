@@ -63,6 +63,7 @@ func takeoutKey(kind TakeoutPartKind, key string) string {
 	return "9/" + key
 }
 
+// The note that stands in a copy until it is whole.
 func takeoutUnfinishedText(copied *TakeoutCopy) string {
 	return "This copy isn't finished. Go on with it in Sidecar, in Account, Storage, or run ur takeout again for the same folder.\r\n" +
 		"This file goes once the copy is whole.\r\n\r\nCopy " + copied.CopyId.String() + "\r\n"
@@ -335,6 +336,7 @@ type takeoutTable struct {
 	out *csv.Writer
 }
 
+// A table with its first row, in the form that spreadsheets open.
 func newTakeoutTable(out io.Writer, headers ...string) *takeoutTable {
 	table := &takeoutTable{out: csv.NewWriter(out)}
 	table.out.UseCRLF = true
@@ -342,10 +344,12 @@ func newTakeoutTable(out io.Writer, headers ...string) *takeoutTable {
 	return table
 }
 
+// Writes one row.
 func (self *takeoutTable) write(fields ...string) error {
 	return self.out.Write(fields)
 }
 
+// Writes what is held, and answers the first error of all the rows.
 func (self *takeoutTable) flush() error {
 	self.out.Flush()
 	return self.out.Error()

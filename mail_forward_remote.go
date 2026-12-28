@@ -35,7 +35,7 @@ func (self *mailRemoteCall) forwardStatus(ctx context.Context) (*MailForwardStat
 	return status, nil
 }
 
-// actForward at the receiver.
+// Does the act at the receiver, which holds the rules.
 func (self *mailRemoteCall) actForward(ctx context.Context, act *mailForwardAct) error {
 	reply, err := self.act(ctx, MailRemoteCallForwardPut, act)
 	if err != nil {

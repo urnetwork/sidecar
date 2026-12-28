@@ -24,6 +24,7 @@ const (
 // the assistant is a load of its own, from the page that waits.
 const assistantPagePolicy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
+// What the browser pages are filled with. Each page uses the fields that it shows.
 type assistantPageData struct {
 	Page       string
 	Name       string

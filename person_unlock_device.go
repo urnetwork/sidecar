@@ -44,6 +44,7 @@ var personUnlockNone = map[PersonUnlockReason]bool{
 // Where a network's keychain says that this computer asked its person once.
 const sidecarUnlockAskedName = "unlock_asked"
 
+// When this device's person was asked for the unlock.
 type sidecarUnlockAsked struct {
 	TimeMs int64 `json:"time_ms"`
 }

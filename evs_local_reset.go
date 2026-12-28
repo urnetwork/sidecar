@@ -31,6 +31,7 @@ func (self *EvsRepo) resetOnMount(ctx context.Context, refName []byte) (bool, *E
 	return true, result, err
 }
 
+// Deletes the stopped branch at the store, and makes it again where it last stood before the stop.
 func (self *EvsLocalRepo) resetStopped(ctx context.Context, refName []byte) (*EvsGitResetResult, error) {
 	refId, err := self.sync.repo.resolveRefId(ctx, refName, nil)
 	if err != nil {

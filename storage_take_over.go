@@ -134,17 +134,20 @@ type storageTakeDrive struct {
 	SignRepoIds []byte `json:"sign_repo_ids,omitempty"`
 }
 
+// Whether the request is whole and within its bounds.
 func (self *storageTakeAsk) valid() bool {
 	return self != nil && self.TakeOverId != (Id{}) && self.HolderId != (Id{}) && len(self.GenesisSha256) == sha256.Size &&
 		len(self.ContentSha256) == sha256.Size && 0 < len(self.Statements) && len(self.Statements) <= storageTakeStatementMaxCount
 }
 
+// Whether the record is whole, and at a stage that there is.
 func (self *storageTake) valid() bool {
 	return self.Ask.valid() && self.Ask.Left == (self.Left != nil) && len(self.Directory) == sha256.Size && slices.Contains([]string{
 		storageTakeAsked, storageTakeLog, storageTakeSwitch, storageTakeOpen, storageTakeRefused,
 	}, self.Stage) && (self.Head != nil || self.Stage != storageTakeSwitch && self.Stage != storageTakeOpen)
 }
 
+// Whether the record is whole, and at a stage that there is.
 func (self *storageTakeDrive) valid() bool {
 	return self.Ask.valid() && slices.Contains([]string{
 		storageDriveAsked, storageDriveRemove, storageDriveWaits, storageDriveSign, storageDriveDone,
@@ -161,6 +164,7 @@ func (self *storageTake) clone() *storageTake {
 	return &copied
 }
 
+// A copy whose list can be changed apart, nil for nil.
 func (self *storageTakeDrive) clone() *storageTakeDrive {
 	if self == nil {
 		return nil
@@ -1018,6 +1022,7 @@ func (self *Sidecar) stepStorageDrive(ctx context.Context, drive *storageTakeDri
 	return settings.LookInterval, nil
 }
 
+// Changes the kept record of drive, unless another one has taken its place.
 func (self *Sidecar) changeStorageDrive(drive *storageTakeDrive, change func(record *storageCopiesRecord)) error {
 	return self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
 		if record.Drive != nil && record.Drive.Ask.TakeOverId == drive.Ask.TakeOverId {
@@ -1145,6 +1150,7 @@ func (self *Sidecar) signStorageLoss(ctx context.Context, drive *storageTakeDriv
 	return self.endStorageDrive(drive)
 }
 
+// Notes that the drive is done, and when.
 func (self *Sidecar) endStorageDrive(drive *storageTakeDrive) error {
 	return self.changeStorageDrive(drive, func(record *storageCopiesRecord) {
 		record.Drive.Stage, record.Drive.DoneMs = storageDriveDone, self.clock.Now().UnixMilli()

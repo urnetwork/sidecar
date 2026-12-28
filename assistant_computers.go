@@ -70,6 +70,7 @@ type AssistantsView struct {
 	Unread bool `json:"unread,omitempty"`
 }
 
+// One computer's row in the person's vault.
 type assistantComputerRow struct {
 	Format    int    `json:"format"`
 	SidecarId Id     `json:"sidecar_id"`
@@ -96,6 +97,7 @@ type Assistants struct {
 	cloud atomic.Pointer[assistantsCloudHere]
 }
 
+// Registers the assistants as a component of every Sidecar.
 func init() {
 	registerComputeComponent(assistantComponentName, func(sidecar *Sidecar) (*Assistants, error) {
 		sealer, err := newSidecarDeviceSealer(sidecar)
@@ -147,6 +149,7 @@ func (self *Assistants) server() assistantsHere {
 	return nil
 }
 
+// Where the computer's row is in the vault.
 func assistantComputerPath(sidecarId Id) string {
 	return gitHostRowPath(assistantComputerFolder, sidecarId.String())
 }
@@ -355,6 +358,7 @@ func (self *Assistants) Connect(ctx context.Context) (refused string, err error)
 	return self.act(func(here assistantsHere) error { return here.OpenWindow() })
 }
 
+// Runs act on this computer's own server, and answers why it was refused, "" for one that was done.
 func (self *Assistants) act(act func(here assistantsHere) error) (string, error) {
 	here := self.server()
 	if here == nil || self.Refusal() != AssistantServes {
@@ -382,6 +386,7 @@ const (
 	DaemonMethodAssistantsConnect = "assistants.connect"
 )
 
+// What the daemon's methods for assistants take: the network, "" for the only one.
 type DaemonAssistantsParams struct {
 	Network string `json:"network,omitempty"`
 }

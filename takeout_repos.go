@@ -85,6 +85,7 @@ type takeoutRepoSource struct {
 	repoOf   func(repoId Id) *EvsRepo
 }
 
+// The repos that the person's copy holds, and those that it leaves out, by why.
 func (self *takeoutRepoSource) list() *takeoutRepoList {
 	list := &takeoutRepoList{}
 	for _, repoId := range self.repoIds {

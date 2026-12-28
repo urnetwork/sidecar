@@ -102,6 +102,7 @@ func mailSpamModelOffered(kind InferCatalogKind) bool {
 	return kind == InferCatalogKindTee || kind == InferCatalogKindDirect || kind == InferCatalogKindKey
 }
 
+// The request to the model for one message: the instruction and the question, with no tools.
 func mailSpamRequest(model string, question string, maxOutput int) *InferRequest {
 	message := func(role InferRole, text string) *InferMessage {
 		return &InferMessage{Role: role, Parts: []*InferPart{{Kind: InferPartText, Text: text}}}

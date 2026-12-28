@@ -44,6 +44,7 @@ type takeoutSettings struct {
 	stillLimit time.Duration
 }
 
+// The settings that ship.
 func defaultTakeoutSettings() *takeoutSettings {
 	return &takeoutSettings{firstWait: time.Second, mostWait: 30 * time.Second, waitLimit: 30 * time.Minute, tryCount: 3, tellInterval: 200 * time.Millisecond, stillLimit: 10 * time.Second}
 }
@@ -92,6 +93,7 @@ type takeoutCount struct {
 	keptCount int64
 }
 
+// A count of nothing yet.
 func newTakeoutCount() *takeoutCount {
 	return &takeoutCount{parts: map[TakeoutPartKind]*TakeoutPart{}, left: map[TakeoutLeftKind]int64{}, keys: map[string]bool{}}
 }
@@ -151,6 +153,7 @@ func takeoutMissing(unreads []*takeoutUnread, known []*TakeoutPart, have map[Tak
 	return missing
 }
 
+// Counts one thing of a part. A size of 0 makes the part's an estimate.
 func (self *takeoutCount) add(kind TakeoutPartKind, item *takeoutItem) {
 	part := self.part(kind)
 	self.fileCount += 1
@@ -238,6 +241,7 @@ type Takeout struct {
 	asksWord bool
 }
 
+// The takeout of sidecar, with nothing under way.
 func newTakeout(sidecar *Sidecar) *Takeout {
 	takeout := &Takeout{sidecar: sidecar, callbacks: NewCallbackList[func()](), settings: defaultTakeoutSettings()}
 	takeout.sections = func(ctx context.Context, logins bool) ([]takeoutSection, error) {
@@ -265,6 +269,7 @@ func (self *Takeout) AddCallback(callback func()) (remove func()) {
 	return func() { self.callbacks.Remove(callbackId) }
 }
 
+// Calls everybody who follows the takeout.
 func (self *Takeout) tell() {
 	for _, callback := range self.callbacks.Get() {
 		callback()
@@ -591,6 +596,7 @@ func (self *Takeout) pause(ctx context.Context, wait time.Duration) bool {
 	}
 }
 
+// Sets whether the act waits for the network or the place, and tells of a change.
 func (self *Takeout) setWaiting(running *takeoutRunning, waiting bool) {
 	self.stateLock.Lock()
 	changed := running.waiting != waiting
@@ -629,6 +635,7 @@ type takeoutUnread struct {
 // Two things in the wrong order would make one of them pass for copied.
 var errTakeoutOrder = errors.New("takeout: a section's things came out of order")
 
+// See takeoutWalk. Refuses a thing that comes before the last one.
 func (self *takeoutWalking) visit(item *takeoutItem) error {
 	if self.started && item.key <= self.last {
 		return errTakeoutOrder
@@ -637,25 +644,30 @@ func (self *takeoutWalking) visit(item *takeoutItem) error {
 	return self.onVisit(item)
 }
 
+// See takeoutWalk.
 func (self *takeoutWalking) leave(kind TakeoutLeftKind, count int64) {
 	if 0 < count {
 		self.left[kind] += count
 	}
 }
 
+// See takeoutWalk.
 func (self *takeoutWalking) leaveNamed(kind TakeoutLeftKind, name string) {
 	self.left[kind] += 1
 	self.names = append(self.names, &takeoutUnread{name: name, left: kind})
 }
 
+// See takeoutWalk.
 func (self *takeoutWalking) unread(key string, name string, err error) {
 	self.say(&takeoutUnread{key: key, name: name, reason: err.Error()})
 }
 
+// See takeoutWalk.
 func (self *takeoutWalking) missing(below string, name string, count int64, err error) {
 	self.say(&takeoutUnread{key: below, name: name, reason: err.Error(), many: true, count: count})
 }
 
+// See takeoutWalk.
 func (self *takeoutWalking) unknown(below string) {
 	self.say(&takeoutUnread{key: below, many: true, quiet: true})
 }

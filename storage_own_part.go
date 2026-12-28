@@ -49,6 +49,7 @@ func (self *SidecarMigrationHome) part() bool {
 	return self != nil && self.Direction == StorageHomeOwnPart
 }
 
+// The context key of a move that is a member's own part.
 type storagePartKey struct{}
 
 // ctx for opening the stores of a member's own part.
@@ -56,6 +57,7 @@ func withStoragePart(ctx context.Context) context.Context {
 	return context.WithValue(ctx, storagePartKey{}, true)
 }
 
+// Whether the move is a member's own part.
 func storagePartOf(ctx context.Context) bool {
 	part, _ := ctx.Value(storagePartKey{}).(bool)
 	return part
@@ -158,6 +160,7 @@ func (self *SidecarMigration) partClosed() bool {
 	return slices.ContainsFunc(self.Repos, (*SidecarMigrationRepo).partClosed)
 }
 
+// Whether this part has closed the repo at the store that it leaves.
 func (self *SidecarMigrationRepo) partClosed() bool {
 	switch self.Step {
 	case SidecarMigrationStepCut, SidecarMigrationStepPlaced, SidecarMigrationStepFinal, SidecarMigrationStepVerified:
@@ -280,6 +283,7 @@ func (self *StorageMigrationEngine) BeginPart(migrationId Id, source StorageStor
 	return part.clone(), nil
 }
 
+// Reads the network's log to its end now.
 func (self *Sidecar) catchUpPart(ctx context.Context) error {
 	follower := self.ConfigFollower()
 	if follower == nil || follower.Client() == nil {

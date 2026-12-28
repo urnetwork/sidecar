@@ -354,12 +354,14 @@ func (self *CloudWizard) confirmed(stackId Id) (cloudConfirmed, bool) {
 	return confirmed, ok
 }
 
+// Keeps what the person said yes to for the stack.
 func (self *CloudWizard) setConfirmed(stackId Id, confirmed cloudConfirmed) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.confirmedCreates[stackId] = confirmed
 }
 
+// Forgets the yes for the stack.
 func (self *CloudWizard) dropConfirmed(stackId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

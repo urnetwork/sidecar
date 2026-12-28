@@ -118,6 +118,7 @@ func (self *Sidecar) storageJoinPageMerge(record *storageBringRecord, migrations
 	return merge
 }
 
+// Keeps whose storage the page is about: our servers', or a device's.
 func (self *storageJoinView) setHolder(ref StorageStoreRef) {
 	self.genesisSha256 = bytes.Clone(ref.GenesisSha256)
 	self.holderKind = StorageHolderHosted

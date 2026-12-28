@@ -63,6 +63,7 @@ func (self *providerKeySaving) content() ([]byte, error) {
 	})
 }
 
+// The lines that the key's sheet shows for this save.
 func (self *providerKeySaving) facts() []*ApprovalLine {
 	return harnessSaveFact(func(facts *harnessSaveFacts) {
 		facts.part(self.word, map[string]string{

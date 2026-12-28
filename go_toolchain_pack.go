@@ -137,6 +137,7 @@ type GoToolchain struct {
 	doneByteCount int64
 }
 
+// Registers the Go toolchain's download as a component of every Sidecar.
 func init() {
 	registerComputeComponent(goToolchainComponentName, func(sidecar *Sidecar) (*GoToolchain, error) {
 		state, err := sidecar.inferStateDirectory()
@@ -159,6 +160,7 @@ func (self *Sidecar) GoToolchain() (*GoToolchain, error) {
 	return sidecarComputeComponent[GoToolchain](self, goToolchainComponentName)
 }
 
+// The toolchain that pin names, downloaded into the arguments' directory. An error for an app that names none.
 func newGoToolchain(pin *GoToolchainPin, args *InferModelDownloadArgs) (*GoToolchain, error) {
 	if pin == nil {
 		return nil, fmt.Errorf("%w: this app names none", ErrGoToolchainUnavailable)
@@ -174,12 +176,14 @@ func newGoToolchain(pin *GoToolchainPin, args *InferModelDownloadArgs) (*GoToolc
 	return self, nil
 }
 
+// The pinned file as the download of models reads it.
 func (self *GoToolchain) modelFile() *InferManifestModelFile {
 	return &InferManifestModelFile{
 		InferManifestFile: InferManifestFile{Sha256: self.pin.Sha256, ByteCount: self.pin.ByteCount}, IndexSha256: self.pin.IndexSha256,
 	}
 }
 
+// How far the download of the pinned file is.
 func (self *GoToolchain) file() (*InferModelFile, error) {
 	return self.download.File(self.modelFile())
 }

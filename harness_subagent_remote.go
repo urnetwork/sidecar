@@ -405,6 +405,7 @@ func harnessRemoteSubagentFailure(err error) error {
 	return &HarnessRemoteSubagentError{Code: code}
 }
 
+// Logs which step of a subagent's start failed, for err alone.
 func (self *Harness) logRemoteSubagent(step string, err error) {
 	if err != nil && self.log != nil {
 		self.log.Warningf("[harness]a subagent for another device did not start: %s: %v", step, err)
@@ -671,6 +672,7 @@ var errHarnessRemoteSubagentOver = errors.Join(ErrHarnessSubagentInvalid, errors
 // The link was lost as a steer was under way, so nobody knows whether the run took it.
 type harnessRemoteSayUnheard struct{}
 
+// Says that the text may not have reached the other device.
 func (self *harnessRemoteSayUnheard) Error() string {
 	return "the link to the other device was lost before it said that it had the text"
 }
@@ -745,6 +747,7 @@ func (self *HarnessRemoteSubagent) Steer(ctx context.Context, text string, follo
 	return use.authorize(ctx, authorize)
 }
 
+// Whether the subagent ended.
 func (self *HarnessRemoteSubagent) isOver() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

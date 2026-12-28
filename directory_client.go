@@ -414,6 +414,8 @@ func (self *DirectoryClient) HoldUpkeep(held func() (held bool, changed <-chan s
 	self.upkeepHeld = held
 }
 
+// Whether the client's upkeep is held back now, and a channel that closes as that changes. Never where nothing holds
+// it.
 func (self *DirectoryClient) upkeepWaits() (bool, <-chan struct{}) {
 	held := func() func() (bool, <-chan struct{}) {
 		self.stateLock.Lock()

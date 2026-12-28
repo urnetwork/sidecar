@@ -45,14 +45,17 @@ type takeoutFolder struct {
 	name   string
 }
 
+// See StorageFolder, below the copy's own folder.
 func (self *takeoutFolder) CreateFile(name string) (StorageFolderWriter, error) {
 	return self.folder.CreateFile(self.name + "/" + name)
 }
 
+// See StorageFolder, below the copy's own folder.
 func (self *takeoutFolder) OpenFile(name string) (io.ReadCloser, int64, error) {
 	return self.folder.OpenFile(self.name + "/" + name)
 }
 
+// See StorageFolder, below the copy's own folder and with names from there.
 func (self *takeoutFolder) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
 	below := self.name
 	if prefix != "" {
@@ -68,6 +71,7 @@ func (self *takeoutFolder) RemoveFile(name string) error {
 	return self.folder.(StorageFolderRemover).RemoveFile(self.name + "/" + name)
 }
 
+// Whether the folder can remove a file.
 func (self *takeoutFolder) removes() bool {
 	_, ok := self.folder.(StorageFolderRemover)
 	return ok
@@ -1117,6 +1121,7 @@ type takeoutTellingWriter struct {
 	told func(byteCount int64)
 }
 
+// Writes, and tells how much.
 func (self *takeoutTellingWriter) Write(p []byte) (int, error) {
 	count, err := self.out.Write(p)
 	self.told(int64(count))

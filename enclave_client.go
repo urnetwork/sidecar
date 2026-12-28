@@ -118,6 +118,7 @@ type EnclaveDeviceLimitError struct {
 	Used  int64
 }
 
+// The sentence that a person reads: how many devices the plan allows, where api said it.
 func (self *EnclaveDeviceLimitError) Error() string {
 	if self.Limit <= 0 {
 		return "a cloud computer counts as a device, and as many as your plan allows at once are in use: disconnect one, or change your plan"

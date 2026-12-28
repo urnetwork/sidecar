@@ -18,6 +18,7 @@ import (
 	"slices"
 )
 
+// Links whether an enclave can hold the storage at all, and whether one gives it up now.
 func init() {
 	enclaveStoreMoves = func() bool { return ReopenEnclaveStore != nil }
 	enclaveStoreLeaves = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (bool, error) {
@@ -39,6 +40,8 @@ func storageHolderNow(state *ConfigState, holderId Id) Id {
 	return starts[len(starts)-1]
 }
 
+// The device that has holderId's store now, by the log as this device verified it. holderId itself where that can't be
+// read.
 func (self *Sidecar) storageHolderNow(holderId Id) Id {
 	if state, err := self.verifiedConfigState(); err == nil && holderId != (Id{}) {
 		return storageHolderNow(state, holderId)

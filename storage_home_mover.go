@@ -34,6 +34,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Links the mover for the builds that have the engine.
 func init() {
 	newStorageHomeMover = func(sidecar *Sidecar) StorageHomeMover { return &storageHomeMover{sidecar: sidecar} }
 }
@@ -41,6 +42,7 @@ func init() {
 // After how long without a word from it a device counts as off, for a move that it would have to make.
 const storageHomeAwayInterval = 5 * time.Minute
 
+// The moves that the person chooses, over the Sidecar's engine.
 type storageHomeMover struct {
 	sidecar *Sidecar
 }
@@ -72,6 +74,7 @@ func (self *storageHomeMover) standing() (*storageHomeStanding, error) {
 	return &storageHomeStanding{engine: engine, identity: identity, state: state, inUse: inUse}, nil
 }
 
+// See StorageHomeMover.
 func (self *storageHomeMover) Look(ctx context.Context, direction StorageHomeDirection) (*StorageHomeLook, error) {
 	standing, err := self.standing()
 	if standing == nil || err != nil {
@@ -288,6 +291,7 @@ func storageHomeRef(state *ConfigState, holderId Id) StorageStoreRef {
 	return StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Clone(state.genesisChain[:])}
 }
 
+// See StorageHomeMover.
 func (self *storageHomeMover) Agree(ctx context.Context, look *StorageHomeLook, place *StorageHomePlace, origin SidecarActOrigin) (*SidecarMigration, error) {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return nil, err
@@ -372,6 +376,7 @@ func storageHomeProposed(engine *StorageMigrationEngine, source StorageStoreRef)
 	return nil, nil
 }
 
+// Which way a move from source goes.
 func storageHomeDirectionTo(source StorageStoreRef, enclave bool) StorageHomeDirection {
 	switch {
 	case enclave:
@@ -413,6 +418,7 @@ func (self *Sidecar) leaveStoreHere() error {
 	return nil
 }
 
+// See StorageHomeMover.
 func (self *storageHomeMover) GoOn(ctx context.Context, migrationId Id) error {
 	engine := self.sidecar.StorageMigrations()
 	if engine == nil {
@@ -547,6 +553,7 @@ func (self *storageHomeMover) away(ctx context.Context, sidecarId Id) bool {
 	})
 }
 
+// See StorageHomeMover.
 func (self *storageHomeMover) Cancel(ctx context.Context, migrationId Id) error {
 	engine := self.sidecar.StorageMigrations()
 	if engine == nil {

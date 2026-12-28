@@ -131,6 +131,7 @@ func (self *agentsHarnessInbox) close() {
 	clear(self.held)
 }
 
+// Whether the inbox was closed.
 func (self *agentsHarnessInbox) isClosed() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

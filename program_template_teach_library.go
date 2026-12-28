@@ -272,6 +272,7 @@ type programTemplateLibraryReads struct {
 	held      []programTemplateLibraryRead
 }
 
+// What one reading of a library found: whether the repository uses it, and how many evals its history gave.
 type programTemplateLibraryRead struct {
 	repository, base, library string
 	used                      bool

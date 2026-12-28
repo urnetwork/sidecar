@@ -90,6 +90,7 @@ type sharedSessions struct {
 	noted map[Id]sharedSessionNote
 }
 
+// Registers the shared sessions as a component of every Sidecar.
 func init() {
 	registerComputeComponent(sharedSessionsName, func(sidecar *Sidecar) (*sharedSessions, error) {
 		return &sharedSessions{store: func() (SidecarStore, error) {
@@ -104,6 +105,7 @@ func (self *Sidecar) sharedSessions() (*sharedSessions, error) {
 	return sidecarComputeComponent[sharedSessions](self, sharedSessionsName)
 }
 
+// The file of the agent's session, by what prefix says of it.
 func sharedSessionFile(prefix string, agentId Id) string {
 	return prefix + hex.EncodeToString(agentId[:]) + ".json"
 }
@@ -128,6 +130,7 @@ func sharedSessionRead(store SidecarStore, name string, value any) (bool, error)
 	return true, nil
 }
 
+// Writes value as JSON to the file of name.
 func sharedSessionWrite(store SidecarStore, name string, value any) error {
 	content, err := json.Marshal(value)
 	if err != nil {
@@ -155,6 +158,7 @@ func (self *sharedSessions) note(agentId Id) (*sharedSessionNote, error) {
 	return sharedSessionNoteIn(store, agentId)
 }
 
+// The note on the agent's session, nil for none. An error for one that isn't whole.
 func sharedSessionNoteIn(store SidecarStore, agentId Id) (*sharedSessionNote, error) {
 	note := &sharedSessionNote{}
 	found, err := sharedSessionRead(store, sharedSessionFile(sharedSessionNotes, agentId), note)
@@ -242,6 +246,7 @@ func (self *sharedSessions) copies(fit func(copied *sharedSessionCopy) bool) ([]
 	return found, nil
 }
 
+// Removes the kept copy of the agent's session.
 func (self *sharedSessions) forgetCopy(agentId Id) error {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -252,6 +257,7 @@ func (self *sharedSessions) forgetCopy(agentId Id) error {
 	return store.Remove(sharedSessionFile(sharedSessionCopies, agentId))
 }
 
+// Keeps the copy, in place of an earlier one of the same agent.
 func (self *sharedSessions) keepCopy(copied *sharedSessionCopy) error {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -348,6 +354,7 @@ func (self *Sidecar) sharedSessionStart(note *sharedSessionNote) (*sharedSession
 	return start, nil
 }
 
+// The folder of this computer that the session worked in, "" for one in a container or with none.
 func sharedSessionFolder(note *sharedSessionNote, run *RunFile) string {
 	if note.Contained {
 		return ""

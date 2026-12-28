@@ -36,6 +36,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// Registers the feature that a log with a yes to an enclave's mail needs.
 func init() {
 	registerAuthFeature(AuthFeatureEnclaveMail, nil)
 }
