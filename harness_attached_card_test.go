@@ -109,6 +109,9 @@ func TestAttachedCardFacts(t *testing.T) {
 		card.Effort != "max" || card.Task != "read" {
 		t.Error("queued", card.ReasonId, card.Reason, card.Model, card.Effort, card.Task)
 	}
+	if card.SwitchTo != "" {
+		t.Error("a run offers another session of a harness that can't start one", card.SwitchTo)
+	}
 	if card = after(&AgentAttachedRun{Op: "started", Path: "hook"}); card.State != "started" || card.ReasonId != "" {
 		t.Error("started", card.State, card.ReasonId)
 	}

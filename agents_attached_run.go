@@ -46,6 +46,8 @@ type AgentAttachedRun struct {
 	Limit      string             `json:"limit,omitempty"`
 	Code       string             `json:"code,omitempty"`
 	Reason     string             `json:"reason,omitempty"`
+	// whether the queued run could go to another session of its harness instead
+	CanStart bool `json:"can_start,omitempty"`
 }
 
 // The operation’s own members, including the common op field.
@@ -57,7 +59,7 @@ func (self *AgentAttachedRun) accepts(field string) bool {
 	case "request":
 		return slices.Contains([]string{"model", "effort", "task", "offer", "refs", "when_busy", "dir", "read_only", "program"}, field)
 	case "queued":
-		return field == "device" || field == "label" || field == "place" || field == "reason"
+		return field == "device" || field == "label" || field == "place" || field == "reason" || field == "can_start"
 	case "started":
 		return field == "path" || field == "reason"
 	case "progress":
