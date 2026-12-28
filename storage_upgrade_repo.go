@@ -391,15 +391,5 @@ func (self *storageMigrationRun) dropCopy(repoId Id) error {
 	if err != nil {
 		return err
 	}
-	store := mirror.Store().store
-	entries, err := store.List("")
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if err := store.Remove(entry.Name); err != nil {
-			return err
-		}
-	}
-	return nil
+	return mirror.Store().Forget()
 }

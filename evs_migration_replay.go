@@ -25,13 +25,24 @@ func newEvsMigrationMirror(client *EvsClient, repoId Id, migrationId Id, setting
 	return &EvsMirror{client: client, repoId: repoId, store: store, settings: settings}, nil
 }
 
-// The mirror's own files in store, the evs client's.
+// The mirror's own files in store, the evs client's. One that Forget left a part of is taken away whole first.
 func evsMigrationMirrorStore(store SidecarStore, repoId Id, migrationId Id) (*EvsMirrorStore, error) {
 	directory, err := store.Directory("migration-replay/"+evsUrlId(migrationId)+"/"+evsUrlId(repoId), "")
 	if err != nil {
 		return nil, err
 	}
-	return &EvsMirrorStore{repoId: repoId, store: directory, migrationReplay: true}, nil
+	mirror := &EvsMirrorStore{repoId: repoId, store: directory, migrationReplay: true}
+	var mark [1]byte
+	isLeaving, err := evsMigrationReadRow(directory, evsMirrorLeavingName, mark[:])
+	if err != nil {
+		return nil, err
+	}
+	if isLeaving {
+		if err := mirror.Forget(); err != nil {
+			return nil, err
+		}
+	}
+	return mirror, nil
 }
 
 // Authenticates the source to each listed head before making any of that ref's objects eligible
