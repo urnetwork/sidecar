@@ -251,12 +251,13 @@ func (self *Store) moveSaved(from string, to string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(to, 0o700); err != nil {
-		return err
-	}
 	for _, entry := range entries {
 		if _, err := ParseId(entry.Name()); err != nil {
 			continue
+		}
+		// a folder that nothing goes into would stand for something that waits (HasSaved)
+		if err := os.MkdirAll(to, 0o700); err != nil {
+			return err
 		}
 		if err := os.Rename(filepath.Join(from, entry.Name()), filepath.Join(to, entry.Name())); err != nil {
 			return err

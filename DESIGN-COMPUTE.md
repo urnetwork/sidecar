@@ -6442,8 +6442,9 @@ func (self *Sidecar) Compute() *SidecarCompute         // Balance() json, with w
                                                         // paused or stopped; Overruns(json) json, filtered as
                                                         // Charges is; AnswerOverrun(provider, answer) error, keep,
                                                         // stop or resume, an app's UI act (§44.8)
-func (self *Sidecar) Plans() *SidecarPlans             // §30: List json; Connect(id, host), the sign-in through the
-                                                        // host's browser or a device code; Disconnect(id);
+func (self *Sidecar) Plans() *SidecarPlans             // §30: List json; Connect(id), the sign-in through the
+                                                        // host's browser or a device code, and ConnectAnother(id),
+                                                        // with another account; Disconnect(id);
                                                         // SetGateway(id, harness, on); whether work nobody
                                                         // started may use it (§30.11); Limit events
 func (self *Sidecar) ModelEgresses() string            // json: the exits this device may use for model calls, each
