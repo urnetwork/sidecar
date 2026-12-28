@@ -94,6 +94,8 @@ type HarnessAgentParams struct {
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
 	Name string `json:"name,omitempty"`
+	// What the person says first to a new agent with no Name, whose name is made from it (HarnessAgentSpec.FirstWords).
+	FirstWords string `json:"first_words,omitempty"`
 	// The folder the person runs the command in, whose open threads a new agent of theirs starts with (§36.14).
 	Folder                  string `json:"folder,omitempty"`
 	Model                   string `json:"model,omitempty"`
@@ -663,7 +665,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				spec := &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+				spec := &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, FirstWords: params.FirstWords, Model: model, Profile: HarnessProfileLocal,
 					Tools: params.Tools, Instructions: params.Instructions, SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback,
 					GitHostRepositories: params.GitRepositories}
 				if params.Folder != "" && person(ctx, call) {
