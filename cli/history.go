@@ -140,7 +140,7 @@ func urHistoryPreviewLines(preview *sidecar.EvsDropPreview) []string {
 		if lineage.DropPath.GetBoundary() == sidecar.EvsDropBoundaryRemoved {
 			boundary = "removed; its removal stays"
 		}
-		line := fmt.Sprintf("%s: %d older version(s) dropped, %s", lineage.Path, lineage.DropPath.GetCount(), boundary)
+		line := fmt.Sprintf("%s: %d older version(s) dropped, %s", lineage.Path, len(lineage.OldVersions()), boundary)
 		if lineage.LaterPath != "" {
 			line += fmt.Sprintf(" (an earlier path of %s)", lineage.LaterPath)
 		}
@@ -244,14 +244,17 @@ func urHistoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if err := preview.Nothing(); err != nil {
+					return nil, err
+				}
 				reply := &urHistoryPreviewReply{
-					ConfirmText: sidecar.EvsDropConfirmText(preview), VersionCount: preview.VersionCount, FreedBytes: preview.FreedBytes,
+					ConfirmText: sidecar.EvsDropConfirmText(preview), VersionCount: preview.OldVersionCount(), FreedBytes: preview.FreedBytes,
 					SharedBytes: preview.SharedBytes, InlineBytes: preview.InlineBytes, PackedBytes: preview.PackedBytes,
 					YoungBytes: preview.YoungBytes, Stays: preview.Stays(), Lines: urHistoryPreviewLines(preview),
 				}
 				for _, lineage := range preview.Lineages {
 					reply.Paths = append(reply.Paths, &urHistoryPreviewPath{
-						Path: lineage.Path, LaterPath: lineage.LaterPath, VersionCount: uint64(lineage.DropPath.GetCount()),
+						Path: lineage.Path, LaterPath: lineage.LaterPath, VersionCount: uint64(len(lineage.OldVersions())),
 					})
 				}
 				for _, batch := range preview.Batches {

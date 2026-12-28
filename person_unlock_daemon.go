@@ -37,6 +37,14 @@ func (self *Daemon) sharedUnlockDesk() *PersonUnlockDesk {
 	return self.unlockDesk
 }
 
+// The daemon's one desk, nil for a computer that has no unlock.
+func (self *Daemon) UnlockDesk() *PersonUnlockDesk {
+	if self.PersonUnlock() == nil {
+		return nil
+	}
+	return self.sharedUnlockDesk()
+}
+
 // Asks the person at this computer to unlock for prompt: nil once they did, a *PersonUnlockRefusal otherwise. ctx ends
 // it, so a handler gives one that ends with its caller's session too, and judges again after the answer what it judged
 // before, since a prompt may stand for PromptTimeout. The unlock is for this asking alone.

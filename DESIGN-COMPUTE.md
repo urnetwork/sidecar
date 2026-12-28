@@ -9392,6 +9392,7 @@ message CallContext {                       // ModelCallBody field 15 (§6.8)
 - **No server-side deduplication.** Bytes are never shared across runs, members or networks: that would take convergent encryption, which shows the server which items are equal, or content-defined chunking, whose chunk sizes leak (DESIGN §11.7). Deduplication happens on the device, within one run, over plaintext the device already holds.
 - **Versioning.** Nodes and blobs are record stream files, created once and never replaced, so a versioning setting does not apply to them; a redaction replaces one only as an erasure does, a `redacted` entry standing in its place (§37.9).
 - **Headers in the chain, bodies apart.** A session entry (kinds 54 and 55) is one record entry filed as two files of its writer's stream: at `e/<n>`, where every entry sits (RECORD.md section 5.2), its `RecordEntry` with the signed header, `sealed_body` empty and `body_apart` (field 6) set; and at `s/<n>`, the same n, its sealed body alone, opened with the key row its `e/` file names. Every reader reads every `e/` file, so it verifies each writer's chain seq by seq with nothing taken on trust: an approval filed after any number of session entries, and the session entries up to the writer's head, verify on a device that has fetched no session body. A reader fetches a body when it opens, continues, forks or exports the run (24.7), or shows a page of it (24.6), the vault's mirror every body, and holds it to its header's `body_commitment`: a match completes the entry, and a mismatch alarms and shows the body invalid, as for any body (RECORD.md section 5.5's step 5). Until then the body reads `deferred` while its file is in the stream; `withheld` while its writer still holds it (24.10); and `dropped` once a `coverage` entry the writer files for its run at the drop names its seq in `bodies_dropped`, or once the writer is revoked or removed, its spool gone with it. None of the three alarms or moves a chain; a missing header is still a gap and a second header at one seq a fork, alarmed as RECORD.md section 5.5 has them, and a file at `s/<n>` with no header at `e/<n>` in its push or an earlier one is ignored and alarmed. An ingester files a deposited session entry the same way in its own stream (RECORD.md section 5.4). Every reader learns `s/` and `body_apart` at format 1, before `record.proto` freezes at M3 (RECORD.md section 5.7; Appendix D), so a reader released before M11 still verifies a vault's chains whole and shows session entries generically, their bodies deferred, and the layout needs no activation point (Q-CTXH-17).
+- **A person's search reads what it lacks (2026-12-28).** A device searches the text that it holds. Where a person searches on a device of theirs, the runs that it never opened are read first, the newest before the others, for at most 5 seconds and within the 16 MiB of text that a search may hold. What is still missing then is named in the answer as not searched, and the next search goes on from there. The page of ur.io/app searches held text alone (QD-2118).
 - **The vault, not the agent repo.** The history is the record, so it lives where §7.7 put it: the author's vault, owner-bound, under the record's chains, erasure, retention and disclosure (Q-CTXH-1). The agent repo (§20.4) is readable by the member's other agents and holds an agent's inbox and notes, never history.
 - **Journal first.** The Harness and the gateway journal each node, sealed and signed, before the call that reads it is sent, and each node of the response before the event that completes it goes out (`response.output_item.done`, `content_block_stop`, the chunk carrying `finish_reason`), so before any tool it asks for can start, since a harness may start a tool as its item completes (Codex takes function calls from `response.output_item.done`, §8.3), and before the stream's terminal event (IC-19); the record's journal (RECORD.md section 5.3), local and fsynced, is all IC-19 waits for. A call whose context cannot be journaled is not made.
 - **This device's copy** (CO-187). The bodies of the runs a device wrote or has shown are also kept, sealed, under its session component (`copy/`), at most 512 MiB in all (`LocalCopyByteCount`), the runs used longest ago going whole. In a browser it is at most 128 MiB, since a browser drops everything a site keeps once it keeps too much (DESIGN-UI.md D-UI-71; not built yet: every leg has 512 MiB today). A run's thread opens and pages back from it with no request. It is a cache of the vault and never a source: each entry was signed here or verified as it was fetched, an erased or expired entry leaves it with the sync that says so, and losing it costs one fetch.
@@ -14832,7 +14833,9 @@ memory    memory is the hard limit: running short of CPU throttles work, while r
           available and no memory pressure, each kind of work counted by its measured peak (below)
 cpu       CPU is soft: the scheduler stops starting more work at the CPU target, 95% of measured load by
           default (35.19), never a cap on what runs; each kind counts by its average use, so work that mostly
-          waits, agents waiting on models and tools, may oversubscribe the cores many times over (VenusRL)
+          waits, agents waiting on models and tools, may oversubscribe the cores many times over (VenusRL);
+          the file tools of the agent that the person waits on start over the target too, since another
+          program may keep every core for an hour
 storage   storage keeps room for the work's writes plus a 10% reserve, each writer child's workspace copy
           counted at its measured size (§34.8), and its throughput too: unpacking and copying run only as
           many at once as the volume's bandwidth carries (SWE-MiniSandbox)
@@ -15587,6 +15590,14 @@ work      a run with the thread as its task: check, commit, merge by the reposit
           where the open one is busy; with no session open there, the row says "Open Claude Code or another
           harness with sidecar on dana-laptop to finish this", and the thread stays open, nothing waiting on
           it
+          an agent's own folder on the device it runs on is no such folder, as no other harness ever opens
+          there: that device's Harness merges its branch itself, in every app, as it does an enclave's (below),
+          but reads the clone itself, commits there what the sheet listed, and publishes the merge with the
+          branch's commits and no push of the branch. The merge is untrusted data where the run that left the
+          work or the clone it stands in is, and no standing approval covers it. It is taken where the clone's
+          origin is a listed repository in EVS that the device may read and write; else a merge would publish
+          nothing, and the row says "book isn't in your network's storage. Ask the agent that left this to
+          merge it there"
           while a Finish of the same repository still holds that session, the sheet waits for it, up to 5
           seconds, and then says "The harness on dana-laptop is still finishing other work in this
           repository": a session is open, so opening one is not what helps
@@ -15682,7 +15693,8 @@ removed   only then the branch, the worktree or the stash the thread names, and 
           changed after the sheet listed it, the removal stops and the sheet shows it again
 who       the removal is the person's act: on the device that holds the folder, the daemon carries it out with
           the bundled git (§13.4), which runs nothing a repository names; for the Harness's own work in EVS,
-          the Harness; never an agent; dropped from a phone for a laptop's folder, it is carried out when the
+          the Harness, and in its agents' own folders on this device too, which nobody adds; never an agent;
+          dropped from a phone for a laptop's folder, it is carried out when the
           laptop is next online, the row saying so; where the work has changed by then, or its folder isn't
           there, as on a disk that isn't plugged in, the laptop removes and closes nothing and asks again (QD-2064)
 restore   Restore, under the review's Dropped or `ur threads restore <id>`, puts the branch, worktree, changes
@@ -16499,8 +16511,13 @@ input     masked, with no echo, in the platform's secure field; nothing can copy
           password manager may fill ur's field, and nothing else
 presence  required: Submit waits for the person's presence on that device, its own authenticator, a
           fingerprint, a face or its passcode, or a presence key (DESIGN §16.7; owner decision 290), so no
-          synthetic input answers; a device with none, such as a terminal over SSH, answers no human-only
-          prompt and names one that can
+          synthetic input answers; a terminal over SSH answers no human-only prompt and names a device that can
+no key    a computer where the person has no presence key confirms with its own unlock (DESIGN §8.5; decision
+          1645): one request, one value, one destination, all of it in the dialog first and again in the
+          prompt's words; the value goes to that one call, so neither use for the run nor a save is offered,
+          and a saved value confirmed this way is held for no later call; a call for two values, a computer
+          with no unlock and a network whose policy takes no unlock (evidenceUnlock) answer none, and name a
+          device that can; the prompt opens after the person's own answer alone, never for an agent's ask
 submit    Submit is also the approval for that call, signed by the device as any approval is (I-8)
 cancel    fails only that call, "declined", as a message to the agent; the run goes on
 waits     the call is parked (§34.6) and the agent goes on with work that doesn't need it; in a run no one
@@ -16515,7 +16532,8 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
 - A presence check that fails, or that the person dismisses, sends nothing and declines nothing: the call waits on, and they can try again until it expires. Cancel alone declines it, and Cancel wins over a check still open. An app's dialog does the same: it clears its fields, says that nothing was sent and asks again, before any request that waits behind it.
 - A terminal that goes while the check is open takes its answer with it. A request that expired, ended or was answered elsewhere clears the field and what was typed.
 - Over SSH no field opens and neither Submit nor Cancel is offered: the takeover names the device that asked, to be answered at its own screen, since a dialog stays on the device that asked (QD-2000).
-- A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
+- A daemon whose authenticator lost the device's registered presence key, or one with neither such a key nor an unlock that confirms, refuses the call at once and names a device that can answer.
+- The Windows and Linux apps show the dialog over the same methods (`human.pending`, `human.submit`, `human.decline`), since their agents run in ur's daemon; the daemon asks for the presence key or the unlock itself.
 - A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you.
 - Private inputs stand last in Needs you, and one that arrives takes no keys from what the person is doing.
 - A lookalike is a host outside every domain the policy's services have that reads as one of them once its likely-confused letters do (`rn` and `m`, `0` and `o`), or that holds one before its own end. The dialog names the real domain. This warning is the dialog's alone: a value stays held or saved for its host as the services listed change.

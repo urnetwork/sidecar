@@ -18,7 +18,8 @@
 //	             detail the folder's path, or a web page's: fill_password, fill_code, fill_passkey, fill_passkey_new or
 //	             fill_address, whose name is the site and detail the browser, a bar and the account or nothing, or
 //	             browser_pair, whose name is the network's and detail the number that the browser shows, a space and the
-//	             browser.
+//	             browser, or private_value, also with _outside, one value that the person gives to an agent's one call,
+//	             whose name is where it goes and detail the value's name, a bar and the agent's name or nothing.
 //	             The caller is who the bus says it is, never who the message says, and polkit asks that
 //	             caller's own user for that user's own password (auth_self, kept for no later ask)
 //	the text     name and detail alone, cleaned and cut (clean), and a short id or a code only as one: the words around
@@ -116,6 +117,9 @@ const (
 	purposeFillPasskeyNew = "fill_passkey_new"
 	purposeFillAddress    = "fill_address"
 	purposeBrowserPair    = "browser_pair"
+	// One private value that an agent asked for, for one use.
+	purposePrivateValue        = "private_value"
+	purposePrivateValueOutside = "private_value_outside"
 )
 
 // The purposes, each with its action in network.ur.unlock.policy, whose message has the words.
@@ -161,6 +165,9 @@ var actions = map[string]string{
 	purposeFillPasskeyNew: "network.ur.unlock.fill-passkey-new",
 	purposeFillAddress:    "network.ur.unlock.fill-address",
 	purposeBrowserPair:    "network.ur.unlock.browser-pair",
+
+	purposePrivateValue:        "network.ur.unlock.private-value",
+	purposePrivateValueOutside: "network.ur.unlock.private-value-outside",
 }
 
 // The purposes that are a request's.
@@ -265,6 +272,13 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{"network": quoted(name), "browser": clean(browser), "code": number}
+	case purposePrivateValue, purposePrivateValueOutside:
+		value, agent, _ := strings.Cut(detail, "|")
+		if !says(name) || !says(value) || actMaxCount < len([]rune(name)) {
+			// a destination that is cut could pass for another
+			return answerFailed, nil
+		}
+		details = map[string]string{"destination": cleanTo(name, actMaxCount), "value": quoted(value), "asker": asker(agent)}
 	case purposeStorageMoveLeave:
 		if !says(name) || !says(detail) {
 			return answerFailed, nil

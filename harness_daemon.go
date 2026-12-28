@@ -157,6 +157,8 @@ type HarnessPromptReply struct {
 type HarnessEventsParams struct {
 	Network string `json:"network,omitempty"`
 	Agent   string `json:"agent"`
+	// With no Agent: the run of the one that is meant, which its reader knows alone, as after a program was started.
+	Run string `json:"run,omitempty"`
 	// The seq of the last event taken; 0 for none yet.
 	After uint64 `json:"after,omitempty"`
 	// How long to wait for an event past After where none is there yet, in milliseconds, at most DaemonViewWait.
@@ -165,6 +167,23 @@ type HarnessEventsParams struct {
 	// Opens a thread: the reply's thread says where it starts, with no events yet. A daemon older than this refuses the
 	// member, as it does any it does not know, and still answers an ordinary read.
 	Thread bool `json:"thread,omitempty"`
+}
+
+// The agent that params names, by its id or by its run.
+func (self *Harness) eventsAgent(params *HarnessEventsParams) (Id, error) {
+	if params.Agent == "" && params.Run != "" {
+		if runId, err := ParseId(params.Run); err == nil {
+			if agentId, ok := self.AgentOfRun(runId); ok {
+				return agentId, nil
+			}
+		}
+		return Id{}, fmt.Errorf("%w: none is at the run %q", ErrHarnessAgentUnknown, params.Run)
+	}
+	agentId, err := ParseId(params.Agent)
+	if err != nil {
+		return Id{}, fmt.Errorf("%w: %q", ErrHarnessAgentUnknown, params.Agent)
+	}
+	return agentId, nil
 }
 
 // harness.events' reply.
@@ -597,6 +616,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		}, {
 			Name:    HarnessDaemonMethodAgent,
 			Network: true,
+			// A new agent's name, repo and instructions are written to the network first, which takes as long as the
+			// network does. Cut off in between, the person would be told that nothing opened.
+			Long: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &HarnessAgentParams{}
 				if err := harnessDaemonParams(call, params); err != nil {
@@ -756,9 +778,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				agentId, err := ParseId(params.Agent)
+				agentId, err := harness.eventsAgent(params)
 				if err != nil {
-					return nil, fmt.Errorf("%w: %q", ErrHarnessAgentUnknown, params.Agent)
+					return nil, err
 				}
 				view := harness.viewLog()
 				personView := person(ctx, call)

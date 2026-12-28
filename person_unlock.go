@@ -104,6 +104,10 @@ const (
 	PersonUnlockFillAddress    PersonUnlockPurpose = "fill_address"
 	// A web browser that may ask for those from then on, in the network that the prompt names.
 	PersonUnlockBrowserPair PersonUnlockPurpose = "browser_pair"
+	// One private value that an agent asked for, given to the one call that the person read in its dialog
+	// (human_unlock.go), and the same for an agent that had read content from outside.
+	PersonUnlockPrivateValue        PersonUnlockPurpose = "private_value"
+	PersonUnlockPrivateValueOutside PersonUnlockPurpose = "private_value_outside"
 )
 
 // How the person ends what PersonUnlockMailReceive allows, as its prompt says it beside the app, which not everybody has
@@ -145,6 +149,9 @@ type PersonUnlockPrompt struct {
 	ClosedCount int
 	// A fill's and PersonUnlockBrowserPair's: the web browser. The latter's Code is the number that the browser shows.
 	Browser string
+	// A private value's: its name, and the whole address or the computer that it goes to. Agent asks for it.
+	Value       string
+	Destination string
 }
 
 // How many folders a prompt names, and how much of one's path.
@@ -152,6 +159,9 @@ const (
 	personUnlockFolderNameMaxCount = 3
 	personUnlockFolderMaxCount     = 120
 )
+
+// How long a private value's destination may be, which a prompt never cuts: an https origin of the longest host name fits.
+const personUnlockDestinationMaxCount = 300
 
 // Whether the prompt is for a request, which takes Act and Code.
 func (self *PersonUnlockPrompt) request() bool {
@@ -177,6 +187,11 @@ func (self *PersonUnlockPrompt) fill() bool {
 	return false
 }
 
+// Whether the prompt is for a private value, which takes Value and Destination.
+func (self *PersonUnlockPrompt) privateValue() bool {
+	return self.Purpose == PersonUnlockPrivateValue || self.Purpose == PersonUnlockPrivateValueOutside
+}
+
 // Whether the prompt says enough for a person to answer it.
 func (self *PersonUnlockPrompt) whole() bool {
 	switch {
@@ -195,6 +210,8 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return mailSecretLine(self.Network) != "" && promptLine(self.Folder) != ""
 	case self.fill():
 		return mailSecretLine(self.Site) != "" && mailSecretLine(self.Browser) != ""
+	case self.privateValue():
+		return mailSecretLine(self.Value) != "" && promptLine(self.Destination) != "" && len([]rune(self.Destination)) <= personUnlockDestinationMaxCount
 	case self.Purpose == PersonUnlockBrowserPair:
 		return mailSecretLine(self.Network) != "" && mailSecretLine(self.Browser) != "" && mailBrowserCodeShaped(self.Code)
 	case self.Purpose == PersonUnlockStorageMoveWithout, self.Purpose == PersonUnlockRemovedDelete:
@@ -294,6 +311,11 @@ func (self *PersonUnlockPrompt) browser() string {
 	return strings.ReplaceAll(mailSecretLine(self.Browser), "\"", "?")
 }
 
+// The private value as a prompt names it, in quotes that its name can't close.
+func (self *PersonUnlockPrompt) value() string {
+	return "\"" + strings.ReplaceAll(mailSecretLine(self.Value), "\"", "?") + "\""
+}
+
 // The network as a prompt names it, in quotes that its name can't close.
 func (self *PersonUnlockPrompt) network() string {
 	return "\"" + strings.ReplaceAll(mailSecretLine(self.Network), "\"", "?") + "\""
@@ -336,6 +358,13 @@ func (self *PersonUnlockPrompt) Words() string {
 			return "approve: " + request + ". Your key approves this: your network takes no approval by this computer's unlock alone. The agent had read content from outside"
 		}
 		return "approve: " + request
+	}
+	if self.privateValue() {
+		words := "give the private value " + self.value() + " to " + promptLine(self.Destination) + ", for one use, " + self.asker()
+		if self.Purpose == PersonUnlockPrivateValueOutside {
+			words += ". The agent had read content from outside"
+		}
+		return words
 	}
 	switch self.Purpose {
 	case PersonUnlockFirstPass:
@@ -424,6 +453,9 @@ func (self *PersonUnlockPrompt) Words() string {
 func (self *PersonUnlockPrompt) Sentences() string {
 	if self.request() {
 		return "ur was asked to " + self.Words() + ". Unlock only if you have read this request in the app or with \"ur approve\"."
+	}
+	if self.privateValue() {
+		return "ur was asked to " + self.Words() + ". Unlock only if you have read this request in the app or with \"ur secrets answer\"."
 	}
 	return "ur was asked to " + self.Words() + ". Unlock only if you asked for this just now."
 }

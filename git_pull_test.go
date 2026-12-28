@@ -164,4 +164,11 @@ func TestPushNamesItsBranch(t *testing.T) {
 			}
 		}
 	}
+	// HEAD is the branch that is checked out, under its own name or the one after the colon
+	porcelain.run("switch", "-c", "last")
+	for _, step := range []struct{ source, named string }{{source: "HEAD", named: "last -> last"}, {source: "HEAD:other", named: "last -> other"}} {
+		if pushed := porcelain.run("push", "origin", step.source); !strings.Contains(pushed.Stderr, " * [new branch]      "+step.named) {
+			t.Errorf("the push of %s said %q", step.source, pushed.Stderr)
+		}
+	}
 }

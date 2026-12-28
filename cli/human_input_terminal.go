@@ -1,6 +1,7 @@
 // An agent's private question, answered on a terminal's own lines by ur secrets answer (DESIGN-COMPUTE §37.15, T42). The
 // console answers it under Needs you (harness_console_human.go). The daemon keeps the request (the root's
-// human_dialog_daemon.go), and this computer's own presence check follows the answer. A value is read with the echo off,
+// human_dialog_daemon.go), and this computer's own presence check follows the answer, or its unlock, for one value and one
+// call, where the person has no presence key here (human_unlock.go). A value is read with the echo off,
 // sent over the control socket alone, and cleared.
 
 package cli
@@ -26,6 +27,9 @@ func urHumanAnswerError(err error) string {
 	}
 	return sidecar.HarnessSanitizeLine(rpcErr.Message)
 }
+
+// What the person reads before this computer asks for its unlock.
+const urHumanUnlocking = "Unlock this computer to send it, for this one use."
 
 // Whether now holds a request that before didn't.
 func urHumanAsksAnew(before []*sidecar.DaemonHumanRequest, now []*sidecar.DaemonHumanRequest) bool {
@@ -71,7 +75,11 @@ func urSecretAnswer(ctx context.Context, cli *urCli, network string, decline boo
 		case decline:
 			err = declineUrHuman(ctx, cli, network, request.Request.RequestId)
 		default:
-			cli.printf("%s\n", urHarnessHumanChecking)
+			if answer.Shown.Once {
+				cli.printf("%s\n", urHumanUnlocking)
+			} else {
+				cli.printf("%s\n", urHarnessHumanChecking)
+			}
 			err = sendUrHumanAnswer(ctx, cli, answer)
 		}
 		for _, value := range answer.Values {
@@ -97,13 +105,20 @@ func urSecretAnswer(ctx context.Context, cli *urCli, network string, decline boo
 // Hands the answer to the daemon, and waits until the person's presence verified or did not.
 func sendUrHumanAnswer(ctx context.Context, cli *urCli, answer *sidecar.DaemonHumanSubmitParams) error {
 	reply := &sidecar.DaemonHumanSubmitted{}
-	if err := cli.awaitDaemon(ctx, sidecar.HumanInputsMethodSubmit, answer, true, reply); err != nil {
+	call := cli.awaitDaemon
+	if answer.Shown.Once {
+		call = cli.awaitDaemonUnlocking
+	}
+	if err := call(ctx, sidecar.HumanInputsMethodSubmit, answer, true, reply); err != nil {
 		return fmt.Errorf("nothing was sent. %s", urHumanAnswerError(err))
 	}
 	switch reply.Outcome {
 	case sidecar.HumanInputSubmitted:
 		return nil
 	case sidecar.HumanInputUnverified:
+		if words := urUnlockReasonWords[reply.Refused]; words != "" {
+			return fmt.Errorf("nothing was sent: %s. The request still waits%s", words, urUnlockWaysHere(reply.Refused))
+		}
 		return errors.New("nothing was sent: presence was not verified. The request still waits")
 	case sidecar.HumanInputAnswering:
 		return errors.New("nothing was sent: the request is being answered on another terminal")
@@ -143,7 +158,11 @@ func readUrHumanAnswer(tty urTty, params *sidecar.DaemonHumanSubmitParams, decli
 		}
 		label := sidecar.HarnessSanitizeLine(field.Label)
 		if field.Saved {
-			if use, err := yes(fmt.Sprintf("Use your saved %q in this run?", label)); err != nil || !use {
+			use := "Use your saved %q in this run?"
+			if request.Once {
+				use = "Use your saved %q once?"
+			}
+			if use, err := yes(fmt.Sprintf(use, label)); err != nil || !use {
 				return false, err
 			}
 			params.Values, params.Uses = append(params.Values, nil), append(params.Uses, "")

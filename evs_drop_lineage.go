@@ -186,6 +186,22 @@ func (self *EvsRepo) dropLineage(ctx context.Context, refName []byte, path strin
 	return &EvsDropLineage{Path: path, DropPath: dropPath, Listed: listed, Versions: walk.versions}, nil
 }
 
+// The old versions of the path that the drop takes, newest first, as a person counts them (evs_old_versions.go): what it lists but the
+// version that stands, whose content the DROP writes again, and but what an earlier drop took.
+func (self *EvsDropLineage) OldVersions() []*EvsHistoryVersion {
+	versions := self.Versions
+	if self.DropPath.GetBoundary() == EvsDropBoundaryWritten && 0 < len(versions) {
+		versions = versions[1:]
+	}
+	old := []*EvsHistoryVersion{}
+	for _, version := range versions {
+		if !version.Removed && len(version.EntrySha256) != 0 && version.State == EvsVersionStateKept {
+			old = append(old, version)
+		}
+	}
+	return old
+}
+
 // Takes the lineage's list away. Safe to call again.
 func (self *EvsDropLineage) Close() {
 	if self.Listed != nil {

@@ -5,9 +5,11 @@
 // refuses there; the daemon's team.read and member.review.* methods take the scope over the daemon's own config follower,
 // by the name captureDaemonMemberTeamScope, and so does a person's control session that lists the member's other devices
 // (harness_remote_daemon.go), searches the member's sessions (session_search_member_daemon.go), or exports or shares a
-// program (withDaemonMemberTeamScope; program_export_daemon.go, program_share_daemon.go). Nothing else does: opening an
-// agent on another device, a device's management, an enclave's tools, an agent's own listing and a program's export by
-// any other call stay refused without a replica. A capture pins this device's
+// program (withDaemonMemberTeamScope; program_export_daemon.go, program_share_daemon.go), and so does harness_run's
+// start on another device (harness_subagent_remote.go; DESIGN-MCP 51.11), which the person approves with its device,
+// model, limit and whole text. Nothing else does: opening an agent on another device, a device's management, an
+// enclave's tools, an agent's own listing and a program's export by any other call stay refused without a replica. A
+// capture pins this device's
 // committed enrollment (its network row, the opened keychain and the hash of its signed identity record, whose inner
 // binding it verifies again), the standing config client with its log and state, and the installed ConfigAuthority, and
 // refuses unless the expected member is the signed, consented member this device's admission names, an admission with no

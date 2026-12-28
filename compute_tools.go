@@ -145,8 +145,8 @@ type computeBudgetRaises interface {
 }
 
 // Whether the server raises a budget that this device's person approved. It keeps none of a network whose store is its
-// own, as one without a compute plan is, and refuses every raise there (QD-1544): the budgets are the person's own, in
-// Settings. Yes while the device doesn't know yet where the network's store is.
+// own, as one without a compute plan is, and refuses every raise there (QD-1544): the budgets are the person's own, in the
+// network's rules. Yes while the device doesn't know yet where the network's store is.
 func (self *Sidecar) computeBudgetRaisesTaken() bool {
 	return self.StorageMode() == StorageModeHosted
 }
@@ -205,7 +205,7 @@ type ComputeBalanceToolAnswer struct {
 	Budget *ComputeBudgetLeft `json:"budget"`
 	// Whether what is left is known.
 	LeftKnown bool `json:"left_known"`
-	// Nobody raises the budget for the asking: the person changes it in Settings (Sidecar.computeBudgetRaisesTaken).
+	// Nobody raises the budget for the asking: the person changes it in the network's rules (Sidecar.computeBudgetRaisesTaken).
 	PersonOnly bool `json:"person_only,omitempty"`
 }
 
@@ -259,8 +259,9 @@ func (self *ComputeTools) BalanceAnswer(ctx context.Context, agentId Id, caps *H
 	return answer, nil
 }
 
-// What an agent is told where it can't ask for more.
-const computeBudgetPersonOnlyText = "You can't ask for a higher budget here. Your person changes it in Settings; tell them if you need more."
+// What an agent is told where it can't ask for more, with the way its person has: no app has a page for the budgets of the
+// network's rules, so it's ur's.
+const computeBudgetPersonOnlyText = "You can't ask for a higher budget here. Your person sets the budgets themselves, in the compute block of the network's rules: on a computer, `ur acl show --file` writes the rules out to edit, and `ur acl push` saves them. Tell them if you need more."
 
 // The answer as the model reads it: plain sentences of words and amounts, no balance.
 func (self *ComputeBalanceToolAnswer) ModelText() string {

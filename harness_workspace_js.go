@@ -25,6 +25,9 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 	return newHarnessMemoryWorkspace(args), nil
 }
 
+// The browser's agents have no folders.
+func (self *Harness) workspacesFolder() string { return "" }
+
 // A workspace a run left is gone with the page it was in.
 func takeHarnessWorkspace(args *harnessWorkspaceArgs, name string) (*harnessWorkspace, error) {
 	return nil, fs.ErrNotExist

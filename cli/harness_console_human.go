@@ -30,11 +30,19 @@ const (
 	urHarnessHumanChecking   = "Confirm with this device's presence check."
 	urHarnessHumanSubmitted  = "Submitted."
 	urHarnessHumanUnverified = "Presence was not verified. Open Needs you to try again."
+	urHarnessHumanElsewhere  = "Nothing here can ask for your password. Run ur secrets answer in another terminal."
 	urHarnessHumanClosed     = "That request closed. Nothing was sent."
 	urHarnessHumanAnswering  = "That request is being answered on another terminal."
 	urHarnessHumanLost       = "Lost the daemon. Nothing was sent."
 	urHarnessHumanFailed     = "That did not reach the daemon. Open Needs you to try again."
 )
+
+// The private inputs of one network, which the console and ur secrets answer show, and the desktop app beside them
+// (DESIGN-COMPUTE §37.15). This computer's presence key confirms each answer, or its own unlock where the person has no
+// key here.
+func newUrHumanInputs(daemon *sidecar.Daemon, clock sidecar.Clock) *sidecar.DaemonHumanInputs {
+	return sidecar.NewDaemonHumanInputs(&sidecar.DaemonHumanInputsArgs{Provider: daemon.PresenceProvider, Unlock: daemon.UnlockDesk, Clock: clock})
+}
 
 // The daemon's side: each network's own queue, for the person alone.
 func init() {
@@ -257,6 +265,10 @@ func urHarnessHumanOutcome(reply *sidecar.DaemonHumanSubmitted, err error) strin
 	case sidecar.HumanInputSubmitted:
 		return urHarnessHumanSubmitted
 	case sidecar.HumanInputUnverified:
+		if reply.Refused == sidecar.PersonUnlockNoAgent {
+			// this screen can't hold the system's own question
+			return urHarnessHumanElsewhere
+		}
 		return urHarnessHumanUnverified
 	case sidecar.HumanInputAnswering:
 		return urHarnessHumanAnswering

@@ -886,6 +886,10 @@ func TestHarnessPromptWaitsForASettledRunToLeave(t *testing.T) {
 	if !agent.Running() {
 		t.Fatal("the run left before its record did")
 	}
+	// nothing says later that it is idle, so the list of agents doesn't call it running now
+	if states := world.harness.AgentStates(t.Context()); len(states) != 1 || states[0].Running {
+		t.Fatalf("after agent_settled the agents are %+v", states)
+	}
 	gone, cancel := context.WithCancel(t.Context())
 	cancel()
 	if err := agent.Prompt(gone, "given up", nil); !errors.Is(err, context.Canceled) {

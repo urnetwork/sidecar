@@ -104,7 +104,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 			case computeHostTakesBudgetRaises(self.harness.budgetRaiser):
 				options = append(options, HarnessFailureRaiseBudget)
 			default:
-				message += " " + harnessFailureBudgetInSettings
+				message += " " + harnessFailureBudgetInRules
 			}
 		}
 	}
@@ -190,7 +190,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 }
 
 // What the question says in HarnessFailureRaiseBudget's place where the server raises no budget.
-const harnessFailureBudgetInSettings = "Change the agent's budget in Settings, then retry."
+const harnessFailureBudgetInRules = "The agent's budget is in the compute block of your network's rules: change it there with ur acl push on a computer, then retry."
 
 // What a person who chose HarnessFailureLocal is told where the catalog recommends no local model for this device.
 const harnessFailureNoLocal = "This device can run no local model now."

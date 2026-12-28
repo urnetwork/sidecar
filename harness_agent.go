@@ -1624,6 +1624,14 @@ func (self *harnessAgent) Running() bool {
 	return self.running
 }
 
+// Whether the agent is at a prompt, as its events tell it. It says that it settled a moment before it is idle, while the last of
+// the turn is still written, and nothing says when that is done: who reads the state on that event must not find it running.
+func (self *harnessAgent) atPrompt() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.running && !self.settled
+}
+
 // Marks the agent running, answering the run's context; refused while running or closed.
 func (self *harnessAgent) startRun() (context.Context, error) {
 	self.stateLock.Lock()

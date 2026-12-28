@@ -105,6 +105,8 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 	case sidecar.PersonUnlockFillPassword, sidecar.PersonUnlockFillCode, sidecar.PersonUnlockFillPasskey,
 		sidecar.PersonUnlockFillPasskeyNew, sidecar.PersonUnlockFillAddress:
 		name, detail = prompt.Site, strings.ReplaceAll(prompt.Browser, "|", "?")+"|"+prompt.Account
+	case sidecar.PersonUnlockPrivateValue, sidecar.PersonUnlockPrivateValueOutside:
+		name, detail = prompt.Destination, strings.ReplaceAll(prompt.Value, "|", "?")+"|"+prompt.Agent
 	case sidecar.PersonUnlockBrowserPair:
 		name, detail = prompt.Network, prompt.Code+" "+prompt.Browser
 	case sidecar.PersonUnlockStorageMoveWithout, sidecar.PersonUnlockRemovedDelete:

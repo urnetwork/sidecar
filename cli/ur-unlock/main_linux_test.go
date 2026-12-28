@@ -297,6 +297,12 @@ func TestTheKeysAskingsTakeNoMoreThanTheyShow(t *testing.T) {
 		{purpose: "takeout", detail: "/home/ada/copy", answer: answerFailed},
 		{purpose: "takeout_logins", name: "acme", detail: "/" + strings.Repeat("d", actMaxCount), answer: answerYes, details: map[string]string{"network": `"acme"`, "folder": `"/` + strings.Repeat("d", actMaxCount-1) + `…"`}},
 		{purpose: "takeout_logins", name: "acme", detail: " ", answer: answerFailed},
+		{purpose: "private_value", name: "https://registry.example:443", detail: "Registry|lead", answer: answerYes, details: map[string]string{"destination": "https://registry.example:443", "value": `"Registry"`, "asker": `for the agent "lead" on this computer`}},
+		{purpose: "private_value_outside", name: "build-1 (hetzner)", detail: `Reg" <b>|le"ad`, answer: answerYes, details: map[string]string{"destination": "build-1 (hetzner)", "value": `"Reg? ?b?"`, "asker": `for the agent "le?ad" on this computer`}},
+		{purpose: "private_value", name: "https://registry.example:443", detail: "Registry|", answer: answerYes, details: map[string]string{"destination": "https://registry.example:443", "value": `"Registry"`, "asker": "asked for on this computer"}},
+		{purpose: "private_value", name: "https://registry.example:443", detail: "|lead", answer: answerFailed},
+		{purpose: "private_value", detail: "Registry|lead", answer: answerFailed},
+		{purpose: "private_value", name: "https://" + strings.Repeat("d", actMaxCount), detail: "Registry|lead", answer: answerFailed},
 	} {
 		self, checks := newTestUnlocker(&polkitResult{IsChallenge: true}, &polkitResult{IsAuthorized: true})
 		answer, _ := self.Ask(c.purpose, c.name, c.detail, ":1.9")
@@ -330,8 +336,10 @@ func TestPackagedFilesNameTheProgram(t *testing.T) {
 		strings.Count(policy, " $(act), $(asker) (request $(code)). ") != len(requestPurposes) ||
 		strings.Count(policy, " Your key approves this, and it lasts until you take it back in the app. ") != 2 ||
 		strings.Count(policy, " Your key approves this: your network takes no approval by this computer's unlock alone. ") != 2 ||
-		strings.Count(policy, " The agent had read content from outside. ") != 3 ||
-		strings.Count(policy, " Unlock only if you asked for this just now.</message>") != len(actions)-len(requestPurposes) ||
+		strings.Count(policy, " The agent had read content from outside. ") != 4 ||
+		strings.Count(policy, " give the private value $(value) to $(destination), for one use, $(asker). ") != 2 ||
+		strings.Count(policy, " Unlock only if you have read this request in the app or with \"ur secrets answer\".</message>") != 2 ||
+		strings.Count(policy, " Unlock only if you asked for this just now.</message>") != len(actions)-len(requestPurposes)-2 ||
 		strings.Count(policy, " Unlock only if you have read this request in the app or with \"ur approve\".</message>") != len(requestPurposes) ||
 		strings.Count(policy, "<allow_") != 3*len(actions) {
 		t.Error("an action asks for something else than the person's own password, or does not name what for")
