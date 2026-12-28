@@ -133,7 +133,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | git-unsaved | See work that isn't saved anywhere else, and save it | T85 | THR-4 | LeftOpen Kept UnsavedWork |  |  | SavesWorkThatWasLeft DeletesWorkThatWasLeft |
 | program-make | Keep a run as a program, run it, see it run, stop it | T13 T14 D4 | PROG-3 | Programs Program ProgramNotices |  |  | SchedulesAProgram TakesOverAProgram |
 | program-schedule | Run a program at its times | T18 | PROG-2 | ProgramSchedule StandingApprovals | 29 | lasting_approvals | SchedulesAProgram |
-| program-share | Share or export a program; the person's own computer answers the link, a Mac alone too (1423) | T15 T16 | PROG-1 | ProgramShare ProgramExport | 28 |  | SharesAProgram |
+| program-share | Share or export a program; the person's own computer answers the link, a Mac alone too (1423) | T15 T16 | PROG-1 | ProgramShare ProgramExport | 28 |  | SharesAProgramOnOwnStorage SharesAProgramOnCompute |
 | program-import | Take a program over from a file or link | T17 | PROG-1 | ProgramImport |  |  | TakesOverAProgram |
 | template | Install a template, see its checks and its report, take an update | T50 T51 T52 T53 | TMPL-1 TMPL-2 | Templates TemplateChecks TemplateReport TemplateReviewer TemplateDrafts TemplateUpdate |  |  | InstallsATemplate UpdatesATemplate |
 | skill-open | Open and read the skills that come with the app | T54 T55 | IMP-1 | Skills SkillGet SkillFile |  |  | OpensASkill |
@@ -142,7 +142,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | enclave | Start a computer in the cloud at a provider, use it, stop and delete it | T2 T3 T67 B11 | ENC-1 ENC-2 | Harnesses ComputePlans EnclaveLaunch | 19 20 22 |  | UsesAComputerInTheCloud RefusesAComputer ComputerDoesNotCome ComputerNeverStarts RemovesAComputer QuitsWhileAComputerStarts ComputerWithoutMoney CommunityIsRentedNoComputer |
 | cloud-own | Make a computer in one's own Google Cloud or AWS | CL1 CL2 CL3 CL4 CL5 CL6 CL7 CL8 CL9 CL10 | ENC-5 ENC-6 | CloudSetup CloudMachines CloudUnfinished CloudSignIn |  |  | OwnCloudAtGoogle OwnCloudAtAws |
 | service | Connect an account once (Google and others), and let an agent use it (our code proved with a made-up service; a released app connects none until a signed policy names one) |  | TOOL-4 | Connections | 26 | connected_services | ConnectsAServiceOnce |
-| auto-approve | Let the classifier approve the ordinary; see and take back what lasts |  | SAFE-1 | AutoApprovals StandingApprovals AutoApprovalsSheet |  | automatic_approvals lasting_approvals | KeepsAutomaticApprovals TakesBackALink |
+| auto-approve | Let the classifier approve the ordinary; see and take back what lasts |  | SAFE-1 | AutoApprovals StandingApprovals AutoApprovalsSheet |  | automatic_approvals lasting_approvals | KeepsAutomaticApprovals TakesBackALinkOnOwnStorage TakesBackALinkOnCompute |
 
 ## Network, Bridge and storage
 
