@@ -830,7 +830,7 @@ func TestWhoeverMakesACodeHearsWhetherItOpens(t *testing.T) {
 	} {
 		groups := &testRecoveryWraps{waits: c.waits}
 		host := &Sidecar{settings: testDefaultSettings(), clock: testNoWaitClock{Clock: RealClock{}}}
-		uninstall := host.InstallRecovery(&SidecarRecoveryArgs{Groups: groups})
+		uninstall := host.InstallRecovery(&SidecarRecoveryArgs{Groups: groups, Heads: struct{ SidecarRecoveryHeads }{}})
 		host.AwaitRecoveryWraps(t.Context(), c.rotation)
 		if c.rotation.RewrapPending != c.pending || groups.tries != c.tries {
 			t.Errorf("%s: pending %t after %d tries", c.name, c.rotation.RewrapPending, groups.tries)
