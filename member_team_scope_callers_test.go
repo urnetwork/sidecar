@@ -12,6 +12,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"maps"
@@ -193,6 +194,30 @@ func TestMemberTeamScopeRefusesProgramExportWithoutAReplica(t *testing.T) {
 	}
 	if count := readUnder(withDaemonMemberTeamScope(t.Context())); count < 2 {
 		t.Fatalf("for the daemon's own export the vault's rights were read %d times", count)
+	}
+}
+
+// A share of a program with its history reads that history again as the approved share is written, so program.share has
+// the scope that program.share.review had: without it the share a person approved is refused on a computer that runs ur.
+// Taking a share back and narrowing one read no history and have none.
+func TestProgramShareIsWrittenUnderItsReviewsScope(t *testing.T) {
+	stop, called := errors.New("the scope is known"), ""
+	scoped := map[string]bool{}
+	for _, method := range programShareDaemonMethods(func(ctx context.Context, call *DaemonCall, network string) (*ProgramShares, error) {
+		scoped[called], _ = ctx.Value(daemonMemberTeamScopeKey{}).(bool)
+		return nil, stop
+	}, func(context.Context, *DaemonCall) bool { return false }) {
+		called = method.Name
+		for _, params := range []string{`{"program":"` + NewId().String() + `"}`, `{"review":"held"}`, `{"share":"made"}`} {
+			call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 100}, Params: json.RawMessage(params), Confirmed: true}
+			if _, err := method.Handler(t.Context(), call); errors.Is(err, stop) {
+				break
+			}
+		}
+	}
+	if want := map[string]bool{DaemonMethodProgramShareReview: true, DaemonMethodProgramShare: true, DaemonMethodProgramUnshare: false,
+		DaemonMethodProgramShareNarrow: false}; !maps.Equal(scoped, want) {
+		t.Errorf("the scope of each method: %v, want %v", scoped, want)
 	}
 }
 
