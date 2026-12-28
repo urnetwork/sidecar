@@ -6,6 +6,8 @@ package sidecartest
 
 import (
 	"bytes"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -130,5 +132,158 @@ func TestEvsPurgeOfALargeFileKeepsTheKeyOfItsVersionedChunksEndToEnd(t *testing.
 	world.requireVersionsRead("after the purge", path, map[uint64][]byte{first.PathVersion: versioned})
 	if slots := world.slotKeys(); len(slots) != len(newest)-1 || stats.DeletedCount == 0 {
 		t.Fatalf("%d slots of %d after the purge: %+v", len(slots), len(newest), stats)
+	}
+}
+
+// A large file whose versioning went off, where a write changes the last chunks of the versioned version and leaves one that
+// the versionless versions wrote themselves: that chunk's key lies in a slot beside the versioned version's, which no version
+// without versioned content may name (§11.7's keys row), so the write seals the chunk anew under the path's new key. The
+// person's write commits, and the file's removal takes its key.
+func TestEvsLargeFileKeepsItsOwnChunkWhenTheLastVersionedOneGoesEndToEnd(t *testing.T) {
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	purger := world.startPurger()
+	w := world.device("w", nil)
+	path := "media/clip.bin"
+	const chunkByteCount = 4 * 1024 * 1024
+	content := versionlessContent("clip", 2*chunkByteCount+64*1024)
+	written := func(setting string, chunks ...int) *sidecar.EvsWriteResult {
+		t.Helper()
+		content = bytes.Clone(content)
+		for _, chunk := range chunks {
+			content[chunk*chunkByteCount] ^= 1
+		}
+		result, err := w.writeSetting(path, content, setting)
+		if err != nil {
+			t.Fatalf("chunks %v: %v", chunks, err)
+		}
+		return result
+	}
+	first := written("")
+	versioned := content
+	versionedSlots := world.slotKeys()
+	written(sidecar.EvsVersioningOff, 1)
+	mixedSlots := world.slotKeys()
+	// chunk 1 stays as the version before wrote it
+	written("", 0, 2)
+	world.requireReads("after the last versioned chunk went", path, content)
+	written("", 1)
+	// the path's new key, which the write after it took again
+	if slots := world.slotKeys(); len(slots) != len(mixedSlots)+1 {
+		t.Errorf("%d slots, want one more than the %d of the version with versioned content", len(slots), len(mixedSlots))
+	}
+	world.requireReads("before the removal", path, content)
+	if _, err := w.repo.Write(world.ctx, &sidecar.EvsWriteArgs{Path: path, Remove: true}); err != nil {
+		t.Fatal(err)
+	}
+	world.purgeDue(purger)
+	world.requireVersionsRead("after the removal", path, map[uint64][]byte{first.PathVersion: versioned})
+	if slots := world.slotKeys(); len(versionedSlots) != 1 || !slices.Equal(slots, mixedSlots) {
+		t.Errorf("%d slots after the removal, want the %d of the version with versioned content", len(slots), len(mixedSlots))
+	}
+}
+
+// The purge leaves the slots of a version that goes on with versioned content, the path's own key among them, for the repo's
+// life. A person's erasure of the file still destroys each of them, whether the file stands or was removed and purged before.
+func TestEvsFileEraseTakesTheKeysThatThePurgeLeftEndToEnd(t *testing.T) {
+	for _, isRemoved := range []bool{false, true} {
+		world := newFileEraseWorld(t)
+		purger := world.startPurger()
+		w := world.device("w", nil)
+		kept := versionlessContent("kept", 2*1024)
+		if _, err := w.write("team/keep.bin", kept); err != nil {
+			t.Fatal(err)
+		}
+		before := world.slotKeys()
+		path := "team/clip.bin"
+		const chunkByteCount = 4 * 1024 * 1024
+		content := versionlessContent("clip", 2*chunkByteCount+64*1024)
+		slotIds := []sidecar.Id{}
+		versionCount := 0
+		for _, write := range []struct {
+			setting string
+			chunks  []int
+		}{{}, {setting: sidecar.EvsVersioningOff, chunks: []int{1}}, {chunks: []int{0, 2}}, {setting: sidecar.EvsVersioningOn, chunks: []int{2}}} {
+			content = bytes.Clone(content)
+			for _, chunk := range write.chunks {
+				content[chunk*chunkByteCount] ^= 1
+			}
+			if _, err := w.writeSetting(path, content, write.setting); err != nil {
+				t.Fatal(err)
+			}
+			versionCount += 1
+			slotIds = epochNewSlots(before, world.slotKeys())
+		}
+		if isRemoved {
+			if _, err := w.repo.Write(world.ctx, &sidecar.EvsWriteArgs{Path: path, Remove: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		world.purgeDue(purger)
+		if left := epochNewSlots(before, world.slotKeys()); len(slotIds) != 4 || len(left) != len(slotIds) {
+			t.Fatalf("removed %t: the purge left %d slots of %d", isRemoved, len(left), len(slotIds))
+		}
+		if erased, err := w.eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
+			t.Fatalf("removed %t: the erasure %+v, %v", isRemoved, erased, err)
+		}
+		for _, slotId := range slotIds {
+			if count := world.slotKeyCount(slotId); 0 < count {
+				t.Errorf("removed %t: slot %s holds %d keys after the erasure", isRemoved, slotId, count)
+			}
+		}
+		world.requireNoVersionOpens("after the erasure", path, versionCount+1)
+		world.requireReads("after the erasure", "team/keep.bin", kept)
+	}
+}
+
+// What a person restores is written again as any content is: over the file whose versioning is off, or anew where the file
+// was removed. The version it came from reads as before, whatever the purge took since, and so does what was restored.
+func TestEvsRestoreOfAVersionWrittenWithVersioningOnEndToEnd(t *testing.T) {
+	path := "media/clip.bin"
+	const chunkByteCount = 4 * 1024 * 1024
+	for _, byteCount := range []int{40 * 1024, 2*chunkByteCount + 64*1024} {
+		for _, isRemoved := range []bool{false, true} {
+			world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+			w, v := world.device("w", nil), world.device("v", nil)
+			when := fmt.Sprintf("%d bytes, removed %t", byteCount, isRemoved)
+			first := versionlessContent("clip", byteCount)
+			written := func(device *epochDevice, content []byte, setting string) uint64 {
+				t.Helper()
+				result, err := device.writeSetting(path, content, setting)
+				if err != nil {
+					t.Fatalf("%s: %v", when, err)
+				}
+				return result.PathVersion
+			}
+			purged := func(change func()) {
+				t.Helper()
+				purger := world.startPurger()
+				change()
+				world.purgeDue(purger)
+			}
+			version := written(w, first, "")
+			versioned := map[uint64][]byte{version: first}
+			edited := bytes.Clone(first)
+			edited[0] ^= 1
+			purged(func() {
+				written(v, first, sidecar.EvsVersioningOff)
+				written(w, edited, "")
+				if isRemoved {
+					if _, err := v.repo.Write(world.ctx, &sidecar.EvsWriteArgs{Path: path, Remove: true}); err != nil {
+						t.Fatalf("%s: %v", when, err)
+					}
+				}
+			})
+			for range 2 {
+				restored := &bytes.Buffer{}
+				if _, err := v.repo.ReadHead(world.ctx, &sidecar.EvsReadArgs{Path: path, Version: version}, restored); err != nil || !bytes.Equal(restored.Bytes(), first) {
+					t.Fatalf("%s: version %d: %d bytes, %v", when, version, restored.Len(), err)
+				}
+				purged(func() { written(v, restored.Bytes(), sidecar.EvsVersioningOff) })
+				world.requireReads(when+", restored", path, first)
+				purged(func() { written(w, edited, "") })
+				world.requireReads(when+", written after it", path, edited)
+				world.requireVersionsRead(when, path, versioned)
+			}
+		}
 	}
 }
