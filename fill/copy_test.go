@@ -323,6 +323,15 @@ func TestTheStoreHasOneOwner(t *testing.T) {
 	if ids := store.SavedIds(); !slices.Equal(ids, []Id{{1}}) {
 		t.Fatalf("back again, the first person finds %d items", len(ids))
 	}
+	// the vault took what the first one saved, and only the second one's item still waits
+	if err := store.DropSaved(Id{1}); err != nil {
+		t.Fatal(err)
+	}
+	take("")
+	if left, err := os.ReadDir(filepath.Join(store.Dir, storeLeftName)); err != nil || len(left) != 1 || !store.HasSaved() {
+		t.Fatalf("%d people's things wait: %v", len(left), err)
+	}
+	take("first")
 	filepath.WalkDir(store.Dir, func(path string, entry os.DirEntry, err error) error {
 		if content, readErr := os.ReadFile(path); strings.Contains(path, "second") || readErr == nil && (string(content) == "first" || string(content) == "second") {
 			t.Errorf("%s names its owner", entry.Name())

@@ -242,7 +242,7 @@ func (self *Store) SetOwner(owner string) error {
 	return removeAbsent(filepath.Join(self.Dir, storeOwnerName))
 }
 
-// Moves each item, and then the folder goes. An earlier move that was cut off goes on.
+// Moves each item, and then the folder goes. Nothing is made for none. An earlier move that was cut off goes on.
 func (self *Store) moveSaved(from string, to string) error {
 	entries, err := os.ReadDir(from)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -251,12 +251,12 @@ func (self *Store) moveSaved(from string, to string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(to, 0o700); err != nil {
-		return err
-	}
 	for _, entry := range entries {
 		if _, err := ParseId(entry.Name()); err != nil {
 			continue
+		}
+		if err := os.MkdirAll(to, 0o700); err != nil {
+			return err
 		}
 		if err := os.Rename(filepath.Join(from, entry.Name()), filepath.Join(to, entry.Name())); err != nil {
 			return err
