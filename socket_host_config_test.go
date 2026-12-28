@@ -22,10 +22,6 @@ import (
 func TestHostedSocketsFollowVerifiedKeyRotation(t *testing.T) {
 	world := newConfigFollowWorld(t, 1, nil)
 	network := world.networks[0]
-	// a network from before the first head held K_sock
-	network.SaveHead(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
-		return head.WithFile(sidecar.ConfigHeadSocketKeyPath, nil)
-	})
 	running := world.host(network, nil)
 	world.standing(running, network)
 	component, err := running.NewSocketComponent(world.ctx)
@@ -50,6 +46,14 @@ func TestHostedSocketsFollowVerifiedKeyRotation(t *testing.T) {
 		case <-firstGuard:
 			t.Fatal("a new network's first config supplied no ring")
 		}
+	}
+	// a network from before the first head held K_sock has none until a later head brings it
+	network.SaveHead(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+		return head.WithFile(sidecar.ConfigHeadSocketKeyPath, nil)
+	})
+	world.standing(running, network)
+	if running.SocketKeyRing() != nil {
+		t.Fatal("a head with no socket key supplied a ring")
 	}
 	initial := sidecar.NewSocketKeyFile()
 	rotated, err := sidecar.RotateSocketKeyFile(initial, network.Tip().GetVersion(), world.net.Clock().Now().UnixMilli())
