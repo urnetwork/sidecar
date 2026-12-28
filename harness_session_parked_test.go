@@ -109,7 +109,10 @@ func (self *testHeldStore) RoundTrip(request *http.Request) (*http.Response, err
 // A model call and a tool never wait for the store (DESIGN-COMPUTE §34.10,
 // D-PAR-10): a run goes on within its lease while the store answers nothing. The
 // claim is read beside it, so a session another device took over while this
-// device's clock stood still ends once the store answers.
+// device's clock stood still ends once the store answers. It is a scheduled run:
+// the person's own session waits for a slow answer once, for
+// SessionClaimOfflineAfter, and goes on as offline (owner decision 1142;
+// TestSessionSlowAnswer).
 func TestSessionClaimTurnsNeverWaitForStore(t *testing.T) {
 	noted := 0
 	spec := harnessTestSpec(&harnessTestTool{name: "note", tier: HarnessToolTierRead,
@@ -119,7 +122,9 @@ func TestSessionClaimTurnsNeverWaitForStore(t *testing.T) {
 		}}, false, HarnessProfileLocal)
 	tools := map[string]*HarnessToolSpec{spec.Name: spec}
 	world := newHarnessTestWorld(t, nil, tools, nil)
-	agent, second := testParkedClaimAgent(t, world, world.agent(t, nil).(*harnessAgent), tools)
+	original := world.agent(t, nil).(*harnessAgent)
+	testSessionRunIsScheduled(t, world, original.run.Id())
+	agent, second := testParkedClaimAgent(t, world, original, tools)
 	client := agent.lease.vault.repo.Client()
 	store := &testHeldStore{next: client.args.Transport, asked: make(chan struct{}, 1), released: make(chan struct{})}
 	client.http.transport = wrapSidecarApiTransport(store)

@@ -214,10 +214,11 @@ func TestSessionClaimHolderThatAnswersNothingIsAway(t *testing.T) {
 }
 
 // QD-2094, §17.8. A device that sleeps past its claim's term wakes with the lease's timers as they stood, and another one
-// may hold the session by then. The clock check at its wake ends the run and what it has under way at once. They went on
-// until the timers had run out the time slept.
+// may hold the session by then. The clock check at its wake ends a scheduled run and what it has under way at once. They
+// went on until the timers had run out the time slept. The person's own session asks for its claim again instead (owner
+// decision 1142; TestSessionTakenWhileOffline).
 func TestSessionClaimEndsAtTheClockCheckAfterASleep(t *testing.T) {
-	owner, agent, peer := testSessionClaimSidecar(t)
+	owner, agent, peer := testSessionClaimScheduledSidecar(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	lease, runId := agent.lease, agent.Run().Id()
@@ -248,6 +249,35 @@ func TestSessionClaimEndsAtTheClockCheckAfterASleep(t *testing.T) {
 	agent.waitWorkClosed()
 	if !successor.verify(ctx) {
 		t.Fatal("the run that ended displaced its successor")
+	}
+}
+
+// Owner decision 1142, DESIGN-COMPUTE 7.10. The person's own session has no proof of its claim any more as its device wakes past
+// the term, and its next step asks for the claim first: with another device in the session by then, nothing more runs here.
+func TestSessionAsksForItsClaimAfterASleep(t *testing.T) {
+	owner, agent, peer := testSessionClaimSidecar(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	lease, runId := agent.lease, agent.Run().Id()
+	if _, err := peer.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+		t.Fatal("the session was taken at once", err)
+	}
+	lease.claims.clock.(*harnessTestClock).Sleep(lease.claims.settings.SessionClaimDuration)
+	peer.clock.(*harnessTestClock).Advance(peer.settings.SessionClaimDuration)
+	successor, err := peer.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal("the session's next device was refused after the term", err)
+	}
+	defer successor.release()
+	owner.CheckClock()
+	if lease.proved().Err() == nil {
+		t.Fatal("the claim counts as proved as its device wakes past the term")
+	}
+	if err := lease.work(ctx); !errors.Is(err, ErrSessionClaimHeld) || lease.open() {
+		t.Fatal("a step ran beside the device that took the session", err)
+	}
+	if !successor.verify(ctx) {
+		t.Fatal("the session that was lost displaced its successor")
 	}
 }
 
@@ -455,7 +485,7 @@ func TestSessionClaimOutlivesItsOwnLateRenewal(t *testing.T) {
 // who watches it, and in the words for a scheduled run's person. It ended "aborted" with no reason. One that was told to
 // stop shows no error, and its device's log still says what stopped it.
 func TestSessionClaimThatEndsSaysWhyItsRunStopped(t *testing.T) {
-	owner, agent, _ := testSessionClaimSidecar(t)
+	owner, agent, _ := testSessionClaimScheduledSidecar(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	router := agent.harness.router.(*harnessScriptedRouter)
