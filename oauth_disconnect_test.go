@@ -743,17 +743,18 @@ func TestLostDevicesOfferReplaceOnceThroughFailedTries(t *testing.T) {
 		lifecycle.FailCalendar(device, away)
 		connect.world.Revoke(device, &sidecar.ConnectRevokeArgsForTest{KeepEntries: true})
 	}
-	tries("while the first device's calendar links do not list", 0)
+	// the connection's offer stands from the first try on, and doesn't wait for the calendars
+	tries("while the first device's calendar links do not list", 1)
 	lifecycle.FailCalendar(first, nil)
-	tries("while the second's do not", 1)
+	tries("while the second's do not", 2)
 	lifecycle.FailCalendar(second, nil)
 	tries("once all lists", 2)
 	if calendars := lifecycle.CalendarRevoked(); len(calendars) != 2 {
 		t.Errorf("the calendar links listed %d times for two devices", len(calendars))
 	}
-	// taken again by a compromise's cascade: a new position, and a new offer
+	// taken again by a compromise's cascade: the first offer for that device stands still
 	connect.world.Revoke(first, &sidecar.ConnectRevokeArgsForTest{KeepEntries: true, Compromise: true})
-	tries("after the first device is found compromised", 3)
+	tries("after the first device is found compromised", 2)
 }
 
 // A device admitted after a revocation is asked nothing for it, and a listing whose offer could not be kept raises nothing
