@@ -871,6 +871,10 @@ func (self *IndexerStoreElsewhereError) Unwrap() error {
 // Which other devices are known to have a store whose files can't come along (storage_elsewhere.go); nil on the legs that list none.
 var storesElsewhere func(self *Sidecar, ctx context.Context) []*StoreElsewhere
 
+// Has our servers know which device has the storage before the log names subjectId in its place (storage_holder_tell.go), nil
+// on a build that moves none.
+var storeHolderBefore func(self *Sidecar, ctx context.Context, subjectId Id) error
+
 // The verified state of an authority that is the config follower's (ConfigAuthority), or embeds it.
 type configStateAuthority interface {
 	configVerifiedState() *ConfigState
@@ -1206,6 +1210,11 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		// named once more, the holder's designation is the newest, and another that still stood would hold the store
 		indexer, stands := state.StoreIndexer()
 		endsFirst = stands && indexer.SidecarId == subjectId
+		if storeHolderBefore != nil && designation.hands == nil && designation.signs == nil {
+			if err := storeHolderBefore(self, ctx, subjectId); err != nil {
+				return err
+			}
+		}
 	case len(services) == 0:
 		return errors.New("a designation names at least one service")
 	case designation.EnclaveId != nil:
