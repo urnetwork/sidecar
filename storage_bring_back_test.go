@@ -142,6 +142,10 @@ func (self *storageBackTestPhone) ownExport() *storageRestoreTestLoss {
 	self.t.Helper()
 	self.own.createRepo("own notes")
 	self.ownIsland(self.own)
+	// it recorded its log's genesis when it joined, by which it tells its own export from another log's
+	if err := self.sidecar.TrustFirstUse(storageJoinTestGenesis(self.own)); err != nil {
+		self.t.Fatal(err)
+	}
 	service := self.component.Service()
 	if service == nil {
 		self.t.Fatal("the phone's island is not open")

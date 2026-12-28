@@ -45,7 +45,10 @@ func (self storageJoinListHolder) listener() (*SocketListenerInfo, error) {
 	if _, err := self.key.ReadAt(key, 0); err != nil {
 		return nil, err
 	}
-	return &SocketListenerInfo{SidecarId: self.sidecarId, StoreGenesis: self.genesis[:], IdentityPublicKey: key}, nil
+	// offer keeps the live rows of network holders alone
+	return &SocketListenerInfo{
+		SidecarId: self.sidecarId, AppMode: SocketStoreAppModeNetwork, StoreGenesis: self.genesis[:], Serving: true, IdentityPublicKey: key,
+	}, nil
 }
 
 // Expands the fields that the legacy in-process listing seam and the signed page both use.

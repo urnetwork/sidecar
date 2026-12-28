@@ -45,15 +45,56 @@ func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.Memb
 		memberId = testConfigId("a person who keeps a copy")
 		log.admitMember(log.owner, memberId, role)
 	}
-	take := &storageTakeTestCopy{t: t, world: world, keeper: log.device("keeper of a copy", memberId)}
-	log.admitDevice(log.owner, take.keeper, 0)
-	take.copiedThrough = uint64(len(log.entries))
+	keeper := log.device("keeper of a copy", memberId)
+	log.admitDevice(log.owner, keeper, 0)
+	copiedThrough := uint64(len(log.entries))
 	if readsPastCopy {
 		log.admitDevice(log.owner, log.device("a device after the copy", log.ownerMemberId), 0)
 	}
-	take.readThrough = uint64(len(log.entries))
 	world.store.publish(log)
+	return newStorageTakeTestCopyOf(t, world, keeper, copiedThrough)
+}
+
+// Two devices of the Owner's, each with a copy of the same storage, that reach each other.
+func newStorageTakeTestCopies(t *testing.T) []*storageTakeTestCopy {
+	t.Helper()
+	world := newStorageJoinTestWorld(t)
+	log := world.net
+	keepers := []testConfigDevice{log.device("keeper of a copy", log.ownerMemberId), log.device("keeper of another copy", log.ownerMemberId)}
+	for _, keeper := range keepers {
+		log.admitDevice(log.owner, keeper, 0)
+	}
+	world.store.publish(log)
+	takes := []*storageTakeTestCopy{}
+	for _, keeper := range keepers {
+		take := newStorageTakeTestCopyOf(t, world, keeper, uint64(len(log.entries)))
+		take.designate(keepers[0].sidecarId, keepers[1].sidecarId)
+		takes = append(takes, take)
+	}
+	for i, take := range takes {
+		take.reaches(takes[1-i])
+	}
+	return takes
+}
+
+// What this copy's device asks is answered by other's, the only one that it reaches.
+func (self *storageTakeTestCopy) reaches(other *storageTakeTestCopy) {
+	self.device.sidecar.storageCopies().ask = func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error) {
+		if sidecarId != other.keeper.sidecarId {
+			return nil, errors.New("away")
+		}
+		return other.device.sidecar.answerStorageCopy(ctx, self.keeper.sidecarId, ask)
+	}
+}
+
+// A device whose log reads as far as the world's does now, and its copy, which ends at copiedThrough.
+func newStorageTakeTestCopyOf(t *testing.T, world *storageJoinTestWorld, keeper testConfigDevice, copiedThrough uint64) *storageTakeTestCopy {
+	t.Helper()
+	log := world.net
+	take := &storageTakeTestCopy{t: t, world: world, keeper: keeper, copiedThrough: copiedThrough, readThrough: uint64(len(log.entries))}
 	take.device = newStorageJoinTestDevice(t, log.networkId, take.keeper)
+	// what the net signs is of its own time
+	take.device.sidecar.clock = &storageTakeTestClock{ahead: time.UnixMilli(log.timeMs).Add(time.Minute).Sub(time.Now())}
 	take.device.ownIsland(log)
 	take.device.holders.serve(world.holder.sidecarId, world.store)
 	take.device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log)))
@@ -63,6 +104,8 @@ func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.Memb
 	// the clients of the storage that it joined follow its log, as the ones before did
 	take.device.ownIsland(log)
 	sidecar := take.device.sidecar
+	// what comes into the network's log later is not read here, unlike in the net's own log, which goes on
+	sidecar.ConfigFollower().Client().configLog.Store(take.read())
 	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{newTestStorageComponent(t, sidecar, false)}}
 
 	directory := sha256.Sum256([]byte("the copy's directory"))
@@ -91,6 +134,30 @@ func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.Memb
 	return take
 }
 
+// The clock of a device in a network whose time is not the test's.
+type storageTakeTestClock struct {
+	RealClock
+	ahead time.Duration
+}
+
+func (self *storageTakeTestClock) Now() time.Time { return self.RealClock.Now().Add(self.ahead) }
+
+// The network's log as this copy's device read it.
+func (self *storageTakeTestCopy) read() *ConfigLog {
+	self.t.Helper()
+	net := self.world.net
+	log, err := NewConfigLog(testConfigLogSettings(), net.signedGenesis)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	for _, entry := range net.entries[:self.readThrough] {
+		if _, err := log.Apply(entry, net.source); err != nil {
+			self.t.Fatal(err)
+		}
+	}
+	return log
+}
+
 // The holder's store as it was when it was copied: its log alone.
 func (self *storageTakeTestCopy) source() *storageCopyTestSource {
 	log := self.world.net
@@ -109,6 +176,8 @@ func (self *storageTakeTestCopy) source() *storageCopyTestSource {
 // The services of a designation are sealed under the config key, which this device's fixture has not: what they open to is said here.
 func (self *storageTakeTestCopy) designate(sidecarIds ...Id) {
 	self.t.Helper()
+	// the first read of what is kept of copies forgets who is named
+	self.record()
 	state, err := self.device.sidecar.verifiedConfigState()
 	if err != nil {
 		self.t.Fatal(err)
@@ -123,17 +192,17 @@ func (self *storageTakeTestCopy) designate(sidecarIds ...Id) {
 // Nothing listens at the holder, and it answered nothing for that long.
 func (self *storageTakeTestCopy) holderIsSilent(silent time.Duration) {
 	self.t.Helper()
-	holders := self.device.holders
-	holders.stateLock.Lock()
-	if listener := holders.listeners[self.world.holder.sidecarId]; listener != nil {
-		listener.Close()
-		delete(holders.listeners, self.world.holder.sidecarId)
-	}
-	holders.stateLock.Unlock()
+	self.device.holders.switchOff(self.world.holder.sidecarId)
 	remote := self.device.sidecar.storageRemoteInUse()
 	if remote == nil {
 		self.t.Fatal("no remote store is in use")
 	}
+	// an answer to what it was still asked would be its last word
+	awaitTestState(self.t, "nothing more is asked of the holder", func() bool {
+		remote.stateLock.Lock()
+		defer remote.stateLock.Unlock()
+		return !remote.report.reading
+	})
 	remote.stateLock.Lock()
 	defer remote.stateLock.Unlock()
 	remote.answered, remote.offlineSince = false, remote.clock.Now().Add(-silent)
@@ -153,7 +222,7 @@ func (self *storageTakeTestCopy) statements(signer testConfigDevice) [][]byte {
 func (self *storageTakeTestCopy) ask() *storageTakeAsk {
 	return &storageTakeAsk{
 		TakeOverId: NewId(), HolderId: self.world.holder.sidecarId, GenesisSha256: storageJoinTestGenesis(self.world.net),
-		ContentSha256: bytes.Clone(self.answer.ContentSha256), Statements: self.statements(self.world.net.owner),
+		ContentSha256: bytes.Clone(self.answer.ContentSha256), Statements: self.statements(self.world.net.owner), HolderEnded: true,
 	}
 }
 
@@ -216,6 +285,7 @@ func TestACopyTakesOverOnlyByAnOwnersYesToWhatItHolds(t *testing.T) {
 		ask.Statements = append(ask.Statements, log.sign(log.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Subject: asker.Bytes()}))
 	}), errStorageTakeUnsigned)
 	refused("no signature", asker, changed(func(ask *storageTakeAsk) { ask.Statements = nil }), ErrStorageChoice)
+	refused("a holder that is still signed in", asker, changed(func(ask *storageTakeAsk) { ask.HolderEnded = false }), errStorageHolderSignedIn)
 
 	take.designate()
 	refused("a copy that nobody named", asker, take.ask(), errStorageCopyNone)
@@ -546,8 +616,9 @@ func TestWhoAsksAFullCopy(t *testing.T) {
 	}
 }
 
-// The person's device keeps the yes until the copy's device took it: silence is asked again, and a refusal ends it and is the answer.
-func TestAYesIsHeldUntilTheCopysDeviceTookIt(t *testing.T) {
+// A network whose storage was at the world's holder, the device of its Owner's that gives the yes, and another that keeps a copy.
+func newStorageTakeTestPerson(t *testing.T) *storageTakeTestCopy {
+	t.Helper()
 	world := newStorageJoinTestWorld(t)
 	log := world.net
 	keeper := log.device("keeper of a copy", log.ownerMemberId)
@@ -562,9 +633,58 @@ func TestAYesIsHeldUntilTheCopysDeviceTookIt(t *testing.T) {
 	}
 	// its clients follow the log of the storage that it joined
 	device.ownIsland(log)
-	sidecar := device.sidecar
+	return &storageTakeTestCopy{t: t, world: world, keeper: keeper, device: device}
+}
+
+// Our servers end the lost holder's sign-in before a yes to a copy is kept or goes out, so that the old holder reaches no
+// device once a new one serves them. Where our servers refuse, nothing was begun.
+func TestAYesToACopySignsTheLostHolderOutFirst(t *testing.T) {
+	take := newStorageTakeTestPerson(t)
+	sidecar, holderId := take.device.sidecar, take.world.holder.sidecarId
+	copies, state, content := sidecar.storageCopies(), take.world.net.log.State(), sha256.Sum256([]byte("what the copy holds"))
+	happened, signInStands := []string{}, error(errEnclaveClientStands)
+	copies.endSignIns = func(ctx context.Context, signInIds []Id) error {
+		if !slices.Equal(signInIds, []Id{holderId}) {
+			t.Errorf("signed out: %v", signInIds)
+		}
+		if take.record().Drive != nil {
+			t.Error("the yes was kept before")
+		}
+		happened = append(happened, "signed out")
+		return signInStands
+	}
+	copies.ask = func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error) {
+		if sidecarId != take.keeper.sidecarId || ask.Ask != storageCopyAskTakeOver || !ask.TakeOver.HolderEnded {
+			t.Errorf("%s was asked %+v", sidecarId, ask)
+		}
+		happened = append(happened, "asked")
+		return &storageCopyAnswer{TakeOverId: &ask.TakeOver.TakeOverId, TakeOverSwitched: true}, nil
+	}
+	ask := func() *storageTakeAsk {
+		ask := take.askOver(content[:])
+		ask.HolderEnded = false
+		return ask
+	}
+	if err := sidecar.beginStorageTake(t.Context(), state, take.keeper.sidecarId, ask(), nil); !errors.Is(err, errStorageHolderSignedIn) {
+		t.Errorf("while the lost one is signed in: %v", err)
+	}
+	if record := take.record(); record.Drive != nil || !slices.Equal(happened, []string{"signed out"}) {
+		t.Fatalf("a refused sign-out: %v, kept %+v", happened, record.Drive)
+	}
+	signInStands = nil
+	if err := sidecar.beginStorageTake(t.Context(), state, take.keeper.sidecarId, ask(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if record := take.record(); record.Drive == nil || !record.Drive.Ask.HolderEnded || !slices.Equal(happened, []string{"signed out", "signed out", "asked"}) {
+		t.Errorf("the yes: %v, kept %+v", happened, record.Drive)
+	}
+}
+
+// The person's device keeps the yes until the copy's device took it: silence is asked again, and a refusal ends it and is the answer.
+func TestAYesIsHeldUntilTheCopysDeviceTookIt(t *testing.T) {
+	take := newStorageTakeTestPerson(t)
+	sidecar, log, keeper := take.device.sidecar, take.world.net, take.keeper
 	copies, content := sidecar.storageCopies(), sha256.Sum256([]byte("what the copy holds"))
-	take := &storageTakeTestCopy{t: t, world: world, keeper: keeper, device: device}
 	answer := &storageCopyAnswer{
 		State: StorageCopyCurrent, Keeps: true, CurrentAtMs: 1, ReposNamed: true, GenesisSha256: storageJoinTestGenesis(log), ContentSha256: content[:],
 	}
@@ -661,12 +781,11 @@ func TestThePageSaysWhereATakingOverStands(t *testing.T) {
 	}
 }
 
-// The questions that have a lost device removed say what that does to its app. Another member's lost holder is suspended alone,
-// so its app stays signed in.
+// The questions that have a lost device removed say what that does to its app, whoever's device it is.
 func TestTheQuestionsAboutALostDeviceSayWhatTheySignOut(t *testing.T) {
 	world, api, state := newSignOutTestWorld(t)
 	api.say(false, true, true)
-	if signOut := world.sidecar.takenOverSignOut(t.Context(), state, world.selfId, world.otherId); signOut != DeviceSignOutEnds {
+	if signOut := world.sidecar.takenOverSignOut(t.Context(), state, world.otherId); signOut != DeviceSignOutEnds {
 		t.Errorf("the member's own lost holder: %q", signOut)
 	}
 	moves := &StorageMoves{sidecar: world.sidecar}
@@ -686,7 +805,7 @@ func TestTheQuestionsAboutALostDeviceSayWhatTheySignOut(t *testing.T) {
 	}
 	otherMemberId := NewId()
 	state.sidecars[world.otherId].MemberId = otherMemberId.Bytes()
-	if signOut := world.sidecar.takenOverSignOut(t.Context(), state, world.selfId, world.otherId); signOut != DeviceSignOutNone {
+	if signOut := world.sidecar.takenOverSignOut(t.Context(), state, world.otherId); signOut != DeviceSignOutEnds {
 		t.Errorf("another member's lost holder: %q", signOut)
 	}
 }

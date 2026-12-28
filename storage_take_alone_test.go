@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -100,6 +101,61 @@ func TestOfTwoCopiesOneTakesTheStorageOver(t *testing.T) {
 				t.Errorf("past the question it says %+v", answer)
 			}
 		}
+	}
+}
+
+// Two devices that each keep a copy get a yes of the same moment: one takes the storage over, and the other keeps a copy whose
+// log is as it was.
+func TestOfTwoCopysDevicesAskedAtOnceOneTakesTheStorageOver(t *testing.T) {
+	low, high := storageTakeTestId(1), storageTakeTestId(0xfe)
+	for name, between := range map[string]bool{"both have their yes before either asks": false, "the second yes comes as the first one's device asks": true} {
+		t.Log(name)
+		func() {
+			takes := newStorageTakeTestCopies(t)
+			owner := takes[0].world.net.owner.sidecarId
+			asks := []*storageTakeAsk{takes[0].ask(), takes[1].ask()}
+			asks[0].TakeOverId, asks[1].TakeOverId = low, high
+			yes := func(i int) {
+				t.Helper()
+				if err := takes[i].device.sidecar.takeStorageOver(t.Context(), owner, asks[i]); err != nil {
+					t.Error(err)
+				}
+			}
+			step := func(i int) {
+				if _, err := takes[i].device.sidecar.stepStorageTake(t.Context(), takes[i].record().Take); err != nil {
+					t.Error(err)
+				}
+			}
+			yes(1)
+			if between {
+				copies := takes[1].device.sidecar.storageCopies()
+				reaches, answered := copies.ask, sync.OnceFunc(func() { yes(0) })
+				copies.ask = func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error) {
+					answer, err := reaches(ctx, sidecarId, ask)
+					answered()
+					return answer, err
+				}
+				step(1)
+				step(0)
+			} else {
+				yes(0)
+				group := sync.WaitGroup{}
+				for i := range takes {
+					group.Go(func() { step(i) })
+				}
+				group.Wait()
+			}
+			if kept := takes[0].record().Take; kept.Stage != storageTakeSwitch {
+				t.Errorf("the first yes: %+v", kept)
+			}
+			record := takes[1].record()
+			if record.Take.Stage != storageTakeRefused || record.Take.RefusalMessage != errStorageTakeSecond.Message || record.Own == nil {
+				t.Errorf("the second yes: %+v, its copy %+v", record.Take, record.Own)
+			}
+			if !equalConfigAdoptionPin(takes[1].log().Pin(), takes[1].world.net.statesAt[takes[1].copiedThrough].Pin()) {
+				t.Error("the second copy's log changed")
+			}
+		}()
 	}
 }
 
