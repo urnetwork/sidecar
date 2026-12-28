@@ -877,3 +877,112 @@ func TestTheQuestionsAboutALostDeviceSayWhatTheySignOut(t *testing.T) {
 		t.Errorf("another member's lost holder: %q", signOut)
 	}
 }
+
+// All that a copy brought came in raw, and its mark has its end before the copy is a store, wherever the taking over was cut off
+// and went on later: the first night of the storage would delete the contents that no pidx/ entry seems to be older than.
+func TestACopyIsAStoreOnlyOnceItsRawMarkHasAnEnd(t *testing.T) {
+	rawPath, err := storageControlPath(storageRawName, DefaultStorageBackendSettings().Format)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cut := range []struct {
+		name string
+		// what the attempt before left behind
+		leaves func(take *storageTakeTestCopy, own *storageCopyOwn, copied *storageCopy) error
+	}{
+		{name: "before the mark", leaves: func(*storageTakeTestCopy, *storageCopyOwn, *storageCopy) error { return nil }},
+		{name: "after the mark", leaves: func(_ *storageTakeTestCopy, _ *storageCopyOwn, copied *storageCopy) error {
+			return copied.backend.MarkRaw(t.Context(), false)
+		}},
+		{name: "once it was a copy no more", leaves: func(_ *storageTakeTestCopy, _ *storageCopyOwn, copied *storageCopy) error {
+			return errors.Join(copied.backend.MarkRaw(t.Context(), false), copied.clear(t.Context()))
+		}},
+		{name: "and objects came in again", leaves: func(_ *storageTakeTestCopy, _ *storageCopyOwn, copied *storageCopy) error {
+			return errors.Join(copied.backend.MarkRaw(t.Context(), false), copied.backend.MarkRaw(t.Context(), true))
+		}},
+		{name: "as the mark couldn't be written", leaves: nil},
+		{name: "once it was a store", leaves: func(take *storageTakeTestCopy, own *storageCopyOwn, copied *storageCopy) error {
+			sidecar := take.device.sidecar
+			return errors.Join(copied.Close(), sidecar.placeStorageCopy(t.Context(), take.record().Take), sidecar.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
+				record.Own, record.Take.Placed = own, false
+				return nil
+			}))
+		}},
+	} {
+		t.Run(cut.name, func(t *testing.T) {
+			take := newStorageTakeTestCopy(t, true)
+			sidecar := take.device.sidecar
+			if err := sidecar.takeStorageOver(t.Context(), take.world.net.owner.sidecarId, take.ask()); err != nil {
+				t.Fatal(err)
+			}
+			if err := sidecar.extendStorageCopy(t.Context(), take.record().Take); err != nil {
+				t.Fatal(err)
+			}
+			own := take.record().Own
+			// until when the store at the copy's directory is raw, and whether this device has it as a store of its own
+			looks := func() (time.Time, bool) {
+				t.Helper()
+				copied, err := sidecar.openOwnStorageCopy(t.Context(), own)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer copied.Close()
+				until, err := copied.backend.RawUntil(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				stored, err := sidecar.storageStateRecord()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return until, slices.ContainsFunc(stored.StoresOwn, func(store storageStateOwnStore) bool { return bytes.Equal(store.Directory, own.Directory) })
+			}
+			if until, store := looks(); until.UnixMilli() != storageRawGoing || store {
+				t.Fatalf("while it is a copy: raw until %s, a store %t", until, store)
+			}
+			if cut.leaves != nil {
+				copied, err := sidecar.openOwnStorageCopy(t.Context(), own)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := cut.leaves(take, own, copied); err != nil {
+					t.Fatal(err)
+				}
+				copied.Close()
+			} else {
+				storageFs, err := sidecar.storageComponent().storesFs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				root, err := storageFs.OpenStorageRoot(StorageStoreDirectoryName(take.world.net.networkId, own.Directory))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer root.Close()
+				// a directory in the mark's place lets nothing be written there
+				if err := errors.Join(root.Remove(rawPath), root.MakeDirectory(rawPath)); err != nil {
+					t.Fatal(err)
+				}
+				if err := sidecar.placeStorageCopy(t.Context(), take.record().Take); err == nil {
+					t.Fatal("a copy without its mark is a store")
+				}
+				if record := take.record(); record.Own == nil || record.Take.Placed {
+					t.Fatalf("it takes the holder's place: %+v", record)
+				}
+				if err := root.RemoveDirectory(rawPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if until, store := looks(); store && (until.IsZero() || until.UnixMilli() == storageRawGoing) {
+				t.Fatalf("cut off, it is a store that is raw until %s", until)
+			}
+			begun := sidecar.clock.Now().Truncate(time.Millisecond)
+			if err := sidecar.placeStorageCopy(t.Context(), take.record().Take); err != nil {
+				t.Fatal(err)
+			}
+			if until, store := looks(); !store || until.Before(begun) || until.UnixMilli() == storageRawGoing {
+				t.Errorf("in the holder's place: raw until %s, a store %t", until, store)
+			}
+		})
+	}
+}
