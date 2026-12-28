@@ -275,8 +275,9 @@ func TestNightsAfterACopyTookOverKeepWhatItBrought(t *testing.T) {
 
 // A try of a device to bring its part landed a segment and went no further. The store is raw with no end while the devices bring
 // theirs, so each of five nights leaves it. On the fifth day the device sends it again: the store has it, dated the first day,
-// and the version that names it goes in. Then every device is done and the mark has its end, past that segment: five more nights
-// leave it, and one that landed since and that nothing names goes.
+// and the version that names it goes in. It also sends a segment that the lost store's disk didn't give, which lands days after
+// the entry that names it. Then every device is done and the mark has its end, past both: five more nights leave them, and one
+// that landed since and that nothing names goes.
 func TestASegmentSentAgainOnTheFifthDayStands(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	backend := newStorageExportTestBackend(t, clock, nil)
@@ -284,9 +285,10 @@ func TestASegmentSentAgainOnTheFifthDayStands(t *testing.T) {
 	if err := backend.MarkRaw(t.Context(), true); err != nil {
 		t.Fatal(err)
 	}
-	// the later repo's pack and what names it there come with the fifth day's push
+	// the one repo's pack and what names it come with the fifth day's push, as the other's missing segment does
+	fifthDay := []string{evsservice.SegmentKey(repos.repoIds[0], sha256.Sum256([]byte("the segment 1 of the repo 0"))), repos.packKey, repos.entryKey}
 	for _, key := range slices.Sorted(maps.Keys(repos.contents)) {
-		if key != repos.packKey && key != repos.entryKey {
+		if !slices.Contains(fifthDay, key) {
 			storageExportTestPut(t, backend, key, []byte(repos.contents[key]))
 		}
 	}
@@ -305,8 +307,13 @@ func TestASegmentSentAgainOnTheFifthDayStands(t *testing.T) {
 	if deleted := nights("while the devices bring their part"); deleted != 0 {
 		t.Fatalf("%d segments of a try that broke were deleted", deleted)
 	}
-	storageExportTestPut(t, backend, repos.packKey, []byte(repos.contents[repos.packKey]))
-	storageExportTestPut(t, backend, repos.entryKey, []byte(repos.contents[repos.entryKey]))
+	for _, key := range fifthDay {
+		body, ok := repos.contents[key]
+		if !ok {
+			t.Fatalf("the fixture has no %s", key)
+		}
+		storageExportTestPut(t, backend, key, []byte(body))
+	}
 	if err := backend.MarkRaw(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
