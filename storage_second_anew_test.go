@@ -400,10 +400,24 @@ func testSecondReplay(t *testing.T, run *storageSecondRun, repo *SidecarMigratio
 	return mirror, slots
 }
 
+// Notes staged segments as a move's copy does, whose mirror holds each.
+func testNoteStaged(t *testing.T, mirror *EvsMirror, segments ...*protocol.EvsListedObject) {
+	t.Helper()
+	staged, err := openEvsMigrationStaged(mirror.store.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, segment := range segments {
+		if err := staged.note(segment.GetSha256()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A small versionless file's segment stays in its push's record at the closed store here until that is evacuated, up to 26
 // hours, and the store lists nothing of it. The hidden copy has it as an upload from the start. That is no difference, for
 // a copy that was made anew either. A segment that no version staged is one, and so are other bytes under a staged one's
-// name.
+// name. One that the copy has lost since is a difference too, though the store here lists nothing of it.
 func TestStorageMergeStagedSegmentIsNoDifference(t *testing.T) {
 	run, repo, home, hosted := newTestSecondTogether(t)
 	refId := evsTestId("a ref")
@@ -431,13 +445,8 @@ func TestStorageMergeStagedSegmentIsNoDifference(t *testing.T) {
 			arrivalId := NextHostedMergeArrivalId(run.migration.MigrationId)
 			repo.ArrivalId = &arrivalId
 		}
-		_, slots := testSecondReplay(t, run, repo)
-		// what the replay notes once it has sent the version
-		if err := slots.noteVersion(refId, 1, &EvsCheckedPayload{NewObjects: []*EvsNewObject{{
-			Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT, Id: staged.GetSha256(), PaddedSize: staged.GetByteCount(),
-		}}}); err != nil {
-			t.Fatal(err)
-		}
+		mirror, _ := testSecondReplay(t, run, repo)
+		testNoteStaged(t, mirror, staged)
 		for _, c := range []struct {
 			name   string
 			home   []*protocol.EvsListedObject
@@ -450,6 +459,7 @@ func TestStorageMergeStagedSegmentIsNoDifference(t *testing.T) {
 			{name: "of no version", home: []*protocol.EvsListedObject{statement}, hosted: []*protocol.EvsListedObject{foreign, statement}, key: foreign.GetKey()},
 			{name: "of no version, at the end", hosted: []*protocol.EvsListedObject{foreign}, key: foreign.GetKey()},
 			{name: "other bytes", home: []*protocol.EvsListedObject{statement}, hosted: []*protocol.EvsListedObject{other, statement}, key: other.GetKey()},
+			{name: "lost there", home: []*protocol.EvsListedObject{statement}, hosted: []*protocol.EvsListedObject{statement}, key: staged.GetKey()},
 		} {
 			home.set(func() { home.objects = c.home })
 			hosted.set(func() { hosted.objects = c.hosted })
@@ -480,7 +490,7 @@ func TestStorageMergeReplacedVersionlessSegmentIsNoDifference(t *testing.T) {
 		writer.Header().Set(EvsMigrationRefsNextHeader, EvsMigrationRefsEnd)
 		writer.Write(body)
 	}), evsTestDiskStore(t), nil)
-	mirror, slots := testSecondReplay(t, run, repo)
+	mirror, _ := testSecondReplay(t, run, repo)
 	refId := evsTestId("a ref")
 	log := &evsMigrationLog{store: mirror.store.store, repoId: repo.RepoId, refId: refId}
 	// small content, which the mirror has in its push's record alone
@@ -566,21 +576,13 @@ func TestStorageMergeReplacedVersionlessSegmentIsNoDifference(t *testing.T) {
 		{versionedChange("a page", versioned)},
 		{change("a page")},
 	}
-	stagedObjects := [][]*EvsNewObject{{
-		{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT, Id: small.GetSha256(), PaddedSize: small.GetByteCount()},
-		{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT, Id: smallReplaced.GetSha256(), PaddedSize: smallReplaced.GetByteCount()},
-	}, nil, nil, nil, nil, nil, nil, nil}
-	// as a round does: the source's whole history is indexed, then each version is noted once it was sent
+	// as a round does: the source's whole history is indexed, and what it holds staged is noted
 	for i, changes := range versions {
 		if err := log.index(uint64(i+1), &evsPushContent{Payload: &EvsCheckedPayload{Changes: changes}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for i, changes := range versions {
-		if err := slots.noteVersion(refId, uint64(i+1), &EvsCheckedPayload{Changes: changes, NewObjects: stagedObjects[i]}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	testNoteStaged(t, mirror, small, smallReplaced)
 	other := sha256.Sum256([]byte("other bytes"))
 	for _, c := range []struct {
 		name string
@@ -603,6 +605,13 @@ func TestStorageMergeReplacedVersionlessSegmentIsNoDifference(t *testing.T) {
 		for _, isHere := range []bool{true, false} {
 			isDifference := isHere && c.here || !isHere && c.there
 			objects := map[bool][]*protocol.EvsListedObject{isHere: {c.one}}
+			if c.one != small {
+				// the copy has what the store here holds staged
+				objects[false] = append(objects[false], small)
+				slices.SortFunc(objects[false], func(a *protocol.EvsListedObject, b *protocol.EvsListedObject) int {
+					return strings.Compare(a.GetKey(), b.GetKey())
+				})
+			}
 			home.set(func() { home.objects = objects[true] })
 			hosted.set(func() { hosted.objects = objects[false] })
 			err := run.compareClosed(t.Context(), repo)

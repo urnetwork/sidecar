@@ -86,7 +86,7 @@ func TestStorageMigrationColdReplayResumes(t *testing.T) {
 		t.Fatalf("a ref copied with a record missing: %+v, %v", held, err)
 	}
 	log := &evsMigrationLog{store: mirror.store.store, repoId: world.repoId, refId: world.refId}
-	if indexed, err := evsMigrationReadVersion(log.store, log.name("indexed-names")); err != nil || indexed != 2 {
+	if indexed, err := evsMigrationReadVersion(log.store, log.name("indexed-paths")); err != nil || indexed != 2 {
 		t.Fatalf("the records checked below the missing one: %d, %v", indexed, err)
 	}
 	logPagesAfterVerification := world.logPageCount
@@ -496,25 +496,37 @@ func evsTestSlottedVersionless(path string, slotId Id, draws bool, content strin
 	return change
 }
 
-// evs deletes the slot of a file whose versioning is off a minute after no version names it any more, as when the file was
-// removed (§11.13's purge row, I-EVS-9). The copy passes the slot and sends none for it, and has each of the file's
-// versions. A slot that a version still needs stops it.
-func TestStorageMigrationPassesTheSlotOfARemovedVersionlessFile(t *testing.T) {
-	slotId, freshSlotId := evsTestId("the file's slot"), evsTestId("a fresh slot")
+// A history of files whose versioning is off, in a repo that keeps its keys in slots.
+type evsTestSlotHistory struct {
+	name   string
+	pushes [][]*evsTestChange
+	// the other slots that are left once evs lets the first one go, nil where a version still needs that one
+	left []Id
+}
+
+// Histories in which a file's first version draws its key in slotId, and others draw freshSlotId.
+func evsTestSlotHistories(slotId Id, freshSlotId Id) []*evsTestSlotHistory {
 	write := func(path string, draws bool, content string) *evsTestChange {
 		return evsTestSlottedVersionless(path, slotId, draws, content)
 	}
-	for _, c := range []struct {
-		name   string
-		pushes [][]*evsTestChange
-		// the slots that the destination gets, nil where the copy stops
-		sent []Id
-	}{
-		{name: "removed", pushes: [][]*evsTestChange{{write("a", true, "1")}, {write("a", false, "2")}, {{path: "a"}}}, sent: []Id{}},
+	return []*evsTestSlotHistory{
+		{name: "removed", pushes: [][]*evsTestChange{{write("a", true, "1")}, {write("a", false, "2")}, {{path: "a"}}}, left: []Id{}},
 		{name: "its key drawn anew", pushes: [][]*evsTestChange{
 			{write("a", true, "1")}, {evsTestSlottedVersionless("a", freshSlotId, true, "2")},
-		}, sent: []Id{freshSlotId}},
-		{name: "renamed and removed", pushes: [][]*evsTestChange{{write("a", true, "1")}, {{path: "a"}, write("b", false, "1")}, {{path: "b"}}}, sent: []Id{}},
+		}, left: []Id{freshSlotId}},
+		{name: "renamed and removed", pushes: [][]*evsTestChange{{write("a", true, "1")}, {{path: "a"}, write("b", false, "1")}, {{path: "b"}}}, left: []Id{}},
+		{name: "its directory removed", pushes: [][]*evsTestChange{
+			{{path: "d", children: []string{"a"}}, write("d/a", true, "1")}, {write("d/a", false, "2")}, {{path: "d"}},
+		}, left: []Id{}},
+		{name: "a directory above its own removed", pushes: [][]*evsTestChange{
+			{{path: "d", children: []string{"e/"}}, {path: "d/e", children: []string{"a"}}, write("d/e/a", true, "1")}, {{path: "d"}},
+		}, left: []Id{}},
+		{name: "written in the push that removes its directory", pushes: [][]*evsTestChange{
+			{{path: "d", children: []string{"a"}}, write("d/a", true, "1")}, {{path: "d"}, write("d/a", false, "2")},
+		}},
+		{name: "another directory removed", pushes: [][]*evsTestChange{
+			{{path: "d", children: []string{"a"}}, write("d/a", true, "1"), {path: "e", children: []string{"b"}}}, {{path: "e"}},
+		}},
 		{name: "written again", pushes: [][]*evsTestChange{{write("a", true, "1")}, {write("a", false, "2")}}},
 		{name: "renamed", pushes: [][]*evsTestChange{{write("a", true, "1")}, {{path: "a"}, write("b", false, "1")}}},
 		{name: "in a history that is kept", pushes: [][]*evsTestChange{
@@ -522,7 +534,16 @@ func TestStorageMigrationPassesTheSlotOfARemovedVersionlessFile(t *testing.T) {
 			{{path: "a", content: []byte("2"), format2: func(entry *protocol.EvsEntryVersion) { entry.SlotIds = [][]byte{slotId.Bytes()} }}},
 			{{path: "a"}},
 		}},
-	} {
+	}
+}
+
+// evs deletes the slot of a file whose versioning is off a minute after no version names it any more, as when the file was
+// removed (§11.13's purge row, I-EVS-9), and of one that went with its directory, which the removing push did not list, at
+// its marker's collection (§11.7's removal row). The copy passes the slot and sends none for it, and has each of the
+// file's versions. A slot that a version still needs stops it.
+func TestStorageMigrationPassesTheSlotOfARemovedVersionlessFile(t *testing.T) {
+	slotId, freshSlotId := evsTestId("the file's slot"), evsTestId("a fresh slot")
+	for _, c := range evsTestSlotHistories(slotId, freshSlotId) {
 		world := newEvsTestWorld(t)
 		for _, changes := range c.pushes {
 			world.push(changes...)
@@ -535,7 +556,7 @@ func TestStorageMigrationPassesTheSlotOfARemovedVersionlessFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		result, err := mirror.syncMigration(t.Context())
-		if c.sent == nil {
+		if c.left == nil {
 			if !errors.Is(err, ErrEvsReseedMirrorPartial) {
 				t.Errorf("%s: a slot that is still needed: %v", c.name, err)
 			}
@@ -549,8 +570,55 @@ func TestStorageMigrationPassesTheSlotOfARemovedVersionlessFile(t *testing.T) {
 		if result, err := destination.client.Repo(world.repoId).reseedMigration(t.Context(), mirror.store, migrationId, true); err != nil || !result.Whole() {
 			t.Errorf("%s: the replay: %+v, %v", c.name, result, err)
 		}
-		if destination.versionCount != len(c.pushes) || !slices.Equal(destination.slotIds, c.sent) {
+		if destination.versionCount != len(c.pushes) || !slices.Equal(destination.slotIds, c.left) {
 			t.Errorf("%s: %d versions and the slots %v arrived", c.name, destination.versionCount, destination.slotIds)
+		}
+	}
+}
+
+// The mirror a device keeps of a repo judges a slot that evs serves no more by the same histories: it lacks nothing with the
+// slot of a removed file, and names one that a version still needs as missing. This world serves no content of a versionless
+// file, so the slots alone are judged.
+func TestEvsMirrorPassesTheSlotOfARemovedVersionlessFile(t *testing.T) {
+	slotId, freshSlotId := evsTestId("the file's slot"), evsTestId("a fresh slot")
+	for _, c := range evsTestSlotHistories(slotId, freshSlotId) {
+		world := newEvsTestWorld(t)
+		for _, changes := range c.pushes {
+			world.push(changes...)
+		}
+		delete(world.slots, string(slotId.Bytes()))
+		mirror, err := NewEvsMirror(world.reader(t, evsTestId("mirror reader")).client, world.repoId, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mirror.Sync(t.Context()); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		coverage, err := mirror.Coverage(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lacking, want []string
+		for _, missing := range coverage.Missing {
+			if missing.Family == EvsMirrorSlots {
+				lacking = append(lacking, missing.Name)
+			}
+		}
+		if c.left == nil {
+			name, err := EvsMirrorSlotKey(slotId.Bytes()).Name()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = []string{name}
+		}
+		if !slices.Equal(lacking, want) {
+			t.Errorf("%s: the slots %q are named as missing, want %q", c.name, lacking, want)
+		}
+		for _, leftId := range c.left {
+			if held, err := mirror.Store().Has(EvsMirrorSlotKey(leftId.Bytes())); err != nil || !held {
+				t.Errorf("%s: the slot that is left is held: %t, %v", c.name, held, err)
+			}
 		}
 	}
 }

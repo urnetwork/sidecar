@@ -3,8 +3,8 @@
 // as pure cases (the two replaced chunks, a rename keeping its chunks, the 2,048 cap falling to marked); and the
 // property test over random push histories, which runs the citation rule and the purge together against a brute-force
 // reading of the whole state after every commit: every path's newest version keeps all its content, no version written
-// with versioning on loses any, and no kind-5 segment is ever any two paths' at once (I-EVS-1, I-EVS-9, I-EVS-10,
-// FI-16, FI-17).
+// with versioning on loses any or the slots of its keys, and no kind-5 segment is ever any two paths' at once (I-EVS-1,
+// I-EVS-9, I-EVS-10, FI-16, FI-17).
 
 package evsservice
 
@@ -18,6 +18,7 @@ import (
 	mathrand "math/rand/v2"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -181,6 +182,10 @@ func purgeCases(t testing.TB) []*purgeCaseVector {
 			Replaced:     []*purgeReplacedVector{replaced("y", purgeVersion(2, 1, []string{"k5:d1"}, "sy"))},
 			PushVersions: []*purgeVersionVector{purgeVersion(3, 1, []string{"k5:d1"}, "sz")},
 			Want:         encode(&protocol.EvsPurgeList{Candidates: []*protocol.EvsPurgeCandidate{purgeCandidate("y", 2, nil, nil, []string{"sy"})}})},
+		{Name: "a slot beside versioned content, which stays", RoomByteCount: room,
+			Replaced:     []*purgeReplacedVector{replaced("y", purgeVersion(3, 1, []string{"k1:e1", "k5:d2"}, "sv", "sy"))},
+			PushVersions: []*purgeVersionVector{},
+			Want:         encode(&protocol.EvsPurgeList{Candidates: []*protocol.EvsPurgeCandidate{purgeCandidate("y", 3, []string{"d2"}, nil, nil)}})},
 		{Name: "a versioned version replaced", RoomByteCount: room,
 			Replaced: []*purgeReplacedVector{replaced("z", purgeVersion(7, 0, []string{"k1:e1"}))}, PushVersions: []*purgeVersionVector{},
 			Want: encode(&protocol.EvsPurgeList{})},
@@ -376,8 +381,10 @@ func (self *purgeSimulation) push() *purgeSimulatedPush {
 	versionlessWrite := func(label string) {
 		base := self.newest[label]
 		entry := &protocol.EvsEntryVersion{Versioning: 1}
-		slotId := self.fresh(16)
-		if base != nil && base.GetVersioning() != 0 {
+		slotIds := [][]byte{self.fresh(16)}
+		if base != nil && base.GetVersioning() != 0 && sidecar.EvsCitesVersionedContent(base) && self.random.IntN(3) == 0 {
+			// new content alone, whose key is drawn anew: a versioned version may name the base's slots
+		} else if base != nil && base.GetVersioning() != 0 {
 			kind5, kind1, _ := purgeLocatorIds(base)
 			for _, id := range kind5 {
 				if self.random.IntN(2) == 0 {
@@ -390,13 +397,16 @@ func (self *purgeSimulation) push() *purgeSimulatedPush {
 				entry.Chain = append(entry.Chain, &protocol.EvsLocator{Kind: 1, Id: id})
 			}
 			if 0 < len(base.GetSlotIds()) {
-				slotId = base.GetSlotIds()[0]
+				slotIds = base.GetSlotIds()
 			}
 		} else if base != nil && self.random.IntN(2) == 0 {
-			// the off row: cite a versioned base's chunks as kind 1
+			// the off row: cite a versioned base's chunks as kind 1, under its slots
 			_, kind1, _ := purgeLocatorIds(base)
 			for _, id := range kind1 {
 				entry.Chain = append(entry.Chain, &protocol.EvsLocator{Kind: 1, Id: id})
+			}
+			if 0 < len(kind1) {
+				slotIds = append(slices.Clone(base.GetSlotIds()), slotIds...)
 			}
 		}
 		if len(entry.Chain) == 0 || self.random.IntN(3) == 0 {
@@ -408,18 +418,19 @@ func (self *purgeSimulation) push() *purgeSimulatedPush {
 				entry.Chain = append(entry.Chain, upload())
 			}
 		}
-		entry.SlotIds = [][]byte{slotId}
+		entry.SlotIds = slotIds
 		write(label, entry)
 	}
 	versionedWrite := func(label string) {
 		base := self.newest[label]
 		entry := &protocol.EvsEntryVersion{Versioning: 0, SlotIds: [][]byte{self.fresh(16)}}
 		if base != nil && base.GetVersioning() != 0 && self.random.IntN(2) == 0 {
-			// the on row: adopt the base's unstaged kind-5 chunks as kind 1
+			// the on row: adopt the base's unstaged kind-5 chunks as kind 1, under its slots
 			kind5, kind1, _ := purgeLocatorIds(base)
 			for _, id := range append(kind5, kind1...) {
 				entry.Chain = append(entry.Chain, &protocol.EvsLocator{Kind: 1, Id: id})
 			}
+			entry.SlotIds = append(entry.SlotIds, base.GetSlotIds()...)
 		}
 		entry.Chain = append(entry.Chain, &protocol.EvsLocator{Kind: 1, Id: self.fresh(32)})
 		write(label, entry)
@@ -475,6 +486,9 @@ func (self *purgeSimulation) push() *purgeSimulatedPush {
 		if 0 < len(staged) {
 			breaches = append(breaches, "restaged")
 		}
+		if sidecar.EvsCitesVersionedContent(base) && 0 < len(base.GetSlotIds()) {
+			breaches = append(breaches, "versioned slot under new content")
+		}
 		push.op = pick(breaches)
 		others := []string{}
 		for _, label := range labels {
@@ -508,6 +522,8 @@ func (self *purgeSimulation) push() *purgeSimulatedPush {
 			}
 			write(first, &protocol.EvsEntryVersion{Versioning: 1, Chain: []*protocol.EvsLocator{{Kind: 5, Id: kind5[0]}}})
 			write(second, &protocol.EvsEntryVersion{Versioning: 1, Chain: []*protocol.EvsLocator{{Kind: 5, Id: kind5[0]}}})
+		case "versioned slot under new content":
+			write(source, &protocol.EvsEntryVersion{Versioning: 1, Chain: []*protocol.EvsLocator{upload()}, SlotIds: base.GetSlotIds()})
 		case "restaged":
 			write(source, &protocol.EvsEntryVersion{Versioning: 1, Chain: []*protocol.EvsLocator{{Kind: 5, Id: staged[0], Staged: true}}})
 		}
@@ -538,6 +554,9 @@ func (self *purgeSimulation) commit(t *testing.T, push *purgeSimulatedPush) {
 		if entry.GetVersioning() == 0 {
 			for _, locator := range entry.GetChain() {
 				self.keptForGood[string(locator.GetId())] = true
+			}
+			for _, slotId := range entry.GetSlotIds() {
+				self.keptForGood[string(slotId)] = true
 			}
 		}
 	}
@@ -581,7 +600,7 @@ func (self *purgeSimulation) check(t *testing.T, step int, op string) {
 	}
 	for id := range self.keptForGood {
 		if self.deleted[id] {
-			t.Fatalf("step %d (%s): content written with versioning on was purged", step, op)
+			t.Fatalf("step %d (%s): content written with versioning on was purged, or its key", step, op)
 		}
 	}
 	for id := range kind5 {
@@ -618,7 +637,7 @@ func TestPurgeAndCitationHoldOverRandomHistories(t *testing.T) {
 			simulation.check(t, step, push.op)
 		}
 	}
-	for _, op := range []string{"versionless write", "versioned write", "removal", "rename", "inline in versionless", "kind 5 in versioned", "slot taken", "copy of kind 5", "two rename targets", "restaged"} {
+	for _, op := range []string{"versionless write", "versioned write", "removal", "rename", "inline in versionless", "kind 5 in versioned", "slot taken", "copy of kind 5", "two rename targets", "restaged", "versioned slot under new content"} {
 		if ops[op] == 0 {
 			t.Errorf("no history generated a %s", op)
 		}

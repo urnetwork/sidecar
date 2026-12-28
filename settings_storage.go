@@ -164,6 +164,9 @@ type SidecarStorageMigrateSettings struct {
 	CopyRoundCount int
 	// 1 MiB: the most bytes one mirror read of a copy round asks, inside §11.15's 4 MiB working set.
 	CopyRangeByteCount int64
+	// 20,000: how many staged segments the verification holds in memory at once, some 2 MiB, as it looks for the one that a
+	// copy lacks (storage_migrate_staged.go). It reads the copy's list of segments once for each so many.
+	StagedChunkCount int
 	// 4 MiB/s: the inventory's time estimate's rate (§11.13.1's inventory row), until the move's own is measured.
 	EstimateByteRate int64
 	// 10 s: how much copying EstimateByteRate counts as beside the measured rate (storage_migrate_estimate.go), so that
@@ -283,6 +286,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		Migrate: &SidecarStorageMigrateSettings{
 			CopyRoundCount:            3,
 			CopyRangeByteCount:        1024 * 1024,
+			StagedChunkCount:          20000,
 			EstimateByteRate:          4 * 1024 * 1024,
 			EstimateSetTime:           10 * time.Second,
 			ProposalCountTimeout:      1 * time.Minute,

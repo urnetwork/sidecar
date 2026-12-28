@@ -163,7 +163,8 @@ func (self *foldRun) writeRemovedMark(removed *foldRemovedMark) error {
 
 // The ids a marker carries for a removed versionless version: its kind-5 segment ids, staged or not, and its slot
 // ids, each once and in chain order. None for a versioned version, whose content its history keeps, nor for the kind-1
-// locators a versionless version may cite, which are never purged (§11.7's content row).
+// locators a versionless version may cite, which are never purged (§11.7's content row), and no slot of a version with
+// one, which a versioned version may name (sidecar.EvsCitesVersionedContent).
 func evsCarriedIdsOf(entryVersion *protocol.EvsEntryVersion) ([][]byte, [][]byte) {
 	if entryVersion.GetVersioning() == uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT) {
 		return nil, nil
@@ -180,6 +181,9 @@ func evsCarriedIdsOf(entryVersion *protocol.EvsEntryVersion) ([][]byte, [][]byte
 		segmentIds = append(segmentIds, bytes.Clone(id))
 	}
 	slotIds := [][]byte{}
+	if sidecar.EvsCitesVersionedContent(entryVersion) {
+		return segmentIds, slotIds
+	}
 	for _, slotId := range entryVersion.GetSlotIds() {
 		if len(slotId) != 16 || seen[string(slotId)] {
 			continue

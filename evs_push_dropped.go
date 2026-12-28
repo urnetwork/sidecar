@@ -241,12 +241,12 @@ func (self *EvsRepo) pushContentDropped(ctx context.Context, head *EvsVerifiedHe
 }
 
 // The elided changes among changes that name the paths of versions whose own entry is gone.
-func evsElidedPaths(statement *EvsStatement, changes []*EvsCheckedChange) []*evsMirrorNamedPath {
+func evsElidedPaths(statement *EvsStatement, statementVersion uint64, changes []*EvsCheckedChange) []*evsMirrorNamedPath {
 	paths := []*evsMirrorNamedPath{}
 	epoch := max(1, statement.Push.GetPathEpoch())
 	for _, change := range changes {
 		if change.Elided {
-			paths = append(paths, &evsMirrorNamedPath{epoch: epoch, tokenPath: change.TokenPath, version: evsElidedVersion(statement, change)})
+			paths = append(paths, &evsMirrorNamedPath{epoch: epoch, tokenPath: change.TokenPath, version: evsElidedVersion(statement, change), statementVersion: statementVersion})
 		}
 	}
 	return slices.Clip(paths)

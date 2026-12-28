@@ -36,7 +36,11 @@ func (self *EvsMirror) copyMigrationRef(ctx context.Context, log *evsMigrationLo
 		}
 	}
 	head := &EvsVerifiedHead{RepoId: self.repoId, RefId: log.refId, Version: ref.Version}
-	run := &evsMirrorRun{mirror: self, result: result}
+	staged, err := openEvsMigrationStaged(self.store.store)
+	if err != nil {
+		return err
+	}
+	run := &evsMirrorRun{mirror: self, result: result, replayStaged: staged}
 	if self.client.format2Reader() != nil {
 		// also for a ref that is copied already, whose rows an earlier program may not have written
 		if err := run.indexMigrationRecords(ctx, log, head); err != nil {
@@ -64,19 +68,66 @@ func (self *EvsMirror) copyMigrationRef(ctx context.Context, log *evsMigrationLo
 	return nil
 }
 
-// The newest checked change of a token path is a point lookup, independent of a ref's or repository's size.
-func evsMigrationLatestName(path string) string {
-	return evsMigrationLatestNameOf(sha256.Sum256([]byte(path)))
-}
-
-// evsMigrationLatestName for a token path's SHA-256.
+// The newest checked change of a token path, by its SHA-256, is a point lookup, independent of a ref's or repository's
+// size.
 func evsMigrationLatestNameOf(pathSha256 [sha256.Size]byte) string {
 	return "latest/" + hex.EncodeToString(pathSha256[:])
 }
 
+// The newest checked removal of a token path, by its SHA-256.
+func evsMigrationRemovedNameOf(pathSha256 [sha256.Size]byte) string {
+	return "removed/" + hex.EncodeToString(pathSha256[:])
+}
+
+// The SHA-256 of the token path of the directory above one, by that one's own.
+func evsMigrationAboveNameOf(pathSha256 [sha256.Size]byte) string {
+	return "above/" + hex.EncodeToString(pathSha256[:])
+}
+
+// Writes which directories hold a versionless version's path, from the root down, so a path with a row has those of all
+// above it.
+func (self *evsMigrationLog) noteAbove(path string) error {
+	above, ok := evsPathAbove(path)
+	if !ok {
+		return nil
+	}
+	name := self.name(evsMigrationAboveNameOf(sha256.Sum256([]byte(path))))
+	var row [sha256.Size]byte
+	if found, err := evsMigrationReadRow(self.store, name, row[:]); err != nil || found {
+		return err
+	}
+	if err := self.noteAbove(above); err != nil {
+		return err
+	}
+	row = sha256.Sum256([]byte(above))
+	return aclPrefixWriteStoreFile(self.store, name, row[:])
+}
+
+// Whether a checked version after the one given replaced what that one wrote at a path: the next to change the path, or one
+// that removes a directory above it, as evsPathChanges judges it in memory.
+func (self *evsMigrationLog) replacedSince(version uint64, pathSha256 [sha256.Size]byte) (bool, error) {
+	newest, err := evsMigrationReadVersion(self.store, self.name(evsMigrationLatestNameOf(pathSha256)))
+	if err != nil || version < newest {
+		return err == nil, err
+	}
+	for range EvsTokenPathMaxLength {
+		var above [sha256.Size]byte
+		found, err := evsMigrationReadRow(self.store, self.name(evsMigrationAboveNameOf(pathSha256)), above[:])
+		if err != nil || !found {
+			return false, err
+		}
+		removed, err := evsMigrationReadVersion(self.store, self.name(evsMigrationRemovedNameOf(above)))
+		if err != nil || version < removed {
+			return err == nil, err
+		}
+		pathSha256 = above
+	}
+	return false, nil
+}
+
 // Reads the last checked version that changes a token path in this ref.
 func (self *evsMigrationLog) newest(path string) (uint64, error) {
-	return evsMigrationReadVersion(self.store, self.name(evsMigrationLatestName(path)))
+	return evsMigrationReadVersion(self.store, self.name(evsMigrationLatestNameOf(sha256.Sum256([]byte(path)))))
 }
 
 // Reads an eight-byte checkpoint. An absent checkpoint starts at zero.
@@ -95,7 +146,7 @@ func evsMigrationWriteVersion(store SidecarStore, key string, version uint64) er
 
 // Indexes checked paths through the verified head before deciding whether content was replaced.
 func (self *evsMirrorRun) indexMigrationRecords(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead) error {
-	cursor := log.name("indexed-names")
+	cursor := log.name("indexed-paths")
 	indexed, err := evsMigrationReadVersion(log.store, cursor)
 	if err != nil {
 		return err
@@ -130,11 +181,17 @@ func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigr
 	return log.index(statement.Version, content)
 }
 
-// Writes the newest version of each token path that a checked version changes, and what the version names of the objects
-// that a replacement takes: versionless segments, and slots.
+// Writes the newest version of each token path that a checked version changes, the newest that removes it, and what the
+// version names of the objects that a replacement takes: versionless segments, and slots.
 func (self *evsMigrationLog) index(version uint64, content *evsPushContent) error {
 	if err := content.EachChange(func(change *EvsCheckedChange) error {
-		return evsMigrationWriteVersion(self.store, self.name(evsMigrationLatestName(change.TokenPath.KeyString())), version)
+		path := sha256.Sum256([]byte(change.TokenPath.KeyString()))
+		if !change.WritesEntry() {
+			if err := evsMigrationWriteVersion(self.store, self.name(evsMigrationRemovedNameOf(path)), version); err != nil {
+				return err
+			}
+		}
+		return evsMigrationWriteVersion(self.store, self.name(evsMigrationLatestNameOf(path)), version)
 	}); err != nil {
 		return err
 	}
@@ -145,6 +202,11 @@ func (self *evsMigrationLog) index(version uint64, content *evsPushContent) erro
 		entry := &protocol.EvsEntryVersion{}
 		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
 			return err
+		}
+		if entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT) {
+			if err := self.noteAbove(change.TokenPath.KeyString()); err != nil {
+				return err
+			}
 		}
 		named := evsMigrationNamed{refId: self.refId, version: version, pathSha256: sha256.Sum256([]byte(change.TokenPath.KeyString()))}
 		for _, locator := range entry.GetChain() {
@@ -186,7 +248,7 @@ const evsMigrationNamedRowSize = 16 + 8 + sha256.Size + 1
 // The sealed row of the object under key, one for all refs of the repo.
 func evsMigrationNamedName(key EvsMirrorKey) (string, error) {
 	name, err := key.Name()
-	return "replay/named/" + name, err
+	return "replay/names/" + name, err
 }
 
 // Reads the row under name. The boolean says whether there is one.
@@ -250,7 +312,7 @@ func (self *evsMigrationLog) keepNamed(key EvsMirrorKey) error {
 }
 
 // Whether the source's checked history has replaced the versionless segment or the slot under key: only versionless
-// versions name it, and the path of the last one changed again since. No later version may name it (§11.8's I-EVS-10), so
+// versions name it, and a later version replaced the last one. No later version may name it (§11.8's I-EVS-10), so
 // each store lets go of it by itself, at a time of its own (§11.13's purge row; a re-seeded replacement purges as a commit
 // does).
 func (self *EvsMirrorStore) migrationReplaced(key EvsMirrorKey) (bool, error) {
@@ -263,8 +325,7 @@ func (self *EvsMirrorStore) migrationReplaced(key EvsMirrorKey) (bool, error) {
 		return false, err
 	}
 	log := &evsMigrationLog{store: self.store, repoId: self.repoId, refId: named.refId}
-	newest, err := evsMigrationReadVersion(log.store, log.name(evsMigrationLatestNameOf(named.pathSha256)))
-	return named.version < newest, err
+	return log.replacedSince(named.version, named.pathSha256)
 }
 
 // Verifies one version's records and spools multipart changes to sealed scratch.
@@ -340,8 +401,12 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 	for _, object := range checked.NewObjects {
 		switch object.Kind {
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT, protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT:
+			isStaged := object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT
 			if checked.stagedWithin(object.Id) != nil {
 				// the checked record holds its staged content
+				if err := self.replayStaged.note(object.Id); err != nil {
+					return err
+				}
 				continue
 			}
 			// an upload, or a staged segment of a record evacuated, re-seeded or moved here before, or of a push in parts
@@ -351,6 +416,11 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 				return err
 			}
 			if found {
+				if isStaged {
+					if err := self.replayStaged.note(object.Id); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 			replaced := false

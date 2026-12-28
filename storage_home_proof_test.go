@@ -38,7 +38,7 @@ func (self *testUpgradeStore) proveForTest(request *protocol.EvsMoveProofRequest
 // The storage's way home, the source stopped: each store lets go of a versionless file's replaced content by itself, and the
 // source evacuates small content whenever that is due, also between the comparison and its own fold. Neither is a difference.
 // What a version still names is one where this device lacks it, small content that the source evacuated meanwhile too, since
-// the source gives up its copy on the proof's word.
+// the source gives up its copy on the proof's word. That goes for small content that the source holds staged and lists nowhere.
 func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 	run, repo, source, here := newTestSecondTogether(t)
 	run.move.source = evsTestPipeClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -68,7 +68,7 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 		writer.Header().Set("Content-Type", evsHttpContentType)
 		writer.Write(body)
 	}), evsTestDiskStore(t), nil)
-	mirror, slots := testSecondReplay(t, run, repo)
+	mirror, _ := testSecondReplay(t, run, repo)
 	refId := evsTestId("a ref")
 	// an object as a store lists it, which the mirror holds unless its push's record alone has it
 	object := func(key EvsMirrorKey, content string, staged bool) *protocol.EvsListedObject {
@@ -127,12 +127,7 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := slots.noteVersion(refId, 1, &EvsCheckedPayload{NewObjects: []*EvsNewObject{
-		{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT, Id: small.GetSha256(), PaddedSize: small.GetByteCount()},
-		{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT, Id: smallReplaced.GetSha256(), PaddedSize: smallReplaced.GetByteCount()},
-	}}); err != nil {
-		t.Fatal(err)
-	}
+	testNoteStaged(t, mirror, small, smallReplaced)
 
 	type objects = []*protocol.EvsListedObject
 	for _, c := range []struct {
@@ -142,19 +137,20 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 		// the key that differs, "proof" where the source says so
 		key string
 	}{
-		{name: "a replaced segment is gone here", source: objects{replaced}, folded: objects{replaced}},
-		{name: "a replaced segment goes at the source", source: objects{replaced}, here: objects{replaced}},
-		{name: "a replaced segment is with both", source: objects{replaced}, folded: objects{replaced}, here: objects{replaced}},
-		{name: "a replaced segment is here alone", here: objects{replaced}},
-		{name: "a replaced slot is gone here", source: objects{replacedSlot}, folded: objects{replacedSlot}},
-		{name: "a replaced slot goes at the source", source: objects{replacedSlot}, here: objects{replacedSlot}},
-		{name: "small replaced content is gone here", source: objects{smallReplaced}, folded: objects{smallReplaced}},
-		{name: "a refused push's segment", source: objects{foreign}, folded: objects{foreign}},
+		{name: "a replaced segment is gone here", source: objects{replaced}, folded: objects{replaced}, here: objects{small}},
+		{name: "a replaced segment goes at the source", source: objects{replaced}, here: objects{small, replaced}},
+		{name: "a replaced segment is with both", source: objects{replaced}, folded: objects{replaced}, here: objects{small, replaced}},
+		{name: "a replaced segment is here alone", here: objects{small, replaced}},
+		{name: "a replaced slot is gone here", source: objects{replacedSlot}, folded: objects{replacedSlot}, here: objects{small}},
+		{name: "a replaced slot goes at the source", source: objects{replacedSlot}, here: objects{small, replacedSlot}},
+		{name: "small replaced content is gone here", source: objects{smallReplaced}, folded: objects{smallReplaced}, here: objects{small}},
+		{name: "a refused push's segment", source: objects{foreign}, folded: objects{foreign}, here: objects{small}},
 		{name: "small content stays staged at the source", here: objects{small}},
 		{name: "small content is evacuated before the source folds", folded: objects{small}, here: objects{small}},
 		{name: "small content is evacuated at the source and gone here", source: objects{small}, folded: objects{small}, key: small.GetKey()},
-		{name: "small content has other bytes here", folded: objects{small}, here: objects{otherSmall}, key: "proof"},
-		{name: "something new at the source", folded: objects{foreign}, key: "proof"},
+		{name: "small content is staged at the source and gone here", key: small.GetKey()},
+		{name: "small content has other bytes here", folded: objects{small}, here: objects{otherSmall}, key: small.GetKey()},
+		{name: "something new at the source", folded: objects{foreign}, here: objects{small}, key: "proof"},
 	} {
 		listed := func(more objects, standings ...*protocol.EvsListedObject) objects {
 			all := append(slices.Clone(more), standings...)

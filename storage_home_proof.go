@@ -89,7 +89,7 @@ func (self *storageMigrationRun) prove(ctx context.Context, repoId Id) (string, 
 	slices.SortFunc(refs, func(a storageHomeRow, b storageHomeRow) int { return bytes.Compare(a.refId.Bytes(), b.refId.Bytes()) })
 	// the objects are compared to the end before anything is said of the repo, the statements last in the list among them
 	objects := []storageHomeRow{}
-	key, err := storageMigrateCompare(ctx, self.source, self.destination, repoId, false, func(object *protocol.EvsListedObject) (bool, error) {
+	key, err := storageMigrateCompare(ctx, self.source, self.destination, repoId, self.stagedCheck(mirror), false, func(object *protocol.EvsListedObject) (bool, error) {
 		name, err := ParseEvsMirrorName(object.GetKey())
 		if err != nil || name.Family != EvsMirrorSegments || !bytes.Equal(name.ObjectId, object.GetSha256()) {
 			return false, nil

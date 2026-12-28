@@ -724,12 +724,17 @@ keys      general repos keep each kind-5 segment's key in its sealed header, so 
           repos (record-class repos, group inboxes) keep a versionless path's one key in a slot that only that
           path's versions name and, in turn, the rename target of the push that removes it, reused by each next
           version until checkpoint rule (4), a CLOSURE or ur evs rekey
-          draws a fresh one in a new slot, so an overwrite writes no slot
+          draws a fresh one in a new slot, so an overwrite writes no slot; a slot that a versioned version names stays
+          for the repo's life with it (I-EVS-9), so a versionless version names one only beside a kind-1 locator, the
+          versioned content it goes on with (off, below), and its own new records go under a key of the path's own,
+          drawn fresh once no such content is left (409 VERSIONING); what a version with a kind-1 locator leaves when it
+          is replaced or removed never includes a slot, since nothing in it says which one is the versioned version's
 removal   a push removing a directory, and a ref's DELETE, list each versionless file below as a file removal (the
           client holds the tree), so the commit names every version it replaces and the purge deletes their content
           a minute later, at most ~26 h when its queue is lost (11.13's sweep); a versionless file below that the
           push did not list goes at its marker's collection: the removal fold alarms and carries its kind-5 segment
-          and slot ids in its marker, and the collection deletes them (collect, below; §2.8's evs-4, evs-5)
+          and, unless it has a kind-1 locator (keys, above), slot ids in its marker, and the collection deletes them
+          (collect, below; §2.8's evs-4, evs-5)
 off       version k+1 written versionless keeps the path's earlier versions, written on, for the repo's life unless
           a drop lists them (Dropped history, below; owner decision 173); if its content is unchanged and k's chain
           holds no diff or inline record, it cites k's records as kind 1, with no upload; else it writes one
@@ -1342,8 +1347,10 @@ evs    4  the head first: its verified cache entry (11.9) when that version is a
              never a reuse source's; a versionless version's kind-1 locators only from its path's base version or a
              path this push removes, and no kind-2 locator; no slot a versionless version names named by another
              path's version, but a version the push creates may name the slot of a path this push removes (a rename),
-             each kind-5 segment or slot of a removed path named by at most one new version of the push, checked
-             across parts at the seal; else 409 VERSIONING; no base, deleted path or reuse source a DROP lists (11.7's
+             and no slot that its base or a removed path's version names, where that one is versioned or has a kind-1
+             locator, named by a versionless version without one (11.7's keys row), each kind-5 segment or slot of a
+             removed path named by at most one new version of the push, checked across parts at the seal; else 409
+             VERSIONING; no base, deleted path or reuse source a DROP lists (11.7's
              fence; 409 DROPPED); from M2 (11.22), every slot a new version names introduced by this push or named by
              a version step 4 read, and on a deposit ref only by its own push (409 SLOT_UNKNOWN, recorded, as an
              unknown slot is; owner decision 399); a DROP's written boundary and its lists' base (409 DROP_BOUNDARY,
@@ -3167,7 +3174,8 @@ cost      at year two ~6 HDD PUTs a second (busy repos' packs); on the metadata 
 purge     a versionless version V of path X is replaced at the first committed version u of X's ref that writes X
           or removes it (directly, as a listed file below a removed directory, or by the ref's DELETE); u's
           candidates are V's kind-5 segments less every segment a version of u's push names, and, in slot-keyed
-          repos, V's slot when no version of u's push names it; evs computes them in step 5 from the versions step
+          repos, V's slot when no version of u's push names it and V has no kind-1 locator, whose versioned version
+          may name the slot too (11.7's keys row); evs computes them in step 5 from the versions step
           4 read, and for a push in parts at the seal, from what each part's record carries of the versions it
           replaced, whole, in a list marked replaced that no purger or sweep deletes from, less every segment and
           slot any part's versions name (owner decision 405), and lists them in the record of the push, or of a
@@ -3478,10 +3486,12 @@ contents  a full mirror holds every record and object a committed push names (st
           packs' contents), the repo's slot objects as their wrapped bytes (fek-wrapped or drop-HPKE), the RK ladder
           in its keychain (§10.5) and the ERASE pushes; the device that signs an ERASE keeps it for §19.10's 30-day
           re-seed window; for a versionless path, only its newest version's content, a replaced version's dropped
-          when the mirror applies the replacing push; a staged segment whose record carries it no more, since evs
-          evacuated the record or took it by a re-seed or a store's move, from seg/ as any segment, and so on to the
-          next store; for an executed drop's listed versions, only their statements
-          and served entry versions (11.11), and the DROP that took them, which a re-seed shows (below)
+          when the mirror applies the replacing push; a segment or slot that evs serves no more counts as let go of
+          only once the last version that names it is versionless and replaced, a later version often going on with
+          an earlier one's chunks and key, and a re-seed judges what it lacks alike; a staged segment whose record
+          carries it no more, since evs evacuated the record or took it by a re-seed or a store's move, from seg/ as
+          any segment, and so on to the next store; for an executed drop's listed versions, only their statements and
+          served entry versions (11.11), and the DROP that took them, which a re-seed shows (below)
 status    `ur status` reports each repo's coverage: full when every ref is mirrored within 1 h of its head, objects
           and slots are complete, erasures are applied and a hash check ran within 7 days, the check streaming each
           segment and map part through its hash, never reading one whole (owner decision 815); otherwise partial,
@@ -4005,13 +4015,16 @@ verify    the destination checks every object as a re-seed does, statements by s
           and slots by the version naming them, and the engine compares each with the source repo's object list
           (11.12's list route) by SHA-256, passing over what is no part of the history: a segment, map part or slot
           that no version names, what a push the source refused left there (11.13's orphans row; a slot stays until
-          the repo is freed), and a versionless path's segment or slot that no version names any more, since each
+          the repo is freed), and a versionless path's segment or slot that no version names any more, the path written
+          again or removed, or a directory above it removed with or without listing it (11.7's removal row), since each
           store lets go of it by itself (11.13's purge row) and one of the two may hold it alone for a while; a merge
           is compared in both directions, and there a small segment that the destination holds as an upload while the
-          source still keeps it staged in its push's record (11.7's staged row) is no difference either; only once
-          every object of a repo verifies does the destination activate it and the source move it to moved and free it
-          (11.12's Migration); a mismatch stops that repo, naming the object, and leaves the source untouched; nothing
-          a person skipped is freed
+          source still keeps it staged in its push's record (11.7's staged row) is no difference either; since no list
+          of the source's shows what it keeps staged, a merge, an upgrade and the storage's way home each look for every
+          such segment that a standing version names in the destination's list, and one that is missing there is a
+          mismatch; only once every object of a repo verifies does the destination activate it and the source move it
+          to moved and free it (11.12's Migration); a mismatch stops that repo, naming the object, and leaves the source
+          untouched; nothing a person skipped is freed
 proof     where the destination pulls, the source frees nothing on its word: POST /evs/v1/repos/<id>/move/proof
           {migration_id, after, through, object_count, sha256, unnamed} says, for a run of the repo's keys, about 256
           MiB of hashed objects, what the mover read back from the destination's own disk: a count and a digest over
