@@ -162,8 +162,8 @@ func TestCloudAwsQueryRefusals(t *testing.T) {
 			t.Errorf("instance %q: %v", instanceId, err)
 		}
 	}
-	if _, err := cloudAwsQuery(context.Background(), server.Client(), settings, cloudAwsTestCredentials(), "iam",
-		"us-east-2", "ListUsers", nil, cloudAwsTestSuiteTime); !errors.Is(err, errCloudAwsSettings) {
+	if _, err := cloudAwsQuery(context.Background(), server.Client(), settings, cloudAwsTestCredentials(), "sts",
+		"us-east-2", "GetCallerIdentity", nil, cloudAwsTestSuiteTime); !errors.Is(err, errCloudAwsSettings) {
 		t.Errorf("a service the adapter does not call: %v", err)
 	}
 }
