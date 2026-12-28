@@ -4,8 +4,9 @@
 // it over, so it would lie on its disk for good. It goes once two things say that all of it went along:
 //
 //	log      the network's log, which moved with the storage, holds the copy's end, and the copy was not ahead of its holder
-//	holder   from that end on the log names no other device for the storage than the one the copy is of. So what moved is the
-//	         storage the copy is of, later than the copy, and the move held each of its objects to a proof before it counted
+//	holder   from that end on the log names no other device for the storage than the one the copy is of: neither did an entry
+//	         after it, nor does the log now by one before it. So what moved is the storage the copy is of, later than the copy,
+//	         and the move held each of its objects to a proof before it counted
 //
 // Where another device had it in between, or this device no longer has the entries that would say so, the copy stays, and the
 // page of the copies has its row (StorageCopyAhead). An island in use says nothing of the network's storage: this device may be
@@ -104,6 +105,10 @@ func (self *Sidecar) storageMovedWithCopy(ctx context.Context, state *ConfigStat
 	}
 	answer.State = StorageCopyAhead
 	if last.Ahead || own.HolderId == nil || !storageJoinStateOf(state, StorageStoreRef{GenesisSha256: last.GenesisSha256}) || !state.OnChain(last.pin()) {
+		return answer, nil
+	}
+	if indexer, named := state.StoreIndexer(); named && indexer.SidecarId != *own.HolderId {
+		// named before the copy's end, as while a move to that device ran
 		return answer, nil
 	}
 	follower, identity := self.ConfigFollower(), self.currentIdentity()
