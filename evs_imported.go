@@ -21,7 +21,8 @@
 //	         statement signed at a pin above this device's log may be a true one, and an ask that ended with its caller,
 //	         a person who went on or an app that closed, says nothing of the store, so each withholds the read with no
 //	         alarm, but no longer than AuthPinWaitTimeout: the statement from when it was first seen, and such asks once
-//	         they stood open for as long in all, however far apart they were
+//	         they stood open for as long in all, however far apart they were. The last of them has no caller to alarm, so
+//	         the next read does it, whenever it comes
 //	verify   the statement's signer a repo admin at its signed pin, or now once the device no longer retains that pin,
 //	         as an EvsMoved is judged; its signature; its migration the EvsMoved's; its refs the ones signed; and no pin
 //	         of the repo at a moved head's version with another chain, which is another history and lowers nothing
@@ -416,6 +417,9 @@ func (self *EvsClient) readImported(ctx context.Context, repoId Id, refId Id) (*
 type evsImportUnanswered struct {
 	cause error
 	at    time.Time
+	// the read that asked had lost its caller, so the next read is to be told, however much later it comes. Under the pin
+	// store's lock once noted
+	untold bool
 }
 
 // The words told beside the fork, the cause at their end.
@@ -444,6 +448,7 @@ func (self *EvsClient) importNotLearned(ctx context.Context, repoId Id, storeCou
 		return ErrEvsReadStale
 	}
 	now := self.clock.Now()
+	left := ctx.Err() != nil
 	if err := ctx.Err(); err != nil {
 		// a device that slept meanwhile held no ask open for longer than one may stand
 		stood := min(max(0, now.Sub(askedAt)), self.settings.ImportAskTimeout)
@@ -451,7 +456,7 @@ func (self *EvsClient) importNotLearned(ctx context.Context, repoId Id, storeCou
 			return fmt.Errorf("evs: a repo's import was not learned before the read's end: %w", err)
 		}
 	}
-	unanswered := &evsImportUnanswered{cause: cause, at: now}
+	unanswered := &evsImportUnanswered{cause: cause, at: now, untold: left}
 	self.log.Warningf("[evs]repo %s: a head stands to be judged with no import: %v", repoId, cause)
 	self.pins.noteImportUnanswered(repoId, storeCount, unanswered)
 	return unanswered
@@ -649,7 +654,7 @@ func (self *EvsClient) takeImport(ctx context.Context, repoId Id, refId Id, migr
 		return false, errEvsImportSettling
 	}
 	recent := func() *evsImportUnanswered {
-		return self.pins.importUnanswered(repoId, self.clock.Now(), self.settings.ImportAskAgainInterval)
+		return self.pins.tellImportUnanswered(repoId, self.clock.Now(), self.settings.ImportAskAgainInterval)
 	}
 	if unanswered := recent(); unanswered != nil {
 		return false, unanswered
@@ -1067,13 +1072,28 @@ func (self *EvsPinStore) importStores() uint64 {
 	return self.importStoreCount
 }
 
-// The repo's last ask that had no answer, nil for none within again before now.
+// The repo's last ask that had no answer, nil for none within again before now that somebody was told of.
 func (self *EvsPinStore) importUnanswered(repoId Id, now time.Time, again time.Duration) *evsImportUnanswered {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	unanswered := self.repoIdImportUnanswered[repoId]
-	if unanswered == nil || again <= now.Sub(unanswered.at) {
+	if unanswered == nil || !unanswered.untold && again <= now.Sub(unanswered.at) {
 		return nil
+	}
+	return unanswered
+}
+
+// The same for a read that is told of it, by which one that nobody was told of counts as asked now.
+func (self *EvsPinStore) tellImportUnanswered(repoId Id, now time.Time, again time.Duration) *evsImportUnanswered {
+	unanswered := self.importUnanswered(repoId, now, again)
+	if unanswered == nil {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if unanswered.untold {
+		unanswered = &evsImportUnanswered{cause: unanswered.cause, at: now}
+		self.repoIdImportUnanswered[repoId] = unanswered
 	}
 	return unanswered
 }

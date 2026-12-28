@@ -697,8 +697,14 @@ func TestEvsImportAskItsCallerLeftRaisesNoAlarm(t *testing.T) {
 			t.Fatalf("within the bound: %v, %d alarms", err, evsImportedTestAlarms(reader))
 		}
 	}
-	if err := held.leaveAsk(t, reader, stood); err == nil || evsImportedTestAlarms(reader) == 0 {
-		t.Errorf("past the bound: %v, %d alarms", err, evsImportedTestAlarms(reader))
+	if err := held.leaveAsk(t, reader, stood); err == nil {
+		t.Error("the read past the bound found nothing wrong")
+	}
+	// a shared read's work has nobody left to tell, so the next read is told, with no ask of its own, however late it comes
+	reader.clock.advance(reader.client.settings.ImportAskAgainInterval + time.Hour)
+	asks := held.site.asks()
+	if _, _, err := evsTestRead(t, reader, held.world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) || evsImportedTestAlarms(reader) == 0 || held.site.asks() != asks {
+		t.Errorf("the read after the bound: %v, %d alarms, %d more asks", err, evsImportedTestAlarms(reader), held.site.asks()-asks)
 	}
 }
 
