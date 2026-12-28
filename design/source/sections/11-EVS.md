@@ -727,7 +727,8 @@ keys      general repos keep each kind-5 segment's key in its sealed header, so 
           draws a fresh one in a new slot, so an overwrite writes no slot; a slot that a versioned version names stays
           for the repo's life with it (I-EVS-9), so a versionless version names one only beside a kind-1 locator, the
           versioned content it goes on with (off, below), and its own new records go under a key of the path's own,
-          drawn fresh once no such content is left (409 VERSIONING); what a version with a kind-1 locator leaves when it
+          drawn fresh once no such content is left (409 VERSIONING), in the write that also seals anew each chunk it
+          keeps of the path's own, whose slot stood beside that content; what a version with a kind-1 locator leaves when it
           is replaced or removed never includes a slot, since nothing in it says which one is the versioned version's
 removal   a push removing a directory, and a ref's DELETE, list each versionless file below as a file removal (the
           client holds the tree), so the commit names every version it replaces and the purge deletes their content
