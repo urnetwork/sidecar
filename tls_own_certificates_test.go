@@ -3,8 +3,10 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto"
+	"crypto/ecdsa"
 	"errors"
 	"net/http"
 	"testing"
@@ -13,7 +15,9 @@ import (
 // A certificate authority that makes accounts, and a server that takes them or has another's.
 type tlsOwnAccountTestCa struct {
 	tlsCustomUnreachedCa
-	makes       int
+	makes int
+	// the thumbprint of the key the account was made with, nil for no account
+	thumbprint  []byte
 	deactivated []string
 	fail        bool
 }
@@ -23,7 +27,16 @@ func (self *tlsOwnAccountTestCa) NewAccount(ctx context.Context, key crypto.Sign
 		return "", errors.New("no answer")
 	}
 	self.makes += 1
+	self.thumbprint = TlsCustomKeyThumbprint(key.Public().(*ecdsa.PublicKey))
 	return "https://ca.example/acct/1", nil
+}
+
+// Whether the account made answers to key, which a look at a key file with an account asks (17.2.3).
+func (self *tlsOwnAccountTestCa) Account(ctx context.Context, key crypto.Signer, accountUri string) error {
+	if self.makes == 0 || accountUri != "https://ca.example/acct/1" || !bytes.Equal(self.thumbprint, TlsCustomKeyThumbprint(key.Public().(*ecdsa.PublicKey))) {
+		return &TlsAcmeProblem{Type: TlsAcmeProblemUnauthorized, Status: http.StatusForbidden}
+	}
+	return nil
 }
 
 func (self *tlsOwnAccountTestCa) Deactivate(ctx context.Context, key crypto.Signer, accountUri string) error {
@@ -71,7 +84,9 @@ func TestTlsCustomOrdererPreparesAnAccount(t *testing.T) {
 	if account, err := orderer.CreateAccount(ctx, domain, repoId, 1); err != nil || account.AccountUri != "https://ca.example/acct/1" || ca.makes != 1 || len(api.accounts) != 1 {
 		t.Fatalf("%+v, %v, %d made, told of %d", account, err, ca.makes, len(api.accounts))
 	}
-	// another admin's was first: this one ends at the certificate authority too
+	// another admin's was first, as the work list says: this one ends at the certificate authority too
+	api.works = []*TlsCertsResult{{Accounts: []*TlsCustomAccount{{Domain: domain, AccountUri: "https://ca.example/acct/2", KeySeq: 1, KeyRepoId: NewId()}}}}
+	api.errs = []error{nil}
 	api.err = &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalExists}}
 	if _, err := orderer.CreateAccount(ctx, domain, repoId, 1); !errors.Is(err, ErrTlsCustomAccountExists) || len(ca.deactivated) != 1 {
 		t.Fatalf("%v, %v", err, ca.deactivated)
