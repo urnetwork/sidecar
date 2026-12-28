@@ -119,7 +119,6 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 		t.Fatalf("the push: %s", out)
 	}
 	repository, _, worktree, _ := gitWorldClone(t, world, bundled, "main", "docs")
-	_, _, whole, _ := gitWorldClone(t, world, bundled, "main", "")
 	network := &gitDaemonNetwork{device: bundled, store: newGitMemoryStore()}
 	method := sidecar.DaemonRgSparseMethod(&sidecar.DaemonGitBackends{
 		Network: func(call *sidecar.DaemonCall, name string) (sidecar.DaemonGitNetwork, error) { return network, nil },
@@ -133,6 +132,21 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 		answer, err = method.Handler(t.Context(), &sidecar.DaemonCall{Hello: &sidecar.DaemonHello{PeerPid: 4242}, Params: encoded})
 		return err
 	}
+	// one past the size the search reads is told by its size alone, as its promise in the device's store states it
+	oid := gitWorldBlobOid(t, writer, dir, "b\n")
+	tooLarge := func() {
+		t.Helper()
+		if err := ask(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"src/b.go"}, Fetch: true, MaxByteCount: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if large := answer.(*sidecar.DaemonRgSparseResult).Large; len(large) != 1 || large["src/b.go"] != 2 {
+			t.Fatalf("a file past the size: %v", large)
+		}
+	}
+	if tooLarge(); gitWorldHolds(repository.Objects(), oid) {
+		t.Fatal("a file past the size was fetched")
+	}
+	_, _, whole, _ := gitWorldClone(t, world, bundled, "main", "")
 	groups := [][][]uint32{{{1}}}
 	for name, params := range map[string]*sidecar.DaemonRgSparseParams{
 		"a relative directory":      {Dir: filepath.Base(worktree), Paths: []string{"src/b.go"}, Fetch: true},
@@ -150,16 +164,9 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 	if err := ask(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"docs/a.md", "../outside", ".git/config"}, Fetch: true}); err != nil {
 		t.Fatalf("paths the clone did not leave out: %v", err)
 	}
-	// one past the size the search reads is told by its size alone, though only the device's store knows it
-	oid := gitWorldBlobOid(t, writer, dir, "b\n")
-	if err := ask(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"src/b.go"}, Fetch: true, MaxByteCount: 1}); err != nil {
-		t.Fatal(err)
-	}
-	if large := answer.(*sidecar.DaemonRgSparseResult).Large; len(large) != 1 || large["src/b.go"] != 2 {
-		t.Fatalf("a file past the size: %v", large)
-	}
-	if gitWorldHolds(repository.Objects(), oid) {
-		t.Fatal("a file nobody asked for, or one past the size, was fetched")
+	// and as the store holds it, since the full clone beside this one brought it there
+	if tooLarge(); repository.Objects().Local(oid) {
+		t.Fatal("a file nobody asked for, or one past the size, came into the worktree")
 	}
 	if err := ask(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"src/b.go"}, Fetch: true, MaxByteCount: 2}); err != nil || !repository.Objects().Local(oid) {
 		t.Fatalf("a file of the size: %v", err)

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -76,7 +77,7 @@ func testStarts(t *testing.T, hostId Id) []*testStart {
 			action: build("tls_publish", func(action *protocol.CanonicalAction) {})},
 		{name: "a socket", detail: &SidecarActionDetail{SocketName: "tls/443/blog"}, act: "let this computer take the connections to tls/443/blog in this network, until 2025-11-06 00:00 UTC",
 			action: build("socket_listen", func(action *protocol.CanonicalAction) {})},
-		{name: "a forward", action: sealed, act: "let this computer reach port 8443 of the device 5152535455565758595a5b5c5d5e5f60, until 2025-11-06 00:00 UTC"},
+		{name: "a forward", action: sealed, act: "let this computer reach TCP port 8443 of the device 5152535455565758595a5b5c5d5e5f60, until 2025-11-06 00:00 UTC"},
 		{name: "a port let in", act: "let this network's devices reach port 8080 of this computer and 192.0.2.0/24 through this computer, until 2025-11-06 00:00 UTC",
 			action: build("bridge_expose", func(action *protocol.CanonicalAction) { action.TargetSidecarId = hostId.Bytes() })},
 		{name: "the way out", act: "give this computer no way to the internet", action: buildTestAction(t, &protocol.CanonicalAction{
@@ -104,7 +105,7 @@ func newTestStartWorld(t *testing.T, started func(request *StoredApprovalRequest
 	t.Helper()
 	world := newTestUnlockWorld(t)
 	states := world.approver.unlockStates
-	world.approver = world.approver.WithDetailOpener(newTestActionDetailOpener(testActionDetailGeneration)).
+	world.approver = world.approver.WithDetailOpener(newTestActionDetailOpener(testActionDetailGeneration)).WithDetailOpener5(testComputeDetailOpener{}).
 		WithDisclosureLines(testDeviceActionDisclosures{"inference:other": "Other runs the model outside any enclave"})
 	world.approver.startedHere, world.approver.unlockStates = started, states
 	world.remote = world.approver.ForHost(ApprovalHostAppRemote)
@@ -254,7 +255,10 @@ func TestNoStartOpensEverything(t *testing.T) {
 // start joins no request without it, and a decision by the unlock is kept for the marked request alone.
 func TestTheLedgerKeepsWhoStartedWhatLasts(t *testing.T) {
 	world := newTestApprovalWorld(t)
-	stored := testStarts(t, world.spend.laptop)[4].action
+	port := proto.Clone(testStarts(t, world.spend.laptop)[4].action.Action).(*protocol.CanonicalAction)
+	// an end that lies ahead in this world
+	port.ExpiresMillis = world.clock.Now().Add(24 * time.Hour).UnixMilli()
+	stored := buildTestAction(t, port)
 	own := func() *SidecarAction {
 		action := world.action(stored)
 		action.RunId, action.AgentId = nil, nil
