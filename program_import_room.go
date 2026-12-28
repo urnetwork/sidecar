@@ -324,7 +324,6 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func(ctx context.
 		link.drain()
 		return
 	}
-	defer body.close()
 	// From here the owner says only that it is there. Its end ends the operation.
 	go func() {
 		defer cancel()
@@ -336,7 +335,11 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func(ctx context.
 			reply.close()
 		}
 	}()
-	result, err := self.operate(ctx, call, body.file, reply)
+	result, err := func() (any, error) {
+		// what the call brought is gone before its answer, so whoever has the answer finds nothing of it here
+		defer body.close()
+		return self.operate(ctx, call, body.file, reply)
+	}()
 	if err == nil && !authorized(ctx) {
 		err = ErrProgramImportChanged
 	}
