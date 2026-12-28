@@ -83,7 +83,8 @@ func newTestDeviceAdmission(t *testing.T) *testDeviceAdmission {
 
 // The target's row in the verified state.
 func (self *testDeviceAdmission) stand(edit func(row *bridge.SidecarRow)) {
-	row := &bridge.SidecarRow{SidecarId: self.api.target.Bytes(), MemberId: self.memberId.Bytes(), IdentityKeySha256: testSigningKeyHash(self.key)}
+	row := &bridge.SidecarRow{SidecarId: self.api.target.Bytes(), MemberId: self.memberId.Bytes(), IdentityKeySha256: testSigningKeyHash(self.key),
+		IdentityAlg: configIdentityAlgDouble, AdmittedAt: 3, LiveSince: 3}
 	edit(row)
 	self.authority.stateLock.Lock()
 	defer self.authority.stateLock.Unlock()

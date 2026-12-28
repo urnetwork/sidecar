@@ -354,6 +354,8 @@ func TestSetIdentityKeepsAnEqualIdentity(t *testing.T) {
 			field.Index(0).SetUint(field.Index(0).Uint() + 1)
 		case reflect.Int64:
 			field.SetInt(field.Int() + 1)
+		case reflect.Bool:
+			field.SetBool(!field.Bool())
 		case reflect.Slice:
 			field.SetBytes(append(bytes.Clone(field.Bytes()), 1))
 		default:
