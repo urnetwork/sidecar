@@ -210,7 +210,8 @@ func TestAStartIsOfTheProcessThatMadeIt(t *testing.T) {
 			world := newNetworkStartWorld(t)
 			running, owner := world.sidecar, testNetworkStarter()
 			if test.restart {
-				running = world.restart(running, 2)
+				// no start was asked for, which takes a second sign-in: the generation stays the first
+				running = world.restart(running, 1)
 			}
 			if test.own {
 				owner.sidecarId = running.currentIdentity().SidecarId
@@ -245,15 +246,16 @@ func TestRecoveryCodeMade(t *testing.T) {
 			world.authority.bindings[world.memberId] = &bridge.RecoveryBindingRow{KeySha256: testRecoveryKeys(t, first).KeySha256(), At: at, TimeMs: timeMs}
 		})
 	}
-	bind(0x51, 40, 0)
+	// an entry older than the ones this device still holds
+	bind(0x51, 20, 0)
 	if _, ok := world.sidecar.RecoveryCodeMade(); ok {
 		t.Error("a time for an entry that isn't here")
 	}
-	world.authority.edit(func() { world.authority.entryTimes[40] = madeAt })
+	world.authority.edit(func() { world.authority.entryTimes[20] = madeAt })
 	if at, ok := world.sidecar.RecoveryCodeMade(); !ok || !at.Equal(madeAt) {
 		t.Errorf("by its entry: %s, %t", at, ok)
 	}
-	world.authority.edit(func() { delete(world.authority.entryTimes, 40) })
+	world.authority.edit(func() { delete(world.authority.entryTimes, 20) })
 	if at, ok := world.sidecar.RecoveryCodeMade(); !ok || !at.Equal(madeAt) {
 		t.Errorf("kept: %s, %t", at, ok)
 	}
