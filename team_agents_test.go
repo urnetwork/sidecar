@@ -142,6 +142,8 @@ func (self *testTeamAgents) args(level TeamAgentLevel) *TeamAgentAskArgs {
 // Asks, and answers the request as it was filed.
 func (self *testTeamAgents) asked(t *testing.T, level TeamAgentLevel) *StoredApprovalRequest {
 	t.Helper()
+	// each press comes later than the one before, so its access ends later too: a request with the end of a denied one is that one
+	self.clock.advance(time.Millisecond)
 	requestId, err := self.sidecar.askTeamAgent(t.Context(), self.args(level), self.shown)
 	if err != nil {
 		t.Fatal(err)
