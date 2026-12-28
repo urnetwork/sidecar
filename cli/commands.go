@@ -725,8 +725,12 @@ func (self *urCli) awaitDaemonLock(ctx context.Context) (answers bool, err error
 		}
 		select {
 		case <-waitCtx.Done():
+			if err := ctx.Err(); errors.Is(err, context.Canceled) {
+				return false, err
+			}
+			// the time that passed isn't wrapped: a call that ends on it would say that alone (urUntakenError)
 			return false, fmt.Errorf("the last daemon of instance %s still has what it opened: it neither answers nor ends, and ur starts none beside it, "+
-				"since both would write the same files (lock %s): %w", self.instance, filepath.Join(stateDirectory, "lock"), waitCtx.Err())
+				"since both would write the same files (lock %s)", self.instance, filepath.Join(stateDirectory, "lock"))
 		case <-time.After(self.settings.SpawnRetryInterval):
 		}
 	}
