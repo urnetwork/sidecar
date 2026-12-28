@@ -182,6 +182,8 @@ func TestProviderKeyReplacedKeepsTheChoices(t *testing.T) {
 func TestProviderKeyViewStates(t *testing.T) {
 	model := testProviderKeyModel("claude-known", nil)
 	world, member, desktop, laptop := newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{defaults: []*ProviderKeyModel{model}})
+	// joined while the desktop wrote the key: it waits for its copy
+	world.unseen(laptop.id)
 	ctx := t.Context()
 	args := testProviderKeySave(testProviderKeyCanary)
 	args.Choices = &ProviderKeyChoices{LimitNanoUsd: 20_000_000_000, Models: []*ProviderKeyModel{model}}
@@ -236,6 +238,7 @@ func TestProviderKeyViewStates(t *testing.T) {
 // The address that a removed device typed is not shown as the key's: a key typed again would go there.
 func TestProviderKeyViewForgetsARemovedDevicesAddress(t *testing.T) {
 	world, member, desktop, laptop := newTestProviderKeyWorld(t, nil)
+	world.unseen(laptop.id)
 	desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com/v1", testProviderKeyCanaryWork))
 	for _, test := range []struct {
 		state   string

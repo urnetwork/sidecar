@@ -130,6 +130,8 @@ func newTestProviderKeyCallWorld(t *testing.T, answers ...http.HandlerFunc) *tes
 	})
 	world.online.serve("models.acme-hosting.example.com", answer)
 	world.seals, _, world.desktop, world.laptop = newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{net: world.online})
+	// the laptop joins while the desktop writes the keys: it holds no copy until it asks
+	world.seals.unseen(world.laptop.id)
 	typed := testProviderKeySave(testProviderKeyCanary)
 	typed.Choices = &ProviderKeyChoices{LimitNanoUsd: 20_000_000_000, Models: []*ProviderKeyModel{
 		testProviderKeyModel("claude-opus-5-5", testProviderKeyTwoPrices()), testProviderKeyModel("claude-haiku-5-5", nil),

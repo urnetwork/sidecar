@@ -116,7 +116,8 @@ func TestProviderKeyScheduleStops(t *testing.T) {
 // prompt.
 func TestProviderKeyScheduleCheck(t *testing.T) {
 	priced, unpriced := testProviderKeyModel("claude-priced", testProviderKeyPrice(4_000_000_000)), testProviderKeyModel("claude-unpriced", nil)
-	_, _, desktop, laptop := newTestProviderKeyWorld(t, nil)
+	world, _, desktop, laptop := newTestProviderKeyWorld(t, nil)
+	world.unseen(laptop.id)
 	ctx := t.Context()
 	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
 	choose := func(noLimit bool) {
