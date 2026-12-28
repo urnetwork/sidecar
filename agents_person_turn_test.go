@@ -107,8 +107,9 @@ func (self *testPersonTurns) listen() {
 		watch.Close()
 	}
 	self.t.Cleanup(func() {
+		// a restart listens again, and the later of the two ends it
 		if self.unwake != nil {
-			self.unwake()
+			self.deafen()
 		}
 	})
 }

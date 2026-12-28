@@ -499,7 +499,12 @@ func readOthersWakeEnds(ctx context.Context, vault wakeEndsVault, settings *Wake
 
 // Writes down what ends on harness until the answer is called.
 func (self *Sidecar) watchWakeEnds(harness *Harness, finishes *ProgramFinishNotifier) func() {
-	ctx, cancel := context.WithCancel(self.ctx)
+	ctx := self.ctx
+	if ctx == nil {
+		// a Sidecar that nothing opened, as the other components take one
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(ctx)
 	writer := newWakeEndsWriter(ctx, &wakeEndsEvsVault{sidecar: self}, self.LocalStore, DefaultWakeEndsSettings(), self.clock, self.log)
 	stops := []func(){cancel, writer.watch(harness)}
 	if finishes != nil {

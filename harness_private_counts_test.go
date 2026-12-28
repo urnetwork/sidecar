@@ -307,6 +307,10 @@ func TestHarnessCoverageCountsPrivateInputsOfAnIdleRun(t *testing.T) {
 	if _, err := list.Drop(view.Asks[0].Id); err != nil {
 		t.Fatal(err)
 	}
+	// the answer is one of the run's queued writes
+	if err := world.recorder.wait(t.Context(), agent.Run().Id()); err != nil {
+		t.Fatal(err)
+	}
 	want := &protocol.PrivateCounts{InputsAsked: 4, InputsAnswered: 2, InputsDeclined: 2,
 		Values: []*protocol.PrivateValueCount{{Kind: "github-pat", Found: 1, Asked: 1, Kept: 1}}}
 	counts(want)

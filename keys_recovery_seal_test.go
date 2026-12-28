@@ -822,14 +822,14 @@ func TestWhoeverMakesACodeHearsWhetherItOpens(t *testing.T) {
 		tries    int
 		pending  bool
 	}{
-		{"they stand already", &RecoveryRotation{}, 0, 0, false},
-		{"they stand after a while", &RecoveryRotation{RewrapPending: true}, 3, 4, false},
-		{"they don't come", &RecoveryRotation{RewrapPending: true}, 100, 15, true},
-		{"the binding waits for its approval", &RecoveryRotation{RewrapPending: true, ProposalId: []byte{1}}, 0, 0, true},
-		{"the binding's post is still going", &RecoveryRotation{RewrapPending: true, Pending: true}, 0, 0, true},
+		{name: "they stand already", rotation: &RecoveryRotation{}},
+		{name: "they stand after a while", rotation: &RecoveryRotation{RewrapPending: true}, waits: 3, tries: 4},
+		{name: "they don't come", rotation: &RecoveryRotation{RewrapPending: true}, waits: 100, tries: 15, pending: true},
+		{name: "the binding waits for its approval", rotation: &RecoveryRotation{RewrapPending: true, ProposalId: []byte{1}}, pending: true},
+		{name: "the binding's post is still going", rotation: &RecoveryRotation{RewrapPending: true, Pending: true}, pending: true},
 	} {
 		groups := &testRecoveryWraps{waits: c.waits}
-		host := &Sidecar{settings: testDefaultSettings(), clock: testNoWaitClock{RealClock{}}}
+		host := &Sidecar{settings: testDefaultSettings(), clock: testNoWaitClock{Clock: RealClock{}}}
 		uninstall := host.InstallRecovery(&SidecarRecoveryArgs{Groups: groups})
 		host.AwaitRecoveryWraps(t.Context(), c.rotation)
 		if c.rotation.RewrapPending != c.pending || groups.tries != c.tries {
@@ -838,7 +838,7 @@ func TestWhoeverMakesACodeHearsWhetherItOpens(t *testing.T) {
 		uninstall()
 	}
 	alone := &RecoveryRotation{RewrapPending: true}
-	(&Sidecar{settings: testDefaultSettings(), clock: testNoWaitClock{RealClock{}}}).AwaitRecoveryWraps(t.Context(), alone)
+	(&Sidecar{settings: testDefaultSettings(), clock: testNoWaitClock{Clock: RealClock{}}}).AwaitRecoveryWraps(t.Context(), alone)
 	if !alone.RewrapPending {
 		t.Error("nothing makes the wraps, and they stand")
 	}

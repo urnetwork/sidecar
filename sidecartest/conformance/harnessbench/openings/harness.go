@@ -190,6 +190,10 @@ func (self *eventRecord) bytes() []byte {
 var harnessOwnTools = []string{"read", "write", "edit", "ls", "grep", "find", sidecar.HarnessToolRg, sidecar.HarnessToolResultRead,
 	sidecar.HarnessToolSkillRead}
 
+// The Harness's tools for the folders of a phone, which an agent has only where its person gave one. No run of a check has.
+var harnessFolderTools = []string{sidecar.HarnessToolFolderList, sidecar.HarnessToolFolderRead, sidecar.HarnessToolFolderWrite,
+	sidecar.HarnessToolFolderDelete}
+
 var errNoSupportHere = errors.New("no support service is reached from a check")
 
 // The tools of a run: every one that the release registers for a person's own device, as it describes them. Those above
@@ -227,6 +231,9 @@ func (self *harnessRunner) tools() (map[string]*sidecar.HarnessToolSpec, error) 
 		return nil
 	}
 	for _, name := range template.Tools().Names(sidecar.HarnessProfileLocal) {
+		if slices.Contains(harnessFolderTools, name) {
+			continue
+		}
 		tool, spec, _ := template.Tools().Tool(name, sidecar.HarnessProfileLocal)
 		if spec.WeakOnly || slices.Contains(harnessOwnTools, name) {
 			tools[name] = spec

@@ -108,9 +108,11 @@ func TestHarnessRemoteDaemonSaysReconnecting(t *testing.T) {
 	remote := newHarnessDaemonRemote(func(context.Context, *DaemonCall) bool { return true }, nil, func() []DaemonNetwork {
 		return []DaemonNetwork{{Sidecar: core, NetworkId: network}}
 	})
+	person, record := &testLinkPerson{}, &testLinkRecord{}
+	remote.askLink, remote.linkRecord = func() harnessLinkAsk { return person.ask }, record.writer
 	done := make(chan struct{})
 	defer close(done)
-	call := &DaemonCall{Sidecar: core, Network: "example", NetworkId: network, SessionDone: done, Confirmed: true, Hello: &DaemonHello{PeerPid: 12}}
+	call := &DaemonCall{Sidecar: core, Network: "example", NetworkId: network, SessionDone: done, Confirmed: true, Hello: &DaemonHello{PeerPid: 12, Mode: DaemonModeControl}}
 	act := func(operation, view string) (*HarnessRemoteReply, error) {
 		t.Helper()
 		raw, err := json.Marshal(&HarnessRemoteParams{Network: "example", Operation: operation, Harness: name, View: view, Body: json.RawMessage(`{}`)})

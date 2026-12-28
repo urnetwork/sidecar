@@ -633,7 +633,8 @@ func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *In
 	}
 	if request != nil && expected != nil && expected.Entry != nil && expected.Entry.Kind == InferCatalogKindLocal {
 		var loaded func()
-		request, loaded = self.watchModelLoad(request)
+		// what the engine is sent, or its load is told to nobody
+		checked, loaded = self.watchModelLoad(checked)
 		defer loaded()
 		inner := receive
 		receive = func(event *InferEvent) {

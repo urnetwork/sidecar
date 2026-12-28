@@ -892,8 +892,8 @@ func TestHarnessStandingInstructionsDate(t *testing.T) {
 	}
 }
 
-// A run opens while the member's store is away: it takes the instructions, the cache mode and the models key the store
-// gave last, and goes on without a memory this device has never read (D-PAR-10). Each is the Sidecar's own read.
+// A run opens while the member's store is away: it takes the instructions, the cache mode and the models key of a model on this device
+// as the store gave them last, and goes on without a memory this device has never read (D-PAR-10). Each is the Sidecar's own read.
 func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 	ctx := t.Context()
 	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Dana's standing text","harness":{"cache_longer":"auto"},"models":{"default":"kept-model"}}`)
@@ -906,7 +906,7 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 		if mode := core.HarnessCacheLonger(ctx); mode != HarnessCacheLongerAuto {
 			t.Errorf("%s, the cache mode reads %q", when, mode)
 		}
-		if read, err := core.ModelsKey(ctx); err != nil || read.Key.Default != "kept-model" {
+		if read, err := core.ModelsKeyOnDevice(ctx); err != nil || read.Key.Default != "kept-model" {
 			t.Errorf("%s, the models key reads %+v: %v", when, read, err)
 		}
 	}
@@ -920,6 +920,10 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 		}),
 	})
 	check("with the store away")
+	// a remote model needs the store's own word
+	if read, err := core.ModelsKey(ctx); read != nil || !harnessStoreAway(err) {
+		t.Errorf("with the store away, the models key for a remote model reads %+v: %v", read, err)
+	}
 	if asks.Load() == 0 {
 		t.Error("no read asked the store that is away")
 	}

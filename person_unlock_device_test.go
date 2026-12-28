@@ -164,6 +164,10 @@ func TestNobodyIsLetInWithoutTheComputersUnlock(t *testing.T) {
 			t.Errorf("%s: signed %t, refused with %q, waits %t", reason, signed, code, world.waits(t, approvalId))
 		}
 	}
+	// the number is of the network's log, which this device followed
+	if err := persistSidecarAnchor(world.sidecar.currentCoreSecrets(), &SidecarAnchor{GenesisSha256: bytes.Repeat([]byte{0x5a}, 32), Source: SidecarAnchorFirstUse}); err != nil {
+		t.Fatal(err)
+	}
 	number := ""
 	items, err := world.sidecar.PendingApprovals()
 	if err != nil {

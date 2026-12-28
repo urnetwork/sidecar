@@ -22361,7 +22361,7 @@ plan:grok
   calendar items the agent reads, goes in plaintext to xAI, under your account. Your plan's terms and
   your Grok settings decide what is kept or used for training. xAI may train its models, and others',
   on what you send unless you turn off "Improve the model", under Settings › Data Controls; it doesn't
-  say whether that starts on, or whether it covers apps that sign in as Grok Build, as this one does.
+  say whether that starts on, or whether it covers other apps that use your plan, as this one does.
 ```
 
 `support:urnetwork` names none: our own models train on nothing people send to support, and an agreement bars it for each company on the list (§28.13). `inference:saygm`'s text already says an upstream "may keep or train on what it is sent, as its terms allow".

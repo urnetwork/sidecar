@@ -44,6 +44,17 @@ func TestDaemonCheckAndMarkRefuse(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	component, err := newSafetyComponent(world.core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(component.Close)
+	testAddComputeEntries(world.core, &sidecarComputeEntry{registration: &sidecarComputeRegistration{name: safetyComponentName}, component: component})
+	record, err := world.core.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Bind(nil, func() RecordAuthView { return NewRecordAuthView(world.config.log.State()) })
 	if err := daemon.AddSidecar(world.config.networkId, world.core); err != nil {
 		t.Fatal(err)
 	}

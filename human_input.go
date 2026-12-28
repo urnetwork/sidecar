@@ -586,11 +586,12 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 		request.Destination.Warning = strings.TrimSpace(request.Destination.Warning + " This host is not " + request.Resembles + ", which it resembles. Check it carefully.")
 	}
 	afresh, err := self.askAfresh(ctx, &request, fields)
+	// a name saved again after its erasure is another value, and asks again. A device that may use no saved value any more
+	// keeps none either, though it is refused here
+	self.dropEnded(request.RunId)
 	if err != nil {
 		return nil, err
 	}
-	// a name saved again after its erasure is another value, and asks again
-	self.dropEnded(request.RunId)
 	run, standIns, err := self.prepare(&request, bound, fields, afresh, values)
 	if err != nil {
 		return nil, err

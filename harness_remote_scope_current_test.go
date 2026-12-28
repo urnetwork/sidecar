@@ -6,7 +6,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -194,8 +193,8 @@ func TestStartedEnclaveChildOutlivesALaterConfiguration(t *testing.T) {
 		approvalCapable: map[Id]bool{caller: true}, vaults: map[Id]Id{net.member: vault.vaultId}}
 	vault.vault.put(EnclaveSettingsPath(enclaveId), caller, data)
 	components := core.compute.Load().(*sidecarComputeComponents)
-	core.compute.Store(&sidecarComputeComponents{entries: append(slices.Clone(components.entries), &sidecarComputeEntry{
-		registration: &sidecarComputeRegistration{name: sidecarModelsComponentName}, component: &sidecarModels{enclaves: vault.storeOf(t, caller)}})})
+	entries, setTiers := testHarnessRemoteEnclaveTiers(t, core, net, "reference", vault.storeOf(t, caller))
+	testAddComputeEntries(core, entries...)
 	t.Cleanup(func() { core.compute.Store(components) })
 
 	_, targets, _, err := core.remoteHarnessList(t.Context(), "")
@@ -209,9 +208,15 @@ func TestStartedEnclaveChildOutlivesALaterConfiguration(t *testing.T) {
 	if !started.stands(t.Context()) {
 		t.Fatal("an agent was refused as it was started")
 	}
+	// the device reads the policy of a new statement a moment after the statement, and the agent goes on meanwhile
+	waits := 0
+	core.clock = &testWaitClock{fixedClock: fixedClock{at: core.clock.Now()}, until: func() {
+		waits += 1
+		setTiers(nil)
+	}}
 	net.admitRemoteHarnessDevice("tablet")
-	if started.target.currentScope() || !started.stands(t.Context()) {
-		t.Fatal("an agent in an enclave ended as a tablet joined")
+	if started.target.currentScope() || !started.stands(t.Context()) || waits != 1 {
+		t.Fatalf("an agent in an enclave ended as a tablet joined, after %d waits", waits)
 	}
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
 		net.revocation(incarnation, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))

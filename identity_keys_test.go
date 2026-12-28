@@ -46,6 +46,7 @@ func newIdentityTestSidecar(t *testing.T) (*Sidecar, *SidecarInstance, *sidecarI
 		t.Fatal(err)
 	}
 	sidecar := newSidecarBase(nil, cheapKeychainSettings())
+	sidecar.ctx = t.Context()
 	if !sidecar.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) {
 		t.Fatal("no move to unenrolled")
 	}

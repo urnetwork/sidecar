@@ -306,6 +306,7 @@ func harnessReopensLater(err error) bool {
 	return harnessClaimWaits(err) || errors.Is(err, ErrHarnessReopenUnread)
 }
 
+// Whether err is a claim that another device or a store that is away holds up, which no number of tries ends.
 func harnessClaimWaits(err error) bool {
 	return errors.Is(err, ErrSessionClaimHeld) || errors.Is(err, ErrSessionClaimUnavailable)
 }
