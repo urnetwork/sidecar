@@ -167,8 +167,21 @@ func TestDaemonLinkGivesAPlansStepAPlace(t *testing.T) {
 // person's own, and neither does the helper of a connected harness or of another computer's agent, nor work for a guest.
 func TestDaemonLinkPlacesOwnAgentsAlone(t *testing.T) {
 	world := newTestDaemonLinkHosts(t)
-	world.attach(t)
 	other := dialTestDaemon(t, world.started, DaemonModeControl)
+	refuse := func(reason string) {
+		world.person.stateLock.Lock()
+		defer world.person.stateLock.Unlock()
+		world.person.reason = reason
+	}
+	// a program that opens the session itself has no unlock to give, and so neither a session nor a place
+	refuse(HarnessLinkUnlockPrefix + "declined")
+	_, err := world.call(t, other, "attach", "", map[string]string{"session": world.devices.agent.run.Id().String()})
+	requireTestLinkRefusal(t, err, HarnessLinkUnlockPrefix+"declined")
+	if _, ok := world.place(); ok {
+		t.Error("a session the person didn't unlock the computer for gives a place")
+	}
+	refuse("")
+	world.attach(t)
 	for _, client := range []*DaemonClient{world.client, other} {
 		for _, operation := range []string{"launch", "step", "place", "agent_launch", "hosts"} {
 			if reply, err := world.call(t, client, operation, "", map[string]string{"name": "step", "model": harnessTestModel}); err == nil {
