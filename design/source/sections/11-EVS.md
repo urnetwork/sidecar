@@ -3183,8 +3183,10 @@ who       the evs process that commits u: once its step-7 PUT answers 200, or a 
           cluster (204: done, MinIO answering 204 for a missing object, cmd/object-handlers.go:2678-2691); a staged
           candidate whose version's time_ms is under 23 h old is left to its batch's evacuation, an older one
           deleted at seg/; at most 200 deletes a second and 1M queued a process (§22.8 tunes both); a stopping
-          process drains its queue for up to 70 s, and under observe, which deletes nothing, counts it at once and
-          ends; what it cannot delete within 10 min, or while its clock is unsure (§19.6), is left to the sweep; it reports as stored-byte deltas in its usage batches (§20.6) each kind-5
+          process drains its queue for up to 70 s, a local store's service for 1 s (11.13.1's work row), leaving
+          at once what falls due only after the drain's end, and under observe, which deletes nothing, counts it
+          at once and ends; what it cannot delete within 10 min, or while its clock is unsure (§19.6), and what a drain
+          left, is the sweep's; it reports as stored-byte deltas in its usage batches (§20.6) each kind-5
           segment at seg/ that it deletes or that only a hold now keeps, at its stored size, a staged one only once
           its batch was evacuated, leaving batch-resident ones to evacuation's report; slots, outside §20.7's stored
           count, report nothing
@@ -3648,7 +3650,8 @@ work      every taskworker job of 11.12 and 11.13 runs in the service: GC, hourl
           attempt in flight, and 26 h after a larger one (QD-1726); the view is unsure as a store opens too, until it
           has two readings, a second apart, and a sweep's pass due meanwhile, as the turn-on's is at each open of a
           store that purges, waits for it, looking again every 10 s, no job having failed; an app's jobs run only
-          while the app is in use
+          while the app is in use. A store that closes doesn't wait out the 60 s that its readers have for what a
+          save just replaced: its purge drains for 1 s, and the sweep of its next open deletes what was left
 reading   wherever 11.6 to 11.14 say evs or the server, for a local store its holder's service is meant, the cluster
           being its store, taskworker its service and api's checks and appends of the log (§7.9) the holder's;
           usage events, §20's stored count, §19's metrics and §19.4's receipt-key rotation reach no local store, the
