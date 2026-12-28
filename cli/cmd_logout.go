@@ -121,10 +121,20 @@ func (self *urDaemonNetwork) logoutStorage(ctx context.Context, networkId sideca
 // What a person reads of the storage that a sign-out would delete, a line each.
 func urLogoutLossLines(storage *sidecar.SidecarLogoutStorage) []string {
 	lines := []string{"Only this device uses this network's storage, " + urStorageSizeText(storage.StoreByteCount) + "."}
+	if storage.Removed {
+		lines = []string{
+			"This device was removed from your network and still has the storage it kept, " + urStorageSizeText(storage.StoreByteCount) + ".",
+			"If another device went on with your storage, it doesn't have what was saved only here.",
+		}
+	}
 	if held := urStorageHeldText(storage); held != "" {
 		lines = append(lines, strings.TrimSpace(held))
 	}
-	return append(lines, "Signing out deletes it for good: files, mail, saved logins and sessions. URnetwork has no copy.")
+	lines = append(lines, "Signing out deletes it for good: files, mail, saved logins and sessions. URnetwork has no copy.")
+	if storage.Removed {
+		lines = append(lines, "To save it first: ur storage export <dir>")
+	}
+	return lines
 }
 
 // What a storage has, a sentence with a space after it, and "" where it has nothing to name.

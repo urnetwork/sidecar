@@ -7,7 +7,8 @@
 // move the two are different stores.
 //
 //	own      no other device and no other person stands in that log. An old device that a start over keeps here is no
-//	         other: nobody else has its keys, and a sign-out takes them too
+//	         other: nobody else has its keys, and a sign-out takes them too. And whoever stands there, once this device
+//	         was removed from the network: it serves nobody any more, and held back it could never come in again
 //	shared   another does, however long it has been offline
 //	unknown  the stores here can't be listed, or one is open that isn't listed, the store doesn't open, as on a host with
 //	         no engines, its log doesn't read, or a move's second store stands beside it
@@ -140,8 +141,12 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 			self.sidecar.log.Warningf("[storage]a sign-out can't read who uses the store: %s", err)
 			return unknown, nil
 		}
-		if 0 < i && one.State != SidecarLogoutStorageNone {
+		switch {
+		case one.State == SidecarLogoutStorageNone:
+		case 0 < i:
 			one.OlderCount = 1
+		case self.sidecar.lifecycleState() == SidecarStateRevoked:
+			one.State, one.Others, one.Removed = SidecarLogoutStorageOwn, nil, true
 		}
 		held = held.with(one)
 	}

@@ -30,6 +30,9 @@ type storageRestoreTestLoss struct {
 	folder  StorageFolder
 	export  *StorageExportResult
 	objects map[string][]byte
+	// the lost phone, its island closed, and the disk of that
+	lost *storageJoinTestDevice
+	disk StorageFs
 }
 
 // What a test reads of one store: an object, false for none.
@@ -109,7 +112,7 @@ func newStorageRestoreTestLossWith(t *testing.T, file func(net *testConfigNet), 
 	if err != nil {
 		t.Fatal(err)
 	}
-	loss := &storageRestoreTestLoss{net: net, words: words, objects: map[string][]byte{
+	loss := &storageRestoreTestLoss{net: net, words: words, lost: lost, disk: component.fs, objects: map[string][]byte{
 		EvsRepoObjectKey(repoId):                            repoObject,
 		"head/" + EvsKeyId(repoId) + "/" + EvsKeyId(refId):  head,
 		"seg/" + EvsKeyId(repoId) + "/00000000000000000001": bytes.Repeat([]byte("sealed "), 700),

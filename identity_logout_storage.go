@@ -19,7 +19,8 @@ type SidecarLogoutStorageState string
 const (
 	// This device holds no store, or one with nothing in it.
 	SidecarLogoutStorageNone SidecarLogoutStorageState = "none"
-	// Only this device uses the store it holds: a sign-out removes it for good.
+	// Only this device uses the store it holds, or it was removed from the network, and then nobody else can: a sign-out
+	// removes it for good.
 	SidecarLogoutStorageOwn SidecarLogoutStorageState = "own"
 	// Other devices or people use it: no sign-out until it is moved, or they are removed.
 	SidecarLogoutStorageShared SidecarLogoutStorageState = "shared"
@@ -64,6 +65,9 @@ type SidecarLogoutStorage struct {
 	Others []SidecarLogoutOther `json:"others,omitempty"`
 	// Unknown because the storage is being moved, which the person can finish first.
 	Moving bool `json:"moving,omitempty"`
+	// This device was removed from the network. Nobody else can use the storage here any more, whoever its log names, and what
+	// was saved only here goes with it: the page offers the export first.
+	Removed bool `json:"removed,omitempty"`
 }
 
 // The refusal of a sign-out that would do more to the storage than args agrees to, nil for none.

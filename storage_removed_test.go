@@ -1,0 +1,121 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+package sidecar
+
+// What a device that was removed from its network can still do with the storage it keeps (owner decision 1655): export it,
+// bring that export back elsewhere, and sign out, so that it can come in again. Synthetic values only.
+
+import (
+	"errors"
+	"slices"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A disk that lists the one store on it, which nothing may remove.
+type testListedStore struct {
+	StorageFs
+	t    *testing.T
+	name func() string
+}
+
+func (self *testListedStore) StorageRoots() ([]string, error) {
+	return []string{self.name()}, nil
+}
+
+func (self *testListedStore) RemoveStorageRoot(directory string) error {
+	self.t.Errorf("%s was removed", directory)
+	return nil
+}
+
+// A removed device signs the manifest of its export with its own key, and nothing else any more.
+func TestARemovedDeviceSignsItsExportAlone(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	identity := world.sidecar.currentIdentity()
+	world.installAuthority(t, testAdmissionRow(identity.SidecarId, 12))
+	world.sidecar.enterRevoked(1, identity.SidecarId)
+	awaitTestRunningGeneration(world.sidecar, 0)
+
+	body, err := proto.Marshal(&protocol.EvsStoreManifest{Format: StorageExportManifestFormat, NetworkId: identity.NetworkId.Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := world.sidecar.Sign(StorageExportManifestPurpose, bridge.SignedType_SIGNED_EVS_STORE_MANIFEST, body, nil)
+	if err != nil {
+		t.Fatalf("the export of a removed device: %v", err)
+	}
+	if err := VerifyStorageExportManifest(signed, identity.IdentityPublicKey); err != nil || !slices.Equal(signed.GetSignerId(), identity.SidecarId.Bytes()) {
+		t.Errorf("signed by %x: %v", signed.GetSignerId(), err)
+	}
+	if _, err := world.sidecar.Sign("directory", bridge.SignedType_SIGNED_DIRECTORY_CARD, body, nil); !errors.Is(err, ErrSidecarSignRefused) {
+		t.Errorf("a removed device signed a card: %v", err)
+	}
+	if status := world.sidecar.Status(); status.State != SidecarStateRevoked {
+		t.Errorf("the export left the device %s", status.State)
+	}
+}
+
+// The log of the storage it held can name its removal: another device posted it there. Its export comes back all the same.
+func TestAnExportOfARemovedDeviceComesBack(t *testing.T) {
+	loss := newStorageRestoreTestLossWith(t, func(net *testConfigNet) {
+		laptop := net.device("laptop", net.ownerMemberId)
+		net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.owner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	}, "laptop")
+	phone := newStorageRestoreTestPhone(t, loss)
+	if err := phone.importExport(t.Context(), loss.folder); err != nil {
+		t.Fatal(err)
+	}
+	phone.expectRestored("after the import", StorageRestoredWords)
+}
+
+// Others that the storage's log names keep a device in its network, but not once it was removed: it serves nobody then. The
+// person's yes is asked for as for a storage of its own.
+func TestARemovedDevicesStorageHoldsItBackForNobody(t *testing.T) {
+	loss := newStorageRestoreTestLoss(t, "laptop")
+	sidecar := loss.lost.sidecar
+	component := newTestStorageComponent(t, sidecar, false)
+	component.fs = &testListedStore{StorageFs: loss.disk, t: t, name: func() string {
+		return storePlaceName(loss.net.networkId, component.storePlaceId(loss.net.networkId))
+	}}
+	component.Opened(&SidecarStoreEnv{NetworkId: loss.net.networkId, Log: sidecar.log})
+	if component.Service() == nil {
+		t.Fatal("the island did not open")
+	}
+	held, err := component.logoutStorage(t.Context(), loss.net.networkId)
+	if err != nil || held.State != SidecarLogoutStorageShared || len(held.Others) != 1 || held.Removed {
+		t.Fatalf("while it is in the network: %+v, %v", held, err)
+	}
+	for _, away := range []sidecarLifecycle{
+		{state: SidecarStateOffline, generation: 1},
+		{state: SidecarStateUnenrolled, reason: SidecarReasonRefused, generation: 1},
+		{state: SidecarStateUnenrolled, reason: SidecarReasonSessionEnded, generation: 1},
+	} {
+		sidecar.stateLock.Lock()
+		sidecar.lifecycle = away
+		sidecar.stateLock.Unlock()
+		if held, err := component.logoutStorage(t.Context(), loss.net.networkId); err != nil || held.State != SidecarLogoutStorageShared || held.Removed {
+			t.Errorf("%+v, which no signed removal says: %+v, %v", away, held, err)
+		}
+	}
+	sidecar.stateLock.Lock()
+	sidecar.lifecycle = sidecarLifecycle{state: SidecarStateRevoked, reason: SidecarReasonSigned, generation: 1}
+	sidecar.stateLock.Unlock()
+	held, err = component.logoutStorage(t.Context(), loss.net.networkId)
+	if err != nil || held.State != SidecarLogoutStorageOwn || len(held.Others) != 0 || !held.Removed {
+		t.Fatalf("once it is removed: %+v, %v", held, err)
+	}
+	if err := held.refusal(&SidecarLogoutArgs{}); !errors.Is(err, ErrSidecarLogoutStorageOwn) {
+		t.Errorf("without the person's yes: %v", err)
+	}
+	if err := held.refusal(testLogoutDeletes); err != nil {
+		t.Errorf("with it: %v", err)
+	}
+}
