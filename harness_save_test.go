@@ -673,16 +673,22 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		// the answers to the settings that a removed device left open
 		"models_member_unconfirmed.go": {"HarnessSaveSettings"},
 		// no browser has these
+		"directory_runs_config.go":      {""},
 		"disclosure_personal_review.go": {""},
 		"enclave_indexer_grant.go":      {"", ""},
 		"harness_hosts_member.go":       {""},
 		"program_refine_owner.go":       {""},
+		"support_sources_auto.go":       {""},
+		// whether agents may write to support: nothing decided what ur.io asks before it, so a browser is refused
+		"support_sources_person.go": {""},
 		// the versions of programs
 		"program_editor_review.go":         {"HarnessSaveProgram"},
 		"program_import.go":                {"HarnessSaveProgram"},
 		"program_import_publication.go":    {"HarnessSaveProgram"},
 		"program_import_record.go":         {"HarnessSaveProgram"},
 		"program_import_versions.go":       {"HarnessSaveProgram"},
+		"program_instructions.go":          {"HarnessSaveProgram"},
+		"program_kept_work.go":             {"HarnessSaveProgram"},
 		"program_list.go":                  {"HarnessSaveProgram", "HarnessSaveProgram"},
 		"program_pick.go":                  {"HarnessSaveProgram"},
 		"program_session.go":               {"harnessSaveRunPrompt"},

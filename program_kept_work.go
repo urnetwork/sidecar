@@ -110,7 +110,7 @@ func (self *ProgramSession) keepWork(ctx context.Context, store *ProgramStore, p
 	program := *version.Program
 	program.DeclaredWork = work
 	replaces := version.EntryId
-	_, err = store.Put(ctx, &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true})
+	_, err = store.Put(ctx, &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, save: HarnessSaveProgram})
 	return err
 }
 
