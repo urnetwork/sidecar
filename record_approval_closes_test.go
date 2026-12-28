@@ -205,7 +205,7 @@ func TestAnAnswerToARequestThisBuildCannotReadShows(t *testing.T) {
 	auth := NewRecordAuthView(net.log.State())
 	request := testClosesRequest(t, net.laptop.sidecarId, net.timeMs+testConfigHourMs, net.member)
 	newer := proto.Clone(request.Request).(*protocol.ApprovalRequest)
-	newer.Version = approvalRequestVersion3 + 1
+	newer.Version = approvalRequestVersion4 + 1
 	stored := testRecordStored(t, newer)
 	if _, err := ParseStoredApprovalRequest(stored); !errors.Is(err, ErrApprovalVersionUnknown) {
 		t.Fatalf("a request of a version no build here knows: %v", err)
