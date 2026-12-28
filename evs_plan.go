@@ -1543,11 +1543,33 @@ func (self *EvsRepo) planChain(ctx context.Context, plan *EvsWritePlan, planned 
 	return nil
 }
 
-// The keys a previous version's chain is under, in a slot-keyed repo: each record's slot by its locator, and the
-// chain's one slot key, opened, when every record is under it.
+// The keys a previous version's chain is under, in a slot-keyed repo: each record's slot by its locator; the chain's one
+// slot key, opened, when every record is under it; and the one its kind-5 records are under, which is no versioned
+// version's while the chain cites kind-1 ones beside them (evs_plan_versionless.go).
 type evsChainKeys struct {
-	slots map[*protocol.EvsLocator]Id
-	chain *evsChainKey
+	slots       map[*protocol.EvsLocator]Id
+	chain       *evsChainKey
+	versionless *evsChainKey
+}
+
+// The one slot key the records it saw are under: header names it, none while it saw no record, and mixed says that two
+// differ or that one record's key is its container's.
+type evsOneSlotKey struct {
+	header *EvsRecordHeader
+	mixed  bool
+}
+
+// One record more.
+func (self *evsOneSlotKey) see(header *EvsRecordHeader) {
+	switch {
+	case header.KeyRefKind != protocol.EvsKeyRefKind_EVS_KEY_REF_SLOT:
+		self.mixed = true
+	case self.header == nil:
+		copied := *header
+		self.header = &copied
+	case self.header.SlotId != header.SlotId || self.header.KeyIndex != header.KeyIndex || self.header.Generation != header.Generation:
+		self.mixed = true
+	}
 }
 
 // The slot locator's record names, false for none.
@@ -1571,21 +1593,14 @@ func (self *EvsRepo) readBaseKeys(ctx context.Context, result *evsReadResult, ve
 	state := &EvsChainState{RecordCount: len(verified.Entry.GetChain())}
 	pushGeneration := verified.Statement.Push.GetGeneration()
 	keys := &evsChainKeys{slots: map[*protocol.EvsLocator]Id{}}
-	// the slot key every record so far is under, false once two differ or one is the container's
-	var oneKey *EvsRecordHeader
-	oneSlot := true
+	allRecords, versionlessRecords := &evsOneSlotKey{}, &evsOneSlotKey{}
 	onRecord := func(header *EvsRecordHeader, locator *protocol.EvsLocator) {
 		if header.KeyRefKind == protocol.EvsKeyRefKind_EVS_KEY_REF_SLOT {
 			keys.slots[locator] = header.SlotId
 		}
-		switch {
-		case header.KeyRefKind != protocol.EvsKeyRefKind_EVS_KEY_REF_SLOT:
-			oneSlot = false
-		case oneKey == nil:
-			copied := *header
-			oneKey = &copied
-		case oneKey.SlotId != header.SlotId || oneKey.KeyIndex != header.KeyIndex || oneKey.Generation != header.Generation:
-			oneSlot = false
+		allRecords.see(header)
+		if protocol.EvsLocatorKind(locator.GetKind()) == protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT {
+			versionlessRecords.see(header)
 		}
 		if state.KeyGeneration == 0 || header.Generation < state.KeyGeneration {
 			state.KeyGeneration = header.Generation
@@ -1611,13 +1626,20 @@ func (self *EvsRepo) readBaseKeys(ctx context.Context, result *evsReadResult, ve
 		return nil, nil, nil, nil, err
 	}
 	state.Size = uint64(content.Size())
-	if oneSlot && oneKey != nil {
-		objectKey, err := self.slotKey(ctx, result, oneKey)
+	for _, one := range []struct {
+		records *evsOneSlotKey
+		key     **evsChainKey
+	}{{records: allRecords, key: &keys.chain}, {records: versionlessRecords, key: &keys.versionless}} {
+		header := one.records.header
+		if header == nil || one.records.mixed {
+			continue
+		}
+		objectKey, err := self.slotKey(ctx, result, header)
 		if err != nil {
 			content.Close()
 			return nil, nil, nil, nil, err
 		}
-		keys.chain = &evsChainKey{slotId: oneKey.SlotId, keyIndex: oneKey.KeyIndex, generation: oneKey.Generation, objectKey: objectKey}
+		*one.key = &evsChainKey{slotId: header.SlotId, keyIndex: header.KeyIndex, generation: header.Generation, objectKey: objectKey}
 	}
 	return content, state, keys, fields, nil
 }

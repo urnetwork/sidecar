@@ -4,8 +4,10 @@
 // u's candidates are V's kind-5 segments less every segment a version of u's push names, and V's slots when no
 // version of u's push names them, which only slot-keyed repos have. A version names an id through any locator, staged
 // or not and of any kind, or its slot ids, so a kind-5 segment adopted as kind 1 (§11.7's on row) or cited by a
-// rename's target is never a candidate. Past 2,048 ids, or when the list would not fit the record's room, the list
-// is marked and lists nothing, and the sweep recomputes it (plan-EVS2-small-readings#13).
+// rename's target is never a candidate. A V that cites a versioned version's content as kind 1 (§11.7's off row) lists
+// no slot, since that version, which is kept for the repo's life, may name it (sidecar.EvsCitesVersionedContent). Past
+// 2,048 ids, or when the list would not fit the record's room, the list is marked and lists nothing, and the sweep
+// recomputes it (plan-EVS2-small-readings#13).
 //
 // It decides nothing about time: the committing process deletes candidates only once u's commit is certain and 60 s
 // have passed, rereading X's newest version and the holds first (EVSB-M10-01's Purger), and a refused or unknown push
@@ -80,7 +82,11 @@ func purgeCandidateList(replaced []*PurgeReplaced, pushVersions []*protocol.EvsE
 				candidate.SegmentIds = append(candidate.SegmentIds, id)
 			}
 		}
-		for _, slotId := range version.GetSlotIds() {
+		slotIds := version.GetSlotIds()
+		if sidecar.EvsCitesVersionedContent(version) {
+			slotIds = nil
+		}
+		for _, slotId := range slotIds {
 			if len(slotId) != 16 || named[string(slotId)] || listed[string(slotId)] {
 				continue
 			}
