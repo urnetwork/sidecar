@@ -51,6 +51,7 @@ func EraseSidecarInstanceLeft(ctx context.Context, instance string, networkIds [
 	return eraseInstanceLeftWithLock(ctx, instance, networkIds, origin)
 }
 
+// Erases what earlier sign-ins left under a computer's instance of this name, for the named networks.
 func eraseInstanceLeftWithLock(ctx context.Context, instance string, networkIds []Id, origin SidecarActOrigin) error {
 	args, err := closedInstanceArgs(instance)
 	if err != nil || args == nil {

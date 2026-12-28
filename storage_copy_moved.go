@@ -73,6 +73,7 @@ func (self *Sidecar) leaveMovedStorageCopy(ctx context.Context, state *ConfigSta
 	return settings.LookInterval
 }
 
+// Deletes this device's full copy of a storage that moved to our servers.
 func (self *Sidecar) removeMovedStorageCopy(ctx context.Context, own *storageCopyOwn) error {
 	component, identity := self.storageComponent(), self.currentIdentity()
 	if component == nil || !component.holdsStores() || identity == nil {
@@ -157,6 +158,7 @@ func (self *Sidecar) movedStorageCopy() *storageCopyAnswer {
 	return copies.own
 }
 
+// Whether what moved to our servers says enough that this device's copy may be deleted.
 func (self *Sidecar) mayDeleteMovedStorageCopy(thisId Id) bool {
 	record, err := self.storageCopiesRecord()
 	return err == nil && self.mayDeleteStorageCopy(record, thisId)

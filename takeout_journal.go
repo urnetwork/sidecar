@@ -56,6 +56,7 @@ type takeoutJournal struct {
 	store SidecarStore
 }
 
+// The journal of unfinished takeouts, in its own directory of the sealed store.
 func newTakeoutJournal(store SidecarStore) (*takeoutJournal, error) {
 	directory, err := store.Directory(takeoutJournalDirectory, "")
 	if err != nil {
@@ -64,6 +65,7 @@ func newTakeoutJournal(store SidecarStore) (*takeoutJournal, error) {
 	return &takeoutJournal{store: directory}, nil
 }
 
+// The name of one batch of a run's entries.
 func takeoutBatchName(run int, batch int) string {
 	return fmt.Sprintf("%08d/%08d", run, batch)
 }
@@ -112,6 +114,7 @@ func (self *takeoutJournal) remove(remove func(run int) bool) error {
 	return nil
 }
 
+// Saves a batch of entries of what was written into the copy.
 func (self *takeoutJournal) writeBatch(run int, batch int, entries []*takeoutEntry) error {
 	writer, err := self.store.Create(takeoutBatchName(run, batch))
 	if err != nil {
@@ -127,6 +130,7 @@ func (self *takeoutJournal) writeBatch(run int, batch int, entries []*takeoutEnt
 	return writer.Commit()
 }
 
+// Reads a batch back, nil where there is none.
 func (self *takeoutJournal) readBatch(run int, batch int) ([]*takeoutEntry, error) {
 	reader, err := self.store.Open(takeoutBatchName(run, batch))
 	if errors.Is(err, ErrSidecarStoreAbsent) {

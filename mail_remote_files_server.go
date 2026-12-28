@@ -174,6 +174,7 @@ func (self *MailClient) dropRemoteFiles(args *MailSendArgs) {
 	}
 }
 
+// Deletes a paired device's draft on the receiver: its stored files and what is kept in memory of it.
 func (self *MailClient) removeRemoteDraft(draftId Id) error {
 	stored, err := self.draftFiles.List(mailDraftFilePrefix + draftId.String() + "/")
 	if err != nil {

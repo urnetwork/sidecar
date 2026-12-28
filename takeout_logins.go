@@ -23,6 +23,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The saved logins' part of a takeout, with whether the person asked for it and whether this device may give it.
 type takeoutLoginsSection struct {
 	sidecar *Sidecar
 	// they are in the copy
@@ -31,10 +32,12 @@ type takeoutLoginsSection struct {
 	here bool
 }
 
+// Says that this section is the logins.
 func (self *takeoutLoginsSection) partKind() TakeoutPartKind {
 	return TakeoutPartLogins
 }
 
+// Visits the CSV files of the saved logins, those in the trash apart, and notes the passkeys that stay behind.
 func (self *takeoutLoginsSection) walk(ctx context.Context, walk takeoutWalk) error {
 	mail, present, elsewhere, err := self.sidecar.takeoutMail(ctx)
 	if err != nil || !present || elsewhere {

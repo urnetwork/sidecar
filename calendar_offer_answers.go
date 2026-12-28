@@ -47,6 +47,7 @@ type CalendarOfferAnswer struct {
 	AtMillis int64  `json:"at"`
 }
 
+// The vault file that holds the person's answers to proposed events.
 type calendarOfferAnswerFile struct {
 	Answers []*CalendarOfferAnswer `json:"answers"`
 }
@@ -131,6 +132,7 @@ func (self *CalendarOfferAnswers) Watch(ctx context.Context, changed func()) fun
 	return self.watch(ctx, changed)
 }
 
+// Says that the calendar app being unavailable means that proposed events are unavailable.
 func calendarOfferError(err error) error {
 	if errors.Is(err, ErrGoAppUnavailable) {
 		return ErrCalendarOfferUnavailable

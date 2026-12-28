@@ -167,6 +167,7 @@ type storageBackRepoTree struct {
 	refs []*storageBackRef
 }
 
+// Visits each file of the repo's branches.
 func (self *storageBackRepoTree) walk(ctx context.Context, visit func(file *storageBackFile) error) error {
 	for _, ref := range self.refs {
 		if ref.mode != protocol.EvsRefMode_EVS_REF_FILE {
@@ -204,6 +205,7 @@ func (self *storageBackRepoTree) walk(ctx context.Context, visit func(file *stor
 	return nil
 }
 
+// One file's content and marks as the repo holds them, spooled into the given store.
 func (self *storageBackRepoTree) open(ctx context.Context, file *storageBackFile, store SidecarStore) (*Blob, storageBackMarks, error) {
 	writer := NewBlobWriter(store, nil)
 	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{RefName: file.refName, Path: file.path, Provenance: true}, writer)
@@ -331,6 +333,7 @@ type storageBackCount struct {
 	erasedByteCount int64
 }
 
+// Counts a compared file, and apart those that are missing or were erased.
 func (self *storageBackCount) add(file *storageBackFile, state storageBackFileState) {
 	self.all += 1
 	switch state {
@@ -383,6 +386,7 @@ type storageBackWriter struct {
 	byteCount int64
 }
 
+// Closes the files that wait to be written and forgets them.
 func (self *storageBackWriter) drop() {
 	for _, blob := range self.blobs {
 		blob.Close()
@@ -404,6 +408,7 @@ func (self *storageBackWriter) add(ctx context.Context, file *storageBackFile, b
 	return nil
 }
 
+// Writes the waiting files as one change, and one at a time where that runs into a conflict.
 func (self *storageBackWriter) flush(ctx context.Context) error {
 	if len(self.files) == 0 {
 		return nil

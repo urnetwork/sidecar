@@ -18,6 +18,7 @@ import (
 	"slices"
 )
 
+// Says for the storage's moves that an enclave can give the storage up where it can reopen one, and who may take it from there.
 func init() {
 	enclaveStoreMoves = func() bool { return ReopenEnclaveStore != nil }
 	enclaveStoreLeaves = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (bool, error) {
@@ -39,6 +40,7 @@ func storageHolderNow(state *ConfigState, holderId Id) Id {
 	return starts[len(starts)-1]
 }
 
+// The device or enclave that holds the storage now in place of this one, or the same id where the state says nothing else.
 func (self *Sidecar) storageHolderNow(holderId Id) Id {
 	if state, err := self.verifiedConfigState(); err == nil && holderId != (Id{}) {
 		return storageHolderNow(state, holderId)

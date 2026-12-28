@@ -117,6 +117,7 @@ func (self *storageCopy) aheadVisit(ctx context.Context, source StorageExportObj
 	}, nil
 }
 
+// Reads a ref's head from a copy, within the size that an export allows for one.
 func readStorageCopyHead(body io.ReadCloser) (*protocol.EvsHead, error) {
 	defer body.Close()
 	limit := DefaultStorageExportSettings().HeadMaxByteCount

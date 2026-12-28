@@ -135,16 +135,19 @@ type socketListenLimitError struct {
 	limited *SidecarApiError
 }
 
+// The error of a listen that the plan's limit refused, which keeps the server's numbers for the person.
 func newSocketListenLimitError(refusal *QuotaRefusal) *socketListenLimitError {
 	return &socketListenLimitError{
 		limited: &SidecarApiError{Route: "POST /socket/registrations", Status: http.StatusPaymentRequired, QuotaRefusal: refusal},
 	}
 }
 
+// The message of the server's refusal.
 func (self *socketListenLimitError) Error() string {
 	return self.limited.Error()
 }
 
+// Makes the error read both as a denied listen and as the server's quota refusal.
 func (self *socketListenLimitError) Unwrap() []error {
 	return []error{&SocketCodeError{Err: ErrSocketDenied}, self.limited}
 }

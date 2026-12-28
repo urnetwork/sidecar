@@ -177,6 +177,7 @@ type storageBackZipBody struct {
 	remaining int64
 }
 
+// Reads a file of the archive and fails where it unpacks to more or less than the archive's list says.
 func (self *storageBackZipBody) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -210,6 +211,7 @@ func (self *storageBackZipBody) Read(p []byte) (int, error) {
 	return count, nil
 }
 
+// Closes the file inside the archive.
 func (self *storageBackZipBody) Close() error {
 	return self.body.Close()
 }
@@ -224,6 +226,7 @@ type storageBackListReader struct {
 	err       error
 }
 
+// Reads the archives' lists within a limit on their size, so that a harmful archive can't make it read without end.
 func (self *storageBackListReader) ReadAt(p []byte, offset int64) (int, error) {
 	self.stateLock.Lock()
 	if self.remaining != nil {
@@ -250,6 +253,7 @@ type storageBackSeekerAt struct {
 	seeker io.ReadSeeker
 }
 
+// Reads at an offset from a source that can only seek, one reader at a time.
 func (self *storageBackSeekerAt) ReadAt(p []byte, offset int64) (int, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()

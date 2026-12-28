@@ -47,6 +47,7 @@ type ConfigFollowRole struct {
 	BuiltIn bridge.MemberRole
 }
 
+// Orders roles that follow a group, built-in ones by their number and then by role id.
 func (self ConfigFollowRole) compare(other ConfigFollowRole) int {
 	return cmp.Or(cmp.Compare(self.BuiltIn, other.BuiltIn), self.RoleId.Cmp(other.RoleId))
 }
@@ -168,6 +169,7 @@ func (self *ConfigState) checkRoleFollowBody(body *bridge.RoleFollow, n uint64) 
 	return role, nil
 }
 
+// Refuses a RoleFollow whose body is wrong, or whose signers have no authority over roles.
 func configCheckRoleFollow(state *ConfigState, statement *configStatement) error {
 	if _, err := state.checkRoleFollowBody(statement.body.(*bridge.RoleFollow), statement.n); err != nil {
 		return err
@@ -189,6 +191,7 @@ func (self *ConfigState) roleFollowTakesOwner(body *bridge.RoleFollow) bool {
 		MemberRights(self.roleRights[configIdOrZero(body.GetRoleId())].GetRights()).Has(MemberRightBilling)
 }
 
+// Records which group a role follows, and who signed for it, at the statement's position in the log.
 func configApplyRoleFollow(next *configStateBuilder, statement *configStatement) error {
 	body := statement.body.(*bridge.RoleFollow)
 	role, err := configFollowRoleOf(body.GetRoleId(), body.GetBuiltIn())
@@ -245,6 +248,7 @@ func (self *ConfigState) checkRoleLeaveBody(body *bridge.RoleLeave, n uint64) (r
 	return role, memberId, nil
 }
 
+// Refuses a RoleLeave that isn't signed by exactly one device that may take this person out of the role.
 func configCheckRoleLeave(state *ConfigState, statement *configStatement) error {
 	_, memberId, err := state.checkRoleLeaveBody(statement.body.(*bridge.RoleLeave), statement.n)
 	if err != nil {
@@ -260,6 +264,7 @@ func configCheckRoleLeave(state *ConfigState, statement *configStatement) error 
 	return nil
 }
 
+// Takes the person out of the role that they left the group of, which fails if they don't hold it.
 func configApplyRoleLeave(next *configStateBuilder, statement *configStatement) error {
 	body := statement.body.(*bridge.RoleLeave)
 	role, err := configFollowRoleOf(body.GetRoleId(), body.GetBuiltIn())

@@ -59,6 +59,7 @@ func DefaultMailRemoteFileSettings() *MailRemoteFileSettings {
 	}
 }
 
+// The limits on sending a message's files to the receiver, the defaults where none are set.
 func (self *MailClient) remoteFileSettings() *MailRemoteFileSettings {
 	if files := self.remoteSettings().Files; files != nil {
 		return files
@@ -114,6 +115,7 @@ func (self *mailRemoteCall) sendFiles(ctx context.Context, draftId Id, files []*
 	return nil
 }
 
+// Sends one file of a draft to the receiver, going on from what it already holds and starting over a bounded number of times.
 func (self *mailRemoteCall) sendFile(ctx context.Context, draftId Id, file *MailDraftFile) error {
 	settings := self.client.remoteFileSettings()
 	held, err := self.sendFilePart(ctx, &mailRemoteSendFileRequest{DraftId: draftId, File: file})
@@ -164,6 +166,7 @@ func (self *mailRemoteCall) sendFileFrom(ctx context.Context, draftId Id, file *
 	}
 }
 
+// Sends one part of a file to the receiver and returns how much of it the receiver then holds.
 func (self *mailRemoteCall) sendFilePart(ctx context.Context, part *mailRemoteSendFileRequest) (*mailRemoteSendFileResult, error) {
 	request, err := mailRemoteJson(part)
 	if err != nil {

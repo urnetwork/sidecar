@@ -57,6 +57,8 @@ func (self *SidecarInstance) StateLeft() (SidecarStateLeft, error) {
 	return sidecarStateLeftOf(self.backend, self.settings)
 }
 
+// Whether an instance that nobody has open holds anything from an earlier sign-in, taking a state that can't be read as holding
+// something.
 func sidecarStateLeftOf(stateBackend SidecarStoreBackend, settings *SidecarKeychainSettings) (SidecarStateLeft, error) {
 	encoded, err := readBackendFile(stateBackend, stateJsonPath, settings.StateJsonMaxByteCount)
 	if errors.Is(err, ErrSidecarStoreAbsent) {

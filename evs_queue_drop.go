@@ -85,6 +85,7 @@ func evsQueueContentSha256(write *evsQueueWrite) []byte {
 	return write.Content.Sha256
 }
 
+// The name of the queue's record of one deletion of old versions.
 func evsQueueDropName(previewId []byte) string {
 	return evsQueueDropPrefix + hex.EncodeToString(previewId)
 }

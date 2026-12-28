@@ -49,6 +49,8 @@ type storageBackCompare struct {
 	mailbox *storageBackMailbox
 }
 
+// Gathers what a comparison needs: the evs client, this device's verified state and the names of the repos that stand, else the
+// storage counts as away.
 func (self *Sidecar) newStorageBackCompare(ctx context.Context, record *storageBackRecord, source *storageBackSource) (*storageBackCompare, error) {
 	client, identity := self.EvsClient(), self.currentIdentity()
 	own, err := self.verifiedConfigState()
@@ -135,6 +137,7 @@ func (self *storageBackCompare) made(part *storageBackPart) *EvsRepo {
 	return self.client.Repo(repoId)
 }
 
+// Whether this device may read the repo now.
 func (self *storageBackCompare) reads(repoId Id) (bool, error) {
 	acl, err := self.own.Acl()
 	if err != nil {
@@ -393,6 +396,7 @@ func (self *storageBackCompare) mailParts(ctx context.Context, part *storageBack
 	return self.countedParts(part, count, false, false), nil
 }
 
+// The person's mailbox, opened once. It is nil with no error where there is none or the rules keep it closed.
 func (self *storageBackCompare) openMailbox(ctx context.Context) (*storageBackMailbox, error) {
 	if self.mailbox != nil {
 		return self.mailbox, nil
@@ -448,6 +452,7 @@ func (self *storageBackCompare) takeoutAgainst(part *storageBackPart) (*storageB
 	return against, len(readerIds) != 0, err
 }
 
+// What the files of one repo in a takeout hold that the repo here doesn't.
 func (self *storageBackCompare) takeoutFiles(ctx context.Context, takeout *storageBackTakeout, part *storageBackPart) ([]*storageBackPart, error) {
 	against, isReadByOthers, err := self.takeoutAgainst(part)
 	if err != nil {
@@ -481,6 +486,7 @@ func (self *storageBackCompare) takeoutBundle(takeout *storageBackTakeout, part 
 	return []*storageBackPart{part}, nil
 }
 
+// What a takeout's mail holds that the mailbox here doesn't.
 func (self *storageBackCompare) takeoutMail(ctx context.Context, takeout *storageBackTakeout, part *storageBackPart) ([]*storageBackPart, error) {
 	messages, unknown, err := storageBackMessages(ctx, takeout.files, part.Folder, takeout.sizes)
 	if err != nil {
@@ -508,6 +514,7 @@ func (self *storageBackCompare) takeoutMail(ctx context.Context, takeout *storag
 	return self.countedParts(part, count, false, false), nil
 }
 
+// What a takeout's saved logins hold that the vault here doesn't.
 func (self *storageBackCompare) takeoutLogins(ctx context.Context, takeout *storageBackTakeout, part *storageBackPart) ([]*storageBackPart, error) {
 	logins, err := storageBackLogins(takeout.files, part.Folder)
 	if err != nil || len(logins) == 0 {

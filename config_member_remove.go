@@ -190,7 +190,7 @@ func (self *ConfigState) UnsignedMemberRemovals(serverMemberIds []Id) []Id {
 	return owed
 }
 
-// UnsignedMemberRemovals at the newest verified state. A list that names nobody is no Team's, and says nothing.
+// The removals that no admin device has signed yet, at the newest verified state. A list that names nobody is no Team's, and says nothing.
 func (self *Sidecar) UnsignedMemberRemovals(serverMemberIds []Id) ([]Id, error) {
 	state, err := self.memberRevokeState()
 	if err != nil {

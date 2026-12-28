@@ -87,6 +87,7 @@ func openSharedFiles(folder string) (*sharedFiles, error) {
 	return files, nil
 }
 
+// Closes the session's folder, where it was opened.
 func (self *sharedFiles) close() {
 	if self.root != nil {
 		self.root.Close()
@@ -141,6 +142,7 @@ func sharedReadFile(name string, byteCount int64) ([]byte, error) {
 	return sharedReadOpen(file, byteCount)
 }
 
+// Reads a regular file of at most the given size, and refuses anything else.
 func sharedReadOpen(file *os.File, byteCount int64) ([]byte, error) {
 	info, err := file.Stat()
 	if err != nil {

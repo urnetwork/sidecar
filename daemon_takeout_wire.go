@@ -22,10 +22,12 @@ const (
 	DaemonMethodTakeoutClearDone    = "takeout.clear_done"
 )
 
+// Which network's takeout is asked about.
 type DaemonTakeoutParams struct {
 	Network string `json:"network,omitempty"`
 }
 
+// Where a takeout is to be written, and whether saved logins go with it.
 type DaemonTakeoutPlaceParams struct {
 	Network string `json:"network,omitempty"`
 	// An absolute directory. The copy gets a folder of its own in it.
@@ -42,6 +44,7 @@ type DaemonTakeoutStartParams struct {
 	Word string `json:"word,omitempty"`
 }
 
+// How a takeout stands and the room it needs, or why it was refused.
 type DaemonTakeoutReply struct {
 	// Its copy has no PlaceId here: go_on finds the place, and PlaceName is the whole path. Nil where the store is locked.
 	Takeout *TakeoutStanding `json:"takeout"`

@@ -89,6 +89,7 @@ type PageApprovalSignsOut struct {
 	Note *ApprovalNote `json:"note"`
 }
 
+// What the page is told about the browsers that a yes would sign out, or nil where it would sign out none.
 func pageApprovalSignsOutOf(signsOut *SidecarSignsOut) *PageApprovalSignsOut {
 	if note := signsOut.Note(); note != nil {
 		return &PageApprovalSignsOut{SidecarSignsOut: signsOut, Note: note}
@@ -96,6 +97,7 @@ func pageApprovalSignsOutOf(signsOut *SidecarSignsOut) *PageApprovalSignsOut {
 	return nil
 }
 
+// The ids of those browsers, none where there is nothing to sign out.
 func (self *PageApprovalSignsOut) ids() []Id {
 	if self == nil {
 		return nil

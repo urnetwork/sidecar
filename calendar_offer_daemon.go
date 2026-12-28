@@ -22,11 +22,13 @@ const (
 	DaemonMethodCalendarProposedAnswer  = "calendar.proposed.answer"
 )
 
+// Which network's proposed events are asked for, and of which session, or all.
 type DaemonCalendarProposedParams struct {
 	Network string `json:"network,omitempty"`
 	Run     string `json:"run,omitempty"`
 }
 
+// The person's answer to one proposed event.
 type DaemonCalendarProposedAnswerParams struct {
 	Network string `json:"network,omitempty"`
 	Uid     string `json:"uid"`
@@ -42,10 +44,12 @@ type DaemonCalendarProposed struct {
 	Ics   []byte            `json:"ics"`
 }
 
+// The proposed events that the daemon answers with.
 type DaemonCalendarProposedReply struct {
 	Events []*DaemonCalendarProposed `json:"events"`
 }
 
+// The person's answers to proposed events, by the event's UID.
 type DaemonCalendarProposedAnswersReply struct {
 	Answers map[string]*CalendarOfferAnswer `json:"answers"`
 }

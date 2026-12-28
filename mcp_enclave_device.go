@@ -72,6 +72,7 @@ type McpEnclaveSignIn struct {
 
 const mcpEnclaveSignInSecret = "mcp-enclave/sign-in"
 
+// The sidecar's own sealed secrets, where the enclave's sign-in for this device is kept.
 func (self *Sidecar) mcpEnclaveSecrets() (SidecarSecrets, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

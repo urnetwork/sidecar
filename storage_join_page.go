@@ -118,6 +118,7 @@ func (self *Sidecar) storageJoinPageMerge(record *storageBringRecord, migrations
 	return merge
 }
 
+// Notes which store holds the network's storage now, and whether that is a device or our servers.
 func (self *storageJoinView) setHolder(ref StorageStoreRef) {
 	self.genesisSha256 = bytes.Clone(ref.GenesisSha256)
 	self.holderKind = StorageHolderHosted

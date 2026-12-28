@@ -109,6 +109,7 @@ func (self *ConfigSequencer) changeArriving(ctx context.Context, id Id, change f
 	})
 }
 
+// Changes a network's held log under its lock, from the newest checkpoint.
 func (self *ConfigSequencer) changeHeld(ctx context.Context, id Id, change func(network *configSequencerNetwork, checkpoint *ConfigSequencerCheckpoint) error) (*ConfigState, error) {
 	if self.settings.Control == nil {
 		return nil, errors.New("a held log requires durable control")

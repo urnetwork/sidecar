@@ -68,8 +68,10 @@ type safetyBpePair struct {
 // The pairs, the best first (see the file comment).
 type safetyBpePairs []safetyBpePair
 
+// The number of candidate pairs, for the heap.
 func (self safetyBpePairs) Len() int { return len(self) }
 
+// Puts the best score first, then the longer left piece for the same piece, then the earlier position.
 func (self safetyBpePairs) Less(i int, j int) bool {
 	a, b := &self[i], &self[j]
 	if a.score != b.score {
@@ -83,10 +85,13 @@ func (self safetyBpePairs) Less(i int, j int) bool {
 	return a.start < b.start
 }
 
+// Exchanges two pairs.
 func (self safetyBpePairs) Swap(i int, j int) { self[i], self[j] = self[j], self[i] }
 
+// Adds a pair to the heap's slice.
 func (self *safetyBpePairs) Push(pair any) { *self = append(*self, pair.(safetyBpePair)) }
 
+// Takes the last pair off the heap's slice.
 func (self *safetyBpePairs) Pop() any {
 	last := len(*self) - 1
 	pair := (*self)[last]
@@ -228,6 +233,7 @@ func (self *SafetyVocabulary) normalId(text []byte) int32 {
 	return -1
 }
 
+// Whether a piece is an ordinary one, which merging may build on.
 func (self *SafetyVocabulary) mergeable(id int32) bool {
 	return self.pieces[id].kind == safetyPieceNormal
 }

@@ -32,10 +32,12 @@ type storageTakePart struct {
 	DoneRepoIds []Id `json:"done_repo_ids,omitempty"`
 }
 
+// Whether a saved part names the log and the new holder.
 func (self *storageTakePart) valid() bool {
 	return len(self.GenesisSha256) == sha256.Size && self.HolderId != (Id{})
 }
 
+// A copy that shares nothing that can change with the original.
 func (self *storageTakePart) clone() *storageTakePart {
 	if self == nil {
 		return nil
@@ -155,6 +157,7 @@ func (self *Sidecar) stepStoragePart(ctx context.Context, part *storageTakePart)
 	return 0, self.bringStoragePart(ctx, part, state, evs, *answer.TakeOverId)
 }
 
+// Removes this device's part from the record, if it is still the same one.
 func (self *Sidecar) endStoragePart(part *storageTakePart) error {
 	return self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
 		if record.Part != nil && record.Part.HolderId == part.HolderId && record.Part.AtMs == part.AtMs {

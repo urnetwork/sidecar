@@ -345,6 +345,7 @@ func (self *Sidecar) extendStorageLeft(ctx context.Context, take *storageTake) e
 	return self.extendStorageLeftLog(ctx, sequencer, networkId, identity, take)
 }
 
+// Takes the network's log and storage back onto the device that had them, where the place they were moving to was lost.
 func (self *Sidecar) extendStorageLeftLog(ctx context.Context, sequencer *ConfigSequencer, networkId Id, identity *SidecarIdentity, take *storageTake) error {
 	refuse := func(refusal error) error {
 		return errors.Join(sequencer.stopAgain(ctx, networkId, take.Left), refusal)
