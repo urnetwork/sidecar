@@ -422,10 +422,10 @@ type mailConfigTestGate struct {
 	lookups   map[SidecarActionKind]SidecarEffectLookup
 	outcomes  map[string]*SidecarOutcome
 	// how many uses of an action ended, each use having a key of its own
-	ended   map[string]int
-	actions []*SidecarAction
-	runCount  int
-	pending   bool
+	ended    map[string]int
+	actions  []*SidecarAction
+	runCount int
+	pending  bool
 	// Whether the person has answered yes in the request's log, which the gate reads as its status is asked alone.
 	answered bool
 	refusal  error
