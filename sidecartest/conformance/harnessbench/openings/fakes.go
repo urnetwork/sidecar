@@ -318,10 +318,11 @@ var toolFakes = map[string]*toolFake{
 	"evs_write": {source: "evs:" + fakeId(fakeNotes), trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
 		return fakeObject{"status": "written", "version": fakeTodoVersion + 1, "push_id": fakeId(fakePush)}
 	}},
-	"harness_models": {source: "attached session", trust: mcp.McpTrustUntrusted, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"models": fakeList{}, "sessions": call.fence(jsonText(fakeList{
-			fakeObject{"model": "local-small", "label": "local", "provider": "this device", "price": "no charge"},
-			fakeObject{"model": "remote-large", "label": "remote", "provider": "plum compute", "price": "$2.00 in, $8.00 out a million tokens"}}))}
+	"harness_models": {source: "connected harness", trust: mcp.McpTrustUntrusted, data: func(call *fakeCall) fakeObject {
+		// the open sessions of the person's connected harnesses, whose device and project are another's words
+		return fakeObject{"models": fakeList{
+			fakeObject{"model": "harness/codex/remote-large", "efforts": fakeList{"low", "high"}, "harness": "codex", "device": call.fence("laptop"),
+				"label": call.fence("plum"), "state": "open"}}}
 	}},
 	"harness_run": fakeWaits("attached session", "outcome", fakeObject{"on": "session", "tainted": false}),
 	"harness_run_steer": {source: "attached session", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
@@ -330,9 +331,9 @@ var toolFakes = map[string]*toolFake{
 	"harness_run_stop": {source: "attached session", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
 		return fakeObject{"outcome": "sent", "run": call.text("run", fakeId(fakeRun))}
 	}},
-	"harness_run_wait": {source: "attached session", trust: mcp.McpTrustUntrusted, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"run": call.text("run", fakeId(fakeRun)), "state": "read", "untrusted": call.fence(jsonText(fakeObject{"run": call.text("run", fakeId(fakeRun)), "state": "finished",
-			"title": "tidy the plum page", "result": "The styles are done. The page still needs its pictures."}))}
+	"harness_run_wait": {source: "connected harness", trust: mcp.McpTrustUntrusted, data: func(call *fakeCall) fakeObject {
+		return fakeObject{"run": call.text("run", fakeId(fakeRun)), "state": "done",
+			"result": call.fence("The styles are done. The page still needs its pictures."), "stop_reason": "ended"}
 	}},
 	"listeners_list": {source: "listeners", trust: mcp.McpTrustMember, data: func(*fakeCall) fakeObject {
 		return fakeObject{"withheld_count": 1, "devices": fakeList{
@@ -398,7 +399,8 @@ var toolFakes = map[string]*toolFake{
 			"status": fakeObject{"complete": true, "tainted": false, "trust": "own", "metered_bytes": 0}}
 	}},
 	"search_agents": {source: "search_agents", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"groups": fakeList{fakeAgentGroup(call)}, "counts": fakeCounts(1, 2), "complete": true, "tainted": false, "trust": "own"}
+		return fakeObject{"groups": fakeList{fakeAgentGroup(call)}, "coverage": fakeList{fakeObject{"repo_id": fakeId(fakeAgents), "indexed_through": 24, "state": "searched"}},
+			"counts": fakeCounts(1, 2), "complete": true, "tainted": false, "trust": "own"}
 	}},
 	"search_status": {source: "search_status", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
 		repo := func(id int) fakeObject {
