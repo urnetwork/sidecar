@@ -281,6 +281,8 @@ type Sidecar struct {
 	endedGeneration int64
 	// Why it ended, which outlasts a lock of the keychain (identity_deleted_question.go).
 	endedReason sidecarEndedReason
+	// the last sign-in's, zero for none (identity_revoke_self.go)
+	revokedAnswer sidecarRevokedAnswer
 	// How often the connection came back, as the host heard of it (ConnectionReturned).
 	connectionReturns *MonitorValue[uint64]
 	// The instance state the run loop last acted on, so Failed alarms once each time it is entered.

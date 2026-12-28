@@ -182,16 +182,23 @@ func (self *Sidecar) pendingSignOuts(sidecarId Id) ([]*sidecarPendingStatement, 
 // SidecarRevoke. Otherwise the claim does not verify: the current generation ends Unenrolled(refused) and raises the
 // refused alarm, keeping identity, keys and admission. ErrSidecarNoIdentity before enrollment.
 func (self *Sidecar) VerifyRevocationClaim(ctx context.Context) (bool, error) {
+	revoked, _, err := self.judgeRevocationClaim(ctx)
+	return revoked, err
+}
+
+// VerifyRevocationClaim, which also says whether the claim did not verify; false where it is of the entry by which the
+// network's store left this device.
+func (self *Sidecar) judgeRevocationClaim(ctx context.Context) (revoked bool, unverified bool, err error) {
 	identity := self.currentIdentity()
 	if identity == nil {
-		return false, ErrSidecarNoIdentity
+		return false, false, ErrSidecarNoIdentity
 	}
 	switch self.lifecycleState() {
 	case SidecarStateRevoked:
-		return true, nil
+		return true, false, nil
 	case SidecarStateLocked:
 		// a lock is no client's to end: the claim waits for the unlock and the claim's next arrival
-		return false, ErrSidecarStoreLocked
+		return false, false, ErrSidecarStoreLocked
 	}
 	generation := self.lifecycleGeneration()
 	authority := self.authority()
@@ -207,16 +214,50 @@ func (self *Sidecar) VerifyRevocationClaim(ctx context.Context) (bool, error) {
 	}
 	if authorityRemoved(authority, identity.SidecarId) {
 		self.enterRevoked(generation, identity.SidecarId)
-		return true, nil
+		return true, false, nil
 	}
 	if authority != nil {
 		if admission := authority.Admission(identity.SidecarId); admission != nil && configLeftMemberDevice(admission.Row) {
 			// the claim is of the entry by which the network's store left this device: the storage join acts on it
-			return false, nil
+			return false, false, nil
 		}
 	}
 	self.revocationUnverified(identity.SidecarId, generation)
-	return false, nil
+	return false, true, nil
+}
+
+// Our servers' answer to a sign-in of this device, that it was revoked, where its own log doesn't bear that out, as once
+// another device went on with a lost one's storage. It is their word alone: it ends nothing and deletes nothing, and only
+// has the sign-out ask the person about the storage here (refusedAsRevoked).
+type sidecarRevokedAnswer struct {
+	sidecarId  Id
+	generation int64
+}
+
+// Checks the claim of a bind of sidecarId's that our servers refused with sidecar_revoked, as VerifyRevocationClaim does, and
+// keeps their word where it doesn't verify.
+func (self *Sidecar) checkRevokedAnswer(ctx context.Context, sidecarId Id) (bool, error) {
+	revoked, unverified, err := self.judgeRevocationClaim(ctx)
+	if err == nil && unverified {
+		self.noteRevokedAnswer(sidecarId)
+	}
+	return revoked, err
+}
+
+func (self *Sidecar) noteRevokedAnswer(sidecarId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.revokedAnswer = sidecarRevokedAnswer{sidecarId: sidecarId, generation: self.lifecycle.generation}
+}
+
+// Whether this device is out of its network by our servers' word that it was revoked (owner decision 1683): it is refused,
+// and its last sign-in was answered so. Any other refusal, an error or no answer at all is not that, and a sign-in that
+// succeeds since ends it.
+func (self *Sidecar) refusedAsRevoked() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.lifecycle.state == SidecarStateUnenrolled && self.lifecycle.reason == SidecarReasonRefused && self.identity != nil &&
+		self.revokedAnswer == sidecarRevokedAnswer{sidecarId: self.identity.SidecarId, generation: self.lifecycle.generation}
 }
 
 // A revocation claim about sidecarId that did not verify: its generation ends Unenrolled(refused) with the refused alarm.

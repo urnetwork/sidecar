@@ -192,7 +192,11 @@ func (self *Sidecar) storageCopies() *storageCopies {
 	defer self.storageCopying.lock.Unlock()
 	copies, ok := self.storageCopying.value.(*storageCopies)
 	if !ok {
-		copies = &storageCopies{sidecar: weak.Make(self), wake: make(chan struct{}, 1), settings: DefaultStorageCopiesSettings()}
+		settings := DefaultStorageCopiesSettings()
+		if storage := self.settings.Storage; storage != nil && storage.copies != nil {
+			settings = storage.copies.(*StorageCopiesSettings)
+		}
+		copies = &storageCopies{sidecar: weak.Make(self), wake: make(chan struct{}, 1), settings: settings}
 		self.storageCopying.value = copies
 	}
 	return copies

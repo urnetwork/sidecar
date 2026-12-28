@@ -8,12 +8,14 @@
 //	            to be let in there instead. It doesn't matter whether the export knows that device, since the storage may have
 //	            moved on after it. A person who doesn't have it any more signs it out at our servers first, from any sign-in
 //	            of theirs. A list that doesn't read stops the end and not the beginning, whose store is locked
-//	signed out  where the log names a holder, the end first has our servers end the sign-in of each device that the export
-//	            brought, any of which may have had a copy, the holder's last and with this device as the one that goes on.
-//	            Where another has the storage by now, one that the export doesn't know, the person is asked about it
-//	            (storage_holder_other.go), but for one whose clients are gone. Nothing is removed before they say
-//	            so, and the store stays locked until the last one is. A device that came by ur login can end nobody's sign-in:
-//	            there the person does it with their own, and our servers say that the clients of that device are gone
+//	signed out  where the log names a holder, or named one that was removed since, the end first has our servers end the
+//	            sign-in of each device that the export brought, any of which may have had a copy: the holder's first, with this
+//	            device as the one that goes on. Where another has the storage by now, one that the export knows as well as one
+//	            that it doesn't, nobody is signed out and the person is asked about it (storage_holder_other.go), but for one
+//	            whose clients are gone: the storage there is newer than the export. Nothing is removed before they say
+//	            so, and the store stays locked until the last one is. A device that came by ur login can end nobody's sign-in,
+//	            and hears of the device that has the storage by now all the same: there the person does it with their own, and
+//	            our servers say that the clients of that device are gone
 //	back        signed out, the old holder reaches nobody. This device never follows its log, which ends before its own
 //	            (storageJoinList)
 //
@@ -76,29 +78,32 @@ func (self *Sidecar) endStorageAloneHolder(ctx context.Context, state *ConfigSta
 			return fmt.Errorf("%w: %w", ErrStorageRecoverSignedIn, err)
 		}
 	}
-	holder, named := state.StoreIndexer()
+	holder, named := state.lastStoreIndexer()
 	if !named || holder.SidecarId == identity.SidecarId {
 		return nil
 	}
-	// the holder last, with this device as the one that goes on: by then none of the others is left that could have
-	holderId, signInIds := storageHolderSignIns(state, holder.SidecarId)[0], []Id{}
+	// the holder first, with this device as the one that goes on: where another did before, the others stay signed in, and it
+	// may be one of them
+	holderId := storageHolderSignIns(state, holder.SidecarId)[0]
+	signInIds := []Id{holderId}
 	for _, otherId := range state.SidecarIds() {
 		// one whose admission is over counts too, since our servers don't go by that
 		if otherId != identity.SidecarId && otherId != holderId && state.SidecarRow(otherId).GetRevokedAt() == 0 {
 			signInIds = append(signInIds, otherId)
 		}
 	}
-	signInIds = append(signInIds, holderId)
 	self.setStorageOtherHolder(nil)
 	ctx = context.WithValue(ctx, enclavePresenceKey{}, check)
 	succession := &storageSuccession{HolderId: holderId, SuccessorId: identity.SidecarId}
 	err := self.endSignIns(ctx, signInIds, succession)
 	for taken, count := (*storageSuccessorError)(nil), 0; errors.As(err, &taken); count += 1 {
 		if out, outErr := self.storageAloneSignedOut(ctx, taken.SuccessorId); outErr != nil || !out || count == storageOtherHolderEndCount {
-			if self.noteStorageOtherHolder(ctx, state, taken.SuccessorId) {
-				return ErrStorageRecoverOtherHolder
+			if taken.SuccessorId == identity.SidecarId {
+				return ErrStorageRecoverElsewhere
 			}
-			return ErrStorageRecoverElsewhere
+			// also one that the export names: this device's list of devices ends none before the restore does
+			self.askStorageOtherHolder(ctx, taken.SuccessorId)
+			return ErrStorageRecoverOtherHolder
 		}
 		// the person removed it at ur.io, as they were told: its removal is still to be signed
 		if endErr := self.endSignIns(ctx, []Id{taken.SuccessorId}, nil); errors.Is(endErr, errEnclaveClientStands) {
@@ -106,7 +111,7 @@ func (self *Sidecar) endStorageAloneHolder(ctx context.Context, state *ConfigSta
 		} else if endErr != nil {
 			return endErr
 		}
-		err = self.endSignIns(ctx, []Id{holderId}, succession)
+		err = self.endSignIns(ctx, signInIds, succession)
 	}
 	if !errors.Is(err, errEnclaveClientStands) {
 		return err

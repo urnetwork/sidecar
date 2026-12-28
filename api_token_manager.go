@@ -469,7 +469,7 @@ func (self *Sidecar) restoreRegistrations(ctx context.Context, restorers []Sidec
 	if _, err := self.sidecarApi.Bind(ctx, record.binding); err != nil {
 		if isSidecarRevokedRefusal(err) {
 			// a claim, checked against the config and never taken on api's word (CORE-M2-07)
-			if _, verifyErr := self.VerifyRevocationClaim(ctx); verifyErr != nil {
+			if _, verifyErr := self.checkRevokedAnswer(ctx, record.identity.SidecarId); verifyErr != nil {
 				self.log.Infof("[identity]a refused bind's revocation claim was not checked: %s", verifyErr)
 			}
 		}

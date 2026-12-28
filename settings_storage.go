@@ -62,6 +62,10 @@ type SidecarStorageSettings struct {
 	// The clock a held store's log takes its entries' times and ends its recovery windows by, nil, the only value a
 	// release has, for the device's own: a test's (SetLogClockForTest).
 	logClock Clock
+
+	// How this device keeps and takes over full copies, a *StorageCopiesSettings, which not every build has. nil, the only
+	// value a release has, for the defaults: a test's (SetStorageCopiesForTest).
+	copies any
 }
 
 // The hints' settings beyond the router's wire limits, which the root's StorageHintRouterSettings keeps: a held

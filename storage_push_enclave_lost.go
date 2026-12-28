@@ -164,7 +164,8 @@ func (self *Sidecar) endSignIns(ctx context.Context, startIds []Id, succession *
 
 // Removes the clients of an enclave's starts at our servers, by a removal that this device signs and gives to them alone:
 // the network's log knows none of these starts, whose own log admitted them. Nil only once our servers have none of them.
-// One that they left unanswered goes again by itself, with no word of succession.
+// One that they left unanswered goes again by itself, with no word of succession. Those after the one that succession names go
+// only once our servers took that one: where another device has the storage, they stay signed in.
 func (self *Sidecar) endEnclaveStarts(ctx context.Context, startIds []Id, succession *storageSuccession) error {
 	if len(startIds) == 0 {
 		return nil
@@ -173,17 +174,30 @@ func (self *Sidecar) endEnclaveStarts(ctx context.Context, startIds []Id, succes
 	if err != nil {
 		return err
 	}
-	removes, err := act.keepRemovesAtApi(signed)
+	removes, err := act.pendingRemoves(signed)
 	if err != nil {
 		return err
 	}
 	if len(removes) != len(startIds) {
 		return fmt.Errorf("%w: they were not asked", errEnclaveClientStands)
 	}
+	after := []*sidecarPendingRemove{}
 	if succession != nil {
 		if i := slices.Index(startIds, succession.HolderId); 0 <= i {
 			removes[i].storageTo = &succession.SuccessorId
+			removes, after = removes[:i+1], removes[i+1:]
 		}
+	}
+	if err := self.endSignedSignIns(ctx, removes); err != nil {
+		return err
+	}
+	return self.endSignedSignIns(ctx, after)
+}
+
+// Keeps the signed removals, posts them once, and answers nil where our servers have none of their devices signed in after it.
+func (self *Sidecar) endSignedSignIns(ctx context.Context, removes []*sidecarPendingRemove) error {
+	if err := self.keepPendingRemoves(removes); err != nil {
+		return err
 	}
 	if left, err := self.postRemoves(ctx, removes); 0 < left {
 		self.retryPendingRemoves()

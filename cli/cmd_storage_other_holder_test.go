@@ -17,6 +17,8 @@ type testUrOtherHolder struct {
 	stateLock sync.Mutex
 	page      sidecar.StorageCopies
 	lost      []sidecar.Id
+	// our servers don't let this computer sign it out
+	stands bool
 }
 
 func newTestUrOtherHolder(name string) *testUrOtherHolder {
@@ -44,6 +46,9 @@ func (self *testUrOtherHolder) methods(t *testing.T) []*sidecar.DaemonMethod {
 				t.Errorf("the act %+v", params)
 			}
 			self.lost = append(self.lost, *params.SidecarId)
+			if self.stands {
+				return &sidecar.DaemonStoragePageReply{Refusal: &sidecar.DaemonStorageRefusal{Code: sidecar.StorageRefusalOtherHolderStands, Message: "synthetic"}}, nil
+			}
 			self.page.OtherHolderId, self.page.OtherHolderName, self.page.OtherHolderSinceMs = nil, "", 0
 			return &sidecar.DaemonStoragePageReply{}, nil
 		}},
@@ -125,6 +130,26 @@ func TestStorageRestoreAsksAboutAnUnknownHolder(t *testing.T) {
 		if said := restore.stdout.String(); strings.Contains(said, "Your storage is back, on this computer alone.") != isYes || strings.Contains(said, "nothing changed") == isYes {
 			t.Errorf("%s: said %q", answer, said)
 		}
+	}
+}
+
+// A computer that came by ur login can't sign that device out. The yes ends the command with where the person does it, and names
+// the device, and nothing goes on.
+func TestStorageRestoreSaysWhereTheUnknownHolderIsRemoved(t *testing.T) {
+	other := newTestUrOtherHolder("studio")
+	other.stands = true
+	restore := newTestUrRestoreWith(t, true, []*sidecar.DaemonStorageRestoreStatus{testUrRestoreAt(urStorageRestoreAdmitted), testUrRestoreAt(urStorageRestoreAdmitted)},
+		other.methods(t), testUrRecoveryWords(t), "y")
+	restore.restores.goOnRefusals = []string{sidecar.StorageRestoreAloneReasonOtherHolder}
+	if code := restore.run(t); code == urExitOk {
+		t.Fatalf("exit %d: %q", code, restore.stdout.String())
+	}
+	if len(restore.restores.acts()) != 1 || len(other.words()) != 1 {
+		t.Fatalf("%d acts, signed out %v", len(restore.restores.acts()), other.words())
+	}
+	if said := restore.stderr.String(); !strings.Contains(said, "sign out studio, which has your newer storage") ||
+		!strings.Contains(said, "Remove it from your devices at ur.io, then run the same command again") {
+		t.Errorf("said %q", said)
 	}
 }
 

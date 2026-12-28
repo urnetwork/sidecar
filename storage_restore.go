@@ -5,7 +5,7 @@
 // brings the old store back from the disk with the 12 words. The export is whole and sealed, so the store it was taken
 // from goes on here: its log, its repos under their own ids, and its history.
 //
-//	import    `ur storage import` or the storage screen, a person's confirmed act: the export checked whole before any
+//	import    a person's confirmed act: the export checked whole before any
 //	          write (storage_import.go). One of the log this device follows is a copy of the store in use, which comes
 //	          back only once that store's holder is given up, and is refused here. One of another log of this network's
 //	          is taken by a device that uses an island of its own, and is restored beside it (RestoreStorageRecovery)
@@ -57,12 +57,16 @@ var (
 	ErrStorageRestoreStopped = errors.New("storage: the import was stopped part way")
 )
 
-// The import row: restores a checked export of another log beside the island in use. ErrStorageRefused for an act no
-// person confirmed; ErrStorageRestoreElsewhere where this device uses neither an island of its own nor the network's
-// store, or follows the export's log; ErrStorageRestoreOther while another export's restore stands;
-// and into the network's store ErrStorageRestoreMoving and ErrStorageRestoreHere. A repeat after a kill goes on, and one of a store
-// restored already changes nothing.
-func (self *Sidecar) StorageRestoreExport(ctx context.Context, offer *StorageImportOffer, origin SidecarActOrigin) error {
+// The import row: restores a checked export of another log beside the island in use. No app, command or method of the daemon calls
+// it: what it restores beside an island comes into use with the words alone, and nobody asks our servers whether another device has
+// the storage by now, as a restore into empty storage does (storage_recover_alone_holder.go). An export comes into a storage in use
+// by the page "Bring files back" (storage_back_other.go).
+//
+// ErrStorageRefused for an act no person confirmed; ErrStorageRestoreElsewhere where this device uses neither an island of its own
+// nor the network's store, or follows the export's log; ErrStorageRestoreOther while another export's restore stands; and into the
+// network's store ErrStorageRestoreMoving and ErrStorageRestoreHere. A repeat after a kill goes on, and one of a store restored
+// already changes nothing.
+func (self *Sidecar) storageRestoreExport(ctx context.Context, offer *StorageImportOffer, origin SidecarActOrigin) error {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return err
 	}

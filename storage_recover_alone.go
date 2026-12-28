@@ -139,8 +139,8 @@ func (self *StorageImportOffer) AloneSummary() *StorageImportAloneSummary {
 }
 
 // Whether alone may restore the export: a network of its one member, whose code in effect at the export's tip is the one
-// given, on a device the log does not know. The holder that the log names may be any of the member's devices, but no
-// enclave. Nothing is written.
+// given, on a device the log does not know. The holder that the log named last may be any of the member's devices, removed
+// or not, but no enclave. Nothing is written.
 func (self *StorageImportOffer) CheckAlone(alone *StorageRecoverAlone) error {
 	if alone == nil || alone.SidecarId == (Id{}) || alone.MemberId == (Id{}) || len(alone.KeySha256) != sha256.Size {
 		return fmt.Errorf("%w: a restore alone names its device, member and code", errInvalidSettings)
@@ -152,7 +152,7 @@ func (self *StorageImportOffer) CheckAlone(alone *StorageRecoverAlone) error {
 	if state.SidecarRow(alone.SidecarId) != nil {
 		return ErrStorageRecoverKnown
 	}
-	if holder, named := state.StoreIndexer(); named {
+	if holder, named := state.lastStoreIndexer(); named {
 		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(holder.SidecarId)); enclave {
 			return ErrStorageRecoverIndexer
 		}

@@ -11,8 +11,8 @@
 //	          repos and refs against the export's repo/ and head/ objects; then the export's own log, replayed by the
 //	          log's reader over the export: its Genesis the one the manifest names, the one this device anchors on
 //	          (SidecarAnchor) and this device's log's where it holds either, its tip the manifest's, and the
-//	          manifest's signature under the identity key that log admits for its signer, who is neither revoked nor
-//	          parked there. Any failure is ErrStorageExportInvalid, and nothing has been written
+//	          manifest's signature under the identity key that log admits for its signer, who isn't parked there, and
+//	          may be removed: it exports what it kept. Any failure is ErrStorageExportInvalid, and nothing has been written
 //	folder    the folder that holds the export, the newest of the network's where it holds several, or the export's own
 //	          directory, which is what an export names as it ends and the way to an older one (openStorageImportFolder)
 //	read-only OpenStorageExportReadOnly opens and lists and calls nothing else of its folder: no lock file, nothing
@@ -506,8 +506,10 @@ func (self *StorageExportReader) verify(ctx context.Context, check *StorageExpor
 	if err != nil {
 		return fmt.Errorf("%w: no signer", ErrStorageExportInvalid)
 	}
-	if row := state.SidecarRow(signerId); row != nil && (row.GetRevokedAt() != 0 || row.GetParkedAt() != 0) {
-		return fmt.Errorf("%w: the export's log revoked or parked its signer", ErrStorageExportInvalid)
+	// A signer that the log removed held this storage and exports what stayed on it (owner decision 1655). Whoever has such a
+	// device has the storage before its removal too, whose export no log refuses, so a refusal here would stop nobody.
+	if row := state.SidecarRow(signerId); row != nil && row.GetRevokedAt() == 0 && row.GetParkedAt() != 0 {
+		return fmt.Errorf("%w: the export's log parked its signer", ErrStorageExportInvalid)
 	}
 	if err := VerifyStorageExportManifest(self.signed, state.IdentityKey(signerId)); err != nil {
 		return err

@@ -143,7 +143,8 @@ const enclaveStoreReopenPurpose = "enclave-store-reopen"
 // does not sign (ErrSidecarSignRefused) and, on a read_only device, a statement verifiers refuse from one
 // (ErrSidecarSignReadOnly); on every device, an admission its member could never use as its own
 // (identity_first_device.go); on a device recovering by code, anything but its ReaderKey and its sign-out until its
-// recovery anchor passes (ErrSidecarRecoveryUnanchored); answers a clean error wrapping ErrSidecarStoreLocked while
+// recovery anchor passes (ErrSidecarRecoveryUnanchored); on a removed device, anything but the manifest of an export of
+// the storage it still keeps (owner decision 1655); answers a clean error wrapping ErrSidecarStoreLocked while
 // Locked, and ErrSidecarNoIdentity before enrollment. agentId is the caller's provenance label (source =
 // agent_asserted, §5.5) and selects no key: an agent's subkey signs only sealed provenance (SignProvenance), never a
 // statement, so the identity key signs whatever it names. body is copied.
@@ -203,7 +204,10 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 	case SidecarStateLocked:
 		return nil, fmt.Errorf("sign: %w", ErrSidecarStoreLocked)
 	case SidecarStateRevoked:
-		return nil, fmt.Errorf("%w: this sidecar is revoked", ErrSidecarSignRefused)
+		if signedType != bridge.SignedType_SIGNED_EVS_STORE_MANIFEST {
+			return nil, fmt.Errorf("%w: this sidecar is revoked", ErrSidecarSignRefused)
+		}
+		// an export of what it still keeps is no act in the network it was removed from
 	}
 	if secrets == nil {
 		return nil, fmt.Errorf("sign: %w", ErrSidecarNoIdentity)

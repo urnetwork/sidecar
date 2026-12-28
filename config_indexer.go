@@ -437,6 +437,21 @@ func (self *ConfigState) StoreIndexer() (ConfigIndexer, bool) {
 	return earliest, found
 }
 
+// The device that this state named last for the network's storage: the store indexer's or, where none serves, the newest of the
+// designations that were never retired, whatever became of its device since. False where it never named one.
+func (self *ConfigState) lastStoreIndexer() (ConfigIndexer, bool) {
+	if indexer, ok := self.StoreIndexer(); ok {
+		return indexer, true
+	}
+	last, found := ConfigIndexer{}, false
+	for _, key := range self.indexerKeys() {
+		if row := self.indexers[key]; row.GetStore() && (!found || last.At < row.GetAt()) {
+			last, found = self.configIndexer(key, row), true
+		}
+	}
+	return last, found
+}
+
 // Whether a store designation of the device stands behind the store indexer's, the earliest: the end of that one, which a
 // naming signs beside it, never landed.
 func (self *ConfigState) namedBehindStore(sidecarId Id) bool {

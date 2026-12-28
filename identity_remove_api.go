@@ -749,13 +749,21 @@ func (self *sidecarAct) keepRemovesAtApi(signedStatements []*sidecarPendingState
 	if err != nil || len(removes) == 0 {
 		return nil, err
 	}
-	for index, remove := range removes {
-		if err := self.sidecar.keepPendingRemove(remove); err != nil {
-			self.sidecar.dropPendingRemoves(removes[:index])
-			return nil, err
-		}
+	if err := self.sidecar.keepPendingRemoves(removes); err != nil {
+		return nil, err
 	}
 	return removes, nil
+}
+
+// Keeps each of removes until api answered it, or none of them.
+func (self *Sidecar) keepPendingRemoves(removes []*sidecarPendingRemove) error {
+	for index, remove := range removes {
+		if err := self.keepPendingRemove(remove); err != nil {
+			self.dropPendingRemoves(removes[:index])
+			return err
+		}
+	}
+	return nil
 }
 
 // Takes back, once a statement of the act did not keep, the kept removals of unkept, that statement and those after
