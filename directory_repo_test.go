@@ -710,18 +710,18 @@ func TestDirectoryMaintainReposGoesPastARepoItCannotWrite(t *testing.T) {
 	}
 }
 
-// A record writer that refuses the announcement of one repo, as evs refuses one file's push.
-type testDirectoryRefusingWriter struct {
-	sidecar.RecordWriter
-	refused sidecar.Id
-	err     error
+// The directory's cards for a device whose put of one path evs refuses.
+type testDirectoryRefusingCards struct {
+	sidecar.DirectoryCards
+	refusedPath string
+	err         error
 }
 
-func (self *testDirectoryRefusingWriter) Append(draft *sidecar.RecordDraft) ([]*sidecar.RecordEntryRef, error) {
-	if item, ok := draft.Body.(*protocol.Announcement); ok && sidecar.Id(item.GetWhere().GetRepoId()) == self.refused {
-		return nil, self.err
+func (self *testDirectoryRefusingCards) PutCard(ctx context.Context, repoId sidecar.Id, write *sidecar.DirectoryCardWrite) (uint64, error) {
+	if write.Path == self.refusedPath {
+		return 0, self.err
 	}
-	return self.RecordWriter.Append(draft)
+	return self.DirectoryCards.PutCard(ctx, repoId, write)
 }
 
 // The same past a repo whose write is refused, which is no fault of the item itself.
@@ -735,17 +735,19 @@ func TestDirectoryMaintainReposGoesPastARefusedAppend(t *testing.T) {
 	}
 	world.directoryFixture.Repos[world.directoryId].Admins[0].At = world.directoryAuth.Tip().Pin().GetVersion() + 1
 	world.publish()
-	refusing := &testDirectoryRefusingWriter{err: errors.New("the push was refused")}
 	// the first in the state's own order, so every other comes after it
+	refused := sidecar.Id{}
 	for _, repo := range world.directoryAuth.Tip().Repos() {
 		if repos[repo.RepoId] {
-			refusing.refused = repo.RepoId
+			refused = repo.RepoId
 			break
 		}
 	}
-	device := world.deviceWith(writer, nil)
-	refusing.RecordWriter = device.record.Writer()
-	device.testDirectoryReader = world.clientWith(writer.sidecarId, refusing, false, &testDirectoryClientOptions{sign: writer.sign})
+	device := world.device(writer)
+	refusing := &testDirectoryRefusingCards{
+		DirectoryCards: world.cards.For(writer.sidecarId), refusedPath: sidecar.DirectoryRepoPath(refused), err: errors.New("the push was refused"),
+	}
+	device.client.Bind(refusing, nil)
 	device.mustSync(t)
 	writes, err := device.client.MaintainRepos(t.Context())
 	if !errors.Is(err, refusing.err) {
@@ -755,7 +757,7 @@ func TestDirectoryMaintainReposGoesPastARefusedAppend(t *testing.T) {
 	for _, write := range writes {
 		written[sidecar.Id(write.Item.GetWhere().GetRepoId())] = true
 	}
-	if len(writes) != len(repos)-1 || len(written) != len(writes) || written[refusing.refused] {
+	if len(writes) != len(repos)-1 || len(written) != len(writes) || written[refused] {
 		t.Fatalf("%d of %d other repos announced", len(writes), len(repos)-1)
 	}
 }
