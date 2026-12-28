@@ -13,7 +13,8 @@
 //
 //	unmade   before any VM, a release with one fault each: a file it lacks, one key's signature missing, another's
 //	         keys, a file its sums do not list as it is, no measurement for enclaves, and other images' measurements: each
-//	         create is refused CLOUD_EVIDENCE with nothing made and no invite, and the person deletes the record
+//	         create is refused CLOUD_EVIDENCE with nothing made and no invite, and the person deletes the record. The
+//	         daemon restarts after each, since it keeps a release that verified: the last two are signed as sound ones are
 //	gcp      an indexer enclave on GCP's TDX: the device makes B for the cloud and the nonce, the VM's guest frames its
 //	         quote over them and its keys onto the serial console and enrolls with its invite, and the device verifies
 //	         the quote itself against the policy's ur-enclave profile, matches it to the sidecar the boot line names,
@@ -707,8 +708,9 @@ func fs145Kept(ctx context.Context, world *fs145World, record *sidecar.CloudStac
 
 // The device creates name's enclave of kind on cloud, signed in first, while it reads a release with fault: the create is
 // refused CLOUD_EVIDENCE before the person is asked, with no invite, no call that makes anything and no line in the
-// support log, since there was no evidence. Then the person deletes the record. It runs before any enclave is made: a
-// release that verified is kept, and its bytes cannot change under their version.
+// support log, since there was no evidence. Then the device's daemon starts again and the person deletes the record. A
+// release that verified is kept, and its bytes cannot change under their version, so a daemon that read this one would
+// ask for no other: the restart has the next create read its own.
 func fs145Unmade(world *fs145World, cloud string, kind string, name string, fault computetest.FakeCloudReleaseFault) *Step {
 	return fsCloudDo("device", world.fsCloudWorld, func(ctx context.Context) error {
 		if err := world.world.SignIn(cloud, sidecar.Id{}); err != nil {
@@ -728,6 +730,7 @@ func fs145Unmade(world *fs145World, cloud string, kind string, name string, faul
 		world.tee.release.SetFault(fault)
 		result, createErr := fs145Create(ctx, world, cloud, kind, name)
 		world.tee.release.SetFault("")
+		world.world.DropWizard()
 		if createErr == nil || !strings.Contains(createErr.Error(), sidecar.CloudCodeEvidence) {
 			return fmt.Errorf("%s's create under %s: %+v, %v", name, fault, result, createErr)
 		}

@@ -179,6 +179,8 @@ type CloudWorld struct {
 
 	wizardLock sync.Mutex
 	wizard     *sidecar.CloudWizard
+	// what a test gives each wizard of the daemon's before its first call (PrepareWizards); nil for nothing
+	prepareWizard func(wizard *sidecar.CloudWizard) error
 
 	stateLock   sync.Mutex
 	sequence    uint64
@@ -352,12 +354,29 @@ func (self *CloudWorld) daemonWizard() (*sidecar.CloudWizard, error) {
 	if err != nil {
 		return nil, err
 	}
+	if self.prepareWizard != nil {
+		if err := self.prepareWizard(wizard); err != nil {
+			return nil, err
+		}
+	}
 	self.wizard = wizard
 	return wizard, nil
 }
 
-// A daemon restart loses in-memory progress and any enclave's pass, filing and sealed settings. The stack records
-// and the device's kept credentials survive.
+// Has prepare give the daemon's wizard, and each one a restart makes after it, what the world's device can't: a device
+// that starts again has it as before.
+func (self *CloudWorld) PrepareWizards(prepare func(wizard *sidecar.CloudWizard) error) error {
+	self.wizardLock.Lock()
+	defer self.wizardLock.Unlock()
+	self.prepareWizard = prepare
+	if self.wizard == nil {
+		return nil
+	}
+	return prepare(self.wizard)
+}
+
+// A daemon restart loses in-memory progress, any enclave's pass, filing and sealed settings, and the release of the
+// enclaves' image that the wizard's provider read. The stack records and the device's kept credentials survive.
 func (self *CloudWorld) DropWizard() {
 	self.wizardLock.Lock()
 	defer self.wizardLock.Unlock()
@@ -367,6 +386,10 @@ func (self *CloudWorld) DropWizard() {
 // A new wizard on the device (Wizard).
 func (self *CloudWorld) newWizard() (*sidecar.CloudWizard, error) {
 	keyring, err := sidecar.NewCloudKeyring(&sidecar.CloudKeyringArgs{Secrets: self.secrets, Now: self.net.Clock().Now, Settings: self.cloudSettings})
+	if err != nil {
+		return nil, err
+	}
+	provider, err := self.newEnclaveProvider()
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +403,7 @@ func (self *CloudWorld) newWizard() (*sidecar.CloudWizard, error) {
 	clock := self.net.Clock()
 	return sidecar.NewCloudWizard(&sidecar.CloudWizardArgs{
 		Sidecar: self.Host.Sidecar.Sidecar(), Adapters: adapters, Stacks: self.stacks, Keyring: keyring,
-		Credentials: self.credentials, Minter: &cloudWorldMinter{world: self}, Enclaves: self.enclaveProvider(),
+		Credentials: self.credentials, Minter: &cloudWorldMinter{world: self}, Enclaves: provider,
 		EnclaveFiles: self.enclaveFiles, EnclaveRecord: self.record.member(self.Host.Device.SidecarId, self.enclaveFiles, clock),
 		Clock: clock, Settings: self.cloudSettings,
 		Wait: func(ctx context.Context, delay time.Duration) error {
