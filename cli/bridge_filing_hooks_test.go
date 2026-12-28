@@ -112,10 +112,15 @@ func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
 	// a follower that comes to stand puts its own config keys in place of any installed before
 	world.saveBlock(network, 80)
 	world.standing(running, network)
-	key, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("share config group"), &sidecar.GkmGenerationArgs{
+	key, rotate, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("share config group"), &sidecar.GkmGenerationArgs{
 		Cause: sidecar.GkmCauseRequest, Auth: network.Tip(), Time: network.Clock().Now(), HoldersSha256: make([]byte, sha256.Size),
 	})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// the device's writer folds the share's aliases into the config by the key that its keychain holds, and without the
+	// aliases there nothing says whose the share is: no renewal of its signer is signed
+	if err := running.HoldRepoKeyForTest(key, rotate); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
@@ -172,8 +177,17 @@ func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if renewed := signerOf(); renewed.NotAfterMs <= first.NotAfterMs {
-		t.Fatalf("the signer ran to %d and runs to %d", first.NotAfterMs, renewed.NotAfterMs)
+	// where the first write met api's limit of one base a minute, a later pass writes it
+	client := running.ConfigFollower().Client()
+	for {
+		tip := client.State().Pin().GetVersion()
+		renewed := signerOf()
+		if first.NotAfterMs < renewed.NotAfterMs {
+			break
+		}
+		if _, err := client.WaitPast(ctx, tip); err != nil {
+			t.Fatalf("the signer ran to %d and runs to %d: %v", first.NotAfterMs, renewed.NotAfterMs, err)
+		}
 	}
 }
 
