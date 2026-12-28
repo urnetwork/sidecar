@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"runtime"
 	"slices"
@@ -1670,5 +1671,41 @@ func TestEvacuationPacksNoRawParcelThatLacksAnEntry(t *testing.T) {
 		if err != nil || len(parcels) != 1 || parcels[0].usable == raw {
 			t.Fatalf("raw %t: %+v, %v", raw, parcels, err)
 		}
+	}
+}
+
+// A copy that kept an earlier head of a ref beside the batches of a newer one: the records past the head stay while the
+// store is raw with no end, and count toward no stuck run; one that stands below the head is dropped as ever. Once the
+// mark has its end, both go.
+func TestEvacuationKeepsRecordsPastTheirHeadWhileTheStoreIsRaw(t *testing.T) {
+	fixture := newEvacuateFixture(t, nil)
+	below := fixture.plan()
+	fixture.create(below, "never committed")
+	fixture.commit("a")
+	past := fixture.plan()
+	fixture.create(past, "b")
+	if past.BaseVersion != 1 || below.BaseVersion != 0 {
+		t.Fatalf("bases %d and %d", past.BaseVersion, below.BaseVersion)
+	}
+	belowKey, _ := fixture.putBatch(1, fixture.unposted(below))
+	fixture.clock.Advance(2 * time.Minute)
+	pastKey, places := fixture.putBatch(1, fixture.unposted(past))
+	recordBytes, err := fixture.readRecord(past.RefId, places[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.host.Blobs.SetRawUntil(time.UnixMilli(math.MaxInt64))
+	for night := range 3 {
+		fixture.age()
+		result := fixture.mustRun()
+		keys := fixture.keys("meta-1", batchKeyPrefix)
+		if slices.Contains(keys, belowKey) || !slices.Contains(keys, pastKey) || result.WaitingCount != 1 {
+			t.Fatalf("night %d: %v, %+v", night, keys, result)
+		}
+		fixture.requireRecord(places[0], recordBytes)
+	}
+	fixture.host.Blobs.SetRawUntil(fixture.clock.Now())
+	if result := fixture.mustRun(); result.DeadCount != 1 || result.WaitingCount != 0 || slices.Contains(fixture.keys("meta-1", batchKeyPrefix), pastKey) {
+		t.Fatalf("after its end: %+v", result)
 	}
 }
