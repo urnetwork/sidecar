@@ -59,6 +59,13 @@ func (self *PlanRouterForTest) Broken(source string, broken bool) {
 	}
 }
 
+// request as the person's own agent makes it: it says whose work it is (harnessAgent.bindRun), without which no plan
+// answers a call (DESIGN-COMPUTE §30.7).
+func PlanOwnWorkForTest(request *InferRequest) *InferRequest {
+	request.planWork = &planWork{}
+	return request
+}
+
 // Any ticket request, budget ask or dispatch to a priced model.
 func (self *PlanRouterForTest) Priced() int {
 	return self.world.budgets.asked + len(self.world.policy.operations) + self.world.dispatched()

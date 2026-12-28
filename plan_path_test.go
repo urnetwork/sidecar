@@ -56,10 +56,10 @@ func newTestPlanPath(t *testing.T) *testPlanPath {
 	fixture.signIn(device, testPlanHostIdA)
 	router := device.RouterForTest(t, testPlanPolicyVersion, nil)
 	agent, run := sidecar.NewId(), sidecar.NewId()
-	request := &sidecar.InferRequest{Model: "grok-plain-off", AgentId: &agent, RunId: &run,
+	request := sidecar.PlanOwnWorkForTest(&sidecar.InferRequest{Model: "grok-plain-off", AgentId: &agent, RunId: &run,
 		Messages: []*sidecar.InferMessage{{Role: sidecar.InferRoleUser, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "synthetic prompt"}}}},
 		Tools:    []*sidecar.InferTool{{Name: "lookup", Description: "fixture lookup"}},
-	}
+	})
 	path := &testPlanPath{testPlanFixture: fixture, deviceA: device, router: router, api: api, request: request}
 	if entry := path.model(); entry == nil || entry.Unavailable != "" {
 		t.Fatalf("missing personal row or unavailable: %+v", entry)
@@ -235,6 +235,28 @@ func TestPlanCallNeverReachesBroker(t *testing.T) {
 	if path.router.Reads != reads || path.router.Priced() != 0 {
 		t.Fatal("plan used a broker catalog, budget, ticket or priced path")
 	}
+}
+
+// A call that doesn't say whose work it is reaches no company, though all else about it is allowed (§30.7).
+func TestPlanCallStatesWhoseWorkItIs(t *testing.T) {
+	path := newTestPlanPath(t)
+	said := path.request
+	events, err := path.router.Infer(t.Context(), &sidecar.InferRequest{Model: said.Model, AgentId: said.AgentId, RunId: said.RunId, Messages: said.Messages, Tools: said.Tools})
+	if err == nil {
+		for event := range events {
+			if event.Kind == sidecar.InferEventError {
+				err = event.Error
+			}
+		}
+	}
+	var refused *sidecar.InferError
+	if !errors.As(err, &refused) || refused.Code != sidecar.InferErrorModelRefused || refused.Reason != "source" || !strings.Contains(refused.Message, "whose work it is") {
+		t.Fatalf("a call that says nothing of its work: %v", err)
+	}
+	if len(path.api.Requests()) != 1 || path.transport.Renewals() != 0 {
+		t.Fatal("it left the device")
+	}
+	path.answer()
 }
 
 // Return the named rule without letting a refused call leave.
@@ -643,10 +665,17 @@ func (self *testPlanPath) stalled(turn computetest.FakePlanTurn) (<-chan *sideca
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	begun := false
 	for event := range events {
-		if event.Kind == sidecar.InferEventText {
+		if event.Kind == sidecar.InferEventError {
+			self.t.Fatal(event.Error)
+		}
+		if begun = event.Kind == sidecar.InferEventText; begun {
 			break
 		}
+	}
+	if !begun {
+		self.t.Fatal("the answer ended before its first words")
 	}
 	<-turn.Stall.Reached()
 	return events, turn.Stall

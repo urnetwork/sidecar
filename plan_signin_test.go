@@ -784,8 +784,8 @@ func TestPlanNoSecondAccountAtALimit(t *testing.T) {
 // One question on the browser plan: how it was refused, nil for an answer.
 func testPlanAsk(t *testing.T, router *sidecar.PlanRouterForTest) *sidecar.InferError {
 	t.Helper()
-	stream, err := router.Infer(t.Context(), &sidecar.InferRequest{Model: "chatgpt-plain-off",
-		Messages: []*sidecar.InferMessage{{Role: sidecar.InferRoleUser, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "hello"}}}}})
+	stream, err := router.Infer(t.Context(), sidecar.PlanOwnWorkForTest(&sidecar.InferRequest{Model: "chatgpt-plain-off",
+		Messages: []*sidecar.InferMessage{{Role: sidecar.InferRoleUser, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "hello"}}}}}))
 	var refused *sidecar.InferError
 	if errors.As(err, &refused) {
 		return refused
