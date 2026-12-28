@@ -464,23 +464,27 @@ func (self *OldVersionActs) Check(ctx context.Context, args *OldVersionsCheckArg
 	if err != nil {
 		return nil, err
 	}
+	if err := preview.Nothing(); err != nil {
+		return nil, err
+	}
 	return oldVersionsCheckOf(preview), nil
 }
 
 // A drop's dry run in the app's form: the counts, the files by their paths and the dates of the versions that go.
 func oldVersionsCheckOf(preview *EvsDropPreview) *OldVersionsCheck {
 	check := &OldVersionsCheck{
-		CheckId: hex.EncodeToString(preview.PreviewId), Confirm: EvsDropConfirmText(preview), VersionCount: preview.VersionCount,
+		CheckId: hex.EncodeToString(preview.PreviewId), Confirm: EvsDropConfirmText(preview), VersionCount: preview.OldVersionCount(),
 		FreedByteCount: preview.FreedBytes, YoungByteCount: preview.YoungBytes, SmallByteCount: preview.InlineBytes,
 		PackedByteCount: preview.PackedBytes, SharedByteCount: preview.SharedBytes, UnsentCount: preview.UnsentCount, Stays: []string{},
 	}
 	for _, lineage := range preview.Lineages {
+		versions := lineage.OldVersions()
 		file := &OldVersionsCheckedFile{
-			Path: lineage.Path, VersionCount: int64(lineage.DropPath.GetCount()), Removed: lineage.DropPath.GetBoundary() == EvsDropBoundaryRemoved,
+			Path: lineage.Path, VersionCount: int64(len(versions)), Removed: lineage.DropPath.GetBoundary() == EvsDropBoundaryRemoved,
 		}
 		check.Files = append(check.Files, file)
-		for _, version := range lineage.Versions {
-			if version.Removed || lineage.DropPath.GetThroughVersion() <= version.Version || version.Time.IsZero() {
+		for _, version := range versions {
+			if version.Time.IsZero() {
 				continue
 			}
 			at := version.Time.UnixMilli()

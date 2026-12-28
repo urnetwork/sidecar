@@ -24,8 +24,9 @@ type oldVersionsNamedPlace struct {
 // The lines of a deletion of what preview found, which a browser asks for one file or folder at a time. It runs at runsAtMs
 // and can be stopped until stopUntilMs; both are 0 for one that runs at once.
 func oldVersionsDeleteFacts(preview *EvsDropPreview, place *oldVersionsNamedPlace, runsAtMs int64, stopUntilMs int64) ([]*ApprovalLine, error) {
-	if len(preview.NamedPaths) != 1 || preview.VersionCount == 0 || math.MaxInt64 < preview.VersionCount {
-		return nil, fmt.Errorf("%w: a check of %d names and %d versions", ErrEvsDropConfirm, len(preview.NamedPaths), preview.VersionCount)
+	versionCount := preview.OldVersionCount()
+	if len(preview.NamedPaths) != 1 || versionCount == 0 || math.MaxInt64 < versionCount {
+		return nil, fmt.Errorf("%w: a check of %d names and %d versions", ErrEvsDropConfirm, len(preview.NamedPaths), versionCount)
 	}
 	return harnessSaveFact(func(facts *harnessSaveFacts) {
 		facts.part(HarnessSaveWordVersionsDeleted, "old versions of files are deleted")
@@ -35,7 +36,7 @@ func oldVersionsDeleteFacts(preview *EvsDropPreview, place *oldVersionsNamedPlac
 			facts.name(ApprovalLineFile, preview.NamedPaths[0])
 		}
 		facts.oldVersionsPlace(place)
-		facts.number(HarnessSaveFactOldVersions, HarnessSaveFactOldVersions, int64(preview.VersionCount))
+		facts.number(HarnessSaveFactOldVersions, HarnessSaveFactOldVersions, int64(versionCount))
 		if 0 < preview.UnsentCount {
 			facts.number(HarnessSaveFactUnsent, HarnessSaveFactUnsent, int64(preview.UnsentCount))
 		}

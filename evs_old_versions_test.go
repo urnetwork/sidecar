@@ -120,7 +120,7 @@ func TestEvsDropPreviewUnderAFolder(t *testing.T) {
 		t.Errorf("%q is typed for %d files", typed, len(preview.Lineages))
 	}
 	check := oldVersionsCheckOf(preview)
-	if len(check.Files) != 2 || check.Files[0].Path != "notes/a.md" || check.VersionCount != 4 || check.CheckId == "" ||
+	if len(check.Files) != 2 || check.Files[0].Path != "notes/a.md" || check.VersionCount != 2 || check.Files[1].VersionCount != 1 || check.CheckId == "" ||
 		!slices.Equal(check.Stays, []string{OldVersionsStaysMayFullCopies, OldVersionsStaysOffline, OldVersionsStaysUndoCopies}) {
 		t.Errorf("the check %+v", check)
 	}
@@ -161,6 +161,8 @@ func TestOldVersionsDeleteFacts(t *testing.T) {
 		writer.mustWrite(t, "notes/a.md", fmt.Sprintf("a %d", i))
 		writer.mustWrite(t, "notes/b.md", fmt.Sprintf("b %d", i))
 	}
+	// it has no old version, so the whole folder's drop leaves it alone
+	writer.mustWrite(t, "notes/new.md", "new")
 	server.expectPath(t, "notes/a.md")
 	server.expectPath(t, "notes/b.md")
 	place := &oldVersionsNamedPlace{repoId: NewId(), name: "Notes"}
@@ -168,9 +170,9 @@ func TestOldVersionsDeleteFacts(t *testing.T) {
 		args *EvsDropPreviewArgs
 		want []string
 	}{
-		"a file":         {args: &EvsDropPreviewArgs{Paths: []string{"notes/a.md"}}, want: []string{`file: content "notes/a.md"`, `place: content "Notes"`, "old_versions: count 3"}},
-		"a shown folder": {args: &EvsDropPreviewArgs{Paths: []string{"notes/a.md", "notes/b.md"}, Under: "notes"}, want: []string{`folder: content "notes"`, `place: content "Notes"`, "old_versions: count 6"}},
-		"a whole folder": {args: &EvsDropPreviewArgs{Paths: []string{"notes"}, Recursive: true}, want: []string{`folder: content "notes"`, `place: content "Notes"`, "old_versions: count 6"}},
+		"a file":         {args: &EvsDropPreviewArgs{Paths: []string{"notes/a.md"}}, want: []string{`file: content "notes/a.md"`, `place: content "Notes"`, "old_versions: count 2"}},
+		"a shown folder": {args: &EvsDropPreviewArgs{Paths: []string{"notes/a.md", "notes/b.md"}, Under: "notes"}, want: []string{`folder: content "notes"`, `place: content "Notes"`, "old_versions: count 4"}},
+		"a whole folder": {args: &EvsDropPreviewArgs{Paths: []string{"notes"}, Recursive: true}, want: []string{`folder: content "notes"`, `place: content "Notes"`, "old_versions: count 4"}},
 		"two names":      {args: &EvsDropPreviewArgs{Paths: []string{"notes/a.md", "notes/b.md"}}},
 	} {
 		preview, err := writer.repo.DropHistoryPreview(t.Context(), test.args)

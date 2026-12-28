@@ -64,10 +64,20 @@ func TestHistoryDropAndCancelAreConfirmMethods(t *testing.T) {
 }
 
 func TestHistoryLines(t *testing.T) {
+	// newest first: the one that stands, or the removal, is no old version, nor is one that an earlier drop took
+	versions := func(newest *sidecar.EvsHistoryVersion, count int) []*sidecar.EvsHistoryVersion {
+		listed := []*sidecar.EvsHistoryVersion{newest}
+		for range count {
+			listed = append(listed, &sidecar.EvsHistoryVersion{EntrySha256: []byte{1}, State: sidecar.EvsVersionStateKept})
+		}
+		return append(listed, &sidecar.EvsHistoryVersion{EntrySha256: []byte{1}, State: sidecar.EvsVersionStateDropped})
+	}
 	preview := &sidecar.EvsDropPreview{
 		Lineages: []*sidecar.EvsDropLineage{
-			{Path: "notes/plan.md", DropPath: &protocol.EvsDropPath{Boundary: sidecar.EvsDropBoundaryWritten, Count: 5}},
-			{Path: "old.txt", LaterPath: "notes/plan.md", DropPath: &protocol.EvsDropPath{Boundary: sidecar.EvsDropBoundaryRemoved, Count: 3}},
+			{Path: "notes/plan.md", DropPath: &protocol.EvsDropPath{Boundary: sidecar.EvsDropBoundaryWritten, Count: 7},
+				Versions: versions(&sidecar.EvsHistoryVersion{EntrySha256: []byte{1}, State: sidecar.EvsVersionStateKept}, 5)},
+			{Path: "old.txt", LaterPath: "notes/plan.md", DropPath: &protocol.EvsDropPath{Boundary: sidecar.EvsDropBoundaryRemoved, Count: 4},
+				Versions: versions(&sidecar.EvsHistoryVersion{Removed: true}, 3)},
 		},
 		Batches:    []*sidecar.EvsDropPreviewBatch{{}, {}},
 		FreedBytes: 4096, SharedBytes: 512, InlineBytes: 100, PackedBytes: 7, YoungBytes: 9,
