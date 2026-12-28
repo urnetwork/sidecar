@@ -371,7 +371,8 @@ func TestLocalInferenceMakesNoServerRequest(t *testing.T) {
 		t.Errorf("a local call sent %d requests", after-before)
 	}
 	loads, _, _, _ := host.taken()
-	if len(loads) != 1 || filepath.Base(loads[0].path) != world.file.Sha256 {
+	// with the ending without which LiteRT-LM opens no model
+	if len(loads) != 1 || filepath.Base(loads[0].path) != world.file.Sha256+".litertlm" {
 		t.Errorf("the host loaded %+v, not the whole file", loads)
 	}
 }
