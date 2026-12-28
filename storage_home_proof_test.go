@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -35,12 +36,10 @@ func (self *testUpgradeStore) proveForTest(request *protocol.EvsMoveProofRequest
 	return &protocol.EvsMoveProofReply{Through: request.GetThrough(), Whole: request.GetThrough() == ""}
 }
 
-// The storage's way home, the source stopped: each store lets go of a versionless file's replaced content by itself, and the
-// source evacuates small content whenever that is due, also between the comparison and its own fold. Neither is a difference.
-// What a version still names is one where this device lacks it, small content that the source evacuated meanwhile too, since
-// the source gives up its copy on the proof's word. That goes for small content that the source holds staged and lists nowhere.
-func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
-	run, repo, source, here := newTestSecondTogether(t)
+// Has the move's source answer proofs, and gives what it was sent.
+func testProofSource(t *testing.T, run *storageSecondRun, source *testUpgradeStore) (sent func() [][]byte) {
+	t.Helper()
+	bodies := [][]byte{}
 	run.move.source = evsTestPipeClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		var reply proto.Message
 		switch {
@@ -56,6 +55,7 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
+			source.set(func() { bodies = append(bodies, body) })
 			reply = source.proveForTest(asked)
 		default:
 			source.ServeHTTP(writer, request)
@@ -68,6 +68,20 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 		writer.Header().Set("Content-Type", evsHttpContentType)
 		writer.Write(body)
 	}), evsTestDiskStore(t), nil)
+	return func() [][]byte {
+		var all [][]byte
+		source.set(func() { all = slices.Clone(bodies) })
+		return all
+	}
+}
+
+// The storage's way home, the source stopped: each store lets go of a versionless file's replaced content by itself, and the
+// source evacuates small content whenever that is due, also between the comparison and its own fold. Neither is a difference.
+// What a version still names is one where this device lacks it, small content that the source evacuated meanwhile too, since
+// the source gives up its copy on the proof's word. That goes for small content that the source holds staged and lists nowhere.
+func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
+	run, repo, source, here := newTestSecondTogether(t)
+	testProofSource(t, run, source)
 	mirror, _ := testSecondReplay(t, run, repo)
 	refId := evsTestId("a ref")
 	// an object as a store lists it, which the mirror holds unless its push's record alone has it
@@ -91,6 +105,7 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 	}
 	replaced, standing := segment("a removed file's", false), segment("a standing file's", false)
 	small, smallReplaced := segment("small", true), segment("small and replaced", true)
+	smallWithheld, smallUnheld := segment("small, replaced and withheld", true), segment("small and withheld", true)
 	replacedSlot, standingSlot := slot("a removed file's key"), slot("a standing file's key")
 	foreign := segment("of no version", true)
 	otherSmall := &protocol.EvsListedObject{Key: small.GetKey(), ByteCount: small.GetByteCount(), Sha256: foreign.GetSha256()}
@@ -120,7 +135,7 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 	}
 	log := &evsMigrationLog{store: mirror.store.store, repoId: repo.RepoId, refId: refId}
 	for i, changes := range [][]*EvsCheckedChange{
-		{write("a removed file", replacedSlot, replaced, smallReplaced), write("a standing file", standingSlot, standing, small)},
+		{write("a removed file", replacedSlot, replaced, smallReplaced, smallWithheld), write("a standing file", standingSlot, standing, small, smallUnheld)},
 		{removal},
 	} {
 		if err := log.index(uint64(i+1), &evsPushContent{Payload: &EvsCheckedPayload{Changes: changes}}); err != nil {
@@ -128,6 +143,16 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 		}
 	}
 	testNoteStaged(t, mirror, small, smallReplaced)
+	// small content that the source served nothing of: it said so of what was replaced, and may still have it in a record
+	staged, err := openEvsMigrationStaged(mirror.store.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, segment := range []*protocol.EvsListedObject{smallWithheld, smallUnheld} {
+		if err := staged.note(segment.GetSha256(), false); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	type objects = []*protocol.EvsListedObject
 	for _, c := range []struct {
@@ -144,6 +169,10 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 		{name: "a replaced slot is gone here", source: objects{replacedSlot}, folded: objects{replacedSlot}, here: objects{small}},
 		{name: "a replaced slot goes at the source", source: objects{replacedSlot}, here: objects{small, replacedSlot}},
 		{name: "small replaced content is gone here", source: objects{smallReplaced}, folded: objects{smallReplaced}, here: objects{small}},
+		{name: "small replaced content is evacuated before the source folds", folded: objects{smallReplaced}, here: objects{small}},
+		{name: "small replaced content that the source withheld is evacuated before it folds", folded: objects{smallWithheld}, here: objects{small}},
+		{name: "small replaced content is with both", source: objects{smallReplaced, smallWithheld}, folded: objects{smallReplaced}, here: objects{small, smallReplaced}},
+		{name: "small standing content that this device never had", folded: objects{smallUnheld}, here: objects{small}, key: "proof"},
 		{name: "a refused push's segment", source: objects{foreign}, folded: objects{foreign}, here: objects{small}},
 		{name: "small content stays staged at the source", here: objects{small}},
 		{name: "small content is evacuated before the source folds", folded: objects{small}, here: objects{small}},
@@ -180,5 +209,76 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 		if key, err := run.moveOf(repo).prove(t.Context(), repo.RepoId); err != nil || key != lost.GetKey() {
 			t.Errorf("without %s: the difference %q, %v", lost.GetKey(), key, err)
 		}
+	}
+}
+
+// A repo of many objects is proven with its rows on disk past the bound that is set, and the source is sent the same as with
+// all of them in memory: each request covers the next EvsMoveProofRunCount keys. Nothing of them is left on disk after.
+func TestStorageHomeKeepsTheRowsOfALargeRepoOnDisk(t *testing.T) {
+	run, repo, source, here := newTestSecondTogether(t)
+	sent := testProofSource(t, run, source)
+	mirror, _ := testSecondReplay(t, run, repo)
+	run.move.engine.settings.ProofMemoryByteCount = blobChunkByteCount
+	all := []*protocol.EvsListedObject{}
+	for i := range 2*EvsMoveProofRunCount + 1 {
+		digest := sha256.Sum256(fmt.Appendf(nil, "object %d", i))
+		name, err := EvsMirrorSegmentKey(digest[:]).Name()
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, &protocol.EvsListedObject{Key: name, ByteCount: uint64(i), Sha256: digest[:]})
+	}
+	slices.SortFunc(all, func(a *protocol.EvsListedObject, b *protocol.EvsListedObject) int {
+		return cmp.Compare(a.GetKey(), b.GetKey())
+	})
+	for _, store := range []*testUpgradeStore{source, here} {
+		store.set(func() { store.objects = all })
+	}
+	onDisk := func() int {
+		files, err := blobStoreOf(mirror.store.store).List(blobDirectory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(files)
+	}
+	before, compared := onDisk(), 0
+	run.engine.args.Barrier = func(barrier StorageMigrateBarrier, migrationId Id, repoId Id) error {
+		if barrier == StorageMigrateBarrierVerify {
+			compared = onDisk()
+		}
+		return nil
+	}
+	if key, err := run.moveOf(repo).prove(t.Context(), repo.RepoId); err != nil || key != "" {
+		t.Fatalf("the difference %q, %v", key, err)
+	}
+	// a row has more than its key's 68 bytes
+	if chunkCount := len(all) * 68 / blobChunkByteCount; compared-before < chunkCount {
+		t.Errorf("%d chunks of rows lie on disk once the repo is compared, want %d and more", compared-before, chunkCount)
+	}
+	if after := onDisk(); after != before {
+		t.Errorf("%d files are left on disk", after-before)
+	}
+	want, last := [][]byte{}, ""
+	for start := 0; start < len(all); start += EvsMoveProofRunCount {
+		rows := all[start:min(len(all), start+EvsMoveProofRunCount)]
+		fold := NewEvsMoveProofFold(repo.RepoId, run.migration.MigrationId, last)
+		request := &protocol.EvsMoveProofRequest{MigrationId: run.migration.MigrationId.Bytes(), After: last, ObjectCount: uint64(len(rows))}
+		for _, row := range rows {
+			fold.AddObject(row.GetKey(), row.GetByteCount())
+		}
+		if start+len(rows) < len(all) {
+			last = rows[len(rows)-1].GetKey()
+			request.Through = last
+		}
+		digest := fold.Digest()
+		request.Sha256 = digest[:]
+		body, err := proto.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, body)
+	}
+	if got := sent(); !slices.EqualFunc(got, want, bytes.Equal) {
+		t.Errorf("%d requests, not the same as the %d of the rows in memory", len(got), len(want))
 	}
 }

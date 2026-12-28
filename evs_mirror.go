@@ -1005,6 +1005,9 @@ func (self *evsMirrorRun) mirrorVersion(
 		if err != nil {
 			return false, records, err
 		}
+		if err := self.changes[head.RefId].noteMoves(mirror.store, head.RefId, statement, checked); err != nil {
+			return false, records, err
+		}
 	}
 	if segmentsWhole && slotsWhole && mapWhole {
 		// format 2's newest-version rule and drops (evs_mirror_format2.go)
@@ -1340,7 +1343,10 @@ func (self *evsMirrorRecordCheck) checkOnePart(first *EvsBatchRecord, tail *EvsB
 	}
 	var checked *EvsCheckedPayload
 	if self.scanPathTail && statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 {
-		checked, _, err = EvsCheckMappedRecordPayload(statement, payload, self.format2)
+		var pathTail *EvsCheckedPathTail
+		if checked, pathTail, err = EvsCheckMappedRecordPayload(statement, payload, self.format2); err == nil {
+			checked.tailSection = pathTail.section
+		}
 	} else if self.format2 {
 		checked, err = evsCheckPayloadOf(statement, payload, &evsPayloadCheck{format2: true, stored: true, elided: self.elided})
 	} else {
@@ -2165,6 +2171,9 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 				continue
 			}
 			lack.note(ref.RefId, statement, checked)
+			if err := lack.changes.noteMoves(self.store, ref.RefId, statement, checked); err != nil {
+				return nil, err
+			}
 			names := evsMirrorHeldNames(statement, checked)
 			for _, object := range checked.segmentsApart() {
 				if checkedSegments[hex.EncodeToString(object.Id)] {

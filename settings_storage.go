@@ -167,6 +167,9 @@ type SidecarStorageMigrateSettings struct {
 	// 20,000: how many staged segments the verification holds in memory at once, some 2 MiB, as it looks for the one that a
 	// copy lacks (storage_migrate_staged.go). It reads the copy's list of segments once for each so many.
 	StagedChunkCount int
+	// 1 MiB: how much of the rows of a repo's proof to its source stays in memory, those of some 12,000 objects
+	// (storage_home_rows.go). The rest lies sealed on disk until the source has taken them.
+	ProofMemoryByteCount int64
 	// 4 MiB/s: the inventory's time estimate's rate (§11.13.1's inventory row), until the move's own is measured.
 	EstimateByteRate int64
 	// 10 s: how much copying EstimateByteRate counts as beside the measured rate (storage_migrate_estimate.go), so that
@@ -287,6 +290,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			CopyRoundCount:            3,
 			CopyRangeByteCount:        1024 * 1024,
 			StagedChunkCount:          20000,
+			ProofMemoryByteCount:      1024 * 1024,
 			EstimateByteRate:          4 * 1024 * 1024,
 			EstimateSetTime:           10 * time.Second,
 			ProposalCountTimeout:      1 * time.Minute,

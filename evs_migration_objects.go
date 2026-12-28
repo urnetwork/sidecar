@@ -103,9 +103,77 @@ func (self *evsMigrationLog) noteAbove(path string) error {
 	return aclPrefixWriteStoreFile(self.store, name, row[:])
 }
 
-// Whether a checked version after the one given replaced what that one wrote at a path: the next to change the path, or one
-// that removes a directory above it, as evsPathChanges judges it in memory.
+// Where a path epoch took a token path that a versionless version wrote, by its SHA-256.
+func evsMigrationMovedNameOf(pathSha256 [sha256.Size]byte) string {
+	return "moved/" + hex.EncodeToString(pathSha256[:])
+}
+
+// A token path from the version that began a path epoch on, by its SHA-256.
+type evsMigrationMoved struct {
+	version    uint64
+	pathSha256 [sha256.Size]byte
+}
+
+// Reads where the first path epoch after a path's own took it. The boolean says whether one did.
+func (self *evsMigrationLog) moved(pathSha256 [sha256.Size]byte) (evsMigrationMoved, bool, error) {
+	var row [8 + sha256.Size]byte
+	found, err := evsMigrationReadRow(self.store, self.name(evsMigrationMovedNameOf(pathSha256)), row[:])
+	return evsMigrationMoved{version: binary.BigEndian.Uint64(row[:8]), pathSha256: [sha256.Size]byte(row[8:])}, found, err
+}
+
+// Visits a path in its own epoch and in each later one that is indexed, until visit is done.
+func (self *evsMigrationLog) eachEpochPath(pathSha256 [sha256.Size]byte, visit func(pathSha256 [sha256.Size]byte) (bool, error)) error {
+	for epochVersion := uint64(0); ; {
+		if done, err := visit(pathSha256); err != nil || done {
+			return err
+		}
+		moved, found, err := self.moved(pathSha256)
+		if err != nil || !found || moved.version <= epochVersion {
+			// each epoch begins after the one before, whatever its map says
+			return err
+		}
+		pathSha256, epochVersion = moved.pathSha256, moved.version
+	}
+}
+
+// Writes where a version that begins a path epoch takes each path that a versionless version wrote, from the map and the
+// tail, as evsPathChanges follows them in memory. The new path's directories come first, so a path with a row has theirs.
+func (self *evsMigrationLog) indexMoves(mirror *EvsMirrorStore, statement *EvsVerifiedStatement, checked *EvsCheckedPayload) error {
+	return mirror.eachPathMove(self.refId, statement.Statement, checked, func(from EvsTokenPath, to EvsTokenPath) error {
+		fromSha256 := sha256.Sum256([]byte(from.KeyString()))
+		var above [sha256.Size]byte
+		if followed, err := evsMigrationReadRow(self.store, self.name(evsMigrationAboveNameOf(fromSha256)), above[:]); err != nil || !followed {
+			return err
+		}
+		if _, found, err := self.moved(fromSha256); err != nil || found {
+			return err
+		}
+		if err := self.noteAbove(to.KeyString()); err != nil {
+			return err
+		}
+		var row [8 + sha256.Size]byte
+		binary.BigEndian.PutUint64(row[:8], statement.Version)
+		toSha256 := sha256.Sum256([]byte(to.KeyString()))
+		copy(row[8:], toSha256[:])
+		return aclPrefixWriteStoreFile(self.store, self.name(evsMigrationMovedNameOf(fromSha256)), row[:])
+	})
+}
+
+// Whether a checked version after the one given replaced what that one wrote at a path, in the path's own epoch or a later
+// one, as evsPathChanges judges it in memory.
 func (self *evsMigrationLog) replacedSince(version uint64, pathSha256 [sha256.Size]byte) (bool, error) {
+	replaced := false
+	err := self.eachEpochPath(pathSha256, func(pathSha256 [sha256.Size]byte) (bool, error) {
+		var err error
+		replaced, err = self.replacedInEpoch(version, pathSha256)
+		return replaced, err
+	})
+	return replaced && err == nil, err
+}
+
+// replacedSince by the versions of the path's own epoch: the next to change the path, or one that removes a directory above
+// it.
+func (self *evsMigrationLog) replacedInEpoch(version uint64, pathSha256 [sha256.Size]byte) (bool, error) {
 	newest, err := evsMigrationReadVersion(self.store, self.name(evsMigrationLatestNameOf(pathSha256)))
 	if err != nil || version < newest {
 		return err == nil, err
@@ -146,7 +214,7 @@ func evsMigrationWriteVersion(store SidecarStore, key string, version uint64) er
 
 // Indexes checked paths through the verified head before deciding whether content was replaced.
 func (self *evsMirrorRun) indexMigrationRecords(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead) error {
-	cursor := log.name("indexed-paths")
+	cursor := log.name("indexed-epochs")
 	indexed, err := evsMigrationReadVersion(log.store, cursor)
 	if err != nil {
 		return err
@@ -181,11 +249,17 @@ func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigr
 	if err := log.index(statement.Version, content); err != nil {
 		return err
 	}
+	if err := self.migrationMap(ctx, head, statement); err != nil {
+		return err
+	}
+	if err := log.indexMoves(self.mirror.store, statement, content.Payload); err != nil {
+		return err
+	}
 	return self.noteMigrationStaged(content.Payload)
 }
 
-// Notes a version's staged segments that the mirror holds, in the push's record or as objects. The copy of a version notes
-// them too, but one that an earlier program copied has none noted.
+// Notes a version's staged segments, and which of them the mirror holds, in the push's record or as objects. The copy of a
+// version notes those that it brings, but one that an earlier program copied has none noted.
 func (self *evsMirrorRun) noteMigrationStaged(checked *EvsCheckedPayload) error {
 	for _, object := range checked.NewObjects {
 		if object.Kind != protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT {
@@ -198,10 +272,8 @@ func (self *evsMirrorRun) noteMigrationStaged(checked *EvsCheckedPayload) error 
 				return err
 			}
 		}
-		if held {
-			if err := self.replayStaged.note(object.Id); err != nil {
-				return err
-			}
+		if err := self.replayStaged.note(object.Id, held); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -220,6 +292,16 @@ func (self *evsMigrationLog) index(version uint64, content *evsPushContent) erro
 		return evsMigrationWriteVersion(self.store, self.name(evsMigrationLatestNameOf(path)), version)
 	}); err != nil {
 		return err
+	}
+	var introduced map[string]bool
+	isIntroduced := func(segmentId []byte) bool {
+		if introduced == nil {
+			introduced = map[string]bool{}
+			for _, object := range content.Payload.NewObjects {
+				introduced[string(object.Id)] = true
+			}
+		}
+		return introduced[string(segmentId)]
 	}
 	return content.EachChange(func(change *EvsCheckedChange) error {
 		if !change.WritesEntry() || change.Elided {
@@ -242,7 +324,7 @@ func (self *evsMigrationLog) index(version uint64, content *evsPushContent) erro
 				err = self.noteNamed(EvsMirrorSegmentKey(locator.GetId()), named)
 			case uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT):
 				// a file whose versioning was turned on goes on with the versionless segments it had, which then stay (§11.7's on row)
-				err = self.keepNamed(EvsMirrorSegmentKey(locator.GetId()))
+				err = self.keepNamed(EvsMirrorSegmentKey(locator.GetId()), named, isIntroduced)
 			}
 			if err != nil {
 				return err
@@ -274,7 +356,7 @@ const evsMigrationNamedRowSize = 16 + 8 + sha256.Size + 1
 // The sealed row of the object under key, one for all refs of the repo.
 func evsMigrationNamedName(key EvsMirrorKey) (string, error) {
 	name, err := key.Name()
-	return "replay/names/" + name, err
+	return "replay/naming/" + name, err
 }
 
 // Reads the row under name. The boolean says whether there is one.
@@ -311,27 +393,45 @@ func (self *evsMigrationLog) noteNamed(key EvsMirrorKey, named evsMigrationNamed
 	}
 	if found && held.refId != named.refId {
 		named.isKept = true
-	} else if found && held.pathSha256 != named.pathSha256 {
-		// a rename takes the object over, in the push that removes the path it had (§11.8's I-EVS-10). Where two paths name it
-		// otherwise, which evs refuses, the replacement of one says nothing
-		newest, err := evsMigrationReadVersion(self.store, self.name(evsMigrationLatestNameOf(held.pathSha256)))
-		if err != nil {
+	} else if found {
+		// the path that the last one naming it has in this version's epoch
+		if err := self.eachEpochPath(held.pathSha256, func(pathSha256 [sha256.Size]byte) (bool, error) {
+			held.pathSha256 = pathSha256
+			return false, nil
+		}); err != nil {
 			return err
 		}
-		named.isKept = named.isKept || held.version == named.version || newest != named.version
+		if held.pathSha256 != named.pathSha256 {
+			// a rename takes the object over, in the push that removes the path it had (§11.8's I-EVS-10). Where two paths name it
+			// otherwise, which evs refuses, the replacement of one says nothing
+			newest, err := evsMigrationReadVersion(self.store, self.name(evsMigrationLatestNameOf(held.pathSha256)))
+			if err != nil {
+				return err
+			}
+			named.isKept = named.isKept || held.version == named.version || newest != named.version
+		}
 	}
 	return evsMigrationWriteNamed(self.store, name, named)
 }
 
-// Notes that a version keeps the object under key, where a versionless version named it before.
-func (self *evsMigrationLog) keepNamed(key EvsMirrorKey) error {
+// Notes that the version named keeps the segment under key, which a versionless version may have written: in this ref before,
+// or in one that is indexed later. A copy from that ref names it so once a versioned version there took it over (§11.8's 5h),
+// and a DROP may have taken that one's entry since. isIntroduced says whether the version's own push introduced a segment, which
+// then was no versionless one's.
+func (self *evsMigrationLog) keepNamed(key EvsMirrorKey, named evsMigrationNamed, isIntroduced func(segmentId []byte) bool) error {
 	name, err := evsMigrationNamedName(key)
 	if err != nil {
 		return err
 	}
 	held, found, err := evsMigrationReadNamed(self.store, name)
-	if err != nil || !found || held.isKept {
+	if err != nil || held.isKept {
 		return err
+	}
+	if !found {
+		if isIntroduced(key.ObjectId) {
+			return nil
+		}
+		held = named
 	}
 	held.isKept = true
 	return evsMigrationWriteNamed(self.store, name, held)
@@ -406,7 +506,6 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 		_, dropped, err := self.migrationDrops(log, head).absent(ctx, statement.Version, statement.Statement, content.EachChange, names)
 		return dropped, err
 	}
-	push := statement.Statement.Push
 	if log.refId == EvsErasureRefId(log.repoId) && evsIsErase(statement) {
 		judged, err := self.migrationErasureJudged(log, head, statement)
 		if err != nil {
@@ -430,7 +529,7 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 			isStaged := object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT
 			if checked.stagedWithin(object.Id) != nil {
 				// the checked record holds its staged content
-				if err := self.replayStaged.note(object.Id); err != nil {
+				if err := self.replayStaged.note(object.Id, true); err != nil {
 					return err
 				}
 				continue
@@ -443,7 +542,7 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 			}
 			if found {
 				if isStaged {
-					if err := self.replayStaged.note(object.Id); err != nil {
+					if err := self.replayStaged.note(object.Id, true); err != nil {
 						return err
 					}
 				}
@@ -532,16 +631,56 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 			return fmt.Errorf("%w: new object kind %d", ErrEvsFormatUnsupported, object.Kind)
 		}
 	}
-	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 && len(push.GetPathMapSha256()) != 0 {
-		whole, err := self.mirrorMap(ctx, head, statement)
-		if err != nil {
-			return err
-		}
-		if !whole {
-			return self.migrationMissing(statement.Version)
-		}
+	if err := self.migrationMap(ctx, head, statement); err != nil {
+		return err
 	}
 	return store.Put(EvsMirrorStatementKey(log.refId, statement.Version), bytes.NewReader(statement.Statement.Bytes))
+}
+
+// Has the mirror hold the map of a version that begins a path epoch, which the index of the paths needs before the version is
+// copied.
+func (self *evsMirrorRun) migrationMap(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) error {
+	push := statement.Statement.Push
+	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) == 0 || len(push.GetPathMapSha256()) == 0 {
+		return nil
+	}
+	held, err := self.mirror.store.migrationHoldsMap(head.RefId, push)
+	if err != nil || held {
+		return err
+	}
+	whole, err := self.mirrorMap(ctx, head, statement)
+	if err != nil {
+		return err
+	}
+	if !whole {
+		return self.migrationMissing(statement.Version)
+	}
+	return nil
+}
+
+// Whether the mirror holds every part of the map that push names. A part goes in only once the whole map is checked.
+func (self *EvsMirrorStore) migrationHoldsMap(refId Id, push *protocol.EvsPush) (bool, error) {
+	partKey := func(part uint32) EvsMirrorKey {
+		return EvsMirrorMapPartKey(refId, push.GetPathEpoch(), push.GetPathMapSha256(), part)
+	}
+	reader, err := self.Open(partKey(1))
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	partCount, err := evsReadMigrationMapPartCount(reader)
+	reader.Close()
+	if err != nil {
+		return false, err
+	}
+	for part := uint32(2); part <= partCount; part += 1 {
+		if held, err := self.Has(partKey(part)); err != nil || !held {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 var errEvsMigrationSlotNeeded = errors.New("evs: a checked version still needs the slot")

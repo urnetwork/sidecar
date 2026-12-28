@@ -408,7 +408,7 @@ func testNoteStaged(t *testing.T, mirror *EvsMirror, segments ...*protocol.EvsLi
 		t.Fatal(err)
 	}
 	for _, segment := range segments {
-		if err := staged.note(segment.GetSha256()); err != nil {
+		if err := staged.note(segment.GetSha256(), true); err != nil {
 			t.Fatal(err)
 		}
 	}

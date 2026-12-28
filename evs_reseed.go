@@ -753,8 +753,6 @@ func (self *evsReseedRun) heldVersionWithin(ref *EvsReseedRef, version uint64, s
 // For a format-2 mirror, what the versions it holds of a ref say became of each other's kind-5 content.
 type evsReseedHistory struct {
 	changes *evsPathChanges
-	// by token path's KeyString, the paths whose newest version is versionless
-	versionlessPaths map[string]bool
 	// by segment id, the newest version that goes on with a segment an earlier one introduced: the kept chunks of large
 	// files. The rest are named by the version that introduced them alone
 	cited map[string]*evsReseedCited
@@ -770,7 +768,7 @@ type evsReseedCited struct {
 
 // A history of no version.
 func newEvsReseedHistory() *evsReseedHistory {
-	return &evsReseedHistory{changes: newEvsPathChanges(), versionlessPaths: map[string]bool{}, cited: map[string]*evsReseedCited{}}
+	return &evsReseedHistory{changes: newEvsPathChanges(), cited: map[string]*evsReseedCited{}}
 }
 
 // The history of a ref, read before the walk as far as the mirror holds the ref whole.
@@ -782,6 +780,9 @@ func (self *evsReseedRun) readHistory(ref *EvsReseedRef) *evsReseedHistory {
 			break
 		}
 		history.note(version, held.checked)
+		if err := history.changes.noteMoves(self.store, ref.RefId, &EvsVerifiedStatement{Version: version, Statement: held.statement}, held.checked); err != nil {
+			break
+		}
 	}
 	return history
 }
@@ -792,20 +793,17 @@ func (self *evsReseedHistory) note(version uint64, checked *EvsCheckedPayload) {
 	for _, object := range checked.NewObjects {
 		introduced[string(object.Id)] = true
 	}
-	// only a version over a versionless one, or a rename's target, takes a versionless segment over
+	// only a version over a versionless one, or a rename's target, takes a versionless segment over, so only in a push that
+	// changes a path which a versionless version wrote
 	overVersionless := slices.ContainsFunc(checked.Changes, func(change *EvsCheckedChange) bool {
-		return self.versionlessPaths[change.TokenPath.KeyString()]
+		return self.changes.follows(change.TokenPath.KeyString())
 	})
 	self.changes.note(version, checked.Changes)
 	for _, change := range checked.Changes {
 		path := change.TokenPath.KeyString()
-		delete(self.versionlessPaths, path)
 		entry := &protocol.EvsEntryVersion{}
 		if !change.WritesEntry() || proto.Unmarshal(change.EntryVersion, entry) != nil {
 			continue
-		}
-		if entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT) {
-			self.versionlessPaths[path] = true
 		}
 		for _, locator := range entry.GetChain() {
 			isKept := locator.GetKind() == uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT)

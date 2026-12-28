@@ -3490,7 +3490,10 @@ contents  a full mirror holds every record and object a committed push names (st
           re-seed window; for a versionless path, only its newest version's content, a replaced version's dropped
           when the mirror applies the replacing push; a segment or slot that evs serves no more counts as let go of
           only once the last version that names it is versionless and replaced, a later version often going on with
-          an earlier one's chunks and key, and a re-seed judges what it lacks alike; a staged segment whose record
+          an earlier one's chunks and key, and a re-seed judges what it lacks alike; a version of a later path epoch
+          names the path by its token path there, so each such judgement follows a path by the moves of each
+          PATH_EPOCH push's map and tail (11.6), and where the mirror lacks part of a map, what the map would say
+          replaced stays needed; a staged segment whose record
           carries it no more, since evs evacuated the record or took it by a re-seed or a store's move, from seg/ as
           any segment, and so on to the next store; for an executed drop's listed versions, only their statements and
           served entry versions (11.11), and the DROP that took them, which a re-seed shows (below)
@@ -4018,8 +4021,10 @@ verify    the destination checks every object as a re-seed does, statements by s
           (11.12's list route) by SHA-256, passing over what is no part of the history: a segment, map part or slot
           that no version names, what a push the source refused left there (11.13's orphans row; a slot stays until
           the repo is freed), and a versionless path's segment or slot that no version names any more, the path written
-          again or removed, or a directory above it removed with or without listing it (11.7's removal row), since each
-          store lets go of it by itself (11.13's purge row) and one of the two may hold it alone for a while; a merge
+          again or removed, or a directory above it removed with or without listing it (11.7's removal row), in its path
+          epoch or a later one (11.13's contents row), since each
+          store lets go of it by itself (11.13's purge row) and one of the two may hold it alone for a while; a segment
+          that a versioned version of any ref names is never one of these, whichever ref the mover read first; a merge
           is compared in both directions, and there a small segment that the destination holds as an upload while the
           source still keeps it staged in its push's record (11.7's staged row) is no difference either; since no list
           of the source's shows what it keeps staged, a merge, an upgrade and the storage's way home each look for every
@@ -4035,10 +4040,18 @@ proof     where the destination pulls, the source frees nothing on its word: POS
           proof is whole and of this cut; keys that no version names and the destination lacks are listed as unnamed,
           and so are those that none names any more, whether the destination holds them or not, and small segments
           that it holds and the source has staged, which the source may purge or evacuate before it folds the run: it
-          leaves every key so listed out of its own fold, whether it still has it or not. A merge that has a source
-          cut needs none
+          leaves every key so listed out of its own fold, whether it still has it or not. A small segment that was
+          replaced is listed as unnamed too where neither store's list shows it, by the pushes that introduced it and
+          also where the source served nothing of it, since the source may still evacuate it to seg/ from its push's
+          record (11.13's staged row). The mover keeps the rows sealed on its disk past a bound in memory, a setting,
+          1 MiB, and reads them back a run at a time, so a phone proves a repo of any number of objects. A merge that
+          has a source cut needs none
 differs   a run whose digest differs changes nothing at the source. The copy is given up whole and made again under an
-          id of its own, three times at most; then the move stops and says so, everything still at the source
+          id of its own, three times at most; then the move stops and says so, everything still at the source. The
+          mover's mirror of the source goes once the repo is proven, and with a copy that is given up. A mark in it
+          says first that it is going, so one that was removed in part, as by a kill, is removed whole before the move
+          goes on, and is never taken for a mirror of what the source holds. Where the disk has no room for the mark,
+          the removal goes on without it
 resume    each migration's state, its id and each repo's phase and cursor, lives in the source store's migrate/
           record, a StorageMigrateRecord of the id, its state (§5.4's and §18's six) and each repo's phase,
           inventory, copy, cut, verify, free, done, skipped or failed, with its cursor, the last object key the
