@@ -57,7 +57,7 @@ func (self *urStorageCopies) askOtherHolder(ctx context.Context) (lost bool, ret
 	if 0 < page.OtherHolderSinceMs {
 		since = ", which joined your network on " + urStorageRestoreTime(page.OtherHolderSinceMs)
 	}
-	self.cli.printf("URnetwork's servers know another device as the one with your network's storage: %s%s. This device hasn't heard of it yet, so your storage probably moved there later.\n", name, since)
+	self.cli.printf("URnetwork's servers know another device as the one with your network's storage: %s%s. This device didn't know that, so your storage probably moved there later.\n", name, since)
 	self.cli.printf("If you still have it, answer no and use it instead: your storage is there, with everything newer.\n")
 	self.cli.printf("If it is lost, or you don't know it, you can sign it out for good and go on here. What was saved only there stays on it.\n")
 	confirmed, err := confirmOnTty(self.cli, fmt.Sprintf("Sign out %s for good, and go on here?", name))

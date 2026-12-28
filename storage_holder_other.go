@@ -1,7 +1,8 @@
 //go:build !sidecar_http && !ios_extension
 
 // Our servers have a device as the one with the network's storage that this device's log doesn't name, and refuse by it
-// (storage_holder_tell.go; owner decision 1661): the storage moved there after the log, the copy or the export here was read.
+// (storage_holder_tell.go; owner decision 1661): the storage moved there after the log, the copy or the export here was read. A
+// restore asks about one that its export knows too (storage_recover_alone_holder.go).
 // Where that device is lost too, nobody could end it, since a removal in the list of devices goes by the log.
 //
 //	told   the refusal keeps the device as our servers name it, by its own name, or its id, and since when it is in the network.
@@ -37,7 +38,7 @@ var (
 	// Our servers have another device as the storage's holder, which this device's log doesn't name.
 	errStorageOtherHolder = &StorageRefusalError{Code: StorageRefusalOtherHolder, Message: "our servers know another device as the one with your network's storage, and this device doesn't know it, so nothing changed"}
 	// ErrStorageRecoverElsewhere, by a device that the restored log doesn't name.
-	ErrStorageRecoverOtherHolder = fmt.Errorf("%w: a device that the export doesn't know", ErrStorageRecoverElsewhere)
+	ErrStorageRecoverOtherHolder = fmt.Errorf("%w: a device that the export doesn't name for it", ErrStorageRecoverElsewhere)
 
 	errStorageOtherHolderChanged = &StorageRefusalError{Code: StorageRefusalRefused, Message: "our servers know another device as the one with your network's storage by now, so nothing changed: try again"}
 )
@@ -82,6 +83,12 @@ func (self *Sidecar) noteStorageOtherHolder(ctx context.Context, state *ConfigSt
 	if row := state.SidecarRow(holderId); row != nil && row.GetRevokedAt() == 0 {
 		return false
 	}
+	self.askStorageOtherHolder(ctx, holderId)
+	return true
+}
+
+// Keeps holderId for the person's word, by the name that our servers know.
+func (self *Sidecar) askStorageOtherHolder(ctx context.Context, holderId Id) {
 	other := &storageOtherHolder{HolderId: holderId}
 	if self.sidecarApi != nil {
 		readCtx, cancel := context.WithTimeout(ctx, storageOtherHolderReadTimeout)
@@ -99,7 +106,6 @@ func (self *Sidecar) noteStorageOtherHolder(ctx context.Context, state *ConfigSt
 		}
 	}
 	self.setStorageOtherHolder(other)
-	return true
 }
 
 // Has every page show other, nil for none.

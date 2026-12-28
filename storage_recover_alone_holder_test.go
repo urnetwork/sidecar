@@ -83,7 +83,9 @@ func TestAStorageThatIsOnlineIsNotRestored(t *testing.T) {
 }
 
 // Before anybody is removed from the restored log, our servers end the sign-in of each device that it still lets in, where it
-// names one of them as the storage's holder. While they haven't, and don't say that the device is signed out, nothing goes on.
+// names a holder of the storage or named one that was removed since. That one's end comes first and says that the storage goes on
+// here, so where another went on before, the person hears it, whether the export knows that device or not. While our servers
+// haven't ended them, and don't say that the device is signed out, nothing goes on.
 func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 	newNet := func(t *testing.T) (net *testConfigNet, second testConfigDevice, removed testConfigDevice, restored testConfigDevice) {
 		net = newStorageJoinTestNet(t, "restored network", "the export's device")
@@ -97,8 +99,8 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 	}
 	for _, one := range []struct {
 		name string
-		// the log names the export's second device as the holder
-		isNamed bool
+		// the log names the export's second device as the holder, and removed it since
+		isNamed, isRemoved bool
 		// the second device has the storage online
 		isOnline bool
 		listErr  error
@@ -110,6 +112,8 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 		// a device that the export doesn't know, which our servers have as the storage's, and whether its clients are gone
 		laterId     Id
 		isLaterGone bool
+		// that one is the export's first device
+		isLaterKnown bool
 	}{
 		{name: "a log that names nobody"},
 		{name: "a log that names nobody, online", isOnline: true, want: ErrStorageRecoverElsewhere},
@@ -123,12 +127,28 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 		{name: "the person said no", isNamed: true, asks: true, endErr: ErrSidecarActRefused, isOwnerGone: true, isSecondGone: true, want: ErrSidecarActRefused},
 		{name: "another device went on, and the person removed it at ur.io", isNamed: true, asks: true, laterId: NewId(), isLaterGone: true},
 		{name: "another device went on, and stands", isNamed: true, asks: true, laterId: NewId(), want: ErrStorageRecoverOtherHolder},
+		{name: "one that the export knows went on, and stands", isNamed: true, asks: true, isLaterKnown: true, want: ErrStorageRecoverOtherHolder},
+		{name: "one that the export knows went on, and was removed", isNamed: true, asks: true, isLaterKnown: true, isLaterGone: true},
+		{name: "removed, and nobody after it", isNamed: true, isRemoved: true, asks: true},
+		{name: "removed, and online", isNamed: true, isRemoved: true, isOnline: true, want: ErrStorageRecoverElsewhere},
+		{name: "removed, and our servers refuse", isNamed: true, isRemoved: true, asks: true, endErr: errEnclaveClientStands, want: ErrStorageRecoverSignedIn},
+		{name: "removed, and another device went on", isNamed: true, isRemoved: true, asks: true, laterId: NewId(), want: ErrStorageRecoverOtherHolder},
+		{name: "removed, and one that the export knows went on", isNamed: true, isRemoved: true, asks: true, isLaterKnown: true, want: ErrStorageRecoverOtherHolder},
 	} {
 		t.Log(one.name)
 		func() {
 			net, second, _, restored := newNet(t)
 			if one.isNamed {
 				net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(second))
+			}
+			if one.isRemoved {
+				net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(second, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+				if _, stands := net.log.State().StoreIndexer(); stands {
+					t.Fatal("the log still names a holder")
+				}
+			}
+			if one.isLaterKnown {
+				one.laterId = net.owner.sidecarId
 			}
 			joining := newStorageJoinTestDevice(t, net.networkId, restored)
 			device := joining.sidecar
@@ -159,12 +179,12 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 						asked = append(asked, signInIds...)
 						return &storageSuccessorError{SuccessorId: one.laterId}
 					}
-					if !slices.Equal(signInIds, []Id{second.sidecarId}) {
-						t.Errorf("asked again for %v", signInIds)
+					if !slices.Equal(signInIds, asked) {
+						t.Errorf("asked again for %v, not %v", signInIds, asked)
 					}
 					return nil
 				}
-				if succession == nil || succession.HolderId != second.sidecarId || succession.SuccessorId != restored.sidecarId || signInIds[len(signInIds)-1] != second.sidecarId {
+				if succession == nil || succession.HolderId != second.sidecarId || succession.SuccessorId != restored.sidecarId || signInIds[0] != second.sidecarId {
 					t.Errorf("the storage goes on as %+v, after %v", succession, signInIds)
 				}
 				asked = append(asked, signInIds...)
@@ -217,6 +237,35 @@ func TestAnEnclavesExportIsNotRestored(t *testing.T) {
 	who := &StorageRecoverAlone{SidecarId: NewId(), MemberId: world.net.ownerMemberId, KeySha256: make([]byte, 32)}
 	if err := offer.CheckAlone(who); !errors.Is(err, ErrStorageRecoverIndexer) || StorageRestoreAloneReasonOf(err) != StorageRestoreAloneReasonIndexer {
 		t.Fatalf("an enclave's export: %v", err)
+	}
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.net.revocation(world.holder, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	offer.Reader.state = world.net.log.State()
+	if _, stands := offer.Reader.state.StoreIndexer(); stands {
+		t.Fatal("the log still names a holder")
+	}
+	if err := offer.CheckAlone(who); !errors.Is(err, ErrStorageRecoverIndexer) {
+		t.Fatalf("an enclave's export after its removal: %v", err)
+	}
+}
+
+// The holder that a log named last is the one that serves, else the newest of those that it never retired, removed or not.
+func TestTheLastHolderOfALogIsKnownAfterItsRemoval(t *testing.T) {
+	net := newTestConfigNet(t)
+	first, second := net.device("the first holder", net.ownerMemberId), net.device("the second holder", net.ownerMemberId)
+	expect := func(when string, want Id, stands bool) {
+		t.Helper()
+		last, named := net.log.State().lastStoreIndexer()
+		if _, serves := net.log.State().StoreIndexer(); serves != stands || named != (want != Id{}) || last.SidecarId != want {
+			t.Fatalf("%s: %s, named %t, serves %t", when, last.SidecarId, named, serves)
+		}
+	}
+	expect("nobody was named", Id{}, false)
+	for _, device := range []testConfigDevice{first, second} {
+		net.admitDevice(net.owner, device, 0)
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(device))
+		expect("named", device.sidecarId, true)
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+		expect("removed", device.sidecarId, false)
 	}
 }
 

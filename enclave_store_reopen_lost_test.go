@@ -364,22 +364,31 @@ func TestALogThatWasCutOnItsWayGoesOverWithoutTheEnclave(t *testing.T) {
 }
 
 // Every start that a yes was signed for loses its sign-in at our servers by a signed removal that the network's log never
-// sees, and only their answer lets the move end.
+// sees, and only their answer lets the move end. Where another device went on with the storage of one of them, those after that
+// one stay signed in, and nothing of them is left to be sent.
 func TestTheStartsOfALostEnclaveLoseTheirSignIn(t *testing.T) {
 	for _, one := range []struct {
 		answers []string
 		isEnded bool
 		// the second of them had the storage, and another device went on with it before
 		isTaken bool
+		// the first of them had it
+		isFirst bool
 	}{
 		{answers: nil, isEnded: true}, {answers: []string{"ok", "lost"}, isEnded: false}, {answers: []string{"unavailable"}, isEnded: false}, {answers: []string{"ok", "refused"}, isEnded: false},
 		{answers: []string{"ok", "storage_taken"}, isEnded: false, isTaken: true},
+		{answers: nil, isEnded: true, isFirst: true}, {answers: []string{"storage_taken"}, isEnded: false, isTaken: true, isFirst: true},
+		{answers: []string{"unavailable"}, isEnded: false, isFirst: true}, {answers: []string{"ok", "refused"}, isEnded: false, isFirst: true},
 	} {
 		world, api := newRemoveTestWorld(t, true)
 		api.answers = one.answers
 		starts, successorId := []Id{NewId(), NewId()}, NewId()
 		api.successorId = NewId()
-		err := world.sidecar.endEnclaveStarts(t.Context(), starts, &storageSuccession{HolderId: starts[1], SuccessorId: successorId})
+		holderIndex := 1
+		if one.isFirst {
+			holderIndex = 0
+		}
+		err := world.sidecar.endEnclaveStarts(t.Context(), starts, &storageSuccession{HolderId: starts[holderIndex], SuccessorId: successorId})
 		taken := (*storageSuccessorError)(nil)
 		if (err == nil) != one.isEnded || errors.As(err, &taken) != one.isTaken || err != nil && !one.isTaken && !errors.Is(err, errEnclaveClientStands) {
 			t.Fatalf("%v: %v", one.answers, err)
@@ -389,9 +398,12 @@ func TestTheStartsOfALostEnclaveLoseTheirSignIn(t *testing.T) {
 		}
 		for i, storageTo := range api.storageTo {
 			// only the removal of the one that had the storage says where it goes on
-			if (storageTo != nil) != (i == 1) || storageTo != nil && *storageTo != successorId {
+			if (storageTo != nil) != (i == holderIndex) || storageTo != nil && *storageTo != successorId {
 				t.Errorf("%v: removal %d says that the storage goes on at %v", one.answers, i, storageTo)
 			}
+		}
+		if removes, err := world.sidecar.pendingRemoves(); err != nil || one.isFirst && one.isTaken && (len(removes) != 0 || len(api.removesSoFar()) != 1) {
+			t.Fatalf("%v: %d sent, %d left to send, %v", one.answers, len(api.removesSoFar()), len(removes), err)
 		}
 		if pending, err := world.sidecar.pendingStatements(); err != nil || len(pending) != 0 || len(world.deltaApi.postsSoFar()) != 0 {
 			t.Fatalf("%v: %d statements for the network's log, %v", one.answers, len(pending), err)
