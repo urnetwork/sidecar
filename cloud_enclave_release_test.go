@@ -1114,7 +1114,7 @@ func TestCloudEnclaveImageIsItsMachines(t *testing.T) {
 	amd := world.verify.profile
 	intel := *amd
 	intel.Id, intel.Cpu, intel.Replayed, intel.Rtmr3 = "gcp-tdx", ComputePolicyCpuTdx, nil, strings.Repeat("36", 48)
-	intel.GuestVersion, intel.PayloadRootSha256 = "9.9.9", strings.Repeat("ab", 32)
+	intel.GuestVersion, intel.PayloadRootSha256 = "2027.4.1", strings.Repeat("ab", 32)
 	intel.Rtmr0, intel.Rtmr1, intel.Rtmr2 = strings.Repeat("30", 48), strings.Repeat("31", 48), strings.Repeat("32", 48)
 	world.others = map[string]*CloudReleaseFiles{intel.GuestVersion: world.release.filesOf(t, &intel, "c3-standard-4", 4)}
 	world.verify.provider.Cpus = []string{ComputePolicyCpuTdx, ComputePolicyCpuSnp}

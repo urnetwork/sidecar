@@ -276,7 +276,7 @@ func TestCloudEnclaveRestartKeepsTheVmsImage(t *testing.T) {
 	first := world.finished(t, CloudKindAgentsEnclave)
 	own := world.verify.profile
 	newer := *own
-	newer.Id, newer.GuestVersion, newer.PayloadRootSha256 = own.Id+"-newer", "9.9.9", strings.Repeat("ab", 32)
+	newer.Id, newer.GuestVersion, newer.PayloadRootSha256 = own.Id+"-newer", "2027.4.1", strings.Repeat("ab", 32)
 	world.verify.provider.Profiles = []*ComputePolicyProfile{&newer, own}
 	bootstrap, _, err := world.provider.NewBootstrap(&CloudEnclaveBootstrapArgs{
 		Cloud: CloudGcp, Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, EnclaveId: *first.EnclaveId, Incarnation: 2, Current: first.Bootstrap,
