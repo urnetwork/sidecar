@@ -51,6 +51,10 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 		cards.consented[id] = true
 	}
 	core := testRemoteHarnessControllerOn(t, devices.net)
+	// the agent here that stands for the subagent reads the person's instructions as it starts
+	compute := core.compute.Load().(*sidecarComputeComponents)
+	compute.entries = append(compute.entries, newSidecarComputeComponents(core,
+		[]*sidecarComputeRegistration{testHarnessModelsRegistration(t, caller, devices.net.member)}).entries...)
 	engine := NewAclEngine(caller, nil, nil, nil)
 	engine.installed.Store(&aclEngineInstall{state: testConsentReplayAcl(t, devices.net.log.State()), local: &AclLocalPolicy{}})
 	core.ConfigFollower().aclEngine = engine

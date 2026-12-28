@@ -262,7 +262,7 @@ func (self *harnessRequestHash) truncate(nodeCount int) {
 }
 
 // SessionRequestSha256Of of request, whose messages are system's and those messageOf gives for the context's nodes, nil
-// for none, and whose tools are system's.
+// for none, and whose tools are system's, none where the request may use none.
 func (self *harnessRequestHash) sum(request *InferRequest, system *harnessSystemRender, nodeCount int,
 	messageOf func(i int) (*InferMessage, error)) ([sha256.Size]byte, error) {
 	none := [sha256.Size]byte{}
@@ -280,7 +280,7 @@ func (self *harnessRequestHash) sum(request *InferRequest, system *harnessSystem
 	}
 	opening := slices.Concat(encoded[:at], messagesName, []byte("["), system.messageJson)
 	closing := encoded[at+len(messagesName)+len("null"):]
-	if len(system.toolsJson) != 0 {
+	if len(system.toolsJson) != 0 && request.ToolChoice != "none" {
 		closing = slices.Concat(closing[:len(closing)-1], []byte(`,"tools":`), system.toolsJson, []byte("}"))
 	}
 	if !bytes.Equal(self.opening, opening) {
@@ -591,10 +591,13 @@ func (self *harnessRunRender) request(params []byte) (*InferRequest, error) {
 	}
 	systemCount := len(messages)
 	messages = append(messages, self.messages...)
-	// a call's own tools, since a provider's form marks them
-	for _, tool := range self.liveSystem.tools {
-		copied := *tool
-		request.Tools = append(request.Tools, &copied)
+	if request.ToolChoice != "none" {
+		// a call's own tools, since a provider's form marks them; a consult's or a judge's call may use none and is sent
+		// without the list, as sessionHarnessRenderer.Render has it
+		for _, tool := range self.liveSystem.tools {
+			copied := *tool
+			request.Tools = append(request.Tools, &copied)
+		}
 	}
 	request.harnessSkillSectionByteCounts = slices.Clone(self.liveSystem.skillSectionByteCounts)
 	for _, at := range self.modelChanges {

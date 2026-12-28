@@ -31,13 +31,14 @@ func TestEnclaveSshBindingReopensPastAFailedTakeover(t *testing.T) {
 	}})
 	// the reopening reads what the enclave may cross first; this one may nothing, so it ends there
 	reopened := 0
-	stop, err := role.start(&enclaveHarnessService{
+	service := &enclaveHarnessService{
 		ctx: t.Context(), container: newTestHarnessBashContainer(), mark: func() {}, check: func(context.Context) error { return nil },
 		observe: func(context.Context) (*harnessCrossingView, error) {
 			reopened++
 			return nil, ErrConnectionPrivateContainer
 		},
-	})
+	}
+	stop, err := role.start(service)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +59,8 @@ func TestEnclaveSshBindingReopensPastAFailedTakeover(t *testing.T) {
 	if err := binding.TakeOverCards(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	// joins the reopening
+	// stop puts the service away before it joins the reopening, which would then look for nothing
+	service.reopening.Wait()
 	stop()
 	if reopened != 1 {
 		t.Fatalf("the held runs of the card taken by the first try were looked for %d times", reopened)
