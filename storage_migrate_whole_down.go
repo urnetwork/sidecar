@@ -388,7 +388,7 @@ func (self *storageWholeDown) arrive(ctx context.Context, migrationId Id, arriva
 	if err := destination.PlaceWholeMigration(ctx, arrivalId); err != nil {
 		return err
 	}
-	if err := destination.bindWholeMigrationArrival(ctx, migrationId, arrivalId, source); err != nil {
+	if err := destination.BindWholeMigrationArrival(ctx, migrationId, arrivalId, source); err != nil {
 		return err
 	}
 	return newStorageWholeGkmGroups(source, keys, &arrivalId)(ctx, migrationId, self.source, self.destination, repoId)

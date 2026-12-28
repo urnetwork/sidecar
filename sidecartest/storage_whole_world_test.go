@@ -187,10 +187,10 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 					return self.arriveError
 				}
 				self.arrivals += 1
-				if err := destination.Repo(repoId).PlaceWholeMigration(ctx, migrationId); err != nil {
+				if err := destination.Repo(repoId).PlaceWholeMigration(ctx, arrivalId); err != nil {
 					return err
 				}
-				if err := destination.Repo(repoId).BindWholeMigrationSource(ctx, migrationId, &wholeWorldSnapshot{world: self}); err != nil {
+				if err := destination.Repo(repoId).BindWholeMigrationArrival(ctx, migrationId, arrivalId, &wholeWorldSnapshot{world: self}); err != nil {
 					return err
 				}
 				return self.copyGroups(ctx, migrationId, from, to, repoId)
@@ -223,6 +223,7 @@ func (self *wholeWorld) proposeWhole(engine *sidecar.StorageMigrationEngine) {
 	if self.down {
 		reason, source, destination = sidecar.SidecarMigrationLapse, destination, source
 	}
+	self.source.heldByADevice(!self.down)
 	if _, err := engine.ProposeWhole(self.ctx, &sidecar.StorageMigrationProposal{
 		MigrationId:  self.migrationId,
 		Reason:       reason,
@@ -622,7 +623,8 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	engine = world.wholeEngine(nil)
 	world.proposeWhole(engine)
 	migration, err = engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
-	if err == nil || !strings.Contains(err.Error(), "still deletes the copy of this repo") || migration != nil && migration.State != sidecar.SidecarMigrationPaused {
+	// it goes on by itself once the store answers otherwise
+	if err == nil || !strings.Contains(err.Error(), "still deletes the copy of this repo") || migration != nil && migration.State != sidecar.SidecarMigrationRunning {
 		t.Fatalf("before the store freed its copy the move is %+v: %v", migration, err)
 	}
 	outcome, err := evsservice.RunShred(world.ctx, home.host.ServiceHost(), &evsservice.EvsShredDeps{
