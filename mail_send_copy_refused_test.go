@@ -36,7 +36,8 @@ func (self *mailSentHolderWorld) requireFailed(what string, result *MailSendResu
 	}
 }
 
-// The holder refuses the queued change for good. The send is told as failed at once, raised once, across a restart, and
+// The holder refuses the queued change for good. The send is told as failed at once. The queue keeps the message for the
+// person (owner decision 1458), and once they delete it the send is raised once, and told as failed across a restart and
 // for as long as the mailbox's own records are kept.
 func TestMailSentCopyTheHolderRefusesIsToldAsFailed(t *testing.T) {
 	world := newMailSentHolderWorld(t)
@@ -55,6 +56,21 @@ func TestMailSentCopyTheHolderRefusesIsToldAsFailed(t *testing.T) {
 	}
 	world.requireFailed("before the watch's pass", result)
 	before := len(world.mailSends())
+	for range 2 {
+		if _, err := world.client.passSendWatch(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.requireFailed("while the person decides", result)
+	}
+	if files, err := world.store.List(mailSentChangePrefix); err != nil || len(files) != 1 || len(world.mailSends()) != before {
+		t.Fatalf("while the person decides: %v kept, %v, raised for %v", files, err, world.mailSends()[before:])
+	}
+	if kept := world.writer.kept(t, 1)[0]; kept.QueueId != queueId || kept.Kind != EvsUnsettledKindMail {
+		t.Fatalf("the queue keeps %+v", kept)
+	}
+	if _, err := world.writer.test.client.SettleChange(t.Context(), queueId, EvsConflictDelete, nil); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if _, err := world.client.passSendWatch(t.Context()); err != nil {
 			t.Fatal(err)
