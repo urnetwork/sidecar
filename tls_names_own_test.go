@@ -369,7 +369,7 @@ func TestTlsNamesOwnAddressProblems(t *testing.T) {
 		t.Errorf("without a certificate client: %q", problem)
 	}
 	newTlsNameOwnTestBackend(world)
-	for _, c := range [][2]string{{"www.example.com", "example.org"}, {"wwwexample.com", "example.com"}, {"*.example.com", "example.com"}, {"WWW.example.com", "example.com"},
+	for _, c := range [][2]string{{"www.example.com", "example.org"}, {"wwwshop.example", "shop.example"}, {"*.example.com", "example.com"}, {"WWW.example.com", "example.com"},
 		{"a." + tlsCertTestRoot, tlsCertTestRoot}, {"www.example.com.", "example.com"}, {"example.com", "com"}} {
 		if problem := choose(c[0], c[1]); problem != TlsNameProblemOwnHost {
 			t.Errorf("%s under %s: %q", c[0], c[1], problem)

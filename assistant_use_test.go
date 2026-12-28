@@ -14,7 +14,7 @@ import (
 
 func newTestAssistantUse() *AssistantUse {
 	sidecarId := NewId()
-	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "claude.ai", SidecarId: sidecarId,
+	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "assistant.example", SidecarId: sidecarId,
 		Address: "https://" + AssistantHost(NewId(), sidecarId, "") + ".net.example" + AssistantMcpPath,
 		Areas:   []AssistantArea{AssistantAreaFiles}, Days: 30, Code: "123456"}
 }
@@ -53,7 +53,7 @@ func TestAssistantUseIsWhatIsAsked(t *testing.T) {
 		"no end":              func(use *AssistantUse) { use.Days = 0 },
 		"no code":             func(use *AssistantUse) { use.Code = "" },
 		"no computer":         func(use *AssistantUse) { use.SidecarId = Id{} },
-		"a site that is none": func(use *AssistantUse) { use.Site = "claude.ai/evil" },
+		"a site that is none": func(use *AssistantUse) { use.Site = "assistant.example/evil" },
 		"another address":     func(use *AssistantUse) { use.Address = "https://assistant-x.net.example" + AssistantMcpPath },
 	} {
 		other := newTestAssistantUse()
@@ -100,17 +100,17 @@ func assistantTestNotes(stored *StoredCanonicalAction) []string {
 func TestAssistantRedirectSite(t *testing.T) {
 	settings := DefaultAssistantUseSettings()
 	for redirect, site := range map[string]string{
-		"https://claude.ai/api/mcp/auth_callback": "claude.ai",
-		"https://chatgpt.com/connector/oauth/abc": "chatgpt.com",
-		"http://127.0.0.1:8765/callback":          AssistantSiteThisComputer,
-		"http://localhost:8765/callback":          AssistantSiteThisComputer,
-		"cursor://anysphere.cursor-mcp/oauth":     "cursor://",
+		"https://assistant.example/api/mcp/auth_callback": "assistant.example",
+		"https://chat.example/connector/oauth/abc":        "chat.example",
+		"http://127.0.0.1:8765/callback":                  AssistantSiteThisComputer,
+		"http://localhost:8765/callback":                  AssistantSiteThisComputer,
+		"cursor://anysphere.cursor-mcp/oauth":             "cursor://",
 	} {
 		if read, err := AssistantRedirectSite(redirect, settings); err != nil || read != site {
 			t.Errorf("%s goes to %q, %v", redirect, read, err)
 		}
 	}
-	for _, redirect := range []string{"", "http://claude.ai/callback", "javascript:alert(1)", "data:text/html,x", "https://user@claude.ai/x", "https://claude.ai/x#part",
+	for _, redirect := range []string{"", "http://assistant.example/callback", "javascript:alert(1)", "data:text/html,x", "https://user@assistant.example/x", "https://assistant.example/x#part",
 		"https://10.0.0.1/x", "https://localhost/x", "file:///etc/passwd", "/callback"} {
 		if site, err := AssistantRedirectSite(redirect, settings); err == nil {
 			t.Errorf("%q goes to %q", redirect, site)

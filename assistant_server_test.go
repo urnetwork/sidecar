@@ -337,7 +337,7 @@ func TestAssistantsAreOffUntilTurnedOn(t *testing.T) {
 	if metadata.Code != http.StatusOK || !strings.Contains(metadata.Body.String(), `"authorization_servers":["https://`+testAssistantHost+`"]`) {
 		t.Errorf("the computer doesn't name itself as the one that signs in: %s", metadata.Body)
 	}
-	if other := computer.request("GET", assistantPathResource, nil, func(r *http.Request) { r.Host = "mcp.bringyour.com" }); other.Code != http.StatusMisdirectedRequest {
+	if other := computer.request("GET", assistantPathResource, nil, func(r *http.Request) { r.Host = "mcp.example" }); other.Code != http.StatusMisdirectedRequest {
 		t.Errorf("it answers under another name: %d", other.Code)
 	}
 }
@@ -388,7 +388,7 @@ func TestAssistantGetsInWithTheYesAlone(t *testing.T) {
 	if _, status := computer.token(form); status != http.StatusBadRequest {
 		t.Errorf("a code is good twice: %d", status)
 	}
-	form.Set("resource", "https://mcp.bringyour.com/mcp")
+	form.Set("resource", "https://mcp.example/mcp")
 	if _, status := computer.token(form); status != http.StatusBadRequest {
 		t.Errorf("the computer gives a sign-in for another server: %d", status)
 	}

@@ -1069,6 +1069,166 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-09",
 				why:   "an address literal a ClientHello must not carry as SNI; TLS's owner may move it to documentation space",
 			},
+			"cli/cmd_compute_person_test.go checkout.stripe.com": {
+				since: "2026-12-28",
+				why:   "ComputeClientSettings.CheckoutHosts opens a checkout only on Stripe's own host, which the test's answers name; nothing is dialed",
+			},
+			"cli/cmd_doctor_engine_test.go ur-engine.app": {
+				since: "2026-12-28",
+				why:   "the engine's bundle inside the Mac app, a directory's name and no host",
+			},
+			"cli/cmd_doctor_engine_test.go ur.app": {
+				since: "2026-12-28",
+				why:   "the Mac app's bundle, a directory's name and no host",
+			},
+			"cli/enclave_egress_room_linux_test.go 168.63.129.16": {
+				since: "2026-12-28",
+				why:   "Azure's own address inside every VM there, which the test's room stands up on an interface of its own to see that the enclave's egress refuses it; nothing leaves the room",
+			},
+			"cloud_release_values_test.go templates-example.s3.us-east-2.amazonaws.com": {
+				since: "2026-12-28",
+				why:   "CloudReleaseValues writes the address of a release's template from its bucket and region in S3's own form, which the test holds it to; the bucket is synthetic and nothing is dialed",
+			},
+			"compute_client_person_test.go checkout.stripe.com": {
+				since: "2026-12-28",
+				why:   "ComputeClientSettings.CheckoutHosts opens a checkout only on Stripe's own host, which the test's answers name; nothing is dialed",
+			},
+			"compute_tier_renewal_test.go checkout.stripe.com": {
+				since: "2026-12-28",
+				why:   "ComputeClientSettings.CheckoutHosts opens a checkout only on Stripe's own host, which the test's answers name; nothing is dialed",
+			},
+			"computeservice/routes_openapi_test.go compute.bringyour.com": {
+				since: "2026-12-28",
+				why:   "a server of Sidecar's own spec (api/sidecar.yml), whose paths the test holds the service's routes to; nothing is dialed",
+			},
+			"device/bridge_egress_spec_test.go 168.63.129.16": {
+				since: "2026-12-28",
+				why:   "Azure's own address inside every VM there, which an enclave's egress must refuse beside 169.254.169.254; nothing is dialed",
+			},
+			"dnsservice/open_api_test.go dns.bringyour.com": {
+				since: "2026-12-28",
+				why:   "a server of Sidecar's own spec (api/sidecar.yml), whose paths the test holds the service's routes to; nothing is dialed",
+			},
+			"dnsservice/zone_alias_mail_test.go 11.22.33.44": {
+				since: "2026-12-28",
+				why:   "§12.7's A rules refuse documentation space, so an alias's answered A record needs a routable address",
+			},
+			"fetch_enclave_egress_test.go 168.63.129.16": {
+				since: "2026-12-28",
+				why:   "Azure's own address inside every VM there, which an enclave's egress must refuse beside 169.254.169.254; nothing is dialed",
+			},
+			"filedoc/filedoc_harm_test.go schemas.openxmlformats.org": {
+				since: "2026-12-28",
+				why:   "a namespace of the Office Open XML format, which a file of the format names (ECMA-376); no host",
+			},
+			"filedoc/picture_test.go ns.adobe.com": {
+				since: "2026-12-28",
+				why:   "the signature that XMP begins with in a JPEG's segment, a format constant and no host",
+			},
+			"filedoc/word_test.go schemas.openxmlformats.org": {
+				since: "2026-12-28",
+				why:   "a namespace of the Office Open XML format, which a file of the format names (ECMA-376); no host",
+			},
+			"filedoc/workbook_test.go schemas.openxmlformats.org": {
+				since: "2026-12-28",
+				why:   "a namespace of the Office Open XML format, which a file of the format names (ECMA-376); no host",
+			},
+			"fill/site_test.go a.b.ur.io": {
+				since: "2026-12-28",
+				why:   "ur.io is the site of approval keys (§16.6), where nothing is filled and no passkey is made; the test reads the refusal and dials nothing",
+			},
+			"fill/site_test.go co.uk": {
+				since: "2026-12-28",
+				why:   "a public suffix of two labels, or a name under one, which the rule of registrable domains must tell from a site; nothing is dialed",
+			},
+			"fill/site_test.go com": {
+				since: "2026-12-28",
+				why:   "a public suffix, which is no site and no relying party; nothing is dialed",
+			},
+			"fill/site_test.go other.co.uk": {
+				since: "2026-12-28",
+				why:   "a public suffix of two labels, or a name under one, which the rule of registrable domains must tell from a site; nothing is dialed",
+			},
+			"fill/site_test.go our.io": {
+				since: "2026-12-28",
+				why:   "a name that only ends as ur.io does, which the rule must take for another site; nothing is dialed",
+			},
+			"fill/site_test.go shop.co.uk": {
+				since: "2026-12-28",
+				why:   "a public suffix of two labels, or a name under one, which the rule of registrable domains must tell from a site; nothing is dialed",
+			},
+			"fill/site_test.go sidecar.ur.io": {
+				since: "2026-12-28",
+				why:   "ur.io is the site of approval keys (§16.6), where nothing is filled and no passkey is made; the test reads the refusal and dials nothing",
+			},
+			"fill/site_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "ur.io is the site of approval keys (§16.6), where nothing is filled and no passkey is made; the test reads the refusal and dials nothing",
+			},
+			"fill/site_test.go www.my-shop.co.uk": {
+				since: "2026-12-28",
+				why:   "a public suffix of two labels, or a name under one, which the rule of registrable domains must tell from a site; nothing is dialed",
+			},
+			"mail_browser_test.go sidecar.ur.io": {
+				since: "2026-12-28",
+				why:   "ur.io is the site of approval keys (§16.6), where nothing is filled and no passkey is made; the test reads the refusal and dials nothing",
+			},
+			"mail_browser_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "ur.io is the site of approval keys (§16.6), where nothing is filled and no passkey is made; the test reads the refusal and dials nothing",
+			},
+			"mail_fill_copy_test.go sidecar.ur.io": {
+				since: "2026-12-28",
+				why:   "ur.io is the site of approval keys (§16.6), where nothing is filled and no passkey is made; the test reads the refusal and dials nothing",
+			},
+			"mail_fill_copy_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "ur.io is the site of approval keys (§16.6), where nothing is filled and no passkey is made; the test reads the refusal and dials nothing",
+			},
+			"mail_fill_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "ur.io is the site of approval keys (§16.6), where nothing is filled and no passkey is made; the test reads the refusal and dials nothing",
+			},
+			"mail_passkey_test.go sidecar.ur.io": {
+				since: "2026-12-28",
+				why:   "ur.io is the site of approval keys (§16.6), where nothing is filled and no passkey is made; the test reads the refusal and dials nothing",
+			},
+			"mail_passkey_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "ur.io is the site of approval keys (§16.6), where nothing is filled and no passkey is made; the test reads the refusal and dials nothing",
+			},
+			"sidecartest/specroutes/spec_pair_test.go compute.bringyour.com": {
+				since: "2026-12-28",
+				why:   "a server of Sidecar's own spec (api/sidecar.yml), whose paths the test holds the service's routes to; nothing is dialed",
+			},
+			"sidecartest/specroutes/spec_pair_test.go dns.bringyour.com": {
+				since: "2026-12-28",
+				why:   "a server of Sidecar's own spec (api/sidecar.yml), whose paths the test holds the service's routes to; nothing is dialed",
+			},
+			"sidecartest/specroutes/spec_pair_test.go evs.bringyour.com": {
+				since: "2026-12-28",
+				why:   "a server of Sidecar's own spec (api/sidecar.yml), whose paths the test holds the service's routes to; nothing is dialed",
+			},
+			"sidecartest/specroutes/spec_pair_test.go gkm.bringyour.com": {
+				since: "2026-12-28",
+				why:   "a server of Sidecar's own spec (api/sidecar.yml), whose paths the test holds the service's routes to; nothing is dialed",
+			},
+			"sidecartest/specroutes/spec_pair_test.go sockets.bringyour.com": {
+				since: "2026-12-28",
+				why:   "a server of Sidecar's own spec (api/sidecar.yml), whose paths the test holds the service's routes to; nothing is dialed",
+			},
+			"tls_names_own_test.go letsencrypt.org": {
+				since: "2026-12-28",
+				why:   "§13.8's CAA issuer domain, a format constant",
+			},
+			"websearch_brave_test.go parallelmpp.dev": {
+				since: "2026-12-28",
+				why:   "the engine's own offer as it was recorded, whose host is part of it; nothing is dialed",
+			},
+			"websearch_brave_test.go search.agent.s.brave.app": {
+				since: "2026-12-28",
+				why:   "the engine's own offer as it was recorded, whose host is part of it; nothing is dialed",
+			},
 		},
 		curveUses: defaultCurveUses(),
 		curveRows: defaultCurveRows(),
