@@ -430,6 +430,9 @@ func TestDirectoryClientSetRunsOffWithdraws(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// each item as an entry, which env's writer keeps
+	sidecar.DirectoryWriteEntries(client, true)
+	t.Cleanup(func() { sidecar.DirectoryWriteEntries(client, false) })
 	env.runs = client.Runs()
 	app := env.start(sidecar.DirectoryRunClaimsAuto)
 	other := *app
@@ -815,6 +818,9 @@ func TestDirectoryClientSetRunsSaysWhyNoValueIsKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// each item as an entry, which env's writer keeps
+	sidecar.DirectoryWriteEntries(client, true)
+	t.Cleanup(func() { sidecar.DirectoryWriteEntries(client, false) })
 	env.runs = client.Runs()
 	env.start(sidecar.DirectoryRunClaimsAuto)
 	env.clock.Advance(10 * time.Second)

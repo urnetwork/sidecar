@@ -239,6 +239,9 @@ func TestRecordAppendTeamRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the run's item as an entry, so the stream shows what each append left
+	sidecar.DirectoryWriteEntries(client, true)
+	t.Cleanup(func() { sidecar.DirectoryWriteEntries(client, false) })
 	projection, err := sidecar.NewRecordProjection(&sidecar.RecordProjectionArgs{Record: record, Directory: func() *sidecar.DirectoryClient { return client }})
 	if err != nil {
 		t.Fatal(err)

@@ -2,7 +2,7 @@
 
 // RECORD-M10-03's move to format 2 on sidecartest's fakes: a daemon that writes format 2 puts its run onto its card
 // and its repo's item onto the r/ file in place of entries; announce entries and files of one announcement fold to one
-// state, counted once (FS-84); a reader across the switch shows the item throughout, a daemon held to format 1 follows
+// state, counted once (FS-84); a reader across the switch shows the item throughout, a daemon that wrote entries follows
 // once the repo reads format 2 and moves a repo item off its entry, whose expiry then ends reading both; a
 // versionless notice's replaced content purged a minute on still brings the requester its decision (FS-100); and the
 // carrier seeding no item an erasure took after a return whose put failed (QD-1144).
@@ -150,7 +150,7 @@ func TestDirectoryFormat2FirstCardWithdrawsOneRetainedRun(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
 	writer := world.memberWriter(sidecar.NewId())
 	world.publish()
-	device := world.device(writer)
+	device := world.device(writer).onEntries(t)
 	kept := world.startRun(device.client, "keep this run")
 	drop := world.startRun(device.client, "withdraw this run")
 	device.flush(t)
@@ -158,6 +158,7 @@ func TestDirectoryFormat2FirstCardWithdrawsOneRetainedRun(t *testing.T) {
 		t.Fatalf("before migration: %d retained announcements", len(entries))
 	}
 	world.cards.RaiseFormat(world.directoryId)
+	device.onFiles()
 	device.mustSync(t)
 	if err := device.client.Runs().Withdraw(drop); err != nil {
 		t.Fatal(err)
@@ -183,18 +184,19 @@ func TestDirectoryFormat2FirstCardWithdrawsOneRetainedRun(t *testing.T) {
 	}
 }
 
-// A reader across the switch shows a repo's item throughout; a daemon held to format 1 follows once the repo reads
+// A reader across the switch shows a repo's item throughout; a daemon that wrote entries follows once the repo reads
 // format 2, moving the item off its entry onto the r/ file at a higher version; 30 days on the entry is due for expiry,
 // which the runner erases, and the item still shows from its file.
 func TestDirectoryFormat2ReaderAcrossTheSwitch(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
 	reader := world.reader(nil)
 	reader.mustSync(t)
 	if item := testRepoItemShown(t, reader, repoId); item == nil || item.EntryId == (sidecar.Id{}) || reader.client.Format2() {
 		t.Fatalf("before the switch: %+v", item)
 	}
 	world.cards.RaiseFormat(world.directoryId)
+	owner.onFiles()
 	owner.mustSync(t)
 	if !owner.client.Format2() {
 		t.Fatal("the owner does not read the repo at format 2")
