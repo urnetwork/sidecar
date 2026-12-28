@@ -188,7 +188,7 @@ func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *Encla
 		}
 	}
 	if self.Mode == EnclaveEgressDirect {
-		self.Warning = "Direct reaches the internet from this computer's own address. The provider can observe connection metadata. This requires a separate signed approval."
+		self.Warning = "Direct uses the provider's address. The provider can observe connection metadata. This requires a separate signed approval."
 	}
 	return nil
 }
