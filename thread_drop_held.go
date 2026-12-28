@@ -91,12 +91,9 @@ func (self *threadDropSnapshot) collectBeside(ctx context.Context, repo *GitRepo
 		if err != nil {
 			return err
 		}
-		for trees := []EvsGitOid{commit.tree}; 0 < len(trees); {
-			tree := trees[len(trees)-1]
-			trees = trees[:len(trees)-1]
-			if standing[tree] {
-				continue
-			}
+		trees := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return standing[oid] }, commit.tree)
+		for 0 < trees.count() {
+			tree := trees.takeLast()
 			standing[tree] = true
 			entries, err := repo.objects.ReadTree(ctx, tree)
 			if err != nil {
@@ -104,7 +101,7 @@ func (self *threadDropSnapshot) collectBeside(ctx context.Context, repo *GitRepo
 			}
 			for _, entry := range entries {
 				if entry.CanonMode == EvsGitModeDirectory {
-					trees = append(trees, entry.Oid)
+					trees.push(entry.Oid)
 				} else {
 					standing[entry.Oid] = true
 				}

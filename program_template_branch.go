@@ -539,40 +539,51 @@ func (self *templateObjects) addCommit(ctx context.Context, pack *templatePack, 
 		}
 		known = append(known, parentTree)
 	}
-	if err := self.addTree(ctx, pack, tree, known); err != nil {
+	tally := &evsGitTreeTally{settings: DefaultEvsGitTreeSettings(), refusal: ErrProgramInvalid}
+	if err := self.addTree(ctx, pack, tally, "", tree, known); err != nil {
 		return err
 	}
 	_, err = pack.add(kind, content)
 	return err
 }
 
-// Adds a tree and all below it but what one of the known trees holds under the same name.
-func (self *templateObjects) addTree(ctx context.Context, pack *templatePack, tree EvsGitOid, known []EvsGitOid) error {
+// Adds the tree whose folder is at prefix and all below it but what one of the known trees holds under the same name. A
+// tree goes into the pack after what is below it, so the pack's own bound doesn't end a walk down the guest's folders: the
+// tally does.
+func (self *templateObjects) addTree(ctx context.Context, pack *templatePack, tally *evsGitTreeTally, prefix string, tree EvsGitOid, known []EvsGitOid) error {
 	if pack.seen[tree] || slices.Contains(known, tree) {
 		return nil
 	}
-	kind, content, err := self.ReadGitObject(ctx, tree)
-	if err != nil {
-		return err
-	}
-	if kind != evsGitTreeKind {
-		return ErrEvsGitObjectInvalid
-	}
-	rows, err := EvsGitTreeRead(content)
-	if err != nil {
-		return err
-	}
-	stood := map[string][]EvsGitRawEntry{}
+	trees := []*EvsGitOid{&tree}
 	for _, each := range known {
-		entries, err := evsGitSortedEntries(ctx, self, &each)
-		if err != nil {
-			return err
+		trees = append(trees, &each)
+	}
+	content := []byte{}
+	sides, err := tally.openTrees(len(prefix), func(oid EvsGitOid) ([]EvsGitRawEntry, error) {
+		if oid != tree {
+			return evsGitSortedEntries(ctx, self, &oid)
 		}
+		kind, held, err := self.ReadGitObject(ctx, oid)
+		if err != nil {
+			return nil, err
+		}
+		if kind != evsGitTreeKind {
+			return nil, ErrEvsGitObjectInvalid
+		}
+		content = held
+		return EvsGitTreeRead(held)
+	}, trees...)
+	if err != nil {
+		return err
+	}
+	defer tally.leave()
+	stood := map[string][]EvsGitRawEntry{}
+	for _, entries := range sides[1:] {
 		for _, entry := range entries {
 			stood[string(entry.Name)] = append(stood[string(entry.Name)], entry)
 		}
 	}
-	for _, row := range rows {
+	for _, row := range sides[0] {
 		same := stood[string(row.Name)]
 		if row.CanonMode == EvsGitModeGitlink || slices.ContainsFunc(same, func(entry EvsGitRawEntry) bool { return entry.Oid == row.Oid }) {
 			continue
@@ -596,11 +607,11 @@ func (self *templateObjects) addTree(ctx context.Context, pack *templatePack, tr
 				below = append(below, entry.Oid)
 			}
 		}
-		if err := self.addTree(ctx, pack, row.Oid, below); err != nil {
+		if err := self.addTree(ctx, pack, tally, prefix+string(row.Name)+"/", row.Oid, below); err != nil {
 			return err
 		}
 	}
-	_, err = pack.add(kind, content)
+	_, err = pack.add(evsGitTreeKind, content)
 	return err
 }
 

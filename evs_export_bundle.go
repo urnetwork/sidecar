@@ -173,7 +173,8 @@ func evsGitWriteBundleHeader(out io.Writer, refs map[string]EvsGitOid) error {
 func evsGitBundleInputs(ctx context.Context, files *evsGitScratchFiles, writer *evsGitObjectWriter) ([]*gitPackInput, error) {
 	seen := map[EvsGitOid]bool{}
 	inputs := []*gitPackInput{}
-	waiting := []*gitPackInput{}
+	// the commits, trees and tags still to read
+	waiting := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return seen[oid] })
 	add := func(oid EvsGitOid, nameHash uint32) error {
 		if seen[oid] {
 			return nil
@@ -182,12 +183,11 @@ func evsGitBundleInputs(ctx context.Context, files *evsGitScratchFiles, writer *
 		if !ok {
 			return fmt.Errorf("%w: a history that names an object it doesn't hold", ErrEvsExport)
 		}
-		seen[oid] = true
-		input := &gitPackInput{oid: oid, packType: place.packType, size: place.size, nameHash: nameHash}
-		inputs = append(inputs, input)
 		if place.packType != evsGitPackBlob {
-			waiting = append(waiting, input)
+			waiting.push(oid)
 		}
+		seen[oid] = true
+		inputs = append(inputs, &gitPackInput{oid: oid, packType: place.packType, size: place.size, nameHash: nameHash})
 		return nil
 	}
 	for _, oid := range files.refs {
@@ -195,17 +195,16 @@ func evsGitBundleInputs(ctx context.Context, files *evsGitScratchFiles, writer *
 			return nil, err
 		}
 	}
-	for 0 < len(waiting) {
+	for 0 < waiting.count() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		input := waiting[len(waiting)-1]
-		waiting = waiting[:len(waiting)-1]
-		_, content, err := writer.ReadGitObject(ctx, input.oid)
+		oid := waiting.takeLast()
+		_, content, err := writer.ReadGitObject(ctx, oid)
 		if err != nil {
 			return nil, err
 		}
-		switch input.packType {
+		switch files.places[oid].packType {
 		case evsGitPackCommit:
 			treeOid, parentOids, err := EvsGitCommitGraph(content)
 			if err != nil {
