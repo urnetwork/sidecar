@@ -175,7 +175,7 @@ func (self *cloudAwsErase) until(ctx context.Context, what string, step func() (
 		if err != nil || done {
 			return err
 		}
-		if err := cloudEraseWait(ctx, self.adapter.config.ErasePollInterval); err != nil {
+		if err := self.adapter.wait(ctx, self.adapter.config.ErasePollInterval); err != nil {
 			return err
 		}
 	}

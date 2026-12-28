@@ -143,11 +143,13 @@ func (self *programWriteBound) step(ctx context.Context) (stepCtx context.Contex
 	if self == nil {
 		return ctx, func() {}
 	}
-	start := time.Now()
+	// a context's deadline runs in real time, and so does what is left of it
+	clock := RealClock{}
+	start := clock.Now()
 	stepCtx, cancel := context.WithTimeout(ctx, self.left)
 	return stepCtx, func() {
 		cancel()
-		self.left -= time.Since(start)
+		self.left -= clock.Now().Sub(start)
 	}
 }
 

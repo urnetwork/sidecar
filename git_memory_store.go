@@ -105,10 +105,11 @@ type gitMemoryStoreHost struct {
 	worktree *gitMemoryWorkspace
 }
 
-// Notes that a directory's entries changed, by which a store sees that its packs are others now.
+// Notes that a directory's entries changed, by which a store sees that its packs are others now. A file's time is the
+// host's own, as on a disk: the store holds it to gitStore.hostClock.
 func (self *gitMemoryStoreHost) touch(names ...string) {
 	for _, name := range names {
-		self.setModTime(name, time.Now())
+		self.setModTime(name, RealClock{}.Now())
 	}
 }
 
@@ -310,7 +311,7 @@ func (self *gitMemoryStoreFile) put(data []byte) {
 	workspace := self.workspace
 	workspace.heldByteCount += int64(len(data)) - int64(len(self.entry.data))
 	workspace.changeCount++
-	self.entry = &harnessMemoryEntry{data: data, modTime: time.Now()}
+	self.entry = &harnessMemoryEntry{data: data, modTime: RealClock{}.Now()}
 	workspace.entries[self.held] = self.entry
 }
 

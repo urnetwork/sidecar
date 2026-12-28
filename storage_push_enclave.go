@@ -213,7 +213,8 @@ func (self *Sidecar) actOnPush(ctx context.Context, tagId Id, call *StorageMigra
 // How long an act waits for the end of the runner's step at hand, which reads another device.
 const enclaveActWaitTime = time.Minute
 
-// updateRecord, once a step that is under way has ended.
+// updateRecord, once a step that is under way has ended. The step reads another device, so the wait is of real time, as
+// its context's bound is.
 func (self *StorageMigrationEngine) updateRecordInTurn(ctx context.Context, migrationId Id, change func(migration *SidecarMigration)) (*SidecarMigration, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, enclaveActWaitTime)
 	defer cancel()
@@ -225,7 +226,7 @@ func (self *StorageMigrationEngine) updateRecordInTurn(ctx context.Context, migr
 		select {
 		case <-waitCtx.Done():
 			return nil, err
-		case <-time.After(100 * time.Millisecond):
+		case <-RealClock{}.After(100 * time.Millisecond):
 		}
 	}
 }

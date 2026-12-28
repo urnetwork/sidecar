@@ -685,7 +685,7 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 		select {
 		case <-ctx.Done():
 			return nil, err
-		case <-time.After(self.settings.ReviewAgainInterval):
+		case <-self.clock.After(self.settings.ReviewAgainInterval):
 		}
 	}
 }
