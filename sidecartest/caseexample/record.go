@@ -71,7 +71,8 @@ type Record struct {
 	Format int    `json:"format"`
 	Case   string `json:"case"`
 	Test   string `json:"test"`
-	// Whether the test had passed as its close ended.
+	// Whether the test stood as passed when its close had ended. What the test does after that can still fail it, so an
+	// example is made only of a record whose test the round's own results have as passed too (Results).
 	Passed  bool    `json:"passed"`
 	Seconds float64 `json:"seconds"`
 	// What a replay needs: the builds, the leg, the variant and the seed.

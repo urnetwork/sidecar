@@ -678,7 +678,7 @@ func (self *CaseClose) finishSteps() {
 		return
 	}
 	record := self.steps.Record()
-	record.Case, record.Test, record.Passed = self.caseId, named.Name(), !self.reporter.Failed()
+	record.Case, record.Test, record.Passed = self.caseId, named.Name(), !self.reporter.Failed() && !self.reporter.Skipped()
 	record.Replay = func() map[string]string {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
