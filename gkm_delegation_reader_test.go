@@ -35,11 +35,12 @@ func TestADelegationsAgentReadsByItsReaderKey(t *testing.T) {
 		ReaderXwingPublicKey: delegationKey.PublicKey().Bytes(),
 	}}
 	world.atomRepos[tag] = []sidecar.Id{world.repoId}
+	// the two agents hold nothing yet
+	world.holdAll()
 	covered, keyless := world.admit("covered", tag), world.admit("keyless", tag)
 	covered.row.DelegationId, keyless.row.DelegationId = delegationId[:], delegationId[:]
 	world.grant(false, covered, keyless)
 	world.stateFor()
-	world.holdAll()
 	agent, without := world.flow(covered), world.flow(keyless)
 	agent.delegationPrivateKey = delegationKey
 	a := world.flows[world.a]

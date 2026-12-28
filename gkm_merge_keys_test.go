@@ -28,6 +28,10 @@ func saveGkmSourceLogTest(t *testing.T, device *storageJoinTestDevice, directory
 	}
 	settings := DefaultConfigClientSettings()
 	settings.RetainFullTail = fullTail
+	if !fullTail {
+		// a small device keeps the newest base's rows too, up to this
+		settings.RetainedEntryByteCount = 0
+	}
 	client := &ConfigClient{
 		args: &ConfigClientArgs{NetworkId: networkId, Store: store}, settings: settings, cancel: func() {},
 		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},

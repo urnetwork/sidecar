@@ -66,7 +66,7 @@ func TestGkmCreateGroupSendsAgainWhatGkmShed(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if key.Generation() != 1 || world.store.callCount("CreateGroup") != 2 || world.store.callCount("UploadWraps") != 2 || len(world.store.wrapPaths(key.GroupId(), 1)) != 1 {
+	if key.Generation() != 1 || world.store.callCount("CreateGroup") != 2 || world.store.callCount("UploadWraps") != 2 || len(world.store.wrapPaths(key.GroupId(), 1)) != len(world.readers) {
 		t.Errorf("generation %d after %d creations and %d uploads, with the wraps %v", key.Generation(),
 			world.store.callCount("CreateGroup"), world.store.callCount("UploadWraps"), world.store.wrapPaths(key.GroupId(), 1))
 	}
@@ -104,7 +104,7 @@ func TestGkmCreateGroupWaitsOutAProcessWithoutAShareForItsDelivery(t *testing.T)
 	}); err != nil {
 		t.Fatalf("a creation whose delivery gkm shed for 15 s: %v", err)
 	}
-	if world.store.callCount("CreateGroup") != 1 || world.store.callCount("UploadWraps") != 4 || len(world.store.wrapPaths(key.GroupId(), 1)) != 1 {
+	if world.store.callCount("CreateGroup") != 1 || world.store.callCount("UploadWraps") != 4 || len(world.store.wrapPaths(key.GroupId(), 1)) != len(world.readers) {
 		t.Errorf("%d creations and %d uploads, with the wraps %v", world.store.callCount("CreateGroup"),
 			world.store.callCount("UploadWraps"), world.store.wrapPaths(key.GroupId(), 1))
 	}
