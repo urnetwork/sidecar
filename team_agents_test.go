@@ -613,7 +613,8 @@ func TestAgentRequestWithoutItsNameIsOnlyRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := world.put(world.requesterId, stored, "")
+	// a person's device files it, for no run and no agent
+	request := world.putEdited(world.requesterId, stored, func(request *protocol.ApprovalRequest) { request.RunId = nil })
 	if item := world.item(request.ApprovalId()); !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) {
 		t.Errorf("it can be answered %q", item.Decisions)
 	}
