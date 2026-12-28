@@ -112,6 +112,8 @@ type storageCopyEntry struct {
 	ByteCount  int64  `json:"n,omitempty"`
 	Sha256     []byte `json:"s,omitempty"`
 	EntryState string `json:"e,omitempty"`
+	// what the copy holds at Key didn't read at the last check. Its header may still say what it was meant to be
+	Damaged bool `json:"d,omitempty"`
 }
 
 // How far a pass is.
@@ -327,7 +329,10 @@ func (self *storageCopy) pass(ctx context.Context, source StorageExportSource, s
 		if last == nil || held == nil && self.settings.DirectMinByteCount <= object.ByteCount {
 			err = self.put(ctx, cluster, object, body)
 		} else {
-			err = journal.add(&storageCopyEntry{Key: object.Key, ByteCount: object.ByteCount, Sha256: object.Sha256, EntryState: object.EntryState}, body)
+			err = journal.add(&storageCopyEntry{
+				Key: object.Key, ByteCount: object.ByteCount, Sha256: object.Sha256, EntryState: object.EntryState,
+				Damaged: held != nil && slices.Contains(last.Damaged, held.Key),
+			}, body)
 		}
 		if err != nil {
 			return err
@@ -543,7 +548,7 @@ func (self *storageCopy) apply(ctx context.Context, commit *storageCopyCommit) e
 		} else {
 			object := &StorageObject{Key: entry.Key, ByteCount: entry.ByteCount, Sha256: entry.Sha256, EntryState: entry.EntryState}
 			info, err := cluster.Head(ctx, entry.Key)
-			if err != nil || info.ByteCount != entry.ByteCount || info.Etag != hex.EncodeToString(entry.Sha256) || info.Metadata[EvsEntryStateMetadataKey] != entry.EntryState {
+			if err != nil || entry.Damaged || info.ByteCount != entry.ByteCount || info.Etag != hex.EncodeToString(entry.Sha256) || info.Metadata[EvsEntryStateMetadataKey] != entry.EntryState {
 				if err := self.put(ctx, cluster, object, reader); err != nil {
 					return err
 				}
