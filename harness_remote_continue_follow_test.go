@@ -129,8 +129,10 @@ func TestHarnessContinueStandsThroughANewRepo(t *testing.T) {
 			setTiers(nil)
 		}
 	}}
+	// Every look gets the policy of the configuration it ends under, so none is refused for want of one.
 	during := func(change func()) (*harnessCrossingView, error) {
 		moved := false
+		waits = 0
 		directory.pushed = func() {
 			if !moved {
 				moved = true
@@ -157,7 +159,6 @@ func TestHarnessContinueStandsThroughANewRepo(t *testing.T) {
 	if _, err := during(func() { net.admitRemoteHarnessDevice("tablet") }); !errors.Is(err, ErrSessionContinueEnclave) {
 		t.Fatalf("a device admitted during the look: %v", err)
 	}
-	waits = 0
 	if _, err := during(func() {}); err != nil {
 		t.Fatalf("the look after that device: %v", err)
 	}
