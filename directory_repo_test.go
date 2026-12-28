@@ -49,6 +49,8 @@ type testDirectoryClientOptions struct {
 	holdUnasked bool
 	// DirectoryClientArgs.UnshownRepos; none by default
 	unshownRepos func(ctx context.Context) (map[sidecar.Id]bool, error)
+	// DirectoryClientArgs.RunsConfig, where a member's claims value is kept; none by default
+	runsConfig sidecar.DirectoryRunsConfig
 	// no network and no signer, so the client judges and writes no card or repo file
 	unbound bool
 }
@@ -79,7 +81,7 @@ func (self *testDirectoryWorld) clientWith(sidecarId sidecar.Id, writer sidecar.
 	if options.unbound {
 		networkId, sign = sidecar.Id{}, nil
 	}
-	client, err := sidecar.NewDirectoryClient(&sidecar.DirectoryClientArgs{
+	clientArgs := &sidecar.DirectoryClientArgs{
 		SidecarId:  sidecarId,
 		Store:      store,
 		Cards:      self.cards.For(sidecarId),
@@ -100,7 +102,11 @@ func (self *testDirectoryWorld) clientWith(sidecarId sidecar.Id, writer sidecar.
 		UnshownRepos:    options.unshownRepos,
 		NetworkId:       networkId,
 		Sign:            sign,
-	})
+	}
+	if options.runsConfig != nil {
+		clientArgs.RunsConfig = options.runsConfig
+	}
+	client, err := sidecar.NewDirectoryClient(clientArgs)
 	if err != nil {
 		self.t.Fatal(err)
 	}
