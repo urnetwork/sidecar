@@ -62,7 +62,7 @@ func TestProgramReadersHoldOnAForkInEveryOrder(t *testing.T) {
 			head := RecordChainHead{Seq: four.seq, Leaf: four.leaf}
 			link := programJournalEntry{head: head, previous: four.prev}
 			history := &programHistory{}
-			run := store.viewProgramWriter(t.Context(), vault, writer, runId, func(*recordReadLog, *RecordReadEntry, []*RecordReadEntry) error { return nil })
+			run := store.viewProgramWriterOnce(t.Context(), vault, writer, runId, func(*recordReadLog, *RecordReadEntry, []*RecordReadEntry) error { return nil })
 			for _, reads := range []struct {
 				name    string
 				admits  bool
