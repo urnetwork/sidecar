@@ -12,6 +12,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// A computer's address for outside assistants, in the form that a server takes.
+const testAssistantHost = "assistant-testtesttesttest.net.example"
+
 func newTestAssistantUse() *AssistantUse {
 	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "claude.ai", SidecarId: NewId(), Address: "https://" + testAssistantHost + "/mcp",
 		Areas: []AssistantArea{AssistantAreaFiles}, Days: 30, Code: "123456"}
