@@ -32,7 +32,8 @@
 //	limits    StorageExportSettings, which a holder's service carries in its tuning (StorageServiceTuning.Export), and
 //	          the hold's bound in the backend's settings (StorageBackendSettings.ExportHoldMaxCount)
 //
-// A device whose store another holds reads the same snapshot through the holder's store routes (storage_export_remote.go):
+// A device whose store another holds, one of its own from before a move being open or not, reads the same snapshot through
+// the holder's store routes (storage_export_remote.go):
 // an Owner's consented device alone. A hosted store, and an island another device holds, have no export here
 // (ErrStorageExportIncomplete). The log's replayed state is held whole, as the log's sequencer holds it
 // (storage-log-sequencer's TEAM-M2-22).
@@ -973,9 +974,17 @@ func (self *StorageExportSnapshot) Tip() *bridge.AuthPin {
 	return self.tip
 }
 
-// `ur storage export` and the storage screen's export (a plain act: it changes no store): the store this device holds,
-// or on an Owner's consented device the one another holds, into folder, its manifest signed by this device's identity
-// key. See the file header.
+// Whether another device holds the network's store in use. A store may be open here all the same, and is no export of the
+// network's then: the one this device held before a move, whose files are freed since the other device has them, or the one
+// that files still arrive in.
+func (self *Sidecar) storageHeldByAnother() bool {
+	identity, ref := self.currentIdentity(), self.CurrentStore().Ref()
+	return identity != nil && ref.Mode == StorageModeNetwork && ref.HolderId != nil && *ref.HolderId != identity.SidecarId
+}
+
+// `ur storage export` and the storage screen's export (a plain act: it changes no store): the network's store in use, this
+// device's own or on an Owner's consented device the one another holds, into folder, its manifest signed by this device's
+// identity key. See the file header.
 func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, progress func(StorageExportProgress)) (*StorageExportResult, error) {
 	if folder == nil {
 		return nil, errors.New("storage export: a folder is required")
@@ -989,7 +998,7 @@ func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, pr
 	}
 	ctx, release := self.holdOpen(ctx)
 	defer release()
-	if storage := self.storageComponent(); storage != nil {
+	if storage := self.storageComponent(); storage != nil && !self.storageHeldByAnother() {
 		if service := storage.held(); service != nil {
 			result, err := service.Export(ctx, &StorageHeldExportArgs{
 				Folder: folder, ExporterId: identity.SidecarId, Sign: sign, Progress: progress,

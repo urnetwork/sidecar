@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -332,6 +333,61 @@ func TestReseedWithholdsWhatADropDoneThereTook(t *testing.T) {
 				t.Errorf("%d of the dropped versions' %d segments withheld", result.DroppedCount, len(written))
 			}
 		}
+	}
+}
+
+// A DROP's job deleted a slot that only a version it took names. A device that kept the slot sends it again under that
+// version: evs refuses it by name, also once its table forgot the DROP, and takes one that another version names, or that the
+// DROP took nothing of since its job refused it.
+func TestReseedRefusesASlotADropTook(t *testing.T) {
+	fixture := newReseedFixture(t)
+	repoId := fixture.check.repoId
+	slotId, slotObject, slot := eraseTestSlot(t, "dropped", 1)
+	named := fixture.keptWithSlot(slotId, slotObject, slot, "a")
+	fixture.requireCommitted(fixture.reseed(named), 1)
+	keptId, keptObject, kept := eraseTestSlot(t, "kept", 1)
+	namedKept := fixture.keptWithSlot(keptId, keptObject, kept, "b")
+	fixture.requireCommitted(fixture.reseed(namedKept), 2)
+
+	statement, err := sidecar.ParseEvsStatement(named.GetStatement())
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := sidecar.EvsCheckRecordPayload(statement, named.GetPayload())
+	if err != nil || len(payload.Changes) != 1 {
+		t.Fatalf("the version's payload: %+v, %v", payload, err)
+	}
+	dropId, jobId := testId("the drop of a"), testId("the job of a")
+	void := func(dropId sidecar.Id) {
+		t.Helper()
+		if _, err := fixture.engine.drops.Update(fixture.paidContext(), fixture.cluster, repoId, func(state *DropTableState, now time.Time) (bool, error) {
+			state.Voids = append(state.Voids, &DropVoidRecord{DropId: dropId, State: DropStateRefusedMismatch})
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	void(testId("another drop"))
+	segmentCluster, err := fixture.host.Blobs.SegmentCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	drops := []*DropListDrop{{DropId: dropId, RefId: fixture.check.refId, Version: 3, PushId: testId("the push of the drop of a")}}
+	rows := []DropListRow{{EntrySha256: [32]byte(payload.Changes[0].Change.GetEntrySha256())}}
+	if _, err := segmentCluster.PutIfNoneMatch(fixture.ctx, DropFileKey(repoId, jobId, DropFileList, 0), EncodeDropListFile(repoId, jobId, 0, drops, rows), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	requireRefusal(t, fixture.reseedSlot(named, slotId, slot), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_DROPPED)
+	if indexes := fixture.slotIndexes(slotId); indexes != nil {
+		t.Fatalf("the slot the DROP took stands again: keys %v", indexes)
+	}
+	if recorder := fixture.reseedSlot(namedKept, keptId, kept); recorder.Code != http.StatusOK {
+		t.Fatalf("status %d (%s) for a slot of another version", recorder.Code, refusalOf(t, recorder).GetCode())
+	}
+	void(dropId)
+	if recorder := fixture.reseedSlot(named, slotId, slot); recorder.Code != http.StatusOK {
+		t.Fatalf("status %d (%s) for a slot of a DROP that took nothing", recorder.Code, refusalOf(t, recorder).GetCode())
 	}
 }
 

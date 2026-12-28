@@ -73,7 +73,8 @@ func (self *urDaemonNetwork) reseedRepo(ctx context.Context, network string, rep
 	if err != nil {
 		return nil, err
 	}
-	return client.Repo(repoId).Reseed(ctx, args)
+	// evs says first what it has of the repo, so that nothing deleted there for good goes back
+	return sidecar.NewStorageRecoverDeviceRepos(client, nil).Reseed(ctx, repoId, args)
 }
 
 // The named network's groups step of the repo: placed through its evs client, its group re-formed by its group

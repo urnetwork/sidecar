@@ -10,8 +10,10 @@
 //	         storage says that and how to go over (StorageApartFurther)
 //	groups   a repo whose keys changed after the copy was taken has its group formed again from a device that holds them all
 //	bring    each repo this device administers is sent as its mirror holds it, the config repo first: the store takes what it
-//	         lacks, and answers what it has. What a person erased goes ahead of all else, so nothing erased comes back
-//	left     what a try couldn't bring is kept by name and told (SidecarStorageState.BringLeft). It is tried again, ever more
+//	         lacks, and answers what it has. What a person erased goes ahead of all else, so nothing erased comes back. A repo
+//	         where the store deleted old versions for good that this device hasn't heard of waits for its mirror's sync
+//	         (evs_reseed_dropped.go)
+//	left     what a try couldn't bring is kept by repo and told by name (StorageApartSomeLeft). It is tried again, ever more
 //	         seldom, for as long as the store takes it. Until then this device hasn't brought its part, and the new holder hears
 //	         of which repos it holds more, so that nobody signs their shorter history as all there is (signStorageLoss). What no
 //	         try of this device can bring, since its own copy lacks it or the store went on with other changes in its place, is
@@ -27,6 +29,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -77,18 +80,31 @@ func (self *storageTakePart) clone() *storageTakePart {
 	return &copied
 }
 
-// What is left as the status names it, the names still to fill in.
-func (self *storageTakePart) leftOut() []*StorageLeftOut {
-	leftOut := []*StorageLeftOut{}
+// The repos of which something is left, each once.
+func (self *storageTakePart) leftRepoIds() []Id {
+	repoIds := []Id{}
 	for _, left := range self.Left {
-		repoId := left.RepoId
-		at := slices.IndexFunc(leftOut, func(each *StorageLeftOut) bool { return *each.RepoId == repoId && each.Kind == left.Kind })
-		if at < 0 {
-			at, leftOut = len(leftOut), append(leftOut, &StorageLeftOut{Kind: left.Kind, RepoId: &repoId})
+		if !slices.Contains(repoIds, left.RepoId) {
+			repoIds = append(repoIds, left.RepoId)
 		}
-		leftOut[at].Count += left.Count
 	}
-	return leftOut
+	return repoIds
+}
+
+// The names of repoIds, sorted, those without one last, as "".
+func (self *Sidecar) storageRepoNames(repoIds []Id) []string {
+	known, _ := self.RepoNames()
+	names := []string{}
+	for _, repoId := range repoIds {
+		names = append(names, known[repoId])
+	}
+	slices.SortFunc(names, func(left string, right string) int {
+		if (left == "") != (right == "") {
+			return -strings.Compare(left, right)
+		}
+		return strings.Compare(left, right)
+	})
+	return names
 }
 
 // Goes over to the device whose copy took the holder's place, this one's own among them, where there is one. Whether it began.
@@ -345,13 +361,16 @@ func (self *Sidecar) bringStorageRepo(ctx context.Context, evs *EvsClient, repos
 		failed = errors.Join(failed, ref.Stopped)
 		ended := ref.Ended()
 		left = append(left, &storagePartLeft{
-			RepoId: repoId, Kind: StorageLeftOutHistory, Count: int64(max(1, ref.MirrorVersion-ref.Version)), Ended: ended,
+			RepoId: repoId, Kind: StorageLeftOutHistory, Count: max(1, int64(ref.MirrorVersion)-int64(ref.Version)), Ended: ended,
 			Forked: ended && !errors.Is(ref.Stopped, ErrEvsReseedMirrorPartial) && !errors.Is(ref.Stopped, ErrEvsMirrorRecordInvalid),
 		})
 	}
 	for _, slot := range result.Slots {
-		// one of no version that went is told with its ref, and one that the store has otherwise is there
-		if slot.Refused == nil || IsEvsRefusal(slot.Refused, protocol.EvsRefusalCode_EVS_REFUSAL_SLOT_STALE) || IsEvsRefusal(slot.Refused, protocol.EvsRefusalCode_EVS_REFUSAL_SLOT_UNKNOWN) {
+		// one of no version that went is told with its ref, one that the store has otherwise is there, and one that it
+		// deleted for good stays so
+		if slot.Refused == nil || slices.ContainsFunc([]protocol.EvsRefusalCode{
+			protocol.EvsRefusalCode_EVS_REFUSAL_SLOT_STALE, protocol.EvsRefusalCode_EVS_REFUSAL_SLOT_UNKNOWN, protocol.EvsRefusalCode_EVS_REFUSAL_DROPPED,
+		}, func(code protocol.EvsRefusalCode) bool { return IsEvsRefusal(slot.Refused, code) }) {
 			continue
 		}
 		failed = errors.Join(failed, slot.Refused)

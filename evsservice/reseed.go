@@ -30,7 +30,9 @@
 //	           it (read.go), which is how a reader's AcceptReseed gets it. Its 200 says what of the ref is lost
 //	end        {end: ref_id, version, chain}: the device has sent all it holds of the ref, and signs nothing. Its 200
 //	           says what of the ref up to that head came back without its content and nothing in the ref's history
-//	           explains (reseed_absent.go): 409 BASE_STALE where the head is another by now. It writes nothing
+//	           explains (reseed_absent.go): 409 BASE_STALE where the head is another by now, and 404 NOT_FOUND where
+//	           evs has nothing of the ref, by which a device learns how far a repo came that lists nothing. It writes
+//	           nothing
 //
 // What the reseed mode skips of a push's checks, each of which a site loss makes impossible: 5b's time window and
 // TIME_STALE; 5b's binding of the statement to the token, since an admin's device re-seeds other signers' pushes; 5c's
@@ -1082,8 +1084,9 @@ func (self *pushAttempt) checkReseedCited(view *PushView, tokenPath sidecar.EvsT
 }
 
 // A slot call: see the file header. 200 with an empty EvsPushReply once the slot stands without any key an ERASE evs
-// holds covers, or holds no key and is not stored; 409 SLOT_UNKNOWN while no re-seeded version names it, and 409
-// SLOT_STALE when the cluster already holds another object at its id, which is left as it is.
+// holds covers, or holds no key and is not stored; 409 SLOT_UNKNOWN while no re-seeded version names it, 409 DROPPED
+// when only what a DROP took of the version names it (reseed_dropped.go), and 409 SLOT_STALE when the cluster already
+// holds another object at its id, which is left as it is.
 func (self *EvsEngine) serveReseedSlot(request *EvsRequest, body *protocol.EvsReseedRequest) {
 	invalid := func(detail string) {
 		request.Refuse(newEvsCheckRefusal(EvsCheckReasonInvalid, detail).Reply(sidecar.Id{}))
@@ -1119,6 +1122,10 @@ func (self *EvsEngine) serveReseedSlot(request *EvsRequest, body *protocol.EvsRe
 	refId := sidecar.Id(push.GetRefId())
 	request.NoteRefIds(refId)
 	named, err := self.reseededVersionNames(request.Ctx, request.Cluster, request.RepoId, refId, statement, slotId)
+	if errors.Is(err, errReseedSlotDropped) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_DROPPED)
+		return
+	}
 	if err != nil {
 		request.Unavailable(nil)
 		return
@@ -1214,7 +1221,8 @@ func (self *EvsEngine) serveReseedSlot(request *EvsRequest, body *protocol.EvsRe
 }
 
 // Whether statement's push stands committed in refId's history as a re-seeded version whose payload names slotId: a
-// slot its new-objects list introduces or one of its entry versions names. A re-seeded version is a one-part push's
+// slot its new-objects list introduces or one of its entry versions names, errReseedSlotDropped where a DROP that ran here
+// took each of those. A re-seeded version is a one-part push's
 // EVS_BATCH_RESEED record, or a seal whose parts are EVS_BATCH_RESEED records (QD-818): the record's type is the mark.
 // A push the push route committed, one-part or sealed, names nothing for a re-seed.
 func (self *EvsEngine) reseededVersionNames(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, statement *sidecar.EvsStatement, slotId sidecar.Id) (bool, error) {
@@ -1262,11 +1270,14 @@ func (self *EvsEngine) reseededVersionNames(ctx context.Context, cluster sidecar
 	default:
 		return false, nil
 	}
-	for _, object := range payload.NewObjects {
-		if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT && bytes.Equal(object.Id, slotId.Bytes()) {
-			return true, nil
-		}
+	introduced := slices.ContainsFunc(payload.NewObjects, func(object *sidecar.EvsNewObject) bool {
+		return object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT && bytes.Equal(object.Id, slotId.Bytes())
+	})
+	isDropped, err := self.droppedEntries(ctx, cluster, repoId, refId)
+	if err != nil {
+		return false, err
 	}
+	dropped := false
 	for _, change := range payload.Changes {
 		if !change.WritesEntry() {
 			continue
@@ -1275,13 +1286,23 @@ func (self *EvsEngine) reseededVersionNames(ctx context.Context, cluster sidecar
 		if err != nil {
 			return false, err
 		}
-		for _, named := range entry.GetSlotIds() {
-			if bytes.Equal(named, slotId.Bytes()) {
+		names := slices.ContainsFunc(entry.GetSlotIds(), func(named []byte) bool { return bytes.Equal(named, slotId.Bytes()) })
+		// what stands in for an entry version that is gone names nothing, and the push that brought a slot names it
+		if !names && !(introduced && change.Elided) {
+			continue
+		}
+		if !isDropped(change.Change.GetEntrySha256()) {
+			if names {
 				return true, nil
 			}
+			continue
 		}
+		dropped = true
 	}
-	return false, nil
+	if dropped {
+		return false, errReseedSlotDropped
+	}
+	return introduced, nil
 }
 
 // The joined payload of a committed seal that seals a re-seeded push in parts (QD-818): every part it names an
@@ -1408,6 +1429,11 @@ func (self *EvsEngine) serveReseedEnd(request *EvsRequest, end *protocol.EvsRese
 		return
 	}
 	request.NoteRefIds(refId)
+	head, err := self.heads.ReadCluster(request.Ctx, request.Cluster, request.RepoId, refId)
+	if err == nil && (head.Absent() || head.Version() == 0) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		return
+	}
 	losses, ok := self.readReseedEnd(request, refId, end.GetVersion(), [sha256.Size]byte(end.GetChain()))
 	if !ok {
 		return

@@ -2590,6 +2590,10 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v127, updated 2026-12-28 for a new file's name under its push's own generation (decision 1657), adds no row. evs-11 has with
 # each name in a table the number of the generation that seals it, where that isn't the path epoch's. evs-12's statement of the
 # push shows it already. Written, and in no release.
+# v128, updated 2026-12-28 for the device that has a network's own storage (owner decisions 1654 and 1661), adds no row. api-5
+# keeps with the identities of a network whose own device keeps its storage which device that is, and which ones had it before,
+# in turn: at each move, and as one goes on in a lost one's place. So no second copy goes on beside the first. Nothing says what
+# any of them stores. Written, and in no release.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -2694,7 +2698,7 @@ api-4:
 api-5:
   service: api
   store: sidecar_identity, sidecar_identity_binding, sidecar_let_in, sidecar_enclave_let_in, sidecar_presence_key
-  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time, whether the device says that it runs in a browser, and, for a device that a person signed in on, its app's own client and the session of the sign-in it lives on, so that its removal ends that sign-in); only for a network whose log is at home, which of its devices were let in, whose they are, by which device and how, whether by that person's own word, whether it is a browser, and when, the agents' enclaves that a person's own device let in, with their end (QD-1984), and the public halves of their presence keys with their end (POST /sidecar/let-in; owner decision 1610); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record); and kept nowhere, the other devices of its member that a device's verified log admits, which it names with a removal it signed on Community and with the question what a removal would sign out (POST /sidecar/removal-preview, asked before a person confirms one and for an approval that would remove a device), with the device it is about
+  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; of a network whose own device keeps its storage, which device that is and which ones had it before, in turn, from its first move on, with the tag of its enclave where it is one's start (POST /sidecar/storage-holder; owner decisions 1654 and 1661); append-only bindings (generation, client_id, client public key, dual signatures, time, whether the device says that it runs in a browser, and, for a device that a person signed in on, its app's own client and the session of the sign-in it lives on, so that its removal ends that sign-in); only for a network whose log is at home, which of its devices were let in, whose they are, by which device and how, whether by that person's own word, whether it is a browser, and when, the agents' enclaves that a person's own device let in, with their end (QD-1984), and the public halves of their presence keys with their end (POST /sidecar/let-in; owner decision 1610); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record); and kept nowhere, the other devices of its member that a device's verified log admits, which it names with a removal it signed on Community and with the question what a removal would sign out (POST /sidecar/removal-preview, asked before a person confirms one and for an approval that would remove a device), with the device it is about
   why: durable identity across the reaper; peer binding checks (§5.5, §6.4); git committer resolution (owner decision 81)
   ttl: never reaped; deleted with their network; lookups only in ops-1's logs
   owner: §5.15
@@ -10175,7 +10179,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 | A Community store is lost with no export: its log past what devices retained and every repo no cache holds | Medium | High | the storage screen says so and offers `ur storage export` (§11.13.1); daemon devices retain every entry from the retention point, which a restore adopts (D-TEAM-39) |
 | A downgrade with no store indexer leaves the log with no sequencer until the wizard names a destination | Medium | Medium | the bar on Owners' devices; statements wait; the hosted copies stay readable for the grace (§20.7) |
 | A Community client its store revoked passes every server gate until the revoking device's removal of it at api lands | Low | High | the removal goes with the revocation and is retried until api answers (7.10); every device and the holder refuse it meanwhile (§8.6); disclosed (§2.8, §2.10) |
-| On Community a thief holding an unlocked device of the person's removes the person's other devices' clients at api, which asks no presence key for a person's own devices, the log being the store's; for somebody else's, in a Team whose log is at home, it does ([owner decision 1610](#od-1610)) | Low | Medium | a denial only: the removed devices re-enroll under their `sidecar_id` and stay admitted in the store, whose holder refuses an uncountersigned revocation where 7.9's presence row asks one; the person revokes the stolen device |
+| On Community a thief holding an unlocked device of the person's removes the person's other devices' clients at api, which asks no presence key for a person's own devices, the log being the store's; for somebody else's, in a Team whose log is at home, it does ([owner decision 1610](#od-1610)) | Low | Medium | a denial only: api refuses a removed device under its `sidecar_id` (`sidecar_revoked`), so each signs in again as a new device and is let in anew, by a device that stands or by the recovery code; in the store the old ones stay admitted, whose holder refuses an uncountersigned revocation where 7.9's presence row asks one; the person revokes the stolen device |
 | A Community store held by an indexer enclave is rolled back by its host, or the enclave's cloud account stops it (owner decisions [816](#od-816), [817](#od-817)) | Low | Medium | devices' pins refuse the lower head and the holder adopts their retained entries before appending (D-TEAM-39); caches and queues carry a stop; the storage screen names the cloud and says why |
 | A client of the network registers `evs/store` marked `network` with a forged Genesis hash, so the listeners list shows a joining island device a forged store | Low | High | the joining device holds the Genesis it reads to the entry's hash, and the person compares the safety number over it on the joining device and on a device of the real store before any admission (§5.6), which also chooses between two `network` entries; nothing moves before that admission verifies |
 | A person pairs an island with a device that is not theirs, or a client poses as their other device to pair ([owner decision 816](#od-816)'s answer 19) | Low | Medium | the pairing is for reach alone, never storage or keys; the pairing number over both identity keys on both devices, each filing its admission only once both confirmed; the route answers only while pairing is open on the island's device, naming the asking device; api refuses a client it lists as tagged; unpairing or a compromise revocation ends it (7.9's pair and unpair rows) |
@@ -15813,7 +15817,7 @@ config     the source's device names, tags and rules offered to a config writer 
            signed into the destination's config
 ```
 
-The store export (`ur storage export`) is the other export: a store's sealed objects as they are with a manifest, restored only through the wizard as a migration source (11.13.1), where `ur evs export` above writes one repo's plain git for use outside URnetwork.
+The store export (`ur storage export`) is the other export: a store's sealed objects as they are with a manifest, restored only through the wizard as a migration source (11.13.1), where `ur evs export` above writes one repo's plain git for use outside URnetwork. It is always of the storage in use. A device that gave the storage to another, or only gets it, exports through the holder, though a store of its own is still open there, and where the holder doesn't answer the export ends with that and writes no manifest.
 
 ### 11.13 Backend, IOPS, GC, quotas, durability
 
@@ -16517,8 +16521,15 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           and names each such DROP in drops {statement 1, body 2} on every call of the push. What the mirror still
           holds under a DROP goes back whole, since a mirror gives up its copies only once evs reported the DROP
           done, so of any other the device can't know that no cancel came, and the DROP takes it at the new store in
-          its turn; only what a DROP done at that store itself took is held back; and evs verifies the DROP's
-          signature and its admin, that its base is at or past the version, and that
+          its turn; only what a DROP done at that store itself took is held back. A device that was off may never
+          have heard of such a DROP. So a device that brings what it holds into a store with a history looks first
+          at that history past its own: with a DROP there the whole repo waits until its mirror read it, as it does
+          while the store doesn't answer what it deleted. A ref that went on with other changes there sends nothing,
+          for no sync brings that DROP here, and its person is told. evs itself refuses a slot that only versions a
+          DROP there took name, 409 DROPPED, for as long as it has the repo, by the lists of its drop jobs. A
+          segment's upload names no version, and a later version may bring the same bytes, so that refusal is the
+          device's alone. The end of a ref that evs has nothing of is answered 404 NOT_FOUND; and evs verifies the
+          DROP's signature and its admin, that its base is at or past the version, and that
           it lists each change it lets pass, refusing zeros or a missing kind-1 segment no DROP covers; what stands
           for the version from then on says only its hash and that it is gone, and its record names what it came back
           without (EvsReseedAbsent, below);
@@ -17575,20 +17586,53 @@ end       the device's own store is kept until the store in use has each reposit
 
 ```text
 when      the holder hasn't answered for 5 min, or was removed, and doesn't answer a last question
-question  it names the time the copy is from and each repository that isn't in it, or how many have no name on this
-          device, and says that they are gone. The yes carries a digest of exactly that; a copy that changed since asks
-          again
+question  it names the time the copy is from, each repository that isn't whole in it, or how many have no name on this
+          device, and what the holder's disk didn't give when it was copied. What is missing stays with the lost device,
+          and nothing says that it is gone (owner decision 1655). The yes carries a digest of exactly that; a copy that
+          changed since asks again
 who       an Owner's own device signs that the copy's device holds the network's storage and the lost one doesn't, with
           a presence key where the network asks for one. The copy's device believes nothing of it: it checks the asker,
           the holder's silence, the copy and the signatures by its own verified log
 log       the copy's log goes on with every entry that either device read, each under the log's own rules, and then
           takes the signatures as from any holder. A log short of what the signer read, or another one, refuses, and
           the copy stays what it was
+ready     nobody is signed out before the copy could go on (owner decision 1654). The copy's device makes every check
+          first, and answers that it is ready. It writes nothing for that
+servers   api has which device holds the storage of a network whose own device does. The Owner's device ends the lost
+          one's sign-in there, and the same call names the device that goes on (POST /network/remove-client,
+          `storage_to`). api writes both in one transaction, or neither: while another standing device has the storage
+          than the one removed, nothing is removed, the refusal names that one, and the copy stays a copy. So two copies
+          that reach neither each other nor a third can't both do it, and one Owner's device that alone can't reach a
+          healthy holder has to be answered by the others first (where). Where the new holder is itself removed, the
+          next goes on in its place
+moves     api hears of every other change of the holder too (owner decision 1661), or a copy that was off during a move
+          could go on in the place of the device from before. An Owner's device signs who has the storage, under a
+          purpose of its own, so that it is no statement of the log (POST /sidecar/storage-holder). Nobody is signed
+          out. Before the log names another device, api has the one with the storage. Before that one's log stops for
+          the new one, api has the new one, and while api doesn't answer the move waits and the old holder goes on. An
+          enclave's start is told before its disk can open, with its enclave's tag, so that a later start goes on from
+          it. A move home from our servers is written as they let go of the storage. A move that is given back or
+          called off names the holder that stays. The storage may come back to a device that had it before: the newest
+          word counts. A caller that names another device before it than api has is refused with that one's name,
+          and saying the same again changes nothing. Where the device that api was told of is removed before it had
+          the storage, the device that signs the removal says once more which one has it
+unknown   api may refuse by a device that the asking device's log doesn't name: the copy, or the export of a restore, is
+          from before that device joined. The person is asked a second question then: which device that is, by its name
+          or the beginning of its id, and since when, and whether it is lost too. Their word signs its removal by the id
+          in the refusal, and what was refused is sent again. Only an Owner's own device, with the computer's unlock or
+          the presence key as for the first yes, and never an agent, never by itself. What was saved only on that device
+          stays there. A restore of an export doesn't ask where api says that all of that device's clients are gone, since its
+          person was told to remove it and did. Nothing else takes such a device for removed: the clients of one that
+          rests end after 30 days. An enclave's start that is refused so has the same question. A device that the log
+          names is removed in the list of devices, as any other
+where     before that, the asking device asks every standing device of the network's members where the storage is, 64 at
+          a time. One that answers for the holder, or names another new one, ends it. A device that lists the log and
+          doesn't answer may have taken it over: the page says "no answer yet", and nobody is signed out
 alone     of two copies that two Owners press at the same moment one goes on. A device that lists the log, serves it
           and is named by it has taken it over: the asking device looks before its person signs, the copy's device
           before its log takes anything. Then the copy's device asks each other device that keeps one: the one that
           asked before goes first, else the smaller id; it asks once more after its own record says that it goes on,
-          and there the smaller id goes first. Two that can't reach each other can still both do it
+          and there the smaller id goes first
 refusal   takes away what the taking over wrote into the copy's log, newest entry first
 after     the copy's directory becomes that device's store. Each other device that finds the holder silent and the same
           log there, holding all that it read, goes over by itself. For up to 30 days every device sends what it has
@@ -17596,13 +17640,20 @@ after     the copy's directory becomes that device's store. Each other device th
           for the repositories it administers. Until every device did and that is signed, or the 30 days are over, no
           deletion of old versions that had its window runs there, also after a restart: its cancel may be in what is
           still to come
-left      a device that couldn't bring all it holds hasn't brought its part. It keeps what is left by repository, says
-          so (BringLeft), and tries again, first after a minute and then every 6 h at the latest. No device signs a
+left      a device that couldn't bring all it holds hasn't brought its part. It keeps what is left by repository, names
+          those to its person, and tries again, first after a minute and then every 6 h at the latest. No device signs a
           repository as all there is while another holds more of it that a try may bring. What no try brings, since the
           device's own copy lacks it or the storage went on with other changes in its place, is told, and nobody waits
-          for it
+          for it. What was deleted for good in the storage doesn't come back that way (re-seed, above)
 lost      the lost device is removed from the network, so that it can't serve its old store. Where that needs a key the
           page keeps "Remove <device>" until it is done. Nothing here deletes any of the network's content
+back      the lost device that comes back finds itself signed out. Its page of the storage says so, and that what was
+          saved only there is still on it, and it can export it (owner decision 1655)
+further   a device that read more of the log than the one that goes on with it stays with what it has: it would have to
+          forget what it knows to be so. Its page says that, and that signing out and in takes it over
+gap       a copy or an export that lacks what the disk didn't give is never said to be whole: a copy like that is
+          "partial", its row, the question, an export's end and an import's check say how much is missing and of which
+          repositories (owner decision 1656)
 ```
 
 **A move whose mover is lost** (D-EVS-83; the owner, 2026-12-25; not built). The device that moves a store can be lost in the middle. Another Owner's device then finishes the move, or takes the old store into use again, after a wait and on that Owner's own confirmation there:
@@ -37650,6 +37701,7 @@ Compiled from the sections' Interfaces subsections and the tables they point to 
 | `GET /network/member-invites`; `POST /network/member-invite-revoke` | Network, role-gated | A Team's open invitations, and taking one back | §7.17 |
 | `POST /sidecar/removal-preview` | Client | Whether removing a device signs its app out too | §7.10 |
 | `POST /sidecar/let-in` | Client | Which devices a network with its log at home let in | §7.10 |
+| `POST /sidecar/storage-holder` | Client | Which device has a network's own storage | §11.13.1 |
 | `POST /sidecar/waiting-refuse` | Client | Refuse a device that waits to be let in | §7.17 |
 | `POST /auth/sso-discover`; `GET /auth/sso/callback` | Public | SSO discovery and callback | §7.17 |
 | `POST /auth/sso-sign-in`; `POST /auth/team-repair` | Public | Redeem a team sign-in's code; an Owner's repair of the IdP that keeps them out | §7.6 |

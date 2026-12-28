@@ -905,7 +905,7 @@ func (self *Sidecar) removeStorageCopiesLeft(ctx context.Context) error {
 	return self.removeStorageCopyDirectories(ctx, func(record *storageCopiesRecord) *[][]byte { return &record.Left })
 }
 
-// The status's fields for the storage page's row, and what this device couldn't bring there.
+// The status's two fields for the storage page's row, and which repositories this device couldn't bring there whole.
 func (self *Sidecar) fillStorageCopiesStatus(status *SidecarStorageState) {
 	if _, network := self.storageCopiesOf(); !network {
 		if self.movedStorageCopy() != nil {
@@ -915,8 +915,7 @@ func (self *Sidecar) fillStorageCopiesStatus(status *SidecarStorageState) {
 	}
 	status.CopiesOffered, status.CopyStays = true, self.keepsStorageCopyAhead()
 	if record, err := self.storageCopiesRecord(); err == nil && record.Part != nil && len(record.Part.Left) != 0 {
-		status.BringLeft = record.Part.leftOut()
-		self.nameStorageLeftOut(status.BringLeft)
+		status.tellNotBrought(self.storageRepoNames(record.Part.leftRepoIds()))
 	}
 	if state, err := self.verifiedConfigState(); err == nil {
 		designated, _ := self.storageCopyDevices(state)

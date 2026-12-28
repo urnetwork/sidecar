@@ -479,7 +479,8 @@ func (self *storageRecoverEvsRepos) Place(ctx context.Context, repoId Id) (*EvsR
 	return self.client.Repo(repoId).ReseedPlace(ctx, &EvsReseedPlaceArgs{ReformGroup: self.reform})
 }
 
-// See StorageRecoverDeviceRepos. The holder says first what it has, so that nothing of that stops the walk.
+// See StorageRecoverDeviceRepos. The holder says first what it has, so that nothing of that stops the walk, and nothing that
+// was deleted there for good goes back.
 func (self *storageRecoverEvsRepos) Reseed(ctx context.Context, repoId Id, args *EvsReseedArgs) (*EvsReseedResult, error) {
 	stored, answered, err := storageStoredRefs(ctx, self.client, repoId)
 	if err != nil && !answered {
@@ -489,12 +490,12 @@ func (self *storageRecoverEvsRepos) Reseed(ctx context.Context, repoId Id, args 
 	if args != nil {
 		asked = *args
 	}
-	asked.Stored = stored
+	asked.Stored, asked.AskStored = stored, err != nil
 	return self.client.Repo(repoId).Reseed(ctx, &asked)
 }
 
 // The heads of repoId's refs as the store has them, by ref. answered: an error is the store's refusal of the repo, a deleted
-// one's for one, and says nothing against sending what it takes.
+// one's for one, which may take what it lacks all the same.
 func storageStoredRefs(ctx context.Context, evs *EvsClient, repoId Id) (stored map[Id]*EvsReseedStored, answered bool, err error) {
 	listing, err := evs.Repo(repoId).ListRefs(ctx, nil)
 	if err != nil {
