@@ -245,6 +245,11 @@ func (self *recoveryDaemon) bindUnlocked(ctx context.Context, asked context.Cont
 		// one that is signed may land, whatever became of its post
 		first(rotation != nil)
 	}
+	if wraps, ok := target.(interface {
+		AwaitRecoveryWraps(ctx context.Context, rotation *RecoveryRotation)
+	}); ok {
+		wraps.AwaitRecoveryWraps(ctx, rotation)
+	}
 	return rotation, err
 }
 
