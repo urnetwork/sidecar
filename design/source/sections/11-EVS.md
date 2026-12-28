@@ -2807,7 +2807,9 @@ store     on a local store only, for an Owner's consented device: GET /evs/v1/st
           object read names it, ?snapshot=<id>. A store keeps one snapshot at a time, its holder's own export's
           among them, 503 while another stands; it ends 10 min after the device's last read, at its next one, or
           when the store's writes outran it, and is 404 from then on, so the export runs again, writing only what
-          it lacks. GET /evs/v1/store/status for any sidecar the store admits (11.13.1's status row)
+          it lacks. An object whose header the holder's disk doesn't give is in its page by its key alone, marked
+          damaged, and ?check=<key> beside the name answers one object's line after the holder read it whole, by
+          which the caller tells a damaged object from a connection that broke. GET /evs/v1/store/status for any sidecar the store admits (11.13.1's status row)
 ```
 
 A repo whose id the destination already holds is no clash where its history extends the destination's on every ref: only the versions the destination lacks move, as when repos moved down meet the hosted copies a payment restored in their grace (11.13.1's restore row); one that diverged on any ref, as an island's copy of a repo it took from the store (11.13.1's move row), is a clash. A clash is otherwise a repo being moved that meets one of the destination's of its kind and display name, or a singleton, which a network or a member has one of by kind: config, mailcfg, listeners, the mail repos (a member's mailbox, a group inbox by its address) and a member's vault and agents repos. The wizard asks about each clash in turn, none chosen ahead: keep both moves the repo whole beside the destination's, its display name suffixed with the source's name, the device's, as "notes (Pixel)", or "(hosted)" or "(`export <date>`)" where the source is no device, while into a store an export brought back (11.13.1) the repo that moves keeps its name and that store's own takes the export's, "notes (`export <date>`)", so the copy from the export is the dated one whichever way the merge runs; merge writes the source's content into the destination's repo by kind, through a device that reads both; skip leaves the source's copy where it is, never freed, and the bar with it, until the person deletes it there, readable and writable at its source, the device routing that repo to the old store's holder, its own island or the old holder while it lives (QD-1572). A singleton offers only merge or skip, another record repo or a `secret`, which have no merge, only keep both or skip, and a diverged repo of the same id only merge, which delivers the source's later pushes as a write queue (11.11), or skip. Merge by kind (D-EVS-78):
@@ -4902,6 +4904,9 @@ message EvsStoreManifest {              // §6 Signed, purpose store-export, by 
   repeated EvsStoreManifestRepo repos = 7; // every repo, by repo_id ascending
   bytes objects_sha256 = 8;             // SHA-256 of the folder's objects list, which the importer streams and hashes
   uint64 object_count = 9;              // the list's lines, one an object
+  repeated string left_out_keys = 10;   // the keys of the objects that the store's disk didn't give, by key ascending: they
+                                        // are in neither the folder nor the list. At most 2,000
+  uint64 left_out_count = 11;           // how many they were; 0 for an export that has everything
 }
 message EvsStoreManifestRepo {          // one repo of an export
   bytes repo_id = 1;

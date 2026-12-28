@@ -732,6 +732,13 @@ func (self *Sidecar) readOwnStorageCopy(ctx context.Context, copied *storageCopy
 	}
 	answer.DoneByteCount, answer.ByteCount, answer.RepoCount = state.ByteCount, state.ByteCount, int64(len(repoIds))
 	answer.CurrentAtMs, answer.CheckedAtMs = state.TakenMs, state.CheckedMs
+	answer.HolderUnreadCount = state.UnreadCount
+	keys := []string{}
+	for _, unread := range state.Unread {
+		keys = append(keys, unread.Key)
+	}
+	answer.HolderUnread = storageLeftOutOf(keys)
+	answer.HolderUnread = answer.HolderUnread[:min(len(answer.HolderUnread), StorageCopyMissingNameMaxCount)]
 	answer.TipVersion, answer.GenesisSha256, answer.ContentSha256 = state.Tip.Version, bytes.Clone(state.GenesisSha256), storageCopyContent(state)
 	if answer.ReposNamed = len(repoIds) <= storageCopyNamedRepoMaxCount; answer.ReposNamed {
 		slices.SortFunc(repoIds, Id.Cmp)
@@ -749,6 +756,12 @@ func storageCopyContent(state *storageCopyState) []byte {
 	for _, key := range state.Damaged {
 		hash.Write(binary.BigEndian.AppendUint32(nil, uint32(len(key))))
 		hash.Write([]byte(key))
+	}
+	for _, unread := range state.Unread {
+		if !unread.Kept {
+			hash.Write(binary.BigEndian.AppendUint32(nil, uint32(len(unread.Key))))
+			hash.Write([]byte(unread.Key))
+		}
 	}
 	return hash.Sum(nil)
 }
@@ -1018,6 +1031,12 @@ func (self *Sidecar) fillStorageCopyRow(row *StorageCopy, answer *storageCopyAns
 	}
 	row.DoneByteCount, row.ByteCount, row.RepoCount = answer.DoneByteCount, answer.ByteCount, answer.RepoCount
 	row.CurrentAtMs, row.CheckedAtMs = answer.CurrentAtMs, answer.CheckedAtMs
+	row.HolderUnreadCount, row.HolderUnread = answer.HolderUnreadCount, nil
+	for _, each := range answer.HolderUnread {
+		unread := *each
+		row.HolderUnread = append(row.HolderUnread, &unread)
+	}
+	self.nameStorageLeftOut(row.HolderUnread)
 	missing, known := storageCopyMissing(state, answer)
 	if row.MissingKnown = known; !known {
 		return

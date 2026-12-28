@@ -61,6 +61,10 @@ type StorageCopy struct {
 	MissingNames []string `json:"missing_names,omitempty"`
 	// names what is missing and CurrentAtMs together (StorageCopiesAct.MissingMark)
 	MissingMark string `json:"missing_mark,omitempty"`
+	// how many objects the holder's own disk didn't give when the copy was last brought up to date, and what they are, at most
+	// StorageCopyMissingNameMaxCount lines. The copy keeps what it had of them, and asks for them again each time
+	HolderUnreadCount int64             `json:"holder_unread_count,omitempty"`
+	HolderUnread      []*StorageLeftOut `json:"holder_unread,omitempty"`
 	// when it last held everything, when it last checked it whole, and when it was last heard; 0 for never
 	CurrentAtMs int64 `json:"current_at_ms"`
 	CheckedAtMs int64 `json:"checked_at_ms"`

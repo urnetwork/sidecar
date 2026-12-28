@@ -60,6 +60,8 @@ type storageCopyFolder struct {
 	// the export's directory and the files of its own in it, by name
 	directory string
 	files     map[string][]byte
+	// the keys of what the copy's disk didn't give: the export doesn't have them (storage_unreadable.go)
+	leftOut map[string]bool
 }
 
 // A file of the export's own, in memory until it is whole.
@@ -103,7 +105,7 @@ func (self *storageCopyFolder) OpenFile(name string) (io.ReadCloser, int64, erro
 		return nil, 0, fs.ErrNotExist
 	}
 	key, ok := storageExportObjectKey(directory, name)
-	if !ok || !EvsStoreObjectExportable(key) {
+	if !ok || !EvsStoreObjectExportable(key) || self.isLeftOut(key) {
 		return nil, 0, fs.ErrNotExist
 	}
 	object, err := self.source.Stat(self.ctx, key)
@@ -118,6 +120,13 @@ func (self *storageCopyFolder) OpenFile(name string) (io.ReadCloser, int64, erro
 		return nil, 0, err
 	}
 	return body, object.ByteCount, nil
+}
+
+// Whether the export was made without the object at key.
+func (self *storageCopyFolder) isLeftOut(key string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.leftOut[key]
 }
 
 // Visits the export's files under a prefix, from memory and from the copy.
@@ -140,14 +149,14 @@ func (self *storageCopyFolder) ListFiles(prefix string, visit func(name string, 
 		return nil
 	}
 	objects := newStorageObjectPager(self.ctx, func(ctx context.Context, after string) ([]*StorageObject, string, bool, error) {
-		return self.source.List(ctx, "", after, DefaultStorageCopySettings().PageCount)
+		return storageListWithUnreadable(ctx, self.source, "", after, DefaultStorageCopySettings().PageCount)
 	})
 	for {
 		object, err := objects.next()
 		if err != nil || object == nil {
 			return err
 		}
-		if !EvsStoreObjectExportable(object.Key) {
+		if object.Damaged || !EvsStoreObjectExportable(object.Key) || self.isLeftOut(object.Key) {
 			continue
 		}
 		name, err := storageExportObjectName(directory, object.Key)
@@ -220,13 +229,20 @@ func (self *Sidecar) openStorageCopyFolder(ctx context.Context) (_ *storageCopyF
 	}
 	closes = append(closes, snapshot.Release)
 	folder := &storageCopyFolder{ctx: ctx, source: snapshot, files: map[string][]byte{}}
-	if _, err := ExportStorage(ctx, &StorageExportArgs{
+	exported, err := ExportStorage(ctx, &StorageExportArgs{
 		Source: snapshot, Folder: folder,
 		Sign: func(body []byte) (*bridge.Signed, error) {
 			return self.Sign(StorageExportManifestPurpose, bridge.SignedType_SIGNED_EVS_STORE_MANIFEST, body, nil)
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, nil, err
+	}
+	folder.stateLock.Lock()
+	defer folder.stateLock.Unlock()
+	folder.leftOut = map[string]bool{}
+	for _, key := range exported.leftOutKeys {
+		folder.leftOut[key] = true
 	}
 	return folder, letGo, nil
 }

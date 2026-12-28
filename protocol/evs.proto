@@ -810,6 +810,8 @@ message EvsListedObject {               // one object of a list route's page
   string entry_state = 4;               // an idx/ entry's state while its head lists path-epoch sources, as its object
                                         // metadata holds it; empty: none. In a store snapshot's pages alone, which an
                                         // export lists it from (11.13.1)
+  bool damaged = 5;                     // the holder's disk doesn't give it: its header doesn't read, and key is all that
+                                        // is known, or for ?check= its bytes don't. In a store snapshot's answers alone
 }
 message EvsMoveRequest {                // POST .../move (11.12's cut row; admin, source); a 200 carries no body
   bytes migration_id = 1;               // the migration repo/ is moving under, or for the cut-over the one it starts

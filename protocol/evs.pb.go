@@ -6695,11 +6695,14 @@ func (x *EvsObjectsReply) GetAfter() string {
 }
 
 type EvsListedObject struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	ByteCount     uint64                 `protobuf:"varint,2,opt,name=byte_count,json=byteCount,proto3" json:"byte_count,omitempty"`
-	Sha256        []byte                 `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`                           // SHA-256 of its bytes as served
-	EntryState    string                 `protobuf:"bytes,4,opt,name=entry_state,json=entryState,proto3" json:"entry_state,omitempty"` // an idx/ entry's state while its head lists path-epoch sources, as its object
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Key        string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	ByteCount  uint64                 `protobuf:"varint,2,opt,name=byte_count,json=byteCount,proto3" json:"byte_count,omitempty"`
+	Sha256     []byte                 `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`                           // SHA-256 of its bytes as served
+	EntryState string                 `protobuf:"bytes,4,opt,name=entry_state,json=entryState,proto3" json:"entry_state,omitempty"` // an idx/ entry's state while its head lists path-epoch sources, as its object
+	// metadata holds it; empty: none. In a store snapshot's pages alone, which an
+	// export lists it from (11.13.1)
+	Damaged       bool `protobuf:"varint,5,opt,name=damaged,proto3" json:"damaged,omitempty"` // the holder's disk doesn't give it: its header doesn't read, and key is all that
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6760,6 +6763,13 @@ func (x *EvsListedObject) GetEntryState() string {
 		return x.EntryState
 	}
 	return ""
+}
+
+func (x *EvsListedObject) GetDamaged() bool {
+	if x != nil {
+		return x.Damaged
+	}
+	return false
 }
 
 type EvsMoveRequest struct {
@@ -10261,14 +10271,15 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x04refs\x18\x02 \x01(\fR\x04refs\"e\n" +
 	"\x0fEvsObjectsReply\x12<\n" +
 	"\aobjects\x18\x01 \x03(\v2\".urnetwork.sidecar.EvsListedObjectR\aobjects\x12\x14\n" +
-	"\x05after\x18\x02 \x01(\tR\x05after\"{\n" +
+	"\x05after\x18\x02 \x01(\tR\x05after\"\x95\x01\n" +
 	"\x0fEvsListedObject\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1d\n" +
 	"\n" +
 	"byte_count\x18\x02 \x01(\x04R\tbyteCount\x12\x16\n" +
 	"\x06sha256\x18\x03 \x01(\fR\x06sha256\x12\x1f\n" +
 	"\ventry_state\x18\x04 \x01(\tR\n" +
-	"entryState\"\xa0\x01\n" +
+	"entryState\x12\x18\n" +
+	"\adamaged\x18\x05 \x01(\bR\adamaged\"\xa0\x01\n" +
 	"\x0eEvsMoveRequest\x12!\n" +
 	"\fmigration_id\x18\x01 \x01(\fR\vmigrationId\x12/\n" +
 	"\x02to\x18\x02 \x01(\x0e2\x1f.urnetwork.sidecar.EvsRepoStateR\x02to\x12:\n" +
