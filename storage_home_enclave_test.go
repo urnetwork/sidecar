@@ -111,6 +111,10 @@ func TestThePageNamesAnEnclaveWhereItsMoveCanBeMade(t *testing.T) {
 // start, one that stopped goes on by a person's yes alone, and one that was allowed to open is never sent another way.
 func TestAMoveIntoAnEnclaveGoesOnByItsRecord(t *testing.T) {
 	log := newStoreDesignationLogTest(t)
+	// as every enrolled device, it has a disk for the move's record
+	networkId := log.sidecar.currentIdentity().NetworkId
+	log.sidecar.instance, _ = newIdentityTestSecrets(t, networkId)
+	log.sidecar.networkId = &networkId
 	installTestStorageNoMerge(t, log.sidecar)
 	engine, state, ctx := log.sidecar.StorageMigrations(), log.net.log.State(), t.Context()
 	inUse, tagId, firstId, nextId := storageHomeRef(state, log.signer.sidecarId), NewId(), NewId(), NewId()

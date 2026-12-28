@@ -4,8 +4,9 @@
 // it over, so it would lie on its disk for good. It goes once two things say that all of it went along:
 //
 //	log      the network's log, which moved with the storage, holds the copy's end, and the copy was not ahead of its holder
-//	holder   from that end on the log names no other device for the storage than the one the copy is of. So what moved is the
-//	         storage the copy is of, later than the copy, and the move held each of its objects to a proof before it counted
+//	holder   at that end and from it on the log names no other device for the storage than the one the copy is of. So what
+//	         moved is the storage the copy is of, later than the copy, and the move held each of its objects to a proof
+//	         before it counted
 //
 // Where another device had it in between, or this device no longer has the entries that would say so, the copy stays, and the
 // page of the copies has its row (StorageCopyAhead). An island in use says nothing of the network's storage: this device may be
@@ -15,6 +16,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -122,26 +124,79 @@ func (self *Sidecar) storageMovedWithCopy(ctx context.Context, state *ConfigStat
 		slices.ContainsFunc(entries, func(body []byte) bool { return storageEntryNamesAnother(body, *own.HolderId) }) {
 		return answer, nil
 	}
+	// another device can have been named before the copy's end already, where the copy's last pass read the log that names it
+	holderId, err := storageEntriesHolder(state, upload.Entries, last.Tip.Version)
+	if err != nil {
+		return nil, err
+	}
+	if holderId == nil || storageHolderNow(state, *holderId) != storageHolderNow(state, *own.HolderId) {
+		return answer, nil
+	}
 	return nil, nil
+}
+
+// The device that had the network's storage at position through of the log of state, whose entries this device keeps are
+// entries, in order, and none of which names another for it later on: the one that was named last until then, else the one
+// that the storage's move to our servers names as its source. Nil where nothing kept here says it any more.
+func storageEntriesHolder(state *ConfigState, entries [][]byte, through uint64) (*Id, error) {
+	var named, source *Id
+	for _, body := range entries {
+		entry, err := parseConfigSequencerEntry(state.NetworkId(), body)
+		if err != nil {
+			return nil, err
+		}
+		designation, err := storageEntryDesignation(body)
+		if err != nil {
+			return nil, err
+		}
+		// the zero id, nobody's, for one that names no device
+		subjectId, _ := IdFromBytes(designation.GetSidecarId())
+		switch {
+		case designation.GetStore():
+			if entry.pin.GetVersion() <= through {
+				named = &subjectId
+			}
+		case source == nil && designation.GetScope() == protocol.IndexerScope_INDEXER_SCOPE_HOSTED && designation.GetMerge() == nil:
+			// the first: a later one's device brings a store of its own (config_indexer.go)
+			source = &subjectId
+		}
+	}
+	if named == nil && source == nil {
+		if standing, stands := state.HostedStorageSource(); stands {
+			source = &standing.SidecarId
+		}
+	}
+	return cmp.Or(named, source), nil
 }
 
 // Whether body, one entry of a network's log, names another device than holderId for the network's storage.
 func storageEntryNamesAnother(body []byte, holderId Id) bool {
+	designation, err := storageEntryDesignation(body)
+	return err != nil || designation.GetStore() && !bytes.Equal(designation.GetSidecarId(), holderId[:])
+}
+
+// The designation that body, one entry of a network's log, makes, nil for an entry that makes none or ends one.
+func storageEntryDesignation(body []byte) (*protocol.IndexerSet, error) {
 	entry, signed, designation := &bridge.AuthEntry{}, &bridge.Signed{}, &protocol.IndexerSet{}
-	if proto.Unmarshal(body, entry) != nil {
-		return true
+	if err := proto.Unmarshal(body, entry); err != nil {
+		return nil, err
 	}
 	if entry.GetKind() != bridge.AuthEntryKindStatement {
-		return false
+		return nil, nil
 	}
-	if proto.Unmarshal(entry.GetBody(), signed) != nil {
-		return true
+	if err := proto.Unmarshal(entry.GetBody(), signed); err != nil {
+		return nil, err
 	}
 	if bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_INDEXER_SET {
-		return false
+		return nil, nil
 	}
-	return proto.Unmarshal(signed.GetBody(), designation) != nil ||
-		designation.GetStore() && !designation.GetRetire() && !bytes.Equal(designation.GetSidecarId(), holderId[:])
+	if err := proto.Unmarshal(signed.GetBody(), designation); err != nil {
+		return nil, err
+	}
+	if designation.GetRetire() {
+		return nil, nil
+	}
+	return designation, nil
 }
 
 // What this device says of its copy of a storage that is on our servers now, nil for none that stays.

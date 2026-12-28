@@ -5,9 +5,10 @@
 // it where it was (storage_stays.go). The move's yes was to the network's whole storage, so nobody is asked again:
 //
 //	who       any standing device of a member that administers the repo by the log: a vault, a mailbox or a session of
-//	          theirs, a folder that no device of the holder's person administers, and on the way to our servers whatever
-//	          the device that moves the rest doesn't administer. A store judges each step by its own log, and one that
-//	          stopped judges by what it says where it stopped. This device files no right for it
+//	          theirs, and a folder that the device that moves the rest doesn't administer, also one that the holder's
+//	          person administers too and left behind (owner decision 1658): it is theirs as well, and goes with the old
+//	          store otherwise. A store judges each step by its own log, and one that stopped judges by what it says
+//	          where it stopped. This device files no right for it
 //	from      the store this device used before (StorageStateRecord.StoresLeft), or the one it follows while that moves to
 //	          our servers (StoreFollowed)
 //	to        the store in use, never another one: where that changes the part ends, and a repo that is closed for it opens
