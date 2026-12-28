@@ -1,7 +1,7 @@
 //go:build !ios_extension
 
 // What an assistant outside URnetwork, such as Claude or ChatGPT, may do through one computer of the person's, and the
-// action a person's yes to it is given for (DESIGN-MCP.md §51.9; owner decisions 1593, 1596 and 1597). Kind 35 is a device
+// action a person's yes to it is given for (DESIGN-MCP.md §51.30; owner decisions 1593, 1596 and 1597). Kind 35 is a device
 // action of version 5 (QD-1675), as a git repository's use is (approval_git_host.go):
 //
 //	who     the person alone, on an approval-capable device or by their presence, for this one assistant: never the safety
