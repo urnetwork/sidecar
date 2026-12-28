@@ -13,8 +13,10 @@ import (
 )
 
 func newTestAssistantUse() *AssistantUse {
-	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "claude.ai", SidecarId: NewId(), Address: "https://assistant-x.net.example/mcp",
-		Areas: []AssistantArea{AssistantAreaFiles}, Days: 30, Code: "123456"}
+	sidecarId := NewId()
+	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "claude.ai", SidecarId: sidecarId,
+		Address: "https://" + AssistantHost(NewId(), sidecarId, "") + ".net.example" + AssistantMcpPath,
+		Areas:   []AssistantArea{AssistantAreaFiles}, Days: 30, Code: "123456"}
 }
 
 // What is asked is what is stored, and the card says all of it: who, where it goes, what it may do, until when and the code.
@@ -52,6 +54,7 @@ func TestAssistantUseIsWhatIsAsked(t *testing.T) {
 		"no code":             func(use *AssistantUse) { use.Code = "" },
 		"no computer":         func(use *AssistantUse) { use.SidecarId = Id{} },
 		"a site that is none": func(use *AssistantUse) { use.Site = "claude.ai/evil" },
+		"another address":     func(use *AssistantUse) { use.Address = "https://assistant-x.net.example" + AssistantMcpPath },
 	} {
 		other := newTestAssistantUse()
 		change(other)

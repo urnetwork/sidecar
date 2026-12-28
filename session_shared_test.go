@@ -260,7 +260,8 @@ func newTestSharedSessions(t *testing.T) *testSharedSessions {
 	sidecar := world.sidecar
 	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	enrollTestNetwork(t, instance, world.net.networkId)
-	sidecar.instance = instance
+	networkId := world.net.networkId
+	sidecar.instance, sidecar.networkId = instance, &networkId
 	t.Cleanup(sidecar.InstallApproverLog(world.log))
 	world.kept = &sharedSessions{store: func() (SidecarStore, error) {
 		return sidecar.LocalStore().Directory(sharedSessionsName, sharedSessionsName)

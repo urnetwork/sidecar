@@ -157,9 +157,12 @@ type templateEvalTestAgents struct {
 	private          bool
 	fail             error
 	draftFail        error
+	// Whether the repository's notes, which use no library, are tasks beside its modules (newTemplateTeachTest).
+	notes bool
 
 	stateLock sync.Mutex
 	works     int
+	noted     int
 	raised    []uint64
 	summaries []string
 	evidence  []string
@@ -187,17 +190,22 @@ func (self *templateEvalTestAgents) Work(ctx context.Context, room *programTempl
 		return nil, self.fail
 	}
 	self.works++
-	module := 0
+	module, folder := 0, "m"
 	if _, err := fmt.Sscanf(task, "Fill module %d", &module); err != nil {
-		self.t.Errorf("the task reads %q", task)
+		if _, err := fmt.Sscanf(task, "Write the note number %d of", &module); err != nil || !self.notes {
+			self.t.Errorf("the task reads %q", task)
+		}
+		folder = "n"
+		self.noted++
 	}
+	folder = fmt.Sprintf("%s%d", folder, module)
 	self.rooms.stateLock.Lock()
 	defer self.rooms.stateLock.Unlock()
 	if self.works == 1 {
 		self.rooms.mined = self.rooms.checks
 	}
 	tree := self.rooms.trees[room]
-	if tree[fmt.Sprintf("m%d/a_test.go", module)] != "" || strings.Contains(task, "test") {
+	if tree[folder+"/a_test.go"] != "" || strings.Contains(task, "test") {
 		self.t.Errorf("the agent of module %d has its hidden test", module)
 	}
 	file, section, _ := strings.Cut(name, "#")
@@ -205,7 +213,7 @@ func (self *templateEvalTestAgents) Work(ctx context.Context, room *programTempl
 		self.t.Errorf("the room of an agent with the rule %q of %s holds %q", rule, name, tree[file])
 	}
 	if self.solves(rule, module) {
-		tree[fmt.Sprintf("m%d/a.go", module)] = "value\n"
+		tree[folder+"/a.go"] = "value\n"
 	}
 	tokens := int64(100)
 	if self.tokens != nil {

@@ -44,11 +44,13 @@ A tool that isn't pinned can't be installed, so a template says which pins are m
 
 | Not in the image | Why |
 |---|---|
-| golangci-lint, with nolintlint and depguard: Guardrails for Go | GPL-3.0, which the apps' licence policy (`sdk/licenses`) doesn't let us ship |
-| pytest and Hypothesis: the CI gate and the property tests for Python | they run by `uv run --locked`, which has to fetch the repository's own packages, and a check has no network |
-| rapid, proptest: the property tests for Go and Rust | libraries that the repository itself has to bring |
+| golangci-lint, with nolintlint, depguard and unparam: Guardrails and dead code for Go | GPL-3.0, which the apps' licence policy (`sdk/licenses`) doesn't let us ship |
+| pytest and Hypothesis: the CI gate, the eval suite and the property tests for Python | they run by `uv run --locked`, which has to fetch the repository's own packages, and a check has no network |
+| rapid, proptest, PropertyBased, Kotest: the property tests for Go, Rust, Swift and Kotlin | libraries that the repository itself has to bring |
 | Gremlins, Cosmic Ray, cargo-mutants, StrykerJS: mutation testing | the first three commands lack an argument that their tool requires, and Stryker needs the repository's own test runner |
-| Inspect: the eval suite | it needs a model and a task |
+| go fix, go mod tidy and go fuzz: dead code and property tests for Go | not pinned yet: each is a command of the pinned Go, and the release names it as a tool of its own |
+| Swift, SwiftLint and SwiftFormat, and Gradle, detekt, ktfmt and PIT: every template for Swift and Kotlin | not pinned yet |
+| deptry, cargo-semver-checks, Atheris, cargo-fuzz and Jazzer.js: dead code for Python and Rust, and fuzzing | not pinned yet |
 
 A check sees the repository and its own tool, no network and no packages of the repository's. What a repository doesn't hold itself, such as `node_modules`, a missing vendor folder or crates, is missing for the check as well.
 

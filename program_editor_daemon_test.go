@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 )
 
@@ -96,7 +97,8 @@ func TestProgramEditorProposalOutlastsTheRequestTimeout(t *testing.T) {
 			t.Fatal(err)
 		}
 		line := `{"jsonrpc":"2.0","id":1,"method":"` + DaemonMethodProgramPropose + `","ur_confirmed":true,"params":` + string(params) + `}`
-		session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version"}, done: done}
+		// the test's own process stands for the person's terminal: no run holds it
+		session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version", PeerPid: int64(os.Getpid())}, done: done}
 		return daemon.dispatch([]byte(line), session, daemon.runBounded)
 	}
 

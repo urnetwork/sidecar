@@ -359,11 +359,15 @@ func TestSessionReleasedBodiesLeaveAlone(t *testing.T) {
 		t.Fatalf("a release under a hold made %d pushes", pushes-1)
 	}
 	held = false
-	if pushes := flush(); pushes != 1 {
-		t.Fatalf("a hold's end with no release made %d pushes", pushes-1)
+	// no loop runs here, so an append's signal may still stand
+	select {
+	case <-session.writer.wake:
+	default:
 	}
 	session.writer.releaseBodies(session.logId)
-	if _, wakes := session.writer.nextWake(); !wakes {
+	select {
+	case <-session.writer.wake:
+	default:
 		t.Fatal("a release does not wake the writer")
 	}
 	var planFile []byte

@@ -116,9 +116,27 @@ func (self *importPackageTestPublisher) publish(entries []tar.Header) {
 	}
 }
 
-// Serves one connection over a pipe.
+// One end of a connection in memory that keeps what the other end has not read, as a socket does: a daemon that refuses
+// the certificate says so while the rest of the publisher's handshake is still on its way.
+type importPackageTestConn struct {
+	*socketPipeEnd
+}
+
+// The addresses of nothing: the test's connections have none.
+func (self *importPackageTestConn) LocalAddr() net.Addr { return &net.TCPAddr{} }
+
+// See LocalAddr.
+func (self *importPackageTestConn) RemoteAddr() net.Addr { return &net.TCPAddr{} }
+
+// See net.Conn.
+func (self *importPackageTestConn) SetDeadline(at time.Time) error {
+	return errors.Join(self.SetReadDeadline(at), self.SetWriteDeadline(at))
+}
+
+// Serves one connection in memory.
 func (self *importPackageTestPublisher) dial(addresses []netip.Addr) (net.Conn, error) {
-	near, far := net.Pipe()
+	nearEnd, farEnd := newSocketStreamPipe(64 * 1024)
+	near, far := &importPackageTestConn{socketPipeEnd: nearEnd}, &importPackageTestConn{socketPipeEnd: farEnd}
 	go func() {
 		defer far.Close()
 		conn := tls.Server(far, &tls.Config{Certificates: []tls.Certificate{self.certificate}, NextProtos: []string{"http/1.1"}})
@@ -318,8 +336,8 @@ func TestProgramImportRoomRefusesAnotherPackage(t *testing.T) {
 				why != "Claude Code could not be downloaded, or was not the version this release names." {
 				t.Error(code, why)
 			}
-			if len(world.setups) != 0 || len(world.scratchFiles()) != 0 || 1 < len(world.publisher.asked()) {
-				t.Error(len(world.setups), world.scratchFiles(), world.publisher.asked())
+			if len(world.setups) != 0 || len(world.refusedHolding) != 0 || len(world.scratchFiles()) != 0 || 1 < len(world.publisher.asked()) {
+				t.Error(len(world.setups), world.refusedHolding, world.scratchFiles(), world.publisher.asked())
 			}
 			if strings.Contains(name, "a private") || strings.Contains(name, "among") || strings.Contains(name, "no address") {
 				if asked := world.publisher.asked(); len(asked) != 0 {
@@ -350,8 +368,8 @@ func TestProgramImportRoomRefusesAPackageOfLinks(t *testing.T) {
 			if err := world.install(guest); !errors.Is(err, ErrProgramImportPackage) {
 				t.Fatal(err)
 			}
-			if slices.ContainsFunc(world.ran, func(ran string) bool { return strings.Contains(ran, "ur install") }) || len(world.scratchFiles()) != 0 {
-				t.Error("it went on", world.ran, world.scratchFiles())
+			if slices.ContainsFunc(world.ran, func(ran string) bool { return strings.Contains(ran, "ur install") }) || len(world.refusedHolding) != 0 || len(world.scratchFiles()) != 0 {
+				t.Error("it went on", world.ran, world.refusedHolding, world.scratchFiles())
 			}
 		})
 	}
