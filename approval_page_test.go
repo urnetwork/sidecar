@@ -158,6 +158,8 @@ func testApprovalPageForms(t *testing.T) map[string]*StoredCanonicalAction {
 	for name, stored := range testGitHostActions(t) {
 		forms[name] = stored
 	}
+	forms["given_folder_replace"], forms["given_folder_delete"] = testGivenFolderAction(t, false), testGivenFolderAction(t, true)
+	forms["assistant_use"], forms["assistant_use_changes"] = testAssistantUseAction(t, false), testAssistantUseAction(t, true)
 	return forms
 }
 
