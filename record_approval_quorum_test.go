@@ -519,6 +519,45 @@ func TestRequesterWaitsForEveryApproverItsRuleAsks(t *testing.T) {
 	}
 }
 
+// An admin's unlock of the computer that asks makes the set alone where §8.6's admin clause holds, as for a public name,
+// under a rule that lists the format's own evidence: the request is approved and its use runs. Under a rule that leaves an
+// unlock out it still waits.
+func TestAnUnlockMeetsTheAdminClause(t *testing.T) {
+	device := protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE
+	for _, taken := range []bool{true, false} {
+		world := newTestApprovalWorld(t)
+		member := world.spend.member
+		world.states.rule.admins = []Id{member}
+		world.states.rule.adminNeeded = true
+		if !taken {
+			world.states.rule.evidence = []protocol.ApprovalChannel{device}
+		}
+		stored := world.mailAction("someone@example.com")
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+		body := testRecordDecisionBody(request, ApprovalChannelUnlock)
+		body.ApproverMemberId = member.Bytes()
+		body.AuthPin = world.spend.pin
+		unlock, err := proto.Marshal(world.spend.signed(t, world.spend.laptop, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.log.putDecision(request.ApprovalId(), unlock)
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		want, runCount := ApprovalStatusPending, 0
+		if taken {
+			want, runCount = ApprovalStatusApproved, 1
+		}
+		if got := world.status(request.ApprovalId()); got != want {
+			t.Errorf("an unlock the rule takes %t: status %s, want %s", taken, got, want)
+		}
+		if err := world.gate.Authorize(t.Context(), world.action(stored), nil); (err == nil) != taken || world.effect.runCount != runCount {
+			t.Errorf("an unlock the rule takes %t: %v, the effect ran %d times", taken, err, world.effect.runCount)
+		}
+	}
+}
+
 // An approver's device is revoked before its approval was used, with the other approver still missing, with both there,
 // and under a rule that asks one. The requester's approval is pending again, and its gate says so beside what is wrong
 // and runs nothing. It goes on asking its log, and the approver's second approval, from another device, makes the set
