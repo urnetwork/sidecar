@@ -707,10 +707,12 @@ func fs145Kept(ctx context.Context, world *fs145World, record *sidecar.CloudStac
 
 // The device creates name's enclave of kind on cloud, signed in first, while it reads a release with fault: the create is
 // refused CLOUD_EVIDENCE before the person is asked, with no invite, no call that makes anything and no line in the
-// support log, since there was no evidence. Then the person deletes the record. It runs before any enclave is made: a
-// release that verified is kept, and its bytes cannot change under their version.
+// support log, since there was no evidence. Then the person deletes the record. It runs before any enclave is made, on a
+// daemon that has just started: a release that verified is kept, whatever images it names, and its bytes cannot change
+// under their version.
 func fs145Unmade(world *fs145World, cloud string, kind string, name string, fault computetest.FakeCloudReleaseFault) *Step {
 	return fsCloudDo("device", world.fsCloudWorld, func(ctx context.Context) error {
+		world.world.DropWizard()
 		if err := world.world.SignIn(cloud, sidecar.Id{}); err != nil {
 			return err
 		}
@@ -732,7 +734,7 @@ func fs145Unmade(world *fs145World, cloud string, kind string, name string, faul
 			return fmt.Errorf("%s's create under %s: %+v, %v", name, fault, result, createErr)
 		}
 		if len(world.tee.release.Reads()) == reads {
-			return fmt.Errorf("%s was refused under %s with no release read", name, fault)
+			return fmt.Errorf("%s was refused under %s with no release read: %w", name, fault, createErr)
 		}
 		if made() != before || len(world.world.Invites()) != invites || len(world.world.EnclaveOutcomes()) != outcomes {
 			return fmt.Errorf("%s was begun under %s", name, fault)
@@ -957,13 +959,21 @@ func Fs145Evidence(net *Net) *Schedule {
 	return &Schedule{Id: "FS-145", Steps: steps, Check: []Invariant{FI(35), fs145Deletes(world)}, Tiers: []Tier{TierT2, TierT3}}
 }
 
+// A region the wizard offers enclaves in on AWS, whose country a schedule takes out of the settings: nobody is named as the
+// holder of a machine there.
+const fs145UnnamedRegion = "eu-west-1"
+
 // The SEV-SNP states an enclave's device refuses in the person's own cloud (DESIGN-COMPUTE §5.3, D-TEE-13;
 // INTEGRATION.md TEE-10): each an indexer enclave on AWS, one state at a time, refused by the check beside it, after one
 // in none of them that passes and before another. An enclave's guest holds keys, so SMT is refused here at a microcode
-// level that would pass it for any other guest; a Milan chip is refused with no custodian to name for it. The device's
+// level that would pass it for any other guest; a Milan chip is refused with no custodian to name for it, as in a region
+// whose country the settings don't know (cloud_enclave_aws_custody_test.go has it admitted where they do). The device's
 // daemon restarts before the state restartAt counts from 0, and never for one past them.
 func Fs145SnpFloors(net *Net, restartAt int) *Schedule {
 	world := &fs145World{fsCloudWorld: newFsCloudWorld(), refused: map[sidecar.Id]bool{}}
+	world.offer = func(policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings) {
+		delete(settings.Cloud.Enclave.AwsRegionPlaces, fs145UnnamedRegion)
+	}
 	steps := []*Step{fs145Setup(world), fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindIndexerEnclave, "sound")}
 	for index, fault := range []fs145Fault{
 		{vector: computetest.FakeTeeFaultPageSwap, check: sidecar.AttestTeeCheckGuestPolicy},
@@ -973,7 +983,7 @@ func Fs145SnpFloors(net *Net, restartAt int) *Schedule {
 		{vector: computetest.FakeTeeFaultHostRequested, check: sidecar.AttestTeeCheckVmpl},
 		{vector: computetest.FakeTeeFaultSmt, check: sidecar.AttestTeeCheckPlatformInfo},
 		{publicVcek: true, check: sidecar.AttestTeeCheckChipRevoked},
-		{family: sidecar.ComputePolicyAmdMilan, check: sidecar.AttestTeeCheckPolicy},
+		{family: sidecar.ComputePolicyAmdMilan, region: fs145UnnamedRegion, check: sidecar.AttestTeeCheckPolicy},
 	} {
 		if index == restartAt {
 			steps = append(steps, fsCloudDo("device", world.fsCloudWorld, func(context.Context) error {

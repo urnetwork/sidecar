@@ -273,9 +273,10 @@ func TestGkmClientReachesTheEngineForItsUpkeepAndADelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	batch := &protocol.GkmWrapBatch{Deliveries: [][]byte{deliveryBytes}}
-	// the reader holds an r scope alone, which reaches no upload
-	if _, err := reader.api.UploadWraps(ctx, repoId, groupId, 1, key.Commitment(), batch); !sidecar.IsGkmStatus(err, http.StatusForbidden) {
-		t.Errorf("an upload under r: %v", err)
+	// the reader's r scope reaches the route, and gkm takes from it no delivery that another device signed
+	refused, err := reader.api.UploadWraps(ctx, repoId, groupId, 1, key.Commitment(), batch)
+	if err != nil || len(refused.GetResults()) != 1 || refused.GetResults()[0].GetStatus() != http.StatusForbidden {
+		t.Errorf("the writer's delivery as the reader's upload: %v %v", refused, err)
 	}
 	reply, err := writer.api.UploadWraps(ctx, repoId, groupId, 1, key.Commitment(), batch)
 	if err != nil || len(reply.GetResults()) != 1 || reply.GetResults()[0].GetStatus() != http.StatusCreated {

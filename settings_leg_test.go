@@ -67,6 +67,8 @@ func TestMobileEvsSettingsMatchDesign(t *testing.T) {
 	want.ReadShareByteCount = 2 * 1024 * 1024
 	want.ReadShareValueByteCount = 256 * 1024
 	want.QueueByteCount = 4 * 1024 * 1024 * 1024
+	want.SearchTextCacheByteCount = 4 * 1024 * 1024
+	want.SearchTextMaxByteCount = 1024 * 1024
 	want.MapperMobile = true
 	want.SubscribeBackground = false
 	want.SubscribeWakesOnly = true

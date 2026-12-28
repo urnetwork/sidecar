@@ -118,7 +118,7 @@ func TestStorageMigrateBesideAGitLfsPrune(t *testing.T) {
 				return nil
 			})
 			world.propose(engine)
-			migration, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+			migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
 			if err != nil || !ran {
 				t.Fatalf("%s: the move, the prune ran %t: %v", what, ran, err)
 			}

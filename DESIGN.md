@@ -8764,7 +8764,7 @@ local     (owner decision 816) on Community each untagged member device that fin
 
 **Writes.** Readers replay config heads from genesis, refusing a record whose signer lacks the role at its parent head, while api, which never reads or opens the config repo, checks only that each base's head descends from the last (the log's `descent` row). Tag and group names leave sealed tables only as opaque ids, with no key: an atom's id is 16 bytes of crypto/rand, drawn by the writer the first time a head names the tag or group, redrawn if its first 15 bytes are all zero (acl.proto keeps that form for autogroups) and kept beside its name in the config's sealed `tags` or `groups` file for as long as the name lives; compile reads it there and refuses a name with no row, signed tag_ids stay valid because an id never changes, and a tag deleted and made again gets a new id, so old admissions do not regain it. Every record that opens with a `StatementHeader` enters the log at once, through `POST /network/config/delta`: scoped statements, `MemberAdmit`, `Delegation`, an admin's `SidecarAdmit`, `AdminSet` (inside an `AuthorityProposal` at k > 1, alone at k = 1), revocations, proposals, cosigns, vetoes, confirmations, `SponsorSet`, `IndexerSet`, `KeyRegister`, `RecoveryBind`, `RecoveryRebind` and §8.8's statements, a proposal taking effect at its completion, and api and readers verify them against the state at their position until a writer folds them in (owner decisions [8](#od-8), [74](#od-74)). `ServiceSettings`, `VersioningRules` and `BridgeBlock` carry no header: they ride heads only and take effect at the base naming the head, as the config's files do (policy, tags, groups, names, labels, `K_sock`, the `BridgeShareSigner`s), which is what the cascade's "the base whose config head first holds it" covers. Each is judged once, at the base whose head first holds it: a head carries the three forward unchanged, and a reader that holds a byte-identical record from its previous base's head keeps it without judging its signer again, judging at S(n-1) only a record that head did not hold, so a revocation, removal, park or demotion of a record's signer forks no reader at the next base, whoever publishes it, and warm and cold readers agree, a cold reader taking its anchor's records unjudged; a reader's state, the head check's facts and the client's verified heads keep each record's signed bytes' SHA-256 beside it, and a record removed and later put back is judged as new, so none returns under a signer who no longer stands. A carried `ServiceSettings` or `VersioningRules` record stands under its first signer until an Owner or Admin, or for `VersioningRules` a Network admin, files another, and admins see such records listed; no writer re-signs them, which would put an admin's signature on choices a revoked device made ([owner decision 699](#od-699)). A writer starts each save from the records in force: a `ServiceSettings` or `VersioningRules` record that readers would refuse for its signer goes back to the newest base's, or to none, and the writer pushes no head whose edit files such a record. The person who saves reads which record was left out, which device signed it and whose it is, and the change audit (`ur acl log`) keeps that under the head that left it out, on the device whose writer did. After api's 409 the writer judges the head it pushed again: a record it signed itself, whose signer has lost the role meanwhile, ends the save; another device's is left out. A carried `BridgeBlock` whose signer no longer stands is also re-signed by any Owner's or Admin's config writer's next head, keeping its prefix, previous prefix and drain, so a reader that holds none, which cannot know a record's parent head, takes it from that head on (§17.4; [owner decision 698](#od-698)).
 
-**Native ACL confirmation.** `ur acl push <policy>` reads the config repo's file-mode `main` ref through an authenticated fresh single-ref read (§11.9). The config writer verifies the head, resolves policy names from the verified directory, checks the scope and limits, runs the policy tests (§8.8) and shows the result. After the user confirms at the local terminal, the writer replans against the same ref, version and chain. It signs the push with EXACT_HEAD (§11.8) only if the fresh read advertises support and the confirmed plan still holds. The stock daemon sets EXACT_HEAD only for a head a person's confirmed command saves, or that command's own flow saves: the ACL save the user confirmed, whose push may include the fold needed for that save; `ur bridge block` (§17.4); the head a revocation's flow saves to re-sign the network's bridge block once its signer no longer stands ([owner decision 698](#od-698)); and the heads `ur admin settings`, `ur admin versioning`, `ur admin directory` and `ur admin scopes` save, each a person's command confirmed on `/dev/tty`, refused for any other origin before anything is read, its head edit keeping the head's other fields ([owner decision 800](#od-800)). ur daemon, which runs no general config writer, saves all four kinds through its writer for confirmed saves, which signs every push with EXACT_HEAD and, for the block, saves nothing where no re-signing is needed and publishes no fold of its own ([owner decision 719](#od-719)); a head that moved since an admin command read it refuses that save, and the person runs the command again. The writer publishes the authorization base only after its push commits. A changed head requires a new preview and confirmation, including when the intervening write touched a disjoint path. A host that omits the capability can serve the preview. Signing and submission require a positive capability from the responding host. A device running an older reader of either EVS format needs an upgrade to replay history past the network's first opted-in config write, which a first `ur bridge block`, a first admin command's save on the stock daemon or a revocation of the block's signer can be as well as an ACL save ([owner decision 141](#od-141), amended 2026-11-20; owner decisions [719](#od-719), [800](#od-800)).
+**Native ACL confirmation.** `ur acl push <policy>` reads the config repo's file-mode `main` ref through an authenticated fresh single-ref read (§11.9). The config writer verifies the head, resolves policy names from the verified directory, checks the scope and limits, runs the policy tests (§8.8) and shows the result. After the user confirms at the local terminal, the writer replans against the same ref, version and chain. It signs the push with EXACT_HEAD (§11.8) only if the fresh read advertises support and the confirmed plan still holds. The stock daemon sets EXACT_HEAD for its fold's head (the fold row) and otherwise only for a head a person's confirmed command saves, or that command's own flow saves: the ACL save the user confirmed, whose push may include the fold needed for that save; `ur bridge block` (§17.4); the head a revocation's flow saves to re-sign the network's bridge block once its signer no longer stands ([owner decision 698](#od-698)); and the heads `ur admin settings`, `ur admin versioning`, `ur admin directory` and `ur admin scopes` save, each a person's command confirmed on `/dev/tty`, refused for any other origin before anything is read, its head edit keeping the head's other fields ([owner decision 800](#od-800)). ur daemon, which runs no general config writer, saves all four kinds through its writer for confirmed saves, which signs every push with EXACT_HEAD and, for the block, saves nothing where no re-signing is needed and publishes no fold of its own ([owner decision 719](#od-719)); unasked, that writer does what the fold and state rows ask of any config writer, on an Owner's or Admin's device that runs the daemon or an app, since a network of these has no other writer and its log would never be folded; a head that moved since an admin command read it refuses that save, and the person runs the command again. The writer publishes the authorization base only after its push commits. A changed head requires a new preview and confirmation, including when the intervening write touched a disjoint path. A host that omits the capability can serve the preview. Signing and submission require a positive capability from the responding host. A device running an older reader of either EVS format needs an upgrade to replay history past the network's first opted-in config write, which a first `ur bridge block`, a first admin command's save on the stock daemon or a revocation of the block's signer can be as well as an ACL save ([owner decision 141](#od-141), amended 2026-11-20; owner decisions [719](#od-719), [800](#od-800)).
 
 **Authorization log** (D-TEAM-19). One linear, hash-chained log per network, on Community one per local store (Local stores; [owner decision 816](#od-816)), orders bases and statements. Its position n, advancing on every entry, is the projection version everywhere, A_n its chain digest, and (n, A_n), the `AuthPin`, names a state for readers, gates, gkm, GenRotates, evs heads, tokens (`proj_v` = n), BridgeState and approvals.
 
@@ -33924,17 +33924,17 @@ FS-62  §11    {evsq_}, {evsl_} and {evsh_} lost together: the next hint version
               a push with a stale cached ETag fails step 7 and costs one cluster read; FS-1
               with {evsh_} a version behind and the gate closing before the retry: 200,
               nothing deleted; {acl_}e lost, then stale (an older {acl_}v): api, evs and gkm
-              read proj/ instead, and none accepts a lower n; exact versions (§6.8, §11.10): with the master's TIME fixed
-              at 1793836800 s and 123456 µs, the sequence script seeds 1793836800123456000,
-              and its next 1,024 raises, each read through the real publisher and decoded by
-              the core on every build leg, are 1793836800123456001 to 1793836800123457024,
-              each the exact successor of the one before; a twin script returning INCR's
-              reply as a Lua number fails at the first, reading 1793836800123456000; lost
-              again, a TIME of 1793836801 s seeds 1793836801000000000; the per-client script
-              keeps 1793836800123457024 against 1793836800123457023 and against an equal
-              value, raises it to 1793836800123457025, ranks a 19-digit value below a
-              20-digit one, and raises a gkm clock version that is not above the stored
-              one to the stored value plus one
+              read proj/ instead, and none accepts a lower n; exact versions (§6.8, §11.10):
+              with the master's TIME fixed at 1793836800 s and 123456 µs, the sequence script
+              seeds 1793836800123456000, and its next 1,024 raises, each read through the real
+              publisher and decoded by the core on every build leg, are 1793836800123456001 to
+              1793836800123457024, each the exact successor of the one before; a twin script
+              returning INCR's reply as a Lua number fails at the first, reading
+              1793836800123456000; lost again, a TIME of 1793836801 s seeds
+              1793836801000000000; the per-client script keeps 1793836800123457024 against
+              1793836800123457023 and against an equal value, raises it to
+              1793836800123457025, ranks a 19-digit value below a 20-digit one, and raises a
+              gkm clock version that is not above the stored one to the stored value plus one
 FS-63  §11,19 placement and pools (owner decision 145): two creators race at place/<repo_id>'s FI-1,2,4    T2+T3  M2-out;
               If-None-Match: one places the repo, the other gets 409, and the winner's retry                      each next
               after a lost response continues on the cluster place/ names; with place_new                         cluster
@@ -34058,8 +34058,8 @@ FS-72  §11,7  format-1 code (M2) given each signed, well-formed format-2 constr
               verifies it, folds its lock and enforces nothing, its rows equal to a format-2
               device's; an EvsShare past its expires grants nothing, the directory kind is
               known and, given a team network's projection, its kind-default readers and
-              writers equal an M6 build's, deliveries to agents in the directory accepted without
-              alarm, an autogroup:dst-owner approver evaluates as §8.4 states, and
+              writers equal an M6 build's, deliveries to agents in the directory accepted
+              without alarm, an autogroup:dst-owner approver evaluates as §8.4 states, and
               ServiceSettings.directory is ignored; the descriptor lint finds format 1's
               reserved numbers equal the decided list, none for keep-last-n; at M10, a repo
               migrated by §11's step while a format-1 client pushes and reads: its versioned
@@ -34355,7 +34355,7 @@ FS-84  §16,11 directory writers: a card signed or pushed by another sidecar, by
               version + 1 hides its item at once, never as stale (§16.11's M6 carrier)
 FS-85  §8,16  request lifecycle: a repo request that any repo admin approves yields one        FI-26       T2+T3  M6-out;
               RepoGrant with the asked subject and expiry, and a decision entry naming its log                    M8-out
-              position, after which KF3 delivers to it, a request to a private repo by its                     (wakes)
+              position, after which KF3 delivers to it, a request to a private repo by its                        (wakes)
               id included (owner decision 181); an owner-bound request is decided only by a
               consented device of the owner, every reader refusing an admin's EvsShare, and
               the share's expires ends it with no device online; a worker request under the
@@ -34391,8 +34391,8 @@ FS-86  §16,11 scale (D-TEST-17), against §16.11's cost table: 500 members' dae
               announce entries against the M6 rows, streams read 64 to a request; a miss at
               the Team limit blocks the gate, and the owner hears then
 FS-87  §7,10, removal and retention: a MemberRevoke masks the member's cards, notices and      FI-19,25    T2+T3  M6-out;
-       16     pending requests at its position in every reader; the directory group's rotation                   later of
-              leaves them out (owner decision 182), and the removed                                              M6-out and
+       16     pending requests at its position in every reader; the directory group's rotation                    later of
+              leaves them out (owner decision 182), and the removed                                               M6-out and
               devices get no later generation; with no indexer designated                                         M10-out
               (owner decision 177), a member device's cleanup 24 h later removes their cards                      (index)
               and notices; a departing member's tagged agents announce under autogroup:admin
@@ -34496,16 +34496,16 @@ FS-95  §11,8  refusals: config and mailcfg (409 DROP_KIND); git-mode and create
               deleted); a cancel after not_before less 60 s (409 DROP_STATE); a cancel
               accepted at the storage limit and after the network has spent its
               evs_drops_per_day, while its next drop gets 429; no MCP tool can drop; at the
-              storage limit an inline-head drop accepted, one needing an upload accepted within the day's
-              allowance and refused past it, and an ordinary push refused all the same;
-              format-1 code given flag 256 or field 33 refusing them as FORMAT_UNSUPPORTED,
-              and ignoring window bit 5; from M2, format-1 evs refusing a version naming a
-              slot that neither its push introduced nor a version step 4 read names (§11.8's
-              5h), and a new-slot PUT meeting an equal object over 23 h old with 409
-              SLOT_STALE (step 6); a DROP whose body passes 256 KiB (400 INVALID) or whose
-              lists pass 1,048,576 values (409 DROP_LIST); a DROP in parts whose body is not
-              whole in part 1; a head-mode device's drop of a path with 5,000 versions refused
-              locally (owner decision 396)
+              storage limit an inline-head drop accepted, one needing an upload accepted
+              within the day's allowance and refused past it, and an ordinary push refused all
+              the same; format-1 code given flag 256 or field 33 refusing them as
+              FORMAT_UNSUPPORTED, and ignoring window bit 5; from M2, format-1 evs refusing a
+              version naming a slot that neither its push introduced nor a version step 4 read
+              names (§11.8's 5h), and a new-slot PUT meeting an equal object over 23 h old
+              with 409 SLOT_STALE (step 6); a DROP whose body passes 256 KiB (400 INVALID) or
+              whose lists pass 1,048,576 values (409 DROP_LIST); a DROP in parts whose body is
+              not whole in part 1; a head-mode device's drop of a path with 5,000 versions
+              refused locally (owner decision 396)
 FS-96  §11,19 interactions: a versionless era inside the range stays collected, a              FI-5,13,16, T2+T3  M10-out
               kind-5-headed segment adopted as kind 1 and listed goes, one a live versionless  19,27
               head names stays; an ERASE meeting a slot the drop deleted counts done; the
@@ -34691,17 +34691,19 @@ FS-105 §10,2  copied keychains (§2.10's row) on a fake clock, the auth and Hea
               days, K0 by K1 on day 6; on day 29 gkm serves the authentic K0 advertisement
               to a rotator, which refuses it as expired (its not_after by day 7) and
               delivers to A only once A's current key is served; no copied key opens content
-              sealed after day 37, nor for member device D, copied the same way; an advertisement valid over 7 days is
-              refused; then an active clone of D signs a fresh ReaderKey on day 10:
-              rotators seal to it and it reads, D's key replacement ending nothing, until a SidecarRevoke{reason: compromise} from a
-              since_n before the copy: gkm refuses the clone's uploads and tokens, every later rotation excludes D, the device the clone admitted is
-              parked, and D's member enrolls a new device
+              sealed after day 37, nor for member device D, copied the same way; an
+              advertisement valid over 7 days is refused; then an active clone of D signs a
+              fresh ReaderKey on day 10: rotators seal to it and it reads, D's key replacement
+              ending nothing, until a SidecarRevoke{reason: compromise} from a since_n before
+              the copy: gkm refuses the clone's uploads and tokens, every later rotation
+              excludes D, the device the clone admitted is parked, and D's member enrolls a
+              new device
 FS-106 §10,7  key upkeep under r (§7.9's read_only row, §10.6's scopes) on a fake clock for    I-4,FI-2    T2+T3  M2-out;
               35 days: a read_only fixture device (the page Worker at M4) and a reader-only                       page
               member device, each holding only r scopes, upload ReaderKeys every 6 days, which                    Worker at
-              gkm takes and rotators seal to; the read_only one's wraps and claims are refused;                   M4-out
-              the reader-only one's LATE deliveries land and its claims are refused; a parked
-              device's ReaderKey waits for its lift
+              gkm takes and rotators seal to; the read_only one's wraps and claims are                            M4-out
+              refused; the reader-only one's LATE deliveries land and its claims are refused;
+              a parked device's ReaderKey waits for its lift
 FS-107 §11    full entries (11.14's dependency, merges and reads rows; owner decision 584),    FI-18,22    T2+T3  M10-out
               every cache discarded before each search, the purge and evacuation run between:
               D created and edited twice in one unsealed head (each full entry replacing the
@@ -34883,10 +34885,10 @@ FS-116 §11,19 the governor alone on the fake clock with exact prices (k = 1) an
 FS-117 §10,11 P0 alone past the refill for 24 h of fake counters on one metadata set, every    FI-3,14     T2     M2-out
               uploader, group and network under its own rate in each process: 100 Teams of
               5,000 admissions, each revoking a sidecar every 5 min, each revocation asking a
-              config and a directory rotation of ~6,000 deliveries, with REMOVE rotations to 1,000
-              holders, 16-slot ERASEs at each network's 60 a minute, 10,000-slot ERASEs and
-              --now shreds of 1M-object repos, a Pro network's pushes and 2x year one's mix
-              beside them, and, in other groups, a SCHEDULE and a REQUEST rotation whose
+              config and a directory rotation of ~6,000 deliveries, with REMOVE rotations to
+              1,000 holders, 16-slot ERASEs at each network's 60 a minute, 10,000-slot ERASEs
+              and --now shreds of 1M-object repos, a Pro network's pushes and 2x year one's
+              mix beside them, and, in other groups, a SCHEDULE and a REQUEST rotation whose
               claims state cause REMOVE though no shrink, authorization expiry or compromise
               retirement lies past gen/<g>'s auth pin; then the storm stops and the run goes
               on 24 h; then again with the governor killed for 10 min, its processes on
@@ -35020,7 +35022,7 @@ FS-125 §4,6   held with PROTO-M10-05 (owner decision 609): C19's window account
               remote-search pair's contracts being accounted like any peer's, as FS-83 checks;                    at M8-out
               the row keeps its number, and its sweep runs only if the windows return
 FS-126 §6     D-PROTO-10's P2P schedule (owner decision 296), with C3 on and                   I-3,FI-10,  T2+T3  M6-out
-              SidecarProtocolSettings.EnablePeerP2p on: a forged ControlId frame over P2P is  13a,
+              SidecarProtocolSettings.EnablePeerP2p on: a forged ControlId frame over P2P is   13a,
               dropped; a same-network pair moves from relay to P2P and back under a live RPC   D-PROTO-8
               and a live stream, its session key unchanged, Hello and HeadCheck holding
               across each move; and bytes on P2P debit nothing (§20.6)
@@ -35114,14 +35116,15 @@ FS-130 §11    working away from the holder (owner decision 816): store indexer 
               v+1 and v+2; on a git-mode ref the second, answered ok when it queued, gets 412
               TIP and settle moves its commits to a conflict branch that EvsConflict names
               (§11.11's queue and settle rows); a queued push whose repo I's config dropped
-              meanwhile is refused with its code and kept; with ApplyThenDrop on each delivery, D
-              killed between queuing and each delivery, and I killed after a commit and before
-              its answer, each push commits once and no statement is sent twice; P's cache at
-              2 GiB: new reads evict least-recently-used clean content first, never a pinned
-              file or a queued write, and 3 GiB of queued writes stay whole past the cap with
-              every clean unpinned object evicted and the status showing the excess; on D a 1
-              GiB cache set by ur storage cache and by SetCacheCap, then lifted by ur storage
-              cache none; a week offline with 10,000 changes queued delivers them all
+              meanwhile is refused with its code and kept; with ApplyThenDrop on each
+              delivery, D killed between queuing and each delivery, and I killed after a
+              commit and before its answer, each push commits once and no statement is sent
+              twice; P's cache at 2 GiB: new reads evict least-recently-used clean content
+              first, never a pinned file or a queued write, and 3 GiB of queued writes stay
+              whole past the cap with every clean unpinned object evicted and the status
+              showing the excess; on D a 1 GiB cache set by ur storage cache and by
+              SetCacheCap, then lifted by ur storage cache none; a week offline with 10,000
+              changes queued delivers them all
 FS-131 §11,20 caps (owner decision 816): a holder's store capped at its exact size, by ur      FI-2,31     T2+T3  M2-out
               storage cap and by SetCap: each maintenance push kind (DELETE, CONSUME, ERASE,
               BASE, PATH_EPOCH), an erasure's CLOSURE push with its uploads, and config and
@@ -35954,7 +35957,7 @@ M6       the CAA chain (§12, §13); the audit reader's receipts and the team   
          directory's specification: directory.proto's announcement, request,  on a Team default document; FS-30's
          decision, notice and erasure request messages, the kind and its      audit reader; FS-32, FS-35, FS-38's
          path rules, its admin-only erasure with the erasure runner, the      shares, FS-43, FS-51; FS-84, FS-85,
-         decision protocol, its group, its default                           FS-87 and FS-88's M6 cases, FS-86's
+         decision protocol, its group, its default                            FS-87 and FS-88's M6 cases, FS-86's
          requests rule and autogroup:dst-owner, and §16.11's cost table with  M6 case on announce entries, and
          FS-86's ceilings (§7, §8, §10, §11, §16); config wraps for member    FS-99's, FS-100's and FS-101's M6
          devices past the first 1,000 (owner decision 144); C18's share       cases; 20.9's benchmark rerun; FS-41

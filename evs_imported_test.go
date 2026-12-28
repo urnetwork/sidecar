@@ -660,6 +660,10 @@ func (self *evsImportedTestCase) leaveAsk(t *testing.T, device *evsTestClient, s
 		<-request.Context().Done()
 	})
 	_, err := device.client.Repo(self.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, io.Discard)
+	// the caller goes at once, and the work it left notes how long its ask stood once it ends too
+	turn := device.client.pins.importTurn(self.world.repoId)
+	turn <- struct{}{}
+	<-turn
 	return err
 }
 
@@ -693,8 +697,14 @@ func TestEvsImportAskItsCallerLeftRaisesNoAlarm(t *testing.T) {
 			t.Fatalf("within the bound: %v, %d alarms", err, evsImportedTestAlarms(reader))
 		}
 	}
-	if err := held.leaveAsk(t, reader, stood); err == nil || evsImportedTestAlarms(reader) == 0 {
-		t.Errorf("past the bound: %v, %d alarms", err, evsImportedTestAlarms(reader))
+	if err := held.leaveAsk(t, reader, stood); err == nil {
+		t.Error("the read past the bound found nothing wrong")
+	}
+	// a shared read's work has nobody left to tell, so the next read is told, with no ask of its own, however late it comes
+	reader.clock.advance(reader.client.settings.ImportAskAgainInterval + time.Hour)
+	asks := held.site.asks()
+	if _, _, err := evsTestRead(t, reader, held.world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) || evsImportedTestAlarms(reader) == 0 || held.site.asks() != asks {
+		t.Errorf("the read after the bound: %v, %d alarms, %d more asks", err, evsImportedTestAlarms(reader), held.site.asks()-asks)
 	}
 }
 

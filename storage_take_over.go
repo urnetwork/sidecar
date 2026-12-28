@@ -18,8 +18,10 @@
 //	         log without what it read would be an older one, and that is what a log is there to show
 //	brought  every device sends what it holds past the copy (storage_take_part.go). The store's re-seed gate is on for it from
 //	         before its first job runs, at every open: the copy's table of drops may lack a cancel that is still to come
-//	removed  the lost device is removed from the network by the person's device, so that it can't serve its own store again.
-//	         On api the removal stands at once, whether or not anybody reaches the lost device
+//	ended    our servers end the lost device's sign-in, another person's too, before the yes goes to the copy's device, which
+//	         takes none without it. So of the old holder and the new one never two serve the network's devices: one that comes
+//	         back reaches none of them. What it alone had stays on its disk. Where our servers refuse, nothing begins
+//	removed  the network's log takes the lost device out once it goes on at the copy
 //
 // Every step is in storage.copies before it is acted on, and each runs again from there after a kill. Until the switch the
 // copy stays what it was, and nothing here deletes any of the network's content.
@@ -94,9 +96,9 @@ type storageTakeAsk struct {
 	Rows         [][]byte `json:"rows,omitempty"`
 	ConfigFrom   uint64   `json:"config_from,omitempty"`
 	ConfigPushes [][]byte `json:"config_pushes,omitempty"`
-	// it is no copy's but that of the storage from before a move, and our servers had ended the lost holder's sign-in before
-	// (storage_take_left.go)
-	Left        bool `json:"left,omitempty"`
+	// it is no copy's but that of the storage from before a move (storage_take_left.go)
+	Left bool `json:"left,omitempty"`
+	// our servers had ended the lost holder's sign-in before
 	HolderEnded bool `json:"holder_ended,omitempty"`
 }
 
@@ -191,7 +193,7 @@ var (
 
 // The person's yes on this device (StorageCopiesActTakeOver). mark is what they were shown of the copy.
 func (self *Sidecar) takeOverStorage(ctx context.Context, state *ConfigState, inUse StorageStoreRef, copyId Id, mark string, check SidecarPresenceCheck) error {
-	copies, identity := self.storageCopies(), self.currentIdentity()
+	identity := self.currentIdentity()
 	record, err := self.storageCopiesRecord()
 	if err != nil {
 		return err
@@ -256,22 +258,25 @@ func (self *Sidecar) takeOverStorage(ctx context.Context, state *ConfigState, in
 				return err
 			}
 		}
-		if ask.Left || fromEnclave {
-			// it had been the storage's place a moment ago, or no removal in the log ends it later
-			if err := self.endStorageHolder(ctx, state, ask.HolderId, check); err != nil {
-				return err
-			}
-			ask.HolderEnded = true
-		}
-		if err := self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
-			record.Drive = &storageTakeDrive{CopyId: copyId, Ask: ask, Stage: storageDriveAsked, AtMs: self.clock.Now().UnixMilli()}
-			return nil
-		}); err != nil {
-			return err
-		}
-		return self.askStorageTake(ctx, copies.settings.TakeAnswerTime)
+		return self.beginStorageTake(ctx, state, copyId, ask, check)
 	}
 	return self.DesignateIndexerSidecar(ctx, designation, SidecarActConfirmed, check)
+}
+
+// The signed yes, ask, ends the lost holder's sign-in, is kept, and goes to copyId's device, in that order.
+func (self *Sidecar) beginStorageTake(ctx context.Context, state *ConfigState, copyId Id, ask *storageTakeAsk, check SidecarPresenceCheck) error {
+	// before any log names the new holder: a lost one that comes back reaches no device then, whose write it would take
+	if err := self.endStorageHolder(ctx, state, ask.HolderId, check); err != nil {
+		return err
+	}
+	ask.HolderEnded = true
+	if err := self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
+		record.Drive = &storageTakeDrive{CopyId: copyId, Ask: ask, Stage: storageDriveAsked, AtMs: self.clock.Now().UnixMilli()}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return self.askStorageTake(ctx, self.storageCopies().settings.TakeAnswerTime)
 }
 
 // Refuses while the holder of the store in use answers, or has not been silent long enough to be given up. One that was
@@ -480,8 +485,8 @@ func (self *Sidecar) takeStorageOver(ctx context.Context, askerId Id, ask *stora
 	if !ask.Left && (record.Own == nil || record.Own.Leaving || !bytes.Equal(record.Own.GenesisSha256, ask.GenesisSha256) || !slices.Contains(designated, identity.SidecarId)) {
 		return errStorageCopyNone
 	}
-	if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(ask.HolderId)); enclave && !ask.HolderEnded {
-		// no removal in the log ends its sign-in later
+	if !ask.HolderEnded {
+		// were it to come back it would serve its store beside this one
 		return errStorageHolderSignedIn
 	}
 	for _, statement := range ask.Statements {
@@ -1074,10 +1079,10 @@ func lostHolderStands(state *ConfigState, holderId Id) bool {
 	return row != nil && row.GetRevokedAt() == 0 && !enclave && !state.Suspended(holderId)
 }
 
-// What removeLostHolder does to the app on the lost device, a DeviceSignOut* value. Another member's device is suspended
-// and not removed, so its app stays signed in.
-func (self *Sidecar) takenOverSignOut(ctx context.Context, state *ConfigState, thisId Id, holderId Id) string {
-	if !lostHolderStands(state, holderId) || !bytes.Equal(state.SidecarRow(holderId).GetMemberId(), state.SidecarRow(thisId).GetMemberId()) {
+// What a taking over does to the app on the lost device, a DeviceSignOut* value: endStorageHolder ends its sign-in, whoever's
+// it is.
+func (self *Sidecar) takenOverSignOut(ctx context.Context, state *ConfigState, holderId Id) string {
+	if !lostHolderStands(state, holderId) {
 		return DeviceSignOutNone
 	}
 	return self.lostDeviceSignOut(ctx, holderId)

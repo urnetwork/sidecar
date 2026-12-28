@@ -117,6 +117,7 @@ func TestFs99CardsClosedByADeviceRemovedAsCompromisedKeepTheirKeys(t *testing.T)
 	schedule.Steps = append(slices.Clone(schedule.Steps[:killed+2]),
 		&Step{Actor: fs99CardsOwner, Action: func(ctx context.Context, net *Net) error {
 			world.RemoveCompromised(fs99CardsAdmin)
+			state.adminRemoved = true
 			return nil
 		}},
 		&Step{Actor: fs99CardsSecond, Action: func(ctx context.Context, net *Net) error {

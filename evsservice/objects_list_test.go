@@ -97,7 +97,14 @@ func TestObjectsListPagesTheReposObjectsByLogicalKey(t *testing.T) {
 	if _, err := fixture.rawCluster("meta-1").PutIfNoneMatch(fixture.ctx, ReseedKey(repoId, refId), []byte("a signed EvsReseed"), nil); err != nil {
 		t.Fatal(err)
 	}
-	// the planted head is no head: the page that reaches stmt/ answers 503, refusing nothing
+	// a head that is no head: the page that reaches stmt/ answers 503, refusing nothing
+	info, err := fixture.rawCluster("meta-1").Head(fixture.ctx, HeadKey(repoId, refId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.rawCluster("meta-1").PutIfMatch(fixture.ctx, HeadKey(repoId, refId), info.Etag, []byte("ciphertext"), nil); err != nil {
+		t.Fatal(err)
+	}
 	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "/objects?after=" + url.QueryEscape("slot/"+sidecar.EvsKeyId(testId("slot")))
 	requireRefusal(t, fixture.serve(http.MethodGet, path, fixture.token(admin, repoScope(repoId, "admin")), nil), http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
 	if err := fixture.rawCluster("meta-1").Delete(fixture.ctx, HeadKey(repoId, refId)); err != nil {

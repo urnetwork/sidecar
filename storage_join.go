@@ -507,8 +507,13 @@ func (self *Sidecar) RefreshStoreJoin() {
 
 // The join as it stands now.
 func (self *Sidecar) StoreJoinStatus() *StorageJoinStatus {
+	return self.storeJoinStatusSwitching(self.storageSwitching())
+}
+
+// StoreJoinStatus with the change of stores under way as the caller knows it. switching is read from the storage's status,
+// so what fills that status asks here with nil: a source of it that asked for the change too would call itself for ever.
+func (self *Sidecar) storeJoinStatusSwitching(switching *StorageSwitchingError) *StorageJoinStatus {
 	join := self.storageJoin()
-	switching := self.storageSwitching()
 	join.stateLock.Lock()
 	defer join.stateLock.Unlock()
 	status := &StorageJoinStatus{
@@ -1319,7 +1324,7 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 			candidate.Refused = "the holder answered that the store moved"
 		case err != nil:
 			candidate.Refused = storageJoinRefusal(err)
-		case bytes.Equal(own, verified.genesisSha256[:]) && !verified.state.OnChain(ownState.Pin()):
+		case bytes.Equal(own, verified.genesisSha256[:]) && !verified.holds(ownState.Pin()):
 			// this device's own store, served from a copy short of what this device already verified: a rollback
 			candidate.Refused = "the store's log is behind this device's own"
 		default:
@@ -1417,7 +1422,7 @@ func (self *Sidecar) storageJoinListFailed(ctx context.Context, now time.Time, r
 // Fills candidate, whose Genesis verified is under, with what the log says of this device: its safety number, whether
 // the store admits it, and the pin both stood at. False, with why, for a log short of the pin a join of it recorded.
 func (self *Sidecar) storageJoinJudge(candidate *StorageJoinCandidate, verified *storageJoinVerified, identity *SidecarIdentity, networkId Id, now time.Time) bool {
-	if anchor, err := self.storageLogAnchor(candidate.storeRef()); err != nil || (anchor != nil && !verified.state.OnChain(anchor.Head)) {
+	if anchor, err := self.storageLogAnchor(candidate.storeRef()); err != nil || (anchor != nil && !verified.holds(anchor.Head)) {
 		candidate.Refused = "the store's log does not reach the recorded join pin"
 		return false
 	}
@@ -1855,6 +1860,14 @@ type storageJoinVerified struct {
 	state         *ConfigState
 	// the verifier that read it, the caller's own from here on
 	log *ConfigLog
+	// the pins asked about that the log has, those before what state keeps of it too
+	passed []*bridge.AuthPin
+}
+
+// Whether pin, one that the reader asked about, is on the log. The state alone keeps the chain since the base before its
+// newest, so one from before that, a device's that was away for some days, is known only as the log was read past it.
+func (self *storageJoinVerified) holds(pin *bridge.AuthPin) bool {
+	return self.state.OnChain(pin) || slices.ContainsFunc(self.passed, func(passed *bridge.AuthPin) bool { return equalConfigAdoptionPin(passed, pin) })
 }
 
 // The dial of holder's evs/store a join reads through: a test's (setStorageRemoteDial), or the socket's.
@@ -1878,7 +1891,7 @@ func (self *Sidecar) storageJoinDial(holder *StorageHolder) StorageHolderDial {
 
 // Reads the log entry names on its pre-admission route, under the entry's store_genesis, and verifies it
 // (storageJoinVerify).
-func (self *Sidecar) storageJoinRead(ctx context.Context, networkId Id, entry *SocketListenerInfo, settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings) (*storageJoinVerified, error) {
+func (self *Sidecar) storageJoinRead(ctx context.Context, networkId Id, entry *SocketListenerInfo, settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings, pins ...*bridge.AuthPin) (*storageJoinVerified, error) {
 	store, storeNetworkId, err := self.storageStateStore()
 	if err != nil {
 		return nil, err
@@ -1897,7 +1910,29 @@ func (self *Sidecar) storageJoinRead(ctx context.Context, networkId Id, entry *S
 	}
 	return storageJoinVerify(ctx, self.storageJoinLogSettings(), networkId, entry, store, func(ctx context.Context, after uint64) (*ConfigProjectionBlobPage, error) {
 		return client.readConfigProjectionBlobs(ctx, after, store)
-	}, gives, device)
+	}, gives, device, append(self.storageJoinPins(entry), pins...))
+}
+
+// The pins that this device holds the log of the store entry names to: where it read its own log to, and where its last use
+// of that store ended.
+func (self *Sidecar) storageJoinPins(entry *SocketListenerInfo) []*bridge.AuthPin {
+	pins := []*bridge.AuthPin{}
+	if state, err := self.verifiedConfigState(); err == nil {
+		pins = append(pins, state.Pin())
+	}
+	holderId := entry.SidecarId
+	ref := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: slices.Clone(entry.StoreGenesis)}
+	switch entry.AppMode {
+	case SocketStoreAppModeIsland:
+		ref.Mode = StorageModeIsland
+	case storageJoinAppModeHosted:
+		ref.Mode, ref.HolderId = StorageModeHosted, nil
+	}
+	// one that doesn't read refuses the store where it is judged
+	if anchor, err := self.storageLogAnchor(ref); err == nil && anchor != nil && anchor.Head != nil {
+		pins = append(pins, anchor.Head)
+	}
+	return pins
 }
 
 // The log routes of the store entry names, dialed under its store_genesis, and what ends their connections.

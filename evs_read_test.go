@@ -352,6 +352,7 @@ func TestEvsFormatTwoReadStateUnsupported(t *testing.T) {
 		world.push(&evsTestChange{path: "a.txt", content: []byte("one")})
 		world.mutatePath = mutate
 		reader := world.reader(t, evsTestId("reader"))
+		reader.client.settings.MaxFormat = 1
 		_, _, err := evsTestRead(t, reader, world, "a.txt")
 		if !errors.Is(err, ErrEvsFormatUnsupported) {
 			t.Fatalf("%s: %v", name, err)

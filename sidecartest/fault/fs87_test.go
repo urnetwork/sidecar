@@ -10,8 +10,9 @@ package fault
 //	          a fresh reader's, the notice file still standing
 //	cleanup   with no indexer designated, a member device's cleanup 24 h later removes the revoked device's notices in
 //	          one push, and not a minute before
-//	revoke    repo admin A revokes repo P's announcement while a member's run names P; the run's daemon renews before it
-//	          reads the marker; the directory admin's runner then erases every copy naming P, the renewal included,
+//	revoke    repo admin A revokes repo P's announcement while entries of a member's run name P (a surrogate writer's,
+//	          fs84_test.go; the runs a daemon writes stand in its card, the index case's); one more renews the run before
+//	          its writer reads the marker; the directory admin's runner then erases every copy naming P, the renewal included,
 //	          and no announce entry naming P has a readable key at evs
 //	expiry    with no runner, an announce entry past its 30 days waits, and the directory admin's ur status lines name
 //	          the oldest one waiting
@@ -30,6 +31,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -65,8 +68,10 @@ func Fs87RemovalAndRetention(net *Net) *Schedule {
 	state := &dirState{}
 	var runner *sidecar.DirectoryErasureRunner
 	var removal *sidecar.DirectoryRemoval
-	member := &dirDevice{}
-	runId := sidecar.NewId()
+	// a member's runs in entries of its own stream
+	var entries *authorWorld
+	var member *dirForger
+	var run *protocol.Announcement
 	return dirSchedule(state, "FI-26/removal", []*Step{
 		dirStep(state, "daemonR", func(ctx context.Context, world *dirWorld) error {
 			return world.file(ctx, "read", world.requester, &protocol.RequestTarget{RepoId: world.repoId.Bytes()}, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER, 0)
@@ -140,33 +145,26 @@ func Fs87RemovalAndRetention(net *Net) *Schedule {
 			if err := world.approver.record.Flush(ctx); err != nil {
 				return err
 			}
+			entries = &authorWorld{dirWorld: world, forgers: map[string]*dirForger{}}
 			var err error
-			if member, err = world.device("member M", sidecar.NewId(), false); err != nil {
+			if member, err = entries.forger("member M", sidecar.NewId()); err != nil {
 				return err
 			}
 			world.publish()
-			if err := world.open(ctx, member); err != nil {
-				return err
-			}
-			if err := member.client.Sync(ctx); err != nil {
-				return err
-			}
-			repoId := world.repoId
-			if err := member.client.Runs().Started(&sidecar.DirectoryRunStart{
-				RunId: runId, Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "launch", AgentLabel: "planner", Harness: "codex",
-				Title: "draft the launch", RepoId: &repoId, Branch: "main",
-			}); err != nil {
+			nowMillis := world.clock.Now().UnixMilli()
+			run = dirRunItem(member.dirDevice, sidecar.NewId(), 1, nowMillis, "draft the launch")
+			run.Where = &protocol.AnnounceWhere{RepoId: world.repoId.Bytes(), Branch: "main"}
+			if err := entries.announce(ctx, member, run); err != nil {
 				return err
 			}
 			// a second run in no repo, which stops renewing and expires: what retention later erases
-			if err := member.client.Runs().Started(&sidecar.DirectoryRunStart{
-				RunId: sidecar.NewId(), Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "notes", AgentLabel: "scribe", Harness: "codex",
-				Title: "tidy the notes", Project: "example.org/team/notes", Branch: "main",
-			}); err != nil {
+			if err := entries.announce(ctx, member, dirRunItem(member.dirDevice, sidecar.NewId(), 1, nowMillis, "tidy the notes")); err != nil {
 				return err
 			}
-			world.clock.Advance(10 * time.Second)
-			return member.record.Flush(ctx)
+			if readable, err := world.readableNaming(ctx, world.repoId); err != nil || readable == 0 {
+				return fmt.Errorf("%d entries name P before its revoke: %v", readable, err)
+			}
+			return nil
 		}),
 		dirStep(state, "daemonA", func(ctx context.Context, world *dirWorld) error {
 			if err := world.approver.client.Sync(ctx); err != nil {
@@ -182,10 +180,13 @@ func Fs87RemovalAndRetention(net *Net) *Schedule {
 			return world.approver.record.Flush(ctx)
 		}),
 		dirStep(state, "daemonM", func(ctx context.Context, world *dirWorld) error {
-			// the run's daemon renews before it reads the marker: a copy naming P written after the request
-			member.client.Runs().Moved(runId)
+			// the run's writer renews before it reads the marker: a copy naming P written after the request
 			world.clock.Advance(66 * time.Minute)
-			return member.record.Flush(ctx)
+			run = proto.Clone(run).(*protocol.Announcement)
+			run.Version += 1
+			run.RenewedMillis = world.clock.Now().UnixMilli()
+			run.ExpiresMillis, _ = sidecar.DirectoryAnnouncementExpiresMillis(sidecar.DirectoryAnnouncementKindRun, run.RenewedMillis)
+			return entries.announce(ctx, member, run)
 		}),
 		dirStep(state, "daemonD", func(ctx context.Context, world *dirWorld) error {
 			world.admin.client.BindEraser(world.admin.record.Eraser().Erase)

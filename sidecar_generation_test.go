@@ -229,10 +229,12 @@ func TestSubprotocolStoreFailureRefusesOnceAndWaits(t *testing.T) {
 		if status.Generation != 1 {
 			t.Errorf("%s: generation %d", c.name, status.Generation)
 		}
-		// the first pass's start failed before its scan ran, and woke nothing; the scan's pass tried again
+		// the first pass's start failed before its scan ran, and woke nothing; the scan's pass tried again. The one wake is
+		// the device's own store's, which opened for the components that wait for it
 		world.host.awaitScans(t, 1)
-		if wakes := world.sidecar.wakes.Value(); wakes != 0 {
-			t.Errorf("%s: the failed start woke the loop %d times", c.name, wakes)
+		openWakes := world.sidecar.wakes.Value()
+		if 1 < openWakes {
+			t.Errorf("%s: the failed start woke the loop %d times beside the store's opening", c.name, openWakes-1)
 		}
 		world.awaitClosedClient(t, 2)
 		// a wake tries once more, and fails the same way
@@ -243,8 +245,8 @@ func TestSubprotocolStoreFailureRefusesOnceAndWaits(t *testing.T) {
 		if opened := len(world.platform.openedClients()); opened != 3 {
 			t.Errorf("%s: %d starts, want the first pass's, the scan's and the wake's", c.name, opened)
 		}
-		if wakes := world.sidecar.wakes.Value(); wakes != 1 {
-			t.Errorf("%s: %d wakes, want the test's one", c.name, wakes)
+		if wakes := world.sidecar.wakes.Value(); wakes != openWakes+1 {
+			t.Errorf("%s: %d wakes, want the test's one after %d", c.name, wakes, openWakes)
 		}
 		refused := world.events.of(SidecarEventRefused)
 		if len(refused) != 1 {

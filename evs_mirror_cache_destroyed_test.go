@@ -539,7 +539,7 @@ func TestEvsCacheKeepsWhatADropListsUntilItsWindowEnds(t *testing.T) {
 func TestEvsCacheShowsWhatADropItsMirrorSawTakenBackListed(t *testing.T) {
 	world := newEvsTestDroppedWorld(t)
 	draft := evsTestContent("draft", 300*1024)
-	world.push(&evsTestChange{path: "a.txt", content: draft, segment: true})
+	world.push(&evsTestChange{path: "a.txt", content: draft, segment: true, introduced: true})
 	test := newEvsCacheDestroyedTest(t, world, nil)
 	client := test.reader.client
 	// a minute after the world's pushes
@@ -575,7 +575,7 @@ func TestEvsCacheShowsWhatADropItsMirrorSawTakenBackListed(t *testing.T) {
 func TestEvsCacheShowsWhatAMovedDropTakenBackListed(t *testing.T) {
 	world := newEvsTestDroppedWorld(t)
 	draft := evsTestContent("draft", 300*1024)
-	world.push(&evsTestChange{path: "a.txt", content: draft, segment: true})
+	world.push(&evsTestChange{path: "a.txt", content: draft, segment: true, introduced: true})
 	test := newEvsCacheDestroyedTest(t, world, nil)
 	client := test.reader.client
 	// a minute after the world's pushes

@@ -8,9 +8,10 @@ package sidecartest
 //	and index files, and never evs metadata, logs or another network's repos; a private repo's display-name canary
 //	never reaches it, and after a revoke no stored card, entry or index file holding a revoked name has a readable key"
 //
-// Two captures hold the two views. stored is evs's: every stream entry as evs holds it, with its path, and every line
-// the devices' directory clients log, which on these steps is none; no canary of any kind may be there, a title's
-// included, since a title is sealed. opened is a member's: every entry body and notice a member's device opens with its keys. A run's title is
+// Two captures hold the two views. stored is evs's: every object that evs holds of the directory's files, written there by
+// a client of evs as the directory's binding writes them, every stream entry with its path, and every line the devices'
+// directory clients log, which on these steps is none; no canary of any kind may be there, a title's included, since a
+// title is sealed. opened is a member's: every entry body and notice a member's device opens with its keys. A run's title is
 // meant to be there, which every admitted sidecar reads (§2.8's evs-27, the directory's row), so that kind is
 // declared for that view rather than asserted absent, and the test asserts it did arrive, so the view is no empty
 // one; every other kind is a finding there.
@@ -19,10 +20,10 @@ package sidecartest
 // title is SessionStart's text: the prompt's later lines carry the prompt canary and, as a prompt quotes them, a tool
 // input, a tool output, a touched path and a diff. A private repo's display name is given to its marker's write and
 // as the project label of a run inside it. The mutant for the first clause is a daemon that joins the prompt's lines
-// before it hands the title over; for the last, a revocation whose erasure never runs.
+// before it hands the title over; for the last, a revocation whose replaced file is not purged yet.
 //
 // Not here: canaries a hook or an MCP tool hands a daemon (no daemon is composed into this world), another network's
-// repos, and format 2's cards and index files, which join at the later of M6-out and M10-out (TEST-M10-06).
+// repos, and format 2's index files, which join at the later of M6-out and M10-out (TEST-M10-06).
 
 import (
 	"bytes"
@@ -52,6 +53,10 @@ type privacyDirectoryWorld struct {
 	*s13World
 	stored *PrivacyCapture
 	opened *PrivacyCapture
+	// a real evs that holds each version of the directory's files, through filedVersion of their ref
+	evs          *epochWorld
+	writer       *epochDevice
+	filedVersion uint64
 	// each kind's canary text
 	canaries map[string]string
 	title    string
@@ -64,7 +69,11 @@ func newPrivacyDirectoryWorld(t *testing.T) *privacyDirectoryWorld {
 	t.Helper()
 	world := &privacyDirectoryWorld{
 		s13World: newS13World(t), stored: NewPrivacyCapture(), opened: NewPrivacyCapture(), canaries: map[string]string{},
+		evs: newEpochWorld(t),
 	}
+	world.writer = world.evs.device("w", nil)
+	// as every repo is from its first push: a file's replaced version is purged a while after it
+	world.cards.RaiseFormat(world.directoryId)
 	// the devices again, their clients logging into evs's view: nothing has been written yet
 	world.logs = func(device *s13Device) sidecar.Logger {
 		return world.stored.Logger("directory client " + device.sidecarId.String())
@@ -84,9 +93,9 @@ func newPrivacyDirectoryWorld(t *testing.T) *privacyDirectoryWorld {
 	if err := world.opened.Declare("evs-27", privacyDirectoryTitleKind, PrivacyClassObject); err != nil {
 		t.Fatal(err)
 	}
-	// evs's view, read at each scan: each stream's entries as stored, and their paths
+	// evs's view, read at each scan: the files' objects, and each stream's entries as stored, and their paths
 	world.stored.AddSource(func() []*PrivacyItem {
-		items := []*PrivacyItem{}
+		items := world.evsObjects()
 		streams := world.streams.For(world.d.sidecarId)
 		heads, err := streams.Streams(t.Context(), world.directoryId)
 		if err != nil {
@@ -129,7 +138,66 @@ func newPrivacyDirectoryWorld(t *testing.T) *privacyDirectoryWorld {
 	return world
 }
 
-// Everything device opens of the directory with its keys: each entry's body, and each notice.
+// Every object that evs holds once each version of the directory's files stands there.
+func (self *privacyDirectoryWorld) evsObjects() []*PrivacyItem {
+	ctx := self.t.Context()
+	for _, file := range self.storedFiles(self.d, self.filedVersion) {
+		self.filedVersion = max(self.filedVersion, file.PushVersion)
+		if file.Removed || file.Content == nil {
+			continue
+		}
+		if _, err := self.writer.write(file.Path, file.Content); err != nil {
+			self.t.Errorf("evs's own copy of %s: %v", file.Path, err)
+			return nil
+		}
+	}
+	items := []*PrivacyItem{}
+	after := ""
+	for {
+		infos, more, err := self.evs.cluster.List(ctx, "", after, 1000)
+		if err != nil {
+			self.t.Errorf("evs's objects: %v", err)
+			return nil
+		}
+		for _, info := range infos {
+			after = info.Key
+			object, err := self.evs.cluster.Get(ctx, info.Key)
+			if err != nil {
+				self.t.Errorf("evs's object %s: %v", info.Key, err)
+				continue
+			}
+			body, err := readAllAndClose(object)
+			if err != nil {
+				self.t.Errorf("evs's object %s: %v", info.Key, err)
+				continue
+			}
+			items = append(items, &PrivacyItem{Class: PrivacyClassObject, Name: "evs object " + info.Key, Body: body})
+		}
+		if !more {
+			return items
+		}
+	}
+}
+
+// Every version after afterVersion of the directory's files that device can read, the replaced ones among them until
+// they are purged, whose content is nil from then on.
+func (self *privacyDirectoryWorld) storedFiles(device *s13Device, afterVersion uint64) []*sidecar.DirectoryCardFile {
+	files := []*sidecar.DirectoryCardFile{}
+	for {
+		changes, err := self.cards.For(device.sidecarId).ReadCards(self.t.Context(), self.directoryId, afterVersion)
+		if err != nil {
+			self.t.Errorf("a reader's files: %v", err)
+			return files
+		}
+		files = append(files, changes.Files...)
+		if !changes.More {
+			return files
+		}
+		afterVersion = changes.ThroughVersion
+	}
+}
+
+// Everything device opens of the directory with its keys: each entry's body, each card, repo file and notice.
 func (self *privacyDirectoryWorld) openedBy(device *s13Device) []*PrivacyItem {
 	t := self.t
 	ctx := t.Context()
@@ -233,12 +301,18 @@ func (self *privacyDirectoryWorld) errors(titled bool) []error {
 	return errs
 }
 
-// The entries device opens that hold name, by a capture of its own: every form of the name is looked for.
+// What device opens that holds name, by a capture of its own: every form of the name is looked for, in the files' earlier
+// versions too, as long as evs has them.
 func (self *privacyDirectoryWorld) readableName(device *s13Device, name string) []*PrivacyFinding {
 	capture := NewPrivacyCapture()
 	capture.Forbid(privacyDirectoryRevokedKind, []byte(name))
 	for _, item := range self.openedBy(device) {
 		capture.AddItem(item)
+	}
+	for _, file := range self.storedFiles(device, 0) {
+		capture.AddItem(&PrivacyItem{
+			Class: PrivacyClassObject, Name: fmt.Sprintf("read by %s: %s version %d", device.sidecarId, file.Path, file.Version), Body: bytes.Clone(file.Content),
+		})
 	}
 	return capture.Scan()
 }
@@ -251,8 +325,10 @@ func (self *privacyDirectoryWorld) freshReader() *s13Device {
 	return device
 }
 
-// One pass of the directory admin's erasure runner, twice over, as S13 runs it.
+// One pass of the directory admin's erasure runner, twice over, as S13 runs it, once evs purged the files' replaced
+// versions.
 func (self *privacyDirectoryWorld) erase(ctx context.Context) {
+	self.clock.Advance(DefaultFakeDirectoryCardsSettings().PurgeDelay)
 	d := self.d
 	d.client.BindEraser(d.record.Eraser().Erase)
 	runner, err := sidecar.NewDirectoryErasureRunner(&sidecar.DirectoryErasureRunnerArgs{Client: d.client, Erase: d.record.Eraser().Erase, Random: bytes.NewReader(make([]byte, 64))})
@@ -318,8 +394,8 @@ func TestDirectoryACanaryPastAPromptsFirstLineInAnEntryFails(t *testing.T) {
 	}
 }
 
-// A revoked name still readable fails: with the revocation filed and its erasure not yet run, the entries that hold
-// the name still open for a member admitted afterwards, and the erasure's run ends that.
+// A revoked name still readable fails: with the revocation filed and nothing purged yet, the replaced version of the
+// repo's file still opens with the name in it for a member admitted afterwards, and the purge and the erasure end that.
 func TestDirectoryARevokedNameStillReadableFails(t *testing.T) {
 	ctx := t.Context()
 	world := newPrivacyDirectoryWorld(t)
@@ -330,7 +406,7 @@ func TestDirectoryARevokedNameStillReadableFails(t *testing.T) {
 	world.must(err)
 	world.must(world.a.record.Flush(ctx))
 	if len(world.readableName(world.freshReader(), name)) == 0 {
-		t.Fatal("a revocation whose erasure never ran left no readable copy of the name: the row's last clause would pass a runner that does nothing")
+		t.Fatal("a revocation whose erasure never ran left no readable copy of the name: the row's last clause would pass a store that purges nothing")
 	}
 	world.erase(ctx)
 	for _, finding := range world.readableName(world.freshReader(), name) {

@@ -52,7 +52,7 @@ func TestHumanInputServiceCountsAnAskedCallOnce(t *testing.T) {
 	limits.DeviceCallMaxCount = 1
 	// a call past the rate is refused at once, not kept waiting for its turn
 	limits.DeviceLimit = &DeviceLimitSettings{RoomRetryInterval: time.Second}
-	component = &ServiceComponent{settings: limits, rates: newServiceRates(limits, world.clock)}
+	component = &ServiceComponent{settings: limits, clock: world.clock, rates: newServiceRates(limits, world.clock)}
 	agent := world.agent(t, nil)
 	log := harnessCollect(t, agent)
 	world.router.script(harnessToolsCall([3]string{"first", "write", `{"path":"a"}`}), harnessTextCall("waiting"),

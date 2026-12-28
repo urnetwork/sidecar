@@ -929,7 +929,7 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 	page.HolderRemoved = holder == nil || holder.GetRevokedAt() != 0
 	page.HolderLocked = page.AwaySinceMs != 0 && !self.storageHolderGivenUp(ctx, record, state, holderId)
 	if page.TakeOver == StorageTakeOverWaits {
-		page.OldSignOut = self.takenOverSignOut(ctx, state, identity.SidecarId, record.Drive.Ask.HolderId)
+		page.OldSignOut = self.takenOverSignOut(ctx, state, record.Drive.Ask.HolderId)
 	}
 	if _, enclave := ConfigRowEnclaveAdmission(holder); enclave {
 		page.HolderKind = StorageHolderEnclave
@@ -974,7 +974,7 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 		self.askStorageCopies(state, askedSoon)
 	}
 	if slices.ContainsFunc(page.Copies, func(row *StorageCopy) bool { return row.CanTakeOver }) {
-		page.OldSignOut = self.takenOverSignOut(ctx, state, identity.SidecarId, holderId)
+		page.OldSignOut = self.takenOverSignOut(ctx, state, holderId)
 	}
 	return page, nil
 }

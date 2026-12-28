@@ -253,7 +253,8 @@ func TestEvsLfsPruneHostRefusals(t *testing.T) {
 		test.clock().advance(wait)
 		wait = min(2*wait, 4*time.Hour)
 	}
-	for _, refusal := range []error{ErrEvsLfsPruneClock, ErrEvsLfsPruneLocked, ErrEvsLfsPruneNoWriter, ErrEvsLfsPruneClock, ErrEvsLfsPruneClock, ErrEvsLfsPruneClock} {
+	for _, refusal := range []error{ErrEvsLfsPruneClock, ErrEvsLfsPruneLocked, ErrEvsLfsPruneNoWriter, ErrEvsLfsPruneClock, ErrEvsLfsPruneClock, ErrEvsLfsPruneClock,
+		ErrEvsLfsPruneClock, ErrEvsLfsPruneClock} {
 		test.refusal = refusal
 		refused(refusal)
 	}

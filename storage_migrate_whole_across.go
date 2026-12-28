@@ -243,7 +243,7 @@ func (self *Sidecar) proposeStoreTake(ctx context.Context, engine *StorageMigrat
 		if migration.LogHandedOver || proposal != nil && storageMoveSameProposal(migration, proposal, true) {
 			return migration, nil
 		}
-		if err := engine.withdrawMigration(migration); err != nil {
+		if err := engine.withdrawTake(migration.MigrationId, func() (bool, error) { return self.storageArriving(migration.Destinations[0]) }); err != nil {
 			return nil, err
 		}
 	}

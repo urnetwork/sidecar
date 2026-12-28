@@ -4,7 +4,8 @@
 // read of the newest version follows each deletion, and evacuation's sweep runs a day on.
 //
 //	FS-64  Fs64ReaderAcrossAPurge, the registered case: p.bin, 9 MiB in two chunks, versionless. The reader holds the
-//	       first version's locators (evsr held after it read the entry) while evs1 commits the replacement; nothing goes
+//	       first version's locators (evsr held after it read the entry, its client and the lb waiting longer than they do
+//	       by themselves) while evs1 commits the replacement; nothing goes
 //	       before the 60 s allowance, then both replaced chunks do, and the reader, released, reads the replacement and
 //	       alarms on nothing. The replaced version reads collected, its signed entry still in the history. The twin,
 //	       Fs64NothingReplaced, writes once and deletes nothing.
@@ -67,12 +68,17 @@ const purgeCaseAged = 25*time.Hour + 2*time.Minute
 // A general repo whose instances purge: admin writes through adminInstances, evs1 then evs2 with none given, writer
 // through evs2 then evs1, and reader reads through evsr.
 func newPurgeCaseWorld(net *Net, adminInstances ...string) *EvsWorld {
-	settings := fsDropWorldSettings(protocol.RepoKind_REPO_KIND_GENERAL, false)
-	settings.Purge = true
+	settings := purgeCaseWorldSettings()
 	if 0 < len(adminInstances) {
 		settings.Devices[0].Instances = adminInstances
 	}
 	return NewEvsWorld(net, settings)
+}
+
+func purgeCaseWorldSettings() *EvsWorldSettings {
+	settings := fsDropWorldSettings(protocol.RepoKind_REPO_KIND_GENERAL, false)
+	settings.Purge = true
+	return settings
 }
 
 func purgeCaseChecks(world *EvsWorld) []Invariant {
@@ -114,7 +120,13 @@ func Fs64NothingReplaced(net *Net) *Schedule {
 }
 
 func fs64Schedule(net *Net, replaced bool) *Schedule {
-	world := newPurgeCaseWorld(net)
+	// a client gives up on an answer after 55 s and the lb on an instance after 30, both inside the allowance. Here both
+	// wait longer, so that evsr still stands on the replaced version's locators once its content is gone
+	settings := purgeCaseWorldSettings()
+	wait := 2 * evsservice.DefaultPurgerSettings().Allowance
+	settings.LbReadTimeout = wait
+	settings.AdjustClient = func(device string, settings *sidecar.EvsSettings) { settings.RequestTimeout = wait }
+	world := NewEvsWorld(net, settings)
 	settled := fsDropSettled(net)
 	mark := &EvsWorldStoreMark{}
 	first, second := fs68ChunkedContent("fs64 p 1"), fs68ChunkedContent("fs64 p 2")
@@ -162,7 +174,8 @@ func Fs64CachedHead(net *Net) *Schedule {
 	steps := []*Step{
 		{Actor: "admin", Action: world.Setup},
 		{Actor: "admin", Action: world.WriteVersioning("admin", "p.bin", fs72Kind5Content("fs64 cached 1"), sidecar.EvsVersioningOff)},
-		{Actor: "reader", Action: world.VerifyCached("reader", "p.bin")},
+		// fills evs's head cache by a device other than the reader, whose own copy of the first version would answer it
+		{Actor: "writer", Action: world.VerifyCached("writer", "p.bin")},
 		// the replacement's step 8 fails its write of the head's cache entry, which keeps the replaced head
 		{Fault: &FaultPlan{Op: sidecartest.FaultOpRedis, KeyPrefix: evsservice.HeadCacheKey(world.RepoId), Result: FailBeforeApply, Actor: "evs1", WritesOnly: true}},
 		{Actor: "admin", Action: world.WriteVersioning("admin", "p.bin", fs72Kind5Content("fs64 cached 2"), "")},
@@ -518,6 +531,11 @@ func fs67Schedule(net *Net, removed bool) *Schedule {
 		{Actor: "check", Action: holdCaseVersionStored(world, "dir/b.txt", 1, false)},
 		{Actor: "check", Action: holdCaseVersionStored(world, "dir/a.bin", 2, true)},
 		{Actor: "reader", Action: world.Verify("reader", "dir/a.bin", "keep.bin")},
+		// the fold passes the removal by a base range, from which its markers are due: on the writer's own instance,
+		// whose next commit raises the head's folded_through over it
+		{Actor: "writer", Action: world.WriteMany("writer", "n/%03d.txt", 0, 70)},
+		{Actor: "evs2", Action: world.Fold("evs2")},
+		{Actor: "writer", Action: world.Write("writer", "y.txt", EvsWorldContent("fs67 y", 200))},
 		{Advance: 31 * 24 * time.Hour},
 		{Actor: "taskworker", Action: world.CollectMarkers()},
 		{Actor: "reader", Action: world.Verify("reader", "dir/a.bin", "keep.bin")},

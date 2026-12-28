@@ -1449,6 +1449,10 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		}
 		settings := DefaultConfigWriterSettings()
 		settings.Clock, settings.Log = self.clock, self.log
+		if !generalWriter {
+			// each look asks the store for the head, and a head with no base waits this long anyway
+			settings.CheckInterval = settings.PendingHeadTimeout
+		}
 		if self.settings.SocketKeyRing != nil {
 			settings.SocketKeyRing = self.settings.SocketKeyRing
 		}
@@ -1477,8 +1481,13 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			// Only a person's confirmed save selects this writer (ConfigClient.ConfirmedWriter): an ACL save, `ur bridge
 			// block`, and a revocation's own flow re-signing the bridge block (QD-1205) and rotating K_sock, which this
 			// device does later where it was off (socket_key_watch.go). It never registers a general
-			// config writer or starts a periodic fold. A confirmed save performs its own fold.
-			client.confirmedAclWriter = newConfigWriter(client.ctx, args)
+			// config writer. What it does unasked is §7.9's fold and state rows alone, since no other writer runs in a
+			// network of apps and daemons: it folds the log, and publishes the base of a head that has none. Both take
+			// in only what is signed already
+			writer := newConfigWriter(client.ctx, args)
+			client.confirmedAclWriter = writer
+			writer.start()
+			context.AfterFunc(client.ctx, writer.Close)
 		}
 	}
 	held := func() bool {

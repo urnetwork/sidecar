@@ -174,10 +174,12 @@ func (self *cloudWorldEnclaveGuest) end() {
 
 // The world's enclave state (NewCloudWorld fills it where the settings name enclaves).
 type cloudWorldEnclaveState struct {
-	settings   *CloudWorldEnclaves
-	provider   *sidecar.CloudEnclaveProvider
-	supportLog *cloudWorldSupportLog
-	guests     map[cloudWorldVmKey]*cloudWorldEnclaveGuest
+	settings *CloudWorldEnclaves
+	provider *sidecar.CloudEnclaveProvider
+	// what the provider is made of, again at each start of the daemon (CloudWorld.DropWizard)
+	providerArgs *sidecar.CloudEnclaveProviderArgs
+	supportLog   *cloudWorldSupportLog
+	guests       map[cloudWorldVmKey]*cloudWorldEnclaveGuest
 }
 
 // The support log the device's enclave verifier writes to: each event's code, in order.
@@ -238,6 +240,7 @@ func (self *CloudWorld) startEnclaves(enclaves *CloudWorldEnclaves) {
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	state.providerArgs = providerArgs
 	self.enclaves = state
 	// a network a release implementing the feature created has it on from its first head; another turns it on with a base
 	admission := self.world.Admission()

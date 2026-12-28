@@ -101,7 +101,7 @@ func (self *MailCommunitySendWorld) Outcome(message *sidecar.SmtpOutboundMessage
 }
 
 // One outbox pass of the sending host (the file header's quiet row): the clock moved to each STARTTLS quiet time the
-// router arms while it runs, and nothing else.
+// router arms while it runs, and to each find of a handshake it holds for a receiver that isn't online, and nothing else.
 func (self *MailCommunitySendWorld) RunOnce() *sidecar.SmtpOutboxPass {
 	t := self.Community.t
 	t.Helper()
@@ -127,6 +127,9 @@ func (self *MailCommunitySendWorld) RunOnce() *sidecar.SmtpOutboxPass {
 				deadline = time.After(stepTimeout)
 				break
 			}
+		}
+		if _, moved := self.Community.Mail.stepWakeHold(); moved {
+			deadline = time.After(stepTimeout)
 		}
 		select {
 		case result := <-done:

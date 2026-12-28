@@ -347,7 +347,8 @@ func (self *evsFormat2Rules) dropOf(ctx context.Context, verifier *EvsVerifier, 
 // not holding the repo, as after leaving it. This device keeps the states of a few days, and a window is longer: where
 // it no longer retains the one the DROP was signed at, a signer who may drop here now is shown, since what the DROP
 // takes the signer might take today, and any other is unproved. A read takes such a DROP as evs did (QD-1178); a
-// deletion does not.
+// deletion does not. A DROP that a merge brought in proves no deletion at all: its state was another log's, so a right
+// given here since would prove it after the fact.
 func evsDropSignerProved(verifier *EvsVerifier, statement *EvsStatement, repoId Id) error {
 	newest, err := verifier.config()
 	if err != nil {
@@ -356,15 +357,14 @@ func evsDropSignerProved(verifier *EvsVerifier, statement *EvsStatement, repoId 
 	if newest.Repo(repoId) == nil {
 		return fmt.Errorf("%w: its repo is not in this device's state", ErrEvsDropUnproved)
 	}
-	unjudged := statement.movedUnjudged
-	if !unjudged {
-		_, err = newest.At(statement.Push.GetAuth())
-		unjudged = errors.Is(err, ErrGkmAuthNotRetained)
-	}
+	_, stateErr := newest.At(statement.Push.GetAuth())
 	if err := evsDropSignedBy(verifier, statement, repoId, false); err != nil {
 		return err
 	}
-	if !unjudged {
+	if statement.movedUnjudged {
+		return fmt.Errorf("%w: a merge brought it in, and this log never held the state its signer signed at", ErrEvsDropUnproved)
+	}
+	if !errors.Is(stateErr, ErrGkmAuthNotRetained) {
 		return nil
 	}
 	signerId, err := IdFromBytes(statement.Push.GetSignerSidecarId())

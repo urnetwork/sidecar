@@ -107,7 +107,8 @@ func (self *evsTestWorld) pushGit(parent *EvsGitOid, commits ...*evsTestGitCommi
 	}
 	slicesSortStrings(paths)
 	for _, path := range paths {
-		changes = append(changes, &evsTestChange{path: path, content: net[path]})
+		// half the bound leaves room for a record's head and padding
+		changes = append(changes, &evsTestChange{path: path, content: net[path], segment: EvsInlineMaxByteCount/2 < len(net[path])})
 	}
 	self.push(changes...)
 	return *tip

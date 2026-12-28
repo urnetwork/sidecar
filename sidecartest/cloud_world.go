@@ -179,6 +179,8 @@ type CloudWorld struct {
 
 	wizardLock sync.Mutex
 	wizard     *sidecar.CloudWizard
+	// what changes each wizard of the daemon's before its first use, nil for nothing
+	eachWizard func(wizard *sidecar.CloudWizard) error
 
 	stateLock   sync.Mutex
 	sequence    uint64
@@ -352,16 +354,39 @@ func (self *CloudWorld) daemonWizard() (*sidecar.CloudWizard, error) {
 	if err != nil {
 		return nil, err
 	}
+	if self.eachWizard != nil {
+		if err := self.eachWizard(wizard); err != nil {
+			return nil, err
+		}
+	}
 	self.wizard = wizard
 	return wizard, nil
 }
 
-// A daemon restart loses in-memory progress and any enclave's pass, filing and sealed settings. The stack records
-// and the device's kept credentials survive.
+// Has change made to the daemon's wizard, and to each one that a restart makes in its place (DropWizard).
+func (self *CloudWorld) ChangeEachWizard(change func(wizard *sidecar.CloudWizard) error) error {
+	self.wizardLock.Lock()
+	defer self.wizardLock.Unlock()
+	self.eachWizard = change
+	if self.wizard == nil {
+		return nil
+	}
+	return change(self.wizard)
+}
+
+// A daemon restart loses in-memory progress, any enclave's pass, filing and sealed settings and the release it read. The
+// stack records and the device's kept credentials survive.
 func (self *CloudWorld) DropWizard() {
 	self.wizardLock.Lock()
 	defer self.wizardLock.Unlock()
 	self.wizard = nil
+	if self.enclaves != nil {
+		provider, err := sidecar.NewCloudEnclaveProvider(self.enclaves.providerArgs)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		self.enclaves.provider = provider
+	}
 }
 
 // A new wizard on the device (Wizard).

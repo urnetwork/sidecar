@@ -55,7 +55,7 @@ func TestWhatLetADeviceIn(t *testing.T) {
 		if name == "CI runners" {
 			delegationId = bundle.DelegationId
 		}
-		if head, err = head.withAuthKeyName(authKeyId, delegationId, name, nil); err != nil {
+		if head, err = head.withAuthKeyName(authKeyId, delegationId, name, DefaultConfigAuthKeyNameSettings()); err != nil {
 			t.Fatal(err)
 		}
 	}
