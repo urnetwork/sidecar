@@ -82,6 +82,7 @@ var limitKeyWords = map[string]*limitWords{
 	"evs_closure_bytes_per_day":      {bytes: true, many: " of rewriting for erasure", none: "rewriting for erasure", window: " a day", subject: "This device", everyPlan: true},
 	"evs_closure_uploads_per_s":      {one: "erasure upload", many: "erasure uploads", window: " a second", everyPlan: true},
 	"evs_closure_uploads_per_min":    {one: "erasure upload", many: "erasure uploads", window: " a minute", subject: "This device", everyPlan: true},
+	"evs_drop_upload_bytes_per_day":  {bytes: true, many: " of uploads that remove history", none: "uploads that remove history", window: " a day", everyPlan: true},
 	"evs_erasure_pushes_per_min":     {one: "erasure", many: "erasures", window: " a minute", everyPlan: true},
 	"evs_drop_previews_per_day":      {one: "removal preview", many: "removal previews", window: " a day", subject: "This repo", everyPlan: true},
 	"evs_subscribers_per_repo":       {one: "connected device", many: "connected devices", subject: "This repo", everyPlan: true},
