@@ -140,26 +140,28 @@ func (self *McpServer) RestorePoints() *RestorePoints {
 
 func init() {
 	registerMcpTools(func(catalog *McpCatalog, server *McpServer) {
-		addRestoreTool(catalog, server.RestorePoints, nil)
+		addRestoreTool(catalog, server.RestorePoints, server.awaitCaptures, nil)
 	})
 }
 
 // run_restore's state: the networks whose gates hold the restore Lookup, and where each apply's entry goes.
 type mcpRestoreTool struct {
-	points  func() *RestorePoints
-	writers func(network McpNetwork) (sidecar.RecordWriter, error)
+	points func() *RestorePoints
+	// returns once the captures of a run that follow their hooks' answers are done, nil for none that do
+	captured func(ctx context.Context, networkId sidecar.Id, runId sidecar.Id) error
+	writers  func(network McpNetwork) (sidecar.RecordWriter, error)
 
 	stateLock            sync.Mutex
 	registeredNetworkIds map[sidecar.Id]bool
 }
 
 // Registers run_restore on catalog over what points answers per call, each apply's entry going to writers' writer, nil
-// reading McpRecordNetwork off the network.
-func addRestoreTool(catalog *McpCatalog, points func() *RestorePoints, writers func(network McpNetwork) (sidecar.RecordWriter, error)) {
+// reading McpRecordNetwork off the network. captured is mcpRestoreTool's.
+func addRestoreTool(catalog *McpCatalog, points func() *RestorePoints, captured func(ctx context.Context, networkId sidecar.Id, runId sidecar.Id) error, writers func(network McpNetwork) (sidecar.RecordWriter, error)) {
 	if writers == nil {
 		writers = mcpNetworkRecordWriter
 	}
-	tool := &mcpRestoreTool{points: points, writers: writers, registeredNetworkIds: map[sidecar.Id]bool{}}
+	tool := &mcpRestoreTool{points: points, captured: captured, writers: writers, registeredNetworkIds: map[sidecar.Id]bool{}}
 	AddTool(catalog, &McpToolSpec[mcpRunRestoreIn]{
 		Name:   "run_restore",
 		Tier:   McpTierWrite,
@@ -196,6 +198,13 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 	}
 	if in.DryRun == (in.PreviewId != "") {
 		return nil, errMcpRestorePreviewId
+	}
+	if self.captured != nil {
+		// a scan still to come after its hook's answer has not told the point what the last tool changed: planned
+		// before it, that tool's own change would be somebody else's (changed-since)
+		if err := self.captured(ctx, call.NetworkId, runId); err != nil {
+			return nil, err
+		}
 	}
 	point, err := points.OpenExisting(ctx, call.Network, call.NetworkId, runId)
 	if errors.Is(err, ErrRestorePointUnknown) {
