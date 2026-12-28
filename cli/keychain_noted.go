@@ -57,6 +57,12 @@ type osKeyStoreStander interface {
 	standing() (osKeyStoreKind, osKeyStoreWait)
 }
 
+// A key store that has a key file for a host without one of its own.
+type osKeyStoreFiler interface {
+	// Whether an item of name written now goes into that file.
+	keepsInFile(name string) bool
+}
+
 // A key store that the person can open in a dialog of its own (owner decision 1134).
 type osKeyStoreOpener interface {
 	// Has the store ask the person, and answers whether it is open then. False at once where nothing is closed. Only for
@@ -253,12 +259,22 @@ func (self *notedKeyStore) available(name string) osKeyStoreKind {
 	})
 }
 
-// Runs a write of name's item on the noted store, or on the one a first wrap goes into.
-func (self *notedKeyStore) write(name string, call func(store sidecar.SidecarKeyStore) sidecar.SidecarKeyStoreStatus) (osKeyStoreKind, sidecar.SidecarKeyStoreStatus) {
-	kind := self.noted()
-	if kind == "" {
-		kind = self.available(name)
+// The store a write of name's item goes to: the noted one, or the one a first wrap goes into.
+func (self *notedKeyStore) writes(name string) osKeyStoreKind {
+	if kind := self.noted(); kind != "" {
+		return kind
 	}
+	return self.available(name)
+}
+
+// See osKeyStoreFiler.
+func (self *notedKeyStore) keepsInFile(name string) bool {
+	return self.writes(name) == osKeyStoreKeyFile
+}
+
+// Runs a write of name's item on the store it goes to.
+func (self *notedKeyStore) write(name string, call func(store sidecar.SidecarKeyStore) sidecar.SidecarKeyStoreStatus) (osKeyStoreKind, sidecar.SidecarKeyStoreStatus) {
+	kind := self.writes(name)
 	answer := self.on(kind, func(store sidecar.SidecarKeyStore) ([]byte, sidecar.SidecarKeyStoreStatus) {
 		return nil, call(store)
 	})
