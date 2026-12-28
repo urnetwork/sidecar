@@ -3,9 +3,9 @@
 // RECORD-M6-20's revocation on sidecartest's fakes, FS-99's M6 cases at the revoker and at readers: a revoke with no
 // admin daemon running hides the name at once and reads pending with its age; its marker goes over the repo's file and
 // its erasure_request is an entry (§16.11's revoke row); a second revoke, and a revoke resumed after a failed append,
-// file one request id; a revocation lapsed by its repo announced again stays lapsed under a later marker (owner decision
-// 472); a person's act alone revokes; and a reader takes a directory ERASE only from a directory admin, alarming on any
-// other.
+// file one request id; a marker goes above another admin's that its device had not read, and a stale item never over
+// one; a revocation lapsed by its repo announced again stays lapsed under a later marker (owner decision 472); a
+// person's act alone revokes; and a reader takes a directory ERASE only from a directory admin, alarming on any other.
 
 package sidecar_test
 
@@ -241,6 +241,75 @@ func TestDirectoryRevokeResumedFilesOneRequest(t *testing.T) {
 	}
 	if marker := testRepoItemShown(t, reader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate || marker.Announcement.GetVersion() != 2 {
 		t.Errorf("the marker: %v", marker)
+	}
+}
+
+// The repo's file holds one item, so a put from a stale copy would replace what stands. P's other admin announces it
+// again (version 2) and revokes it (marker version 3) while the first admin's copy still shows version 1. A full item
+// the first admin's device writes meanwhile, at version 2, is refused and leaves the marker standing, so the name does
+// not come back; its person's revoke goes above that marker, at version 4, its request naming that version, and the
+// other admin's revocation reads superseded (QD-1061), its repo covered by the later request.
+func TestDirectoryRevokeGoesAboveAMarkerItHadNotRead(t *testing.T) {
+	world := newTestDirectoryWorld(t, nil)
+	firstWriter := world.memberWriter(sidecar.NewId())
+	secondWriter := world.memberWriter(sidecar.NewId())
+	world.publish()
+	repoId := world.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, firstWriter, secondWriter)
+	firstOwner := world.device(firstWriter)
+	secondOwner := world.device(secondWriter)
+	if _, err := firstOwner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	firstOwner.mustSync(t)
+	secondOwner.mustSync(t)
+	// a second copy of the first admin's device that reads nothing more until its put
+	stale := world.clientWith(firstWriter.sidecarId, firstOwner.record.Writer(), false, &testDirectoryClientOptions{sign: firstWriter.sign})
+	stale.mustSync(t)
+	if _, err := secondOwner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Description: "the redesign", Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	secondOwner.mustSync(t)
+	second, err := secondOwner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	if err != nil || second.MarkerVersion != 3 {
+		t.Fatalf("the second admin's revocation: %+v, %v", second, err)
+	}
+	secondOwner.flush(t)
+
+	_, err = stale.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true})
+	if code, ok := sidecar.RecordStreamRefusalCode(err); !ok || code != protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT {
+		t.Fatalf("a stale item over the marker: %v", err)
+	}
+	reader := world.reader(nil)
+	reader.mustSync(t)
+	if marker := testRepoItemShown(t, reader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate || marker.Announcement.GetVersion() != 3 {
+		t.Fatalf("the marker after a stale item: %v", marker)
+	}
+
+	first, err := firstOwner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	if err != nil || first.MarkerVersion != 4 || first.RequestId == second.RequestId || first.State != sidecar.DirectoryRevocationPending {
+		t.Fatalf("the first admin's revocation: %+v, %v", first, err)
+	}
+	firstOwner.flush(t)
+	requests := firstOwner.entriesAtEvs(t, sidecar.RecordKindErasureRequest)
+	named := map[sidecar.Id]uint64{}
+	for _, entry := range requests {
+		request, err := sidecar.DirectoryDecodeErasureRequest(entry.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		named[sidecar.Id(request.GetRequestId())] = request.GetMarkerVersion()
+	}
+	if len(requests) != 2 || named[first.RequestId] != 4 || named[second.RequestId] != 3 {
+		t.Fatalf("the requests' marker versions: %v", named)
+	}
+	reader.mustSync(t)
+	if marker := testRepoItemShown(t, reader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate || marker.Announcement.GetVersion() != 4 {
+		t.Fatalf("the marker that stands: %v", marker)
+	}
+	secondOwner.mustSync(t)
+	revocations, err := secondOwner.client.Revocations()
+	if err != nil || len(revocations) != 1 || revocations[0].State != sidecar.DirectoryRevocationLapsed || !revocations[0].Superseded {
+		t.Fatalf("the second admin's revocation under the later marker: %+v, %v", revocations, err)
 	}
 }
 
