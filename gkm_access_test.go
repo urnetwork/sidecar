@@ -414,6 +414,35 @@ func TestAMembersDeviceSealsItsStatementsInTheConfigAndWritesNoHead(t *testing.T
 	}
 }
 
+// A repo's folder rules, which a config writer may set in a repo that they only read: sealed under what covers every
+// removal. The reader's device rotates nothing and waits for a writer's; a removed or a read_only device gets no key.
+func TestARepoReadersFolderRulesWaitForAWriterAfterARemoval(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	c := world.flows[world.c]
+	if key, err := c.client.EnsureRulesSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+		t.Fatalf("a reader's folder rules: %v", err)
+	}
+	world.revoke(world.x)
+	world.stateFor()
+	if _, err := c.client.EnsureRulesSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmWait) {
+		t.Fatalf("a reader's folder rules under a key that a removed device holds: %v", err)
+	}
+	if claims := world.store.callCount("ClaimGeneration"); claims != 0 {
+		t.Fatalf("the reader made %d claims", claims)
+	}
+	if key, err := world.flows[world.a].client.EnsureRulesSealable(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
+		t.Fatalf("a writer's folder rules after a removal: %v", err)
+	}
+	if key, err := c.client.EnsureRulesSealable(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
+		t.Fatalf("a reader's folder rules once a writer rotated: %v", err)
+	}
+	for _, device := range []*gkmWorldDevice{world.x, world.p} {
+		if _, err := world.flows[device].client.EnsureRulesSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+			t.Errorf("%s's folder rules: %v", device.label, err)
+		}
+	}
+}
+
 // An agents' enclave reads the config and writes none of its heads, and its own address still seals to the newest
 // generation (owner decision 737). It rotates nothing, so past a shrink it waits for a writer's rotation.
 func TestEnsureSealableSealsAnEnclavesOwnConfigStatements(t *testing.T) {

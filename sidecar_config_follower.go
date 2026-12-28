@@ -717,12 +717,30 @@ func (self *SidecarConfigFollower) Rows() ConfigRowsSource {
 	return &sidecarConfigFollowerRows{follower: self}
 }
 
-// A key client that gives a statement's sealed body its generation on a device that writes no config head: GkmGroupClient.
+// A key client that gives a statement's sealed body its generation on a device that writes no head: GkmGroupClient.
 type gkmStatementSealer interface {
 	EnsureSealable(ctx context.Context, configRepoId Id) (*EvsRepoKey, error)
+	EnsureRulesSealable(ctx context.Context, repoId Id) (*EvsRepoKey, error)
 }
 
 var _ gkmStatementSealer = (*GkmGroupClient)(nil)
+
+// The generation that a statement's sealed body goes under in the config repo: one that everybody removed so far is
+// without, or the error that says what it waits for. Never CurrentRepoKey, whose key a device removed since holds too.
+func gkmStatementKey(ctx context.Context, gkm GkmClient, configRepoId Id) (*EvsRepoKey, error) {
+	if sealer, ok := gkm.(gkmStatementSealer); ok {
+		return sealer.EnsureSealable(ctx, configRepoId)
+	}
+	return gkm.EnsureWritable(ctx, configRepoId)
+}
+
+// gkmStatementKey for a repo's folder rules, which its own readers open.
+func gkmRulesKey(ctx context.Context, gkm GkmClient, repoId Id) (*EvsRepoKey, error) {
+	if sealer, ok := gkm.(gkmStatementSealer); ok {
+		return sealer.EnsureRulesSealable(ctx, repoId)
+	}
+	return gkm.EnsureWritable(ctx, repoId)
+}
 
 // The config generation for a new sealed statement on this network's standing log, on any device that may file one.
 func (self *SidecarConfigFollower) CurrentConfigKey(ctx context.Context) (*EvsRepoKey, error) {
@@ -738,10 +756,7 @@ func (self *SidecarConfigFollower) CurrentConfigKey(ctx context.Context) (*EvsRe
 	if err != nil {
 		return nil, err
 	}
-	if sealer, ok := self.args.Gkm.(gkmStatementSealer); ok {
-		return sealer.EnsureSealable(ctx, repoId)
-	}
-	return self.args.Gkm.EnsureWritable(ctx, repoId)
+	return gkmStatementKey(ctx, self.args.Gkm, repoId)
 }
 
 // A channel closed once this device's keychain next takes a generation of the network's config repo, armed before the

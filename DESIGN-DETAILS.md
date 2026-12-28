@@ -4524,9 +4524,12 @@ rebind   ur keychain recovery-rotate: re-wrap each group's current generation to
 #### 6.2.5 Key access
 
 ```text
-CurrentRepoKey(repo)  the newest generation held and judged: EvsRepoKey{RK_g, C_g, cause, auth, time};
-                      ErrGkmUnavailable with none; a stale newest is still answered (reads never wait on a
-                      rotation), and §11.7 reads its cause for the checkpoint rule
+CurrentRepoKey(repo)  the newest generation held and judged, never a poisoned one: EvsRepoKey{RK_g, C_g, cause,
+                      auth, time}; ErrGkmUnavailable with none; a stale newest is still answered (reads never wait
+                      on a rotation), and §11.7 reads its cause for the checkpoint rule. A device removed since
+                      holds a stale one too, so it says what this device reads and nothing is sealed with it: every
+                      seal takes EnsureWritable's or, for a statement's body, EnsureSealable's, and waits with them.
+                      What others sealed to a poisoned one is read by its number, with RepoKey
 RepoKey(repo, g)      from the keychain, or the ladder walked down from the newest held through the Signed
                       GenRotates (GET gen?since= for any missing; each verified at its pin where my log
                       reaches, by C_g chain always); a key that is not there is refused, never defaulted
@@ -4539,6 +4542,8 @@ EnsureSealable(config) EnsureWritable for a statement's sealed body: 1 require a
                       writes no config head, since every member's device files statements and may rotate this group. A tagged
                       device or an agents' enclave rotates nothing here: it seals to the newest generation that
                       covers, and waits (ErrGkmWait) for a member's device where none does
+EnsureRulesSealable(repo) EnsureWritable for a repo's folder rules, also on a config writer's device that only reads the
+                      repo: that one rotates nothing and waits (ErrGkmWait) for a writer's
 DropKey(repo)         §10.5's depositor rule: the newest GenRotate gkm serves (GET repos/<id>/drop-key?since=),
                       verified; covers(g, n, now) at my state; now < drop_not_after_ms ≤ time_ms +
                       DropKeyLifetime + 10 min; g not below my pin, which then rises; else ErrGkmWait, and a
@@ -7507,10 +7512,12 @@ A device is *eligible* for a ref when it writes the repo, the ref is shared or o
 
 ```text
 tick(ref), on a new generation from gkm, a verified head, a PATH_EPOCH hint, and a timer:
-   E = the head's epoch state; g* = the newest generation held
+   E = the head's epoch state; g = the newest generation held; g* = EnsureWritable's generation, asked once a map is
+       to be built, before each part and before the push. A map seals names, so with no answer (a removal that has
+       no generation yet) the tick waits and sends nothing
    r = the newest REMOVE generation held above E.cur, or the head's due_generation; none: delete any job; idle
    not eligible: only 9.2.8's alarm
-   g* below r (the head records a due this device holds no key for yet): wait for gkm's delivery
+   g or g* below r (the head records a due this device holds no key for yet): wait for gkm's delivery
    a job on disk: resume it at its state
    batched, and E lists two sources: wait, building nothing                      (§11.6's commit row)
    E lists three sources: wait
@@ -7538,10 +7545,10 @@ commit:    replay to the head b; abandon unless b's current epoch is the job's s
    409 MAP_PARTS (recorded)         upload the parts again from part/; a second one abandons
    412 EPOCH_SOURCES_FULL           wait for a head listing fewer sources, the job kept
    412 PATH_EPOCH                   an epoch at or above p_new stands: done
-   412 GATE_CLOSED                  EnsureWritable, then the same map under the newer generation's pin
+   412 GATE_CLOSED                  a later attempt, whose EnsureWritable gives the newer generation
 abandon:   delete the job and its parts, and tick again. Also when the head's current epoch reaches p_new, when the
-           oldest part passes MapMaxAge, when gkm delivers a REMOVE generation above p_new before the commit, and
-           when the device stops being eligible
+           oldest part passes MapMaxAge, when g* is any generation but p_new before the commit (never the same map
+           under a newer pin: a device removed meanwhile opens its names), and when the device stops being eligible
 ```
 
 A restart resumes from the job record: the parts on disk are the bytes the map's hash names, so an interrupted upload continues where it stopped and never needs a nonce drawn twice (H). Uncommitted parts on evs are section 2.2.5's to delete.
