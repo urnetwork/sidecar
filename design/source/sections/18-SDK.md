@@ -2289,7 +2289,7 @@ The Android Developer override is debug-only. AN-2 supplies the SDK availability
 | Rent a cloud computer from URnetwork | not on a free network: it keeps its own log, so our server can't check the approval. The page says so and offers the person's own Google Cloud or AWS (owner decision 1213; the refusal is written in the core, its test not run yet, 2026-12-25) |
 | Join a Team by its invite | `ur`; on iPhone, Mac, Windows and Linux the invite opens ur.io |
 | Turn mail off for the whole network | everywhere (§15.6; owner decision 1166) |
-| Receive mail | every app and `ur`: receiving starts only once the network's rules allow it, and nothing asks the person for that (§15.5; owner decision 1152); a browser can't receive at all, and a phone on the free plan has no storage to receive into |
+| Receive mail | every app, `ur` and ur.io: the device asks for the permission once, and it lasts until mail is turned off, the device is removed or an admin takes it back (§15.5; owner decision 1152). A phone receives only while its app is open and ur.io only while its page is, on the free plan as the network's one receiver, into the storage that the device keeps itself (§15.6; owner decisions 1150 and 1440) |
 | Send mail to other people's addresses | nowhere, once the prover is built into every app and ur.io (§14, D-SMTP-18; owner decision 1214; being joined, 2026-12-25). Until then the mail of a phone and of ur.io waits for a computer of the network |
 | Read, write, search and block mail; see a login's password | `ur` |
 | Change the settings for approvals, privacy, disclosures, memory and devices | ur.io, which can't save what every agent follows either (below) |

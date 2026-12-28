@@ -3183,8 +3183,10 @@ who       the evs process that commits u: once its step-7 PUT answers 200, or a 
           cluster (204: done, MinIO answering 204 for a missing object, cmd/object-handlers.go:2678-2691); a staged
           candidate whose version's time_ms is under 23 h old is left to its batch's evacuation, an older one
           deleted at seg/; at most 200 deletes a second and 1M queued a process (§22.8 tunes both); a stopping
-          process drains its queue for up to 70 s, and under observe, which deletes nothing, counts it at once and
-          ends; what it cannot delete within 10 min, or while its clock is unsure (§19.6), is left to the sweep; it reports as stored-byte deltas in its usage batches (§20.6) each kind-5
+          process drains its queue for up to 70 s, a local store's service for 1 s (11.13.1's work row), leaving
+          at once what falls due only after the drain's end, and under observe, which deletes nothing, counts it
+          at once and ends; what it cannot delete within 10 min, or while its clock is unsure (§19.6), and what a drain
+          left, is the sweep's; it reports as stored-byte deltas in its usage batches (§20.6) each kind-5
           segment at seg/ that it deletes or that only a hold now keeps, at its stored size, a staged one only once
           its batch was evacuated, leaving batch-resident ones to evacuation's report; slots, outside §20.7's stored
           count, report nothing
@@ -3468,7 +3470,7 @@ transfer  evs reports transfer and payload deltas in 60 s usage batches whose ba
 - *A copy of another storage.* Where the network uses a storage with another Genesis, the copy of the old one stays, since nobody may have brought its files along. It gets no pass, and no second copy begins beside it.
 - **What it has comes back** on "Bring files back", picked there in place of files on the copy's own device: the copy read as an export that this device signs, with no second copy of its objects on the disk. All that follows is an export's: the comparison, the choice, the 12 words where the copy is of another storage. Its log may have entries that the storage's lost with its holder; an export with such a log is refused, this device's own copy isn't, since the device replayed that log itself and only reads. The copy stays as it was. Who may read what comes back is judged by today's log only where that went on from the copy's. Where the two went apart, or where that can't be told any more, somebody new to the repository it comes into must have been able to read it in both logs. Else they are named and the line can't be chosen, so nobody whom a lost entry shut out reads what was written after it.
 - *Deleting one that is ahead* takes an Owner's yes on their own device, to a question of its own. A copy that a yes is about to put in the holder's place can't be deleted.
-- *After a move to the hosted storage* a copy goes once the network's log holds its end, it was not ahead, and no entry since names another device for the storage. Otherwise it stays, and the page keeps its row.
+- *After a move to the hosted storage* a copy goes once the network's log holds its end, it was not ahead, and the log names no other device for the storage, neither at that end, by the copy's own log, nor in an entry since. Otherwise it stays, also where the copy's own log can't be read, and the page keeps its row.
 - *What no page does:* bring what a copy that is ahead, or of another storage, holds into the storage in use.
 
 ```text
@@ -3648,7 +3650,8 @@ work      every taskworker job of 11.12 and 11.13 runs in the service: GC, hourl
           attempt in flight, and 26 h after a larger one (QD-1726); the view is unsure as a store opens too, until it
           has two readings, a second apart, and a sweep's pass due meanwhile, as the turn-on's is at each open of a
           store that purges, waits for it, looking again every 10 s, no job having failed; an app's jobs run only
-          while the app is in use
+          while the app is in use. A store that closes doesn't wait out the 60 s that its readers have for what a
+          save just replaced: its purge drains for 1 s, and the sweep of its next open deletes what was left
 reading   wherever 11.6 to 11.14 say evs or the server, for a local store its holder's service is meant, the cluster
           being its store, taskworker its service and api's checks and appends of the log (§7.9) the holder's;
           usage events, §20's stored count, §19's metrics and §19.4's receipt-key rotation reach no local store, the
@@ -3946,14 +3949,15 @@ moves     an island into the network store; a local store into the hosted one af
           Home, to another device and to an enclave a move runs in one order: the destination fetches everything while
           the source is in use and nothing has changed for anybody, and Cancel takes it back; the log changes over;
           each repo closes, its last changes arrive and the copy is compared; the destination proves it to the source
-          (proof, below); only then does the source free its copy. Clients switch at the end. No enclave is offered as
-          a place while none can be pushed to: a plain computer in the person's cloud holds the store instead. In a
+          (proof, below); only then does the source free its copy. Clients switch at the end. Of enclaves only one in
+          the person's own cloud account is offered as a place (into one, below; owner decisions 1620 and 1632). In a
           network of several people (owner decision 1619) the device that takes the storage gets no right to what
           another member keeps, whichever way the storage goes: their vault, mailbox and secrets, and a folder that
           only their devices administer. The person reads before the yes whose folders stay, and at the end again.
           Each member's own device then brings its member's part by itself: one repo at a time closes, is copied,
-          compared, proven, opens at the new place and is freed at the old one. Nobody is asked, no log moves, and
-          our servers get no report. The old store stays open to exactly that until nothing in it is in use. Another
+          compared, proven, opens at the new place and is freed at the old one, also where another device of the
+          member opened it there: the new store's word that it has the repo open is enough. Nobody is asked, no log
+          moves, and our servers get no report. The old store stays open to exactly that until nothing in it is in use. Another
           device of the same member goes on with a part whose device said nothing for a day. Until then such a repo
           can't be read at the new place. A repo whose only administering devices were removed stays where it was,
           which the page says before the yes
@@ -4448,8 +4452,8 @@ paid      under its claim the mover asks for the plan again. One that came back 
 again     a store that moved down and whose plan comes back moves up whole again. Its holder, any Owner's device and
           not the log's founder alone, stops the log and hands api what follows api's own tip, or that tip alone
           where nothing does (QD-1569); its repos arrive in the tombstones they left once their frees are done,
-          at a store that comes back home alike, and until then the move waits, says so and goes on when it is
-          started again.
+          at a store that comes back home alike, and until then the move waits, says so and goes on by itself, the
+          device that moves it asking again every 30 s.
           A device's store that takes a log back holds its gate at the log's tip before any repo follows, as for an
           entry it appends, since the repos bring statements signed at the entries the other store took. A log that
           comes back from another holder than the one it was stopped for, having gone on through a third, is taken

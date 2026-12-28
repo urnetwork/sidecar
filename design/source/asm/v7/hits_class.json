@@ -1289,7 +1289,7 @@
  {
   "family": "decided_q_open",
   "file": "10-KEYS.md",
-  "line": 618,
+  "line": 622,
   "col": 71,
   "match": "confirmed them (Q-KEYS-12",
   "snippet": "**What GKM sees.** §2.8 adopts these rows verbatim; owner decision 115 confirmed them (Q-KEYS-12).",
@@ -1302,7 +1302,7 @@
  {
   "family": "offsite",
   "file": "10-KEYS.md",
-  "line": 690,
+  "line": 694,
   "col": 301,
   "match": "off-site",
   "snippet": "port bringing its gkm objects back with its log (§7.9's restore row, §11.13.1), and devices' keychains keep every RK_g as below (owner decision 816). gkm objects have no off-site copy (owner decisions 90, 94), but devices keep every RK_g: a device 10.6's GroupForm rules allow, a repo admin's and for owner-bound kinds the owner's consented device,",
@@ -1315,7 +1315,7 @@
  {
   "family": "device_cap_1000",
   "file": "10-KEYS.md",
-  "line": 819,
+  "line": 823,
   "col": 2,
   "match": "1,000 member devices",
   "snippet": "| 1,000 member devices per network | Smaller rotations | The cap refuses Teams past ~330 members | Rejected (owner decision 144) |",
@@ -1328,7 +1328,7 @@
  {
   "family": "audit_gate",
   "file": "10-KEYS.md",
-  "line": 844,
+  "line": 848,
   "col": 372,
   "match": "independently audit",
   "snippet": "sts and 10.6's sizes measured (§22.8), FS-15, FS-20, FS-24 and FS-104 running on deliveries (owner decision 627), and the security page says that the cryptography is not independently audited. *Why:* owner decisions 99, 101, 119 (§2.18), 610 and 627.",
@@ -1341,7 +1341,7 @@
  {
   "family": "offsite",
   "file": "10-KEYS.md",
-  "line": 850,
+  "line": 854,
   "col": 578,
   "match": "off-site",
   "snippet": "erified GroupForm chain; a re-form fences the old group first, so no claim or wrap lands there once its form stands (10.6's fence; owner decision 709). *Why:* gkm has no off-site copy (owner decisions 90, 94); a GenRotate's signature cannot be rebuilt, and GenLink's AAD and C_g hold no group_id.",
@@ -1354,7 +1354,7 @@
  {
   "family": "pg_redis_durable",
   "file": "10-KEYS.md",
-  "line": 993,
+  "line": 997,
   "col": 221,
   "match": "gkm, which reads no Postgres",
   "snippet": "bjects (owner decisions 2, 21, 145); on Community they are files of the local store (owner decision 816). §6.8's per-client hints need a client id for each `sidecar_id`: gkm, which reads no Postgres, resolves them through api's internal `POST /internal/gate/sidecar-identity-clients`, on its gate bearer (owner decision 686), behind the `Push.HintSidecars` seam, with ",
@@ -1367,7 +1367,7 @@
  {
   "family": "audit_gate",
   "file": "10-KEYS.md",
-  "line": 1006,
+  "line": 1010,
   "col": 74,
   "match": "audited",
   "snippet": "| The key deliveries, the ladder or the double signatures skip a check, unaudited (owner decision 99) | Medium | Critical | 10.9's checks, known-answer tests, the ladder written a second time in `mlsinterop/`; disclosure (§2.18, owner decision 119) |",
@@ -1666,7 +1666,7 @@
  {
   "family": "mib64_trigger",
   "file": "11-EVS.md",
-  "line": 3431,
+  "line": 3433,
   "col": 68,
   "match": "64 MiB",
   "snippet": "wait      an eraser's allowance (§20.4's evs_closure_bytes_per_day: 64 MiB a UTC day, never under",
@@ -1679,7 +1679,7 @@
  {
   "family": "window_14d_weekly",
   "file": "11-EVS.md",
-  "line": 3587,
+  "line": 3589,
   "col": 88,
   "match": "seven days",
   "snippet": "- **A cancel that comes later.** A DROP and its cancel are two versions of a ref, up to seven days of writes apart, and may come back from two devices. So the drop job starts no returned DROP that had a window while re-seeding is on (the start row above), and the canc",
@@ -1692,7 +1692,7 @@
  {
   "family": "pg_redis_durable",
   "file": "11-EVS.md",
-  "line": 3631,
+  "line": 3633,
   "col": 37,
   "match": "evs and gkm use Redis",
   "snippet": "memory    in process wherever hosted evs and gkm use Redis: leases, the push sequence, hints, the verified head cache,",
@@ -1705,7 +1705,7 @@
  {
   "family": "window_14d_weekly",
   "file": "11-EVS.md",
-  "line": 5341,
+  "line": 5345,
   "col": 106,
   "match": "a week",
   "snippet": "          tombstone (the reads' coverage row), the accepted residual being a device whose clock ran about a week",
@@ -1718,7 +1718,7 @@
  {
   "family": "pg_redis_durable",
   "file": "11-EVS.md",
-  "line": 6063,
+  "line": 6067,
   "col": 68,
   "match": "Postgres (the drafted Q-EVS",
   "snippet": "| Plaintext paths (PLAN.md:59), or a sealed client index ordered in Postgres (the drafted Q-EVS-1 (c)) | Server-side paths; or only repos and refs visible | Names, shape and sizes in the clear; or 3-RTT cold reads, client-side GC, Postgres on the storage path | Rul",
@@ -1731,7 +1731,7 @@
  {
   "family": "pools",
   "file": "11-EVS.md",
-  "line": 6070,
+  "line": 6074,
   "col": 8,
   "match": "pools",
   "snippet": "| MinIO pools for the metadata tier | One namespace | A multi-pool PUT checks its precondition only in the pool it picks (11.3) | Rejected (owner decision 145) |",
@@ -1744,7 +1744,7 @@
  {
   "family": "pools",
   "file": "11-EVS.md",
-  "line": 6070,
+  "line": 6074,
   "col": 56,
   "match": "multi-pool",
   "snippet": "| MinIO pools for the metadata tier | One namespace | A multi-pool PUT checks its precondition only in the pool it picks (11.3) | Rejected (owner decision 145) |",
@@ -1757,7 +1757,7 @@
  {
   "family": "pools",
   "file": "11-EVS.md",
-  "line": 6070,
+  "line": 6074,
   "col": 107,
   "match": "pool",
   "snippet": "| MinIO pools for the metadata tier | One namespace | A multi-pool PUT checks its precondition only in the pool it picks (11.3) | Rejected (owner decision 145) |",
@@ -1770,7 +1770,7 @@
  {
   "family": "pg_redis_durable",
   "file": "11-EVS.md",
-  "line": 6178,
+  "line": 6182,
   "col": 79,
   "match": "Redis soft state that holders re-create after a loss, answered once the lease",
   "snippet": "**D-EVS-14 (proposed).** Subscriptions are token-prefix leases per path epoch, Redis soft state that holders re-create after a loss, answered once the lease exists; hints carry only server-held fields, versioned by the push sequence, a Redis counter seeded from the master's clock, so it restarts above every earlier value. *W",
@@ -1783,7 +1783,7 @@
  {
   "family": "pg_redis_durable",
   "file": "11-EVS.md",
-  "line": 6192,
+  "line": 6196,
   "col": 136,
   "match": "gkm acks in Redis",
   "snippet": "**D-EVS-21 (proposed).** 11.13 budgets every metadata write in drive bytes, which bound its IOs too, with leases, the push sequence and gkm acks in Redis and a per-network fair share that sheds the heaviest network first. *Why:* every drive takes every write (owner decisions 21, 116, 140).",
@@ -1796,7 +1796,7 @@
  {
   "family": "decided_q_open",
   "file": "11-EVS.md",
-  "line": 6198,
+  "line": 6202,
   "col": 261,
   "match": "for every reader (Q-EVS-6",
   "snippet": " head window names each recent one's place and hash; head readers verify every statement after their pin and the one behind each entry they read. *Why:* owner decision 7 for every reader (Q-EVS-6), at one block per head write.",
@@ -1809,7 +1809,7 @@
  {
   "family": "mib64_trigger",
   "file": "11-EVS.md",
-  "line": 6234,
+  "line": 6238,
   "col": 157,
   "match": "64 MiB",
   "snippet": "**D-EVS-42 (proposed).** Writers set a new path's versioning from the rules in force at its creation: the repo's, else its network's, else versionless above 64 MiB, a present rule set replacing the next entirely; it persists until a writer changes it. *Why:* owner decision 164; no rule edit flips existing paths (owner decision 167)",
@@ -1822,7 +1822,7 @@
  {
   "family": "window_14d_weekly",
   "file": "11-EVS.md",
-  "line": 6272,
+  "line": 6276,
   "col": 491,
   "match": "7-day window",
   "snippet": "n`, as every repo's, held only by its consented, not-read-only admins, a repo owner's revocation erasing through §16.11's erasure runner. Its index is on by kind, with a 7-day window, and refuses `off`; its daemons read moved streams 64 to a request (11.9). *Why:* owner decision 171 gives this repo's index every announcement, specific beside owner de",
@@ -1835,7 +1835,7 @@
  {
   "family": "decided_q_open",
   "file": "11-EVS.md",
-  "line": 6272,
+  "line": 6276,
   "col": 716,
   "match": "force writers, as Q-EVS-3",
   "snippet": " streams 64 to a request (11.9). *Why:* owner decision 171 gives this repo's index every announcement, specific beside owner decision 156; evs sees no path, so readers enforce writers, as Q-EVS-3's prefix rules, now Later, would, but a reader's check after a key is destroyed restores nothing, so erasure needs an authority evs checks first; owner decisions 177, 18",
@@ -1848,7 +1848,7 @@
  {
   "family": "pg_redis_durable",
   "file": "11-EVS.md",
-  "line": 6294,
+  "line": 6298,
   "col": 398,
   "match": "evs uses Redis",
   "snippet": "nd of the first cluster's network objects, each written by a synced temporary file linked or renamed under one process's key locks, its soft state in memory where hosted evs uses Redis and every taskworker job in the service; it holds no key, not even R_n, storing objects as evs stores them, runs no write budget, fair share or erasure coding, and repor",
@@ -1861,7 +1861,7 @@
  {
   "family": "device_cap_1000",
   "file": "11-EVS.md",
-  "line": 6300,
+  "line": 6304,
   "col": 62,
   "match": "device cap",
   "snippet": "**D-EVS-75 (proposed).** A held store is unbounded unless its device caps it; at the cap, or within the disk's 1 GiB reserve, the service refuses payload as 11.13's limit row does, with a QuotaRefusal of `store_cap` or `store_disk`, upgrade f",
@@ -1874,7 +1874,7 @@
  {
   "family": "kib_10_15",
   "file": "11-EVS.md",
-  "line": 6336,
+  "line": 6340,
   "col": 94,
   "match": "10-15 KiB",
   "snippet": "**Q-EVS-9.** Cross-cutting (owner decisions 2, 140, 145; §19, §22). Must the design meet the ~10-15 KiB of drive writes a push in owner decision 140's record, when owner decision 2's commit point, the head's If-Match overwrite, alone writes ~14 KiB a drive (~10.5 on 1 KiB ",
@@ -1887,7 +1887,7 @@
  {
   "family": "kib_10_15",
   "file": "11-EVS.md",
-  "line": 6336,
+  "line": 6340,
   "col": 480,
   "match": "10-15 KiB",
   "snippet": "e old xl.meta (11.3)? **Decided by owner 2026-11-04 (owner decision 140, record corrected):** (a): the binding budget, gated at 43 KiB a push per drive (D-TEST-11). The ~10-15 KiB figure was the design team's first estimate, not the owner's requirement, which is the PM9A3 profile itself (\"We have to make that iop profile work\"): at most 0.8 DWPD a",
@@ -1900,7 +1900,7 @@
  {
   "family": "mib64_trigger",
   "file": "11-EVS.md",
-  "line": 6350,
+  "line": 6354,
   "col": 135,
   "match": "64 MiB",
   "snippet": "**Q-EVS-16.** Is there a default versioning rule? **Decided by owner 2026-11-05 (owner decision 164):** per network, versionless above 64 MiB by default, edited by admins in the config repo (§7.9). *Residual:* none.",
@@ -1913,7 +1913,7 @@
  {
   "family": "window_14d_weekly",
   "file": "11-EVS.md",
-  "line": 6356,
+  "line": 6360,
   "col": 294,
   "match": "7-day window",
   "snippet": "2026-11-05 (owner decision 173):** (b), as 11.7 and 11.13 write: a repo admin's signed DROP push on a file-mode ref, refused in config and mailcfg repos, deletes after a 7-day window the kind-1 segments and slots that only the dropped versions name, found by scanning every ref's versions; inline records in packs wait for compaction; statements and ha",
@@ -1926,7 +1926,7 @@
  {
   "family": "window_14d_weekly",
   "file": "11-EVS.md",
-  "line": 6364,
+  "line": 6368,
   "col": 136,
   "match": "7-day window",
   "snippet": "**Q-EVS-23.** Does a drop wait out a cancellable window before it deletes? **Decided by owner 2026-11-05 (owner decision 183):** (a), a 7-day window in which any repo admin can cancel; `now` skips it, as RepoDelete's does; a repo lock voids a pending drop; deletion starts after the window and the 25-minute fence (11.",
@@ -1939,7 +1939,7 @@
  {
   "family": "pg_redis_durable",
   "file": "11-EVS.md",
-  "line": 6442,
+  "line": 6446,
   "col": 75,
   "match": "Redis soft state: §6's hint keys, {evsl_} leases",
   "snippet": "- **Tables:** none; evs keeps only 11.8's objects (owner decision 2), plus Redis soft state: §6's hint keys, {evsl_} leases, the {evsq_} push sequence, the {evsh_} head cache and {evsd_} drop hints (owner decision 136); a local store keeps its objects as files and its soft state in its servic",
@@ -1952,7 +1952,7 @@
  {
   "family": "pg_redis_durable",
   "file": "11-EVS.md",
-  "line": 6445,
+  "line": 6449,
   "col": 44,
   "match": "evs-8 and evs-24 in Redis",
   "snippet": "  - §2.8's evs rows follow 11.8's families (evs-8 and evs-24 in Redis; evs-21 to evs-23 `spidx/`, `pb/`, `hp/`; evs-25 `place/`; evs-28 `drops/`, `dropscan/` and `{evsd_}`; evs-20 withdrawn), evs-1 listing the `secret` kind, evs-3 a mapper",
@@ -1965,7 +1965,7 @@
  {
   "family": "pools",
   "file": "11-EVS.md",
-  "line": 6448,
+  "line": 6452,
   "col": 1238,
   "match": "multi-pool",
   "snippet": "s and P0 figures with their page (§19.8), tracks each cluster's cohort and its limit (§19.9's cohorts row) and provides the clusters and a conformance suite that refuses multi-pool metadata, and §19.9's triggers start each next cluster (owner decision 145), §19.9 sizing year two at five to six sets by 11.13's per-cluster batches; §19.10 re-seeds sl",
@@ -1978,7 +1978,7 @@
  {
   "family": "pg_redis_durable",
   "file": "11-EVS.md",
-  "line": 6448,
+  "line": 6452,
   "col": 691,
   "match": "evs, gkm, taskworker, Redis",
   "snippet": "never, a key held while a write that lacks a write quorum could still be read), which 11.7's stale and collect margins need instead of a measured lag, runs chrony on the evs, gkm, taskworker, Redis master and MinIO hosts within 50 ms of UTC, alarmed past 25 ms, a taskworker whose offset is unknown or over 50 ms raising no fence and GC deleting nothing (§19.10's clo",
@@ -1991,7 +1991,7 @@
  {
   "family": "pg_redis_durable",
   "file": "11-EVS.md",
-  "line": 6448,
+  "line": 6452,
   "col": 1499,
   "match": "gkm's objects on the repo's cluster, acks in Redis",
   "snippet": ".9 sizing year two at five to six sets by 11.13's per-cluster batches; §19.10 re-seeds slots last and places a repo re-seeded as deleted in that state first; §10.6 keeps gkm's objects on the repo's cluster, acks in Redis; §21.9's api writes `hold/`, and §21 tracks counsel's confirmation for owner decision 133.",
@@ -2004,7 +2004,7 @@
  {
   "family": "decided_q_open",
   "file": "11-EVS.md",
-  "line": 6450,
+  "line": 6454,
   "col": 403,
   "match": "format 2, Q-OPS-2",
   "snippet": "5 and §16 add no versionless rule of their own beyond the index's and §15.7's `s/model`; §19's evs credentials include DELETE on the segment bucket, every repo starts at format 2, Q-OPS-2's packing never takes kind-5 segments, and §19.8 exports the purge's metrics; §20.7 counts replaced versionless content until purged; §21.9's holds keep only content exi",
@@ -2017,7 +2017,7 @@
  {
   "family": "audit_gate",
   "file": "11-EVS.md",
-  "line": 6461,
+  "line": 6465,
   "col": 57,
   "match": "audited",
   "snippet": "| A flaw in the format, token tree or commit protocol, unaudited and so disclosed (owner decisions 99, 119) | Medium | High | Peer review, alongside (owner decision 1196); vectors, fuzzing, a model check of 11.8 (§22) |",
@@ -2030,7 +2030,7 @@
  {
   "family": "mib64_trigger",
   "file": "11-EVS.md",
-  "line": 6486,
+  "line": 6490,
   "col": 89,
   "match": "64 MiB",
   "snippet": "| Users lose content they expected to keep | Medium | Medium | Versioning stays on below 64 MiB; history written while on stays; listings and `ur status` show the setting; a repo lock |",
@@ -2043,7 +2043,7 @@
  {
   "family": "window_14d_weekly",
   "file": "11-EVS.md",
-  "line": 6493,
+  "line": 6497,
   "col": 67,
   "match": "7-day window",
   "snippet": "| A rogue or compromised admin destroys history | Low | High | The 7-day window, notices, any repo admin's cancel, a lock voiding it, owner-bound consent (owner decision 183); `now` as RepoDelete's (§2.18) |",
@@ -2056,7 +2056,7 @@
  {
   "family": "pg_redis_durable",
   "file": "11-EVS.md",
-  "line": 6522,
+  "line": 6526,
   "col": 343,
   "match": "Redis soft state, the verified head",
   "snippet": "acement); streams, deposits, slots and ERASE, and the owner-bound read-receipt budget, which an `EvsShare` reader needs before it reads (§16.8, D-MCP-18); subscriptions, Redis soft state, the verified head cache and reads of §7.9's `{acl_}e`; head mode; path epochs; the gate and HeadCheck's ref pins (§6.4); usage events, fair share and the write budget, with its classes, a",
@@ -2418,19 +2418,6 @@
   "source": "carried"
  },
  {
-  "family": "window_14d_weekly",
-  "file": "15-MAIL.md",
-  "line": 130,
-  "col": 920,
-  "match": "once a week",
-  "snippet": " of the receiver's `MailReceiverSettings` gives, 7 days by default, held to the rule's `maxExpiry`, so a receiver under the implicit document's requests rule is approved once a week, not every hour (§9.9's `Expires`, §8.6; owner decision 687). That changes with owner decision 1152 (not built, 2026-12-23): one approval is to last until mail is turned",
-  "reading": "UNCLASSIFIED",
-  "live": false,
-  "gap": false,
-  "stated": false,
-  "source": "unread"
- },
- {
   "family": "offsite",
   "file": "15-MAIL.md",
   "line": 439,
@@ -2576,7 +2563,7 @@
  {
   "family": "window_14d_weekly",
   "file": "16-MCP.md",
-  "line": 2691,
+  "line": 2693,
   "col": 14,
   "match": "7-day window",
   "snippet": "latest index (7-day window)           ~48 MB              ~190 MB               ~480 MB",
@@ -3632,8 +3619,8 @@
   "line": 40,
   "col": 245,
   "match": "pooled",
-  "snippet": "each island or network store on the person's devices with its holder's optional cap (owner decision 816). Pro includes 10 GB hosted, and a Team 10 GB for each paid seat, pooled, without credit (owner decision 1341, the owner's own; being built, 2026-12-25). Every compute plan includes UR Pro and so the 10 GB (owner decision 1365). Compute plans",
-  "reading": "A Team's 10 GB for each paid seat are one pool shared by its members (owner decisions 1341, 1365), a quota and no MinIO pool (145).",
+  "snippet": "each island or network store on the person's devices with its holder's optional cap (owner decision 816). Pro includes 10 GB hosted, and a Team 10 GB for each paid seat, pooled, without credit (owner decision 1341, the owner's own; built, in no release, 2026-12-28). Every compute plan includes UR Pro and so the 10 GB (owner decision 1365). Comp",
+  "reading": "A Team's storage without credit, 10 GB a paid seat, counted together for the network (owner decision 1341); no pool of storage clusters.",
   "live": false,
   "gap": false,
   "stated": false,
@@ -3679,9 +3666,22 @@
   "source": "hand-2026-12-01"
  },
  {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 53,
+  "col": 72,
+  "match": "pooled",
+  "snippet": "    storage: 0                          # 0 / 10gb / Pro's a paid seat, pooled: hosted bytes included without",
+  "reading": "The key `storage` of pro.yml: a Team's included bytes, Pro's for each paid seat, counted together (owner decision 1341); no pool of storage clusters.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-28"
+ },
+ {
   "family": "device_cap_1000",
   "file": "20-QUOTA.md",
-  "line": 57,
+  "line": 59,
   "col": 68,
   "match": "member-device cap",
   "snippet": "                                        # and agents alike, with no member-device cap; whichever device",
@@ -3694,7 +3694,7 @@
  {
   "family": "pools",
   "file": "20-QUOTA.md",
-  "line": 104,
+  "line": 106,
   "col": 49,
   "match": "pooled",
   "snippet": "                                        # seats, pooled; every other key keeps its team value",
@@ -3707,7 +3707,7 @@
  {
   "family": "mib64_trigger",
   "file": "20-QUOTA.md",
-  "line": 217,
+  "line": 219,
   "col": 9,
   "match": "64 MiB",
   "snippet": "draw     64 MiB (16 MiB on Community), or, when that is more, 4 s of the lease's own measured rate rounded up to a",
@@ -3720,7 +3720,7 @@
  {
   "family": "rebalance",
   "file": "20-QUOTA.md",
-  "line": 242,
+  "line": 244,
   "col": 35,
   "match": "rebalanced",
   "snippet": "         earliest), the shares are rebalanced from a measurement, FlushTransferDebits, AdvancePayment and",
@@ -3733,7 +3733,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 289,
+  "line": 291,
   "col": 21,
   "match": "Redis reservations escrow and edge leases",
   "snippet": "         per-balance Redis reservations escrow and edge leases use (server/model/subscription_redis_admission.go);",
@@ -3746,7 +3746,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 298,
+  "line": 300,
   "col": 49,
   "match": "Redis loss over-admits, as for leases",
   "snippet": "bound    overshoot past the balance is only what Redis loss over-admits, as for leases (20.15); grants shrink as",
@@ -3759,7 +3759,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 316,
+  "line": 318,
   "col": 165,
   "match": "14 days",
   "snippet": "| `tls_endpoints`: publish grants per (host, port) | grant activation; `ValidateListen` (§13.9) | refused | grants expire; standing names over quota suspended after 14 days by `model.SetTlsSuspension` with reason `quota:downgrade` and no `abuse_case`, lifted on renewal: no §21 action, so not mailed, not counted toward `restricted` or escala",
@@ -3772,7 +3772,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 317,
+  "line": 319,
   "col": 95,
   "match": "14 days",
   "snippet": "| `dns_entries`: user RRsets | record CAS (§12.8) | refused | newest over quota withheld after 14 days |",
@@ -3785,7 +3785,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 318,
+  "line": 320,
   "col": 155,
   "match": "14 days",
   "snippet": "| custom domains, mail From included (§14.6) | `custom-host-add` (§12.8) | every plan within its DNS and TLS quotas | withhold only over-quota hosts after 14 days. Keep mail hosts' MX, TLSA and routing. |",
@@ -3798,7 +3798,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 325,
+  "line": 327,
   "col": 35,
   "match": "14 days",
   "snippet": "**Downgrade clock.** A downgrade's 14 days count from `NetworkDowngradeTime` (20.5): a Team whose cycle invoice never pays keeps `team` for the period `RefreshTeamTransferBalances` granted at its anchor plus the ",
@@ -3811,7 +3811,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 325,
+  "line": 327,
   "col": 227,
   "match": "14 days",
   "snippet": "tworkDowngradeTime` (20.5): a Team whose cycle invoice never pays keeps `team` for the period `RefreshTeamTransferBalances` granted at its anchor plus the grace, and its 14 days of withholding, and with them DNS's (§12), count from the moment `NetworkTierOf` drops, so day 13 changes nothing for a Team as for Pro (owner decision 523). Only a fall",
@@ -3824,7 +3824,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 593,
+  "line": 595,
   "col": 274,
   "match": "14 days",
   "snippet": "y devices as it likes, on every plan: the 100 that every plan had is gone, and only `concurrent_clients` counts. A network with more than 100 top-level clients active in 14 days still has no live peer list, but its connected devices count and are held to its plan like any network's: they register unlisted, one entry each, and the gate counts by ",
@@ -3837,7 +3837,7 @@
  {
   "family": "pools",
   "file": "20-QUOTA.md",
-  "line": 601,
+  "line": 603,
   "col": 1828,
   "match": "pooled",
   "snippet": "ing admins are told at the failed payment and on the day the plan ends. A team the stores alone bill has no Stripe subscription, so no overage: its transfer stops at its pooled cap, as Pro's does at its own. So does a Team's that Stripe bills by the year, since its overage is a monthly meter; the page says so at the yearly price. This replaces ",
@@ -3850,7 +3850,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 620,
+  "line": 622,
   "col": 76,
   "match": "Redis reservations, leases",
   "snippet": "// server/model: the only order of a payer's transfer balances, for escrow, Redis reservations, leases and settlement",
@@ -3863,7 +3863,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 722,
+  "line": 724,
   "col": 783,
   "match": "Redis loss; stateless evs",
   "snippet": "ript per network (20.7); count hosted copies including those retained on credits, while each holder counts only its local store (D-QUOTA-13). *Why:* exact counts survive Redis loss; stateless evs has no counter to lock (owner decision 2); maintenance and erasure must work in a full network, no eraser can spend another's allowance or turns, and paced closures stay",
@@ -3876,7 +3876,7 @@
  {
   "family": "pools",
   "file": "20-QUOTA.md",
-  "line": 758,
+  "line": 760,
   "col": 740,
   "match": "pooled",
   "snippet": "ner 2026-11-25 (owner decision 911):** the plans are Community, Pro and Team: storage 100 MB on Community and 100 GB on Pro, each paid Team seat adding about Pro's caps, pooled, per-use addresses with no cap or daily limit, and Enterprise named as custom services (20.4). **Amended by owner 2026-11-26 (owner decisions 922, 929, 930):** Team's fi",
@@ -3889,20 +3889,20 @@
  {
   "family": "pools",
   "file": "20-QUOTA.md",
-  "line": 758,
-  "col": 1283,
+  "line": 760,
+  "col": 1551,
   "match": "pool",
-  "snippet": " and CO-139.** Community and Pro use local stores. Hosted storage on Compute plans and Team costs 0.05 credits per logical GB-month, charged hourly. There is no included pool, storage overage meter or free keep on credits (20.4, 20.7, 20.9). *Residual:* none.",
-  "reading": "No storage pool is included in the plan. Logical usage and reserves (CO-138, CO-139) have no bearing on MinIO pools (145).",
+  "snippet": ".4, 20.7, 20.9). **Amended by owner 2026-12-25 (owner decision 1341):** Pro includes 10 GB of storage with us without credit, and a Team 10 GB for each paid seat, as one pool; every compute plan includes UR Pro and so its 10 GB (owner decisions 1365 and 1386). Only what a network holds above them is charged. **Amended by owner 2026-12-26 (own",
+  "reading": "Q-QUOTA-1's amendment by owner decision 1341: a Team's 10 GB a paid seat are one pool of bytes; no pool of storage clusters.",
   "live": false,
   "gap": false,
   "stated": false,
-  "source": "assembly-owner-sources"
+  "source": "hand-2026-12-28"
  },
  {
   "family": "device_cap_1000",
   "file": "20-QUOTA.md",
-  "line": 831,
+  "line": 833,
   "col": 208,
   "match": "member-device cap",
   "snippet": "* §14 and §15 bill by lease. §7.5's Team routes check `NetworkTierOf`; §7 carries the declaration in the client JWT and bounds admissions by `config_admissions`, with no member-device cap (§7.9; owner decision 144). §11.13 derives pack and parcel ids from their bytes, and its nightly pass lists each repo's prefixes for 20.7's count and deletes a pack or p",
@@ -3915,7 +3915,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 838,
+  "line": 840,
   "col": 2,
   "match": "Redis loss over-admits leases",
   "snippet": "| Redis loss over-admits leases, relayed reservations and rates, or reservations confuse the contract reconciler | Medium | Medium | lease size; grants that shrink near zero; own namespace; nightly rec",
@@ -3928,7 +3928,7 @@
  {
   "family": "mib64_trigger",
   "file": "20-QUOTA.md",
-  "line": 840,
+  "line": 842,
   "col": 371,
   "match": "64 MiB",
   "snippet": "ne bound), and CLOSURE pushes' inline records and staged index files ride their NVMe batch until evacuation moves or drops them; unpaced, an eraser could spend its day's 64 MiB in a minute, 5,000 uploads a second for a Team's 5,000 erasers, 12-20× the HDD sets' ~8,000-12,800 drive operations a second (§19.6), though that day's ~312.5 GiB averag",
@@ -3941,7 +3941,7 @@
  {
   "family": "pools",
   "file": "20-QUOTA.md",
-  "line": 855,
+  "line": 857,
   "col": 550,
   "match": "pooled",
   "snippet": "d share escrow, the seat model built, the conversion in place too, and Team's three seats for $10 waiting for the owner's Stripe prices, the store's subscription and the pooled per-seat quotas decided ahead of their code (owner decisions 911, 922, 929, 930, 934); 5,000 `config_admissions` with no member-device cap (owner decision 144); the team",
@@ -3954,7 +3954,7 @@
  {
   "family": "device_cap_1000",
   "file": "20-QUOTA.md",
-  "line": 855,
+  "line": 857,
   "col": 678,
   "match": "member-device cap",
   "snippet": " prices, the store's subscription and the pooled per-seat quotas decided ahead of their code (owner decisions 911, 922, 929, 930, 934); 5,000 `config_admissions` with no member-device cap (owner decision 144); the team directory's request limits and accounting at M6 (D-QUOTA-11), its card cap with cards at M10 (D-PHASE-11); at M10 (owner decision 169), wi",
