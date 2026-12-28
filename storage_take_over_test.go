@@ -137,8 +137,10 @@ func (self *storageTakeTestCopy) source() *storageCopyTestSource {
 }
 
 // The services of a designation are sealed under the config key, which this device's fixture has not: what they open to is said here.
+// The first read of the network's record forgets what they opened to for another network, so it comes before.
 func (self *storageTakeTestCopy) designate(sidecarIds ...Id) {
 	self.t.Helper()
+	self.record()
 	state, err := self.device.sidecar.verifiedConfigState()
 	if err != nil {
 		self.t.Fatal(err)
