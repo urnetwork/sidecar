@@ -317,6 +317,7 @@ func TestFakePlanIssuerStopHoldsRenewal(t *testing.T) {
 		go func() {
 			response, err := client.PostForm(issuer.TokenEndpoint(), url.Values{
 				"grant_type": {FakeOauthGrantRefreshToken}, "client_id": {clientId}, "refresh_token": {token},
+				"resource": {issuer.Resource()},
 			})
 			if err != nil {
 				answered <- answer{err: err}
