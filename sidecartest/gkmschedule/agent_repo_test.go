@@ -1,12 +1,12 @@
 package gkmschedule
 
-// QD-638 (KEYS-M2-32; §10.7's KF1 with its second device, D-KEYS-18, owner decision 8): a tagged
-// agent files the RepoCreate of a general repo, places it and stays its admin; an agent signs no GroupForm,
-// so a member device that gkm's pending hint reaches forms the group, KF1's steps 2 to 4 as the group's creator, and
-// wraps generation 1 to every other holder, the agent among them, which then activates the repo. A repo an agent creates while no member device
-// is online stays keying until one returns; two member devices that act at once leave one group, the loser
-// discarding its draft; and a repo whose RepoCreate a member device refuses at its state, its signer revoked since,
-// is left keying with an alarm naming the signer.
+// QD-638 (KEYS-M2-32; §10.7's KF1 with its second device, D-KEYS-18, owner decisions 8 and 365): a tagged agent files the
+// RepoCreate of a general repo, places it and stays its admin; a member device that gkm's pending hint reaches forms the
+// group, KF1's steps 2 to 4 as the group's creator, and wraps generation 1 to every other holder, the agent among them,
+// which then activates the repo. A repo an agent creates and forms no group of, while no member device is online, stays
+// keying until one returns; two member devices that act at once leave one group, the loser discarding its draft; and a
+// repo whose RepoCreate a member device refuses at its state, its signer revoked since, is left keying with an alarm
+// naming the signer.
 
 import (
 	"net/http"

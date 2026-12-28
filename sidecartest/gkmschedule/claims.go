@@ -15,9 +15,9 @@ package gkmschedule
 //   - a rotation killed before its claim resumes from its keychain draft with the same bytes after a restart, which
 //     reaches another gkm instance over the same stores;
 //   - a delivery to a non-holder: a hostile writer claims a generation past a removal with the removed device still
-//     counted among its holders and wrapped to; gkm refuses the wrap and, judging no holder set, takes the claim;
-//     every member judging it poisons it, alarms naming the hostile writer, and rotates REMOVE past it, the removed
-//     device reaching nothing of either;
+//     counted among its holders and wrapped to; gkm, judging no holder set, takes the wrap and the claim; every
+//     member judging it poisons it, alarms naming the hostile writer, and rotates REMOVE past it, the removed device
+//     reaching the poisoned generation, as the hostile writer meant, and nothing past it;
 //   - kills before and after the wrap and gen/ writes of a REMOVE rotation, the writer and gkm killed there, each
 //     restart resuming from its keychain: one REMOVE generation, every holder converging and the removed device
 //     reaching nothing of it;
@@ -310,11 +310,12 @@ func (self *FsKeysDevice) RefusedBy(signer *FsKeysDevice) bool {
 }
 
 // FS-15: a delivery to a non-holder makes members alarm and rotate. x is revoked and the hostile writer h claims
-// generation 2 with the holders of the state before, x among them, wrapping it to a and to x. gkm refuses the wrap to x,
-// which reads nothing at its state, and takes the claim, whose holder set it doesn't judge. a, judging generation 2,
-// poisons it and alarms naming h, as FS-104's oracle, which counts the holders at the claim's pin from the log alone,
-// disagrees with it too. a's EnsureWritable rotates REMOVE past it, wrapped to h, a holder still, and not to x; h takes
-// it by its wrap, and x reaches generation 1 alone.
+// generation 2 with the holders of the state before, x among them, wrapping it to a and to x. gkm takes both
+// wraps, since a STAGED delivery's recipient is its members' to judge (§10.6, §10.9's staged row), and the claim, whose
+// holder set it doesn't judge either. a, judging generation 2, poisons it and alarms naming h, as FS-104's oracle, which
+// counts the holders at the claim's pin from the log alone, disagrees with it too. a's EnsureWritable rotates REMOVE past
+// it, wrapped to h, a holder still, and not to x; h takes it by its wrap, and x reaches the poisoned generation, as h
+// meant, and nothing of the one past it.
 func FsKeysScheduleDeliveryToANonHolder(t FsKeysT, newWorld FsKeysNewWorld) {
 	world := newWorld(protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.AddMember("a", false)
@@ -338,8 +339,8 @@ func FsKeysScheduleDeliveryToANonHolder(t FsKeysT, newWorld FsKeysNewWorld) {
 	if wraps[0] != http.StatusCreated {
 		t.Fatalf("gkm refused the hostile rotation's wrap to a holder: %d", wraps[0])
 	}
-	if wraps[1] == http.StatusCreated || wraps[1] == http.StatusOK {
-		t.Errorf("gkm took a wrap to the revoked device: %d", wraps[1])
+	if wraps[1] != http.StatusCreated {
+		t.Errorf("gkm judged the recipient of a STAGED wrap: %d", wraps[1])
 	}
 	hostile := world.Generation(2)
 	counted, ok := world.Oracle().HoldersSha256(sidecartest.DeliveryOracleId(world.RepoId), hostile.Rotate.GetAuth(), world.GenerationTime(hostile))
@@ -366,16 +367,16 @@ func FsKeysScheduleDeliveryToANonHolder(t FsKeysT, newWorld FsKeysNewWorld) {
 		t.Errorf("generation 3's ReaderWraps: to h %v, to x %v", recipients[h.SidecarId()], recipients[x.SidecarId()])
 	}
 	world.convergesOn(h, 3)
-	if reached := world.RemovedReach(x); reached != 1 {
-		t.Errorf("the revoked device reaches generation %d", reached)
+	if reached := world.RemovedReach(x); reached != 2 {
+		t.Errorf("the revoked device reaches generation %d, not the poisoned 2 alone", reached)
 	}
-	// no delivery past generation 1 is even addressed to x
+	// no delivery past the poisoned generation is even addressed to x
 	paths := []string{}
 	for path := range world.objects(gkmservice.GkmGroupPrefix(world.GroupId) + "wrap/") {
 		paths = append(paths, path)
 	}
-	if addressed := sidecartest.DeliveryOracleWrapReach(paths, fsKeysRecipient(x.SidecarId())); addressed != 1 {
-		t.Errorf("gkm holds a delivery of generation %d to the revoked device", addressed)
+	if addressed := sidecartest.DeliveryOracleWrapReach(paths, fsKeysRecipient(x.SidecarId())); addressed != 2 {
+		t.Errorf("gkm's newest delivery to the revoked device is of generation %d, not the poisoned 2", addressed)
 	}
 }
 

@@ -465,7 +465,7 @@ func TestSearchFloatLowWithNoFunder(t *testing.T) {
 	}{{held: 24_999_999, want: 1}, {held: 25_000_000}} {
 		world := newTestSettleWorld(t, time.Date(2026, 11, 29, 10, 5, 0, 0, time.UTC))
 		payer := computetest.FakeEvmAddress(world.world.Payer())
-		world.base.Fund(payer, new(big.Int).Sub(big.NewInt(c.held), world.base.UsdcBalance(payer)))
+		world.base.Fund(payer, big.NewInt(c.held))
 		if _, err := world.world.Signer().Refill(world.ctx); !errors.Is(err, searchsigner.ErrSearchFloatNoFunder) {
 			t.Fatalf("a refill with no funder: %v", err)
 		}

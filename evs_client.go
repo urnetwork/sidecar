@@ -643,7 +643,20 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 		return nil, err
 	}
 	repo := self.Repo(repoId)
-	if self.formsNoGroup() {
+	formedByDevice := self.formsNoGroup()
+	if !formedByDevice {
+		groupArgs := &GkmCreateGroupArgs{
+			NetworkId: self.args.NetworkId, RepoId: repoId, Kind: args.Kind, Inbox: args.inboxRole(), OwnerMemberId: args.OwnerMemberId,
+			FormedByAny: EvsRepoKindTeams(args.Kind),
+		}
+		_, err := self.args.Gkm.CreateGroup(ctx, groupArgs)
+		// a member device that gkm's pending hint reached first formed the group of a tagged sidecar's repo
+		formedByDevice = errors.Is(err, ErrGkmGroupFormed) && self.devicesFormItsGroups()
+		if err != nil && !formedByDevice {
+			return nil, fmt.Errorf("evs: the repo's group: %w", err)
+		}
+	}
+	if formedByDevice {
 		// QD-638: a member device forms the group of a repo this sidecar creates, and wraps generation 1 to it;
 		// activation waits for that wrap, as KF1's waits for its deliveries
 		wait, waitCount := self.settings.GroupFormWait, self.settings.GroupFormWaitCount
@@ -655,14 +668,6 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 		}
 		if err := self.awaitFirstGeneration(ctx, repoId, wait, waitCount); err != nil {
 			return repo, err
-		}
-	} else {
-		groupArgs := &GkmCreateGroupArgs{
-			NetworkId: self.args.NetworkId, RepoId: repoId, Kind: args.Kind, Inbox: args.inboxRole(), OwnerMemberId: args.OwnerMemberId,
-			FormedByAny: EvsRepoKindTeams(args.Kind),
-		}
-		if _, err := self.args.Gkm.CreateGroup(ctx, groupArgs); err != nil {
-			return nil, fmt.Errorf("evs: the repo's group: %w", err)
 		}
 	}
 	if err := repo.callLifecycle(ctx, self.creatorCall(evsActivateCall(repoId))); err != nil {
@@ -815,6 +820,13 @@ func (self *EvsClient) selfRow() *bridge.SidecarRow {
 // creates (QD-638). False with no state, whose CreateGroup refuses for such a sidecar.
 func (self *EvsClient) formsNoGroup() bool {
 	return configRowEnclave(self.selfRow())
+}
+
+// Whether gkm has the network's member devices form the groups of the repos this sidecar creates, at a pending hint each
+// (QD-638; owner decision 365): a tagged or ephemeral one, which forms them itself where it comes first.
+func (self *EvsClient) devicesFormItsGroups() bool {
+	row := self.selfRow()
+	return row != nil && (0 < len(row.GetTagIds()) || row.GetEphemeral())
 }
 
 // Waits for this sidecar's generation 1 of repoId, the wrap the member device that forms the group stages to it:
