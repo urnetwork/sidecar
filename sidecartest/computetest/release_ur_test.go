@@ -4,11 +4,14 @@ package computetest
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -46,6 +49,10 @@ func TestFakeReleaseUrOverlayFindsItsDeclarations(t *testing.T) {
 			t.Fatalf("%s is not replaced", name)
 		}
 	}
+	// what is built is the program, beside the package whose files most of these are
+	if program, err := os.ReadFile(filepath.Join("..", "..", "cli", fakeReleaseProgram, "main.go")); err != nil || !bytes.Contains(program, []byte("\npackage main\n")) {
+		t.Fatalf("cli/%s is no program: %v", fakeReleaseProgram, err)
+	}
 	broken := t.TempDir()
 	if err := os.WriteFile(filepath.Join(broken, "sidecar.go"), []byte("package sidecar\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -75,7 +82,11 @@ func TestFakeReleaseUrIsStamped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	program, err := ur.Program(&FakeReleaseUrArgs{Version: "2026.12.10-2", Pair: pair, Featured: &FakeFeaturedRelease{Json: []byte("[]"),
+	spare, err := NewFakeReleasePair("", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := ur.Program(&FakeReleaseUrArgs{Version: "2026.12.10-2", Pair: pair, Spare: spare, Featured: &FakeFeaturedRelease{Json: []byte("[]"),
 		Identities: map[string]FakeFeaturedIdentity{"stackpack": {Repo: "stackpack/stackpack", Category: "Engineering"}}},
 		Harnesses: []string{"claude", "agy"}, GrokTui: true, Models: []byte(`{"version":7}`), Lacks: []string{"implicit_tag_owners"}})
 	if err != nil {
@@ -89,7 +100,8 @@ func TestFakeReleaseUrIsStamped(t *testing.T) {
 	if err := json.Unmarshal(written[8:8+binary.BigEndian.Uint64(written)], got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Version != "2026.12.10+2" || got.Rsa != pair.RsaLine() || got.Mldsa != pair.MldsaLine() || got.Number != 3 || string(got.Featured) != "[]" ||
+	if got.Version != "2026.12.10+2" || !slices.EqualFunc(got.Ed25519, pair.Keys(spare).Ed25519, func(data []byte, key ed25519.PublicKey) bool { return bytes.Equal(data, key) }) ||
+		!slices.EqualFunc(got.Mldsa, pair.Keys(spare).MlDsa87, func(data []byte, key *mldsa.PublicKey) bool { return bytes.Equal(data, key.Bytes()) }) || string(got.Featured) != "[]" ||
 		got.Identities["stackpack"] != "stackpack/stackpack\nEngineering" || len(got.Harnesses) != 2 || got.Harnesses[1] != "agy" || !got.GrokTui || string(got.Models) != `{"version":7}` ||
 		len(got.Lacks) != 1 || got.Lacks[0] != "implicit_tag_owners" {
 		t.Fatalf("the region holds %+v", got)

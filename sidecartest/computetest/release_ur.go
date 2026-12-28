@@ -4,13 +4,15 @@
 // the `ur` of any test release in a moment and with no Go toolchain, inside the test worker too.
 //
 // What a release's `ur` believes about itself is written into its source by the release and the key ceremony: its
-// version, the key pair it pins and the pair's number, its signed list of featured skills and its local models. A build
-// from this tree has none of them, so it refuses every update. BuildFakeReleaseUr builds the same source with those
+// version, the release keys it pins, its signed list of featured skills and its local models. A build from this tree has
+// no version, and pins the real keys, which no test signs with. BuildFakeReleaseUr builds the same source with those
 // declarations alone read from one region of the binary (go build -overlay, so no file of the tree changes, and it fails
 // with ErrFakeReleaseUrSource when a declaration is not where it was); Program writes the region:
 //
-//	Version    sidecar.Version, spelled as a binary carries it, 0.4.2+1
-//	Pair       attest_policy_root.go's RSA line, cmd_release_verify.go's ML-DSA-87 line and cmd_update_keys.go's number
+//	Version    sidecar.Version, spelled as a binary carries it, 2026.12.1+1
+//	Pair       the release keys, in the place of releasesig.ReleaseKeys wherever ur checks with them: its updates
+//	           (cli/cmd_update.go), the compute policy (attest_policy_verify.go) and an enclave's release
+//	           (cloud_enclave_release.go). None until the region is written, so it refuses every update
 //	Featured   program_import_featured.go's embedded list and its reserved names (featured.go)
 //	Models     infer_manifest.json, the engines and local models the release offers
 //	Goos       the system it takes itself to be on where it finds its state, its socket and its unit, where it asks who
@@ -19,8 +21,7 @@
 //	Harnesses  settings_mcp.go's InstallHarnesses, the harnesses ur install offers
 //	Lacks      acl_compute_features.go's registrations, the authorization features an older release does not implement
 //	GrokTui    cmd_install_find.go's switch for the entries of Grok Build's TUI
-//	ChromeIds  the extension ids native_host_ids.json gets at a release, which the native host's manifests name and it
-//	           serves (commands.go)
+//	ChromeIds  nativehost/ids.json's extension ids, which the native host's manifests name and it serves
 //
 // Everything else is the build's own code. The region is in the binary, so a release's signed sums cover it, as they
 // cover a real release's pins.
@@ -62,14 +63,15 @@ const (
 	// The region: the magic, eight bytes of length and the JSON, zeros after it. Room for a featured list of every
 	// reserved name.
 	fakeReleaseRegionByteCount = 1024 * 1024
+	// ur's program, in cli.
+	fakeReleaseProgram = "ur"
 )
 
 // The region's JSON, which the overlay's own type repeats.
 type fakeReleaseRegion struct {
 	Version    string            `json:"version"`
-	Rsa        string            `json:"rsa"`
-	Mldsa      string            `json:"mldsa"`
-	Number     int               `json:"number"`
+	Ed25519    [][]byte          `json:"ed25519,omitempty"`
+	Mldsa      [][]byte          `json:"mldsa,omitempty"`
 	Featured   json.RawMessage   `json:"featured,omitempty"`
 	Identities map[string]string `json:"identities,omitempty"`
 	Models     json.RawMessage   `json:"models,omitempty"`
@@ -84,12 +86,17 @@ type fakeReleaseRegion struct {
 const fakeReleaseRegionSource = `package sidecar
 
 import (
+	"crypto/mldsa"
 	_ "embed"
 	"encoding/binary"
 	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/urnetwork/connect/releasesig"
+
+	"github.com/urnetwork/sidecar/nativehost"
 )
 
 //go:embed zz_computetest_release_region.bin
@@ -97,9 +104,8 @@ var computetestReleaseRegionData []byte
 
 type ComputetestReleaseRegion struct {
 	Version     string
-	Rsa         string
-	Mldsa       string
-	Number      int
+	Ed25519     [][]byte
+	Mldsa       [][]byte
 	Featured    json.RawMessage
 	Identities  map[string]string
 	Goos        string
@@ -113,15 +119,32 @@ func computetestLacks(feature AuthFeature) bool {
 	return slices.Contains(ComputetestRelease().Lacks, feature.String())
 }
 
-func ComputetestNativeHostIds(shipped []byte) []byte {
-	if ComputetestRelease().ChromeIds == nil {
-		return shipped
+func init() {
+	nativehost.ComputetestIds = func(shipped []byte) []byte {
+		if ComputetestRelease().ChromeIds == nil {
+			return shipped
+		}
+		ids, err := json.Marshal(map[string][]string{"chrome": ComputetestRelease().ChromeIds, "firefox": {}})
+		if err != nil {
+			panic(err)
+		}
+		return ids
 	}
-	ids, err := json.Marshal(map[string][]string{"chrome": ComputetestRelease().ChromeIds, "firefox": {}})
-	if err != nil {
-		panic(err)
+}
+
+func ComputetestReleaseKeys(releasesig.Keys) releasesig.Keys {
+	keys := releasesig.Keys{}
+	for _, key := range ComputetestRelease().Ed25519 {
+		keys.Ed25519 = append(keys.Ed25519, key)
 	}
-	return ids
+	for _, data := range ComputetestRelease().Mldsa {
+		key, err := mldsa.NewPublicKey(mldsa.MLDSA87(), data)
+		if err != nil {
+			panic(err)
+		}
+		keys.MlDsa87 = append(keys.MlDsa87, key)
+	}
+	return keys
 }
 
 func computetestHarnesses(shipped []string) []string {
@@ -132,7 +155,7 @@ func computetestHarnesses(shipped []string) []string {
 }
 
 var ComputetestRelease = sync.OnceValue(func() *ComputetestReleaseRegion {
-	region := &ComputetestReleaseRegion{Number: 1}
+	region := &ComputetestReleaseRegion{}
 	data := computetestReleaseRegionData[32:]
 	if length := binary.BigEndian.Uint64(data); length != 0 {
 		if err := json.Unmarshal(data[8:8+length], region); err != nil {
@@ -192,9 +215,10 @@ type fakeReleaseReplacement struct {
 
 var fakeReleaseReplacements = []*fakeReleaseReplacement{
 	{"sidecar.go", regexp.MustCompile(`(?m)^var Version string = ".*"$`), `var Version string = ComputetestRelease().Version`},
-	{"attest_policy_root.go", regexp.MustCompile(`(?m)^const computePolicyReleaseKeys = ".*"$`), `var computePolicyReleaseKeys = ComputetestRelease().Rsa`},
-	{"cli/cmd_release_verify.go", regexp.MustCompile(`(?m)^const urReleaseMldsaKeys = ".*"$`), `var urReleaseMldsaKeys = sidecar.ComputetestRelease().Mldsa`},
-	{"cli/cmd_update_keys.go", regexp.MustCompile(`(?m)^const urReleaseKeyPairNumber = [0-9]+$`), `var urReleaseKeyPairNumber = sidecar.ComputetestRelease().Number`},
+	{"cli/cmd_update.go", regexp.MustCompile(`(?m)^(\t\treleaseKeys: +)releasesig\.ReleaseKeys,$`), `${1}sidecar.ComputetestReleaseKeys(releasesig.ReleaseKeys),`},
+	{"attest_policy_verify.go", regexp.MustCompile(`(?m)^(\treturn newComputePolicyVerifierOfBoth\(settings, )releasesig\.ReleaseKeys,`),
+		`${1}ComputetestReleaseKeys(releasesig.ReleaseKeys),`},
+	{"cloud_enclave_release.go", regexp.MustCompile(`(?m)^\treturn &releasesig\.ReleaseKeys$`), "\tkeys := ComputetestReleaseKeys(releasesig.ReleaseKeys)\n\treturn &keys"},
 	{"program_import_featured.go", regexp.MustCompile(`(?m)^var programFeaturedRelease \[\]byte$`),
 		"var programFeaturedReleaseShipped []byte\n\nvar programFeaturedRelease = computetestFeatured(programFeaturedReleaseShipped)"},
 	{"program_import_featured.go", regexp.MustCompile(`(?ms)^var featuredIdentities = (map\[string\]featuredIdentity\{\n.*?\n\})$`),
@@ -202,6 +226,8 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 	{"infer_manifest.go", regexp.MustCompile(`(?m)^var inferManifestJson \[\]byte$`),
 		"var inferManifestJsonShipped []byte\n\nvar inferManifestJson = computetestModels(inferManifestJsonShipped)"},
 	{"state_dir.go", regexp.MustCompile(`(?m)^(\treturn sidecarStateDirectoryFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
+	{"daemon_first_sign_in.go", regexp.MustCompile(`(?m)^(\t\tdirectory, err := sidecarStateDirectoryFor\(self\.settings\.Instance, )runtime\.GOOS,`),
+		`${1}ComputetestGoos(runtime.GOOS),`},
 	{"daemon_socket_unix.go", regexp.MustCompile(`(?m)^(\treturn daemonSocketPathFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
 	{"cli/cmd_update.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)runtime\.GOOS,$`), `${1}sidecar.ComputetestGoos(runtime.GOOS),`},
 	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)"linux",$`), `${1}sidecar.ComputetestGoos("linux"),`},
@@ -210,8 +236,8 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 		`${1}sidecar.ComputetestGoos(runtime.GOOS), grokTui: sidecar.ComputetestRelease().GrokTui,`},
 	{"acl_compute_features.go", regexp.MustCompile(`(?m)^(func registerAuthFeature\(feature AuthFeature, fragment \[\]byte\) \{)$`),
 		"${1}\n\tif computetestLacks(feature) {\n\t\treturn\n\t}"},
-	{"cli/commands.go", regexp.MustCompile(`(?m)^(\t+nativeHostIds:\s+)embeddedNativeHostIds,$`),
-		`${1}func() (*nativeHostIds, error) { return parseNativeHostIds(sidecar.ComputetestNativeHostIds(nativeHostIdsJson)) },`},
+	{"nativehost/ids.go", regexp.MustCompile(`(?m)^var idsJson \[\]byte$`), "var idsJson []byte\n\nvar ComputetestIds = func(shipped []byte) []byte { return shipped }"},
+	{"nativehost/ids.go", regexp.MustCompile(`(?m)^\treturn ParseIds\(idsJson\)$`), "\treturn ParseIds(ComputetestIds(idsJson))"},
 }
 
 // What BuildFakeReleaseUr builds.
@@ -277,7 +303,7 @@ func BuildFakeReleaseUr(ctx context.Context, args *FakeReleaseUrBuildArgs, log i
 	if goos == "" {
 		goos = "linux"
 	}
-	command := exec.CommandContext(ctx, program, "build", "-trimpath", "-ldflags=-s -w", "-overlay", overlayPath, "-o", output, ".")
+	command := exec.CommandContext(ctx, program, "build", "-trimpath", "-ldflags=-s -w", "-overlay", overlayPath, "-o", output, "./"+fakeReleaseProgram)
 	command.Dir = filepath.Join(source, "cli")
 	command.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOWORK=off")
 	if args.Goarch != "" {
@@ -365,10 +391,12 @@ func (self *FakeReleaseUr) Script(name string) ([]byte, error) {
 
 // Which release a `ur` is.
 type FakeReleaseUrArgs struct {
-	// The release, 0.4.2-1; empty is a build from source.
+	// The release, 2026.12.1-1; empty is a build from source.
 	Version string
 	// The pair it pins; nil pins none.
 	Pair *FakeReleasePair
+	// The spare it pins beside Pair, whose signatures it takes as well; nil pins none.
+	Spare *FakeReleasePair
 	// The featured skills it carries; nil carries the tree's own list.
 	Featured *FakeFeaturedRelease
 	// infer_manifest.json as the release writes it, for a ur that offers local models; nil keeps the tree's, which has none.
@@ -384,16 +412,19 @@ type FakeReleaseUrArgs struct {
 	// release's: a network's log that turns one on holds it there until an update. Nil implements all the tree does.
 	Lacks []string
 	// The Chromium extension ids the release was given, whose native host manifests ur install-daemon writes; nil keeps
-	// the tree's list, which is empty until the extension is published.
+	// the tree's list.
 	ChromeIds []string
 }
 
 // The release's two programs: this `ur` as args has it, and a stand-in for ur-engine, which needs an engine's build.
 func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram, error) {
-	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui,
+	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui,
 		ChromeIds: args.ChromeIds, Lacks: args.Lacks}
-	if args.Pair != nil {
-		region.Rsa, region.Mldsa, region.Number = args.Pair.RsaLine(), args.Pair.MldsaLine(), args.Pair.Number
+	for _, pair := range []*FakeReleasePair{args.Pair, args.Spare} {
+		if pair != nil {
+			region.Ed25519 = append(region.Ed25519, pair.ed25519Public())
+			region.Mldsa = append(region.Mldsa, pair.MldsaKey.PublicKey().Bytes())
+		}
 	}
 	if args.Featured != nil {
 		region.Featured, region.Identities = args.Featured.Json, map[string]string{}
