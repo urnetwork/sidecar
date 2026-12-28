@@ -158,6 +158,8 @@ type TlsNamespaceSettings struct {
 	// time for the page that carries it to be written, so the entries after it, on its page or another's, count it.
 	// The hold ends sooner, when the page's write reports the name's first lease. Positive.
 	LiveNamesAdmitHold time.Duration
+	// The program pages' claims held as seen signed, so that a heartbeat or a visitor costs no signature check. At least 2.
+	ShareClaimMemoCount int
 }
 
 // §13.9's numbers and plan-SOCK-gate-data's refresh.
@@ -177,6 +179,7 @@ func DefaultTlsNamespaceSettings() *TlsNamespaceSettings {
 		FactsRereadInterval:         1 * time.Second,
 		LiveNamesReadTimeout:        5 * time.Second,
 		LiveNamesAdmitHold:          5 * time.Second,
+		ShareClaimMemoCount:         16 * 1024,
 	}
 }
 
@@ -213,6 +216,8 @@ func (self *TlsNamespaceSettings) Validate() error {
 		return fmt.Errorf("%w: tls.live_names_read_timeout", ErrSocketsSettingsRefused)
 	case self.LiveNamesAdmitHold <= 0:
 		return fmt.Errorf("%w: tls.live_names_admit_hold", ErrSocketsSettingsRefused)
+	case self.ShareClaimMemoCount < 2:
+		return fmt.Errorf("%w: tls.share_claim_memo_count", ErrSocketsSettingsRefused)
 	}
 	for _, port := range self.Ports {
 		if name, namespace, err := sidecar.ParseSocketName(tlsNamespaceNamePrefix + port + "/www"); err != nil ||
@@ -279,6 +284,20 @@ type TlsListenFacts struct {
 	// only ones that may register tls/443/mcp. Empty in a network with no MCP enclave, and until the facts source reads
 	// them: the closed direction.
 	McpEnclaveSidecarIds []connect.Id `json:"mcp_enclave_sidecar_ids,omitempty"`
+	// The devices that may serve their person's program pages in a network whose log this service doesn't hold, each by
+	// that person's own yes (DESIGN-COMPUTE §29.11, QD-1984). Empty in every other network, whose log says it.
+	ProgramShareDevices []*TlsListenShareDevice `json:"program_share_devices,omitempty"`
+}
+
+// One of ProgramShareDevices: a device that a chain of its own person's devices let in, or an agents' enclave that one of
+// them did.
+type TlsListenShareDevice struct {
+	SidecarId connect.Id `json:"sidecar_id"`
+	MemberId  connect.Id `json:"member_id"`
+	// The key that its registration's claim verifies under.
+	IdentityPublicKey []byte `json:"identity_public_key"`
+	// An enclave's end; zero for a device.
+	NotAfter time.Time `json:"not_after,omitzero"`
 }
 
 // A custom host or alias a sidecar holds a certificate for, on the owner its host maps to (17.2.10).
@@ -381,6 +400,17 @@ func (self *TlsListenFacts) hosted(sidecarId connect.Id) bool {
 	return slices.Contains(self.HostedSidecarIds, sidecarId)
 }
 
+// The device among those that may serve their person's program pages at now, or nil.
+func (self *TlsListenFacts) shareDevice(sidecarId connect.Id, now time.Time) *TlsListenShareDevice {
+	index := slices.IndexFunc(self.ProgramShareDevices, func(device *TlsListenShareDevice) bool {
+		return device != nil && device.SidecarId == sidecarId && (device.NotAfter.IsZero() || now.Before(device.NotAfter))
+	})
+	if index < 0 {
+		return nil
+	}
+	return self.ProgramShareDevices[index]
+}
+
 // Whether sidecarId is the network's MCP enclave's.
 func (self *TlsListenFacts) mcpEnclave(sidecarId connect.Id) bool {
 	return slices.Contains(self.McpEnclaveSidecarIds, sidecarId)
@@ -459,6 +489,8 @@ type TlsNamespaceHooks struct {
 	scopes SocketScopeConsent
 	// Where Community's live tls/ names are read (SetLiveNames); nil refuses every Community entry.
 	liveNames SocketLiveNames
+	// The program pages' claims seen signed under a key that ProgramShareDevices names.
+	shareClaims *socketClaimMemo
 }
 
 // What Community's tls_endpoints row reads (D-TLS-16, D-SOCK-19), which every SocketStore is: a name's live leases,
@@ -505,6 +537,7 @@ func NewTlsNamespaceHooks(ctx context.Context, source TlsListenFactsSource, cloc
 		loadCount:          sidecar.NewMonitorValue[uint64](0),
 		networkEntries:     map[connect.Id]*tlsListenFactsEntry{},
 		sidecarRereadTimes: map[tlsListenRereadKey]time.Time{},
+		shareClaims:        newSocketClaimMemo(settings.ShareClaimMemoCount),
 	}
 	self.group.Add(settings.FactsLoadWorkerCount)
 	for range settings.FactsLoadWorkerCount {
@@ -788,7 +821,7 @@ func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *Socket
 	}
 	// host
 	if sidecar.ProgramShareLabelReserved(host) {
-		return self.validateProgramShare(check, sidecarId, host)
+		return self.validateProgramShare(ctx, check, sidecarId, host)
 	}
 	if sidecar.AssistantLabelReserved(host) {
 		return self.validateAssistant(check, sidecarId, host)
