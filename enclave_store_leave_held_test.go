@@ -138,7 +138,11 @@ func TestAnEntryNamesTheEnclaveAfterTheStorageWentOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// a naming ends the holder's own designation, which holds the storage until then
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(net.owner))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: net.header(), SidecarId: world.holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
 	running := newTestHeldSidecar(t, net)
 	record := func() *StorageStateRecord {
 		record, err := running.storageStateRecord()
