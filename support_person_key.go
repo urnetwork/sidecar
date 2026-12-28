@@ -165,7 +165,12 @@ func (self *SupportClient) ChangePersonKey(change *SupportPersonChange) (*Suppor
 	defer self.markState()
 	var written *SupportPersonKey
 	if source := self.currentSources().Person; source != nil {
-		ctx, cancel := context.WithTimeout(self.ctx, self.settings.PersonKeyTimeout)
+		timeout := self.settings.PersonKeyTimeout
+		if asking, ok := source.(interface{ asksPerson() bool }); ok && asking.asksPerson() {
+			// a browser has the person confirm the write first
+			timeout += harnessSaveWait
+		}
+		ctx, cancel := context.WithTimeout(self.ctx, timeout)
 		defer cancel()
 		var err error
 		if written, err = source.SetSupportPerson(ctx, change); err != nil {

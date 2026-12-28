@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 )
 
 // The person's support key in their harness config (§28.6): harness/config.json's support.
@@ -58,11 +59,30 @@ func (self *memberSupportPersonSource) SetSupportPerson(ctx context.Context, cha
 	return changeSupportPersonKey(ctx, config, change)
 }
 
+// Whether the change waits for the person's confirmation, as each save in a browser does.
+func (self *memberSupportPersonSource) asksPerson() bool {
+	return self.sidecar.asksInBrowser()
+}
+
 // Makes the person's change to their support key in config by their confirmed act, on the key of the version it is
 // written over: a switch they did not name stays as any device of theirs last set it. Answers the key as written.
 func changeSupportPersonKey(ctx context.Context, config *MemberHarnessConfig, change *SupportPersonChange) (*SupportPersonKey, error) {
+	content, err := json.Marshal(change)
+	if err != nil {
+		return nil, err
+	}
+	saving := &harnessSaving{save: HarnessSaveSettings, content: append([]byte(supportPersonConfigKey+":"), content...), facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+		for _, named := range []struct {
+			name string
+			on   *bool
+		}{{name: supportPersonConfigKey + ".agents", on: change.Agents}, {name: supportPersonConfigKey + ".agent_logs", on: change.AgentLogs}} {
+			if named.on != nil {
+				facts.setTo(named.name, strconv.AppendBool(nil, *named.on))
+			}
+		}
+	})}
 	written := &SupportPersonKey{}
-	_, err := config.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	_, err = config.Update(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving), func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		held := &SupportPersonKey{Agents: true, AgentLogs: true}
 		if value, ok := read.Key(supportPersonConfigKey); ok {
 			parsed, err := parseSupportPersonKey(value)
