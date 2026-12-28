@@ -367,4 +367,24 @@
       <allow_active>auth_self</allow_active>
     </defaults>
   </action>
+
+  <action id="network.ur.unlock.private-value">
+    <description>Give one private value to an agent's one call</description>
+    <message>ur was asked to give the private value $(value) to $(destination), for one use, $(asker). Unlock only if you have read this request in the app or with "ur secrets answer".</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.private-value-outside">
+    <description>Give one private value to an agent that read content from outside</description>
+    <message>ur was asked to give the private value $(value) to $(destination), for one use, $(asker). The agent had read content from outside. Unlock only if you have read this request in the app or with "ur secrets answer".</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

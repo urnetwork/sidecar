@@ -925,6 +925,20 @@ func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, c
 	return client.Call(sidecar.WithPersonWaits(ctx, self.waitedOn...), method, params, confirmed, result)
 }
 
+// awaitDaemon for a method that asks the person at this computer to unlock: a terminal without a desktop around it shows
+// the prompt itself.
+func (self *urCli) awaitDaemonUnlocking(ctx context.Context, method string, params any, confirmed bool, result any) error {
+	connectCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
+	defer cancel()
+	client, err := self.connectDaemon(connectCtx, self.hello(sidecar.DaemonModeControl), nil)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	defer urUnlockOnTerminal(ctx, client.DaemonPid())()
+	return client.Call(sidecar.WithPersonWaits(ctx, self.waitedOn...), method, params, confirmed, result)
+}
+
 // callDaemon for a confirmed method whose act the person's presence key may have to approve: it waits as long as that
 // prompt may stand.
 func (self *urCli) callDaemonPresence(ctx context.Context, method string, params any, result any) error {

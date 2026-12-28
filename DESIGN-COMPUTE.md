@@ -16492,8 +16492,13 @@ input     masked, with no echo, in the platform's secure field; nothing can copy
           password manager may fill ur's field, and nothing else
 presence  required: Submit waits for the person's presence on that device, its own authenticator, a
           fingerprint, a face or its passcode, or a presence key (DESIGN §16.7; owner decision 290), so no
-          synthetic input answers; a device with none, such as a terminal over SSH, answers no human-only
-          prompt and names one that can
+          synthetic input answers; a terminal over SSH answers no human-only prompt and names a device that can
+no key    a computer where the person has no presence key confirms with its own unlock (DESIGN §8.5; decision
+          1645): one request, one value, one destination, all of it in the dialog first and again in the
+          prompt's words; the value goes to that one call, so neither use for the run nor a save is offered,
+          and a saved value confirmed this way is held for no later call; a call for two values, a computer
+          with no unlock and a network whose policy takes no unlock (evidenceUnlock) answer none, and name a
+          device that can; the prompt opens after the person's own answer alone, never for an agent's ask
 submit    Submit is also the approval for that call, signed by the device as any approval is (I-8)
 cancel    fails only that call, "declined", as a message to the agent; the run goes on
 waits     the call is parked (§34.6) and the agent goes on with work that doesn't need it; in a run no one
@@ -16508,7 +16513,8 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
 - A presence check that fails, or that the person dismisses, sends nothing and declines nothing: the call waits on, and they can try again until it expires. Cancel alone declines it, and Cancel wins over a check still open. An app's dialog does the same: it clears its fields, says that nothing was sent and asks again, before any request that waits behind it.
 - A terminal that goes while the check is open takes its answer with it. A request that expired, ended or was answered elsewhere clears the field and what was typed.
 - Over SSH no field opens and neither Submit nor Cancel is offered: the takeover names the device that asked, to be answered at its own screen, since a dialog stays on the device that asked (QD-2000).
-- A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
+- A daemon whose authenticator lost the device's registered presence key, or one with neither such a key nor an unlock that confirms, refuses the call at once and names a device that can answer.
+- The Windows and Linux apps show the dialog over the same methods (`human.pending`, `human.submit`, `human.decline`), since their agents run in ur's daemon; the daemon asks for the presence key or the unlock itself.
 - A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you.
 - Private inputs stand last in Needs you, and one that arrives takes no keys from what the person is doing.
 - A lookalike is a host outside every domain the policy's services have that reads as one of them once its likely-confused letters do (`rn` and `m`, `0` and `o`), or that holds one before its own end. The dialog names the real domain. This warning is the dialog's alone: a value stays held or saved for its host as the services listed change.
