@@ -48,6 +48,8 @@ func TestStoreMovesOffASuspendedDeviceWhoseServicesDoNotOpen(t *testing.T) {
 			unsuspend = log.suspend(log.holder, "the lost holder")
 		}
 		log.follow()
+		// as every program that can name another device, it brings the files over
+		installTestStorageMerge(t, log.sidecar)
 		err := log.sidecar.DesignateStoreHolder(t.Context(), &log.next.sidecarId, nil, SidecarActConfirmed, nil)
 		if !suspended {
 			if !storageRefusalIs(err, indexerStoreRefusedServices) || len(log.deltaApi.postsSoFar()) != 0 {
