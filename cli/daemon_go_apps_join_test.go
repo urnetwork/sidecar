@@ -110,7 +110,9 @@ func buildTestGoAppFile(t *testing.T, source string) []byte {
 	}
 	command := exec.Command("go", "build", "-overlay", overlayPath, "-tags", "ur_standin", "-buildmode", "c-shared", "-ldflags", "-s -w", "-o", built, "./goapptestprogram")
 	command.Dir = root
-	command.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0")
+	// Environ names root as the working directory too: under a link the go command would take the folder's real path,
+	// which the overlay doesn't name
+	command.Env = append(command.Environ(), "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0")
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("building the Go app: %v\n%s", err, output)
 	}
