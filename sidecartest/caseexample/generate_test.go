@@ -228,6 +228,19 @@ func TestAStoryThatDoesNotFitSaysWhatTheCaseTypes(t *testing.T) {
 	}
 }
 
+func TestAStoryWithNoCommandOfItsRunIsNoted(t *testing.T) {
+	generator := newTestGenerator(t, greenRound, func(example *Example) {
+		example.Script = false
+		for _, step := range example.Steps {
+			step.Types = nil
+		}
+	})
+	made := makeAndWrite(t, generator)
+	if 0 < len(made.Problems) || len(made.Notes) != 1 || !strings.Contains(made.Notes[0], `types 2, such as "ur login`) {
+		t.Errorf("problems %v, notes %q", made.Problems, made.Notes)
+	}
+}
+
 func TestTheBeginningOfACommandIsEnough(t *testing.T) {
 	generator := newTestGenerator(t, greenRound, func(example *Example) { example.Steps[0].Types = []string{"ur login …"} })
 	if made := makeAndWrite(t, generator); 0 < len(made.Problems) {

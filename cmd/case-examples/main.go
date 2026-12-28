@@ -159,6 +159,9 @@ func run(args []string, out io.Writer, errOut io.Writer) int {
 		}
 		fmt.Fprintf(out, "%d files changed\n", changed)
 	}
+	for _, note := range made.Notes {
+		fmt.Fprintln(out, note)
+	}
 	for _, problem := range problems {
 		fmt.Fprintln(errOut, problem)
 	}

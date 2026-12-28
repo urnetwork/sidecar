@@ -44,6 +44,8 @@ type Made struct {
 	Stale []string
 	// The cases whose run is shown, and those that have none yet.
 	Recorded, Unrecorded []string
+	// What the author may want to add, which keeps nothing from being right.
+	Notes []string
 	// What keeps an example from being right. The other examples are made all the same.
 	Problems []error
 }
@@ -95,6 +97,9 @@ func (self *Generator) Make() (*Made, error) {
 			}
 		}
 		if run != nil {
+			if 0 < len(run.Commands) && !slices.ContainsFunc(example.Steps, func(step *ExampleStep) bool { return 0 < len(step.Types) }) {
+				made.Notes = append(made.Notes, fmt.Sprintf("%s: no step shows a command, and its run types %d, such as %q", example.Case, len(run.Commands), run.Commands[0]))
+			}
 			made.Recorded = append(made.Recorded, example.Case)
 		} else {
 			made.Unrecorded = append(made.Unrecorded, example.Case)

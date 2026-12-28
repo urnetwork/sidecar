@@ -39,7 +39,7 @@ func (self *Generator) Draft(design string, caseId string) (*Example, error) {
 	title, text, _ := strings.Cut(text, "\n")
 	title = draftedTitle.ReplaceAllString(strings.TrimSpace(title), "$1")
 	slug := strings.Trim(notInAName.ReplaceAllString(strings.ToLower(strings.ReplaceAll(title, "'", "")), "-"), "-")
-	example := &Example{Case: caseId, Test: self.Tests[caseId], Folder: areas[area].Folder + "/" + slug, Title: title, Needs: []string{}, Undo: DraftMark + "how one takes it back"}
+	example := &Example{Case: caseId, Test: self.Tests[caseId], Folder: areas[area].Folder + "/" + slug, Title: DraftMark + title, Needs: []string{}, Undo: DraftMark + "how one takes it back"}
 	steps := false
 	for _, part := range strings.Split(text, "\n\n") {
 		part = designLink.ReplaceAllString(strings.TrimSpace(part), "$1")
