@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !windows
 
 // The computer's own unlock before another device is let in (person_unlock_device.go; owner decision 1489): a confirmed
 // call alone lets nobody in where the computer can ask, by whichever call it comes, nor adds this device's first key; a no
