@@ -433,9 +433,9 @@ func TestStorageMergeStagedSegmentIsNoDifference(t *testing.T) {
 		}
 		_, slots := testSecondReplay(t, run, repo)
 		// what the replay notes once it has sent the version
-		if err := slots.noteVersion(refId, 1, &evsPushContent{Payload: &EvsCheckedPayload{NewObjects: []*EvsNewObject{{
+		if err := slots.noteVersion(refId, 1, &EvsCheckedPayload{NewObjects: []*EvsNewObject{{
 			Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT, Id: staged.GetSha256(), PaddedSize: staged.GetByteCount(),
-		}}}}); err != nil {
+		}}}); err != nil {
 			t.Fatal(err)
 		}
 		for _, c := range []struct {
@@ -464,7 +464,8 @@ func TestStorageMergeStagedSegmentIsNoDifference(t *testing.T) {
 
 // A larger versionless file that is replaced while its repo is copied: the hidden copy got the content that was replaced, and
 // each store lets go of it by itself, at a time of its own. So one of the two still has it at the comparison, which is no
-// difference, whichever that is. Content that a later version of the file still names is one, under another name too.
+// difference, whichever that is. Content that a later version of the file still names is one, under another name too. The
+// same goes for the slot that holds such a file's key, in a repo that keeps its keys in slots.
 func TestStorageMergeReplacedVersionlessSegmentIsNoDifference(t *testing.T) {
 	run, repo, home, hosted := newTestSecondTogether(t)
 	run.move.source = evsTestPipeClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -501,18 +502,38 @@ func TestStorageMergeReplacedVersionlessSegmentIsNoDifference(t *testing.T) {
 	}
 	replaced, next, grown, moved := segment("replaced"), segment("next"), segment("grown since"), segment("under another name")
 	small, smallReplaced := stagedSegment("small"), stagedSegment("small and replaced")
+	slot := func(label string) *protocol.EvsListedObject {
+		slotId, digest := evsTestId(label), sha256.Sum256([]byte(label))
+		if err := mirror.store.Put(EvsMirrorSlotKey(slotId.Bytes()), strings.NewReader(label)); err != nil {
+			t.Fatal(err)
+		}
+		name, err := EvsMirrorSlotKey(slotId.Bytes()).Name()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &protocol.EvsListedObject{Key: name, ByteCount: uint64(len(label)), Sha256: digest[:]}
+	}
+	removedSlot, standingSlot, movedSlot := slot("a removed file's"), slot("a standing file's"), slot("a file's that has another name")
 	path := func(name string) EvsTokenPath {
 		return EvsTokenPath{EvsToken(evsTestId(name))}
 	}
-	// a change that writes the path with these segments, or removes it where there are none
-	change := func(name string, segments ...*protocol.EvsListedObject) *EvsCheckedChange {
-		if len(segments) == 0 {
+	// a change that writes the path with these segments and slots, or removes it where there are none
+	change := func(name string, objects ...*protocol.EvsListedObject) *EvsCheckedChange {
+		if len(objects) == 0 {
 			return &EvsCheckedChange{Change: &protocol.EvsChange{}, TokenPath: path(name)}
 		}
-		entry := &protocol.EvsEntryVersion{}
-		for _, segment := range segments {
+		entry := &protocol.EvsEntryVersion{Versioning: uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)}
+		for _, object := range objects {
+			key, err := ParseEvsMirrorName(object.GetKey())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if key.Family == EvsMirrorSlots {
+				entry.SlotIds = append(entry.SlotIds, key.ObjectId)
+				continue
+			}
 			entry.Chain = append(entry.Chain, &protocol.EvsLocator{
-				Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT), Id: segment.GetSha256(),
+				Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT), Id: key.ObjectId,
 			})
 		}
 		entryBytes, err := proto.Marshal(entry)
@@ -526,21 +547,21 @@ func TestStorageMergeReplacedVersionlessSegmentIsNoDifference(t *testing.T) {
 		{change("a database", replaced), change("a log", grown), change("a draft", moved), change("a note", small), change("a memo", smallReplaced)},
 		{change("a database", next), change("a log", grown, segment("what it grew by"))},
 		{change("a draft"), change("a letter", moved), change("a memo")},
+		{change("a key", removedSlot), change("a token", standingSlot), change("a pin", movedSlot)},
+		{change("a key"), change("a token", standingSlot), change("a pin"), change("a password", movedSlot)},
 	}
 	stagedObjects := [][]*EvsNewObject{{
 		{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT, Id: small.GetSha256(), PaddedSize: small.GetByteCount()},
 		{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT, Id: smallReplaced.GetSha256(), PaddedSize: smallReplaced.GetByteCount()},
-	}, nil, nil}
+	}, nil, nil, nil, nil}
 	// as a round does: the source's whole history is indexed, then each version is noted once it was sent
 	for i, changes := range versions {
-		for _, change := range changes {
-			if err := evsMigrationWriteVersion(log.store, log.name(evsMigrationLatestName(change.TokenPath.KeyString())), uint64(i+1)); err != nil {
-				t.Fatal(err)
-			}
+		if err := log.index(uint64(i+1), &evsPushContent{Payload: &EvsCheckedPayload{Changes: changes}}); err != nil {
+			t.Fatal(err)
 		}
 	}
 	for i, changes := range versions {
-		if err := slots.noteVersion(refId, uint64(i+1), &evsPushContent{Payload: &EvsCheckedPayload{Changes: changes, NewObjects: stagedObjects[i]}}); err != nil {
+		if err := slots.noteVersion(refId, uint64(i+1), &EvsCheckedPayload{Changes: changes, NewObjects: stagedObjects[i]}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -558,6 +579,9 @@ func TestStorageMergeReplacedVersionlessSegmentIsNoDifference(t *testing.T) {
 		// the hosted store has to have it; the store here lists it only from its evacuation on
 		{name: "staged, the newest version's", one: small, here: true},
 		{name: "staged and replaced", one: smallReplaced},
+		{name: "a removed file's slot", one: removedSlot},
+		{name: "a standing file's slot", one: standingSlot, here: true, there: true},
+		{name: "the slot of a file that has another name now", one: movedSlot, here: true, there: true},
 	} {
 		for _, isHere := range []bool{true, false} {
 			isDifference := isHere && c.here || !isHere && c.there
