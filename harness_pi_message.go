@@ -312,7 +312,7 @@ type HarnessPiSection struct {
 }
 
 // Pi's versioned system message: content empty, the prompt in named sections, and the tools it adds. The Harness's
-// first one carries every section and the tools HarnessSettings.SystemToolByteCount lets it, and the system messages
+// first one carries every section and the tools harnessPiSystemToolRuns lets it, and the system messages
 // right after it the rest; a later one patches by name.
 func NewHarnessPiSystemMessage(sections []*HarnessPiSection, tools []*HarnessPiTool, timestampMs int64) *HarnessPiMessage {
 	message := &HarnessPiMessage{}
@@ -357,6 +357,40 @@ func harnessPiToolRuns(tools []*HarnessPiTool, byteCount int) [][]*HarnessPiTool
 		runByteCount += toolByteCount
 	}
 	return append(runs, run)
+}
+
+// The bytes of a system message's entry beside its sections and its tools: ids, times and member names.
+const harnessSystemEnvelopeByteCount = 512
+
+// harnessPiToolRuns for a chain whose first message carries sections: its first run takes only what sections leave of
+// one session record item (RecordBodySettings.SessionItemByteCount), so that the message journals whole. An item past
+// that sets its longest text apart in a blob of its own, which every run then carries, and which a full history share
+// keeps by its hash alone, so that no call of the run could be shown as it was sent. Sections that pass an item by
+// themselves are set apart in any case and change nothing here.
+func harnessPiSystemToolRuns(sections []*HarnessPiSection, tools []*HarnessPiTool, byteCount int) [][]*HarnessPiTool {
+	if byteCount <= 0 || len(sections) == 0 {
+		return harnessPiToolRuns(tools, byteCount)
+	}
+	room := DefaultRecordBodySettings().SessionItemByteCount - harnessSystemEnvelopeByteCount
+	for _, section := range sections {
+		name, _ := json.Marshal(section.Name)
+		text, _ := json.Marshal(section.Text)
+		room -= len(name) + len(text) + 2
+	}
+	if room <= 0 || byteCount <= room {
+		return harnessPiToolRuns(tools, byteCount)
+	}
+	first := harnessPiToolRuns(tools, room)[0]
+	if len(first) == 1 {
+		// a declaration past the room goes in the next message, and this one adds no tool
+		if encoded, err := json.Marshal(first[0]); err != nil || room < len(encoded) {
+			first = nil
+		}
+	}
+	if len(first) == len(tools) {
+		return [][]*HarnessPiTool{tools}
+	}
+	return append([][]*HarnessPiTool{first}, harnessPiToolRuns(tools[len(first):], byteCount)...)
 }
 
 // A custom message (Pi's extension-injected context), which the model reads as user text.
