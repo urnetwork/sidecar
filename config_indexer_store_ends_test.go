@@ -49,6 +49,9 @@ func TestStoreMovesOffASuspendedDeviceWhoseServicesDoNotOpen(t *testing.T) {
 		}
 		log.follow()
 		// as every program that can name another device, it brings the files over
+		networkId := log.sidecar.currentIdentity().NetworkId
+		log.sidecar.instance, _ = newIdentityTestSecrets(t, networkId)
+		log.sidecar.networkId = &networkId
 		installTestStorageMerge(t, log.sidecar)
 		err := log.sidecar.DesignateStoreHolder(t.Context(), &log.next.sidecarId, nil, SidecarActConfirmed, nil)
 		if !suspended {

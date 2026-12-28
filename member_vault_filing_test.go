@@ -45,6 +45,8 @@ func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// as the follower binds it, the record knows its member by the log
+	record.Bind(nil, func() RecordAuthView { return newConfigRecordAuth(net.log.State(), local.clock.Now()) })
 	remove, err := attach()
 	if err != nil {
 		t.Fatal(err)
