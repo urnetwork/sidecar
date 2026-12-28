@@ -291,9 +291,9 @@ func (self *Sidecar) stepStorageDriveEnds(ctx context.Context, drive *storageTak
 	return 0, nil
 }
 
-// The sign-ins by which the lost holder can come back, the one first by which our servers know it as the storage's holder: its own,
-// or the oldest start's of its enclave, removed or not, so that every device names the same one. After it each other start's
-// that no removal in state ended. One whose admission is over counts too, since our servers don't go by that.
+// The sign-ins by which the lost holder can come back, its own first, by which the log and our servers know it as the storage's
+// holder: for an enclave that is the start that has the storage now, removed or not. After it each other start's of that enclave,
+// the oldest first, that no removal in state ended. One whose admission is over counts too, since our servers don't go by that.
 func storageHolderSignIns(state *ConfigState, holderId Id) []Id {
 	admission, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(holderId))
 	if !enclave {
@@ -301,12 +301,10 @@ func storageHolderSignIns(state *ConfigState, holderId Id) []Id {
 	}
 	startIds := slices.DeleteFunc(state.SidecarIds(), func(sidecarId Id) bool {
 		start, isStart := ConfigRowEnclaveAdmission(state.SidecarRow(sidecarId))
-		return !isStart || start.EnclaveTagId != admission.EnclaveTagId
+		return !isStart || start.EnclaveTagId != admission.EnclaveTagId || sidecarId == holderId || state.SidecarRow(sidecarId).GetRevokedAt() != 0
 	})
-	first := slices.MinFunc(startIds, func(left Id, right Id) int {
+	slices.SortFunc(startIds, func(left Id, right Id) int {
 		return cmp.Or(cmp.Compare(state.SidecarRow(left).GetAdmittedAt(), state.SidecarRow(right).GetAdmittedAt()), left.Cmp(right))
 	})
-	return append([]Id{first}, slices.DeleteFunc(startIds, func(sidecarId Id) bool {
-		return sidecarId == first || state.SidecarRow(sidecarId).GetRevokedAt() != 0
-	})...)
+	return append([]Id{holderId}, startIds...)
 }
