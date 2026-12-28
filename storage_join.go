@@ -507,8 +507,13 @@ func (self *Sidecar) RefreshStoreJoin() {
 
 // The join as it stands now.
 func (self *Sidecar) StoreJoinStatus() *StorageJoinStatus {
+	return self.storeJoinStatusSwitching(self.storageSwitching())
+}
+
+// StoreJoinStatus with the change of stores under way as the caller knows it. switching is read from the storage's status,
+// so what fills that status asks here with nil: a source of it that asked for the change too would call itself for ever.
+func (self *Sidecar) storeJoinStatusSwitching(switching *StorageSwitchingError) *StorageJoinStatus {
 	join := self.storageJoin()
-	switching := self.storageSwitching()
 	join.stateLock.Lock()
 	defer join.stateLock.Unlock()
 	status := &StorageJoinStatus{

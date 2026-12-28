@@ -439,7 +439,7 @@ func (self *storageJoinTestDevice) restart() *Sidecar {
 	sidecar.instance = self.instance
 	networkId := self.networkId
 	sidecar.networkId = &networkId
-	sidecar.setIdentity(nil, &SidecarIdentity{SidecarId: self.device.sidecarId, IdentityPublicKey: self.device.publicKey()})
+	sidecar.setIdentity(nil, &SidecarIdentity{NetworkId: networkId, SidecarId: self.device.sidecarId, IdentityPublicKey: self.device.publicKey()})
 	sidecar.setStorageRemoteDial(self.holders.remoteDial)
 	storageCurrentTestCloseRemotes(self.t, sidecar)
 	sidecar.setStorageJoinList(self.listing.list)
@@ -493,7 +493,7 @@ func (self *storageJoinTestDevice) followJoinedStore(sidecar *Sidecar) error {
 	if _, err := check(sidecar, anchor, log.State(), handle.selection); err != nil {
 		return err
 	}
-	client := &ConfigClient{cancel: follower.cancel, position: NewMonitorValue(uint64(0))}
+	client := &ConfigClient{cancel: follower.cancel, position: NewMonitorValue(uint64(0)), settings: DefaultConfigClientSettings()}
 	client.configLog.Store(log)
 	follower.client, follower.storeSelection, follower.storeState = client, handle.selection, log.State()
 	follower.moveTo(SidecarConfigFollowerStanding, "")
@@ -2968,5 +2968,22 @@ func TestStorageJoinStoreIndexerRetireRefused(t *testing.T) {
 	holder.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 	if id, ok := holder.sidecar.StoreIndexer(); !ok || id != world.holder.sidecarId {
 		t.Fatalf("the store indexer %v, %v", id, ok)
+	}
+}
+
+// While this device's clients change over to another store, the storage's status and the join's each tell the change, with
+// the page about bringing files along among the status's sources: neither asks for the other without end.
+func TestStorageStatusesTellAChangeOfStoresWithThePage(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	device := newStorageJoinTestDevice(t, world.net.networkId, world.net.device("joiner", world.net.ownerMemberId))
+	device.sidecar.installStorageBring()
+	for _, switching := range []bool{true, false} {
+		device.sidecar.storageJoin().rebinding.Store(switching)
+		if state := device.sidecar.StorageStatus(); state.Switching != switching {
+			t.Fatalf("the storage changes over %t: %+v", switching, state)
+		}
+		if status := device.sidecar.StoreJoinStatus(); status.Switching != switching {
+			t.Fatalf("the join changes over %t: %+v", switching, status)
+		}
 	}
 }
