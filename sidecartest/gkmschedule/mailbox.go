@@ -31,12 +31,9 @@ import (
 	"crypto/hpke"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
-
-	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -184,46 +181,42 @@ func (self *FsKeysWorld) receiverDropKey(receiver *FsKeysDevice) (*sidecar.GkmDr
 	return dropKey, err
 }
 
-// The device comes back online: it takes the newest state, as its log applier catches up on reconnecting, publishes a
-// ReaderKey where its last one lapsed meanwhile, as its upkeep's first pass does, and runs its resync's work on the repo
+// The device comes back online after weeks: it takes the newest state, as its log applier catches up on reconnecting, its
+// upkeep publishes a ReaderKey in the place of the one that lapsed (D-KEYS-25), and it runs its resync's work on the repo
 // with nothing of its own to write: catch-up and the drop key's renewal (GkmGroupClient.AttachHints' resync). A
-// generation claimed once its ReaderKey had lapsed holds no wrap to it: its catch-up asks for one late, and a writer
-// that is online answers (§10.6's late wraps row).
+// generation claimed while it was away found its ReaderKey lapsed and staged it no delivery, so its catch-up asks for one
+// (§10.6's late wraps); each holder online that gkm hinted delivers, as its hint intake does, and the device catches up
+// again, as gkm's wake for that delivery has it.
 func (self *FsKeysWorld) BackOnline(device *FsKeysDevice) {
 	self.t.Helper()
 	device.Offline = false
 	device.Take(self.Log.Tip())
-	readerKey := &protocol.ReaderKey{}
-	if err := proto.Unmarshal(device.ReaderKey.GetBody(), readerKey); err != nil {
-		self.t.Fatalf("%s's ReaderKey: %v", device.Label, err)
+	device.PublishReaderKey()
+	catchUp := func() {
+		self.t.Helper()
+		self.Again(device.Label+"'s catch-up", func() error { return device.Client.SyncRepo(self.Ctx, self.RepoId) })
 	}
-	if readerKey.GetNotAfter() <= self.Clock.Now().UnixMilli() {
-		device.PublishReaderKey()
+	asked := fsKeysWrapPendingFor(device)
+	hinted := map[*FsKeysDevice]int{}
+	for _, holder := range self.Devices {
+		hinted[holder] = self.HintCount(holder, asked)
 	}
-	catchUp := func() error { return device.Client.SyncRepo(self.Ctx, self.RepoId) }
-	self.Again(device.Label+"'s catch-up", catchUp)
-	if newest := uint64(self.GenerationCount()); !self.WrapRecipients(newest)[device.SidecarId()] && self.Generation(newest).SignerId != device.SidecarId() {
-		self.answerLateAsk(device)
-		self.Again(device.Label+"'s catch-up at its late wrap", catchUp)
-	}
-	self.Again(device.Label+"'s drop key renewal", func() error { return device.Client.RenewDropKey(self.Ctx, self.RepoId) })
-}
-
-// Every other writer that is online takes gkm's wrap-pending hint naming device, which device's late ask raised, and
-// delivers the newest generation to the ReaderKey it serves now.
-func (self *FsKeysWorld) answerLateAsk(device *FsKeysDevice) {
-	self.t.Helper()
-	recipient := fsKeysRecipient(device.SidecarId())
-	for _, writer := range self.Devices {
-		if writer == device || writer.Offline || !self.standing(writer) || !slices.Contains(self.writers, writer.SidecarId()) {
+	catchUp()
+	self.awaitHintsSent()
+	delivered := false
+	for _, holder := range self.Devices {
+		if holder == device || holder.Offline || self.HintCount(holder, asked) <= hinted[holder] {
 			continue
 		}
-		self.AwaitHint(writer, func(hint *FsKeysHint) bool {
-			return hint.Hint.GetKind() == protocol.GkmHintKind_GKM_HINT_WRAP_PENDING && bytes.Equal(hint.Hint.GetGroupId(), self.GroupId.Bytes()) &&
-				string(hint.Hint.GetRecipient()) == recipient
+		self.Again(holder.Label+"'s late delivery", func() error {
+			return holder.Client.DeliverLate(self.Ctx, self.RepoId, fsKeysRecipient(device.SidecarId()))
 		})
-		self.Again(writer.Label+"'s late delivery", func() error { return writer.Client.DeliverLate(self.Ctx, self.RepoId, recipient) })
+		delivered = true
 	}
+	if delivered {
+		catchUp()
+	}
+	self.Again(device.Label+"'s drop key renewal", func() error { return device.Client.RenewDropKey(self.Ctx, self.RepoId) })
 }
 
 // Fails the schedule unless generation is a SCHEDULE rotation signed by signer, whose drop key lives DropKeyLifetime
