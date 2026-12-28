@@ -16521,8 +16521,9 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           and names each such DROP in drops {statement 1, body 2} on every call of the push. What the mirror still
           holds under a DROP goes back whole, since a mirror gives up its copies only once evs reported the DROP
           done, so of any other the device can't know that no cancel came, and the DROP takes it at the new store in
-          its turn; only what a DROP done at that store itself took is held back. A device that was off may never
-          have heard of such a DROP. So a device that brings what it holds into a store with a history looks first
+          its turn; only what a DROP done at that store itself took is held back. In a store with a history one whose
+          job has begun counts as done, in whatever phase, for it deletes in rounds, what is young last. A device that
+          was off may never have heard of such a DROP. So a device that brings what it holds there looks first
           at that history past its own: with a DROP there the whole repo waits until its mirror read it, as it does
           while the store doesn't answer what it deleted. A ref that went on with other changes there sends nothing,
           for no sync brings that DROP here, and its person is told. evs itself refuses a slot that only versions a

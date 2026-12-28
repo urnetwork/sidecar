@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -159,6 +160,89 @@ func TestABringingHoldsBackWhatALongPastDropTook(t *testing.T) {
 	if err != nil || !result.Whole() || result.DroppedCount != len(written) {
 		t.Fatalf("the bringing: %+v, %v", result, err)
 	}
+	next.checkBrought(written, "c.txt", lacked)
+}
+
+// The site's drop job in the middle of its work: it deleted each segment of written but one, which is young, and waits with its
+// DROP executing in the phase before the next look. The one that is left.
+func (self *dropIndexClientWorld) dropRanButForOne(written map[string]bool) string {
+	t := self.t
+	t.Helper()
+	contents, err := self.host.Blobs.SegmentCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	young := slices.Sorted(maps.Keys(written))[0]
+	body, info := self.objects()[young], (*sidecar.BlobInfo)(nil)
+	if info, err = contents.Head(self.ctx, young); err != nil {
+		t.Fatal(err)
+	}
+	job, horizon := self.dropJob()
+	waits := []string{}
+	for range 20 {
+		// uploaded again just now
+		if err := contents.Delete(self.ctx, young); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := contents.PutIfNoneMatch(self.ctx, young, body, &sidecar.BlobPutOptions{Metadata: info.Metadata}); err != nil {
+			t.Fatal(err)
+		}
+		result := self.runDropJobOnce(job, horizon)
+		left := []string{}
+		for key := range self.segments() {
+			if written[key] {
+				left = append(left, key)
+			}
+		}
+		if len(left) < len(written) {
+			if result.Ended || !slices.Equal(left, []string{young}) {
+				t.Fatalf("the drop job left %v of %d: %+v", left, len(written), result)
+			}
+			return young
+		}
+		waits = append(waits, result.Waiting)
+		self.clock.Advance(max(time.Minute, result.Next.Sub(self.clock.Now())))
+	}
+	t.Fatalf("the drop job deleted nothing: it waited %v", waits)
+	return ""
+}
+
+// The store in use is in the middle of deleting what a DROP took: some of it is young and waits for a later round, and the
+// rest is gone. A device that still holds all of it brings what the store lacks and none of that, and the job then ends with
+// nothing left.
+func TestABringingHoldsBackWhatADropIsStillDeleting(t *testing.T) {
+	world := newDropIndexClientWorld(t)
+	_, preview := world.segmentsAndPreview()
+	written := world.segments()
+	mirror := world.mirrored()
+	world.dropAndWriteOn(preview)
+	world.clock.Advance(48 * time.Hour)
+	young := world.dropRanButForOne(written)
+	next := world.copiedSite()
+	lacked := world.writeLarge("c.txt", 1)
+	world.resync(mirror)
+
+	cluster, err := next.host.Blobs.Cluster("meta-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := next.engine.Drops().Read(next.ctx, cluster, next.repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if drops := table.State.Drops; len(drops) != 1 || drops[0].State != DropStateExecuting || drops[0].Phase != protocol.EvsDropPhase_EVS_DROP_HORIZON {
+		t.Fatalf("the store's table before the bringing: %+v", drops)
+	}
+	if result, err := next.bringFrom(mirror); err != nil || !result.Whole() {
+		t.Fatalf("the bringing: %+v, %v", result, err)
+	}
+	for key := range next.segments() {
+		if written[key] && key != young {
+			t.Errorf("the site holds the deleted segment %s again", key)
+		}
+	}
+	next.endReseeding()
+	next.runDropJob()
 	next.checkBrought(written, "c.txt", lacked)
 }
 
