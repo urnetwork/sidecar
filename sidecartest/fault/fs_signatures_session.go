@@ -102,9 +102,11 @@ func fs150Exchange(ctx context.Context, net *Net, reject bool) error {
 	}
 	if reject {
 		for i, peer := range peers {
-			err := hello(peer, ids[1-i])
-			if code, ok := sidecar.SubprotocolErrorCode(err); !ok || code != protocol.ErrorCode_ERR_UNAUTHENTICATED {
-				return fmt.Errorf("side %d damaged proof: want unauthenticated, got %v", i, err)
+			for range 2 {
+				err := hello(peer, ids[1-i])
+				if code, ok := sidecar.SubprotocolErrorCode(err); !ok || code != protocol.ErrorCode_ERR_UNAUTHENTICATED {
+					return fmt.Errorf("side %d damaged proof: want unauthenticated, got %v", i, err)
+				}
 			}
 			for j, receiver := range peers {
 				if _, ok := receiver.PeerIdentity(ids[1-j]); ok {
@@ -115,7 +117,14 @@ func fs150Exchange(ctx context.Context, net *Net, reject bool) error {
 		damage.Store(false)
 	}
 	for i, peer := range peers {
-		if err := hello(peer, ids[1-i]); err != nil {
+		err := hello(peer, ids[1-i])
+		if code, ok := sidecar.SubprotocolErrorCode(err); ok && code == protocol.ErrorCode_ERR_UNAUTHENTICATED {
+			// connect moves a session to another epoch as its next send sequence opens. A peer that has not seen the move
+			// refuses the proof over the new epoch, which this side can't tell from a bad proof, and the next call's
+			// Hello finds both ends there. The damaged proofs above were refused however often they were shown
+			err = hello(peer, ids[1-i])
+		}
+		if err != nil {
 			return fmt.Errorf("side %d intact proof: %w", i, err)
 		}
 		if _, ok := peer.PeerIdentity(ids[1-i]); !ok {
