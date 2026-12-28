@@ -77,8 +77,10 @@ type HarnessAgentSpec struct {
 	itemDir string
 	// auto (the default) hedges only while a person attends the run.
 	Hedge HarnessHedge
-	// Registered at start (§20.5); empty takes the harness config's default.
+	// Registered at start (§20.5); empty takes one from FirstWords, else the harness config's default.
 	Name string
+	// What the person said first, from which an agent with no Name is named. It is kept nowhere.
+	FirstWords string
 	// A canonical name (§6.3), or an alias.
 	Model string
 	// Only the person can pair a mentor or choose a fallback. Neither is accepted on agent_launch.
@@ -757,7 +759,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if start.programVersion != (Id{}) && spec.Program != nil && continuation == nil && start.parentHead == nil {
 		start.cacheBurst = self.cacheBursts.begin(self.clock.Now(), *spec.Program, start.programVersion, runId, resolution)
 	}
-	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
+	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name, firstWords: spec.FirstWords,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent,
 		scheduled: scheduled != nil && program != nil, fileStatement: spec.fileStatement}
 	var name string

@@ -312,6 +312,7 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, &DaemonStorageStatusParams{}); err != nil {
 					return nil, err
 				}
+				call.Sidecar.StorageViewed()
 				// a cache that doesn't read is the cache's own to say: the status stands without its list
 				keptOffline, _ := call.Sidecar.StorageKeptOffline()
 				return &DaemonStorageReply{

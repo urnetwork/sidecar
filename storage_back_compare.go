@@ -30,6 +30,13 @@ import (
 // This device has no client of the storage in use right now.
 var errStorageBackAway = errors.New("storage: the storage in use isn't open")
 
+const (
+	// how long an act that isn't made again by itself waits for the storage in use, and how often it looks: this device's own
+	// opens some moments after its app
+	storageBackOpenWait     = 30 * time.Second
+	storageBackOpenInterval = 250 * time.Millisecond
+)
+
 // A comparison of one picked export or takeout.
 type storageBackCompare struct {
 	sidecar *Sidecar
@@ -67,6 +74,19 @@ func (self *Sidecar) newStorageBackCompare(ctx context.Context, record *storageB
 	}
 	compare.setSource(source)
 	return compare, nil
+}
+
+// newStorageBackCompare, once the storage in use is open.
+func (self *Sidecar) awaitStorageBackCompare(ctx context.Context, record *storageBackRecord, source *storageBackSource) (*storageBackCompare, error) {
+	for waited := time.Duration(0); ; waited += storageBackOpenInterval {
+		compare, err := self.newStorageBackCompare(ctx, record, source)
+		if !errors.Is(err, errStorageBackAway) || storageBackOpenWait <= waited {
+			return compare, err
+		}
+		if err := self.sleepStorageBack(ctx, storageBackOpenInterval); err != nil {
+			return nil, err
+		}
+	}
 }
 
 // Compares with source from here on, nil for none. Nothing else sets it: how its log stands to today's goes with it.

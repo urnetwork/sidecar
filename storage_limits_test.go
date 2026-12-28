@@ -148,3 +148,34 @@ func TestStorageModeFollowsTheTier(t *testing.T) {
 		t.Fatalf("an earlier enrollment's limits supplied mode %s", mode)
 	}
 }
+
+// A page that shows the storage has the limits asked again, whose hosted size is api's alone, and not at every look.
+func TestStorageViewedAsksForTheLimitsAgain(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, NewId())
+	asks := func(viewed <-chan struct{}) bool {
+		select {
+		case <-viewed:
+			return true
+		default:
+			return false
+		}
+	}
+	// nothing asks yet
+	sidecar.StorageViewed()
+	viewed := sidecar.storageLimitsAsking()
+	sidecar.StorageViewed()
+	if asks(viewed) {
+		t.Fatal("asked again at once")
+	}
+	func() {
+		sidecar.storage.stateLock.Lock()
+		defer sidecar.storage.stateLock.Unlock()
+		sidecar.storage.limits.askedTime = sidecar.clock.Now().Add(-DefaultSidecarStorageSettings().Device.LimitsViewedInterval)
+	}()
+	sidecar.StorageViewed()
+	sidecar.StorageViewed()
+	if !asks(viewed) || asks(viewed) {
+		t.Fatal("a look asks once")
+	}
+}

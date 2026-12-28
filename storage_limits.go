@@ -42,6 +42,9 @@ type storageLimitsCache struct {
 	firstAsk chan struct{}
 	// closed and replaced at each answer kept, nil while nobody watches (watchStorageTier)
 	answered chan struct{}
+	// when the component last asked, and what has it ask before its interval ends (StorageViewed); nil where none asks
+	askedTime time.Time
+	viewed    chan struct{}
 }
 
 // What a tier reads as (§20.5).
@@ -376,6 +379,7 @@ func (self *Sidecar) storageOpenRetryInterval() time.Duration {
 // failed ask keeps the last answer.
 func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, after func()) {
 	for {
+		viewed := self.storageLimitsAsking()
 		err := self.refreshStorageLimits(ctx, api)
 		self.storageLimitsAsked()
 		if err != nil && ctx.Err() == nil {
@@ -386,8 +390,40 @@ func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, afte
 		select {
 		case <-ctx.Done():
 			return
+		case <-viewed:
 		case <-self.clock.After(self.storageLimitsRefreshInterval()):
 		}
+	}
+}
+
+// The component asks now. Answers what a page's look sends to.
+func (self *Sidecar) storageLimitsAsking() <-chan struct{} {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	cache := &self.storage.limits
+	cache.askedTime = self.clock.Now()
+	if cache.viewed == nil {
+		cache.viewed = make(chan struct{}, 1)
+	}
+	return cache.viewed
+}
+
+// Somebody looks at the storage now, whose hosted size api alone counts: the component asks for the limits again where it
+// asked longer than LimitsViewedInterval ago. No I/O here; the answer is told as a storage event.
+func (self *Sidecar) StorageViewed() {
+	interval := DefaultSidecarStorageSettings().Device.LimitsViewedInterval
+	if storage := self.settings.Storage; storage != nil && storage.Device != nil && 0 < storage.Device.LimitsViewedInterval {
+		interval = storage.Device.LimitsViewedInterval
+	}
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	cache := &self.storage.limits
+	if cache.viewed == nil || self.clock.Now().Sub(cache.askedTime) < interval {
+		return
+	}
+	select {
+	case cache.viewed <- struct{}{}:
+	default:
 	}
 }
 

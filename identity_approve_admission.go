@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -30,6 +31,12 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 	}
 	if decision != SidecarDecisionApprove {
 		return nil
+	}
+	if item.SidecarId != nil && item.MemberId != nil {
+		// it may have been said whose the device is only after its item was opened
+		if err := self.anothersDeviceRefusal(*item.SidecarId, *item.MemberId); err != nil {
+			return err
+		}
 	}
 	request, err := item.admissionRequest()
 	if err != nil {
@@ -111,6 +118,8 @@ var (
 	ErrSidecarAdmissionSettled = errors.New("the device is admitted or revoked already")
 	// What api answers about the device does not prove it a device of this network waiting to be admitted.
 	ErrSidecarAdmissionIdentity = errors.New("the device's identity could not be verified")
+	// The device was to be let in as this device's own person's, and it is somebody else's.
+	ErrSidecarAdmissionMember = errors.New("the device is another person's: it is let in under their name, from the list of what waits")
 )
 
 // Opens the admission item of a device that enrolled in this network and that no SidecarAdmit names, under the member
@@ -132,6 +141,9 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 		}
 		if !self.admissionWorth(authority, item).Counts {
 			return nil, nil, ErrSidecarApprovalNotEligible
+		}
+		if err := self.anothersDeviceRefusal(sidecarId, memberId); err != nil {
+			return nil, nil, err
 		}
 		if err := self.firstDeviceRefusal(authority, item); err != nil {
 			return nil, nil, err
@@ -176,6 +188,32 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 		}
 	}
 	return self.OpenAdmission(request)
+}
+
+// Refuses sidecarId as one of memberId's devices, where memberId is this device's own person and an invitation that this
+// device verified, or api, names another one: let in so, somebody else's device would have all that this person's have. Api's
+// word lets nothing in here, it only keeps out.
+func (self *Sidecar) anothersDeviceRefusal(sidecarId Id, memberId Id) error {
+	identity, authority := self.currentIdentity(), self.authority()
+	if identity == nil || authority == nil {
+		return nil
+	}
+	if own := authority.Admission(identity.SidecarId); own == nil || own.MemberId != memberId {
+		return nil
+	}
+	record, err := self.readAlarmRecord()
+	if err != nil {
+		return err
+	}
+	joins := slices.ContainsFunc(record.Items, func(item *sidecarApprovalRecord) bool {
+		return item.Join != nil && item.SidecarId != nil && *item.SidecarId == sidecarId && item.MemberId != nil && *item.MemberId != memberId
+	})
+	if joins || slices.ContainsFunc(self.waitingDevices.get(), func(device SidecarSyncCoreDevice) bool {
+		return device.SidecarId == sidecarId && device.MemberId != memberId
+	}) {
+		return ErrSidecarAdmissionMember
+	}
+	return nil
 }
 
 // The binding of a device that enrolled in identity's network, with the identity key that signed it and whether the

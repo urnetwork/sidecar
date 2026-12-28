@@ -30,6 +30,17 @@ func teamAccessRoleName(role bridge.MemberRole) string {
 	return ""
 }
 
+// The built-in role that this device's person holds, as the newest verified state has it, and whether anybody else is in the
+// network, whose roles say something only then. Empty where OwnMemberId names nobody.
+func (self *Sidecar) OwnRole() (name string, shared bool) {
+	memberId, ok := self.OwnMemberId()
+	state, err := self.configState()
+	if !ok || err != nil {
+		return "", false
+	}
+	return teamAccessRoleName(state.Member(memberId).GetRole()), 1 < len(state.MemberIds())
+}
+
 // The built-in role of a name TeamAccess gives, MEMBER_ROLE_UNSPECIFIED for any other text, which no change takes.
 func TeamAccessRoleOf(name string) bridge.MemberRole {
 	for _, builtIn := range teamAccessBuiltInRoles {

@@ -246,6 +246,33 @@ func TestApproveDeviceOpensAndAsks(t *testing.T) {
 	}
 }
 
+// The id of an invited person's first device asks for the request that lets it in under that person's name, and never opens
+// it as one of this member's own.
+func TestApproveDeviceLetsAnInvitedPersonInUnderTheirName(t *testing.T) {
+	sidecarId, approvalId, otherId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	target := &testUrDeviceTarget{}
+	target.approvalId = sidecar.NewId()
+	target.items = []*sidecar.SidecarApprovalItem{{
+		ApprovalId: approvalId, Kind: sidecar.SidecarApprovalAdmission, SidecarId: &sidecarId, MemberId: &otherId, SafetyNumber: strings.Repeat("0123456789", 6),
+		Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny},
+		Invite: &sidecar.SidecarApprovalInvite{SidecarMemberInvite: sidecar.SidecarMemberInvite{InviteId: sidecar.NewId(), Email: "new.person@example.com",
+			Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, AdmitRole: bridge.MemberRole_MEMBER_ROLE_MEMBER}},
+	}}
+	members := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersJoinsRead: &sidecar.DaemonMembersJoinsTakeReply{}}}
+	cli, stdout, stderr := newTestUrCli(startTestUrMembersDaemon(t, target, members).socketPath)
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(t.Context(), []string{"ur", "approve", "device", sidecarId.String()}); code != urExitOk {
+		t.Fatalf("exit %d: %q %q", code, stdout, stderr)
+	}
+	if len(target.opened) != 0 || !slices.Equal(target.decisions, []string{approvalId.String() + " approve"}) {
+		t.Errorf("opened %v and decided %v", target.opened, target.decisions)
+	}
+	if shown := tty.written.String(); !strings.Contains(shown, "new.person@example.com, whom you invited") || strings.Contains(shown, "like this one") {
+		t.Errorf("the terminal shows %q", shown)
+	}
+}
+
 // The network's answer to a signed admission was lost: it goes again, so ur approve device says neither that it failed nor
 // that the device is let in.
 func TestApproveDeviceSaysASignedAdmissionGoesAgain(t *testing.T) {

@@ -31,6 +31,8 @@ type mergeArrivalFixture struct {
 	// the devices whose hosted designation stands, and the Owners' ones
 	designated []sidecar.Id
 	owners     []sidecar.Id
+	// the devices that may have kept a store of their own
+	storing []sidecar.Id
 }
 
 // The fixture's newest state with its merge entry.
@@ -45,6 +47,10 @@ func (self *mergeArrivalTestView) HostedStorageSources() []sidecar.ConfigIndexer
 
 func (self *mergeArrivalTestView) OwnersOwnDevice(sidecarId sidecar.Id, at time.Time) bool {
 	return slices.Contains(self.world.owners, sidecarId)
+}
+
+func (self *mergeArrivalTestView) BringsOwnStore(sidecarId sidecar.Id, at time.Time) bool {
+	return slices.Contains(self.world.storing, sidecarId)
 }
 
 func (self *mergeArrivalFixture) View(networkId sidecar.Id) (sidecar.GkmAuthView, EvsAuthAnswer) {
@@ -724,5 +730,96 @@ func TestMigrateMergeArrivalNeedsADesignation(t *testing.T) {
 		if _, err := sidecar.ReadEvsRepoPlace(t.Context(), fixture.rawCluster("meta-1"), repoId); !errors.Is(err, sidecar.ErrEvsRepoNotPlaced) {
 			t.Errorf("%s: a refused arrival is placed: %v", step.name, err)
 		}
+	}
+}
+
+// What a store's own log says of the devices that kept one of their own, and of the store that was once given over.
+type ownStoreTestView struct {
+	hostedStorageTestView
+	storing []sidecar.Id
+	entered bool
+}
+
+func (self *ownStoreTestView) BringsOwnStore(sidecarId sidecar.Id, at time.Time) bool {
+	return slices.Contains(self.storing, sidecarId)
+}
+
+func (self *ownStoreTestView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	return sidecar.ConfigHostedMerge{SourceGenesisSha256: sourceGenesisSha256, EndedAt: 1}, self.entered
+}
+
+type ownStoreTestGateViews struct {
+	view *ownStoreTestView
+}
+
+func (self *ownStoreTestGateViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, EvsAuthAnswer) {
+	return self.view, EvsAuthAllowed
+}
+
+// A store that a device holds has no designation for what comes into it, and takes a repo from each device of the network's
+// own that administers it. Ours takes none without a designation, whatever the device kept.
+func TestMigrateMergeArrivalAtHomeNeedsNoDesignation(t *testing.T) {
+	repoId, admin := testId("repo of a second device"), testId("second device")
+	genesis := sha256.Sum256([]byte("the second device's log"))
+	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "?migration=merge-" + sidecar.EvsKeyId(testId("its move")) +
+		"&source_genesis=" + hex.EncodeToString(genesis[:])
+	for _, step := range []struct {
+		name   string
+		atHome bool
+		view   *ownStoreTestView
+		status int
+	}{
+		{name: "at home", atHome: true, view: &ownStoreTestView{storing: []sidecar.Id{admin}}, status: http.StatusOK},
+		{name: "with us", view: &ownStoreTestView{storing: []sidecar.Id{admin}}, status: http.StatusConflict},
+		{name: "a device that keeps none", atHome: true, view: &ownStoreTestView{}, status: http.StatusConflict},
+		{name: "a store that was given over to us once", atHome: true, view: &ownStoreTestView{storing: []sidecar.Id{admin}, entered: true}, status: http.StatusConflict},
+	} {
+		fixture := newEvsFixture(t)
+		fixture.projectRepo(repoId, admin)
+		fixture.engine.deps.HeldByDevice, fixture.engine.deps.GateViews = step.atHome, &ownStoreTestGateViews{view: step.view}
+		recorder := fixture.serve(http.MethodPut, path, fixture.token(admin, repoScope(repoId, "admin")), nil)
+		if recorder.Code != step.status {
+			t.Errorf("%s: %d, want %d", step.name, recorder.Code, step.status)
+			continue
+		}
+		if step.status != http.StatusOK {
+			if code := refusalOf(t, recorder).GetCode(); code != protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING {
+				t.Errorf("%s: refused with %v", step.name, code)
+			}
+			continue
+		}
+		if state := fixture.repoObject(repoId).GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+			t.Errorf("%s: placed %v", step.name, state)
+		}
+	}
+}
+
+// Such a copy opens without an entry, as its own device filed it and for that device alone.
+func TestMigrateMergeOpensAtHomeForItsOwnDevice(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId, otherId := world.check.repoId, world.check.refId, world.check.signerId
+	world.pushFixture.auth.grant(otherId, repoId, sidecar.AclEvsAdmin)
+	other := world.pushFixture.token(otherId, "admin")
+	world.entry, world.designated, world.owners = nil, nil, []sidecar.Id{world.adminId, otherId}
+	world.storing, world.engine.deps.HeldByDevice = []sidecar.Id{world.adminId, otherId}, true
+	const stale, missing = protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING
+
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
+	opens := world.activationPath(world.activationDigest())
+	requireRefusal(t, world.call(world.token, http.MethodPost, opens, nil), http.StatusConflict, stale)
+	requireRefusal(t, world.call(other, http.MethodPut, opens, nil), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	if response := world.call(world.token, http.MethodPut, opens, nil); response.Code != http.StatusOK {
+		t.Fatalf("filed: %d", response.Code)
+	}
+	requireRefusal(t, world.call(other, http.MethodPost, opens, nil), http.StatusConflict, missing)
+	world.engine.deps.HeldByDevice = false
+	requireRefusal(t, world.call(world.token, http.MethodPost, opens, nil), http.StatusConflict, missing)
+	world.engine.deps.HeldByDevice = true
+	if response := world.call(world.token, http.MethodPost, opens, nil); response.Code != http.StatusOK {
+		t.Fatalf("opened: %d %s", response.Code, refusalOf(t, response).GetCode())
+	}
+	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		t.Fatalf("the copy is %s", state)
 	}
 }
