@@ -187,10 +187,10 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 					return self.arriveError
 				}
 				self.arrivals += 1
-				if err := destination.Repo(repoId).PlaceWholeMigration(ctx, migrationId); err != nil {
+				if err := destination.Repo(repoId).PlaceWholeMigration(ctx, arrivalId); err != nil {
 					return err
 				}
-				if err := destination.Repo(repoId).BindWholeMigrationSource(ctx, migrationId, &wholeWorldSnapshot{world: self}); err != nil {
+				if err := destination.Repo(repoId).BindWholeMigrationArrival(ctx, migrationId, arrivalId, &wholeWorldSnapshot{world: self}); err != nil {
 					return err
 				}
 				return self.copyGroups(ctx, migrationId, from, to, repoId)
