@@ -342,7 +342,7 @@ func (self *CloudWizard) storeStartGoesOn(record *CloudStackRecord, progress clo
 			return false
 		}
 	}
-	switch progress.code {
+	switch cmp.Or(progress.code, progress.answered) {
 	case "", CloudCodeUnavailable, CloudCodeSignIn, CloudCodeSignInEnded, CloudCodeAccessRemoved, EnclaveStoreRefusedLate, EnclaveStoreRefusedSigner:
 		return true
 	}
