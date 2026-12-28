@@ -29,6 +29,8 @@
 // writes nothing to the metadata cluster. One that exists (412) is HEADed once: its LastModified is upload_ms, or
 // 409 SEGMENT_STALE past 23 h, so the client re-seals. In a repo that is arriving, whose mover sends each segment as
 // its source has it, that is the receipt at any age, so a move goes on after a pause of days whatever its mover kept.
+// So it is for an admin's upload while re-seeding is on: a device sends each segment of the history it kept, also where
+// another device brought it days before or the store is a copy that holds it.
 // The checksum is the store's to verify, and a body that is not the id it names writes nothing (400).
 
 package evsservice
@@ -249,7 +251,8 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 	reseed := self.host.GatesOrClosed().Reseed() && !drop
 	// The recovery client uploads the owner's segments under its admin token before posting the kept history.
 	// Even a retry answered by admission must leave its transfer out of the caller's usage window.
-	if reseed && !closure && request.Rights.Has(sidecar.AclEvsAdmin) && facts.NetworkId == networkIdOf(request.Principal) {
+	returning := reseed && !closure && request.Rights.Has(sidecar.AclEvsAdmin) && facts.NetworkId == networkIdOf(request.Principal)
+	if returning {
 		excludeReseedTransfer(request.Writer)
 	}
 	switch {
@@ -381,8 +384,9 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 			return
 		}
 		// orphan GC leaves a repo that arrives alone (gc_orphans.go's gates), so what its mover put here stays however
-		// long ago, and the mover cannot seal it anew: its statement names this id
-		if !arriving && settings.ExistingMaxAge < request.Now().Sub(info.LastModified) {
+		// long ago, and the mover cannot seal it anew: its statement names this id. Nor can a device that sends a history
+		// back, whose push names no receipt: the re-seed asks seg/ for the segment as it commits (reseed.go)
+		if !arriving && !returning && settings.ExistingMaxAge < request.Now().Sub(info.LastModified) {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)
 			return
 		}
