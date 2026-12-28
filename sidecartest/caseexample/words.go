@@ -25,10 +25,17 @@ const (
 
 var wordRules = []wordRule{
 	{regexp.MustCompile(folderRoot + `(?:/[^\s/'":,;)]+)*/([^\s/'":,;)]+)`), "<folder>/$1"},
+	// a share's link, whose end is its secret
+	{regexp.MustCompile(`[^\s"']*\bshare/[a-z2-7]{26}#[A-Za-z0-9_-]+`), "<share-link>"},
 	{regexp.MustCompile(`\b` + idForm + `\b`), "<id>"},
 	{regexp.MustCompile(`\b` + hexDigit + `{64}\b`), "<hash>"},
 	{regexp.MustCompile(`\b` + hexDigit + `{40}\b`), "<commit>"},
 	{regexp.MustCompile(`\b` + hexDigit + `{32}\b`), "<id>"},
+	// the words a test makes up for a name or a text, and looks for afterwards on every server
+	{regexp.MustCompile(`\b[a-z2-7]{52}\b`), "<your-text>"},
+	{regexp.MustCompile(`\b[a-z2-7]{26}\b`), "<token>"},
+	// the number that two people or two screens compare
+	{regexp.MustCompile(`\b\d{5}(?:\s+\d{5}){3,}\b`), "<safety-number>"},
 	// an id's first eight characters are its time, and so are the same in no two runs
 	{regexp.MustCompile(`\b01` + hexDigit + `{6}\b`), "<short-id>"},
 	{regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@` + testHost + `\b`), "<name>@<your-domain>"},
@@ -46,6 +53,20 @@ var wordRules = []wordRule{
 
 var terminalCodes = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]`)
 
+// text with Is for each part that Pattern finds, or for what its first group finds.
+func (self *Placeholder) replace(text string) string {
+	replaced, end := &strings.Builder{}, 0
+	for _, found := range regexp.MustCompile(self.Pattern).FindAllStringSubmatchIndex(text, -1) {
+		at := found[:2]
+		if 2 < len(found) && 0 <= found[2] {
+			at = found[2:4]
+		}
+		replaced.WriteString(text[end:at[0]] + self.Is)
+		end = at[1]
+	}
+	return replaced.String() + text[end:]
+}
+
 // text as an example has it: with no colours or cursor moves, and with steady words in place of ids, addresses, times,
 // codes, folders, names and hosts. The case's own placeholders come first.
 func (self *Example) Words(text string) string {
@@ -61,7 +82,7 @@ func (self *Example) Words(text string) string {
 	}
 	text = strings.Join(lines, "\n")
 	for _, placeholder := range self.Placeholders {
-		text = regexp.MustCompile(placeholder.Pattern).ReplaceAllLiteralString(text, placeholder.Is)
+		text = placeholder.replace(text)
 	}
 	for _, rule := range wordRules {
 		text = rule.pattern.ReplaceAllString(text, rule.is)

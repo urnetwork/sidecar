@@ -81,7 +81,8 @@ type ExampleShow struct {
 	Whole bool `json:"whole,omitempty"`
 }
 
-// What stands in the example for each text that Pattern, a regular expression, finds.
+// What stands in the example for each text that Pattern, a regular expression, finds. Where Pattern has a group, the group
+// alone is replaced, and what is around it says where: "ur://[^/ ]+/([^ ]+)".
 type Placeholder struct {
 	Pattern string `json:"pattern"`
 	Is      string `json:"is"`

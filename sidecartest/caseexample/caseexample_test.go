@@ -119,17 +119,22 @@ func TestRunIsTheSameInEveryRun(t *testing.T) {
 }
 
 func TestWordsAreSteady(t *testing.T) {
-	example := &Example{Placeholders: []*Placeholder{{Pattern: `\bacme\b`, Is: "<your-team>"}}}
+	example := &Example{Placeholders: []*Placeholder{{Pattern: `\bacme\b`, Is: "<your-team>"}, {Pattern: `ur://[^/ ]+/([^ ]+)`, Is: "<your-repo>"}}}
 	for text, want := range map[string]string{
-		"id 01a2be10-63e0-8cab-8f36-0f85cc271452":           "id <id>",
-		"short 01a2be10 of acme":                            "short <short-id> of <your-team>",
-		"saved /tmp/ur-1/home/notes/report.txt.":            "saved <folder>/report.txt.",
-		"mail sam@home1.example":                            "mail <name>@<your-domain>",
-		"https://api.store-five.example:10443/x":            "https://<your-domain>/x",
-		"at 2026-12-28T19:31:02Z, due 2026-12-29 and 07:30": "at <time>, due <date> and <time>",
-		"100.86.55.129/32 and fd00:1:2::7":                  "<address>/32 and <address>",
-		"Enter code ABCD-1234":                              "Enter code <code>",
-		"downloading 10%\rdownloading 100%\r\ndone":         "downloading 100%\ndone",
+		"id 01a2be10-63e0-8cab-8f36-0f85cc271452":            "id <id>",
+		"short 01a2be10 of acme":                             "short <short-id> of <your-team>",
+		"saved /tmp/ur-1/home/notes/report.txt.":             "saved <folder>/report.txt.",
+		"mail sam@home1.example":                             "mail <name>@<your-domain>",
+		"https://api.store-five.example:10443/x":             "https://<your-domain>/x",
+		"at 2026-12-28T19:31:02Z, due 2026-12-29 and 07:30":  "at <time>, due <date> and <time>",
+		"100.86.55.129/32 and fd00:1:2::7":                   "<address>/32 and <address>",
+		"Enter code ABCD-1234":                               "Enter code <code>",
+		"clone ur://acme/notes notes":                        "clone ur://<your-team>/<your-repo> notes",
+		"dana:share/abcdefghijklmnopqrstuvwxyz#AZaz09_-x ok": "<share-link> ok",
+		"share rm abcdefghijklmnopqrstuvwxy7":                "share rm <token>",
+		"commit " + strings.Repeat("abcdefghijklm", 4):       "commit <your-text>",
+		"12345 23456 34567 45678\n56789 67890 78901 89012":   "<safety-number>",
+		"downloading 10%\rdownloading 100%\r\ndone":          "downloading 100%\ndone",
 		// words that a rule must leave alone
 		"3 of 12 files, 40 MB, version 2026.12.22, ur.io/app": "3 of 12 files, 40 MB, version 2026.12.22, ur.io/app",
 		"Claude Code: a decade of code":                       "Claude Code: a decade of code",
