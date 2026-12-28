@@ -44,8 +44,10 @@ func TestNothingTakesTheAppForUr(t *testing.T) {
 }
 
 // What the daemon in an app leaves out against `ur daemon`, whole: its service's sockets, the start at sign-in and the
-// update, which are the app's own. Mail, the Bot, the programs' schedules (Daemon.HostLocalProgramSchedules), the bridges
-// and the Go apps are ur daemon's, so nothing else may stand behind the question whether an app runs it.
+// update, which are the app's own. An ending app's gateway doesn't drain, since the app gives all of it one bound, and the
+// browser's native host is the app's own program in place of ur's. Mail, the Bot, the programs' schedules
+// (Daemon.HostLocalProgramSchedules), the bridges and the Go apps are ur daemon's, so nothing else may stand behind the
+// question whether an app runs it.
 func TestInAppDaemonLeavesOutOnlyThese(t *testing.T) {
 	names, err := filepath.Glob("*.go")
 	if err != nil || len(names) == 0 {
@@ -88,7 +90,9 @@ func TestInAppDaemonLeavesOutOnlyThese(t *testing.T) {
 	}
 	want := []string{
 		"cmd_daemon.go daemon.Close", "cmd_daemon.go daemon.RegisterMethod", "cmd_daemon.go newUrDaemonSignIn",
-		"cmd_daemon.go signIn.methods", "cmd_daemon.go startUrDaemonUpdate", "cmd_daemon.go urGatewayInheritedListeners",
+		"cmd_daemon.go signIn.methods", "cmd_daemon.go startUrDaemonUpdate", "cmd_daemon.go stopServing",
+		"cmd_daemon.go urDaemonServingContext", "cmd_daemon.go urGatewayInheritedListeners",
+		"native_host_keep.go self.nativeHostPlan", "native_host_keep.go urHarnessExecutable",
 	}
 	if got := slices.Sorted(maps.Keys(left)); !slices.Equal(got, want) {
 		t.Fatalf("an app's daemon leaves out\n%s\nnot\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
