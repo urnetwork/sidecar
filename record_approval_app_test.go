@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // MCP-M8-01: §16.6's host table for apps on the approver tests' world (record_approval_decide_test.go): an app in local
 // mode signs others' requests by device and its own by presence; a remote-mode desktop app signs other sidecars' by

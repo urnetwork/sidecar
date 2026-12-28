@@ -42,7 +42,7 @@ func TestDaemonPipeKeepsTheCallOfAHookThatLeft(t *testing.T) {
 			accepted <- conn
 		}
 	}()
-	conn, err := dialDaemon(t.Context(), path)
+	conn, err := dialDaemon(t.Context(), path, false)
 	if err != nil {
 		t.Fatal(err)
 	}

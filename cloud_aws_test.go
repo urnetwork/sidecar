@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
 
 package sidecar
 
@@ -377,5 +377,17 @@ func TestCloudAwsVmStates(t *testing.T) {
 		if got := cloudAwsVmState(state); got != want {
 			t.Errorf("%q: %q, want %q", state, got, want)
 		}
+	}
+}
+
+// The AWS wizard's requests follow no redirect, as http_redirect_test.go says of the others.
+func TestCloudAwsWizardFollowsNoRedirect(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	aws, err := newCloudAwsTestAdapter(t, &now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aws.client.CheckRedirect == nil || aws.client.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
+		t.Error("the AWS wizard follows a redirect")
 	}
 }

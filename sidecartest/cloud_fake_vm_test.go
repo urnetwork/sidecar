@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // FakeCloudVm's own behavior: GCE's metadata server answers only a request carrying Metadata-Flavor: Google, with the
 // header on its answer and none to a forwarded request; EC2's user data needs an IMDSv2 token the service issued unless

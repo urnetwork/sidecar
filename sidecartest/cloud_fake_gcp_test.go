@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // FakeGcp's own behavior: a call outside a token's grant is refused, an unknown token is unauthenticated, the serial
 // port keeps its latest bytes, the project policy's etag is checked, the STS takes no exchange without a client
