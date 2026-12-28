@@ -143,13 +143,14 @@ func TestEnclaveKeeperHostRefusesDevicesWithoutAuthority(t *testing.T) {
 	test.check(t, "a removed device", spare.sidecarId, enclaveKeeperUnknownDevice)
 }
 
-// The network's indexer enclave is kept by an Owner's or an Admin's device, whichever of them asks.
+// The network's indexer enclave is kept by a device of the Owner or Admin who set it up: its settings are in that member's
+// vault, which no other member's device reads, whatever its standing.
 func TestEnclaveKeeperHostOfTheNetworksIndexer(t *testing.T) {
 	test := newTestEnclaveKeeperHost(t, true, true)
 	net := test.net
 	const scope = protocol.IndexerScope_INDEXER_SCOPE_MEMBER
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(net.sponsorDevice, scope, false))
-	test.check(t, "a member's indexer", net.sponsorDevice.sidecarId, enclaveKeeperNoAdmin)
+	test.check(t, "a member's indexer", net.sponsorDevice.sidecarId, enclaveKeeperOtherMember)
 	desktop := net.device("owner desktop", net.ownerMemberId)
 	net.admitDevice(net.owner, desktop, 0)
 	test.check(t, "the Owner's other device", desktop.sidecarId, enclaveKeeperThereNotOn)
