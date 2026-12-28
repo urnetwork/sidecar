@@ -78,7 +78,7 @@ func (self *ProgramList) SetInstructions(ctx context.Context, id Id, change *Pro
 			return nil, err
 		}
 		replaces := version.EntryId
-		ref, err := self.sources.Put(ctx, &ProgramPutArgs{Program: program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+		ref, err := self.sources.Put(ctx, &ProgramPutArgs{Program: program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram})
 		if err != nil {
 			return nil, err
 		}

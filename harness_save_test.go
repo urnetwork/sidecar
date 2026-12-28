@@ -498,7 +498,7 @@ func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 // A mentor, a reviewer, the models, what a provider sees and the approvals setting, each through its own setter.
 func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 	const config = `{"version":1,"agent_mentors":{"writer":{"model":"local:test"}},"compute":{"disclosures":{"inference:example":1}},` +
-		`"models":{"default":"glm-5.2"},"tuned":{"local-test":{}}}`
+		`"models":{"default":"glm-5.2"},"tuned":{"local-test":{}},"support_auto":{"grants":[{"granted":10,"expires":20}]}}`
 	mentor := func(agent, model string) func(*Sidecar) error {
 		return func(core *Sidecar) error {
 			return core.saveHarnessMentor(t.Context(), &Harness{}, &HarnessMentorParams{Agent: agent, Model: model})
@@ -545,6 +545,19 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 			return setHarnessTuned(t.Context(), store, "local-test", row, testMemberConfigConfirmed)
 		}
 	}
+	agents := func(mayWrite, mayAttach bool) func(*Sidecar) error {
+		return func(core *Sidecar) error {
+			_, err := (&memberSupportPersonSource{sidecar: core}).SetSupportPerson(t.Context(), &SupportPersonChange{Agents: &mayWrite, AgentLogs: &mayAttach})
+			return err
+		}
+	}
+	reports := func(grants ...*SupportAutoGrant) func(*Sidecar) error {
+		return func(core *Sidecar) error {
+			source := &memberSupportAutoSource{sidecar: core}
+			return source.ChangeSupportAutoGrants(t.Context(), func([]*SupportAutoGrant) []*SupportAutoGrant { return grants })
+		}
+	}
+	held := &SupportAutoGrant{GrantedSeconds: 10, ExpiresSeconds: 20}
 	same, other, longer := "glm-5.2", "deepseek-r2", HarnessCacheLongerOff
 	for name, current := range map[string]struct {
 		save    func(*Sidecar) error
@@ -567,7 +580,11 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 		"a setting that was left open": {save: answered, asked: []HarnessSave{HarnessSaveSettings}},
 		"a tuning's settings": {save: tuned(testTunedRow(&InferCatalogEntry{Provider: "local", Model: "test"}, HarnessTunedSettings{Guards: HarnessSwitchOn})),
 			asked: []HarnessSave{HarnessSaveModels}},
-		"the release's settings again": {save: tuned(nil)},
+		"the release's settings again":     {save: tuned(nil)},
+		"agents that may write to support": {save: agents(true, false), asked: []HarnessSave{HarnessSaveSupport}},
+		"agents that may write nothing":    {save: agents(false, false)},
+		"failure reports by themselves":    {save: reports(held, &SupportAutoGrant{GrantedSeconds: 30, ExpiresSeconds: 40}), asked: []HarnessSave{HarnessSaveSupport}},
+		"no failure reports":               {save: reports()},
 	} {
 		t.Log(name)
 		func() {
@@ -612,12 +629,16 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"harness_tuned_settings.go":      {"saving"},
 		"infer_cache_longer.go":          {"saving"},
 		"safety_modes.go":                {"saving"},
+		"support_sources_auto.go":        {"saving"},
+		"support_sources_person.go":      {"saving"},
 		// the answers to the settings that a removed device left open
 		"models_member_unconfirmed.go": {"HarnessSaveSettings"},
 		// no browser has these
+		"directory_runs_config.go":      {""},
 		"disclosure_personal_review.go": {""},
 		"enclave_indexer_grant.go":      {"", ""},
 		"harness_hosts_member.go":       {""},
+		"program_kept_work.go":          {""},
 		"program_refine_owner.go":       {""},
 		// the versions of programs
 		"program_editor_review.go":         {"HarnessSaveProgram"},
@@ -625,6 +646,7 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"program_import_publication.go":    {"HarnessSaveProgram"},
 		"program_import_record.go":         {"HarnessSaveProgram"},
 		"program_import_versions.go":       {"HarnessSaveProgram"},
+		"program_instructions.go":          {"HarnessSaveProgram"},
 		"program_list.go":                  {"HarnessSaveProgram", "HarnessSaveProgram"},
 		"program_pick.go":                  {"HarnessSaveProgram"},
 		"program_session.go":               {"harnessSaveRunPrompt"},
