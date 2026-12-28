@@ -310,11 +310,12 @@ func (self *FsKeysDevice) RefusedBy(signer *FsKeysDevice) bool {
 }
 
 // FS-15: a delivery to a non-holder makes members alarm and rotate. x is revoked and the hostile writer h claims
-// generation 2 with the holders of the state before, x among them, wrapping it to a and to x. gkm refuses the wrap to x,
-// which reads nothing at its state, and takes the claim, whose holder set it doesn't judge. a, judging generation 2,
-// poisons it and alarms naming h, as FS-104's oracle, which counts the holders at the claim's pin from the log alone,
-// disagrees with it too. a's EnsureWritable rotates REMOVE past it, wrapped to h, a holder still, and not to x; h takes
-// it by its wrap, and x reaches generation 1 alone.
+// generation 2 with the holders of the state before, x among them, wrapping it to a and to x. gkm takes both wraps and the
+// claim: a staged wrap comes before its claim, and its recipient is the members' to judge at the claim's pin (10.6's wrap
+// checks). a, judging generation 2, poisons it and alarms naming h, as FS-104's oracle, which counts the holders at the
+// claim's pin from the log alone, disagrees with it too. Though a holds a wrap of generation 2, nobody writes under it: a's
+// EnsureWritable rotates REMOVE past it, wrapped to h, a holder still, and not to x, and h takes that by its wrap. x opens
+// generation 2 at most, under which nothing was written, and no key of what is written from there.
 func FsKeysScheduleDeliveryToANonHolder(t FsKeysT, newWorld FsKeysNewWorld) {
 	world := newWorld(protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.AddMember("a", false)
@@ -338,8 +339,8 @@ func FsKeysScheduleDeliveryToANonHolder(t FsKeysT, newWorld FsKeysNewWorld) {
 	if wraps[0] != http.StatusCreated {
 		t.Fatalf("gkm refused the hostile rotation's wrap to a holder: %d", wraps[0])
 	}
-	if wraps[1] == http.StatusCreated || wraps[1] == http.StatusOK {
-		t.Errorf("gkm took a wrap to the revoked device: %d", wraps[1])
+	if wraps[1] != http.StatusCreated {
+		t.Fatalf("gkm judged the recipient of a staged wrap: %d, so nothing here is left to the members", wraps[1])
 	}
 	hostile := world.Generation(2)
 	counted, ok := world.Oracle().HoldersSha256(sidecartest.DeliveryOracleId(world.RepoId), hostile.Rotate.GetAuth(), world.GenerationTime(hostile))
@@ -350,6 +351,9 @@ func FsKeysScheduleDeliveryToANonHolder(t FsKeysT, newWorld FsKeysNewWorld) {
 	a.Client.SyncRepo(world.Ctx, world.RepoId)
 	if !a.RefusedBy(h) {
 		t.Errorf("a raised no refusal naming the hostile writer: %+v", a.Alarms)
+	}
+	if held, err := a.Client.CurrentRepoKey(world.Ctx, world.RepoId); err == nil && held.Generation() == 2 {
+		t.Errorf("a holds the poisoned generation as the repo's key")
 	}
 	key, err := a.Client.EnsureWritable(world.Ctx, world.RepoId)
 	if err != nil {
@@ -365,16 +369,17 @@ func FsKeysScheduleDeliveryToANonHolder(t FsKeysT, newWorld FsKeysNewWorld) {
 	if !recipients[h.SidecarId()] || recipients[x.SidecarId()] {
 		t.Errorf("generation 3's ReaderWraps: to h %v, to x %v", recipients[h.SidecarId()], recipients[x.SidecarId()])
 	}
+	// h writes under generation 3 too, whatever it claimed
 	world.convergesOn(h, 3)
-	if reached := world.RemovedReach(x); reached != 1 {
-		t.Errorf("the revoked device reaches generation %d", reached)
+	if reached := world.RemovedReach(x); key.Generation() <= reached {
+		t.Errorf("the revoked device reaches generation %d, and a writes under %d", reached, key.Generation())
 	}
-	// no delivery past generation 1 is even addressed to x
+	// nothing but the hostile writer's own wrap is even addressed to x past generation 1
 	paths := []string{}
 	for path := range world.objects(gkmservice.GkmGroupPrefix(world.GroupId) + "wrap/") {
 		paths = append(paths, path)
 	}
-	if addressed := sidecartest.DeliveryOracleWrapReach(paths, fsKeysRecipient(x.SidecarId())); addressed != 1 {
+	if addressed := sidecartest.DeliveryOracleWrapReach(paths, fsKeysRecipient(x.SidecarId())); 2 < addressed {
 		t.Errorf("gkm holds a delivery of generation %d to the revoked device", addressed)
 	}
 }

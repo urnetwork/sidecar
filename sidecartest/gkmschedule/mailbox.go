@@ -192,6 +192,20 @@ func (self *FsKeysWorld) BackOnline(device *FsKeysDevice) {
 	self.Again(device.Label+"'s drop key renewal", func() error { return device.Client.RenewDropKey(self.Ctx, self.RepoId) })
 }
 
+// The device comes back online after its ReaderKey ran out, so no generation claimed meanwhile was wrapped to it: it
+// publishes a fresh ReaderKey, writer delivers the newest generation to it late (KF2), and it comes back by that delivery.
+func (self *FsKeysWorld) BackOnlineWithAFreshReaderKey(device *FsKeysDevice, writer *FsKeysDevice) {
+	self.t.Helper()
+	if self.WrapRecipients(uint64(self.GenerationCount()))[device.SidecarId()] {
+		self.t.Errorf("the newest generation was wrapped to %s's lapsed ReaderKey", device.Label)
+	}
+	device.Offline = false
+	device.Take(self.Log.Tip())
+	device.PublishReaderKey()
+	self.DeliverPending(writer)
+	self.BackOnline(device)
+}
+
 // Fails the schedule unless generation is a SCHEDULE rotation signed by signer, whose drop key lives DropKeyLifetime
 // from its time.
 func (self *FsKeysWorld) checkRenewal(generation uint64, signer *FsKeysDevice) {
@@ -385,7 +399,7 @@ func FsKeysScheduleMailboxRenewal(t FsKeysT, newWorld FsKeysNewWorld) {
 	if !world.OpensMailboxDeposit(a, 2, second) || !world.OpensMailboxDeposit(a, 1, first) {
 		t.Errorf("a does not open the deposits")
 	}
-	world.BackOnline(b)
+	world.BackOnlineWithAFreshReaderKey(b, a)
 	if key, err := b.Client.CurrentRepoKey(world.Ctx, world.RepoId); err != nil || key.Generation() != 2 {
 		t.Fatalf("b's newest generation once back: %v", err)
 	}
@@ -447,7 +461,7 @@ func FsKeysScheduleMailboxReadersOffline(t FsKeysT, newWorld FsKeysNewWorld) {
 	if !world.OpensMailboxDeposit(a, 2, deposit) {
 		t.Errorf("a does not open the deposit after the renewal")
 	}
-	world.BackOnline(b)
+	world.BackOnlineWithAFreshReaderKey(b, a)
 	if !world.OpensMailboxDeposit(b, 2, deposit) {
 		t.Errorf("b does not open the deposit after the renewal")
 	}

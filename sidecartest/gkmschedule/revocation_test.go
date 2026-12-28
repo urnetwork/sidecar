@@ -96,8 +96,9 @@ func TestRevocationSuiteKeysXOpensNothingOfTheNextGeneration(t *testing.T) {
 }
 
 // A hostile writer's rotation whose holders still count a revoked device, and one whose holders count a device that
-// reads nothing, each taken by gkm but for its wrap to that device: a member that judges it refuses it, alarms naming the
-// signer, and seals past it to a REMOVE generation of its own.
+// reads nothing, each taken by gkm with its wraps, whose recipients are the members' to judge (10.6's wrap checks): a member
+// that judges it refuses it, alarms naming the signer, and seals past it to a REMOVE generation of its own, no key of which
+// that device opens.
 func TestRevocationSuiteKeysMembersRefuseARotationThatKeepsADroppedReaderOrAddsANonReader(t *testing.T) {
 	for _, adds := range []bool{false, true} {
 		world := NewFsKeysWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
@@ -128,13 +129,16 @@ func TestRevocationSuiteKeysMembersRefuseARotationThatKeepsADroppedReaderOrAddsA
 		if status != http.StatusOK || wraps[0] != http.StatusCreated {
 			t.Fatalf("gkm refused the hostile rotation (adds %v): %d, its wrap to a holder %d", adds, status, wraps[0])
 		}
-		if wraps[1] == http.StatusCreated || wraps[1] == http.StatusOK {
-			t.Errorf("gkm took the hostile rotation's wrap to %s (adds %v): %d", target.Label, adds, wraps[1])
+		if wraps[1] != http.StatusCreated {
+			t.Fatalf("gkm judged the recipient of the hostile rotation's wrap to %s (adds %v): %d", target.Label, adds, wraps[1])
 		}
 		// the sync takes the generation as refused, whatever it answers
 		a.Client.SyncRepo(world.Ctx, world.RepoId)
 		if !a.refusedDelivery(hostile, 2) {
 			t.Errorf("the member raised no refusal naming the signer (adds %v): %+v", adds, a.Alarms)
+		}
+		if held, err := a.Client.CurrentRepoKey(world.Ctx, world.RepoId); err == nil && held.Generation() == 2 {
+			t.Errorf("the member holds the hostile generation as the repo's key (adds %v)", adds)
 		}
 		key, err := a.Client.EnsureWritable(world.Ctx, world.RepoId)
 		if err != nil {
@@ -146,6 +150,9 @@ func TestRevocationSuiteKeysMembersRefuseARotationThatKeepsADroppedReaderOrAddsA
 		recipients := world.WrapRecipients(3)
 		if !recipients[hostile.SidecarId()] || recipients[target.SidecarId()] {
 			t.Errorf("generation 3's wraps (adds %v): to h %v, to %s %v", adds, recipients[hostile.SidecarId()], target.Label, recipients[target.SidecarId()])
+		}
+		if reached := world.RemovedReach(target); key.Generation() <= reached {
+			t.Errorf("%s reaches generation %d, and the member writes under %d (adds %v)", target.Label, reached, key.Generation(), adds)
 		}
 	}
 }
