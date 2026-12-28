@@ -388,8 +388,8 @@ func (self *inferRouter) catalogForModel(ctx context.Context, model string) (*In
 
 // See InferRouter.
 func (self *inferRouter) Check(ctx context.Context, request *InferRequest) error {
-	if remote, ok := self.remoteCatalog.(*inferRemoteCatalog); ok && request != nil && inferBrokerModel(request.Model) {
-		remote.readFirst(ctx)
+	if request != nil {
+		self.readFirst(ctx, request.Model)
 	}
 	err := self.checkOnce(ctx, request)
 	refused := (*InferError)(nil)
@@ -399,6 +399,13 @@ func (self *inferRouter) Check(ctx context.Context, request *InferRequest) error
 		return self.checkOnce(ctx, request)
 	}
 	return err
+}
+
+// Before one answer about model: see inferRemoteCatalog.readFirst.
+func (self *inferRouter) readFirst(ctx context.Context, model string) {
+	if remote, ok := self.remoteCatalog.(*inferRemoteCatalog); ok && inferBrokerModel(model) {
+		remote.readFirst(ctx)
+	}
 }
 
 // Whether the broker's catalog names model: no local one, none of a person's own key and none of their plan.
