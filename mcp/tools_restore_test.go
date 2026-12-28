@@ -133,6 +133,8 @@ type testRestoreToolEnv struct {
 	// the worktree, its registry and the run's point
 	work  *restoreTestEnv
 	point *RestorePoint
+	// called as run_restore begins to wait for the run's captures, nil for nothing
+	awaited func()
 }
 
 func newTestRestoreToolEnv(t *testing.T) *testRestoreToolEnv {
@@ -150,7 +152,12 @@ func newTestRestoreToolEnv(t *testing.T) *testRestoreToolEnv {
 	work.points = work.newPoints()
 	env.work = work
 	env.catalog = NewMcpCatalog(env.server.settings.Mcp, env.clock, env.sink)
-	addRestoreTool(env.catalog, func() *RestorePoints { return env.work.points }, func(network McpNetwork) (sidecar.RecordWriter, error) {
+	addRestoreTool(env.catalog, func() *RestorePoints { return env.work.points }, func(ctx context.Context, networkId sidecar.Id, runId sidecar.Id) error {
+		if env.awaited != nil {
+			env.awaited()
+		}
+		return env.server.awaitCaptures(ctx, networkId, runId)
+	}, func(network McpNetwork) (sidecar.RecordWriter, error) {
 		return env.writer, nil
 	})
 	env.catalog.Install(env.server)
@@ -401,6 +408,41 @@ func TestShellPathRefusedWithoutPathsAndDecision(t *testing.T) {
 	}))
 	if !slices.Equal(applied.Restored, []string{"committed.txt"}) || string(env.work.read("committed.txt")) != "one\ntwo\nthree\n" {
 		t.Errorf("decided shell restore %+v", applied)
+	}
+}
+
+// A dry run right after a shell call, whose scan follows the hook's answer, waits for that scan: the shell's change is
+// the run's own, never one that nobody made.
+func TestDryRunWaitsForTheCaptureBeforeIt(t *testing.T) {
+	env := newTestRestoreToolEnv(t)
+	ctx := context.Background()
+	env.work.write("committed.txt", "by the shell\n")
+	shell := env.work.claudePayload("PostToolUse", "Bash", "toolu_1", map[string]any{"command": "echo"})
+	followers := &env.server.hooks.followers
+	key := restorePointKey{networkId: env.networkId, runId: env.runId}
+	followers.noteOpen(key)
+	awaited := make(chan struct{})
+	env.awaited = sync.OnceFunc(func() { close(awaited) })
+	scanned := make(chan error, 1)
+	if !followers.follow(key, int64(len(shell)), hookFollowLimit{count: 1, byteCount: int64(len(shell))}, func() {
+		// the scan comes only once the dry run was asked for
+		select {
+		case <-awaited:
+		case <-time.After(30 * time.Second):
+			scanned <- errors.New("run_restore never waited for the run's captures")
+			return
+		}
+		_, err := env.work.points.NoteEvent(ctx, env.work.network, env.networkId, env.runId, env.work.parse("claude", shell), shell)
+		scanned <- err
+	}) {
+		t.Fatal("the shell call's capture did not follow its answer")
+	}
+	preview := env.data(env.call(env.conn("2025-06-18"), "2025-06-18", map[string]any{"run_id": env.runId.String(), "dry_run": true}))
+	if err := <-scanned; err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Diff) != 0 || len(preview.Conflicts) != 1 || preview.Conflicts[0].Reason != RestoreReasonShell {
+		t.Fatalf("a dry run beside the shell call's scan: %+v", preview)
 	}
 }
 
