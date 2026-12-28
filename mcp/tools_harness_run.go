@@ -250,7 +250,7 @@ var (
 	errMcpHarnessTooDeep = NewMcpError(McpCodeRefused,
 		"the subagent depth limit (Harness.SubagentDepthMax) is reached: a subagent's own subagents nest no deeper", false)
 	errMcpHarnessModelRefused = NewMcpError(McpCodeRefused,
-		"the network can't use this model for this run (a floor, the provider list, your person's allow, a limited_use run, or no grant reaches it): name another, or ask your person", false)
+		"the network can't use this model for this run (a floor, the provider list, your person's allowed models or privacy tiers, a limited_use run, or no grant reaches it): name another, or ask your person", false)
 	errMcpHarnessLimitedModel = NewMcpError(McpCodeRefused,
 		"service_model: this session's run read a connected service whose data only some models may read, and this is none of them. "+
 			"Nothing was started: name a local model, or one your network's policy lists for limited use", false)
@@ -649,7 +649,7 @@ var mcpHarnessModelRules = map[string]string{
 	string(sidecar.ComputeModelRuleProvider):        "your network doesn't allow its provider",
 	string(sidecar.ComputeModelRuleProviderStopped): "your network stopped using its provider",
 	string(sidecar.ComputeModelRuleProviderPaused):  "its provider is paused for your network",
-	string(sidecar.ComputeModelRuleTeeOnly):         "TEE only is on, and it doesn't run in a TEE",
+	string(sidecar.ComputeModelRuleTier):            "its privacy tier is off, for your person or in your network",
 	string(sidecar.ComputeModelRuleAllow):           "your person's allowed models don't include it",
 	sidecar.InferRefusedRulePolicy:                  "no signed policy this device holds lets it run now",
 	sidecar.InferRefusedRuleSource:                  "this device can't check it now",
