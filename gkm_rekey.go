@@ -276,7 +276,9 @@ type GkmRekey struct {
 	runningRepoIds map[Id]bool
 	// why each repo's last run here stopped
 	repoIdStopReasons map[Id]string
-	closed            bool
+	// the starts and ends of jobs so far
+	turnCount uint64
+	closed    bool
 }
 
 // The jobs of a network, none running. Start's jobs end with Close.
@@ -363,16 +365,25 @@ func (self *GkmRekey) Run(ctx context.Context, request *GkmRekeyRequest) (*GkmRe
 
 // The repo's job as its record stands, false when it has none.
 func (self *GkmRekey) Progress(repoId Id) (*GkmRekeyProgress, bool, error) {
-	record, err := self.loadRecord(repoId)
-	if err != nil || record == nil {
-		return nil, false, err
-	}
-	run := &gkmRekeyRun{rekey: self, repoId: repoId, record: record}
-	running, stopReason := func() (bool, string) {
+	look := func() (bool, string, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.runningRepoIds[repoId], self.repoIdStopReasons[repoId]
-	}()
+		return self.runningRepoIds[repoId], self.repoIdStopReasons[repoId], self.turnCount
+	}
+	running, stopReason, turnCount := look()
+	var record *gkmRekeyRecord
+	for {
+		var err error
+		if record, err = self.loadRecord(repoId); err != nil || record == nil {
+			return nil, false, err
+		}
+		// a job that began or ended while its record was read would show as stopped
+		before := turnCount
+		if running, stopReason, turnCount = look(); turnCount == before {
+			break
+		}
+	}
+	run := &gkmRekeyRun{rekey: self, repoId: repoId, record: record}
 	state := GkmRekeyStateStopped
 	switch {
 	case record.Done:
@@ -409,6 +420,7 @@ func (self *GkmRekey) begin(ctx context.Context, request *GkmRekeyRequest) (*gkm
 			return false, ErrGkmRekeyRunning
 		}
 		self.runningRepoIds[repoId] = true
+		self.turnCount += 1
 		delete(self.repoIdStopReasons, repoId)
 		return true, nil
 	}()
@@ -463,6 +475,7 @@ func (self *GkmRekey) finish(run *gkmRekeyRun, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.runningRepoIds, run.repoId)
+	self.turnCount += 1
 	if err != nil {
 		self.repoIdStopReasons[run.repoId] = err.Error()
 	}
