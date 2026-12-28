@@ -188,7 +188,8 @@ func (self *Harness) remoteSubagentTarget(ctx context.Context, on string) (Remot
 	if !ok || network == nil || network.sidecar == nil {
 		return refuse(HarnessRemoteSubagentUnavailable, "")
 	}
-	list, targets, host, err := network.sidecar.remoteHarnessList(ctx, harnessNoTarget)
+	// a daemon has no member replica: it reads the person's devices over its own follower, as it lists them for its person
+	list, targets, host, err := network.sidecar.remoteHarnessTargetsFor(ctx, network.sidecar.captureDaemonMemberTeamScope, harnessNoTarget, Id{})
 	if err != nil || host == nil || host.launch == nil {
 		self.logRemoteSubagent("the person's other devices", err)
 		return refuse(HarnessRemoteSubagentUnavailable, "")

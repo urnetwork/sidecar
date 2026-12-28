@@ -169,6 +169,8 @@ func (self *testRemoteSubagents) agentBudget() *ComputeBudget {
 // From the question to the answer: nothing leaves while the person decides, and the same call asks for the same action.
 func TestHarnessRemoteSubagentRunsOnceItIsApproved(t *testing.T) {
 	world := newTestRemoteSubagents(t)
+	// the connected harness calls a daemon, which has no member replica
+	requireTestDaemonMemberScope(t, world.core, world.devices.net.member)
 	before := world.budgets.ledger.Room(world.agentBudget())
 	approvalId := NewId()
 	world.refusal = &ApprovalPendingError{ApprovalId: approvalId}
