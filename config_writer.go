@@ -754,6 +754,12 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		}
 	}
 
+	// what stands at the ref, which the next push extends and is compared with, and what of it a base may name
+	pushed := head
+	if head, err = self.headOnLog(ctx, state, head, version); err != nil {
+		return nil, err
+	}
+
 	// the fold and the records it adds, read under the client's follow lock: the log's kept entries are its follower's.
 	// A bridge statement unfolded at the tip folds through it, so a filing stays unfolded across a base only when it
 	// lands between this head's writing and the base's acceptance (DESIGN-DETAILS 12.2.3's writer rule)
@@ -907,7 +913,7 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	if next, err = next.WithFold(records, foldedThrough); err != nil {
 		return nil, err
 	}
-	headChanged := !configHeadsEqual(next, head)
+	headChanged := !configHeadsEqual(next, pushed)
 	var rows []byte
 	if headChanged && settlesSocketKey {
 		// the first head past a rotation's overlap clears the previous key, and none is saved for that alone (§9.4)
@@ -1019,6 +1025,66 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		tipN:          state.n,
 		tipChain:      state.chain,
 	}, nil
+}
+
+// head, which stands at the ref at version, as a base may name it. Whoever may push a head writes its folds and its
+// bridge ledger too, and every reader refuses a base whose head says there what the log doesn't, as a fork that stops
+// them all. So they are held to the log here, as a reader holds them, before anything is built on them: where they
+// aren't the log's, the newest base's stand in their place, and what else was pushed stays. ErrConfigHeadUnavailable
+// where that can't be judged now.
+func (self *ConfigWriter) headOnLog(ctx context.Context, state *ConfigState, head *ConfigHead, version uint64) (*ConfigHead, error) {
+	base := state.Base()
+	if version == base.GetConfigVersion() {
+		return head, nil
+	}
+	published, err := self.args.Client.headOfBase(ctx, base)
+	if err != nil {
+		return nil, err
+	}
+	err = func() error {
+		self.args.Client.followLock.Lock()
+		defer self.args.Client.followLock.Unlock()
+		log := self.args.Client.configLog.Load()
+		if log == nil || log.State().n != state.n {
+			return fmt.Errorf("%w: the log moved past %d while the base was planned", ErrConfigTipMoved, state.n)
+		}
+		return log.checkHeadFold(state, published, head)
+	}()
+	if err == nil {
+		return head, nil
+	}
+	if errors.Is(err, ErrConfigHeadUnavailable) || !errors.Is(err, ErrConfigHeadMismatch) && !errors.Is(err, ErrConfigHeadMalformed) {
+		return nil, err
+	}
+	self.log.Warningf("[config]%s the folds of head %d aren't the log's, so the next head has those of head %d: %v",
+		state.NetworkId(), version, base.GetConfigVersion(), err)
+	return head.withFoldOf(published)
+}
+
+// Whether head's folds and bridge ledger are those of published, the head of state's newest base, and past them the
+// log's: ErrConfigHeadMismatch, or ErrConfigHeadMalformed, where a reader of a base that names head would refuse them.
+func (self *ConfigLog) checkHeadFold(state *ConfigState, published *ConfigHead, head *ConfigHead) error {
+	from, through := state.Base().GetFoldedThrough(), head.FoldedThrough()
+	if through < from || state.n < through {
+		return fmt.Errorf("%w: the head folds through %d, the newest base through %d and the log ends at %d", ErrConfigHeadMismatch, through, from, state.n)
+	}
+	for index := uint64(1); index <= published.FoldCount(); index += 1 {
+		// a new device reads the network's log from them
+		if path := ConfigFoldPath(index); !head.sameFile(published, path) {
+			return fmt.Errorf("%w: fold %d isn't the newest base's", ErrConfigHeadMismatch, index)
+		}
+	}
+	records, known := self.foldedRecords(from+1, through)
+	if !known {
+		return fmt.Errorf("the entries through %d are not all kept", through)
+	}
+	if err := configCheckFold(head, from, through, len(records), func(i int) ConfigFoldRecord { return records[i] }); err != nil {
+		return err
+	}
+	if check := self.bridgeFoldCheck(state, &bridge.ProjectionHeader{Version: state.n + 1, FoldedThrough: through}); check != nil {
+		return check(head)
+	}
+	return nil
 }
 
 // Whether somebody joined or left, or a member's role changed, after foldedThrough: what a base that folds that far
@@ -1151,7 +1217,7 @@ func configHeadsEqual(a *ConfigHead, b *ConfigHead) bool {
 // and a base among them leaves the plan's fold, rows and pushes judged against a base no longer the newest, which api
 // refuses (403: config_version or folded_through below the newest base's, or pushes that walk from another head).
 // ErrConfigTipMoved there, so publish plans again at the new tip, keeping the plan where no base landed, as after
-// api's 409.
+// api's 409. A base that readers would refuse is signed by nobody (checkOwnBase).
 func (self *ConfigWriter) signBase(plan *configWriterPlan) ([]byte, error) {
 	testHookBarrier(configWriterBarrierSignTip, self.args.Client.NetworkId().String())
 	var header *bridge.ProjectionHeader
@@ -1202,12 +1268,42 @@ func (self *ConfigWriter) signBase(plan *configWriterPlan) ([]byte, error) {
 		if header.ShareRenewal = plan.renewal; plan.renewal != nil && len(shrunkRepoIds) != 0 {
 			return fmt.Errorf("%w: it would shrink a repo's holders", ErrConfigShareRenewal)
 		}
-		return nil
+		return self.checkOwnBase(log, state, header, plan)
 	}()
 	if err != nil {
 		return nil, err
 	}
 	return self.signRecord(bridge.SignedType_SIGNED_PROJECTION_HEADER, header)
+}
+
+// What every reader checks of the base's head (CheckConfigBase), run by this device before it signs: a base that they
+// refuse stops their logs as a fork, and api, which opens no head, would take it. The caller holds the client's
+// followLock.
+func (self *ConfigWriter) checkOwnBase(log *ConfigLog, state *ConfigState, header *bridge.ProjectionHeader, plan *configWriterPlan) error {
+	records, known := log.foldedRecords(state.Base().GetFoldedThrough()+1, header.GetFoldedThrough())
+	if !known {
+		return fmt.Errorf("the entries through %d are not all kept", header.GetFoldedThrough())
+	}
+	compileRows, err := log.foldRows(state, header)
+	if err != nil {
+		return err
+	}
+	check := &ConfigHeadCheck{
+		Previous:        state,
+		Header:          header,
+		SignerId:        self.args.SidecarId,
+		Folded:          records,
+		FoldedKnown:     true,
+		Rows:            plan.rows,
+		CompileRows:     compileRows,
+		GenesisChain:    state.genesisChain,
+		BridgeFoldCheck: log.bridgeFoldCheck(state, header),
+		PreviousHead:    func() (*ConfigHead, error) { return self.args.Client.headOfBase(self.ctx, state.Base()) },
+	}
+	if _, err := CheckConfigBase(plan.head, check, compileRows); err != nil {
+		return fmt.Errorf("the base isn't published, since readers would refuse it: %w", err)
+	}
+	return nil
 }
 
 // A record signed by this device's identity key, as Signed's bytes.
