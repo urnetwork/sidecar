@@ -609,6 +609,198 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		testDataExceptions: map[string]testRuleException{
+			"assistant_server_test.go mcp.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the product's own MCP host, which the test holds what ur shows to; nothing is dialed",
+			},
+			"assistant_use_test.go chatgpt.com": {
+				since: "2026-12-28",
+				why:   "an assistant's own host, which the product tells the assistant by; nothing is dialed",
+			},
+			"assistant_use_test.go claude.ai": {
+				since: "2026-12-28",
+				why:   "an assistant's own host, which the product tells the assistant by; nothing is dialed",
+			},
+			"calendar_private_name_test.go app": {
+				since: "2026-12-28",
+				why:   "a label under the test's own zone, a constant joined to the literal; no host",
+			},
+			"cli/cmd_compute_person_test.go checkout.stripe.com": {
+				since: "2026-12-28",
+				why:   "ComputeClientSettings.CheckoutHosts, Stripe's own host, which the test holds and nothing dials",
+			},
+			"cli/cmd_doctor_engine_test.go ur-engine.app": {
+				since: "2026-12-28",
+				why:   "the Mac engine's bundle directory, a file name and no host",
+			},
+			"cli/cmd_doctor_engine_test.go ur.app": {
+				since: "2026-12-28",
+				why:   "the Mac app's bundle directory, a file name and no host",
+			},
+			"cli/enclave_egress_room_linux_test.go 168.63.129.16": {
+				since: "2026-12-28",
+				why:   "Azure's platform address, which the egress rules name by itself; nothing is dialed",
+			},
+			"cloud_image_version_test.go templates-example.s3.us-east-2.amazonaws.com": {
+				since: "2026-12-28",
+				why:   "an example bucket in the URL form that the cloud template rule reads; nothing is fetched",
+			},
+			"cloud_release_values_test.go templates-example.s3.us-east-2.amazonaws.com": {
+				since: "2026-12-28",
+				why:   "an example bucket in the URL form that the cloud template rule reads; nothing is fetched",
+			},
+			"compute_client_person_test.go checkout.stripe.com": {
+				since: "2026-12-28",
+				why:   "ComputeClientSettings.CheckoutHosts, Stripe's own host, which the test holds and nothing dials",
+			},
+			"compute_tier_renewal_test.go checkout.stripe.com": {
+				since: "2026-12-28",
+				why:   "ComputeClientSettings.CheckoutHosts, Stripe's own host, which the test holds and nothing dials",
+			},
+			"computeservice/routes_openapi_test.go compute.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"device/bridge_egress_spec_test.go 168.63.129.16": {
+				since: "2026-12-28",
+				why:   "Azure's platform address, which the egress rules name by itself; nothing is dialed",
+			},
+			"dnsservice/open_api_test.go dns.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"dnsservice/zone_alias_mail_test.go 11.22.33.44": {
+				since: "2026-12-28",
+				why:   "an address the no-mail view's alias answers with, a routable one as a published web name's is; nothing is dialed",
+			},
+			"enclave_image_test.go snapshot\\.debian\\.org": {
+				since: "2026-12-28",
+				why:   "a pattern over the enclave image's pinned Debian mirror line; nothing is fetched",
+			},
+			"fetch_enclave_egress_test.go 168.63.129.16": {
+				since: "2026-12-28",
+				why:   "Azure's platform address, which the egress rules name by itself; nothing is dialed",
+			},
+			"filedoc/filedoc_harm_test.go schemas.openxmlformats.org": {
+				since: "2026-12-28",
+				why:   "the XML namespaces that Office files name, which are names and are never fetched",
+			},
+			"filedoc/picture_test.go ns.adobe.com": {
+				since: "2026-12-28",
+				why:   "the XMP namespace that pictures name, which is a name and is never fetched",
+			},
+			"filedoc/word_test.go schemas.openxmlformats.org": {
+				since: "2026-12-28",
+				why:   "the XML namespaces that Office files name, which are names and are never fetched",
+			},
+			"filedoc/workbook_test.go schemas.openxmlformats.org": {
+				since: "2026-12-28",
+				why:   "the XML namespaces that Office files name, which are names and are never fetched",
+			},
+			"fill/site_test.go a.b.ur.io": {
+				since: "2026-12-28",
+				why:   "a site under the product's own, which the matching rules are held to",
+			},
+			"fill/site_test.go co.uk": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"fill/site_test.go com": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"fill/site_test.go example.app": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"fill/site_test.go other.co.uk": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"fill/site_test.go our.io": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"fill/site_test.go shop.co.uk": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"fill/site_test.go sidecar.ur.io": {
+				since: "2026-12-28",
+				why:   "the key origin's host, which the matching and relying-party rules are held to",
+			},
+			"fill/site_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "the product's own site as a login's or passkey's site, which the matching and relying-party rules are held to",
+			},
+			"fill/site_test.go www.my-shop.co.uk": {
+				since: "2026-12-28",
+				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
+			},
+			"mail_browser_test.go sidecar.ur.io": {
+				since: "2026-12-28",
+				why:   "the key origin's host, which the matching and relying-party rules are held to",
+			},
+			"mail_browser_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "the product's own site as a login's or passkey's site, which the matching and relying-party rules are held to",
+			},
+			"mail_fill_copy_test.go sidecar.ur.io": {
+				since: "2026-12-28",
+				why:   "the key origin's host, which the matching and relying-party rules are held to",
+			},
+			"mail_fill_copy_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "the product's own site as a login's or passkey's site, which the matching and relying-party rules are held to",
+			},
+			"mail_fill_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "the product's own site as a login's or passkey's site, which the matching and relying-party rules are held to",
+			},
+			"mail_passkey_test.go sidecar.ur.io": {
+				since: "2026-12-28",
+				why:   "the key origin's host, which the matching and relying-party rules are held to",
+			},
+			"mail_passkey_test.go ur.io": {
+				since: "2026-12-28",
+				why:   "the product's own site as a login's or passkey's site, which the matching and relying-party rules are held to",
+			},
+			"sidecartest/specroutes/spec_pair_test.go compute.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"sidecartest/specroutes/spec_pair_test.go dns.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"sidecartest/specroutes/spec_pair_test.go evs.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"sidecartest/specroutes/spec_pair_test.go gkm.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"sidecartest/specroutes/spec_pair_test.go sockets.bringyour.com": {
+				since: "2026-12-28",
+				why:   "the service's own host as its api/*.yml names it, which the test holds the routes to",
+			},
+			"tls_names_own_test.go letsencrypt.org": {
+				since: "2026-12-28",
+				why:   "a CA's CAA issuer domain name as RFC 8659 records carry it; nothing is dialed",
+			},
+			"tls_names_own_test.go wwwexample.com": {
+				since: "2026-12-28",
+				why:   "a name that only looks like it stands under example.com, which the test refuses",
+			},
+			"websearch_brave_test.go parallelmpp.dev": {
+				since: "2026-12-28",
+				why:   "Parallel's payment host as the engine's policy names it; nothing is dialed",
+			},
+			"websearch_brave_test.go search.agent.s.brave.app": {
+				since: "2026-12-28",
+				why:   "Brave's payment host as the engine's policy names it; nothing is dialed",
+			},
 			"check/compute_placement_test.go chatgpt.com": {
 				since: "2026-12-28",
 				why:   "plan_views.go's link to the usage page that a person opens themselves, which TestPlanFilesNameNoVendorHost names; nothing is sent there",
