@@ -42,6 +42,7 @@ func (self *storeDesignationLogTest) suspend(device testConfigDevice, label stri
 func TestStoreMovesOffASuspendedDeviceWhoseServicesDoNotOpen(t *testing.T) {
 	for _, suspended := range []bool{false, true} {
 		log := newStoreDesignationLogTest(t)
+		log.bringsFiles(t)
 		log.designate(t, log.holder, testConfigSealKey(2))
 		unsuspend := func() {}
 		if suspended {
