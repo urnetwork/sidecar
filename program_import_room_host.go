@@ -18,8 +18,8 @@ import (
 
 // Public reads and connections through a device's own exits (§8.2). No request carries a credential, and every address
 // an answer gives is checked before it is dialed. A read has a session of its own. Lookups and connections that overlap
-// share one: a device holds few sessions and refuses the next at once, and a package manager opens more connections than
-// that.
+// share one: a device holds few sessions and the next waits for one of them to close (§53.6), and a package manager opens
+// more connections than that.
 type ProgramImportExits struct {
 	egress func() (*SidecarEgress, error)
 	// Holds one value while the shared session is looked for or opened, so what comes meanwhile joins it.
@@ -82,7 +82,12 @@ func (self *ProgramImportExits) enter(ctx context.Context) (*programImportExit, 
 	if standing != nil {
 		return standing, nil
 	}
-	session, err := egress.Session(ctx, &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto, Fresh: failed})
+	opening := ctx
+	if failed {
+		// the one that failed serves on where no window is free, so nothing waits for another here
+		opening = newDeviceCall(&DeviceCallArgs{Settings: &DeviceLimitSettings{}, Clock: egress.clock}).context(ctx)
+	}
+	session, err := egress.Session(opening, &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto, Fresh: failed})
 	if err != nil {
 		if exit, _ := self.join(true); exit != nil {
 			// no other exit opens, and what failed through this one may have been its host's own fault
