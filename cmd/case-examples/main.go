@@ -12,6 +12,8 @@
 // -cases, every case must have an example and every example a case. -draft starts the named cases' files from their text
 // in the test design, for a person to write anew.
 //
+// It runs in the sidecar repository, or is told with -sidecar where that is.
+//
 // Whatever looks like a key, a token, a recovery code, an address, an id, or a host or folder of a test's is refused, and that
 // example isn't written.
 //
@@ -33,7 +35,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -67,6 +68,7 @@ func run(args []string, out io.Writer, errOut io.Writer) int {
 	flags.SetOutput(errOut)
 	examples := flags.String("examples", "", "the folder examples/sidecar")
 	words := flags.String("words", "", "the folder localizations/keys, for the app's own words")
+	source := flags.String("sidecar", ".", "the sidecar repository, for the list of recovery words")
 	cases := flags.String("cases", "", "user-tests.tsv, the list of all cases")
 	records := flags.String("records", "", "the folder of a round's records")
 	results := values{}
@@ -127,7 +129,7 @@ func run(args []string, out io.Writer, errOut io.Writer) int {
 		return exit
 	}
 
-	rules, err := newRules(*words)
+	rules, err := newRules(*words, *source)
 	if err != nil {
 		return wrong(err)
 	}
@@ -201,8 +203,8 @@ func readCases(path string) (map[string]string, error) {
 
 var wordKey = regexp.MustCompile(`^[a-z0-9_]+$`)
 
-func newRules(words string) (*caseexample.Rules, error) {
-	recoveryWords, err := readRecoveryWords()
+func newRules(words string, source string) (*caseexample.Rules, error) {
+	recoveryWords, err := readRecoveryWords(source)
 	if err != nil {
 		return nil, err
 	}
@@ -246,17 +248,13 @@ func readWord(words string, key string) (string, error) {
 const recoveryWordCount = 2048
 
 // Reads the list a recovery code is made of from sidecar's own source, which exports it to nobody.
-func readRecoveryWords() ([]string, error) {
-	_, self, _, ok := runtime.Caller(0)
-	if !ok {
-		return nil, fmt.Errorf("the recovery words: where this program's source stands isn't known")
-	}
-	source, err := parser.ParseFile(token.NewFileSet(), filepath.Join(filepath.Dir(self), "..", "..", "keys_recovery_words.go"), nil, 0)
+func readRecoveryWords(source string) ([]string, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(source, "keys_recovery_words.go"), nil, 0)
 	if err != nil {
-		return nil, fmt.Errorf("the recovery words: %w", err)
+		return nil, fmt.Errorf("-sidecar: the recovery words: %w", err)
 	}
 	words := []string{}
-	ast.Inspect(source, func(node ast.Node) bool {
+	ast.Inspect(file, func(node ast.Node) bool {
 		if named, ok := node.(*ast.ValueSpec); ok && named.Names[0].Name == "recoveryWordText" && len(named.Values) == 1 {
 			if literal, ok := named.Values[0].(*ast.BasicLit); ok {
 				text, _ := strconv.Unquote(literal.Value)

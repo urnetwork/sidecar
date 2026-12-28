@@ -35,7 +35,7 @@ const (
 )
 
 // What stands in an example whose case has no green run yet.
-const notRecorded = "**Not recorded yet.** The commands are the ones this example's own test runs. What they print follows from its first green run."
+const notRecorded = "**Not recorded yet.** The commands are the ones this example's own test runs. What they print, and the rest of a command that ends in `…`, follows from its first green run."
 
 // Collects the lines of a page, with one empty line between its parts.
 type page struct {
