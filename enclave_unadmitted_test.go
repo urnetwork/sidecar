@@ -34,7 +34,8 @@ func TestEnclaveNeverLetInIsDeletedOnlyByTheApprovedRequest(t *testing.T) {
 		}},
 		{name: "let in meanwhile", err: ErrEnclaveSettingsConflict, answers: func(world *testKeeperWorld) (*bridge.Signed, error) {
 			world.changeFile(t, func(file *EnclaveSettingsFile) {
-				guestId := testConfigId("a guest that got in")
+				// the world's own, which its provider knows
+				guestId := testConfigId("admitted guest")
 				file.Incarnations[0].SidecarId, file.Incarnations[0].Step = &guestId, EnclaveStepRunning
 			})
 			return &bridge.Signed{}, nil
