@@ -138,7 +138,7 @@ func TestAMessageWhoseWriteWasCutOffIsSentByTheAppItself(t *testing.T) {
 				cancel()
 			}
 			for isClosing && name == "agents_outbox.flush.before" && !running.Closed() && phone.ctx.Err() == nil {
-				time.Sleep(time.Millisecond)
+				runtime.Gosched()
 			}
 		}})
 		if !isClosing {

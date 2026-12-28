@@ -647,18 +647,13 @@ func TestAPanicInTheReadOfBrowsersEndsThatReadAlone(t *testing.T) {
 	if _, err := world.sidecar.Devices(); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+	testAwaitDone(t, "the end of the read that panicked", func() bool {
 		began, underWay := reads()
 		if !began {
 			t.Fatal("the list began no read")
 		}
-		if !underWay {
-			break
-		}
-		if deadline.Before(time.Now()) {
-			t.Fatal("the read that panicked counts as under way for good")
-		}
-	}
+		return !underWay
+	})
 	world.sidecar.clock.(*identityTestClock).advance(world.sidecar.settings.alarmSettings().WorkerUseReadInterval)
 	if _, err := world.sidecar.Devices(); err != nil {
 		t.Fatal(err)

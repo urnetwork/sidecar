@@ -200,15 +200,10 @@ func (self *testAssistantApprovals) Status(approvalId Id) (*ApprovalStatus, erro
 func (self *testAssistantComputer) say(answer ApprovalStatusState) (approvalId Id) {
 	self.t.Helper()
 	var update ApprovalUpdateFunction
-	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+	testAwaitDone(self.t, "a request to the person", func() bool {
 		self.set(func() { approvalId, update = self.pending, self.update })
-		if approvalId != (Id{}) {
-			break
-		}
-		if !time.Now().Before(end) {
-			self.t.Fatal("no request reached the person")
-		}
-	}
+		return approvalId != (Id{})
+	})
 	self.set(func() { self.answer = answer })
 	update(approvalId)
 	return approvalId
@@ -268,20 +263,19 @@ func (self *testAssistantComputer) ask(clientId string, areas ...string) (wait s
 // Where the browser goes from the page that waits, once that is over.
 func (self *testAssistantComputer) returned(wait string, cookie *http.Cookie) url.Values {
 	self.t.Helper()
-	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
-		page := self.request("GET", wait, nil, func(r *http.Request) { r.AddCookie(cookie) })
-		if page.Code == http.StatusOK && page.Header().Get("Refresh") != "" && time.Now().Before(end) {
-			continue
-		}
-		address, err := url.Parse(page.Header().Get("Location"))
-		if err != nil || !strings.HasPrefix(address.String(), testAssistantRedirect+"?") {
-			self.t.Fatalf("the page that waits answers %d %q: %s", page.Code, address, page.Body)
-		}
-		if address.Query().Get("state") != "the-state" || address.Query().Get("iss") != "https://"+testAssistantHost {
-			self.t.Errorf("the browser goes back with %s", address)
-		}
-		return address.Query()
+	var page *httptest.ResponseRecorder
+	testAwaitDone(self.t, "the page to stop waiting", func() bool {
+		page = self.request("GET", wait, nil, func(r *http.Request) { r.AddCookie(cookie) })
+		return page.Code != http.StatusOK || page.Header().Get("Refresh") == ""
+	})
+	address, err := url.Parse(page.Header().Get("Location"))
+	if err != nil || !strings.HasPrefix(address.String(), testAssistantRedirect+"?") {
+		self.t.Fatalf("the page that waits answers %d %q: %s", page.Code, address, page.Body)
 	}
+	if address.Query().Get("state") != "the-state" || address.Query().Get("iss") != "https://"+testAssistantHost {
+		self.t.Errorf("the browser goes back with %s", address)
+	}
+	return address.Query()
 }
 
 func (self *testAssistantComputer) token(form url.Values) (tokens *assistantTokens, status int) {

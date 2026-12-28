@@ -466,17 +466,11 @@ func TestHarnessRemoteSubagentEndsWithItsLink(t *testing.T) {
 			if room := world.budgets.ledger.Room(world.agentBudget()); world.budgets.holds() != 0 || before <= room {
 				t.Fatalf("after it: %d holds, room %d of %d", world.budgets.holds(), room, before)
 			}
-			for deadline := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
+			testAwaitDone(t, "the end of the run there", func() bool {
 				world.right.harness.stateLock.Lock()
-				agents := len(world.right.harness.agents)
-				world.right.harness.stateLock.Unlock()
-				if agents == 0 {
-					break
-				}
-				if deadline.Before(time.Now()) {
-					t.Fatal("the run there goes on")
-				}
-			}
+				defer world.right.harness.stateLock.Unlock()
+				return len(world.right.harness.agents) == 0
+			})
 		})
 	}
 }

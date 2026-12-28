@@ -615,6 +615,62 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-09",
 				why:   "the fake socket pipe honors a real deadline the code under test sets, as net.Conn's contract has it; its firing is no proof",
 			},
+			"cli/agents_inbox_daemon_test.go time.After": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on beside a daemon and its agents at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/agents_inbox_daemon_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "as its time.After, for a count of steps: a model's call that must not come has no event, so each step leaves the daemon its turn; a step too short could only miss such a call, and never fails a right program",
+			},
+			"cli/agents_upkeep_hooks_test.go time.After": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on beside storage engines at work on a real disk, each step of which leaves an upkeep pass its time, or it would end the requests of every pass; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/cmd_harness_compact_test.go time.After": {
+				since: "2026-12-28",
+				why:   "as cmd_harness_test.go: the fake daemon answers that the summary goes on after the WaitMs it was asked for, as the daemon does; its firing proves nothing",
+			},
+			"cli/daemon_search_record_filters_test.go time.After": {
+				since: "2026-12-28",
+				why:   "searches again over a daemon's real socket until the index of a run that it pushes by itself is there, and a spin would take the processor from it; its end only takes the next look, and the test's own deadline fails it",
+			},
+			"directory_notice_wake_test.go time.After": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on beside a device at work on a real disk, which doesn't say when it next waits on that clock; a step's end proves nothing, and a test whose upkeep never comes runs into the go tool's own limit",
+			},
+			"enclave_container_linux_context_test.go time.AfterFunc": {
+				since: "2026-12-28",
+				why:   "the kernel says a moment after the kill that the scope is empty, which a real file stands in for; a kill that doesn't wait for it leaves the scope and fails the test, and the firing proves nothing",
+			},
+			"enclave_daemon_room_linux_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "asks a daemon beside a real container again whether it is ready, and a spin would take the processor from them; its end only takes the next look, and the test's own minute fails it",
+			},
+			"enclave_egress_follow_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"filedoc/markdown_test.go time.AfterFunc": {
+				since: "2026-12-28",
+				why:   "the guard of a fuzzing run that hangs, whose firing panics with the input, which fails it; the go tool itself waits for ever",
+			},
+			"harness_subagent_remote_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on beside two devices' harnesses at work, neither of which says when it next waits on that clock, and a spin would take the processor from them; a step's end proves nothing",
+			},
+			"sidecar_wake_ends_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"storage_home_run_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"storageengines/recovery_code_counts_test.go time.After": {
+				since: "2026-12-28",
+				why:   "asks again whether a device at work on a real disk has read its own statement, and a spin would take the processor from it; its end only takes the next look, and the test's own 20 s fail it",
+			},
 		},
 		testDataExceptions: map[string]testRuleException{
 			"acl_policy_host_test.go acme.com": {

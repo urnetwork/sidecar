@@ -195,7 +195,7 @@ type testMailBrowserWorld struct {
 	prompts []*PersonUnlockPrompt
 	// what the prompt answers, and what happens while it stands
 	answer error
-	during func()
+	during func(open context.Context)
 	told   int
 	locked bool
 }
@@ -227,7 +227,7 @@ func newTestMailBrowserWorld() *testMailBrowserWorld {
 		Ask: func(ctx context.Context, prompt *PersonUnlockPrompt) error {
 			world.prompts = append(world.prompts, prompt)
 			if world.during != nil {
-				world.during()
+				world.during(ctx)
 			}
 			return world.answer
 		},
@@ -360,7 +360,7 @@ func TestMailBrowserAskingEnds(t *testing.T) {
 	// one that ends while its prompt stands isn't paired by the yes
 	world = newTestMailBrowserWorld()
 	slow := ask()
-	world.during = func() { world.desk.Refuse(slow.BrowserId) }
+	world.during = func(context.Context) { world.desk.Refuse(slow.BrowserId) }
 	if err := world.desk.Allow(t.Context(), world.network.Id, slow.BrowserId, nil); !errors.As(err, &refusal) {
 		t.Fatalf("a yes paired a browser that asks no more: %v", err)
 	}
@@ -463,25 +463,25 @@ func TestMailBrowserFillEndsWithItsAsking(t *testing.T) {
 	request := func(browserId string) *MailBrowserRequest {
 		return &MailBrowserRequest{BrowserId: browserId, Extension: testMailBrowserExtension, Origin: testMailBrowserOrigin, EntryId: Id{1}, Field: MailBrowserPassword}
 	}
-	for name, end := range map[string]func(world *testMailBrowserWorld, browserId string, done chan struct{}){
-		"no": func(world *testMailBrowserWorld, _ string, _ chan struct{}) {
+	for name, end := range map[string]func(world *testMailBrowserWorld, browserId string, open context.Context, done chan struct{}){
+		"no": func(world *testMailBrowserWorld, _ string, _ context.Context, _ chan struct{}) {
 			world.answer = &PersonUnlockRefusal{Reason: PersonUnlockDeclined}
 		},
-		"locked": func(world *testMailBrowserWorld, _ string, _ chan struct{}) { world.locked = true },
-		"removed": func(world *testMailBrowserWorld, browserId string, _ chan struct{}) {
+		"locked": func(world *testMailBrowserWorld, _ string, _ context.Context, _ chan struct{}) { world.locked = true },
+		"removed": func(world *testMailBrowserWorld, browserId string, _ context.Context, _ chan struct{}) {
 			if err := world.desk.Remove(world.network.Id, browserId); err != nil {
 				t.Error(err)
 			}
 		},
-		"gone": func(world *testMailBrowserWorld, _ string, done chan struct{}) {
+		"gone": func(world *testMailBrowserWorld, _ string, open context.Context, done chan struct{}) {
 			close(done)
-			time.Sleep(20 * time.Millisecond)
+			<-open.Done()
 		},
 	} {
 		world := newTestMailBrowserWorld()
 		browserId := world.pair(t)
 		done := make(chan struct{})
-		world.during = func() { end(world, browserId, done) }
+		world.during = func(open context.Context) { end(world, browserId, open, done) }
 		filled, err := world.desk.Fill(t.Context(), request(browserId), &MailBrowserCaller{Program: "firefox", Done: done})
 		if err == nil || filled != nil || len(world.vault.uses) != 0 {
 			t.Fatalf("%s: a secret left: %v %v", name, world.vault.uses, err)

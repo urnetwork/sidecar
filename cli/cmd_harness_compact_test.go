@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,14 +90,7 @@ func TestUrHarnessCompactWaitsForItsEndWhileThePersonTypesOn(t *testing.T) {
 	tty.lines <- "What is left to do?"
 	fake.await(t, sidecar.HarnessDaemonMethodPrompt)
 	close(release)
-	deadline := time.After(urTestTimeout)
-	for !strings.Contains(shown.String(), "the model refused the summary") {
-		select {
-		case <-deadline:
-			t.Fatalf("the view shows %q", shown.String())
-		case <-time.After(time.Millisecond):
-		}
-	}
+	shown.awaitContains(t, "the model refused the summary")
 	tty.lines <- "/quit"
 	select {
 	case code := <-finished:
