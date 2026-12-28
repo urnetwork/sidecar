@@ -50,6 +50,16 @@ type aclAuthFeatureView interface {
 	AuthFeatureOn(feature AuthFeature) bool
 }
 
+// Whether the view says that feature is on: the rows of a state's own base, and in a replay of a head's records, whose
+// states hold no settings, what those say of it (ConfigState.recordedFeatureOn).
+func (self *AclState) viewFeatureOn(feature AuthFeature) bool {
+	if view, records := self.view.(aclRecordedFeatureView); records {
+		return view.recordedFeatureOn(feature)
+	}
+	view, tells := self.view.(aclAuthFeatureView)
+	return tells && view.AuthFeatureOn(feature)
+}
+
 // config_signer's half the row alone shows: a valid untagged admission, neither read_only nor ephemeral, with no bit 3.
 func aclConfigSignerAdmission(sidecar *aclSidecarState) bool {
 	return sidecar != nil && sidecar.valid && !sidecar.tagged && !sidecar.ephemeral && !sidecar.readOnly &&
@@ -125,7 +135,7 @@ func (self *AclState) agentsEnclaveAdmission(sidecar *aclSidecarState) bool {
 	if !configRowAgentsShape(row) || self.view.Member(sidecar.memberId) == nil {
 		return false
 	}
-	if features, tells := self.view.(aclAuthFeatureView); !tells || !features.AuthFeatureOn(AuthFeatureEnclaves) {
+	if !self.viewFeatureOn(AuthFeatureEnclaves) {
 		return false
 	}
 	enclave, ok := ConfigRowEnclaveAdmission(row)
