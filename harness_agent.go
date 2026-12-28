@@ -1773,6 +1773,12 @@ func (self *harnessAgent) Steer(text string) {
 	self.queueText(context.Background(), HarnessPersonOrigin(), text, true)
 }
 
+// Queues what the Harness itself tells the agent for after the current turn. Trusted, and still not the person's word: it
+// is no request of theirs and frees nothing that waits for them.
+func (self *harnessAgent) steerOwn(text string) {
+	self.queueText(context.Background(), HarnessRunOrigin(self.run.Id(), self.id, false), text, true)
+}
+
 // Queues text for when no work remains, as trusted as the person's. See Steer.
 func (self *harnessAgent) FollowUp(text string) {
 	self.queueText(context.Background(), HarnessPersonOrigin(), text, false)
