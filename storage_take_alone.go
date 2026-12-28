@@ -34,10 +34,11 @@ func (self *Sidecar) visitStoresTakenOver(
 ) error {
 	readCtx, cancel := context.WithTimeout(ctx, device.JoinReadTimeout)
 	defer cancel()
-	listing, err := self.storageJoinListed(readCtx, networkId, sidecarId)
-	if err != nil || listing == nil {
+	listing, release, err := self.storageJoinListedApart(readCtx, networkId, sidecarId)
+	if err != nil {
 		return err
 	}
+	defer release()
 	for holderId, listed := range listing.entries {
 		if holderId == *inUse.HolderId || holderId == sidecarId || !bytes.Equal(listed.genesis[:], inUse.GenesisSha256) {
 			continue

@@ -71,8 +71,10 @@ type SidecarMigrationEnclave struct {
 	// clock.
 	OpenIds     []Id  `json:"open_ids,omitempty"`
 	OpenUntilMs int64 `json:"open_until_ms,omitempty"`
-	// The start whose log proved the restart.
-	ProvenId *Id `json:"proven_id,omitempty"`
+	// The start whose log proved the restart, and what that log added after the entry that this one is held at. It is kept
+	// before the first of it goes into this log, which can't be held back from then on: the rest goes in without the enclave.
+	ProvenId *Id                 `json:"proven_id,omitempty"`
+	Tail     *storageEnclaveTail `json:"tail,omitempty"`
 	// The person took the move back, and the network's log has yet to name this device again. On a device that only named the
 	// enclave: the one that makes the move has stopped, and this one has said so.
 	Stopped bool `json:"stopped,omitempty"`
@@ -272,7 +274,7 @@ func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEn
 		case StorageMigrateDriverEnclaveGone, StorageMigrateDriverEnclaveLost:
 			if migration.Home.Committed || enclave.ProvenId != nil {
 				// a mover that was cut off can have written both with the log still held here
-				if wentOver, refused = pushedLogWentOver(ctx, sequencer, networkId, migration); wentOver || refused != nil {
+				if wentOver, refused = self.pushedLogWentOver(ctx, sequencer, networkId, migration); wentOver || refused != nil {
 					// the storage was in it. What is still whole here takes its place by a yes of its own (storage_take_left.go)
 					return
 				}
@@ -284,7 +286,7 @@ func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEn
 			}
 			// nothing can open its disk any more, or nobody can follow what does
 			enclave.Allowed, enclave.OpenIds, enclave.OpenUntilMs, enclave.Ready, enclave.Stopped = false, nil, 0, false, true
-			enclave.ProvenId, migration.Home.Committed = nil, false
+			enclave.ProvenId, enclave.Tail, migration.Home.Committed = nil, nil, false
 			migration.State, migration.Error = SidecarMigrationFailed, ErrStorageEnclaveGone.Error()
 		}
 	})
@@ -625,12 +627,13 @@ func (self *storageWholePush) restarts(ctx context.Context, migrationId Id, encl
 		}
 		self.sidecar.log.Infof("[storage]the network's log is held for the enclave's restart")
 	}
-	found, err := self.sidecar.readRestartedEnclave(ctx, networkId, enclave, held.Tip, nil)
+	tail := &storageEnclaveTail{after: held.Tip.GetVersion()}
+	found, err := self.sidecar.readRestartedEnclave(ctx, networkId, enclave, held.Tip, tail)
 	if err != nil {
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
 	if found != (Id{}) {
-		enclave.ProvenId = &found
+		enclave.ProvenId, enclave.Tail = &found, tail
 		return save()
 	}
 	if !enclave.Allowed && enclaveRestartTime <= now.Sub(time.UnixMilli(enclave.HeldAtMs)) {
@@ -670,7 +673,7 @@ func (self *Sidecar) beginEnclaveRestart(ctx context.Context, enclave *SidecarMi
 }
 
 // The later start of enclave that serves the network's log from the entry it was held at, zero for none so far. tail takes
-// the entries and rows after its pin, nil for a look alone.
+// the entries and rows after its pin.
 func (self *Sidecar) readRestartedEnclave(ctx context.Context, networkId Id, enclave *SidecarMigrationEnclave, held *bridge.AuthPin, tail *storageEnclaveTail) (Id, error) {
 	identity := self.currentIdentity()
 	if identity == nil {
@@ -683,10 +686,11 @@ func (self *Sidecar) readRestartedEnclave(ctx context.Context, networkId Id, enc
 	settings, device := self.storageJoinSettings()
 	readCtx, cancel := context.WithTimeout(ctx, device.JoinReadTimeout)
 	defer cancel()
-	listing, err := self.storageJoinListed(readCtx, networkId, identity.SidecarId)
-	if err != nil || listing == nil {
+	listing, release, err := self.storageJoinListedApart(readCtx, networkId, identity.SidecarId)
+	if err != nil {
 		return Id{}, err
 	}
+	defer release()
 	for holderId, listed := range listing.entries {
 		if holderId == identity.SidecarId || holderId == enclave.FirstId || !bytes.Equal(listed.genesis[:], own.genesisChain[:]) {
 			continue
@@ -706,9 +710,6 @@ func (self *Sidecar) readRestartedEnclave(ctx context.Context, networkId Id, enc
 		if !proven || provenId != holderId || !verified.state.OnChain(held) {
 			continue
 		}
-		if tail == nil {
-			return holderId, nil
-		}
 		client, closeClient, err := self.storageJoinLogClient(entry, settings, device)
 		if err != nil {
 			return Id{}, err
@@ -718,17 +719,17 @@ func (self *Sidecar) readRestartedEnclave(ctx context.Context, networkId Id, enc
 		if err != nil {
 			return Id{}, err
 		}
-		tail.entries, tail.rows = adoption.Entries, adoption.Rows
+		tail.Entries, tail.Rows = adoption.Entries, adoption.Rows
 		return holderId, nil
 	}
 	return Id{}, nil
 }
 
-// What the enclave's log added after an entry of this one.
+// What the enclave's log added after an entry of this one. Never changed once it is read.
 type storageEnclaveTail struct {
 	after   uint64
-	entries [][]byte
-	rows    [][]byte
+	Entries [][]byte `json:"entries"`
+	Rows    [][]byte `json:"rows,omitempty"`
 }
 
 // Puts what the enclave's log added into this one and stops it for the start that proved the restart, and has this
@@ -766,7 +767,8 @@ func (self *storageWholePush) handOver(ctx context.Context, migrationId Id, _ fu
 	return self.sidecar.followPushedStore(ctx, self.destination)
 }
 
-// The enclave's log after this one's newest entry, verified as its continuation. Nil where this one names holderId already.
+// What the enclave's log added, kept as its restart was proven, after this one's newest entry and verified as its
+// continuation. Nil where this one names holderId already.
 func (self *storageWholePush) enclaveRun(ctx context.Context, sequencer *ConfigSequencer, networkId Id, holderId Id) (*ConfigAdoptedRun, error) {
 	state, err := sequencer.State(ctx, networkId)
 	if err != nil || state == nil {
@@ -775,27 +777,25 @@ func (self *storageWholePush) enclaveRun(ctx context.Context, sequencer *ConfigS
 	if indexer, named := state.StoreIndexer(); named && indexer.SidecarId == holderId {
 		return nil, nil
 	}
-	firstId, tagId := Id{}, Id{}
-	if engine := self.sidecar.StorageMigrations(); engine != nil {
-		migrations, err := engine.List()
-		if err != nil {
-			return nil, err
-		}
-		for _, migration := range migrations {
-			if enclave := migration.pushedInto(); enclave != nil && enclave.ProvenId != nil && *enclave.ProvenId == holderId {
-				firstId, tagId = enclave.FirstId, enclave.TagId
-			}
-		}
+	engine := self.sidecar.StorageMigrations()
+	if engine == nil {
+		return nil, errStorageEnclaveArrives
 	}
-	tail := &storageEnclaveTail{after: state.Pin().GetVersion()}
-	found, err := self.sidecar.readRestartedEnclave(ctx, networkId, &SidecarMigrationEnclave{TagId: tagId, FirstId: firstId}, state.Pin(), tail)
+	migrations, err := engine.List()
 	if err != nil {
 		return nil, err
 	}
-	if found != holderId {
-		return nil, errStorageEnclaveArrives
+	for _, migration := range migrations {
+		if enclave := migration.pushedInto(); enclave != nil && enclave.ProvenId != nil && *enclave.ProvenId == holderId && enclave.Tail != nil {
+			return self.sidecar.enclaveTailRun(ctx, sequencer, networkId, state, enclave.Tail)
+		}
 	}
-	pushes, err := self.sidecar.storageConfigPushes(state)
+	return nil, errStorageEnclaveArrives
+}
+
+// tail after the newest entry of sequencer's log, which stands at state, verified as its continuation.
+func (self *Sidecar) enclaveTailRun(ctx context.Context, sequencer *ConfigSequencer, networkId Id, state *ConfigState, tail *storageEnclaveTail) (*ConfigAdoptedRun, error) {
+	pushes, err := self.storageConfigPushes(state)
 	if err != nil {
 		return nil, err
 	}
@@ -805,7 +805,7 @@ func (self *storageWholePush) enclaveRun(ctx context.Context, sequencer *ConfigS
 			return ErrConfigAdoptDisagrees
 		}
 		from := log.State().Base().GetConfigVersion()
-		entries, configVersion, err := storageTakeEntries(networkId, log.Pin().GetVersion(), tail.entries)
+		entries, configVersion, err := storageTakeEntries(networkId, log.Pin().GetVersion(), tail.Entries)
 		if err != nil {
 			return err
 		}
@@ -816,7 +816,7 @@ func (self *storageWholePush) enclaveRun(ctx context.Context, sequencer *ConfigS
 			}
 			walked = pushes[from:configVersion]
 		}
-		run, err = log.VerifyContinuation(entries, storageTakeRows(networkId, entries, tail.rows), walked)
+		run, err = log.VerifyContinuation(entries, storageTakeRows(networkId, entries, tail.Rows), walked)
 		return err
 	}); err != nil {
 		return nil, err
