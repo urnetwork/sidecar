@@ -250,3 +250,26 @@ func TestFileCardsAtEachLetter(t *testing.T) {
 		t.Error("a file opened while its name was typed")
 	}
 }
+
+// A version that an agent of theirs has just written is the agent's, though their record can't say so yet: the merge
+// notice said "your change" of it.
+func TestFileEditorVersionChangedByTheirAgent(t *testing.T) {
+	you, agent := fileChange{by: FileChangedByYou, device: "build1"}, fileChange{by: FileChangedByAgent, writer: "build-helper"}
+	for _, each := range []struct {
+		name    string
+		version fileEditorVersion
+		want    fileChange
+	}{
+		{name: "the record has nothing of it", version: fileEditorVersion{writer: "build-helper", byAgent: true, change: you},
+			want: fileChange{by: FileChangedByAgent, writer: "build-helper", device: "build1"}},
+		{name: "nothing says who", version: fileEditorVersion{writer: "build-helper", byAgent: true}, want: agent},
+		{name: "the record names it", version: fileEditorVersion{writer: "an agent on build1", byAgent: true, change: agent}, want: agent},
+		{name: "the person's own", version: fileEditorVersion{writer: fileWriterPerson, change: you}, want: you},
+		{name: "another person's agent", version: fileEditorVersion{writer: "an agent on Ben's laptop", byAgent: true,
+			change: fileChange{by: FileChangedByPerson, writer: "ben@example.com"}}, want: fileChange{by: FileChangedByPerson, writer: "ben@example.com"}},
+	} {
+		if changed := each.version.changedBy(); changed != each.want {
+			t.Errorf("%s: changed by %+v, want %+v", each.name, changed, each.want)
+		}
+	}
+}
