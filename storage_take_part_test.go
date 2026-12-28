@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -29,8 +30,8 @@ func (self *storageTakeTestRepos) Reseed(ctx context.Context, repoId Id, args *E
 }
 
 // Four repos of which the store takes one whole, one until its connection breaks, one not at all, and one whose history went on
-// there in another way. What stays behind is kept and told, by repo, and only what a later try may bring is held up for; the
-// next try goes on with those repos alone and doesn't send again what went, and then nothing is told but what never goes.
+// there in another way. What stays behind is kept, by repo, and only what a later try may bring is held up for; the next
+// try goes on with those repos alone and doesn't send again what went, and then nothing is kept but what never goes.
 func TestWhatADeviceCouldntBringIsKeptAndTriedAgain(t *testing.T) {
 	take := newStorageTakeTestPerson(t)
 	sidecar := take.device.sidecar
@@ -63,16 +64,17 @@ func TestWhatADeviceCouldntBringIsKeptAndTriedAgain(t *testing.T) {
 		return &EvsReseedResult{Refs: []*EvsReseedRef{ref}}, nil
 	}}
 	evs, repoIds := &EvsClient{args: &EvsClientArgs{}}, []Id{wholeId, cutId, silentId, forkedId}
-	told := func() map[Id]StorageLeftOut {
+	kept := func() map[Id]storagePartLeft {
 		t.Helper()
-		status := &SidecarStorageState{}
-		sidecar.fillStorageCopiesStatus(status)
-		left := map[Id]StorageLeftOut{}
-		for _, each := range status.BringLeft {
-			if _, twice := left[*each.RepoId]; twice {
-				t.Errorf("a repo is told twice: %+v", each)
+		left := map[Id]storagePartLeft{}
+		for _, each := range take.record().Part.Left {
+			if _, twice := left[each.RepoId]; twice {
+				t.Errorf("a repo is kept twice: %+v", each)
 			}
-			left[*each.RepoId] = StorageLeftOut{Kind: each.Kind, Count: each.Count}
+			left[each.RepoId] = *each
+		}
+		if len(left) != len(take.record().Part.leftRepoIds()) {
+			t.Errorf("the repos of what is kept: %v", take.record().Part.leftRepoIds())
 		}
 		return left
 	}
@@ -85,8 +87,8 @@ func TestWhatADeviceCouldntBringIsKeptAndTriedAgain(t *testing.T) {
 		}
 		return held, failed
 	}
-	if left := told(); len(left) != 0 {
-		t.Fatalf("told before any try: %v", left)
+	if left := kept(); len(left) != 0 {
+		t.Fatalf("kept before any try: %v", left)
 	}
 
 	held, failed := bring()
@@ -96,10 +98,18 @@ func TestWhatADeviceCouldntBringIsKeptAndTriedAgain(t *testing.T) {
 	if len(held) != 2*len(Id{}) || !storageRepoIdsHold(held, cutId) || !storageRepoIdsHold(held, silentId) {
 		t.Fatalf("held up for: %x", held)
 	}
-	forked := StorageLeftOut{Kind: StorageLeftOutHistory, Count: 1}
-	left := told()
-	if len(left) != 3 || left[cutId] != (StorageLeftOut{Kind: StorageLeftOutHistory, Count: 3}) || left[silentId] != (StorageLeftOut{Kind: StorageLeftOutRepo, Count: 1}) || left[forkedId] != forked {
-		t.Fatalf("told after the first try: %+v", left)
+	want := map[Id]storagePartLeft{
+		cutId:    {RepoId: cutId, Kind: StorageLeftOutHistory, Count: 3},
+		silentId: {RepoId: silentId, Kind: StorageLeftOutRepo, Count: 1},
+		forkedId: {RepoId: forkedId, Kind: StorageLeftOutHistory, Count: 1, Ended: true, Forked: true},
+	}
+	if left := kept(); !maps.Equal(left, want) {
+		t.Fatalf("kept after the first try: %+v", left)
+	}
+	status := &SidecarStorageState{}
+	sidecar.fillStorageCopiesStatus(status)
+	if status.Apart != StorageApartSomeLeft || status.ApartRepos != "\n\n" || status.ApartMoreCount != 0 {
+		t.Fatalf("told after the first try: %+v", status)
 	}
 	part := take.record().Part
 	if part.TryCount != 1 || !slices.Equal(part.DoneRepoIds, []Id{wholeId}) || part.NextMs <= sidecar.clock.Now().UnixMilli() {
@@ -111,11 +121,15 @@ func TestWhatADeviceCouldntBringIsKeptAndTriedAgain(t *testing.T) {
 	if errors.Is(failed, broken) || len(held) != 0 || slices.Contains(asked, wholeId) {
 		t.Fatalf("the second try: %v, held %x, asked %v", failed, held, asked)
 	}
-	if left := told(); len(left) != 1 || left[forkedId] != forked {
-		t.Fatalf("told after the second try: %+v", left)
+	if left := kept(); len(left) != 1 || left[forkedId] != want[forkedId] {
+		t.Fatalf("kept after the second try: %+v", left)
 	}
-	if err := sidecar.endStoragePart(part); err != nil || take.record().Part != nil || len(told()) != 0 {
+	if err := sidecar.endStoragePart(part); err != nil || take.record().Part != nil {
 		t.Fatalf("the part that ended: %+v, %v", take.record().Part, err)
+	}
+	status = &SidecarStorageState{}
+	if sidecar.fillStorageCopiesStatus(status); status.Apart != "" {
+		t.Fatalf("told after the end: %+v", status)
 	}
 }
 

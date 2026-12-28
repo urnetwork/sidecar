@@ -4670,8 +4670,8 @@ after     the copy's directory becomes that device's store. Each other device th
           for the repositories it administers. Until every device did and that is signed, or the 30 days are over, no
           deletion of old versions that had its window runs there, also after a restart: its cancel may be in what is
           still to come
-left      a device that couldn't bring all it holds hasn't brought its part. It keeps what is left by repository, says
-          so (BringLeft), and tries again, first after a minute and then every 6 h at the latest. No device signs a
+left      a device that couldn't bring all it holds hasn't brought its part. It keeps what is left by repository, names
+          those to its person, and tries again, first after a minute and then every 6 h at the latest. No device signs a
           repository as all there is while another holds more of it that a try may bring. What no try brings, since the
           device's own copy lacks it or the storage went on with other changes in its place, is told, and nobody waits
           for it
