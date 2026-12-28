@@ -181,7 +181,8 @@ func TestPlanFilesNameNoVendorHost(t *testing.T) {
 // The usage page passes in its own file, once and whole. Any other address of the company's, the same one elsewhere and
 // this computer's own are found, in sources, tests and fixtures alike.
 func TestPlanFilesRuleFindsEveryOtherHost(t *testing.T) {
-	const page = "const page = \"https://chatgpt.com/settings/usage\"\n"
+	address := planCompanyPages["plan_views.go"]
+	page := "const page = " + strconv.Quote(address) + "\n"
 	file := func(source string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(source)} }
 	findings, err := planHostFindings(fstest.MapFS{
 		"plan_views.go":  file(page + "const api = \"https://api.browser.example/v1\"\n"),
@@ -193,10 +194,10 @@ func TestPlanFilesRuleFindsEveryOtherHost(t *testing.T) {
 	}
 	wantFindings(t, findings)
 	findings, err = planHostFindings(fstest.MapFS{
-		"plan_views.go":               file(page + page + "const api = \"https://chatgpt.com/settings/usage/api\"\n"),
+		"plan_views.go":               file(page + page + "const api = " + strconv.Quote(address+"/api") + "\n"),
 		"plan_page.go":                file(page),
 		"plan_planted_test.go":        file("const redirect = \"http://127.0.0.1:8080/cb\"\n"),
-		"testdata/plan/login/one.txt": file("https://auth.openai.com/authorize"),
+		"testdata/plan/login/one.txt": file("https://auth.vendor.test/authorize"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +207,7 @@ func TestPlanFilesRuleFindsEveryOtherHost(t *testing.T) {
 		"plan_planted_test.go names a host outside .example: 127.0.0.1",
 		"plan_views.go names a host outside .example: chatgpt.com",
 		"plan_views.go names a host outside .example: chatgpt.com",
-		"testdata/plan/login/one.txt names a host outside .example: auth.openai.com")
+		"testdata/plan/login/one.txt names a host outside .example: auth.vendor.test")
 }
 
 // No leg compiles this file, so only the syntax rule can see it.

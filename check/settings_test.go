@@ -1069,6 +1069,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-09",
 				why:   "an address literal a ClientHello must not carry as SNI; TLS's owner may move it to documentation space",
 			},
+			"check/compute_placement_test.go chatgpt.com": {
+				since: "2026-12-28",
+				why:   "DESIGN-COMPUTE §30.9 links a plan's card to OpenAI's own usage page, the one address that the rule of plan sources admits; nothing is dialed",
+			},
 			"cli/cmd_compute_person_test.go checkout.stripe.com": {
 				since: "2026-12-28",
 				why:   "ComputeClientSettings.CheckoutHosts opens a checkout only on Stripe's own host, which the test's answers name; nothing is dialed",
