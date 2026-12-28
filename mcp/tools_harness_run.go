@@ -649,7 +649,7 @@ var mcpHarnessModelRules = map[string]string{
 	string(sidecar.ComputeModelRuleProvider):        "your network doesn't allow its provider",
 	string(sidecar.ComputeModelRuleProviderStopped): "your network stopped using its provider",
 	string(sidecar.ComputeModelRuleProviderPaused):  "its provider is paused for your network",
-	string(sidecar.ComputeModelRuleTeeOnly):         "TEE only is on, and it doesn't run in a TEE",
+	string(sidecar.ComputeModelRuleTier):            "its privacy tier is off for your person or your network",
 	string(sidecar.ComputeModelRuleAllow):           "your person's allowed models don't include it",
 	sidecar.InferRefusedRulePolicy:                  "no signed policy this device holds lets it run now",
 	sidecar.InferRefusedRuleSource:                  "this device can't check it now",

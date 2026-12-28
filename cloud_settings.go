@@ -13,6 +13,8 @@ import (
 	"crypto/tls"
 	"net/http"
 	"time"
+
+	"github.com/urnetwork/connect/releasesig"
 )
 
 // The wizard's three kinds (§18.5's SidecarCloudSpec.Kind; DESIGN-COMPUTE §11.3).
@@ -135,6 +137,10 @@ type CloudSettings struct {
 	awsTransport     http.RoundTripper
 	// A test's clock for the wizard's own waits and lapses (SetWizardClockForTest); nil for the Sidecar's.
 	wizardClock Clock
+	// Where a test's release of the enclaves' images is read, and the keys that sign it (SetEnclaveReleaseForTest). Nil, as
+	// in every build but a test's, for the release's own page and the release keys built in.
+	enclaveRelease     CloudEnclaveReleaseSource
+	enclaveReleaseKeys *releasesig.Keys
 }
 
 // The client that reaches a cloud on transport, nil for a nil transport, which leaves the adapter its own.

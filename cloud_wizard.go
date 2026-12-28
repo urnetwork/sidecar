@@ -52,6 +52,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/urnetwork/connect/releasesig"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -1879,7 +1880,12 @@ func (self *Sidecar) cloudDesignate(ctx context.Context, record *CloudStackRecor
 	designation := &IndexerDesignation{
 		SidecarId: *record.SidecarId, Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Services: services, Store: record.Store,
 	}
-	return self.DesignateIndexerSidecar(ctx, designation, SidecarActConfirmed, nil)
+	err := self.DesignateIndexerSidecar(ctx, designation, SidecarActConfirmed, nil)
+	if err != nil {
+		// the wizard answers in general words, and nothing of the cloud's is in this error
+		self.log.Infof("[cloud]the designation of a new machine did not file: %s", err)
+	}
+	return err
 }
 
 // What a host gives NewCloudWizardOn. Without an explicit minter the wizard uses the enrolled device's
@@ -2023,6 +2029,11 @@ func (self *Sidecar) newCloudEnclaveProvider(settings *CloudSettings) (*CloudEnc
 	if err != nil {
 		return nil, err
 	}
+	// nil for the keys built in
+	var releaseKeys *releasesig.Keys
+	if settings != nil && settings.enclaveRelease != nil {
+		release, releaseKeys = settings.enclaveRelease, settings.enclaveReleaseKeys
+	}
 	collateral, err := NewCloudAttestCollateralClient(&AttestCollateralClientArgs{
 		Settings: self.settings.Attest, Egress: egress, Clock: self.clock, Log: self.log,
 	})
@@ -2035,7 +2046,7 @@ func (self *Sidecar) newCloudEnclaveProvider(settings *CloudSettings) (*CloudEnc
 	}
 	var provider *CloudEnclaveProvider
 	provider, err = NewCloudEnclaveProvider(&CloudEnclaveProviderArgs{
-		Sidecar: self, Verifier: verifier, Admitter: admitter, Policy: policy, Release: release, Collateral: collateral,
+		Sidecar: self, Verifier: verifier, Admitter: admitter, Policy: policy, Release: release, ReleaseKeys: releaseKeys, Collateral: collateral,
 		Settings: enclaveSettings, Clock: self.clock,
 		ReleaseMissing: func(cloud string) string {
 			offer := offers.Clouds[cloud]

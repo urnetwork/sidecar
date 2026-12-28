@@ -576,6 +576,8 @@ func TestInferPickerRefusals(t *testing.T) {
 				Unavailable: "its label is below the network's assurance floor AP", RefusedBy: ComputeModelRuleFloor},
 			{Name: "chatgpt-gpt-6.2-sol-high", Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone,
 				Unavailable: "tee_only keeps to TEE models", RefusedBy: ComputeModelRuleTeeOnly},
+			{Name: "chutes-glm-5.2-tee-high", Kind: InferCatalogKindTee, Provider: "chutes", Label: ComputeLabelAp, Tier: ModelTierLight, Signed: true,
+				Unavailable: "your network turned Privacy light off", RefusedBy: ComputeModelRuleTier},
 			{Name: "saygm-deepseek-v4.1-flash-off", Kind: InferCatalogKindDirect, Provider: "saygm", Label: ComputeLabelNone, Signed: true,
 				Unavailable: "your network stopped using SayGM", RefusedBy: ComputeModelRuleProviderStopped},
 			{Name: "engy-deepseek-r2-off", Kind: InferCatalogKindDirect, Provider: "engy", Label: ComputeLabelNone, Signed: true,
@@ -597,6 +599,7 @@ func TestInferPickerRefusals(t *testing.T) {
 		"engy-glm-5.2-high":             "Your team doesn't allow engy",
 		"chatgpt-gpt-6-luna-high":       "Your team allows models in a TEE or on your device",
 		"chatgpt-gpt-6.2-sol-high":      "Not private is off",
+		"chutes-glm-5.2-tee-high":       "Privacy light is off",
 		"grok-grok-4.7-high":            "Your team doesn't allow Grok",
 		"chutes-qwen3.8-27b-tee-high":   "no glob of allow matches it",
 	} {

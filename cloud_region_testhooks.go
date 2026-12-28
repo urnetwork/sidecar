@@ -7,6 +7,8 @@ import (
 	"crypto/tls"
 	"net/http"
 	"time"
+
+	"github.com/urnetwork/connect/releasesig"
 )
 
 // Stands connect in for the connection a region read times to a cloud's own endpoint, which is a public host: connect
@@ -29,6 +31,13 @@ func (self *CloudSettings) SetTransportsForTest(gcp http.RoundTripper,
 // Set it before the Sidecar is made.
 func (self *CloudSettings) SetWizardClockForTest(clock Clock) {
 	self.wizardClock = clock
+}
+
+// Stands source in for the page of the releases, which is a public host, and keys for the release keys, whose private
+// halves no test has: a device under test then checks the release of the enclaves' images as every device does, against
+// what the test signed. Set it before the Sidecar is made.
+func (self *CloudSettings) SetEnclaveReleaseForTest(source CloudEnclaveReleaseSource, keys *releasesig.Keys) {
+	self.enclaveRelease, self.enclaveReleaseKeys = source, keys
 }
 
 // Sets what the wizard sets on a sign-in it holds (CloudWizard.SignInBegin), for a test that drives an adapter alone: the
