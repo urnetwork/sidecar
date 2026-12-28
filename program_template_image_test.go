@@ -68,8 +68,11 @@ func TestEnclaveImageTemplateTools(t *testing.T) {
 		}
 	}
 	missing := []string{
-		"Cosmic Ray@8.9.0", "Gremlins@0.8.0", "Hypothesis@6.170.35", "Inspect@0.3.296", "StrykerJS@10.1.1", "cargo-mutants@27.1.0",
-		"depguard@2.15.0", "golangci-lint@2.15.0", "nolintlint@2.15.0", "proptest@1.12.0", "pytest@9.2.0", "rapid@1.3.0",
+		"Atheris@3.1.0", "Cosmic Ray@8.9.0", "Gradle@9.9.3", "Gremlins@0.8.0", "Hypothesis@6.170.35", "Jazzer.js@4.0.0", "Kotest@6.2.7",
+		"PIT@1.30.2", "PropertyBased@2.1.0", "StrykerJS@10.1.1", "Swift@6.4.3", "SwiftFormat@0.64.8", "SwiftLint@0.65.1",
+		"cargo-fuzz@0.13.2", "cargo-mutants@27.1.0", "cargo-semver-checks@0.52.0", "depguard@2.15.0", "deptry@0.25.1", "detekt@1.23.8",
+		"go fix@1.27.5", "go fuzz@1.27.5", "go mod tidy@1.27.5", "golangci-lint@2.15.0", "ktfmt@0.65.1", "nolintlint@2.15.0",
+		"proptest@1.12.0", "pytest@9.2.0", "rapid@1.3.0", "unparam@2.15.0",
 	}
 	slices.Sort(missing)
 	if found := inventory.missing(readTemplateRelease(templateRelease)); !slices.Equal(found, missing) {
