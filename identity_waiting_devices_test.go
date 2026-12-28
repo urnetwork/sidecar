@@ -102,6 +102,51 @@ func TestALaterDeviceNamingAnInviteIsItsMembersToLetIn(t *testing.T) {
 	}
 }
 
+// Somebody else's device is never let in as this person's own, whoever asks for it and by which way: one that api names under
+// another member, one that a verified invitation brought, and one that either named only after its question was opened.
+func TestAnothersDeviceIsNeverLetInAsOnesOwn(t *testing.T) {
+	for _, invited := range []bool{false, true} {
+		world, otherId := newTestDeviceAdmission(t), NewId()
+		world.consentSelf()
+		running, target := world.sidecar, world.api.target
+		itemId, err := running.OpenAdmission(&SidecarAdmissionRequest{SidecarId: target, MemberId: world.memberId, IdentityPublicKey: world.key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if invited {
+			err = running.editAlarmRecord(func(record *sidecarAlarmRecord) bool {
+				record.Items = append(record.Items, &sidecarApprovalRecord{ItemId: NewId(), Kind: SidecarApprovalAdmission, SidecarId: &target, MemberId: &otherId,
+					IdentityPublicKey: bytes.Clone(world.key), Join: &sidecarMemberJoinProof{InviteId: NewId()}})
+				return true
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			running.waitingDevices.set([]SidecarSyncCoreDevice{{SidecarId: NewId(), MemberId: world.memberId}, {SidecarId: target, MemberId: otherId}})
+		}
+		if _, err := running.OpenDeviceAdmission(t.Context(), target, world.memberId); !errors.Is(err, ErrSidecarAdmissionMember) {
+			t.Errorf("invited %v: opened as one's own: %v", invited, err)
+		}
+		if _, err := running.PreviewDeviceAdmission(t.Context(), target); !errors.Is(err, ErrSidecarAdmissionMember) {
+			t.Errorf("invited %v: previewed as one's own: %v", invited, err)
+		}
+		if err := running.DecideApproval(t.Context(), itemId, SidecarDecisionApprove, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarAdmissionMember) {
+			t.Errorf("invited %v: an older question approved: %v", invited, err)
+		}
+		if posts := world.api.delta.postsSoFar(); len(posts) != 0 {
+			t.Fatalf("invited %v: %d statements were signed", invited, len(posts))
+		}
+		if invited {
+			continue
+		}
+		running.waitingDevices.set([]SidecarSyncCoreDevice{{SidecarId: target, MemberId: world.memberId}})
+		if _, err := running.PreviewDeviceAdmission(t.Context(), target); err != nil {
+			t.Errorf("one's own device: %v", err)
+		}
+	}
+}
+
 // A device paired for reach alone is asked about once the network's log names it to take the store over, so a phone, which
 // has no terminal, can let in the server it named. One the log does not name is asked about nowhere.
 func TestThePairedDeviceNamedToTakeTheStoreIsAskedAbout(t *testing.T) {
