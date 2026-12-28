@@ -103,14 +103,20 @@ func TestAPhoneBackAfterAMonthOpensWhatTheLaptopWroteMeanwhile(t *testing.T) {
 	world.awaitChat(phone, before.RunId, "the delivery comes on Tuesday")
 	generation := world.awaitGeneration(laptop, vaultId, 0)
 
-	// the member's computer, whose daemon folds the network's log once a day: no app does that by itself (§7.9's fold row)
-	world.follow(world.admit("computer", laptop, 0))
+	// the member's computer, where they save the network's config: ur daemon runs no config writer of its own, and only what
+	// a person saves there folds the log (§8.8)
+	computer := world.admit("computer", laptop, 0)
+	world.follow(computer)
 
 	readTo := phone.ConfigFollower().VerifiedState().Pin().GetVersion()
 	world.putAway("phone")
 	for day := 0; day < testVaultMonthDays; day += 5 {
 		// what goes on in the network, so that its log is folded: each base stands on the ones before it
 		world.admit(fmt.Sprintf("other %d", day), laptop, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+		world.during("the network's log is folded", func() error {
+			_, err := computer.ConfigFollower().Client().ConfirmedWriter().PublishBase(world.ctx, true)
+			return err
+		})
 		world.passDays(5)
 	}
 	world.awaitGeneration(laptop, vaultId, generation)
