@@ -98,7 +98,7 @@ func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string
 			return mirror.store.migrationReplaced(key)
 		}
 	}
-	return storageMigrateCompare(ctx, self.source, self.destination, repoId, extra, func(key string) (bool, error) {
+	return storageMigrateCompare(ctx, self.source, self.destination, repoId, self.mergeAccess != nil, extra, func(key string) (bool, error) {
 		object, err := ParseEvsMirrorName(key)
 		if err != nil || object.Family != EvsMirrorSegments && object.Family != EvsMirrorMapParts && object.Family != EvsMirrorSlots {
 			return false, nil
@@ -139,13 +139,12 @@ func (self *EvsMirrorStore) migrationHolds(key EvsMirrorKey) (bool, error) {
 	return self.migrationStaged(key.ObjectId)
 }
 
-// The first key whose copy differs. A fresh cross-log arrival, for which extra is given, must match in both directions.
-// The destination admin files a new boundary for each copied ref, which replaces its old source reseed marker. extra says
-// whether an object that only the destination lists is no difference (the file header's rows). unnamed says whether no
-// version of the source names an object that the destination lacks, or none does any more; matched gets each object that
-// both hold, as the destination listed it.
-func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, extra func(object *protocol.EvsListedObject) (bool, error), unnamed func(key string) (bool, error), matched func(object *protocol.EvsListedObject) error) (string, error) {
-	merge := extra != nil
+// The first key whose copy differs. A fresh cross-log arrival, which is a merge's, must match in both directions. The
+// destination admin files a new boundary for each copied ref, which replaces its old source reseed marker. extra gets each
+// object that only the destination lists, where it is given, and says for a merge whether that is no difference (the file
+// header's rows). unnamed says whether no version of the source names an object that the destination lacks, or none does any
+// more; matched gets each object that both hold, as the destination listed it.
+func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, merge bool, extra func(object *protocol.EvsListedObject) (bool, error), unnamed func(key string) (bool, error), matched func(object *protocol.EvsListedObject) error) (string, error) {
 	// the destination's list streams beside the source's: a goroutine walks it, handing each object over one at a time
 	type listed struct {
 		object *protocol.EvsListedObject
@@ -197,10 +196,10 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 			return nil
 		}
 		for !ended && held.GetKey() < object.GetKey() {
-			if merge {
+			if extra != nil {
 				if passed, err := extra(held); err != nil {
 					return err
-				} else if !passed {
+				} else if merge && !passed {
 					mismatch = held.GetKey()
 					return errStorageMigrateStop
 				}
@@ -229,12 +228,12 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 	if err != nil && !errors.Is(err, errStorageMigrateStop) {
 		return "", err
 	}
-	for mismatch == "" && merge && !ended {
+	for mismatch == "" && extra != nil && !ended {
 		passed, err := extra(held)
 		if err != nil {
 			return "", err
 		}
-		if !passed {
+		if merge && !passed {
 			return held.GetKey(), nil
 		}
 		if err := next(); err != nil {

@@ -35,10 +35,10 @@ func (self *testUpgradeStore) proveForTest(request *protocol.EvsMoveProofRequest
 	return &protocol.EvsMoveProofReply{Through: request.GetThrough(), Whole: request.GetThrough() == ""}
 }
 
-// The storage's way home, the source stopped: each store lets go of a versionless file's replaced content by itself, also
-// between the comparison and the source's own fold, which is no difference. What a version still names is one where this
-// device lacks it, small content that the source evacuated meanwhile too, since the source gives up its copy on the proof's
-// word.
+// The storage's way home, the source stopped: each store lets go of a versionless file's replaced content by itself, and the
+// source evacuates small content whenever that is due, also between the comparison and its own fold. Neither is a difference.
+// What a version still names is one where this device lacks it, small content that the source evacuated meanwhile too, since
+// the source gives up its copy on the proof's word.
 func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 	run, repo, source, here := newTestSecondTogether(t)
 	run.move.source = evsTestPipeClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -93,6 +93,7 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 	small, smallReplaced := segment("small", true), segment("small and replaced", true)
 	replacedSlot, standingSlot := slot("a removed file's key"), slot("a standing file's key")
 	foreign := segment("of no version", true)
+	otherSmall := &protocol.EvsListedObject{Key: small.GetKey(), ByteCount: small.GetByteCount(), Sha256: foreign.GetSha256()}
 
 	removal := &EvsCheckedChange{Change: &protocol.EvsChange{}, TokenPath: EvsTokenPath{EvsToken(evsTestId("a removed file"))}}
 	write := func(path string, slot *protocol.EvsListedObject, segments ...*protocol.EvsListedObject) *EvsCheckedChange {
@@ -150,7 +151,9 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 		{name: "small replaced content is gone here", source: objects{smallReplaced}, folded: objects{smallReplaced}},
 		{name: "a refused push's segment", source: objects{foreign}, folded: objects{foreign}},
 		{name: "small content stays staged at the source", here: objects{small}},
+		{name: "small content is evacuated before the source folds", folded: objects{small}, here: objects{small}},
 		{name: "small content is evacuated at the source and gone here", source: objects{small}, folded: objects{small}, key: small.GetKey()},
+		{name: "small content has other bytes here", folded: objects{small}, here: objects{otherSmall}, key: "proof"},
 		{name: "something new at the source", folded: objects{foreign}, key: "proof"},
 	} {
 		listed := func(more objects, standings ...*protocol.EvsListedObject) objects {

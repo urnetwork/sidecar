@@ -6,13 +6,15 @@
 // refs' rows are the mirror's, whose statements this device has checked one by one and whose every statement the
 // comparison finds here.
 //
-// Two kinds of keys are no rows but named beside a run, and the source leaves them out of its own fold whether it lists them
+// Three kinds of keys are no rows but named beside a run, and the source leaves them out of its own fold whether it lists them
 // or not:
 //
 //	of no version   what a push that the source refused left there, which this device doesn't hold
 //	replaced        a versionless version's segment, or a versionless path's slot, that no version names any more
 //	                (migrationReplaced). Each store lets go of it by itself, at a time of its own, so it may be gone at one
 //	                of the two, or go at the source before that has folded the run
+//	staged          small content that this device holds as an object with the right bytes, and that its source hasn't
+//	                evacuated from its push's record yet. It may, before it has folded the run
 //
 // The rows go to the source in runs. A run that was answered needs no second time: after a stop the source says how far it
 // is, and the rows up to there are left out.
@@ -87,7 +89,17 @@ func (self *storageMigrationRun) prove(ctx context.Context, repoId Id) (string, 
 	slices.SortFunc(refs, func(a storageHomeRow, b storageHomeRow) int { return bytes.Compare(a.refId.Bytes(), b.refId.Bytes()) })
 	// the objects are compared to the end before anything is said of the repo, the statements last in the list among them
 	objects := []storageHomeRow{}
-	key, err := storageMigrateCompare(ctx, self.source, self.destination, repoId, nil, func(key string) (bool, error) {
+	key, err := storageMigrateCompare(ctx, self.source, self.destination, repoId, false, func(object *protocol.EvsListedObject) (bool, error) {
+		name, err := ParseEvsMirrorName(object.GetKey())
+		if err != nil || name.Family != EvsMirrorSegments || !bytes.Equal(name.ObjectId, object.GetSha256()) {
+			return false, nil
+		}
+		staged, err := mirror.store.migrationStaged(name.ObjectId)
+		if staged {
+			objects = append(objects, storageHomeRow{key: object.GetKey(), unnamed: true})
+		}
+		return staged, err
+	}, func(key string) (bool, error) {
 		if !EvsMoveProofMayLack(key) {
 			return false, nil
 		}
