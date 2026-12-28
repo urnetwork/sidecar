@@ -167,6 +167,8 @@ func (self *storageTakeTestCopy) designate(sidecarIds ...Id) {
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	// the first read of a network's record forgets what was known of another one's devices
+	self.record()
 	copies, pin := self.device.sidecar.storageCopies(), state.Pin()
 	copies.stateLock.Lock()
 	defer copies.stateLock.Unlock()
