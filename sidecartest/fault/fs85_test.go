@@ -327,6 +327,35 @@ func (self *dirWorld) open(ctx context.Context, device *dirDevice) error {
 	return nil
 }
 
+// device's runs as a build before storage format 2 had them: each item is an announce entry of device's own stream, where
+// the client's own runs write this sidecar's card. Readers read both until the last entry expires (§16.11's M6 carrier
+// row), and an admin's moderation, the erasure runner and expiry work such entries until then.
+func (self *dirWorld) entryRuns(device *dirDevice) (*sidecar.DirectoryRuns, error) {
+	return sidecar.NewDirectoryRuns(&sidecar.DirectoryRunsArgs{
+		SidecarId: device.sidecarId,
+		Writer:    device.record.Writer(),
+		Runs:      device,
+		Auth:      func() sidecar.DirectoryAuthView { return self.directoryAuth.Tip() },
+		RepoItem:  device.client.RepoItem,
+		Clock:     self.clock,
+	})
+}
+
+// Announces P under title at version 1 as a build before storage format 2 did: an announce entry of device's own stream,
+// where AnnounceRepo writes P's file.
+func (self *dirWorld) announceRepoOnEntry(ctx context.Context, device *dirDevice, title string) error {
+	item, err := dirRepoItem(device, self.repoId, protocol.RepoKind_REPO_KIND_GENERAL, 1, self.clock.Now().UnixMilli(), title)
+	if err != nil {
+		return err
+	}
+	if _, err := device.record.Writer().Append(&sidecar.RecordDraft{
+		Kind: sidecar.RecordKindAnnounce, Source: sidecar.RecordSourceApprover, NoSession: true, Body: item,
+	}); err != nil {
+		return err
+	}
+	return device.record.Flush(ctx)
+}
+
 func newDirWorld(ctx context.Context) (*dirWorld, error) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	streams := sidecartest.NewFakeRecordStreams(clock, nil, nil)
