@@ -234,6 +234,16 @@ type sidecarRevokedAnswer struct {
 	generation int64
 }
 
+// Checks the claim of a bind of sidecarId's that our servers refused with sidecar_revoked, as VerifyRevocationClaim does, and
+// keeps their word where it doesn't verify.
+func (self *Sidecar) checkRevokedAnswer(ctx context.Context, sidecarId Id) (bool, error) {
+	revoked, unverified, err := self.judgeRevocationClaim(ctx)
+	if err == nil && unverified {
+		self.noteRevokedAnswer(sidecarId)
+	}
+	return revoked, err
+}
+
 func (self *Sidecar) noteRevokedAnswer(sidecarId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

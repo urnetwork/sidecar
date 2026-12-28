@@ -1308,6 +1308,7 @@ parentheses.
 | [HOME-10](#home-10) | The policy holds with no server to enforce it | P1 | M5 | stack (store, island) |
 | [HOME-11](#home-11) | A phone's data comes back from its own backup | P2 | M8 | stack (island) |
 | [HOME-12](#home-12) | An account page asks for the sign-in once after a start, on Windows and Linux | P0 | M8; this release | package tests, by hand on each system |
+| [HOME-13](#home-13) | A device that was removed still has the storage: export it, then come in again | P1 | M8; this release | stack (store) |
 
 **TEAM.** Teams: people, roles, rules and removal
 
@@ -2720,7 +2721,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | L6 | Upgrade to a compute plan or Team | [HOME-7](#home-7) |
 | L7 | Downgrade to Community, chosen or by a lapse | [HOME-8](#home-8), [LIFE-5](#life-5) |
 | L8 | Receive mail and deposits with no hosted store | [HOME-9](#home-9) |
-| L9 | Export and restore | [HOME-6](#home-6), [DAY-3](#day-3) |
+| L9 | Export and restore | [HOME-6](#home-6), [HOME-13](#home-13), [DAY-3](#day-3) |
 | L10 | Policy without server gates | [HOME-10](#home-10) |
 | L11 | The bar, the status and the wizard in every app | [HOME-4](#home-4) |
 | L12 | An indexer enclave holds the store | [ENC-4](#enc-4), [ENC-6](#enc-6) |
@@ -4629,6 +4630,40 @@ outside: a copier that follows each backup service's rules.
 *P0 · M8; this release · package tests, by hand on each system · from UI-182; DESIGN §18.7, D-SDK-11*
 
 **It holds when** — after a sign-in, a quit and a new start, the VPN connects, Burner and Bot work, and nothing has asked for anything. The first account page then asks "Sign in again", once, and no other page asks until the app closes. The network's sign-in is in no file of the app, before that and after it. On the Mac nobody is asked, and another program of the same person can't read the file. Being built (2026-12-25).
+
+<a id="home-13"></a>
+
+##### HOME-13. A device that was removed still has the storage: export it, then come in again
+
+*P1 · M8; this release · stack (store) · from L9, D816; DESIGN §11.13.1, owner decisions 1655 and 1683*
+
+The device that holds a Community network's storage is out of the network, and what was saved there can be on no other device.
+Its person gets at all of it, and decides alone when it goes.
+
+**Who:** sam, a NAS holding the store, a phone, a USB disk, a new laptop and the 12 words, and a computer with a full copy.
+
+1. Sam removes the NAS on the phone's list of devices, and then the phone is lost. The NAS says that it was signed out. Its
+   Storage page has the export and nothing else of the network. Sam exports to the disk, and the new laptop has every note back
+   from it with the 12 words.
+2. Sam signs the NAS out: a no changes nothing, a yes deletes its storage. It comes in as a new device and opens the notes on the
+   laptop.
+3. The other way out: the NAS dies, and the computer's full copy takes its place. Then the NAS runs again. Its own log doesn't
+   know that it was removed, and our servers refuse its sign-in. Sam exports there, signs it out and brings it in again.
+
+**Holds**
+
+- Nothing deletes the storage on a removed device but its person's yes there. Our servers' word opens the question and answers it
+  never.
+- The question says what goes and how to save it first. After a no the same export finds everything still there.
+- The device comes in with another identity, and what the network wrote meanwhile opens on it.
+
+**Also:** An error, a timeout or another refusal of the sign-in doesn't open the question (sidecar
+`TestOnlyARevokedAnswerIsOurServersWordForTheSignOut`). The NAS starts again after the refusal and asks once more.
+
+*Uses* sdk: `OpenStorageViewController`, `OpenStorageCopiesViewController`, `GetApprovals.RevokeDevice`, `Storage.Import`; CLI:
+`ur storage status`, `ur storage export`, `ur connect`, `ur logout`, `ur storage join`; services: api, connect, sockets.
+
+*In* `user_home_removed_test.go`, `TestE2eUserHome13`, `TestE2eUserHome13LostHolder`.
 
 #### TEAM. Teams: people, roles, rules and removal
 
@@ -24352,6 +24387,7 @@ No row of build 869 had run when this was written.
 | [HOME-9](#home-9) | P1 | island, store | `IndexerAway` (store); `PhoneReceives`, `ReceiverMoves`, `TwoReceivers`, `Wake` (island) | — |
 | [HOME-10](#home-10) | P1 | store, island | — | — |
 | [HOME-11](#home-11) | P2 | island | — | — |
+| [HOME-13](#home-13) | P1 | store | `LostHolder` (store) | — |
 <!-- /schedule -->
 
 #### 11.3.4 TEAM: Teams: people, roles, rules and removal
