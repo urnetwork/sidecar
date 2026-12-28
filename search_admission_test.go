@@ -102,7 +102,9 @@ func TestSearchAgentsShowNothingAHeldViewLeavesOut(t *testing.T) {
 }
 
 // A held view that has not answered of a hit when a page's time, or its call, ends has refused nothing: the search gives
-// the hit on that page or a later one, and counts it, whether the index or a scan found it.
+// the hit on that page or a later one, and counts it, whether the index or a scan found it. A host that holds hits back
+// counts on each page the hits it shows there, and calls a search whole only where an index held all of its breadth
+// (searchVisible), so a scan's pages end with no cursor and are not complete.
 func TestSearchGivesAHitItsPageEndedAskingAbout(t *testing.T) {
 	indexed := newTestEngineWorld(t, nil,
 		testEngineDocument(t, "doc", 1, 1, "notes/harbor-a.md", "harbor lights"),
@@ -114,9 +116,10 @@ func TestSearchGivesAHitItsPageEndedAskingAbout(t *testing.T) {
 		world    *testEngineWorld
 		args     SearchToolArgs
 		endsCall bool
+		whole    bool
 	}{
-		{name: "index, the page ends", world: indexed, args: SearchToolArgs{Query: "harbor"}},
-		{name: "index, the call ends", world: indexed, args: SearchToolArgs{Query: "harbor"}, endsCall: true},
+		{name: "index, the page ends", world: indexed, args: SearchToolArgs{Query: "harbor"}, whole: true},
+		{name: "index, the call ends", world: indexed, args: SearchToolArgs{Query: "harbor"}, endsCall: true, whole: true},
 		{name: "scan, the page ends", world: scanned, args: SearchToolArgs{Query: "harbor", Repos: []string{"id:" + scanned.sync.repoId.String()}, Ref: "draft"}},
 		{name: "scan, the call ends", world: scanned, args: SearchToolArgs{Query: "harbor", Repos: []string{"id:" + scanned.sync.repoId.String()}, Ref: "draft"}, endsCall: true},
 	} {
@@ -138,6 +141,7 @@ func TestSearchGivesAHitItsPageEndedAskingAbout(t *testing.T) {
 		documents := map[string]bool{}
 		args, ctx := test.args, callCtx
 		var last *SearchToolResult
+		counted := 0
 		for range 8 {
 			result, err := tools.Search(ctx, env, &args)
 			if err != nil {
@@ -146,13 +150,14 @@ func TestSearchGivesAHitItsPageEndedAskingAbout(t *testing.T) {
 			for _, hit := range result.Hits {
 				documents[hit.Doc.Key] = true
 			}
-			if last = result; result.Status.Complete {
+			counted += result.Counts.Confirmed + result.Counts.Possible
+			if last = result; result.Status.NextCursor == "" {
 				break
 			}
 			args, ctx = SearchToolArgs{Cursor: result.Status.NextCursor}, t.Context()
 		}
-		if len(documents) != 2 || !last.Status.Complete || last.Counts.Confirmed+last.Counts.Possible != 2 {
-			t.Errorf("%s: the hits %v, counts %+v, complete %t", test.name, documents, last.Counts, last.Status.Complete)
+		if len(documents) != 2 || last.Status.NextCursor != "" || last.Status.Complete != test.whole || counted != 2 {
+			t.Errorf("%s: the hits %v, %d counted, the last page %+v, %+v", test.name, documents, counted, last.Counts, last.Status)
 		}
 	}
 }
