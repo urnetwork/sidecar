@@ -357,6 +357,8 @@ func TestEvsQueueKeepsADepositTheStoreRefuses(t *testing.T) {
 				}
 			}
 			writer.test.clock.advance(5 * writer.test.client.settings.QueueOutcomeKeep)
+			// gkm gives a drop key that hasn't lapsed by then
+			writer.test.client.args.Gkm = queuedDepositGkm(t, writer)
 			writer.restart(t)
 			client := writer.test.client
 			row := writer.kept(t, 1)[0]
