@@ -290,7 +290,8 @@ paths:
             of an Embed network, of a client an agent key opened, of an adopted
             device and of a child client, API keys, JWTs carrying API-key
             provenance, and credentials without the required role. The refusal
-            is plain text: the example is a refused client JWT's.
+            is plain text: the example is a refused client JWT's, and an agent
+            key's is the message of `AgentKeyRefused`.
           content:
             text/plain:
               schema:
@@ -1226,7 +1227,11 @@ paths:
         "401":
           description: The caller is not a client, or its client is removed.
         "403":
-          description: The caller is no device that could remove one.
+          description: |
+            The caller is no device that could remove one.
+
+            An agent key is refused with 403 too, with the plain text
+            message of `AgentKeyRefused`.
         "503":
           description: The network's state is not available.
 
@@ -1282,7 +1287,16 @@ paths:
         "401":
           description: The token doesn't verify, or is for another request.
         "403":
-          description: The caller is not `ur` with this command allowed.
+          description: |
+            The caller is not `ur` with this command allowed.
+
+            A client JWT is refused with 403 too, with the plain text below, and
+            an agent key with the plain text message of `AgentKeyRefused`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: A client token cannot administer the network. Use the network's root token or an API key.
   /sidecar/waiting-refuse:
     post:
       tags:
@@ -1881,7 +1895,12 @@ paths:
         "400":
           description: A malformed pin.
         "403":
-          description: A pin the hosted log does not end at, or a caller that is no Owner's device.
+          description: |
+            A pin the hosted log does not end at, or a caller that is no Owner's
+            device.
+
+            An agent key is refused with 403 too, with the plain text
+            message of `AgentKeyRefused`.
           content:
             application/json:
               schema:
@@ -6814,6 +6833,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameResult"
+        "403":
+          $ref: "#/components/responses/ClientJwtRefused"
 
   /network/name/x-start:
     post:
@@ -6842,6 +6863,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameXStartResult"
+        "403":
+          $ref: "#/components/responses/ClientJwtRefused"
 
   /network/name/x-finish:
     post:
@@ -6869,6 +6892,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameOfferResult"
+        "403":
+          $ref: "#/components/responses/ClientJwtRefused"
 
   /network/name/claim:
     post:
@@ -6897,6 +6922,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameClaimResult"
+        "403":
+          $ref: "#/components/responses/ClientJwtRefused"
 
   /network/name/claim-cancel:
     post:
@@ -6921,6 +6948,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameDoneResult"
+        "403":
+          $ref: "#/components/responses/ClientJwtRefused"
 
   /network/name/hand-over:
     post:
@@ -6947,6 +6976,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameHandOverResult"
+        "403":
+          $ref: "#/components/responses/ClientJwtRefused"
 
   /network/name/object:
     post:
@@ -6972,6 +7003,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameDoneResult"
+        "403":
+          $ref: "#/components/responses/ClientJwtRefused"
 
   /network/name/show-handle:
     post:
@@ -6996,6 +7029,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameDoneResult"
+        "403":
+          $ref: "#/components/responses/ClientJwtRefused"
 
   /names/addresses-moved:
     get:
@@ -7056,6 +7091,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameDoneResult"
+        "403":
+          $ref: "#/components/responses/AgentKeyRefused"
 
   /names/report:
     post:
@@ -7084,6 +7121,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameDoneResult"
+        "403":
+          $ref: "#/components/responses/AgentKeyRefused"
 
   /names/case:
     post:
@@ -7112,6 +7151,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameCaseResult"
+        "403":
+          $ref: "#/components/responses/AgentKeyRefused"
 
   /names/case-act:
     post:
@@ -7143,6 +7184,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameCaseResult"
+        "403":
+          $ref: "#/components/responses/AgentKeyRefused"
 
   /network/dns/alias-release:
     post:
