@@ -112,11 +112,16 @@ func (self *testParkedDaemon) settled(t *testing.T) {
 	}
 }
 
-// What the model read last.
+// What the model read last, but for the note on its workspace, which a reopened agent's first call ends with (owner decision
+// 1168).
 func (self *testParkedDaemon) heard() string {
 	calls := self.world.router.made()
 	messages := calls[len(calls)-1].Messages
-	return messages[len(messages)-1].Text()
+	last := len(messages) - 1
+	if 0 < last && messages[last].Text() == harnessWorkspaceGoneNote {
+		last--
+	}
+	return messages[last].Text()
 }
 
 // The one thread of the parked call.

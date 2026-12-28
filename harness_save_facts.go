@@ -1328,6 +1328,8 @@ func (self *ApprovalApprover) ownRequestFacts(ctx context.Context, request *Stor
 	}
 	kind := SidecarActionKind(request.Action.Action.GetKind())
 	facts := (&harnessSaveFacts{}).kind(kind)
+	// the kind is the whole request's, and the page's lines keep the numbers of their own things
+	facts.entry, facts.lines[0].Entry = 0, 0
 	if render, _, err := self.render(ctx, request); err != nil || render == nil {
 		facts.unread(ApprovalLineDetails)
 	} else {

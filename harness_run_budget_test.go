@@ -371,7 +371,8 @@ func TestHarnessRunBudgetChargesCappedAncestors(t *testing.T) {
 func TestHarnessRunBudgetHoldOutcomes(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	budgets := world.runBudgets
-	capNanoUsd := 3 * harnessRunBudgetTestWorstCase
+	// the three calls below that are settled at their worst case, and room left
+	capNanoUsd := 4 * harnessRunBudgetTestWorstCase
 	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: capNanoUsd}}).(*harnessAgent)
 	runId := agent.run.Id()
 	log := harnessCollect(t, agent)
@@ -413,7 +414,7 @@ func TestHarnessRunBudgetHoldOutcomes(t *testing.T) {
 	unsettled.events[len(unsettled.events)-2].Usage.chargeUnknown = true
 	world.router.script(unsettled)
 	if stop, _ := harnessRunBudgetPrompt(t, agent, log, "counted without a charge"); stop != HarnessStopEnded ||
-		budgets.room(runId, capNanoUsd) != capNanoUsd-2*harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
+		budgets.room(runId, capNanoUsd) != capNanoUsd-3*harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
 		t.Fatalf("an answer with no charge yet: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
 	}
 

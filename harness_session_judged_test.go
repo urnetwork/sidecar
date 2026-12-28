@@ -265,7 +265,7 @@ func TestSessionClaimOutlivesAnApiThatGivesNoToken(t *testing.T) {
 // `ur harness` and an attached terminal read. One that is still at an earlier event as the agent closes reads the run's
 // end and its reason all the same.
 func TestSessionClaimThatEndsReachesEachView(t *testing.T) {
-	owner, agent, _ := testSessionClaimSidecar(t)
+	owner, agent, _ := testSessionClaimScheduledSidecar(t)
 	ctx, cancel := context.WithTimeout(t.Context(), testScaled(10*time.Second))
 	defer cancel()
 	harness, router := agent.harness, agent.harness.router.(*harnessScriptedRouter)

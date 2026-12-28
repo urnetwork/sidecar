@@ -147,7 +147,9 @@ type testGivenFolderWorld struct {
 
 func newTestGivenFolderWorld(t *testing.T) *testGivenFolderWorld {
 	t.Helper()
-	world := &testGivenFolderWorld{t: t, sidecar: newTestSidecar(t), phone: &testGivenFolderPhone{files: map[string]string{}},
+	// the list is kept in the device's own store, which opens once the device is in a network
+	instance, _, _ := enrolledInstance(t)
+	world := &testGivenFolderWorld{t: t, sidecar: newTestStorageSidecar(t, instance, NewId()), phone: &testGivenFolderPhone{files: map[string]string{}},
 		gate: &testGivenFolderGate{t: t, says: true, ended: map[string]*SidecarOutcome{}}}
 	t.Cleanup(world.sidecar.SetGivenFolderAccess(world.phone))
 	var err error

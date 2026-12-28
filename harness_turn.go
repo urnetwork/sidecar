@@ -918,7 +918,7 @@ const harnessStopUnclaimed = "this device's claim on its session ran out, or ano
 // The run's end on an abort. One that nobody asked for says why it came: the run's hold on its session is gone.
 func (self *harnessAgent) aborted() *harnessRunEnd {
 	end := &harnessRunEnd{stopReason: HarnessStopAborted, aborted: true}
-	if !self.lease.live() {
+	if !self.lease.open() {
 		end.errorMessage = harnessStopUnclaimed
 	}
 	return end

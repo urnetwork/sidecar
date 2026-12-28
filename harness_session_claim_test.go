@@ -1128,6 +1128,7 @@ func TestSessionClaimMakesTheFirstVault(t *testing.T) {
 // The device's own Harness makes that vault: without it the first session of a member with none could take no claim.
 func TestSessionClaimOfADeviceMakesItsVault(t *testing.T) {
 	device, _, _ := newIdentityTestSidecar(t)
+	device.ctx = t.Context()
 	component, err := newSidecarHarness(device)
 	if err != nil {
 		t.Fatal(err)
@@ -1181,9 +1182,33 @@ func awaitSessionExpiryTimer(t *testing.T, ctx context.Context, clock *harnessTe
 // first writer depends on this Sidecar's exact enrollment, as in sessionClaimVault.
 func testSessionClaimSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSessionClaims) {
 	t.Helper()
+	return testSessionClaimSidecarOf(t, false)
+}
+
+// As testSessionClaimSidecar, with a run of a schedule. Its session ends with its claim's proof, as before owner decision 1142
+// (QD-2094); the person's own goes on without one.
+func testSessionClaimScheduledSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSessionClaims) {
+	t.Helper()
+	return testSessionClaimSidecarOf(t, true)
+}
+
+// Has the run's file say that a schedule started it, which its next reopening reads.
+func testSessionRunIsScheduled(t *testing.T, world *harnessTestWorld, runId Id) {
+	t.Helper()
+	if err := world.runs.update(t.Context(), runId, func(run *RunFile) { run.Scheduled = true }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// See testSessionClaimSidecar and testSessionClaimScheduledSidecar.
+func testSessionClaimSidecarOf(t *testing.T, scheduled bool) (*Sidecar, *harnessAgent, *harnessSessionClaims) {
+	t.Helper()
 	registry := newHarnessTestOpenRuns()
 	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: registry})
 	runId := world.agent(t, &HarnessAgentSpec{Name: "registered"}).Run().Id()
+	if scheduled {
+		testSessionRunIsScheduled(t, world, runId)
+	}
 	_, first, second := testSessionClaimPair(t, runId)
 	harness, err := NewHarness(&HarnessArgs{
 		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
@@ -1201,7 +1226,7 @@ func testSessionClaimSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSes
 	first.owner = ctx
 	harness.sessionClaims = first
 	registration := newSidecarComputeRegistration(harnessComponentName, func(sidecar *Sidecar) (*sidecarHarness, error) {
-		return &sidecarHarness{sidecar: sidecar, harness: harness, unwatchFinishes: func() {}}, nil
+		return &sidecarHarness{sidecar: sidecar, harness: harness, unwatchFinishes: func() {}, unwatchEnds: func() {}}, nil
 	}, (*sidecarHarness).close)
 	owner.compute.Store(newSidecarComputeComponents(owner, []*sidecarComputeRegistration{registration}))
 	// The run loop closes compute components after cancellation.
@@ -1218,7 +1243,11 @@ func testSessionClaimSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSes
 	if err != nil || len(opened) != 1 {
 		t.Fatal("could not reopen the registered run", err)
 	}
-	return owner, opened[0].(*harnessAgent), second
+	agent := opened[0].(*harnessAgent)
+	if agent.lease.goesOn == scheduled {
+		t.Fatalf("a run whose schedule is %t goes on without its claim: %t", scheduled, agent.lease.goesOn)
+	}
+	return owner, agent, second
 }
 
 // A daemon that crashed finds its own claim standing, on which nobody relies any more, and takes its run up without a wait

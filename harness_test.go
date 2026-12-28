@@ -575,12 +575,25 @@ func (self *harnessEventLog) until(t *testing.T, eventType HarnessEventType) []*
 				return events
 			}
 		case <-time.After(testScaled(60 * time.Second)):
-			t.Fatalf("no %s, and nothing else any more, after %d events: %v", eventType, len(events), harnessEventTypesOf(events))
+			t.Fatalf("no %s, and nothing else any more, after %d events: %v; calls that failed: %q", eventType, len(events), harnessEventTypesOf(events),
+				harnessFailedCallsOf(events))
 			return nil
 		}
 	}
 	t.Fatalf("no %s among %d events, the last %v", eventType, len(events), harnessEventTypesOf(events[len(events)-64:]))
 	return nil
+}
+
+// What the model read of each call that failed, so that a test which misses an event says why it didn't come.
+func harnessFailedCallsOf(events []*HarnessEvent) []string {
+	failed := []string{}
+	for _, event := range events {
+		isError, result := false, json.RawMessage{}
+		if event.Type == HarnessEventToolExecutionEnd && event.Decode("isError", &isError) && isError && event.Decode("result", &result) {
+			failed = append(failed, string(result))
+		}
+	}
+	return failed
 }
 
 // A run whose steps come slowly is waited for as long as they come.
