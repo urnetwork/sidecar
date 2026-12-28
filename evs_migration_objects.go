@@ -171,14 +171,40 @@ func (self *evsMirrorRun) indexMigrationRecords(ctx context.Context, log *evsMig
 	return nil
 }
 
-// Indexes what one checked statement changes and names.
+// Indexes what one checked statement changes and names, and the staged segments of it that the mirror holds.
 func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) error {
 	content, err := self.migrationRecords(ctx, log, head, statement)
 	if err != nil {
 		return err
 	}
 	defer content.Close()
-	return log.index(statement.Version, content)
+	if err := log.index(statement.Version, content); err != nil {
+		return err
+	}
+	return self.noteMigrationStaged(content.Payload)
+}
+
+// Notes a version's staged segments that the mirror holds, in the push's record or as objects. The copy of a version notes
+// them too, but one that an earlier program copied has none noted.
+func (self *evsMirrorRun) noteMigrationStaged(checked *EvsCheckedPayload) error {
+	for _, object := range checked.NewObjects {
+		if object.Kind != protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT {
+			continue
+		}
+		held := checked.stagedWithin(object.Id) != nil
+		if !held {
+			var err error
+			if held, err = self.mirror.store.Has(EvsMirrorSegmentKey(object.Id)); err != nil {
+				return err
+			}
+		}
+		if held {
+			if err := self.replayStaged.note(object.Id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Writes the newest version of each token path that a checked version changes, the newest that removes it, and what the
