@@ -578,11 +578,15 @@ func sessionSearchTouched(calls []*RecordReadEntry) []*protocol.FileLink {
 func sessionSearchMatchFiles(ctx context.Context, view *SessionRunView, normalizer *indexNormalizer, query *SearchQuery, files sessionSearchFileMatcher,
 	touched []*protocol.FileLink) (matched, seenText, partial bool, err error) {
 	sink := sessionSearchMatcher{ctx: ctx, searchNeedleSink: searchNewNeedleSink(query)}
-	partial = view.unheld
+	// what was erased or expired is no gap: there is nothing left that a search could find
+	partial = view.unread
 	readItems := map[Id]bool{}
 	for _, node := range view.Nodes {
 		if err := ctx.Err(); err != nil {
 			return false, false, false, err
+		}
+		if node.wordsGone() {
+			continue
 		}
 		item, held := view.itemOf(node)
 		if !held || node.Invalid != nil || item.Invalid != nil {

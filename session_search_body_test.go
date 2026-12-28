@@ -149,6 +149,7 @@ func TestSessionSearchHeldBodyFailure(t *testing.T) {
 	host.identity = identity
 	host.stateLock.Unlock()
 	afterRead = func() RecordAuthView {
+		afterRead = nil
 		reader.noteErased(log.logId, []Id{older.EntryId}, nil)
 		return world.auth
 	}
@@ -156,10 +157,13 @@ func TestSessionSearchHeldBodyFailure(t *testing.T) {
 	if err != nil || !read || len(result.Runs) != 0 || result.Incomplete == nil || !result.Incomplete.HistoryUnavailable {
 		t.Fatalf("stale failure returned %+v, error %v", result, err)
 	}
-	afterRead = nil
+	// it read the vault once more, which failed, before it said so
+	if streams.calls == 0 {
+		t.Fatal("a person's search left a vault that changed as it was")
+	}
+	streams.calls = 0
 	result, err = search()
-	if err != nil || read || len(result.Runs) != 1 || result.Incomplete == nil || len(result.Incomplete.NotSearched) != 1 ||
-		result.Incomplete.NotSearched[0] != (Id{1}) || streams.calls != 0 {
+	if err != nil || read || len(result.Runs) != 1 || result.Runs[0].RunId == (Id{1}) || result.Incomplete != nil || streams.calls != 0 {
 		t.Fatalf("erased body returned %+v after %d syncs, error %v", result, streams.calls, err)
 	}
 }
