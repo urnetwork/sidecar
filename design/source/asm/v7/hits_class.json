@@ -3619,8 +3619,8 @@
   "line": 40,
   "col": 245,
   "match": "pooled",
-  "snippet": "each island or network store on the person's devices with its holder's optional cap (owner decision 816). Pro includes 10 GB hosted, and a Team 10 GB for each paid seat, pooled, without credit (owner decision 1341, the owner's own; being built, 2026-12-25). Every compute plan includes UR Pro and so the 10 GB (owner decision 1365). Compute plans",
-  "reading": "A Team's 10 GB for each paid seat are one pool shared by its members (owner decisions 1341, 1365), a quota and no MinIO pool (145).",
+  "snippet": "each island or network store on the person's devices with its holder's optional cap (owner decision 816). Pro includes 10 GB hosted, and a Team 10 GB for each paid seat, pooled, without credit (owner decision 1341, the owner's own; built, in no release, 2026-12-28). Every compute plan includes UR Pro and so the 10 GB (owner decision 1365). Comp",
+  "reading": "A Team's storage without credit, 10 GB a paid seat, counted together for the network (owner decision 1341); no pool of storage clusters.",
   "live": false,
   "gap": false,
   "stated": false,
@@ -3666,9 +3666,22 @@
   "source": "hand-2026-12-01"
  },
  {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 53,
+  "col": 72,
+  "match": "pooled",
+  "snippet": "    storage: 0                          # 0 / 10gb / Pro's a paid seat, pooled: hosted bytes included without",
+  "reading": "The key `storage` of pro.yml: a Team's included bytes, Pro's for each paid seat, counted together (owner decision 1341); no pool of storage clusters.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-28"
+ },
+ {
   "family": "device_cap_1000",
   "file": "20-QUOTA.md",
-  "line": 57,
+  "line": 59,
   "col": 68,
   "match": "member-device cap",
   "snippet": "                                        # and agents alike, with no member-device cap; whichever device",
@@ -3681,7 +3694,7 @@
  {
   "family": "pools",
   "file": "20-QUOTA.md",
-  "line": 104,
+  "line": 106,
   "col": 49,
   "match": "pooled",
   "snippet": "                                        # seats, pooled; every other key keeps its team value",
@@ -3694,7 +3707,7 @@
  {
   "family": "mib64_trigger",
   "file": "20-QUOTA.md",
-  "line": 217,
+  "line": 219,
   "col": 9,
   "match": "64 MiB",
   "snippet": "draw     64 MiB (16 MiB on Community), or, when that is more, 4 s of the lease's own measured rate rounded up to a",
@@ -3707,7 +3720,7 @@
  {
   "family": "rebalance",
   "file": "20-QUOTA.md",
-  "line": 242,
+  "line": 244,
   "col": 35,
   "match": "rebalanced",
   "snippet": "         earliest), the shares are rebalanced from a measurement, FlushTransferDebits, AdvancePayment and",
@@ -3720,7 +3733,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 289,
+  "line": 291,
   "col": 21,
   "match": "Redis reservations escrow and edge leases",
   "snippet": "         per-balance Redis reservations escrow and edge leases use (server/model/subscription_redis_admission.go);",
@@ -3733,7 +3746,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 298,
+  "line": 300,
   "col": 49,
   "match": "Redis loss over-admits, as for leases",
   "snippet": "bound    overshoot past the balance is only what Redis loss over-admits, as for leases (20.15); grants shrink as",
@@ -3746,7 +3759,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 316,
+  "line": 318,
   "col": 165,
   "match": "14 days",
   "snippet": "| `tls_endpoints`: publish grants per (host, port) | grant activation; `ValidateListen` (§13.9) | refused | grants expire; standing names over quota suspended after 14 days by `model.SetTlsSuspension` with reason `quota:downgrade` and no `abuse_case`, lifted on renewal: no §21 action, so not mailed, not counted toward `restricted` or escala",
@@ -3759,7 +3772,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 317,
+  "line": 319,
   "col": 95,
   "match": "14 days",
   "snippet": "| `dns_entries`: user RRsets | record CAS (§12.8) | refused | newest over quota withheld after 14 days |",
@@ -3772,7 +3785,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 318,
+  "line": 320,
   "col": 155,
   "match": "14 days",
   "snippet": "| custom domains, mail From included (§14.6) | `custom-host-add` (§12.8) | every plan within its DNS and TLS quotas | withhold only over-quota hosts after 14 days. Keep mail hosts' MX, TLSA and routing. |",
@@ -3785,7 +3798,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 325,
+  "line": 327,
   "col": 35,
   "match": "14 days",
   "snippet": "**Downgrade clock.** A downgrade's 14 days count from `NetworkDowngradeTime` (20.5): a Team whose cycle invoice never pays keeps `team` for the period `RefreshTeamTransferBalances` granted at its anchor plus the ",
@@ -3798,7 +3811,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 325,
+  "line": 327,
   "col": 227,
   "match": "14 days",
   "snippet": "tworkDowngradeTime` (20.5): a Team whose cycle invoice never pays keeps `team` for the period `RefreshTeamTransferBalances` granted at its anchor plus the grace, and its 14 days of withholding, and with them DNS's (§12), count from the moment `NetworkTierOf` drops, so day 13 changes nothing for a Team as for Pro (owner decision 523). Only a fall",
@@ -3811,7 +3824,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 593,
+  "line": 595,
   "col": 274,
   "match": "14 days",
   "snippet": "y devices as it likes, on every plan: the 100 that every plan had is gone, and only `concurrent_clients` counts. A network with more than 100 top-level clients active in 14 days still has no live peer list, but its connected devices count and are held to its plan like any network's: they register unlisted, one entry each, and the gate counts by ",
@@ -3824,7 +3837,7 @@
  {
   "family": "pools",
   "file": "20-QUOTA.md",
-  "line": 601,
+  "line": 603,
   "col": 1828,
   "match": "pooled",
   "snippet": "ing admins are told at the failed payment and on the day the plan ends. A team the stores alone bill has no Stripe subscription, so no overage: its transfer stops at its pooled cap, as Pro's does at its own. So does a Team's that Stripe bills by the year, since its overage is a monthly meter; the page says so at the yearly price. This replaces ",
@@ -3837,7 +3850,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 620,
+  "line": 622,
   "col": 76,
   "match": "Redis reservations, leases",
   "snippet": "// server/model: the only order of a payer's transfer balances, for escrow, Redis reservations, leases and settlement",
@@ -3850,7 +3863,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 722,
+  "line": 724,
   "col": 783,
   "match": "Redis loss; stateless evs",
   "snippet": "ript per network (20.7); count hosted copies including those retained on credits, while each holder counts only its local store (D-QUOTA-13). *Why:* exact counts survive Redis loss; stateless evs has no counter to lock (owner decision 2); maintenance and erasure must work in a full network, no eraser can spend another's allowance or turns, and paced closures stay",
@@ -3863,7 +3876,7 @@
  {
   "family": "pools",
   "file": "20-QUOTA.md",
-  "line": 758,
+  "line": 760,
   "col": 740,
   "match": "pooled",
   "snippet": "ner 2026-11-25 (owner decision 911):** the plans are Community, Pro and Team: storage 100 MB on Community and 100 GB on Pro, each paid Team seat adding about Pro's caps, pooled, per-use addresses with no cap or daily limit, and Enterprise named as custom services (20.4). **Amended by owner 2026-11-26 (owner decisions 922, 929, 930):** Team's fi",
@@ -3876,20 +3889,20 @@
  {
   "family": "pools",
   "file": "20-QUOTA.md",
-  "line": 758,
-  "col": 1283,
+  "line": 760,
+  "col": 1551,
   "match": "pool",
-  "snippet": " and CO-139.** Community and Pro use local stores. Hosted storage on Compute plans and Team costs 0.05 credits per logical GB-month, charged hourly. There is no included pool, storage overage meter or free keep on credits (20.4, 20.7, 20.9). *Residual:* none.",
-  "reading": "No storage pool is included in the plan. Logical usage and reserves (CO-138, CO-139) have no bearing on MinIO pools (145).",
+  "snippet": ".4, 20.7, 20.9). **Amended by owner 2026-12-25 (owner decision 1341):** Pro includes 10 GB of storage with us without credit, and a Team 10 GB for each paid seat, as one pool; every compute plan includes UR Pro and so its 10 GB (owner decisions 1365 and 1386). Only what a network holds above them is charged. **Amended by owner 2026-12-26 (own",
+  "reading": "Q-QUOTA-1's amendment by owner decision 1341: a Team's 10 GB a paid seat are one pool of bytes; no pool of storage clusters.",
   "live": false,
   "gap": false,
   "stated": false,
-  "source": "assembly-owner-sources"
+  "source": "hand-2026-12-28"
  },
  {
   "family": "device_cap_1000",
   "file": "20-QUOTA.md",
-  "line": 831,
+  "line": 833,
   "col": 208,
   "match": "member-device cap",
   "snippet": "* §14 and §15 bill by lease. §7.5's Team routes check `NetworkTierOf`; §7 carries the declaration in the client JWT and bounds admissions by `config_admissions`, with no member-device cap (§7.9; owner decision 144). §11.13 derives pack and parcel ids from their bytes, and its nightly pass lists each repo's prefixes for 20.7's count and deletes a pack or p",
@@ -3902,7 +3915,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 838,
+  "line": 840,
   "col": 2,
   "match": "Redis loss over-admits leases",
   "snippet": "| Redis loss over-admits leases, relayed reservations and rates, or reservations confuse the contract reconciler | Medium | Medium | lease size; grants that shrink near zero; own namespace; nightly rec",
@@ -3915,7 +3928,7 @@
  {
   "family": "mib64_trigger",
   "file": "20-QUOTA.md",
-  "line": 840,
+  "line": 842,
   "col": 371,
   "match": "64 MiB",
   "snippet": "ne bound), and CLOSURE pushes' inline records and staged index files ride their NVMe batch until evacuation moves or drops them; unpaced, an eraser could spend its day's 64 MiB in a minute, 5,000 uploads a second for a Team's 5,000 erasers, 12-20× the HDD sets' ~8,000-12,800 drive operations a second (§19.6), though that day's ~312.5 GiB averag",
@@ -3928,7 +3941,7 @@
  {
   "family": "pools",
   "file": "20-QUOTA.md",
-  "line": 855,
+  "line": 857,
   "col": 550,
   "match": "pooled",
   "snippet": "d share escrow, the seat model built, the conversion in place too, and Team's three seats for $10 waiting for the owner's Stripe prices, the store's subscription and the pooled per-seat quotas decided ahead of their code (owner decisions 911, 922, 929, 930, 934); 5,000 `config_admissions` with no member-device cap (owner decision 144); the team",
@@ -3941,7 +3954,7 @@
  {
   "family": "device_cap_1000",
   "file": "20-QUOTA.md",
-  "line": 855,
+  "line": 857,
   "col": 678,
   "match": "member-device cap",
   "snippet": " prices, the store's subscription and the pooled per-seat quotas decided ahead of their code (owner decisions 911, 922, 929, 930, 934); 5,000 `config_admissions` with no member-device cap (owner decision 144); the team directory's request limits and accounting at M6 (D-QUOTA-11), its card cap with cards at M10 (D-PHASE-11); at M10 (owner decision 169), wi",

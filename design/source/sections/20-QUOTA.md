@@ -37,7 +37,7 @@ Decided (Q-QUOTA-1); canonical for tier numbers and prices. The owner's plans of
 | Item | PLAN.md | Other source | Community/Pro/Team |
 |---|---|---|---|
 | Team price | $100/mo + usage | $20–40/seat, inferred (P5:845, :879) | the first three seats $10 a month or $80 a year together, then $10 a month or $80 a year a seat, one price in every region and store (owner decisions 911, 922, 930); seats bought up front and kept until removed (20.9; owner decision 929); Auditor, Billing admin, agents take none; overage at existing rates (20.9) |
-| `storage` | 1/20/200 GB | 1/100 GB (UI:87-89) | Community and Pro local, each island or network store on the person's devices with its holder's optional cap (owner decision 816). Pro includes 10 GB hosted, and a Team 10 GB for each paid seat, pooled, without credit (owner decision 1341, the owner's own; being built, 2026-12-25). Every compute plan includes UR Pro and so the 10 GB (owner decision 1365). Compute plans and Team hosted; Pro local until the person moves it. Above what is included each logical GB-month costs 0.05 credits ($0.05), charged hourly against the network's compute balance (20.7). |
+| `storage` | 1/20/200 GB | 1/100 GB (UI:87-89) | Community and Pro local, each island or network store on the person's devices with its holder's optional cap (owner decision 816). Pro includes 10 GB hosted, and a Team 10 GB for each paid seat, pooled, without credit (owner decision 1341, the owner's own; built, in no release, 2026-12-28). Every compute plan includes UR Pro and so the 10 GB (owner decision 1365). Compute plans and Team hosted; Pro local until the person moves it. Above what is included each logical GB-month costs 0.05 credits ($0.05), charged hourly against the network's compute balance (20.7). |
 | `smtp_connections_per_day` | 5/200/20000 emails | replies only, 2000 (UI:76-78) | 5 / 200 / Pro's a paid seat, pooled, connections, hard (owner decisions 30, 911) |
 | `dns_entries` | 5/200/2000 | "Unlimited subdomains" (UI:105) | 5 / 200 / Pro's a paid seat, pooled; edge names free |
 | `tls_endpoints` | 1/20/200 | "Team layer" (P5:695) | 1 / 20 / Pro's a paid seat, pooled; Community: ≤7-day publishes, verified accounts (owner decision 41) |
@@ -50,9 +50,11 @@ evs_unpaid_read_rate: 1mib              # per second: a spent network reads its 
 free:                                   # pro: and team: carry the same sidecar: keys; a local store applies
                                         # only those 20.7's local stores paragraph names (owner decision 816)
   sidecar:
-    # Hosted bytes included without credit: 0 / 10 GB / 10 GB a paid seat, and 10 GB with every compute
-    # plan (owner decisions 1341 and 1365, being built, 2026-12-25; its key's name to come). Above them use the storage price in DESIGN-COMPUTE.md
-    # 48.12 and the retention reserve in 20.7. A local cap is set by its device.
+    storage: 0                          # 0 / 10gb / Pro's a paid seat, pooled: hosted bytes included without
+                                        # credit; every compute plan includes UR Pro, and so Pro's (owner
+                                        # decisions 1341, 1365). Above them the storage price in
+                                        # DESIGN-COMPUTE.md 48.12 and the retention reserve in 20.7. A local cap
+                                        # is set by its device
     config_admissions: 50               # 50 / 500 / 5,000 admissions in the config (§7.9), member devices
                                         # and agents alike, with no member-device cap; whichever device
                                         # admits a page Worker, an admin's included, revokes its member's
@@ -95,7 +97,7 @@ team:                                   # owner decisions 27, 122, 911, 922, 929
                                         # data (10tib) and data_period (D-QUOTA-1), and sidecar: as above
   price_usd: {seats: 10, seats_year: 80, seat: 10, seat_year: 80}  # the first three seats together, then a seat;
                                         # one price in every region and store; Stripe holds only price ids (20.9).
-                                        # base is seats' older name; Stripe sells no yearly price yet
+                                        # base is seats' older name, read where a file has no seats
   store_products: {month: <id>, year: <id>}  # the first three seats in the App Store and Google Play; absent
                                         # until the owner makes them, and then no store sells a Team
   included_seats: 3                     # in the subscription, the store's or Stripe's; Auditor and Billing admin
@@ -711,7 +713,7 @@ cost       one daily event per Team and daily meter. Hourly windows would send 2
 | Draw the credit line in its own query after escrow | today's order kept | one more Postgres round trip on each admission that reaches the line | rejected: one comparator and index (D-QUOTA-9) |
 | A network-wide daily closure byte cap | bounds a network's closure bytes | one eraser's closures spend the others' allowance (owner decision 146) | rejected: per-eraser allowances, with 20.7's equal-turn pacing for rates |
 | `network_plan` table | explicit | a second entitlement source (server/model/pro_model.go:15-16) | rejected |
-| Keep hosted data free for 90 days on lapse or 30 after cancellation | time to move | unfunded storage | superseded on credits by a paid reserve and a suspension clock (CO-139) |
+| Keep hosted data free for 90 days on lapse or 30 after cancellation | time to move | unfunded storage | superseded on credits by a paid reserve and a suspension clock (CO-139); taken after all for what is with us when a plan ends (owner decision 1504) |
 
 ### 20.11 Decisions proposed
 
@@ -755,7 +757,7 @@ cost       one daily event per Team and daily meter. Hourly windows would send 2
 
 ### 20.12 Open questions
 
-**Q-QUOTA-1.** [X16] Which tier numbers, and what shape of Team price? **Decided by owner 2026-11-03 (owner decision 27):** (b), PLAN's quotas and 20.4's Team price, overage only on transfer and storage, and replies-only (UI:76-78) dropped as unenforceable on ciphertext. **Decided by owner 2026-11-04 (owner decision 122):** (a), existing rates: transfer at the data-pack rate ($3 per TiB), storage per GiB-month from §19.6's cost per usable TB of the decided hardware (owner decisions 136-139), reviewed yearly (20.9); so storage counts in GiB (20.13). **Amended by owner 2026-11-25 (owner decision 911):** the plans are Community, Pro and Team: storage 100 MB on Community and 100 GB on Pro, each paid Team seat adding about Pro's caps, pooled, per-use addresses with no cap or daily limit, and Enterprise named as custom services (20.4). **Amended by owner 2026-11-26 (owner decisions 922, 929, 930):** Team's first three seats cost $10 a month or $80 a year together and each further seat the same, one price in every region, bought up front and kept until removed (20.9). **Amended by CO-125, CO-129, CO-138 and CO-139.** Community and Pro use local stores. Hosted storage on Compute plans and Team costs 0.05 credits per logical GB-month, charged hourly. There is no included pool, storage overage meter or free keep on credits (20.4, 20.7, 20.9). *Residual:* none.
+**Q-QUOTA-1.** [X16] Which tier numbers, and what shape of Team price? **Decided by owner 2026-11-03 (owner decision 27):** (b), PLAN's quotas and 20.4's Team price, overage only on transfer and storage, and replies-only (UI:76-78) dropped as unenforceable on ciphertext. **Decided by owner 2026-11-04 (owner decision 122):** (a), existing rates: transfer at the data-pack rate ($3 per TiB), storage per GiB-month from §19.6's cost per usable TB of the decided hardware (owner decisions 136-139), reviewed yearly (20.9); so storage counts in GiB (20.13). **Amended by owner 2026-11-25 (owner decision 911):** the plans are Community, Pro and Team: storage 100 MB on Community and 100 GB on Pro, each paid Team seat adding about Pro's caps, pooled, per-use addresses with no cap or daily limit, and Enterprise named as custom services (20.4). **Amended by owner 2026-11-26 (owner decisions 922, 929, 930):** Team's first three seats cost $10 a month or $80 a year together and each further seat the same, one price in every region, bought up front and kept until removed (20.9). **Amended by CO-125, CO-129, CO-138 and CO-139.** Community and Pro use local stores. Hosted storage on Compute plans and Team costs 0.05 credits per logical GB-month, charged hourly, with no storage overage meter. CO-129's further answer, no included GB and no free keep on credits, no longer holds (20.4, 20.7, 20.9). **Amended by owner 2026-12-25 (owner decision 1341):** Pro includes 10 GB of storage with us without credit, and a Team 10 GB for each paid seat, as one pool; every compute plan includes UR Pro and so its 10 GB (owner decisions 1365 and 1386). Only what a network holds above them is charged. **Amended by owner 2026-12-26 (owner decision 1504):** once neither a plan nor credit pays, what is stored with us is deleted 90 days after the plan's end, or 30 after a downgrade that the person chose. *Residual:* none.
 
 **Q-QUOTA-2.** [X11] What does "all of these count towards transfer balance" (PLAN.md:353) mean mechanically? **Decided by owner 2026-11-03 (owner decision 10):** (a), traffic bytes count; storage, sends, entries and endpoints are quotas (20.6). *Residual:* none.
 

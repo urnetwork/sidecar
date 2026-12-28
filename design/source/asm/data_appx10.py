@@ -901,9 +901,10 @@ _trace('346-350', '"Community / Pro / Team',
         "transfer and storage, at existing rates (owner decision 122); sends, entries and endpoints are hard caps"))
 _trace('355', '"Encrypted Storage 1GB, 20GB, 200GB"',
        ('355', '"Encrypted Storage 1GB, 20GB, 200GB"', '§20.4; §11.13 (D-EVS-16); §20.13',
-        'departed (Q-QUOTA-1, owner 122, 816, 911; CO-125)',
-        "Local on Community and on Pro without a compute plan, on the network's own devices (owner decision 816); "
-        "hosted on compute plans and Team, with no quota, charged by the hour on compute credits"))
+        'departed (Q-QUOTA-1, owner 122, 816, 911, 1341; CO-125)',
+        "Local on Community and on Pro until the person moves it, on the network's own devices (owner decisions 816, "
+        "1365); hosted on compute plans, Team and Pro, with no quota: 10 GB, or 10 GB a paid seat of a Team, without "
+        "credit (owner decision 1341), and what is above charged by the hour on compute credits"))
 _trace('356', '"Send Emails/day 5 200 20000"',
        ('356', '"Send Emails/day 5 200 20000"', '§14.7; §20.4', 'refined (Q-SMTP-2, owner 30); amended for Team (owner 911)',
         "Outbound connections per day; a hard cap (owner decision 27); Team's is Pro's a paid seat, pooled (owner "
