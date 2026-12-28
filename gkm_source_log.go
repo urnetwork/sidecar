@@ -14,9 +14,10 @@
 //	         removed device
 //	nothing  for a log that stopped at a refused base or a hold, one that turned on a feature the release that kept it
 //	         did not implement, one with a key nothing here has, since what that key signed would read as refused, a
-//	         removal among it, and one whose whole tail was not kept (ConfigClientSettings.RetainFullTail). This
-//	         sidecar's own forms alone count then (owner decision 1263). Another fork leaves no mark in the file: what
-//	         this sidecar verified before it counts
+//	         removal among it, and one whose file lacks entries or rows that its pin's state needs, as a phone's does
+//	         once they outgrow RetainedEntryByteCount (ConfigClientSettings.RetainFullTail). This sidecar's own forms
+//	         alone count then (owner decision 1263). Another fork leaves no mark in the file: what this sidecar
+//	         verified before it counts
 
 package sidecar
 
