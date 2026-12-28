@@ -193,6 +193,10 @@ func (self *sshCommandRoute) invoke(ctx context.Context, client *sshCommandClien
 	ctx = client.dial(ctx, self.target.writer)
 	args, err := self.core.openSshEnclaveHarness(ctx, self.target, Id{}, client.origin, false, self.host.enclaveDial)
 	if err != nil {
+		// the caller hears little of it, so what refused is for this device's own log
+		if self.core.log != nil {
+			self.core.log.Infof("[ssh]a session with enclave %s did not open: %v", self.target.EnclaveId, sshEnclaveLogged(err))
+		}
 		return sshEnclaveRefusalOf(sshEnclaveRefusal(self.target.Name, err), fmt.Errorf("%w: %w", ErrSshCommandRefused, err))
 	}
 	if args != nil || !client.current() || !self.current(ctx) {
