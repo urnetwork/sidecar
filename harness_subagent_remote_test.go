@@ -63,7 +63,7 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 		return newHarnessTestRunBudgets(t, instance, clock)
 	}
 	// both devices read the asking run's status before a child of it starts, so the asking one has its writer, on the same
-	// clock as its Harness: a second start's status waits out SkillSettings.StatusMinInterval
+	// clock as its Harness
 	client, clock := cards.client(caller), newHarnessTestClock()
 	writer := newAgentStatusWriter(func() (*AgentsClient, error) { return client, nil }, client.settings, clock, nil, nil)
 	t.Cleanup(writer.Close)
@@ -141,12 +141,17 @@ func (self *testRemoteSubagents) authorize(ctx context.Context, request *Harness
 }
 
 func (self *testRemoteSubagents) start(changes ...func(start *HarnessRemoteSubagentStart)) (*HarnessRemoteSubagent, error) {
+	return self.startWithin(self.t.Context(), changes...)
+}
+
+// start, given up as ctx ends.
+func (self *testRemoteSubagents) startWithin(ctx context.Context, changes ...func(start *HarnessRemoteSubagentStart)) (*HarnessRemoteSubagent, error) {
 	start := &HarnessRemoteSubagentStart{Asker: self.asker, On: "device:" + self.devices.desktop.sidecarId.String(), Model: harnessTestModel,
 		Task: "summarize the release notes", Authorize: self.authorize}
 	for _, change := range changes {
 		change(start)
 	}
-	return self.left.harness.StartRemoteSubagent(self.t.Context(), start)
+	return self.left.harness.StartRemoteSubagent(ctx, start)
 }
 
 func (self *testRemoteSubagents) wantRefused(code string, reason string, changes ...func(start *HarnessRemoteSubagentStart)) {
@@ -268,6 +273,104 @@ func TestHarnessRemoteSubagentRunsOnceItIsApproved(t *testing.T) {
 	}
 	if err := subagent.Steer(t.Context(), "more", true, world.authorize); !errors.Is(err, ErrHarnessSubagentInvalid) || world.launches != 1 {
 		t.Fatalf("a steer after the end: %v", err)
+	}
+}
+
+// The agents client of a Harness of the world's.
+func (self *testRemoteSubagents) client(world *testAgentsHarnessWorld) *AgentsClient {
+	self.t.Helper()
+	client, err := world.harness.skill.(*AgentsHarnessSkill).client()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return client
+}
+
+// Two at once: each stands under a name of its own, so the second's status doesn't take the place of the one that both
+// devices hold the first's child to, and each gives its own answer. The other device has the card of the first name, so
+// the names that the two get are not the ones they ask for.
+func TestHarnessRemoteSubagentsRunBesideEachOther(t *testing.T) {
+	world := newTestRemoteSubagents(t)
+	if _, err := world.client(world.right).Register(t.Context(), &AgentRegisterArgs{Name: "builder-subagent", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	subagents, answers := []*HarnessRemoteSubagent{}, []string{"the first answer", "the second answer"}
+	for _, answer := range answers {
+		world.right.router.script(&harnessScriptedCall{events: harnessTextCall(answer).events, release: release})
+		// answered once this one's status stands
+		subagent, err := world.start()
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-world.right.router.called
+		subagents = append(subagents, subagent)
+	}
+	for i, subagent := range subagents {
+		agent := subagent.agent
+		status, err := world.client(world.left).Status(t.Context(), AgentName(agent.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.Status == nil || status.Status.RunId != agent.run.Id() {
+			t.Errorf("the status of %s, which stands for subagent %d, is another run's", agent.name, i+1)
+		}
+	}
+	if first, second := subagents[0].agent.name, subagents[1].agent.name; first != "builder-subagent-2" || second != "builder-subagent-3" {
+		t.Errorf("the two stand as %s and %s", first, second)
+	}
+	close(release)
+	for i, subagent := range subagents {
+		if progress := world.end(subagent); progress.State != HarnessSubagentDone || progress.Result != answers[i] || progress.StopReason != HarnessStopEnded {
+			t.Errorf("the end of subagent %d: %+v", i+1, progress)
+		}
+	}
+	if names := len(world.left.harness.carriedNames); names != 0 {
+		t.Errorf("%d names are held after the end", names)
+	}
+}
+
+// One right after another starts at once: it doesn't wait until the status of the one before may be written over, which
+// takes longer than its caller waits.
+func TestHarnessRemoteSubagentStartsRightAfterAnother(t *testing.T) {
+	world := newTestRemoteSubagents(t)
+	// the clock runs on by itself, and never far enough
+	world.client(world.left).settings.StatusMinInterval = 365 * 24 * time.Hour
+	for _, answer := range []string{"the first answer", "the second answer"} {
+		world.right.router.script(harnessTextCall(answer))
+		// ends only a start that waits for the other's status
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		subagent, err := world.startWithin(ctx)
+		cancel()
+		if err != nil {
+			t.Fatalf("the start for %s: %v", answer, err)
+		}
+		if progress := world.end(subagent); progress.Result != answer || progress.StopReason != HarnessStopEnded {
+			t.Fatalf("the end: %+v", progress)
+		}
+	}
+}
+
+// The name is the asking agent's, and however long that is, a suffix stays in the child's name on the other device.
+func TestHarnessRemoteSubagentIsNamedAfterItsAsker(t *testing.T) {
+	settings := DefaultSkillSettings()
+	harness := &Harness{skillSettings: settings}
+	for _, c := range []struct {
+		asker string
+		want  string
+	}{
+		{asker: "builder", want: "builder-subagent"},
+		{asker: "", want: "agent-subagent"},
+		{asker: strings.Repeat("a", settings.NameMaxByteCount), want: strings.Repeat("a", 29) + "-subagent"},
+	} {
+		name := harness.carriedName(&RunAsker{Agent: c.asker})
+		if name != c.want {
+			t.Errorf("the subagent of %q is %s, want %s", c.asker, name, c.want)
+		}
+		last := string(AgentNameWithSuffix(AgentName(name), settings.NameSuffixMax, settings))
+		if want := name + "-99"; last != want || settings.NameMaxByteCount < len(last+harnessCarriedChildNameTail) {
+			t.Errorf("the last name for %q is %s, want %s and room for its child's", c.asker, last, want)
+		}
 	}
 }
 

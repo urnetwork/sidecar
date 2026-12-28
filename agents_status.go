@@ -1277,6 +1277,21 @@ func (self *AgentStatusWriter) run() {
 	}
 }
 
+// Whether a run that starts under name now has its status written at once: no other run's waits there or is kept fresh,
+// and none was written within StatusMinInterval.
+func (self *AgentStatusWriter) writesAtOnce(name AgentName) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	line := self.lines[name]
+	if line == nil {
+		return true
+	}
+	if _, due := line.dueWithLock(self.settings); due {
+		return false
+	}
+	return !line.written || !self.clock.Now().Before(line.lastAt.Add(self.settings.StatusMinInterval))
+}
+
 // The writer's line of name as it stands: whether it is open and when it last wrote. For tests and views.
 func (self *AgentStatusWriter) line(name AgentName) (open bool, lastAt time.Time, found bool) {
 	self.stateLock.Lock()
