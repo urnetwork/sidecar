@@ -54,7 +54,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"admin.settings.show",
 		"admin.versioning.get", "agents.graph", "agents.inbox", "agents.list", "agents.watch",
 		"agents.working",
-		"approvals.app.requests", "approvals.browser_preview", "approvals.cleanup_list", "approvals.history",
+		"approvals.app.requests", "approvals.browser_preview", "approvals.check", "approvals.cleanup_list", "approvals.history",
 		"approvals.list", "approvals.requests", "approvals.revoke_plan", "approvals.settings",
 		"approvals.unlock.policy", "areas",
 		"bridge.devices", "bridge.forwarding.witness", "bridge.status", "burner.ls",
@@ -149,11 +149,11 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"cloud.sign_in_begin", "cloud.sign_in_end", "compute.checkout", "unlock",
 	},
 	daemonNeedsNoYesEnds: {
-		"bridge.close", "directory.withdraw", "listeners.hide", "listeners.hide_device", "lock",
+		"approvals.check_cancel", "bridge.close", "directory.withdraw", "listeners.hide", "listeners.hide_device", "lock",
 		"mail.on_approval.withdraw", "share.rm", "socket.drain", "tls.unpublish",
 	},
 	daemonNeedsNoYesHere: {
-		"compute.needed", "compute.not_now", "directory.runs.keep", "directory.worker", "evs.repair", "evs.retry",
+		"approvals.check_get", "compute.needed", "compute.not_now", "directory.runs.keep", "directory.worker", "evs.repair", "evs.retry",
 		"listeners.prompt", "listeners.refresh", "models.pull", "models.remove", "record.export",
 		"record.log.checkpoint", "search.policy", "search.sync", "storage.cache", "storage.export", "storage.keep_offline", "support.export",
 		"support.wake", "telemetry.reload",
