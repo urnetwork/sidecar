@@ -127,7 +127,13 @@ func TestEvsLocalStartSettlesPastARefThatFails(t *testing.T) {
 			t.Fatal(err)
 		}
 		stopped := errors.New("stopped")
-		evsLocalApplyKillHook = func(point string) error { return stopped }
+		// once the record names the new tip, before the local ref follows it
+		evsLocalApplyKillHook = func(point string) error {
+			if point == "state" {
+				return stopped
+			}
+			return nil
+		}
 		if err := device.engine.Replay(context.Background(), publisher.ref(name).refId); !errors.Is(err, stopped) {
 			t.Fatalf("%s: the replay a stop cut off: %v", name, err)
 		}
