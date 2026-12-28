@@ -189,7 +189,9 @@ func enclaveEntryBodyOf(entry *RecordReadEntry) *protocol.EnclaveEntryBody {
 
 // The cause the entries hold for one incarnation. A person's or a run's stop outranks every other, since it keeps the
 // enclave stopped (§11.11), a tainted run's among them, and a loss outranks the balance. The balance and a loss count
-// only from an ordinary device of the member's: an enclave's agents write to the same vault, and never say either.
+// only from an ordinary device of the member's: an enclave's agents write to the same vault, and never say either. They
+// count only where that device's right was judged too, since both let the enclave start again, while a stop nobody could
+// judge still stops it (record_unchecked.go).
 func enclaveRecordedStopOf(entries []*RecordReadEntry, own func(writer Id) bool, enclaveId Id, incarnation uint64) enclaveRecordedStop {
 	recorded := enclaveRecordedStop{}
 	rank := 0
@@ -209,7 +211,7 @@ func enclaveRecordedStopOf(entries []*RecordReadEntry, own func(writer Id) bool,
 			continue
 		}
 		writer, err := IdFromBytes(header.GetWriterSidecarId())
-		device := err == nil && own(writer) && !entry.Flagged
+		device := err == nil && own(writer) && !entry.Flagged && entry.Right == RecordEntryRightJudged
 		stop, order := EnclaveStopRecord{}, 0
 		switch {
 		case body.GetEvent() == enclaveRecordStop && body.GetCause() == enclaveRecordPerson:

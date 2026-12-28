@@ -267,8 +267,9 @@ func TestWithdrawalAgainstAUse(t *testing.T) {
 }
 
 // Another device of the person's takes the request back, and both its cancel and an approval wait in the log when the
-// asking device is back: whichever was filed first, nothing runs, and the same action is asked anew. A cancel by
-// someone else's device counts for nothing. One that comes after the action ran leaves what was done.
+// asking device is back: whichever was filed first, nothing runs, and the same action is refused as after any cancel of
+// the person's (TestCancelOfAWaitingRequestRefuses) until that device reads that they dropped it, and is asked anew from
+// then on. A cancel by someone else's device counts for nothing. One that comes after the action ran leaves what was done.
 func TestWithdrawnElsewhereBeforeTheDecisionIsTakenUp(t *testing.T) {
 	for _, test := range []struct {
 		name        string
@@ -326,7 +327,13 @@ func TestWithdrawnElsewhereBeforeTheDecisionIsTakenUp(t *testing.T) {
 				t.Fatalf("%d effects and not %d", did, effects)
 			}
 			if !again {
-				if second := world.pendingRequest(err); second.ApprovalId() == approvalId {
+				if !errors.Is(err, ErrApprovalCancelled) || world.log.filedCount() != 1 {
+					t.Fatalf("before the Drop is read, with %d requests filed: %v", world.log.filedCount(), err)
+				}
+				if err := world.inbox.Withdraw(world.runId, world.agentId, approvalId, true); err != nil {
+					t.Fatal(err)
+				}
+				if second := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil)); second.ApprovalId() == approvalId {
 					t.Fatal("the same action waits on the request that was taken back")
 				}
 			}

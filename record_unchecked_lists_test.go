@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -49,7 +50,14 @@ func (self *testRecordPastWorld) sheetStates(standing *testStandingWorld, progra
 	if standing.program = program; program == nil {
 		standing.program = testVaultProgram()
 	}
-	sheet, _, _ := testScheduleSheetOf(standing)
+	// the network's other devices, the removed phone as removed
+	others := []*bridge.SidecarRow{}
+	for _, device := range []*testRecordDevice{self.laptop, self.phone, self.helper, self.fresh} {
+		if device != standing.device {
+			others = append(others, self.network.DeviceRow(device.sidecarId))
+		}
+	}
+	sheet, _, _ := testScheduleSheetOf(standing, others...)
 	rows, err := sheet.List(self.t.Context())
 	if err != nil {
 		self.t.Fatal(err)
@@ -115,8 +123,8 @@ func TestProgramScheduleARemovedPhoneTurnedOffStaysOff(t *testing.T) {
 	testScheduleStates(t, "the laptop then", world.scheduleStates(world.laptop), want)
 }
 
-// The phone schedules the laptop's program, and turns on again a schedule the laptop had turned off. Where nobody
-// checked it neither runs, and both say why. The device that read them runs them.
+// The phone schedules the laptop's program on the laptop, and turns on again a schedule the laptop had turned off. Where
+// nobody checked it neither runs, and both say why. The device that read them runs them.
 func TestProgramScheduleARemovedPhoneTurnedOnStartsNothing(t *testing.T) {
 	world := newTestRecordPastWorld(t)
 	laptop := newTestStandingDevice(t, world.testRecordWorld, world.laptop)
@@ -132,7 +140,9 @@ func TestProgramScheduleARemovedPhoneTurnedOnStartsNothing(t *testing.T) {
 	for _, program := range []*sidecar.Program{laptop.program, offed.program} {
 		phone := newTestStandingDevice(t, world.testRecordWorld, world.phone)
 		phone.program = program
-		phone.approve(phone.review(phone.request()))
+		request := phone.request()
+		request.RunnerSidecarId = world.laptop.sidecarId
+		phone.approve(phone.review(request))
 		world.flush(phone.record)
 	}
 	world.removePhone()

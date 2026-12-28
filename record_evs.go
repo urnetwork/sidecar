@@ -69,7 +69,8 @@
 //	found     Streams walks a stream it has not read at its head, every statement verified, and the read of it that
 //	          follows takes that walk at the same head rather than asking for and checking each statement again,
 //	          within StreamWalkByteCount of statements; past it, at another head, or once the config log has moved,
-//	          whose revocations every statement is judged by, the read walks for itself
+//	          whose revocations every statement is judged by, the read walks for itself, on from its own last walk where
+//	          it can (record_evs_walk.go)
 //	parts     a reader's sync takes a stream StreamPartPushCount pushes at a time (readStreamParts): the signed history
 //	          through the head is verified first, each part's pushes are replayed and rebuilt before it is given, and the
 //	          replay is kept as far as the last part, so a sync that is canceled loses the part it was in and no more

@@ -111,6 +111,22 @@ const (
 	// A file in a folder that the person gave their agents: what was in it is gone, or the file is.
 	ApprovalNoteDoesGivenFolderReplace = "does_given_folder_replace"
 	ApprovalNoteDoesGivenFolderDelete  = "does_given_folder_delete"
+
+	// An assistant outside URnetwork: what it reads, that it may change things, and the code to compare. Whoever has the
+	// address can ask at the same time, under the same name and site: the code alone tells them apart.
+	ApprovalNoteDoesAssistantRead   = "does_assistant_read"
+	ApprovalNoteDoesAssistantChange = "does_assistant_change"
+	ApprovalNoteDoesAssistantCode   = "does_assistant_code"
+	// The request for a cloud computer's address for them (acl_assistant_publish.go), which that computer files itself:
+	// the approver's own device says these, by the address alone, and so also where it doesn't know who runs the computer.
+	ApprovalNoteDoesAssistantsOpen = "does_assistants_open"
+	ApprovalNoteDoesAssistantsWho  = "does_assistants_provider"
+
+	// A map of a device's bridge: what is named is reached through it, or the whole internet is; and the request, of a
+	// device older than the field, doesn't say which machine its port is on.
+	ApprovalNoteDoesExpose         = "does_expose"
+	ApprovalNoteDoesExposeInternet = "does_expose_internet"
+	ApprovalNoteDoesExposeUnnamed  = "does_expose_unnamed"
 )
 
 // The English sentences by id.
@@ -185,6 +201,10 @@ var approvalMeaningSentences = map[string]string{
 
 	ApprovalNoteDoesGivenFolderReplace: "Approving replaces what is in this file now. Sidecar keeps no copy of it.",
 	ApprovalNoteDoesGivenFolderDelete:  "Approving deletes this file. Sidecar keeps no copy of it.",
+
+	ApprovalNoteDoesExpose:         "The devices your network's policy allows can reach what is named here, through the device named here.",
+	ApprovalNoteDoesExposeInternet: "The devices your network's policy allows can reach the internet through the device named here.",
+	ApprovalNoteDoesExposeUnnamed:  "The request doesn't say which machine this port is on. It can be any machine that the device named here reaches.",
 }
 
 // The note of an id of what approving does.
@@ -321,6 +341,12 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		add(ApprovalNoteDoesInternetChange, says[mode] == "")
 		add(ApprovalNoteDoesInternetKept, says[mode] == ApprovalNoteDoesInternetExits && action.GetRequireDefaultEgress())
 		add(ApprovalNoteDoesInternetAfter, action.GetTookTainted())
+	case SidecarActionExpose:
+		// as bridgeExposeMeaning says it in the terminal
+		internet, host := slices.Contains(action.GetCidrs(), bridgeExposeInternetCidr), bridgeExposeHost(action)
+		add(ApprovalNoteDoesExposeInternet, internet)
+		add(ApprovalNoteDoesExpose, !internet)
+		add(ApprovalNoteDoesExposeUnnamed, len(action.GetCidrs()) == 0 && host == "")
 	case SidecarActionForward:
 		if share := action.GetShareNetworkId(); len(share) != 0 {
 			// its outbound half names the other network as the only destination

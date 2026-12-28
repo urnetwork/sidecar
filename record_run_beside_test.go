@@ -299,11 +299,12 @@ func TestHarnessUrTerminalTaintsAnotherNetworksRun(t *testing.T) {
 func TestDaemonMethodsTaintEveryNetworksRuns(t *testing.T) {
 	const taints, marks, beside = "TaintAncestorRuns(", "MarkAncestorRuns(", "callerRunsBeside("
 	agents, record := []string{"cli/cmd_agents_send.go", taints}, []string{"cli/cmd_record_export.go", taints}
-	support, mail := []string{"cli/cmd_support_conversation.go", taints}, []string{"cli/daemon_mail.go", taints}
+	support, mail := []string{"support_daemon.go", taints}, []string{"cli/daemon_mail.go", taints}
 	hows := map[string][]string{
 		"agents.graph": agents, "agents.inbox": agents, "agents.list": agents, "agents.send": agents, "agents.watch": agents,
 		"approvals.app.requests": {"daemon_approvals_app.go", taints},
 		"calendar.list":          {"calendar_daemon.go", taints, marks},
+		"calendar.proposed":      {"cli/cmd_calendar_proposed.go", taints},
 		"directory.list":         {"daemon_directory.go", taints},
 		"directory.projects":     {"cli/directory_cmd.go", taints},
 		"directory.requests":     {"cli/directory_cmd.go", taints},
@@ -311,7 +312,9 @@ func TestDaemonMethodsTaintEveryNetworksRuns(t *testing.T) {
 		// asks the call's guard, which holds every hosted network
 		"files.find": {"daemon_file_find.go", "guard.taintContent", "guard.markPrivate("},
 		"files.rg":   {"daemon_rg.go", taints, marks},
-		"git.run":    {"git_daemon.go", taints, "HarnessAncestor("},
+		// by git.run's own function
+		"files.rg_sparse": {"daemon_rg_sparse.go", "gitDaemonTaint("},
+		"git.run":         {"git_daemon.go", taints, "HarnessAncestor("},
 		// refused where another network holds a run above the caller
 		"goapps.build":      {"go_app_daemon.go", beside},
 		"goapps.build.show": {"go_app_daemon.go", beside},
@@ -321,12 +324,13 @@ func TestDaemonMethodsTaintEveryNetworksRuns(t *testing.T) {
 		"harness.show":      {"cli/cmd_harness_show.go", taints},
 		// binds its harness's run itself, and tells the other networks' of a web tool
 		"hook.event": {"mcp/hook_coverage.go", "taintBeside("},
-		"mail.list":  mail, "mail.read": mail,
+		"mail.find":  mail, "mail.list": mail, "mail.read": mail,
 		"record.export": record, "record.export.follow": record,
 		"runs.answer": agents, "runs.list": agents, "runs.offers": agents, "runs.start": agents, "runs.steer": agents, "runs.stop": agents,
-		"search": {"daemon_search.go", taints}, "search.agents": {"daemon_search.go", taints},
-		"ssh.run_command": {"daemon_ssh_run.go", taints},
-		"support.show":    support, "support.watch": support,
+		"search": {"daemon_search.go", taints}, "search.agents": {"daemon_search.go", taints}, "search.verify": {"daemon_search.go", taints},
+		"ssh.run_command":     {"daemon_ssh_run.go", taints},
+		"storage.left.export": {"daemon_storage_left.go", taints},
+		"support.show":        support, "support.watch": support,
 		"web_search": {"websearch_daemon.go", beside},
 	}
 	sources := map[string]string{}
@@ -365,10 +369,12 @@ func TestDaemonMethodsTaintEveryNetworksRuns(t *testing.T) {
 func TestCallersRunsAreAskedForInOnePlace(t *testing.T) {
 	whys := map[string]string{
 		"agents_ancestor.go":          "names the run that an agent's message shows: one without a run of this network says it's tainted, file_missing",
+		"cli/caller_harness.go":       "asks each hosted network's, and reads the programs' names beside",
 		"cli/cmd_update_caller.go":    "asks the daemon who updates, and reads the programs' names where none answers",
 		"daemon_content_guard.go":     "asks each hosted network's",
 		"daemon_proc.go":              "reads the processes",
 		"harness_command_daemon.go":   "asks callerRunsBeside too",
+		"mail_browser_daemon.go":      "asks each hosted network's by Daemon.HarnessAncestor first, and reads which browser is above the caller",
 		"mcp/hook_bind.go":            "binds a session's or a hook's own runs, and asks for the others' in hook_bind_beside.go",
 		"mcp/hook_bind_gateway.go":    "as mcp/hook_bind.go",
 		"mcp/hook_coverage.go":        "as mcp/hook_bind.go; a gap stays in its own network",

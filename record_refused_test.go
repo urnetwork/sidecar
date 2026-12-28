@@ -70,7 +70,9 @@ func testRecordRefusedAre(t *testing.T, when string, record *sidecar.SidecarReco
 // restart, until a person drops it, an erasure names it or its time is over. No reader of the log shows it.
 func TestRecordIngestKeepsWhatItRefused(t *testing.T) {
 	world := newTestRecordWorld(t)
-	ingester, laptop, depositor := world.device(true), world.device(true), world.device(false)
+	ingester, depositor := world.device(true), world.device(false)
+	// an admin of the vault, whose erasure entry counts
+	laptop, _ := world.eraserDevice()
 	record := ingester.open()
 	world.depositRefused(depositor, "first")
 	testRecordIngestThrough(t, record, world)

@@ -295,6 +295,8 @@ var testUnlockKinds = map[SidecarActionKind]bool{
 	SidecarActionGitRepositoryUse:  false,
 	SidecarActionGitPush:           true,
 	SidecarActionGivenFolderChange: true,
+	// an outside assistant reads through this computer from then on (owner decision 1597)
+	SidecarActionAssistantUse: false,
 }
 
 // A push of updates to one repository, as its request carries it.

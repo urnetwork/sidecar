@@ -124,6 +124,7 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteDoesGivenFolderReplace: true, ApprovalNoteDoesGivenFolderDelete: true,
 	ApprovalNoteActUncertain: true, ApprovalNoteActUncertainSimilar: true, ApprovalNoteActDone: true,
 	ApprovalNoteActDoneSimilar: true, ApprovalNoteActOffline: true,
+	ApprovalNoteDoesExpose: true, ApprovalNoteDoesExposeInternet: true, ApprovalNoteDoesExposeUnnamed: true,
 }
 
 // The labels, a note's field among them.
@@ -192,6 +193,7 @@ var approvalWordedLines = map[string]bool{
 	ApprovalLineImportRepository: true,
 	ApprovalLineAssistant:        true, ApprovalLineAssistantSite: true, ApprovalLineAssistantCode: true, ApprovalLineAssistantReads: true,
 	ApprovalLineAssistantChanges: true, ApprovalLineAssistantDays: true, ApprovalLineAssistantAddress: true,
+	ApprovalLineSetupMinutes: true, ApprovalLineRating: true, ApprovalLineWorked: true,
 }
 
 // The named choices.
@@ -229,12 +231,12 @@ var approvalWordedChoices = map[string]bool{
 	ApprovalWordQuestion: true, ApprovalWordPraise: true, ApprovalWordSecurity: true, ApprovalWordOtherTopic: true,
 	ApprovalWordReadByPerson: true, ApprovalWordReadByTriage: true, ApprovalWordReadByOwn: true, ApprovalWordTextFile: true,
 	ApprovalWordPicture: true, ApprovalWordRunsAgents: true, ApprovalWordRunsSearch: true,
-	ApprovalWordInternetListed: true, ApprovalWordAsksLater: true,
+	ApprovalWordInternetListed: true, ApprovalWordAsksLater: true, ApprovalWordReview: true, ApprovalWordFixCheck: true,
 }
 
 // The kinds of value.
 var approvalWordedValues = map[string]bool{
 	ApprovalValueContent: true, ApprovalValueCount: true, ApprovalValueTime: true, ApprovalValueAmount: true,
 	ApprovalValueSize: true, ApprovalValueDevice: true, ApprovalValueMember: true, ApprovalValueWord: true,
-	ApprovalValueCode: true,
+	ApprovalValueCode: true, ApprovalValueDay: true,
 }

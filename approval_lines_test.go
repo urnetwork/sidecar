@@ -333,7 +333,7 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 		}
 		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions)
 		device := render.Whole() && slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview,
-			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
+			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionAssistantUse, SidecarActionGivenFolderChange, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
 			if field.Name == "uses" || field.Name == "url.host" || strings.HasPrefix(field.Name, "calendar_") || device && slices.Contains([]string{"device_action.title", "device_action.target"}, field.Name) ||
 				device && strings.HasPrefix(field.Name, "device_action.lines[") {
@@ -838,6 +838,14 @@ func TestApprovalMeanings(t *testing.T) {
 			action.EgressMode = uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE)
 		}), want: []string{ApprovalNoteDoesInternetNone}},
 		{action: kind(SidecarActionEgressChange, nil), want: []string{ApprovalNoteDoesInternetChange}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Cidrs = []string{"192.0.2.0/24"} }), want: []string{ApprovalNoteDoesExpose}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Cidrs = []string{"192.0.2.0/24", "0.0.0.0/0"} }),
+			want: []string{ApprovalNoteDoesExposeInternet}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Host, action.TargetPort = "192.0.2.7/tcp", 22 }), want: []string{ApprovalNoteDoesExpose}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.TargetPort = 22 }), want: []string{ApprovalNoteDoesExpose, ApprovalNoteDoesExposeUnnamed}},
+		{action: kind(SidecarActionPublish, nil), want: []string{}},
+		{action: kind(SidecarActionPublish, func(action *protocol.CanonicalAction) { action.Host = assistantHostPrefix + "a" }),
+			want: []string{ApprovalNoteDoesAssistantsOpen, ApprovalNoteDoesAssistantsWho}},
 		{action: kind(SidecarActionForward, nil), want: []string{}},
 		{action: kind(SidecarActionForward, func(action *protocol.CanonicalAction) {
 			action.ShareNetworkId, action.GrantDst = network, []string{"network:" + hex.EncodeToString(network)}
@@ -859,11 +867,14 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: git["git_repository_use_cloud"], want: []string{ApprovalNoteDoesGitCloud}},
 		{action: git["git_repository_use_again"], want: []string{ApprovalNoteDoesGitSession}},
 		{action: git["git_repository_use_scheduled"], want: []string{ApprovalNoteDoesGitRun}},
+		{action: git["git_repository_use_away"], want: []string{ApprovalNoteDoesGitAway}},
 		{action: kind(SidecarActionGitRepositoryUse, nil), want: []string{ApprovalNoteDoesGitUse}},
 		{action: git["git_push_replaces"], want: []string{ApprovalNoteDoesReplaceCommits, ApprovalNoteDoesHostRuns}},
 		{action: git["git_push_again"], want: []string{ApprovalNoteDoesPush, ApprovalNoteDoesHostRuns, ApprovalNoteDoesPushAgain}},
 		{action: git["git_push_tags"], want: []string{ApprovalNoteDoesDeleteRef, ApprovalNoteDoesMoveTag}},
 		{action: kind(SidecarActionGitPush, nil), want: []string{ApprovalNoteDoesPush}},
+		{action: testApprovalAssistantUse(t, true, AssistantAreaFiles).Action, want: []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantChange, ApprovalNoteDoesAssistantCode}},
+		{action: testApprovalAssistantUse(t, false, AssistantAreaFiles).Action, want: []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantCode}},
 		{action: testGivenFolderAction(t, false).Action, want: []string{ApprovalNoteDoesGivenFolderReplace}},
 		{action: testGivenFolderAction(t, true).Action, want: []string{ApprovalNoteDoesGivenFolderDelete}},
 	} {
@@ -892,6 +903,10 @@ func TestApprovalMeanings(t *testing.T) {
 				said[note.Id] = true
 			}
 		}
+	}
+	// one that went ahead though it was stopped, on a device that refuses it
+	for _, note := range (&ApprovalRecovery{Kind: SidecarApprovalRecoveryUnseen, Refused: true}).Meanings() {
+		said[note.Id] = true
 	}
 	ids := testApprovalConstants(t, "approval_meaning.go", "ApprovalNote")
 	for _, id := range ids {
@@ -1174,6 +1189,42 @@ func TestApprovalLinesSupport(t *testing.T) {
 		if !slices.ContainsFunc(slices.Collect(maps.Values(said)), func(lines []string) bool { return slices.Contains(lines, line) }) {
 			t.Errorf("no message says %q: %q", line, said)
 		}
+	}
+}
+
+// What an agent says beside a message's text, which the person sends with it (DESIGN-MCP 51.24): how it rates, and
+// whether a fix works. And how long an import's setup may take (DESIGN-COMPUTE 43.13).
+func TestApprovalLinesRatingAndSetup(t *testing.T) {
+	forms := testApprovalPageForms(t)
+	support := func(change func(support *protocol.SupportFields)) *StoredCanonicalAction {
+		action := proto.Clone(forms["v5_27_support_send"].Action).(*protocol.CanonicalAction)
+		change(action.Support)
+		return testComputeBuilt(t, action, nil)
+	}
+	for name, each := range map[string]struct {
+		stored *StoredCanonicalAction
+		want   []string
+	}{
+		"a review": {stored: support(func(support *protocol.SupportFields) { support.Kind, support.Rating = supportKindReview, 4 }),
+			want: []string{"support_kind | word review", "rating | count 4"}},
+		"a fix that works": {stored: support(func(support *protocol.SupportFields) {
+			support.Kind, support.Worked = supportKindFixCheck, supportWorkedNumberYes
+		}), want: []string{"support_kind | word fix_check", "worked | word yes"}},
+		"a fix that doesn't": {stored: support(func(support *protocol.SupportFields) {
+			support.Kind, support.Worked = supportKindFixCheck, supportWorkedNumberNo
+		}), want: []string{"support_kind | word fix_check", "worked | word no"}},
+	} {
+		if got := testApprovalLinesOfCompute(t, each.stored); !slices.Contains(got, each.want[0]) || !slices.Contains(got, each.want[1]) {
+			t.Errorf("%s:\n%s", name, strings.Join(got, "\n"))
+		}
+	}
+	detail := testComputeImportDetail()
+	detail.Import.SetupMinutes = 45
+	stored := testComputeBuilt(t, testComputeActions(t)[SidecarActionEnclaveCreate], detail)
+	if lines := testComputeRender(t, stored, testComputeDisclosures()).Page().Lines; !slices.ContainsFunc(lines, func(line *ApprovalLine) bool {
+		return testApprovalLineText(line) == "setup_minutes | count 45"
+	}) {
+		t.Error("an import's page doesn't say how long its setup may take")
 	}
 }
 

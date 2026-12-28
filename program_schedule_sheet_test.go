@@ -25,12 +25,12 @@ func newTestScheduleSheet(t *testing.T) (*testStandingWorld, *sidecar.ProgramSch
 	return w, sheet, draft, row
 }
 
-func testScheduleSheetOf(w *testStandingWorld) (*sidecar.ProgramSchedules, *sidecar.ProgramPageScheduleRequest, *bridge.SidecarRow) {
+func testScheduleSheetOf(w *testStandingWorld, others ...*bridge.SidecarRow) (*sidecar.ProgramSchedules, *sidecar.ProgramPageScheduleRequest, *bridge.SidecarRow) {
 	request := w.request()
 	row := &bridge.SidecarRow{SidecarId: w.device.sidecarId.Bytes(), MemberId: w.records.memberId.Bytes()}
 	sheet := sidecar.NewProgramSchedules(w.standing, w.records.clock, func() (*sidecar.ProgramPageDevices, error) {
 		return &sidecar.ProgramPageDevices{SidecarId: w.device.sidecarId, Devices: &sidecar.ProgramCommunityDevices{
-			Ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, MemberId: w.records.memberId, Rows: []*bridge.SidecarRow{row},
+			Ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, MemberId: w.records.memberId, Rows: append([]*bridge.SidecarRow{row}, others...),
 		}}, nil
 	}, func(ctx context.Context, id sidecar.Id) ([]byte, error) {
 		action := w.gate.decided[id]
@@ -243,7 +243,7 @@ func TestProgramScheduleListShowsARevokedRunnerHeld(t *testing.T) {
 		row.SidecarId, row.RevokedAt = step.sidecarId.Bytes(), step.revokedAt
 		rows, err := sheet.List(t.Context())
 		if err != nil || len(rows) != 1 || *rows[0].ScheduleId != filed.ScheduleId || rows[0].State != step.state ||
-			rows[0].Paused != (step.state == "paused") || (rows[0].WaitsOn == "approval") != rows[0].Paused {
+			rows[0].Paused != (step.state == "paused") || (rows[0].WaitsOn == "approval") != rows[0].Paused || rows[0].NextRun.IsZero() != rows[0].Paused {
 			t.Fatalf("%s: %+v, %v", step.label, rows, err)
 		}
 	}

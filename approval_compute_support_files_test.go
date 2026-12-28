@@ -83,6 +83,7 @@ func TestSupportFilesAreApprovedWhereEachIsShown(t *testing.T) {
 	world.authority.liveKeys[len(world.authority.liveKeys)-1].MemberId = world.memberId.Bytes()
 	seen := []byte{}
 	decide := func(decision *SidecarRequestDecision) error {
+		decision.RequestSha256 = request.Sha256Hex()
 		return world.approver.Decide(t.Context(), request.ApprovalId(), decision, SidecarActConfirmed, testPresenceCheck(t, key, keyId, &seen))
 	}
 
@@ -148,7 +149,7 @@ func TestSupportFilesAreApprovedWhereEachIsShown(t *testing.T) {
 
 	// a request that names no file takes none
 	dns := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
-	if err := world.approver.Decide(t.Context(), dns.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, FilesShown: shown}, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalDecision) {
+	if err := world.approver.Decide(t.Context(), dns.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: dns.Sha256Hex(), FilesShown: shown}, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalDecision) {
 		t.Errorf("files named on a dns_set: %v", err)
 	}
 }
@@ -184,7 +185,7 @@ func TestSupportFilesOnAnotherDevice(t *testing.T) {
 			len(item.Files.Files) != 1 {
 			t.Fatalf("%s: %v, %+v", when, item.Decisions, item.Files)
 		}
-		err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, FilesShown: testFilesShown(files)}, SidecarActConfirmed, nil)
+		err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex(), FilesShown: testFilesShown(files)}, SidecarActConfirmed, nil)
 		if !errors.Is(err, ErrApprovalFilesUnshown) || world.decisionCount() != 0 {
 			t.Fatalf("%s, an approval: %v", when, err)
 		}
@@ -194,7 +195,7 @@ func TestSupportFilesOnAnotherDevice(t *testing.T) {
 	world.authority.sidecars[world.requesterId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: world.requesterId.Bytes(), MemberId: world.memberId.Bytes()}, MemberId: world.memberId}
 	world.authority.stateLock.Unlock()
 	check("from the laptop", "its files are on Sam's laptop, the device that asks, where alone the support conversation's card can show them whole: approve it there")
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), testShownDenial(request), SidecarActConfirmed, nil); err != nil {
 		t.Fatalf("a denial: %v", err)
 	}
 }
