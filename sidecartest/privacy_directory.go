@@ -4,6 +4,6 @@
 
 package sidecartest
 
-var _ = RegisterPrivacyAssert("directory-plaintext", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest", Name: "TestDirectoryPlaintextHoldsNoCanary"})
-var _ = RegisterPrivacyAssert("directory-plaintext", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest", Name: "TestDirectoryACanaryPastAPromptsFirstLineInAnEntryFails"})
-var _ = RegisterPrivacyAssert("directory-plaintext", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest", Name: "TestDirectoryARevokedNameStillReadableFails"})
+var _ = RegisterPrivacyAssert("directory-plaintext", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest", Name: "TestDirectoryPlaintextHoldsNoCanary", Tags: "sidecar_testhooks"})
+var _ = RegisterPrivacyAssert("directory-plaintext", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest", Name: "TestDirectoryACanaryPastAPromptsFirstLineInAnEntryFails", Tags: "sidecar_testhooks"})
+var _ = RegisterPrivacyAssert("directory-plaintext", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest", Name: "TestDirectoryARevokedNameStillReadableFails", Tags: "sidecar_testhooks"})
