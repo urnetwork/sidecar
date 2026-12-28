@@ -325,7 +325,7 @@ func TestHarnessRemoteSubagentsRunBesideEachOther(t *testing.T) {
 			t.Errorf("the end of subagent %d: %+v", i+1, progress)
 		}
 	}
-	if names := len(world.left.harness.carriedNames); names != 0 {
+	if names := len(world.left.harness.heldNames); names != 0 {
 		t.Errorf("%d names are held after the end", names)
 	}
 }

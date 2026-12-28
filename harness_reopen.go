@@ -431,6 +431,22 @@ func (self *harnessStoreOpenRuns) List() ([]*harnessOpenRun, error) {
 	return runs, nil
 }
 
+// The names of the runs that are registered as open: each open agent's, and each that a restart takes up again later.
+func (self *Harness) openRunNames() map[string]bool {
+	names := map[string]bool{}
+	if self.openRuns == nil {
+		return names
+	}
+	runs, err := self.openRuns.List()
+	if err != nil {
+		self.log.Warningf("[harness]the open runs' names were not read: %v", err)
+	}
+	for _, run := range runs {
+		names[run.Name] = true
+	}
+	return names
+}
+
 // Registers agent's run as open, where a registry is wired; a registry that does not write is logged, the run going on
 // with a later reopen unable to take it.
 func (self *Harness) openRunStarted(agent *harnessAgent) {
