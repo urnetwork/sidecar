@@ -75,7 +75,8 @@ type sidecarTransition struct {
 	// The sidecar a verified SidecarRevoke, or a refusal, is about, nil for an input that names none. The move is dropped
 	// once it is not this one's identity, as after a logout: the generations of the next enrollment bear the same numbers.
 	sidecarId *Id
-	// Set when the paused app's stored credential and committed network row match its restored identity.
+	// Set when the stored credential and the committed network row match the restored identity of an app that is paused, or
+	// whose client starts. Only this leaves Locked for Offline.
 	verifiedPausedEnrollment bool
 	// What a generation's client reports of itself while the generation runs. A refusal leaves the client up until the
 	// run loop ends it, and what it reports in between must not undo the refusal and its reason.

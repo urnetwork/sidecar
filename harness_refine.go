@@ -321,7 +321,7 @@ func (self *harnessAgent) refineProgramRun(ctx context.Context, task string) err
 		return nil
 	}
 	if !self.refinementFits(worker) {
-		if self.harness.budgetRaiser == nil {
+		if self.harness.budgetRaiser == nil || !computeHostTakesBudgetRaises(self.harness.budgetRaiser) {
 			return nil
 		}
 		if err := self.raiseBudget(ctx, &InferError{Period: "run"}); err != nil {
