@@ -286,6 +286,9 @@ func TestTeamAgentAnsweredNo(t *testing.T) {
 		t.Errorf("an answered request was taken back: %v", err)
 	}
 
+	// who asks again does so later, as an app and ur do: the access asked for ends some hours after the press, so it is
+	// another act than the denied one
+	world.clock.advance(time.Second)
 	first := world.asked(t, TeamAgentLevelLook)
 	second := world.asked(t, TeamAgentLevelPrompt)
 	if status, err := world.gate.inbox.Status(first.ApprovalId()); err != nil || status.State == ApprovalStatusPending {
