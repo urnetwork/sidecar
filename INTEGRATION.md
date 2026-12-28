@@ -7339,17 +7339,19 @@ safely.
 **Who:** sam, both clouds, an agents' enclave and an indexer enclave that holds the store.
 
 1. Sam creates each, and the device verifies the report against the published measurement. Sam moves the store there and
-   asks for the newer image, which is refused while the store is there. He moves the store away, updates the image, and
-   deletes one.
+   is offered the newer image for that enclave as for any other. He moves the store away, updates the image, moves the
+   store back, and deletes one.
 
 **Holds**
 
 - The right label shows: A1 on TDX, AP on SEV-SNP. A wrong measurement, another machine's report or a rewritten boot
   disk is refused, and the machine deleted.
-- The update is a planned move to a machine of the newer image, make before break. An enclave that holds the store
-  refuses it with `CLOUD_HOLDS_STORE` and runs on as it was: sam moves the store to another holder first, and back
-  afterwards, and no push is lost (DESIGN §18.5, §11.13.1). The planned move that takes the store's own disk along
-  (DESIGN §7.9, FS-142) is not built, and neither is an update on AWS, which answers `CLOUD_NOT_OFFERED`.
+- The update is a planned move to a machine of the newer image, make before break. The enclave that holds the store
+  is offered it like any other, and its next machine opens the store's disk by sam's yes, as after a restart. Stopping
+  that enclave ends nothing in the network (DESIGN.md owner decision 1620, DESIGN-COMPUTE.md §11.7, §11.11). The fakes'
+  guest serves no store, so here sam moves the store to another holder first, and back afterwards, and no push is lost
+  (DESIGN §11.13.1); the update that takes the store's own disk along is `enclave_store_reopen_wizard_test.go`'s. An
+  update on AWS is not built and answers `CLOUD_NOT_OFFERED`.
 - On both clouds the guest rejects missing or repeated launch values and unknown user-data keys. The
   owner-operated image uses no broker reader. The bit-3 admission, tag, indexer and SSH-key rules agree
   at api, gates, evs and mxedge before admission is enabled (QD-1840, QD-1890).
