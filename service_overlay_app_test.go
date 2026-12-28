@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/netip"
 	"testing"
 )
@@ -48,7 +49,9 @@ func TestAppServiceOverlayReachesADevicesPrivateName(t *testing.T) {
 	if err != nil || !held || address != world.address.Addr() {
 		t.Fatalf("the device's name: %v, %v, %v", address, held, err)
 	}
-	conn, err := overlay.Dial(ctx, target)
+	// a window's first check of its own is over before the rules change
+	var conn net.Conn
+	world.recheck(func() { conn, err = overlay.Dial(ctx, target) })
 	if err != nil {
 		t.Fatal(err)
 	}
