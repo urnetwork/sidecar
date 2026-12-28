@@ -116,6 +116,7 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 		{name: "refused", isNamed: true, asks: true, endErr: errEnclaveClientStands, want: ErrStorageRecoverSignedIn},
 		{name: "refused, one is gone", isNamed: true, asks: true, endErr: errEnclaveClientStands, isOwnerGone: true, want: ErrStorageRecoverSignedIn},
 		{name: "refused, both are gone", isNamed: true, asks: true, endErr: errEnclaveClientStands, isOwnerGone: true, isSecondGone: true},
+		{name: "another device went on", isNamed: true, asks: true, endErr: &storageSuccessorError{SuccessorId: NewId()}, want: ErrStorageRecoverElsewhere},
 		{name: "the person said no", isNamed: true, asks: true, endErr: ErrSidecarActRefused, isOwnerGone: true, isSecondGone: true, want: ErrSidecarActRefused},
 	} {
 		t.Log(one.name)
@@ -142,7 +143,10 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 			}
 			device.sidecarApi = newTestAloneIdentities(t, gone, standing)
 			var asked []Id
-			device.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id) error {
+			device.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id, succession *storageSuccession) error {
+				if succession == nil || succession.HolderId != second.sidecarId || succession.SuccessorId != restored.sidecarId || signInIds[len(signInIds)-1] != second.sidecarId {
+					t.Errorf("the storage goes on as %+v, after %v", succession, signInIds)
+				}
 				asked = append(asked, signInIds...)
 				return one.endErr
 			}

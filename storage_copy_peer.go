@@ -6,9 +6,11 @@
 //
 //	state      how far the asked device's copy is and which repos it holds. To an Owner's consented device alone
 //	take_over  the asked device's copy is to take the lost holder's place, with the signed designation that says so. From an
-//	           Owner's consented device alone, and the asked one checks it by itself (storage_take_over.go)
+//	           Owner's consented device alone, and the asked one checks it by itself (storage_take_over.go): first whether it
+//	           could, and once the lost one is signed out, for good
 //	part       whether the asked device's storage took a lost holder's place, and the id under which the others bring what the
-//	           copy lacks. To every standing device of the network's members
+//	           copy lacks; where the asked device has the network's storage, and whether its holder answers it
+//	           (storage_take_where.go). To every standing device of the network's members
 //	brought    the asking device brought its part
 //
 // Each side reads who the other is from its own verified state. A body carries ids and digests, never a name or a path.
@@ -42,6 +44,8 @@ const storageCopyAskCount = 4
 type storageCopyAsk struct {
 	Ask      string          `json:"ask"`
 	TakeOver *storageTakeAsk `json:"take_over,omitempty"`
+	// part: ask the holder too, whether it answers you
+	Holder bool `json:"holder,omitempty"`
 	// brought: which taking over it was, and the repos, 16 bytes each, whose history there ends before what the asking device
 	// has read of it
 	TakeOverId   *Id    `json:"take_over_id,omitempty"`
@@ -77,12 +81,19 @@ type storageCopyAnswer struct {
 	// a taking over on that device, of the log GenesisSha256: its id, whether it found no other one beside it
 	// (storage_take_alone.go), whether the log names that device, whether the storage is in use there, and whether every device
 	// brought its part, with the repos that some device read further than they go there
-	TakeOverId       *Id    `json:"take_over_id,omitempty"`
+	TakeOverId *Id `json:"take_over_id,omitempty"`
+	// it could take the storage over, once the lost holder is signed out
+	TakeOverReady    bool   `json:"take_over_ready,omitempty"`
 	TakeOverAlone    bool   `json:"take_over_alone,omitempty"`
 	TakeOverSwitched bool   `json:"take_over_switched,omitempty"`
 	TakeOverOpen     bool   `json:"take_over_open,omitempty"`
 	AllBrought       bool   `json:"all_brought,omitempty"`
 	LowerRepoIds     []byte `json:"lower_repo_ids,omitempty"`
+	// part: which device has the network's storage as the asked one uses it, the one that it goes over to, and whether the first
+	// of them answered it just now
+	StoreHolderId *Id  `json:"store_holder_id,omitempty"`
+	TakenById     *Id  `json:"taken_by_id,omitempty"`
+	HolderAnswers bool `json:"holder_answers,omitempty"`
 	// why the asked act was not done: a StorageRefusal* code and its words, "" for done
 	RefusalCode    string `json:"refusal_code,omitempty"`
 	RefusalMessage string `json:"refusal_message,omitempty"`
@@ -170,10 +181,15 @@ func (self *Sidecar) answerStorageCopy(ctx context.Context, peerId Id, ask *stor
 		case err != nil:
 			self.log.Infof("[storage]the full copy could not be asked to take the storage over: %s", err)
 			return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}
+		case !ask.TakeOver.HolderEnded:
+			takeOverId := ask.TakeOver.TakeOverId
+			return &storageCopyAnswer{TakeOverId: &takeOverId, TakeOverReady: true}, nil
 		}
 		return self.takePartAnswer(), nil
 	case storageCopyAskPart:
-		return part(), nil
+		answer := part()
+		answer.HolderAnswers = ask.Holder && self.storageHolderAnswers(ctx, self.storageCopies().settings.HolderAskTime/2)
+		return answer, nil
 	case storageCopyAskBrought:
 		if ask.TakeOverId == nil || len(ask.LowerRepoIds)%len(Id{}) != 0 || storageCopyNamedRepoMaxCount*len(Id{}) < len(ask.LowerRepoIds) {
 			return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT}
@@ -218,7 +234,12 @@ func (self *Sidecar) ownStorageCopyAnswer(record *storageCopiesRecord) *storageC
 // Asks sidecarId, one of the network's devices, over its verified session. A refusal it answers is the answer's.
 func (self *Sidecar) askStorageCopy(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error) {
 	copies := self.storageCopies()
-	ctx, cancel := context.WithTimeout(ctx, copies.settings.AskTimeout)
+	timeout := copies.settings.AskTimeout
+	if ask.Ask == storageCopyAskTakeOver {
+		// it reads its copy's whole log, and asks others
+		timeout = max(timeout, copies.settings.TakeAnswerTime)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if identity := self.currentIdentity(); identity != nil && identity.SidecarId == sidecarId {
 		return self.answerStorageCopy(ctx, sidecarId, ask)
@@ -245,7 +266,7 @@ func (self *Sidecar) askStorageCopy(ctx context.Context, sidecarId Id, ask *stor
 	if err != nil {
 		return nil, err
 	}
-	raw, err := dispatcher.Call(ctx, clientId, protocol.MessageType_STORAGE_COPY, body, &CallOptions{Timeout: copies.settings.AskTimeout})
+	raw, err := dispatcher.Call(ctx, clientId, protocol.MessageType_STORAGE_COPY, body, &CallOptions{Timeout: timeout})
 	if err != nil {
 		return nil, err
 	}

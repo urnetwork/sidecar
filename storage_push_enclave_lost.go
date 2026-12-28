@@ -146,60 +146,87 @@ func (self *Sidecar) losePush(ctx context.Context, tagId Id) error {
 		}
 	}
 	startIds := enclave.startIds()
-	if err := self.endSignIns(ctx, startIds); err != nil {
+	if err := self.endSignIns(ctx, startIds, nil); err != nil {
 		return err
 	}
 	// each of them is named, or the log stays held for good (isLost)
 	return self.actOnPush(ctx, tagId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveLost, EndedIds: startIds})
 }
 
-// Has our servers end the sign-ins of startIds.
-func (self *Sidecar) endSignIns(ctx context.Context, startIds []Id) error {
+// Has our servers end the sign-ins of startIds, and take the device that succession names as the one that goes on with the
+// storage of one of them, nil for none.
+func (self *Sidecar) endSignIns(ctx context.Context, startIds []Id, succession *storageSuccession) error {
 	if end := self.storageCopies().endSignIns; end != nil {
-		return end(ctx, startIds)
+		return end(ctx, startIds, succession)
 	}
-	return self.endEnclaveStarts(ctx, startIds)
+	return self.endEnclaveStarts(ctx, startIds, succession)
 }
 
 // Removes the clients of an enclave's starts at our servers, by a removal that this device signs and gives to them alone:
 // the network's log knows none of these starts, whose own log admitted them. Nil only once our servers have none of them.
-// One that they left unanswered goes again by itself.
-func (self *Sidecar) endEnclaveStarts(ctx context.Context, startIds []Id) error {
+// One that they left unanswered goes again by itself, with no word of succession.
+func (self *Sidecar) endEnclaveStarts(ctx context.Context, startIds []Id, succession *storageSuccession) error {
 	if len(startIds) == 0 {
 		return nil
 	}
-	act, err := self.newAct(SidecarActConfirmed)
+	act, signed, err := self.signSignInEnds(ctx, startIds)
 	if err != nil {
 		return err
 	}
-	for _, startId := range startIds {
-		if err := act.Add(bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
-			SidecarId: startId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
-		}); err != nil {
-			return err
-		}
-	}
-	check, _ := ctx.Value(enclavePresenceKey{}).(SidecarPresenceCheck)
-	held, err := act.Hold(ctx, check)
-	if err != nil {
-		return err
-	}
-	removes, err := act.keepRemovesAtApi(held.signedStatements)
+	removes, err := act.keepRemovesAtApi(signed)
 	if err != nil {
 		return err
 	}
 	if len(removes) != len(startIds) {
 		return fmt.Errorf("%w: they were not asked", errEnclaveClientStands)
 	}
+	if succession != nil {
+		if i := slices.Index(startIds, succession.HolderId); 0 <= i {
+			removes[i].storageTo = &succession.SuccessorId
+		}
+	}
 	if left, err := self.postRemoves(ctx, removes); 0 < left {
 		self.retryPendingRemoves()
 		return errors.Join(errEnclaveClientStands, err)
 	}
 	for _, remove := range removes {
-		// one that they leave to the log that they hold ended nothing yet
-		if !remove.answered || remove.leavesSignedIn() || remove.refusal != nil && remove.refusal.Code == sidecarRemoveNotLocal {
-			return fmt.Errorf("%w: they refused it", errEnclaveClientStands)
+		if err := remove.signInEnded(); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// Signs the removal of each of startIds, in their order, as this device's act. Nothing is kept or sent.
+func (self *Sidecar) signSignInEnds(ctx context.Context, startIds []Id) (*sidecarAct, []*sidecarPendingStatement, error) {
+	act, err := self.newAct(SidecarActConfirmed)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, startId := range startIds {
+		if err := act.Add(bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+			SidecarId: startId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+		}); err != nil {
+			return nil, nil, err
+		}
+	}
+	check, _ := ctx.Value(enclavePresenceKey{}).(SidecarPresenceCheck)
+	held, err := act.Hold(ctx, check)
+	if err != nil {
+		return nil, nil, err
+	}
+	return act, held.signedStatements, nil
+}
+
+// Nil where our servers' answer to remove says that nothing is signed in as its device any more. storageSuccessorError where they
+// refused it for the device that went on with the storage before.
+func (self *sidecarPendingRemove) signInEnded() error {
+	if self.refusal != nil && self.refusal.Code == sidecarRemoveStorageTaken && self.refusal.SuccessorId != nil {
+		return &storageSuccessorError{SuccessorId: *self.refusal.SuccessorId}
+	}
+	// one that they leave to the log that they hold ended nothing yet
+	if !self.answered || self.leavesSignedIn() || self.refusal != nil && self.refusal.Code == sidecarRemoveNotLocal {
+		return fmt.Errorf("%w: they refused it", errEnclaveClientStands)
 	}
 	return nil
 }

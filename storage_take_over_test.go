@@ -263,7 +263,7 @@ func TestACopyTakesOverOnlyByAnOwnersYesToWhatItHolds(t *testing.T) {
 	asker := log.owner.sidecarId
 	refused := func(what string, askerId Id, ask *storageTakeAsk, want error) {
 		t.Helper()
-		if err := sidecar.takeStorageOver(t.Context(), askerId, ask); !errors.Is(err, want) {
+		if err := sidecar.takeStorageOver(t.Context(), askerId, ask); !errors.Is(err, want) || want == nil && err != nil {
 			t.Errorf("%s: %v, want %v", what, err, want)
 		}
 		if take.record().Take != nil {
@@ -285,17 +285,22 @@ func TestACopyTakesOverOnlyByAnOwnersYesToWhatItHolds(t *testing.T) {
 		ask.Statements = append(ask.Statements, log.sign(log.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Subject: asker.Bytes()}))
 	}), errStorageTakeUnsigned)
 	refused("no signature", asker, changed(func(ask *storageTakeAsk) { ask.Statements = nil }), ErrStorageChoice)
-	refused("a holder that is still signed in", asker, changed(func(ask *storageTakeAsk) { ask.HolderEnded = false }), errStorageHolderSignedIn)
+	// while the holder is signed in the copy's device only says whether it could
+	signedIn := func(ask *storageTakeAsk) { ask.HolderEnded = false }
 
 	take.designate()
 	refused("a copy that nobody named", asker, take.ask(), errStorageCopyNone)
 	take.designate(take.keeper.sidecarId)
 	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime - time.Minute)
-	refused("a holder silent for less", asker, take.ask(), errStorageHolderStands)
+	refused("a holder silent for less", asker, changed(signedIn), errStorageHolderStands)
 	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime)
 	take.device.holders.serve(take.world.holder.sidecarId, take.world.store)
-	refused("a holder that is back", asker, take.ask(), errStorageHolderStands)
+	refused("a holder that is back", asker, changed(signedIn), errStorageHolderStands)
 	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime)
+	take.device.holders.serve(take.world.holder.sidecarId, take.world.store)
+	refused("a holder that answers though its sign-in ended", asker, take.ask(), errStorageHolderEnds)
+	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime)
+	refused("a copy that could", asker, changed(signedIn), nil)
 
 	ask := take.ask()
 	for range 2 {
@@ -636,47 +641,101 @@ func newStorageTakeTestPerson(t *testing.T) *storageTakeTestCopy {
 	return &storageTakeTestCopy{t: t, world: world, keeper: keeper, device: device}
 }
 
-// Our servers end the lost holder's sign-in before a yes to a copy is kept or goes out, so that the old holder reaches no
-// device once a new one serves them. Where our servers refuse, nothing was begun.
-func TestAYesToACopySignsTheLostHolderOutFirst(t *testing.T) {
+// The copy's device looks first, then our servers end the lost holder's sign-in and take that device as the one that goes on, and
+// only then the yes goes to it. Whatever is refused before the last of them leaves nothing begun, and an answer of our servers
+// that got lost is asked for again.
+func TestAYesToACopySignsTheLostHolderOutOnceTheCopyCouldGoOn(t *testing.T) {
 	take := newStorageTakeTestPerson(t)
-	sidecar, holderId := take.device.sidecar, take.world.holder.sidecarId
+	sidecar, holderId, keeperId, firstId := take.device.sidecar, take.world.holder.sidecarId, take.keeper.sidecarId, NewId()
+	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime)
 	copies, state, content := sidecar.storageCopies(), take.world.net.log.State(), sha256.Sum256([]byte("what the copy holds"))
-	happened, signInStands := []string{}, error(errEnclaveClientStands)
-	copies.endSignIns = func(ctx context.Context, signInIds []Id) error {
-		if !slices.Equal(signInIds, []Id{holderId}) {
-			t.Errorf("signed out: %v", signInIds)
-		}
-		if take.record().Drive != nil {
-			t.Error("the yes was kept before")
-		}
-		happened = append(happened, "signed out")
-		return signInStands
+	said := func(refusal *StorageRefusalError) *storageCopyAnswer {
+		return &storageCopyAnswer{RefusalCode: refusal.Code, RefusalMessage: refusal.Message}
 	}
-	copies.ask = func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error) {
-		if sidecarId != take.keeper.sidecarId || ask.Ask != storageCopyAskTakeOver || !ask.TakeOver.HolderEnded {
-			t.Errorf("%s was asked %+v", sidecarId, ask)
+	for _, one := range []struct {
+		name string
+		// the copy's device before the sign-out, nil for one that could go on, and what our servers say
+		ready    *storageCopyAnswer
+		readyErr error
+		endErr   error
+		want     error
+		happened []string
+		// how the yes stands afterwards, "" for none
+		stage string
+	}{
+		{name: "the copy's device heard the holder a minute ago", ready: said(errStorageHolderStands), want: errStorageHolderStands, happened: []string{"looked"}},
+		{name: "the copy's log ends too early", ready: said(errStorageTakeShort), want: errStorageTakeShort, happened: []string{"looked"}},
+		{name: "the copy's device is away", readyErr: errors.New("away"), want: errStorageTakeSilent, happened: []string{"looked"}},
+		{name: "our servers refuse", endErr: errEnclaveClientStands, want: errStorageHolderSignedIn, happened: []string{"looked", "signed out"}},
+		{name: "another copy's device was first", endErr: &storageSuccessorError{SuccessorId: firstId}, want: errStorageTakenAlready, happened: []string{"looked", "signed out"}},
+		{name: "our servers' answer is lost", endErr: errors.New("lost"), happened: []string{"looked", "signed out"}, stage: storageDriveEnds},
+		{name: "a copy that goes on", happened: []string{"looked", "signed out", "asked"}, stage: storageDriveAsked},
+	} {
+		if err := sidecar.updateStorageCopiesRecord(func(record *storageCopiesRecord) error { record.Drive = nil; return nil }); err != nil {
+			t.Fatal(err)
 		}
-		happened = append(happened, "asked")
-		return &storageCopyAnswer{TakeOverId: &ask.TakeOver.TakeOverId, TakeOverSwitched: true}, nil
-	}
-	ask := func() *storageTakeAsk {
+		happened, endErr := []string{}, one.endErr
+		copies.endSignIns = func(ctx context.Context, signInIds []Id, succession *storageSuccession) error {
+			if !slices.Equal(signInIds, []Id{holderId}) || succession == nil || succession.HolderId != holderId || succession.SuccessorId != keeperId {
+				t.Errorf("%s: signed out %v with %+v", one.name, signInIds, succession)
+			}
+			if drive := take.record().Drive; drive == nil || drive.Stage != storageDriveEnds || drive.Ask.HolderEnded {
+				t.Errorf("%s: our servers are asked and the yes is not kept: %+v", one.name, drive)
+			}
+			happened = append(happened, "signed out")
+			return endErr
+		}
+		copies.ask = func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error) {
+			if sidecarId != keeperId || ask.Ask != storageCopyAskTakeOver {
+				t.Errorf("%s: %s was asked %+v", one.name, sidecarId, ask)
+			}
+			if ask.TakeOver.HolderEnded {
+				happened = append(happened, "asked")
+				return &storageCopyAnswer{TakeOverId: &ask.TakeOver.TakeOverId, TakeOverSwitched: true}, nil
+			}
+			happened = append(happened, "looked")
+			if one.ready != nil || one.readyErr != nil {
+				return one.ready, one.readyErr
+			}
+			return &storageCopyAnswer{TakeOverId: &ask.TakeOver.TakeOverId, TakeOverReady: true}, nil
+		}
 		ask := take.askOver(content[:])
 		ask.HolderEnded = false
-		return ask
+		err := sidecar.beginStorageTake(t.Context(), state, keeperId, ask, nil)
+		refusal := (*StorageRefusalError)(nil)
+		if one.want == nil && err != nil || one.want != nil && (!errors.As(err, &refusal) ||
+			!errors.Is(err, one.want) && refusal.Message != one.want.(*StorageRefusalError).Message) {
+			t.Errorf("%s: %v, want %v", one.name, err, one.want)
+		}
+		drive := take.record().Drive
+		if !slices.Equal(happened, one.happened) || (drive == nil) != (one.stage == "") || drive != nil && drive.Stage != one.stage {
+			t.Fatalf("%s: %v, kept %+v", one.name, happened, drive)
+		}
+		if one.stage != storageDriveEnds {
+			continue
+		}
+		endErr = nil
+		if _, err := sidecar.stepStorageDrive(t.Context(), drive); err != nil {
+			t.Fatal(err)
+		}
+		if drive := take.record().Drive; drive == nil || drive.Stage != storageDriveAsked || !drive.Ask.HolderEnded || len(drive.EndIds)+len(drive.Ends) != 0 {
+			t.Errorf("%s, and comes later: %+v", one.name, drive)
+		}
 	}
-	if err := sidecar.beginStorageTake(t.Context(), state, take.keeper.sidecarId, ask(), nil); !errors.Is(err, errStorageHolderSignedIn) {
-		t.Errorf("while the lost one is signed in: %v", err)
-	}
-	if record := take.record(); record.Drive != nil || !slices.Equal(happened, []string{"signed out"}) {
-		t.Fatalf("a refused sign-out: %v, kept %+v", happened, record.Drive)
-	}
-	signInStands = nil
-	if err := sidecar.beginStorageTake(t.Context(), state, take.keeper.sidecarId, ask(), nil); err != nil {
+	// a holder that answers before our servers did was never signed out
+	take.device.holders.serve(holderId, take.world.store)
+	if err := sidecar.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
+		record.Drive.Stage, record.Drive.EndIds = storageDriveEnds, []Id{holderId}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if record := take.record(); record.Drive == nil || !record.Drive.Ask.HolderEnded || !slices.Equal(happened, []string{"signed out", "signed out", "asked"}) {
-		t.Errorf("the yes: %v, kept %+v", happened, record.Drive)
+	copies.endSignIns = func(context.Context, []Id, *storageSuccession) error {
+		t.Error("a holder that is back was signed out")
+		return nil
+	}
+	if _, err := sidecar.stepStorageDrive(t.Context(), take.record().Drive); err != nil || take.record().Drive != nil {
+		t.Errorf("a holder that is back: %+v, %v", take.record().Drive, err)
 	}
 }
 
@@ -690,6 +749,10 @@ func TestAYesIsHeldUntilTheCopysDeviceTookIt(t *testing.T) {
 	}
 	said, saidErr, asked := answer, error(nil), []string{}
 	copies.ask = func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error) {
+		if ask.Ask == storageCopyAskPart {
+			// whether the storage went on elsewhere
+			return &storageCopyAnswer{}, nil
+		}
 		if sidecarId != keeper.sidecarId {
 			t.Errorf("asked %s", sidecarId)
 		}
@@ -758,6 +821,7 @@ func TestThePageSaysWhereATakingOverStands(t *testing.T) {
 		wantId *Id
 	}{
 		{name: "nothing", record: &storageCopiesRecord{}, want: "", wantId: nil},
+		{name: "our servers are to answer", record: &storageCopiesRecord{Drive: drive(storageDriveEnds)}, want: StorageTakeOverRunning, wantId: &copyId},
 		{name: "asked here", record: &storageCopiesRecord{Drive: drive(storageDriveAsked)}, want: StorageTakeOverRunning, wantId: &copyId},
 		{name: "the lost device goes", record: &storageCopiesRecord{Drive: drive(storageDriveRemove)}, want: StorageTakeOverRunning, wantId: &copyId},
 		{name: "the lost device's removal needs a key", record: &storageCopiesRecord{Drive: drive(storageDriveWaits)}, want: StorageTakeOverWaits, wantId: &copyId},

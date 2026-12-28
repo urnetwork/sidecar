@@ -89,6 +89,9 @@ const (
 	sidecarRemoveNotLocal  = "not_local"
 )
 
+// api's refusal where another device went on with the storage of the removed one before (SidecarApiError.SuccessorId).
+const sidecarRemoveStorageTaken = "storage_taken"
+
 // One removal at api not yet answered.
 type sidecarPendingRemove struct {
 	// the statement's id, §7.9's, as its pending/ record names it, or a replaced client's id
@@ -99,6 +102,9 @@ type sidecarPendingRemove struct {
 	replacedByJwt string
 	// set for §7.10's stale revocation, which each post re-checks
 	stale *sidecarStaleRevocation
+	// the device that goes on with the network's storage in the removed one's place (storage_take_ready.go), nil for none: never
+	// kept
+	storageTo *Id
 	// api's refusal, once it gave one: never kept
 	refusal *SidecarApiError
 	// api answered it, a removal or a refusal: never kept
@@ -423,7 +429,7 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 		return fmt.Errorf("%w: api takes this removal once it counts this device as let in, and is asked again in %s", ErrSidecarActPending, left)
 	}
 	testHookBarrier("identity.remove_api.post.before", remove.id)
-	err := self.sidecarApi.RemoveClientSigned(ctx, remove.signed, self.admittedWith(remove), self.cascadeWith(remove))
+	err := self.sidecarApi.RemoveClientSigned(ctx, remove.signed, self.admittedWith(remove), self.cascadeWith(remove), remove.storageTo)
 	testHookBarrier("identity.remove_api.post.after", remove.id)
 	if err != nil && (!sidecarRemoveAnswered(err) || self.removeNotLetIn(remove, err)) {
 		return err

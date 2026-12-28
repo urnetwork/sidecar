@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -214,10 +215,17 @@ func TestAStorageThatWasTakenOverIsNotTakenAgain(t *testing.T) {
 	take := newStorageTakeTestCopy(t, false)
 	sidecar, log := take.device.sidecar, take.world.net
 	ask := take.ask()
-	take.anotherTakesOver()
+	other := take.anotherTakesOver()
 	inUse, _ := sidecar.storageCopiesOf()
-	if taken, err := sidecar.storageTakenOverBy(t.Context(), inUse); err != nil || !taken {
-		t.Fatalf("a storage that was taken over: %t %v", taken, err)
+	if takenBy, unreadIds, err := sidecar.storageTakenOverBy(t.Context(), inUse); err != nil || takenBy == nil || *takenBy != other.sidecarId || len(unreadIds) != 0 {
+		t.Fatalf("a storage that was taken over: %v %v %v", takenBy, unreadIds, err)
+	}
+	state, err := sidecar.verifiedConfigState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.checkStorageElsewhere(t.Context(), state, inUse); !errors.Is(err, errStorageTakenAlready) {
+		t.Errorf("before anybody signs: %v", err)
 	}
 	if err := sidecar.takeStorageOver(t.Context(), log.owner.sidecarId, ask); err != nil {
 		t.Fatal(err)
@@ -225,7 +233,7 @@ func TestAStorageThatWasTakenOverIsNotTakenAgain(t *testing.T) {
 	if _, err := sidecar.stepStorageTake(t.Context(), take.record().Take); err != nil {
 		t.Fatal(err)
 	}
-	if kept := take.record().Take; kept.Stage != storageTakeRefused || kept.RefusalMessage != errStorageTakenAlready.Message {
+	if kept := take.record().Take; kept.Stage != storageTakeRefused || !strings.Contains(kept.RefusalMessage, "goes on with the network's storage, so this copy stays a copy") {
 		t.Fatalf("a second one: %+v", kept)
 	}
 	if !equalConfigAdoptionPin(take.log().Pin(), log.statesAt[take.copiedThrough].Pin()) {

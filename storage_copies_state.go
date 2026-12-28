@@ -171,7 +171,7 @@ type storageCopies struct {
 	askedOtherAt time.Time
 	// a test's own questions and disk, nil in production
 	ask        func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error)
-	endSignIns func(ctx context.Context, signInIds []Id) error
+	endSignIns func(ctx context.Context, signInIds []Id, succession *storageSuccession) error
 }
 
 // This Sidecar's copies, made at first use.

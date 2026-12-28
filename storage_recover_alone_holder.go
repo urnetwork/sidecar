@@ -9,9 +9,10 @@
 //	            moved on after it. A person who doesn't have it any more signs it out at our servers first, from any sign-in
 //	            of theirs. A list that doesn't read stops the end and not the beginning, whose store is locked
 //	signed out  where the log names a holder, the end first has our servers end the sign-in of each device that the export
-//	            brought, any of which may have had a copy. Nothing is removed before they say so, and the store stays
-//	            locked until the last one is. A device that came by ur login can end nobody's sign-in: there the person does
-//	            it with their own, and our servers say that the clients of that device are gone
+//	            brought, any of which may have had a copy, the holder's last and with this device as the one that goes on.
+//	            Where another went on before, the restore ends as for one that is online. Nothing is removed before they say
+//	            so, and the store stays locked until the last one is. A device that came by ur login can end nobody's sign-in:
+//	            there the person does it with their own, and our servers say that the clients of that device are gone
 //	back        signed out, the old holder reaches nobody. This device never follows its log, which ends before its own
 //	            (storageJoinList)
 //
@@ -74,17 +75,23 @@ func (self *Sidecar) endStorageAloneHolder(ctx context.Context, state *ConfigSta
 			return fmt.Errorf("%w: %w", ErrStorageRecoverSignedIn, err)
 		}
 	}
-	if holder, named := state.StoreIndexer(); !named || holder.SidecarId == identity.SidecarId {
+	holder, named := state.StoreIndexer()
+	if !named || holder.SidecarId == identity.SidecarId {
 		return nil
 	}
-	signInIds := []Id{}
+	// the holder last, with this device as the one that goes on: by then none of the others is left that could have
+	holderId, signInIds := storageHolderSignIns(state, holder.SidecarId)[0], []Id{}
 	for _, otherId := range state.SidecarIds() {
 		// one whose admission is over counts too, since our servers don't go by that
-		if otherId != identity.SidecarId && state.SidecarRow(otherId).GetRevokedAt() == 0 {
+		if otherId != identity.SidecarId && otherId != holderId && state.SidecarRow(otherId).GetRevokedAt() == 0 {
 			signInIds = append(signInIds, otherId)
 		}
 	}
-	err := self.endSignIns(context.WithValue(ctx, enclavePresenceKey{}, check), signInIds)
+	signInIds = append(signInIds, holderId)
+	err := self.endSignIns(context.WithValue(ctx, enclavePresenceKey{}, check), signInIds, &storageSuccession{HolderId: holderId, SuccessorId: identity.SidecarId})
+	if taken := (*storageSuccessorError)(nil); errors.As(err, &taken) {
+		return ErrStorageRecoverElsewhere
+	}
 	if !errors.Is(err, errEnclaveClientStands) {
 		return err
 	}
