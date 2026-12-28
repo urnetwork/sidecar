@@ -8,12 +8,14 @@
 //
 //   - format1, an evsservice.EvsEngine of InstanceFormat 1: the code under test, as M2's binary and a rolled-back
 //     one are;
-//   - format2, the same engine as format 2 with the network in §19.11's format2 gate and rules that pass every
-//     format-2 push: the format-2 evs whose stored bytes a format-1 evs serves and a format-1 reader meets. Its rules
-//     are EVS2-M10-06's, not built here, so what it commits is held only to format 2's shapes;
+//   - format2, the same engine as format 2 with rules that pass every format-2 push: the format-2 evs whose stored
+//     bytes a format-1 evs serves and a format-1 reader meets. Its rules are EVS2-M10-06's, not built here, so what it
+//     commits is held only to format 2's shapes;
 //   - a format-2 device, which builds each construct with the root's format-2 builders, sealed under the repo's real
 //     keys and signed by an admitted writer, and holds it to format 2's parsers before it is sent;
-//   - format-1 devices, sidecar.EvsClient as built, writing and reading through an engine's handler.
+//   - format-1 devices, writing and reading through an engine's handler: sidecar.EvsClient held to format 1 by
+//     EvsSettings.MaxFormat, which stands for a build of before format 2, since a client as built reads and writes
+//     format 2 in every store (§11.6's format row).
 //
 // Sides, each a test below:
 //
@@ -245,7 +247,8 @@ func (self *format2GateViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, e
 	return self.view, evsservice.EvsAuthAllowed
 }
 
-// A format-1 device of the world: the client as built, and the events it raised.
+// A device of the world: its client, of format 1 but for a writer of the present build (writerOfFormat2), and the
+// events it raised.
 type format2Device struct {
 	world  *format2World
 	signer *FakeGkmSigner
@@ -371,9 +374,8 @@ type format2World struct {
 	format2     *evsservice.EvsEngine
 	format1Log  *format2Log
 
-	// devices are this code's client held to format 1 by EvsSettings.MaxFormat, with the format-2 reader installed
-	// and core's gates admitting the network, rather than clients made with no format-2 reader (EVS2-M10-30)
-	heldToFormat1 bool
+	// the writer is a device of the present build, which reads and writes format 2, beside a reader held to format 1
+	writerOfFormat2 bool
 
 	stateLock sync.Mutex
 	// the engine the devices' requests reach
@@ -599,13 +601,13 @@ func (self *format2World) writerToken() string {
 	return self.token(self.writer.SidecarId, []string{"repo:" + self.repoId.String() + ":rw"})
 }
 
-// A format-1 device of signer: a client made with no format-2 reader, or with heldToFormat1 one whose settings hold it
-// to format 1 whatever its reader and gates say.
+// A format-1 device of signer: a client whose settings hold it to format 1 (EvsSettings.MaxFormat), as a build of before
+// format 2 is (EVS2-M10-30). With writerOfFormat2 the writer's is as built.
 func (self *format2World) device(signer *FakeGkmSigner) *format2Device {
 	self.t.Helper()
 	device := &format2Device{world: self, signer: signer}
 	settings := sidecar.DefaultEvsSettings()
-	if self.heldToFormat1 {
+	if !self.writerOfFormat2 || signer != self.writer {
 		settings.MaxFormat = 1
 	}
 	gkmClient := self.gkm.Client(signer.SidecarId, signer.Sign)
@@ -639,8 +641,6 @@ func (self *format2World) device(signer *FakeGkmSigner) *format2Device {
 		self.t.Fatal(err)
 	}
 	self.t.Cleanup(client.Close)
-	if self.heldToFormat1 {
-	}
 	device.client = client
 	return device
 }
@@ -1494,23 +1494,23 @@ var format2ReaderDrivers = map[string]func(world *format2World) *format2ReaderCa
 // FS-72's format-1 case at a reader: a format-1 device reading, through a format-1 evs, a ref that holds each
 // format-2 construct answers that path, or the ref whose walk meets a format-2 statement, as needing format 2, raises
 // no fork, tamper or missing-segment alarm, and still reads the format-1 paths beside it; an ignored construct
-// changes nothing it reads. Each twin, tampered with or unsigned, alarms.
+// changes nothing it reads. Each twin, tampered with or unsigned, alarms. The writer of those format-1 paths is a
+// device of the present build, whose versioned files a build of before format 2 reads.
 func TestEvsFormat2ConstructsAtAFormat1Reader(t *testing.T) {
-	format2ReaderRows(t, false)
-}
-
-// The reader rows at this code's client held to format 1 by EvsSettings.MaxFormat, its format-2 reader installed and
-// core's gates admitting the network: format 1's refusals stay reachable through the setting (EVS2-M10-30). The
-// writer that commits each construct's format-1 sibling is held so too.
-func TestEvsFormat2ConstructsAtAMaxFormat1Reader(t *testing.T) {
 	format2ReaderRows(t, true)
 }
 
-// The reader rows, with devices held to format 1 by their settings when heldToFormat1 is set.
-func format2ReaderRows(t *testing.T, heldToFormat1 bool) {
+// The reader rows in a network whose devices are all held to format 1 by EvsSettings.MaxFormat, the writer that commits
+// each construct's format-1 sibling too: format 1's refusals stay reachable through the setting (EVS2-M10-30).
+func TestEvsFormat2ConstructsAtAMaxFormat1Reader(t *testing.T) {
+	format2ReaderRows(t, false)
+}
+
+// The reader rows at a reader held to format 1, beside a writer of the present build when writerOfFormat2 is set.
+func format2ReaderRows(t *testing.T, writerOfFormat2 bool) {
 	for _, row := range format2RefusalRowsOf(t, "reader", format2ReaderDrivers) {
 		world := newFormat2World(t)
-		world.heldToFormat1 = heldToFormat1
+		world.writerOfFormat2 = writerOfFormat2
 		writer := world.device(world.writer)
 		kept := format2KeptContent
 		world.serve(world.format2)
@@ -1588,7 +1588,7 @@ func format2ReaderRows(t *testing.T, heldToFormat1 bool) {
 	}
 }
 
-// The file every reader row finds beside its construct, written by a format-1 device.
+// The file every reader row finds beside its construct, versioned and so of format 1 whichever build wrote it.
 var format2KeptContent = []byte("kept on format 1")
 
 // main's head put as a format-2 evs, or a broken one, leaves it: mutate's change, under a raised fence. The engines'
@@ -1913,20 +1913,22 @@ var format2WriterDrivers = map[string]struct {
 // or ur/lfs, and no versionless file, each refused before any request reaches evs; the name or setting beside each
 // commits.
 func TestEvsFormat2WritesRefusedAtAFormat1Writer(t *testing.T) {
-	format2WriterRows(t, false)
+	format2WriterRows(t, sidecar.EvsRepoFormat1)
 }
 
-// The writer rows at this code's client held to format 1 by EvsSettings.MaxFormat, its format-2 reader installed and
-// core's gates admitting the network: format 1's refusals stay reachable through the setting (EVS2-M10-30).
+// The writer rows at an evs of format 2, which would take each construct: EvsSettings.MaxFormat alone holds the writer
+// to format 1, whatever serves it (EVS2-M10-30).
 func TestEvsFormat2WritesRefusedAtAMaxFormat1Writer(t *testing.T) {
-	format2WriterRows(t, true)
+	format2WriterRows(t, sidecar.EvsRepoFormat2)
 }
 
-// The writer rows, with devices held to format 1 by their settings when heldToFormat1 is set.
-func format2WriterRows(t *testing.T, heldToFormat1 bool) {
+// The writer rows at a device held to format 1, served by an evs of instanceFormat.
+func format2WriterRows(t *testing.T, instanceFormat uint32) {
 	for _, row := range format2RefusalRowsOf(t, "writer", format2WriterDrivers) {
 		world := newFormat2World(t)
-		world.heldToFormat1 = heldToFormat1
+		if instanceFormat == sidecar.EvsRepoFormat2 {
+			world.serve(world.format2)
+		}
 		device := world.device(world.writer)
 		driver := format2WriterDrivers[row.Name]
 		requestsBefore := world.requests()
