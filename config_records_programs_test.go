@@ -31,7 +31,8 @@ func TestEachProgramHoldsTheFirstBaseItIsGivenToTheLog(t *testing.T) {
 		{name: "the phones and the page", firstTrust: true},
 		{name: "a device that was given the genesis"},
 	} {
-		t.Run(program.name, func(t *testing.T) {
+		t.Log(program.name)
+		{
 			world := newConfigFollowWorld(t, 4, func() *sidecar.SidecarConfigFollowerSettings {
 				settings := sidecar.DefaultSidecarConfigFollowerSettings()
 				settings.TrustFirstUse = program.firstTrust
@@ -133,6 +134,6 @@ func TestEachProgramHoldsTheFirstBaseItIsGivenToTheLog(t *testing.T) {
 					}
 				}
 			}
-		})
+		}
 	}
 }

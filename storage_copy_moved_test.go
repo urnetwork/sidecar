@@ -30,7 +30,8 @@ func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
 		"of a device that nobody knows":       {func(own *storageCopyOwn, copied *storageCopy) { own.HolderId = nil }, true},
 		"of another device than the last one": {func(own *storageCopyOwn, copied *storageCopy) { other := NewId(); own.HolderId = &other }, true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			take := newStorageTakeTestCopy(t, true)
 			sidecar, holderId := take.device.sidecar, take.world.holder.sidecarId
 			own := *take.record().Own
@@ -61,7 +62,7 @@ func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
 			if state, err := copied.state(t.Context()); err != nil || state != nil {
 				t.Errorf("the deleted copy: %+v %v", state, err)
 			}
-		})
+		}()
 	}
 }
 

@@ -60,7 +60,8 @@ func TestEvsQueueSavesAgainWhatEvsRefusedAfterALostAnswer(t *testing.T) {
 		{name: "stale segment", refusal: evsQueueTestRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)},
 		{name: "a directory made meanwhile", refusal: evsQueueTestOvertakenRefusal()},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Log(test.name)
+		{
 			writer := newEvsQueueTestWriter(t)
 			writer.gkm.newest, writer.world.generation = 2, 2
 			writer.commit(t, "seed.txt", []byte("seed"))
@@ -81,7 +82,7 @@ func TestEvsQueueSavesAgainWhatEvsRefusedAfterALostAnswer(t *testing.T) {
 			}
 			writer.requireNoneWaits(t, "a save that landed")
 			writer.requireRead(t, "note.txt", []byte("the last version"))
-		})
+		}
 	}
 }
 

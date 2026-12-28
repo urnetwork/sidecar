@@ -371,6 +371,62 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"sidecar_wake_ends_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"storage_home_run_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"enclave_egress_follow_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"filedoc/markdown_test.go time.AfterFunc": {
+				since: "2026-12-28",
+				why:   "the guard of a fuzzing run that hangs: its firing panics with the inputs, which fails the run",
+			},
+			"sidecar_device_limit_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "what must not happen, a refused device trying again at once, has no event to wait for; the other sleep only comes before the next look, whose own deadline fails the test",
+			},
+			"mail_browser_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "a browser's stream that is gone or still open has no event that the desk or the test can wait for over a real socket; each wait's end only takes the next look or closes the stream",
+			},
+			"harness_subagent_remote_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on beside two devices at work, neither of which says when it next waits on that clock, and a spin would take the processor from them; its end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/agents_inbox_daemon_test.go time.After": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on beside a daemon at work on a real socket and disk, none of which says when it next waits on that clock; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/agents_inbox_daemon_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "what must not happen, another call to the model, has no event to wait for over the daemon's real socket",
+			},
+			"cli/agents_upkeep_hooks_test.go time.After": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on beside a daemon at work on a real disk, which doesn't say when it next waits on that clock; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/agents_upkeep_hooks_test.go time.Sleep": {
+				since: "2026-12-28",
+				why:   "a hook holds a flush until the daemon's close is under way, which no barrier says; its end only takes the next look",
+			},
+			"enclave_container_linux_context_test.go time.AfterFunc": {
+				since: "2026-12-28",
+				why:   "writes the stand-in of the kernel's cgroup.events a moment later, which the code under test polls in real time as it polls the kernel's",
+			},
+			"directory_notice_wake_test.go time.After": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on until the read that brings the notice has happened; a step's end proves nothing, and the test's own context fails it",
+			},
+			"storageengines/recovery_code_counts_test.go time.After": {
+				since: "2026-12-28",
+				why:   "looks again at storage engines at work on a real disk, and a spin would take the processor from them; its end only takes the next look, and the test's own deadline fails it",
+			},
 			"cli/cmd_enclave_change_test.go time.AfterFunc": {
 				since: "2026-12-23",
 				why:   "the person approves once urSettings.CallTimeout has run out, a context's deadline on a real socket that no clock of a test moves; the approval's firing proves nothing, the act's own end does",
@@ -672,10 +728,6 @@ func defaultCheckSettings() *checkSettings {
 			"dnsservice/zone_alias_mail_test.go 11.22.33.44": {
 				since: "2026-12-28",
 				why:   "an address the no-mail view's alias answers with, a routable one as a published web name's is; nothing is dialed",
-			},
-			"enclave_image_test.go snapshot\\.debian\\.org": {
-				since: "2026-12-28",
-				why:   "a pattern over the enclave image's pinned Debian mirror line; nothing is fetched",
 			},
 			"fetch_enclave_egress_test.go 168.63.129.16": {
 				since: "2026-12-28",

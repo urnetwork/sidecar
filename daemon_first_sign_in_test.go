@@ -175,7 +175,7 @@ func TestEnrollFirstEphemeralKeepsAnEphemeralDeviceAlone(t *testing.T) {
 	// and written down beside what is sealed, for whoever is asked whether to erase it
 	noted := func() string { return world.sidecar.instance.currentDocument().networkName(world.api.networkId) }
 	for deadline := time.Now().Add(testScaled(10 * time.Second)); noted() != "a stranger's net" && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
+		runtime.Gosched()
 	}
 	if name := noted(); name != "a stranger's net" {
 		t.Errorf("the state calls the network %q", name)

@@ -27,6 +27,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -151,7 +152,8 @@ func TestEvsQueueWaitsForWhatCanPass(t *testing.T) {
 			waits: EvsQueueWaitsFull,
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			writer := newEvsQueueTestWriter(t)
 			client := writer.test.client
 			writer.commit(t, "out/seed.txt", []byte("seed"))
@@ -198,7 +200,7 @@ func TestEvsQueueWaitsForWhatCanPass(t *testing.T) {
 			if held := writer.heldByteCount(t); held != 0 {
 				t.Fatalf("%d bytes stay", held)
 			}
-		})
+		}
 	}
 }
 
@@ -280,7 +282,8 @@ func TestEvsQueueKeepsADepositWhileTheStoreCannotAnswer(t *testing.T) {
 	for _, code := range []protocol.EvsRefusalCode{
 		protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, protocol.EvsRefusalCode_EVS_REFUSAL_WAIT, protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL,
 	} {
-		t.Run(code.String(), func(t *testing.T) {
+		t.Log(code.String())
+		{
 			writer := newEvsQueueTestWriter(t)
 			gate, taken := newEvsQueueTestGate(t, writer)
 			writer.holder.goAway()
@@ -312,7 +315,7 @@ func TestEvsQueueKeepsADepositWhileTheStoreCannotAnswer(t *testing.T) {
 				}
 			}
 			writer.kept(t, 0)
-		})
+		}
 	}
 }
 
@@ -335,7 +338,8 @@ func TestEvsQueueKeepsADepositTheStoreRefuses(t *testing.T) {
 		"it may have arrived":         {uncertain: true, body: plaintext, reads: message, reason: EvsUnsettledReasonUncertain, then: "killed"},
 		"the store came to this side": {body: plaintext, reads: message, reason: EvsUnsettledReasonNotAllowed, then: "here"},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			writer := newEvsQueueTestWriter(t)
 			gate, taken := newEvsQueueTestGate(t, writer)
 			writer.holder.goAway()
@@ -431,7 +435,7 @@ func TestEvsQueueKeepsADepositTheStoreRefuses(t *testing.T) {
 			if _, err := writer.test.client.SettleChange(t.Context(), queueId, EvsConflictAgain, nil); !errors.Is(err, ErrEvsUnsettledGone) {
 				t.Fatalf("a second choice: %v", err)
 			}
-		})
+		}
 	}
 }
 
@@ -439,7 +443,8 @@ func TestEvsQueueKeepsADepositTheStoreRefuses(t *testing.T) {
 // the person has it to decide on, as of a repository that is gone, and nothing went out. Once the repository is back it goes again.
 func TestEvsQueueTellsAtOnceOfADeletedRepository(t *testing.T) {
 	for _, kind := range []string{EvsUnsettledKindFile, EvsUnsettledKindDeposit} {
-		t.Run(kind, func(t *testing.T) {
+		t.Log(kind)
+		{
 			writer := newEvsQueueTestWriter(t)
 			body, queueId, taken := []byte("left while away"), Id{}, &queuedRecordPosts{}
 			if kind == EvsUnsettledKindFile {
@@ -481,7 +486,7 @@ func TestEvsQueueTellsAtOnceOfADeletedRepository(t *testing.T) {
 			if sent := writer.postedStatementCount() + len(taken.requests) - posted; sent != 1 || writer.test.client.QueueCount() != 0 {
 				t.Fatalf("sent again it went out %d times, and %d changes wait", sent, writer.test.client.QueueCount())
 			}
-		})
+		}
 	}
 }
 
@@ -592,7 +597,8 @@ func TestEvsQueueKeepsWhatTheStoreRefuses(t *testing.T) {
 		protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED: EvsUnsettledReasonRepositoryGone,
 		protocol.EvsRefusalCode_EVS_REFUSAL_INVALID:      EvsUnsettledReasonRefused,
 	} {
-		t.Run(reason, func(t *testing.T) {
+		t.Log(reason)
+		{
 			writer := newEvsQueueTestWriter(t)
 			writer.commit(t, "out/seed.txt", []byte("seed"))
 			made := writer.test.client.clock.Now()
@@ -661,7 +667,7 @@ func TestEvsQueueKeepsWhatTheStoreRefuses(t *testing.T) {
 					t.Fatalf("%s of a change that isn't kept: %v", take, err)
 				}
 			}
-		})
+		}
 	}
 }
 
@@ -777,7 +783,8 @@ func (self *evsQueueTestWriter) disk(t *testing.T) *evsQueueTestDisk {
 // reads whole, and goes again.
 func TestEvsQueueKeepsAChangeItsDiskDoesNotRead(t *testing.T) {
 	for _, kind := range []string{EvsUnsettledKindFile, EvsUnsettledKindDeposit} {
-		t.Run(kind, func(t *testing.T) {
+		t.Log(kind)
+		{
 			writer := newEvsQueueTestWriter(t)
 			_, taken := newEvsQueueTestGate(t, writer)
 			disk := writer.disk(t)
@@ -853,7 +860,7 @@ func TestEvsQueueKeepsAChangeItsDiskDoesNotRead(t *testing.T) {
 			if held := writer.heldByteCount(t); held != 0 {
 				t.Fatalf("%d bytes stay", held)
 			}
-		})
+		}
 	}
 }
 
@@ -937,7 +944,7 @@ func TestEvsQueueSeesRoomAtTheHolder(t *testing.T) {
 	asked := room.count()
 	grown := queue.watchRoom(ctx)
 	for room.count() < asked+2 && ctx.Err() == nil {
-		time.Sleep(time.Millisecond)
+		runtime.Gosched()
 	}
 	room.set(&protocol.EvsStoreStatus{StoreByteCount: 100, CapByteCount: 5000})
 	select {

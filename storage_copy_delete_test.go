@@ -74,7 +74,8 @@ func (self *storageTakeTestCopy) row() *StorageCopy {
 
 func TestACopyOfAnotherStorageGoesOnlyByAPersonsYes(t *testing.T) {
 	for name, designated := range map[string]bool{"its device is named for a copy": true, "nobody names it": false} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			take := newStorageTakeTestCopy(t, true)
 			sidecar, keeperId, ctx := take.device.sidecar, take.keeper.sidecarId, t.Context()
 			sidecar.storageCopies().ask = func(context.Context, Id, *storageCopyAsk) (*storageCopyAnswer, error) {
@@ -127,7 +128,7 @@ func TestACopyOfAnotherStorageGoesOnlyByAPersonsYes(t *testing.T) {
 			if (record.Own != nil) != designated || designated && (bytes.Equal(record.Own.Directory, directory) || !bytes.Equal(record.Own.GenesisSha256, storageJoinTestGenesis(take.world.net))) {
 				t.Errorf("the next copy: %+v", record.Own)
 			}
-		})
+		}
 	}
 }
 

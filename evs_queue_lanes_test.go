@@ -123,7 +123,8 @@ func TestEvsQueueHoldsBackOnlyTheRepoThatCannotGetOn(t *testing.T) {
 		"its write gate is closed": refused(protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED),
 		"it is asked to wait":      refused(protocol.EvsRefusalCode_EVS_REFUSAL_WAIT),
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			writer := newEvsQueueTestWriter(t)
 			gkm := &evsQueueTestRepoGkm{GkmClient: queuedDepositGkm(t, writer)}
 			writer.test.client.args.Gkm = gkm
@@ -176,7 +177,7 @@ func TestEvsQueueHoldsBackOnlyTheRepoThatCannotGetOn(t *testing.T) {
 			if len(seen.requests) != 1 {
 				t.Fatalf("the message went out %d times", len(seen.requests))
 			}
-		})
+		}
 	}
 }
 
@@ -185,7 +186,8 @@ func TestEvsQueueStopsAtWhatEveryChangeWouldMeet(t *testing.T) {
 		protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED,
 		protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL,
 	} {
-		t.Run(code.String(), func(t *testing.T) {
+		t.Log(code.String())
+		{
 			writer := newEvsQueueTestWriter(t)
 			further, requests := writer.other(t, "further repo")
 			writer.holder.goAway()
@@ -207,7 +209,7 @@ func TestEvsQueueStopsAtWhatEveryChangeWouldMeet(t *testing.T) {
 			}
 			writer.requireCommittedOnceInOrder(t, firstId)
 			further.requireCommittedOnceInOrder(t, furtherId)
-		})
+		}
 	}
 }
 
@@ -215,7 +217,8 @@ func TestEvsQueueStopsAtWhatEveryChangeWouldMeet(t *testing.T) {
 // none where it is asked for a longer wait than that.
 func TestEvsQueueAsksARepoThatWaitsOnlyAFewTimes(t *testing.T) {
 	for name, retryAfterMs := range map[string]uint32{"no time named": 0, "a minute": 60 * 1000} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			writer := newEvsQueueTestWriter(t)
 			held, _ := writer.other(t, "held repo")
 			held.commit(t, "seed.txt", []byte("seed"))
@@ -249,7 +252,7 @@ func TestEvsQueueAsksARepoThatWaitsOnlyAFewTimes(t *testing.T) {
 				t.Fatal(err)
 			}
 			held.requireCommittedOnceInOrder(t, heldId)
-		})
+		}
 	}
 }
 

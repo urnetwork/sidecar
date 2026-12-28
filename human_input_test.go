@@ -729,7 +729,8 @@ func TestHumanInputErasedDuringCall(t *testing.T) {
 		{name: "after the open", opened: true, fields: []HumanInputField{saved}},
 		{name: "beside another field", confirmed: true, fields: []HumanInputField{saved, code}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Log(test.name)
+		{
 			vault, host := &testHumanVault{}, &testErasingHost{testHumanHost: &testHumanHost{text: "826401"}}
 			settings := DefaultHumanInputSettings()
 			settings.DeviceId = NewId()
@@ -765,7 +766,7 @@ func TestHumanInputErasedDuringCall(t *testing.T) {
 			if vault.changed != nil {
 				t.Fatal("a run that ended still watches")
 			}
-		})
+		}
 	}
 }
 

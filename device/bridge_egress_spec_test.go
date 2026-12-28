@@ -136,7 +136,8 @@ func TestMeasuredEnclaveBridgeTakesItsDaemonsMode(t *testing.T) {
 		"none":              {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE},
 		"an unknown mode":   {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode(99), bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			measured := newRouteTest(t, egressSpecTestFixture(test.stated), func(settings *device.BridgeSettings) {
 				settings.EnclaveEgressNone = true
 			})
@@ -169,7 +170,7 @@ func TestMeasuredEnclaveBridgeTakesItsDaemonsMode(t *testing.T) {
 				t.Fatal("a measured enclave's bridge refused to close")
 			}
 			closed()
-		})
+		}
 	}
 	ordinary := newRouteTest(t, egressSpecTestFixture(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE), nil)
 	if ordinary.bridge.SetEnclaveEgress(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO) ||

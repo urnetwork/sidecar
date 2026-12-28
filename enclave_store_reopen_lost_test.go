@@ -67,7 +67,8 @@ func TestTheWordThatAComputerIsGoneEndsItsMove(t *testing.T) {
 		{name: "no yes counts", left: -time.Second, told: true, isDropped: true},
 		{name: "the cloud answers", left: 20 * time.Minute, answers: true, isDropped: true},
 	} {
-		t.Run(one.name, func(t *testing.T) {
+		t.Log(one.name)
+		{
 			world, told := newTestReopenCloud(t), newTestReopenLost(t)
 			wizard, stackId, enclaveId := world.currentWizard(), world.first.StackId, *world.first.EnclaveId
 			told.until, told.untilErr, told.lostErr = wizard.args.Now().Add(one.left), one.untilErr, one.lostErr
@@ -92,7 +93,7 @@ func TestTheWordThatAComputerIsGoneEndsItsMove(t *testing.T) {
 			if err != nil || (read.Record == nil) != one.isDropped {
 				t.Fatalf("the record after it: %+v, %v", read, err)
 			}
-		})
+		}
 	}
 }
 

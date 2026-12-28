@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -199,7 +200,7 @@ func (self *testAssistantApprovals) Status(approvalId Id) (*ApprovalStatus, erro
 func (self *testAssistantComputer) say(answer ApprovalStatusState) (approvalId Id) {
 	self.t.Helper()
 	var update ApprovalUpdateFunction
-	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(10 * time.Second); ; runtime.Gosched() {
 		self.set(func() { approvalId, update = self.pending, self.update })
 		if approvalId != (Id{}) {
 			break
@@ -267,7 +268,7 @@ func (self *testAssistantComputer) ask(clientId string, areas ...string) (wait s
 // Where the browser goes from the page that waits, once that is over.
 func (self *testAssistantComputer) returned(wait string, cookie *http.Cookie) url.Values {
 	self.t.Helper()
-	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(10 * time.Second); ; runtime.Gosched() {
 		page := self.request("GET", wait, nil, func(r *http.Request) { r.AddCookie(cookie) })
 		if page.Code == http.StatusOK && page.Header().Get("Refresh") != "" && time.Now().Before(end) {
 			continue
@@ -561,7 +562,8 @@ func TestAssistantsEndWithTheSwitch(t *testing.T) {
 			computer.set(func() { computer.refusal = AssistantServes })
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			computer := newTestAssistantComputer(t)
 			if err := computer.server.TurnOn(t.Context()); err != nil {
 				t.Fatal(err)
@@ -583,7 +585,7 @@ func TestAssistantsEndWithTheSwitch(t *testing.T) {
 			if _, status := computer.token(url.Values{"grant_type": {"refresh_token"}, "client_id": {clientId}, "refresh_token": {tokens.RefreshToken}}); status != http.StatusBadRequest {
 				t.Errorf("on again, the old sign-in goes on: %d", status)
 			}
-		})
+		}
 	}
 }
 

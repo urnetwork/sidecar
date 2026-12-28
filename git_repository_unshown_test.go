@@ -101,7 +101,8 @@ func TestGitRepositoryChoice(t *testing.T) {
 		{name: "on, nobody else", requests: true, tier: personal, choice: gitRepositoryShown, shownErr: ErrGitRepositoryNoTeam},
 		{name: "on, a directory stands", requests: true, stands: true, tier: team, choice: gitRepositoryMarked},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		{
 			owner, _, _, _ := newTestApprovalHost(t)
 			owner.settings.Directory.AccessRequests = c.requests
 			status := http.StatusOK
@@ -124,7 +125,7 @@ func TestGitRepositoryChoice(t *testing.T) {
 			if choice, err := network.private(t.Context(), true); !errors.Is(err, c.shownErr) || (err == nil) != (c.shownErr == nil) || err == nil && choice != gitRepositoryShown {
 				t.Errorf("for the team: %d, %v", choice, err)
 			}
-		})
+		}
 	}
 }
 

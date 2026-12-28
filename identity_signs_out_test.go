@@ -95,7 +95,8 @@ func TestAnotherListThanTheOneShownSignsNothing(t *testing.T) {
 			world.view.set(open, true)
 		}, 1},
 	} {
-		t.Run(each.name, func(t *testing.T) {
+		t.Log(each.name)
+		{
 			world := newTestStaleWorld(t, true)
 			closed, open := []Id{}, world.admitWorker()
 			world.view.set(open, false)
@@ -130,7 +131,7 @@ func TestAnotherListThanTheOneShownSignsNothing(t *testing.T) {
 			if revoked, admitted := world.posted(t); !sidecarSameBrowsers(revoked, again.Ids()) || !admitted {
 				t.Errorf("signed out %v, let in: %v", revoked, admitted)
 			}
-		})
+		}
 	}
 }
 

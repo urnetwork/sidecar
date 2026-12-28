@@ -39,7 +39,8 @@ func TestMailPressAfterTheirOwnNoAsksAnew(t *testing.T) {
 			return client.DeleteAlias(ctx, "letters", MailConfigActionArgs{})
 		}},
 	} {
-		t.Run(act.name, func(t *testing.T) {
+		t.Log(act.name)
+		{
 			host := newTestMailCompletionHost(t)
 			client, world := host.mail.client, host.world
 			approve := func(request *StoredApprovalRequest) {
@@ -84,7 +85,7 @@ func TestMailPressAfterTheirOwnNoAsksAnew(t *testing.T) {
 			if len(world.state(next.ApprovalId()).Reserves) != 1 || len(world.state(denied.ApprovalId()).Reserves) != 0 {
 				t.Fatal("a use of the wrong request")
 			}
-		})
+		}
 	}
 }
 

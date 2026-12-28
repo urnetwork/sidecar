@@ -94,7 +94,8 @@ func TestAShareGoesBetweenNetworksWhereverTheirStorageIs(t *testing.T) {
 	for name, own := range map[string][2]bool{
 		"both with URnetwork": {}, "the giver at home": {true, false}, "the taker at home": {false, true}, "both at home": {true, true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			sharing := newTestBridgeShareWorldOf(t, true, "the sharing network")
 			accepting := newTestBridgeShareWorldOf(t, true, "the accepting network")
 			sharing.other, accepting.other = accepting.net.networkId, sharing.net.networkId
@@ -172,7 +173,7 @@ func TestAShareGoesBetweenNetworksWhereverTheirStorageIs(t *testing.T) {
 			if share := accepting.listed(accepting.filer, invite.ShareId); share == nil || share.State != BridgeShareStateEnded || share.Reason != BridgeShareReasonEndedThere {
 				t.Errorf("the accepting network's list after the end: %+v", share)
 			}
-		})
+		}
 	}
 }
 

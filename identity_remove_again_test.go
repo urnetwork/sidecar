@@ -7,6 +7,7 @@ package sidecar
 import (
 	"fmt"
 	"net/http"
+	"runtime"
 	"testing"
 	"time"
 
@@ -142,7 +143,7 @@ func removeAgainRound(t *testing.T, sidecar *Sidecar, sinceMs int64) {
 		if deadline.Before(time.Now()) {
 			t.Fatal("the round did not end")
 		}
-		time.Sleep(time.Millisecond)
+		runtime.Gosched()
 	}
 }
 

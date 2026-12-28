@@ -58,7 +58,8 @@ func TestOfTwoCopiesOneTakesTheStorageOver(t *testing.T) {
 			return &storageCopyAnswer{TakeOverId: &high, TakeOverAlone: true, GenesisSha256: genesis}, nil
 		}, true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			take := newStorageTakeTestCopy(t, false)
 			sidecar, otherId, ask := take.device.sidecar, NewId(), take.ask()
 			ask.TakeOverId = storageTakeTestId(0x80)
@@ -98,7 +99,7 @@ func TestOfTwoCopiesOneTakesTheStorageOver(t *testing.T) {
 			if answer := sidecar.takePartAnswer(); test.goesOn && !answer.TakeOverAlone {
 				t.Errorf("past the question it says %+v", answer)
 			}
-		})
+		}
 	}
 }
 

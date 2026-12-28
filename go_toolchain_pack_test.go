@@ -18,7 +18,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
 )
 
 // The api's model files as the download reads them, by SHA-256.

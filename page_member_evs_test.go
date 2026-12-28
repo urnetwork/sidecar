@@ -29,7 +29,8 @@ func TestAFullPagesReplicaRunsTheEvsComponent(t *testing.T) {
 		}},
 		{name: "an app, whose composition adds it", open: func(ctx context.Context, local *Sidecar) (*MemberReplica, error) { return local.OpenMemberReplica(ctx) }},
 	} {
-		t.Run(row.name, func(t *testing.T) {
+		t.Log(row.name)
+		{
 			synctest.Test(t, func(t *testing.T) {
 				instance, enrollment := newTestEnrolledInstance(t)
 				anchor := [32]byte{1}
@@ -64,7 +65,7 @@ func TestAFullPagesReplicaRunsTheEvsComponent(t *testing.T) {
 					t.Errorf("%d evs components after the replica closed", len(found))
 				}
 			})
-		})
+		}
 	}
 }
 
