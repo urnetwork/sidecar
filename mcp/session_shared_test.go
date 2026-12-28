@@ -118,11 +118,16 @@ func TestHookNotesItsSession(t *testing.T) {
 	}
 }
 
-// People read one name for a harness, in its install and at a session that is shared.
+// People read one name for a harness, in what its install says of it (DESIGN-COMPUTE.md 2.8's names) and at a session
+// that is shared. The registry's name may say more, as Grok Build's does of its earlier name.
 func TestSharedSessionHarnessNames(t *testing.T) {
-	for harness := range mcpHarnesses {
-		if name := sidecar.SharedSessionHarnessName(harness); name != HarnessDisplayName(harness) {
-			t.Errorf("%s reads %q at a shared session, and %q at its install", harness, name, HarnessDisplayName(harness))
+	for harness, entry := range mcpHarnesses {
+		installed := HarnessDisplayName(harness)
+		if entry.install != nil {
+			installed = entry.install.words().harness
+		}
+		if name := sidecar.SharedSessionHarnessName(harness); name != installed {
+			t.Errorf("%s reads %q at a shared session, and %q at its install", harness, name, installed)
 		}
 	}
 }
