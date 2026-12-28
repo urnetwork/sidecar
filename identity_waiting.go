@@ -64,6 +64,9 @@ func init() {
 	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
 		sidecar.tellWaiting()
 	})
+	sidecarWaitsToBeLetIn = func(ctx context.Context, sidecar *Sidecar) bool {
+		return sidecar.ReadNetworkLog(ctx) == nil && sidecar.logStanding().State == SidecarWaitWaiting
+	}
 }
 
 // Where this device stands now. It reads memory and the keychain, and no network. SafetyNumber is the number its person

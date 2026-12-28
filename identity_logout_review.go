@@ -52,7 +52,8 @@ type SidecarLogoutReview struct {
 
 // What signing this device out of its network would lose now. It changes nothing but the keys it hands on. ErrSidecarDevicesPrecondition while
 // the Sidecar is locked or not enrolled, and ErrSidecarActNoAuthority before it has verified its network, since the
-// repos it holds are not known then. A network that nobody has started, as its store says, has none.
+// repos it holds are not known then. A network that nobody has started, as its store says, has none, and a device that waits
+// to be let in was given none.
 func (self *Sidecar) ReviewLogout() (*SidecarLogoutReview, error) {
 	identity, err := self.devicesReady()
 	if err != nil {
@@ -60,7 +61,7 @@ func (self *Sidecar) ReviewLogout() (*SidecarLogoutReview, error) {
 	}
 	state, err := self.configState()
 	if err != nil {
-		if self.NetworkStart() != SidecarNetworkStartAbsent {
+		if self.NetworkStart() != SidecarNetworkStartAbsent && self.logStanding().State != SidecarWaitWaiting {
 			return nil, ErrSidecarActNoAuthority
 		}
 		status := self.StorageStatus()
