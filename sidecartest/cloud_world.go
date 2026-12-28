@@ -356,12 +356,19 @@ func (self *CloudWorld) daemonWizard() (*sidecar.CloudWizard, error) {
 	return wizard, nil
 }
 
-// A daemon restart loses in-memory progress and any enclave's pass, filing and sealed settings. The stack records
-// and the device's kept credentials survive.
+// A daemon restart loses in-memory progress, any enclave's pass, filing and sealed settings and the release it read. The
+// stack records and the device's kept credentials survive.
 func (self *CloudWorld) DropWizard() {
 	self.wizardLock.Lock()
 	defer self.wizardLock.Unlock()
 	self.wizard = nil
+	if self.enclaves != nil {
+		provider, err := sidecar.NewCloudEnclaveProvider(self.enclaves.providerArgs)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		self.enclaves.provider = provider
+	}
 }
 
 // A new wizard on the device (Wizard).

@@ -62,8 +62,8 @@ const (
 	fakeGceLaunchGolden       protowire.Number = 1
 	fakeGceLaunchSignature    protowire.Number = 2
 	fakeGceGoldenTimestamp    protowire.Number = 1
-	fakeGceGoldenDigest       protowire.Number = 4
-	fakeGceGoldenCert         protowire.Number = 5
+	fakeGceGoldenCert         protowire.Number = 4
+	fakeGceGoldenDigest       protowire.Number = 5
 	fakeGceGoldenCaBundle     protowire.Number = 6
 	fakeGceGoldenSevSnp       protowire.Number = 7
 	fakeGceGoldenTdx          protowire.Number = 8
