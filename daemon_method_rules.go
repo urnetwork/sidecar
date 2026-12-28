@@ -311,6 +311,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"approvals.file":               methodContent | methodPersonOnly | methodAsksAncestry,
 	"approvals.history":            methodPlain,
 	"approvals.list":               methodPlain,
+	"approvals.mark":               methodAsksAncestry | methodConfirm,
 	"approvals.mode":               methodAsksAncestry | methodConfirm,
 	"approvals.open":               methodConfirm,
 	"approvals.request":            methodConfirm,
