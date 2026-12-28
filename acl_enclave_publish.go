@@ -103,10 +103,14 @@ func (self *AclState) resolvePublisher(subject *AclSubject, nowMs int64) aclReso
 	return resolved
 }
 
-// resolvePublisher for a check of the log. An agents' enclave stops there only by a Suspend that names it (§8.6), so its
-// sponsor is the one that grantSigner and requesterFor take, suspended or not.
+// resolvePublisher for a check of the log, whose subjects carry no deny of their own. A person's Suspend stops their
+// device there as logDeny counts it. An agents' enclave stops only by a Suspend that names it (§8.6), so its sponsor is
+// the one that grantSigner and requesterFor take, suspended or not.
 func (self *AclState) resolveLogPublisher(subject *AclSubject, nowMs int64) aclResolved {
 	resolved := self.resolve(subject, nowMs)
+	if resolved.sidecar != nil {
+		resolved.deny = self.logDeny(resolved.sidecar, nowMs)
+	}
 	if resolved.deny != AclReasonUnadmitted || resolved.sidecar == nil || !resolved.sidecar.publishes {
 		return resolved
 	}

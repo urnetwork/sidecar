@@ -139,27 +139,6 @@ func TestAclEnclavePublishes(t *testing.T) {
 	}
 }
 
-// The world's view as a replay of the log reads it, which says of the features whether the log counts them
-// (aclRecordedFeatureView).
-type aclTestLogView struct {
-	*testPredicateView
-}
-
-func (self *aclTestLogView) recordedFeatureOn(feature AuthFeature) bool {
-	return self.AuthFeatureOn(feature)
-}
-
-// The fixture's state as a check of a log with features on reads it.
-func aclTestLogState(t *testing.T, fixture *aclTestFixture, features AuthFeature) *AclState {
-	t.Helper()
-	view := &aclTestLogView{testPredicateView: &testPredicateView{aclTestView: fixture.view, features: features}}
-	state, err := NewAclState(fixture.rows, view)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return state
-}
-
 // A change of subject's publication of host, which it holds under grantId, to its person's own devices, as its approvers
 // said yes to it (acl_grant.go's version-7 re-file).
 func (self *aclEnclavePublishWorld) refile(t *testing.T, subject Id, host string, grantId []byte, approvers ...Id) *AclStatement {
