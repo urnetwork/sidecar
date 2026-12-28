@@ -35,6 +35,9 @@ import (
 // (privacy_scan.go), a width the algorithm fixes rather than a tunable.
 const privacyValueMinByteCount = 8
 
+// The IV of an AEAD, a width the algorithms fix.
+const privacyIvByteCount = 12
+
 // What a capture's canaries are made of, and the shortest secret it looks for in every form.
 type PrivacyCaptureSettings struct {
 	// A canary's length in bytes: §22.7's 32 random bytes, whose text is 52 base32 characters. At least
@@ -319,10 +322,15 @@ func (self *PrivacyCapture) CanaryText(kind string) string {
 
 // testHookSecret's sink: every key created, derived or unwrapped is looked for from now on. One under
 // the settings' SecretMinByteCount, 16 bytes, is refused, and the refusal is a finding, so a test cannot
-// pass with a key it never searched for.
+// pass with a key it never searched for. An AEAD's IV is 12 bytes, which turn up raw by chance about never:
+// it is looked for raw, as a short value of Forbid's is.
 func (self *PrivacyCapture) AddSecret(kind string, secret []byte) {
 	if len(secret) < self.settings.SecretMinByteCount {
 		if self.addMailForwardCode(kind, secret) {
+			return
+		}
+		if len(secret) == privacyIvByteCount && strings.HasSuffix(kind, "_iv") {
+			self.addNeedle(&privacyNeedle{label: kind, kind: privacyNeedleValue, body: bytes.Clone(secret)})
 			return
 		}
 		self.stateLock.Lock()
