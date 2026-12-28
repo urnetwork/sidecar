@@ -319,8 +319,8 @@ type harnessAgent struct {
 	settledSeq  uint64
 	// the running run was stopped: a person's text is refused until it has ended, and endRun starts nothing
 	stopping bool
-	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt, after
-	// a restart of the process too (harness_cut_off.go)
+	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt, or
+	// for the person's answer to a question it left open, after a restart of the process too (harness_cut_off.go)
 	stopped bool
 	// the process ended under its last prompt, and no other ran since (harness_cut_off.go)
 	cutOff bool
