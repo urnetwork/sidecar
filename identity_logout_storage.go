@@ -61,13 +61,16 @@ type SidecarLogoutStorage struct {
 	StoreByteCount int64 `json:"store_byte_count,omitempty"`
 	// How many of the storages counted here are an old device's, which a start over left beside this one's.
 	OlderCount int `json:"older_count,omitempty"`
-	// Who else uses it, for shared.
+	// Who else uses it, for shared, and for own who else the log names, where this device was removed.
 	Others []SidecarLogoutOther `json:"others,omitempty"`
 	// Unknown because the storage is being moved, which the person can finish first.
 	Moving bool `json:"moving,omitempty"`
-	// This device was removed from the network, as its log says or, once they refused its sign-in, our servers. Nobody else can use the storage here any more, whoever its log names, and what
-	// was saved only here goes with it: the page offers the export first.
+	// This device was removed from the network, so nobody else can use the storage here any more, whoever its log names. What was
+	// saved only here goes with it, the others' too: the page says so, names them, and offers the export first.
 	Removed bool `json:"removed,omitempty"`
+	// Only our servers say that it was removed, by refusing its sign-in, and its own log doesn't: they may be wrong, so the page
+	// says whose word it is.
+	RemovedByServers bool `json:"removed_by_servers,omitempty"`
 }
 
 // The refusal of a sign-out that would do more to the storage than args agrees to, nil for none.

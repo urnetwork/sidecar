@@ -145,8 +145,10 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		case one.State == SidecarLogoutStorageNone:
 		case 0 < i:
 			one.OlderCount = 1
-		case self.sidecar.lifecycleState() == SidecarStateRevoked, self.sidecar.refusedAsRevoked():
-			one.State, one.Others, one.Removed = SidecarLogoutStorageOwn, nil, true
+		case self.sidecar.lifecycleState() == SidecarStateRevoked:
+			one.State, one.Removed = SidecarLogoutStorageOwn, true
+		case self.sidecar.refusedAsRevoked():
+			one.State, one.Removed, one.RemovedByServers = SidecarLogoutStorageOwn, true, true
 		}
 		held = held.with(one)
 	}

@@ -4673,7 +4673,11 @@ unknown   api may refuse by a device that the asking device's log doesn't name: 
           restore of an export doesn't ask where api says that all of that device's clients are gone, since its person
           was told to remove it and did. Nothing else takes such a device for removed: the clients of one that rests
           end after 30 days. An enclave's start that is refused so has the same question. A device that the log names
-          is removed in the list of devices, as any other
+          is removed in the list of devices, as any other. A restore asks about a device that its export names too,
+          since its storage is newer than the export then. The holder of an export is the device that its log names, or
+          the one it named last where that was removed since. The restore first ends that one's sign-in at api, with
+          the restored device as the one that goes on, and only once api took it those of the export's other devices:
+          while api names another holder, nobody is signed out before the person's answer
 where     before that, the asking device asks every standing device of the network's members where the storage is, 64 at
           a time. One that answers for the holder, or names another new one, ends it. A device that lists the log and
           doesn't answer may have taken it over: the page says "no answer yet", and nobody is signed out
@@ -4704,7 +4708,11 @@ back      the lost device that comes back finds itself signed out. Its page of t
           sign-out, which deletes that storage after the person's yes, whoever else used it, and then as a new device. One
           whose own log can't say it, as once another device went on with its storage, has that sign-out too, once our
           servers refused its sign-in with `sidecar_revoked` (owner decision 1683). Their word opens the question and
-          nothing else: it deletes nothing and stands for no yes, and an error or no answer doesn't count as it
+          nothing else: it deletes nothing and stands for no yes, and an error or no answer doesn't count as it. The
+          question names whoever the storage's log still does, whose files go too if they are only here, and offers the
+          export. Where only our servers say that the device was removed it says that this is their word and that the
+          device's own records don't have it, since they may be wrong. A page without these sentences says that others use
+          the storage, and deletes nothing
 further   a device that read more of the log than the one that goes on with it stays with what it has: it would have to
           forget what it knows to be so. Its page says that, and that signing out and in takes it over
 gap       a copy or an export that lacks what the disk didn't give is never said to be whole: a copy like that is

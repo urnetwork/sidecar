@@ -181,6 +181,7 @@ func TestARemovedDevicesStorageHoldsItBackForNobody(t *testing.T) {
 	if err != nil || held.State != SidecarLogoutStorageShared || len(held.Others) != 1 || held.Removed {
 		t.Fatalf("while it is in the network: %+v, %v", held, err)
 	}
+	others := held.Others
 	for _, away := range []sidecarLifecycle{
 		{state: SidecarStateOffline, generation: 1},
 		{state: SidecarStateUnenrolled, reason: SidecarReasonRefused, generation: 1},
@@ -201,8 +202,12 @@ func TestARemovedDevicesStorageHoldsItBackForNobody(t *testing.T) {
 	sidecar.stateLock.Unlock()
 	sidecar.noteRevokedAnswer(identity.SidecarId)
 	held, err = component.logoutStorage(t.Context(), loss.net.networkId)
-	if err != nil || held.State != SidecarLogoutStorageOwn || len(held.Others) != 0 || !held.Removed {
+	if err != nil || held.State != SidecarLogoutStorageOwn || !held.Removed || !held.RemovedByServers {
 		t.Fatalf("once our servers say that it was revoked: %+v, %v", held, err)
+	}
+	// they may be wrong, and the others may still have their files here alone: the person reads of them
+	if !slices.Equal(held.Others, others) {
+		t.Errorf("the others that the log names: %+v, not %+v", held.Others, others)
 	}
 	if err := held.refusal(&SidecarLogoutArgs{}); !errors.Is(err, ErrSidecarLogoutStorageOwn) || component.Service() == nil {
 		t.Errorf("our servers' word stood for the person's yes: %v", err)
@@ -218,7 +223,7 @@ func TestARemovedDevicesStorageHoldsItBackForNobody(t *testing.T) {
 	sidecar.lifecycle = sidecarLifecycle{state: SidecarStateRevoked, reason: SidecarReasonSigned, generation: 1}
 	sidecar.stateLock.Unlock()
 	held, err = component.logoutStorage(t.Context(), loss.net.networkId)
-	if err != nil || held.State != SidecarLogoutStorageOwn || len(held.Others) != 0 || !held.Removed {
+	if err != nil || held.State != SidecarLogoutStorageOwn || !held.Removed || held.RemovedByServers || !slices.Equal(held.Others, others) {
 		t.Fatalf("once it is removed: %+v, %v", held, err)
 	}
 	if err := held.refusal(&SidecarLogoutArgs{}); !errors.Is(err, ErrSidecarLogoutStorageOwn) {

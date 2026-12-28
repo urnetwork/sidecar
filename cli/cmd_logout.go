@@ -122,10 +122,7 @@ func (self *urDaemonNetwork) logoutStorage(ctx context.Context, networkId sideca
 func urLogoutLossLines(storage *sidecar.SidecarLogoutStorage) []string {
 	lines := []string{"Only this device uses this network's storage, " + urStorageSizeText(storage.StoreByteCount) + "."}
 	if storage.Removed {
-		lines = []string{
-			"This device was removed from your network and still has the storage it kept, " + urStorageSizeText(storage.StoreByteCount) + ".",
-			"If another device went on with your storage, it doesn't have what was saved only here.",
-		}
+		lines = urLogoutRemovedLines(storage)
 	}
 	if held := urStorageHeldText(storage); held != "" {
 		lines = append(lines, strings.TrimSpace(held))
@@ -133,6 +130,23 @@ func urLogoutLossLines(storage *sidecar.SidecarLogoutStorage) []string {
 	lines = append(lines, "Signing out deletes it for good: files, mail, saved logins and sessions. URnetwork has no copy.")
 	if storage.Removed {
 		lines = append(lines, "To save it first: ur storage export <dir>")
+	}
+	return lines
+}
+
+// Whose word the removal of this device is, what it still has, and who else used it, a line each.
+func urLogoutRemovedLines(storage *sidecar.SidecarLogoutStorage) []string {
+	lines := []string{"This device was removed from your network and still has the storage it kept, " + urStorageSizeText(storage.StoreByteCount) + "."}
+	if storage.RemovedByServers {
+		lines = []string{
+			"URnetwork says that this device was removed from your network. Its own records don't say so.",
+			"It still has the storage it kept, " + urStorageSizeText(storage.StoreByteCount) + ".",
+		}
+	}
+	lines = append(lines, "If another device went on with your storage, it doesn't have what was saved only here.")
+	if 0 < len(storage.Others) {
+		lines = append(lines, "Others used the storage on this device too, and what they saved only here is deleted with it:")
+		lines = append(lines, urLogoutOtherLines(storage)...)
 	}
 	return lines
 }
@@ -163,7 +177,14 @@ func urStorageHeldText(storage *sidecar.SidecarLogoutStorage) string {
 
 // Who else uses the storage, a line each, and what the person can do.
 func urLogoutSharedLines(storage *sidecar.SidecarLogoutStorage) []string {
-	lines := []string{"Others use the storage on this device:"}
+	lines := append([]string{"Others use the storage on this device:"}, urLogoutOtherLines(storage)...)
+	return append(lines, "While they do, this device has to stay signed in, or give its storage to another device first: ur storage move",
+		"If a device of yours is gone, remove it: ur devices revoke <device>")
+}
+
+// Each of the storage's others, a line each.
+func urLogoutOtherLines(storage *sidecar.SidecarLogoutStorage) []string {
+	lines := []string{}
 	for _, other := range storage.Others {
 		switch {
 		case other.SidecarId == (sidecar.Id{}):
@@ -174,8 +195,7 @@ func urLogoutSharedLines(storage *sidecar.SidecarLogoutStorage) []string {
 			lines = append(lines, fmt.Sprintf("  device %s", other.SidecarId))
 		}
 	}
-	return append(lines, "While they do, this device has to stay signed in, or give its storage to another device first: ur storage move",
-		"If a device of yours is gone, remove it: ur devices revoke <device>")
+	return lines
 }
 
 // What logout.review answers: what a sign-out would lose now.

@@ -4648,19 +4648,27 @@ Its person gets at all of it, and decides alone when it goes.
 2. Sam signs the NAS out: a no changes nothing, a yes deletes its storage. It comes in as a new device and opens the notes on the
    laptop.
 3. The other way out: the NAS dies, and the computer's full copy takes its place. Then the NAS runs again. Its own log doesn't
-   know that it was removed, and our servers refuse its sign-in. Sam exports there, signs it out and brings it in again.
+   know that it was removed, and our servers refuse its sign-in. Sam exports there.
+4. The computer is off, and Sam brings the NAS's export back on a new laptop with the 12 words. After the wait the page asks about
+   the computer, which has the storage by now. Sam still has it and says so, turns it on, and goes on there.
+5. Sam signs the NAS out and brings it in again.
 
 **Holds**
 
 - Nothing deletes the storage on a removed device but its person's yes there. Our servers' word opens the question and answers it
   never.
-- The question says what goes and how to save it first. After a no the same export finds everything still there.
+- The question says what goes, who else used the storage and how to save it first. Where only our servers say that the device was
+  removed, it says so. After a no the same export finds everything still there.
+- An export of a device that was removed or lost never becomes a second storage unsaid. Where another device has the storage by now,
+  the restore names it, and nobody is signed out before the person's answer.
 - The device comes in with another identity, and what the network wrote meanwhile opens on it.
 
 **Also:** An error, a timeout or another refusal of the sign-in doesn't open the question (sidecar
-`TestOnlyARevokedAnswerIsOurServersWordForTheSignOut`). The NAS starts again after the refusal and asks once more.
+`TestOnlyARevokedAnswerIsOurServersWordForTheSignOut`). The NAS starts again after the refusal and asks once more. The export's log
+names the removal of its holder, with and without a later device (sidecar `TestARestoredStorageSignsTheExportsDevicesOut`).
 
-*Uses* sdk: `OpenStorageViewController`, `OpenStorageCopiesViewController`, `GetApprovals.RevokeDevice`, `Storage.Import`; CLI:
+*Uses* sdk: `OpenStorageViewController`, `OpenStorageCopiesViewController`, `OpenStorageRestoreViewController`,
+`GetApprovals.RevokeDevice`, `Storage.Import`; CLI:
 `ur storage status`, `ur storage export`, `ur connect`, `ur logout`, `ur storage join`; services: api, connect, sockets.
 
 *In* `user_home_removed_test.go`, `TestE2eUserHome13`, `TestE2eUserHome13LostHolder`.
