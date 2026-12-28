@@ -563,15 +563,16 @@ func (self *ComputePolicy) WebSearchLine(settings *WebSearchSettings) (*WebSearc
 	return line, nil
 }
 
-// See WebSearchOffered: the newest policy current and carrying a search line that reads, and a freshness ticket held
-// current, read from what the device holds; nothing remote is asked.
+// See WebSearchOffered: the newest policy current and carrying a search line that reads, from what the device holds. No
+// freshness ticket is asked for here, as a device has none before its first remote work, and the tools of its person's first
+// talk are chosen before that: the search itself fetches one, and is refused without (Line).
 func (self *webSearchSidecarPolicy) Offered() bool {
 	gate, err := self.sidecar.ComputePolicyGate()
 	if err != nil {
 		return false
 	}
 	policy, err := gate.PolicyCurrent()
-	if err != nil || len(policy.Search) == 0 || gate.Ticket() == nil {
+	if err != nil || len(policy.Search) == 0 {
 		return false
 	}
 	_, err = ParseWebSearchPolicyLine(policy.Search, self.settings)

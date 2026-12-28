@@ -5,9 +5,9 @@
 // is SRCH-M14-01's), built into sidecar, tier R and its results untrusted. Each call, in this order, nothing leaving
 // before the last check passes:
 //
-//  1. offered    only while the newest verified policy, still current, carries a search line and a freshness ticket
-//     is held (§21.11): otherwise an agent's tool set leaves the tool out (HarnessToolAvailable), and a call that
-//     comes anyway answers search_off
+//  1. offered    only while the newest verified policy, still current, carries a search line (§21.11): otherwise an
+//     agent's tool set leaves the tool out (HarnessToolAvailable), and a call that comes anyway answers search_off, as it
+//     does where no freshness ticket is held and none can be fetched
 //  2. network    the compute block's search object (§21.9): search off answers search_off, a mode outside its modes
 //     mode_refused; this device's compute:search query, refused answering search_off, naming the fix; and the engines the
 //     search may ask, in the signed line's order: those the network's engines leave and the person chose (search_engine in

@@ -101,6 +101,9 @@ func urComputeTermsError(err error) error {
 	return errors.New(text)
 }
 
+// No terminal of this person's accepts the terms.
+var errUrComputeTermsRole = errors.New("not accepted: " + urComputeTermsRefusalFix(sidecar.ComputeRefusalRoleRequired))
+
 // The terms as this terminal's person has them.
 type urComputeTermsRead struct {
 	terms *sidecar.ComputeTerms
@@ -226,7 +229,7 @@ func acceptUrComputeTermsOnTty(ctx context.Context, cli *urCli, options docopt.O
 		return terms, false, nil
 	}
 	if !read.mayAccept {
-		return nil, false, fmt.Errorf("not accepted: %s", urComputeTermsRefusalFix(sidecar.ComputeRefusalRoleRequired))
+		return nil, false, errUrComputeTermsRole
 	}
 	tty, err := cli.openTty()
 	if err != nil {
