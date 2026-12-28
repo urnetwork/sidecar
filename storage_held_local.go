@@ -27,7 +27,11 @@ var (
 // Package storageengines calls it: a program with no engines carries none of it.
 func LinkStorageService() {
 	storageLocalKeeperOf = newStorageLocalKeeper
-	linkStoragePages()
+	// ur.io's program that keeps a browser's store has no Sidecar, and these steps would bring the whole core into it. Of
+	// ur.io's programs only the whole one has both (sidecar_page_whole_leg.go)
+	if !sidecarEnrolledPageLeg || sidecarPageWholeLeg {
+		linkStoragePages()
+	}
 }
 
 // See the file header.
