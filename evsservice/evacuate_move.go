@@ -22,7 +22,8 @@
 // A parcel is read through the pidx/ entries that name it. Records of a ref whose entry is missing are ones no
 // reader can reach there: a run killed between a parcel's entries left them in their batch, to be moved again, so a
 // pack takes only what an entry names, and the parcel goes once a pack holds all of that. A parcel no entry names is
-// left alone, the nightly pass's to delete after 25 h, as is one whose bytes or entries do not parse.
+// left alone, the nightly pass's to delete after 25 h, as is one whose bytes or entries do not parse. So is one that came
+// in raw (sidecar.BlobsRawUntil) and lacks the entry of any ref it holds: no batch has those records, and the parcel stays.
 
 package evsservice
 
@@ -168,6 +169,10 @@ func (self *evacuateRun) readParcels(repoId sidecar.Id) ([]*evacuateParcel, erro
 	if err != nil {
 		return nil, err
 	}
+	rawUntil, err := sidecar.BlobsRawUntil(self.ctx, self.evacuator.host.Blobs)
+	if err != nil {
+		return nil, err
+	}
 	parcels := []*evacuateParcel{}
 	for _, object := range objects {
 		idText := strings.TrimPrefix(object.Key, repoPrefix)
@@ -207,6 +212,10 @@ func (self *evacuateRun) readParcels(repoId sidecar.Id) ([]*evacuateParcel, erro
 			entryKey := PidxKey(repoId, refId, refFirstVersions[refId], parcelId)
 			entryBytes, err := self.readObject(entryKey)
 			if errors.Is(err, sidecar.ErrBlobNotFound) {
+				if !object.LastModified.After(rawUntil) {
+					// the parcel came in raw: the entry may have been left out, and no batch has the ref's records
+					invalid = true
+				}
 				continue
 			}
 			if err != nil {

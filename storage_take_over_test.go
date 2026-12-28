@@ -425,6 +425,10 @@ func TestAStoreThatWasACopyOpensWithItsGateOn(t *testing.T) {
 			t.Fatal(err)
 		}
 		service := held.(*StorageService)
+		// all that the copy brought came in raw, and what lands from here on is the store's own
+		if until, err := service.Backend().RawUntil(t.Context()); err != nil || until.IsZero() || until.UnixMilli() == storageRawGoing {
+			t.Errorf("the store is raw until %s, %v", until, err)
+		}
 		if !service.gates.Reseed() || !slices.Equal(service.gates.InboundMigrations(), []Id{ask.TakeOverId}) {
 			t.Errorf("the store opened with its gate on for %v", service.gates.InboundMigrations())
 		}

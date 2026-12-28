@@ -952,7 +952,8 @@ func StorageHostHoldExport(ctx context.Context, host *ServiceHost) (*StorageExpo
 // Makes holdStampMs no earlier than the stamp of any object that stands, once a process: one pass over every object's
 // header, a page of CountPageCount at a time, writes going on between its pages. A write of this process raises
 // holdStampMs before it lands (holdBefore), so what the pass does not meet is bounded too, and from the pass's end on
-// every standing object is stamped no later than holdStampMs. Two first holds at once each run the pass.
+// every standing object is stamped no later than holdStampMs, one whose header doesn't read aside. Two first holds at once
+// each run the pass.
 func (self *StorageBackend) learnStamps(ctx context.Context) error {
 	self.holdLock.Lock()
 	isWhole := self.isHoldStampWhole
@@ -969,6 +970,11 @@ func (self *StorageBackend) learnStamps(ctx context.Context) error {
 			latestMs = max(latestMs, object.header.lastModified.UnixMilli())
 			next = key
 		})
+		var unreadable *storageUnreadableError
+		if errors.As(err, &unreadable) {
+			// it has no stamp that reads, and whoever lists it hears so
+			next, more, err = unreadable.key, true, nil
+		}
 		if err != nil {
 			return err
 		}

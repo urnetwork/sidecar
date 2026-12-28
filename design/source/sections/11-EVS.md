@@ -3394,6 +3394,11 @@ orphans   the nightly pass first takes each metadata cluster's horizon, from one
           (§19.6; owner decision 225), at most 10 a second a segment cluster, on clusters whose build passed §19.6's settle cases; it
           raises no fence and reads no batch, so an orphan goes 49 to 75 h after its upload (owner decision 203);
           an uncommitted path map above its ref's current epoch goes the same way, by its oldest part (11.6)
+raw       a store that an export was brought back into, and a full copy that took the holder's place, got their
+          objects in key order, each dated by the copying, and some may lack the pidx/ entry that named them; such a
+          store keeps the time until which its objects came in so (migrate/raw-until), and no job that deletes judges
+          an object from before it by its date or by a name that isn't there: orphans, unnamed containers, parcels a
+          pack would replace, staged key deliveries
 why       a push, or a seal for its parts, adopts a segment only with a receipt under 24 h old at its last check,
           writes its batch record within 5 s of that check and before its head write, in a minute that began no
           later; so every record that can adopt the segment is in a batch from before its LastModified + 24 h +
