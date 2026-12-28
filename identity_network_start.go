@@ -41,7 +41,9 @@ var (
 const SidecarEventNetworkStart SidecarEventKind = "network_start"
 
 func init() {
-	sidecarNetworkAbsent = func(sidecar *Sidecar) bool { return sidecar.NetworkStart() == SidecarNetworkStartAbsent }
+	sidecarNetworkAbsent = func(ctx context.Context, sidecar *Sidecar) bool {
+		return sidecar.NetworkStart() == SidecarNetworkStartAbsent && sidecar.askNetworkLogAbsent(ctx)
+	}
 }
 
 // The person's ask, in the core's keychain namespace, until this device is its app's child again, or a genesis is
@@ -227,6 +229,37 @@ func (self *Sidecar) NetworkStart() SidecarNetworkStart {
 		return SidecarNetworkStartAbsent
 	}
 	return SidecarNetworkStartNone
+}
+
+// Asks the store anew whether nobody started this device's network, for whoever acts on an earlier answer: another device may have
+// started it since then, and let this one in. False too where the store doesn't answer.
+func (self *Sidecar) askNetworkLogAbsent(ctx context.Context) bool {
+	networkId := self.enrolledNetworkId()
+	if networkId == nil {
+		return false
+	}
+	source, err := self.firstUseStore(*networkId)
+	if err != nil {
+		return false
+	}
+	logClient, err := source.handle.LogClient()
+	if err != nil {
+		return false
+	}
+	projection, err := logClient.ReadConfigProjection(ctx, 0)
+	if err != nil {
+		self.log.Infof("[identity]the store didn't say whether the network has a log: %s", err)
+		return false
+	}
+	if projection == nil || len(projection.SignedGenesis) == 0 {
+		return true
+	}
+	self.networkLogAbsent.Store(nil)
+	self.tellNetworkStart()
+	if follower := self.ConfigFollower(); follower != nil {
+		follower.askAnchor()
+	}
+	return false
 }
 
 // Whether the store refused the genesis of the network the person last asked this device to start: a person who may not
