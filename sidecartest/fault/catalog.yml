@@ -237,7 +237,7 @@ rows:
   - {id: FS-59, sections: [11], checks: [FI-1, FI-6], tiers: [T2, T3], cases: [{gates: [M2-out], store_clock: true}]}
   - {id: FS-60, sections: [11], checks: [FI-1, FI-13c], tiers: [T2, T3], cases: [{gates: [M2-out], store_clock: true}]}
   - {id: FS-61, sections: [11, 19], checks: [FI-14], tiers: [T2, T3], cases: [{gates: [M2-out], store_clock: true}]}
-  - {id: FS-62, sections: [11, 10], checks: [FI-1, FI-2, FI-3, FI-10], tiers: [T2, T3], cases: [{gates: [M2-out]}]}
+  - {id: FS-62, sections: [11], checks: [FI-1, FI-2, FI-3, FI-10], tiers: [T2, T3], cases: [{gates: [M2-out]}]}
   - id: FS-63
     sections: [11, 19]
     checks: [FI-1, FI-2, FI-4]
