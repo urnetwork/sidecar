@@ -63,7 +63,7 @@ func TestAppServiceOverlayReachesADevicesPrivateName(t *testing.T) {
 	if _, err := io.ReadFull(conn, answer); err != nil || string(answer) != "PROPFIND" {
 		t.Fatalf("it answered %q, %v", answer, err)
 	}
-	world.network.set(nil, nil, nil)
+	world.recheck(func() { world.network.set(nil, nil, nil) })
 	if _, _, err := overlay.Resolve(ctx, "nas."+testCalendarOwnZone); err == nil {
 		t.Error("a device the rules no longer link has an address")
 	}
