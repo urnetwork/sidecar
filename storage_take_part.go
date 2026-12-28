@@ -5,7 +5,9 @@
 //
 //	over     a device that finds its store's holder silent looks at what the network's devices list. Where one serves the same log
 //	         and that log names it, holds everything this device read, and admits this device, this device goes over to it as at a
-//	         join. The one whose person said yes goes over whether or not the lost one came back
+//	         join. The one whose person said yes goes over whether or not the lost one came back. One that read more of the log
+//	         than that device has stays where it is, since it would have to forget what it knows to be so, and its page of the
+//	         storage says that and how to go over (StorageApartFurther)
 //	groups   a repo whose keys changed after the copy was taken has its group formed again from a device that holds them all
 //	bring    each repo this device administers is sent as its mirror holds it, the config repo first: the store takes what it
 //	         lacks, and answers what it has. What a person erased goes ahead of all else, so nothing erased comes back
@@ -77,10 +79,12 @@ func (self *Sidecar) followStoreTakenOver(ctx context.Context, settings *Sidecar
 	if err != nil || !storageJoinStateOf(own, inUse) {
 		return false
 	}
-	began := false
+	began, looked, further := false, false, false
 	self.visitStoresTakenOver(ctx, *networkId, identity.SidecarId, inUse, settings, device, func(holderId Id, verified *storageJoinVerified) bool {
+		looked = true
 		if !verified.holds(own.Pin()) {
 			self.log.Warningf("[storage]the network's storage goes on at another device, whose log ends before what this device read: this device stays where it is")
+			further = true
 			return true
 		}
 		candidate.HolderId = holderId
@@ -99,6 +103,13 @@ func (self *Sidecar) followStoreTakenOver(ctx context.Context, settings *Sidecar
 		began = self.startStorageJoinTransition(ctx, candidate, follower, nil)
 		return false
 	})
+	if looked {
+		copies := self.storageCopies()
+		copies.stateLock.Lock()
+		copies.further = further && !began
+		copies.stateLock.Unlock()
+		self.tellStorageApart()
+	}
 	return began
 }
 

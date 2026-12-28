@@ -287,6 +287,18 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 			}
 		}
 	}
+	// an old holder that was signed out, and a device that read more than the new one, stay with what they have and say what helps
+	for apart, wants := range map[string][]string{
+		sidecar.StorageApartSignedOut: {"signed out of your network", "still on this device", "ur storage export <dir>"},
+		sidecar.StorageApartFurther:   {"goes on at another device", "save elsewhere what only this device has", "ur logout"},
+	} {
+		lines := strings.Join(urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "network", Holder: "nas", Apart: apart}), "\n")
+		for _, want := range wants {
+			if !strings.Contains(lines, want) || strings.Contains(lines, "gone") {
+				t.Errorf("%s: %q is missing in %q", apart, want, lines)
+			}
+		}
+	}
 	hosted := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted"})
 	if len(hosted) != 2 || hosted[0] != "Compute plans and Team keep a hosted copy of your storage, encrypted so only your devices can read it." ||
 		hosted[1] != "mode:       hosted" {

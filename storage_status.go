@@ -167,7 +167,8 @@ type SidecarStorageState struct {
 	// Counts on with each change of a move to our servers that no other field shows, so that a page that shows the move
 	// reads it again.
 	MoveVersion int64
-	// Why this device goes on with a storage of its own beside its network's, one of StorageApart's, "" where it doesn't.
+	// Why this device goes on with a storage of its own beside its network's, or apart from where that goes on, one of
+	// StorageApart's, "" where it doesn't.
 	Apart string
 	// The store an export brought back beside the one in use, one of the StorageRestored values below, and when its
 	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
@@ -198,13 +199,20 @@ type SidecarStorageState struct {
 }
 
 // The values of SidecarStorageState.Apart, on every leg. The person is told each, for the network's files aren't here and
-// what is saved here isn't there. Nothing is lost by either, and the device works as before.
+// what is saved here isn't there. Nothing is lost by any of them, and the device works as before, but for one that is signed
+// out.
 const (
 	// What this device holds can't move to the network's storage yet.
 	StorageApartKeeps = "keeps_own"
 	// It holds nothing, or that isn't known, and can't join the network's storage yet: a person would have to compare a
 	// number first, which no page offers (Sidecar.ConfirmStoreJoin).
 	StorageApartOutside = "outside"
+	// It has the network's storage, and it is out of the network. It can't hear whether a full copy took its place, and what was
+	// saved only here isn't there if one did: it stays on this device, which can export it.
+	StorageApartSignedOut = "signed_out"
+	// The network's storage goes on at another device, with a log that ends before what this one read of it. This one stays with
+	// what it has, and goes over only as a new device: once it is signed out and in again.
+	StorageApartFurther = "further"
 )
 
 // What the store an export brought back waits for, on every leg.

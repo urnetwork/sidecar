@@ -135,3 +135,83 @@ func TestTheLookBeforeTheSignOutLeavesTheCopyAsItWas(t *testing.T) {
 		t.Errorf("the yes after it: %v", err)
 	}
 }
+
+// A device that stays apart from where the storage goes on says so on the storage's page: one that read more of the log than the
+// device which has the storage now, for as long as that lasts, and the old holder that is out of the network.
+func TestADeviceThatStaysApartFromTheStorageSaysSo(t *testing.T) {
+	take := newStorageTakeTestCopy(t, false)
+	sidecar, log := take.device.sidecar, take.world.net
+	other := take.anotherTakesOver()
+	// read here, and not where the storage goes on
+	log.admitDevice(log.owner, log.device("a device that the new holder never heard of", log.ownerMemberId), 0)
+	take.device.ownIsland(log)
+	settings, device := sidecar.storageJoinSettings()
+	if sidecar.followStoreTakenOver(t.Context(), settings, device) {
+		t.Fatal("it goes over to a log that ends before its own")
+	}
+	if apart := sidecar.StorageStatus().Apart; apart != StorageApartFurther {
+		t.Errorf("a device that read more: %q", apart)
+	}
+	take.device.holders.stores[other.sidecarId].publish(log)
+	if !sidecar.followStoreTakenOver(t.Context(), settings, device) {
+		t.Fatal("it stays, though the other log has all of its own by now")
+	}
+	if apart := sidecar.storageApart(); apart != "" {
+		t.Errorf("a device that goes over: %q", apart)
+	}
+
+	sidecar = newStorageTakeTestCopy(t, false).device.sidecar
+	inUse, _ := sidecar.storageCopiesOf()
+	sidecar.stateLock.Lock()
+	sidecar.identity.SidecarId = *inUse.HolderId
+	sidecar.stateLock.Unlock()
+	for _, one := range []struct {
+		lifecycle sidecarLifecycle
+		want      string
+	}{
+		{lifecycle: sidecarLifecycle{state: SidecarStateOffline, generation: 1}, want: ""},
+		{lifecycle: sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonExpired, generation: 1}, want: ""},
+		{lifecycle: sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonRefused, generation: 1}, want: StorageApartSignedOut},
+		{lifecycle: sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonSessionEnded, generation: 1}, want: StorageApartSignedOut},
+	} {
+		sidecar.stateLock.Lock()
+		sidecar.lifecycle = one.lifecycle
+		sidecar.stateLock.Unlock()
+		if apart := sidecar.StorageStatus().Apart; apart != one.want {
+			t.Errorf("a holder that is %+v: %q, want %q", one.lifecycle, apart, one.want)
+		}
+	}
+}
+
+// A copy without what the holder's disk didn't give never counts as one that has everything.
+func TestACopyThatLacksWhatDidntReadIsNotCurrent(t *testing.T) {
+	take := newStorageTakeTestCopy(t, false)
+	sidecar := take.device.sidecar
+	copied, err := sidecar.openOwnStorageCopy(t.Context(), take.record().Own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copied.Close()
+	state, err := copied.state(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer, err := sidecar.readOwnStorageCopy(t.Context(), copied); err != nil || answer.State != StorageCopyCurrent {
+		t.Fatalf("a copy of all: %+v, %v", answer, err)
+	}
+	state.UnreadCount, state.Unread = 1, []*storageCopyUnread{{Key: "seg/what the disk lost", Kept: true}}
+	if err := copied.writeState(t.Context(), state); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := sidecar.readOwnStorageCopy(t.Context(), copied)
+	if err != nil || answer.State != StorageCopyPartial || answer.HolderUnreadCount != 1 || len(answer.HolderUnread) != 1 {
+		t.Fatalf("a copy that lacks something: %+v, %v", answer, err)
+	}
+	away := errors.New("away")
+	if err := sidecar.noteStorageCopy(answer, away); !errors.Is(err, away) {
+		t.Fatal(err)
+	}
+	if own := sidecar.ownStorageCopyAnswer(take.record()); own.State != StorageCopyBehind || own.HolderUnreadCount != 1 {
+		t.Errorf("once its holder is away: %+v", own)
+	}
+}

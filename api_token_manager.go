@@ -526,6 +526,10 @@ func (self *Sidecar) tokenRefusedOf(sidecarId *Id, generation int64, reason Side
 			self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generation, sidecarId: sidecarId})
 		}
 		moved := self.applyTransition(sidecarTransition{to: SidecarStateUnenrolled, reason: reason, generation: generation, sidecarId: sidecarId})
+		if moved && self.StorageStatus().Apart != "" {
+			// a holder that is out of its network says so where its storage is
+			self.StorageChanged()
+		}
 		if moved || !online() {
 			return
 		}

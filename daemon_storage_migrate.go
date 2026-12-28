@@ -345,6 +345,10 @@ type DaemonStorageImportCheck struct {
 	TimeMs      int64  `json:"time_ms"`
 	RepoCount   int    `json:"repo_count"`
 	ObjectCount uint64 `json:"object_count"`
+	// what the storage's disk didn't give when the export was made, and isn't in it: how many objects, and what they are as far
+	// as it names them
+	LeftOutCount uint64            `json:"left_out_count,omitempty"`
+	LeftOut      []*StorageLeftOut `json:"left_out,omitempty"`
 }
 
 // storage.import's reply: the check, or its refusal, as of what cannot be brought back here. A refusal of the check
@@ -887,7 +891,10 @@ func (self *daemonStorageJobs) checkImport(ctx context.Context, running *Sidecar
 		TimeMs:      manifest.GetTimeMs(),
 		RepoCount:   len(manifest.GetRepos()),
 		ObjectCount: manifest.GetObjectCount(),
+
+		LeftOutCount: manifest.GetLeftOutCount(), LeftOut: storageLeftOutOf(manifest.GetLeftOutKeys()),
 	}
+	running.nameStorageLeftOut(check.LeftOut)
 	if offer.Reader.IsItsFolder() {
 		check.Directory = ""
 	}

@@ -80,6 +80,13 @@ func runUrStorageExport(ctx context.Context, cli *urCli, network string, dir str
 				line += fmt.Sprintf(" (%s written now, %s already there)", urStorageSizeText(job.WrittenByteCount), urStorageSizeText(job.KeptByteCount))
 			}
 			cli.printf("%s\n%s\n", line, urStorageExportRestores)
+			count := int64(0)
+			for _, each := range job.LeftOut {
+				count += each.Count
+			}
+			for _, line := range urStorageLeftOutLines("the storage's disk didn't give %s, so the export doesn't have them. Run this again to try them once more:", count, job.LeftOut) {
+				cli.printf("%s\n", line)
+			}
 			return nil
 		case sidecar.DaemonStorageExportFailed:
 			if job.Refusal != nil {

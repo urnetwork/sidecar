@@ -24,6 +24,8 @@ const (
 	StorageCopyCopying = "copying"
 	// it holds everything as of CurrentAtMs
 	StorageCopyCurrent = "current"
+	// it holds what the holder had at CurrentAtMs, but for what the holder's own disk didn't give (StorageCopy.HolderUnreadCount)
+	StorageCopyPartial = "partial"
 	// it holds an older state and goes on
 	StorageCopyBehind = "behind"
 	// its device has no room left
@@ -81,7 +83,7 @@ type StorageCopy struct {
 	// what it may not read, which it doesn't hold
 	UnreadCount int64 `json:"unread_count"`
 	// every repository of the network's that the copy doesn't hold whole, those it may not read and those it hasn't copied to
-	// their end: they are lost where it takes the holder's place. MissingNames are the names this device knows of them, at most
+	// their end: what is missing of them stays with the holder alone where the copy takes its place. MissingNames are the names this device knows of them, at most
 	// StorageCopyMissingNameMaxCount. Without MissingKnown nobody can say it now, and the copy takes no place
 	MissingKnown bool     `json:"missing_known"`
 	MissingCount int64    `json:"missing_count"`

@@ -747,6 +747,21 @@ func TestUrStorageMigrateExportPollsUntilDone(t *testing.T) {
 		}
 	}
 
+	// what the storage's disk didn't give is said at the end
+	repoId := sidecar.NewId()
+	migrations.exports = []*sidecar.DaemonStorageExportReply{{Export: &sidecar.DaemonStorageExportJob{
+		Dir: dir, State: sidecar.DaemonStorageExportDone, ExportId: &exportId, Directory: "urnetwork-export", ObjectCount: 1, LeftOut: []*sidecar.StorageLeftOut{
+			{Kind: sidecar.StorageLeftOutHistory, RepoId: &repoId, Name: "taxes", Count: 1}, {Kind: sidecar.StorageLeftOutKeys, RepoId: &repoId, Count: 2},
+		},
+	}}}
+	cli, stdout, _, stderr = newTestMigrateUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "storage", "export", dir}); code != urExitOk || !strings.HasSuffix(stdout.String(),
+		"the storage's disk didn't give 3 parts of the storage, so the export doesn't have them. Run this again to try them once more:\n"+
+			"  history of taxes: 1\n  keys of a repository without a name here, "+repoId.String()+": 2\n") {
+		t.Errorf("an export that lacks something: exit %d, %q %q", code, stdout.String(), stderr.String())
+	}
+	migrations.taken()
+
 	// a relative folder goes absolute, against ur's working directory
 	migrations.exports = []*sidecar.DaemonStorageExportReply{{Refusal: &sidecar.DaemonStorageRefusal{Code: sidecar.StorageRefusalNotDriver, Message: "only the device that holds the store exports it"}}}
 	cli, _, _, stderr = newTestMigrateUrCli(daemon.socketPath)

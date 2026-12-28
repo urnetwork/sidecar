@@ -157,6 +157,9 @@ type storageCopies struct {
 	leftReadAt time.Time
 	// ends the pass or the check that runs, nil for none
 	stop context.CancelFunc
+	// the storage goes on at a device whose log ends before what this one read of it, as the last look at it found, so that this
+	// one doesn't go over (storage_take_part.go)
+	further bool
 	// when the next pass is due, and the wait after one that failed
 	dueAt time.Time
 	retry time.Duration
@@ -704,7 +707,7 @@ func (self *Sidecar) noteStorageCopy(answer *storageCopyAnswer, err error) error
 		now.State = StorageCopyAhead
 	case errors.Is(err, ErrStorageCopyRoom):
 		now.State = StorageCopyFull
-	case now.CurrentAtMs != 0 && now.State == StorageCopyCurrent:
+	case now.CurrentAtMs != 0 && (now.State == StorageCopyCurrent || now.State == StorageCopyPartial):
 		now.State = StorageCopyBehind
 	}
 	self.storageCopies().setOwn(&now)
@@ -729,6 +732,8 @@ func (self *Sidecar) readOwnStorageCopy(ctx context.Context, copied *storageCopy
 		answer.State = StorageCopyAhead
 	case len(state.Damaged) != 0:
 		answer.State = StorageCopyDamaged
+	case state.UnreadCount != 0:
+		answer.State = StorageCopyPartial
 	}
 	answer.DoneByteCount, answer.ByteCount, answer.RepoCount = state.ByteCount, state.ByteCount, int64(len(repoIds))
 	answer.CurrentAtMs, answer.CheckedAtMs = state.TakenMs, state.CheckedMs

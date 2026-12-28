@@ -161,6 +161,9 @@ func (self *urStorageBringBack) choose(ctx context.Context, page *sidecar.Storag
 	if 0 < page.UnknownCount {
 		self.cli.printf("%d things were made by a newer version and stay out. Update ur to bring them back.\n", page.UnknownCount)
 	}
+	for _, line := range urStorageLeftOutLines("The storage's disk didn't give %s when the export was made, so it doesn't have them:", page.LeftOutCount, page.LeftOut) {
+		self.cli.printf("%s\n", line)
+	}
 	open := []*sidecar.StorageBringBackPart{}
 	for _, part := range page.Parts {
 		number := "   -"
