@@ -464,6 +464,7 @@ func TestDirectoryClientSetRunsOffWithdraws(t *testing.T) {
 	if shown := world.shownRuns(writerId); len(shown) != 0 {
 		t.Fatalf("after the withdrawal by id: %v", shown)
 	}
+	device.flush(t)
 	if entries := device.entriesAtEvs(t, sidecar.RecordKindAnnounce); len(entries) != 0 {
 		t.Fatalf("%d announce entries of runs that ride the device's card", len(entries))
 	}
@@ -805,6 +806,7 @@ func TestDirectoryClientSetRunsSaysWhyNoValueIsKept(t *testing.T) {
 	world.publish()
 	refused := errors.New("a synthetic device that writes no harness config")
 	device := world.deviceWith(writer, &testDirectoryClientOptions{runsConfig: &testRunsConfigRefusing{err: refused}})
+	world.cards.RaiseFormat(world.directoryId)
 	device.mustSync(t)
 	runs := device.client.Runs()
 	defer runs.Close()
