@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's resources and notifications (D-MCP-3, D-MCP-17, I-7, X10; MCP-M3-14): McpResources, the map of the ur://
 // resource families the daemon serves, every one subscribable, and the notifications that tell a subscribed session

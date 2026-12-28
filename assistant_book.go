@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // What a computer keeps about the outside assistants it serves (owner decisions 1596 and 1597): whether its person turned
 // that on, and each assistant they let in, with the sign-in it holds. One sealed file in the device's own store, replaced

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // ur install claude --gateway --default (DESIGN-COMPUTE §8.8): the overlay's own keys merged into ~/.claude/settings.json,
 // so that a plain claude uses the gateway too. The overlay is written beside them as without --default, for ur claude.

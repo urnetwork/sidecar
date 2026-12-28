@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The sidecar skill's tools over MCP (DESIGN-COMPUTE §15.2, §20.10; SKILL-M11-07): agent_register, agent_summary,
 // agent_list, agent_find, agent_send, agent_broadcast, agent_inbox and agent_close, answered by the network's

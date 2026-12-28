@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Several networks per daemon (§5.8, CORE-M6-01; Q-CORE-6, owner decision 23): ur daemon hosts one Sidecar per network,
 // every one on the instance's SidecarInstance, so one U opens every network's keychain at once, and none shares a

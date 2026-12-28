@@ -40,6 +40,10 @@ var (
 // NetworkStart changed. The event names nothing: the host reads it.
 const SidecarEventNetworkStart SidecarEventKind = "network_start"
 
+func init() {
+	sidecarNetworkAbsent = func(sidecar *Sidecar) bool { return sidecar.NetworkStart() == SidecarNetworkStartAbsent }
+}
+
 // The person's ask, in the core's keychain namespace, until this device is its app's child again, or a genesis is
 // anchored on one that never was.
 const sidecarNetworkStartName = "network_start"

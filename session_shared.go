@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // A session of another maker's harness (Claude Code, Codex, any that calls this device) shared with the team. Nothing a
 // teammate asks for runs in it: such a harness runs with its person's own rights, tools and sign-in, and what it spends is
@@ -92,6 +92,9 @@ type sharedSessions struct {
 
 // Gives every Sidecar the keeper of its sessions of other harnesses that are shown to the team.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	registerComputeComponent(sharedSessionsName, func(sidecar *Sidecar) (*sharedSessions, error) {
 		return &sharedSessions{store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(sharedSessionsName, sharedSessionsName)

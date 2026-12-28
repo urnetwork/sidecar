@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Why a connected harness's session offers nothing (DESIGN.md §16.7's Attached relay; owner decision 819): on a
 // computer with several hosted networks whose project selects none, the session is listed nowhere, and `ur status`

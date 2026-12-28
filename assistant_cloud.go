@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The switch of a person's cloud computer (assistant_cloud_facts.go), over the server that every computer has
 // (assistant_server.go). What the network's log says is the switch: the server is on while the person's yes stands there and

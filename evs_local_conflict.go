@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Conflict branches (DESIGN-DETAILS 8.2.7; QD-602, owner decision 240): a local ref holding commits evs's ref does
 // not hold, when evs's ref has moved elsewhere or will not take them (an owned ref whose sidecar's state was restored

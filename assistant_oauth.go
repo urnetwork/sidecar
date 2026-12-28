@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // How an outside assistant signs in at a person's own computer (DESIGN-MCP.md §51.9; owner decisions 1596 and 1597): OAuth
 // 2.1 as MCP's authorization has it, with this computer as the resource and as the one that gives the sign-in. Our servers

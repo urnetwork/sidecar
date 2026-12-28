@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // A person's links to their other devices from an app or a terminal attached to ur daemon (DESIGN-COMPUTE §7.10; decided
 // 2026-12-23). Any program of the same user may send a confirmed call, and a link lets it read and control agent sessions

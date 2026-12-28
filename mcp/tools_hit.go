@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.10's open row (MCP-M10-02; R-MCP-14, D-MCP-21, D-MCP-25, I-9, FS-80): each search hit names the R tool that
 // opens it and that tool's arguments, and a hit argument resolves through the session's own cursors

@@ -60,6 +60,13 @@ type SidecarRemovalAuthority interface {
 	TakeRemoval(ctx context.Context, sidecarId Id, entryBytes []byte) error
 }
 
+// Whether nobody started this device's network, as its store says (identity_network_start.go), and whether the device waits to be
+// let in, by a read of the network's log to its end now (identity_waiting.go). Each nil in a build without that.
+var (
+	sidecarNetworkAbsent  func(sidecar *Sidecar) bool
+	sidecarWaitsToBeLetIn func(ctx context.Context, sidecar *Sidecar) bool
+)
+
 // Whether authority holds sidecarId's verified removal. A device the network's store left keeps its place in the network
 // on an island of its own (storage_leave.go), so it is no removal.
 func authorityRemoved(authority SidecarAuthority, sidecarId Id) bool {
@@ -77,8 +84,8 @@ func authorityRemoved(authority SidecarAuthority, sidecarId Id) bool {
 // before it removes the client (§5.6). Answers whether the log holds this sidecar removed, by this sign-out or another
 // device's word, or left by the network's store, which says nothing of its client; false with no error where the verified
 // log never admitted it, or its store says that the network has no log, so there is nothing to revoke.
-// ErrSidecarLogoutPending while api does not answer; ErrSidecarLogoutUnverified with no verified state; api's or the
-// act's refusal otherwise.
+// So it is for a device that nobody let in yet, which can verify no log. ErrSidecarLogoutPending while api does not answer;
+// ErrSidecarLogoutUnverified with no verified state otherwise; api's or the act's refusal.
 func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) (removed bool, err error) {
 	if self.lifecycleState() == SidecarStateRevoked || authorityRemoved(self.authority(), identity.SidecarId) {
 		// nothing is left to say, and no token to say it with: a sign-out an earlier try kept is the one that landed, or
@@ -102,8 +109,12 @@ func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) (re
 	}
 	authority := self.authority()
 	if authority == nil || authority.Pin() == nil {
-		if self.NetworkStart() == SidecarNetworkStartAbsent {
+		if sidecarNetworkAbsent != nil && sidecarNetworkAbsent(self) {
 			// nobody started the network, as its store says: no log admitted this device, so there is nothing to revoke
+			return false, nil
+		}
+		if sidecarWaitsToBeLetIn != nil && sidecarWaitsToBeLetIn(ctx, self) {
+			// it holds no key to verify the log with, and the log, read to its end just now, names it nowhere
 			return false, nil
 		}
 		return false, ErrSidecarLogoutUnverified

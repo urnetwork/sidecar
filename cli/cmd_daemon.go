@@ -1827,7 +1827,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			followed := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {
 				removeTls := startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
 				// the private tools for the assistants outside that the person lets in (daemon_assistants.go)
-				removeAssistants := startUrAssistants(ctx, running, &network.assistants, log)
+				removeAssistants := running.FollowAssistants(ctx, &network.assistants)
 				// the network's bridge once its follower stands, whether or not ur tun ever asks (QD-1478)
 				network.bridges.follow(running, follower)
 				return func() {

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's ingest (R-MCP-2, R-MCP-4, R-MCP-6, R-MCP-8, D-MCP-5, I-9): the Ingested table as RECORD.md section 6.3's
 // kinds, each entry a RecordDraft to RecordWriter.Append, which seals it with the writer's chain, a per-entry key and

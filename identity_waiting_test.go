@@ -3,9 +3,11 @@
 package sidecar
 
 import (
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -207,4 +209,39 @@ func TestADeviceThatWasNeverLetInStandsUnread(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("it was let in before", false)
+}
+
+// A device that nobody let in yet has nothing to take back in its network's log, which it can't verify: its sign-out says
+// nothing there. One that the log names, or that can't read the log now, doesn't go without a word.
+func TestADeviceThatWaitsSignsOut(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	projection := newTestConfigProjection(world.net)
+	world.readByClient(projection, newTestConfigClientStore())
+	device := world.sidecar
+	device.InstallAuthority(nil)
+	device.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerCatchingUp), client: world.joining.client})
+	identity := device.currentIdentity()
+
+	if removed, err := device.signOut(world.ctx, identity); removed || err != nil {
+		t.Errorf("a device that waits: removed %t, %v", removed, err)
+	}
+	if review, err := device.ReviewLogout(); err != nil || review.SidecarId != identity.SidecarId || len(review.OnlyCopies) != 0 || len(review.Inboxes) != 0 {
+		t.Errorf("what it would lose: %+v, %v", review, err)
+	}
+
+	world.net.mustPost(world.laptop, bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
+		Header: world.net.header(), NetworkId: world.net.networkId.Bytes(), SidecarId: identity.SidecarId.Bytes(),
+		IdentityPublicKey: identity.IdentityPublicKey, IdentityAlg: configIdentityAlgDouble, MemberId: world.memberId.Bytes(),
+	})
+	world.joining.client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: world.net.n})
+	if _, err := device.signOut(world.ctx, identity); !errors.Is(err, ErrSidecarLogoutUnverified) {
+		t.Errorf("a server that shows less than the whole log: %v", err)
+	}
+	projection.publish(world.net)
+	if _, err := device.signOut(world.ctx, identity); !errors.Is(err, ErrSidecarLogoutUnverified) {
+		t.Errorf("a device that was just let in: %v", err)
+	}
+	if _, err := device.ReviewLogout(); !errors.Is(err, ErrSidecarActNoAuthority) {
+		t.Errorf("what a device that was just let in would lose: %v", err)
+	}
 }

@@ -266,6 +266,15 @@ func TestHarnessHostsCriticalStep(t *testing.T) {
 	if work := later.request.work; work.waiting || work.rank != harnessHostLater {
 		t.Fatalf("later work is %+v", work)
 	}
+	call = &HarnessCall{agent: agent, toolName: "git", toolCallId: "push-1", parkedInvocation: NewId(), job: &harnessJob{agent: agent, later: true}}
+	approved, err := call.toolLease(t.Context(), HarnessToolTierWrite, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer approved.completed(false)
+	if work := approved.request.work; !work.waiting || work.rank != harnessHostLater {
+		t.Fatalf("later work that the person approved is %+v", work)
+	}
 	call = &HarnessCall{agent: agent, toolName: "read", toolCallId: "read-3", job: &harnessJob{agent: agent, background: true}}
 	job, err := call.toolLease(t.Context(), HarnessToolTierRead, nil)
 	if err != nil {

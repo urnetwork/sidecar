@@ -57,7 +57,9 @@ func (self *MemberReplica) ConfirmedAclConfigRef() ConfigHeadRef {
 		return &memberConfigRef{replica: self, standing: self.pageMemberStanding}
 	case self.running.holdsOwnIsland():
 		return &memberConfigRef{replica: self, standing: self.islandMemberStanding}
-	case self.running.Paired():
+	case self.running.Paired(), self.running.networkStartAsk() != 0:
+		// an app that starts its network runs on the account's client meanwhile, and what opens then stays open once it is
+		// its app's child again (identity_network_start.go)
 		return &memberConfigRef{replica: self, standing: self.appMemberStanding}
 	}
 	return nil

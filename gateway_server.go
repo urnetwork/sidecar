@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The daemon's gateway (DESIGN-COMPUTE §8.4, §8.7; R-GW-4, D-GW-3, D-CORE-9, GW-M12-01): the listener a desktop's
 // daemon, or an enclave's, serves the gateway's routes on, and the daemon's hold on its port. Phones run none (Q-GW-5):

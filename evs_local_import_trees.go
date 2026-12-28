@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // An import's look over its source's trees before its first push (DESIGN-DETAILS 8.2.5's tree reader: a refusal there
 // refuses the import before any evs write, naming the object). A tree no path can name, one with an entry whose name

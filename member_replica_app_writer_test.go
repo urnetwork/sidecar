@@ -33,6 +33,20 @@ func TestMemberReplicaAppSignsConfirmedConfig(t *testing.T) {
 		}
 	}
 	app(core)
+	// the one that starts its network runs on the account's client for that time, and its replica outlasts it
+	record, _ := core.networkRecordOf(net.networkId)
+	record.Child = false
+	secrets := core.instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
+	if err := errors.Join(core.instance.RecordNetwork(record), secrets.Put(sidecarNetworkStartName, []byte{sidecarNetworkStartReturns})); err != nil {
+		t.Fatal(err)
+	}
+	if replica.ConfirmedAclConfigRef() == nil {
+		t.Fatal("an app that starts its network gets no confirmed config writer")
+	}
+	if err := secrets.Delete(sidecarNetworkStartName); err != nil {
+		t.Fatal(err)
+	}
+	app(core)
 	ref, ok := replica.ConfirmedAclConfigRef().(*memberConfigRef)
 	if !ok {
 		t.Fatal("an app's replica has no confirmed config writer")

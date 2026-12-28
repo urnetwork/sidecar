@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // QD-2141. Old hook acknowledgements never consume a task. The wait
 // request and ordinary event are disjoint and carry no authority.

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The receive path (DESIGN-DETAILS 8.2.8, 8.2.9, 8.5; EVS1-M2-36): stock git pushes to a mount's bare repository, and
 // the daemon answers each ref update after evs does, through the pre-receive and proc-receive hooks

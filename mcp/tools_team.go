@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's team and acl views (D-MCP-3, D-MCP-17, I-7, X10; MCP-M3-14): team_members, team_agents, acl_grants and
 // acl_check, R tools, and the only views of the config an agent gets, since MCP never reads the config repo (QD-205):

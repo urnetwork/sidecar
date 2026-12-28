@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The git-lfs tip check (§11.11's tip check and journal rows; R-EVS-20, D-EVS-28, D-EVS-41, FI-2, FI-9, FS-73;
 // EVS2-M10-27). git-lfs uploads only objects of commits the remote's old tip does not reach, so a force push to an

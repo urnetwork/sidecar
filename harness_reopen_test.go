@@ -352,3 +352,67 @@ func TestHarnessStopLeavesItsRunsOpen(t *testing.T) {
 		t.Errorf("a workspace stayed on a device that left the network: %v", err)
 	}
 }
+
+// A record that can't be read while away is set, as before the network is there.
+type harnessTestAwayReader struct {
+	*harnessTestRunReader
+	away atomic.Bool
+}
+
+func (self *harnessTestAwayReader) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
+	if self.away.Load() {
+		return nil, errors.New("the vault can't be reached")
+	}
+	return self.harnessTestRunReader.Nodes(ctx, runId)
+}
+
+// A daemon starts where its network isn't there yet. The run opens once its record can be read, and a person who returns to it by its
+// name gets it, and never a new one that knows nothing of it.
+func TestHarnessRunReopensOnceItsRecordReads(t *testing.T) {
+	openRuns := newHarnessTestOpenRuns()
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{OpenRuns: openRuns})
+	world.harness.runReader = &harnessTestRunReader{journal: world.journal}
+	agent := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
+	router.script(harnessTextCall("the answer before the restart"))
+	if err := agent.Prompt(context.Background(), "the question before the restart", nil); err != nil {
+		t.Fatal(err)
+	}
+	<-router.called
+	if err := agent.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, byName := range []bool{false, true} {
+		reader := &harnessTestAwayReader{harnessTestRunReader: &harnessTestRunReader{journal: world.journal}}
+		reader.away.Store(true)
+		restarted, err := NewHarness(&HarnessArgs{Router: router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+			Clock: world.clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
+			WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: reader})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(restarted.Close)
+		if !byName {
+			if reopened, err := restarted.Reopen(t.Context()); len(reopened) != 0 || !errors.Is(err, ErrHarnessReopenUnread) {
+				t.Fatalf("away: reopened %d: %v", len(reopened), err)
+			}
+			reader.away.Store(false)
+			testAwaitSteps(t, "the run", world.clock, restarted.settings.SessionClaimAskAgainAfter, func() bool {
+				again, open := restarted.Agent(agent.Id())
+				return open && again.Run().Id() == agent.Run().Id()
+			})
+		} else {
+			if named, err := restarted.namedOpenAgent(t.Context(), "keeper"); named != nil || !errors.Is(err, ErrHarnessReopenUnread) {
+				t.Fatalf("away: %v, %v", named, err)
+			}
+			reader.away.Store(false)
+			if named, err := restarted.namedOpenAgent(t.Context(), "keeper"); err != nil || named == nil || named.Run().Id() != agent.Run().Id() {
+				t.Fatalf("by its name: %v, %v", named, err)
+			}
+			if named, err := restarted.namedOpenAgent(t.Context(), "nobody"); err != nil || named != nil {
+				t.Fatalf("a name that no run has: %v, %v", named, err)
+			}
+		}
+		restarted.Close()
+	}
+}

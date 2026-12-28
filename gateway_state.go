@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The instance's gateway state (DESIGN-COMPUTE §8.4, GW-M12-01): <state>/gateway/gateway.json, the reading of §8.4's
 // "the port chosen at install and kept in the daemon's settings", since no persistent daemon settings file exists.

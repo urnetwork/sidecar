@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's attribution and restorable rules (D-MCP-15, RV1). At each hook of a run the registry notes the hook's
 // activity on the worktree, then the run's point scans: every path git reports dirty, every path the ledger or base

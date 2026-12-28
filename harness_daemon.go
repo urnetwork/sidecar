@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The daemon's Harness methods (DESIGN-COMPUTE §7.11, DESIGN §5.8's remote mode, R-HARN-1, R-HARN-2): `ur harness` is a
 // view of the daemon's Harness, so a run it starts stays open after its terminal closes and `/close` closes it, and a
@@ -388,28 +388,6 @@ func harnessDaemonAgent(harness *Harness, agentId string) (HarnessAgent, error) 
 	return agent, nil
 }
 
-// The open agent of the registered name, or nil. A program's runs share its name: the one at work answers to it, else
-// the one that began last.
-func (self *Harness) agentNamed(name string) HarnessAgent {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	var named *harnessAgent
-	atWork := false
-	for _, agent := range self.agents {
-		if agent.name != name || agent.isClosed() {
-			continue
-		}
-		running := agent.Running()
-		if named == nil || running && !atWork || running == atWork && named.Run().Id().Less(agent.Run().Id()) {
-			named, atWork = agent, running
-		}
-	}
-	if named == nil {
-		return nil
-	}
-	return named
-}
-
 // The reply naming agent.
 func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 	model := ""
@@ -646,7 +624,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, err
 					}
 				case params.Name != "":
-					agent = harness.agentNamed(params.Name)
+					if agent, err = harness.namedOpenAgent(ctx, params.Name); err != nil {
+						return nil, err
+					}
 				}
 				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" ||
 					0 < len(params.GitRepositories) || 0 < len(params.Tools) || params.Instructions != "" {

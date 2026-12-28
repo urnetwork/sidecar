@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's labels (§5.8, §11.11's names row, §12.5's label row, §12.14, D-DNS-2): a Daemon whose settings give no
 // resolver resolves the <net> of `.ur`, a call's network argument, a git session and a socket address through the

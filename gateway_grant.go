@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // §8.6's grants (R-GW-1, D-GW-3, IC-11, I-7; GW-M12-02): what a harness install may spend through the gateway, kept with
 // the SHA-256 of each live token in the network's sealed store, gateway/grants (class gateway), never a token. Nothing
@@ -250,6 +250,9 @@ func NewGatewayGrantStore(args *GatewayGrantStoreArgs) *GatewayGrantStore {
 // Each Sidecar of a daemon's legs keeps its network's grants (§8.6), as a compute component, so one store holds them in
 // memory for the Sidecar's life. The device's budgets read theirs there.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	computeBudgetGrantSource = gatewayGrantBudgets
 	registerComputeComponent(gatewayGrantsComponent, func(sidecar *Sidecar) (*GatewayGrantStore, error) {
 		return newSidecarGatewayGrants(sidecar, sidecar.settings.Clock), nil

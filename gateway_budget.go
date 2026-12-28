@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // A gateway grant's own budget for a day and a month (DESIGN-COMPUTE §8.6, §16.4): what a person sets for one program
 // below what its agent may spend.

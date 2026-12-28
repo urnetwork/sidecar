@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The connected-services tools over MCP (DESIGN-COMPUTE §15.2, §25.9, §25.10, §25.11; Q-CONN-12, Q-CONN-14;
 // CONN-M13-10): connections_list and service_call for external harnesses, each answered by the session's network's

@@ -208,7 +208,8 @@ type ConfigWriterSettings struct {
 	// how long it waits between: 90 s, past MovedAgainSaveHold and the looks at the store about it, and 5 s. A head it
 	// pushed before the hold keeps its place, and the writer is free for other saves between the tries. None of it counts
 	// against the bound of a request that asks, the daemon's 30 s (pauseRequest). Non-positive HeldBaseWait answers the
-	// hold at once.
+	// hold at once. A base past the network's one a minute (§7.9) waits the time that api named, within HeldBaseWait too:
+	// a person who changes two things in a minute has both.
 	HeldBaseWait      time.Duration
 	HeldBaseRetryWait time.Duration
 	// How long a revocation's answer waits for its own SaveBridgeBlock (Sidecar.saveBridgeBlockAfter), which goes on
@@ -446,6 +447,7 @@ func (self *ConfigWriter) FoldForMailIndexers(ctx context.Context) (*bridge.Auth
 func (self *ConfigWriter) publishWhereNeeded(ctx context.Context, request *configWriterRequest) (*bridge.AuthPin, error) {
 	var last error
 	for range max(self.settings.BridgeBlockAttemptCount, 1) {
+		retryWait := self.settings.BridgeBlockRetryWait
 		pin, err := func() (*bridge.AuthPin, error) {
 			attemptCtx, cancel := context.WithTimeout(ctx, self.settings.PublishTimeout)
 			defer cancel()
@@ -463,8 +465,9 @@ func (self *ConfigWriter) publishWhereNeeded(ctx context.Context, request *confi
 				return nil, err
 			}
 		case errors.As(err, &transient) && transient.RefusesNothing(), errors.Is(err, ErrGkmWait), errors.Is(err, ErrGkmAuthAhead),
-			errors.Is(err, ErrConfigBaseMovedOwed):
+			errors.Is(err, ErrConfigBaseMovedOwed), 0 < configBaseLimitedWait(err) && configBaseLimitedWait(err) <= self.settings.HeldBaseWait:
 			last = err
+			retryWait = max(retryWait, configBaseLimitedWait(err))
 			if behind := (*GkmLogBehindError)(nil); errors.As(err, &behind) {
 				// this try waited for the log as long as a key call does, so the further ones ask at once
 				ctx = withoutGkmPinWait(ctx)
@@ -472,10 +475,13 @@ func (self *ConfigWriter) publishWhereNeeded(ctx context.Context, request *confi
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			select {
-			case <-ctx.Done():
-			case <-self.clock.After(self.settings.BridgeBlockRetryWait):
-			}
+			func() {
+				defer pauseRequest(ctx)()
+				select {
+				case <-ctx.Done():
+				case <-self.clock.After(retryWait):
+				}
+			}()
 			// select takes either of two ready cases at random: a wait that ended as ctx did tries nothing more, so no
 			// attempt plans, pushes or signs on the dead context
 			if err := ctx.Err(); err != nil {
@@ -540,13 +546,19 @@ type configWriterPublish struct {
 
 // One publish (DESIGN-DETAILS 5.2.4's WriterPublishBase), planned and signed at each new tip up to PublishAttemptCount
 // times (publishRequest). Held by BeforeBase, it asks again each HeldBaseRetryWait for up to HeldBaseWait, with the head
-// it pushed already kept as its own, and answers the hold where that is over, or ctx or the writer ends first.
+// it pushed already kept as its own, and answers the hold where that is over, or ctx or the writer ends first. Refused
+// as past the network's bases a minute, it asks again when api says, in the same way, and answers a refusal that would
+// last longer, as the day's, at once.
 func (self *ConfigWriter) publish(ctx context.Context, fold bool, edit func(head *ConfigHead) (*ConfigHead, error), expected *ConfigHeadTip) (*bridge.AuthPin, error) {
 	publishing := &configWriterPublish{request: &configWriterRequest{fold: fold, edit: edit, expected: expected}}
 	waitEnd := self.clock.Now().Add(self.settings.HeldBaseWait)
 	for {
 		pin, err := self.publishOn(ctx, publishing)
-		if !errors.Is(err, ErrConfigBaseMovedOwed) || !self.clock.Now().Before(waitEnd) {
+		wait := configBaseLimitedWait(err)
+		if errors.Is(err, ErrConfigBaseMovedOwed) {
+			wait = self.settings.HeldBaseRetryWait
+		}
+		if now := self.clock.Now(); wait <= 0 || !now.Before(waitEnd) || waitEnd.Before(now.Add(wait)) && !errors.Is(err, ErrConfigBaseMovedOwed) {
 			return pin, err
 		}
 		func() {
@@ -554,7 +566,7 @@ func (self *ConfigWriter) publish(ctx context.Context, fold bool, edit func(head
 			select {
 			case <-ctx.Done():
 			case <-self.ctx.Done():
-			case <-self.clock.After(self.settings.HeldBaseRetryWait):
+			case <-self.clock.After(wait):
 			}
 		}()
 		if self.ctx.Err() != nil {
@@ -564,6 +576,16 @@ func (self *ConfigWriter) publish(ctx context.Context, fold bool, edit func(head
 			return nil, fmt.Errorf("%w: %w", err, ctx.Err())
 		}
 	}
+}
+
+// How long api asks to wait before it takes another base of the network, where err is that refusal, else 0. The refusal
+// takes nothing: the head that the base names stands, and the plan is made again where its tip moved meanwhile.
+func configBaseLimitedWait(err error) time.Duration {
+	limited := (*SidecarApiError)(nil)
+	if !errors.As(err, &limited) || limited.Route != sidecarApiConfigBaseRoute || limited.Status != http.StatusTooManyRequests {
+		return 0
+	}
+	return time.Duration(limited.RetryAfterMs) * time.Millisecond
 }
 
 // The publish request asks for, planned and signed at each new tip up to PublishAttemptCount times. The tip moves under

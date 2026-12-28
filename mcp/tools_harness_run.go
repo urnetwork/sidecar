@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The run tools over MCP (DESIGN-COMPUTE §15.2's harness_models, harness_run, harness_run_wait, harness_run_steer and
 // harness_run_stop; DESIGN-MCP.md §51.11; CO-155, CO-160; D-AG-16, D-AG-17, D-AG-24; HARN-M11-19): one set of five

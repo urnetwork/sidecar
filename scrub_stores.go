@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The files attached harnesses keep themselves, for the person's redactions (DESIGN-COMPUTE §37.13's stores and there
 // rows; D-SCRUB-8, Q-SCRUB-4; SCRUB-8). One a network, beside the redaction list:

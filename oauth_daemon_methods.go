@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The daemon's connection methods (DESIGN-COMPUTE §15.1, §15.3, §25.5, §25.6, §25.7; D-CORE-13; CONN-M13-10): what `ur
 // connect`, `ur connections`, `ur disconnect` and a remote-mode app's Connections() call, on desktop legs only, each on

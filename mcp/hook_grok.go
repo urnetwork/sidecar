@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Grok Build (formerly Cursor) uses Cursor's hook payloads (§16.7's table; https://cursor.com/docs/agent/hooks, read 2026-11-03 and 2026-11-05):
 // ~/.cursor/hooks.json version 1, one JSON object on stdin with conversation_id, generation_id, hook_event_name,

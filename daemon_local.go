@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // DaemonLocalListen (§5.8, D-TRUST-8, I-17; owner decisions 84, 130): the one way the daemon's local services take
 // connections from beyond its control socket: git over http or https and over ssh (§11.11), SMTP submission and IMAP

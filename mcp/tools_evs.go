@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's evs tools (R-MCP-5, R-MCP-9, D-MCP-8, D-MCP-13, D-MCP-17, D-MCP-18, D-MCP-32, I-7, I-9, FS-30; MCP-M3-13,
 // MCP-M10-01): evs_repos, evs_list, evs_history, evs_read and evs_drop_preview at R, evs_write and evs_delete at W,

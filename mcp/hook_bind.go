@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's run bindings (§16.6's rejoin and monotone rows, §16.7's How; plan-MCP-taint-new-session; RECORD.md
 // section 4.3), one index per network's run store, rebuilt from its run files at first use, so a daemon's restart

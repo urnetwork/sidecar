@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The harness config hashes (§16.6's taint row, §16.7, D-MCP-5, I-9; QD-103, plan-MCP-config-hash-scope): what
 // `ur install` sealed, and the daemon's check that a harness's config still holds it, which the run binder

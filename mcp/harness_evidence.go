@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Harness evidence (§16.6's harness_ok, D-MCP-9, D-MCP-14, Q-MCP-3, Q-MCP-6, I-8, I-9, FS-28; MCP-M3-10): harness_ok's
 // event half, and the ApprovalHarnessEvidence that §5.4's gate asks for a harness decision on a request it has just

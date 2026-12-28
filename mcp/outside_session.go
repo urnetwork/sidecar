@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The private tools for assistants outside URnetwork, such as Claude or ChatGPT (DESIGN-MCP.md §51.9; owner decisions 1593,
 // 1596 and 1597): the MCP server's half of sidecar's AssistantServer, which has signed the assistant in and asks before each

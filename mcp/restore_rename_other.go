@@ -1,4 +1,4 @@
-//go:build !linux && !darwin && !windows && !js && !ios && !android && !sdk_mobile_bind
+//go:build !linux && !darwin && !windows && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's install and back where this build knows no no-replace rename: every one answers unsupported, so an apply
 // takes Go's Root.Link and the staged name's removal instead, and a volume that takes no hard link either is

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Codex's install (§16.7's table; https://learn.chatgpt.com/docs/hooks.md and /docs/extend/mcp?surface=cli, read for
 // §16.7 on 2026-11-03 and 2026-11-05):

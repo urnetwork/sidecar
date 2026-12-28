@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Who reads what a harness reads through ur, said where ur attaches to it (DESIGN-COMPUTE §47.7; D-FL-4, D-FL-7; CO-112,
 // CO-115, Q-FL-2): once ur's MCP server is in a harness, its company reads whatever its model asks ur's tools for, so

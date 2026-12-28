@@ -264,7 +264,8 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 		return nil, nil
 	}
 	if self.job != nil && self.job.later {
-		work.rank, work.waiting = harnessHostLater, false
+		// what the person just said yes to they wait on, whichever pass it belongs to
+		work.rank, work.waiting = harnessHostLater, work.waiting && self.parkedInvocation != (Id{})
 	}
 	return self.agent.localLease(ctx, work)
 }

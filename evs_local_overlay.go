@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Overlays (DESIGN-DETAILS 8.2.4; FS-5): the base a new branch is created over, chosen by the device that creates it,
 // and what an overlay's pushes hold.

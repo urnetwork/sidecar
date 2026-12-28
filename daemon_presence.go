@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's presence prompt and key removal (MCP-M3-09; D-MCP-19, I-8, FS-124, FS-28), over the host's platform
 // authenticator, which cli/ sets (PresenceProvider: the ur bundle's Secure Enclave key through purego and

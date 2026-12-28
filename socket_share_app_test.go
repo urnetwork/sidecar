@@ -381,3 +381,28 @@ func TestShareFileName(t *testing.T) {
 		}
 	}
 }
+
+// A get waits where the service can't say yet and where the sharer isn't listed yet, and ends at once on what no moment changes.
+func TestAGetWaitsForASharerThatIsNotListedYet(t *testing.T) {
+	soon := []error{&SocketCodeError{Err: ErrSocketUnavailable, RetryAfter: time.Millisecond}, &SocketCodeError{Err: ErrSocketNoListener}}
+	taken := &SocketConn{}
+	count := 0
+	conn, err := dialShareWaiting(t.Context(), &RealClock{}, func(ctx context.Context) (*SocketConn, error) {
+		count += 1
+		if count <= len(soon) {
+			return nil, soon[count-1]
+		}
+		return taken, nil
+	})
+	if conn != taken || err != nil || count != 3 {
+		t.Errorf("after %d dials: %v", count, err)
+	}
+	count = 0
+	_, err = dialShareWaiting(t.Context(), &RealClock{}, func(ctx context.Context) (*SocketConn, error) {
+		count += 1
+		return nil, &SocketCodeError{Err: ErrSocketDenied}
+	})
+	if !errors.Is(err, ErrSocketDenied) || count != 1 {
+		t.Errorf("a refusal was asked %d times: %v", count, err)
+	}
+}

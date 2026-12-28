@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The gateway's recording seam (DESIGN-COMPUTE §8.9, §24.8, IC-19; R-GW-6, D-GW-2): what the fronts call at IC-19's two
 // points, and GW-M12-06 implements over CTXH's session recorder (SessionGatewayRecorder) and INFER's model_call writer

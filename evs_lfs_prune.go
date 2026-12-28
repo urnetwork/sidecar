@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The git-lfs store's daily prune (§11.11's prune row; R-EVS-20, D-EVS-41, I-EVS-9, FS-73; EVS2-M10-28). Daily, an
 // indexer or another device holding every ref runs it (reading 10; evs_lfs_prune_host.go): a second prune loses at

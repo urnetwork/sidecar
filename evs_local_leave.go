@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Git pushes a left device holds waiting for the store that left it, on the desktop legs (evs_queue_leave.go's git
 // row): their objects lie in the bare repository their mount kept, whole, so each branch goes into the island's repo as
