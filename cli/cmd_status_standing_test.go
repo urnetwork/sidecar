@@ -139,6 +139,26 @@ func TestDaemonTellsWhereItsDeviceStands(t *testing.T) {
 	if printUrNetworkStanding(out, admitted); out.Len() != 0 || admitted.Standing.SafetyNumber != "" {
 		t.Fatalf("a device that is in still shows %q, %+v", out, admitted.Standing)
 	}
+	if admitted.Standing.Role != "owner" {
+		t.Fatalf("the Owner's device says their role is %q", admitted.Standing.Role)
+	}
+}
+
+// The role stands in ur status where others are in the network too.
+func TestUrStatusSaysThePersonsRoleInATeam(t *testing.T) {
+	for says, standing := range map[string]*urNetworkStanding{
+		"":                      nil,
+		"  role:     auditor\n": {State: sidecar.SidecarWaitAdmitted, Role: "auditor", Shared: true},
+	} {
+		out := &bytes.Buffer{}
+		if printUrNetworkRole(out, &urNetworkStatus{Standing: standing}); out.String() != says {
+			t.Errorf("%+v shows %q", standing, out)
+		}
+	}
+	out := &bytes.Buffer{}
+	if printUrNetworkRole(out, &urNetworkStatus{Standing: &urNetworkStanding{State: sidecar.SidecarWaitAdmitted, Role: "owner"}}); out.Len() != 0 {
+		t.Errorf("a network of one's own shows %q", out)
+	}
 }
 
 // A target whose device takes a few reads of status until it knows where it stands.
