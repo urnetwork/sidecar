@@ -84,6 +84,12 @@ func newTestReopenCloud(t *testing.T) *testReopenCloud {
 
 	world.first = world.finished(t, CloudKindIndexerEnclave)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(testConfigDevice{sidecarId: *world.first.SidecarId}))
+	// the store that this device used before its start, without which it signs no opening
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: world.first.SidecarId}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	world.disk = newTestReopenDisk(t, net.testConfigNet, clock, len(net.entries), nil)
 	world.store = world.guest
 	t.Cleanup(world.stops)
@@ -591,8 +597,8 @@ func TestTheHoldersRecordIsKeptWhileItHoldsTheStorage(t *testing.T) {
 	world := newTestReopenCloud(t)
 	sidecar := world.admit.sidecar
 	holder := sidecar.enclaveHolder()
-	if stackId, known, err := holder.stackOf(t.Context(), EnclaveIdTagAtom(*world.first.EnclaveId)); err != nil || !known || stackId != world.first.StackId {
-		t.Fatalf("the enclave's stack: %s, %t, %v", stackId, known, err)
+	if record, err := holder.recordOf(t.Context(), EnclaveIdTagAtom(*world.first.EnclaveId)); err != nil || record == nil || record.StackId != world.first.StackId {
+		t.Fatalf("the enclave's stack: %+v, %v", record, err)
 	}
 	// another process of the same device
 	again := &enclaveHolderStacks{sidecar: sidecar}

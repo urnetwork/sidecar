@@ -34,6 +34,9 @@ const (
 	StorageCopyAhead = "ahead"
 	// it is deleted there
 	StorageCopyLeaving = "leaving"
+	// no copy: the device had the storage before, and has all of it that hasn't arrived at the new place. It can go on with it
+	// once that place is lost (storage_take_left.go)
+	StorageCopyLeft = "left"
 )
 
 // One device and the copy it keeps, or could.
@@ -89,11 +92,14 @@ type StorageCopies struct {
 	HolderKind string `json:"holder_kind"`
 	HolderThis bool   `json:"holder_this"`
 	// when the holder last answered this device, 0 while it does, and whether it was removed from the network
-	AwaySinceMs   int64          `json:"away_since_ms"`
-	HolderRemoved bool           `json:"holder_removed"`
-	Copies        []*StorageCopy `json:"copies"`
-	TakeOver      string         `json:"take_over"`
-	TakeOverId    *Id            `json:"take_over_id,omitempty"`
+	AwaySinceMs   int64 `json:"away_since_ms"`
+	HolderRemoved bool  `json:"holder_removed"`
+	// the holder is an enclave that is silent, and nobody said here that it is gone: it may only be locked, and has everything.
+	// Nothing takes its place until then
+	HolderLocked bool           `json:"holder_locked,omitempty"`
+	Copies       []*StorageCopy `json:"copies"`
+	TakeOver     string         `json:"take_over"`
+	TakeOverId   *Id            `json:"take_over_id,omitempty"`
 	// within waits, the lost device's name
 	TakeOverOldName string `json:"take_over_old_name,omitempty"`
 	// what the lost device's removal, which goes with a copy taking its place, does to its app: a DeviceSignOut* value. Where

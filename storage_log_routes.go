@@ -51,6 +51,9 @@ type ConfigLogRouteSettings struct {
 	// the log to go there, or ErrConfigHandoffNotStarted. It runs under the
 	// log's gate, so it must not call the sequencer. Nil hands the log to nobody.
 	HandoffTo func(ctx context.Context, holderId Id) (migrationId Id, err error)
+	// The log is held for the device that HandoffTo names, which has a restart to prove, and hasn't gone there yet
+	// (storage_log_held.go).
+	HandoffHolds bool
 }
 
 // The defaults: 16 MiB a request, and 32 uploads of 16 MiB together, each

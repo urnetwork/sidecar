@@ -5,6 +5,8 @@
 
 package sidecar
 
+import "slices"
+
 // OnlyDevice's answer changed.
 const SidecarEventOnlyDevice SidecarEventKind = "only_device"
 
@@ -18,7 +20,15 @@ const (
 	SidecarOnlyDeviceAccess SidecarOnlyDevice = "access"
 	// What is stored: the network's one store is on this device (Community), whoever could let a new one in.
 	SidecarOnlyDeviceStore SidecarOnlyDevice = "store"
+	// What is stored in the person's enclave: once its cloud has restarted it, only an Owner's device that is in its log
+	// already opens it, and this is the last one. No recovery code helps then (owner decision 1632).
+	SidecarOnlyDeviceEnclave SidecarOnlyDevice = "enclave"
 )
+
+// Whether nothing but this device could let its person in again: an enclave that is locked lets in no other either.
+func (self SidecarOnlyDevice) LastWayIn() bool {
+	return self == SidecarOnlyDeviceAccess || self == SidecarOnlyDeviceEnclave
+}
 
 // An install, and each entry of the log, may change who lets a new device in. It is one look at the devices.
 func init() {
@@ -46,10 +56,29 @@ func (self *Sidecar) OnlyDevice() SidecarOnlyDevice {
 		return SidecarOnlyDeviceNo
 	}
 	state, err := self.verifiedConfigState()
+	if err == nil && self.lastEnclaveOpener(state, identity.SidecarId) {
+		return SidecarOnlyDeviceEnclave
+	}
 	if err != nil || startOverAdmissionAt(state, own.MemberId, identity.SidecarId, self.statementTime()).By != SidecarAdmitterNobody {
 		return SidecarOnlyDeviceNo
 	}
 	return SidecarOnlyDeviceAccess
+}
+
+// Whether an enclave has the network's storage, and sidecarId is the only device in its log that may open it again
+// (enclaveStoreDisk.admits).
+func (self *Sidecar) lastEnclaveOpener(state *ConfigState, sidecarId Id) bool {
+	inUse, network := self.storageCopiesOf()
+	now := self.statementTime()
+	if !network || !storageJoinStateOf(state, inUse) || !state.OwnersConsentedDevice(sidecarId, now) {
+		return false
+	}
+	if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(self.storageHolderNow(*inUse.HolderId))); !enclave {
+		return false
+	}
+	return !slices.ContainsFunc(state.SidecarIds(), func(otherId Id) bool {
+		return otherId != sidecarId && state.OwnersConsentedDevice(otherId, now)
+	})
 }
 
 // Tells the host once each time OnlyDevice is another than it heard last.

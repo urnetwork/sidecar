@@ -92,6 +92,9 @@ type StorageStateRecord struct {
 	// The network store this device held went whole to the device its log names: it stays open to give what is left of
 	// it and to say where it went, and it is no store in use (storage_migrate_whole_across.go).
 	StoreLeft bool `json:"store_left,omitempty"`
+	// One that this device gave went on here, since its new place was lost: storage.copies says what is still brought to it
+	// (storage_take_left.go).
+	StoreTakenAgain bool `json:"store_taken_again,omitempty"`
 	// The network store in use is this device's own island, become it in place for another device to take over
 	// (storage_give_island.go). An app's or a browser's opens its store by it before its log is read.
 	IslandGiven bool `json:"island_given,omitempty"`
@@ -110,6 +113,10 @@ type StorageStateRecord struct {
 	// The stores of this network that this device's clients left for the one of a device, the newest last, until nothing of
 	// its member's is left there (storage_own_part.go).
 	StoresLeft []storageStateStoreLeft `json:"stores_left,omitempty"`
+	// The tags of the enclaves that this device saw the log name as the storage's holder, and the log's last position before
+	// which it can have missed one (enclave_store_leave_held.go).
+	EnclavesHeld     []Id   `json:"enclaves_held,omitempty"`
+	EnclavesUnseenAt uint64 `json:"enclaves_unseen_at,omitempty"`
 	// The network store this device held and moved up whole, and when its own clients left it: until MovedAnswerTime later it
 	// answers the Owner's other devices how that move ended (storage_follow.go).
 	StoreMovedUp *storageStateMovedUp `json:"store_moved_up,omitempty"`
@@ -298,6 +305,7 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	for _, left := range self.StoresLeft {
 		record.StoresLeft = append(record.StoresLeft, storageStateStoreLeft{Store: *left.Store.clone(), LeftMs: left.LeftMs})
 	}
+	record.EnclavesHeld = slices.Clone(self.EnclavesHeld)
 	record.StoreRestored = self.StoreRestored.clone()
 	if self.HostedLogClaim != nil {
 		record.HostedLogClaim = newStorageStatePin(self.HostedLogClaim.pin())

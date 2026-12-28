@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -365,7 +366,11 @@ func init() {
 		})
 	}
 	enclaveHolderStackOf = func(ctx context.Context, sidecar *Sidecar, tagId Id) (Id, bool, error) {
-		return sidecar.enclaveHolder().stackOf(ctx, tagId)
+		record, err := sidecar.enclaveHolder().recordOf(ctx, tagId)
+		if err != nil || record == nil {
+			return Id{}, false, err
+		}
+		return record.StackId, true, nil
 	}
 }
 
@@ -409,36 +414,36 @@ func (self *enclaveHolderStacks) startsNow(sidecar *Sidecar, enrollment deviceCl
 	return wizard
 }
 
-// The stack of the enclave whose tag is tagId: the kept one, else the one that the person's vault names.
-func (self *enclaveHolderStacks) stackOf(ctx context.Context, tagId Id) (Id, bool, error) {
+// The stack record of the enclave whose tag is tagId: the kept one, else the one that the person's vault has, nil for none.
+func (self *enclaveHolderStacks) recordOf(ctx context.Context, tagId Id) (*CloudStackRecord, error) {
 	names := func(record *CloudStackRecord) bool {
 		return record != nil && record.Kind == CloudKindIndexerEnclave && record.EnclaveId != nil && EnclaveIdTagAtom(*record.EnclaveId) == tagId
 	}
 	if record, _, err := self.kept(); err == nil && names(record) {
-		return record.StackId, true, nil
+		return record, nil
 	}
 	stacks, err := self.sidecar.cloudStacks()
 	if err != nil {
-		return Id{}, false, err
+		return nil, err
 	}
 	listing, ok := stacks.(cloudStackListing)
 	if !ok {
-		return Id{}, false, nil
+		return nil, nil
 	}
 	ids, _, err := listing.listedStackIds(ctx, func(Id) bool { return false }, self.settings().StackListMaxCount)
 	if err != nil {
-		return Id{}, false, err
+		return nil, err
 	}
 	for _, stackId := range ids {
 		read, err := stacks.Read(ctx, stackId)
 		if err != nil {
-			return Id{}, false, err
+			return nil, err
 		}
 		if names(read.Record) {
-			return stackId, true, nil
+			return read.Record, nil
 		}
 	}
-	return Id{}, false, nil
+	return nil, nil
 }
 
 // Starts stackId's enclave for the one restart that a move of the storage into it waits for, by launch in the background.
@@ -503,18 +508,68 @@ func (self *CloudWizard) storeLeaves(ctx context.Context, record *CloudStackReco
 	return err != nil || leaves
 }
 
-// Tells the storage's old holder that record's enclave can't go on with the storage, once its machine and its disk are
-// proven gone. A part of either that may still be there says nothing.
-func (self *CloudWizard) storeGone(ctx context.Context, record *CloudStackRecord, erased *CloudErased) error {
-	if enclaveStoreGone == nil || self.args.Sidecar == nil || record == nil || record.Kind != CloudKindIndexerEnclave || record.EnclaveId == nil {
+// Tells the storage's old holder that record's enclave can't go on with the storage, before the record goes, since nobody
+// could say it later. isGone is the cloud's own answer that its machine and disk are gone. Without it there is the
+// person's word alone, which counts once nothing can open that disk to anybody any more: a refusal keeps the record, and
+// the word can be given again.
+func (self *CloudWizard) storeGone(ctx context.Context, record *CloudStackRecord, isGone bool) error {
+	if self.args.Sidecar == nil || record == nil || record.Kind != CloudKindIndexerEnclave || record.EnclaveId == nil {
 		return nil
 	}
-	if slices.ContainsFunc(erased.Left, func(part CloudStackPart) bool {
-		return part.State != CloudPartGone && (part.Kind == CloudPartVm || part.Kind == CloudPartDisk || part.Kind == CloudPartStack)
-	}) {
+	if isGone {
+		if enclaveStoreGone == nil {
+			return nil
+		}
+		return enclaveStoreGone(ctx, self.args.Sidecar, *record.EnclaveId)
+	}
+	if enclaveStoreLost == nil {
 		return nil
 	}
-	return enclaveStoreGone(ctx, self.args.Sidecar, *record.EnclaveId)
+	if err := self.checkStoreLost(ctx, record); err != nil {
+		return err
+	}
+	ctx, err := self.args.Sidecar.withCloudPresence(ctx, &cloudAct{word: HarnessSaveWordCloudDropped, record: record})
+	if err != nil {
+		return err
+	}
+	err = enclaveStoreLost(ctx, self.args.Sidecar, *record.EnclaveId)
+	switch {
+	case errors.Is(err, ErrStorageEnclaveOpens):
+		return cloudStoreOpens(enclaveOpeningTime)
+	case errors.Is(err, ErrSidecarActPresence):
+		return err
+	case err != nil:
+		self.args.Sidecar.log.Infof("[enclave]a move into an enclave that is said to be gone was not ended: %s", err)
+		return cloudRefusal(CloudCodeUnavailable, "the move of your storage to this computer can't be ended now: check that this device is online and the device that has your storage is on, then say again that the computer is gone")
+	}
+	return nil
+}
+
+// Refuses the person's word that record's machine is gone while a yes that was signed for it may open its disk.
+func (self *CloudWizard) checkStoreLost(ctx context.Context, record *CloudStackRecord) error {
+	if enclaveStoreOpensUntil == nil || self.args.Sidecar == nil || record == nil || record.Kind != CloudKindIndexerEnclave || record.EnclaveId == nil {
+		return nil
+	}
+	until, err := enclaveStoreOpensUntil(ctx, self.args.Sidecar, *record.EnclaveId)
+	if err != nil {
+		self.args.Sidecar.log.Infof("[enclave]the move into an enclave that is said to be gone does not read: %s", err)
+		return cloudRefusal(CloudCodeUnavailable, "the device that has your storage doesn't answer: turn it on, then say again that the computer is gone")
+	}
+	if until.IsZero() {
+		return nil
+	}
+	if left := until.Sub(self.args.Now()); 0 < left {
+		return cloudStoreOpens(left)
+	}
+	return nil
+}
+
+func cloudStoreOpens(left time.Duration) error {
+	wait := "a minute"
+	if minutes := int(math.Ceil(left.Minutes())); 1 < minutes {
+		wait = fmt.Sprintf("%d minutes", minutes)
+	}
+	return cloudRefusal(CloudCodeConflict, "this computer was unlocked for your storage and may still open it: say again that it's gone in "+wait)
 }
 
 // Finds and keeps the record of an enclave that holds the storage and that this device has no copy of, and brings a start

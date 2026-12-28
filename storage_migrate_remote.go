@@ -60,6 +60,12 @@ const (
 	StorageMigrateDriverResume     = "resume"
 	StorageMigrateDriverApprove    = "approve"
 	StorageMigrateDriverMove       = "move"
+	// Of a move into an enclave (storage_push_enclave.go), each from a device with the enclave's cloud: its reopening may be
+	// signed, it is deleted, and the person takes the move back.
+	StorageMigrateDriverEnclaveRestart = "enclave_restart"
+	StorageMigrateDriverEnclaveGone    = "enclave_gone"
+	StorageMigrateDriverEnclaveLost    = "enclave_lost"
+	StorageMigrateDriverEnclaveBack    = "enclave_back"
 )
 
 // The route's refusals, each one of the engine's errors (storageMigrateDriverRefusals).
@@ -74,6 +80,7 @@ const (
 	StorageMigrateDriverNotHeld     = "not_held"
 	StorageMigrateDriverDestination = "destination"
 	StorageMigrateDriverInvalid     = "invalid"
+	StorageMigrateDriverOpens       = "enclave_opens"
 )
 
 // An answer the route did not give in its own form.
@@ -94,6 +101,7 @@ var storageMigrateDriverRefusals = []struct {
 	{code: StorageMigrateDriverNotHeld, err: ErrStorageMoveNotHeld},
 	{code: StorageMigrateDriverDestination, err: ErrStorageMoveDestination},
 	{code: StorageMigrateDriverInvalid, err: errInvalidSettings},
+	{code: StorageMigrateDriverOpens, err: ErrStorageEnclaveOpens},
 }
 
 // One call of the route.
@@ -109,6 +117,10 @@ type StorageMigrateDriverRequest struct {
 	ClashId    *Id                        `json:"clash_id,omitempty"`
 	Resolution SidecarMigrationResolution `json:"resolution,omitempty"`
 	Move       *StorageMoveParams         `json:"move,omitempty"`
+	// enclave_restart's: what a yes is about to be signed for.
+	Opening *StorageEnclaveOpening `json:"opening,omitempty"`
+	// enclave_lost's: the starts whose sign-ins our servers have ended.
+	EndedIds []Id `json:"ended_ids,omitempty"`
 }
 
 // The route's answer.
@@ -126,6 +138,8 @@ type storageMigrateDriverRoute struct {
 	// the store of this device's that moved up, the only one a peer under the mark moved hears of; nil for none
 	movedUp func() (StorageStoreRef, bool)
 	move    func(ctx context.Context, params *StorageMoveParams, driverId Id, driverKey []byte) (*SidecarMigration, error)
+	// an act of a move into an enclave
+	push func(ctx context.Context, engine *StorageMigrationEngine, migrationId Id, call *StorageMigrateDriverRequest) (*SidecarMigration, error)
 	// the largest request body
 	requestMaxByteCount int64
 	// storageDiskStaysHere, but in a test
@@ -188,6 +202,7 @@ func newStorageMigrateDriverRoute(sidecar *Sidecar) *storageMigrateDriverRoute {
 		admits:              sidecar.storageMigrateDriverAdmits,
 		engine:              sidecar.StorageMigrations,
 		move:                sidecar.proposeStoreMove,
+		push:                sidecar.takePushAct,
 		movedUp:             sidecar.storeMovedUp,
 		requestMaxByteCount: settings.DriverRequestMaxByteCount,
 		actCount:            settings.DriverActCount,
@@ -392,6 +407,10 @@ func (self *storageMigrateDriverRoute) serve(ctx context.Context, engine *Storag
 		default:
 			return answer, fmt.Errorf("%w: a resolution names a repo or a clash", errInvalidSettings)
 		}
+	case StorageMigrateDriverEnclaveRestart, StorageMigrateDriverEnclaveGone, StorageMigrateDriverEnclaveLost, StorageMigrateDriverEnclaveBack:
+		// answered once it is recorded: the caller signs, deletes or names another holder by it. Again it ends the same
+		answer.Migration, err = self.push(ctx, engine, migrationId, call)
+		return answer, err
 	default:
 		return answer, fmt.Errorf("%w: no such method", errInvalidSettings)
 	}

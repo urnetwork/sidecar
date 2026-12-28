@@ -66,6 +66,16 @@ func (self *testConfigNet) indexerEnclaveAdmission(incarnation testConfigDevice,
 	return self.admission(incarnation, []Id{EnclaveTagAtom(), EnclaveIdTagAtom(enclaveId)}, false, self.timeMs+7*24*60*60*1000, 0)
 }
 
+// Admits an enclave with a disk of its own to net, and answers its start.
+func admitTestStoreEnclave(net *testEnclaveNet, label string) testConfigDevice {
+	net.t.Helper()
+	start := net.incarnation(label + "'s start")
+	admit := net.indexerEnclaveAdmission(start, testConfigId(label))
+	admit.Capabilities = configCapabilityPersistentDisk
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+	return start
+}
+
 // A device of no member yet, an incarnation's sidecar.
 func (self *testConfigNet) incarnation(label string) testConfigDevice {
 	return self.device(label, Id{})

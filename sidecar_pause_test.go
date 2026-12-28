@@ -818,7 +818,7 @@ func TestSidecarForegroundFillReadRequiresItsOriginalGenerationAndAuthority(t *t
 }
 
 // The follower that a member replica opens may begin a Genesis where its host may: an app's, which is a device client's
-// child, for its network or its own island, and a full member page's for its own browser's island. No other's may.
+// child, for its network or its own island. A full member page's knows that its browser may hold one. No other's does.
 func TestMemberReplicaFollowerBeginsItsHostsGenesis(t *testing.T) {
 	for _, host := range []struct{ child, page bool }{{}, {child: true}, {page: true}} {
 		synctest.Test(t, func(t *testing.T) {

@@ -39,6 +39,8 @@ type logHandoffWorld struct {
 	// the device the person started a move to, the zero id for none
 	startedTo sidecar.Id
 	askCount  int
+	// the old holder holds the log for a new one that has a restart to prove (storage_log_held.go)
+	holds bool
 }
 
 func newLogHandoffWorld(t *testing.T) *logHandoffWorld {
@@ -90,6 +92,7 @@ func (self *logHandoffWorld) client(peerId sidecar.Id, key []byte) *sidecar.Stor
 // The routes of log, held by thisId, as the stream serves them to peerId under key.
 func (self *logHandoffWorld) clientOf(log *sidecar.ConfigSequencer, thisId sidecar.Id, peerId sidecar.Id, key []byte) *sidecar.StorageLogClient {
 	settings := configLogTestHolder(thisId)
+	settings.HandoffHolds = self.holds
 	settings.HandoffTo = func(_ context.Context, holderId sidecar.Id) (sidecar.Id, error) {
 		self.askCount += 1
 		if holderId != self.startedTo || holderId == (sidecar.Id{}) {
@@ -117,7 +120,7 @@ func (self logHandoffTransport) RoundTrip(request *http.Request) (*http.Response
 func (self *logHandoffWorld) args() *sidecar.ConfigLogTakeOverArgs {
 	digest := sha256.Sum256(self.full.SignedGenesis)
 	return &sidecar.ConfigLogTakeOverArgs{
-		Source: self.client(self.takerId, self.takerKey), GenesisSha256: digest[:], Floor: self.projection.Tip,
+		Source: self.client(self.takerId, self.takerKey), GenesisSha256: digest[:], Floor: self.projection.Tip, Restarts: self.holds,
 		ConfigPushes: func(_ context.Context, base *bridge.ProjectionHeader) ([][]byte, error) {
 			return self.world.ConfigPushes(0, base.GetConfigVersion()), nil
 		},

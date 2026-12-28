@@ -863,7 +863,7 @@ func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStor
 	if current == nil {
 		return nil, fmt.Errorf("%w: no evs client", ErrStorageStoreUnreachable)
 	}
-	handle := self.StoreHandle(ref)
+	handle := self.StoreHandle(self.storageRefNow(ref))
 	if err := handle.Err(); err != nil {
 		return nil, err
 	}
