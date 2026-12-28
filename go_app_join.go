@@ -476,7 +476,8 @@ func (self *goAppSidecarMember) forgetToken(resource string, scopes []string) {
 	self.tokens.forget(newSidecarServiceTokenKey(resource, scopes))
 }
 
-// A service token of the run's own. Right after the log changed it waits for a gate that doesn't know that yet.
+// A service token of the run's own. Right after the log changed it waits for a gate that doesn't know that yet, the run's
+// own admission included.
 func (self *goAppSidecarMember) grantedToken(ctx context.Context, resource string, scopes []string) (string, []string, error) {
 	scopes = slices.Compact(slices.Sorted(slices.Values(scopes)))
 	key, clock := newSidecarServiceTokenKey(resource, scopes), self.network.sidecar.clock
@@ -499,11 +500,12 @@ func (self *goAppSidecarMember) grantedToken(ctx context.Context, resource strin
 		self.stateLock.Unlock()
 		if err != nil {
 			refusal := sidecarServiceTokenRefusalOf(err)
-			if refusal.final && !refusal.scopeRefused {
+			behind := lags && (refusal.scopeRefused || self.admittedInLog(err))
+			if refusal.final && !refusal.scopeRefused && !behind {
 				// api doesn't know the client any more
 				self.lapsed.Store(true)
 			}
-			if !refusal.scopeRefused || !lags {
+			if !behind {
 				return "", nil, err
 			}
 		} else if !lags {
@@ -515,6 +517,21 @@ func (self *goAppSidecarMember) grantedToken(ctx context.Context, resource strin
 			return "", nil, ctx.Err()
 		}
 	}
+}
+
+// Whether err is the exchange's refusal of a client that isn't admitted, while the log as this device has it admits the
+// run. api's gate hears of an entry within 5 s (DESIGN.md §8.9), and a run asks for its first token sooner than that.
+func (self *goAppSidecarMember) admittedInLog(err error) bool {
+	var apiErr *SidecarApiError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadRequest || apiErr.Code != sidecarExchangeCodeInvalidGrant {
+		return false
+	}
+	_, state, _, err := self.network.delegations.log()
+	if err != nil {
+		return false
+	}
+	row := state.SidecarRow(self.identity.SidecarId)
+	return row != nil && row.GetRevokedAt() == 0
 }
 
 // See goAppMember.
