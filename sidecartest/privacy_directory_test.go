@@ -120,13 +120,13 @@ func newPrivacyDirectoryWorld(t *testing.T) *privacyDirectoryWorld {
 	// evs's view, read at each scan: every object with its key, and Redis
 	world.stored.AddSource(func() []*sidecartest.PrivacyItem {
 		items := []*sidecartest.PrivacyItem{}
-		for name, body := range net.Host().Blobs.Dump() {
+		for name, body := range net.Fakes().Blobs.Dump() {
 			items = append(items,
 				&sidecartest.PrivacyItem{Class: sidecartest.PrivacyClassObject, Name: "evs object " + name, Body: body},
 				&sidecartest.PrivacyItem{Class: sidecartest.PrivacyClassObject, Name: "evs object key", Body: []byte(name)},
 			)
 		}
-		for key, value := range net.Host().Redis.Dump() {
+		for key, value := range net.Fakes().Redis.Dump() {
 			items = append(items, &sidecartest.PrivacyItem{Class: sidecartest.PrivacyClassRedis, Name: "evs redis " + key, Body: append([]byte(key+"\x00"), value...)})
 		}
 		return items
