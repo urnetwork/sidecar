@@ -59,7 +59,7 @@ func TestPlanLoginHasTheDeviceFetchPolicies(t *testing.T) {
 	member := NewId()
 	desktop := newTestPlanDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, newTestPlanDefinitions(t), nil, false)
 	// the same logins on a device whose policy ran out, which has no definition of any plan
-	expired, err := newPlanStore(&planStoreArgs{Connections: desktop.store, Definitions: source})
+	expired, err := newPlanStore(&planStoreArgs{Connections: desktop.plans.connections, Definitions: source})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestPlanSigninHasTheDeviceFetchPolicies(t *testing.T) {
 	attest.clock.Set(testAttestSitting.Add(90 * 24 * time.Hour))
 	member := NewId()
 	desktop := newTestPlanDevice(t, newTestDeviceSealWorld(t), &testDeviceSealDeviceArgs{member: &member, consented: true}, newTestPlanDefinitions(t), nil, false)
-	plans, err := newPlanStore(&planStoreArgs{Connections: desktop.store, Definitions: NewPlanPolicyDefinitionSource(attest.gate, nil)})
+	plans, err := newPlanStore(&planStoreArgs{Connections: desktop.plans.connections, Definitions: NewPlanPolicyDefinitionSource(attest.gate, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}

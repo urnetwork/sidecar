@@ -149,7 +149,8 @@ func TestPlanLoginMeetsNoRepoOfAnotherDevice(t *testing.T) {
 			t.Fatalf("%s: the login: %v", name, err)
 		}
 		opened.Clear()
-		if reads != 0 || len(desktop.repos.created) != 0 || len(desktop.repos.deleted) != 0 || world.clock.waitCount.Value() != 0 {
+		// the one timer is the save's own bound, which nothing waits for
+		if reads != 0 || len(desktop.repos.created) != 0 || len(desktop.repos.deleted) != 0 || world.clock.waitCount.Value() != 1 {
 			t.Errorf("%s: a plan's login read %d repos, made %d, deleted %d and waited %d times", name, reads, len(desktop.repos.created), len(desktop.repos.deleted), world.clock.waitCount.Value())
 		}
 		if _, err := desktop.repos.readFile(t.Context(), half, connectionFileName, 1<<20); !errors.Is(err, answer) {
