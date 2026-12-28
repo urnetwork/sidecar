@@ -237,10 +237,10 @@ var safetyGuardEscapes = []struct {
 	expression *lazyRegexp
 	by         string
 }{
-	{&lazyRegexp{expression: `\x1b\[[0-9;:]*m`}, ""},
-	{&lazyRegexp{expression: `\x1b\\|\x07`}, " "},
-	{&lazyRegexp{expression: `\x1b\][0-9]*;?`}, " "},
-	{&lazyRegexp{expression: `\x1b`}, ""},
+	{expression: &lazyRegexp{expression: `\x1b\[[0-9;:]*m`}, by: ""},
+	{expression: &lazyRegexp{expression: `\x1b\\|\x07`}, by: " "},
+	{expression: &lazyRegexp{expression: `\x1b\][0-9]*;?`}, by: " "},
+	{expression: &lazyRegexp{expression: `\x1b`}, by: ""},
 }
 
 // text as the guard models that name this preparation were trained to read it: a terminal's escape sequences taken out,

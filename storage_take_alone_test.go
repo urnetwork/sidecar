@@ -34,29 +34,29 @@ func TestOfTwoCopiesOneTakesTheStorageOver(t *testing.T) {
 		again  func(genesis []byte) (*storageCopyAnswer, error)
 		goesOn bool
 	}{
-		"it takes nothing over": {func([]byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, nil, true},
-		"it can't be reached":   {func([]byte) (*storageCopyAnswer, error) { return nil, errors.New("away") }, nil, true},
-		"its yes is the later one": {func(genesis []byte) (*storageCopyAnswer, error) {
+		"it takes nothing over": {answer: func([]byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, again: nil, goesOn: true},
+		"it can't be reached":   {answer: func([]byte) (*storageCopyAnswer, error) { return nil, errors.New("away") }, again: nil, goesOn: true},
+		"its yes is the later one": {answer: func(genesis []byte) (*storageCopyAnswer, error) {
 			return &storageCopyAnswer{TakeOverId: &high, GenesisSha256: genesis}, nil
-		}, nil, true},
-		"its yes is the first one": {func(genesis []byte) (*storageCopyAnswer, error) {
+		}, again: nil, goesOn: true},
+		"its yes is the first one": {answer: func(genesis []byte) (*storageCopyAnswer, error) {
 			return &storageCopyAnswer{TakeOverId: &low, GenesisSha256: genesis}, nil
-		}, nil, false},
-		"it asked before this did": {func(genesis []byte) (*storageCopyAnswer, error) {
+		}, again: nil, goesOn: false},
+		"it asked before this did": {answer: func(genesis []byte) (*storageCopyAnswer, error) {
 			return &storageCopyAnswer{TakeOverId: &high, TakeOverAlone: true, GenesisSha256: genesis}, nil
-		}, nil, false},
-		"it takes another log over": {func([]byte) (*storageCopyAnswer, error) {
+		}, again: nil, goesOn: false},
+		"it takes another log over": {answer: func([]byte) (*storageCopyAnswer, error) {
 			return &storageCopyAnswer{TakeOverId: &low, TakeOverAlone: true, GenesisSha256: otherLog[:]}, nil
-		}, nil, true},
-		"its yes came after the question, and is the first one": {func([]byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, func(genesis []byte) (*storageCopyAnswer, error) {
+		}, again: nil, goesOn: true},
+		"its yes came after the question, and is the first one": {answer: func([]byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, again: func(genesis []byte) (*storageCopyAnswer, error) {
 			return &storageCopyAnswer{TakeOverId: &low, GenesisSha256: genesis}, nil
-		}, false},
-		"it is past the question too, and is the first one": {func(genesis []byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, func(genesis []byte) (*storageCopyAnswer, error) {
+		}, goesOn: false},
+		"it is past the question too, and is the first one": {answer: func(genesis []byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, again: func(genesis []byte) (*storageCopyAnswer, error) {
 			return &storageCopyAnswer{TakeOverId: &low, TakeOverAlone: true, GenesisSha256: genesis}, nil
-		}, false},
-		"it is past the question too, and is the later one": {func(genesis []byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, func(genesis []byte) (*storageCopyAnswer, error) {
+		}, goesOn: false},
+		"it is past the question too, and is the later one": {answer: func(genesis []byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, again: func(genesis []byte) (*storageCopyAnswer, error) {
 			return &storageCopyAnswer{TakeOverId: &high, TakeOverAlone: true, GenesisSha256: genesis}, nil
-		}, true},
+		}, goesOn: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			take := newStorageTakeTestCopy(t, false)

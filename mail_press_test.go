@@ -24,18 +24,18 @@ func TestMailPressAfterTheirOwnNoAsksAnew(t *testing.T) {
 		before func(ctx context.Context, client *MailClient) error
 		press  func(ctx context.Context, client *MailClient) error
 	}{
-		{"send", SidecarActionMail, nil, func(ctx context.Context, client *MailClient) error {
+		{name: "send", kind: SidecarActionMail, before: nil, press: func(ctx context.Context, client *MailClient) error {
 			_, err := client.SubmitSend(ctx, testMailCompletionDraft())
 			return err
 		}},
-		{"make an address", SidecarActionAliasCreate, nil, func(ctx context.Context, client *MailClient) error {
+		{name: "make an address", kind: SidecarActionAliasCreate, before: nil, press: func(ctx context.Context, client *MailClient) error {
 			_, err := client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "letters"})
 			return err
 		}},
-		{"remove an address", SidecarActionAliasDelete, func(ctx context.Context, client *MailClient) error {
+		{name: "remove an address", kind: SidecarActionAliasDelete, before: func(ctx context.Context, client *MailClient) error {
 			_, err := client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "letters"})
 			return err
-		}, func(ctx context.Context, client *MailClient) error {
+		}, press: func(ctx context.Context, client *MailClient) error {
 			return client.DeleteAlias(ctx, "letters", MailConfigActionArgs{})
 		}},
 	} {

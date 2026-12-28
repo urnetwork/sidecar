@@ -502,13 +502,13 @@ func TestWhoAsksAFullCopy(t *testing.T) {
 		ask     *storageCopyAsk
 		allowed bool
 	}{
-		{"an Owner's", log.owner.sidecarId, &storageCopyAsk{Ask: storageCopyAskState}, true},
-		{"a member's", member.sidecarId, &storageCopyAsk{Ask: storageCopyAskState}, false},
-		{"a member's", member.sidecarId, &storageCopyAsk{Ask: storageCopyAskTakeOver, TakeOver: take.ask()}, false},
-		{"nobody's", NewId(), &storageCopyAsk{Ask: storageCopyAskPart}, false},
-		{"an Owner's", log.owner.sidecarId, &storageCopyAsk{Ask: "something else"}, false},
-		{"a member's", member.sidecarId, &storageCopyAsk{Ask: storageCopyAskBrought}, false},
-		{"a member's", member.sidecarId, &storageCopyAsk{Ask: storageCopyAskBrought, TakeOverId: &takeOverId, LowerRepoIds: []byte{1}}, false},
+		{who: "an Owner's", askerId: log.owner.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskState}, allowed: true},
+		{who: "a member's", askerId: member.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskState}, allowed: false},
+		{who: "a member's", askerId: member.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskTakeOver, TakeOver: take.ask()}, allowed: false},
+		{who: "nobody's", askerId: NewId(), ask: &storageCopyAsk{Ask: storageCopyAskPart}, allowed: false},
+		{who: "an Owner's", askerId: log.owner.sidecarId, ask: &storageCopyAsk{Ask: "something else"}, allowed: false},
+		{who: "a member's", askerId: member.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskBrought}, allowed: false},
+		{who: "a member's", askerId: member.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskBrought, TakeOverId: &takeOverId, LowerRepoIds: []byte{1}}, allowed: false},
 	} {
 		if _, err := sidecar.answerStorageCopy(t.Context(), c.askerId, c.ask); (err == nil) != c.allowed {
 			t.Errorf("%s device asked %q: %v", c.who, c.ask.Ask, err)
@@ -627,16 +627,16 @@ func TestThePageSaysWhereATakingOverStands(t *testing.T) {
 		want   string
 		wantId *Id
 	}{
-		{"nothing", &storageCopiesRecord{}, "", nil},
-		{"asked here", &storageCopiesRecord{Drive: drive(storageDriveAsked)}, StorageTakeOverRunning, &copyId},
-		{"the lost device goes", &storageCopiesRecord{Drive: drive(storageDriveRemove)}, StorageTakeOverRunning, &copyId},
-		{"the lost device's removal needs a key", &storageCopiesRecord{Drive: drive(storageDriveWaits)}, StorageTakeOverWaits, &copyId},
-		{"in use", &storageCopiesRecord{Drive: drive(storageDriveSign)}, StorageTakeOverDone, &copyId},
-		{"this device's copy", &storageCopiesRecord{Take: take(storageTakeLog, now)}, StorageTakeOverRunning, &thisId},
-		{"a refused one", &storageCopiesRecord{Take: take(storageTakeRefused, now)}, "", nil},
-		{"open today", &storageCopiesRecord{Take: take(storageTakeOpen, now.Add(-time.Hour))}, StorageTakeOverDone, &thisId},
-		{"open long ago", &storageCopiesRecord{Take: take(storageTakeOpen, now.Add(-48*time.Hour))}, "", nil},
-		{"another device went over", &storageCopiesRecord{Part: &storageTakePart{HolderId: copyId}}, StorageTakeOverDone, &copyId},
+		{name: "nothing", record: &storageCopiesRecord{}, want: "", wantId: nil},
+		{name: "asked here", record: &storageCopiesRecord{Drive: drive(storageDriveAsked)}, want: StorageTakeOverRunning, wantId: &copyId},
+		{name: "the lost device goes", record: &storageCopiesRecord{Drive: drive(storageDriveRemove)}, want: StorageTakeOverRunning, wantId: &copyId},
+		{name: "the lost device's removal needs a key", record: &storageCopiesRecord{Drive: drive(storageDriveWaits)}, want: StorageTakeOverWaits, wantId: &copyId},
+		{name: "in use", record: &storageCopiesRecord{Drive: drive(storageDriveSign)}, want: StorageTakeOverDone, wantId: &copyId},
+		{name: "this device's copy", record: &storageCopiesRecord{Take: take(storageTakeLog, now)}, want: StorageTakeOverRunning, wantId: &thisId},
+		{name: "a refused one", record: &storageCopiesRecord{Take: take(storageTakeRefused, now)}, want: "", wantId: nil},
+		{name: "open today", record: &storageCopiesRecord{Take: take(storageTakeOpen, now.Add(-time.Hour))}, want: StorageTakeOverDone, wantId: &thisId},
+		{name: "open long ago", record: &storageCopiesRecord{Take: take(storageTakeOpen, now.Add(-48*time.Hour))}, want: "", wantId: nil},
+		{name: "another device went over", record: &storageCopiesRecord{Part: &storageTakePart{HolderId: copyId}}, want: StorageTakeOverDone, wantId: &copyId},
 	} {
 		page := &StorageCopies{}
 		c.record.fillTakeOver(page, now, thisId)

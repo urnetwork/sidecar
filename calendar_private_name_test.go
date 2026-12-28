@@ -65,17 +65,17 @@ func TestCalendarCheckKeepsAPrivateNameWithoutAnOverlay(t *testing.T) {
 		address string
 		private bool
 	}{
-		{CalendarLinkFormCaldav, "nas." + testCalendarOwnZone, true},
-		{CalendarLinkFormCaldav, "https://NAS." + testCalendarOwnZone + ":5006/dav/", true},
-		{CalendarLinkFormCaldav, "http://nas.team.users.example:5005/", true},
-		{CalendarLinkFormIcs, "https://nas." + testCalendarOwnZone + "/home.ics", true},
-		{CalendarLinkFormIcs, "webcal://nas.team.users.example/home.ics", true},
-		{CalendarLinkFormCaldav, "http://open." + testCalendarOwnZone + "/", false},
-		{CalendarLinkFormCaldav, "http://app." + testCalendarOwnZone + "/", false},
-		{CalendarLinkFormCaldav, "http://dav.nas." + testCalendarOwnZone + "/", false},
-		{CalendarLinkFormIcs, "http://app." + testCalendarOwnZone + "/home.ics", false},
-		{CalendarLinkFormCaldav, "http://nas.other.users.example/", false},
-		{CalendarLinkFormIcs, "http://nas.other.users.example/home.ics", false},
+		{form: CalendarLinkFormCaldav, address: "nas." + testCalendarOwnZone, private: true},
+		{form: CalendarLinkFormCaldav, address: "https://NAS." + testCalendarOwnZone + ":5006/dav/", private: true},
+		{form: CalendarLinkFormCaldav, address: "http://nas.team.users.example:5005/", private: true},
+		{form: CalendarLinkFormIcs, address: "https://nas." + testCalendarOwnZone + "/home.ics", private: true},
+		{form: CalendarLinkFormIcs, address: "webcal://nas.team.users.example/home.ics", private: true},
+		{form: CalendarLinkFormCaldav, address: "http://open." + testCalendarOwnZone + "/", private: false},
+		{form: CalendarLinkFormCaldav, address: "http://app." + testCalendarOwnZone + "/", private: false},
+		{form: CalendarLinkFormCaldav, address: "http://dav.nas." + testCalendarOwnZone + "/", private: false},
+		{form: CalendarLinkFormIcs, address: "http://app." + testCalendarOwnZone + "/home.ics", private: false},
+		{form: CalendarLinkFormCaldav, address: "http://nas.other.users.example/", private: false},
+		{form: CalendarLinkFormIcs, address: "http://nas.other.users.example/home.ics", private: false},
 	} {
 		check, err := saves.Check(context.Background(), testPrivateNameArgs(test.form, test.address))
 		if code := CalendarErrorCodeOf(err); err == nil || check != nil || (code == CalendarCodeUnreachable) != test.private {

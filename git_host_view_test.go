@@ -80,7 +80,7 @@ func TestGitHostViewJoins(t *testing.T) {
 	for _, step := range []struct {
 		says   *bool
 		wanted bool
-	}{{&yes, true}, {nil, true}, {&no, false}, {nil, false}} {
+	}{{says: &yes, wanted: true}, {says: nil, wanted: true}, {says: &no, wanted: false}, {says: nil, wanted: false}} {
 		if err := phone.setup.AllowAddress(ctx, true, "git@code.example:acme/app.git", Id{}, step.says); err != nil {
 			t.Fatal(err)
 		}

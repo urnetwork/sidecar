@@ -21,7 +21,7 @@ func (self *ProgramRunCeilings) hold(asked *HarnessBudget) *HarnessBudget {
 	for _, period := range []struct {
 		nanoUsd *uint64
 		ceiling uint64
-	}{{&held.DayNanoUsd, self.DayNanoUsd}, {&held.MonthNanoUsd, self.MonthNanoUsd}, {&held.RunNanoUsd, self.DayNanoUsd}} {
+	}{{nanoUsd: &held.DayNanoUsd, ceiling: self.DayNanoUsd}, {nanoUsd: &held.MonthNanoUsd, ceiling: self.MonthNanoUsd}, {nanoUsd: &held.RunNanoUsd, ceiling: self.DayNanoUsd}} {
 		if period.ceiling != 0 && period.ceiling < *period.nanoUsd {
 			*period.nanoUsd = period.ceiling
 		}

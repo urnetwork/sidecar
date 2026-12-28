@@ -340,7 +340,7 @@ func TestAServedShareIsDroppedOnceItIsListedNoMore(t *testing.T) {
 		t.Fatal("a server out of reach ended a share")
 	}
 	world.server.unreachable = false
-	if view.dropEnded(ctx, testBridgeShareCutList{world.server}) || view.Row(invite.ShareId) == nil {
+	if view.dropEnded(ctx, testBridgeShareCutList{testBridgeShareServer: world.server}) || view.Row(invite.ShareId) == nil {
 		t.Fatal("a list cut short ended a share")
 	}
 	if !view.dropEnded(ctx, world.server) || view.Row(invite.ShareId) != nil {

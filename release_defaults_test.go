@@ -15,23 +15,23 @@ func TestTheReleaseDefaultsAreTheDecidedOnes(t *testing.T) {
 	policy := DefaultComputePolicyBuildSettings()
 	sidecar := DefaultSidecarSettings()
 	for name, state := range map[string]struct{ on, want bool }{
-		"the signed list: a transport descriptor": {policy.TeeTransportSignable, true},
-		"the signed list: a seller's evidence":    {policy.SellerPolicySignable, true},
-		"the signed list: caches":                 {policy.CacheSignable, true},
-		"the signed list: community builds":       {policy.CommunityBuildSignable, true},
-		"the signed list: probes":                 {policy.HarnessProbeSignable, true},
-		"the signed list: featured withdrawals":   {policy.FeaturedDelistingsSignable, true},
-		"the signed list: sellers' keys":          {policy.ProviderKeysSignable, true},
-		"the signed list: a plan's models":        {policy.PlanModelStrengthsSignable, true},
-		"the signed list: enclaves":               {policy.EnclavesSignable, true},
+		"the signed list: a transport descriptor": {on: policy.TeeTransportSignable, want: true},
+		"the signed list: a seller's evidence":    {on: policy.SellerPolicySignable, want: true},
+		"the signed list: caches":                 {on: policy.CacheSignable, want: true},
+		"the signed list: community builds":       {on: policy.CommunityBuildSignable, want: true},
+		"the signed list: probes":                 {on: policy.HarnessProbeSignable, want: true},
+		"the signed list: featured withdrawals":   {on: policy.FeaturedDelistingsSignable, want: true},
+		"the signed list: sellers' keys":          {on: policy.ProviderKeysSignable, want: true},
+		"the signed list: a plan's models":        {on: policy.PlanModelStrengthsSignable, want: true},
+		"the signed list: enclaves":               {on: policy.EnclavesSignable, want: true},
 		// only by one of Google's own, which the list's builder is given and checks first
-		"the signed list: launch endorsements": {policy.CloudEndorsementSignable, true},
+		"the signed list: launch endorsements": {on: policy.CloudEndorsementSignable, want: true},
 
-		"mail received in an indexer enclave": {DefaultEnclaveSettings().IndexerMail, true},
-		"members ask each other for access":   {sidecar.Directory.AccessRequests, true},
+		"mail received in an indexer enclave": {on: DefaultEnclaveSettings().IndexerMail, want: true},
+		"members ask each other for access":   {on: sidecar.Directory.AccessRequests, want: true},
 		// whoever ran an agent chooses what their team sees
-		"every run announced to the team":                 {sidecar.Directory.AnnounceUnasked, false},
-		"a new secret kept back until the person answers": {DefaultScrubSettings().KeepNewValuesUntilAnswered, true},
+		"every run announced to the team":                 {on: sidecar.Directory.AnnounceUnasked, want: false},
+		"a new secret kept back until the person answers": {on: DefaultScrubSettings().KeepNewValuesUntilAnswered, want: true},
 	} {
 		if state.on != state.want {
 			t.Errorf("%s: %t by default, want %t", name, state.on, state.want)

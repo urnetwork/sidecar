@@ -16,16 +16,16 @@ func TestWhoServesAssistants(t *testing.T) {
 		facts   *AssistantServeFacts
 		refusal AssistantServeRefusal
 	}{
-		{"a person's computer", &AssistantServeFacts{Network: true, MemberDevice: true}, AssistantServes},
-		{"nothing known", nil, AssistantServeRefusedNetwork},
-		{"no network", &AssistantServeFacts{MemberDevice: true}, AssistantServeRefusedNetwork},
-		{"a phone", &AssistantServeFacts{Network: true, MemberDevice: true, Phone: true}, AssistantServeRefusedPhone},
-		{"a page", &AssistantServeFacts{Network: true, MemberDevice: true, Page: true}, AssistantServeRefusedPage},
-		{"an enclave of another kind", &AssistantServeFacts{Network: true, MemberDevice: true, Enclave: true}, AssistantServeRefusedEnclave},
-		{"a cloud computer", &AssistantServeFacts{Network: true, MemberDevice: true, Cloud: true, Granted: true, Internet: true}, AssistantServes},
-		{"a cloud computer without a yes", &AssistantServeFacts{Network: true, MemberDevice: true, Cloud: true, Internet: true}, AssistantServeRefusedGrant},
-		{"a cloud computer without internet access", &AssistantServeFacts{Network: true, MemberDevice: true, Cloud: true, Granted: true}, AssistantServeRefusedInternet},
-		{"a device that only reads", &AssistantServeFacts{Network: true}, AssistantServeRefusedDevice},
+		{name: "a person's computer", facts: &AssistantServeFacts{Network: true, MemberDevice: true}, refusal: AssistantServes},
+		{name: "nothing known", facts: nil, refusal: AssistantServeRefusedNetwork},
+		{name: "no network", facts: &AssistantServeFacts{MemberDevice: true}, refusal: AssistantServeRefusedNetwork},
+		{name: "a phone", facts: &AssistantServeFacts{Network: true, MemberDevice: true, Phone: true}, refusal: AssistantServeRefusedPhone},
+		{name: "a page", facts: &AssistantServeFacts{Network: true, MemberDevice: true, Page: true}, refusal: AssistantServeRefusedPage},
+		{name: "an enclave of another kind", facts: &AssistantServeFacts{Network: true, MemberDevice: true, Enclave: true}, refusal: AssistantServeRefusedEnclave},
+		{name: "a cloud computer", facts: &AssistantServeFacts{Network: true, MemberDevice: true, Cloud: true, Granted: true, Internet: true}, refusal: AssistantServes},
+		{name: "a cloud computer without a yes", facts: &AssistantServeFacts{Network: true, MemberDevice: true, Cloud: true, Internet: true}, refusal: AssistantServeRefusedGrant},
+		{name: "a cloud computer without internet access", facts: &AssistantServeFacts{Network: true, MemberDevice: true, Cloud: true, Granted: true}, refusal: AssistantServeRefusedInternet},
+		{name: "a device that only reads", facts: &AssistantServeFacts{Network: true}, refusal: AssistantServeRefusedDevice},
 	} {
 		if refusal := test.facts.Refusal(); refusal != test.refusal {
 			t.Errorf("%s: %q, not %q", test.name, refusal, test.refusal)

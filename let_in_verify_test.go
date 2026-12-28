@@ -233,16 +233,16 @@ func TestNobodyElsesWordLetsADeviceIn(t *testing.T) {
 		statement []byte
 		want      error
 	}{
-		{"the laptop's", signed(laptop, good), nil},
-		{"the thief's own", signed(thief, good), ErrLetInInvalid},
-		{"the thief's in the laptop's name", signed(forged, good), ErrLetInInvalid},
-		{"for another network", signed(laptop, elsewhere), ErrLetInInvalid},
-		{"headed for another network", signed(laptop, headed), ErrLetInInvalid},
-		{"a server's", signed(laptop, net.admission(thief, []Id{testConfigId("a tag")}, false, 0, 0)), ErrLetInInvalid},
-		{"an agent's", signed(laptop, net.admission(thief, nil, true, net.timeMs+testConfigHourMs, 0)), ErrLetInInvalid},
-		{"its own", signed(laptop, net.admission(laptop, nil, false, 0, 0)), ErrLetInInvalid},
-		{"a removal", net.sign(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(thief, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST)), ErrLetInInvalid},
-		{"no statement", []byte("synthetic"), ErrLetInInvalid},
+		{name: "the laptop's", statement: signed(laptop, good), want: nil},
+		{name: "the thief's own", statement: signed(thief, good), want: ErrLetInInvalid},
+		{name: "the thief's in the laptop's name", statement: signed(forged, good), want: ErrLetInInvalid},
+		{name: "for another network", statement: signed(laptop, elsewhere), want: ErrLetInInvalid},
+		{name: "headed for another network", statement: signed(laptop, headed), want: ErrLetInInvalid},
+		{name: "a server's", statement: signed(laptop, net.admission(thief, []Id{testConfigId("a tag")}, false, 0, 0)), want: ErrLetInInvalid},
+		{name: "an agent's", statement: signed(laptop, net.admission(thief, nil, true, net.timeMs+testConfigHourMs, 0)), want: ErrLetInInvalid},
+		{name: "its own", statement: signed(laptop, net.admission(laptop, nil, false, 0, 0)), want: ErrLetInInvalid},
+		{name: "a removal", statement: net.sign(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(thief, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST)), want: ErrLetInInvalid},
+		{name: "no statement", statement: []byte("synthetic"), want: ErrLetInInvalid},
 	} {
 		if admission, err := net.letInDevice(laptop).VerifyAdmission(test.statement, nil, now); !errors.Is(err, test.want) || (err == nil) != (test.want == nil) {
 			t.Errorf("%s: %+v %v, want %v", test.name, admission, err, test.want)

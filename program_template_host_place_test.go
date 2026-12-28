@@ -37,7 +37,7 @@ func TestProgramTemplateRepositorysProvider(t *testing.T) {
 		repository string
 		want       ProgramTemplateProvider
 	}{
-		{own, rooms}, {"acme/api", host.native}, {"acme/" + own, host.native}, {"api", host.native}, {(Id{}).String(), host.native},
+		{repository: own, want: rooms}, {repository: "acme/api", want: host.native}, {repository: "acme/" + own, want: host.native}, {repository: "api", want: host.native}, {repository: (Id{}).String(), want: host.native},
 	} {
 		if got := inRooms.at(c.repository); got != c.want {
 			t.Errorf("%s is served by %T", c.repository, got)
