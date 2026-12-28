@@ -641,7 +641,7 @@ func (self *wholeWorld) freeMoved(store *migrateStore, migrationId sidecar.Id) {
 
 // A store that moved away comes back whole into the tombstone it left (§11.13.1's again row), once its frees are done:
 // the history it left with and what the other store took since, at the one that held it first. Started before that, the
-// move waits, says why, and goes on when it is started again.
+// move says why it waits and stays running, since its runner tries the step again (storage_home_again.go).
 func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	world := newWholeWorld(t)
 	engine := world.wholeEngine(nil)
@@ -669,7 +669,7 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	engine = world.wholeEngine(nil)
 	world.proposeWhole(engine)
 	migration, err = engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
-	if err == nil || !strings.Contains(err.Error(), "still deletes the copy of this repo") || migration != nil && migration.State != sidecar.SidecarMigrationPaused {
+	if err == nil || !strings.Contains(err.Error(), "still deletes the copy of this repo") || migration == nil || migration.State != sidecar.SidecarMigrationRunning {
 		t.Fatalf("before the store freed its copy the move is %+v: %v", migration, err)
 	}
 	world.freeMoved(home, left)
