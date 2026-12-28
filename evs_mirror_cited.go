@@ -263,7 +263,7 @@ func (self *evsMirrorDropExplainer) judge(found *evsMirrorFoundNamed, segmentId 
 	}
 	dropped := []*evsMirrorNaming{}
 	for _, naming := range found.naming[segmentId] {
-		if naming.item.named.kind5Only && evsMirrorReplacedAll(naming.item, found.refIdChanges[naming.refId]) {
+		if naming.item.named.isVersionless && evsMirrorReplacedAll(naming.item, found.refIdChanges[naming.refId]) {
 			continue
 		}
 		lists, ok := self.refIdLists[naming.refId]

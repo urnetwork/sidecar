@@ -11,6 +11,7 @@ package sidecartest
 import (
 	"bytes"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -95,6 +96,55 @@ func TestEvsMirrorSyncingAsAPurgeLandsHoldsTheReplacementEndToEnd(t *testing.T) 
 	// a second sync takes nothing more and names nothing missing
 	if again, err := mirror.Sync(world.ctx); err != nil || again.VersionCount != 0 || again.MissingCount != 0 {
 		t.Fatalf("a second sync: %+v %v", again, err)
+	}
+}
+
+// A repo that keeps its keys in slots: a file whose versioning is off names one slot in version after version, and the purge
+// deletes the slot once the file is removed (§11.7's keys row). A mirror that syncs after that has the whole history without
+// the slot. While the file stands, a slot that evs lost is named missing, though a version after the one that drew its
+// key replaced that one.
+func TestEvsMirrorHoldsARemovedVersionlessFileWithoutItsSlotEndToEnd(t *testing.T) {
+	for _, removed := range []bool{true, false} {
+		world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+		purger := world.startPurger()
+		w := world.device("w", nil)
+		for i, path := range []string{"notes/draft.bin", "notes/draft.bin", "notes/other.bin"} {
+			if _, err := w.writeSetting(path, versionlessContent(fmt.Sprint("draft ", i), 40*1024), sidecar.EvsVersioningOff); err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 && len(world.slotKeys()) != 1 {
+				t.Fatalf("%d slots after the first write", len(world.slotKeys()))
+			}
+			if i == 1 && !removed {
+				if err := world.cluster.Delete(world.ctx, world.slotKeys()[0]); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if removed {
+			if _, err := w.repo.Write(world.ctx, &sidecar.EvsWriteArgs{Path: "notes/draft.bin", Remove: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		world.purgeDue(purger)
+		if slots := world.slotKeys(); len(slots) != 1 {
+			t.Fatalf("removed %t: %d slots after the purge", removed, len(slots))
+		}
+		m := world.device("m", nil)
+		mirror := newWorldMirror(t, world, m)
+		result, err := mirror.Sync(world.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refId := world.mainRefId(m)
+		ref, ok, err := mirror.Store().Ref(refId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		whole := ok && ref.Version == world.head(refId).GetVersion()
+		if whole != removed || (result.MissingCount == 0) != removed {
+			t.Errorf("removed %t: the mirror holds the whole history: %t, and misses %d", removed, whole, result.MissingCount)
+		}
 	}
 }
 

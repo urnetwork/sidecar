@@ -60,7 +60,11 @@
 //	         version. Where one is still unjudged and kind 5 alone names
 //	         it, the ref's head is read again once a sync, the replacement having perhaps committed past the head the
 //	         sync listed, and the walk runs on to it: nothing alarms for a purge that lands during a sync
-//	         A slot evs does not serve, as a drop's job deletes its versions', is judged by the held DROP alone
+//	         A slot evs does not serve is judged alike, over every version of the walk that names it: a versionless
+//	         path's one key is named by version after version, and evs's purge deletes its slot once the last of them is
+//	         replaced (§11.7's keys row). So it is complete with none when only versionless versions that cite no
+//	         versioned content name it (EvsCitesVersionedContent) and the last one's path was written or removed since,
+//	         or when a held DROP lists each version naming it, as a drop's job deletes its versions' slots
 //	withheld an entry version evs zeroed for a drop, whose content it held, is judged there too: evs_mirror_elided.go
 //
 // Coverage counts what the mirror's state names (evs_mirror_coverage.go), so a replaced version counts complete with
@@ -716,21 +720,40 @@ func (self *evsMirrorRun) heldRecordCheck(statement *EvsStatement, pushId Id) (*
 	return check, true, nil
 }
 
-// A segment or slot of a version the walk holds the records of: the paths whose versions name it, and whether kind-5
-// locators alone do, as none does a slot.
+// A segment or slot of a version the walk holds the records of: the paths whose versions name it, and whether evs lets
+// go of it once those versions are replaced: kind-5 locators alone name the segment, or only versionless versions that
+// cite no versioned content (EvsCitesVersionedContent) name the slot.
 type evsMirrorNamed struct {
-	kind5Only bool
-	paths     []*evsMirrorNamedPath
+	isVersionless bool
+	paths         []*evsMirrorNamedPath
 }
 
-// One version naming a segment: its path in its statement's epoch and its path version.
+// One version naming a segment or a slot: its path in its statement's epoch, its path version, and its statement's own
+// version.
 type evsMirrorNamedPath struct {
-	epoch     uint64
-	tokenPath EvsTokenPath
-	version   uint64
+	epoch            uint64
+	tokenPath        EvsTokenPath
+	version          uint64
+	statementVersion uint64
 }
 
-// A segment or slot evs did not serve, judged at the walk's end.
+// Adds what a later version names of the same slot. A versionless version takes the place of the one before it on its
+// path, which it replaced.
+func (self *evsMirrorNamed) addLater(later *evsMirrorNamed) {
+	self.isVersionless = self.isVersionless && later.isVersionless
+	for _, path := range later.paths {
+		i := slices.IndexFunc(self.paths, func(held *evsMirrorNamedPath) bool {
+			return held.epoch == path.epoch && held.tokenPath.Equal(path.tokenPath)
+		})
+		if self.isVersionless && 0 <= i {
+			self.paths[i] = path
+			continue
+		}
+		self.paths = append(self.paths, path)
+	}
+}
+
+// A segment or slot evs did not serve, judged at the walk's end. version is the one that introduced it.
 type evsMirrorPending struct {
 	version uint64
 	named   *evsMirrorNamed
@@ -783,16 +806,16 @@ func evsMirrorSegmentNames(statement *EvsVerifiedStatement, checked *EvsCheckedP
 			}
 			named := names[string(locator.GetId())]
 			if named == nil {
-				named = &evsMirrorNamed{kind5Only: true}
+				named = &evsMirrorNamed{isVersionless: true}
 				names[string(locator.GetId())] = named
 			}
 			if kind != protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT {
-				named.kind5Only = false
+				named.isVersionless = false
 			}
-			named.paths = append(named.paths, &evsMirrorNamedPath{epoch: epoch, tokenPath: change.TokenPath, version: entry.GetVersion()})
+			named.paths = append(named.paths, &evsMirrorNamedPath{epoch: epoch, tokenPath: change.TokenPath, version: entry.GetVersion(), statementVersion: statement.Version})
 		}
 	}
-	if elided := evsElidedPaths(statement.Statement, checked.Changes); 0 < len(elided) {
+	if elided := evsElidedPaths(statement.Statement, statement.Version, checked.Changes); 0 < len(elided) {
 		// a segment no entry left names was named by one evs sent as zeros
 		for _, object := range checked.segmentsApart() {
 			if names[string(object.Id)] == nil {
@@ -803,8 +826,7 @@ func evsMirrorSegmentNames(statement *EvsVerifiedStatement, checked *EvsCheckedP
 	return names
 }
 
-// For a format-2 reader, by slot id: the versions of the push naming each slot, which no replacement explains the
-// absence of. nil for format 1 alone.
+// For a format-2 reader, by slot id: the versions of the push naming each slot. nil for format 1 alone.
 func (self *evsMirrorRun) slotNames(statement *EvsVerifiedStatement, checked *EvsCheckedPayload) map[string]*evsMirrorNamed {
 	if self.mirror.client.format2Reader() == nil || checked == nil {
 		return nil
@@ -816,13 +838,15 @@ func (self *evsMirrorRun) slotNames(statement *EvsVerifiedStatement, checked *Ev
 		if !change.WritesEntry() || proto.Unmarshal(change.EntryVersion, entry) != nil {
 			continue
 		}
+		goesWithContent := entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT) && !EvsCitesVersionedContent(entry)
 		for _, slotId := range entry.GetSlotIds() {
 			named := names[string(slotId)]
 			if named == nil {
-				named = &evsMirrorNamed{}
+				named = &evsMirrorNamed{isVersionless: true}
 				names[string(slotId)] = named
 			}
-			named.paths = append(named.paths, &evsMirrorNamedPath{epoch: epoch, tokenPath: change.TokenPath, version: entry.GetVersion()})
+			named.isVersionless = named.isVersionless && goesWithContent
+			named.paths = append(named.paths, &evsMirrorNamedPath{epoch: epoch, tokenPath: change.TokenPath, version: entry.GetVersion(), statementVersion: statement.Version})
 		}
 	}
 	nameElidedSlots(names, statement, checked)
@@ -839,19 +863,44 @@ func (self *evsMirrorRun) deferMissing(refId Id, version uint64, objectId []byte
 	if self.pending == nil {
 		self.pending = map[Id][]*evsMirrorPending{}
 	}
-	self.pending[refId] = append(self.pending[refId], &evsMirrorPending{version: version, named: named, missing: missing})
+	item := &evsMirrorPending{version: version, named: named, missing: missing}
+	self.pending[refId] = append(self.pending[refId], item)
+	if missing.Family == EvsMirrorSlots {
+		if self.pendingSlots == nil {
+			self.pendingSlots = map[Id]map[string]*evsMirrorPending{}
+		}
+		if self.pendingSlots[refId] == nil {
+			self.pendingSlots[refId] = map[string]*evsMirrorPending{}
+		}
+		self.pendingSlots[refId][string(objectId)] = item
+	}
 	return true
+}
+
+// Notes what a version names of the slots evs did not serve for the earlier versions that introduced them, which alone ask
+// for them.
+func (self *evsMirrorRun) nameSlotsLater(refId Id, names map[string]*evsMirrorNamed) {
+	pending := self.pendingSlots[refId]
+	if len(pending) == 0 {
+		return
+	}
+	for slotId, later := range names {
+		if item := pending[slotId]; item != nil {
+			item.named.addLater(later)
+		}
+	}
 }
 
 // At the walk's end: each segment and slot evs did not serve, and each entry version it withheld, judged by what the mirror holds
 // (see the file header), the rest named missing and their versions not whole, a withheld one's records not held. A head
 // to walk on to instead, read again once a sync, when evs's head moved past the walk's and one judged missing is an entry
-// version, whose drop may stand there, or named by kind 5 alone.
+// version, whose drop may stand there, or one that a replacement lets go of.
 func (self *evsMirrorRun) resolvePending(
 	ctx context.Context, head *EvsVerifiedHead, walked []*EvsVerifiedStatement, wholes []bool, records []bool,
 ) (*protocol.EvsHeadSummary, *evsHttpEndpoint, error) {
 	pending, elided := self.pending[head.RefId], self.elided[head.RefId]
 	delete(self.pending, head.RefId)
+	delete(self.pendingSlots, head.RefId)
 	delete(self.elided, head.RefId)
 	if len(pending) == 0 && len(elided) == 0 {
 		return nil, nil, nil
@@ -868,7 +917,7 @@ func (self *evsMirrorRun) resolvePending(
 	unjudged := []*evsMirrorPending{}
 	for _, item := range pending {
 		switch {
-		case item.named.kind5Only && evsMirrorReplacedAll(item, changes):
+		case item.named.isVersionless && evsMirrorReplacedAll(item, changes):
 			self.result.ReplacedMissingCount += 1
 		case evsMirrorDroppedAll(item, executed):
 			self.result.DroppedMissingCount += 1
@@ -890,7 +939,7 @@ func (self *evsMirrorRun) resolvePending(
 	if len(unjudged) == 0 && len(unexplained) == 0 {
 		return nil, nil, nil
 	}
-	rereads := 0 < len(unexplained) || slices.ContainsFunc(unjudged, func(item *evsMirrorPending) bool { return item.named.kind5Only })
+	rereads := 0 < len(unexplained) || slices.ContainsFunc(unjudged, func(item *evsMirrorPending) bool { return item.named.isVersionless })
 	if rereads && !self.reread[head.RefId] {
 		if self.reread == nil {
 			self.reread = map[Id]bool{}
@@ -956,13 +1005,13 @@ func (self *evsMirrorRun) cameWithout(refId Id, item *evsMirrorPending) (bool, e
 	if err != nil {
 		return false, nil
 	}
-	return self.mirror.store.cameWithout(statement, key.ObjectId, item.named.kind5Only)
+	return self.mirror.store.cameWithout(statement, key.ObjectId, item.named.isVersionless)
 }
 
-// Whether a later version the walk holds the records of writes or removes each path naming the segment.
+// Whether a later version the walk holds the records of writes or removes each path naming the segment or the slot.
 func evsMirrorReplacedAll(item *evsMirrorPending, changes map[string]uint64) bool {
 	for _, path := range item.named.paths {
-		if changes[path.tokenPath.KeyString()] <= item.version {
+		if changes[path.tokenPath.KeyString()] <= path.statementVersion {
 			return false
 		}
 	}
@@ -1138,7 +1187,7 @@ func (self *evsMirrorCheckLack) failures(fail func(name string, detail string)) 
 	}
 	for _, lacking := range self.lacking {
 		item := &evsMirrorPending{version: lacking.cited.Version, named: lacking.named}
-		if names[lacking.name] || (lacking.named.kind5Only && evsMirrorReplacedAll(item, self.changes)) || evsMirrorDroppedAll(item, executed) {
+		if names[lacking.name] || (lacking.named.isVersionless && evsMirrorReplacedAll(item, self.changes)) || evsMirrorDroppedAll(item, executed) {
 			continue
 		}
 		names[lacking.name] = true

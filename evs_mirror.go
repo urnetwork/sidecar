@@ -541,11 +541,13 @@ type evsMirrorRun struct {
 	erasures *evsMirrorErasures
 	// a storage move's judge of the source's ERASEs (evs_migration_objects.go), nil before its first
 	erasureRule *evsErasureRule
-	// format 2, per ref: the segments evs did not serve whose versions the walk's end judges, the newest version the
+	// format 2, per ref: the segments and slots evs did not serve whose versions the walk's end judges, the newest version the
 	// walk held the records of that changes each token path, and whether the ref's head was read again
 	pending map[Id][]*evsMirrorPending
 	changes map[Id]map[string]uint64
-	reread  map[Id]bool
+	// the slots among pending, by id, to which later versions of the walk add themselves
+	pendingSlots map[Id]map[string]*evsMirrorPending
+	reread       map[Id]bool
 	// per ref, the changes whose entry versions evs withheld, which the walk's end judges too (evs_mirror_elided.go)
 	elided map[Id][]*evsMirrorElided
 }
@@ -991,7 +993,9 @@ func (self *evsMirrorRun) mirrorVersion(
 	if err != nil {
 		return false, records, err
 	}
-	slotsWhole, err := self.mirrorSlots(ctx, head, statement, slotIds, self.slotNames(statement, checked))
+	slotNames := self.slotNames(statement, checked)
+	self.nameSlotsLater(head.RefId, slotNames)
+	slotsWhole, err := self.mirrorSlots(ctx, head, statement, slotIds, slotNames)
 	if err != nil {
 		return false, records, err
 	}
@@ -1462,7 +1466,7 @@ func (self *evsMirrorRun) mirrorSegments(ctx context.Context, head *EvsVerifiedH
 
 // The slots a push introduced that the mirror lacks, read in rounds and put as evs holds them. A slot an applied
 // ERASE emptied that evs no longer holds is erased, not missing, and one evs does not serve that a version names is
-// judged at the walk's end, as a drop's job deletes its versions' slots.
+// judged at the walk's end, as a drop's job deletes its versions' slots and the purge a versionless path's.
 func (self *evsMirrorRun) mirrorSlots(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, slotIds [][]byte, names map[string]*evsMirrorNamed) (bool, error) {
 	mirror := self.mirror
 	needed := [][]byte{}
