@@ -28,7 +28,7 @@ func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
 	}
 	running.networkId = &net.networkId
 	running.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: laptop.sidecarId, ClientId: NewId(), Generation: 1, IdentityPublicKey: laptop.publicKey()}
-	evs := &EvsClient{args: &EvsClientArgs{NetworkId: net.networkId}}
+	evs := &EvsClient{args: &EvsClientArgs{NetworkId: net.networkId, Identity: running.Identity}}
 	running.leg = &sidecarConnectLeg{sidecar: running, components: []SidecarComponent{&EvsComponent{client: evs}}}
 	testEnclaveDaemonFollow(t, running, net)
 	follower := running.ConfigFollower()
@@ -43,6 +43,10 @@ func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
 	}
 	attach, err := follower.attachRecord(record, follower.Client(), evs)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// between the two, as the follower binds it: the vault's keeper asks the record's binding whose device this is
+	if err := record.BindMemberReplica(follower.Client(), evs); err != nil {
 		t.Fatal(err)
 	}
 	remove, err := attach()
