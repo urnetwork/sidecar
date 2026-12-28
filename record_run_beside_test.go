@@ -372,10 +372,12 @@ func TestDaemonMethodsTaintEveryNetworksRuns(t *testing.T) {
 func TestCallersRunsAreAskedForInOnePlace(t *testing.T) {
 	whys := map[string]string{
 		"agents_ancestor.go":          "names the run that an agent's message shows: one without a run of this network says it's tainted, file_missing",
+		"cli/caller_harness.go":       "asks each hosted network's, and reads the programs' names beside them",
 		"cli/cmd_update_caller.go":    "asks the daemon who updates, and reads the programs' names where none answers",
 		"daemon_content_guard.go":     "asks each hosted network's",
 		"daemon_proc.go":              "reads the processes",
 		"harness_command_daemon.go":   "asks callerRunsBeside too",
+		"mail_browser_daemon.go":      "asks each hosted network's by Daemon.HarnessAncestor, and names the browser that started the process",
 		"mcp/hook_bind.go":            "binds a session's or a hook's own runs, and asks for the others' in hook_bind_beside.go",
 		"mcp/hook_bind_gateway.go":    "as mcp/hook_bind.go",
 		"mcp/hook_coverage.go":        "as mcp/hook_bind.go; a gap stays in its own network",
