@@ -4434,21 +4434,22 @@ A person copies their sealed store to a USB disk and brings it back on a new mac
 **Who:** sam, a NAS holding the store, a USB disk, then a new laptop and the 12 words.
 
 1. Sam exports from the app to the disk, interrupts it and resumes.
-2. The NAS and every device are destroyed. Sam recovers on the new laptop and imports the export through the wizard.
+2. The NAS and every device are destroyed. Sam restores the export on the new laptop, which has no storage, with the 12 words.
+   A new device that has storage again brings the export's files back into it, and that storage stays the one in use.
 
 **Holds**
 
 - The export is sealed: without the network's keys it opens for nobody, and its manifest shows any altered, missing or
   added file.
 - Everything exported is back, kept-both copies are named for the export's date, and the export itself is unchanged.
+- Nothing of an export is read before the 12 words, nor within the 72 hours after them.
+- The end of a restore takes every lost device out, and gives every name a token that none of them can tell.
 
 **Also:** The disk is smaller than the store. The export is from another network. A device exports through a holder it
 does not run on.
 
-**Not built yet (2026-12-23).** Step 2's import checks the export whole and then refuses (DESIGN.md §11.13.1).
-
-*Uses* sdk: `Storage.Export`, `Storage.Import`, `Storage.Migrations`; CLI: `ur storage export`, `ur storage import`;
-services: api, connect, sockets.
+*Uses* sdk: `Storage.Export`, `OpenStorageRestoreViewController`, `OpenStorageBringBackViewController`,
+`Storage.Migrations`; CLI: `ur storage export`, `ur storage import`; services: api, connect, sockets.
 
 *In* `user_home6_export_test.go`, `TestE2eUserHome6`. *Builds on* FS-138.
 
@@ -4668,7 +4669,7 @@ Its person gets at all of it, and decides alone when it goes.
 names the removal of its holder, with and without a later device (sidecar `TestARestoredStorageSignsTheExportsDevicesOut`).
 
 *Uses* sdk: `OpenStorageViewController`, `OpenStorageCopiesViewController`, `OpenStorageRestoreViewController`,
-`GetApprovals.RevokeDevice`, `Storage.Import`; CLI:
+`GetApprovals.RevokeDevice`; CLI:
 `ur storage status`, `ur storage export`, `ur connect`, `ur logout`, `ur storage join`; services: api, connect, sockets.
 
 *In* `user_home_removed_test.go`, `TestE2eUserHome13`, `TestE2eUserHome13LostHolder`.

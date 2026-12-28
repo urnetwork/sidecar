@@ -4678,6 +4678,11 @@ unknown   api may refuse by a device that the asking device's log doesn't name: 
           the one it named last where that was removed since. The restore first ends that one's sign-in at api, with
           the restored device as the one that goes on, and only once api took it those of the export's other devices:
           while api names another holder, nobody is signed out before the person's answer
+authkey   a device that signed in with an auth key (`ur login`) may sign nobody out. Where it asks with `storage_to`, and
+          another standing device of its own network has the storage and an active client, api's refusal names that
+          device's id and nothing else, and writes nothing. The question is the same then. After a yes the asking
+          device says where the person removes that one, at ur.io, and that the same step then goes again. Once its
+          clients are gone api names it no more
 where     before that, the asking device asks every standing device of the network's members where the storage is, 64 at
           a time. One that answers for the holder, or names another new one, ends it. A device that lists the log and
           doesn't answer may have taken it over: the page says "no answer yet", and nobody is signed out
@@ -4910,7 +4915,7 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in �
 
 **A lost holder** (D-EVS-81). A holder lost with its disk is a site loss for its store, recovered from the newest whole copy of it: a full copy (11.13), an export, or, for a phone's island, the phone's OS backup, which restoring the phone brings back with it, readable once its keys return (the backup row). For a network store an Owner's device names a new holder in the wizard, another always-on indexer or one device, itself included, whose island the copy becomes as at a store indexer's removal (the move row), which takes that copy whole; an island's phone takes its own back. The holder then takes the log's later entries from devices' retained runs (§7.9's site-loss and restore rows) and each device's mirror and cache past the copy through 11.13's re-seed row, in §19.10's order, answering both as api and evs do there, and where the new holder is an indexer an Owner's device then files its IndexerSet with store. What no export, OS backup, mirror or cache holds is lost, as the storage screen says (R-EVS-33).
 
-**An export brought back on a new device** (D-EVS-79, D-EVS-81). With every device and store of a person gone, their new device signs in and founds an island of its own at its first use, a log of its own beside the lost one. `ur storage import <dir>`, or the storage screen's import, then brings the lost store back beside that island, and the 12 words take it into use:
+**An export restored beside an island** (D-EVS-79, D-EVS-81; since 2026-12-28 no way that a person can take). The core can restore another log's export beside the device's own island and take it into use with the 12 words. It doesn't ask our servers which device has the storage by now, so no app, no command, no daemon method and no method of the sdk does it. A device with no storage restores an export with `ur storage restore` or the page “Restore from an export” (above), which ask. One with storage in use brings the files back into it (below), by these rows without the switch. Only tests call the whole of it (`storageRestoreExport`):
 
 ```
 who       a device whose clients use an island of its own and whose own log is another than the export's. An export of
@@ -4918,11 +4923,10 @@ who       a device whose clients use an island of its own and whose own log is a
           device that uses the hosted store. One that uses the network's store, its own or another device's, brings the
           export into that store instead (below). Restoring a network's store in its own place while one of its
           devices lives is not built
-import    the person's confirmed act, a daemon call's or the app's (storage.import): the export checked whole, held to
-          its own Genesis, then restored whole into store/<network_id>-<g8>/ of 5.9's store directory, g8 the first 8
-          hex characters of its Genesis's SHA-256. storage.state names the restore before the first object, so a kill
-          leaves the island in use and the next import of the same export goes on. One restore stands at a time;
-          nothing is renamed later
+import    the export checked whole, held to its own Genesis, then restored whole into store/<network_id>-<g8>/ of
+          5.9's store directory, g8 the first 8 hex characters of its Genesis's SHA-256. storage.state names the
+          restore before the first object, so a kill leaves the island in use and the next import of the same export
+          goes on. One restore stands at a time; nothing is renamed later
 waiting   the restored store opens beside the island, for this device alone, in process: no pairing, no evs/store, no
           driver's route. Nothing in it is read or used, and the storage status says what it waits for: words
 words     RecoverWithCode (§10.8) goes to that store and to no other while it stands: its log must bind the code, and
@@ -4938,7 +4942,7 @@ switch    once that log admits the device, the restored store becomes the store 
 anchor    the next RecoverWithCode checks the store's Genesis against the words' genesis_sig before the device seals
           anything. A failure, an export another made up, stops the Sidecar with the fork alarm, and signing out is
           what remains
-give up   until the switch, `ur storage import --give-up` or the storage screen deletes the restored copy, its files
+give up   until the switch, `ur storage import --give-up` (storage.import) deletes the restored copy, its files
           first and storage.state's row last, with the words' unfinished statement. The export is never touched
 ```
 
@@ -4949,7 +4953,7 @@ give up   until the switch, `ur storage import --give-up` or the storage screen 
 - *A takeout:* files, bundles, mail and logins, all marked as from outside. The sessions' record, secrets, addresses, settings and a takeout's group mail stay out and are listed.
 - A repository that somebody new could read stays out, with that reason. The checked copy is deleted from the device once everything chosen came in, or when the person lets go of it. The person's own folder is never changed.
 
-**An export of another storage** (D-EVS-79, D-EVS-81). A device whose clients use the network's store, its own or another device's, has a log and repos its other devices share, so an old store does not take that one's place: `ur storage import <dir>`, or the storage screen's import, restores it beside, the 12 words open it, and what it holds moves into the store in use with the wizard:
+**An export of another storage** (D-EVS-79, D-EVS-81). A device whose clients use the network's store, its own or another device's, has a log and repos its other devices share, so an old store does not take that one's place: `ur storage import <dir>`, or the page “Bring files back”, restores it beside, the 12 words open it, and what the person chooses of it moves into the store in use:
 
 ```
 import    as above, into a directory of its own. Refused while another move of this device's is not done, since one held
