@@ -3,8 +3,9 @@
 // Which callers may take the member scope over ur daemon's own follower, by name, and no other: its team.read.* and
 // member.review.* methods, its listing of the member's other devices, its search of the member's sessions, and its
 // program.export and program.share methods, each once it checked the person's control session, an agent's start on another
-// device, which the person approves, commands in the member's own enclaves (ssh_root_login_test.go), and a run that goes on
-// there (harness_remote_continue_daemon_test.go). Everything else an app calls keeps the refusal it has where no member
+// device, which the person approves, commands in the member's own enclaves (ssh_root_login_test.go), a person's links to
+// their sessions there (harness_enclave_link_test.go), and a run that goes on there
+// (harness_remote_continue_daemon_test.go). Everything else an app calls keeps the refusal it has where no member
 // replica is registered.
 
 package sidecar
@@ -235,7 +236,7 @@ func TestMemberTeamScopeRefusesInProcessReviewsWithoutAReplica(t *testing.T) {
 func TestDaemonMemberScopeIsNamedByTheDaemonAlone(t *testing.T) {
 	want := map[string][]string{
 		"captureDaemonMemberTeamScope": {"daemon_team_read.go", "harness_device_continue.go", "harness_remote_daemon.go", "harness_subagent_remote.go", "member_review_daemon.go", "member_team_scope.go", "session_search_member_daemon.go"},
-		"captureEnclaveCommandScope":   {"enclave_tools.go", "harness_remote_continue.go", "member_team_scope.go", "ssh_command_route.go"},
+		"captureEnclaveCommandScope":   {"enclave_tools.go", "harness_enclave_link.go", "harness_remote_continue.go", "member_team_scope.go", "ssh_command_route.go"},
 		"withDaemonMemberTeamScope":    {"member_team_scope.go", "program_export_daemon.go", "program_share_daemon.go"},
 		"memberTeamScopeCaptureOf":     {"member_team_scope.go", "program_export_sheet.go"},
 		"memberTeamFollower":           {"member_team_scope.go"},

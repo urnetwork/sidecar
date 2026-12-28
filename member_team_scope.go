@@ -8,9 +8,10 @@
 // program (withDaemonMemberTeamScope; program_export_daemon.go, program_share_daemon.go), and so does harness_run's
 // start on another device (harness_subagent_remote.go; DESIGN-MCP 51.11), which the person approves with its device,
 // model, limit and whole text, and so do commands in the member's own enclaves (captureEnclaveCommandScope; owner
-// decision 1664): a person's login there, the map of a port and an agent's enclave tools, and a run that goes on in one
-// (owner decision 1671; harness_remote_continue.go), each with the checks and the approvals it has in an app. Nothing
-// else does: opening an agent on another device or in an enclave, a device's management, an agent's own listing and a
+// decision 1664): a person's login there, the map of a port and an agent's enclave tools, a run that goes on in one (owner
+// decision 1671; harness_remote_continue.go), and the sessions there that a person's control session opens (owner decision
+// 1681; harness_enclave_link.go), each with the checks and the approvals it has in an app. Nothing else does: opening an
+// agent on another device or in an enclave by any other call, a device's management, an agent's own listing and a
 // program's export by any other call stay refused without a replica. A capture pins this device's
 // committed enrollment (its network row, the opened keychain and the hash of its signed identity record, whose inner
 // binding it verifies again), the standing config client with its log and state, and the installed ConfigAuthority, and
@@ -260,9 +261,9 @@ func memberTeamAdmitted(state *ConfigState, sidecarId Id, memberId Id) bool {
 	return err == nil && acl.ConsentedFor(sidecarId, memberId)
 }
 
-// The scope that a command in the member's own enclave stands on, and a run that goes on there, for a computer that runs
-// ur as for an app (owner decisions 1664 and 1671; DESIGN-COMPUTE 7.10), once every lock it reads that other work holds
-// has been let go. Who asks is the caller's to check: the person's control session, a confirmed map, a live run of an
+// The scope that a command in the member's own enclave stands on, and with it a run that goes on there and a person's
+// link to a session there, for a computer that runs ur as for an app (owner decisions 1664, 1671 and 1681; DESIGN-COMPUTE
+// 7.10), once every lock it reads that other work holds has been let go. Who asks is the caller's to check: the person's control session, a confirmed map, a live run of an
 // agent, or the person's yes to the continuation. An enclave's own sidecar, which carries a tag, commands no enclave.
 func (self *Sidecar) captureEnclaveCommandScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
 	scope, err := self.settleMemberTeamScope(ctx, self.captureDaemonMemberTeamScope, expectedMemberId)

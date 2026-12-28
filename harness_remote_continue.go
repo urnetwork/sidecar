@@ -343,14 +343,14 @@ func (self *harnessContinueLink) SendContinuation(ctx context.Context, plan Sess
 // The link to the enclave of name for one continuation, until end. An app opens it over its member replica, as it does its
 // person's own views of that enclave. ur daemon has no replica: there the link stands on the scope that the enclave was
 // found by, through a permission made here for this one sending. Nobody else holds it, so nothing but the continuation goes
-// over that link, and the enclave's sessions stay as shut to ur daemon's other callers as they were (owner decision 1671).
+// over that link (owner decision 1671).
 func (self *harnessContinueLink) openManagement(ctx context.Context, name string) (lease *HarnessManagement, end func(), err error) {
 	core := self.owner
 	life, stop := context.WithCancel(ctx)
 	var permit *harnessLinkPermit
 	if core.registeredMemberReplica() == nil {
 		permit = &harnessLinkPermit{life: life, capture: core.captureEnclaveCommandScope, current: func() bool { return life.Err() == nil },
-			opened: func(*HarnessRemoteSession) error { return nil }}
+			opened: func(*HarnessRemoteSession) error { return nil }, ownEnclaves: true}
 	}
 	lease, err = core.openHarnessManagementAs(life, permit, "enclave:"+name)
 	if err != nil {

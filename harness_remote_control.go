@@ -124,7 +124,7 @@ type HarnessRemoteControl struct {
 	listScope memberTeamScopeCapture
 	// Asks for the person's permission to open links to one device, before the first and at every later one. Nil is an
 	// app's own control, whose person's tap is enough; ur daemon's is harness_device_link.go's. A nil permission is a
-	// target that needs none and opens over the member replica.
+	// target that opens over the member replica alone.
 	permitLink func(ctx context.Context, name string) (*harnessLinkPermit, error)
 	// this device's list of what its person redacted, nil for none, and its watch (harness_remote_shown.go)
 	redactions func() *RedactionList
@@ -134,7 +134,10 @@ type HarnessRemoteControl struct {
 	views      map[Id]*harnessRemoteControlView
 }
 
-// A person's permission for one control connection to open links to one other device.
+// What the name of an enclave of the member's begins with, in a listing and in a call.
+const harnessOwnEnclaves = "enclave:"
+
+// A person's permission for one control connection to open links to one other device, or to their own agents' enclaves.
 type harnessLinkPermit struct {
 	// ends with the permission, and every link opened by it with it
 	life context.Context
@@ -144,6 +147,8 @@ type harnessLinkPermit struct {
 	current func() bool
 	// writes a link that was opened into this device's record, or refuses it
 	opened func(session *HarnessRemoteSession) error
+	// for the member's own agents' enclaves alone, and else for one device alone (harness_enclave_link.go)
+	ownEnclaves bool
 }
 
 // A view's requested session is independent of its shared management
@@ -415,13 +420,20 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 	var session Id
 	joining := p.Operation == "join"
 	var pack *programImportAttachment
+	var permit *harnessLinkPermit
 	if p.Operation == "talk_pack" {
 		var request ProgramImportTalk
 		if !importRequestFields(p.Body, false) || !harnessRemoteBody(p.Body, &request) || p.Harness != "import:"+request.Input {
 			return nil, ErrHarnessRpcRefused
 		}
 		var err error
-		pack, err = self.core.importTalkTarget(ctx, request)
+		if self.permitLink != nil {
+			// the session of an import's agent is one in the member's own enclave
+			if permit, err = self.permitLink(ctx, harnessOwnEnclaves); err != nil {
+				return nil, err
+			}
+		}
+		pack, err = self.core.importTalkTarget(ctx, permit, request)
 		if err != nil {
 			return nil, err
 		}
@@ -442,15 +454,14 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 		return nil, ErrHarnessRpcRefused
 	}
 	owner := self.owner
-	var permit *harnessLinkPermit
 	if self.permitLink != nil && pack == nil {
 		var err error
 		if permit, err = self.permitLink(ctx, p.Harness); err != nil {
 			return nil, err
 		}
-		if permit != nil {
-			owner = permit.life
-		}
+	}
+	if permit != nil {
+		owner = permit.life
 	}
 	life, cancel := context.WithCancel(owner)
 	interrupted := context.AfterFunc(ctx, cancel)
