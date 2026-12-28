@@ -53,7 +53,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"state", "kind", "market", "provider", "shard", "mode", "enabled", "off_reason", "period",
 		"paid_lot_required", "version", "catalog_version", "price_read", "terms_version", "clause", "draw_index",
 		"review", "tier", "source", "renew", "first_paid", "paid", "failed", "final_failure", "sent", "team",
-		"paused", "answer", "revision", "binding_budget", "renews", "stop", "refunded",
+		"paused", "answer", "revision", "binding_budget", "renews", "stop", "refunded", "chargeback",
 	},
 	// another party's id for the same money, model or call: a PaymentIntent, a transaction, an order, a catalog id,
 	// an instance and its nonce, a Stripe customer, method or subscription, a store's subscription, the provider's id

@@ -10,7 +10,8 @@
 //	ComputeUncoveredChargesInTx     the network's charges no unreversed lot fully paid, oldest first: an overrun's
 //	ComputeOverrunLotsInTx          the lots that may pay an overrun, in §9.4's draw order, promotions never among them,
 //	                                pay-as-you-go blocks last (§48.9)
-//	ComputeLotReverseInTx           a lot reversed: its remaining removed, reversed_time set
+//	ComputeLotReverseInTx           a lot reversed: its remaining removed, reversed_time set, and by what
+//	ComputeLotChargebackInTx        a chargeback of a lot that a refund had reversed before
 //	ComputeLotLapseInTx             a promotion lapsed: what is left kept as lapsed_nano_usd, nothing left
 //	ComputeNetworkPromotionsInTx    the network's promotional lots with something left
 //	ComputeNetworkLoadsInTx         what a network loaded in a UTC day and in its first purchase's window
@@ -260,13 +261,13 @@ func ComputeOverrunLotsInTx(env operator.Env, ctx context.Context, tx operator.D
 	return computeLotQuery(ctx, tx, sql, args...)
 }
 
-// Reverses lotId in tx (§9.12): reversed_time now, its remaining removed. The lot as it stands after; a lot already
-// reversed is answered as it stands.
-func ComputeLotReverseInTx(env operator.Env, ctx context.Context, tx operator.DbTx, lotId operator.Id, now time.Time) (*ComputeLot, error) {
+// Reverses lotId in tx (§9.12): reversed_time now, its remaining removed, and whether a chargeback or a refund did it.
+// The lot as it stands after; a lot already reversed is answered as it stands.
+func ComputeLotReverseInTx(env operator.Env, ctx context.Context, tx operator.DbTx, lotId operator.Id, chargeback bool, now time.Time) (*ComputeLot, error) {
 	lots, err := computeLotQuery(ctx, tx, `
-		UPDATE compute_lot SET reversed_time = $2, remaining_nano_usd = 0
+		UPDATE compute_lot SET reversed_time = $2, remaining_nano_usd = 0, chargeback = $3
 		WHERE lot_id = $1 AND reversed_time IS NULL
-		RETURNING `+computeLotColumns, lotId, now.UTC())
+		RETURNING `+computeLotColumns, lotId, now.UTC(), chargeback)
 	if err != nil {
 		return nil, err
 	}
@@ -281,6 +282,20 @@ func ComputeLotReverseInTx(env operator.Env, ctx context.Context, tx operator.Db
 		return nil, fmt.Errorf("%w: no lot %s", ErrComputeLotArgs, lotId)
 	}
 	return lots[0], nil
+}
+
+// Records in tx that the bank took back what paid lotId, which was reversed before with no chargeback on record (§9.11).
+// Whether this call recorded it: false for a lot that stands, and for one whose chargeback is on record. No refund that
+// comes after takes the record back.
+func ComputeLotChargebackInTx(env operator.Env, ctx context.Context, tx operator.DbTx, lotId operator.Id) (bool, error) {
+	result, err := tx.Exec(ctx, `
+		UPDATE compute_lot SET chargeback = true
+		WHERE lot_id = $1 AND reversed_time IS NOT NULL AND chargeback IS NOT TRUE
+	`, lotId)
+	if err != nil {
+		return false, err
+	}
+	return result.RowsAffected == 1, nil
 }
 
 // Lapses promotional lotId in tx (§9.11): what is left added to lapsed_nano_usd and nothing left. What lapsed now,
@@ -413,13 +428,16 @@ func ComputePaidLotsInTx(env operator.Env, ctx context.Context, tx operator.DbTx
 	return paid, rows.Err()
 }
 
-// Whether a chargeback suspended networkId's compute (§9.11): it holds a reversed Stripe lot. A Stripe purchase is
-// reversed only by a chargeback, a refund of one being a self-serve refund's refunded_nano_usd (§9.12), while a store's
-// refund reverses its lot and suspends nothing past what the balance says (a reading the report names). A
-// chargeback's suspension stands until a person reviews it, which nothing here undoes.
+// Whether a chargeback suspended networkId's compute (§9.11): it holds a Stripe lot that a chargeback reversed, or a
+// pay-as-you-go block written off as one (§48.9). A refund reverses a lot too, a store's and one made at Stripe outside
+// the ledger, a Team's among them (DESIGN.md owner decision 1603), and suspends nothing past what the balance says
+// (§9.9). A Stripe lot reversed before the ledger kept the two apart counts as charged back
+// (computeLotChargebackMigrations). A chargeback's suspension stands until a person reviews it, which nothing here
+// undoes.
 func ComputeChargebackSuspendedInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id) (bool, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT EXISTS (SELECT 1 FROM compute_lot WHERE network_id = $1 AND market = $2 AND reversed_time IS NOT NULL)
+		SELECT EXISTS (SELECT 1 FROM compute_lot
+			WHERE network_id = $1 AND market = $2 AND reversed_time IS NOT NULL AND chargeback IS NOT FALSE)
 	`, networkId, int16(ComputeMarketStripe))
 	if err != nil {
 		return false, err
