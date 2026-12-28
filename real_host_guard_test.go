@@ -158,36 +158,42 @@ func StandInsOnlyForTest(t testing.TB) {
 	testStandInsOnly(t)
 }
 
+// Dials url, which must fail with the host's name, and holds the record to it: a real host stands there, a stand-in's
+// name doesn't.
+func testHostUnreached(t *testing.T, url string, isReal bool) {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := testRealHosts.count()
+	response, err := http.DefaultTransport.RoundTrip(request)
+	if err == nil {
+		response.Body.Close()
+		t.Fatalf("%s was reached", url)
+	}
+	host := request.URL.Hostname()
+	if !strings.Contains(err.Error(), host) {
+		t.Errorf("%s: %v", url, err)
+	}
+	if asked := testRealHosts.after(before); isReal != slices.ContainsFunc(asked, func(asked string) bool { return strings.HasPrefix(asked, host) }) || !isReal && len(asked) != 0 {
+		t.Errorf("%s: asked for %q", url, asked)
+	}
+}
+
 // A real host is named by the dial that fails and by the record, a stand-in's name by the dial alone, and neither is
-// reached; this device's own names are.
+// reached; this device's own names are. TestNoTestReachesACloud has the names of real hosts.
 func TestNoTestReachesARealHost(t *testing.T) {
 	for _, c := range []struct {
 		url    string
 		isReal bool
 	}{
-		{url: "https://iam.amazonaws.com/", isReal: true},
-		{url: "https://ec2.us-east-2.amazonaws.com/", isReal: true},
 		{url: "https://192.0.2.7/", isReal: true},
 		{url: "https://api.example/"},
 		{url: "https://templates.example.com/"},
 		{url: "https://nothing.invalid/"},
 	} {
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.url, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		before := testRealHosts.count()
-		response, err := http.DefaultTransport.RoundTrip(request)
-		if err == nil {
-			response.Body.Close()
-			t.Fatalf("%s was reached", c.url)
-		}
-		if !strings.Contains(err.Error(), request.URL.Hostname()) {
-			t.Errorf("%s: %v", c.url, err)
-		}
-		if asked := testRealHosts.after(before); c.isReal != slices.ContainsFunc(asked, func(host string) bool { return strings.HasPrefix(host, request.URL.Hostname()) }) || !c.isReal && len(asked) != 0 {
-			t.Errorf("%s: asked for %q", c.url, asked)
-		}
+		testHostUnreached(t, c.url, c.isReal)
 	}
 	addresses, err := net.DefaultResolver.LookupNetIP(t.Context(), "ip", "api.localhost")
 	if err != nil || len(addresses) == 0 || slices.ContainsFunc(addresses, func(address netip.Addr) bool { return !address.IsLoopback() }) {
