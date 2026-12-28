@@ -97,8 +97,12 @@ func (self *Sidecar) serveAssistants(ctx context.Context, assistants *Assistants
 	here := assistantsHere(server)
 	assistants.here.Store(&here)
 	server.start()
+	self.emitEvent(SidecarEvent{Kind: SidecarEventAssistants})
 	if cloud == nil {
-		return remove, nil
+		return func() {
+			assistants.here.CompareAndSwap(&here, nil)
+			remove()
+		}, nil
 	}
 	cloud.server = here
 	followCtx, cancel := context.WithCancel(server.ctx)
