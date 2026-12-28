@@ -457,10 +457,23 @@ func (self *EvsClient) importNotLearned(ctx context.Context, repoId Id, storeCou
 	return unanswered
 }
 
+// The end of the caller whose read another context does (evsReadShares.reply), a time.Time.
+type evsImportCallerEndKey struct{}
+
+// workCtx, which outlives the caller that began its work, with that caller's own end for an ask for an import to be bounded
+// by: what a store holds open uses up no more of a shared read's caller's time than of one that reads alone.
+func evsWithImportCallerEnd(workCtx context.Context, callerEnd time.Time) context.Context {
+	return context.WithValue(workCtx, evsImportCallerEndKey{}, callerEnd)
+}
+
 // ctx within one ask's bound, and what lets go of it: see the file header's unanswered row.
 func (self *EvsClient) importAskContext(ctx context.Context) (context.Context, func()) {
 	timeout := self.settings.ImportAskTimeout
-	if deadline, ok := ctx.Deadline(); ok {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline, ok = ctx.Value(evsImportCallerEndKey{}).(time.Time)
+	}
+	if ok {
 		if left := deadline.Sub(self.clock.Now()); 0 < left {
 			timeout = min(timeout, left/2)
 		}

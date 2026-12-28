@@ -660,6 +660,10 @@ func (self *evsImportedTestCase) leaveAsk(t *testing.T, device *evsTestClient, s
 		<-request.Context().Done()
 	})
 	_, err := device.client.Repo(self.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, io.Discard)
+	// the caller goes at once, and the work it left notes how long its ask stood once it ends too
+	turn := device.client.pins.importTurn(self.world.repoId)
+	turn <- struct{}{}
+	<-turn
 	return err
 }
 
