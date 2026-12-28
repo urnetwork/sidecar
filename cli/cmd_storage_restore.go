@@ -235,7 +235,8 @@ func (self *urStorageRestore) plain(ctx context.Context, method string, confirme
 // Follows what runs to its end, and answers where the restore stands then. Storage that can't be read for
 // StorageRestoreStateWait, with nothing running, is an error.
 func (self *urStorageRestore) await(ctx context.Context) (*sidecar.DaemonStorageRestoreStatus, error) {
-	unknown := time.Duration(0)
+	// a read of storage that isn't open yet takes a while itself, which counts
+	unknownSince := time.Now()
 	for {
 		status, err := self.plain(ctx, sidecar.DaemonMethodStorageRestoreStatus, false)
 		if err != nil {
@@ -245,17 +246,16 @@ func (self *urStorageRestore) await(ctx context.Context) (*sidecar.DaemonStorage
 			return status, nil
 		}
 		self.tellAct(status)
-		interval := self.cli.settings.StorageExportPollInterval
-		if unknown += interval; status.Act != "" {
-			unknown = 0
+		if status.Act != "" {
+			unknownSince = time.Now()
 		}
-		if self.cli.settings.StorageRestoreStateWait < unknown {
+		if self.cli.settings.StorageRestoreStateWait < time.Since(unknownSince) {
 			if status.Reason != "" {
 				return status, nil
 			}
 			return nil, errors.New("this computer couldn't read your account's storage yet. ur status says why. Run the same command again")
 		}
-		if err := urStorageSleep(ctx, interval); err != nil {
+		if err := urStorageSleep(ctx, self.cli.settings.StorageExportPollInterval); err != nil {
 			return nil, err
 		}
 	}
