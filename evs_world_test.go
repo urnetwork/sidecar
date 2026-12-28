@@ -1378,6 +1378,16 @@ func (self *evsTestWorld) reader(t *testing.T, readerId Id) *evsTestClient {
 	return test
 }
 
+// The readers of format 1 alone: one with no format-2 reader, as the ios_extension leg makes every client (NewEvsClient),
+// and one whose settings hold it to format 1.
+func evsTestFormat1Readers(t *testing.T, world *evsTestWorld) map[string]*evsTestClient {
+	t.Helper()
+	plain, held := world.reader(t, evsTestId("plain reader")), world.reader(t, evsTestId("format 1 reader"))
+	plain.client.format2Reads = nil
+	held.client.settings.MaxFormat = 1
+	return map[string]*evsTestClient{"no format-2 reader": plain, "MaxFormat 1": held}
+}
+
 // The events a test client saw of kind.
 func (self *evsTestClient) eventsOf(kind SidecarEventKind) []SidecarEvent {
 	events := []SidecarEvent{}
