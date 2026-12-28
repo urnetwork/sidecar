@@ -616,6 +616,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		}, {
 			Name:    HarnessDaemonMethodAgent,
 			Network: true,
+			// A new agent's name, repo and instructions are written to the network first, which takes as long as the
+			// network does. Cut off in between, the person would be told that nothing opened.
+			Long: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &HarnessAgentParams{}
 				if err := harnessDaemonParams(call, params); err != nil {
