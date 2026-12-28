@@ -288,10 +288,10 @@ func (self *evsReadShares) reply(ctx context.Context, repo *EvsRepo, refId Id, r
 		return nil, nil, err
 	}
 	if shared.objects == nil {
-		return client.postReadWithin(ctx, repo.repoId, request, budget)
+		return client.postReadKnowing(ctx, repo.repoId, request, budget, &known)
 	}
 	reply := *shared.reply
-	if err := client.settleImportServed(ctx, repo.repoId, request, &reply); err != nil {
+	if err := client.settleImportServed(ctx, repo.repoId, request, &reply, &known); err != nil {
 		return nil, nil, err
 	}
 	objects := newEvsReadObjectsWithin(client, budget)

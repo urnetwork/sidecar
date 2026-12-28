@@ -10,7 +10,8 @@
 //	         C_v. evs takes it on the migrate route alone, from that driver while the repo still arrives, and keeps it
 //	         with the refs at reseed-import/<repo>/_ (EvsImported)
 //	ask      a device asks evs for it (EvsReadRequest.imported) at the first read of the repo that shows a merge it has
-//	         not settled, the EvsMoved served with a head naming its migration, or a head below its pin
+//	         not settled, the EvsMoved served with a head naming its migration, or a head below its pin: the pin that the
+//	         read asked at, since a head that another read passed meanwhile is only older, and is asked about by nobody
 //	unanswered an ask that is refused, cut, held open or answered with junk explains nothing, whoever makes it fail: the
 //	         head is judged as with no import, so one below its pin is the fork it was, alarmed, and the refusal says
 //	         what became of the ask. So does a reply that names no import, neither one nor none, as an evs from before
@@ -549,8 +550,9 @@ func (self *evsImportHeads) goOnFrom(ctx context.Context, pin *EvsPin, version u
 }
 
 // Settles the repo's import where this reply is the first to show it: see the file header. True when the pin of the
-// ref read fell, so the reply was asked at a pin that no longer stands and is read again.
-func (self *EvsClient) takeImportServed(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, reply *evsReadReply) (bool, error) {
+// ref read fell, so the reply was asked at a pin that no longer stands and is read again. known is what the caller knew of
+// the ref as it asked, nil for one that asked at no pin.
+func (self *EvsClient) takeImportServed(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, reply *evsReadReply, known *evsReadKnown) (bool, error) {
 	refId, err := IdFromBytes(request.GetRefId())
 	if err != nil || self.verifier == nil || reply.head == nil {
 		return false, nil
@@ -567,6 +569,10 @@ func (self *EvsClient) takeImportServed(ctx context.Context, repoId Id, request 
 		if migrationId != nil {
 			settled, err := self.pins.importSettled(repoId, *migrationId)
 			return !settled, err
+		}
+		if known != nil && known.pinVersion <= reply.head.GetVersion() {
+			// where the pin is past it by now, another read raised it meanwhile, and the pin store places the head
+			return false, nil
 		}
 		pin, held, err := self.pins.Pin(repoId, refId)
 		return err == nil && held && reply.head.GetVersion() < pin.Version && !self.pins.importAsked(repoId), err

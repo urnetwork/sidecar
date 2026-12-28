@@ -306,6 +306,29 @@ func TestEvsReadersWokenByOneNoticeMakeOneRequest(t *testing.T) {
 	}
 }
 
+// A read whose head another read passes while it is in flight asks evs for nothing more: its head is no older than the pin
+// it asked at, so no import can explain it (evs_imported.go's ask row), and it stands as read.
+func TestEvsAReadThatAnotherPassesAsksForNoImport(t *testing.T) {
+	first, second := evsTestContent("before", 100*1024), evsTestContent("another device's push", 100*1024)
+	for _, fresh := range []bool{false, true} {
+		world, reader, counts := newEvsTestSharedWorld(t, first)
+		repo := reader.client.Repo(world.repoId)
+		entered, _, release := counts.holdFirst(t, evsTestReadsPath)
+		earlier := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md", Fresh: fresh})
+		<-entered
+		version := world.push(&evsTestChange{path: "docs/plan.md", content: second, segment: true})
+		reader.client.ReceiveHint(world.repoId, version, evsTestHeadChanged(t, world.refId, version))
+		if content, info, err := evsTestSharedRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"}); err != nil || !bytes.Equal(content, second) || info.HeadVersion != version {
+			t.Fatalf("fresh %t, the later read: %d bytes, %+v, %v", fresh, len(content), info, err)
+		}
+		release()
+		if read := <-earlier; read.err != nil || !bytes.Equal(read.content, first) || read.info.HeadVersion != version-1 {
+			t.Fatalf("fresh %t, the earlier read: %d bytes, %+v, %v", fresh, len(read.content), read.info, read.err)
+		}
+		evsTestRequireReads(t, fmt.Sprintf("fresh %t, a read that another passed", fresh), counts.take(), map[evsTestReadKind]int{evsTestReadsPath: 2, evsTestReadsContent: 2})
+	}
+}
+
 // §32.4: a read that asks for what evs holds from now on joins nothing begun before it, another such read or one a
 // notice woke included, so it sees a push another device made meanwhile.
 func TestEvsAFreshReadJoinsNothing(t *testing.T) {

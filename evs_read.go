@@ -736,7 +736,7 @@ func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, ask 
 		if sharing := self.client.sharing; sharing != nil && !alone {
 			return sharing.reply(ctx, self, refId, request, known, budget)
 		}
-		return self.client.postReadWithin(ctx, self.repoId, request, budget)
+		return self.client.postReadKnowing(ctx, self.repoId, request, budget, &known)
 	}()
 	if err != nil {
 		return nil, nil, err
@@ -745,7 +745,7 @@ func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, ask 
 		objects.close()
 		request.Fresh = true
 		committed = epochs.committedVersion(self.repoId, refId)
-		if reply, objects, err = self.client.postReadWithin(ctx, self.repoId, request, budget); err != nil {
+		if reply, objects, err = self.client.postReadKnowing(ctx, self.repoId, request, budget, &known); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -888,11 +888,17 @@ func (self *EvsClient) postRead(ctx context.Context, repoId Id, request *protoco
 // postRead, the reply's blobs in budget, a read's earlier rounds', nil for one of the reply's own. A merged ref's
 // EvsMoved in the reply is kept as the ref's boundary here and taken off it (acceptMovedServed).
 func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
+	return self.postReadKnowing(ctx, repoId, request, budget, nil)
+}
+
+// postReadWithin for a caller that judges the head against what it knew of the ref as it asked: known, nil for a caller
+// that asked at no pin.
+func (self *EvsClient) postReadKnowing(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget, known *evsReadKnown) (*evsReadReply, *evsReadObjects, error) {
 	reply, objects, err := self.fetchReadWithin(ctx, repoId, request, budget)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := self.settleImportServed(ctx, repoId, request, reply); err != nil {
+	if err := self.settleImportServed(ctx, repoId, request, reply, known); err != nil {
 		objects.close()
 		return nil, nil, err
 	}
@@ -920,9 +926,10 @@ func (self *EvsClient) fetchReadWithin(ctx context.Context, repoId Id, request *
 
 // Takes an import's older history where reply shows one, before a pin past it refuses the head (evs_imported.go), and
 // sends the ERASEs again that are due. ctx is the caller's own: its deadline bounds the ask for the import, and its end
-// says whose silence it was. errEvsRoundStale where the reply's pin fell, or the client left its store.
-func (self *EvsClient) settleImportServed(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, reply *evsReadReply) error {
-	fell, err := self.takeImportServed(ctx, repoId, request, reply)
+// says whose silence it was. known is postReadKnowing's. errEvsRoundStale where the reply's pin fell, or the client left
+// its store.
+func (self *EvsClient) settleImportServed(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, reply *evsReadReply, known *evsReadKnown) error {
+	fell, err := self.takeImportServed(ctx, repoId, request, reply, known)
 	if err == nil && evsImportedErasuresAgain != nil {
 		evsImportedErasuresAgain(ctx, self, repoId)
 	}
