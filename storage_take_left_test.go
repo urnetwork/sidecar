@@ -38,6 +38,8 @@ func newStorageTakeTestLeft(t *testing.T, readsPastStop bool) *storageTakeTestLe
 	}
 	sidecar, networkId := take.device.sidecar, take.world.net.networkId
 	component := sidecar.storageComponent()
+	// our servers know of no move of this log. Until they said so once, a store takes no entry in its first minute
+	component.api = newTestSidecarApi(t, answerWith(200, `{}`))
 	held, err := component.keeper().OpenHeld(t.Context(), &StorageHeldArgs{
 		NetworkId: networkId, GenesisSha256: storageJoinTestGenesis(take.world.net), Settings: sidecar.storageSettings(), Network: true,
 		Host: storageHeldHost{sidecar: sidecar},
