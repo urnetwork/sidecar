@@ -63,6 +63,34 @@ func TestARemovedDeviceSignsItsExportAlone(t *testing.T) {
 	}
 }
 
+// A removed device takes no sign-in in its network. The person's sign-out ends that, and it comes in again as a new one.
+func TestARemovedDeviceComesInAgainOnceItIsSignedOut(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	identity := world.sidecar.currentIdentity()
+	world.installAuthority(t, testAdmissionRow(identity.SidecarId, 12))
+	world.sidecar.enterRevoked(1, identity.SidecarId)
+	awaitTestRunningGeneration(world.sidecar, 0)
+	if err := world.enroll(t.Context()); !errors.Is(err, ErrSidecarRevoked) {
+		t.Fatalf("a removed device signed in: %v", err)
+	}
+	if after := world.sidecar.currentIdentity(); after == nil || after.SidecarId != identity.SidecarId {
+		t.Fatalf("the refused sign-in left %+v", after)
+	}
+	if err := world.sidecar.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatalf("after its sign-out: %v", err)
+	}
+	if after := world.sidecar.currentIdentity(); after == nil || after.SidecarId == identity.SidecarId {
+		t.Fatalf("it came in as %+v", after)
+	}
+}
+
 // The log of the storage it held can name its removal: another device posted it there. Its export comes back all the same.
 func TestAnExportOfARemovedDeviceComesBack(t *testing.T) {
 	loss := newStorageRestoreTestLossWith(t, func(net *testConfigNet) {
