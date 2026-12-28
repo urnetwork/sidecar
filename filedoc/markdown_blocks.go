@@ -6,6 +6,7 @@ package filedoc
 import (
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // A line inside a quote or a list, without what stands before it there: from start up to end in the text.
@@ -109,18 +110,26 @@ type markdownItem struct {
 }
 
 var (
-	markdownRule       = regexp.MustCompile(`^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$`)
-	markdownHeading    = regexp.MustCompile(`^(#{1,6})(?:[ \t]+|$)`)
-	markdownHeadingEnd = regexp.MustCompile(`[ \t]+#+[ \t]*$`)
-	markdownFence      = regexp.MustCompile("^(`{3,}|~{3,})[ \t]*([^`]*)$")
-	markdownBullet     = regexp.MustCompile(`^([-+*])([ \t]+|$)`)
-	markdownNumber     = regexp.MustCompile(`^([0-9]{1,9})([.)])([ \t]+|$)`)
-	markdownCheck      = regexp.MustCompile(`^\[([ xX])\][ \t]+`)
-	markdownUnderline  = regexp.MustCompile(`^(=+|-+)[ \t]*$`)
-	markdownDefinition = regexp.MustCompile(`^\[((?:[^\[\]\\]|\\.)+)\]:[ \t]*(<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$`)
-	markdownColumns    = regexp.MustCompile(`^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$`)
-	markdownHtmlBlock  = regexp.MustCompile(`^(?i)(?:<(?:script|pre|style|textarea)(?:[\s>]|$)|<!--|<\?|<![a-z]|</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|/?>|$))`)
-	markdownHtmlEnds   = []struct{ start, end string }{{"<!--", "-->"}, {"<?", "?>"}, {"<script", "</script>"}, {"<pre", "</pre>"}, {"<style", "</style>"}, {"<textarea", "</textarea>"}}
+	markdownRule = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$`)
+	})
+	markdownHeading    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(#{1,6})(?:[ \t]+|$)`) })
+	markdownHeadingEnd = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[ \t]+#+[ \t]*$`) })
+	markdownFence      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^(`{3,}|~{3,})[ \t]*([^`]*)$") })
+	markdownBullet     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([-+*])([ \t]+|$)`) })
+	markdownNumber     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([0-9]{1,9})([.)])([ \t]+|$)`) })
+	markdownCheck      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\[([ xX])\][ \t]+`) })
+	markdownUnderline  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(=+|-+)[ \t]*$`) })
+	markdownDefinition = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\[((?:[^\[\]\\]|\\.)+)\]:[ \t]*(<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$`)
+	})
+	markdownColumns = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$`)
+	})
+	markdownHtmlBlock = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(?i)(?:<(?:script|pre|style|textarea)(?:[\s>]|$)|<!--|<\?|<![a-z]|</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|/?>|$))`)
+	})
+	markdownHtmlEnds = []struct{ start, end string }{{"<!--", "-->"}, {"<?", "?>"}, {"<script", "</script>"}, {"<pre", "</pre>"}, {"<style", "</style>"}, {"<textarea", "</textarea>"}}
 )
 
 // How far a line is set in, in columns, and how many bytes that is.
@@ -196,13 +205,13 @@ func (self *markdownParser) interrupts(line string) bool {
 	if line != "" && isMarkdownTextStart(line[0]) {
 		return false
 	}
-	if line == "" || line[0] == '>' || markdownHeading.MatchString(line) || markdownFence.MatchString(line) || markdownRule.MatchString(line) || markdownHtmlBlock.MatchString(line) {
+	if line == "" || line[0] == '>' || markdownHeading().MatchString(line) || markdownFence().MatchString(line) || markdownRule().MatchString(line) || markdownHtmlBlock().MatchString(line) {
 		return true
 	}
-	if match := markdownBullet.FindStringSubmatch(line); match != nil && match[2] != "" && strings.TrimSpace(line[len(match[0]):]) != "" {
+	if match := markdownBullet().FindStringSubmatch(line); match != nil && match[2] != "" && strings.TrimSpace(line[len(match[0]):]) != "" {
 		return true
 	}
-	match := markdownNumber.FindStringSubmatch(line)
+	match := markdownNumber().FindStringSubmatch(line)
 	return match != nil && match[1] == "1" && match[3] != "" && strings.TrimSpace(line[len(match[0]):]) != ""
 }
 
@@ -259,15 +268,15 @@ func (self *markdownParser) read(lines []markdownLine, context *markdownContext)
 			i = self.paragraph(lines, i, context)
 			continue
 		}
-		if match := markdownFence.FindStringSubmatch(inner); match != nil {
+		if match := markdownFence().FindStringSubmatch(inner); match != nil {
 			i = self.fenced(lines, i, columns, match, context)
 			continue
 		}
-		if match := markdownHeading.FindStringSubmatch(inner); match != nil {
+		if match := markdownHeading().FindStringSubmatch(inner); match != nil {
 			text := markdownLine{start: content.start + len(match[0]), end: content.end}
 			held := self.line(text)
 			held = strings.TrimRight(held, " \t")
-			if closing := markdownHeadingEnd.FindStringIndex(held); closing != nil {
+			if closing := markdownHeadingEnd().FindStringIndex(held); closing != nil {
 				held = held[:closing[0]]
 			} else if strings.Trim(held, "#") == "" {
 				held = ""
@@ -283,7 +292,7 @@ func (self *markdownParser) read(lines []markdownLine, context *markdownContext)
 			i += 1
 			continue
 		}
-		if markdownRule.MatchString(inner) {
+		if markdownRule().MatchString(inner) {
 			self.add(context, RowLine, lines[i:i+1], nil).row.CanEdit = false
 			i += 1
 			continue
@@ -292,7 +301,7 @@ func (self *markdownParser) read(lines []markdownLine, context *markdownContext)
 			i = self.quoted(lines, i, context)
 			continue
 		}
-		if context.depth < markdownDepth && (markdownBullet.MatchString(inner) || markdownNumber.MatchString(inner)) {
+		if context.depth < markdownDepth && (markdownBullet().MatchString(inner) || markdownNumber().MatchString(inner)) {
 			i = self.list(lines, i, context)
 			continue
 		}
@@ -301,7 +310,7 @@ func (self *markdownParser) read(lines []markdownLine, context *markdownContext)
 			i = end
 			continue
 		}
-		if match := markdownDefinition.FindStringSubmatch(inner); match != nil {
+		if match := markdownDefinition().FindStringSubmatch(inner); match != nil {
 			if name := markdownName(match[1]); self.definitions[name] == "" {
 				self.definitions[name] = unescapeMarkdown(strings.Trim(match[2], "<>"))
 			}
@@ -366,10 +375,10 @@ func (self *markdownParser) html(lines []markdownLine, first int, inner string) 
 	if inner[0] != '<' {
 		return first
 	}
-	isBlock := markdownHtmlBlock.MatchString(inner)
+	isBlock := markdownHtmlBlock().MatchString(inner)
 	if !isBlock {
 		// any other tag, alone on its line
-		if tag := markdownHtml.FindString(inner); tag == "" || strings.TrimSpace(inner[len(tag):]) != "" {
+		if tag := markdownHtml().FindString(inner); tag == "" || strings.TrimSpace(inner[len(tag):]) != "" {
 			return first
 		}
 	}
@@ -412,7 +421,7 @@ func (self *markdownParser) quoted(lines []markdownLine, first int, context *mar
 			}
 			held = append(held, markdownLine{start: lines[end].start + at, end: lines[end].end})
 			inner := strings.TrimSpace(line[at:])
-			isText = inner != "" && !markdownHeading.MatchString(inner) && !markdownFence.MatchString(inner) && !markdownRule.MatchString(inner)
+			isText = inner != "" && !markdownHeading().MatchString(inner) && !markdownFence().MatchString(inner) && !markdownRule().MatchString(inner)
 			continue
 		}
 		if !isText || strings.TrimSpace(line) == "" || self.interrupts(line) {
@@ -450,14 +459,14 @@ func markdownSign(line string) (*markdownItemSign, bool) {
 		return nil, false
 	}
 	inner := line[at:]
-	if inner != "" && isMarkdownTextStart(inner[0]) || markdownRule.MatchString(inner) {
+	if inner != "" && isMarkdownTextStart(inner[0]) || markdownRule().MatchString(inner) {
 		return nil, false
 	}
 	one := &markdownItemSign{kind: RowBullet}
 	space := ""
-	if match := markdownBullet.FindStringSubmatch(inner); match != nil {
+	if match := markdownBullet().FindStringSubmatch(inner); match != nil {
 		one.letter, one.sign, space = match[1], match[1], match[2]
-	} else if match := markdownNumber.FindStringSubmatch(inner); match != nil {
+	} else if match := markdownNumber().FindStringSubmatch(inner); match != nil {
 		one.kind, one.letter, one.sign, space = RowNumber, match[2], match[1]+match[2], match[3]
 		for _, digit := range match[1] {
 			one.number = 10*one.number + int(digit-'0')
@@ -528,7 +537,7 @@ func (self *markdownParser) list(lines []markdownLine, first int, context *markd
 		if sign.kind == RowNumber {
 			item.label = formatInt(number) + sign.letter
 		}
-		if match := markdownCheck.FindStringSubmatch(self.line(held[0])); match != nil && sign.kind == RowBullet {
+		if match := markdownCheck().FindStringSubmatch(self.line(held[0])); match != nil && sign.kind == RowBullet {
 			item.kind, item.isChecked = RowCheck, match[1] != " "
 			item.sign += match[0]
 			held[0].start += len(match[0])
@@ -574,7 +583,7 @@ func (self *markdownParser) paragraph(lines []markdownLine, first int, context *
 		line := self.line(lines[i])
 		if i > first {
 			columns, at := markdownIndent(line)
-			if match := markdownUnderline.FindString(line[at:min(len(line), at+1000)]); match != "" && columns < 4 {
+			if match := markdownUnderline().FindString(line[at:min(len(line), at+1000)]); match != "" && columns < 4 {
 				level = 1
 				if match[0] == '-' {
 					level = 2
@@ -646,7 +655,7 @@ func (self *markdownParser) table(lines []markdownLine, first int, context *mark
 	if len(self.line(lines[first])) > markdownRowByteCount || len(self.line(lines[first+1])) > markdownRowByteCount {
 		return first
 	}
-	columns := markdownColumns.FindString(strings.TrimSpace(self.line(lines[first+1])))
+	columns := markdownColumns().FindString(strings.TrimSpace(self.line(lines[first+1])))
 	head := markdownCells(self.text, lines[first])
 	if columns == "" || len(head) != len(markdownCells(self.text, lines[first+1])) {
 		return first

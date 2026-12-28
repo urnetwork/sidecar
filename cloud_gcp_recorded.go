@@ -10,7 +10,6 @@ package sidecar
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 )
 
 // What the machine is made of.
@@ -27,7 +26,7 @@ type CloudGcpRecordedMachine struct {
 	Launch  *EnclaveRecordedLaunch
 }
 
-var cloudGcpRecordedNamePattern = regexp.MustCompile(`^[a-z]([-a-z0-9]{0,50}[a-z0-9])?$`)
+var cloudGcpRecordedNamePattern = &lazyRegexp{expression: `^[a-z]([-a-z0-9]{0,50}[a-z0-9])?$`}
 
 // The machine as Google's instances.insert takes it.
 func (self *CloudGcpRecordedMachine) Body() ([]byte, error) {
