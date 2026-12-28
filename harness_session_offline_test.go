@@ -480,7 +480,9 @@ func TestSessionStepGivenUp(t *testing.T) {
 	}
 }
 
-// In a Community network the store is a device. Away is away; what it answers is an answer. No other lease goes on without it.
+// In a Community network the store is a device. Away is away; what it answers is an answer. A lease that isn't the person's own goes on
+// too while that device is away, by QD-2094: its term stands still, and its claim counts as it was last known. The person's own goes on
+// without that proof, and takes its claim again once the device is back.
 func TestSessionOfflineCommunityHolder(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	runId, otherId := NewId(), NewId()
@@ -501,8 +503,8 @@ func TestSessionOfflineCommunityHolder(t *testing.T) {
 	}
 	defer other.release()
 	writer.holder.goAway()
-	if err := other.work(t.Context()); !errors.Is(err, ErrSessionClaimUnavailable) || other.live() {
-		t.Fatal("a lease that isn't the person's own went on", err)
+	if err := other.work(t.Context()); err != nil || !other.verify(t.Context()) || !other.live() {
+		t.Fatal("a lease that isn't the person's own ended with its store's holder away", err)
 	}
 	if err := own.work(t.Context()); err != nil || !own.open() || own.live() {
 		t.Fatal("the person's own session stopped", err)
@@ -589,6 +591,28 @@ func TestSessionTurnsWithoutTheStore(t *testing.T) {
 	}
 	if len(agent.harness.Agents()) != 1 {
 		t.Fatal("the agent was closed")
+	}
+}
+
+// A turn that the person stops while the store is away says nothing of the session's claim: the session goes on without its proof.
+func TestSessionStoppedOffline(t *testing.T) {
+	session, world, agent := newTestOfflineAgent(t, nil, nil)
+	log := harnessCollect(t, agent)
+	session.link.set(testLinkFails(errTestNoRoute))
+	call := harnessTextCall("Here.")
+	call.release = make(chan struct{})
+	world.router.script(call)
+	harnessPromptIdle(t, agent, "Hello.")
+	harnessAwait(t, "the model's call", world.router.called)
+	if agent.lease.live() || !agent.lease.open() {
+		t.Fatal("the session isn't open offline, so this tests nothing")
+	}
+	agent.Abort()
+	events := log.until(t, HarnessEventAgentSettled)
+	var shown string
+	events[len(events)-1].Decode("errorMessage", &shown)
+	if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopAborted || shown != "" {
+		t.Fatalf("the stopped turn ended %q and says %q", reason, shown)
 	}
 }
 
