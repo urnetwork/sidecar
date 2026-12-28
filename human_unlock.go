@@ -66,6 +66,7 @@ func (self *humanInputDeskUnlock) ask(ctx context.Context, request *HumanInputRe
 	return err
 }
 
+// Asks at this computer's own unlock and holds a yes to the person who is signed in still; ask tells its refusal on.
 func (self *humanInputDeskUnlock) asked(ctx context.Context, request *HumanInputRequest) error {
 	desk := self.desk()
 	if desk == nil {

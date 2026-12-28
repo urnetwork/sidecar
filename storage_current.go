@@ -133,6 +133,7 @@ func (self *storageOwnTransport) CloseIdleConnections() {
 	storageCloseIdleStreams(transport)
 }
 
+// Closes the idle streams of a transport that keeps any.
 func storageCloseIdleStreams(transport http.RoundTripper) {
 	if closer, ok := transport.(interface{ CloseIdleConnections() }); ok {
 		closer.CloseIdleConnections()
