@@ -222,6 +222,8 @@ func TestStorageBringWhatStayed(t *testing.T) {
 	island := newStorageJoinTestNet(t, "joined network", "phone")
 	device := newStorageJoinTestDevice(t, island.networkId, island.owner)
 	engine := world.engine()
+	// the enrollment's own, or the device makes itself another
+	engine.enrollment = device.sidecar.migrationEnrollment()
 	device.sidecar.migrationEngine.value = engine
 	thisId, holderId := island.owner.sidecarId, NewId()
 	networkSha256 := bytes.Repeat([]byte{2}, sha256.Size)
