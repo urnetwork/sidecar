@@ -55,6 +55,15 @@ type SearchHitRef struct {
 	inexact bool
 }
 
+// What hit's id opens. Whoever names a hit's ref makes it here: an answer's proof compares it whole with the one the
+// session's cursor keeps (searchMcpDelivery), so a field only one of the two had would leave every answer unproven.
+func searchHitRefOf(hit *SearchHit) SearchHitRef {
+	return SearchHitRef{
+		RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind,
+		trust: hit.Trust, inexact: hit.inexact,
+	}
+}
+
 // The engine's cursors.
 type searchCursorTable struct {
 	settings *SidecarSearchSettings
@@ -251,14 +260,11 @@ func (self *searchCursorTable) noteHits(session Id, token string, hits []SearchH
 		cursor.hits = map[string]*SearchHitRef{}
 	}
 	for index, hitId := range hitIds {
-		hit := &hits[index]
 		if _, held := cursor.hits[hitId]; !held {
 			cursor.hitOrder = append(cursor.hitOrder, hitId)
 		}
-		cursor.hits[hitId] = &SearchHitRef{
-			RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind,
-			trust: hit.Trust, inexact: hit.inexact,
-		}
+		ref := searchHitRefOf(&hits[index])
+		cursor.hits[hitId] = &ref
 	}
 	for maxCount < len(cursor.hitOrder) {
 		delete(cursor.hits, cursor.hitOrder[0])
