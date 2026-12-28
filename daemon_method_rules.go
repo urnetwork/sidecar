@@ -862,7 +862,6 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"plan.confirm":                            methodAsksAncestry | methodConfirm,
 	"plan.connect":                            methodAsksAncestry | methodConfirm,
 	"plan.disconnect":                         methodAsksAncestry | methodConfirm,
-	"plan.enclave":                            methodAsksAncestry | methodConfirm,
 	"plan.gateway":                            methodAsksAncestry | methodConfirm,
 	"plan.ls":                                 methodPlain,
 	"plan.retry":                              methodAsksAncestry | methodConfirm,
