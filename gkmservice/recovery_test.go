@@ -45,18 +45,17 @@ func (self *gkmGroupWorld) readRecoveryWraps(token string, memberId sidecar.Id) 
 	return recorder.Code, reply.GetWraps()
 }
 
-// §10.8's recovery wraps: a rotator stages them while gen/<g> is absent, on the repo's cluster; a fetch, by the
-// member's device or its unadmitted client under recovery:<member_id>, serves the newest whose c8 is gen/<g>'s and
-// passes a lost claim's; recovery:<member_id> reaches no other member's; after a rebind the member's device re-wraps
-// to the new binding and deletes the old binding's.
+// §10.8's recovery wraps: a rotator stages them, to the member's current binding, while gen/<g> is absent, on the repo's
+// cluster; a fetch, by the member's device or its unadmitted client under recovery:<member_id>, serves the newest whose
+// c8 is gen/<g>'s and passes a lost claim's; recovery:<member_id> reaches no other member's; after a rebind the member's
+// device re-wraps to the new binding and deletes the old binding's.
 func TestGkmRecoveryWrapsStageReadRewrapAndDelete(t *testing.T) {
 	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	oldBinding := bytes.Repeat([]byte{0xb1}, gkmPrefixByteCount)
 	newBinding := bytes.Repeat([]byte{0xb2}, gkmPrefixByteCount)
-	fixture.auth.recovery[world.memberId] = &RecoveryWrapCoverage{
-		Current: bytes.Repeat([]byte{0xb2}, 32), Retired: [][]byte{bytes.Repeat([]byte{0xb1}, 32)}, RepoIds: []sidecar.Id{world.repoId},
-	}
+	coverage := &RecoveryWrapCoverage{Current: bytes.Repeat([]byte{0xb1}, 32), RepoIds: []sidecar.Id{world.repoId}}
+	fixture.auth.recovery[world.memberId] = coverage
 	key2, claim2 := world.nextGeneration(world.admin, world.key1, nil)
 	lostKey, _ := world.nextGeneration(world.admin, world.key1, nil)
 	item := &protocol.GkmRecoveryWrapItem{MemberId: world.memberId.Bytes(), BindingPrefix: oldBinding, Ciphertext: gkmTestRecoveryCiphertext(1)}
@@ -94,6 +93,8 @@ func TestGkmRecoveryWrapsStageReadRewrapAndDelete(t *testing.T) {
 		t.Errorf("recovery:<member_id> for another member: %d", code)
 	}
 
+	// the member rebinds its recovery key
+	coverage.Current, coverage.Retired = bytes.Repeat([]byte{0xb2}, 32), [][]byte{coverage.Current}
 	rewrap := &protocol.GkmRecoveryWrap{
 		GroupId:          world.groupId.Bytes(),
 		Generation:       2,
