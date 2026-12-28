@@ -74,12 +74,41 @@ func (self *Sidecar) sshAttachIdentity() (*sshDeviceIdentity, error) {
 	return &sshDeviceIdentity{
 		core: self, network: identity.NetworkId, device: identity.SidecarId,
 		registry: registry, signer: signer, settings: self.settings.Ssh,
-		active: func() bool {
-			current, err := keys.activeIdentity()
-			return err == nil && current.NetworkId == identity.NetworkId && current.SidecarId == identity.SidecarId &&
-				current.Generation == identity.Generation && self.authority() == authority
-		},
+		active: self.sshIdentityActive(keys, authority, identity),
 	}, nil
+}
+
+// This device as it reads a room's host key: its enrollment alone, with no signer and no key registry, since nothing
+// signs in on that connection. The grant of such a read is the room's own admission (enclaveBrokerSource.RoomHostKey).
+func (self *Sidecar) sshHostKeyIdentity() (*sshDeviceIdentity, error) {
+	authority, ok := self.authority().(*ConfigAuthority)
+	if !ok || authority == nil || authority.client == nil || self.settings == nil || self.settings.Ssh == nil {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	keys, err := self.SshDeviceKeys()
+	if err != nil {
+		return nil, err
+	}
+	identity, err := keys.activeIdentity()
+	if err != nil {
+		return nil, err
+	}
+	if authority.client.NetworkId() != identity.NetworkId {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	return &sshDeviceIdentity{
+		core: self, network: identity.NetworkId, device: identity.SidecarId, settings: self.settings.Ssh,
+		active: self.sshIdentityActive(keys, authority, identity),
+	}, nil
+}
+
+// Whether keys' device is still identity under authority.
+func (self *Sidecar) sshIdentityActive(keys *SshKeys, authority *ConfigAuthority, identity *SidecarIdentity) func() bool {
+	return func() bool {
+		current, err := keys.activeIdentity()
+		return err == nil && current.NetworkId == identity.NetworkId && current.SidecarId == identity.SidecarId &&
+			current.Generation == identity.Generation && self.authority() == authority
+	}
 }
 
 // Wait for a configuration this device was told of before its own key is
