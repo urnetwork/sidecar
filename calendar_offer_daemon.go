@@ -14,7 +14,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 )
 
 const (
@@ -82,7 +81,7 @@ func DaemonCalendarProposedMethods(taint func(ctx context.Context, call *DaemonC
 				}
 				reply := &DaemonCalendarProposedReply{Events: []*DaemonCalendarProposed{}}
 				for _, offer := range offers {
-					content, err := offer.Ics(time.Now())
+					content, err := offer.Ics(call.Sidecar.clock.Now())
 					if err != nil {
 						continue
 					}

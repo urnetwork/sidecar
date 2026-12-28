@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 )
 
 // What the person agreed to is no longer what holds: the price, the plan, the period or the network. Nothing was sent.
@@ -54,7 +53,7 @@ func (self *ComputePersonClient) call(ctx context.Context, method string, path s
 		return err
 	}
 	if status/100 != 2 {
-		return newSidecarApiError(route, &http.Response{StatusCode: status}, answer, time.Now)
+		return newSidecarApiError(route, &http.Response{StatusCode: status}, answer, RealClock{}.Now)
 	}
 	if json.Unmarshal(answer, result) != nil {
 		return computeReplyError(route, "not its json")

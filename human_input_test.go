@@ -729,43 +729,41 @@ func TestHumanInputErasedDuringCall(t *testing.T) {
 		{name: "after the open", opened: true, fields: []HumanInputField{saved}},
 		{name: "beside another field", confirmed: true, fields: []HumanInputField{saved, code}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			vault, host := &testHumanVault{}, &testErasingHost{testHumanHost: &testHumanHost{text: "826401"}}
-			settings := DefaultHumanInputSettings()
-			settings.DeviceId = NewId()
-			settings.Host = host
-			settings.Vault = vault
-			input, err := NewHumanInput(settings)
+		vault, host := &testHumanVault{}, &testErasingHost{testHumanHost: &testHumanHost{text: "826401"}}
+		settings := DefaultHumanInputSettings()
+		settings.DeviceId = NewId()
+		settings.Host = host
+		settings.Vault = vault
+		input, err := NewHumanInput(settings)
+		if err != nil {
+			t.Fatal(test.name+":", err)
+		}
+		request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}}
+		if err := vault.Save(t.Context(), request.Destination, HumanInputField{Kind: "text", Label: saved.Label}, []byte("synthetic violet")); err != nil {
+			t.Fatal(test.name+":", err)
+		}
+		if test.confirmed {
+			values, err := input.resolve(t.Context(), request, []HumanInputField{saved})
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(test.name+":", err)
 			}
-			request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}}
-			if err := vault.Save(t.Context(), request.Destination, HumanInputField{Kind: "text", Label: saved.Label}, []byte("synthetic violet")); err != nil {
-				t.Fatal(err)
-			}
-			if test.confirmed {
-				values, err := input.resolve(t.Context(), request, []HumanInputField{saved})
-				if err != nil {
-					t.Fatal(err)
-				}
-				values.close()
-			}
-			if test.opened {
-				vault.opened = vault.erase
-			} else {
-				host.during = vault.erase
-			}
-			if values, err := input.resolve(t.Context(), request, test.fields); values != nil || !errors.Is(err, ErrHumanInputUnavailable) {
-				t.Fatalf("a call has the erased value: %v", err)
-			}
-			if len(input.runs[request.RunId].held) != 0 {
-				t.Fatal("the run keeps a copy of the erased value")
-			}
-			input.EndRun(request.RunId)
-			if vault.changed != nil {
-				t.Fatal("a run that ended still watches")
-			}
-		})
+			values.close()
+		}
+		if test.opened {
+			vault.opened = vault.erase
+		} else {
+			host.during = vault.erase
+		}
+		if values, err := input.resolve(t.Context(), request, test.fields); values != nil || !errors.Is(err, ErrHumanInputUnavailable) {
+			t.Fatalf("%s: a call has the erased value: %v", test.name, err)
+		}
+		if len(input.runs[request.RunId].held) != 0 {
+			t.Fatal(test.name + ": the run keeps a copy of the erased value")
+		}
+		input.EndRun(request.RunId)
+		if vault.changed != nil {
+			t.Fatal(test.name + ": a run that ended still watches")
+		}
 	}
 }
 

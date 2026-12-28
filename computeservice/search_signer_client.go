@@ -191,10 +191,10 @@ func (self *httpSearchSignerClient) post(ctx context.Context, path string, body 
 	var err error
 	for i := range self.baseUrls {
 		index := (first + i) % len(self.baseUrls)
-		// a host that hangs leaves the others their share of the bound
+		// a host that hangs leaves the others their share of the bound, which is a context's and so in real time
 		hostCtx, hostCancel := ctx, context.CancelFunc(func() {})
 		if deadline, ok := ctx.Deadline(); ok {
-			hostCtx, hostCancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(self.baseUrls)-i))
+			hostCtx, hostCancel = context.WithTimeout(ctx, deadline.Sub(sidecar.RealClock{}.Now())/time.Duration(len(self.baseUrls)-i))
 		}
 		data, down, hostErr := self.postHost(hostCtx, self.baseUrls[index], path, body)
 		hostCancel()

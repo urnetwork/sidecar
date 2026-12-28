@@ -662,8 +662,9 @@ func TestPlanPhoneReturnsThroughItsLoopback(t *testing.T) {
 			t.Fatalf("the app's scheme completed a sign-in: %v", err)
 		}
 		flow := begin()
-		if !flow.Loopback().Address().Addr().IsLoopback() || !strings.HasPrefix(flow.RedirectUri(), "http://127.0.0.1:") {
-			t.Fatal("the redirect is not the phone's own")
+		// 127.0.0.1 by its number, on the very port that the phone listens on (DESIGN-COMPUTE §30.5)
+		if own := flow.Loopback().Address(); own.Addr().String() != "127.0.0.1" || !strings.HasPrefix(flow.RedirectUri(), "http://"+own.String()+"/") {
+			t.Fatalf("the redirect %s is not the phone's own, which listens on %s", flow.RedirectUri(), own)
 		}
 		redirect = fixture.authorize(flow, nil)
 		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}

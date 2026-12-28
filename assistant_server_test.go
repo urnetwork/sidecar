@@ -200,15 +200,10 @@ func (self *testAssistantApprovals) Status(approvalId Id) (*ApprovalStatus, erro
 func (self *testAssistantComputer) say(answer ApprovalStatusState) (approvalId Id) {
 	self.t.Helper()
 	var update ApprovalUpdateFunction
-	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+	testAwaitDone(self.t, "a request to the person", func() bool {
 		self.set(func() { approvalId, update = self.pending, self.update })
-		if approvalId != (Id{}) {
-			break
-		}
-		if !time.Now().Before(end) {
-			self.t.Fatal("no request reached the person")
-		}
-	}
+		return approvalId != (Id{})
+	})
 	self.set(func() { self.answer = answer })
 	update(approvalId)
 	return approvalId
@@ -268,20 +263,19 @@ func (self *testAssistantComputer) ask(clientId string, areas ...string) (wait s
 // Where the browser goes from the page that waits, once that is over.
 func (self *testAssistantComputer) returned(wait string, cookie *http.Cookie) url.Values {
 	self.t.Helper()
-	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
-		page := self.request("GET", wait, nil, func(r *http.Request) { r.AddCookie(cookie) })
-		if page.Code == http.StatusOK && page.Header().Get("Refresh") != "" && time.Now().Before(end) {
-			continue
-		}
-		address, err := url.Parse(page.Header().Get("Location"))
-		if err != nil || !strings.HasPrefix(address.String(), testAssistantRedirect+"?") {
-			self.t.Fatalf("the page that waits answers %d %q: %s", page.Code, address, page.Body)
-		}
-		if address.Query().Get("state") != "the-state" || address.Query().Get("iss") != "https://"+testAssistantHost {
-			self.t.Errorf("the browser goes back with %s", address)
-		}
-		return address.Query()
+	var page *httptest.ResponseRecorder
+	testAwaitDone(self.t, "the page to stop waiting", func() bool {
+		page = self.request("GET", wait, nil, func(r *http.Request) { r.AddCookie(cookie) })
+		return page.Code != http.StatusOK || page.Header().Get("Refresh") == ""
+	})
+	address, err := url.Parse(page.Header().Get("Location"))
+	if err != nil || !strings.HasPrefix(address.String(), testAssistantRedirect+"?") {
+		self.t.Fatalf("the page that waits answers %d %q: %s", page.Code, address, page.Body)
 	}
+	if address.Query().Get("state") != "the-state" || address.Query().Get("iss") != "https://"+testAssistantHost {
+		self.t.Errorf("the browser goes back with %s", address)
+	}
+	return address.Query()
 }
 
 func (self *testAssistantComputer) token(form url.Values) (tokens *assistantTokens, status int) {
@@ -343,7 +337,7 @@ func TestAssistantsAreOffUntilTurnedOn(t *testing.T) {
 	if metadata.Code != http.StatusOK || !strings.Contains(metadata.Body.String(), `"authorization_servers":["https://`+testAssistantHost+`"]`) {
 		t.Errorf("the computer doesn't name itself as the one that signs in: %s", metadata.Body)
 	}
-	if other := computer.request("GET", assistantPathResource, nil, func(r *http.Request) { r.Host = "mcp.bringyour.com" }); other.Code != http.StatusMisdirectedRequest {
+	if other := computer.request("GET", assistantPathResource, nil, func(r *http.Request) { r.Host = "mcp.example" }); other.Code != http.StatusMisdirectedRequest {
 		t.Errorf("it answers under another name: %d", other.Code)
 	}
 }
@@ -394,7 +388,7 @@ func TestAssistantGetsInWithTheYesAlone(t *testing.T) {
 	if _, status := computer.token(form); status != http.StatusBadRequest {
 		t.Errorf("a code is good twice: %d", status)
 	}
-	form.Set("resource", "https://mcp.bringyour.com/mcp")
+	form.Set("resource", "https://mcp.example/mcp")
 	if _, status := computer.token(form); status != http.StatusBadRequest {
 		t.Errorf("the computer gives a sign-in for another server: %d", status)
 	}
@@ -562,29 +556,27 @@ func TestAssistantsEndWithTheSwitch(t *testing.T) {
 			computer.set(func() { computer.refusal = AssistantServes })
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			computer := newTestAssistantComputer(t)
-			if err := computer.server.TurnOn(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			clientId, tokens, approvalId := computer.let("files")
-			off(computer)
-			if status := computer.call(tokens.AccessToken); status != http.StatusServiceUnavailable || computer.closed != 1 {
-				t.Errorf("it is off, and answers %d", status)
-			}
-			if len(computer.ended) != 1 || computer.ended[0] != approvalId || len(computer.told) != 1 {
-				t.Errorf("the end isn't told: %v %v", computer.ended, computer.told)
-			}
-			if err := computer.server.TurnOn(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if status := computer.call(tokens.AccessToken); status != http.StatusUnauthorized {
-				t.Errorf("on again, the old assistant gets %d", status)
-			}
-			if _, status := computer.token(url.Values{"grant_type": {"refresh_token"}, "client_id": {clientId}, "refresh_token": {tokens.RefreshToken}}); status != http.StatusBadRequest {
-				t.Errorf("on again, the old sign-in goes on: %d", status)
-			}
-		})
+		computer := newTestAssistantComputer(t)
+		if err := computer.server.TurnOn(t.Context()); err != nil {
+			t.Fatal(name+":", err)
+		}
+		clientId, tokens, approvalId := computer.let("files")
+		off(computer)
+		if status := computer.call(tokens.AccessToken); status != http.StatusServiceUnavailable || computer.closed != 1 {
+			t.Errorf("%s: it is off, and answers %d", name, status)
+		}
+		if len(computer.ended) != 1 || computer.ended[0] != approvalId || len(computer.told) != 1 {
+			t.Errorf("%s: the end isn't told: %v %v", name, computer.ended, computer.told)
+		}
+		if err := computer.server.TurnOn(t.Context()); err != nil {
+			t.Fatal(name+":", err)
+		}
+		if status := computer.call(tokens.AccessToken); status != http.StatusUnauthorized {
+			t.Errorf("%s: on again, the old assistant gets %d", name, status)
+		}
+		if _, status := computer.token(url.Values{"grant_type": {"refresh_token"}, "client_id": {clientId}, "refresh_token": {tokens.RefreshToken}}); status != http.StatusBadRequest {
+			t.Errorf("%s: on again, the old sign-in goes on: %d", name, status)
+		}
 	}
 }
 

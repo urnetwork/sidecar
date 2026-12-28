@@ -214,7 +214,8 @@ func evsGitTwinAwaitReceiveAtApplyLock(t *testing.T, answered <-chan string) {
 			t.Fatalf("the push was answered while settle held the apply lock: %s", out)
 		case <-timeout:
 			t.Fatal("the push's receive never came to the apply lock")
-		case <-time.After(time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 }

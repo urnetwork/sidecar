@@ -221,13 +221,11 @@ func TestEvsDropIsCarriedOutByTheRunningComponent(t *testing.T) {
 	if err := component.Attach(&SidecarEnv{Ctx: ctx, queue: queue}); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	testAwaitDone(t, "the drop of the old conflicts", func() bool {
 		state := &SidecarStorageState{}
 		writer.test.client.fillQueueStatus(state)
-		if state.Conflicts == 0 {
-			break
-		}
-	}
+		return state.Conflicts == 0
+	})
 	writer.requireConflicts(t, 0)
 }
 

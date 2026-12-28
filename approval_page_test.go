@@ -167,7 +167,7 @@ func testApprovalPageForms(t *testing.T) map[string]*StoredCanonicalAction {
 // Kind 35, an assistant that asks for areas, and to change them where change is set.
 func testApprovalAssistantUse(t *testing.T, change bool, areas ...AssistantArea) *StoredCanonicalAction {
 	t.Helper()
-	stored, err := NewAssistantUseAction(&AssistantUse{RequestId: recordIdOf(testComputeId(0x72)), Name: "Claude", Site: "claude.ai",
+	stored, err := NewAssistantUseAction(&AssistantUse{RequestId: recordIdOf(testComputeId(0x72)), Name: "Claude", Site: "assistant.example",
 		SidecarId: recordIdOf(testComputeId(0x73)), Address: "https://" + assistantHostPrefix + strings.Repeat("a", assistantHostHashCharCount) + ".net.example" + AssistantMcpPath,
 		Areas: areas, Change: change, Days: 30, Code: "123456"})
 	if err != nil {

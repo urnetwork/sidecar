@@ -1495,7 +1495,7 @@ func TestEvsCreateRepoByATaggedSidecarTakesTheGroupADeviceFormedFirst(t *testing
 		{name: "ephemeral", row: &bridge.SidecarRow{MemberId: evsTestId("member").Bytes(), Ephemeral: true}, won: true},
 		{name: "member device", row: &bridge.SidecarRow{MemberId: evsTestId("member").Bytes()}},
 	} {
-		t.Run(creator.name, func(t *testing.T) {
+		func() {
 			routes := []string{}
 			handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				routes = append(routes, request.Method+" "+request.URL.Path)
@@ -1511,21 +1511,21 @@ func TestEvsCreateRepoByATaggedSidecarTakesTheGroupADeviceFormedFirst(t *testing
 			_, err := test.client.CreateRepo(t.Context(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
 			activated := slices.ContainsFunc(routes, func(route string) bool { return strings.HasSuffix(route, "/activate") })
 			if len(late.created) != 1 {
-				t.Fatalf("%d groups tried", len(late.created))
+				t.Fatalf("%s: %d groups tried", creator.name, len(late.created))
 			}
 			if !creator.won {
 				if !errors.Is(err, ErrGkmGroupFormed) || activated || late.asks != 0 {
-					t.Fatalf("a member device's lost creation: %v, activated %t, %d asks", err, activated, late.asks)
+					t.Fatalf("%s: a member device's lost creation: %v, activated %t, %d asks", creator.name, err, activated, late.asks)
 				}
 				return
 			}
 			if err != nil || !activated {
-				t.Fatalf("the create a device came before: %v, activated %t", err, activated)
+				t.Fatalf("%s: the create a device came before: %v, activated %t", creator.name, err, activated)
 			}
 			if waited := test.clock.waited(); late.asks != 2 || len(waited) != 1 || waited[0] != test.client.settings.GroupFormWait {
-				t.Errorf("%d asks for generation 1, the waits %v", late.asks, waited)
+				t.Errorf("%s: %d asks for generation 1, the waits %v", creator.name, late.asks, waited)
 			}
-		})
+		}()
 	}
 }
 

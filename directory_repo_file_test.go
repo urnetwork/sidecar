@@ -94,82 +94,80 @@ func TestDirectoryRepoFileGoesOverNoVersionItCannotJudge(t *testing.T) {
 		{name: "unread at the put", signing: true},
 		{name: "read by another sync before the put", signing: true, read: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			world := newTestDirectoryWorld(t, nil)
-			owner := world.memberWriter(sidecar.NewId())
-			admin := world.memberWriter(sidecar.NewId())
-			world.publish()
-			repoId := world.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, owner, admin)
-			ownerDevice := world.device(owner)
-			if _, err := ownerDevice.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
-				t.Fatal(err)
-			}
-			ownerDevice.mustSync(t)
+		world := newTestDirectoryWorld(t, nil)
+		owner := world.memberWriter(sidecar.NewId())
+		admin := world.memberWriter(sidecar.NewId())
+		world.publish()
+		repoId := world.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, owner, admin)
+		ownerDevice := world.device(owner)
+		if _, err := ownerDevice.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
+			t.Fatal(test.name+":", err)
+		}
+		ownerDevice.mustSync(t)
 
-			stale := world.directoryAuth.Tip()
-			behind := true
-			var adminDevice *testDirectoryDevice
-			mark := func() {
-				t.Helper()
-				if _, err := ownerDevice.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, Private: true, Confirmed: true}); err != nil {
-					t.Fatal(err)
+		stale := world.directoryAuth.Tip()
+		behind := true
+		var adminDevice *testDirectoryDevice
+		mark := func() {
+			t.Helper()
+			if _, err := ownerDevice.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, Private: true, Confirmed: true}); err != nil {
+				t.Fatal(test.name+":", err)
+			}
+			if test.read {
+				adminDevice.mustSync(t)
+			}
+		}
+		signing := false
+		adminDevice = world.deviceWith(admin, &testDirectoryClientOptions{
+			auth: func() sidecar.DirectoryAuthView {
+				if behind {
+					return stale
 				}
-				if test.read {
-					adminDevice.mustSync(t)
+				return world.directoryAuth.Tip()
+			},
+			sign: func(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
+				if signing && signedType == bridge.SignedType_SIGNED_DIRECTORY_REPO {
+					signing = false
+					mark()
 				}
-			}
-			signing := false
-			adminDevice = world.deviceWith(admin, &testDirectoryClientOptions{
-				auth: func() sidecar.DirectoryAuthView {
-					if behind {
-						return stale
-					}
-					return world.directoryAuth.Tip()
-				},
-				sign: func(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
-					if signing && signedType == bridge.SignedType_SIGNED_DIRECTORY_REPO {
-						signing = false
-						mark()
-					}
-					return admin.sign(purpose, signedType, body, agentId)
-				},
-			})
-			adminDevice.mustSync(t)
-			world.publish()
-			if test.signing {
-				signing = true
-			} else {
-				mark()
-			}
-
-			_, err := adminDevice.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Description: "the redesign", Confirmed: true})
-			if code, ok := sidecar.RecordStreamRefusalCode(err); !ok || code != protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT {
-				t.Fatalf("an item over a marker its device cannot judge yet: %v", err)
-			}
-			if signing {
-				t.Fatal("the marker never came")
-			}
-			reader := world.reader(nil)
-			reader.mustSync(t)
-			if marker := testRepoItemShown(t, reader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate || marker.SignerSidecarId != owner.sidecarId || marker.Announcement.GetVersion() != 2 {
-				t.Fatalf("the owner's marker: %v", marker)
-			}
-
-			behind = false
-			adminDevice.mustSync(t)
-			if marker := testRepoItemShown(t, adminDevice.testDirectoryReader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate {
-				t.Fatalf("the marker at its pin: %v", marker)
-			}
-			if _, err := adminDevice.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
-				t.Fatal(err)
-			}
-			reader.mustSync(t)
-			if shown := testRepoItemShown(t, reader, repoId); shown == nil || shown.Announcement.GetVersion() != 3 || shown.Announcement.GetWhat().GetTitle() != "design notes" {
-				t.Errorf("announced above the marker: %v", shown)
-			}
-			if alarms := reader.alarmReasons(); len(alarms) != 0 {
-				t.Errorf("alarms %v", alarms)
-			}
+				return admin.sign(purpose, signedType, body, agentId)
+			},
 		})
+		adminDevice.mustSync(t)
+		world.publish()
+		if test.signing {
+			signing = true
+		} else {
+			mark()
+		}
+
+		_, err := adminDevice.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Description: "the redesign", Confirmed: true})
+		if code, ok := sidecar.RecordStreamRefusalCode(err); !ok || code != protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT {
+			t.Fatalf("%s: an item over a marker its device cannot judge yet: %v", test.name, err)
+		}
+		if signing {
+			t.Fatal(test.name + ": the marker never came")
+		}
+		reader := world.reader(nil)
+		reader.mustSync(t)
+		if marker := testRepoItemShown(t, reader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate || marker.SignerSidecarId != owner.sidecarId || marker.Announcement.GetVersion() != 2 {
+			t.Fatalf("%s: the owner's marker: %v", test.name, marker)
+		}
+
+		behind = false
+		adminDevice.mustSync(t)
+		if marker := testRepoItemShown(t, adminDevice.testDirectoryReader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate {
+			t.Fatalf("%s: the marker at its pin: %v", test.name, marker)
+		}
+		if _, err := adminDevice.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
+			t.Fatal(test.name+":", err)
+		}
+		reader.mustSync(t)
+		if shown := testRepoItemShown(t, reader, repoId); shown == nil || shown.Announcement.GetVersion() != 3 || shown.Announcement.GetWhat().GetTitle() != "design notes" {
+			t.Errorf("%s: announced above the marker: %v", test.name, shown)
+		}
+		if alarms := reader.alarmReasons(); len(alarms) != 0 {
+			t.Errorf("%s: alarms %v", test.name, alarms)
+		}
 	}
 }

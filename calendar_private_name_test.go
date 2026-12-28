@@ -71,9 +71,9 @@ func TestCalendarCheckKeepsAPrivateNameWithoutAnOverlay(t *testing.T) {
 		{form: CalendarLinkFormIcs, address: "https://nas." + testCalendarOwnZone + "/home.ics", private: true},
 		{form: CalendarLinkFormIcs, address: "webcal://nas.team.users.example/home.ics", private: true},
 		{form: CalendarLinkFormCaldav, address: "http://open." + testCalendarOwnZone + "/", private: false},
-		{form: CalendarLinkFormCaldav, address: "http://app." + testCalendarOwnZone + "/", private: false},
+		{form: CalendarLinkFormCaldav, address: "http://web." + testCalendarOwnZone + "/", private: false},
 		{form: CalendarLinkFormCaldav, address: "http://dav.nas." + testCalendarOwnZone + "/", private: false},
-		{form: CalendarLinkFormIcs, address: "http://app." + testCalendarOwnZone + "/home.ics", private: false},
+		{form: CalendarLinkFormIcs, address: "http://web." + testCalendarOwnZone + "/home.ics", private: false},
 		{form: CalendarLinkFormCaldav, address: "http://nas.other.users.example/", private: false},
 		{form: CalendarLinkFormIcs, address: "http://nas.other.users.example/home.ics", private: false},
 	} {

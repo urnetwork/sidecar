@@ -117,7 +117,7 @@ func TestServiceOrigins(t *testing.T) {
 		"a page over http":            {[]Service{{ServiceUrl, "http://shop.example/"}, {ServiceDomain, "shop.example"}}, []string{}},
 		"a page's bare name":          {[]Service{{ServiceUrl, "shop.example"}}, []string{}},
 		"an app's domains":            {[]Service{{ServiceDomain, "login.shop.example"}, {ServiceDomain, "shop.example"}, {ServiceDomain, "pay.example"}}, []string{"https://login.shop.example", "https://pay.example"}},
-		"an app that names no site":   {[]Service{{ServiceApp, "example.app"}}, []string{}},
+		"an app that names no site":   {[]Service{{ServiceApp, "example.shop.android"}}, []string{}},
 		"nothing":                     {nil, []string{}},
 	} {
 		if origins := ServiceOrigins(test.services); !slices.Equal(origins, test.want) {

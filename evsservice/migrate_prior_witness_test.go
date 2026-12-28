@@ -135,7 +135,7 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 		{name: "what the entry names, under another key", stands: true, forged: true, entry: true, proven: true},
 		{name: "no proof beside an entry", stands: true, entry: true},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		func() {
 			world := newMergeArrivalFixture(t)
 			check := world.check
 			repoId, refId := check.repoId, check.refId
@@ -143,7 +143,7 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 			first := world.sourceOnlyPush(refId, 0, start)
 			statement, err := sidecar.ParseEvsStatement(first.GetStatement())
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(c.name+":", err)
 			}
 			key := check.otherKey
 			if c.forged {
@@ -162,7 +162,7 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 				MigrationId: world.migrationId, SourceGenesisSha256: world.genesis[:], Auth: pin, RefsProof: proof,
 			})
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(c.name+":", err)
 			}
 			if c.entry {
 				brought := world.brought()
@@ -178,7 +178,7 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 			world.appendState(check.signingKey, []sidecar.Id{check.signerId, check.otherId}, admins...)
 			check.authLog.Retain(check.auth.Pin().GetVersion())
 			if _, err := check.auth.At(pin); !errors.Is(err, sidecar.ErrGkmAuthNotRetained) {
-				t.Fatalf("the witness's pin: %v", err)
+				t.Fatalf("%s: the witness's pin: %v", c.name, err)
 			}
 			world.auth.grant(check.signerId, repoId, sidecar.AclEvsAdmin)
 			world.token = world.pushFixture.token(check.signerId, "admin")
@@ -196,13 +196,13 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 			world.requireCommitted(world.call(world.token, http.MethodPost, path+"&prior_version=1", first), 1)
 			world.requireCommitted(world.call(world.token, http.MethodPost, path+"&prior_witness=verify", body), 1)
 			if response := world.activateWhole(); response.Code != http.StatusOK {
-				t.Fatalf("activate: %d %s", response.Code, refusalOf(t, response).GetCode())
+				t.Fatalf("%s: activate: %d %s", c.name, response.Code, refusalOf(t, response).GetCode())
 			}
 			reply := world.read(world.token, &protocol.EvsReadRequest{RefId: refId.Bytes(), Fresh: true})
 			if reply.head.GetVersion() != 1 || len(reply.objects) != 1 || !bytes.Equal(reply.objects[0].GetBody(), witness) {
-				t.Fatal("the moved ref does not serve its witness unchanged")
+				t.Fatal(c.name + ": the moved ref does not serve its witness unchanged")
 			}
-		})
+		}()
 	}
 }
 

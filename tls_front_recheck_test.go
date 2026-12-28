@@ -95,34 +95,32 @@ func TestTlsFrontOpenSocketEndsWithItsVisitorsWayIn(t *testing.T) {
 				fixture.policy.setRules([]AclTlsRoute{{Prefix: "/", Mode: required}, {Prefix: "/elsewhere", Mode: public}}, invites)
 			}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
-				grant := fixture.policy.setGrant(test.audience, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
-				grant.OpenRoutes = true
-				fixture.policy.setRules([]AclTlsRoute{{Prefix: "/", Mode: test.mode}}, invites)
-				fixture.policy.members[memberId] = true
-			})
-			session := ""
-			switch {
-			case !test.signedIn:
-			case test.audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS:
-				session = fixture.sealSession(t, memberId)
-			default:
-				session = fixture.sealAccountSession(t, NewId(), test.audience)
-			}
-			conn, reader := tlsRecheckTestSocket(t, fixture, "/socket", session)
-			for range 3 {
-				fixture.clock.advance(fixture.settings.AudienceRecheckInterval)
-				if !tlsRecheckTestEchoes(conn, reader) {
-					t.Fatal("ended with nothing changed")
-				}
-			}
-			test.change(fixture)
-			fixture.clock.advance(fixture.settings.AudienceRecheckInterval)
-			if echoes := tlsRecheckTestEchoes(conn, reader); echoes == test.ends {
-				t.Errorf("goes on: %t", echoes)
-			}
+		fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+			grant := fixture.policy.setGrant(test.audience, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+			grant.OpenRoutes = true
+			fixture.policy.setRules([]AclTlsRoute{{Prefix: "/", Mode: test.mode}}, invites)
+			fixture.policy.members[memberId] = true
 		})
+		session := ""
+		switch {
+		case !test.signedIn:
+		case test.audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS:
+			session = fixture.sealSession(t, memberId)
+		default:
+			session = fixture.sealAccountSession(t, NewId(), test.audience)
+		}
+		conn, reader := tlsRecheckTestSocket(t, fixture, "/socket", session)
+		for range 3 {
+			fixture.clock.advance(fixture.settings.AudienceRecheckInterval)
+			if !tlsRecheckTestEchoes(conn, reader) {
+				t.Fatal(test.name + ": ended with nothing changed")
+			}
+		}
+		test.change(fixture)
+		fixture.clock.advance(fixture.settings.AudienceRecheckInterval)
+		if echoes := tlsRecheckTestEchoes(conn, reader); echoes == test.ends {
+			t.Errorf("%s: goes on: %t", test.name, echoes)
+		}
 	}
 }
 
@@ -161,15 +159,8 @@ func TestTlsFrontRecheckEndsWithItsRequest(t *testing.T) {
 	conn.CloseWrite()
 	io.Copy(io.Discard, reader)
 	conn.Close()
-	guard := time.Now().Add(tlsFrontTestGuard)
-	for {
+	testAwaitDone(t, "the end of the socket's check with the socket", func() bool {
 		count, _ := fixture.clock.armed(fixture.settings.AudienceRecheckInterval)
-		if count == 0 {
-			return
-		}
-		if guard.Before(time.Now()) {
-			t.Fatalf("%d checks after its end", count)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return count == 0
+	})
 }

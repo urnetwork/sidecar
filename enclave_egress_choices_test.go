@@ -293,53 +293,51 @@ func TestEnclaveEgressChoicesLeavesDirect(t *testing.T) {
 		// it passes none on the way, so what it took while it was offline before is said and signed
 		{name: "device after input offline", choice: "exit-a", exitId: exit, first: EnclaveEgressNone, filed: exits, mode: EnclaveEgressExits, tainted: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			choices := newTestEnclaveEgressDirect(t)
-			id := choices.file.EnclaveId
-			if test.row != nil {
-				row := *test.row
-				row.Subject = EnclaveIdTagAtom(id)
-				choices.world.specs = []*BridgeLedgerEgress{&row}
+		choices := newTestEnclaveEgressDirect(t)
+		id := choices.file.EnclaveId
+		if test.row != nil {
+			row := *test.row
+			row.Subject = EnclaveIdTagAtom(id)
+			choices.world.specs = []*BridgeLedgerEgress{&row}
+		}
+		choices.facts.ExitSidecarId, choices.facts.ExitTagId, choices.facts.TookTainted = test.exitId, test.tagId, test.tainted
+		review, err := choices.choices.Plan(t.Context(), id, test.choice)
+		if err != nil {
+			t.Fatal(test.name+":", err)
+		}
+		if review.Current != EnclaveEgressDirect || review.BridgeMode != test.first || review.TookTainted != test.tainted ||
+			!review.Matches(choices.file.Name, id, test.choice) {
+			t.Fatalf("%s: review: %+v", test.name, review)
+		}
+		if err := choices.choices.Confirm(t.Context(), *review, SidecarActConfirmed); err != nil {
+			t.Fatal(test.name+": a move off direct was refused", err)
+		}
+		if len(choices.world.filed) != 1 || len(choices.world.actions) != 0 {
+			t.Fatal(test.name+": filed", len(choices.world.filed), len(choices.world.actions))
+		}
+		filed := choices.world.filed[0]
+		if filed.Subject != EnclaveIdTagAtom(id) || filed.Mode != test.filed || filed.ExitTagId != test.tagId || filed.TookTainted != test.tainted ||
+			(test.exitId != Id{}) != slices.Equal(filed.ExitSidecarIds, []Id{test.exitId}) {
+			t.Fatalf("%s: filed: %+v", test.name, filed)
+		}
+		read, err := choices.launch.store.Read(t.Context(), id)
+		if err != nil {
+			t.Fatal(test.name+":", err)
+		}
+		if read.File.Egress != string(test.mode) || read.File.EgressOffEffectKey != "" {
+			t.Fatal(test.name+": the settings file says", read.File.Egress, read.File.EgressOffEffectKey)
+		}
+		// the approval may come later, when its check runs again
+		if err := filed.recheck(t.Context()); err != nil {
+			t.Fatal(test.name+": the same move no longer holds", err)
+		}
+		// what the enclave takes in while this move keeps it offline was never shown to the person
+		if test.first == EnclaveEgressNone && test.mode != EnclaveEgressNone && !test.tainted {
+			choices.facts.TookTainted = true
+			if err := filed.recheck(t.Context()); !errors.Is(err, ErrEnclaveSettingsConflict) {
+				t.Fatal(test.name+": input taken since was not checked", err)
 			}
-			choices.facts.ExitSidecarId, choices.facts.ExitTagId, choices.facts.TookTainted = test.exitId, test.tagId, test.tainted
-			review, err := choices.choices.Plan(t.Context(), id, test.choice)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if review.Current != EnclaveEgressDirect || review.BridgeMode != test.first || review.TookTainted != test.tainted ||
-				!review.Matches(choices.file.Name, id, test.choice) {
-				t.Fatalf("review: %+v", review)
-			}
-			if err := choices.choices.Confirm(t.Context(), *review, SidecarActConfirmed); err != nil {
-				t.Fatal("a move off direct was refused", err)
-			}
-			if len(choices.world.filed) != 1 || len(choices.world.actions) != 0 {
-				t.Fatal("filed", len(choices.world.filed), len(choices.world.actions))
-			}
-			filed := choices.world.filed[0]
-			if filed.Subject != EnclaveIdTagAtom(id) || filed.Mode != test.filed || filed.ExitTagId != test.tagId || filed.TookTainted != test.tainted ||
-				(test.exitId != Id{}) != slices.Equal(filed.ExitSidecarIds, []Id{test.exitId}) {
-				t.Fatalf("filed: %+v", filed)
-			}
-			read, err := choices.launch.store.Read(t.Context(), id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if read.File.Egress != string(test.mode) || read.File.EgressOffEffectKey != "" {
-				t.Fatal("the settings file says", read.File.Egress, read.File.EgressOffEffectKey)
-			}
-			// the approval may come later, when its check runs again
-			if err := filed.recheck(t.Context()); err != nil {
-				t.Fatal("the same move no longer holds", err)
-			}
-			// what the enclave takes in while this move keeps it offline was never shown to the person
-			if test.first == EnclaveEgressNone && test.mode != EnclaveEgressNone && !test.tainted {
-				choices.facts.TookTainted = true
-				if err := filed.recheck(t.Context()); !errors.Is(err, ErrEnclaveSettingsConflict) {
-					t.Fatal("input taken since was not checked", err)
-				}
-			}
-		})
+		}
 	}
 }
 

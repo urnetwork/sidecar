@@ -136,40 +136,38 @@ func TestMeasuredEnclaveBridgeTakesItsDaemonsMode(t *testing.T) {
 		"none":              {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE},
 		"an unknown mode":   {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode(99), bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE},
 	} {
-		t.Run(name, func(t *testing.T) {
-			measured := newRouteTest(t, egressSpecTestFixture(test.stated), func(settings *device.BridgeSettings) {
-				settings.EnclaveEgressNone = true
-			})
-			closed := func() {
-				t.Helper()
-				if _, ok := measured.bridge.Route(packet).(*device.BridgeRejectClient); !ok || measured.bridge.Status().EgressMode != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE {
-					t.Fatalf("it isn't closed: %+v", measured.bridge.Status())
-				}
-			}
-			closed()
-			if !measured.bridge.SetEnclaveEgress(test.set) {
-				t.Fatal("a measured enclave's bridge refused its daemon's word")
-			}
-			if mode := measured.bridge.Status().EgressMode; mode != test.want {
-				t.Fatalf("%v is in force, want %v", mode, test.want)
-			}
-			switch test.want {
-			case bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS:
-				if link := measured.awaitLink(packet); link.Target != sidecartest.BridgeFixtureClientId(8) {
-					t.Fatalf("it left over %v", link.Target)
-				}
-			case bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO:
-				if client := measured.bridge.Route(packet); client != nil {
-					t.Fatalf("it went to %T, want the device's own route", client)
-				}
-			default:
-				closed()
-			}
-			if !measured.bridge.SetEnclaveEgress(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE) {
-				t.Fatal("a measured enclave's bridge refused to close")
-			}
-			closed()
+		measured := newRouteTest(t, egressSpecTestFixture(test.stated), func(settings *device.BridgeSettings) {
+			settings.EnclaveEgressNone = true
 		})
+		closed := func() {
+			t.Helper()
+			if _, ok := measured.bridge.Route(packet).(*device.BridgeRejectClient); !ok || measured.bridge.Status().EgressMode != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE {
+				t.Fatalf("%s: it isn't closed: %+v", name, measured.bridge.Status())
+			}
+		}
+		closed()
+		if !measured.bridge.SetEnclaveEgress(test.set) {
+			t.Fatal(name + ": a measured enclave's bridge refused its daemon's word")
+		}
+		if mode := measured.bridge.Status().EgressMode; mode != test.want {
+			t.Fatalf("%s: %v is in force, want %v", name, mode, test.want)
+		}
+		switch test.want {
+		case bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS:
+			if link := measured.awaitLink(packet); link.Target != sidecartest.BridgeFixtureClientId(8) {
+				t.Fatalf("%s: it left over %v", name, link.Target)
+			}
+		case bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO:
+			if client := measured.bridge.Route(packet); client != nil {
+				t.Fatalf("%s: it went to %T, want the device's own route", name, client)
+			}
+		default:
+			closed()
+		}
+		if !measured.bridge.SetEnclaveEgress(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE) {
+			t.Fatal(name + ": a measured enclave's bridge refused to close")
+		}
+		closed()
 	}
 	ordinary := newRouteTest(t, egressSpecTestFixture(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE), nil)
 	if ordinary.bridge.SetEnclaveEgress(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO) ||
