@@ -17401,8 +17401,8 @@ paid      under its claim the mover asks for the plan again. One that came back 
 again     a store that moved down and whose plan comes back moves up whole again. Its holder, any Owner's device and
           not the log's founder alone, stops the log and hands api what follows api's own tip, or that tip alone
           where nothing does (QD-1569); its repos arrive in the tombstones they left once their frees are done,
-          at a store that comes back home alike, and until then the move waits, says so and goes on when it is
-          started again.
+          at a store that comes back home alike, and until then the move waits, says so and goes on by itself, the
+          device that moves it asking again every 30 s.
           A device's store that takes a log back holds its gate at the log's tip before any repo follows, as for an
           entry it appends, since the repos bring statements signed at the entries the other store took. A log that
           comes back from another holder than the one it was stopped for, having gone on through a third, is taken
