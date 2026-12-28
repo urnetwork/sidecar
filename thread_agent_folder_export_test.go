@@ -181,7 +181,7 @@ func TestThreadAgentFolderDropsAndRestoresABranch(t *testing.T) {
 	for _, act := range []struct {
 		verb string
 		want string
-	}{{ThreadDrop, ""}, {ThreadRestore, "pears " + tip}} {
+	}{{verb: ThreadDrop}, {verb: ThreadRestore, want: "pears " + tip}} {
 		choice := &ThreadChoice{Id: threadReviewId(version.Thread.Id), Verb: act.verb}
 		sheet, err := h.PreviewThread(t.Context(), choice)
 		if err != nil {

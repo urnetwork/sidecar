@@ -612,10 +612,11 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 func TestPlanDisclosureTextsAreSection3013(t *testing.T) {
 	version1 := testDisclosureDesignVersion1(t)
 	registry := newTestDisclosureRegistry(t, &testDisclosureSource{policy: testDisclosurePolicy(t)})
-	for _, planId := range []string{PlanIdChatGpt, PlanIdGrok} {
+	// Grok's alone says where a login made on ur.io is kept, for only its sign-in works there
+	for planId, exposed := range map[string]int{PlanIdChatGpt: 4, PlanIdGrok: 5} {
 		id := PlanDisclosureId(planId)
 		want := version1[id]
-		if want == nil || len(want.exposed) != 5 || len(want.private) != 2 {
+		if want == nil || len(want.exposed) != exposed || len(want.private) != 2 {
 			t.Fatalf("§30.13's text of %s: %+v", id, want)
 		}
 		view, err := registry.View(id, "en")

@@ -640,26 +640,22 @@ func importPack(ctx context.Context, objects *GitObjectStore, proposal *programP
 		return true
 	}
 	blobs := []EvsGitOid{}
-	var changed func(before *EvsGitOid, after EvsGitOid) error
-	changed = func(before *EvsGitOid, after EvsGitOid) error {
+	read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return objects.ReadTree(ctx, oid) }
+	var changed func(tally *evsGitTreeTally, pathByteCount int, before *EvsGitOid, after EvsGitOid) error
+	changed = func(tally *evsGitTreeTally, pathByteCount int, before *EvsGitOid, after EvsGitOid) error {
 		if before != nil && *before == after || !add(after) {
 			return nil
 		}
-		stood := map[string]EvsGitRawEntry{}
-		if before != nil {
-			entries, err := objects.ReadTree(ctx, *before)
-			if err != nil {
-				return err
-			}
-			for _, entry := range entries {
-				stood[string(entry.Name)] = entry
-			}
-		}
-		entries, err := objects.ReadTree(ctx, after)
+		sides, err := tally.openTrees(pathByteCount, read, before, &after)
 		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
+		defer tally.leave()
+		stood := map[string]EvsGitRawEntry{}
+		for _, entry := range sides[0] {
+			stood[string(entry.Name)] = entry
+		}
+		for _, entry := range sides[1] {
 			old, held := stood[string(entry.Name)]
 			switch {
 			case held && old.Oid == entry.Oid || entry.CanonMode == EvsGitModeGitlink:
@@ -670,7 +666,7 @@ func importPack(ctx context.Context, objects *GitObjectStore, proposal *programP
 					oid := old.Oid
 					below = &oid
 				}
-				if err := changed(below, entry.Oid); err != nil {
+				if err := changed(tally, pathByteCount+len(entry.Name)+1, below, entry.Oid); err != nil {
 					return err
 				}
 			default:
@@ -695,7 +691,8 @@ func importPack(ctx context.Context, objects *GitObjectStore, proposal *programP
 		}
 		add(oid)
 		before := tree
-		if err := changed(&before, commit.TreeOid); err != nil {
+		// each commit is held to what one push may change
+		if err := changed(&evsGitTreeTally{settings: DefaultEvsGitTreeSettings()}, 0, &before, commit.TreeOid); err != nil {
 			return nil, err
 		}
 		parent, tree = oid, commit.TreeOid

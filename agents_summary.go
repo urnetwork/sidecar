@@ -300,7 +300,7 @@ func (self *agentsWalks) readSummary(ctx context.Context, repo AgentsRepoAccess,
 
 // A card's summary, read from the agents repo at place.
 func (self *AgentsClient) readSummary(ctx context.Context, place *agentsPlace, card *AgentCard) (*AgentSummaryRead, error) {
-	return self.walks.readSummary(ctx, place.agentsRepo, place.agentsRepoId, self.cardJudge(place), card)
+	return self.walks.readSummary(ctx, evsLooked(ctx, place.agentsRepo), place.agentsRepoId, self.cardJudge(place), card)
 }
 
 // The newest summary of card's agent its writer pushed, each version passed over before it alarmed through alarm, read

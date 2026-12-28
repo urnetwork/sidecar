@@ -72,6 +72,7 @@ type testCloudClaimWorld struct {
 
 func newTestCloudClaimWorld(t *testing.T) *testCloudClaimWorld {
 	t.Helper()
+	testStandInsOnly(t)
 	world := &testCloudClaimWorld{testCloudWizardWorld: newTestCloudWizardWorld(t), stackId: testConfigId("the laptop's stack")}
 	world.cloud = &testCloudClaimAdapter{testCloudAdapter: world.adapter, servers: map[Id]*CloudStackFacts{}, signedIn: map[Id]bool{}}
 	world.rebuild(t, world.cloud)

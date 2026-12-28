@@ -16,7 +16,8 @@ package fault
 //	            refusal alarms naming its signer
 //	compromise  after a compromise revocation of E from a since_n at or before its pin, its version of C is void and
 //	            alarms, and another admin's device re-signs it at a higher version from its attested fields alone
-//	lost        after E's lost revocation its version of L still stands, and that admin's device re-signs it whole
+//	lost        after E's lost revocation its version of L still stands, and that admin's device, an admin of L since,
+//	            re-signs it whole
 //
 // After every step, FI-25 as the authorship world holds it, the ledger of rights carrying each removal's position and
 // time. TestFs101MutantAStateWithoutTheRemovalFails runs the case where the removal of T's admin never reaches the
@@ -48,15 +49,21 @@ var Fs101M6 = Register("FS-101", "entries", []Tier{TierT2}, Fs101RepoItemsAcross
 // published.
 func (self *authorWorld) repo(admins ...sidecar.Id) sidecar.Id {
 	repoId := sidecar.NewId()
-	next := self.directoryAuth.Tip().Pin().GetVersion() + 1
 	repo := &sidecartest.FakeDirectoryRepo{Kind: protocol.RepoKind_REPO_KIND_GENERAL}
 	self.rights[repoId] = map[sidecar.Id]*dirRight{}
-	for _, admin := range admins {
-		repo.Admins = append(repo.Admins, sidecartest.FakeDirectoryRepoAdmin{SidecarId: admin, At: next})
-		self.rights[repoId][admin] = &dirRight{from: next}
-	}
 	self.directoryFixture.Repos[repoId] = repo
+	for _, admin := range admins {
+		self.addAdmin(repoId, admin)
+	}
 	return repoId
+}
+
+// Makes admin an admin of repoId at the next position, in the ledger too. Not yet published.
+func (self *authorWorld) addAdmin(repoId sidecar.Id, admin sidecar.Id) {
+	next := self.directoryAuth.Tip().Pin().GetVersion() + 1
+	repo := self.directoryFixture.Repos[repoId]
+	repo.Admins = append(repo.Admins, sidecartest.FakeDirectoryRepoAdmin{SidecarId: admin, At: next})
+	self.rights[repoId][admin] = &dirRight{from: next}
 }
 
 // Ends every admin's right on repoId at the next position, in the ledger and, unless withheld, in the state. Not yet
@@ -252,7 +259,8 @@ func Fs101RepoItemsAcrossRetentionOf(state *authorState, mutant bool) *Schedule 
 			return nil
 		}),
 		authorStep(state, "daemonF", func(ctx context.Context, world *authorWorld) error {
-			// C and L: two repos with a second admin's device, which reads both items before either revocation
+			// C and L: two repos, C with a second admin's device, which reads both items before either revocation. It
+			// becomes an admin of L later: a device moves the items of its repos from the entries onto their files
 			var err error
 			if second, err = world.member(ctx, "second admin F", sidecar.NewId()); err != nil {
 				return err
@@ -267,7 +275,7 @@ func Fs101RepoItemsAcrossRetentionOf(state *authorState, mutant bool) *Schedule 
 			}
 			world.publish()
 			state.ids["C"] = world.repo(compromised.sidecarId, second.sidecarId)
-			state.ids["L"] = world.repo(lost.sidecarId, second.sidecarId)
+			state.ids["L"] = world.repo(lost.sidecarId)
 			world.publish()
 			state.counts["nc"] = int(world.directoryAuth.Tip().Pin().GetVersion())
 			nowMillis := world.clock.Now().UnixMilli()
@@ -342,8 +350,9 @@ func Fs101RepoItemsAcrossRetentionOf(state *authorState, mutant bool) *Schedule 
 			return nil
 		}),
 		authorStep(state, "authority", func(ctx context.Context, world *authorWorld) error {
-			// a lost revocation of L's signer: its version still stands, and F re-signs it whole
+			// a lost revocation of L's signer: its version still stands, and F, an admin of L now, re-signs it whole
 			lost := world.forgers["lost admin"]
+			world.addAdmin(state.ids["L"], second.sidecarId)
 			world.directoryFixture.Sidecars[lost.sidecarId].RevokedAt = world.directoryAuth.Tip().Pin().GetVersion() + 1
 			world.publish()
 			if err := world.reader.client.Sync(ctx); err != nil {

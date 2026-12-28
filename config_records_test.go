@@ -184,13 +184,17 @@ func testConfigUnknown() []byte {
 func TestConfigTypesAreWhatTheLogCarries(t *testing.T) {
 	want := []bridge.SignedType{}
 	for number := range bridge.SignedType_name {
+		if bridge.SignedType(number) == bridge.SignedType_SIGNED_MEMBER_ACT {
+			// no log statement: what api takes before it ends a member's access (signed.proto)
+			continue
+		}
 		if number>>8 == 0x11 || number>>8 == 0x12 || (number >= 0x1901 && number <= 0x1907) {
 			want = append(want, bridge.SignedType(number))
 		}
 	}
 	slices.Sort(want)
-	// §8.8's fifteen, ApprovalDelivery and RepoPrefixRules (QD-212), §7.9's twenty-two, §17.8's seven
-	if len(want) != 17+22+7 {
+	// §8.8's fifteen, ApprovalDelivery and RepoPrefixRules (QD-212), §7.9's twenty-one and its three of the roles, §17.8's seven
+	if len(want) != 17+24+7 {
 		t.Errorf("found %d types", len(want))
 	}
 	if got := testConfigTypes(); !slices.Equal(got, want) {

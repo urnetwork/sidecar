@@ -75,7 +75,12 @@ func sendPushDroppedAsForged(
 	if carriedCount := len(capture.FrameSizes(connect.ControlId, clientId)); carriedCount != 0 {
 		t.Fatalf("ControlId sent the client %d frames before the link was P2P", carriedCount)
 	}
-	forgedCountBefore := client.ReceiveStats().ForgedSourceDropCount
+	// a frame whose source is not the link's peer: refused as it is read from the link, else by the receive loop
+	forgedDropCount := func() uint64 {
+		stats := client.ReceiveStats()
+		return stats.P2pSourceDropCount + stats.ForgedSourceDropCount
+	}
+	forgedCountBefore := forgedDropCount()
 	net.SetLink(connect.ControlId, clientId, &LinkConditions{TransportType: connect.TransportTypeP2p})
 	resident, err := net.AddResident(clientId)
 	if err != nil {
@@ -139,7 +144,7 @@ func sendPushDroppedAsForged(
 	var forgedCount uint64
 	for {
 		// read before the carried count, so a count past it is a frame counted twice, or a source other than ControlId
-		forgedCount = client.ReceiveStats().ForgedSourceDropCount - forgedCountBefore
+		forgedCount = forgedDropCount() - forgedCountBefore
 		carriedCount := uint64(len(capture.FrameSizes(connect.ControlId, clientId)))
 		if carriedCount < forgedCount {
 			t.Fatalf("connect dropped %d frames as forged, more than the %d ControlId sent", forgedCount, carriedCount)

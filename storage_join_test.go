@@ -232,13 +232,14 @@ type storageJoinTestHolders struct {
 	stateLock sync.Mutex
 	stores    map[Id]*storageJoinTestStore
 	listeners map[Id]*storageStreamListener
+	servers   map[Id]*http.Server
 	dialed    []*StorageHolder
 	// what a dial of a holder that serves nothing answers, nil for no listener
 	dialErr error
 }
 
 func newStorageJoinTestHolders(t testing.TB) *storageJoinTestHolders {
-	holders := &storageJoinTestHolders{stores: map[Id]*storageJoinTestStore{}, listeners: map[Id]*storageStreamListener{}}
+	holders := &storageJoinTestHolders{stores: map[Id]*storageJoinTestStore{}, listeners: map[Id]*storageStreamListener{}, servers: map[Id]*http.Server{}}
 	t.Cleanup(func() {
 		holders.stateLock.Lock()
 		defer holders.stateLock.Unlock()
@@ -261,6 +262,19 @@ func (self *storageJoinTestHolders) serve(holderId Id, store *storageJoinTestSto
 	}
 	self.stores[holderId] = store
 	self.listeners[holderId] = listener
+	self.servers[holderId] = server
+}
+
+// holderId is switched off: nothing listens there, and the connections it had are gone.
+func (self *storageJoinTestHolders) switchOff(holderId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if listener := self.listeners[holderId]; listener != nil {
+		listener.Close()
+		self.servers[holderId].Close()
+		delete(self.listeners, holderId)
+		delete(self.servers, holderId)
+	}
 }
 
 func (self *storageJoinTestHolders) remoteDial(holder *StorageHolder) StorageHolderDial {
@@ -439,7 +453,7 @@ func (self *storageJoinTestDevice) restart() *Sidecar {
 	sidecar.instance = self.instance
 	networkId := self.networkId
 	sidecar.networkId = &networkId
-	sidecar.setIdentity(nil, &SidecarIdentity{SidecarId: self.device.sidecarId, IdentityPublicKey: self.device.publicKey()})
+	sidecar.setIdentity(nil, &SidecarIdentity{NetworkId: networkId, SidecarId: self.device.sidecarId, IdentityPublicKey: self.device.publicKey()})
 	sidecar.setStorageRemoteDial(self.holders.remoteDial)
 	storageCurrentTestCloseRemotes(self.t, sidecar)
 	sidecar.setStorageJoinList(self.listing.list)
@@ -447,6 +461,27 @@ func (self *storageJoinTestDevice) restart() *Sidecar {
 	self.sidecar = sidecar
 	self.installFollower(sidecar)
 	return sidecar
+}
+
+// Has this device's keychain hold its keys, as an enrolled one's does, so that it signs.
+func (self *storageJoinTestDevice) keepsItsKeys() {
+	self.t.Helper()
+	secrets := self.instance.secrets(self.networkId, sidecarCoreSecretsNamespace)
+	binding := testBindingFields()
+	binding.NetworkId, binding.SidecarId = self.networkId, self.device.sidecarId
+	keys := &sidecarIdentityKeys{identitySeed: self.device.key.Seed(), clientKeySeed: testConfigDeviceKey("client of a joining device").Seed()}
+	defer keys.erase()
+	signed, err := NewSidecarIdentityBinding(binding, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if _, err := persistSidecarIdentity(secrets, keys, signed); err != nil {
+		self.t.Fatal(err)
+	}
+	self.sidecar.applyTransition(sidecarTransition{to: SidecarStateUnenrolled})
+	if err := self.sidecar.adoptIdentity(secrets); err != nil {
+		self.t.Fatal(err)
+	}
 }
 
 // The fixture drives the host's follower lifecycle synchronously. Its full config log
@@ -493,7 +528,10 @@ func (self *storageJoinTestDevice) followJoinedStore(sidecar *Sidecar) error {
 	if _, err := check(sidecar, anchor, log.State(), handle.selection); err != nil {
 		return err
 	}
-	client := &ConfigClient{cancel: follower.cancel, position: NewMonitorValue(uint64(0))}
+	// a computer's client keeps the entries it reads, as the production follower has it
+	settings := DefaultConfigClientSettings()
+	settings.RetainFullTail = true
+	client := &ConfigClient{cancel: follower.cancel, position: NewMonitorValue(uint64(0)), settings: settings}
 	client.configLog.Store(log)
 	follower.client, follower.storeSelection, follower.storeState = client, handle.selection, log.State()
 	follower.moveTo(SidecarConfigFollowerStanding, "")
@@ -2869,7 +2907,7 @@ func storageJoinVerifyTestProjection(t *testing.T, ctx context.Context, networkI
 				return nil, err
 			}
 			return decodeLocalConfigProjectionBlobs(&body, store, limits.JoinReadPageByteCount, false)
-		}, nil, limits)
+		}, nil, limits, nil)
 	if count := blobTestChunkFiles(t, store); count != 0 {
 		t.Fatalf("the join left %d scratch chunks", count)
 	}
@@ -2968,5 +3006,22 @@ func TestStorageJoinStoreIndexerRetireRefused(t *testing.T) {
 	holder.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 	if id, ok := holder.sidecar.StoreIndexer(); !ok || id != world.holder.sidecarId {
 		t.Fatalf("the store indexer %v, %v", id, ok)
+	}
+}
+
+// While this device's clients change over to another store, the storage's status and the join's each tell the change, with
+// the page about bringing files along among the status's sources: neither asks for the other without end.
+func TestStorageStatusesTellAChangeOfStoresWithThePage(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	device := newStorageJoinTestDevice(t, world.net.networkId, world.net.device("joiner", world.net.ownerMemberId))
+	device.sidecar.installStorageBring()
+	for _, switching := range []bool{true, false} {
+		device.sidecar.storageJoin().rebinding.Store(switching)
+		if state := device.sidecar.StorageStatus(); state.Switching != switching {
+			t.Fatalf("the storage changes over %t: %+v", switching, state)
+		}
+		if status := device.sidecar.StoreJoinStatus(); status.Switching != switching {
+			t.Fatalf("the join changes over %t: %+v", switching, status)
+		}
 	}
 }

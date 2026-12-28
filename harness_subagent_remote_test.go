@@ -75,6 +75,9 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 	self.asker = &RunAsker{Agent: "builder", AgentId: &self.agentId, Harness: "claude", RunId: &runId, Depth: 1}
 	self.host = RemoteHarnessHost{
 		answers: func(context.Context, RemoteHarnessTarget) error { return self.offlineErr },
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+			return &RemoteHarnessObservation{Allowed: true, Answered: true}, nil
+		},
 		launch: func(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget) (*HarnessRemoteSession, error) {
 			self.launches += 1
 			ctx = context.WithValue(ctx, sshLaunchAgent{}, parent)

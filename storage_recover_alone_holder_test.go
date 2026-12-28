@@ -66,7 +66,8 @@ func TestAStorageThatIsOnlineIsNotRestored(t *testing.T) {
 		{name: "a store of its own", entries: []*SocketListenerInfo{storageJoinTestEntry(later, SocketStoreAppModeIsland, own)}},
 		{name: "a list that doesn't read", listErr: errors.New("synthetic"), fails: true},
 	} {
-		t.Run(one.name, func(t *testing.T) {
+		t.Log(one.name)
+		func() {
 			device := newStorageJoinTestDevice(t, net.networkId, net.device("the new device", net.ownerMemberId))
 			device.listing.set(one.entries...)
 			if one.listErr != nil {
@@ -77,7 +78,7 @@ func TestAStorageThatIsOnlineIsNotRestored(t *testing.T) {
 			if one.fails && (err == nil || errors.Is(err, ErrStorageRecoverElsewhere)) || !one.fails && !errors.Is(err, one.want) || one.want == nil && !one.fails && err != nil {
 				t.Fatalf("whether it is elsewhere: %v", err)
 			}
-		})
+		}()
 	}
 }
 
@@ -117,7 +118,8 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 		{name: "refused, both are gone", isNamed: true, asks: true, endErr: errEnclaveClientStands, isOwnerGone: true, isSecondGone: true},
 		{name: "the person said no", isNamed: true, asks: true, endErr: ErrSidecarActRefused, isOwnerGone: true, isSecondGone: true, want: ErrSidecarActRefused},
 	} {
-		t.Run(one.name, func(t *testing.T) {
+		t.Log(one.name)
+		func() {
 			net, second, _, restored := newNet(t)
 			if one.isNamed {
 				net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(second))
@@ -157,7 +159,7 @@ func TestARestoredStorageSignsTheExportsDevicesOut(t *testing.T) {
 			if !slices.Equal(asked, want) {
 				t.Fatalf("signed out: %v, not %v", asked, want)
 			}
-		})
+		}()
 	}
 }
 

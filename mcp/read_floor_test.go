@@ -257,7 +257,7 @@ func TestMcpFloorHoldsAnEnclaveCommandsOutput(t *testing.T) {
 	isolated := sidecar.HumanBashParams{Command: "cat notes.md"}
 	for _, args := range []any{isolated, map[string]any{"name": "studio", "command": "cat notes.md"}} {
 		env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
-		wantMcpError(t, env.callTool(conn, version, "enclave_exec", args), McpCodeRefused, "turn TEE only off")
+		wantMcpError(t, env.callTool(conn, version, "enclave_exec", args), McpCodeRefused, "turn Not private on")
 		env.tools.setReadFloor(sidecar.ComputeModelRuleFloor, harness, sidecar.Id{}, nil)
 		wantMcpError(t, env.callTool(conn, version, "enclave_exec", args), McpCodeRefused, "Your team")
 		env.tools.setReadFloor("", harness, sidecar.NewId(), errors.New("unreadable"))
@@ -325,7 +325,7 @@ func TestMcpFloorHoldsAServicesAnswer(t *testing.T) {
 	harness := env.claude.Process().Identity
 	read := map[string]any{"connection": "personal", "method": "GET", "path": "/calendar/v3/users/me/calendarList"}
 	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
-	wantMcpError(t, env.callTool(conn, version, sidecar.ServiceToolCall, read), McpCodeRefused, "turn TEE only off")
+	wantMcpError(t, env.callTool(conn, version, sidecar.ServiceToolCall, read), McpCodeRefused, "turn Not private on")
 	if tools.readCount != 0 || env.network.runs.Tainted(env.runId) {
 		t.Fatalf("a refused read was made %d times", tools.readCount)
 	}

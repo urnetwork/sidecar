@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 package sidecar
 
@@ -40,8 +40,9 @@ var testRegexpsComputed = map[string]func() error{
 		}
 		return nil
 	},
-	"listenersMarkerPattern": func() error { listenersMarkerPattern(); return nil },
-	"redactCompiledRules":    func() error { redactCompiledRules(); return nil },
+	"programFeaturedScanPatterns": func() error { programFeaturedScanPatterns(); return nil },
+	"listenersMarkerPattern":      func() error { listenersMarkerPattern(); return nil },
+	"redactCompiledRules":         func() error { redactCompiledRules(); return nil },
 	"rgDefaultTypeExpressions": func() error {
 		_, err := rgDefaultTypeExpressions()
 		return err

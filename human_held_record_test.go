@@ -101,7 +101,16 @@ func TestHumanInputHeldCallIsOnRecord(t *testing.T) {
 	}
 	for i, want := range wants {
 		header, body, held := entries[i].header, &protocol.HookEventBody{}, &sidecar.HarnessHumanInput{}
-		if err := proto.Unmarshal(entries[i].body, body); err != nil {
+		signed, err := sidecar.ParseStoredRecordHeader(entries[i].entry.GetHeader().GetBody())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the entry names its agent, whose own key signs the body
+		opened, err := sidecar.RecordAgentBodyOpen(signed, entries[i].body, entries[i].entry.GetVersion(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := proto.Unmarshal(opened.Body, body); err != nil {
 			t.Fatal(err)
 		}
 		if err := json.Unmarshal(body.GetPayload(), held); err != nil {

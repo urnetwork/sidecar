@@ -324,18 +324,23 @@ func NewConfigWriter(ctx context.Context, args *ConfigWriterArgs) (*ConfigWriter
 		return nil, errors.New("config writer: missing args")
 	}
 	self := newConfigWriter(ctx, args)
-	self.removeCallback = args.Client.AddEntryCallback(func(entry *SidecarAuthorityEntry) {
+	args.Client.writer.Store(self)
+	self.start()
+	return self, nil
+}
+
+// Starts the fold loop, which ends with Close.
+func (self *ConfigWriter) start() {
+	self.removeCallback = self.args.Client.AddEntryCallback(func(entry *SidecarAuthorityEntry) {
 		if entry.Kind == bridge.AuthEntryKindBase {
 			configSignal(self.baseLanded)
 		}
 		configSignal(self.entryLanded)
 	})
-	args.Client.writer.Store(self)
 	go self.run()
-	return self, nil
 }
 
-// A writer with no fold loop, for a confirmed ACL save, BootstrapNetwork and tests.
+// A writer whose fold loop isn't started, as BootstrapNetwork and tests take it.
 func newConfigWriter(ctx context.Context, args *ConfigWriterArgs) *ConfigWriter {
 	settings := args.Settings
 	if settings == nil {

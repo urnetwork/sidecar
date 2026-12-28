@@ -14,6 +14,21 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The sidecar of a member whose device may let the check decide: one that reads its network's signed config, with a
+// record that reads their vault.
+func newTestSafetyCheckSidecar(t *testing.T) *Sidecar {
+	t.Helper()
+	registerTestConfigAclCompiler(t)
+	world := newTestMemberConfigCore(t, `{"version":1}`, clockOrReal(nil),
+		newSidecarComputeRegistration(safetyComponentName, newSafetyComponent, func(component *SafetyComponent) { component.Close() }))
+	record, err := world.core.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Bind(nil, func() RecordAuthView { return NewRecordAuthView(world.config.log.State()) })
+	return world.core
+}
+
 // A phone's store over manifest, with nothing on disk.
 func newTestSafetyPhoneStore(t *testing.T, host *testSafetyReleaseHost, manifest *SafetyManifest) *SafetyModelStore {
 	t.Helper()
@@ -23,7 +38,7 @@ func newTestSafetyPhoneStore(t *testing.T, host *testSafetyReleaseHost, manifest
 // The files come on the person's word whatever their mode is, are counted, and make the check ready; one that ended
 // without them says why, and the next word takes it up again.
 func TestSafetyCheckComesOnThePersonsWord(t *testing.T) {
-	sidecar := newTestSafetySidecar(t)
+	sidecar := newTestSafetyCheckSidecar(t)
 	component, err := sidecar.Safety()
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +97,7 @@ func TestSafetyCheckComesOnThePersonsWord(t *testing.T) {
 
 // Stopping the download is no failure, keeps what came, and nothing takes it up again but the person's word.
 func TestSafetyCheckStops(t *testing.T) {
-	sidecar := newTestSafetySidecar(t)
+	sidecar := newTestSafetyCheckSidecar(t)
 	component, err := sidecar.Safety()
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +143,7 @@ func TestSafetyCheckStops(t *testing.T) {
 // What keeps the check from running here, each with its reason: too little memory, a release with its switch off, a
 // build that pins none; and a model that doesn't start, which is tried again on the person's word.
 func TestSafetyCheckSaysWhyItCannotRun(t *testing.T) {
-	sidecar := newTestSafetySidecar(t)
+	sidecar := newTestSafetyCheckSidecar(t)
 	component, err := sidecar.Safety()
 	if err != nil {
 		t.Fatal(err)

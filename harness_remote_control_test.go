@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -184,13 +185,28 @@ func testHarnessRemoteEnclaveSettings(t *testing.T, core *Sidecar, network *test
 	}
 	directory.save(t, deviceId, file.EnclaveId, name)
 	directory.put(EnclaveSettingsPath(file.EnclaveId), deviceId, data)
+	entries, setTiers := testHarnessRemoteEnclaveTiers(t, core, network, file.Provider, enclaves)
+	testAddComputeEntries(core, entries...)
+	return setTiers
+}
+
+// What core judges the tier of an enclave of provider by: the settings files in enclaves, the person's models key and the
+// disclosures, provider's in cathedral's words where they name none of it. setTiers installs the network's compute policy
+// with tiers on, nil for all, at the newest statement of network's log; they are all on until then.
+func testHarnessRemoteEnclaveTiers(t *testing.T, core *Sidecar, network *testEnclaveNet, provider string, enclaves *EnclaveSettingsStore) (entries []*sidecarComputeEntry, setTiers func(tiers []ModelTier)) {
+	t.Helper()
 	disclosures := newTestDisclosureAckWorld(t)
-	testAddComputeEntries(core,
-		testAreasEntry(sidecarModelsComponentName, &sidecarModels{
-			sidecar: core, settings: DefaultModelsKeySettings(), infer: DefaultInferSettings(), store: disclosures.config.store, enclaves: enclaves,
-		}),
-		testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{check: disclosures.check}))
-	engine := NewAclEngine(deviceId, nil, nil, nil)
+	policy, id := disclosures.source.policy, string(ComputeDisclosureFamilyEnclave)+":"
+	named := func(name string) int {
+		return slices.IndexFunc(policy.Disclosures, func(disclosure *ComputePolicyDisclosure) bool { return disclosure.Id == id+name })
+	}
+	if named(provider) == -1 {
+		words := *policy.Disclosures[named(EnclaveProviderCathedral)]
+		words.Id = id + provider
+		policy.Disclosures = append(policy.Disclosures, &words)
+		policy.Providers = append(policy.Providers, &ComputePolicyProvider{Id: provider, Label: ComputeLabelAp})
+	}
+	engine := NewAclEngine(core.Identity().SidecarId, nil, nil, nil)
 	core.ConfigFollower().aclEngine = engine
 	setTiers = func(tiers []ModelTier) {
 		t.Helper()
@@ -199,7 +215,26 @@ func testHarnessRemoteEnclaveSettings(t *testing.T, core *Sidecar, network *test
 		}
 	}
 	setTiers(nil)
-	return setTiers
+	return []*sidecarComputeEntry{
+		testAreasEntry(sidecarModelsComponentName, &sidecarModels{
+			sidecar: core, settings: DefaultModelsKeySettings(), infer: DefaultInferSettings(), store: disclosures.config.store, enclaves: enclaves,
+		}),
+		testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{check: disclosures.check}),
+	}, setTiers
+}
+
+// A clock that stands still, whose every wait is over at once: until then what the test does while someone waits.
+type testWaitClock struct {
+	fixedClock
+
+	until func()
+}
+
+func (self *testWaitClock) After(timeout time.Duration) <-chan time.Time {
+	self.until()
+	over := make(chan time.Time, 1)
+	over <- self.at
+	return over
 }
 
 // A person's launch on an enclave makes the member's agents repo first, which no enclave makes: with the repo refused

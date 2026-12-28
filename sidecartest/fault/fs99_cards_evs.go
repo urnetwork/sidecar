@@ -96,6 +96,8 @@ type fs99Cards struct {
 	noted              *DirEvsNoted
 	revocation         *sidecar.DirectoryRevocation
 	firstPassCompleted bool
+	// whether D was removed: the second admin's daemon runs the same request from there
+	adminRemoved bool
 }
 
 func (self *fs99Cards) repoPath() string {
@@ -159,11 +161,16 @@ func (self *fs99Cards) refused(what string, attempt func(ctx context.Context, er
 	}
 }
 
-// The committed ERASEs and cards ref CLOSUREs, as reader reads them, are the request's, by D, and
+// Whether eraserId ran the request: D, or the second admin once D was removed.
+func (self *fs99Cards) runner(eraserId sidecar.Id) bool {
+	return eraserId == self.world.Device(fs99CardsAdmin).SidecarId ||
+		self.adminRemoved && eraserId == self.world.Device(fs99CardsSecond).SidecarId
+}
+
+// The committed ERASEs and cards ref CLOSUREs, as reader reads them, are the request's, by its runner, and
 // each ERASE's note that carries a body names the request as a revocation.
 func (self *fs99Cards) erasuresNameRequest(ctx context.Context, reader string) error {
 	requestId := self.revocation.RequestId
-	eraserId := self.world.Device(fs99CardsAdmin).SidecarId
 	erasures, err := self.world.Erasures(ctx, reader)
 	if err != nil {
 		return err
@@ -172,8 +179,8 @@ func (self *fs99Cards) erasuresNameRequest(ctx context.Context, reader string) e
 		return errors.New("the reader found no committed ERASE after the admin's pass")
 	}
 	for _, erasure := range erasures {
-		if erasure.ErasureId != requestId || erasure.EraserSidecarId != eraserId {
-			return fmt.Errorf("an ERASE of %s by %s: not the request's by its runner", erasure.ErasureId, erasure.EraserSidecarId)
+		if erasure.ErasureId != requestId || !self.runner(erasure.EraserSidecarId) {
+			return fmt.Errorf("an ERASE of %s by %s: not the request's (%s) by its runner", erasure.ErasureId, erasure.EraserSidecarId, requestId)
 		}
 		// an index pair's ERASE short of the completing one carries no caller bytes
 		if 0 < len(erasure.Note) {
@@ -194,8 +201,8 @@ func (self *fs99Cards) erasuresNameRequest(ctx context.Context, reader string) e
 		return errors.New("the reader found no committed CLOSURE after the admin's pass")
 	}
 	for _, closure := range closures {
-		if closure.ErasureId != requestId || closure.EraserSidecarId != eraserId {
-			return fmt.Errorf("a CLOSURE of %s by %s: not the request's by its runner", closure.ErasureId, closure.EraserSidecarId)
+		if closure.ErasureId != requestId || !self.runner(closure.EraserSidecarId) {
+			return fmt.Errorf("a CLOSURE of %s by %s: not the request's (%s) by its runner", closure.ErasureId, closure.EraserSidecarId, requestId)
 		}
 	}
 	return nil

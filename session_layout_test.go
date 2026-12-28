@@ -358,12 +358,17 @@ func TestSessionReleasedBodiesLeaveAlone(t *testing.T) {
 	if pushes := flush(); pushes != 1 {
 		t.Fatalf("a release under a hold made %d pushes", pushes-1)
 	}
+	// nothing polls for the hold's end: it is the release that has the writer look
+	select {
+	case <-session.writer.wake:
+	default:
+	}
 	held = false
-	if pushes := flush(); pushes != 1 {
-		t.Fatalf("a hold's end with no release made %d pushes", pushes-1)
+	if _, wakes := session.writer.nextWake(); wakes || len(session.writer.wake) != 0 || len(session.streams.taken()) != 1 {
+		t.Fatalf("a hold's end alone wakes the writer, %d pushes", len(session.streams.taken()))
 	}
 	session.writer.releaseBodies(session.logId)
-	if _, wakes := session.writer.nextWake(); !wakes {
+	if len(session.writer.wake) != 1 {
 		t.Fatal("a release does not wake the writer")
 	}
 	var planFile []byte

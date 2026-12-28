@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,10 +37,12 @@ var Fs88M6 = Register("FS-88", "", []Tier{TierT2}, Fs88TaintAndPrivacy)
 // The canaries a run's private inputs carry, none of which may reach the directory.
 var fs88Canaries = []string{"CANARY-PROMPT-1d9e", "CANARY-TOOL-INPUT-77a0", "CANARY-TOOL-OUTPUT-3b21", "CANARY-PATH-c4f8", "CANARY-DIFF-905e", "CANARY-PRIVATE-REPO-6e2d"}
 
-// A canary in a run's title, its first line: in sealed entries only, never in the clear at evs.
+// A canary in a run's title, its first line: in the card's content, which only a member's device opens, never in a path or
+// in the clear in an entry at evs. What evs holds of the card itself is §22.7's directory privacy row's
+// (sidecartest/privacy_directory_test.go).
 const fs88TitleCanary = "CANARY-TITLE-a47c"
 
-// Whether the title canary shows in the clear in any stored entry or file at evs, and in the plaintext a reader opens.
+// Whether the title canary shows in the clear in any stored entry or in a file's path, and in the plaintext a reader opens.
 func (self *dirWorld) titleCanary(ctx context.Context) (clear bool, opened bool, err error) {
 	streams := self.streams.For(self.admin.sidecarId)
 	heads, err := streams.Streams(ctx, self.directoryId)
@@ -68,6 +71,10 @@ func (self *dirWorld) titleCanary(ctx context.Context) (clear bool, opened bool,
 	entries, _ := reader.EntriesOfKinds(self.directoryId, 0, sidecar.RecordKindAnnounce)
 	for _, entry := range entries {
 		opened = opened || bytes.Contains(entry.Body, []byte(fs88TitleCanary))
+	}
+	for _, file := range self.admin.client.Cards() {
+		clear = clear || strings.Contains(file.Path, fs88TitleCanary)
+		opened = opened || bytes.Contains(file.Content, []byte(fs88TitleCanary))
 	}
 	return clear, opened, nil
 }
@@ -191,6 +198,9 @@ func Fs88TaintAndPrivacy(net *Net) *Schedule {
 			return nil
 		}),
 		dirStep(state, "judge", func(ctx context.Context, world *dirWorld) error {
+			if err := world.admin.client.Sync(ctx); err != nil {
+				return err
+			}
 			canary, err := world.canaryAnywhere(ctx)
 			if err != nil {
 				return err

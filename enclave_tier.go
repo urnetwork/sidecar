@@ -29,7 +29,16 @@ func enclaveTierOf(policy *ComputePolicy, provider string, label ComputeLabel) M
 // The gate of this sidecar's person and network as they stand now, for a use that is no model call. Settings that don't
 // read refuse every tier, as they refuse every model.
 func (self *Sidecar) modelTierGate(ctx context.Context) (*ComputeModelGate, error) {
-	view, err := self.ComputePolicy()
+	var settings *ModelsKeySettings
+	if self.settings != nil {
+		settings = self.settings.ModelsKey
+	}
+	var view *ComputePolicyView
+	// each statement in the network's log is applied a moment before its policy: an agent in an enclave ends by none
+	err := self.settledPolicy(ctx, settings, func() (err error) {
+		view, err = self.ComputePolicy()
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

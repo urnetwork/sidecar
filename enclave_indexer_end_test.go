@@ -241,6 +241,7 @@ func TestOnlyTheFirstMailComputerLetInIsNamed(t *testing.T) {
 		attempt := &enclaveAttempt{
 			host: &EnclaveProvisioner{device: device}, review: EnclaveLaunchReview{EnclaveId: enclaveId, Role: "indexer", NetworkId: net.networkId, DeviceId: net.owner.sidecarId},
 			target: EnclaveLifecycleTarget{EnclaveId: enclaveId, SidecarId: incarnation.sidecarId, Incarnation: number},
+			file:   &EnclaveSettingsFile{EnclaveId: enclaveId, Role: "indexer"},
 		}
 		return attempt.designate(t.Context())
 	}

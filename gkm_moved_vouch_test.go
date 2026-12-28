@@ -23,6 +23,7 @@ type gkmMovedVouchWorld struct {
 	theirs                                 *gkmWorldDevice
 	phone, laptop, writer, sleeper, joiner *gkmFlowDevice
 	carried                                *gkmWorldGeneration
+	migrationId                            sidecar.Id
 }
 
 func newGkmMovedVouchWorld(t *testing.T) *gkmMovedVouchWorld {
@@ -35,7 +36,7 @@ func newGkmMovedVouchWorld(t *testing.T) *gkmMovedVouchWorld {
 	world.grant(true, world.theirs)
 	world.phone, world.laptop, world.writer = world.flows[world.a], world.flows[world.b], world.flow(world.theirs)
 	world.sleeper, world.joiner = world.flows[world.c], world.flows[world.x]
-	world.carried, _ = stageMovedGkmGroup(t, world.gkmFlowWorld, world.stateFor(), world.phone, false, world.phone, world.laptop, world.writer, world.sleeper)
+	world.carried, world.migrationId = stageMovedGkmGroup(t, world.gkmFlowWorld, world.stateFor(), world.phone, false, world.phone, world.laptop, world.writer, world.sleeper)
 	return world
 }
 
@@ -150,9 +151,20 @@ func TestGkmMovedGroupIsVouchedForPastAnothersTurn(t *testing.T) {
 }
 
 // The phone is gone before the laptop took its form, as where the laptop was away for the move: the laptop, which retains
-// the form's pin still, takes the form and then turns the key on it.
+// the form's pin still, takes the form by the store's merge entry and then turns the key on it. Without an entry the form
+// may be one that the phone's key signed since, under a pin of before, and is refused (decision 1439).
 func TestGkmMovedFormIsTakenBeforeItIsVouchedFor(t *testing.T) {
+	unentered := newGkmMovedVouchWorld(t)
+	unentered.revoke(unentered.a)
+	if _, owed, err := unentered.laptop.client.MovedFormOwed(unentered.ctx, unentered.advance(false), unentered.repoId); owed || !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Errorf("the laptop is to turn the key of a form that no entry names: %v, %v", owed, err)
+	}
+	if err := unentered.laptop.client.VouchMovedForm(unentered.ctx, unentered.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Errorf("the laptop turns the key of a form that no entry names: %v", err)
+	}
+
 	world := newGkmMovedVouchWorld(t)
+	world.enterMovedGkmGroup(world.phone, world.migrationId)
 	world.revoke(world.a)
 	view := world.advance(false)
 	world.requireOwed(world.laptop, view, true, nil)

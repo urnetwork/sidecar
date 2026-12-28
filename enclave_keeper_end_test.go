@@ -240,13 +240,21 @@ func TestEnclaveKeepingLeavesAnAppointmentMadeAfterTheRetirement(t *testing.T) {
 	test.enclave(t, "studio", &test.device.sidecarId)
 	// the log takes the retirement at the world's next position, and the appointment is written one later
 	retiredAt := uint64(101)
-	test.vault.paths[EnclaveSettingsPath(test.files["studio"].EnclaveId)][0].authPosition = retiredAt + 1
+	studio := EnclaveSettingsPath(test.files["studio"].EnclaveId)
+	// the same settings written again at position: a version that was written never changes, so a reader keeps what it read
+	appointedAt := func(position uint64) {
+		versions := test.vault.paths[studio]
+		test.vault.put(studio, test.device.sidecarId, versions[len(versions)-1].data)
+		versions = test.vault.paths[studio]
+		versions[len(versions)-1].authPosition = position
+	}
+	appointedAt(retiredAt + 1)
 	if err := test.sidecar.RetireIndexerScope(t.Context(), scope, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	test.checkEnded(t, "with one appointed after the retirement", "build")
 	// one written by a device that knew of the retirement and of nothing later rests on nothing
-	test.vault.paths[EnclaveSettingsPath(test.files["studio"].EnclaveId)][0].authPosition = retiredAt
+	appointedAt(retiredAt)
 	test.sidecar.endRetiredEnclaveKeeping(t.Context(), []*bridge.AuthPin{nil}, scope)
 	test.checkEnded(t, "with no position of a retirement", "build")
 	test.sidecar.endRetiredEnclaveKeeping(t.Context(), []*bridge.AuthPin{{Version: retiredAt}, nil}, scope)

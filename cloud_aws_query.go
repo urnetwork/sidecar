@@ -144,6 +144,10 @@ func cloudAwsQuery(ctx context.Context, client *http.Client, settings *cloudAwsC
 	case cloudAwsServiceCloudFormation:
 		version = cloudAwsCloudFormationVersion
 	case cloudAwsServiceIam:
+		// the two that delete the stack's own role are all it asks of the account's users and roles
+		if action != "DeleteRolePolicy" && action != "DeleteRole" {
+			return nil, errCloudAwsSettings
+		}
 		version = cloudAwsIamVersion
 	default:
 		return nil, errCloudAwsSettings

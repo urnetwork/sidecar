@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -240,7 +241,7 @@ func TestHarnessSaveRefusedToADeviceThatMayNotApprove(t *testing.T) {
 				return err
 			}(),
 		} {
-			if !errors.Is(err, ErrHarnessConfigRefused) {
+			if !errors.Is(err, ErrHarnessConfigUnavailable) || !errors.Is(err, ErrDeviceUnconsented) {
 				t.Errorf("%s: %v", save, err)
 			}
 		}
@@ -281,31 +282,50 @@ func TestHarnessSaveWritesNothingOnceItsOwnerChanged(t *testing.T) {
 		change func(t *testing.T, world *testSafetyApprovalWorld)
 		// the window hears of it at once
 		ends bool
+		// another config stands, and the write begins anew under it: the person is asked once more, over what stands now
+		again bool
 	}{
 		"the device locks": {ends: true, change: func(t *testing.T, world *testSafetyApprovalWorld) { world.core.instance.Lock() }},
 		"the follower stops": {ends: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
 			world.core.MemberReplica().follower.state.Set(SidecarConfigFollowerCatchingUp)
 		}},
-		"another identity": {change: func(t *testing.T, world *testSafetyApprovalWorld) {
+		"another identity": {again: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
 			world.core.stateLock.Lock()
 			defer world.core.stateLock.Unlock()
 			world.core.identity = world.core.identity.clone()
 		}},
-		"another member was let in": {change: func(t *testing.T, world *testSafetyApprovalWorld) {
+		"another member was let in": {again: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
 			world.config.admitMember(world.config.owner, testConfigId("new member while the window is open"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
 		}},
 		"the authority was replaced": {change: func(t *testing.T, world *testSafetyApprovalWorld) { world.core.InstallAuthority(nil) }},
 	} {
 		t.Log(name)
 		world, server, saver := newTestHarnessSaver(t, `{"version":1,"instructions":"old"}`)
+		settings := *world.core.settings.ModelsKey
+		settings.ConfigWriteMovedInterval = time.Millisecond
+		if !change.again {
+			settings.ConfigWriteMovedTimeout = 20 * time.Millisecond
+		}
+		world.core.settings.ModelsKey = &settings
 		head, _ := world.vault.head()
 		saver.open = func(ctx context.Context) {
-			change.change(t, world)
+			if len(server.postedStatements) != 0 {
+				t.Error("something was written before the person answered")
+			}
+			if len(saver.asked) == 1 {
+				change.change(t, world)
+			}
 			if change.ends {
 				<-ctx.Done()
 			}
 		}
 		err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new")
+		if change.again {
+			if err != nil || len(saver.asked) != 2 || len(server.postedStatements) != 1 || world.harnessPreferences(t).Text != "new" {
+				t.Fatalf("asked %v, %d pushes: %v", saver.asked, len(server.postedStatements), err)
+			}
+			continue
+		}
 		if err == nil || len(saver.asked) != 1 {
 			t.Fatalf("asked %v: %v", saver.asked, err)
 		}
@@ -455,7 +475,9 @@ func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 	change := func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return []*MemberHarnessConfigEdit{{Path: []string{"later"}, Value: []byte(`"a screen added later"`)}}, nil
 	}
-	declared := testMemberConfigConfirmed.of(&harnessSaving{save: "later", content: []byte("later")})
+	declared := testMemberConfigConfirmed.of(&harnessSaving{save: "later", content: []byte("later"), facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+		facts.part("later", "a screen added later")
+	})})
 	for name, current := range map[string]struct {
 		app    bool
 		args   *MemberHarnessConfigUpdateArgs
@@ -498,7 +520,7 @@ func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 // A mentor, a reviewer, the models, what a provider sees and the approvals setting, each through its own setter.
 func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 	const config = `{"version":1,"agent_mentors":{"writer":{"model":"local:test"}},"compute":{"disclosures":{"inference:example":1}},` +
-		`"models":{"default":"glm-5.2"},"tuned":{"local-test":{}}}`
+		`"models":{"default":"glm-5.2"},"tuned":{"local-test":{}},"support_auto":{"grants":[{"granted":10,"expires":20}]}}`
 	mentor := func(agent, model string) func(*Sidecar) error {
 		return func(core *Sidecar) error {
 			return core.saveHarnessMentor(t.Context(), &Harness{}, &HarnessMentorParams{Agent: agent, Model: model})
@@ -545,6 +567,19 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 			return setHarnessTuned(t.Context(), store, "local-test", row, testMemberConfigConfirmed)
 		}
 	}
+	agents := func(mayWrite, mayAttach bool) func(*Sidecar) error {
+		return func(core *Sidecar) error {
+			_, err := (&memberSupportPersonSource{sidecar: core}).SetSupportPerson(t.Context(), &SupportPersonChange{Agents: &mayWrite, AgentLogs: &mayAttach})
+			return err
+		}
+	}
+	reports := func(grants ...*SupportAutoGrant) func(*Sidecar) error {
+		return func(core *Sidecar) error {
+			source := &memberSupportAutoSource{sidecar: core}
+			return source.ChangeSupportAutoGrants(t.Context(), func([]*SupportAutoGrant) []*SupportAutoGrant { return grants })
+		}
+	}
+	held := &SupportAutoGrant{GrantedSeconds: 10, ExpiresSeconds: 20}
 	same, other, longer := "glm-5.2", "deepseek-r2", HarnessCacheLongerOff
 	for name, current := range map[string]struct {
 		save    func(*Sidecar) error
@@ -567,7 +602,11 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 		"a setting that was left open": {save: answered, asked: []HarnessSave{HarnessSaveSettings}},
 		"a tuning's settings": {save: tuned(testTunedRow(&InferCatalogEntry{Provider: "local", Model: "test"}, HarnessTunedSettings{Guards: HarnessSwitchOn})),
 			asked: []HarnessSave{HarnessSaveModels}},
-		"the release's settings again": {save: tuned(nil)},
+		"the release's settings again":     {save: tuned(nil)},
+		"agents that may write to support": {save: agents(true, false), asked: []HarnessSave{HarnessSaveSupport}},
+		"agents that may write nothing":    {save: agents(false, false)},
+		"failure reports by themselves":    {save: reports(held, &SupportAutoGrant{GrantedSeconds: 30, ExpiresSeconds: 40}), asked: []HarnessSave{HarnessSaveSupport}},
+		"no failure reports":               {save: reports()},
 	} {
 		t.Log(name)
 		func() {
@@ -612,19 +651,25 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"harness_tuned_settings.go":      {"saving"},
 		"infer_cache_longer.go":          {"saving"},
 		"safety_modes.go":                {"saving"},
+		"support_sources_auto.go":        {"saving"},
+		"support_sources_person.go":      {"saving"},
 		// the answers to the settings that a removed device left open
 		"models_member_unconfirmed.go": {"HarnessSaveSettings"},
 		// no browser has these
+		"directory_runs_config.go":      {""},
 		"disclosure_personal_review.go": {""},
 		"enclave_indexer_grant.go":      {"", ""},
 		"harness_hosts_member.go":       {""},
 		"program_refine_owner.go":       {""},
+		// a run's plan, which a browser keeps with no program: nobody is asked for it while the run goes on
+		"program_kept_work.go": {""},
 		// the versions of programs
 		"program_editor_review.go":         {"HarnessSaveProgram"},
 		"program_import.go":                {"HarnessSaveProgram"},
 		"program_import_publication.go":    {"HarnessSaveProgram"},
 		"program_import_record.go":         {"HarnessSaveProgram"},
 		"program_import_versions.go":       {"HarnessSaveProgram"},
+		"program_instructions.go":          {"HarnessSaveProgram"},
 		"program_list.go":                  {"HarnessSaveProgram", "HarnessSaveProgram"},
 		"program_pick.go":                  {"HarnessSaveProgram"},
 		"program_session.go":               {"harnessSaveRunPrompt"},

@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // TEAM-M6-07's scim_signer: the verifier takes a MemberRevoke of a member outside the AdminSet signed by the standing
 // sidecar ServiceSettings.scim_signer names, at every reader and api alike, and refuses it for an AdminSet member, from
 // a sidecar it does not name, before the setting and once the indexer is suspended (D-TEAM-25); ConfigScimSigner signs
@@ -173,5 +175,40 @@ func TestScimSignerMemberIdsLeaveOutTheAdminSet(t *testing.T) {
 	got := net.log.State().ScimSignerMemberIds()
 	if slices.Contains(got, removed) || slices.Contains(got, admin.memberId) || slices.Contains(got, net.ownerMemberId) || len(got) != 2 {
 		t.Errorf("after a removal listed %v", got)
+	}
+}
+
+// A person the directory's device removed still stands where a base leaves the removal out. The device takes that from the
+// base, since the records hold no settings that name the directory's device, and says so with the person and the base's
+// signer.
+func TestAStartNotesARemovalByTheDirectoryThatTheBaseLeavesOut(t *testing.T) {
+	net := newTestConfigNet(t)
+	leaver, leaverDevice := net.consentedMember("leaver")
+	_, indexer := net.consentedMember("directory member")
+	admin := net.admitAdmin("a")
+	net.designateScimSigner(indexer.sidecarId, 2)
+	standing := net.log.State()
+	revoked := net.mustPost(indexer, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: leaver.Bytes()})
+	honest := net.log.State()
+
+	twin := *net
+	twin.entries = append([][]byte(nil), net.entries...)
+	if _, decided, err := twin.startsAtForged(admin, honest.Rows(), honest.threshold); err != nil || len(decided) != 0 {
+		t.Errorf("the honest base: %v, %+v", err, decided)
+	}
+	log, decided, err := net.startsAtForged(admin, standing.Rows(), honest.threshold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log.State().Member(leaver) == nil || log.State().SidecarRow(leaverDevice.sidecarId).GetRevokedAt() != 0 {
+		t.Fatal("the base did not decide")
+	}
+	if len(decided) != 1 {
+		t.Fatalf("noted %d statements", len(decided))
+	}
+	one := decided[0]
+	if one.Took || one.SignedType != uint32(bridge.SignedType_SIGNED_MEMBER_REVOKE) || one.N != revoked.Pin.GetVersion() || one.MemberId == nil || *one.MemberId != leaver ||
+		one.SidecarId != nil || one.SignerId == nil || *one.SignerId != indexer.sidecarId || one.BaseN != net.n || one.BaseSignerId != admin.sidecarId {
+		t.Errorf("the note: %+v", one)
 	}
 }

@@ -20,6 +20,7 @@ func TestDevicesHaveTheConfigsNames(t *testing.T) {
 	device := &Sidecar{
 		identity:  &SidecarIdentity{SidecarId: net.host.sidecarId},
 		lifecycle: sidecarLifecycle{state: SidecarStateOffline, generation: 1},
+		clock:     RealClock{},
 	}
 	device.authorities.authority = &ConfigAuthority{client: client}
 

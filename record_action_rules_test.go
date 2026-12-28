@@ -83,12 +83,12 @@ func testRecordVersionsKnown(versions ...uint32) func(version uint32) bool {
 	}
 }
 
-// §22.5's §16 row: versions 0 and 10 are unknown, and 1 parses. Version 3, an access request's (MCP-M6-01), version 4, a
+// §22.5's §16 row: versions 0 and 11 are unknown, and 1 parses. Version 3, an access request's (MCP-M6-01), version 4, a
 // dial or route grant's (QD-740), version 5, DESIGN-COMPUTE.md's kinds' (CACL-M12-01), version 6, a publish's sign-in
-// fields' (QD-1510), version 7, a publish re-file's (QD-1867), version 8, a requested Harness grant's (QD-2084), and
-// version 9, a mail category's, are known but invalid for DNS.
+// fields' (QD-1510), version 7, a publish re-file's (QD-1867), version 8, a requested Harness grant's (QD-2084),
+// version 9, a mail category's, and version 10, a request for one agent's, are known but invalid for DNS.
 func TestApproverRefusesUnknownVersion(t *testing.T) {
-	for _, version := range []uint32{0, 10} {
+	for _, version := range []uint32{0, 11} {
 		action := testRecordDnsAction()
 		action.Version = version
 		_, err := ParseStoredCanonicalAction(testRecordStored(t, action))
@@ -105,11 +105,13 @@ func TestApproverRefusesUnknownVersion(t *testing.T) {
 		t.Error("the parse did not keep the action or its bytes")
 	}
 	// The set is a set: 2, field 37's, known from M10 beside 1, 3 and 4 (RECORD-M10-03), 5 from M12a, 6 with §13.17's
-	// v1, 7 with BR5 (QD-1867), 8 with the requested Harness grant (QD-2084) and 9 with a mail category's address.
-	if !CanonicalActionVersionKnown(2) || CanonicalActionVersionKnown(10) || CanonicalActionVersionKnown(0) ||
+	// v1, 7 with BR5 (QD-1867), 8 with the requested Harness grant (QD-2084), 9 with a mail category's address and 10
+	// with a request for one agent.
+	if !CanonicalActionVersionKnown(2) || CanonicalActionVersionKnown(11) || CanonicalActionVersionKnown(0) ||
 		!CanonicalActionVersionKnown(1) || !CanonicalActionVersionKnown(3) || !CanonicalActionVersionKnown(4) ||
-		!CanonicalActionVersionKnown(5) || !CanonicalActionVersionKnown(6) || !CanonicalActionVersionKnown(7) || !CanonicalActionVersionKnown(8) || !CanonicalActionVersionKnown(9) {
-		t.Error("the known set is not {1, 2, 3, 4, 5, 6, 7, 8}")
+		!CanonicalActionVersionKnown(5) || !CanonicalActionVersionKnown(6) || !CanonicalActionVersionKnown(7) || !CanonicalActionVersionKnown(8) || !CanonicalActionVersionKnown(9) ||
+		!CanonicalActionVersionKnown(10) {
+		t.Error("the known set is not {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}")
 	}
 	// version 5 is DESIGN-COMPUTE.md's kinds' and kind 5's, never a dns action's
 	dnsAt5 := testRecordDnsAction()

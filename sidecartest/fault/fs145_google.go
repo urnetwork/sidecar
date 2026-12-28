@@ -7,7 +7,7 @@
 // with. The device asks AMD and Google itself, and no cache of ours.
 //
 // Milan's reports can be forged by whoever holds the machine, so such a VM holds an enclave only where a custodian is
-// named for it: Google Cloud, in the person's own project. The same chip on AWS, where nobody is named, is refused.
+// named for it: Google Cloud, in the person's own project. cloud_enclave_aws_custody_test.go has AWS's.
 //
 // computetest's FakeGce stands for Google and for the release; no release publishes its measurements yet, and none of
 // this reaches Google.
@@ -140,13 +140,14 @@ func fs145GoogleCard(world *fs145World, name string) *Step {
 // INTEGRATION.md TEE-10, step 3: her enclave on a Milan machine in her own Google Cloud project passes at the family's
 // lowest firmware and names its custodian, on the sheet, on its card and in her list. Under that custodian every other
 // rule stands: firmware Google did not endorse, another image, firmware below the floor or without its mitigation, SMT,
-// another VM's evidence and no evidence are each refused by name, the VM deleted. A Milan chip on AWS, where nobody is
-// named, is refused. The device's daemon restarts before the refusal restartAt counts from 0, and never for one past
+// another VM's evidence and no evidence are each refused by name, the VM deleted. A Milan chip on AWS in a region
+// where nobody is named is refused. The device's daemon restarts before the refusal restartAt counts from 0, and never for one past
 // them.
 func Tee10MilanCustodian(net *Net, restartAt int) *Schedule {
 	world := &fs145World{fsCloudWorld: newFsCloudWorld(), refused: map[sidecar.Id]bool{}}
 	world.offer = func(policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings) {
 		fs145OfferGoogleSnp(world, policy, settings)
+		delete(settings.Cloud.Enclave.AwsRegionPlaces, fs145UnnamedRegion)
 	}
 	steps := []*Step{
 		fs145Setup(world),
@@ -165,7 +166,7 @@ func Tee10MilanCustodian(net *Net, restartAt int) *Schedule {
 		{cloud: sidecar.CloudGcp, fault: fs145Fault{vector: computetest.FakeTeeFaultSmt, check: sidecar.AttestTeeCheckPlatformInfo}},
 		{cloud: sidecar.CloudGcp, fault: fs145Fault{copiedOf: "milan", check: sidecar.AttestTeeCheckBinding}},
 		{cloud: sidecar.CloudGcp, fault: fs145Fault{plain: true}},
-		{cloud: sidecar.CloudAws, fault: fs145Fault{family: sidecar.ComputePolicyAmdMilan, check: sidecar.AttestTeeCheckPolicy}},
+		{cloud: sidecar.CloudAws, fault: fs145Fault{family: sidecar.ComputePolicyAmdMilan, region: fs145UnnamedRegion, check: sidecar.AttestTeeCheckPolicy}},
 	} {
 		if index == restartAt {
 			steps = append(steps, fsCloudDo("device", world.fsCloudWorld, func(context.Context) error {

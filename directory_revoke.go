@@ -367,13 +367,17 @@ func (self *DirectoryClient) RevokeRepo(ctx context.Context, args *DirectoryRevo
 	}
 	// The marker is an r/ overwrite, purged about a minute later, and the request an entry of its own push; the journal,
 	// written first, files the same request once whatever the kill (RECORD-M10-03).
-	var refs [][]*RecordEntryRef
-	if err = self.carryItem(ctx, marker); err == nil {
+	carrier := &directoryCarrierWriter{client: self, next: self.writer}
+	refs := [][]*RecordEntryRef{}
+	for _, draft := range []*RecordDraft{
+		{Kind: RecordKindAnnounce, Source: RecordSourceApprover, NoSession: true, Body: marker},
+		{Kind: RecordKindErasureRequest, Source: RecordSourceApprover, NoSession: true, Body: request},
+	} {
 		var appended []*RecordEntryRef
-		appended, err = self.writer.Append(&RecordDraft{
-			Kind: RecordKindErasureRequest, Source: RecordSourceApprover, NoSession: true, Body: request,
-		})
-		refs = [][]*RecordEntryRef{{}, appended}
+		if appended, err = carrier.appendWithin(ctx, draft); err != nil {
+			break
+		}
+		refs = append(refs, appended)
 	}
 	if err != nil {
 		// the journal stands unfiled: the next revoke of this repo appends the same marker and request

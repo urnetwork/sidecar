@@ -180,7 +180,13 @@ func TestEvsWriteBackToBackOnAStaleCacheLands(t *testing.T) {
 			t.Errorf("%s: %d posts", c.name, got)
 		}
 		served := cache.readsSince(reads)
-		if len(served) == 0 || !served[0].cached || !slices.ContainsFunc(served, func(read evsTestCacheRead) bool { return read.fresh }) {
+		fresh := slices.ContainsFunc(served, func(read evsTestCacheRead) bool { return read.fresh })
+		if c.remove {
+			// a removal lists what stands at its path first, always fresh, and its plan stands on that head
+			if len(served) == 0 || !served[0].fresh || slices.ContainsFunc(served, func(read evsTestCacheRead) bool { return read.cached }) {
+				t.Errorf("%s: the reads %+v, not a fresh listing and none of the cache's after it", c.name, served)
+			}
+		} else if len(served) == 0 || !served[0].cached || !fresh {
 			t.Errorf("%s: the plan's reads %+v, not the cache's and then a fresh one", c.name, served)
 		}
 		read, info, err := writer.read(t, path)

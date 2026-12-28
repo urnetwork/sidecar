@@ -455,11 +455,12 @@ func (self *cloudAwsAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	if identities.region != state.region {
 		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another region")
 	}
-	if state.profileArn != "" && (identities.profileArn != state.profileArn || identities.roleArn != state.roleArn) {
-		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another stack's profile or role")
-	}
+	// first of the two: another account's profile and role are never this stack's either
 	if scope := start.scope; scope != nil && scope.account != "" && identities.account != scope.account {
 		return nil, cloudOtherAccount()
+	}
+	if state.profileArn != "" && (identities.profileArn != state.profileArn || identities.roleArn != state.roleArn) {
+		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another stack's profile or role")
 	}
 	credential := &CloudCredential{
 		Cloud: CloudAws, StackId: state.stackId, Account: identities.account, Region: identities.region,

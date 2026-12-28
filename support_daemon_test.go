@@ -7,17 +7,18 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"testing"
 	"time"
 )
 
-// The support methods over a Sidecar whose support client is a test world's: called by a harness's process, as one with
-// no readable ancestry counts, or by the person's.
+// The support methods over a Sidecar whose support client is a test world's: called by a harness's process or by the
+// person's.
 type testSupportDaemonWorld struct {
 	*testSupportWorld
 	sidecar *Sidecar
-	methods map[string]*DaemonMethod
+	// a harness's process of a run, and the person's own shell
+	agentPid, personPid int
+	methods             map[string]*DaemonMethod
 }
 
 // The support client behind a daemon's methods, each kept by its name.
@@ -31,6 +32,23 @@ func newTestSupportDaemonWorld(t *testing.T) *testSupportDaemonWorld {
 	for _, method := range DaemonSupportConversationMethods() {
 		world.methods[method.Name] = method
 	}
+	table := testProcessTable{}
+	table.add(1, 0, 1, "init")
+	table.add(10, 1, 2, "bash")
+	table.add(20, 1, 3, "claude")
+	world.personPid, world.agentPid = 10, 20
+	ingest := *world.sidecar.settings.Ingest
+	ingest.Processes = table
+	settings := *world.sidecar.settings
+	settings.Ingest = &ingest
+	world.sidecar.settings = &settings
+	runs, err := world.sidecar.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runs.Create(t.Context(), &RunFile{RunId: NewId(), Harness: "claude", SessionIds: []string{"synthetic-session"}, ProcessId: 20, ProcessStartMillis: 3}); err != nil {
+		t.Fatal(err)
+	}
 	return world
 }
 
@@ -42,10 +60,10 @@ func (self *testSupportDaemonWorld) call(method string, agent string, params *Da
 		self.t.Fatal(err)
 	}
 	call := &DaemonCall{
-		Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: int64(os.Getpid())}, Params: encoded, NetworkId: testNetworkId, Sidecar: self.sidecar, Confirmed: true,
+		Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: int64(self.personPid)}, Params: encoded, NetworkId: testNetworkId, Sidecar: self.sidecar, Confirmed: true,
 	}
 	if agent != "" {
-		call.Hello.PeerPid = 0
+		call.Hello.PeerPid = int64(self.agentPid)
 		call.Agent = &SidecarAgent{Label: agent}
 	}
 	return self.methods[method].Handler(context.Background(), call)

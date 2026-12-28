@@ -51,21 +51,27 @@ var testCloudEnvironmentReaders = []string{
 	"cli/cmd_gateway_run.go",
 	// asks an installed harness for its version, with the environment that the person's programs have
 	"cli/cmd_gateway_status.go",
+	// ur install, which looks for an exporter that the person set for their harness themselves and passes nothing on
+	"cli/cmd_install.go",
+	// SSH_CONNECTION alone: a sign-in page isn't opened in a browser nobody sits at
+	"cli/cmd_plan.go",
 	"cli/commands.go",
 	// APPIMAGE alone, the file that the Linux app was started from
 	"cli/in_app.go",
 	"cli/keychain_linux.go",
+	// DISPLAY and WAYLAND_DISPLAY alone: whether a prompt of the keychain can be shown
+	"cli/keychain_noted.go",
 	"cli/unit_linux.go",
 	// The Linux file editor uses only XDG_RUNTIME_DIR for its temporary directory.
 	"daemon_file_editor_copy_unix.go",
 	"daemon_socket_unix.go",
 	// the enclave's seccomp shim, which passes its whole environment on to the program it execs, reading no variable
 	"enclave_container_linux.go",
+	// the same shim of a private command (HUMAN-5; DESIGN-COMPUTE 37.16), whose values come on descriptors instead
+	"enclave_container_private_linux.go",
 	// ur jj setup, which passes its whole environment on to the person's jj and compares its PATH, reading no other
 	// variable. testCloudJjInheritors holds who may leave it to do so.
 	"evs_local_jj.go",
-	// the same shim of a private command (HUMAN-5; DESIGN-COMPUTE 37.16), whose values come on descriptors instead
-	"enclave_container_private_linux.go",
 	// a test binary's stand-in for the agents' container, which reads PATH alone for the commands it starts
 	"harness_container_process_testhooks.go",
 	"identity_host_stores.go",

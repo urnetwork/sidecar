@@ -1399,7 +1399,10 @@ func (self *harnessAgent) shownSteeringWithLock() []*harnessQueued {
 	if !self.stopped {
 		return self.steering
 	}
-	return slices.DeleteFunc(slices.Clone(self.steering), func(item *harnessQueued) bool { return item.wake })
+	return slices.DeleteFunc(slices.Clone(self.steering), func(item *harnessQueued) bool {
+		// a child's end wakes nobody where the person stopped it with its parent
+		return item.wake || item.origin != nil && item.origin.Kind == HarnessOriginRun
+	})
 }
 
 // Starts a run on text and images as the person's, refused while running.

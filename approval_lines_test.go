@@ -57,6 +57,16 @@ func testApprovalConstants(t *testing.T, fileName string, prefix string) map[str
 	return values
 }
 
+// The same of several files together.
+func testApprovalConstantsOf(t *testing.T, prefix string, fileNames ...string) map[string]string {
+	t.Helper()
+	values := map[string]string{}
+	for _, fileName := range fileNames {
+		maps.Copy(values, testApprovalConstants(t, fileName, prefix))
+	}
+	return values
+}
+
 // The constants of approval lines and words that the package's approval files use beside where they stand declared and
 // beside the lists of what is worded.
 func testApprovalConstantsUsed(t *testing.T) map[string]bool {
@@ -66,7 +76,7 @@ func testApprovalConstantsUsed(t *testing.T) map[string]bool {
 		t.Fatal(err)
 	}
 	used := map[string]bool{}
-	for _, name := range names {
+	for _, name := range append(names, "assistant_use.go") {
 		if strings.HasSuffix(name, "_test.go") || name == "approval_worded.go" {
 			continue
 		}
@@ -148,7 +158,7 @@ func testApprovalLineFields(row *CanonicalActionKindFields) []protoreflect.Field
 // names a field that is there and an id this build declares, and every named value a word.
 func TestApprovalLinesFinishedKinds(t *testing.T) {
 	ids := []string{}
-	lineIds := testApprovalConstants(t, "approval_lines.go", "ApprovalLine")
+	lineIds := testApprovalConstantsOf(t, "ApprovalLine", "approval_lines.go", "assistant_use.go")
 	for _, id := range lineIds {
 		ids = append(ids, id)
 	}
@@ -162,7 +172,7 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 	// the sdk alone says these two, on a calendar write's cards
 	used, usedWords, declared := map[string]bool{}, map[string]bool{ApprovalWordNobody: true, ApprovalWordNotRead: true}, map[string]bool{}
 	named := testApprovalConstantsUsed(t)
-	for name, id := range testApprovalConstants(t, "approval_lines.go", "ApprovalWord") {
+	for name, id := range testApprovalConstantsOf(t, "ApprovalWord", "approval_lines.go", "assistant_use.go") {
 		words = append(words, id)
 		usedWords[id] = usedWords[id] || named["ApprovalWord"+name]
 	}
@@ -333,7 +343,7 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 		}
 		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions)
 		device := render.Whole() && slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview,
-			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
+			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionAssistantUse, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
 			if field.Name == "uses" || field.Name == "url.host" || strings.HasPrefix(field.Name, "calendar_") || device && slices.Contains([]string{"device_action.title", "device_action.target"}, field.Name) ||
 				device && strings.HasPrefix(field.Name, "device_action.lines[") {
@@ -486,6 +496,7 @@ func TestApprovalPageSubject(t *testing.T) {
 		"restore": "scripts/deploy.sh", "tls_publish": "blog.example", "program_share": "Morning digest",
 		"program_schedule": "Morning digest", "threads_finish": "app",
 		"git_repository_use_first": "code.example/acme/app", "git_push_replaces": "git.own.example:2222/srv/team/app", "bridge_expose": "", "egress_change": "", "v5_26_service_write": "Notes",
+		"assistant_use": "Claude", "given_folder_replace": "2026/summary.txt",
 	} {
 		render := renders[name]
 		if render == nil {
@@ -838,6 +849,12 @@ func TestApprovalMeanings(t *testing.T) {
 			action.EgressMode = uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE)
 		}), want: []string{ApprovalNoteDoesInternetNone}},
 		{action: kind(SidecarActionEgressChange, nil), want: []string{ApprovalNoteDoesInternetChange}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Cidrs = []string{"0.0.0.0/0", "192.0.2.0/24"} }),
+			want: []string{ApprovalNoteDoesExposeInternet}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Cidrs = []string{"192.0.2.0/24"} }), want: []string{ApprovalNoteDoesExposeAddresses}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.TargetPort = 443 }), want: []string{ApprovalNoteDoesExposePort}},
+		{action: kind(SidecarActionListen, func(action *protocol.CanonicalAction) { action.GrantDst = []string{approvalRenderMailSocket} }), want: []string{ApprovalNoteDoesReceiveMail}},
+		{action: kind(SidecarActionListen, func(action *protocol.CanonicalAction) { action.GrantDst = []string{testActionTargetDst} }), want: []string{}},
 		{action: kind(SidecarActionForward, nil), want: []string{}},
 		{action: kind(SidecarActionForward, func(action *protocol.CanonicalAction) {
 			action.ShareNetworkId, action.GrantDst = network, []string{"network:" + hex.EncodeToString(network)}
@@ -859,6 +876,7 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: git["git_repository_use_cloud"], want: []string{ApprovalNoteDoesGitCloud}},
 		{action: git["git_repository_use_again"], want: []string{ApprovalNoteDoesGitSession}},
 		{action: git["git_repository_use_scheduled"], want: []string{ApprovalNoteDoesGitRun}},
+		{action: git["git_repository_use_away"], want: []string{ApprovalNoteDoesGitAway}},
 		{action: kind(SidecarActionGitRepositoryUse, nil), want: []string{ApprovalNoteDoesGitUse}},
 		{action: git["git_push_replaces"], want: []string{ApprovalNoteDoesReplaceCommits, ApprovalNoteDoesHostRuns}},
 		{action: git["git_push_again"], want: []string{ApprovalNoteDoesPush, ApprovalNoteDoesHostRuns, ApprovalNoteDoesPushAgain}},
@@ -866,6 +884,11 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: kind(SidecarActionGitPush, nil), want: []string{ApprovalNoteDoesPush}},
 		{action: testGivenFolderAction(t, false).Action, want: []string{ApprovalNoteDoesGivenFolderReplace}},
 		{action: testGivenFolderAction(t, true).Action, want: []string{ApprovalNoteDoesGivenFolderDelete}},
+		{action: testAssistantUseAction(t, false).Action, want: []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantCode}},
+		{action: testAssistantUseAction(t, true).Action, want: []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantChange, ApprovalNoteDoesAssistantCode}},
+		{action: kind(SidecarActionPublish, nil), want: []string{}},
+		{action: kind(SidecarActionPublish, func(action *protocol.CanonicalAction) { action.Host = AssistantLabel(Id{7}, Id{8}) }),
+			want: []string{ApprovalNoteDoesAssistantsOpen, ApprovalNoteDoesAssistantsWho}},
 	} {
 		got := []string{}
 		for _, note := range approvalMeaningNotes(&StoredApprovalRequest{Request: &protocol.ApprovalRequest{Version: each.version},
@@ -893,7 +916,10 @@ func TestApprovalMeanings(t *testing.T) {
 			}
 		}
 	}
-	ids := testApprovalConstants(t, "approval_meaning.go", "ApprovalNote")
+	for _, note := range (&ApprovalRecovery{Kind: SidecarApprovalRecoveryUnseen, Refused: true}).Meanings() {
+		said[note.Id] = true
+	}
+	ids := testApprovalConstantsOf(t, "ApprovalNote", "approval_meaning.go", "assistant_use.go")
 	for _, id := range ids {
 		if !said[id] {
 			t.Errorf("nothing says %s", id)

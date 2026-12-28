@@ -3,6 +3,8 @@
 package sidecar
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"strings"
@@ -38,7 +40,10 @@ func newTestGuestAnswers(t *testing.T) *testGuestAnswers {
 
 // A guest with a grant of an hour.
 func (self *testGuestAnswers) guest() harnessGuest {
-	return harnessGuest{Grant: NewId(), Agent: NewId(), Device: NewId(), LimitNanoUsd: 1_000_000_000, EndsMs: self.clock.Now().Add(time.Hour).UnixMilli()}
+	rule := append(NewId().Bytes(), NewId().Bytes()...)
+	digest := sha256.Sum256(rule)
+	return harnessGuest{Grant: Id(digest[:16]), Rule: hex.EncodeToString(rule), Agent: NewId(), Device: NewId(), LimitNanoUsd: 1_000_000_000,
+		EndsMs: self.clock.Now().Add(time.Hour).UnixMilli()}
 }
 
 func (self *testGuestAnswers) begun(t *testing.T, guest harnessGuest, text string) func() {
@@ -63,9 +68,13 @@ func (self *testGuestAnswers) one(t *testing.T) *harnessGuestTask {
 // What the guest's device is told while its session rests.
 func (self *testGuestAnswers) toldOf(t *testing.T, guest harnessGuest) *HarnessGuestState {
 	t.Helper()
-	grant := &aclAgentGrant{grantId: append(guest.Grant.Bytes(), guest.Grant.Bytes()...), expiresMs: guest.EndsMs,
+	rule, err := hex.DecodeString(guest.Rule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := &aclAgentGrant{grantId: rule, expiresMs: guest.EndsMs,
 		aclAgentTerms: aclAgentTerms{agentId: guest.Agent, level: protocol.AclAgentLevel_ACL_AGENT_LEVEL_PROMPT, spendLimitNanoUsd: guest.LimitNanoUsd}}
-	if harnessGuestWork(grant, guest.Device).guests[0].Grant != guest.Grant {
+	if harnessGuestWork(grant, guest.Device).guests[0] != guest {
 		t.Fatal("the grant isn't the guest's")
 	}
 	told := self.told(grant, guest.Device, nil)

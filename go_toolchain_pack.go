@@ -201,7 +201,11 @@ func (self *GoToolchain) PackPath() string {
 	if !self.isWhole {
 		return ""
 	}
-	return filepath.Join(self.directory, self.pin.Sha256)
+	file, err := self.file()
+	if err != nil {
+		return ""
+	}
+	return file.Path()
 }
 
 // What is still to be downloaded, 0 once it is here.

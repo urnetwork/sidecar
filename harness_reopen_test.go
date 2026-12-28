@@ -51,6 +51,35 @@ func (self *harnessTestOpenRuns) List() ([]*harnessOpenRun, error) {
 	return runs, nil
 }
 
+// The same registry with each run's folder named in its record, as the product's has it: a run that left its folder empty
+// hears nothing of it when it is taken up again.
+type testFolderOpenRuns struct {
+	*harnessTestOpenRuns
+}
+
+// Names the folder in the run's record.
+func (self *testFolderOpenRuns) workspaceUpdate(runId Id, name string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run := self.runs[runId]
+	if run == nil {
+		return fs.ErrNotExist
+	}
+	run.Workspace = name
+	return nil
+}
+
+// Every folder that a run's record names.
+func (self *testFolderOpenRuns) workspaceNames() (map[string]bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	names := map[string]bool{}
+	for _, run := range self.runs {
+		names[run.Workspace] = true
+	}
+	return names, nil
+}
+
 // The record a reopen reads a run back from: the test journal's nodes of the run, in the order they were journaled.
 type harnessTestRunReader struct {
 	journal *harnessTestJournal

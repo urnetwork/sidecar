@@ -23,17 +23,6 @@ import (
 
 const testDaemonVersion = "synthetic-version"
 
-// A short directory of its own, removed at the test's end.
-func shortTestDirectory(t *testing.T) string {
-	t.Helper()
-	directory, err := os.MkdirTemp("", "ur")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(directory) })
-	return directory
-}
-
 // A serving daemon and its socket path. Run's result arrives on the channel once it returns.
 type testDaemon struct {
 	daemon     *Daemon

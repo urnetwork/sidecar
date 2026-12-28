@@ -30,7 +30,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -38,6 +37,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest/sshclient"
 )
 
 // The transports a clone takes besides git's local one.
@@ -73,11 +73,7 @@ func (self *Device) remote(transport string) (*deviceRemote, string) {
 	case TransportHttp:
 		remote = self.serveHttp()
 	case TransportSsh:
-		sshPath, err := exec.LookPath("ssh")
-		if err != nil {
-			return nil, "no ssh client on this host"
-		}
-		remote = self.serveSsh(sshPath)
+		remote = self.serveSsh(sshclient.Path(t))
 	case TransportUr:
 		remote = self.serveUr()
 	default:

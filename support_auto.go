@@ -932,7 +932,7 @@ func (self *SupportClient) SetAutomaticReports(ctx context.Context, args *Suppor
 		agentId = &id
 	}
 	now := self.clock.Now()
-	ctx, cancel := context.WithTimeout(ctx, self.settings.PersonKeyTimeout)
+	ctx, cancel := context.WithTimeout(ctx, self.settings.personWriteTimeout())
 	defer cancel()
 	var held []*SupportAutoGrant
 	err := sources.Auto.ChangeSupportAutoGrants(ctx, func(grants []*SupportAutoGrant) []*SupportAutoGrant {

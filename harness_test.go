@@ -575,7 +575,14 @@ func (self *harnessEventLog) until(t *testing.T, eventType HarnessEventType) []*
 				return events
 			}
 		case <-time.After(testScaled(60 * time.Second)):
-			t.Fatalf("no %s, and nothing else any more, after %d events: %v", eventType, len(events), harnessEventTypesOf(events))
+			// what a tool answered most often says why the run went on otherwise
+			answered := ""
+			for _, event := range events {
+				if event.Type == HarnessEventToolExecutionEnd {
+					answered = fmt.Sprintf(", the last tool's end %.600s", event.Field("result"))
+				}
+			}
+			t.Fatalf("no %s, and nothing else any more, after %d events: %v%s", eventType, len(events), harnessEventTypesOf(events), answered)
 			return nil
 		}
 	}

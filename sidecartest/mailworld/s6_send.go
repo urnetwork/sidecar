@@ -79,7 +79,7 @@ func S6ProofGatedRelease(t testing.TB, settings *S6SendSettings) *sidecartest.Sc
 func S6UnauthenticatedMx(t testing.TB, settings *S6SendSettings) *sidecartest.Scenario {
 	return s6SendScenario(t, settings, s6DefaultCap, false, "", []s6Destination{{
 		S6SendTarget: S6SendTarget{Domain: s6PlainDomain, Outcome: sidecar.SmtpOutcomeTlsRefused},
-		address:      netip.MustParseAddr("198.51.100.66"), tlsLevel: sidecar.SmtpTlsLevelUnreached,
+		address:      netip.MustParseAddr("198.51.100.66"), tlsLevel: sidecar.SmtpTlsLevelUnauthenticated,
 	}})
 }
 

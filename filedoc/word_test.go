@@ -176,6 +176,20 @@ func TestWordChanges(t *testing.T) {
 	}
 }
 
+// An app draws a row anew where its revision rises, also at the first change of an opened file.
+func TestWordRowsRiseWithEachChange(t *testing.T) {
+	document := openDocument(t, testDocument(t, testBody))
+	for range 2 {
+		before := document.Rows()[2]
+		if err := document.Do(&Step{Op: OpText, Id: before.Id, Text: "very "}); err != nil {
+			t.Fatal(err)
+		}
+		if after := document.Rows()[2]; after.Id != before.Id || after.Text == before.Text || after.Revision <= before.Revision {
+			t.Errorf("%+v became %+v", before, after)
+		}
+	}
+}
+
 func TestWordTyping(t *testing.T) {
 	document := openDocument(t, testDocument(t, `<w:p/><w:sectPr/>`))
 	id := document.Rows()[0].Id

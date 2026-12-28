@@ -47,6 +47,7 @@ type testPlanPath struct {
 // Start with a ready, acknowledged plan on a device with no broker credit.
 func newTestPlanPath(t *testing.T) *testPlanPath {
 	t.Helper()
+	sidecar.StandInsOnlyForTest(t)
 	fixture := newTestPlanFixture(t)
 	api, err := computetest.NewFakePlanApi(&computetest.FakePlanApiArgs{Issuer: fixture.issuer, Models: testPlanCatalog()})
 	if err != nil {
@@ -234,6 +235,23 @@ func TestPlanCallNeverReachesBroker(t *testing.T) {
 	path.answer()
 	if path.router.Reads != reads || path.router.Priced() != 0 {
 		t.Fatal("plan used a broker catalog, budget, ticket or priced path")
+	}
+}
+
+// A call that doesn't say whose work it is reaches no company (DESIGN-COMPUTE §30.7).
+func TestPlanAnswersNoCallThatNamesNoWork(t *testing.T) {
+	path := newTestPlanPath(t)
+	events, err := path.router.InferRouter.Infer(t.Context(), path.request)
+	if err == nil {
+		for event := range events {
+			if event.Kind == sidecar.InferEventError {
+				err = event.Error
+			}
+		}
+	}
+	var refused *sidecar.InferError
+	if !errors.As(err, &refused) || refused.Code != sidecar.InferErrorModelRefused || refused.Reason != "source" || len(path.api.Requests()) != 1 {
+		t.Fatalf("a call that names no work: %v after %d requests", err, len(path.api.Requests()))
 	}
 }
 

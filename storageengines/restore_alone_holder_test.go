@@ -35,7 +35,8 @@ func TestAStorageThatCameHomeIsRestoredAfterItsDeviceIsLost(t *testing.T) {
 			}
 		},
 	} {
-		t.Run(name, func(t *testing.T) { requireStorageRestoredAlone(t, limits) })
+		t.Log(name)
+		requireStorageRestoredAlone(t, limits)
 	}
 }
 

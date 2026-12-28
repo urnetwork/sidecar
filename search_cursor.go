@@ -230,6 +230,14 @@ func (self *searchCursorTable) hitId(session Id, hit *SearchHit) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:searchCursorTagByteCount])
 }
 
+// What the hit's id opens, as a cursor keeps it and a proof of the hit asks for it again.
+func (self *SearchHit) opened() SearchHitRef {
+	return SearchHitRef{
+		RepoId: self.Repo, RefId: self.Ref, RefName: self.refName, Path: self.Path, Version: self.Version, DocKey: self.DocKey, DocKind: self.DocKind,
+		trust: self.Trust, inexact: self.inexact,
+	}
+}
+
 // Notes the hits a call of session gave on its cursor token, whole, so their ids open while the cursor lives: at most
 // maxCount a cursor, the oldest forgotten first. A token the session cannot hold, or a cursor gone, notes nothing.
 func (self *searchCursorTable) noteHits(session Id, token string, hits []SearchHit, maxCount int) {
@@ -255,10 +263,8 @@ func (self *searchCursorTable) noteHits(session Id, token string, hits []SearchH
 		if _, held := cursor.hits[hitId]; !held {
 			cursor.hitOrder = append(cursor.hitOrder, hitId)
 		}
-		cursor.hits[hitId] = &SearchHitRef{
-			RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind,
-			trust: hit.Trust, inexact: hit.inexact,
-		}
+		ref := hit.opened()
+		cursor.hits[hitId] = &ref
 	}
 	for maxCount < len(cursor.hitOrder) {
 		delete(cursor.hits, cursor.hitOrder[0])

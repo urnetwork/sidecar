@@ -658,9 +658,10 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 			}
 			// The runner refuses this start until the person approves the program as it is now, and a revoked one starts none.
 			if self.runnerGone(recordIdOf(body.GetRunnerSidecarId())) || self.changed(ctx, store, recordIdOf(activation.body.GetApprovalId())) {
-				row.State = "paused"
+				row.State = ProgramStatePaused
 				row.Paused = true
 				row.WaitsOn = programScheduleWaitsOnApproval
+				row.NextRun = time.Time{}
 			}
 		}
 		rows = append(rows, row)

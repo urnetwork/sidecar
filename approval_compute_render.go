@@ -176,7 +176,8 @@ var approvalComputeSectionFields = map[string]string{
 }
 
 // The fields that hold nano-USD, by message and field name.
-var approvalComputeUsdFields = []string{"EnclaveFields.price_per_hour", "EnclaveFields.reserve_nano_usd", "BudgetFields.amount", "BudgetFields.current", "ImportFields.budget_month"}
+var approvalComputeUsdFields = []string{"EnclaveFields.price_per_hour", "EnclaveFields.reserve_nano_usd", "BudgetFields.amount", "BudgetFields.current", "ImportFields.budget_month",
+	"CanonicalAction.spend_limit_nano_usd"}
 
 // The fields that hold unix seconds, by message and field name.
 var approvalComputeSecondsFields = []string{"BundleManifest.first", "BundleManifest.last"}

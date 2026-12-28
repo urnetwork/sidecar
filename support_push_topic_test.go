@@ -275,6 +275,8 @@ func TestSupportHintComponentHearsWhatMovedBeforeIt(t *testing.T) {
 		if testSupportWoke(world.client) {
 			t.Fatal("the client was woken before its part attached")
 		}
+		// its person agreed to the notice before, so the client asks for events
+		world.client.askingOnce.Do(func() { close(world.client.asking) })
 		if err := (&supportHintComponent{client: world.client}).Attach(&SidecarEnv{Ctx: t.Context(), Subprotocol: fixture.subprotocol}); err != nil {
 			t.Fatal(err)
 		}

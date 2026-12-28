@@ -219,6 +219,18 @@ func mergeWord(base *WordDocument, mine *WordDocument, theirs *WordDocument) boo
 			merged = append(merged, right...)
 		case slices.Equal(before, keys(right)):
 			merged = append(merged, left...)
+		case len(left) == len(before) && len(right) == len(before):
+			// they changed rows beside each other, and none of them both
+			for j, held := range before {
+				switch held {
+				case left[j].key():
+					merged = append(merged, right[j])
+				case right[j].key():
+					merged = append(merged, left[j])
+				default:
+					return false
+				}
+			}
 		default:
 			return false
 		}

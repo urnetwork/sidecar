@@ -30,7 +30,7 @@ func testScheduleSheetOf(w *testStandingWorld) (*sidecar.ProgramSchedules, *side
 	row := &bridge.SidecarRow{SidecarId: w.device.sidecarId.Bytes(), MemberId: w.records.memberId.Bytes()}
 	sheet := sidecar.NewProgramSchedules(w.standing, w.records.clock, func() (*sidecar.ProgramPageDevices, error) {
 		return &sidecar.ProgramPageDevices{SidecarId: w.device.sidecarId, Devices: &sidecar.ProgramCommunityDevices{
-			Ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, MemberId: w.records.memberId, Rows: []*bridge.SidecarRow{row},
+			Ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, MemberId: w.records.memberId, Rows: append([]*bridge.SidecarRow{row}, w.otherDevices...),
 		}}, nil
 	}, func(ctx context.Context, id sidecar.Id) ([]byte, error) {
 		action := w.gate.decided[id]

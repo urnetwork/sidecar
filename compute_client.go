@@ -1068,6 +1068,10 @@ func (self *ComputeClient) authorizeBudgetRaise(ctx context.Context, args *Compu
 	// the gate's nil says the approval was spent; what the raise came to is its outcome
 	outcome := action.Outcome
 	if outcome == nil || outcome.State != ApprovalOutcomeDone && outcome.State != ApprovalOutcomeNotDone {
+		if outcome != nil && errors.Is(outcome.Err, ErrApprovalExpired) {
+			// past its time to be tried again, and the broker knows of no raise by it: only a new approval raises now
+			return nil, outcome.Err
+		}
 		return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseUncertain}, nil
 	}
 	if outcome.State == ApprovalOutcomeNotDone {

@@ -60,13 +60,14 @@ const (
 
 // The audiences a service token may name (§7.8; sockets', QD-1029; compute's, CSRV-M12-03). The api's is never one.
 var fakeApiServiceAudiences = map[string]bool{
-	"evs":     true,
-	"gkm":     true,
-	"dns":     true,
-	"certs":   true,
-	"mail":    true,
-	"sockets": true,
-	"compute": true,
+	"evs":      true,
+	"gkm":      true,
+	"dns":      true,
+	"certs":    true,
+	"mail":     true,
+	"sockets":  true,
+	"compute":  true,
+	"feedback": true,
 }
 
 // A scope the exchange will not grant (RFC 6749 §5.2): 400 invalid_scope. A FakeApiScopeSource refuses with an error

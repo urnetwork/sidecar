@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/evsservice"
@@ -94,6 +95,8 @@ func (self *homeWorld) checkSourceKept(engine *sidecar.StorageMigrationEngine) *
 func (self *homeWorld) freeCopy(arrivalId sidecar.Id) {
 	t := self.t
 	t.Helper()
+	// past the requests that began before the copy was given up
+	self.clock.Advance(time.Minute)
 	outcome, err := evsservice.RunShred(self.ctx, self.destination.host.ServiceHost(), &evsservice.EvsShredDeps{
 		// the world's one gkm keeps its groups on this cluster for both stores
 		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {

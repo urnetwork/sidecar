@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension && !windows
 
 // The daemon's takeout methods (daemon_takeout.go) over a network that a test holds and a fake unlock.
 

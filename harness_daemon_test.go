@@ -152,6 +152,10 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		{name: "kept.send", confirm: true},
 		{name: "approvals.standing"},
 		{name: "approvals.take_back", confirm: true},
+		{name: "assistants.status"},
+		{name: "assistants.turn_on", confirm: true},
+		{name: "assistants.turn_off", confirm: true},
+		{name: "assistants.connect", confirm: true},
 	}
 	methods := HarnessDaemonMethods()
 	if len(methods) != len(want) {

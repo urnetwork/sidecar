@@ -46,6 +46,7 @@ func newIdentityTestSidecar(t *testing.T) (*Sidecar, *SidecarInstance, *sidecarI
 		t.Fatal(err)
 	}
 	sidecar := newSidecarBase(nil, cheapKeychainSettings())
+	sidecar.ctx = t.Context()
 	if !sidecar.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) {
 		t.Fatal("no move to unenrolled")
 	}
@@ -352,6 +353,8 @@ func TestSetIdentityKeepsAnEqualIdentity(t *testing.T) {
 		switch field.Kind() {
 		case reflect.Array:
 			field.Index(0).SetUint(field.Index(0).Uint() + 1)
+		case reflect.Bool:
+			field.SetBool(!field.Bool())
 		case reflect.Int64:
 			field.SetInt(field.Int() + 1)
 		case reflect.Slice:

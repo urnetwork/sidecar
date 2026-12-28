@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -49,6 +50,16 @@ func (self *testRecordPastWorld) sheetStates(standing *testStandingWorld, progra
 	if standing.program = program; program == nil {
 		standing.program = testVaultProgram()
 	}
+	for _, device := range []*testRecordDevice{self.laptop, self.phone, self.fresh} {
+		row := &bridge.SidecarRow{SidecarId: device.sidecarId.Bytes(), MemberId: self.memberId.Bytes()}
+		if device == self.phone {
+			// removePhone's
+			row.RevokedAt = 1
+		}
+		if device != standing.device {
+			standing.otherDevices = append(standing.otherDevices, row)
+		}
+	}
 	sheet, _, _ := testScheduleSheetOf(standing)
 	rows, err := sheet.List(self.t.Context())
 	if err != nil {
@@ -59,6 +70,9 @@ func (self *testRecordPastWorld) sheetStates(standing *testStandingWorld, progra
 		states[row.ProgramId] = row.State + " " + row.UncheckedDevice
 		if row.State != "active" && !row.NextRun.IsZero() {
 			self.t.Errorf("a schedule that is %s has a next run", row.State)
+		}
+		if row.State == "paused" && row.WaitsOn != "approval" {
+			self.t.Errorf("a paused schedule waits on %q", row.WaitsOn)
 		}
 	}
 	return states
@@ -116,7 +130,8 @@ func TestProgramScheduleARemovedPhoneTurnedOffStaysOff(t *testing.T) {
 }
 
 // The phone schedules the laptop's program, and turns on again a schedule the laptop had turned off. Where nobody
-// checked it neither runs, and both say why. The device that read them runs them.
+// checked it neither runs, and both say why. The device that read them lists them as waiting for the person's approval,
+// since the phone was to run them.
 func TestProgramScheduleARemovedPhoneTurnedOnStartsNothing(t *testing.T) {
 	world := newTestRecordPastWorld(t)
 	laptop := newTestStandingDevice(t, world.testRecordWorld, world.laptop)
@@ -138,7 +153,7 @@ func TestProgramScheduleARemovedPhoneTurnedOnStartsNothing(t *testing.T) {
 	world.removePhone()
 
 	testScheduleStates(t, "the laptop, which read them", world.scheduleStates(world.laptop),
-		map[sidecar.Id]string{laptop.program.Id: "active ", offed.program.Id: "active "})
+		map[sidecar.Id]string{laptop.program.Id: "paused ", offed.program.Id: "paused "})
 	unchecked := "off_unchecked " + world.phone.sidecarId.String()
 	states := world.scheduleStates(world.fresh)
 	if states[laptop.program.Id] != unchecked || states[offed.program.Id] != unchecked && states[offed.program.Id] != "off " {

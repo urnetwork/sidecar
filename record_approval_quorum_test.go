@@ -113,8 +113,13 @@ func newTestQuorumWorld(t *testing.T) *testQuorumWorld {
 	world.states = &testQuorumStates{testApprovalStates: &testApprovalStates{testSpendFixtureState: state}}
 	world.quorum = &testQuorumLog{testApproverLog: world.log}
 	world.approver = NewApprovalApprover(world.sidecar, world.quorum)
-	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{args: &ApprovalArgs{States: func() (ApprovalStates, error) { return world.states, nil }}}))
+	t.Cleanup(world.sidecar.InstallGate(testStatesGate(world.states)))
 	return world
+}
+
+// A gate that knows states, with the inbox that every gate has: a decision made on this device is told to it.
+func testStatesGate(states ApprovalStates) *ApprovalGate {
+	return &ApprovalGate{args: &ApprovalArgs{States: func() (ApprovalStates, error) { return states, nil }}, inbox: &ApprovalInbox{}}
 }
 
 // memberId's decision on request, signed by its device signerId of the spend world, as stored.
@@ -170,7 +175,7 @@ func (self *testQuorumWorld) activations() []int {
 
 // This device's member approves.
 func (self *testQuorumWorld) approve(request *StoredApprovalRequest) error {
-	return self.approver.Decide(self.t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil)
+	return self.approver.Decide(self.t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil)
 }
 
 // Under a rule that asks two approvers, the first one's device activates nothing and the request stays with the second,

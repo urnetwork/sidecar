@@ -51,7 +51,7 @@ func testAclAddedRows[T interface {
 }
 
 func TestAclMailRulesCompileOnlyWithTheFeature(t *testing.T) {
-	if AuthFeatureMailRules != 32 || AuthFeatureMailRules.String() != "mail_rules" || AuthFeaturesImplemented()&AuthFeatureMailRules == 0 {
+	if AuthFeatureMailRules != 1024 || AuthFeatureMailRules.String() != "mail_rules" || AuthFeaturesImplemented()&AuthFeatureMailRules == 0 {
 		t.Fatalf("mail_rules is %d, %q, implemented %t", AuthFeatureMailRules, AuthFeatureMailRules, AuthFeaturesImplemented()&AuthFeatureMailRules != 0)
 	}
 	mailSend := func(rule *protocol.AclRule) bool {

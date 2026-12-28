@@ -11,7 +11,7 @@ import (
 )
 
 // A browser writes nothing of the member's config that the person did not confirm: not a save that nobody declared, not
-// one with nobody to ask, and not one whose window the person has no key for or closes. The same save, confirmed, is
+// one that doesn't say what it does, not one with nobody to ask, and not one whose window the person has no key for or closes. The same save, confirmed, is
 // written, so what refuses is the person's missing answer.
 func TestHarnessConfigSaveInABrowserTakesThePerson(t *testing.T) {
 	member := newTestMemberConfigCore(t, `{"version":1}`, RealClock{})
@@ -28,6 +28,8 @@ func TestHarnessConfigSaveInABrowserTakesThePerson(t *testing.T) {
 		asked  []HarnessSave
 	}{
 		{name: "nobody declared it", args: testMemberConfigConfirmed, saver: member.core, key: key, want: ErrHarnessConfigRefused},
+		{name: "nothing says what it does", args: testMemberConfigConfirmed.of(&harnessSaving{save: HarnessSaveModels}), saver: member.core, key: key,
+			want: ErrHarnessConfigRefused},
 		{name: "nobody to ask", args: testMemberConfigDeclared, key: key, want: ErrSidecarActPresence},
 		{name: "no key", args: testMemberConfigDeclared, saver: member.core, want: ErrSidecarActPresence},
 		{name: "the window closed", args: testMemberConfigDeclared, saver: member.core, key: key, answer: closes, want: ErrSidecarActPresence, asked: []HarnessSave{HarnessSaveModels}},

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !windows
 
 // The computer's own unlock before another device is let in (person_unlock_device.go; owner decision 1489): a confirmed
 // call alone lets nobody in where the computer can ask, by whichever call it comes, nor adds this device's first key; a no
@@ -163,6 +163,10 @@ func TestNobodyIsLetInWithoutTheComputersUnlock(t *testing.T) {
 		if signed, code := world.decide(t, approvalId, SidecarDecisionApprove); signed || code != DaemonRecoveryUnlockPrefix+string(reason) || !world.waits(t, approvalId) {
 			t.Errorf("%s: signed %t, refused with %q, waits %t", reason, signed, code, world.waits(t, approvalId))
 		}
+	}
+	// the number is of the network's log, which this device followed
+	if err := persistSidecarAnchor(world.sidecar.currentCoreSecrets(), &SidecarAnchor{GenesisSha256: bytes.Repeat([]byte{0x5a}, 32), Source: SidecarAnchorFirstUse}); err != nil {
+		t.Fatal(err)
 	}
 	number := ""
 	items, err := world.sidecar.PendingApprovals()

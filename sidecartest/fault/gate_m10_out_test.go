@@ -401,7 +401,7 @@ func TestGateM10NamesEachRowsTestsWhereTheyRun(t *testing.T) {
 }
 
 // M10's items say what the exit shows: the rules item first, naming the unknown list's rows at M10; the written, FI,
-// store clock and TLC items with their commands; the observe item asserting deletes stay off by default in the engine,
+// store clock and TLC items with their commands; the observe item asserting deletes run only where the modes say on in the engine,
 // the host and the checked-in config, with nothing it waits on; what the world owes reading open with the world named;
 // exactly the four items no test shows yet reading missing; every §22.7 row and scenario part at M10 with its
 // registered tests; and no item an audit (R-TEST-6).
@@ -444,19 +444,19 @@ func TestGateM10ItemsSayWhatTheExitShows(t *testing.T) {
 	}
 	for prefix, world := range map[string]string{
 		"testdata/index/ fixed, its vectors byte-equal on every leg": "hardware:",
-		"D-TEST-13's projection":                       "hardware and production:",
-		"targets.yml":                                  "hardware and production:",
-		"peers.yml and §22.9's git-lfs row":            "hardware:",
-		"§22.8's search, remote and phone rows":        "hardware:",
-		"§22.8's index row":                            "hardware:",
-		"§22.8's directory row":                        "hardware and production:",
-		"D-TEST-17's reading at the Team limit":        "hardware:",
-		"§22.8's drop row":                             "hardware:",
-		"§22.8's hdd and trash rows at M10":            "production:",
-		"T4 at M10":                                    "devices:",
-		"FS-125 held with PROTO-M10-05":                "people:",
-		"D-TEST-12's and D-TEST-18's production soaks": "production:",
-		"format 2's bytes freeze at M10's Gn-out":      "people:",
+		"D-TEST-13's projection":                                       "hardware and production:",
+		"targets.yml":                                                  "hardware and production:",
+		"peers.yml and §22.9's git-lfs row":                            "hardware:",
+		"§22.8's search, remote and phone rows":                        "hardware:",
+		"§22.8's index row":                                            "hardware:",
+		"§22.8's directory row":                                        "hardware and production:",
+		"D-TEST-17's reading at the Team limit":                        "hardware:",
+		"§22.8's drop row":                                             "hardware:",
+		"§22.8's hdd and trash rows at M10":                            "production:",
+		"T4 at M10":                                                    "devices:",
+		"FS-125 held with PROTO-M10-05":                                "people:",
+		"in the place of D-TEST-12's and D-TEST-18's production soaks": "production:",
+		"format 2's bytes freeze at M10's Gn-out":                      "people:",
 	} {
 		if row := find(prefix); !strings.HasPrefix(row.External, world) {
 			t.Errorf("%q waits on %q, not on %s", prefix, row.External, world)

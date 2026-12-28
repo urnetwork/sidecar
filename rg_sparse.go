@@ -14,8 +14,9 @@
 //	         a question that fails narrow nothing
 //	fetch    a file left is read as git's lazy fetch reads it, through the promisor into the worktree's own store, with
 //	         the few after it that the search will read next; the taint of an untrusted push comes first (§13.6). One
-//	         past the read's limit, by the size its promise states, is refused before it is fetched. An unfetched
-//	         ignore file is fetched, since the rules in it decide what is searched
+//	         past the read's limit, by the size its promise states, is refused before it is fetched: here where the
+//	         worktree keeps its promises itself, and else by who fetches, since the device's store keeps them. An
+//	         unfetched ignore file is fetched, since the rules in it decide what is searched
 //	missing  a file that cannot be fetched is counted, never passed over in silence: the search says how many it could
 //	         not read and why, and ends with exit status 2. After a few failures it stops trying
 //	links    a link on disk is followed over the files on disk alone; an unfetched link is followed nowhere
@@ -75,8 +76,9 @@ type rgSparseHost interface {
 	open(ctx context.Context, name string) (*rgSparseOpened, error)
 	// Those of paths the ref's index shows hold no match of query.
 	ruleOut(ctx context.Context, worktree *rgSparseWorktree, query *SearchQuery, paths []string) ([]string, error)
-	// Brings the blobs of paths into the worktree's store.
-	fetch(ctx context.Context, worktree *rgSparseWorktree, paths []string) error
+	// Brings the blobs of paths into the worktree's own store, but for those of more than maxByteCount bytes, whose sizes
+	// it answers.
+	fetch(ctx context.Context, worktree *rgSparseWorktree, paths []string, maxByteCount int64) (map[string]uint64, error)
 }
 
 // A worktree's directory as its host opened it.
@@ -428,6 +430,9 @@ func (self *rgSparseSearch) read(ctx context.Context, file *rgSparseFile, limit 
 			}
 			return nil, errRgWalkWithheld
 		}
+		if !file.held {
+			return nil, errRgWalkReadLimit
+		}
 	}
 	kind, content, err := file.worktree.repository.objects.ReadGitObject(ctx, file.oid)
 	if err != nil {
@@ -442,7 +447,8 @@ func (self *rgSparseSearch) read(ctx context.Context, file *rgSparseFile, limit 
 	return content, nil
 }
 
-// Fetches a file's blob with the ones the search reads next, or alone where they fail together.
+// Fetches a file's blob with the ones the search reads next, or alone where they fail together. No error for one that
+// is past limit, which is then known by its size and not held.
 func (self *rgSparseSearch) fetch(ctx context.Context, file *rgSparseFile, limit int64) error {
 	if file.missed || max(1, self.settings.FetchFailureCount) <= self.failureCount {
 		return self.reason
@@ -453,11 +459,14 @@ func (self *rgSparseSearch) fetch(ctx context.Context, file *rgSparseFile, limit
 		for _, next := range files {
 			paths = append(paths, next.path)
 		}
-		err := self.host.fetch(ctx, file.worktree, paths)
+		large, err := self.host.fetch(ctx, file.worktree, paths, limit)
 		for _, next := range files {
 			next.held = objects.Local(next.oid)
+			if byteCount, found := large[next.path]; found {
+				next.byteCount = byteCount
+			}
 		}
-		if err == nil && !file.held {
+		if err == nil && !file.held && file.byteCount <= uint64(limit) {
 			err = errRgSparseUnfetched
 		}
 		return err
@@ -468,7 +477,7 @@ func (self *rgSparseSearch) fetch(ctx context.Context, file *rgSparseFile, limit
 		// one file's own failure fails the round it came in
 		err = bring(batch[:1])
 	}
-	if file.held {
+	if file.held || err == nil {
 		return nil
 	}
 	self.failureCount += 1
@@ -482,6 +491,8 @@ func (self *rgSparseSearch) fetch(ctx context.Context, file *rgSparseFile, limit
 func (self *rgSparseSearch) close() {
 	for _, worktree := range self.worktrees {
 		if worktree != nil {
+			// what a connection opened of the device's store too
+			worktree.repository.Close()
 			worktree.close()
 		}
 	}

@@ -23,6 +23,8 @@ func testBridgeFoldClient(world *testConfigClientWorld, spends bool) *ConfigClie
 	return world.clientWith(nil, func(args *ConfigClientArgs) {
 		args.HeldRepoKey = keys.held
 		args.Store = newTestConfigClientStore()
+		// the default settings have one of their own
+		args.Settings.LogSettings.AclSpendCheck = nil
 		if spends {
 			args.Settings.LogSettings.AclSpendCheck = NewSpendCheck(nil)
 		}

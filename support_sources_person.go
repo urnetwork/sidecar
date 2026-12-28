@@ -60,9 +60,16 @@ func (self *memberSupportPersonSource) SetSupportPerson(ctx context.Context, cha
 
 // Makes the person's change to their support key in config by their confirmed act, on the key of the version it is
 // written over: a switch they did not name stays as any device of theirs last set it. Answers the key as written.
+// In a browser a switch that it turns on takes the person's key.
 func changeSupportPersonKey(ctx context.Context, config *MemberHarnessConfig, change *SupportPersonChange) (*SupportPersonKey, error) {
 	written := &SupportPersonKey{}
-	_, err := config.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	content, err := json.Marshal(change)
+	if err != nil {
+		return nil, err
+	}
+	saving := &harnessSaving{save: HarnessSaveSupport, content: content, facts: change.facts(),
+		needed: func(*MemberHarnessConfigRead) bool { return change.gives() }}
+	_, err = config.Update(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving), func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		held := &SupportPersonKey{Agents: true, AgentLogs: true}
 		if value, ok := read.Key(supportPersonConfigKey); ok {
 			parsed, err := parseSupportPersonKey(value)

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // attach stands alone, on autogroup:self, in a grant with no key of its own; `*` doesn't include it, no request asks for
@@ -121,6 +122,18 @@ func TestAclTeamStartLetsPeopleOpenTheirOwnDevices(t *testing.T) {
 		team := newAclTeamWorld(t, c.document)
 		amirSecond := team.world.device("amir second", team.amir)
 		amirAgent := team.world.agent("amir's agent", team.amir, "sidecar")
+		// each device is one its person let in: the first by an invitation, the second by the first
+		for _, row := range team.world.sidecars {
+			switch Id(row.SidecarId) {
+			case team.danaSecond:
+				row.AdmissionSigners = [][]byte{team.danaFirst.Bytes()}
+			case team.amirDevice:
+				row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
+				row.AdmissionSigners = [][]byte{team.ownerDevice.Bytes()}
+			case amirSecond:
+				row.AdmissionSigners = [][]byte{team.amirDevice.Bytes()}
+			}
+		}
 		input := team.world.input()
 		input.AuthFeatures = AuthFeatureEnclaves
 		if err := ValidateAclPolicy(&AclValidateInput{Compile: input, Limits: aclTestTeamLimits()}); err != nil {

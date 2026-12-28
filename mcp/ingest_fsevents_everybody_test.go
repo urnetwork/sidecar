@@ -122,7 +122,7 @@ func TestFileEventEntriesAreFewAndClean(t *testing.T) {
 		t.Fatalf("an ignored file and an unchanged one made %d entries", len(events)-before)
 	}
 
-	secret := "ghp_" + strings.Repeat("a1B2", 9)
+	secret := "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
 	env.repo.write("notes/"+secret+".txt", "x\n")
 	watch.change(t, env.repo.dir, "notes/"+secret+".txt", IngestFileCreate)
 	events := env.writer.of(sidecar.RecordKindFileEvent)

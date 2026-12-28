@@ -744,7 +744,7 @@ func TestEvsMirrorReadsErasedSlotsAgainAfterASyncThatFailed(t *testing.T) {
 	world := check.world
 	erasures := world.erasureRef(check.admin)
 	gone, stripped := evsTestId("a slot that goes"), evsTestId("a slot that is stripped")
-	version := world.push(&evsTestChange{path: "keyed.txt", content: []byte("keyed in a slot"), segment: true, slotId: &gone})
+	version := world.push(&evsTestChange{path: "keyed.txt", content: []byte("keyed in a slot"), segment: true, introduced: true, slotId: &gone})
 	erasures.erase(&EvsErasedKey{SlotId: gone}, &EvsErasedKey{SlotId: stripped, KeyIndex: 1})
 	delete(world.slots, string(gone.Bytes()))
 	erasures.slots = map[string][]byte{string(stripped.Bytes()): []byte("the slot without the key")}

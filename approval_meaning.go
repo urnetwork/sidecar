@@ -72,6 +72,12 @@ const (
 	ApprovalNoteDoesInternetNone   = "does_internet_none"
 	ApprovalNoteDoesInternetChange = "does_internet_change"
 	ApprovalNoteDoesInternetAfter  = "does_internet_after"
+	// What others of the network reach through a device from then on: the internet, address ranges, one port; and a device
+	// that receives the network's mail.
+	ApprovalNoteDoesExposeInternet  = "does_expose_internet"
+	ApprovalNoteDoesExposeAddresses = "does_expose_addresses"
+	ApprovalNoteDoesExposePort      = "does_expose_port"
+	ApprovalNoteDoesReceiveMail     = "does_receive_mail"
 	// Access between two networks, by which of them reaches the other, and to a device's agents.
 	ApprovalNoteDoesShareOut     = "does_share_out"
 	ApprovalNoteDoesShareIn      = "does_share_in"
@@ -150,6 +156,10 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesInternetNone:    "This device can't reach the internet after this.",
 	ApprovalNoteDoesInternetChange:  "This changes how this device reaches the internet.",
 	ApprovalNoteDoesInternetAfter:   "It had read content from outside while it couldn't reach the internet.",
+	ApprovalNoteDoesExposeInternet:  "Devices that your network's policy allows can use the internet through this device after this.",
+	ApprovalNoteDoesExposeAddresses: "Devices that your network's policy allows can reach the addresses named here through this device after this.",
+	ApprovalNoteDoesExposePort:      "Devices that your network's policy allows can reach the port named here through this device after this.",
+	ApprovalNoteDoesReceiveMail:     "This device receives your network's mail after this.",
 	ApprovalNoteDoesShareOut:        "Your device can reach another network after this.",
 	ApprovalNoteDoesShareIn:         "Another network can reach what is named here after this.",
 	ApprovalNoteDoesManageAgents:    "This device can give tasks to the sessions there, steer them and stop them. They spend their sponsor's budget. It can't start new sessions or open a shell.",
@@ -321,6 +331,14 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		add(ApprovalNoteDoesInternetChange, says[mode] == "")
 		add(ApprovalNoteDoesInternetKept, says[mode] == ApprovalNoteDoesInternetExits && action.GetRequireDefaultEgress())
 		add(ApprovalNoteDoesInternetAfter, action.GetTookTainted())
+	case SidecarActionExpose:
+		// as bridgeExposeMeaning tells them apart
+		internet, addresses := slices.Contains(action.GetCidrs(), "0.0.0.0/0"), len(action.GetCidrs()) != 0
+		add(ApprovalNoteDoesExposeInternet, internet)
+		add(ApprovalNoteDoesExposeAddresses, addresses && !internet)
+		add(ApprovalNoteDoesExposePort, !addresses)
+	case SidecarActionListen:
+		add(ApprovalNoteDoesReceiveMail, approvalListensForMail(action))
 	case SidecarActionForward:
 		if share := action.GetShareNetworkId(); len(share) != 0 {
 			// its outbound half names the other network as the only destination
