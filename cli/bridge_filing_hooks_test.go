@@ -6,6 +6,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,9 +19,12 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/device"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -97,9 +101,97 @@ func TestBuiltBridgeAnswersUnderItsNetworksLabel(t *testing.T) {
 	}
 }
 
-// A share accepted on this device has its signer written by the daemon itself, with nobody asking.
+// The generations of a config key a device holds, the newest last.
+type testUrConfigKeyLadder struct{ keys []*sidecar.EvsRepoKey }
+
+func (self *testUrConfigKeyLadder) CurrentConfigKey(context.Context) (*sidecar.EvsRepoKey, error) {
+	return self.keys[len(self.keys)-1], nil
+}
+
+func (self *testUrConfigKeyLadder) ConfigKeyAt(generation uint64) *sidecar.EvsRepoKey {
+	for _, key := range self.keys {
+		if key.Generation() == generation {
+			return key
+		}
+	}
+	return nil
+}
+
+// Another network's invite of its owner's device, made by hand on the fake api, and what the owner's device signs of the
+// share once it is taken: that its host serves it for a day.
+type testUrOtherNetworksShare struct {
+	t       *testing.T
+	other   *sidecartest.AdmissionNet
+	shares  *sidecartest.FakeApiBridgeShares
+	code    []byte
+	shareId sidecar.Id
+}
+
+func newTestUrOtherNetworksShare(world *testUrFollowWorld, other *sidecartest.AdmissionNet) *testUrOtherNetworksShare {
+	world.t.Helper()
+	api, err := world.net.Api()
+	if err != nil {
+		world.t.Fatal(err)
+	}
+	self := &testUrOtherNetworksShare{t: world.t, other: other, shares: api.ServeBridgeShares(nil), code: bytes.Repeat([]byte{0xc5}, 32)}
+	seal, err := sidecar.NewBridgeShareSeal(self.code, other.NetworkId(), nil)
+	if err != nil {
+		world.t.Fatal(err)
+	}
+	host := other.Owner()
+	targetTable, err := seal.Seal(sidecar.BridgeShareLabelTargets, sidecar.Id{}, 1, &bridge.BridgeShareTargets{
+		Targets: []*bridge.BridgeShareTarget{{
+			Index: 0, HostSidecarId: host.SidecarId.Bytes(), HostIdentityPublicKey: host.PublicKey(),
+			Prefix: &bridge.BridgeIpv4Prefix{Address: 100<<24 | 81<<16 | 1<<8 | 14, Length: 32},
+		}},
+		Vouchers: self.vouchers(),
+	}, nil)
+	if err != nil {
+		world.t.Fatal(err)
+	}
+	codeSha256 := sha256.Sum256(self.code)
+	self.shareId = self.shares.AddInvite(other.NetworkId(), "the other network", codeSha256[:], targetTable)
+	return self
+}
+
+// The device whose word on the share the network that takes it believes.
+func (self *testUrOtherNetworksShare) vouchers() []*bridge.BridgeShareVoucher {
+	keySha256 := bridge.SigningKeyHash(self.other.Owner().PublicKey())
+	return []*bridge.BridgeShareVoucher{{SidecarId: self.other.Owner().SidecarId.Bytes(), IdentityKeySha256: keySha256[:]}}
+}
+
+// The other network's admin lets the network that took the share in for a day, and says so.
+func (self *testUrOtherNetworksShare) turnOn() {
+	self.t.Helper()
+	row, host, now := self.shares.Row(self.shareId), self.other.Owner(), self.other.Clock().Now()
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.BridgeShareStatement{
+		ShareId: self.shareId.Bytes(), Side: bridge.BridgeShareSide_BRIDGE_SHARE_SIDE_GIVEN,
+		NetworkId: row.SharingNetworkId.Bytes(), OtherNetworkId: row.AcceptingNetworkId.Bytes(),
+		Devices:           []*bridge.BridgeShareDevice{{SidecarId: host.SidecarId.Bytes(), EndsMs: now.Add(24 * time.Hour).UnixMilli()}},
+		TargetTableSha256: sidecar.BridgeShareTableSha256(row.TargetTable), AliasTableSha256: sidecar.BridgeShareTableSha256(row.AliasTable),
+		LogVersion: self.other.Tip().GetVersion(), IssuedMs: now.UnixMilli(), Vouchers: self.vouchers(),
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	key := sidecartest.SigningKeyOf(host.Key)
+	statement, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
+		Body: body, SignerId: host.SidecarId.Bytes(), Signature: key.Sign(bridge.SignedPurposeBridge, bridge.SignedType_SIGNED_SHARE_STATEMENT, body),
+		Type: uint32(bridge.SignedType_SIGNED_SHARE_STATEMENT), PublicKey: key.PublicKey(),
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if !self.shares.State(self.shareId, statement) {
+		self.t.Fatal("the api holds no such share")
+	}
+}
+
+// A share accepted on this device has its signer written by the daemon itself, with nobody asking: once the config has a
+// newer key, and while the other network goes on giving the share (§17.9; owner decisions 1434, 1438, 1593). The first one
+// is written by the person's yes.
 func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
-	world := newTestUrFollowWorld(t, 1)
+	world := newTestUrFollowWorld(t, 2)
 	// the head reader ur daemon's follower has, whose ref takes the saves a signer is written by
 	urDaemonConfigHeads = func(running *sidecar.Sidecar) sidecar.ConfigHeadReader {
 		return &testUrConfirmedConfigHeads{testUrConfigHeads: &testUrConfigHeads{world: world, running: running}}
@@ -107,35 +199,64 @@ func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
 	ctx, cancel := context.WithTimeout(world.ctx, urTestTimeout)
 	defer cancel()
 	network := world.networks[0]
+	share := newTestUrOtherNetworksShare(world, world.networks[1])
 	running := world.host(network, nil)
 	// a follower that comes to stand puts its own config keys in place of any installed before
-	world.saveBlock(network, 80)
-	world.standing(running, network)
-	key, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("share config group"), &sidecar.GkmGenerationArgs{
+	testUrBuiltBridge(world, network, running)
+	generationArgs := &sidecar.GkmGenerationArgs{
 		Cause: sidecar.GkmCauseRequest, Auth: network.Tip(), Time: network.Clock().Now(), HoldersSha256: make([]byte, sha256.Size),
-	})
+	}
+	first, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("share config group"), generationArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
-	shareArgs, err := running.BridgeShareFilerArgs()
+	second, _, err := first.NextGeneration(generationArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	shareId := network.Id("accepted share")
-	if _, err := shareArgs.Keys.Create(ctx, shareId); err != nil {
+	t.Cleanup(running.InstallConfigKeys(&testUrConfigKeyLadder{keys: []*sidecar.EvsRepoKey{first}}))
+
+	shares, err := running.NetworkShares()
+	if err != nil {
 		t.Fatal(err)
+	}
+	origin := &sidecar.BridgeFileOrigin{Act: sidecar.SidecarActConfirmed}
+	look, err := shares.LookInvite(ctx, origin, share.code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accepted, err := shares.AcceptInvite(ctx, origin, share.code, look.Digest); err != nil || accepted.Status != sidecar.BridgeShareAcceptStatusActive {
+		t.Fatalf("the share was not accepted: %+v, %v", accepted, err)
+	}
+	share.turnOn()
+	signerNow := func() *sidecar.BridgeShareSignerFile {
+		t.Helper()
+		base := running.ConfigFollower().Client().State().Base()
+		head, err := network.Heads().ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
+		if err != nil {
+			t.Fatal(err)
+		}
+		signer, err := sidecar.ReadBridgeShareSigner(head, share.shareId)
+		if err != nil || signer == nil {
+			t.Fatalf("the network's head holds the share's signer as %v: %v", signer, err)
+		}
+		return signer
+	}
+	if signer := signerNow(); signer.Generation != first.Generation() {
+		t.Fatalf("the person's yes wrote a signer of generation %d, want %d", signer.Generation, first.Generation())
 	}
 
 	barriers := world.net.Barriers()
-	before := sidecartest.BarrierSite("bridge_share_signer.renew.write.before", shareId.String())
-	after := sidecartest.BarrierSite("bridge_share_signer.renew.write.after", shareId.String())
+	before := sidecartest.BarrierSite("bridge_share_signer.renew.write.before", share.shareId.String())
+	after := sidecartest.BarrierSite("bridge_share_signer.renew.write.after", share.shareId.String())
 	for _, site := range []string{before, after} {
 		if err := barriers.Arm(site, "", 0); err != nil {
 			t.Fatal(err)
 		}
 	}
-	testUrBuiltBridge(world, network, running)
+	// the accept's own entries have the daemon look at its shares again, a few seconds of its clock after them
+	t.Cleanup(running.InstallConfigKeys(&testUrConfigKeyLadder{keys: []*sidecar.EvsRepoKey{first, second}}))
+	defer passTestTime(ctx, world.net)()
 	for _, site := range []string{before, after} {
 		if err := barriers.AwaitHeld(ctx, site, ""); err != nil {
 			t.Fatalf("no renewal of the accepted share's signer came to %s: %v", site, err)
@@ -144,13 +265,8 @@ func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	base := running.ConfigFollower().Client().State().Base()
-	head, err := network.Heads().ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if signer, err := sidecar.ReadBridgeShareSigner(head, shareId); err != nil || signer == nil {
-		t.Fatalf("the network's head holds the share's signer as %v: %v", signer, err)
+	if signer := signerNow(); signer.Generation != second.Generation() {
+		t.Fatalf("the daemon's renewal left a signer of generation %d, want %d", signer.Generation, second.Generation())
 	}
 }
 
