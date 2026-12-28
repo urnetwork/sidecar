@@ -115,7 +115,7 @@ func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string
 			caught = true
 		}
 		return mirror.store.migrationMayLack(object)
-	}, func(*protocol.EvsListedObject) {})
+	}, func(*protocol.EvsListedObject) error { return nil })
 }
 
 // Whether a copy may lack the object under key, which the source lists. The mirror holds what the versions name, as an object
@@ -144,7 +144,7 @@ func (self *EvsMirrorStore) migrationHolds(key EvsMirrorKey) (bool, error) {
 // whether an object that only the destination lists is no difference (the file header's rows). unnamed says whether no
 // version of the source names an object that the destination lacks, or none does any more; matched gets each object that
 // both hold, as the destination listed it.
-func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, extra func(object *protocol.EvsListedObject) (bool, error), unnamed func(key string) (bool, error), matched func(object *protocol.EvsListedObject)) (string, error) {
+func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, extra func(object *protocol.EvsListedObject) (bool, error), unnamed func(key string) (bool, error), matched func(object *protocol.EvsListedObject) error) (string, error) {
 	merge := extra != nil
 	// the destination's list streams beside the source's: a goroutine walks it, handing each object over one at a time
 	type listed struct {
@@ -221,7 +221,9 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 			mismatch = object.GetKey()
 			return errStorageMigrateStop
 		}
-		matched(held)
+		if err := matched(held); err != nil {
+			return err
+		}
 		return next()
 	})
 	if err != nil && !errors.Is(err, errStorageMigrateStop) {

@@ -6,6 +6,14 @@
 // refs' rows are the mirror's, whose statements this device has checked one by one and whose every statement the
 // comparison finds here.
 //
+// Two kinds of keys are no rows but named beside a run, and the source leaves them out of its own fold whether it lists them
+// or not:
+//
+//	of no version   what a push that the source refused left there, which this device doesn't hold
+//	replaced        a versionless version's segment, or a versionless path's slot, that no version names any more
+//	                (migrationReplaced). Each store lets go of it by itself, at a time of its own, so it may be gone at one
+//	                of the two, or go at the source before that has folded the run
+//
 // The rows go to the source in runs. A run that was answered needs no second time: after a stop the source says how far it
 // is, and the rows up to there are left out.
 
@@ -28,7 +36,7 @@ type storageHomeRow struct {
 	count uint64
 	refId Id
 	chain *[32]byte
-	// no version names it, and this device doesn't hold it
+	// named beside the run (the file header)
 	unnamed bool
 }
 
@@ -87,16 +95,29 @@ func (self *storageMigrationRun) prove(ctx context.Context, repoId Id) (string, 
 		if err != nil {
 			return false, err
 		}
-		held, err := mirror.store.migrationHolds(name)
-		if err != nil || held {
+		passed, err := mirror.store.migrationMayLack(name)
+		if err != nil || !passed {
 			return false, err
 		}
 		objects = append(objects, storageHomeRow{key: key, unnamed: true})
 		return true, nil
-	}, func(object *protocol.EvsListedObject) {
-		if EvsMoveProofHasRow(object.GetKey()) {
-			objects = append(objects, storageHomeRow{key: object.GetKey(), count: object.GetByteCount()})
+	}, func(object *protocol.EvsListedObject) error {
+		key := object.GetKey()
+		if !EvsMoveProofHasRow(key) {
+			return nil
 		}
+		row := storageHomeRow{key: key, count: object.GetByteCount()}
+		if EvsMoveProofMayLack(key) {
+			name, err := ParseEvsMirrorName(key)
+			if err != nil {
+				return err
+			}
+			if row.unnamed, err = mirror.store.migrationReplaced(name); err != nil {
+				return err
+			}
+		}
+		objects = append(objects, row)
+		return nil
 	})
 	if err != nil || key != "" {
 		return key, err

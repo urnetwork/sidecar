@@ -35,8 +35,10 @@ func (self *testUpgradeStore) proveForTest(request *protocol.EvsMoveProofRequest
 	return &protocol.EvsMoveProofReply{Through: request.GetThrough(), Whole: request.GetThrough() == ""}
 }
 
-// The storage's way home, the source stopped: what a version names is a difference where this device lacks it, small content
-// that the source evacuated from its push's record since too. The source gives up its copy on the proof's word.
+// The storage's way home, the source stopped: each store lets go of a versionless file's replaced content by itself, also
+// between the comparison and the source's own fold, which is no difference. What a version still names is one where this
+// device lacks it, small content that the source evacuated meanwhile too, since the source gives up its copy on the proof's
+// word.
 func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 	run, repo, source, here := newTestSecondTogether(t)
 	run.move.source = evsTestPipeClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -139,6 +141,13 @@ func TestStorageHomeProvesPastWhatAStoreLetsGoOfByItself(t *testing.T) {
 		// the key that differs, "proof" where the source says so
 		key string
 	}{
+		{name: "a replaced segment is gone here", source: objects{replaced}, folded: objects{replaced}},
+		{name: "a replaced segment goes at the source", source: objects{replaced}, here: objects{replaced}},
+		{name: "a replaced segment is with both", source: objects{replaced}, folded: objects{replaced}, here: objects{replaced}},
+		{name: "a replaced segment is here alone", here: objects{replaced}},
+		{name: "a replaced slot is gone here", source: objects{replacedSlot}, folded: objects{replacedSlot}},
+		{name: "a replaced slot goes at the source", source: objects{replacedSlot}, here: objects{replacedSlot}},
+		{name: "small replaced content is gone here", source: objects{smallReplaced}, folded: objects{smallReplaced}},
 		{name: "a refused push's segment", source: objects{foreign}, folded: objects{foreign}},
 		{name: "small content stays staged at the source", here: objects{small}},
 		{name: "small content is evacuated at the source and gone here", source: objects{small}, folded: objects{small}, key: small.GetKey()},
