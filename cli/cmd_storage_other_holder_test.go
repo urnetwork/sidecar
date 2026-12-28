@@ -97,7 +97,7 @@ func TestUrStorageCopiesAsksAboutAnUnknownHolder(t *testing.T) {
 		if !slices.Equal(acts, one.acts) {
 			t.Fatalf("%s: acts %v, not %v", one.shown, acts, one.acts)
 		}
-		if shown := tty.written.String(); !strings.Contains(shown, "Is "+one.shown+" lost, and should it be signed out for good?") {
+		if shown := tty.written.String(); !strings.Contains(shown, "Sign out "+one.shown+" for good, and go on here?") {
 			t.Errorf("%s: asked %q", one.shown, shown)
 		}
 		if said := stdout.String(); !strings.Contains(said, one.shown+", which joined your network on ") || !strings.Contains(said, "What was saved only there stays on it.") ||
@@ -145,7 +145,7 @@ func TestUrStorageUnlockAsksAboutAnUnknownHolder(t *testing.T) {
 		if isYes != (len(other.words()) == 1) || isYes != (len(stand.unlocked) == 2) || isYes != strings.HasSuffix(output.stdout.String(), "Your storage is open.\n") {
 			t.Fatalf("%s: signed out %v, pressed %d times, said %q", answer, other.words(), len(stand.unlocked), output.stdout)
 		}
-		if shown := tty.written.String(); strings.Count(shown, "signed out for good?") != 1 {
+		if shown := tty.written.String(); strings.Count(shown, "for good, and go on here?") != 1 {
 			t.Errorf("%s: asked %q", answer, shown)
 		}
 	}

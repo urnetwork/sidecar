@@ -4656,15 +4656,16 @@ moves     api hears of every other change of the holder too (owner decision 1661
           word counts. A caller that names another device before it than api has is refused with that one's name,
           and saying the same again changes nothing. Where the device that api was told of is removed before it had
           the storage, the device that signs the removal says once more which one has it
-unknown   api may refuse by a device that the asking device's log doesn't name: the copy, or the export of a restore, is
-          from before that device joined. The person is asked a second question then: which device that is, by its name
-          or the beginning of its id, and since when, and whether it is lost too. Their word signs its removal by the id
-          in the refusal, and what was refused is sent again. Only an Owner's own device, with the computer's unlock or
-          the presence key as for the first yes, and never an agent, never by itself. What was saved only on that device
-          stays there. A restore of an export doesn't ask where api says that all of that device's clients are gone, since its
-          person was told to remove it and did. Nothing else takes such a device for removed: the clients of one that
-          rests end after 30 days. An enclave's start that is refused so has the same question. A device that the log
-          names is removed in the list of devices, as any other
+unknown   api may refuse by a device that the asking device's log doesn't name: the copy, or the export of a restore,
+          is from before that device joined. The person is asked a second question then: which device that is, by its
+          name or the beginning of its id, and since when, and whether they still have it. The one who has lost it, or
+          doesn't know it, has it signed out for good: their word signs its removal by the id in the refusal, and what
+          was refused is sent again. Only an Owner's own device, with the computer's unlock or the presence key as for
+          the first yes, and never an agent, never by itself. What was saved only on that device stays there. A
+          restore of an export doesn't ask where api says that all of that device's clients are gone, since its person
+          was told to remove it and did. Nothing else takes such a device for removed: the clients of one that rests
+          end after 30 days. An enclave's start that is refused so has the same question. A device that the log names
+          is removed in the list of devices, as any other
 where     before that, the asking device asks every standing device of the network's members where the storage is, 64 at
           a time. One that answers for the holder, or names another new one, ends it. A device that lists the log and
           doesn't answer may have taken it over: the page says "no answer yet", and nobody is signed out

@@ -22,7 +22,7 @@ var errUrStorageOtherHolder = errors.New(urStorageOtherHolderText)
 
 const urStorageOtherHolderText = "URnetwork's servers know another device as the one with your network's storage, so nothing changed. Run the same command again, and say whether you still have that device"
 
-// Runs try, and as long as our servers refuse it by such a device asks whether that one is lost too and runs it again. A no
+// Runs try, and as long as our servers refuse it by such a device asks whether it is to be signed out and runs it again. A no
 // changes nothing.
 func (self *urCli) withUrStorageOtherHolder(ctx context.Context, network string, try func() error) error {
 	copies := newUrStorageCopies(self, network)
@@ -57,10 +57,10 @@ func (self *urStorageCopies) askOtherHolder(ctx context.Context) (lost bool, ret
 	if 0 < page.OtherHolderSinceMs {
 		since = ", which joined your network on " + urStorageRestoreTime(page.OtherHolderSinceMs)
 	}
-	self.cli.printf("URnetwork's servers know another device as the one with your network's storage: %s%s. This device hasn't heard of it yet, so your storage moved there later.\n", name, since)
-	self.cli.printf("If you still have it, answer no and open URnetwork there: your storage is on it, with everything that is newer.\n")
-	self.cli.printf("If it is lost too, you can go on here. It is signed out for good then. What was saved only there stays on it.\n")
-	confirmed, err := confirmOnTty(self.cli, fmt.Sprintf("Is %s lost, and should it be signed out for good?", name))
+	self.cli.printf("URnetwork's servers know another device as the one with your network's storage: %s%s. This device hasn't heard of it yet, so your storage probably moved there later.\n", name, since)
+	self.cli.printf("If you still have it, answer no and use it instead: your storage is there, with everything newer.\n")
+	self.cli.printf("If it is lost, or you don't know it, you can sign it out for good and go on here. What was saved only there stays on it.\n")
+	confirmed, err := confirmOnTty(self.cli, fmt.Sprintf("Sign out %s for good, and go on here?", name))
 	if err != nil || !confirmed {
 		return false, err
 	}
