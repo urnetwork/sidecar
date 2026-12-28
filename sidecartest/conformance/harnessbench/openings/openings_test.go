@@ -1026,6 +1026,48 @@ func TestToolAnswersFitTheirForms(t *testing.T) {
 	}
 }
 
+// A run on a laptop has each of the release's tools, and none of a phone's alone: the release itself offers those only
+// where the person gave the phone's agents a folder (owner decision 1593).
+func TestToolsAreALaptops(t *testing.T) {
+	settings := defaultOpeningSettings()
+	pair, _ := testPair(t)
+	runner, err := newHarnessRunner(settings, pair)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := runner.tools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness, err := sidecar.NewHarness(&sidecar.HarnessArgs{
+		Router:  &chatRouter{},
+		Journal: newMemoryJournal(),
+		Skill:   &fixedSkill{text: runner.core},
+		Runs:    newMemoryRuns(),
+		Support: func() (*sidecar.SupportClient, error) { return nil, errNoSupportHere },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer harness.Close()
+	names := harness.Tools().Names(sidecar.HarnessProfileLocal)
+	for _, name := range names {
+		if ofPhone := slices.Contains(phoneTools, name); (tools[name] == nil) != ofPhone {
+			t.Errorf("%s: in a run %t, a phone's alone %t", name, tools[name] != nil, ofPhone)
+		}
+	}
+	for _, name := range phoneTools {
+		tool, _, there := harness.Tools().Tool(name, sidecar.HarnessProfileLocal)
+		if !there {
+			t.Errorf("the release registers no %s", name)
+			continue
+		}
+		if offered, conditional := tool.(sidecar.HarnessToolAvailable); !conditional || offered.Available(t.Context()) {
+			t.Errorf("the release offers %s without a given folder", name)
+		}
+	}
+}
+
 func jsonOf(t *testing.T, text string) any {
 	t.Helper()
 	var value any
