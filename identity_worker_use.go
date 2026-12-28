@@ -10,8 +10,6 @@ import (
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/urnetwork/connect"
 )
 
 // The view and its newest answers, under their own lock.
@@ -122,7 +120,15 @@ func (self *Sidecar) setWorkerUses(devices []MemberDevice, pageIds []Id) {
 		return true
 	}()
 	if due {
-		go connect.HandleError(func() { self.readWorkerUsesForList(pageIds) })
+		go func() {
+			// kept to this read without connect, which the browser's core has through operator-core alone (§18.10)
+			defer func() {
+				if r := recover(); r != nil {
+					self.log.Errorf("[identity]reading when the browsers last ran panicked: %v", r)
+				}
+			}()
+			self.readWorkerUsesForList(pageIds)
+		}()
 	}
 }
 
