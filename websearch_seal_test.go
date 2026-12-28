@@ -104,7 +104,7 @@ func TestWebSearchSealRoundTrip(t *testing.T) {
 	}
 }
 
-// A sealed payee moved to another amount, asset or network does not open, nor under another signer key, nor with a
+// A sealed payee moved to another engine, amount, asset or network does not open, nor under another signer key, nor with a
 // byte changed: so the broker, relaying it, can neither read it nor move it.
 func TestWebSearchSealRefusesMovedAad(t *testing.T) {
 	settings := sidecar.DefaultWebSearchSettings()
@@ -116,10 +116,11 @@ func TestWebSearchSealRefusesMovedAad(t *testing.T) {
 	}
 	otherAsset, _ := sidecar.WebSearchAddressOf(testSyntheticBytes("another contract", 20))
 	moved := []*sidecar.WebSearchSealBinding{
-		{Amount: binding.Amount + 1, Asset: binding.Asset, Network: binding.Network},
-		{Amount: 15000, Asset: binding.Asset, Network: binding.Network},
-		{Amount: binding.Amount, Asset: otherAsset, Network: binding.Network},
-		{Amount: binding.Amount, Asset: binding.Asset, Network: "eip155:1"},
+		{Engine: binding.Engine, Amount: binding.Amount + 1, Asset: binding.Asset, Network: binding.Network},
+		{Engine: binding.Engine, Amount: 15000, Asset: binding.Asset, Network: binding.Network},
+		{Engine: binding.Engine, Amount: binding.Amount, Asset: otherAsset, Network: binding.Network},
+		{Engine: binding.Engine, Amount: binding.Amount, Asset: binding.Asset, Network: "eip155:1"},
+		{Engine: sidecar.WebSearchEngineParallel, Amount: binding.Amount, Asset: binding.Asset, Network: binding.Network},
 	}
 	for i, planted := range moved {
 		if _, _, err := sidecar.WebSearchOpenPayee(signerKey, sealed, planted, settings); !errors.Is(err, sidecar.ErrWebSearchSealInvalid) {

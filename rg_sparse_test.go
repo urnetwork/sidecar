@@ -64,23 +64,29 @@ func (self *testRgSparseHost) ruleOut(ctx context.Context, worktree *rgSparseWor
 }
 
 // Fetches the blobs of paths, or refuses, the ask noted.
-func (self *testRgSparseHost) fetch(ctx context.Context, worktree *rgSparseWorktree, paths []string) error {
+func (self *testRgSparseHost) fetch(ctx context.Context, worktree *rgSparseWorktree, paths []string, maxByteCount int64) (map[string]uint64, error) {
 	self.fetched = append(self.fetched, slices.Clone(paths))
 	if self.refuse != nil {
 		if err := self.refuse(paths); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	oids, err := worktree.repository.unfetchedOids(paths)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	large := map[string]uint64{}
 	for _, name := range paths {
-		if _, err := worktree.repository.objects.WriteGitObject(evsGitBlobKind, self.blobs[oids[name]]); err != nil {
-			return err
+		content := self.blobs[oids[name]]
+		if maxByteCount < int64(len(content)) {
+			large[name] = uint64(len(content))
+			continue
+		}
+		if _, err := worktree.repository.objects.WriteGitObject(evsGitBlobKind, content); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return large, nil
 }
 
 // Every path fetched, sorted.
@@ -117,6 +123,9 @@ func newTestRgSparseWorktree(t *testing.T, dir string, files map[string]string) 
 			t.Fatal(err)
 		}
 		index.Entries = append(index.Entries, entry)
+	}
+	if err := repository.promises.finish(repository.objects.here); err != nil {
+		t.Fatal(err)
 	}
 	lock, err := repository.worktree.LockIndex()
 	if err != nil {

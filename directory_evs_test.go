@@ -220,7 +220,7 @@ func TestDirectoryEvsCardsRefsNamesEachRef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !listing.All || listing.Sequence == 0 || listing.Format != 1 {
+	if !listing.All || listing.Sequence == 0 || listing.Format != sidecar.EvsRepoFormat2 {
 		t.Fatalf("every ref: all %v, sequence %d, format %d", listing.All, listing.Sequence, listing.Format)
 	}
 	streams := map[sidecar.Id]uint64{}
@@ -866,8 +866,9 @@ func TestDirectoryEvsCardsReadCardsNamesWhatNoRowNames(t *testing.T) {
 		!fromCopy.Files[2].Removed || fromCopy.Files[2].Path != notices[0] {
 		t.Fatalf("from the copy's paths: %+v", fromCopy.Files)
 	}
-	// the head and window, the push records, and the slots: no listing
-	if after, _, _ := directory.requestCounts(); after-before != 3 {
+	// the head and window, the push records, the slots, and each rewritten notice's content, which a versionless
+	// version's rebuild asks for itself: no listing
+	if after, _, _ := directory.requestCounts(); after-before != 5 {
 		t.Errorf("a read from the copy's paths made %d reads", after-before)
 	}
 

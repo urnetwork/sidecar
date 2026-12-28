@@ -574,8 +574,9 @@ func newTestErasureSeed(t *testing.T) *testErasureSeed {
 	t.Helper()
 	world, evs := newTestErasureWorld(t)
 	seed := &testErasureSeed{world: world, evs: evs, memberId: sidecar.NewId(), runId: sidecar.NewId()}
-	seed.owner, seed.repoId = world.announcedRepo(testErasureRepoTitle)
+	seed.owner, seed.repoId = world.announcedRepoOnEntry(testErasureRepoTitle)
 	world.cards.RaiseFormat(world.directoryId)
+	seed.owner.onFiles()
 	seed.owner.mustSync(t)
 	if writes, err := seed.owner.client.MaintainRepos(t.Context()); err != nil || len(writes) != 1 {
 		t.Fatalf("the move onto the r/ file: %+v %v", writes, err)
