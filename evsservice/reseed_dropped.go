@@ -12,7 +12,10 @@
 //	          its statement alone gives it (evs_elided_entry.go); else the call is INVALID, refusing nothing
 //	segments  a new segment seg/ does not hold stands absent where every version of the push naming it is one a proof
 //	          lists. One no entry left names was named by an elided one
-//	slots     a slot is sent after the history, by its own call, or not at all; its absence is nothing evs checks
+//	slots     a slot is sent after the history, by its own call, or not at all; its absence is nothing evs checks. One that
+//	          only versions listed by a DROP which ran here name is refused, 409 DROPPED, for the repo's life, by the list
+//	          files the job left. A segment's upload names no version, and its id may be a later version's as well, so
+//	          nothing of it can be told here: the device holds those back (sidecar's evs_reseed_dropped.go)
 //	cites     a version based on an elided one may name what that one named, which evs cannot read: its segments and
 //	          slots pass unheld, as its writer's store held them at the push
 //
@@ -26,7 +29,10 @@
 package evsservice
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
+	"errors"
 	"slices"
 	"time"
 
@@ -35,6 +41,51 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// A slot that only versions a DROP took name.
+var errReseedSlotDropped = errors.New("evs: only versions that a DROP took name the slot")
+
+// Whether a DROP that ran here lists an entry version of the ref, by the entry's hash. The hashes are in the list files each
+// job leaves for the repo's life, long after the table forgot the DROP; one the table holds void deleted nothing.
+func (self *EvsEngine) droppedEntries(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id) (func(entrySha256 []byte) bool, error) {
+	none := func([]byte) bool { return false }
+	if !self.format2Instance() {
+		return none, nil
+	}
+	table, err := self.drops.Read(ctx, cluster, repoId)
+	if err != nil || table.Etag == "" {
+		return none, err
+	}
+	segmentCluster, err := self.blobs.SegmentCluster()
+	if err != nil {
+		return none, err
+	}
+	files, err := self.dropIndex.Lists(ctx, segmentCluster, cluster.ClusterId(), repoId, self.clock.Now())
+	if err != nil {
+		noteDropIndexCorrupt(self.metrics.dropIndexCorrupt, self.log, repoId, err)
+		return none, err
+	}
+	return func(hash []byte) bool {
+		if len(hash) != sha256.Size {
+			return false
+		}
+		entrySha256 := [sha256.Size]byte(hash)
+		return slices.ContainsFunc(files, func(file *DropListFile) bool {
+			if !file.MayHold(entrySha256) {
+				return false
+			}
+			at, found := slices.BinarySearchFunc(file.Rows, entrySha256, func(row DropListRow, entrySha256 [sha256.Size]byte) int {
+				return bytes.Compare(row.EntrySha256[:], entrySha256[:])
+			})
+			for ; found && at < len(file.Rows) && file.Rows[at].EntrySha256 == entrySha256; at += 1 {
+				if drop := file.Drops[file.Rows[at].Drop]; drop.RefId == refId && table.State.Void(drop.DropId) == nil {
+					return true
+				}
+			}
+			return false
+		})
+	}, nil
+}
 
 // One DROP a re-seed call carries as proof, its signature held to its own auth pin.
 type reseedDrop struct {

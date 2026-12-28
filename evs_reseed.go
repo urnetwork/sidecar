@@ -36,9 +36,10 @@
 // never ends the walk: the other refs and the slots go on, and the result names each. Where the caller says what the
 // store holds of the ref (EvsReseedArgs.Stored), as one does that brings a store what it lacks, a version the store has
 // stops nothing: one that the mirror can't send, or evs doesn't take again, is passed over, and those after the store's
-// head go.
+// head go. Such a walk first holds the mirror to that store's history, so that nothing deleted there for good comes back
+// (evs_reseed_dropped.go): a ref the store went on with otherwise sends nothing at all.
 //
-// Nothing here reads evs: a head below this device's pin is what a re-seed mends, and the verifier refuses it until
+// But for that, nothing here reads evs: a head below this device's pin is what a re-seed mends, and the verifier refuses it until
 // the EvsReseed is filed. The walk starts each ref at version 1 and lets 5a answer what evs already holds.
 //
 // A format-2 repo, on a client whose format-2 reader is installed (§11.13's re-seed row; EVS2-M10-13): a versionless
@@ -130,6 +131,9 @@ var (
 	ErrEvsReseedVersion = errors.New("evs: a re-seeded push committed at another version")
 	// The store holds the ref with other pushes than the mirror, from some version on.
 	ErrEvsReseedForked = errors.New("evs: the store went on with another history of the ref")
+	// The store the walk goes to deleted history for good, by a DROP this mirror hasn't heard of: nothing was sent, and the
+	// next walk after the mirror's sync may.
+	ErrEvsReseedDropUnheard = errors.New("evs: the store deleted history for good that this device hasn't heard of yet")
 	// No EvsReseed was signed over a ref: the mirror holds more of it, which evs didn't take this time.
 	ErrEvsReseedShorter = errors.New("evs: the ref ends in the store before what this device can bring")
 	// A repo this device's verified state shows no re-seed can return: one it does not hold, or one shredded by a
@@ -188,6 +192,8 @@ type EvsReseedArgs struct {
 	Mirror *EvsMirrorStore
 	// By ref, the head the store has of it as the walk begins, nil where that isn't known (see the file header).
 	Stored map[Id]*EvsReseedStored
+	// In place of Stored, for a store in use that doesn't list what it has, a deleted repo's: the walk asks for it itself.
+	AskStored bool
 	// By ref, how far an earlier walk of this mirror into the same store went: what of that Stored says it has is not sent
 	// again.
 	Sent map[Id]uint64
@@ -432,6 +438,12 @@ type evsReseedRun struct {
 	// EvsReseedArgs's
 	stored map[Id]*EvsReseedStored
 	sent   map[Id]uint64
+	// the store lists nothing of the repo (AskStored)
+	unlisted bool
+	// the refs that the store has with another history than the mirror's, and the version of a ref up to which the mirror
+	// can't tell what a DROP there took (evs_reseed_dropped.go)
+	apart  map[Id]bool
+	unsure map[Id]uint64
 	// the DROPs of the ref the walk is at, the ids of the repo's DROPs that the store the walk goes to reports done, and
 	// the segment and slot ids that the mirror holds past what those left of them, nil where there is none
 	// (evs_reseed_dropped.go)
@@ -464,7 +476,14 @@ func (self *EvsRepo) Reseed(ctx context.Context, args *EvsReseedArgs) (*EvsResee
 	evsReseedSortRefs(self.repoId, refs)
 	run := &evsReseedRun{
 		repo: self, store: store, result: &EvsReseedResult{}, slotStatements: map[string][]byte{}, format2: self.client.format2Reader() != nil,
-		migrationId: args.MigrationId, stored: args.Stored, sent: args.Sent,
+		migrationId: args.MigrationId, stored: args.Stored, sent: args.Sent, apart: map[Id]bool{}, unsure: map[Id]uint64{},
+	}
+	if run.unlisted = args.AskStored && args.Stored == nil; run.unlisted {
+		if err := run.askStored(ctx, refs); err != nil {
+			return run.result, err
+		}
+	} else if err := run.holdToStored(ctx, refs); err != nil {
+		return run.result, err
 	}
 	if err := run.readWithheld(ctx, refs); err != nil {
 		return run.result, err
@@ -472,6 +491,13 @@ func (self *EvsRepo) Reseed(ctx context.Context, args *EvsReseedArgs) (*EvsResee
 	for _, ref := range refs {
 		refResult := &EvsReseedRef{RefId: ref.RefId, MirrorVersion: ref.Version, Chain: EvsChainStart(self.repoId, ref.RefId), mirrorChain: ref.Chain}
 		run.result.Refs = append(run.result.Refs, refResult)
+		if run.apart[ref.RefId] {
+			if stored := run.stored[ref.RefId]; stored != nil {
+				refResult.Version, refResult.Chain = stored.Version, stored.Chain
+			}
+			refResult.Stopped = ErrEvsReseedForked
+			continue
+		}
 		refResult.Stopped = run.reseedRef(ctx, refResult)
 		if err := ctx.Err(); err != nil {
 			return run.result, err
@@ -614,6 +640,9 @@ func (self *evsReseedRun) reseedRef(ctx context.Context, ref *EvsReseedRef) erro
 	if !chained {
 		ref.Chain = ref.mirrorChain
 	}
+	if self.unsure[ref.RefId] != 0 {
+		return fmt.Errorf("%w: what the store deleted for good up to version %d", ErrEvsReseedMirrorPartial, self.unsure[ref.RefId])
+	}
 	return nil
 }
 
@@ -626,11 +655,16 @@ func evsReseedPasses(err error) bool {
 		errors.Is(err, errEvsRawBodyUnread)
 }
 
-// Sends the ref's version as the mirror holds it, or only reads it where an earlier walk sent it.
+// Sends the ref's version as the mirror holds it, or only reads it where an earlier walk sent it, or where the store has it
+// and the mirror can't tell what a DROP there took of it.
 func (self *evsReseedRun) reseedHeld(ctx context.Context, ref *EvsReseedRef, version uint64, lastChanges map[string]uint64) error {
 	held, err := self.heldVersion(ref, version)
 	if err != nil {
 		return err
+	}
+	if version <= self.unsure[ref.RefId] {
+		ref.Version, ref.Chain = version, EvsChainNext(ref.Chain, held.pushId, held.statement.Sha256)
+		return nil
 	}
 	if stored := self.stored[ref.RefId]; stored != nil && version <= min(stored.Version, self.sent[ref.RefId]) {
 		ref.Version, ref.Chain = version, EvsChainNext(ref.Chain, held.pushId, held.statement.Sha256)
@@ -642,7 +676,7 @@ func (self *evsReseedRun) reseedHeld(ctx context.Context, ref *EvsReseedRef, ver
 			return err
 		}
 	}
-	self.noteSlots(held.statementBytes, held.checked)
+	self.noteSlots(ctx, ref, version, held)
 	return nil
 }
 
@@ -1045,14 +1079,14 @@ func (self *evsReseedRun) sendStaged(ctx context.Context, segment *EvsStagedSegm
 	return nil
 }
 
-// The slots a re-seeded version names: those its new-objects section introduces and those its entry versions name.
-func (self *evsReseedRun) noteSlots(statementBytes []byte, checked *EvsCheckedPayload) {
-	for _, object := range checked.NewObjects {
-		if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT {
-			self.slotStatements[hex.EncodeToString(object.Id)] = statementBytes
-		}
-	}
-	for _, change := range checked.Changes {
+// The slots a re-seeded version names: those its new-objects section introduces and those its entry versions name. One that
+// only entry versions name which a DROP done there lists goes under this version where no other names it: evs takes a slot
+// under none such.
+func (self *evsReseedRun) noteSlots(ctx context.Context, ref *EvsReseedRef, version uint64, held *evsReseedHeld) {
+	taken := map[string]bool{}
+	drops, epoch := self.refDrops(ref), max(1, held.statement.Push.GetPathEpoch())
+	dropping := self.withheld != nil && drops.read(ctx) == nil
+	for _, change := range held.checked.Changes {
 		if !change.WritesEntry() {
 			continue
 		}
@@ -1060,8 +1094,29 @@ func (self *evsReseedRun) noteSlots(statementBytes []byte, checked *EvsCheckedPa
 		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
 			continue
 		}
+		isTaken := dropping && self.doneThere(drops, version, epoch, change.TokenPath, entry.GetVersion()) != nil
 		for _, slotId := range entry.GetSlotIds() {
-			self.slotStatements[hex.EncodeToString(slotId)] = statementBytes
+			id := hex.EncodeToString(slotId)
+			if isTaken {
+				if _, named := taken[id]; !named {
+					taken[id] = true
+				}
+				continue
+			}
+			taken[id] = false
+			self.slotStatements[id] = held.statementBytes
+		}
+	}
+	for _, object := range held.checked.NewObjects {
+		if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT {
+			if id := hex.EncodeToString(object.Id); !taken[id] {
+				self.slotStatements[id] = held.statementBytes
+			}
+		}
+	}
+	for id, isTaken := range taken {
+		if isTaken && self.slotStatements[id] == nil {
+			self.slotStatements[id] = held.statementBytes
 		}
 	}
 }

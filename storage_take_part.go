@@ -359,13 +359,16 @@ func (self *Sidecar) bringStorageRepo(ctx context.Context, evs *EvsClient, repos
 		failed = errors.Join(failed, ref.Stopped)
 		ended := ref.Ended()
 		left = append(left, &storagePartLeft{
-			RepoId: repoId, Kind: StorageLeftOutHistory, Count: int64(max(1, ref.MirrorVersion-ref.Version)), Ended: ended,
+			RepoId: repoId, Kind: StorageLeftOutHistory, Count: max(1, int64(ref.MirrorVersion)-int64(ref.Version)), Ended: ended,
 			Forked: ended && !errors.Is(ref.Stopped, ErrEvsReseedMirrorPartial) && !errors.Is(ref.Stopped, ErrEvsMirrorRecordInvalid),
 		})
 	}
 	for _, slot := range result.Slots {
-		// one of no version that went is told with its ref, and one that the store has otherwise is there
-		if slot.Refused == nil || IsEvsRefusal(slot.Refused, protocol.EvsRefusalCode_EVS_REFUSAL_SLOT_STALE) || IsEvsRefusal(slot.Refused, protocol.EvsRefusalCode_EVS_REFUSAL_SLOT_UNKNOWN) {
+		// one of no version that went is told with its ref, one that the store has otherwise is there, and one that it
+		// deleted for good stays so
+		if slot.Refused == nil || slices.ContainsFunc([]protocol.EvsRefusalCode{
+			protocol.EvsRefusalCode_EVS_REFUSAL_SLOT_STALE, protocol.EvsRefusalCode_EVS_REFUSAL_SLOT_UNKNOWN, protocol.EvsRefusalCode_EVS_REFUSAL_DROPPED,
+		}, func(code protocol.EvsRefusalCode) bool { return IsEvsRefusal(slot.Refused, code) }) {
 			continue
 		}
 		failed = errors.Join(failed, slot.Refused)
