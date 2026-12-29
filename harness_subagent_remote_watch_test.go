@@ -41,3 +41,18 @@ func TestHarnessRemoteWatchKeepsTheRunsMarks(t *testing.T) {
 		t.Fatalf("how the run ended: %+v", progress)
 	}
 }
+
+// While a call of the run is open its device counts the most that call may cost, and afterwards what it did cost, so the run
+// cost what was said last and not the most that was ever said. Past the run's limit nothing is believed.
+func TestHarnessRemoteSubagentCostsWhatWasSaidLast(t *testing.T) {
+	subagent := &HarnessRemoteSubagent{watch: newHarnessRemoteWatch(nil, 0)}
+	offer := &harnessChildOffer{Budget: &HarnessBudget{RunNanoUsd: 50_000}}
+	for _, said := range []struct {
+		spent uint64
+		costs uint64
+	}{{spent: 40_000, costs: 40_000}, {spent: 5_000, costs: 5_000}, {spent: 90_000, costs: 50_000}, {spent: 12_000, costs: 12_000}} {
+		if !subagent.heard(&harnessChildCompletion{Asked: &harnessAskedProgress{SpentNanoUsd: said.spent}}, offer) || subagent.spentNanoUsd != said.costs {
+			t.Errorf("after its device said %d the run costs %d, not %d", said.spent, subagent.spentNanoUsd, said.costs)
+		}
+	}
+}
