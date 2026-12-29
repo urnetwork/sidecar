@@ -554,6 +554,8 @@ type evsReadPath struct {
 	record     *EvsReadRecord
 	// the floor the call gathered, 0 none
 	floor uint64
+	// the floor an earlier read of the same walk gathered, 0 none: a removed path has no record to keep it
+	walkFloor uint64
 	// epochs the verifier needs proofs in, asked once more
 	more      []uint64
 	moreAsked bool
