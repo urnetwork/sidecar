@@ -275,7 +275,9 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		}
 	}
 	keep = true
-	link.recheck(self.registry.client.clock, interval, func() bool { return grant.verify() == nil })
+	// ctx lasts as long as the link. A configuration on its way is waited for: the act that this link waits for the answer
+	// of may have made it, as the first agent on the other device does
+	link.recheck(self.registry.client.clock, interval, func() bool { return grant.verifyFollowed(ctx) == nil })
 	args := link.sessionArgs(grant)
 	if hostsOnly {
 		args.target = deviceId
