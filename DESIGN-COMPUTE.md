@@ -23329,7 +23329,7 @@ No agent turns it on or off, and a manifest an agent wrote doesn't either. A pro
 
 ### 49.12 Cost
 
-At the run's start, the reviewer's worst case for two checks, the first and a retry's, at its model's catalog price for its context and output, is held from the run's budget, as §9.7 holds a call, so the review always runs (D-IREV-11; Q-IREV-12). On by default, the hold is part of each setup's estimate, so the budget the person approves covers it. A run whose budget can't hold it doesn't start; it offers a budget raise, kind 21, or the switch off. An agreed later item goes on under the same two checks and holds none of its own. The meter shows its own line, "reviewer 1 check, $0.12", and the hold's unused part returns at the run's end. A plan model as the reviewer costs no balance within its plan's limits (§30.7).
+At the run's start, the reviewer's worst case for two checks, the first and a retry's, at its model's catalog price for its context and output, is held from the run's budget, as §9.7 holds a call, so the review always runs (D-IREV-11; Q-IREV-12). On by default, the hold is part of each setup's estimate, so the budget the person approves covers it. A run whose budget can't hold it doesn't start; it names the budget and what is left of it, and offers a budget raise, kind 21, or the switch off. An agreed later item goes on under the same two checks and holds none of its own. The meter shows its own line, "reviewer 1 check, $0.12", and the hold's unused part returns at the run's end. A plan model as the reviewer costs no balance within its plan's limits (§30.7).
 
 ### 49.13 The bench and the picker
 
