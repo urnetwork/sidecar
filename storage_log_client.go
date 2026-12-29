@@ -269,7 +269,17 @@ func (self *StorageLogClient) PostConfigDelta(ctx context.Context, signed []byte
 		return nil, fmt.Errorf("storage log %s: %w", route, ErrSidecarApiArgs)
 	}
 	reply := &sidecarConfigPinReply{}
-	if err := self.send(ctx, route, http.MethodPost, "/network/config/delta", &sidecarConfigDeltaWire{Signed: signed}, reply); err != nil {
+	post := func() error {
+		return self.send(ctx, route, http.MethodPost, "/network/config/delta", &sidecarConfigDeltaWire{Signed: signed}, reply)
+	}
+	err := post()
+	if err != nil && ctx.Err() == nil && storageLogSessionMoved(err) {
+		// Two devices that have just met move their session, as onto the direct path they find, and the stream that was on
+		// the old one ends. The log answers a statement it holds with that entry (§7.9's retry identity), so the same bytes
+		// go at once on a stream of the new session, and nobody is told that what they did waits.
+		err = post()
+	}
+	if err != nil {
 		return nil, err
 	}
 	return storageLogPin(route, reply)
