@@ -712,8 +712,8 @@ var errUrTeamUnpaid = errors.New("this team isn't paid for yet, so nothing was s
 var errUrAtLimit = errors.New("this device isn't set up, because your network is at one of its limits")
 
 // The hosted Sidecar that an enrollment takes: the network's named, else the only one where it waits to re-enroll or is an
-// app's. Nil for a further network's, as an invite's into another one than the app's is: inviteGenesisSha256 is the start
-// of the log that its link names, nil for no invite.
+// app's. An invite's is the one of these that its link leads to, however many there are: inviteGenesisSha256 is the start of
+// the log that it names, nil for no invite. Nil for a further network's, as an invite's into any other is.
 func (self *urDaemonNetwork) enrollTarget(network string, inviteGenesisSha256 []byte) (*sidecar.Sidecar, error) {
 	if network != "" {
 		networkId, err := self.daemon.ResolveNetwork(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, network)
@@ -724,12 +724,20 @@ func (self *urDaemonNetwork) enrollTarget(network string, inviteGenesisSha256 []
 		return target, nil
 	}
 	hosted := self.hosted()
-	if len(hosted) == 1 && hosted[0].Sidecar.Paired() && inviteGenesisSha256 != nil && !urInviteLeadsTo(hosted[0].Sidecar, inviteGenesisSha256) {
-		// the app keeps its network, which the Team's key could not re-enroll
+	takes := func(running *sidecar.Sidecar) bool {
+		// a paired sidecar's ur login unpairs it (§5.8's unpair row)
+		return running.Status().State == sidecar.SidecarStateUnenrolled || running.Paired()
+	}
+	if inviteGenesisSha256 != nil {
+		for _, network := range hosted {
+			if takes(network.Sidecar) && urInviteLeadsTo(network.Sidecar, inviteGenesisSha256) {
+				return network.Sidecar, nil
+			}
+		}
+		// every other network here stays as it is, since the Team's key could not re-enroll it
 		return nil, nil
 	}
-	if len(hosted) == 1 && (hosted[0].Sidecar.Status().State == sidecar.SidecarStateUnenrolled || hosted[0].Sidecar.Paired()) {
-		// a paired sidecar's ur login unpairs it (§5.8's unpair row)
+	if len(hosted) == 1 && takes(hosted[0].Sidecar) {
 		return hosted[0].Sidecar, nil
 	}
 	return nil, nil
