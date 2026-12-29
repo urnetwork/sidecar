@@ -17,6 +17,8 @@ package cli
 //	UR_SESSION_ONLY       ids of scenarios, with commas between them, in place of all
 //	UR_SESSION_TOOLS      the agent's tools, with commas between them, in place of the release's
 //	UR_SESSION_HIDE_REPOS 1 for an agent that isn't shown the person's repositories
+//	UR_SESSION_STANDIN    in place of UR_SESSION_MODEL, the folder that bench/session/standin.sh filled, for a model that
+//	                      ur-engine can't run yet: it answers from llama.cpp's server (session_standin_test.go)
 //
 // A run that is in the results already isn't made again, so the same command goes on after a stop. A broken one is, and so
 // is every run of another build of this program or of ur-engine, whose tools and prompt may be others.
@@ -58,6 +60,7 @@ const (
 	testSessionOnlyVariable      = "UR_SESSION_ONLY"
 	testSessionToolsVariable     = "UR_SESSION_TOOLS"
 	testSessionHideVariable      = "UR_SESSION_HIDE_REPOS"
+	testSessionStandInVariable   = "UR_SESSION_STANDIN"
 )
 
 // A token's bytes, as the Harness estimates them.
@@ -110,11 +113,28 @@ func defaultTestSessionSettings() *testSessionSettings {
 // The model that ships, on the release's engine. One for all runs of a program, so that it loads once.
 type testSessionModel struct {
 	*sidecar.InferEngineProcess
+	*testSessionNotes
+}
+
+// An engine whose calls are noted: the release's, or what stands in for it.
+type testSessionNoted interface {
+	sidecar.InferLocalEngine
+	notes() *testSessionNotes
+}
+
+// Makes what stands in for the release's engine. nil in a program that was built without sidecar_testhooks.
+var newTestSessionStandIn func(t *testing.T, folder string, name string, settings *testSessionSettings) testSessionNoted
+
+// What a run's engine was asked, and what it answered with.
+type testSessionNotes struct {
+	// the model's in the catalog of the device
 	name         string
 	modelSha256  string
 	engineSha256 string
-	// ur-engine's file
+	// the engine's file
 	helper string
+	// what stands in for the release's engine, "" for nothing
+	standIn string
 
 	stateLock sync.Mutex
 	calls     []*testSessionCall
@@ -125,8 +145,12 @@ type testSessionModel struct {
 	spent chan struct{}
 }
 
+func (self *testSessionNotes) notes() *testSessionNotes {
+	return self
+}
+
 // Counts what the model writes as it does: one answer may be longer than a whole run's.
-func (self *testSessionModel) write(text string) {
+func (self *testSessionNotes) write(text string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	before := self.writtenByteCount / testSessionTokenByteCount
@@ -137,7 +161,7 @@ func (self *testSessionModel) write(text string) {
 }
 
 // Closed once this run's model wrote as much as a run may.
-func (self *testSessionModel) spentNotify() <-chan struct{} {
+func (self *testSessionNotes) spentNotify() <-chan struct{} {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.spent
@@ -153,6 +177,8 @@ type testSessionCall struct {
 	first time.Duration
 	whole time.Duration
 	err   error
+	// what a stand-in says of its own times
+	timings json.RawMessage
 }
 
 // The engine and model of the folder that prepare.sh made. name is the model's in the release's list.
@@ -170,7 +196,8 @@ func newTestSessionModel(t *testing.T, folder string, name string, settings *tes
 	if engine == nil || len(engine.Libraries) == 0 || model == nil {
 		t.Fatalf("the release has no engine for this computer, or no model %s", name)
 	}
-	self := &testSessionModel{tokenCount: settings.TokenCount, spent: make(chan struct{}), name: "local-" + name + "-off", modelSha256: model.Files[0].Sha256, engineSha256: engine.Libraries[0].Sha256}
+	self := &testSessionModel{testSessionNotes: &testSessionNotes{tokenCount: settings.TokenCount, spent: make(chan struct{}), name: "local-" + name + "-off",
+		modelSha256: model.Files[0].Sha256, engineSha256: engine.Libraries[0].Sha256}}
 	pull, err := sidecar.NewInferPull(&sidecar.InferPullArgs{
 		// nothing is fetched here: prepare.sh did
 		ApiUrl: "https://session.invalid", Transport: testSessionNoTransport{}, EngineTransport: testSessionNoTransport{},
@@ -199,6 +226,13 @@ func newTestSessionModel(t *testing.T, folder string, name string, settings *tes
 
 // See sidecar.InferLocalEngine: the engine's own, noted.
 func (self *testSessionModel) Generate(ctx context.Context, call *sidecar.InferCall, emit sidecar.InferEmit) error {
+	return self.note(call, emit, func(noted *testSessionCall, emit sidecar.InferEmit) error {
+		return self.InferEngineProcess.Generate(ctx, call, emit)
+	})
+}
+
+// Runs call by generate, and notes what comes of it.
+func (self *testSessionNotes) note(call *sidecar.InferCall, emit sidecar.InferEmit, generate func(noted *testSessionCall, emit sidecar.InferEmit) error) error {
 	noted := &testSessionCall{request: call.Request}
 	self.stateLock.Lock()
 	self.calls = append(self.calls, noted)
@@ -206,7 +240,7 @@ func (self *testSessionModel) Generate(ctx context.Context, call *sidecar.InferC
 	begin := time.Now()
 	first := sync.OnceFunc(func() { noted.first = time.Since(begin) })
 	tools := []string{}
-	noted.err = self.InferEngineProcess.Generate(ctx, call, func(event *sidecar.InferEvent) {
+	noted.err = generate(noted, func(event *sidecar.InferEvent) {
 		switch event.Kind {
 		case sidecar.InferEventText, sidecar.InferEventToolCallStart:
 			first()
@@ -232,7 +266,7 @@ func (self *testSessionModel) Generate(ctx context.Context, call *sidecar.InferC
 }
 
 // The calls since the last time.
-func (self *testSessionModel) taken() []*testSessionCall {
+func (self *testSessionNotes) taken() []*testSessionCall {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	calls := self.calls
@@ -374,8 +408,8 @@ func runTestSession(t *testing.T, scenario *session.Scenario, engine sidecar.Inf
 		}
 	}
 	var spent <-chan struct{}
-	if shipped, ok := engine.(*testSessionModel); ok {
-		spent = shipped.spentNotify()
+	if noted, ok := engine.(testSessionNoted); ok {
+		spent = noted.notes().spentNotify()
 	}
 	select {
 	case <-run.events.settled:
@@ -463,8 +497,12 @@ func testSessionTranscript(calls []*testSessionCall, events *testSessionEvents) 
 		out.Write(append(data, '\n'))
 	}
 	for i, call := range calls {
-		line(map[string]any{"call": i + 1, "request": call.request, "usage": call.usage, "first_seconds": call.first.Seconds(), "seconds": call.whole.Seconds(),
-			"error": fmt.Sprint(call.err), "text": call.text})
+		noted := map[string]any{"call": i + 1, "request": call.request, "usage": call.usage, "first_seconds": call.first.Seconds(), "seconds": call.whole.Seconds(),
+			"error": fmt.Sprint(call.err), "text": call.text}
+		if call.timings != nil {
+			noted["timings"] = call.timings
+		}
+		line(noted)
 	}
 	events.stateLock.Lock()
 	defer events.stateLock.Unlock()
@@ -497,8 +535,8 @@ func testSessionScenarios(t *testing.T) []*session.Scenario {
 // Runs every scenario of the folders as often as asked, one run after the other, and writes what each came to. A scenario
 // that the model doesn't solve is a result and no failure of this test, and a broken run is.
 func TestSessionRuns(t *testing.T) {
-	folder, out := os.Getenv(testSessionModelVariable), os.Getenv(testSessionOutVariable)
-	if folder == "" || out == "" || os.Getenv(testSessionScenariosVariable) == "" {
+	folder, standIn, out := os.Getenv(testSessionModelVariable), os.Getenv(testSessionStandInVariable), os.Getenv(testSessionOutVariable)
+	if folder == "" && standIn == "" || out == "" || os.Getenv(testSessionScenariosVariable) == "" {
 		t.Skipf("no scenario ran: %s, %s and %s name no model, no scenarios and no place for the results", testSessionModelVariable,
 			testSessionScenariosVariable, testSessionOutVariable)
 	}
@@ -533,13 +571,24 @@ func TestSessionRuns(t *testing.T) {
 	}
 	settings.OnlyToolNames = strings.FieldsFunc(os.Getenv(testSessionToolsVariable), func(c rune) bool { return c == ',' })
 	settings.HideRepos = os.Getenv(testSessionHideVariable) == "1"
-	model := newTestSessionModel(t, folder, name, settings)
-	build := testSessionBuildSha256(t, model.helper)
+	model := testSessionNoted(nil)
+	given := settings.given()
+	if standIn == "" {
+		model = newTestSessionModel(t, folder, name, settings)
+	} else {
+		if newTestSessionStandIn == nil {
+			t.Fatal("nothing stands in for the engine in a program built without sidecar_testhooks")
+		}
+		model = newTestSessionStandIn(t, standIn, name, settings)
+		given = strings.TrimPrefix(given+", "+model.notes().standIn, ", ")
+	}
+	notes := model.notes()
+	build := testSessionBuildSha256(t, notes.helper)
 	// one of each scenario before the second of any, so that a stop leaves as many of each
 	for iteration := 1; iteration <= count; iteration += 1 {
 		for _, scenario := range scenarios {
 			trial := session.Result{Scenario: scenario.Id, ScenarioSha256: scenario.Sha256, TextSha256: testSessionSha256([]byte(text)),
-				ModelSha256: model.modelSha256, EngineSha256: model.engineSha256, BuildSha256: build, Given: settings.given(), Model: name, Iteration: iteration}
+				ModelSha256: notes.modelSha256, EngineSha256: notes.engineSha256, BuildSha256: build, Given: given, Model: name, Iteration: iteration}
 			if session.Made(results, &trial) {
 				continue
 			}
@@ -559,14 +608,15 @@ func TestSessionRuns(t *testing.T) {
 }
 
 // One run in a test of its own, so that one that breaks ends by itself and the next goes on.
-func testSessionTrial(t *testing.T, scenario *session.Scenario, model *testSessionModel, text string, settings *testSessionSettings, trial *session.Result, out string) *session.Result {
+func testSessionTrial(t *testing.T, scenario *session.Scenario, model testSessionNoted, text string, settings *testSessionSettings, trial *session.Result, out string) *session.Result {
 	t.Helper()
 	result := *trial
 	result.Broken, result.Why = true, "the network or the Harness failed, as the test's log says"
-	model.taken()
+	notes := model.notes()
+	notes.taken()
 	events := (*testSessionEvents)(nil)
 	t.Run(fmt.Sprintf("%s-%d", scenario.Id, trial.Iteration), func(t *testing.T) {
-		run := runTestSession(t, scenario, model, model.name, text, settings)
+		run := runTestSession(t, scenario, model, notes.name, text, settings)
 		events = run.events
 		made := run.result
 		result.Broken, result.Passed, result.Why, result.Ended = made.Ended == "time", made.Passed, made.Why, made.Ended
@@ -576,7 +626,7 @@ func testSessionTrial(t *testing.T, scenario *session.Scenario, model *testSessi
 	if events == nil {
 		events = newTestSessionEvents()
 	}
-	calls := model.taken()
+	calls := notes.taken()
 	if len(calls) != 0 {
 		result.PromptSha256 = testSessionPromptSha256(calls[0].request)
 	}
