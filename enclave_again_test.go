@@ -107,6 +107,9 @@ func (self *testEnclaveAgain) Run(ctx context.Context, review EnclaveLaunchRevie
 	if self.making != nil {
 		<-self.making
 	}
+	if self.runErr != nil {
+		return nil, self.runErr
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -520,6 +523,22 @@ func TestNewEnclaveTakenBack(t *testing.T) {
 	}
 	if counts := test.counts(); counts != [3]int{2, 1, 1} {
 		t.Fatal(counts)
+	}
+}
+
+// The seller says no once the tap is approved. Nobody waits for the tap's end any more, so the list says that it failed.
+func TestNewEnclaveTheSellerRefusedIsListed(t *testing.T) {
+	test := newTestEnclaveAgain(t)
+	test.seed(t, "build-box", nil)
+	test.runErr = &EnclaveCapacityError{}
+	start, err := test.launch.Again(t.Context(), *test.offer(t, ""), SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.decisions <- true
+	test.ends(t, start.EnclaveId, EnclaveStartFailed)
+	if cards := test.launch.startCards(nil, start.Name); len(cards) != 1 || cards[0].State != EnclaveStartFailed {
+		t.Fatalf("the list shows %+v", cards)
 	}
 }
 
