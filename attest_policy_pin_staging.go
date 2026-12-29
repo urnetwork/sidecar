@@ -12,7 +12,7 @@ import "embed"
 const computePolicyBuildNamespace = ComputePolicyStagingNamespace
 
 // Where the staging policies and tickets are published (factury/release's compute-policy --staging):
-// AttestSettings.FetchBaseUrls' default.
+// AttestSettings.FetchBaseUrls' default but in a test's program (computePolicyDefaultBaseUrls).
 const computePolicyBuildServingUrl = "https://apt.ur.io/compute/policy/staging/v1"
 
 // Whether this is a staging or CI build, whose policy expires after 7 days whatever it says and whose apps show the

@@ -737,6 +737,9 @@ const (
 	SidecarEventStorage SidecarEventKind = "storage"
 	// SidecarStatus.DeviceLimit is another now.
 	SidecarEventDeviceLimit SidecarEventKind = "device_limit"
+	// This device took a newer compute policy (DESIGN-COMPUTE §5.4): what is shown of its disclosures, and a waiting
+	// request that one of them opens, is read again. No component raises it on a leg that holds no policy.
+	SidecarEventComputePolicyChanged SidecarEventKind = "compute_policy_changed"
 )
 
 // The zone watch's alarm (D-TRUST-9; DNS-M5-22): a record the device did not request, or resolvers that disagree.

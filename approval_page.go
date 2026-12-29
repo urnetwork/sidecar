@@ -164,6 +164,13 @@ func approvalPageNotes(notes []*ApprovalNote) []*ApprovalNote {
 	return shown
 }
 
+// Whether a disclosure's line is all that keeps this device from taking an approval. It asked for the policy that carries
+// the line as it rendered (approval_compute_disclosure.go), so the request read again once that is here takes one.
+func (self *ApprovalRender) AwaitsDisclosure() bool {
+	reasons := self.reasons()
+	return len(reasons) != 0 && !slices.ContainsFunc(reasons, func(reason *ApprovalNote) bool { return reason.Id != ApprovalNoteDisclosureMissing })
+}
+
 // Why the device takes no approval of the action, each a note whose English sentence ends in Text's "so it takes no
 // approval here".
 func (self *ApprovalRender) reasons() []*ApprovalNote {

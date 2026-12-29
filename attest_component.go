@@ -4,10 +4,11 @@
 // compute policy store over the Sidecar's own sealed attest directory and this build's verifier, which every reader of
 // the policy reaches through Sidecar.ComputePolicyStore; the remote-work gate over it, which every remote operation
 // calls through Sidecar.ComputePolicyGate; and the fetcher, from the serving paths AttestSettings.FetchBaseUrls names,
-// which the gate asks when remote work lapses and which keeps its own schedule once remote work or a plan needs the
-// policy, so a device that uses neither fetches nothing. The directory is the enrolled network's, resolved at each call,
-// since a Sidecar constructs its components before it may have enrolled: until then the store serves the release's copy
-// alone and takes nothing new. A new verified policy accepted by the store wakes disclosure listeners.
+// which the gate asks when remote work lapses and which keeps its own schedule once something here needs the policy:
+// remote work, a plan, support, or a request to approve whose disclosure this device lacks. A device that has none of
+// them fetches nothing. The directory is the enrolled network's, resolved at each call, since a Sidecar constructs its
+// components before it may have enrolled: until then the store serves the release's copy alone and takes nothing new. A
+// new verified policy accepted by the store wakes disclosure listeners and the lists of requests that wait.
 //
 // The gate's early-ticket alarm is logged: no SidecarEventKind carries it to the apps yet.
 
@@ -53,22 +54,9 @@ func newComputeAttest(sidecar *Sidecar) (*ComputeAttest, error) {
 	if settings == nil {
 		settings = DefaultAttestSettings()
 	}
-	storeArgs := &ComputePolicyStoreArgs{
-		Store:    &computeAttestSidecarStore{sidecar: sidecar},
-		Verifier: NewComputePolicyVerifier(settings),
-		Settings: settings,
-		Clock:    sidecar.clock,
-		Log:      sidecar.log,
-		onAccepted: func() {
-			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventComputePolicyChanged})
-		},
-	}
+	storeArgs := &ComputePolicyStoreArgs{Verifier: NewComputePolicyVerifier(settings)}
 	// a sidecar_testhooks build's test release where the settings carry one; nothing in any other build
 	computeAttestTestStoreArgs(settings, storeArgs)
-	store, err := NewComputePolicyStore(storeArgs)
-	if err != nil {
-		return nil, err
-	}
 	sources := []ComputePolicySource{}
 	// the way out the compute client takes: a page's own fetch behind its network's TLS group gate, or the proxy the
 	// host's dials go through. Nil, everywhere else, is the source's own client
@@ -79,6 +67,21 @@ func newComputeAttest(sidecar *Sidecar) (*ComputeAttest, error) {
 			return nil, err
 		}
 		sources = append(sources, source)
+	}
+	return newComputeAttestOver(sidecar, settings, storeArgs, sources)
+}
+
+// The parts of sidecar's own attest directory under settings, storeArgs giving the store's verifier and release's copy,
+// and their schedule over sources.
+func newComputeAttestOver(sidecar *Sidecar, settings *AttestSettings, storeArgs *ComputePolicyStoreArgs, sources []ComputePolicySource) (*ComputeAttest, error) {
+	storeArgs.Store, storeArgs.Settings = &computeAttestSidecarStore{sidecar: sidecar}, settings
+	storeArgs.Clock, storeArgs.Log = sidecar.clock, sidecar.log
+	storeArgs.onAccepted = func() {
+		sidecar.emitEvent(SidecarEvent{Kind: SidecarEventComputePolicyChanged})
+	}
+	store, err := NewComputePolicyStore(storeArgs)
+	if err != nil {
+		return nil, err
 	}
 	attest := &ComputeAttest{store: store, disclosureSettings: defaultComputeAttestDisclosureSettings()}
 	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{
