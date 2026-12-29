@@ -1698,6 +1698,40 @@ func TestStorageCurrentRemoteHolderBackIsReachableAsItsRedialEnds(t *testing.T) 
 	}
 }
 
+// The holder of a store that moves to our servers closes it as the last of it went there. A device that reads there by now
+// whatever it uses calls nothing at home any more, so the holder's silence itself has the hosted store asked what it has.
+func TestStorageCurrentRemoteSilenceHasTheHostedStoreAsked(t *testing.T) {
+	holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
+	device := newStorageCurrentRemoteTestDevice(t, holder, newTestArmedClock())
+	states := storageCurrentRemoteTestStates(device)
+	configId, asked := NewId(), make(chan Id, 1)
+	repos := device.hostedRepos()
+	repos.args.View = func() *storageHostedView {
+		return &storageHostedView{configRepoId: configId, repoIds: []Id{configId}, sources: []Id{holder.holderId}}
+	}
+	repos.args.Ask = func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error) {
+		asked <- configRepoId
+		return nil, nil
+	}
+	if handle := device.CurrentStore(); handle.Err() != nil {
+		t.Fatal(handle.Err())
+	}
+	storageCurrentRemoteTestReach(t, device, states)
+	if len(asked) != 0 {
+		t.Fatal("the hosted store was asked while the holder answers")
+	}
+	holder.goAway()
+	device.storageRemoteInUse().noteFailed(ErrStorageHolderOffline)
+	select {
+	case configRepoId := <-asked:
+		if configRepoId != configId {
+			t.Fatalf("asked by %s, not by the settings", configRepoId)
+		}
+	case <-time.After(testSocketAwaitTimeout):
+		t.Fatal("a holder that fell silent has the hosted store asked nothing")
+	}
+}
+
 // The word of a holder that was away for hours reaches its store at once, and where the store opens a moment after it, within
 // a second. No other device's word does, nor that of the device that held the store before.
 func TestStorageCurrentRemoteHolderSpeaks(t *testing.T) {

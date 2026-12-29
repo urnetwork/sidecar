@@ -271,3 +271,46 @@ func TestEvsLocalReceiveGoesOnAtTheNextStore(t *testing.T) {
 		}
 	}
 }
+
+// What git reads before it is served goes on at the store in use where the device goes over to another one in the middle of
+// it, at whichever of its requests that is, and git is told nothing of it (§11.13).
+func TestEvsLocalGitIsServedAsTheStoreGoesOver(t *testing.T) {
+	turned := 0
+	for _, own := range []bool{true, false} {
+		for turnAt := int32(1); turnAt <= 6; turnAt += 1 {
+			publisher := newEvsTestPublisher(t)
+			receiver := newEvsTestReceiver(t, publisher)
+			tip := publisher.commit(map[string]string{"a.txt": "before the store went over\n"})
+			if _, err := publisher.publish("main", &tip); err != nil {
+				t.Fatal(err)
+			}
+			asked, armed := atomic.Int32{}, atomic.Bool{}
+			writer := &evsQueueTestWriter{evsTestWriter: publisher.writer}
+			next := &evsTestTransport{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if armed.Load() && asked.Add(1) == turnAt {
+					writer.holder = &evsQueueTestHolder{next: writer.holder.next, holderId: evsTestId("the store's next holder"), genesis: writer.holder.genesis}
+					writer.hold(t)
+				}
+				publisher.writer.server.ServeHTTP(w, r)
+			})}
+			writer.holder = &evsQueueTestHolder{next: next, holderId: evsTestId("the store's holder"), genesis: [32]byte{1}}
+			writer.hold(t)
+			if own {
+				writer.takeOver(t, writer.holder.genesis)
+			}
+			armed.Store(true)
+			if err := receiver.mount.sync.replayForGit(t.Context()); err != nil {
+				t.Errorf("own store %t, over to another at request %d: %v", own, turnAt, err)
+			}
+			if local := receiver.local("refs/heads/main"); !evsOidEqual(local, &tip) {
+				t.Errorf("own store %t, over to another at request %d: main is at %v here", own, turnAt, local)
+			}
+			if turnAt < asked.Load() {
+				turned += 1
+			}
+		}
+	}
+	if turned < 4 {
+		t.Errorf("the store went over in the middle of %d reads", turned)
+	}
+}

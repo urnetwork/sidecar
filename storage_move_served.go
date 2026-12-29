@@ -12,6 +12,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -47,7 +48,9 @@ type StorageMoveReport struct {
 // One move as our servers answer it: the last report, and whose it is.
 type StorageServedMove struct {
 	StorageMoveReport
-	// The device that does the moving, as the account knows it. SidecarId is the zero id where our servers don't say it.
+	// The device that does the moving. SidecarId is the zero id where our servers don't say it. DeviceName is the account's
+	// name for it, which has none for a computer that an auth key let in, or the network's own where a device reads it
+	// (StorageServedMoves.named).
 	SidecarId  Id     `json:"sidecar_id"`
 	ClientId   Id     `json:"client_id"`
 	DeviceName string `json:"device_name,omitempty"`
@@ -163,6 +166,32 @@ type StorageServedMoves struct {
 	// credit, 0 for nothing.
 	IncludedByteCount int64 `json:"included_byte_count,omitempty"`
 	MonthNanoUsdPerGb int64 `json:"month_nano_usd_per_gb,omitempty"`
+}
+
+// The answer with each device under the name that the network gives it, which nameOf answers, "" for none. The account's
+// stays where the network has none: our servers can't read the names of a network's config.
+func (self *StorageServedMoves) named(nameOf func(sidecarId Id) string) *StorageServedMoves {
+	named := *self
+	named.Moves, named.Heard = slices.Clone(self.Moves), slices.Clone(self.Heard)
+	for i, move := range named.Moves {
+		if move == nil {
+			continue
+		}
+		if name := nameOf(move.SidecarId); name != "" && name != move.DeviceName {
+			renamed := *move
+			renamed.DeviceName, named.Moves[i] = name, &renamed
+		}
+	}
+	for i, device := range named.Heard {
+		if device == nil {
+			continue
+		}
+		if name := nameOf(device.SidecarId); name != "" && name != device.DeviceName {
+			renamed := *device
+			renamed.DeviceName, named.Heard[i] = name, &renamed
+		}
+	}
+	return &named
 }
 
 // The part that a page shows on a device that has none in the move: the one that asks for something first, then one that

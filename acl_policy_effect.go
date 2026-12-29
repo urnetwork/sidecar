@@ -206,8 +206,9 @@ func (self aclPolicyEffectKey) covers(key aclPolicyEffectKey) bool {
 	return self.resource.Kind == key.resource.Kind && self.resource.Name == "*" && self.resource.RepoId == (Id{})
 }
 
-// Reads head's document, over the rows that acl judges by.
-func newAclPolicyEffectSide(input *AclCompileInput, acl *AclState, local *AclLocalPolicy, numbers map[Id]int) (*aclPolicyEffectSide, error) {
+// Reads head's document, over the rows that acl judges by. numbers counts both sides' rules by the bytes of their ids: a
+// document's rule has 16, one that an approval activated its grant's 32.
+func newAclPolicyEffectSide(input *AclCompileInput, acl *AclState, local *AclLocalPolicy, numbers map[string]int) (*aclPolicyEffectSide, error) {
 	compiler, err := newAclCompiler(input)
 	if err != nil {
 		return nil, err
@@ -217,23 +218,20 @@ func newAclPolicyEffectSide(input *AclCompileInput, acl *AclState, local *AclLoc
 	if err != nil {
 		return nil, err
 	}
-	grants, requests := map[Id]int{}, map[Id]int{}
+	grants, requests := map[string]int{}, map[string]int{}
 	for i, key := range keys {
 		ruleId, err := compiler.ruleId(key, uint32(i))
 		if err != nil {
 			return nil, err
 		}
 		if i < len(self.policy.Grants) {
-			grants[ruleId] = i
+			grants[string(ruleId[:])] = i
 		} else {
-			requests[ruleId] = i - len(self.policy.Grants)
+			requests[string(ruleId[:])] = i - len(self.policy.Grants)
 		}
 	}
 	for i := range acl.rules {
-		ruleId, err := IdFromBytes(acl.rules[i].row.GetRuleId())
-		if err != nil {
-			return nil, err
-		}
+		ruleId := string(acl.rules[i].row.GetRuleId())
 		number, found := numbers[ruleId]
 		if !found {
 			number = len(numbers)
@@ -246,11 +244,7 @@ func newAclPolicyEffectSide(input *AclCompileInput, acl *AclState, local *AclLoc
 		}
 	}
 	for _, row := range acl.Rows().GetRequests() {
-		ruleId, err := IdFromBytes(row.GetRuleId())
-		if err != nil {
-			return nil, err
-		}
-		if at, found := requests[ruleId]; found {
+		if at, found := requests[string(row.GetRuleId())]; found {
 			request := &self.policy.Requests[at]
 			self.asks = append(self.asks, aclPolicyEffectAsk{row: row, power: aclPolicyEffectPower{
 				memberIds: compiler.namedMembers(request.Approver), keys: aclPolicyEffectKeys(request.Dst, request.Allow, nil, true)},
@@ -422,7 +416,7 @@ func (self *aclPolicyComparison) people(devices []Id) ([]Id, []Id) {
 }
 
 // Compares what before and after give the network's standing devices. me is the member who saves.
-func aclPolicyEffects(state *ConfigState, before *aclPolicyEffectSide, after *aclPolicyEffectSide, numbers map[Id]int, me Id, nowMs int64) ([]*AclPolicyEffect, []*AclPolicyWarning) {
+func aclPolicyEffects(state *ConfigState, before *aclPolicyEffectSide, after *aclPolicyEffectSide, numbers map[string]int, me Id, nowMs int64) ([]*AclPolicyEffect, []*AclPolicyWarning) {
 	self := &aclPolicyComparison{sides: [2]*aclPolicyEffectSide{before, after}, nowMs: nowMs, words: (len(numbers) + 63) / 64,
 		owners: map[Id]Id{}, devices: map[Id][]Id{}, effects: map[string]*AclPolicyEffect{}, who: map[string]map[Id]bool{}}
 	for side, policy := range self.sides {
