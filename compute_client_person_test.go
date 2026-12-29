@@ -78,6 +78,32 @@ func TestComputePersonBuys(t *testing.T) {
 	}
 }
 
+// A store's plan names the sidecar that reported it, and each answer that this is read from has its own copy of the id:
+// the same plan is the same review, and another reporter's isn't.
+func TestComputeTierReviewSameOfAStorePlan(t *testing.T) {
+	networkId, reporter := NewId(), NewId()
+	review := func(reporter Id, state string) *ComputeTierReview {
+		tiers := &ComputeTiers{}
+		if err := json.Unmarshal([]byte(testComputePersonTiers(true, true, "", 10)), tiers); err != nil {
+			t.Fatal(err)
+		}
+		tiers.NetworkId = &networkId
+		tiers.Period = &ComputePeriod{Tier: "mini", State: state, Market: "app_store", StoreSidecarId: &reporter, StoreDevice: "an iPhone"}
+		return tiers.Review(ComputeTierMini)
+	}
+	agreed := review(reporter, "active")
+	if agreed == nil || !agreed.Same(agreed) || !agreed.Same(review(reporter, "active")) {
+		t.Fatalf("the same plan of the same store is another review: %+v", agreed)
+	}
+	for name, other := range map[string]*ComputeTierReview{
+		"another reporter": review(NewId(), "active"), "another state": review(reporter, "ending"), "none": nil,
+	} {
+		if agreed.Same(other) || other.Same(agreed) {
+			t.Errorf("%s is the same review", name)
+		}
+	}
+}
+
 // Nothing is bought that isn't for sale, isn't what was agreed to or isn't an amount on sale, and an answer that isn't
 // a payment page opens none.
 func TestComputePersonBuysNothingElse(t *testing.T) {

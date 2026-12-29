@@ -19241,7 +19241,7 @@ Two agents of one run on the same model each keep an instance of their own.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog); CLI: `ur infer`; services: compute, api;
 outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_tee_instance_test.go`, `TestE2eUserTee1`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-8, Q-TEE-3), §6.6, §5.6,
+*In* `user_tee_instance_test.go`, `TestE2eUserTee1`, and on streamed answers `TestE2eUserTee1Stream`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-8, Q-TEE-3), §6.6, §5.6,
 §34.9.
 
 <a id="tee-2"></a>
@@ -19307,7 +19307,7 @@ Google Cloud project in us-central1; a staging policy with `inference:ptest` at 
 `ur models`; services: compute, api, connect; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence,
 FakeEnclaveProvider.
 
-*In* `user_tee_holder_test.go`, `TestE2eUserTee3`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-2, D-TEE-12), §5.8, §7.6,
+*In* `user_tee_holder_test.go`, `TestE2eUserTee3`, and on streamed answers `TestE2eUserTee3Stream`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-2, D-TEE-12), §5.8, §7.6,
 §2.8; DESIGN-UI.md T3, T4.
 
 <a id="tee-4"></a>
@@ -19373,7 +19373,7 @@ with Any verified seller on; a second network billed in Germany.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (SetSettings), `GetMail`; services: compute, api, evs; outside:
 FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_tee_place_test.go`, `TestE2eUserTee5`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-3, Q-TEE-7), §16.4, §7.8, §59.5, §59.6.
+*In* `user_tee_place_test.go`, `TestE2eUserTee5`, and on streamed answers `TestE2eUserTee5Stream`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-3, Q-TEE-7), §16.4, §7.8, §59.5, §59.6.
 
 <a id="tee-6"></a>
 
