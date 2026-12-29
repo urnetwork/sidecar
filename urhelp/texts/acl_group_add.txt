@@ -1,0 +1,14 @@
+ur acl group add: put people into a group
+
+Makes the group if there is none of that name. With nobody named the new group
+is empty.
+
+Examples:
+  ur acl group add ops dana@plum.example kim@plum.example
+      Dana and Kim are in the group ops
+  ur acl group add family
+      an empty group
+
+See also:
+  ur acl group remove
+  ur acl rule add

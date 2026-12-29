@@ -1,0 +1,25 @@
+ur acl rule set: change one access rule
+
+An option you give takes the place of all that the rule had for it, and what you
+leave out stays. ur shows the effect and saves it after your yes. The rule then
+has a new id, unless its writer gave it one.
+
+Options:
+  --ports=<ports>   the ports, such as 22, 8000-8100 or tcp:443; none for every
+      port
+  --via=<via>       the devices it goes by, such as tag:router; none for any way
+  --expires=<time>  when it ends: 12h, 7d, a day or a time; none for never
+  --approver=<approver>    who decides, in a rule for asking
+  --approvers=<count>      how many of them have to say yes, in a rule for asking
+  --max-expiry=<duration>  the longest that access lasts, in a rule for asking:
+      30m, 12h, 7d or none
+
+Examples:
+  ur acl rule set db --src=group:ops,dana@plum.example
+      the rule db is now for ops and Dana
+  ur acl rule set db --ports=none --note="until the move"
+      every port, with a note
+
+See also:
+  ur acl show
+  ur acl rule add

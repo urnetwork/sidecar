@@ -1,0 +1,14 @@
+ur acl log: every change of the access rules, and which device made it
+
+One line for each version of the network's settings, the rules among them: its
+number, the device that signed it and when.
+
+Examples:
+  ur acl log
+      the versions this device keeps
+  ur acl log --network=plum-home
+      those of one of several networks
+
+See also:
+  ur acl show
+  ur admin events

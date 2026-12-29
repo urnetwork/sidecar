@@ -1,0 +1,14 @@
+ur acl group remove: take people out of a group, or remove the group
+
+With people named, only they leave. With nobody named the whole group goes. ur
+shows what they lose before you say yes.
+
+Examples:
+  ur acl group remove ops dana@plum.example
+      Dana is no longer in ops
+  ur acl group remove ops
+      there is no group ops any more
+
+See also:
+  ur acl group add
+  ur acl show

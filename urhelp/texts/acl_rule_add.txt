@@ -1,0 +1,22 @@
+ur acl rule add: let somebody do something from now on
+
+Adds one rule and shows whom it lets in, before you say yes.
+
+Options:
+  --ports=<ports>   only these ports, such as 22, 8000-8100, tcp:443 or udp:53;
+      every port if left out
+  --via=<via>       only by way of these devices, such as tag:router
+  --expires=<time>  when the rule ends: 12h, 7d, 2027-01-31 or
+      2027-01-31T18:00:00Z. It stays if left out
+
+Examples:
+  ur acl rule add --src=group:ops --dst=tag:db --allow=dial,ssh --ports=22
+      the group ops may sign in to the databases
+  ur acl rule add --src=dana@plum.example --dst=evs:lantern --allow=read
+      Dana may read the repository lantern
+  ur acl rule add --src=autogroup:member --dst=tag:nas --allow=dial --expires=7d
+      everybody may reach the NAS, for a week
+
+See also:
+  ur acl rule ask
+  ur acl show

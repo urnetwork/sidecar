@@ -1,0 +1,19 @@
+ur acl role range: which addresses a role's devices get
+
+Devices of the role then get their addresses in the network from this range. ur
+says which devices move to another address, and asks for your yes. The built-in
+roles can have a range too.
+
+Options:
+  <range>  a size from 18 to 28 for the next free range, of which 22 is 1024
+      addresses and 24 is 256; a range such as 16.0/22; or none
+
+Examples:
+  ur acl role range Design 24
+      256 addresses
+  ur acl role range "network admin" none
+      no range of its own
+
+See also:
+  ur acl role show
+  ur tun ip

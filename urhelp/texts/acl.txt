@@ -1,0 +1,24 @@
+ur acl: who in your network may reach and do what
+
+The access rules of a network say which people and devices may reach which
+devices, services, repositories, models and mail. Every device of the network
+follows them. Change them one rule at a time here, or all together in a file.
+ur shows whom a change lets in and whom it shuts out, and saves it after your
+yes on the terminal. Only an Owner or an admin of the rules can save, and never
+an agent.
+
+Options:
+  <file>  a policy file, as ur acl show --file writes it
+
+Examples:
+  ur acl show
+      the rules, roles and groups
+  ur acl rule add --src=group:family --dst=tag:printer --allow=dial
+      people of the group family may reach the printers
+  ur acl show --file > policy.hujson
+      the whole policy, as a file to edit
+
+See also:
+  ur admin members
+  ur approve
+  ur listeners

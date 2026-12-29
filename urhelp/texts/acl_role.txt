@@ -1,0 +1,23 @@
+ur acl role: a Team's own roles, beside the ones that are built in
+
+By itself it lists the roles, with who holds each. A role of your own joins a
+group of people or a tag of devices with a range of addresses, for rules to use,
+and can give its people a part in managing the Team. An Owner or Admin turns
+these on first: ur admin settings --feature=team_roles.
+
+Options:
+  <role>  the role's name or its id. Its id is needed where two names look alike
+  <name>  what the role is called, such as Design
+
+Examples:
+  ur acl role
+      every role
+  ur acl role add Design
+      a role for the group design, which is made with it
+  ur acl role rights Design --right=devices --member=dana@plum.example
+      Dana may let devices in
+
+See also:
+  ur admin members role
+  ur acl group
+  ur acl show

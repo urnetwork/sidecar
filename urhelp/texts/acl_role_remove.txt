@@ -1,0 +1,14 @@
+ur acl role remove: remove a role of your own
+
+Only the role goes, after your yes. Its group with the people, its tag and the
+rules that name them stay. The built-in roles can't be removed.
+
+Examples:
+  ur acl role remove Design
+      there is no role Design any more
+  ur acl role remove 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      names it by its id
+
+See also:
+  ur acl role
+  ur acl group remove

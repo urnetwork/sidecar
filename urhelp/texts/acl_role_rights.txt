@@ -1,0 +1,29 @@
+ur acl role rights: what the people of a role may manage in the Team
+
+With no option it shows what they may, and who holds it. With --right and
+--member it sets both, and what you leave out stays as it is. An Owner or Admin
+signs it, and where the Team needs more signatures it waits for them for up to 3
+days: ur admin changes. Nobody can give a right to themselves. People you name
+by email are looked up, for which you sign in in the browser.
+
+Options:
+  --right=<right>
+      read, see devices and use; policy, change the access rules; devices, let
+      them in and remove them; people, invite and remove members; keys; billing.
+      May be given more than once. read comes with each
+  --member=<member>  who of the role holds them, by email or member id; may be
+      given more than once
+  --none             take all rights from everybody of the role
+  --device           sign in with a code on any device with a browser
+
+Examples:
+  ur acl role rights Design
+      what they may manage
+  ur acl role rights Design --right=devices --member=dana@plum.example
+      Dana may let devices in and remove them
+  ur acl role rights Design --none
+      they manage nothing any more
+
+See also:
+  ur admin members role
+  ur admin changes

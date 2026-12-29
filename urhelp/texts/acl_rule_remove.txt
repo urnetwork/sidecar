@@ -1,0 +1,14 @@
+ur acl rule remove: take an access rule out
+
+Shows whom this shuts out and removes the rule after your yes. What another rule
+allows stays allowed.
+
+Examples:
+  ur acl rule remove db
+      removes the rule that its writer called db
+  ur acl rule remove 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      removes one by the id that ur acl show prints
+
+See also:
+  ur acl show
+  ur acl rule set

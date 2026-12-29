@@ -1,0 +1,16 @@
+ur acl test: try a policy file, without saving it
+
+Runs the tests that the file itself holds, by the people and devices that the
+network has now. Where ur isn't running here it takes everybody whom the file
+names for a member, and says so. Status 0 means that every test passed, 1 that
+one failed or that the file doesn't read.
+
+Examples:
+  ur acl test policy.hujson
+      each test that fails, and how many passed
+  ur acl test policy.hujson && ur acl push policy.hujson
+      saves only a policy whose tests pass, after your yes
+
+See also:
+  ur acl push
+  ur acl show

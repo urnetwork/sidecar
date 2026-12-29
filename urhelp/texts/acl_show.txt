@@ -1,0 +1,20 @@
+ur acl show: the access rules, and who has which role
+
+Lists each rule with its id, the rules by which people may ask for access, the
+roles and groups with their people, and changes that wait for a signature. With
+--file it prints the policy file itself, to edit and to save with ur acl push.
+A network without rules of its own then gets a file that says what holds today.
+
+Options:
+  --file  the policy as a file, byte for byte when it goes to a file or a pipe
+
+Examples:
+  ur acl show
+      the rules in words
+  ur acl show --file > policy.hujson
+      the policy as a file
+
+See also:
+  ur acl push
+  ur acl rule
+  ur acl log

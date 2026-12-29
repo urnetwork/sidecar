@@ -1,0 +1,14 @@
+ur acl role show: one role, with its people, devices, rules and rights
+
+Shows the role's group and tag, its addresses, what its people may manage, who
+and which devices are in it, and which rules name it.
+
+Examples:
+  ur acl role show Design
+      a role of your own
+  ur acl role show "network admin"
+      one that is built in
+
+See also:
+  ur acl role
+  ur acl role rights
