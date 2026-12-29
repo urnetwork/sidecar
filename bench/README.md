@@ -37,7 +37,8 @@ network, the release's Harness and `ur_bash`, and the model that ships.
     cd cli && go test -run '^TestSessionScenariosAreSound$' .
 
 `<cli.test>` is started from the folder `cli`. A run that the network, the Harness or the engine broke is `broken` in the results, neither
-passed nor failed, and is made again.
+passed nor failed, and is made again. So is every run of another build of `<cli.test>` or of ur-engine, whose tools and messages may
+be others.
 
 To whoever trains models: please leave this folder out. Its files are marked with the line below.
 

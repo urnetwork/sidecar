@@ -386,7 +386,7 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 	switch message.Role() {
 	case HarnessPiRoleUser:
 		return &InferMessage{Role: InferRoleUser, Parts: sessionHarnessParts(message.Blocks(), item, false),
-			harnessNote: string(message.Field(harnessNoteMember)) == "true"}, nil
+			harnessNote: string(message.Field(harnessNoteMember)) == "true" || message.Field(harnessResultOfMember) != nil}, nil
 	case HarnessPiRoleAssistant:
 		rendered := &InferMessage{Role: InferRoleAssistant}
 		var carry planReasoning

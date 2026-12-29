@@ -6,8 +6,9 @@
 // of it again, for minutes on a computer without a fast GPU. So they become one message:
 //
 //	a tool's results, then the Harness's notes    the notes are the end of the last result, as the line on the turn is
-//	                                              already (inferEngineNotesFolded). The daemon does it, since only the
-//	                                              Harness's renderer knows a note (InferMessage.harnessNote)
+//	                                              already (inferEngineNotesFolded). What a job or a call that waited came
+//	                                              to is such a note. The daemon does it, since only the Harness's
+//	                                              renderer knows a note (InferMessage.harnessNote)
 //	the person's side alone                       one message whose text holds the marks between them, so that the model
 //	                                              reads the same as from several (inferEngineConversation.joined)
 //	a tool's results, then the person's words     no message holds both: the model's template ends a tool's turn with its
@@ -22,10 +23,11 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 )
 
 // How a note starts at the end of a tool's result, as the line on the turn does.
-const inferEngineNotePrefix = "\n[sidecar] "
+const inferEngineNotePrefix = "[sidecar] "
 
 // The turns make no one message.
 var errInferEngineTurnsUnfit = errors.New("the turns make no one message")
@@ -50,7 +52,11 @@ func inferEngineNotesFolded(request *InferRequest) *InferRequest {
 		folded := *message
 		folded.Parts = slices.Clone(message.Parts)
 		for _, note := range request.Messages[i+1 : end] {
-			folded.Parts = append(folded.Parts, &InferPart{Kind: InferPartText, Text: inferEngineNotePrefix + note.Text()})
+			text := note.Text()
+			if !strings.HasPrefix(text, inferEngineNotePrefix) {
+				text = inferEngineNotePrefix + text
+			}
+			folded.Parts = append(folded.Parts, &InferPart{Kind: InferPartText, Text: "\n" + text})
 		}
 		messages[len(messages)-1] = &folded
 		i = end - 1

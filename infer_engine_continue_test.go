@@ -83,7 +83,7 @@ func TestEngineReadsNotesWithToolResults(t *testing.T) {
 		call("3"), testInferToolMessage("3", "gamma"), testInferNoteMessage("hurry"), testInferUserMessage("use the blue one"),
 		call("4"), testInferToolMessage("4", "delta"),
 		testInferAssistantMessage("done"), testInferNoteMessage("account for it"),
-		call("5"), testInferToolMessage("5", "epsilon"), testInferNoteMessage("wrap up"),
+		call("5"), testInferToolMessage("5", "epsilon"), testInferNoteMessage("wrap up"), testInferNoteMessage("[sidecar] Your call 1 ran"),
 	}}
 	before, err := json.Marshal(request)
 	if err != nil {
@@ -96,7 +96,7 @@ func TestEngineReadsNotesWithToolResults(t *testing.T) {
 	}
 	want := []string{"system You help.", "user it is Monday", "user hello", "assistant ", "tool alpha", "tool beta\n[sidecar] plan\n[sidecar] sum up",
 		"assistant ", "tool gamma", "user hurry", "user use the blue one", "assistant ", "tool delta", "assistant done", "user account for it",
-		"assistant ", "tool epsilon\n[sidecar] wrap up"}
+		"assistant ", "tool epsilon\n[sidecar] wrap up\n[sidecar] Your call 1 ran"}
 	if !slices.Equal(texts, want) {
 		t.Errorf("the engine reads %q, want %q", texts, want)
 	}
@@ -115,6 +115,12 @@ func TestAgentsCallsGoOnWithOneMessage(t *testing.T) {
 		case strings.Contains(string(args), "delta"):
 			agent.steerOwn(AgentSummaryReminderText)
 		case strings.Contains(string(args), "epsilon"):
+			// as a job that ends at once does (harness_job.go)
+			if err := agent.deliverWake(t.Context(), &harnessQueued{wake: true, origin: HarnessRunOrigin(agent.run.Id(), agent.id, false),
+				text: harnessJobNoticePrefix + `{"status":"done"}`, resultOf: []string{"alpha"}}); err != nil {
+				t.Error(err)
+			}
+		case strings.Contains(string(args), "zeta"):
 			agent.Steer("Use the blue folder.")
 		}
 		return &HarnessToolResult{Text: "checked", Trust: HarnessToolTrusted}, nil
@@ -122,12 +128,12 @@ func TestAgentsCallsGoOnWithOneMessage(t *testing.T) {
 	// over the record's own journal, whose renderer makes a call's messages
 	world := newHarnessRecordTestWorld(t, router, map[string]*HarnessToolSpec{"inspect": tool})
 	agent = world.agent(t, &HarnessAgentSpec{Model: testHarnessLocalModel}).(*harnessAgent)
-	names := []string{"alpha", "beta", "gamma", "delta", "epsilon"}
+	names := []string{"alpha", "beta", "gamma", "delta", "epsilon", "zeta"}
 	for _, name := range names {
 		router.script(harnessToolsCall([3]string{name, "inspect", `{"file":"` + name + `.txt"}`}))
 	}
 	router.script(harnessTextCall("Done."))
-	harnessPromptIdle(t, agent, "Read five files")
+	harnessPromptIdle(t, agent, "Read six files")
 	harnessAwaitIdle(t, agent)
 	requests := router.made()
 	if len(requests) < len(names)+1 {
@@ -149,15 +155,14 @@ func TestAgentsCallsGoOnWithOneMessage(t *testing.T) {
 		}
 		held = len(turns) + 1
 		if last.Role == string(InferRoleTool) {
-			if _, note, ok := strings.Cut(*last.Content[len(last.Content)-1].Response, inferEngineNotePrefix+"Make"); ok {
-				notes = append(notes, "Make"+note)
-			}
-			if strings.Contains(*last.Content[len(last.Content)-1].Response, inferEngineNotePrefix+AgentSummaryReminderText) {
-				notes = append(notes, AgentSummaryReminderText)
+			for _, text := range strings.Split(*last.Content[len(last.Content)-1].Response, "\n"+inferEngineNotePrefix)[1:] {
+				if !strings.HasPrefix(text, "turn ") {
+					notes = append(notes, text)
+				}
 			}
 		}
 	}
-	if !slices.Equal(notes, []string{harnessBatchReminder, AgentSummaryReminderText}) {
+	if !slices.Equal(notes, []string{harnessBatchReminder, AgentSummaryReminderText, harnessJobNoticePrefix + `{"status":"done"}`}) {
 		t.Errorf("the tools' results end with the notes %q", notes)
 	}
 }
