@@ -14,7 +14,9 @@
 //	          and so comes after this one closed
 //	done      a finished migration still opens it: a moved repo's objects are freed by jobs of the store that held
 //	          them, which take longer than the move and go on at the next open (§11.12's shred phases). The app host's
-//	          jobs run while it is open, since they are what frees the space the person moved
+//	          jobs run while it is open, since they are what frees the space the person moved. A move to the hosted
+//	          store that has freed it all removes the store itself (storage_upgrade_clean.go): from its record of that
+//	          on it closes, and never opens again
 //	left      so does the network store this device held until another took it, once that one let this device go
 //	          (storage_leave.go): the move is the other device's, so no migration here names it
 //	never     where this device holds the store in use at that directory, in a measured guest, whose volume holds one
@@ -67,7 +69,7 @@ func (self *Sidecar) storageMigrationSourceIsland() (StorageStoreRef, bool, erro
 		return StorageStoreRef{}, false, err
 	}
 	migrations = slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool {
-		return !ofIsland(migration) || storageImportGone(migration, record)
+		return !ofIsland(migration) || storageImportGone(migration, record) || migration.leavesStore()
 	})
 	for _, migration := range migrations {
 		if migration.State != SidecarMigrationDone {
@@ -234,6 +236,15 @@ func (self *storageComponent) closeSourceInLock() {
 	if service != nil {
 		self.closeSourceService(service)
 	}
+}
+
+// Whether the store in directory stands open as a source, once any opening or closing under way has ended.
+func (self *storageComponent) sourceStandsAt(directory string) bool {
+	self.source.openLock.Lock()
+	defer self.source.openLock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.source.service != nil && self.source.service.directory == directory
 }
 
 // Closes service, whose last pushes committed or failed by then.

@@ -179,6 +179,48 @@ func TestAStoreThatLeftItsHolderStaysOpenToFreeWhatWent(t *testing.T) {
 	}
 }
 
+// A store whose move to the hosted store freed everything is removed by that move: from its record of the directory on, the
+// store that stood open as the move's source closes, and neither the finished move nor a restart opens it again.
+func TestAStoreThatItsMoveRemovesIsNoSourceAnyMore(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId, holderId := NewId(), NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	setTestStorageMode(t, sidecar, StorageModeNetwork, holderId)
+	component := newTestStorageComponent(t, sidecar, false)
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	source := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
+	migration, err := sidecar.StorageMigrations().Propose(t.Context(), &StorageMigrationProposal{
+		MigrationId: NewId(), Reason: SidecarMigrationDesignated, Source: source,
+		Destinations: []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, 32)}},
+		Repos:        []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	component.reconcile()
+	opened := component.sourceService(source)
+	if opened == nil || !component.sourceStandsAt(opened.Directory()) {
+		t.Fatal("the move's source did not open")
+	}
+	migration.Upgrade = &SidecarMigrationToHosted{LogMoveId: NewId(), LeftStore: opened.Directory()}
+	for _, state := range []SidecarMigrationState{SidecarMigrationRunning, SidecarMigrationDone} {
+		migration.State = state
+		if err := sidecar.StorageMigrations().save(migration); err != nil {
+			t.Fatal(err)
+		}
+		component.reconcile()
+		if component.sourceService(source) != nil || component.sourceStandsAt(opened.Directory()) {
+			t.Errorf("the store stands open while its move removes it, the move %s", state)
+		}
+	}
+	component.Locked()
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if component.sourceStandsAt(opened.Directory()) {
+		t.Error("a restart opened the store that is gone")
+	}
+	component.Close()
+}
+
 // A source this device holds starts from the device's own keys: its pin, each generation as held,
 // and a later generation of the same group as the device takes it; the copy stays at the source's group once the
 // device's own pin moves to the destination's, and another store's clients get nothing.
