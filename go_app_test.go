@@ -1046,6 +1046,39 @@ func TestGoAppAnswerDuringALookAtTheVault(t *testing.T) {
 	}
 }
 
+// The storage may have the word of how a run is wait a while, as one that hasn't read the network's log to its end does.
+// Time goes on for everything else meanwhile, and the word is written after the wait.
+func TestGoAppStatusWaitsWhileTimeGoesOn(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	device.build(goAppTestSource, func(program *goAppTestProgram) int {
+		<-program.ctx.Done()
+		return 0
+	})
+	path := goAppStatusPath(device.id, world.key)
+	waited := atomic.Bool{}
+	world.store.setReplacing(func(replaced string) {
+		if replaced != path {
+			return
+		}
+		select {
+		case <-world.clock.After(time.Second):
+			waited.Store(true)
+		case <-t.Context().Done():
+		case <-time.After(testScaled(20 * time.Second)):
+			t.Error("time stood still while the word of a run waited")
+		}
+	})
+	device.run()
+	world.await("the word of how it runs", func() bool {
+		_, version, err := world.store.load(t.Context(), path)
+		return err == nil && version != ""
+	})
+	if !waited.Load() {
+		t.Error("it was written without the wait")
+	}
+}
+
 // An act that may have been done isn't done again without a person: its mark outlives the run and the file, taints the
 // next one's run, and goes once the person let that next act go.
 func TestGoAppActThatMayHaveBeenDoneAsksThePerson(t *testing.T) {

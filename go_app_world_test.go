@@ -32,6 +32,8 @@ type goAppTestStore struct {
 	watchers     []func(logOnly bool)
 	// called once a file was read and before its reader has it, nil for none
 	loaded func(path string)
+	// called before a file is written, nil for none
+	replacing func(path string)
 }
 
 func (self *goAppTestStore) load(ctx context.Context, path string) ([]byte, string, error) {
@@ -54,7 +56,19 @@ func (self *goAppTestStore) setLoaded(loaded func(path string)) {
 	self.loaded = loaded
 }
 
+func (self *goAppTestStore) setReplacing(replacing func(path string)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.replacing = replacing
+}
+
 func (self *goAppTestStore) replace(ctx context.Context, path string, version string, data []byte) (string, error) {
+	self.stateLock.Lock()
+	replacing := self.replacing
+	self.stateLock.Unlock()
+	if replacing != nil {
+		replacing(path)
+	}
 	written, watchers, err := func() (string, []func(logOnly bool), error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
