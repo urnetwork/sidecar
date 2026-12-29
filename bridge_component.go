@@ -844,14 +844,11 @@ func (self *BridgeComponent) run() {
 	if self.paired != nil {
 		pairedChanged = self.paired.changed
 	}
+	var detailChanged <-chan struct{}
 	// select takes any of its ready cases at random: a case taken as the component closed reads as the end
 	for self.ctx.Err() == nil {
 		_, tipChanged := self.tip.Get()
-		// taken before a compile reads the policy, so an install meanwhile is not missed
-		var detailChanged <-chan struct{}
-		if self.args.AclLocal != nil && self.args.AclLocalChanged != nil {
-			detailChanged = self.args.AclLocalChanged()
-		}
+		detailChanged = self.takeDetail(detailChanged)
 		var reads []*BridgeConfigEntry
 		keptThrough := uint64(0)
 		if state := self.args.Config.KeptState(); state != nil {
@@ -896,10 +893,7 @@ func (self *BridgeComponent) run() {
 			work()
 		case <-tipChanged:
 		case <-detailChanged:
-			if local := self.args.AclLocal(); local != nil && local != self.compiledLocal {
-				self.detailWaiting = false
-				self.wantCompileAt(self.clock.Now())
-			}
+			// the next turn takes it
 		case at := <-self.modelExitsChanged:
 			self.readModelExits()
 			self.wantCompileAt(at)
@@ -1033,6 +1027,27 @@ func (self *BridgeComponent) wantCompileAt(at time.Time) {
 		self.compileWanted = true
 		self.compileWantedAt = at
 	}
+}
+
+// Wants a compile where another local policy came since before was taken, which is what the last turn had of this, and
+// answers what closes as the next one comes. The last turn may have read the policy just as this one was put in its
+// place, to compile with it or to wait for this one, and such a turn selects nothing: so what closed meanwhile is looked
+// at here. On run's goroutine.
+func (self *BridgeComponent) takeDetail(before <-chan struct{}) <-chan struct{} {
+	if self.args.AclLocal == nil || self.args.AclLocalChanged == nil {
+		return nil
+	}
+	// taken before the policy is read, here and by the turn's compile, so one that comes meanwhile is the next turn's
+	changed := self.args.AclLocalChanged()
+	select {
+	case <-before:
+		if local := self.args.AclLocal(); local != nil && local != self.compiledLocal {
+			self.detailWaiting = false
+			self.wantCompileAt(self.clock.Now())
+		}
+	default:
+	}
+	return changed
 }
 
 // Whether the wanted compile waits for the detail of the newest state's rules: their ports and prefixes, which this
