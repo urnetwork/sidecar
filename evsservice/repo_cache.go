@@ -38,6 +38,9 @@ type EvsRepoRead struct {
 	// have moved on since: what a push reads again from the cluster before it refuses on a state that can (push.go's
 	// restsOnCache).
 	Cached bool
+	// When the store last wrote the object, by its own clock and in whole seconds in some answers. Zero on what a
+	// transition answers for its own write.
+	WrittenAt time.Time
 }
 
 // One cached answer, good until expiresAt: a read, or a 404 when read is nil.
@@ -113,8 +116,11 @@ func (self *RepoCache) ReadFresh(ctx context.Context, cluster sidecar.BlobCluste
 		// keying until the creator's activation, right after KF1's deliveries
 		ttl = min(ttl, self.settings.RepoKeyingCacheTtl)
 	}
-	self.remember(repoId, &EvsRepoRead{Object: parsed, Etag: object.Etag, ReadAt: readAt, Cached: true}, readAt, ttl)
-	return &EvsRepoRead{Object: parsed, Etag: object.Etag, ReadAt: readAt}, nil
+	read := &EvsRepoRead{Object: parsed, Etag: object.Etag, ReadAt: readAt, WrittenAt: object.LastModified}
+	cached := *read
+	cached.Cached = true
+	self.remember(repoId, &cached, readAt, ttl)
+	return read, nil
 }
 
 // Keeps read, nil for a 404, until readAt plus ttl, evicting another repo's first when the cache is full. An answer

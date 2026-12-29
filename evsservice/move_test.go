@@ -963,6 +963,129 @@ func TestMoveGivesUpAHiddenCopy(t *testing.T) {
 	}
 }
 
+// A repo whose removal here ended a while ago comes back at the first call, of a storage that comes back whole, of one
+// repo and of a merge's copy alike: a storage brings its repos one after another, and a wait at each would add to its move.
+// Right after the removal's end a delete may still land, so there the arrival waits for it.
+func TestMoveBackUpWaitsForNoRemovalThatEndedAWhileAgo(t *testing.T) {
+	const alone, whole, merged = 0, 1, 2
+	for kind := range 3 {
+		for _, passed := range []time.Duration{evsShredSettleWait - time.Second, evsShredSettleWait, 30 * 24 * time.Hour} {
+			fixture := newEvsFixture(t)
+			repoId, admin, migrationId := testId("repo"), testId("sidecar-a"), testId("migration")
+			genesis := sha256.Sum256([]byte("the store that is merged"))
+			back := map[int]string{
+				alone:  sidecar.EvsKeyId(testId("back up")),
+				whole:  "whole-" + sidecar.EvsKeyId(testId("back up")),
+				merged: "merge-" + sidecar.EvsKeyId(sidecar.NextHostedMergeArrivalId(migrationId)) + "&source_genesis=" + hex.EncodeToString(genesis[:]),
+			}[kind]
+			place := func(migration string) *httptest.ResponseRecorder {
+				return fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"?migration="+migration,
+					fixture.token(admin, repoScope(repoId, "admin")), nil)
+			}
+			if kind == merged {
+				fixture.projectRepo(repoId, admin)
+				fixture.engine.deps.GateViews = &mergeCopyTestGateViews{
+					hostedStorageTestGateViews: hostedStorageTestGateViews{networkId: testId("network-a"), sidecarIds: []sidecar.Id{admin}}}
+				if recorder := place("merge-" + sidecar.EvsKeyId(migrationId) + "&source_genesis=" + hex.EncodeToString(genesis[:])); recorder.Code != http.StatusOK {
+					t.Fatalf("the first copy of a merge: %d", recorder.Code)
+				}
+				if recorder := fixture.serve(http.MethodPost, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"/move", fixture.token(admin, repoScope(repoId, "admin")),
+					mustMarshal(t, &protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: protocol.EvsRepoState_EVS_REPO_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_ISLAND})); recorder.Code != http.StatusOK {
+					t.Fatalf("the first copy of a merge was not given up: %d", recorder.Code)
+				}
+			} else {
+				fixture.activeRepo(repoId, admin)
+				fixture.moveOut(repoId, admin, migrationId, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+			}
+			fixture.plantRepoObjects(repoId)
+			host := fixture.host.ServiceHost()
+			for _, wait := range []time.Duration{evsShredSettleWait, evsShredStragglerWait} {
+				fixture.clock.Advance(wait)
+				if _, err := RunShred(fixture.ctx, host, removalDeps(host), EvsShredArgs(repoId, migrationId, wait == evsShredStragglerWait)); err != nil {
+					t.Fatalf("kind %d: the removal: %v", kind, err)
+				}
+			}
+
+			fixture.clock.Advance(passed)
+			recorder := place(back)
+			if passed < evsShredSettleWait {
+				requireRefusal(t, recorder, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+				if wait := refusalOf(t, recorder).GetRetryAfterMs(); int64(wait) != evsShredSettleWait.Milliseconds() {
+					t.Fatalf("kind %d, %s after the removal's end the arrival waits %d ms", kind, passed, wait)
+				}
+				continue
+			}
+			if recorder.Code != http.StatusOK || !evsRepoHiddenCopy(fixture.repoObject(repoId).GetState()) {
+				t.Errorf("kind %d, %s after the removal's end the return is answered %d, wait %d ms", kind, passed, recorder.Code,
+					refusalOf(t, recorder).GetRetryAfterMs())
+			}
+		}
+	}
+}
+
+// A removal that runs once more, since something of the repo was left after its end, says so before its first delete: a
+// repo that comes back meanwhile is told to wait, and finds all or nothing. One that finds the end written by another run
+// deletes nothing more.
+func TestMoveFreesThatRunAgainKeepTheRepoAwayFromTheirFirstDelete(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, admin, migrationId := testId("repo"), testId("sidecar-a"), testId("migration")
+	fixture.activeRepo(repoId, admin)
+	fixture.moveOut(repoId, admin, migrationId, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	host := fixture.host.ServiceHost()
+	blobs := host.Blobs
+	run := func(final bool) {
+		t.Helper()
+		if _, err := RunShred(fixture.ctx, host, removalDeps(host), EvsShredArgs(repoId, migrationId, final)); err != nil {
+			t.Fatalf("the removal, final %t: %v", final, err)
+		}
+	}
+	place := func() *httptest.ResponseRecorder {
+		return fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"?migration="+sidecar.EvsKeyId(testId("back up")),
+			fixture.token(admin, repoScope(repoId, "admin")), nil)
+	}
+	fixture.clock.Advance(evsShredSettleWait)
+	run(false)
+	fixture.clock.Advance(evsShredStragglerWait)
+	run(true)
+	fixture.plantRepoObjects(repoId)
+	fixture.clock.Advance(time.Hour)
+
+	deleteCount := 0
+	host.Blobs = &deleteHookBlobs{BlobStore: blobs, before: func(key string) {
+		deleteCount += 1
+		recorder := place()
+		requireRefusal(t, recorder, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+		if state := fixture.repoObject(repoId).GetState(); state != protocol.EvsRepoState_EVS_REPO_MOVED {
+			t.Fatalf("at delete %d, of %s, the repo came back: %s", deleteCount, key, state)
+		}
+	}}
+	run(false)
+	if deleteCount == 0 {
+		t.Fatal("a removal of what was left deleted nothing")
+	}
+	fixture.clock.Advance(evsShredStragglerWait)
+	run(true)
+
+	// the end written by another run between this one's deletes
+	fixture.plantRepoObjects(repoId)
+	deleteCount = 0
+	host.Blobs = &deleteHookBlobs{BlobStore: blobs, before: func(key string) {
+		deleteCount += 1
+		if deleteCount == 1 {
+			if _, err := transitionRepo(fixture.ctx, fixture.rawCluster("meta-1"), fixture.engine.repos, repoId, 0,
+				func(ctx context.Context, objectByteCount int) context.Context {
+					return host.Budget.IssueP0(ctx, "meta-1", sidecar.WriteP0KindShred, 1)
+				}, decideMovedFrees(migrationId, protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE)); err != nil {
+				t.Fatalf("the other run's end: %v", err)
+			}
+		}
+	}}
+	run(false)
+	if deleteCount != 1 {
+		t.Fatalf("%d deletes after another run wrote the end", deleteCount-1)
+	}
+}
+
 // A copy whose removal has not begun on its history keeps no repo from coming back: the arrival waits the same time and
 // no longer.
 // And a repo that is new here waits for nothing, whatever its own arrival has copied.

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 	"weak"
 
@@ -707,6 +708,9 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 		Clock: clock,
 		Log:   log,
 	})
+	// the hosted store has not answered yet, or refused the last question
+	var refused atomic.Bool
+	refused.Store(true)
 	repos.args.Ask = func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error) {
 		sidecar, err := held()
 		if err != nil {
@@ -716,7 +720,13 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 		if err != nil {
 			return nil, err
 		}
-		return evsAt(sidecar, hosted).activeRepos(ctx, configRepoId, repoIds)
+		there, err := evsAt(sidecar, hosted).activeRepos(ctx, configRepoId, repoIds)
+		if refused.Swap(err != nil) && err == nil && sidecarHostedLogCame != nil {
+			// our servers take no question of a network whose log they don't have, so the log is there by now, and the
+			// settings follow it: a device that moves the storage may go off between the two
+			sidecarHostedLogCame(sidecar)
+		}
+		return there, err
 	}
 	repos.args.AskHome = func(ctx context.Context, repoId Id) error {
 		sidecar, err := held()
