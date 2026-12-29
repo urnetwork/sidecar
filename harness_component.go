@@ -672,6 +672,7 @@ func (self *Sidecar) Harness() (*Harness, error) {
 		_, component.addErr = self.AddComponent(component.component)
 		if component.addErr == nil {
 			self.watchFileSaves()
+			self.ReadSettingsAhead()
 			// the runs a daemon held open when it stopped are taken up again (harness_reopen.go)
 			go func() {
 				if _, err := component.harness.reopenHosted(self.ctx, harnessLegHosted()); err != nil && self.ctx.Err() == nil {

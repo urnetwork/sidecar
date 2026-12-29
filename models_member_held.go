@@ -11,6 +11,10 @@
 // model's check among them, reads it from the vault or refuses.
 // A copy is refused that is of another member, vault or store, whose writer the newest verified state no longer takes the file from, or
 // that is older than a version this device has verified, wherever the copy comes from.
+//
+// Most devices have a copy from the first list of models or the first chat. One that installs a model and is offline next has neither, so
+// a device without a copy reads the file ahead, in the background: when its Harness starts and when a local model's install ends
+// (readAhead). Nobody waits for it or hears of a read that failed, which the next of the two moments makes again.
 
 package sidecar
 
@@ -43,6 +47,14 @@ type memberHarnessConfigHeld struct {
 	silenceTimeout time.Duration
 	// a copy that wasn't kept, for the log
 	failed func(err error)
+	// What a read ahead waits for, nil for nothing: the network's clients, which only ctx ends, then what a new device's first read needs
+	awaitClients  func(ctx context.Context) error
+	awaitReadable func(ctx context.Context) error
+	// how a read ahead ended, nil where it read the file or found a copy
+	readAheadEnded func(err error)
+
+	// one read ahead at a time, so that the second finds the first one's copy
+	aheadLock sync.Mutex
 
 	stateLock sync.Mutex
 	// the last copy kept, or read back, by this process
@@ -242,4 +254,43 @@ func (self *MemberHarnessConfig) readOrHeld(ctx context.Context, place *memberHa
 		return copied, nil
 	}
 	return nil, fmt.Errorf("%w: %w", ErrHarnessConfigNeverRead, err)
+}
+
+// Whether this device's copy could stand in for the vault now.
+func (self *MemberHarnessConfig) holdsCopy(ctx context.Context) bool {
+	place, defaults, err := self.place()
+	if err != nil || defaults != nil {
+		return false
+	}
+	_, ok := self.args.held.load(ctx, place, self.settings)
+	return ok
+}
+
+// Reads the file from the vault where this device keeps no copy that could stand in, so that the next start without a network has one. See
+// the file header.
+func (self *MemberHarnessConfig) readAhead(ctx context.Context) {
+	held := self.args.held
+	if held == nil || !storeTellsNoAnswer {
+		return
+	}
+	if held.awaitClients != nil && held.awaitClients(ctx) != nil {
+		return
+	}
+	held.aheadLock.Lock()
+	defer held.aheadLock.Unlock()
+	err := func() error {
+		if self.holdsCopy(ctx) {
+			return nil
+		}
+		if held.awaitReadable != nil {
+			if err := held.awaitReadable(ctx); err != nil {
+				return err
+			}
+		}
+		_, err := self.Read(ctx)
+		return err
+	}()
+	if held.readAheadEnded != nil {
+		held.readAheadEnded(err)
+	}
 }
