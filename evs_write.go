@@ -146,6 +146,9 @@ type EvsWritePathsArgs struct {
 	// where the ref's other writers overtook every plan of it (evsWriteOvertaken) it starts over, PushOvertakenCount
 	// times. Unset for a write a later pass makes again
 	insists bool
+	// sent again without the index writer's files, which the storage limit refused beside removals (evsIndexAtLimit): the
+	// backfill takes them later
+	withoutIndex bool
 }
 
 // What a committed WritePaths did.
@@ -565,6 +568,13 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 			rebuilds += 1
 			vaultSupport{log: self.client.args.SupportLog}.evsRetried()
 			continue
+		case evsIndexAtLimit(err, plan, args.Writes):
+			// a full store takes a removal, which is how its person makes room, and not the index files beside it
+			unindexed := *args
+			unindexed.withoutIndex = true
+			args = &unindexed
+			vaultSupport{log: self.client.args.SupportLog}.evsRetried()
+			continue
 		case evsCreationConflict(err) && creations == nil && plan != nil:
 			// the write's own creations: the paths its writes name that the plan created, never a parent directory
 			// the plan created for them, nor an index file the hook added (the file header)
@@ -634,7 +644,7 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	planArgs := &EvsPlanArgs{
 		RefName: refName, RefId: refId, Writes: planWrites, Generation: repoKey.Generation(), Fresh: fresh,
 		Tainted: args.Tainted, LimitedUse: args.LimitedUse, AgentId: args.AgentId, budget: args.budget,
-		heldPushes: args.heldPushes, heldVersions: args.heldVersions,
+		heldPushes: args.heldPushes, heldVersions: args.heldVersions, withoutIndex: args.withoutIndex,
 	}
 	if extras != nil {
 		// the prefix rules leave a CLOSURE's, an ERASE's and a CUT's push outside them (DESIGN-DETAILS 16.2.4's line 1)
