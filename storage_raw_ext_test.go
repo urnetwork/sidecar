@@ -159,7 +159,9 @@ func storageRawTestNight(t *testing.T, ctx context.Context, clock *sidecartest.F
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := &sidecar.ServiceHost{Blobs: blobs, Budget: budget, Clock: clock, ClockCheck: sidecartest.NewFakeClockCheck(nil)}
+	host := &sidecar.ServiceHost{
+		Blobs: blobs, Budget: budget, Clock: clock, ClockCheck: sidecartest.NewFakeClockCheck(nil), Gates: sidecar.NewStorageGates(sidecar.NewId(), nil),
+	}
 	pass, err := evsservice.NewNightlyPass(host, &evsservice.NightlyPassDeps{
 		NoStoredCounts: true, SegmentClusterBusy: func(context.Context, string) bool { return false },
 	})
