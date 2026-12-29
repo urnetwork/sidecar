@@ -92,7 +92,7 @@ func TestUnlockWithNoPassReadsTheKeyStore(t *testing.T) {
 	}
 	requireState("with a locked keyring", sidecar.SidecarInstanceLocked)
 	keyring.locked.Store(false)
-	if code, _, stderr := run("unlock"); code != urExitOk {
+	if code, _, stderr := run("unlock"); code != urExitOk || stderr != "ur is open. Its key is kept on this computer, so it asks for no pass.\n" {
 		t.Errorf("ur unlock with the keyring open ends with %d: %s", code, stderr)
 	}
 	requireState("with the keyring open", sidecar.SidecarInstanceOpen)
@@ -114,7 +114,7 @@ func TestUnlockWithNoPassReadsTheKeyStore(t *testing.T) {
 	if code, _, stderr := run("lock"); code != urExitOk {
 		t.Fatalf("ur lock ends with %d: %s", code, stderr)
 	}
-	if code, _, stderr := run("unlock", "a pass"); code != urExitOk || !strings.Contains(stderr, told) {
+	if code, _, stderr := run("unlock", "a pass"); code != urExitOk || !strings.Contains(stderr, told) || !strings.HasSuffix(stderr, "\nur is open.\n") {
 		t.Errorf("ur unlock with the pass ends with %d: %s", code, stderr)
 	}
 	requireState("with the pass", sidecar.SidecarInstanceOpen)

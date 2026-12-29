@@ -11,6 +11,8 @@
 //	           on
 //	restore    every later install reads the pair back and writes the same settings, so a re-install changes nothing,
 //	           and every harness installed for the instance names one pair, which the daemon's one listener serves
+//	retire     an uninstall that leaves no seal naming the port, and no stopped install, takes the pair away, and the
+//	           daemon stops listening (RetireHarnessTelemetry)
 //	seal       the pair is a template input of each install that wrote exporter settings, and its seal names the port
 //	           (HarnessSeal.TelemetryPort): the config check renders the template from the pair as it stands, so a
 //	           pair drawn again, or files no longer holding it, read as changed
@@ -39,7 +41,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // The pair file's format version.
@@ -174,6 +179,42 @@ func writeHarnessTelemetry(stateDirectory string, telemetry *HarnessTelemetry) e
 		return err
 	}
 	return harnessWriteFile(HarnessTelemetryPath(stateDirectory), append(encoded, '\n'), 0o600, true)
+}
+
+// Takes the pair away where no harness of the instance uses it any more, and says whether it did. It stays while a seal
+// names its port or can't be read, and while an install that stopped may still have written it into a harness's files.
+func RetireHarnessTelemetry(stateDirectory string, ingest *sidecar.SidecarIngestSettings) (bool, error) {
+	path := HarnessTelemetryPath(stateDirectory)
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	unfinished, err := UnfinishedHarnessInstalls(stateDirectory, ingest)
+	if err != nil || len(unfinished) != 0 {
+		return false, err
+	}
+	// an install writes the pair before its seal, under this lock
+	lock, err := lockHarnessInstalls(stateDirectory)
+	if errors.Is(err, sidecar.ErrStorageHeld) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
+	seals, unreadable, err := ReadHarnessSeals(stateDirectory, ingest.HarnessConfigByteCount)
+	if err != nil {
+		return false, err
+	}
+	if unreadable != 0 || slices.ContainsFunc(seals, func(seal *HarnessSeal) bool { return seal.TelemetryPort != 0 }) {
+		return false, nil
+	}
+	if err := os.Remove(path); err != nil {
+		return false, err
+	}
+	harnessSyncPath(filepath.Dir(path))
+	return true, nil
 }
 
 // The pair an install's args name, checked against the install's scope: nil where it writes no exporter settings.

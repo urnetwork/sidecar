@@ -192,7 +192,7 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 			return err
 		}
 		if len(unreadable) == 0 && !slices.ContainsFunc(seals, func(seal *mcp.HarnessSeal) bool { return seal.ProjectDirectory == project }) {
-			return nil
+			return urRetireHarnessTelemetry(ctx, cli, state)
 		}
 	}
 	rows, err := urUninstallSelect(ctx, cli, options, home, state, project)
@@ -284,10 +284,26 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 		cli.printf("removed ur's %s %s install for this instance\n", mcp.HarnessDisplayName(row.harness), kind)
 		done++
 	}
+	if err := urRetireHarnessTelemetry(ctx, cli, state); err != nil {
+		failures = append(failures, err)
+	}
 	if len(failures) > 0 {
 		cli.printf("%d of %d removed.\n", done, len(rows))
 	}
 	return errors.Join(failures...)
+}
+
+// With the last harness that sent its model calls to ur, the token and the port go too, and a daemon that runs stops
+// listening there. One that doesn't run finds no pair at its next start.
+func urRetireHarnessTelemetry(ctx context.Context, cli *urCli, state string) error {
+	retired, err := mcp.RetireHarnessTelemetry(state, cli.ingest)
+	if err != nil {
+		return fmt.Errorf("the port that took the harnesses' model calls was not given back: %w", err)
+	}
+	if retired {
+		urTelemetryReloadRunning(ctx, cli)
+	}
+	return nil
 }
 
 // Failure to print any part of the preview prevents the write.

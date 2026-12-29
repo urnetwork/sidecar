@@ -58,6 +58,13 @@ func TestSupportQueuedApprovalWaitsForItsDisclosure(t *testing.T) {
 	if err != nil || offline.State != supportOutboxPending || offline.Disclosure != 2 || offline.Attempts != 1 || len(offline.Canonical) == 0 {
 		t.Fatalf("the approved draft was not waiting for an offline retry: %+v, %v", offline, err)
 	}
+	// the list names another reader and the device shows no text for it: the draft waits for no answer that can be given
+	setProvider("Fixture model B", 0)
+	world.sources.acknowledged = 0
+	if _, err := world.client.postScope(offline); err == nil || err.Error() != string(SupportHoldNewDraft) {
+		t.Fatalf("a draft for other readers, with no text beside the list: %v", err)
+	}
+	world.sources.acknowledged = 2
 	setProvider("Fixture model B", 3)
 	world.clock.advance(time.Minute)
 	world.pass()
