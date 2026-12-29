@@ -88,13 +88,15 @@ func (self *StorageMigrationStoreClients) catchUpKeys(ctx context.Context, repoI
 	return self.copyHeldKeys(ctx, repoId)
 }
 
-// Stops the config follower and releases the store's client scope once.
+// Stops the config follower, drops what the store's reads keep in memory (evs_read_shared.go) and releases the store's
+// client scope, once.
 func (self *StorageMigrationStoreClients) Close() {
 	self.closeOnce.Do(func() {
 		self.cancel()
 		self.Config.Close()
 		self.Config.followLock.Lock()
 		self.Config.followLock.Unlock()
+		self.Evs.Close()
 		self.release()
 	})
 }
@@ -345,6 +347,12 @@ func (self *Sidecar) openStorageMigrationClients(
 	if err != nil {
 		return nil, err
 	}
+	opened := false
+	defer func() {
+		if !opened {
+			evs.Close()
+		}
+	}()
 	heads, err := NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: evs.Repo(configRepoId)})
 	if err != nil {
 		return nil, err
@@ -391,6 +399,7 @@ func (self *Sidecar) openStorageMigrationClients(
 			return nil, err
 		}
 	}
+	opened = true
 	return clients, nil
 }
 
