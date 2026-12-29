@@ -486,10 +486,25 @@ func TestCommunitySessionCapPartWaitsForAnUnreadStore(t *testing.T) {
 	}
 	left := func() string {
 		t.Helper()
+		// what waits has its entry in the log and no body yet
+		if err := world.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		reader := world.world.newReader(nil, nil)
+		reader.sync(t, world.world)
+		if _, err := reader.reader.FetchBodies(t.Context(), world.world.vaultId, nil); err != nil {
+			t.Fatal(err)
+		}
 		letters := []byte{}
-		_, blobs, _ := world.stored()
-		for _, blob := range blobs {
-			if content := blob.GetContent(); 0 < len(content) {
+		for _, entry := range reader.reader.Entries(world.world.vaultId) {
+			body := &protocol.SessionBlobBody{}
+			if entry.Kind() != sidecar.RecordKindSessionBlob {
+				continue
+			}
+			if err := proto.Unmarshal(entry.BodyBytes(), body); err != nil {
+				t.Fatalf("a part's body: %v", err)
+			}
+			if content := body.GetContent(); 0 < len(content) {
 				letters = append(letters, content[0])
 			}
 		}

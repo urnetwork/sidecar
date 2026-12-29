@@ -8,7 +8,8 @@
 //	          (record_gate.go). That is done as soon as the decision is read here, and at each start for one that came
 //	          while the device was off
 //	answers   what is kept for an access that ended goes (harness_guest_answer.go)
-//	links     one management link to each device whose session this person uses, closed after teamAgentLinkIdle
+//	links     one management link to each device whose session this person uses, closed after teamAgentLinkIdle. In ur
+//	          daemon each control connection has its own, by the person's permission (daemon_team_agents_link.go)
 //
 // A device that shows nothing and waits for nothing asks the clock for nothing. Safe for concurrent use.
 
@@ -52,7 +53,7 @@ type teamAgents struct {
 	fileLock sync.Mutex
 
 	stateLock sync.Mutex
-	links     map[Id]*teamAgentLink
+	links     map[teamAgentLinkKey]*teamAgentLink
 	// the approved requests whose access isn't there yet, by request
 	tries map[Id]*teamAgentTry
 	// the gate whose decisions are listened to, and the end of that
@@ -67,6 +68,26 @@ type teamAgentTry struct {
 	next  time.Time
 	// its access stood already at the last one
 	held bool
+}
+
+// A link's device, and the person's permission that it was opened by: nil for an app's own, which needs none.
+type teamAgentLinkKey struct {
+	device Id
+	permit *harnessLinkPermit
+}
+
+// Nobody gave the connection that asks this computer's unlock for links to the session's device.
+var errTeamAgentLinkClosed = errors.New("the way to this session opens with this computer's unlock")
+
+// The permission that stands for links to a teammate's device, nil for none.
+type teamAgentPermits func(ctx context.Context, device Id) *harnessLinkPermit
+
+type teamAgentPermitsKey struct{}
+
+// ctx, in which each link to a teammate's device is opened by a permission of permits and by nothing else: ur daemon's
+// (daemon_team_agents_link.go). An app that runs its own core needs none.
+func withTeamAgentPermits(ctx context.Context, permits teamAgentPermits) context.Context {
+	return context.WithValue(ctx, teamAgentPermitsKey{}, permits)
 }
 
 // The link to one device, held while it is opened.
@@ -90,7 +111,7 @@ func init() {
 
 // The keeper, which runs once the Sidecar has an identity.
 func newTeamAgents(sidecar *Sidecar) (*teamAgents, error) {
-	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[Id]*teamAgentLink{}, tries: map[Id]*teamAgentTry{},
+	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[teamAgentLinkKey]*teamAgentLink{}, tries: map[Id]*teamAgentTry{},
 		store: func() (SidecarStore, error) { return sidecar.LocalStore().Directory(teamAgentsName, teamAgentsName) }}
 	keeper.ctx, keeper.cancel = context.WithCancel(sidecar.ctx)
 	keeper.workers.Add(1)
@@ -126,12 +147,12 @@ func (self *teamAgents) tell() {
 // Ends the component, waiting for its worker.
 func (self *teamAgents) end() {
 	self.cancel()
-	links, unwatch := func() (map[Id]*teamAgentLink, func()) {
+	links, unwatch := func() (map[teamAgentLinkKey]*teamAgentLink, func()) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.closed = true
 		links, unwatch := self.links, self.unwatch
-		self.links, self.unwatch, self.gate = map[Id]*teamAgentLink{}, nil, nil
+		self.links, self.unwatch, self.gate = map[teamAgentLinkKey]*teamAgentLink{}, nil, nil
 		return links, unwatch
 	}()
 	if unwatch != nil {
@@ -259,16 +280,25 @@ func (self *Sidecar) teamAgentRunStart(agentId Id) *DirectoryRunStart {
 // Runs call on the management link to device, opened where none stands. A call that fails ends the link; it isn't tried
 // again, since the other side may have taken it.
 func (self *teamAgents) withLink(ctx context.Context, device Id, call func(ctx context.Context, session *HarnessRemoteSession) error) error {
+	key := teamAgentLinkKey{device: device}
+	if permits, ok := ctx.Value(teamAgentPermitsKey{}).(teamAgentPermits); ok {
+		if key.permit = permits(ctx, device); key.permit == nil {
+			return errTeamAgentLinkClosed
+		}
+	}
 	link := func() *teamAgentLink {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.closed {
 			return nil
 		}
-		link := self.links[device]
+		link := self.links[key]
 		if link == nil {
 			link = &teamAgentLink{}
-			self.links[device] = link
+			self.links[key] = link
+			if key.permit != nil {
+				context.AfterFunc(key.permit.life, func() { self.drop(key, link) })
+			}
 		}
 		return link
 	}()
@@ -284,8 +314,16 @@ func (self *teamAgents) withLink(ctx context.Context, device Id, call func(ctx c
 	if link.session == nil {
 		// the link outlives this call, and its opening doesn't
 		opened, closeLink := context.WithCancel(self.ctx)
+		if key.permit != nil {
+			// it ends with its permission, also while it is opened or used
+			kept, end := context.AfterFunc(key.permit.life, closeLink), closeLink
+			closeLink = func() {
+				kept()
+				end()
+			}
+		}
 		stop := context.AfterFunc(ctx, closeLink)
-		session, requested, err := self.sidecar.requestedDeviceManagement(opened, nil, "device:"+device.String())
+		session, requested, err := self.sidecar.requestedDeviceManagement(opened, key.permit, "device:"+device.String())
 		if !stop() && err == nil && session != nil {
 			session.Close()
 			err = ctx.Err()
@@ -309,6 +347,20 @@ func (self *teamAgents) withLink(ctx context.Context, device Id, call func(ctx c
 		link.endWithLock()
 	})
 	return nil
+}
+
+// Forgets a link whose permission ended, and closes it.
+func (self *teamAgents) drop(key teamAgentLinkKey, link *teamAgentLink) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.links[key] == link {
+			delete(self.links, key)
+		}
+	}()
+	link.lock.Lock()
+	defer link.lock.Unlock()
+	link.endWithLock()
 }
 
 // Closes the link to a teammate's device, where one is open.

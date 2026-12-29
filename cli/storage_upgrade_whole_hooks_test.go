@@ -116,6 +116,7 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 	phone.api.SetLogMoveGate(func(step string, after bool) bool {
 		if after && step == "adopt" && adopted() {
 			limits("pro", true)
+			phone.api.SetStorageMoves(networkId, &sidecar.StorageServedMoves{Log: sidecar.StorageServedLogHosted, Files: sidecar.StorageServedFilesGo})
 		}
 		return true
 	})

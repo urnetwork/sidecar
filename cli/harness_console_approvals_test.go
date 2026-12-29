@@ -112,7 +112,6 @@ func TestUrHarnessConsoleApprovals(t *testing.T) {
 		!strings.Contains(strings.ReplaceAll(text, "\n  ", ""), "Approve it on sam-phone.") || !strings.Contains(text, "› Deny") || strings.Contains(text, "  Approve\n") {
 		t.Errorf("an approval that takes a missing presence key shows\n%s", text)
 	}
-	press("\x1b")
 	show(resolved)
 
 	item.KeyMissing, item.Decisions = false, nil
