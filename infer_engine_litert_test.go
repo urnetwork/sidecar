@@ -387,3 +387,46 @@ func TestInferLiteRtFirstMessageHoldsTheTurns(t *testing.T) {
 		t.Errorf("a text that starts otherwise answered %v", err)
 	}
 }
+
+// Several turns of the person's go to a conversation as one message, which the model reads as it reads them. A turn of a
+// tool's or a picture, or a text that would be read otherwise, makes none.
+func TestInferLiteRtJoinsThePersonsTurns(t *testing.T) {
+	library := &testInferLiteRtCopies{t: t, shared: map[uintptr]int{}, read: map[uintptr]string{}, before: "<user>", after: "<model>", turns: "it is Monday<end><user>"}
+	model := library.model()
+	conversation, err := model.create(&inferEngineConversationConfig{System: "rules", Mode: inferEngineModePlain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns := []*inferEngineMessage{inferEngineLiteRtUserTurn("it is Monday"), inferEngineLiteRtUserTurn("and now?")}
+	message, err := conversation.joined(turns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := &inferEngineMessage{}
+	if err := json.Unmarshal(message, joined); err != nil || len(joined.Content) != 1 || joined.Content[0].Text != "it is Monday<end><user>and now?" {
+		t.Errorf("the turns are the message %s, %v", message, err)
+	}
+	if count := len(library.deleted); count != 2 {
+		t.Errorf("%d of the two conversations that only rendered are gone", count)
+	}
+	response := "alpha"
+	for name, other := range map[string]*inferEngineMessage{
+		"a tool's turn": {Role: string(InferRoleTool), Content: []*inferEngineContentPart{{Name: "read", Response: &response}}},
+		"a picture":     {Role: string(InferRoleUser), Content: []*inferEngineContentPart{{Type: "image", Blob: "AA=="}}},
+	} {
+		if _, err := conversation.joined([]*inferEngineMessage{other, turns[1]}); !errors.Is(err, errInferEngineTurnsUnfit) {
+			t.Errorf("%s answered %v", name, err)
+		}
+	}
+	render, otherwise := model.api.conversationRender, []byte("<user>otherwise<model>\x00")
+	model.api.conversationRender = func(handle uintptr, messageJson string, out **byte) int32 {
+		if handle == conversation.conversation {
+			*out = &otherwise[0]
+			return inferEngineLiteRtStatusOk
+		}
+		return render(handle, messageJson, out)
+	}
+	if _, err := conversation.joined(turns); !errors.Is(err, errInferEngineTurnsUnfit) {
+		t.Errorf("turns that are read otherwise answered %v", err)
+	}
+}

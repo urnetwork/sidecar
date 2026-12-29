@@ -118,6 +118,9 @@ type inferEngineOpening interface {
 type inferEngineConversation interface {
 	// Sends message, an inferEngineMessage's JSON, streaming the answer's chunks, and returns its usage at its end.
 	send(message json.RawMessage, args *inferEngineSendArgs, chunk func(chunk *inferEngineChunk)) (*InferUsage, error)
+	// One message that the model reads, sent next, to the byte as it reads turns, one after the other. Nothing is read.
+	// errInferEngineTurnsUnfit where there is no such message.
+	joined(turns []*inferEngineMessage) (json.RawMessage, error)
 	// Stops a send in flight, which then returns errInferEngineCanceled; the conversation is then only closed.
 	cancel()
 	close()

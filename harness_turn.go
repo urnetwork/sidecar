@@ -537,6 +537,9 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 		message.decisions = item.decisions
 		harnessStampPerson(message, item.origin)
 		harnessStampResultOf(message, item.resultOf)
+		if item.note {
+			message.object.set(harnessNoteMember, true)
+		}
 		startsPrompt := followUp && i == 0
 		if startsPrompt {
 			message.object.set(harnessQuestionStartsPrompt, true)

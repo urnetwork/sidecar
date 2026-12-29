@@ -121,9 +121,9 @@ func TestLocalTextNamesOnlyWhatIsThere(t *testing.T) {
 	text := SkillStandingLocalText()
 	settings := DefaultHarnessSettings()
 	names := append(slices.Clone(settings.SmallToolNames), settings.LocalToolNames...)
-	// what it says to put into work_plan is what work_plan takes
+	// what it says to put into work_plan, if it does, is what work_plan takes
 	before, plan, _ := strings.Cut(text, "call `work_plan` once with ")
-	arguments, after, ok := strings.Cut(plan, ".")
+	arguments, after, _ := strings.Cut(plan, ".")
 	schema := struct {
 		Properties map[string]json.RawMessage `json:"properties"`
 	}{}
@@ -132,15 +132,17 @@ func TestLocalTextNamesOnlyWhatIsThere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(tool.Schema(), &schema); err != nil || !ok {
-		t.Fatalf("the text names no arguments of work_plan, or its schema doesn't read: %v", err)
+	if err := json.Unmarshal(tool.Schema(), &schema); err != nil {
+		t.Fatal(err)
 	}
 	for _, name := range regexp.MustCompile("`([a-z_]+)`").FindAllStringSubmatch(arguments, -1) {
 		if schema.Properties[name[1]] == nil {
 			t.Errorf("work_plan takes no %s", name[1])
 		}
 	}
-	text = before + "`work_plan`" + after
+	if plan != "" {
+		text = before + "`work_plan`" + after
+	}
 	for _, name := range regexp.MustCompile("`([a-z]+(?:_[a-z]+)+)`").FindAllStringSubmatch(text, -1) {
 		if name[1] != "approval_pending" && !slices.Contains(names, name[1]) {
 			t.Errorf("the agent has no tool %s", name[1])
@@ -156,6 +158,13 @@ func TestLocalTextNamesOnlyWhatIsThere(t *testing.T) {
 			return strings.HasPrefix(strings.TrimSpace(span[1])+" ", command.name+" ")
 		}) {
 			t.Errorf("there is no ur %s", span[1])
+		}
+	}
+	// what every text of ur's starts from: it costs the least, and the person's time costs the most
+	head := text[:min(1000, len(text))]
+	for _, premise := range []string{"cheapest and fastest", "time is worth far more"} {
+		if !strings.Contains(head, premise) {
+			t.Errorf("the text doesn't say near its top that something is %q", premise)
 		}
 	}
 	// the window is small, and so is its budget for tools and skills

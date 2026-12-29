@@ -1313,6 +1313,8 @@ type harnessQueued struct {
 	followUp bool
 	// a person typed it, as the caller that verified it said, so it needs no other prompt to be answered
 	typed bool
+	// what the Harness itself tells the agent (steerOwn)
+	note bool
 	// came after agent_settled, so how the settled run ended doesn't hold it back
 	late bool
 	// a prompt's own, kept while a run settles
@@ -1794,7 +1796,7 @@ func (self *harnessAgent) Steer(text string) {
 // Queues what the Harness itself tells the agent for after the current turn. Trusted, and still not the person's word: it
 // is no request of theirs and frees nothing that waits for them.
 func (self *harnessAgent) steerOwn(text string) {
-	self.queueText(context.Background(), HarnessRunOrigin(self.run.Id(), self.id, false), text, true)
+	self.queueItem(context.Background(), HarnessRunOrigin(self.run.Id(), self.id, false), text, true, true)
 }
 
 // Queues text for when no work remains, as trusted as the person's. See Steer.
@@ -1833,6 +1835,11 @@ func (self *harnessAgent) sendText(ctx context.Context, origin *HarnessOrigin, t
 
 // Queues text until the agent's next read of the queue, however long that is.
 func (self *harnessAgent) queueText(ctx context.Context, origin *HarnessOrigin, text string, steer bool) error {
+	return self.queueItem(ctx, origin, text, steer, false)
+}
+
+// queueText, for a text that is the Harness's own note where note says so.
+func (self *harnessAgent) queueItem(ctx context.Context, origin *HarnessOrigin, text string, steer bool, note bool) error {
 	if !self.lease.admitsWork() {
 		return ErrSessionClaimUnavailable
 	}
@@ -1842,7 +1849,9 @@ func (self *harnessAgent) queueText(ctx context.Context, origin *HarnessOrigin, 
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.queueWithLock(self.queuedTextWithLock(origin, text), steer)
+		item := self.queuedTextWithLock(origin, text)
+		item.note = note
+		self.queueWithLock(item, steer)
 	}()
 	self.emitQueues()
 	self.heardPerson(origin)

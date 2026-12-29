@@ -452,19 +452,19 @@ func (self *inferEngineHelper) begin(running *inferEngineRunning, instance *infe
 }
 
 // Runs one turn of a generate on instance as config has it, giving each event to emit, and answers it. The conversation
-// is continued where the instance holds key's of config with exactly these earlier turns, and opened from them otherwise.
-// A turn that fails or is stopped closes its conversation, never to be reused (#2807).
+// goes on where the instance holds the first of these turns (infer_engine_continue.go), and is opened from them
+// otherwise. A turn that fails or is stopped closes its conversation, never to be reused (#2807).
 func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *inferEngineInstance, params *inferEngineGenerateParams,
 	config *inferEngineConversationConfig, history []*inferEngineMessage, last *inferEngineMessage, emit func(event *InferEvent)) (*inferEngineTurn, error) {
-	message, err := json.Marshal(last)
+	turns := slices.Concat(history, []*inferEngineMessage{last})
+	message, err := instance.next(params.Conversation, config, turns)
 	if err != nil {
 		return nil, err
 	}
-	historyHash, err := inferEngineHistoryHash(config, history)
-	if err != nil {
-		return nil, err
-	}
-	if instance.conversation == nil || instance.key != params.Conversation || instance.history != historyHash {
+	if message == nil {
+		if message, err = json.Marshal(last); err != nil {
+			return nil, err
+		}
 		instance.closeConversation()
 		if 0 < len(history) {
 			config.History, err = json.Marshal(history)
@@ -504,7 +504,7 @@ func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *infer
 			turn.message.ToolCalls = append(turn.message.ToolCalls, &inferEngineFunctionCall{
 				Id:       id,
 				Type:     "function",
-				Function: inferEngineFunctionCallBody{Name: call.Name, Arguments: inferEngineArguments(arguments)},
+				Function: inferEngineFunctionCallBody{Name: inferEngineDefused(call.Name), Arguments: inferEngineArguments(arguments)},
 			})
 			emit(&InferEvent{Kind: InferEventToolCallStart, ToolCall: &InferToolCall{Id: id, Name: call.Name}})
 			emit(&InferEvent{Kind: InferEventToolCallArgs, ToolCall: &InferToolCall{Id: id, Arguments: arguments}})
@@ -517,10 +517,13 @@ func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *infer
 		return nil, err
 	}
 	if 0 < text.Len() {
-		turn.message.Content = []*inferEngineContentPart{{Type: "text", Text: text.String()}}
+		// as the next call brings it back, where a control token that the model wrote as text is broken
+		turn.message.Content = []*inferEngineContentPart{{Type: "text", Text: inferEngineDefused(text.String())}}
 	}
-	// the conversation now holds the earlier turns, the message sent and the answer
-	instance.history, err = inferEngineHistoryHash(config, slices.Concat(history, []*inferEngineMessage{last, turn.message}))
+	// the conversation now holds every turn and the answer
+	turns = append(turns, turn.message)
+	instance.turnCount = len(turns)
+	instance.history, err = inferEngineHistoryHash(config, turns)
 	if err != nil {
 		instance.closeConversation()
 		return nil, err

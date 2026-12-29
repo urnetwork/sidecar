@@ -663,6 +663,59 @@ func (self *inferEngineLiteRtConversation) close() {
 	self.model.api.conversationDelete(self.conversation)
 }
 
+// See inferEngineConversation. The library takes one message a send and no list of them. So the text of all the turns, as
+// the engine itself renders them, is sent as one message's, the marks between the turns in it, and is held against what a
+// conversation of their own would read. The person's texts alone go this way: any other turn starts and ends otherwise.
+func (self *inferEngineLiteRtConversation) joined(turns []*inferEngineMessage) (json.RawMessage, error) {
+	if slices.ContainsFunc(turns, func(turn *inferEngineMessage) bool {
+		return turn.Role != string(InferRoleUser) || slices.ContainsFunc(turn.Content, func(part *inferEngineContentPart) bool { return part.Type != "text" })
+	}) {
+		return nil, errInferEngineTurnsUnfit
+	}
+	rendered := func(turns ...*inferEngineMessage) (string, error) {
+		config := &inferEngineConversationConfig{Mode: inferEngineModePlain}
+		last, err := json.Marshal(turns[len(turns)-1])
+		if err != nil {
+			return "", err
+		}
+		if 1 < len(turns) {
+			if config.History, err = json.Marshal(turns[:len(turns)-1]); err != nil {
+				return "", err
+			}
+		}
+		conversation, err := self.model.create(config)
+		if err != nil {
+			return "", err
+		}
+		defer conversation.close()
+		return conversation.render(last)
+	}
+	probe, err := rendered(inferEngineLiteRtUserTurn(inferEngineLiteRtProbe))
+	if err != nil {
+		return nil, err
+	}
+	before, after, _ := strings.Cut(probe, inferEngineLiteRtProbe)
+	whole, err := rendered(turns...)
+	if err != nil {
+		return nil, err
+	}
+	text, begins := strings.CutPrefix(whole, before)
+	text, ends := strings.CutSuffix(text, after)
+	if !begins || !ends {
+		return nil, errInferEngineTurnsUnfit
+	}
+	message, err := inferEngineLiteRtUserMessage(text)
+	if err != nil {
+		return nil, err
+	}
+	if read, err := self.render(message); err != nil {
+		return nil, err
+	} else if read != whole {
+		return nil, errInferEngineTurnsUnfit
+	}
+	return message, nil
+}
+
 // The text the model would read were message sent now: for a conversation that was sent nothing, all of it from its start.
 func (self *inferEngineLiteRtConversation) render(message json.RawMessage) (string, error) {
 	var text *byte
@@ -715,8 +768,13 @@ type inferEngineLiteRtOpening struct {
 const inferEngineLiteRtProbe = "QZPROBEZQ"
 
 // A message of the person's with text.
+func inferEngineLiteRtUserTurn(text string) *inferEngineMessage {
+	return &inferEngineMessage{Role: string(InferRoleUser), Content: []*inferEngineContentPart{{Type: "text", Text: text}}}
+}
+
+// The same as the library takes it.
 func inferEngineLiteRtUserMessage(text string) (json.RawMessage, error) {
-	return json.Marshal(&inferEngineMessage{Role: string(InferRoleUser), Content: []*inferEngineContentPart{{Type: "text", Text: text}}})
+	return json.Marshal(inferEngineLiteRtUserTurn(text))
 }
 
 // See inferEngineModel.

@@ -372,6 +372,7 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 		m := userText(content)
 		m.cacheSummary = harnessIsCustomMessageOf(entry, harnessCompactionSummaryCustomType)
 		m.cacheOpening = harnessIsCustomMessageOf(entry, harnessOpeningCustomType)
+		m.harnessNote = !m.cacheSummary && !m.cacheOpening
 		return m, nil
 	case HarnessPiEntryMessage:
 	default:
@@ -384,7 +385,8 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 	}
 	switch message.Role() {
 	case HarnessPiRoleUser:
-		return &InferMessage{Role: InferRoleUser, Parts: sessionHarnessParts(message.Blocks(), item, false)}, nil
+		return &InferMessage{Role: InferRoleUser, Parts: sessionHarnessParts(message.Blocks(), item, false),
+			harnessNote: string(message.Field(harnessNoteMember)) == "true"}, nil
 	case HarnessPiRoleAssistant:
 		rendered := &InferMessage{Role: InferRoleAssistant}
 		var carry planReasoning
