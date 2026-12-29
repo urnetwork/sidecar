@@ -24,7 +24,9 @@
 //     network (plan-EVSB-repo-network). A 412 whose repo/ is this repo, network, kind and owner is a retry, or a
 //     config writer meeting another's create of the config repo, and answers 200 as the first did, so racing config
 //     writers converge on one repo/; any other is a fault that alarms, and answers 409 REPO_PLACED as well, since the
-//     id holds a repo other than the one this create makes and only another id gets the creator on.
+//     id holds a repo other than the one this create makes and only another id gets the creator on. The same repo, which
+//     a migration finds open already or arriving under another one, gets that answer with no alarm: a second device of
+//     the person's that brings it too asks for it as a matter of course (storage_own_part.go).
 //
 // In a recovery (§19.10's groups row, §11.13's re-seed row; QD-1062): while sidecar.yml's reseed is on, a repo whose
 // projection ends in an unrestored, dated RepoDelete without now, inside ReseedRestoreWindow of its entry, is created
@@ -312,6 +314,14 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 	}
 	defer grant.Close()
 	barrierKey := barrierRepoKey(repoId)
+	// refuses the create for the repo/ that stands, another repo's or one no arrival of this migration
+	anotherRepo := false
+	refusePlaced := func() {
+		if anotherRepo {
+			self.alarm("repo_mismatch", "repo %s: repo/ holds another kind, owner or network than the projection's", sidecar.EvsKeyId(repoId))
+		}
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	}
 	// whether the repo/ that stands is this create's repo, so a retry answers as the first did
 	sameRepo := func() (same bool, found bool, err error) {
 		read, err := self.repos.ReadFresh(request.Ctx, cluster, repoId)
@@ -324,6 +334,7 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		held := read.Object
 		same = held.GetKind() == object.GetKind() && bytes.Equal(held.GetOwnerMemberId(), object.GetOwnerMemberId()) &&
 			(len(held.GetNetworkId()) == 0 || bytes.Equal(held.GetNetworkId(), object.GetNetworkId()))
+		anotherRepo = !same
 		switch {
 		case !same:
 			return false, true, nil
@@ -370,8 +381,7 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		case same:
 			return true
 		case found:
-			self.alarm("repo_mismatch", "repo %s: repo/ holds another kind, owner or network than the projection's", sidecar.EvsKeyId(repoId))
-			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+			refusePlaced()
 			return false
 		}
 		request.Unavailable(nil)
@@ -397,8 +407,7 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 			case readErr == nil && !found && writeCount < self.settings.CreateWriteCount:
 				continue
 			case readErr == nil && found:
-				self.alarm("repo_mismatch", "repo %s: repo/ holds another kind, owner or network than the projection's", sidecar.EvsKeyId(repoId))
-				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+				refusePlaced()
 				return nil, false
 			}
 			request.Unavailable(&protocol.EvsRefusalReply{Outcome: protocol.EvsPushOutcome_EVS_PUSH_OUTCOME_UNKNOWN})
