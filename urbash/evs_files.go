@@ -1191,6 +1191,11 @@ func (self *evsState) save(ctx context.Context, changes *pending) error {
 	if err := self.allowReplacing(ctx, replaced); err != nil {
 		return err
 	}
+	repos := changes.repos()
+	if len(repos) == 0 {
+		// nothing of the network's was changed, and there may be no network
+		return nil
+	}
 	shown, err := self.shownNames(ctx)
 	if err != nil {
 		return err
@@ -1200,7 +1205,7 @@ func (self *evsState) save(ctx context.Context, changes *pending) error {
 		repoNames[repo] = name
 	}
 	errs := []error{}
-	for _, repo := range changes.repos() {
+	for _, repo := range repos {
 		if err := self.saveRepo(ctx, repo, repoNames[repo], changes); err != nil {
 			errs = append(errs, err)
 		}
