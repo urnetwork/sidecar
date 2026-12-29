@@ -1,0 +1,20 @@
+ur support report: report a failure by its code alone
+
+Tells support that a failure of this code came up here: how grave it is, how
+often this computer had it and since when, with ur's version and your system,
+and no text. ur asks you first. An agent can do it only where you turned that
+on with ur support auto.
+
+Options:
+  <code>  the failure, by its code in ur support logs, such as
+      calendar.write_not_done
+
+Examples:
+  ur support report calendar.write_not_done
+      reports that failure, after your yes
+  ur support report calendar.write_uncertain --network=plum-home
+      the same for the network plum-home
+
+See also:
+  ur support auto
+  ur support logs

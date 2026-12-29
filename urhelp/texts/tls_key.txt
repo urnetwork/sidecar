@@ -1,0 +1,13 @@
+ur tls key: this device's own TLS key
+
+ur makes a new one every 180 days by itself. Ask for one earlier when you want
+to, or when somebody else may have the old one.
+
+Examples:
+  ur tls key rotate --suspected
+      a new key, and the end of the old one's certificates
+  ur tls key rotate
+      a new key alone
+
+See also:
+  ur tls account

@@ -1,0 +1,27 @@
+ur takeout: copy all that you have here into ordinary files
+
+Copies your files, repositories, mail, sessions, programs, notes and settings
+into a new folder, in forms that other programs open. ur counts first, says
+what goes in, what stays out and how much room it needs, and starts after your
+yes and this computer's unlock. It goes on when you leave the command, and also
+works when your plan has ended. Only you can start it, never an agent.
+
+Options:
+  <folder>  a folder to make the copy in, on a disk with room; the same one again
+      goes on with a copy that stopped
+  --with-logins  your saved logins too, as plain text that anybody with the folder
+      can read
+  --status  how far the copy is, or how the last one ended
+  --cancel  stop it; what is copied stays
+
+Examples:
+  ur takeout ~/takeout
+      copies everything into a new folder there
+  ur takeout --status
+      how far it is
+  ur takeout ~/takeout --with-logins
+      your saved logins as well
+
+See also:
+  ur import
+  ur account

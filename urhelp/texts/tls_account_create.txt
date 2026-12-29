@@ -1,0 +1,18 @@
+ur tls account create: make the account for a domain of the Team's own
+
+Shows where the terms of Let's Encrypt are. Once you agree to them with
+--agree-tos, ur asks you and makes the account, puts its key into your secret
+repository, and prints the DNS records to set. Where there is one already it
+prints those again, with status 1.
+
+Options:
+  --agree-tos  you agree to the terms; without it no account is made
+
+Examples:
+  ur tls account create garden.example
+      shows the terms, and makes nothing
+  ur tls account create garden.example --agree-tos
+      makes the account, after your yes
+
+See also:
+  ur tls account status

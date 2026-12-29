@@ -1,0 +1,13 @@
+ur tls account: the account that gets certificates for a Team's own domain
+
+Each domain of the Team's own has one account at Let's Encrypt, whose key an
+admin keeps. It is made once, on an admin's computer.
+
+Examples:
+  ur tls account status
+      each account, and what is due
+  ur tls account create garden.example
+      shows the terms that you have to agree to first
+
+See also:
+  ur bridge public-tls

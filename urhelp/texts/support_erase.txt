@@ -1,0 +1,15 @@
+ur support erase: erase your own record of a matter
+
+For a matter that you deleted at support. ur asks you first, since it can't be
+undone. A large one goes on by itself: the same command again says how far it
+is. In a Team, one line about it stays until an admin erases that.
+
+Examples:
+  ur support erase 100171
+      erases it from your vault, after your yes
+  ur support erase 100171 --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur support delete
+  ur erase

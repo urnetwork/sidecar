@@ -1,0 +1,19 @@
+ur share: give somebody in your network a file by a link
+
+The link works on the devices of your network, as often and as long as you say,
+once and for a day where you don't. The file goes straight from this computer
+to theirs, so it has to be on, with ur running. Without another word this lists
+the links that still work, with how often each can be used and until when; the
+link itself is shown only once.
+
+Examples:
+  ur share
+      the links that still work
+  ur share add plan.pdf
+      a link that gets plan.pdf once, within a day
+  ur share rm 7f3k9q2m
+      ends a link before its time
+
+See also:
+  ur mount
+  ur program

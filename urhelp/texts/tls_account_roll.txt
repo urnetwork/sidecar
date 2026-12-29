@@ -1,0 +1,14 @@
+ur tls account roll: give a domain's account a new key when one is due
+
+A new key is due from time to time, and when the person who had it leaves the
+Team. ur asks you first, and does nothing where none is due. It also finishes a
+change that was cut short.
+
+Examples:
+  ur tls account roll garden.example
+      changes the key, where that is due
+  ur tls account roll garden.example --network=plum-team
+      the same for the network plum-team
+
+See also:
+  ur tls account status

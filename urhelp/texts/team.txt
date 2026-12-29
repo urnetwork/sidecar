@@ -1,0 +1,18 @@
+ur team: leave a Team, or delete it
+
+Leaving ends your own place in it. Deleting ends the Team for everybody, and
+only an Owner can. Your own account stays either way. Inviting people and
+changing what they may do is ur admin members.
+
+Options:
+  <team>  the Team's own name, written out, so that it can't be another by mistake
+
+Examples:
+  ur team leave plum-team
+      ends your place in plum-team, after your yes
+  ur team delete plum-team
+      deletes it for everybody, once you typed its name again
+
+See also:
+  ur admin members
+  ur account

@@ -1,0 +1,18 @@
+ur tls: the certificates of this device and of a Team's own domains
+
+ur gets and renews certificates by itself. With this you give the device a new
+key when you want one, and an admin sets up the account at the certificate
+authority, Let's Encrypt, that a domain of the Team's own needs.
+
+Options:
+  <domain>  the Team's own domain, such as garden.example
+
+Examples:
+  ur tls key rotate
+      a new key for this device, after your yes
+  ur tls account status
+      the accounts of the Team's domains
+
+See also:
+  ur bridge public-tls
+  ur admin

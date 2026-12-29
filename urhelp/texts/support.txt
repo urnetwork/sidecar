@@ -1,0 +1,21 @@
+ur support: write to URnetwork's support, and read its answers
+
+One conversation for all of your devices. Each matter in it has a number, and
+you see here how it stands and whether there are answers that you haven't read.
+Your agents can write there too, where you let them, and each of their messages
+waits for your yes.
+
+Options:
+  <id>  the matter, by the number that ur support shows after #
+
+Examples:
+  ur support
+      your matters, and what is new
+  ur support send "ur mount stops when my laptop sleeps" --logs
+      writes to support, with this computer's log
+  ur support show 100171
+      one matter, with every message and answer
+
+See also:
+  ur doctor
+  ur support settings

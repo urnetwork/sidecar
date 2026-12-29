@@ -1,0 +1,20 @@
+ur support export: save a matter, or the log, as a file to send yourself
+
+Writes one zip file, which you can send to support by any way you like, also
+when ur can't reach it. A file that is there is never written over.
+
+Options:
+  <id>  a matter by its number, or one message by its client_ref; the log alone if
+      left out
+  --out=<file>  the new file; urnetwork-support-<id>.zip in this folder if left
+      out, or urnetwork-support-log.zip
+
+Examples:
+  ur support export
+      this computer's log
+  ur support export 100171 --out=matter.zip
+      a matter, with its messages, answers and files
+
+See also:
+  ur support logs
+  ur support show

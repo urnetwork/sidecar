@@ -1,0 +1,18 @@
+ur support logs: the log that a message to support would carry
+
+Shows all of it, on your terminal alone and never to an agent: codes, counts
+and times, with no text, name or file of yours.
+
+Options:
+  --sent=<client_ref>  the log that went with a message, by the client_ref that ur
+      support send printed; for 7 days after
+
+Examples:
+  ur support logs
+      what --logs would send now
+  ur support logs --json
+      the same with every field
+
+See also:
+  ur support send
+  ur support export

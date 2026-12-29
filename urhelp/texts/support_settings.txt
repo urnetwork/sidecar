@@ -1,0 +1,12 @@
+ur support settings: whether your agents may write to support
+
+Shows whether they may write at all, and whether they may add this computer's
+log. Each message still waits for your yes.
+
+Examples:
+  ur support settings
+      both settings
+
+See also:
+  ur support set
+  ur support auto
