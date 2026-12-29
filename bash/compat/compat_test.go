@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -121,6 +122,31 @@ func testRun(t *testing.T, files bash.Files, folder string, script string) *Answ
 	return &Answer{Stdout: Text(stdout.Bytes()), Stderr: Text(stderr.Bytes()), Status: status}
 }
 
+// Lets the user read all that a script left, as root does where the real answers are taken.
+func unlock(t *testing.T, files bash.Files, folder string) {
+	t.Helper()
+	modes := files.(bash.DiskFiles)
+	entries, err := files.ReadDir(t.Context(), folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := path.Join(folder, entry.Name())
+		if info.IsDir() || info.Mode().IsRegular() {
+			if err := modes.SetMode(t.Context(), name, info.Mode()|0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if info.IsDir() {
+			unlock(t, files, name)
+		}
+	}
+}
+
 func testAnswer(t *testing.T, script string) *Answer {
 	t.Helper()
 	files := testTree(t)
@@ -129,6 +155,7 @@ func testAnswer(t *testing.T, script string) *Answer {
 		t.Fatal(err)
 	}
 	answer := testRun(t, files, "/evs/plum", script)
+	unlock(t, files, "/tmp")
 	after, err := Snapshot(t.Context(), files, "/evs", "/tmp")
 	if err != nil {
 		t.Fatal(err)
