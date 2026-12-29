@@ -36,7 +36,7 @@ func (self *testWebSearchSearcher) Search(ctx context.Context, query *WebSearchQ
 		return nil, err
 	}
 	if query.BeforePay != nil {
-		payment := &WebSearchPayment{RequestId: make([]byte, 16), Attempt: 1, Nonce: answer.Nonce, MinuteS: answer.MinuteS}
+		payment := &WebSearchPayment{Engine: answer.Engine, RequestId: make([]byte, 16), Attempt: 1, Nonce: answer.Nonce, MinuteS: answer.MinuteS}
 		if err := query.BeforePay(payment); err != nil {
 			return nil, err
 		}

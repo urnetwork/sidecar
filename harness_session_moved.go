@@ -226,7 +226,7 @@ func (self *Harness) runOver(runId Id) error {
 func (self *Harness) journalMoved(ctx context.Context, open *harnessOpenRun, deviceId Id, nodes []*HarnessJournalNode, recorded *harnessRecordedRun) error {
 	last := nodes[0]
 	for _, node := range nodes {
-		if !harnessIsActEntry(node.Entry) && last.recordSequence <= node.recordSequence {
+		if !harnessIsMarkEntry(node.Entry) && last.recordSequence <= node.recordSequence {
 			last = node
 		}
 	}
