@@ -1261,6 +1261,9 @@ func (self *gkmGroupManager) adoptOwnReform(state GkmAuthView, record *gkmReform
 func (self *gkmGroupManager) takeForm(state GkmAuthView, form *gkmVerifiedForm, carried bool) error {
 	client := self.client
 	if carried {
+		if err := self.dropOtherLogWait(); err != nil {
+			return err
+		}
 		if err := client.args.Secrets.Delete(gkmLogRecordName(self.repoId)); err != nil {
 			return err
 		}
