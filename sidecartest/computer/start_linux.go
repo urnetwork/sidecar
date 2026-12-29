@@ -1,3 +1,5 @@
+//go:build linux && (arm64 || amd64)
+
 package computer
 
 import (
@@ -34,7 +36,7 @@ var followed = []uint32{
 	unix.SYS_SETXATTR, unix.SYS_LSETXATTR, unix.SYS_GETXATTR, unix.SYS_LGETXATTR, unix.SYS_LISTXATTR, unix.SYS_LLISTXATTR, unix.SYS_REMOVEXATTR, unix.SYS_LREMOVEXATTR,
 	unix.SYS_GETCWD, unix.SYS_INOTIFY_ADD_WATCH, unix.SYS_MKNODAT, unix.SYS_MKDIRAT, unix.SYS_UNLINKAT, unix.SYS_SYMLINKAT, unix.SYS_LINKAT, unix.SYS_RENAMEAT, unix.SYS_RENAMEAT2,
 	unix.SYS_STATFS, unix.SYS_TRUNCATE, unix.SYS_FACCESSAT, unix.SYS_FACCESSAT2, unix.SYS_CHDIR, unix.SYS_CHROOT, unix.SYS_FCHMODAT, unix.SYS_FCHMODAT2, unix.SYS_FCHOWNAT, unix.SYS_FCHOWN,
-	unix.SYS_OPENAT, unix.SYS_OPENAT2, unix.SYS_READLINKAT, unix.SYS_FSTATAT, unix.SYS_FSTAT, unix.SYS_STATX, unix.SYS_UTIMENSAT, unix.SYS_GETDENTS64,
+	unix.SYS_OPENAT, unix.SYS_OPENAT2, unix.SYS_READLINKAT, callFstatat, unix.SYS_FSTAT, unix.SYS_STATX, unix.SYS_UTIMENSAT, unix.SYS_GETDENTS64,
 	unix.SYS_EXECVE, unix.SYS_EXECVEAT, unix.SYS_BIND, unix.SYS_CONNECT, unix.SYS_PRCTL, unix.SYS_IO_URING_SETUP,
 	unix.SYS_GETUID, unix.SYS_GETEUID, unix.SYS_GETGID, unix.SYS_GETEGID, unix.SYS_GETRESUID, unix.SYS_GETRESGID, unix.SYS_GETGROUPS,
 	unix.SYS_SETUID, unix.SYS_SETGID, unix.SYS_SETREUID, unix.SYS_SETREGID, unix.SYS_SETRESUID, unix.SYS_SETRESGID, unix.SYS_SETFSUID, unix.SYS_SETFSGID, unix.SYS_SETGROUPS, unix.SYS_GETSOCKOPT,
@@ -42,6 +44,29 @@ var followed = []uint32{
 
 // Those that read a clock, followed where the computer's differ.
 var followedClock = []uint32{unix.SYS_CLOCK_GETTIME, unix.SYS_GETTIMEOFDAY}
+
+// The filter that hands a program's calls over: it ends a program at a call of another processor's table, and stops it at
+// each of its own that the supervisor follows.
+func filterOf(clock bool) []unix.SockFilter {
+	calls := append([]uint32{}, followed...)
+	for number := range oldCalls {
+		calls = append(calls, uint32(number))
+	}
+	if clock {
+		calls = append(append(calls, followedClock...), oldClocks...)
+	}
+	filter := []unix.SockFilter{
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 4},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 1, K: filterArchitecture},
+		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_KILL_PROCESS},
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 0},
+	}
+	filter = append(filter, filterOtherTable...)
+	for i, call := range calls {
+		filter = append(filter, unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: uint8(len(calls) - i), K: call})
+	}
+	return append(filter, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW}, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_TRACE})
+}
 
 func becomeProgram(clock bool, program string, argv []string) {
 	// package initialization runs on the process's first thread, which the supervisor follows
@@ -57,20 +82,7 @@ func becomeProgram(clock bool, program string, argv []string) {
 	syscall.Close(3)
 	// a login's, whatever the test's own is
 	syscall.Umask(0o022)
-	calls := followed
-	if clock {
-		calls = append(append([]uint32{}, followed...), followedClock...)
-	}
-	filter := []unix.SockFilter{
-		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 4},
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 1, K: unix.AUDIT_ARCH_AARCH64},
-		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_KILL_PROCESS},
-		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 0},
-	}
-	for i, call := range calls {
-		filter = append(filter, unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: uint8(len(calls) - i), K: call})
-	}
-	filter = append(filter, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW}, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_TRACE})
+	filter := filterOf(clock)
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		end("no new privileges", err)
 	}
