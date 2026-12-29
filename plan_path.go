@@ -320,7 +320,7 @@ func (self *planPath) send(ctx context.Context, store *PlanStore, selection *pla
 	}
 	if call != nil {
 		// the bytes sent, for the caller's cache miss label (infer_cache_miss.go)
-		inferObserveCacheBody(ctx, body)
+		inferObserveClearedCacheBody(ctx, body)
 	}
 	response, err := planHttpDoer(client).Do(request)
 	if err != nil {
