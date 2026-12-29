@@ -75,6 +75,12 @@ func (self *MailClient) BlockPublicationForTest(ctx context.Context) (*MailBlock
 // The mailbox path of the block key, for a test of who may read it.
 func MailBlockKeyPathForTest() string { return mailShardedPath(mailVaultFamily, "block-key") }
 
+// ctx as the vault's own code reads the mailbox's vault/ family, so that such a test's read is refused by the services
+// alone and not by this device's own gate (mail_vault_gate.go).
+func MailBlockKeyContextForTest(ctx context.Context) context.Context {
+	return withMailVaultReader(ctx, mailVaultReaderVault)
+}
+
 // The secret repo's one file, as a device that reads the repo has it.
 type MailBlockFileForTest struct {
 	Content []byte

@@ -525,7 +525,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 26 | 272 |
+| `sidecare2e` | 27 | 273 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -1261,7 +1261,8 @@ At each step and at the end, every test also checks these:
 6. **The screen.** What each device would show (the sdk's state and views, the CLI's output) says what happened, on
    every device of the person. An error names its cause and its next step.
 7. **No surprises.** No alarm rose that the test did not cause, no service logged an unexpected error, no watchdog
-   fired.
+   fired. A contract or a handshake that failed because its peer had gone is expected in every test, and is told apart
+   by that peer's own connections and requests: the same error about a peer that stands is a finding.
 8. **Nothing left.** Every process, listener, lease, key file and certificate of the test is gone and no goroutine is
    parked. Anything left fails the test.
 9. **Bounds.** Waits are on conditions, never on sleeps. A P0 test's leg-run ends within 5 minutes on `stack`, and any
@@ -19240,7 +19241,7 @@ Two agents of one run on the same model each keep an instance of their own.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog); CLI: `ur infer`; services: compute, api;
 outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_tee_instance_test.go`, `TestE2eUserTee1`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-8, Q-TEE-3), §6.6, §5.6,
+*In* `user_tee_instance_test.go`, `TestE2eUserTee1`, and on streamed answers `TestE2eUserTee1Stream`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-8, Q-TEE-3), §6.6, §5.6,
 §34.9.
 
 <a id="tee-2"></a>
@@ -19306,7 +19307,7 @@ Google Cloud project in us-central1; a staging policy with `inference:ptest` at 
 `ur models`; services: compute, api, connect; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence,
 FakeEnclaveProvider.
 
-*In* `user_tee_holder_test.go`, `TestE2eUserTee3`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-2, D-TEE-12), §5.8, §7.6,
+*In* `user_tee_holder_test.go`, `TestE2eUserTee3`, and on streamed answers `TestE2eUserTee3Stream`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-2, D-TEE-12), §5.8, §7.6,
 §2.8; DESIGN-UI.md T3, T4.
 
 <a id="tee-4"></a>
@@ -19372,7 +19373,7 @@ with Any verified seller on; a second network billed in Germany.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (SetSettings), `GetMail`; services: compute, api, evs; outside:
 FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_tee_place_test.go`, `TestE2eUserTee5`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-3, Q-TEE-7), §16.4, §7.8, §59.5, §59.6.
+*In* `user_tee_place_test.go`, `TestE2eUserTee5`, and on streamed answers `TestE2eUserTee5Stream`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-3, Q-TEE-7), §16.4, §7.8, §59.5, §59.6.
 
 <a id="tee-6"></a>
 
@@ -24384,7 +24385,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | UPD | 13 | 8 | 5 | 0 | 13 | 13 | 0 | 1 | 0 |
 | BW | 16 | 8 | 7 | 1 | 32 | 32 | 9 | 1 | 1 |
 | FL | 10 | 5 | 4 | 1 | 13 | 13 | 1 | 0 | 0 |
-| TEE | 14 | 10 | 4 | 0 | 14 | 14 | 12 | 12 | 0 |
+| TEE | 14 | 10 | 4 | 0 | 14 | 14 | 15 | 12 | 0 |
 | HIMP | 14 | 7 | 6 | 1 | 14 | 13 | 4 | 1 | 0 |
 | TIER | 30 | 19 | 10 | 1 | 30 | 29 | 15 | 1 | 3 |
 | IREV | 12 | 7 | 4 | 1 | 12 | 12 | 8 | 0 | 0 |
@@ -24394,7 +24395,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 2 | 0 | 0 |
-| **All** | **614** | **289** | **304** | **21** | **704** | **697** | **622** | **30** | **51** |
+| **All** | **614** | **289** | **304** | **21** | **704** | **697** | **625** | **30** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -25180,11 +25181,11 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 <!-- schedule: TEE -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
-| [TEE-1](#tee-1) | P0 | default | — | — |
+| [TEE-1](#tee-1) | P0 | default | `Stream` (default) | — |
 | [TEE-2](#tee-2) | P0 | default | `ColdBroker`, `ThreeMachines` (default) | `NamedCustodians`: no device names the custodian of a seller's machine yet: the custody verifier is held (DESIGN-COMPUTE.md 19, attest-m15-02) |
-| [TEE-3](#tee-3) | P0 | default | `CreateSheet`, `OwnCloudEnclave` (default) | — |
+| [TEE-3](#tee-3) | P0 | default | `CreateSheet`, `OwnCloudEnclave`, `Stream` (default) | — |
 | [TEE-4](#tee-4) | P0 | default | — | `CustodyEvidence`: no device accepts custody evidence for a seller's machine yet: the custody verifier is held (DESIGN-COMPUTE.md 19, attest-m15-02) |
-| [TEE-5](#tee-5) | P0 | default | — | `AnyVerifiedSeller`: no reader of a second seller's prices is approved, so no run starts at one (QD-2130; DESIGN-COMPUTE.md 19, infer-m15-02) |
+| [TEE-5](#tee-5) | P0 | default | `Stream` (default) | `AnyVerifiedSeller`: no reader of a second seller's prices is approved, so no run starts at one (QD-2130; DESIGN-COMPUTE.md 19, infer-m15-02) |
 | [TEE-6](#tee-6) | P0 | default | `CloudRegions`, `CustodianRow`, `OwnCloudRow` (default) | `AnonymousCreate`: nothing creates an enclave at Hippius: the broker takes Cathedral's provider alone (CO-143, CO-145); `EvidenceElsewhere`: no enclave is created at an attested provider (CO-143, CO-145); `MemberGrant`: no indexer runs on an anonymous holder's machine (CO-143, CO-145); `Weights`: no build has a GPU enclave or takes a weights file (CO-143, CO-145) |
 | [TEE-7](#tee-7) | P0 | default | — | `CheapestSeller`: no reader of a second seller's prices is approved, and the broker sells Chutes' machines alone (QD-2130, QD-1836) |
 | [TEE-8](#tee-8) | P0 | default | — | `SellerPrice`: no reader of a seller's own price is approved (QD-2130) |

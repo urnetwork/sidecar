@@ -140,8 +140,14 @@ func TestRemoteHarnessEnclaveLinkStandsUnderALaterConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	studio := targets["enclave:studio"]
-	if !studio.currentScope() || !studio.standing() {
-		t.Fatal("an enclave found now does not stand")
+	if !studio.currentScope() || !studio.standing() || !studio.own() {
+		t.Fatal("an enclave found now does not stand, or isn't the member's own")
+	}
+	// under the very configuration it was found by, another member's enclave is not the caller's own (Q-HARN-8)
+	guest := studio
+	guest.MemberId = NewId()
+	if !guest.currentScope() || guest.own() {
+		t.Fatal("another member's enclave passes for the caller's own")
 	}
 	net.admitRemoteHarnessDevice("tablet")
 	if studio.currentScope() || !studio.standing() {

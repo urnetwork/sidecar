@@ -4012,7 +4012,9 @@ verify    the destination checks every object as a re-seed does, statements by s
           by content id and slots by the version naming them, and the engine compares each with the source repo's
           object list (11.12's list route) by SHA-256, passing over a segment, map part or slot that no version
           names, what a push the source refused left there (11.13's orphans row; a slot stays until the repo is
-          freed), which is no part of the history; only once every object of a repo verifies does the
+          freed), which is no part of the history. A merge passes over a segment that the destination alone lists where
+          the history names it as versionless content and its bytes are its id's: the source keeps a small one in its
+          push's batch until the evacuation, and each store collects a replaced one in its own time. Only once every object of a repo verifies does the
           destination activate it and the source move it to moved and free it (11.12's Migration); a mismatch stops
           that repo, naming the object, and leaves the source untouched; nothing a person skipped is freed
 proof     where the destination pulls, the source frees nothing on its word: POST /evs/v1/repos/<id>/move/proof

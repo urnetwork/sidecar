@@ -56,7 +56,10 @@ func (self *harnessAgent) childCompletion(ctx context.Context, check func(contex
 	if outcome, ok := any(self).(interface{ remoteChildOutcome() bool }); ok {
 		result.Checked = outcome.remoteChildOutcome()
 	}
-	result.Ended, result.Marks, result.Tainted, result.Text, result.Open = true, marks, self.run.Tainted(), text, self.leavesActs()
+	// Read after the text: what the run took in for the text tainted it before its model had it, and a taint stays, so
+	// none that the text can come of is missing here.
+	tainted := self.run.Tainted()
+	result.Ended, result.Marks, result.Tainted, result.Text, result.Open = true, marks, &tainted, text, self.leavesActs()
 	return result, ctx.Err()
 }
 

@@ -43,7 +43,7 @@ func (self *inferSourceChecker) checkMarks(ctx context.Context, call *InferCall,
 		return inferRefused(call, InferRefusedRuleMarks, "the run's marks do not read: %s", err)
 	}
 	if call.Entry.Kind == InferCatalogKindTee {
-		call.placement.private = HarnessMarkOf(marks)&HarnessMarkPrivate != 0
+		call.placement.private = call.Request != nil && call.Request.private || HarnessMarkOf(marks)&HarnessMarkPrivate != 0
 	}
 	if !RunMarksLimitedUse(marks, nil) || (!call.Entry.Kind.personal() && policy.LimitedUse(call.Entry.Provider, call.Entry.Model)) {
 		return nil

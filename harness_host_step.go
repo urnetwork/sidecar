@@ -221,8 +221,8 @@ func (self *harnessAgent) startOnHost(ctx context.Context, place *harnessStepPla
 		return true, errors.New("child placement authorization expired")
 	}
 	if !self.portableStep(place.step) {
-		// Another child's answer reached the run while this step waited, so
-		// the step stays on this host with what the run has read.
+		// Another child's tainted answer reached the run while this step
+		// waited, so the step stays on this host with what the run has read.
 		release()
 		return false, nil
 	}
@@ -267,7 +267,7 @@ func (self *harnessAgent) receiveHostStep(receipt *harnessStepReceipt, source Ha
 	if child.Checked() && limit.available() && source.Allowed(ctx) && ctx.Err() == nil {
 		caller, answer, err := child.parentAnswer(ctx)
 		canonical, _, check := reader.answer(answer)
-		if err == nil && check == nil && caller != nil && caller.Tainted && caller.Kind == HarnessOriginRun &&
+		if err == nil && check == nil && caller != nil && caller.Kind == HarnessOriginRun &&
 			caller.RunId != nil && *caller.RunId != (Id{}) && caller.AgentId != nil && *caller.AgentId != (Id{}) &&
 			answer != "" && limit.available() && source.Allowed(ctx) && ctx.Err() == nil {
 			origin = caller

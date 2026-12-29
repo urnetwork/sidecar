@@ -16,11 +16,13 @@ import (
 
 // One enrolled network's replica, closed by its host or when either owner context ends.
 type MemberReplica struct {
-	running          *Sidecar
-	ctx              context.Context
-	hostCtx          context.Context
-	cancel           context.CancelFunc
-	identity         SidecarIdentity
+	running  *Sidecar
+	ctx      context.Context
+	hostCtx  context.Context
+	cancel   context.CancelFunc
+	identity SidecarIdentity
+	// opened for a page's sign-in, which is all of its device; an app's own replica isn't, whatever it trusts first
+	browserSignIn    bool
 	trustFirstUse    bool
 	pageConfigWrites bool
 	// a page that only reads files no request and spends none
@@ -70,10 +72,11 @@ func (self *Sidecar) openMemberReplicaWithPageWriter(ctx context.Context, browse
 	return self.openMemberReplicaWith(ctx, browserSignIn, pageConfigWrites, nil)
 }
 
-// The presence check and optional attachment to carry over when a join replaces the replica.
+// The presence check, the trust in a first log and the optional attachment to carry over when a join replaces the replica.
 type memberReplicaStoreJoin struct {
-	presence SidecarPresenceCheck
-	attach   func(*MemberReplica) error
+	presence      SidecarPresenceCheck
+	trustFirstUse bool
+	attach        func(*MemberReplica) error
 }
 
 // The join owns replica construction while it changes the selected store.
@@ -123,10 +126,10 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	replica := &MemberReplica{ctx: runCtx, hostCtx: ctx, cancel: cancel, running: self, identity: *identity,
-		trustFirstUse: browserSignIn || self.Paired() || self.networkStartAsk() != 0, pageConfigWrites: pageConfigWrites,
+		browserSignIn: browserSignIn, trustFirstUse: browserSignIn || self.Paired() || self.networkStartAsk() != 0, pageConfigWrites: pageConfigWrites,
 		hostApprovals: memberReplicaHostsApprovals(browserSignIn, pageConfigWrites)}
 	if join != nil {
-		replica.presence = join.presence
+		replica.presence, replica.trustFirstUse = join.presence, replica.trustFirstUse || join.trustFirstUse
 	}
 	if err := replica.open(); err != nil {
 		replica.Close()
@@ -562,6 +565,20 @@ func (self *MemberReplica) ReadConfigHead(ctx context.Context, version uint64, d
 		return nil, err
 	}
 	return reader.ReadConfigHead(ctx, version, digest)
+}
+
+// The head at version whose chain value is digest, where this replica verified and still holds it, else nil: nothing is
+// read. The network's names and its policy come from it, also after the app started again and the log had nothing new.
+func (self *MemberReplica) CachedConfigHead(version uint64, digest []byte) *ConfigHead {
+	reader := func() *EvsConfigHeadReader {
+		self.headsLock.Lock()
+		defer self.headsLock.Unlock()
+		return self.heads
+	}()
+	if reader == nil {
+		return nil
+	}
+	return reader.CachedConfigHead(version, digest)
 }
 
 // Reads an anchored base under its own genesis and rows.

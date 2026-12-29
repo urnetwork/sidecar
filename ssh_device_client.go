@@ -275,7 +275,8 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		}
 	}
 	keep = true
-	link.recheck(self.registry.client.clock, interval, func() bool { return grant.verify() == nil })
+	// a check that meets a configuration on its way waits for it, as the peer's does: a launch over this link makes one
+	link.recheck(self.registry.client.clock, interval, func() bool { return grant.verifyFollowed(ctx) == nil })
 	args := link.sessionArgs(grant)
 	if hostsOnly {
 		args.target = deviceId

@@ -1,6 +1,7 @@
 // The alarms, service errors and watchdogs a case saw, and which of them it caused (INTEGRATION.md 10.3's check 7). A
 // case names what it causes before it reads the rest as surprises, and an effect it promised that never came is a
-// finding too: a fault that raised nothing did not reach what it names.
+// finding too: a fault that raised nothing did not reach what it names. What the ordinary run of any case causes has one
+// rule for all of them, which looks at each error with its time (Explain).
 
 package sidecartest
 
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // What kind of surprise it is.
@@ -22,8 +24,25 @@ const (
 	CaseSurpriseWatchdog CaseSurpriseKind = "watchdog"
 )
 
-// glog's header at the start of a line: its severity, then the month and day.
-var caseGlogHeader = regexp.MustCompile(`^([IWEF])\d{4} `)
+// glog's header at the start of a line: its severity, the month and day, and the local time.
+var caseGlogHeader = regexp.MustCompile(`^([IWEF])(\d{4} )(\d{2}:\d{2}:\d{2}\.\d+)?`)
+
+// The time a line's glog header gives, zero without one. The header leaves the year out: it is the latest that does not
+// put the line past now.
+func CaseLogLineTime(line string, now time.Time) time.Time {
+	match := caseGlogHeader.FindStringSubmatch(line)
+	if match == nil || match[3] == "" {
+		return time.Time{}
+	}
+	for _, year := range []int{now.Local().Year(), now.Local().Year() - 1} {
+		at, err := time.ParseInLocation("2006 0102 15:04:05", fmt.Sprintf("%d %s%s", year, match[2], match[3]), time.Local)
+		// a header is written before the line reaches whoever reads it, by the same clock
+		if err == nil && !at.After(now.Add(time.Minute)) {
+			return at
+		}
+	}
+	return time.Time{}
+}
 
 // The words a watchdog logs as it fires, connect's teardown and progress watchdogs among them. Each names a stall the
 // code saw by itself, at whatever level it logs it.
@@ -37,6 +56,8 @@ type caseSurprise struct {
 	kind   CaseSurpriseKind
 	source string
 	text   string
+	// when it was said, zero where its source tells no time
+	at time.Time
 }
 
 func (self *caseSurprise) String() string {
@@ -60,6 +81,7 @@ type CaseSurprises struct {
 	sourceCounts map[string]int
 	surprises    []*caseSurprise
 	wants        []*caseSurpriseWant
+	explain      func(text string, at time.Time) string
 	// read at the close, before the rest is judged
 	collects []func(ctx context.Context) error
 }
@@ -88,24 +110,24 @@ func (self *CaseSurprises) Collect(collect func(ctx context.Context) error) {
 	self.collects = append(self.collects, collect)
 }
 
-func (self *CaseSurprises) add(kind CaseSurpriseKind, source string, text string) {
+func (self *CaseSurprises) add(kind CaseSurpriseKind, source string, text string, at time.Time) {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.sourceCounts[source] += 1
-		self.surprises = append(self.surprises, &caseSurprise{kind: kind, source: source, text: text})
+		self.surprises = append(self.surprises, &caseSurprise{kind: kind, source: source, text: text, at: at})
 	}()
 	self.log.Add(source, string(kind), caseClip(text, 200), nil)
 }
 
 // An alarm source raised, by its name.
 func (self *CaseSurprises) Alarm(source string, name string, detail string) {
-	self.add(CaseSurpriseAlarm, source, strings.TrimSpace(name+" "+detail))
+	self.add(CaseSurpriseAlarm, source, strings.TrimSpace(name+" "+detail), time.Now())
 }
 
-// An error source logged.
+// An error source logs now.
 func (self *CaseSurprises) Error(source string, line string) {
-	self.add(CaseSurpriseError, source, strings.TrimSpace(line))
+	self.add(CaseSurpriseError, source, strings.TrimSpace(line), time.Now())
 }
 
 // One line of source's log: a surprise when its glog header says error or fatal, when it says that nobody had handled
@@ -127,9 +149,9 @@ func (self *CaseSurprises) DaemonLine(source string, line string) {
 func (self *CaseSurprises) logLine(source string, line string, says bool) {
 	switch {
 	case says || caseUnhandledWords.MatchString(line):
-		self.Error(source, line)
+		self.add(CaseSurpriseError, source, strings.TrimSpace(line), CaseLogLineTime(line, time.Now()))
 	case caseWatchdogWords.MatchString(line):
-		self.add(CaseSurpriseWatchdog, source, strings.TrimSpace(line))
+		self.add(CaseSurpriseWatchdog, source, strings.TrimSpace(line), CaseLogLineTime(line, time.Now()))
 	default:
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -155,6 +177,15 @@ func (self *CaseSurprises) Expect(reason string, kind CaseSurpriseKind, pattern 
 	return nil
 }
 
+// The rule for what the ordinary run of any case makes a program log as an error: explain gives the reason such a line at
+// such a time is one of those, or "" for a surprise, and is asked at the close, once every source has been read. A line
+// whose time no source tells is not asked about. The case's own promises come first, and what it only allows after.
+func (self *CaseSurprises) Explain(explain func(text string, at time.Time) (reason string)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.explain = explain
+}
+
 func (self *CaseSurprises) read(ctx context.Context) (*CaseReading, error) {
 	reading := NewCaseReading()
 	collects := func() []func(ctx context.Context) error {
@@ -167,24 +198,37 @@ func (self *CaseSurprises) read(ctx context.Context) (*CaseReading, error) {
 			reading.Findf("a source did not read: %v", err)
 		}
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	reading.Looked("sources", len(self.sourceCounts))
-	for source, count := range self.sourceCounts {
-		reading.Looked(source, count)
-	}
-	matches := make([][]string, len(self.wants))
-	for _, surprise := range self.surprises {
-		index := slices.IndexFunc(self.wants, func(want *caseSurpriseWant) bool {
+	surprises, wants, explain := func() ([]*caseSurprise, []*caseSurpriseWant, func(text string, at time.Time) string) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		reading.Looked("sources", len(self.sourceCounts))
+		for source, count := range self.sourceCounts {
+			reading.Looked(source, count)
+		}
+		return slices.Clone(self.surprises), slices.Clone(self.wants), self.explain
+	}()
+	matches := make([][]string, len(wants))
+	reasonCounts := map[string]int{}
+	for _, surprise := range surprises {
+		index := slices.IndexFunc(wants, func(want *caseSurpriseWant) bool {
 			return want.kind == surprise.kind && want.pattern.MatchString(surprise.text)
 		})
+		if (index < 0 || wants[index].minCount == 0) && surprise.kind == CaseSurpriseError && explain != nil && !surprise.at.IsZero() {
+			if reason := explain(surprise.text, surprise.at); reason != "" {
+				reasonCounts[reason] += 1
+				continue
+			}
+		}
 		if index < 0 {
 			reading.Findf("%s", surprise)
 			continue
 		}
 		matches[index] = append(matches[index], surprise.String())
 	}
-	for index, want := range self.wants {
+	for reason, count := range reasonCounts {
+		reading.Note("caused: "+reason, fmt.Sprint(count))
+	}
+	for index, want := range wants {
 		count := len(matches[index])
 		reading.Note("caused: "+want.reason, fmt.Sprint(count))
 		if count < want.minCount || want.maxCount < count {
