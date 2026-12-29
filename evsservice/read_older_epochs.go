@@ -11,7 +11,9 @@
 //	map     where the scan comes to a statement of an older epoch, the one above it is the PATH_EPOCH that ended that
 //	        epoch. Its committed map, which stays with the ref's history (§11.8's pmap/ row), or its tail names the
 //	        path's token path in each epoch before it. The parts are runs ascending by new token path, so a search reads
-//	        few of them, each through a spool, at most EvsSettings.ReadPathMapMaxByteCount a request
+//	        few of them, each through a spool. A tail in parts is read one part at a time too, and both together at
+//	        most EvsSettings.ReadPathMapMaxByteCount a request, in one of the few searches that a network's reads make
+//	        at once (read_older_epochs_slots.go)
 //	end     the scan ends at the cut-over right below a creation, a path created again after it reading on its new life
 //	        alone (owner decision 568), and at one whose map and tail move no such path, which didn't stand there. It
 //	        answers 503, the read unfinished, at one whose map evs lacks or can't read: what stands below isn't known
@@ -30,8 +32,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A cut-over's committed map that the store lacks or that doesn't read, or map parts past ReadPathMapMaxByteCount: the
-// read is unfinished (see the file header).
+// A cut-over's committed map that the store lacks or that doesn't read, or parts of maps and tails past
+// ReadPathMapMaxByteCount: the read is unfinished (see the file header).
 var errReadPathMap = errors.New("evs: a cut-over's map that a read by number needs")
 
 // Notes the token path of the oldest version or removal that the entry and the window hold in that one's own epoch, from
@@ -97,11 +99,16 @@ func (self *readAttempt) tokenPathBefore(path *readPath, version uint64, epoch u
 			return nil
 		})
 	}
+	give, err := self.engine.pathMapSlots.take(self.ctx, self.repoNetworkId(), self.settings.ReadPathMapConcurrency)
+	if err != nil {
+		return nil, err
+	}
+	defer give()
 	if err := self.searchPathMap(push, newer, take); err != nil {
 		return nil, err
 	}
 	if len(found) == 0 && len(push.GetPathTailSha256()) != 0 {
-		if err := self.pushes.tailMoves(cutOver, take); err != nil {
+		if err := self.tailMoves(cutOver, take); err != nil {
 			return nil, err
 		}
 	}
@@ -155,9 +162,8 @@ func (self *readAttempt) scanPathMapPart(push *protocol.EvsPush, part uint32, vi
 		return nil, err
 	}
 	defer object.Body.Close()
-	self.pathMapByteCount += object.ByteCount
-	if self.settings.ReadPathMapMaxByteCount < self.pathMapByteCount {
-		return nil, fmt.Errorf("%w: past %d bytes of parts", errReadPathMap, self.settings.ReadPathMapMaxByteCount)
+	if err := self.countPathMapBytes(object.ByteCount); err != nil {
+		return nil, err
 	}
 	pathMap, err := scanCopyMapPart(hostSpoolPlace(self.engine.host), object, sidecar.NewEvsPathMapHasher(), visit)
 	if errors.Is(err, sidecar.ErrEvsPushInvalid) || errors.Is(err, sidecar.ErrEvsTokenInvalid) {
@@ -173,15 +179,36 @@ func (self *readAttempt) scanPathMapPart(push *protocol.EvsPush, part uint32, vi
 	return pathMap, nil
 }
 
-// Visits the tail moves of a PATH_EPOCH push, from its record or, for one in parts, joined from the parts its seal names.
-func (self *readPushes) tailMoves(push *readPush, visit func(move *sidecar.EvsScannedPathMove) error) error {
-	if err := self.readRecord(push); err != nil {
+// Counts a part that is about to be read: see ReadPathMapMaxByteCount.
+func (self *readAttempt) countPathMapBytes(byteCount int64) error {
+	self.pathMapByteCount += byteCount
+	if self.settings.ReadPathMapMaxByteCount < self.pathMapByteCount {
+		return fmt.Errorf("%w: past %d bytes of parts", errReadPathMap, self.settings.ReadPathMapMaxByteCount)
+	}
+	return nil
+}
+
+// Visits the tail moves of a PATH_EPOCH push, from its record or, for one in parts, from the parts its seal names, one part
+// held at a time: a tail may take each of a push's 1,024 parts of 1 MiB. The moves stand once it returns without an error.
+func (self *readAttempt) tailMoves(push *readPush, visit func(move *sidecar.EvsScannedPathMove) error) error {
+	if err := self.pushes.readRecord(push); err != nil {
 		return err
 	}
 	if push.sealParts != nil {
-		return walkSealedTail(push.statement, push.sealParts, func(place *protocol.EvsPlace) (*sidecar.EvsBatchRecord, error) {
-			return self.engine.readRecordAt(self.ctx, self.cluster, self.repoId, self.refId, place)
-		}, visit)
+		tail := sidecar.NewEvsPathTailParts(push.statement.Push)
+		for part, sealPart := range push.sealParts {
+			if err := self.countPathMapBytes(int64(sealPart.Place.GetLength())); err != nil {
+				return err
+			}
+			checked, err := self.pushes.readPart(push, part)
+			if err != nil {
+				return err
+			}
+			if err := tail.Add(checked, visit); err != nil {
+				return err
+			}
+		}
+		return tail.Finish()
 	}
 	for _, item := range push.payload.TailMoves {
 		move, err := sidecar.ScanEvsTailMove(item, push.statement.Push.GetPathEpoch())
