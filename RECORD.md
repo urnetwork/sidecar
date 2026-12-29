@@ -1441,9 +1441,9 @@ floor         on T, a keep_days of 1 to 364 or a searchable_days of 1 to 89 is r
 ur record retention show [--log l]
 ur record retention set --log l --class c --keep d [--searchable d] [--archive]    (a log admin; /dev/tty or an app)
 ur record erase --log l --entry id... --reason r                                   (a log admin; /dev/tty or an app)
-ur record show-again [--log l] [--device id [--entry id...] [--dry-run]]           (without --device a list; else a device
-                                                                                   that approves: in V its owner's, elsewhere
-                                                                                   a log admin's; /dev/tty or an app)
+ur record show-again [--log l] [--device id [--entry id...] [--dry-run]]           (a list without --device; else /dev/tty or
+                                                                                   an app, on a device that approves: in V its
+                                                                                   owner's, elsewhere a log admin's)
 ```
 
 **What an erasure leaves.** The header stays: kind, ids, time, source, tainted and the commitment, readable by the log's readers (§16.8). A leaf and any `checkpoint` naming it stay. A commitment whose salt is gone links to nothing (REC:219-223). Expiry adds BASE and GC, after which the entry file is gone as well, and its push statement and leaf remain.
@@ -2041,7 +2041,7 @@ DESIGN.md's departures stand. These are this document's, against what P5 and MK2
 
 ## 18. Interfaces
 
-- **Provides:** the kind registry, bodies and enumerations for `record.proto`; section 5.1's hashed bytes; each kind's search text and claim state for §11.14's record extractor and §16.10; filters for `record_query`, `run_coverage` and `approval_status`; retention classes; `ur record` (`export`, `retention`, `log`, `disclose`, `open`, `verify`, `model`, `cost`, `erase`, `attest`, `ledger`); the packet and checkpoint formats.
+- **Provides:** the kind registry, bodies and enumerations for `record.proto`; section 5.1's hashed bytes; each kind's search text and claim state for §11.14's record extractor and §16.10; filters for `record_query`, `run_coverage` and `approval_status`; retention classes; `ur record` (`export`, `retention`, `log`, `disclose`, `open`, `verify`, `model`, `cost`, `erase`, `show-again`, `attest`, `ledger`); the packet and checkpoint formats.
 - **Consumes:** §16.8's envelope, matrix and read receipts; §16.6's ledger, taint and `action_id`; §16.7's capture, redactor and ledger; §16.10's search surface; §16.11's `directory.proto`; §11's streams, deposits, slots, ERASE, BASE and export; §6.9's `Signed`; §7.9's `KeyRegister` and `AuthPin`; §8.5's kinds and consent; §17.9's enforcement; §20's meters.
 - **Subprotocol messages, API routes, tables:** none. Witnesses are customer services, which the checkpointer calls over HTTPS, never through a URnetwork server, a call that is no URnetwork carrier (D-ARCH-2; owner decision 214). No other part of this document reaches outside a device.
 - **Server-visible values:** none new, so §2.8 is unchanged (I-18). Every new message is sealed. evs sees only §2.8's rows for each entry, deposit and push, so a checkpointer's hourly push shows a device with `rw` pushing on a schedule, inside what evs-11 and evs-12 list. On Community no URnetwork server holds a log: the store's holder, a device of the network, a VM in the person's own cloud among them, or its indexer enclave, whose provider's or cloud's host then sees the same sizes and timing, sees what those rows name, and relays only the `evs/store` socket's sizes and times (section 4.1; owner decision 816).
