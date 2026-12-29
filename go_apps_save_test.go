@@ -19,6 +19,7 @@ import (
 
 func TestGoAppSaveIsConfirmedOnceForItsVault(t *testing.T) {
 	saving := goAppBudgetSaving("notes", 5_000_000_000)
+	saving.facts = goAppBudgetFacts("Notes", 5_000_000_000)
 	otherId := NewId()
 	for name, current := range map[string]struct {
 		change func(core *Sidecar, saver *testHarnessSaver, vaultId *Id)

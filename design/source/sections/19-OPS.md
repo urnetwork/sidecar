@@ -523,7 +523,7 @@ MG0     §7's P0: network_client_owner; altered account_api_key and auth_code; t
         competition_v2_source_graph_valid and competition_v2_source_authorized, replaced to pass a source
         graph of ten keys or of twelve with sidecar and operator-core (owner decisions 267, 503, 779), a
         cleanup migration later requiring twelve
-MG1     §5: sidecar_identity, sidecar_identity_binding; §7: sidecar_let_in, sidecar_presence_key, network_auth_key, network_admin_event,
+MG1     §5: sidecar_identity, sidecar_identity_binding; §7: sidecar_let_in, sidecar_enclave_let_in, sidecar_presence_key, network_auth_key, network_admin_event,
         admin_token_use (ur-cli's admin tokens), network_client_owner.client_public_key (nullable, §7.7);
         §18: network_client_lease; §20: network_sidecar_limit
 MG2     §8: network_acl_head, network_acl_ack, network_client.acl_subject_client_id; §12: dns_label alone,

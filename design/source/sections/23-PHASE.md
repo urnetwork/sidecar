@@ -139,7 +139,7 @@ M6       the CAA chain (§12, §13); the audit reader's receipts and the team   
          directory's specification: directory.proto's announcement, request,  on a Team default document; FS-30's
          decision, notice and erasure request messages, the kind and its      audit reader; FS-32, FS-35, FS-38's
          path rules, its admin-only erasure with the erasure runner, the      shares, FS-43, FS-51; FS-84, FS-85,
-         decision protocol, its group, its default                           FS-87 and FS-88's M6 cases, FS-86's
+         decision protocol, its group, its default                            FS-87 and FS-88's M6 cases, FS-86's
          requests rule and autogroup:dst-owner, and §16.11's cost table with  M6 case on announce entries, and
          FS-86's ceilings (§7, §8, §10, §11, §16); config wraps for member    FS-99's, FS-100's and FS-101's M6
          devices past the first 1,000 (owner decision 144); C18's share       cases; 20.9's benchmark rerun; FS-41
@@ -383,7 +383,7 @@ No released version contains the sidecar core, so repairs to it come with this r
 - the move of a network's storage and log from the person's own devices to our servers, so that everybody can buy a Team (owner decision 1322, the owner's own; §20.4);
 - that move with the storages of all of the person's own devices, their logs merged into one (owner decision 1339, the owner's own; owner decisions 1259, 1263);
 - the storage that Pro and a Team include without credit (owner decision 1341, the owner's own; §20.4);
-- one Owner's signature for making or removing an Owner (owner decision 1315, the owner's own), and a Team's access managed on ur.io too, with a passkey at every change (owner decision 1316, the owner's own);
+- one Owner's signature for making or removing an Owner (owner decision 1315, the owner's own), and a Team's access managed on ur.io too, with a passkey at every change (owner decision 1316, the owner's own) but the one that takes a role from somebody who left its group (owner decision 1660, the owner's own);
 - the network's sign-in no longer kept on disk by the desktop apps on Windows and Linux (owner decision 1304, the owner's own), and the proof of outside mail made in every app and on ur.io (owner decision 1321);
 - on ur.io, a fresh sign-in before a new device, a key, a change of sign-in, a deletion or money going out, which comes before setting up devices is opened to everybody (owner decision 1356, the owner's own; D-SDK-11).
 

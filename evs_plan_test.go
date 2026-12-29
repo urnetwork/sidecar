@@ -911,7 +911,6 @@ func TestEvsWriteRefusesReservedAndUnsupported(t *testing.T) {
 		{name: ".ur-index/", args: &EvsWriteArgs{Path: ".ur-index/postings", Content: bytes.NewReader([]byte("x")), Size: 1}, is: ErrEvsReservedPath},
 		{name: "ur/index", args: &EvsWriteArgs{RefName: []byte("ur/index"), Path: "a", Content: bytes.NewReader([]byte("x")), Size: 1}, is: ErrEvsReservedPath},
 		{name: "ur/lfs", args: &EvsWriteArgs{RefName: []byte("ur/lfs"), Path: "a", Content: bytes.NewReader([]byte("x")), Size: 1}, is: ErrEvsReservedPath},
-		{name: "versioning off", args: &EvsWriteArgs{Path: "a", Content: bytes.NewReader([]byte("x")), Size: 1, Versioning: "off"}, is: ErrEvsFormatUnsupported},
 		{name: "content shorter than its size", args: &EvsWriteArgs{Path: "a", Content: bytes.NewReader([]byte("x")), Size: 2}, is: ErrEvsWriteInvalid},
 	}
 	for _, c := range cases {
@@ -919,6 +918,12 @@ func TestEvsWriteRefusesReservedAndUnsupported(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
+	// a file without old versions, on a client that is held to format 1
+	writer.repo.client.settings.MaxFormat = 1
+	if _, err := writer.repo.Write(context.Background(), &EvsWriteArgs{Path: "a", Content: bytes.NewReader([]byte("x")), Size: 1, Versioning: "off"}); !errors.Is(err, ErrEvsFormatUnsupported) {
+		t.Errorf("versioning off: %v", err)
+	}
+	writer.repo.client.settings.MaxFormat = 2
 	if writer.world.reads != reads || 0 < len(writer.server.postedStatements) {
 		t.Error("a refused write sent something")
 	}

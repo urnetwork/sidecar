@@ -74,7 +74,8 @@ func (self *storageTakeTestCopy) row() *StorageCopy {
 
 func TestACopyOfAnotherStorageGoesOnlyByAPersonsYes(t *testing.T) {
 	for name, designated := range map[string]bool{"its device is named for a copy": true, "nobody names it": false} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			take := newStorageTakeTestCopy(t, true)
 			sidecar, keeperId, ctx := take.device.sidecar, take.keeper.sidecarId, t.Context()
 			sidecar.storageCopies().ask = func(context.Context, Id, *storageCopyAsk) (*storageCopyAnswer, error) {
@@ -127,7 +128,7 @@ func TestACopyOfAnotherStorageGoesOnlyByAPersonsYes(t *testing.T) {
 			if (record.Own != nil) != designated || designated && (bytes.Equal(record.Own.Directory, directory) || !bytes.Equal(record.Own.GenesisSha256, storageJoinTestGenesis(take.world.net))) {
 				t.Errorf("the next copy: %+v", record.Own)
 			}
-		})
+		}
 	}
 }
 
@@ -189,13 +190,13 @@ func TestACopyThatTakesOverIsNotDeleted(t *testing.T) {
 		record  *storageCopiesRecord
 		deletes bool
 	}{
-		"a copy":                    {&storageCopiesRecord{Own: own}, true},
-		"none":                      {&storageCopiesRecord{}, false},
-		"its yes came":              {&storageCopiesRecord{Own: own, Take: &storageTake{Stage: storageTakeAsked}}, false},
-		"its yes was refused":       {&storageCopiesRecord{Own: own, Take: &storageTake{Stage: storageTakeRefused}}, true},
-		"its yes is on its way":     {&storageCopiesRecord{Own: own, Drive: &storageTakeDrive{CopyId: thisId, Stage: storageDriveAsked}}, false},
-		"another one gets its yes":  {&storageCopiesRecord{Own: own, Drive: &storageTakeDrive{CopyId: otherId, Stage: storageDriveAsked}}, true},
-		"it was asked and is ended": {&storageCopiesRecord{Own: own, Drive: &storageTakeDrive{CopyId: thisId, Stage: storageDriveDone}}, true},
+		"a copy":                    {record: &storageCopiesRecord{Own: own}, deletes: true},
+		"none":                      {record: &storageCopiesRecord{}, deletes: false},
+		"its yes came":              {record: &storageCopiesRecord{Own: own, Take: &storageTake{Stage: storageTakeAsked}}, deletes: false},
+		"its yes was refused":       {record: &storageCopiesRecord{Own: own, Take: &storageTake{Stage: storageTakeRefused}}, deletes: true},
+		"its yes is on its way":     {record: &storageCopiesRecord{Own: own, Drive: &storageTakeDrive{CopyId: thisId, Stage: storageDriveAsked}}, deletes: false},
+		"another one gets its yes":  {record: &storageCopiesRecord{Own: own, Drive: &storageTakeDrive{CopyId: otherId, Stage: storageDriveAsked}}, deletes: true},
+		"it was asked and is ended": {record: &storageCopiesRecord{Own: own, Drive: &storageTakeDrive{CopyId: thisId, Stage: storageDriveDone}}, deletes: true},
 	} {
 		if deletes := test.record.deletesOwn(thisId); deletes != test.deletes {
 			t.Errorf("%s: %t", name, deletes)
@@ -209,11 +210,11 @@ func TestWhichReposOfACopyCount(t *testing.T) {
 		row    *protocol.AclRepo
 		stands bool
 	}{
-		"one that the log never heard of": {nil, true},
-		"one that stands":                 {&protocol.AclRepo{}, true},
-		"a deleted one":                   {&protocol.AclRepo{Deletion: &protocol.AclRepoDeletionRow{DeletedAt: 3}}, false},
-		"one that came back":              {&protocol.AclRepo{Deletion: &protocol.AclRepoDeletionRow{DeletedAt: 3, RestoredAt: 4}}, true},
-		"the listeners'":                  {&protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_LISTENERS}, false},
+		"one that the log never heard of": {row: nil, stands: true},
+		"one that stands":                 {row: &protocol.AclRepo{}, stands: true},
+		"a deleted one":                   {row: &protocol.AclRepo{Deletion: &protocol.AclRepoDeletionRow{DeletedAt: 3}}, stands: false},
+		"one that came back":              {row: &protocol.AclRepo{Deletion: &protocol.AclRepoDeletionRow{DeletedAt: 3, RestoredAt: 4}}, stands: true},
+		"the listeners'":                  {row: &protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_LISTENERS}, stands: false},
 	} {
 		if stands := storageCopyRepoRowStands(test.row); stands != test.stands {
 			t.Errorf("%s: %t", name, stands)

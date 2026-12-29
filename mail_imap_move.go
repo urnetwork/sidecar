@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !ios_extension
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension
 
 // MOVE (RFC 6851) and COPY in a session (QD-1477): the selected folder's messages into another through
 // MailImapStore.Transfer, whose header's move row says what each makes of f/. Archive is the folder that needs them, an

@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // An action's stored bytes, as a daemon writes them.
@@ -82,12 +83,12 @@ func testRecordVersionsKnown(versions ...uint32) func(version uint32) bool {
 	}
 }
 
-// §22.5's §16 row: versions 0 and 10 are unknown, and 1 parses. Version 3, an access request's (MCP-M6-01), version 4, a
+// §22.5's §16 row: versions 0 and 11 are unknown, and 1 parses. Version 3, an access request's (MCP-M6-01), version 4, a
 // dial or route grant's (QD-740), version 5, DESIGN-COMPUTE.md's kinds' (CACL-M12-01), version 6, a publish's sign-in
-// fields' (QD-1510), version 7, a publish re-file's (QD-1867), version 8, a requested Harness grant's (QD-2084), and
-// version 9, a mail category's, are known but invalid for DNS.
+// fields' (QD-1510), version 7, a publish re-file's (QD-1867), version 8, a requested Harness grant's (QD-2084),
+// version 9, a mail category's, and version 10, a request for one agent's, are known but invalid for DNS.
 func TestApproverRefusesUnknownVersion(t *testing.T) {
-	for _, version := range []uint32{0, 10} {
+	for _, version := range []uint32{0, 11} {
 		action := testRecordDnsAction()
 		action.Version = version
 		_, err := ParseStoredCanonicalAction(testRecordStored(t, action))
@@ -104,11 +105,13 @@ func TestApproverRefusesUnknownVersion(t *testing.T) {
 		t.Error("the parse did not keep the action or its bytes")
 	}
 	// The set is a set: 2, field 37's, known from M10 beside 1, 3 and 4 (RECORD-M10-03), 5 from M12a, 6 with §13.17's
-	// v1, 7 with BR5 (QD-1867), 8 with the requested Harness grant (QD-2084) and 9 with a mail category's address.
-	if !CanonicalActionVersionKnown(2) || CanonicalActionVersionKnown(10) || CanonicalActionVersionKnown(0) ||
+	// v1, 7 with BR5 (QD-1867), 8 with the requested Harness grant (QD-2084), 9 with a mail category's address and 10
+	// with a request for one agent.
+	if !CanonicalActionVersionKnown(2) || CanonicalActionVersionKnown(11) || CanonicalActionVersionKnown(0) ||
 		!CanonicalActionVersionKnown(1) || !CanonicalActionVersionKnown(3) || !CanonicalActionVersionKnown(4) ||
-		!CanonicalActionVersionKnown(5) || !CanonicalActionVersionKnown(6) || !CanonicalActionVersionKnown(7) || !CanonicalActionVersionKnown(8) || !CanonicalActionVersionKnown(9) {
-		t.Error("the known set is not {1, 2, 3, 4, 5, 6, 7, 8}")
+		!CanonicalActionVersionKnown(5) || !CanonicalActionVersionKnown(6) || !CanonicalActionVersionKnown(7) || !CanonicalActionVersionKnown(8) || !CanonicalActionVersionKnown(9) ||
+		!CanonicalActionVersionKnown(10) {
+		t.Error("the known set is not {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}")
 	}
 	// version 5 is DESIGN-COMPUTE.md's kinds' and kind 5's, never a dns action's
 	dnsAt5 := testRecordDnsAction()
@@ -461,4 +464,30 @@ func TestRecordOrderInPushIsDeterministic(t *testing.T) {
 	if RecordInPushOrder(reversed) {
 		t.Error("a reversed push reads as in order")
 	}
+}
+
+// An approval of request on channel, with the evidence that channel carries.
+func testRecordDecisionBody(request *StoredApprovalRequest, channel protocol.ApprovalChannel) *protocol.ApprovalDecision {
+	requestSha256 := request.Sha256()
+	payloadSha256 := request.Action.PayloadSha256()
+	decision := &protocol.ApprovalDecision{
+		ApprovalId:         request.Request.GetApprovalId(),
+		RequestSha256:      requestSha256[:],
+		PayloadSha256:      payloadSha256[:],
+		Decision:           uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE),
+		Uses:               1,
+		NotAfterMillis:     request.Request.GetNotAfterMillis(),
+		ApproverMemberId:   bytes.Repeat([]byte{0x66}, 16),
+		Channel:            uint32(channel),
+		RequesterSidecarId: request.Request.GetRequesterSidecarId(),
+		AuthPin:            &bridge.AuthPin{Version: 412, Chain: bytes.Repeat([]byte{0x12}, 32)},
+		Version:            1,
+	}
+	switch channel {
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
+		decision.EvidenceSha256 = bytes.Repeat([]byte{0x13}, 32)
+	case ApprovalChannelUnlock:
+		decision.Version = approvalDecisionVersionUnlock
+	}
+	return decision
 }

@@ -134,7 +134,8 @@ func TestProviderKeyChildren(t *testing.T) {
 	}
 }
 
-// Changing to a key's model shows its own price, or that nobody knows it, and never happens for a price.
+// Changing to a key's model shows what its provider asks to write the context, or that nobody knows it, and never happens
+// for a price.
 func TestProviderKeyNeverForItsPrice(t *testing.T) {
 	router := newHarnessScriptedRouter(t, testProviderKeyHarnessEntries()...)
 	world := newHarnessTestWorld(t, router, nil, nil)
@@ -145,7 +146,7 @@ func TestProviderKeyNeverForItsPrice(t *testing.T) {
 		t.Fatal(err)
 	}
 	priced, err := agent.ModelSwitchCost(t.Context(), testProviderKeyOpus)
-	if err != nil || priced.WriteNanoUsd != harnessTokensNanoUsd(priced.ContextTokens, 4_000_000_000) || priced.WriteNanoUsd == 0 {
+	if err != nil || priced.WriteNanoUsd != harnessTokensNanoUsd(priced.ContextTokens, 5_000_000_000) || priced.WriteNanoUsd == 0 {
 		t.Errorf("the priced one: %+v, %v", priced, err)
 	}
 	unpriced, err := agent.ModelSwitchCost(t.Context(), "anthropickey-claude-haiku-5-5-high")

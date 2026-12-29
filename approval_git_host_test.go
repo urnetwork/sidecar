@@ -43,7 +43,7 @@ func testGitHostActions(t *testing.T) map[string]*StoredCanonicalAction {
 		}
 		actions[name] = stored
 	}
-	for _, reason := range []GitHostAskReason{GitHostAskFirst, GitHostAskCloud, GitHostAskAgain, GitHostAskScheduled} {
+	for _, reason := range []GitHostAskReason{GitHostAskFirst, GitHostAskCloud, GitHostAskAgain, GitHostAskScheduled, GitHostAskAway} {
 		stored, err := NewGitRepositoryUseAction(&GitRepositoryUse{Repository: "code.example/acme/app", Reason: reason, AlsoRead: []string{"code.example/acme/private"}})
 		keep("git_repository_use_"+string(reason), stored, err)
 	}
@@ -83,6 +83,20 @@ func TestApprovalPageInstead(t *testing.T) {
 		}
 		if page.Instead == nil || page.Instead.Id != ApprovalNoteInsteadGitList || !strings.Contains(page.Instead.Text, "add the repository yourself in Settings") {
 			t.Errorf("%s: %+v", name, page.Instead)
+		}
+	}
+}
+
+// What lasts and an agent asked for says how the person does it themselves: on their only computer nobody can say yes to it.
+func TestApprovalPageInsteadOfWhatLasts(t *testing.T) {
+	for kind, want := range map[SidecarActionKind]string{
+		SidecarActionAgentConfigWrite:   ApprovalNoteInsteadRulesFile,
+		SidecarActionAgentConfigDelete:  ApprovalNoteInsteadRulesFile,
+		SidecarActionComputeBudgetRaise: ApprovalNoteInsteadBudget,
+	} {
+		instead := (&ApprovalRender{Kind: kind}).Page().Instead
+		if instead == nil || instead.Id != want || !strings.Contains(instead.Text, "yourself") || strings.Contains(instead.Text, "key") {
+			t.Errorf("kind %d: %+v", kind, instead)
 		}
 	}
 }

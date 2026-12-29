@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"slices"
 )
 
 // Searches the member's held history from the in-process app.
@@ -29,7 +30,7 @@ func (self *Sidecar) searchSessions(ctx context.Context, filter *SessionSearchFi
 	if err != nil {
 		return nil, err
 	}
-	result, err := storage.Search(ctx, filter)
+	result, _, err := storage.searchForPerson(ctx, filter, nil)
 	if _, failedRead := err.(*sessionSearchBodyError); err != nil && !failedRead {
 		return nil, err
 	}
@@ -49,6 +50,64 @@ func (self *Sidecar) sessionSearchStorage(record *SidecarRecord) (*SessionStorag
 			}
 			return component.harness
 		}})
+}
+
+// The search that a person asks for: what session_search.go finds in held text, and, where runs were left out since their
+// text was never read on this device, again with their text. It reads the newest runs first, within the bytes that a
+// search may hold and SearchReadTimeout. What it still lacks then stays named in the answer, and a later search goes on
+// from there. A failure to read leaves the answer as it was.
+func (self *SessionStorage) searchForPerson(ctx context.Context, filter *SessionSearchFilter, scope *sessionSearchScope) (*SessionSearchResult, sessionSearchWitness, error) {
+	result, witness, err := self.search(ctx, filter, scope)
+	readCtx, cancel := context.WithTimeout(ctx, self.settings.SearchReadTimeout)
+	defer cancel()
+	for err == nil && result.Incomplete != nil && self.readUnsearched(readCtx, result.Incomplete, scope, witness.readByteCount) {
+		result, witness, err = self.search(ctx, filter, scope)
+	}
+	return result, witness, err
+}
+
+// Reads the text of the runs that a search left out, readByteCount bytes of the searches' budget being used already.
+// True if a search can find more now: a body came, or the vault that was being read is whole.
+func (self *SessionStorage) readUnsearched(ctx context.Context, incomplete *SessionSearchIncomplete, scope *sessionSearchScope, readByteCount int) bool {
+	unread := slices.Concat(incomplete.NotSearched, incomplete.PartiallySearched)
+	if len(unread) == 0 && (!incomplete.HistoryUnavailable || incomplete.StoppedEarly) {
+		return false
+	}
+	if scope == nil {
+		current, err := self.record.SessionReader().searchScope()
+		if err != nil {
+			return false
+		}
+		scope = &current
+	}
+	reader := self.record.reader
+	if err := reader.Sync(ctx, scope.vault); err != nil {
+		return false
+	}
+	if incomplete.HistoryUnavailable {
+		return ctx.Err() == nil
+	}
+	left := int64(self.settings.SearchBodyByteCount - readByteCount)
+	fetched := 0
+	for _, runId := range unread {
+		count, err := reader.fetchBodies(ctx, scope.vault, recordBodySelection{
+			sessionRunId: &runId,
+			newest:       true,
+			selects: func(entry *RecordReadEntry) bool {
+				byteCount := sessionEntryByteCount(entry)
+				if left < byteCount {
+					return false
+				}
+				left -= byteCount
+				return true
+			},
+		})
+		fetched += count
+		if err != nil {
+			break
+		}
+	}
+	return 0 < fetched
 }
 
 // Checks held text in the selected runs under the session settings' budgets.

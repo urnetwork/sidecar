@@ -110,7 +110,7 @@ func (self *epochWorld) loseSiteUnplacedTo(authState evsservice.EvsAuthState, se
 	}
 	t.Cleanup(engine.Close)
 	lost := self.cluster
-	self.host, self.cluster, self.engine = host, cluster, engine
+	self.host, self.cluster, self.engine, self.settings = host, cluster, engine, settings
 	return lost
 }
 

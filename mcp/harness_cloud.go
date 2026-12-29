@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Cloud agents (§16.9, R-MCP-10, D-MCP-7, owner decision 49; QD-041's key rule; MCP-M4-02): how `ur` in a harness VM
 // comes by its auth key. The rule is a key file, never an environment variable:

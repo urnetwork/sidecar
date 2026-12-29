@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Why a run of a program did not start (DESIGN-COMPUTE §29.4, §29.9, §29.12): a code with what it names, so that every
 // surface says it in a sentence of its own and leads to the way out. The message is for a log or a terminal's detail, and
 // no surface has to read it. It crosses ur daemon whole (DaemonRpcErrorData.ProgramRun). In every build, since a

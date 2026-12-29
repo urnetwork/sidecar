@@ -96,8 +96,8 @@ type testGkmIntake struct {
 	stateLock   sync.Mutex
 	wakes       []*sidecar.GkmHintWake
 	resyncCount int
-	// at key-packages-low's wake, the passes the intake had finished before the one running it
-	lowPasses chan int
+	// at the wake of the pending hint that names no group, the passes the intake had finished before the one running it
+	lastPasses chan int
 }
 
 func newTestGkmIntake(t *testing.T, subscribe sidecar.GkmSubscribeFunction) *testGkmIntake {
@@ -107,19 +107,19 @@ func newTestGkmIntake(t *testing.T, subscribe sidecar.GkmSubscribeFunction) *tes
 		t.Fatal(err)
 	}
 	t.Cleanup(hints.Close)
-	self := &testGkmIntake{hints: hints, lowPasses: make(chan int, 16)}
+	self := &testGkmIntake{hints: hints, lastPasses: make(chan int, 16)}
 	record := func(ctx context.Context, wake *sidecar.GkmHintWake) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.wakes = append(self.wakes, wake)
 	}
-	for _, kind := range []protocol.GkmHintKind{protocol.GkmHintKind_GKM_HINT_PENDING, protocol.GkmHintKind_GKM_HINT_WELCOME, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING} {
-		hints.SetHandler(kind, record)
-	}
-	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW, func(ctx context.Context, wake *sidecar.GkmHintWake) {
+	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, record)
+	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, func(ctx context.Context, wake *sidecar.GkmHintWake) {
 		record(ctx, wake)
-		passCount, _ := hints.Passes()
-		self.lowPasses <- passCount
+		if wake.GroupId == nil {
+			passCount, _ := hints.Passes()
+			self.lastPasses <- passCount
+		}
 	})
 	hints.AddResync(func(ctx context.Context) {
 		self.stateLock.Lock()
@@ -139,21 +139,21 @@ func (self *testGkmIntake) take(t *testing.T, hints []*protocol.PushHint) (wakes
 	return self.settle(t, testPublisherTimeout)
 }
 
-// Waits until the pass that took key-packages-low's wake, which a test sends last, has finished, so every
+// Waits until the pass that took the pending hint of no group, which a test sends last, has finished, so every
 // wake and any resync the notices before it asked for has run, and answers them. timeout, real time,
 // only fails a test that would otherwise hang.
 func (self *testGkmIntake) settle(t *testing.T, timeout time.Duration) (wakes []*sidecar.GkmHintWake, resyncCount int) {
 	t.Helper()
-	var lowPassCount int
+	var lastPassCount int
 	select {
-	case lowPassCount = <-self.lowPasses:
+	case lastPassCount = <-self.lastPasses:
 	case <-time.After(timeout):
-		t.Fatal("the intake never took key-packages-low's wake")
+		t.Fatal("the intake never took the last hint's wake")
 	}
 	guard := time.After(timeout)
 	for {
 		passCount, changed := self.hints.Passes()
-		if lowPassCount < passCount {
+		if lastPassCount < passCount {
 			break
 		}
 		select {
@@ -168,7 +168,7 @@ func (self *testGkmIntake) settle(t *testing.T, timeout time.Duration) (wakes []
 }
 
 // Two late asks reaching one holder at once, for two groups, with a pending wake for one of them and the
-// holder's key-packages-low behind them, all on its per-client gkm topic in one batch: each is distinct,
+// holder's pending hint of no group behind them, all on its per-client gkm topic in one batch: each is distinct,
 // so each goes with its bytes and the holder's intake wakes each ask's delivery by its group and
 // recipient, asking no resync. Keeping only the topic's last body, the publisher sent the first three
 // bare, which the intake took as lost hints, waking neither delivery.
@@ -181,7 +181,7 @@ func TestPublisherKeepsDistinctGkmWorkHintsOfOneBatch(t *testing.T) {
 		testGkmHintBody(t, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, &groupId, recipient),
 		testGkmHintBody(t, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, &otherGroupId, recipient),
 		testGkmHintBody(t, protocol.GkmHintKind_GKM_HINT_PENDING, &groupId, ""),
-		testGkmHintBody(t, protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW, nil, ""),
+		testGkmHintBody(t, protocol.GkmHintKind_GKM_HINT_PENDING, nil, ""),
 	}
 	results := []*pushservice.PushHintResult{}
 	for _, body := range bodies {
@@ -206,7 +206,7 @@ func TestPublisherKeepsDistinctGkmWorkHintsOfOneBatch(t *testing.T) {
 		{kind: protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, groupId: groupId, recipient: recipient},
 		{kind: protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, groupId: otherGroupId, recipient: recipient},
 		{kind: protocol.GkmHintKind_GKM_HINT_PENDING, groupId: groupId},
-		{kind: protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW},
+		{kind: protocol.GkmHintKind_GKM_HINT_PENDING},
 	})
 }
 
@@ -383,7 +383,7 @@ func TestPublisherDistinctGkmWorkHintsReachTheClientsIntake(t *testing.T) {
 	for _, body := range [][]byte{
 		testGkmHintBody(t, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, &groupId, recipient),
 		testGkmHintBody(t, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, &otherGroupId, recipient),
-		testGkmHintBody(t, protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW, nil, ""),
+		testGkmHintBody(t, protocol.GkmHintKind_GKM_HINT_PENDING, nil, ""),
 	} {
 		env.hint(t, &sidecar.ClientHint{Topic: sidecar.PushTopicGkm, Version: uint64(env.publisherClock.Now().UnixMicro()), Kind: uint32(protocol.MessageType_GKM_HINT), Body: body})
 	}
@@ -396,7 +396,7 @@ func TestPublisherDistinctGkmWorkHintsReachTheClientsIntake(t *testing.T) {
 	expectGkmWakes(t, wakes, []testGkmWakeKey{
 		{kind: protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, groupId: groupId, recipient: recipient},
 		{kind: protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, groupId: otherGroupId, recipient: recipient},
-		{kind: protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW},
+		{kind: protocol.GkmHintKind_GKM_HINT_PENDING},
 	})
 }
 
@@ -420,7 +420,7 @@ func TestPublisherGkmWorkHintRepeatReachesTheClientsIntakeOnce(t *testing.T) {
 		repeated,
 		testGkmHintBody(t, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, &otherGroupId, recipient),
 		repeated,
-		testGkmHintBody(t, protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW, nil, ""),
+		testGkmHintBody(t, protocol.GkmHintKind_GKM_HINT_PENDING, nil, ""),
 	} {
 		env.hint(t, &sidecar.ClientHint{Topic: sidecar.PushTopicGkm, Version: uint64(env.publisherClock.Now().UnixMicro()), Kind: uint32(protocol.MessageType_GKM_HINT), Body: body})
 	}
@@ -433,7 +433,7 @@ func TestPublisherGkmWorkHintRepeatReachesTheClientsIntakeOnce(t *testing.T) {
 	expectGkmWakes(t, wakes, []testGkmWakeKey{
 		{kind: protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, groupId: otherGroupId, recipient: recipient},
 		{kind: protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, groupId: groupId, recipient: recipient},
-		{kind: protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW},
+		{kind: protocol.GkmHintKind_GKM_HINT_PENDING},
 	})
 }
 

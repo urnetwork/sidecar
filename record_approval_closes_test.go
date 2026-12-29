@@ -66,7 +66,8 @@ func (self *testSpendNet) closesCancel(request *StoredApprovalRequest, device te
 
 // A denial or a cancel closes a request where a device admitted to approve for its member signed it: one revoked since and
 // one of a member who left count, a read_only or an ephemeral device of the same member does not, whose answers no
-// requester takes. A harness's denial is the requesting sidecar's own, whether or not its member is asked.
+// requester takes. A harness's denial is the requesting sidecar's own, whether or not its member is asked. A sidecar that
+// may approve nothing takes back what it asked for itself, and denies it no more than it does another's.
 func TestAnswerClosesFromAnApprovingDeviceAlone(t *testing.T) {
 	net := newTestSpendNet(t)
 	device := protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE
@@ -82,6 +83,7 @@ func TestAnswerClosesFromAnApprovingDeviceAlone(t *testing.T) {
 	auth := NewRecordAuthView(net.log.State())
 	both := testClosesRequest(t, net.laptop.sidecarId, net.timeMs+testConfigHourMs, net.member, net.other)
 	others := testClosesRequest(t, net.laptop.sidecarId, net.timeMs+testConfigHourMs, net.other)
+	briefs := testClosesRequest(t, brief.sidecarId, net.timeMs+testConfigHourMs, net.member)
 	for _, test := range []struct {
 		name    string
 		request *StoredApprovalRequest
@@ -103,6 +105,9 @@ func TestAnswerClosesFromAnApprovingDeviceAlone(t *testing.T) {
 		{name: "another sidecar's harness", request: others, answer: net.closesDenial(others, net.phone, harness)},
 		{name: "a denial by its member, not asked", request: others, answer: net.closesDenial(others, net.phone, device)},
 		{name: "a cancel by its member, not asked", request: others, answer: net.closesCancel(others, net.phone, net.phone.sidecarId), closes: true},
+		{name: "an ephemeral requester's own cancel", request: briefs, answer: net.closesCancel(briefs, brief, brief.sidecarId), closes: true},
+		{name: "a stranger's cancel in an ephemeral requester's name", request: briefs, answer: net.closesCancel(briefs, stranger, brief.sidecarId)},
+		{name: "an ephemeral requester's own denial", request: briefs, answer: net.closesDenial(briefs, brief, device)},
 	} {
 		if closes := recordAnswerCloses(auth, test.request, test.answer); closes != test.closes {
 			t.Errorf("%s closes the request: %t", test.name, closes)
@@ -205,7 +210,7 @@ func TestAnAnswerToARequestThisBuildCannotReadShows(t *testing.T) {
 	auth := NewRecordAuthView(net.log.State())
 	request := testClosesRequest(t, net.laptop.sidecarId, net.timeMs+testConfigHourMs, net.member)
 	newer := proto.Clone(request.Request).(*protocol.ApprovalRequest)
-	newer.Version = approvalRequestVersion3 + 1
+	newer.Version = approvalRequestVersion4 + 1
 	stored := testRecordStored(t, newer)
 	if _, err := ParseStoredApprovalRequest(stored); !errors.Is(err, ErrApprovalVersionUnknown) {
 		t.Fatalf("a request of a version no build here knows: %v", err)

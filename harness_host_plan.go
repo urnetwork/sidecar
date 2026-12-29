@@ -307,7 +307,7 @@ func (self *HarnessHostPool) reportsForCommandsWithLock(id Id) bool {
 // command doesn't: an enclave's agent runs its own where it is, and a device's
 // in the enclaves that report for its commands, while places says that they
 // may still go to more than one (§35.16).
-func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave, places bool) (HarnessHostForecast, error) {
+func (self *HarnessHostPool) forecast(agent *harnessAgent, plan *AgentWorkPlan, enclave, places bool) (HarnessHostForecast, error) {
 	eligible := self.sourceSnapshot()
 	for id, source := range eligible {
 		if !source.Allowed(context.Background()) {
@@ -329,7 +329,7 @@ func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave, places bool)
 		}
 		sample := host.sample
 		free := !sample.Pressure && sample.Thermal != "critical" && (!host.source.Phone || sample.Foreground)
-		take := harnessForecastHost{steps: free && enclave == host.source.Enclave && (host.source.Local || host.source.launch != nil)}
+		take := harnessForecastHost{steps: free && enclave == host.source.Enclave && (host.source.Local || host.source.takesStepsOf(agent))}
 		if enclave {
 			// Its own host is the only one its commands have, busy or not.
 			take.commands = host.source.Local
@@ -465,5 +465,5 @@ func (self *harnessAgent) fittedMinutes(plan *AgentWorkPlan) time.Duration {
 // The schedule of the agent's own plan on the hosts its work may take.
 func (self *harnessAgent) forecast(plan *AgentWorkPlan) (HarnessHostForecast, error) {
 	enclave := self.profile == HarnessProfileEnclave
-	return self.harness.hostPool().forecast(plan, enclave, !enclave && self.placesCommands())
+	return self.harness.hostPool().forecast(self, plan, enclave, !enclave && self.placesCommands())
 }

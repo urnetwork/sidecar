@@ -11,7 +11,8 @@
 // only the next ListChunkCount names in order, and another pass gets the ones after those.
 //
 // The walk skips a name the store never writes (storage_format.go). A file that has one of the store's names but is not
-// that key's object fails the list. Leaving it out would make the list look whole when it is not.
+// that key's object fails the list, which then names it (storage_unreadable.go). Leaving it out would make the list look whole
+// when it is not.
 //
 // ListObjects lists every object, for a migration and an export (§11.13.1). CountBytes adds up their files, for the
 // store's cap.
@@ -57,6 +58,8 @@ type StorageObject struct {
 	// An index entry's state while its head lists path-epoch sources (EvsEntryStateMetadataKey), "" for none: the only
 	// metadata a list names, since a store restored without it would read a removed path again from a source epoch.
 	EntryState string
+	// Its header doesn't read, so nothing but its key is known. Only who asks for these gets one (storage_unreadable.go).
+	Damaged bool
 }
 
 // The object at key as its header describes it.
@@ -70,7 +73,8 @@ func (self *storageObject) listed(key string) *StorageObject {
 }
 
 // Every object of the store after the key after, in key order, at most limit of them, and whether more follow. Control
-// files are not objects.
+// files are not objects. At an object whose header doesn't read it ends with those before it, that more follow, and an error that
+// names it (storage_unreadable.go).
 func (self *StorageBackend) ListObjects(ctx context.Context, after string, limit int) ([]*StorageObject, bool, error) {
 	if limit <= 0 {
 		return nil, false, fmt.Errorf("a list limit of %d", limit)
@@ -80,6 +84,10 @@ func (self *StorageBackend) ListObjects(ctx context.Context, after string, limit
 	more, err := self.list(ctx, "", after, limit, deadline, nil, func(object *storageObject, key string) {
 		objects = append(objects, object.listed(key))
 	})
+	var unreadable *storageUnreadableError
+	if errors.As(err, &unreadable) {
+		return objects, true, err
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -198,7 +206,10 @@ func (self *StorageBackend) list(ctx context.Context, keyPrefix string, startAft
 		}
 		object, err := self.openObject(key, path)
 		if errors.Is(err, ErrBlobNotFound) {
-			return false, fmt.Errorf("%w: a name whose file is gone", ErrStorageDamaged)
+			return false, &storageUnreadableError{key: key, err: fmt.Errorf("%w: a name whose file is gone", ErrStorageDamaged)}
+		}
+		if errors.Is(err, ErrStorageDamaged) {
+			return false, &storageUnreadableError{key: key, err: err}
 		}
 		if err != nil {
 			return false, err

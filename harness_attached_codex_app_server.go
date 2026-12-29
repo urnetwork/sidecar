@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // QD-1613. A local app-server session can be used only when the pinned
 // release has passed live conformance and this exact thread belongs to

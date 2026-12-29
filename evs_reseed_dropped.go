@@ -17,7 +17,16 @@
 //	          which a cancel this device never saw may have called off. The DROP takes it at the store it goes to
 //	withheld  only a DROP that the store the walk goes to reports done, which nothing undoes, holds back what a mirror
 //	          still holds: the inline content of a version it lists goes as zeros, and the segments and slots that no
-//	          kept version of any ref names stay out, so that store is not given again what its own job deleted
+//	          kept version of any ref names stay out, so that store is not given again what its own job deleted. Where the
+//	          walk knows how far that store is (EvsReseedArgs.Stored), a DROP in its history counts as done too from its
+//	          job's start on, in whatever phase, and once the store lists it no more, as it does 30 d after its end
+//	unheard   a mirror of a device that was off may end before a DROP. So a walk that knows how far the store is looks,
+//	          before it sends anything, at what that store's history has past the mirror's: a DROP there ends the walk,
+//	          ErrEvsReseedDropUnheard, until the mirror's sync brought it. A question that isn't answered ends it as well.
+//	          A ref that the store has with another history sends nothing, since no sync brings its DROPs here, and one with
+//	          a DROP that the mirror can't read sends only what lies past the store's head. Both are told as not brought
+//	deleted   a store lists nothing of a deleted repo, though it takes its history back. There the walk names the mirror's
+//	          own heads, from the newest down, as the end of a re-seed does, till the store has one of them
 //	source    while a move copies its source (evs_migration_objects.go), a DROP may commit past the head it lists: content
 //	          missing that no DROP below it took makes the copy list the source again, ErrEvsReadStale, where the head
 //	          has moved
@@ -32,6 +41,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -56,8 +66,10 @@ type evsReplayDrops struct {
 	// nil until read
 	held   *evsHeldDrops
 	proofs map[uint64]*protocol.EvsReseedDrop
-	// whether a version was not held, so that a drop or a cancel may be unread
-	partial bool
+	// the versions that were not held, any of which may be a drop or a cancel
+	unread []uint64
+	// whether a version that is held and can't be read is one of those too, and no error
+	passes bool
 }
 
 // Reads the ref's DROPs and cancels, once.
@@ -71,8 +83,7 @@ func (self *evsReplayDrops) read(ctx context.Context) error {
 			return err
 		}
 		statement, err := self.statementAt(version)
-		if errors.Is(err, ErrEvsReseedMirrorPartial) {
-			self.partial = true
+		if self.isUnread(ctx, version, err) {
 			continue
 		}
 		if err != nil {
@@ -82,15 +93,18 @@ func (self *evsReplayDrops) read(ctx context.Context) error {
 			continue
 		}
 		drop, err := self.dropAt(ctx, version, statement)
-		if errors.Is(err, ErrEvsReseedMirrorPartial) {
-			self.partial = true
+		if self.isUnread(ctx, version, err) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
 		if drop == nil || drop.History == nil {
-			return fmt.Errorf("%w: a drop's push with no body", ErrEvsMirrorRecordInvalid)
+			err := fmt.Errorf("%w: a drop's push with no body", ErrEvsMirrorRecordInvalid)
+			if self.isUnread(ctx, version, err) {
+				continue
+			}
+			return err
 		}
 		if self.signedBy != nil {
 			if err := self.signedBy(statement, drop.Cancel()); errors.Is(err, ErrEvsStatementRefused) {
@@ -100,13 +114,24 @@ func (self *evsReplayDrops) read(ctx context.Context) error {
 				return err
 			}
 		}
-		if err := held.addSigned(version, statement, drop); err != nil {
+		if err := held.addSigned(version, statement, drop); self.isUnread(ctx, version, err) {
+			continue
+		} else if err != nil {
 			return err
 		}
 		proofs[version] = &protocol.EvsReseedDrop{Statement: statement.Bytes, Body: drop.Body}
 	}
 	self.held, self.proofs = held, proofs
 	return nil
+}
+
+// Whether err leaves the version among those unread.
+func (self *evsReplayDrops) isUnread(ctx context.Context, version uint64, err error) bool {
+	if err == nil || ctx.Err() != nil || !self.passes && !errors.Is(err, ErrEvsReseedMirrorPartial) {
+		return false
+	}
+	self.unread = append(self.unread, version)
+	return true
 }
 
 // The DROP listing each change of the push at version that came as zeros, by the DROP's version.
@@ -217,7 +242,7 @@ func (self *evsReseedRun) refDrops(ref *EvsReseedRef) *evsReplayDrops {
 // The DROPs of ref up to the version the mirror holds, read from its statements as they are asked for.
 func (self *evsReseedRun) newRefDrops(ref *EvsReseedRef) *evsReplayDrops {
 	return &evsReplayDrops{
-		now: self.repo.client.clock.Now(), through: ref.MirrorVersion,
+		now: self.repo.client.clock.Now(), through: ref.MirrorVersion, passes: self.stored != nil,
 		statementAt: func(version uint64) (*EvsStatement, error) { return self.heldStatement(ref, version) },
 		dropAt: func(ctx context.Context, version uint64, statement *EvsStatement) (*EvsCheckedDrop, error) {
 			held, err := self.heldVersion(ref, version)
@@ -354,27 +379,192 @@ func (self *evsReseedRun) doneThere(drops *evsReplayDrops, commitVersion uint64,
 	return drop
 }
 
-// Asks the store the walk goes to which of the repo's DROPs are done there. One that does not say has none: what the
-// mirror holds is then sent, and nothing is lost by it.
-func (self *evsReseedRun) readDoneDrops(ctx context.Context) error {
-	self.doneDropIds = map[string]bool{}
-	statuses, err := self.repo.dropStatuses(ctx)
-	if err != nil {
-		return ctx.Err()
+// How many of the mirror's heads of a ref a walk names to a store that lists none.
+const evsReseedAskStoredMaxCount = 1024
+
+// Finds how far a store that lists nothing of the repo has each ref: see the file header's deleted row. A ref it has as no
+// head named here, further on or with another history, stands apart.
+func (self *evsReseedRun) askStored(ctx context.Context, refs []*EvsMirrorRef) error {
+	self.stored = map[Id]*EvsReseedStored{}
+	for _, ref := range refs {
+		if ref.Version == 0 {
+			continue
+		}
+		// the chain at each version, as far as the mirror holds the statements up to it
+		chains := map[uint64][sha256.Size]byte{}
+		chain := EvsChainStart(self.repo.repoId, ref.RefId)
+		for version := uint64(1); version <= ref.Version; version += 1 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			statement, err := self.heldStatement(&EvsReseedRef{RefId: ref.RefId}, version)
+			if err != nil {
+				break
+			}
+			pushId, err := IdFromBytes(statement.Push.GetPushId())
+			if err != nil {
+				break
+			}
+			chain = EvsChainNext(chain, pushId, statement.Sha256)
+			chains[version] = chain
+		}
+		chains[ref.Version] = ref.Chain
+		self.apart[ref.RefId] = true
+		for version := ref.Version; 0 < version && ref.Version-version < evsReseedAskStoredMaxCount; version -= 1 {
+			chain, ok := chains[version]
+			if !ok {
+				continue
+			}
+			_, err := self.post(ctx, &protocol.EvsReseedRequest{End: &protocol.EvsReseedEnd{RefId: ref.RefId.Bytes(), Version: version, Chain: chain[:]}})
+			if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) {
+				continue
+			}
+			if err != nil && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
+				return err
+			}
+			if err == nil {
+				self.stored[ref.RefId] = &EvsReseedStored{Version: version, Chain: chain}
+			}
+			delete(self.apart, ref.RefId)
+			break
+		}
 	}
-	for _, status := range statuses {
-		if status.GetState() == protocol.EvsDropState_EVS_DROP_DONE {
-			self.doneDropIds[string(status.GetDropId())] = true
+	return nil
+}
+
+// Holds the mirror to how far the store has each ref, before anything is sent: see the file header's unheard row.
+func (self *evsReseedRun) holdToStored(ctx context.Context, refs []*EvsMirrorRef) error {
+	for _, ref := range refs {
+		stored := self.stored[ref.RefId]
+		if stored == nil || ref.Version == 0 {
+			continue
+		}
+		if stored.Version == ref.Version {
+			self.apart[ref.RefId] = stored.Chain != ref.Chain
+			continue
+		}
+		// what both have the statement of, the same one where one goes on from the other
+		own, err := self.held(EvsMirrorStatementKey(ref.RefId, min(ref.Version, stored.Version)))
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			// no telling whether a DROP came between either
+			self.unsure[ref.RefId] = stored.Version
+			continue
+		}
+		there, err := self.statementsThere(ctx, ref.RefId, min(ref.Version, stored.Version), stored.Version, ref.Version < stored.Version)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(there[0].Bytes, own) {
+			self.apart[ref.RefId] = true
+			continue
+		}
+		if slices.ContainsFunc(there[1:], evsStatementDrops) {
+			return fmt.Errorf("%w: ref %s", ErrEvsReseedDropUnheard, ref.RefId)
+		}
+	}
+	return nil
+}
+
+// Whether a statement's push is a DROP or a cancel.
+func evsStatementDrops(statement *EvsStatement) bool {
+	return statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) != 0
+}
+
+// The statements the store the walk goes to has of a ref, from version on: that one alone, or through the version given.
+func (self *evsReseedRun) statementsThere(ctx context.Context, refId Id, version uint64, through uint64, all bool) ([]*EvsStatement, error) {
+	client := self.repo.client
+	replyByteLimit := int64(0)
+	if !all {
+		through, replyByteLimit = version, client.verifier.movedFoldReplyByteCount()
+	}
+	read, err := client.readLogWithin(ctx, self.repo.repoId, refId, version, through, replyByteLimit)
+	if err != nil {
+		return nil, err
+	}
+	statements := []*EvsStatement{}
+	for i, each := range read {
+		if each.GetVersion() != version+uint64(i) {
+			return nil, fmt.Errorf("%w: a log that skips version %d", ErrEvsChainBroken, version+uint64(i))
+		}
+		statement, err := ParseEvsStatement(each.GetStatement())
+		if errors.Is(err, ErrEvsFormatUnsupported) {
+			statement, err = ParseEvsStatementFormat2(each.GetStatement())
+		}
+		if err != nil {
+			return nil, err
+		}
+		statements = append(statements, statement)
+	}
+	if uint64(len(statements)) != through-version+1 {
+		return nil, fmt.Errorf("%w: a log with no version %d below its head", ErrEvsChainBroken, version+uint64(len(statements)))
+	}
+	return statements, nil
+}
+
+// Whether the store the walk goes to deleted what a DROP of ref lists, for good. Of one that its table doesn't have, its
+// history alone says so (stored, nil where that isn't known). An executing one counts in every phase: its job deletes in
+// rounds, what is young last, and never looks again at what it took. No later cancel stops it, and one that came before is in
+// the store's history, which the mirror has.
+func (self *evsReseedRun) ranThere(table *evsDropTable, drop *evsHeldDrop, stored *EvsReseedStored) bool {
+	for _, status := range table.statuses {
+		if !bytes.Equal(status.GetDropId(), drop.dropId.Bytes()) {
+			continue
+		}
+		return status.GetState() == protocol.EvsDropState_EVS_DROP_DONE ||
+			self.stored != nil && status.GetState() == protocol.EvsDropState_EVS_DROP_EXECUTING
+	}
+	at := table.at
+	if at.IsZero() {
+		at = self.repo.client.clock.Now()
+	}
+	return stored != nil && drop.version <= stored.Version && !at.Before(evsTime(drop.lists.History().GetNotBeforeMs()))
+}
+
+// Holds what the mirror can't read of ref to the store's history: a DROP there leaves everything the store has of the ref
+// unsure.
+func (self *evsReseedRun) holdUnread(ctx context.Context, ref *EvsMirrorRef, drops *evsReplayDrops) error {
+	stored := self.stored[ref.RefId]
+	if stored == nil || self.unsure[ref.RefId] != 0 {
+		return nil
+	}
+	for _, version := range drops.unread {
+		if stored.Version < version {
+			break
+		}
+		if self.unlisted {
+			// nothing tells
+			self.unsure[ref.RefId] = stored.Version
+			break
+		}
+		there, err := self.statementsThere(ctx, ref.RefId, version, version, false)
+		if err != nil {
+			return err
+		}
+		if evsStatementDrops(there[0]) {
+			self.unsure[ref.RefId] = stored.Version
+			break
 		}
 	}
 	return nil
 }
 
 // Reads which segments and slots the mirror still holds that a DROP done at the store the walk goes to took: those a
-// version such a DROP lists names and no other version of any ref the mirror holds. A mirror of a store that ran no
-// erasure reads its statements alone. One the mirror holds only in part tells nothing of what a missing version names,
-// so there everything it holds is sent.
+// version such a DROP lists names and no other version of any ref the mirror holds. A walk that doesn't know how far the
+// store is asks for its DROPs where the mirror holds one, sends everything where it gets no answer, and, since a mirror held
+// only in part tells nothing of what a missing version names, there too. One that knows always asks, unlisted aside, for a
+// store that lists nothing of the repo, and what it can't read it doesn't count: a store that ran a DROP has what another
+// version names.
 func (self *evsReseedRun) readWithheld(ctx context.Context, refs []*EvsMirrorRef) error {
+	table := &evsDropTable{}
+	if self.stored != nil && !self.unlisted {
+		var err error
+		if table, err = self.repo.dropTable(ctx); err != nil {
+			return err
+		}
+	}
 	if !self.format2 {
 		return nil
 	}
@@ -389,28 +579,61 @@ func (self *evsReseedRun) readWithheld(ctx context.Context, refs []*EvsMirrorRef
 			// the walk stops where it meets what cannot be read
 			return nil
 		}
-		if drops.partial {
+		if self.stored == nil && len(drops.unread) != 0 {
 			return nil
+		}
+		if err := self.holdUnread(ctx, ref, drops); err != nil {
+			return err
 		}
 		dropping = dropping || 0 < len(drops.held.drops)
 		refDrops[i] = drops
 	}
-	if !dropping {
-		return nil
+	if self.stored == nil && dropping {
+		// one that does not say has none done: what the mirror holds is then sent, and nothing is lost by it
+		answered, err := self.repo.dropTable(ctx)
+		if err != nil {
+			return ctx.Err()
+		}
+		table = answered
 	}
-	if err := self.readDoneDrops(ctx); err != nil || len(self.doneDropIds) == 0 {
-		return err
+	self.doneDropIds = map[string]bool{}
+	for i, ref := range refs {
+		if self.apart[ref.RefId] {
+			continue
+		}
+		for _, drop := range refDrops[i].held.drops {
+			if self.ranThere(table, drop, self.stored[ref.RefId]) {
+				self.doneDropIds[string(drop.dropId.Bytes())] = true
+			}
+		}
+		// one done there that the mirror has nothing of, though the heads say nothing of it
+		if self.stored != nil && self.unsure[ref.RefId] == 0 && slices.ContainsFunc(table.statuses, func(status *protocol.EvsDropStatus) bool {
+			return status.GetState() == protocol.EvsDropState_EVS_DROP_DONE && bytes.Equal(status.GetRefId(), ref.RefId.Bytes()) &&
+				!slices.ContainsFunc(refDrops[i].held.drops, func(drop *evsHeldDrop) bool { return bytes.Equal(drop.dropId.Bytes(), status.GetDropId()) })
+		}) {
+			return fmt.Errorf("%w: ref %s", ErrEvsReseedDropUnheard, ref.RefId)
+		}
+	}
+	if len(self.doneDropIds) == 0 {
+		return nil
 	}
 	// each version's names to visit, whether a DROP done there lists it told; false where one could not be read
 	names := func(i int, visit func(id []byte, taken bool)) (bool, error) {
 		walk := &EvsReseedRef{RefId: refs[i].RefId, MirrorVersion: refs[i].Version}
-		for version := uint64(1); version <= walk.MirrorVersion; version += 1 {
+		if self.apart[walk.RefId] {
+			// nothing of it goes
+			return true, nil
+		}
+		for version := self.unsure[walk.RefId] + 1; version <= walk.MirrorVersion; version += 1 {
 			if err := ctx.Err(); err != nil {
 				return false, err
 			}
 			held, err := self.heldVersion(walk, version)
+			if err != nil && self.stored != nil && ctx.Err() == nil {
+				continue
+			}
 			if err != nil {
-				return false, nil
+				return false, ctx.Err()
 			}
 			epoch := max(1, held.statement.Push.GetPathEpoch())
 			if protocol.EvsRefMode(held.statement.Push.GetRefMode()) != protocol.EvsRefMode_EVS_REF_FILE {
@@ -424,7 +647,9 @@ func (self *evsReseedRun) readWithheld(ctx context.Context, refs []*EvsMirrorRef
 					continue
 				}
 				entry := &protocol.EvsEntryVersion{}
-				if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
+				if err := proto.Unmarshal(change.EntryVersion, entry); err != nil && self.stored != nil {
+					continue
+				} else if err != nil {
 					return false, nil
 				}
 				taken := self.doneThere(refDrops[i], version, epoch, change.TokenPath, entry.GetVersion()) != nil

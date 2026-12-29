@@ -284,15 +284,17 @@ func TestEnclaveEgressChoicesLeavesDirect(t *testing.T) {
 		{name: "auto", choice: "auto", first: EnclaveEgressAuto, filed: auto, mode: EnclaveEgressAuto},
 		{name: "device", choice: "exit-a", exitId: exit, first: EnclaveEgressNone, filed: exits, mode: EnclaveEgressExits},
 		{name: "tag", choice: "tag:work", tagId: tag, first: EnclaveEgressNone, filed: exits, mode: EnclaveEgressExits},
+		// the enclave's own row holds until the sponsor's next one is filed, over what the file says
 		{name: "none over exits", choice: "none", row: &BridgeLedgerEgress{Mode: exits, ExitSidecarIds: []Id{exit}},
-			first: EnclaveEgressNone, filed: none, mode: EnclaveEgressNone},
+			first: EnclaveEgressExits, filed: none, mode: EnclaveEgressNone},
 		{name: "auto over none", choice: "auto", row: &BridgeLedgerEgress{Mode: none}, first: EnclaveEgressNone, filed: auto, mode: EnclaveEgressAuto},
 		{name: "tag over a device", choice: "tag:work", tagId: tag, row: &BridgeLedgerEgress{Mode: exits, ExitSidecarIds: []Id{exit}},
 			first: EnclaveEgressExits, filed: exits, mode: EnclaveEgressExits},
 		// it passes none on the way, so what it took while it was offline before is said and signed
 		{name: "device after input offline", choice: "exit-a", exitId: exit, first: EnclaveEgressNone, filed: exits, mode: EnclaveEgressExits, tainted: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Log(test.name)
+		{
 			choices := newTestEnclaveEgressDirect(t)
 			id := choices.file.EnclaveId
 			if test.row != nil {
@@ -338,7 +340,7 @@ func TestEnclaveEgressChoicesLeavesDirect(t *testing.T) {
 					t.Fatal("input taken since was not checked", err)
 				}
 			}
-		})
+		}
 	}
 }
 

@@ -454,8 +454,8 @@ func (self *harnessReturnHost) Foreground() bool {
 		case <-self.ctx.Done():
 		}
 		return true
-	case 2:
-		// the report's own look
+	case 2, 3:
+		// the report's own look, and its look for the agent, whose model may not run then
 		return true
 	}
 	return self.harnessTestHost.Foreground()

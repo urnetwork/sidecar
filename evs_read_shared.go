@@ -270,7 +270,11 @@ func (self *evsReadShares) reply(ctx context.Context, repo *EvsRepo, refId Id, r
 	key.known = known
 	// the work may outlive the caller that began it, which goes on to change its request
 	asked := proto.Clone(request).(*protocol.EvsReadRequest)
+	callerEnd, ends := ctx.Deadline()
 	shared, err := evsJoinWork(ctx, self.replies, key, func(ctx context.Context) (*evsSharedReply, error) {
+		if ends {
+			ctx = evsWithImportCallerEnd(ctx, callerEnd)
+		}
 		reply, objects, err := client.postReadWithin(ctx, repo.repoId, asked, nil)
 		if err != nil {
 			return nil, err

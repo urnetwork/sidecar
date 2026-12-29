@@ -32,7 +32,10 @@ func (self *testUrRevokerStatus) ReportFork(fork sidecar.HeadFork)     {}
 func (self *testUrRevokerStatus) TrackRevocation(position uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.positions = append(self.positions, position)
+	// as HeadStopState: a position that is tracked already changes nothing
+	if !slices.Contains(self.positions, position) {
+		self.positions = append(self.positions, position)
+	}
 }
 
 func (self *testUrRevokerStatus) tracked() []uint64 {

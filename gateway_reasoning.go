@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The gateway's reasoning blob (DESIGN-COMPUTE §8.5's reasoning across turns, §24.8's reasoning row; D-GW-2; GW-M12-03):
 // Codex sends each turn's reasoning items back with encrypted_content, and Claude Code its thinking blocks with a
@@ -119,6 +119,9 @@ type gatewayKeys struct {
 
 // Registers the keys' draw lock as a compute component of every Sidecar on the daemon's legs.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	registerComputeComponent(gatewayKeysComponentName, func(sidecar *Sidecar) (*gatewayKeys, error) {
 		return &gatewayKeys{}, nil
 	}, nil)

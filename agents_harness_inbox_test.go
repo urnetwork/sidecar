@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -68,7 +69,7 @@ func newTestHarnessInboxWorld(t *testing.T, client *AgentsClient, settings *Harn
 func (self *testHarnessInboxWorld) passed(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(harnessTestGuard())
-	for from := self.passes.Load(); self.passes.Load() < from+3; time.Sleep(time.Millisecond) {
+	for from := self.passes.Load(); self.passes.Load() < from+3; runtime.Gosched() {
 		if deadline.Before(time.Now()) {
 			t.Fatal("the watch makes no pass")
 		}

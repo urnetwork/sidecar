@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // BridgeDiscoverySettings (§17.7.1; owner decision 778, owner decision 297): every limit and time §17.7.1 names, its
 // default as given, and those the build adds to run it, each with its reason. The watch's format limits, which a host

@@ -499,6 +499,8 @@ func (self *WordDocument) Do(step *Step) (err error) {
 	}
 	self.kept = kept
 	self.undos, self.byteCount = nil, 0
+	// the rows that it makes are newer than those that stand
+	self.revision += 1
 	err = self.do(step)
 	undos := self.undos
 	self.undos = nil

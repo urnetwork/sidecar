@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The gateway's images (DESIGN-COMPUTE §8.5's images; GW-M12-03): Codex and Claude Code resend a session's screenshots
 // at every turn, so an image past the input size (GatewaySettings' ImageMaxEdgePixelCount and ImageMaxPixelCount, which

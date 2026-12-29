@@ -539,40 +539,49 @@ func (self *templateObjects) addCommit(ctx context.Context, pack *templatePack, 
 		}
 		known = append(known, parentTree)
 	}
-	if err := self.addTree(ctx, pack, tree, known); err != nil {
+	if err := self.addTree(ctx, pack, &evsGitTreeTally{settings: DefaultEvsGitTreeSettings()}, 0, tree, known); err != nil {
 		return err
 	}
 	_, err = pack.add(kind, content)
 	return err
 }
 
-// Adds a tree and all below it but what one of the known trees holds under the same name.
-func (self *templateObjects) addTree(ctx context.Context, pack *templatePack, tree EvsGitOid, known []EvsGitOid) error {
+// Adds a tree, whose path takes pathByteCount bytes, and all below it but what one of the known trees holds under the
+// same name.
+func (self *templateObjects) addTree(ctx context.Context, pack *templatePack, tally *evsGitTreeTally, pathByteCount int, tree EvsGitOid, known []EvsGitOid) error {
 	if pack.seen[tree] || slices.Contains(known, tree) {
 		return nil
 	}
-	kind, content, err := self.ReadGitObject(ctx, tree)
-	if err != nil {
-		return err
-	}
-	if kind != evsGitTreeKind {
-		return ErrEvsGitObjectInvalid
-	}
-	rows, err := EvsGitTreeRead(content)
-	if err != nil {
-		return err
-	}
-	stood := map[string][]EvsGitRawEntry{}
+	trees := []*EvsGitOid{&tree}
 	for _, each := range known {
-		entries, err := evsGitSortedEntries(ctx, self, &each)
-		if err != nil {
-			return err
+		trees = append(trees, &each)
+	}
+	var content []byte
+	sides, err := tally.openTrees(pathByteCount, func(oid EvsGitOid) ([]EvsGitRawEntry, error) {
+		if oid != tree {
+			return evsGitSortedEntries(ctx, self, &oid)
 		}
+		kind, encoded, err := self.ReadGitObject(ctx, oid)
+		if err != nil {
+			return nil, err
+		}
+		if kind != evsGitTreeKind {
+			return nil, ErrEvsGitObjectInvalid
+		}
+		content = encoded
+		return EvsGitTreeRead(encoded)
+	}, trees...)
+	if err != nil {
+		return err
+	}
+	defer tally.leave()
+	stood := map[string][]EvsGitRawEntry{}
+	for _, entries := range sides[1:] {
 		for _, entry := range entries {
 			stood[string(entry.Name)] = append(stood[string(entry.Name)], entry)
 		}
 	}
-	for _, row := range rows {
+	for _, row := range sides[0] {
 		same := stood[string(row.Name)]
 		if row.CanonMode == EvsGitModeGitlink || slices.ContainsFunc(same, func(entry EvsGitRawEntry) bool { return entry.Oid == row.Oid }) {
 			continue
@@ -596,11 +605,11 @@ func (self *templateObjects) addTree(ctx context.Context, pack *templatePack, tr
 				below = append(below, entry.Oid)
 			}
 		}
-		if err := self.addTree(ctx, pack, row.Oid, below); err != nil {
+		if err := self.addTree(ctx, pack, tally, pathByteCount+len(row.Name)+1, row.Oid, below); err != nil {
 			return err
 		}
 	}
-	_, err = pack.add(kind, content)
+	_, err = pack.add(evsGitTreeKind, content)
 	return err
 }
 

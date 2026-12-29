@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The one sign-in an agent's program may make (§5.8, §16.9; owner decisions 49, 1171 and 1173). `enroll` needs the
 // person's own yes, which a process below an agent's harness can't give. But a cloud environment for coding agents

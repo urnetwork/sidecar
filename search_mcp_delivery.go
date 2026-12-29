@@ -259,8 +259,7 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 	for index := range views {
 		view := &views[index]
 		hit := hits[index]
-		ref := SearchHitRef{RepoId: view.Repo, RefId: view.Ref, RefName: view.refName, Path: view.Path, Version: view.Version,
-			DocKey: view.DocKey, DocKind: view.DocKind}
+		ref := view.opened()
 		key := [2]Id{view.Repo, view.Ref}
 		pin, scan := pins[key], scans[key]
 		computed := recordRefs[key] && searchMcpComputes(refKey(view.Repo), &ref)

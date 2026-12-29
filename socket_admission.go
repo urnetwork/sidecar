@@ -439,6 +439,9 @@ func socketProgramShareName(name string) bool {
 type socketProgramShareListen struct {
 	// Whether this device serves an active share naming the host at now, under a programs.share that is not off.
 	held func(now time.Time) bool
+	// What the host was made from, which the registration's claim says while it stands (program_share_claim.go). Nil for an
+	// assistants' address.
+	origin *ProgramShareHostOrigin
 }
 
 // The host a tls/<port>/<host> name publishes: its last segment, as §13.9's dns:<host> names it.

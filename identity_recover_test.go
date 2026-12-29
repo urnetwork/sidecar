@@ -644,20 +644,27 @@ func (self *recoverTestWorld) restart() {
 // Restarts the device with a client of its own over what projection serves, as one that isn't in yet reads the log.
 func (self *recoverTestWorld) readByClient(projection *testConfigProjection, store *testConfigClientStore) {
 	self.t.Helper()
+	client := newTestJoiningClient(self.t, self.net, projection, store, self.clock)
+	self.joining = &codeRecoveryAuthority{ConfigAuthority: client.Authority()}
+	self.restart()
+}
+
+// The client of a device that isn't in net yet: it reads what projection serves, and has no key of a head.
+func newTestJoiningClient(t *testing.T, net *testConfigNet, projection *testConfigProjection, store *testConfigClientStore, clock Clock) *ConfigClient {
+	t.Helper()
 	joiner := newTestConfigJoiner(false)
 	settings := DefaultConfigClientSettings()
 	settings.LogSettings, settings.Log = testConfigLogSettings(), NewNoopLogger()
-	client, err := NewConfigClient(self.ctx, &ConfigClientArgs{
-		NetworkId: self.net.networkId, GenesisChain: bridge.GenesisChain(self.net.signedGenesis), Projection: projection,
-		Heads: newTestConfigKeyedHeads(newTestConfigHeadReader(self.net), joiner), Store: store, Gkm: &testConfigGkm{},
-		Joiner: joiner, Clock: self.clock, Settings: settings,
+	client, err := NewConfigClient(t.Context(), &ConfigClientArgs{
+		NetworkId: net.networkId, GenesisChain: bridge.GenesisChain(net.signedGenesis), Projection: projection,
+		Heads: newTestConfigKeyedHeads(newTestConfigHeadReader(net), joiner), Store: store, Gkm: &testConfigGkm{},
+		Joiner: joiner, Clock: clock, Settings: settings,
 	})
 	if err != nil {
-		self.t.Fatal(err)
+		t.Fatal(err)
 	}
-	self.t.Cleanup(client.Close)
-	self.joining = &codeRecoveryAuthority{ConfigAuthority: client.Authority()}
-	self.restart()
+	t.Cleanup(client.Close)
+	return client
 }
 
 // Holds the device to a request that stands at end after each of a few looks at the log, neither let in nor removed.
@@ -1358,7 +1365,8 @@ func TestAServerThatHidesTheLogOnlyMakesARecoveryWait(t *testing.T) {
 }
 
 // A server that shows a restarted device no entry at all tells it nothing of its request either, whether the device kept
-// what it read or lost it: it stays out, and the words file nothing over a log that holds no binding of them.
+// what it read or lost it: it stays out, and the words file nothing over a log that holds no binding of them. A device
+// that kept its newest base's rows has the binding still, so the words file again once the first request's time is over.
 func TestAServerThatShowsNoEntryLeavesARecoveryWaiting(t *testing.T) {
 	for _, kept := range []bool{false, true} {
 		world := newRecoverTestWorld(t, true)
@@ -1379,8 +1387,14 @@ func TestAServerThatShowsNoEntryLeavesARecoveryWaiting(t *testing.T) {
 		world.readByClient(projection, store)
 		world.mustStayOut("a log without an entry", SidecarRecoveryEndNone)
 		world.wait(8 * 24 * testConfigHourMs)
-		world.recover()
-		if posts := world.api.postsSoFar(t); len(posts) != 1 || world.sidecar.admittedBy(world.joining) || world.sidecar.removedBy(world.joining) {
+		want := 1
+		if again, err := world.recover(); kept {
+			want = 2
+			if err != nil || again.Phase != SidecarRecoveryPending || again.Ended != SidecarRecoveryEndNone {
+				t.Fatalf("the words over the kept rows: %+v, %v", again, err)
+			}
+		}
+		if posts := world.api.postsSoFar(t); len(posts) != want || world.sidecar.admittedBy(world.joining) || world.sidecar.removedBy(world.joining) {
 			t.Fatalf("kept %t: the words over a log without an entry: %d posts", kept, len(posts))
 		}
 

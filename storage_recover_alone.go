@@ -49,8 +49,9 @@ import (
 var (
 	// The export's network has other members, one of whose devices may be left: one of them carries the log.
 	ErrStorageRecoverMembers = errors.New("storage: the export's network has other members, so one of their devices carries its log")
-	// The export is of a store an indexer holds, which is set up again with its indexer and not on a person's device.
-	ErrStorageRecoverIndexer = errors.New("storage: the export is of a store held by an indexer")
+	// The export is of a store that an enclave holds, whose disk may open again: it goes on there, or from what is left on the
+	// person's devices.
+	ErrStorageRecoverIndexer = errors.New("storage: the export is of a store held by an enclave")
 	// The store holds something already, be it a network's first record alone. Nothing was written.
 	ErrStorageRecoverInUse = errors.New("storage: the store is in use, and an export is restored into an empty one")
 	// The export's log knows this device, which carries the log with what it holds of it.
@@ -138,7 +139,8 @@ func (self *StorageImportOffer) AloneSummary() *StorageImportAloneSummary {
 }
 
 // Whether alone may restore the export: a network of its one member, whose code in effect at the export's tip is the one
-// given, on a device the log does not know. Nothing is written.
+// given, on a device the log does not know. The holder that the log named last may be any of the member's devices, removed
+// or not, but no enclave. Nothing is written.
 func (self *StorageImportOffer) CheckAlone(alone *StorageRecoverAlone) error {
 	if alone == nil || alone.SidecarId == (Id{}) || alone.MemberId == (Id{}) || len(alone.KeySha256) != sha256.Size {
 		return fmt.Errorf("%w: a restore alone names its device, member and code", errInvalidSettings)
@@ -150,8 +152,10 @@ func (self *StorageImportOffer) CheckAlone(alone *StorageRecoverAlone) error {
 	if state.SidecarRow(alone.SidecarId) != nil {
 		return ErrStorageRecoverKnown
 	}
-	if _, designated := state.StoreIndexer(); designated {
-		return ErrStorageRecoverIndexer
+	if holder, named := state.lastStoreIndexer(); named {
+		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(holder.SidecarId)); enclave {
+			return ErrStorageRecoverIndexer
+		}
 	}
 	memberIds := state.MemberIds()
 	if 1 < len(memberIds) {

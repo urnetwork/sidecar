@@ -383,6 +383,8 @@ type directoryFiles struct {
 	judged  map[string]uint64
 	refused map[string]bool
 	alarmed map[directoryFileAlarmKey]bool
+	// the paths whose newest file the last judging could not judge yet
+	waiting map[string]bool
 }
 
 // The files state of fold, which goes with it at a lost read or another directory.
@@ -397,6 +399,7 @@ func (self *DirectoryClient) filesOf(fold *DirectoryFold) *directoryFiles {
 			judged:   map[string]uint64{},
 			refused:  map[string]bool{},
 			alarmed:  map[directoryFileAlarmKey]bool{},
+			waiting:  map[string]bool{},
 		}
 		fold.fileState = files
 	}
@@ -590,6 +593,13 @@ func (self *directoryFiles) supersedesEntry(version *directoryVersion) bool {
 	return true
 }
 
+// Whether the newest file at path waits to be judged: a pin ahead of this copy's state, or nothing yet to judge it by.
+func (self *directoryFiles) waits(path string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.waiting[path]
+}
+
 // Whether the newest version this copy judged at path was refused: a breach, which its rightful writer repairs.
 func (self *directoryFiles) breached(path string) bool {
 	self.stateLock.Lock()
@@ -672,6 +682,7 @@ func (self *directoryFiles) judge(fold *DirectoryFold) []*directoryVersion {
 	recordAuth := client.recordAuth()
 	nowMillis := client.clock.Now().UnixMilli()
 	judge := &directoryJudge{fold: fold, auth: auth, readerPin: auth.Pin(), nowMillis: nowMillis, standingNow: map[Id]DirectoryStanding{}}
+	waiting := map[string]bool{}
 	for _, file := range client.store.filesForFold() {
 		_, card := directoryCardPathSidecar(file.Path)
 		_, repo := directoryRepoPathRepo(file.Path)
@@ -686,9 +697,11 @@ func (self *directoryFiles) judge(fold *DirectoryFold) []*directoryVersion {
 		if file.PushVersion <= judgedVersion {
 			continue
 		}
+		path := file.Path
 		file, err := client.store.forJudgement(file)
 		if err != nil {
 			client.log.Warningf("[directory]could not open a staged file: %v", err)
+			waiting[path] = true
 			continue
 		}
 		var judgement directoryFileJudgement
@@ -703,6 +716,7 @@ func (self *directoryFiles) judge(fold *DirectoryFold) []*directoryVersion {
 			judgement = self.judgeRepoFile(auth, recordAuth, judge, file)
 		}
 		if judgement.verdict == directoryFilePending {
+			waiting[path] = true
 			continue
 		}
 		if judgement.verdict == directoryFileAccepted {
@@ -727,6 +741,7 @@ func (self *directoryFiles) judge(fold *DirectoryFold) []*directoryVersion {
 	versions := []*directoryVersion{}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.waiting = waiting
 	paths := make([]string, 0, len(self.accepted))
 	for path := range self.accepted {
 		paths = append(paths, path)
@@ -1366,5 +1381,8 @@ func init() {
 		// whatever a sync judges, the loop's next pass repairs (directory_repair.go)
 		client.repairs()
 		return client.filesOf(fold).judge(fold)
+	}
+	directoryRepoFileWaits = func(client *DirectoryClient, repoId Id) bool {
+		return client.files().waits(DirectoryRepoPath(repoId))
 	}
 }

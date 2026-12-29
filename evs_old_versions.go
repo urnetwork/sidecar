@@ -254,7 +254,7 @@ func (self *evsOldVersionsWalk) apply(ctx context.Context, statement *EvsVerifie
 			self.write(names, entry)
 			continue
 		}
-		if err := self.openRows(ctx, names, entry.GetNames()); err != nil {
+		if err := self.openRows(ctx, names, entry.GetNames(), push.GetGeneration()); err != nil {
 			return err
 		}
 	}
@@ -284,10 +284,10 @@ func (self *evsOldVersionsWalk) enter(ctx context.Context, epoch uint64) error {
 	return nil
 }
 
-// Takes the names that the rows of the directory directoryNames give.
-func (self *evsOldVersionsWalk) openRows(ctx context.Context, directoryNames [][]byte, table *protocol.EvsNameTable) error {
-	rows, err := EvsOpenNameTable(table, self.epoch, func(epoch uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
-		nameKey, err := self.keys.manifest(ctx, epoch)
+// Takes the names that the rows of the directory directoryNames give, written by a push of pushGeneration.
+func (self *evsOldVersionsWalk) openRows(ctx context.Context, directoryNames [][]byte, table *protocol.EvsNameTable, pushGeneration uint64) error {
+	rows, err := EvsOpenNameTable(table, self.epoch, pushGeneration, func(epoch uint64, generation uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
+		nameKey, err := self.keys.manifest(ctx, generation)
 		if err != nil {
 			return nil, nil, EvsToken{}, err
 		}

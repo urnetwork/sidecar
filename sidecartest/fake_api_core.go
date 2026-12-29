@@ -9,6 +9,7 @@
 //	GET  /sidecar/identity/<sidecar_id>     Client: a sidecar of the caller's network, with a page of its bindings
 //	GET  /sidecar/identity?client_id=<id>   Client: the sidecar a client of any generation binds
 //	POST /sidecar/let-in                    Client: who a home log let in, and presence keys (fake_api_let_in.go)
+//	POST /sidecar/storage-holder            Client: which device has the network's own storage (fake_api_storage_holder.go)
 //	POST /network/member-invite-join        Client: the join proof of the bearer's own bound sidecar
 //	                                        (fake_api_invite_join.go)
 //	GET  /network/member-invite-joins       Client: the joins of the devices the test gave a member, a page at a time
@@ -183,6 +184,8 @@ type fakeApiCoreState struct {
 	letIn map[sidecar.Id]*sidecar.LetInDevice
 	// what parked them, and what lifted that
 	letInParks map[sidecar.Id]*fakeApiLetInPark
+	// the device that has each network's own storage, as its devices told api (fake_api_storage_holder.go)
+	storageHolders map[sidecar.Id]*sidecar.StorageHolderNamed
 }
 
 // A forwarding client's source client and key.
@@ -222,6 +225,7 @@ func newFakeApiCoreState() fakeApiCoreState {
 		localStoreNetworkIds:    map[sidecar.Id]bool{},
 		letIn:                   map[sidecar.Id]*sidecar.LetInDevice{},
 		letInParks:              map[sidecar.Id]*fakeApiLetInPark{},
+		storageHolders:          map[sidecar.Id]*sidecar.StorageHolderNamed{},
 	}
 }
 
@@ -297,6 +301,7 @@ func (self *FakeApi) addCoreRoutes() {
 	self.mux.HandleFunc("POST /network/remove-client", self.counted("POST /network/remove-client", self.handleRemoveClient))
 	self.mux.HandleFunc("POST /sidecar/bind", self.counted("POST /sidecar/bind", self.handleBind))
 	self.mux.HandleFunc(FakeApiLetInRoute, self.counted(FakeApiLetInRoute, self.handleLetIn))
+	self.mux.HandleFunc(FakeApiStorageHolderRoute, self.counted(FakeApiStorageHolderRoute, self.handleStorageHolder))
 	self.mux.HandleFunc("GET /sidecar/identity/{sidecarId}", self.counted("GET /sidecar/identity/<sidecar_id>", self.handleIdentity))
 	self.mux.HandleFunc("GET /sidecar/identity", self.counted("GET /sidecar/identity", self.handleIdentityByClient))
 	self.mux.HandleFunc(fakeApiInviteJoinRoute, self.counted(fakeApiInviteJoinRoute, self.handleInviteJoin))
@@ -953,6 +958,8 @@ func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.
 type fakeApiRemoveClientArgs struct {
 	ClientId sidecar.Id `json:"client_id"`
 	Signed   []byte     `json:"signed,omitempty"`
+	// the device that goes on with the network's storage in the removed one's place
+	StorageTo *sidecar.Id `json:"storage_to,omitempty"`
 }
 
 // POST /network/remove-client (§7.4's OwnClient): the bearer's own client or a child of it. Any other is refused in
@@ -967,8 +974,9 @@ func (self *FakeApi) handleRemoveClient(writer http.ResponseWriter, request *htt
 		return
 	}
 	if args.Signed != nil {
-		if message := self.removeSigned(client, args.Signed); message != "" {
-			fakeApiWriteJson(writer, http.StatusOK, map[string]any{"error": map[string]string{"message": message}})
+		message, code, otherId := self.removeSigned(client, args.Signed, args.StorageTo)
+		if message != "" {
+			fakeApiWriteJson(writer, http.StatusOK, map[string]any{"error": &fakeApiStorageHolderError{Message: message, Code: code, SuccessorId: otherId}})
 			return
 		}
 		fakeApiWriteJson(writer, http.StatusOK, map[string]any{})
@@ -999,18 +1007,34 @@ func (self *FakeApi) handleRemoveClient(writer http.ResponseWriter, request *htt
 // children, at once. Server's rule that the subject is of the caller's member or the caller an Owner, Admin or IT admin
 // by api's rows is server's (question storage-plan-remove-client-signed); this api holds no member rows. So are its rule
 // on a caller that came by an auth key, and what else a removal ends of the subject's sign-in (owner decision 1592): this
-// api holds no sign-ins. Answers the refusal's message, "" when it removed.
-func (self *FakeApi) removeSigned(client *fakeApiClient, signedBytes []byte) string {
+// api holds no sign-ins. storageTo goes on with the network's storage in the subject's place, or nothing is removed
+// (fake_api_storage_holder.go). Answers the refusal's message, "" when it removed, with its code where it is about the storage,
+// and the device that has that.
+func (self *FakeApi) removeSigned(client *fakeApiClient, signedBytes []byte, storageTo *sidecar.Id) (message string, code string, otherId *sidecar.Id) {
+	subjectId, message := self.removeSignedSubject(client, signedBytes)
+	if message != "" {
+		return message, "", nil
+	}
+	if storageTo != nil {
+		if code, otherId := self.takeStorageHolder(client.networkId, subjectId, *storageTo); code != "" {
+			return "The storage doesn't go on there.", code, otherId
+		}
+	}
+	return self.removeSubject(client, subjectId), "", nil
+}
+
+// The sidecar that a signed removal of client's names, and the refusal's message where it is none.
+func (self *FakeApi) removeSignedSubject(client *fakeApiClient, signedBytes []byte) (subjectId sidecar.Id, message string) {
 	if !self.LocalStore(client.networkId) {
-		return "A signed removal is taken only for a network whose log is in a local store."
+		return subjectId, "A signed removal is taken only for a network whose log is in a local store."
 	}
 	signed := &bridge.Signed{}
 	if proto.Unmarshal(signedBytes, signed) != nil {
-		return "The removal is not a signed statement."
+		return subjectId, "The removal is not a signed statement."
 	}
 	signerId, err := sidecar.IdFromBytes(signed.GetSignerId())
 	if err != nil || client.sidecarId == (sidecar.Id{}) || signerId != client.sidecarId {
-		return "A signed removal is signed by the caller's own sidecar."
+		return subjectId, "A signed removal is signed by the caller's own sidecar."
 	}
 	identityPublicKey := func() []byte {
 		self.stateLock.Lock()
@@ -1022,26 +1046,30 @@ func (self *FakeApi) removeSigned(client *fakeApiClient, signedBytes []byte) str
 		return slices.Clone(identity.identityPublicKey)
 	}()
 	if identityPublicKey == nil {
-		return "The signer holds no active identity in the network."
+		return subjectId, "The signer holds no active identity in the network."
 	}
 	if bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedKeyAlgSigning, identityPublicKey) != nil {
-		return "The removal does not verify."
+		return subjectId, "The removal does not verify."
 	}
 	revoke := &bridge.SidecarRevoke{}
 	if proto.Unmarshal(signed.GetBody(), revoke) != nil {
-		return "The removal is not a SidecarRevoke."
+		return subjectId, "The removal is not a SidecarRevoke."
 	}
 	networkId, err := sidecar.IdFromBytes(revoke.GetHeader().GetNetworkId())
 	if err != nil || networkId != client.networkId {
-		return "The removal names another network."
+		return subjectId, "The removal names another network."
 	}
 	if revoke.GetReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED {
-		return "An unpairing leaves the device a client of the network."
+		return subjectId, "An unpairing leaves the device a client of the network."
 	}
-	subjectId, err := sidecar.IdFromBytes(revoke.GetSidecarId())
-	if err != nil {
-		return "The removal names no sidecar."
+	if subjectId, err = sidecar.IdFromBytes(revoke.GetSidecarId()); err != nil {
+		return subjectId, "The removal names no sidecar."
 	}
+	return subjectId, ""
+}
+
+// Turns subjectId's identity revoked and removes its clients and their children. Answers the refusal's message, "" when it did.
+func (self *FakeApi) removeSubject(client *fakeApiClient, subjectId sidecar.Id) string {
 	removed := func() []sidecar.Id {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

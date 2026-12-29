@@ -80,7 +80,7 @@ func TestApprovalPageWorded(t *testing.T) {
 			}
 		}
 		device := slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview, SidecarActionGitRepositoryUse,
-			SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
+			SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionAssistantUse, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
 			if device && (field.Name == "device_action.title" || field.Name == "device_action.target" || strings.HasPrefix(field.Name, "device_action.lines[")) {
 				// English around values, which TestApprovalLinesOfDeviceActions and TestApprovalLinesOfGitHosts find on the body's lines
@@ -230,9 +230,9 @@ func TestApprovalWordedLists(t *testing.T) {
 		held  map[string]bool
 		files map[string]string
 	}{
-		{name: "notes", held: approvalWordedNotes, files: map[string]string{"approval_note.go": "ApprovalNote", "approval_meaning.go": "ApprovalNote"}},
-		{name: "lines", held: approvalWordedLines, files: map[string]string{"approval_note.go": "ApprovalField", "approval_lines.go": "ApprovalLine"}},
-		{name: "choices", held: approvalWordedChoices, files: map[string]string{"approval_lines.go": "ApprovalWord"}},
+		{name: "notes", held: approvalWordedNotes, files: map[string]string{"approval_note.go": "ApprovalNote", "approval_meaning.go": "ApprovalNote", "assistant_use.go": "ApprovalNote"}},
+		{name: "lines", held: approvalWordedLines, files: map[string]string{"approval_note.go": "ApprovalField", "approval_lines.go": "ApprovalLine", "assistant_use.go": "ApprovalLine"}},
+		{name: "choices", held: approvalWordedChoices, files: map[string]string{"approval_lines.go": "ApprovalWord", "assistant_use.go": "ApprovalWord"}},
 		{name: "values", held: approvalWordedValues, files: map[string]string{"approval_note.go": "ApprovalValue", "approval_lines.go": "ApprovalValue"}},
 	} {
 		ids := map[string]bool{}

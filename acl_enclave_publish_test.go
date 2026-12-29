@@ -24,6 +24,8 @@ type aclEnclavePublishWorld struct {
 
 func newAclEnclavePublishWorld() *aclEnclavePublishWorld {
 	cast := newAclStatementCast()
+	// the network's own id, which an address for assistants is made of, begun by nobody of the cast
+	cast.fixture.view.genesis = &bridge.Genesis{NetworkId: NewId().Bytes(), ConfigRepoId: NewId().Bytes(), OwnerSidecarId: NewId().Bytes(), OwnerMemberId: NewId().Bytes()}
 	enclave := testPredicateEnclave(cast.fixture, cast.member, cast.laptop)
 	cast.fixture.admission(enclave).Row.Sponsor = cast.member.Bytes()
 	cast.fixture.view.sponsors[enclave] = cast.member

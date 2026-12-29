@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The daemon's file shares (§9.9, D-SOCK-16; SOCK-M5-15): what `ur share` and a desktop app's link sheet call. The host
 // itself is socket_share.go's, which an app that is its own core runs without a daemon (socket_share_app.go). Here is

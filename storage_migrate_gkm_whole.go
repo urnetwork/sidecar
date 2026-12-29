@@ -389,11 +389,11 @@ func (self *EvsRepo) GiveBackWholeMigration(ctx context.Context, migrationId Id,
 // Ties the destination arrival to the exact group floor and form inventory read from
 // the verified, frozen source. An ordinary arrival can verify a zero floor for a legacy repo with no witnesses.
 func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId Id, snapshot StorageExportSource) error {
-	return self.bindWholeMigrationArrival(ctx, migrationId, migrationId, snapshot)
+	return self.BindWholeMigrationArrival(ctx, migrationId, migrationId, snapshot)
 }
 
 // BindWholeMigrationSource for a repo that is stopped under migrationId and arrives under arrivalId.
-func (self *EvsRepo) bindWholeMigrationArrival(ctx context.Context, migrationId Id, arrivalId Id, snapshot StorageExportSource) error {
+func (self *EvsRepo) BindWholeMigrationArrival(ctx context.Context, migrationId Id, arrivalId Id, snapshot StorageExportSource) error {
 	if snapshot == nil {
 		return ErrStorageMigrationIncomplete
 	}

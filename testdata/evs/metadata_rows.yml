@@ -267,3 +267,18 @@ EvsPidxRecord.place: {number: 5, type: EvsPlace, row: evs-17, sees: "each record
 EvsPidxLogPage.page: {number: 1, type: uint64, row: evs-17, sees: "offsets for the versions and log pages it holds"}
 EvsPidxLogPage.offset: {number: 2, type: uint64, row: evs-17, sees: "offsets for the versions and log pages it holds"}
 EvsPidxLogPage.length: {number: 3, type: uint32, row: evs-17, sees: "offsets for the versions and log pages it holds"}
+
+# What a mover proves of its destination before the move is whole.
+EvsRepoObject.move_proof: {number: 22, type: EvsMoveProof, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
+EvsMoveProof.migration_id: {number: 1, type: bytes, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
+EvsMoveProof.through: {number: 2, type: string, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
+EvsMoveProof.whole: {number: 3, type: bool, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
+EvsMoveProofRequest.migration_id: {number: 1, type: bytes, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
+EvsMoveProofRequest.after: {number: 2, type: string, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
+EvsMoveProofRequest.through: {number: 3, type: string, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
+EvsMoveProofRequest.object_count: {number: 4, type: uint64, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
+EvsMoveProofRequest.sha256: {number: 5, type: bytes, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
+EvsMoveProofRequest.unnamed: {number: 6, type: repeated string, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
+EvsMoveProofReply.through: {number: 1, type: string, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
+EvsMoveProofReply.whole: {number: 2, type: bool, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
+EvsMoveProofReply.differs: {number: 3, type: bool, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}

@@ -24,6 +24,8 @@ import (
 func newTestGitHostPage(t *testing.T, world *testDeviceSealWorld, member Id) *testGitHostSetupDevice {
 	t.Helper()
 	page := newTestGitHostSetupDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true, platform: DeviceSealPlatformPage})
+	// what the page's build does (servicePageSealer, git_host_page.go)
+	page.sealer.pagePurpose = servicePagePurpose
 	page.setup.sealer.pagePurpose = gitHostKeyPagePurpose
 	kind := *deviceSealRecordKinds[slices.IndexFunc(deviceSealRecordKinds, func(kind *DeviceSealRecordKind) bool { return kind.FileName == gitHostKeyFileName })]
 	kind.Scope = func(base *DeviceSealer) *DeviceSealer { return page.setup.sealer }

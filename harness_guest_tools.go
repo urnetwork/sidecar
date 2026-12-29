@@ -77,6 +77,8 @@ var harnessGuestTools = map[string]bool{
 	"enclave_create":     false, "enclave_start": false, "enclave_stop": false, "enclave_delete": false,
 	HarnessToolAgentLaunch: false, HarnessToolAgentPrompt: false, HarnessToolAgentWait: false, HarnessToolAgentStop: false,
 	"harness_continue": false, AgentToolSend: false, AgentToolBroadcast: false,
+	// another maker's harness, whose spending no limit here counts
+	"harness_run": false, "harness_run_wait": false, "harness_run_steer": false, "harness_run_stop": false, "harness_models": false,
 	HarnessToolMailList: false, HarnessToolMailRead: false, "mail_send": false, HarnessToolSupportSend: false,
 	CalendarToolList: false, CalendarToolAdd: false, CalendarToolUpdate: false, CalendarToolDelete: false,
 	ServiceToolConnectionsList: false, ServiceToolConnectionRequest: false, ServiceToolCall: false,

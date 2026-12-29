@@ -101,7 +101,8 @@ func TestGitRepositoryChoice(t *testing.T) {
 		{name: "on, nobody else", requests: true, tier: personal, choice: gitRepositoryShown, shownErr: ErrGitRepositoryNoTeam},
 		{name: "on, a directory stands", requests: true, stands: true, tier: team, choice: gitRepositoryMarked},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		{
 			owner, _, _, _ := newTestApprovalHost(t)
 			owner.settings.Directory.AccessRequests = c.requests
 			status := http.StatusOK
@@ -124,7 +125,7 @@ func TestGitRepositoryChoice(t *testing.T) {
 			if choice, err := network.private(t.Context(), true); !errors.Is(err, c.shownErr) || (err == nil) != (c.shownErr == nil) || err == nil && choice != gitRepositoryShown {
 				t.Errorf("for the team: %d, %v", choice, err)
 			}
-		})
+		}
 	}
 }
 
@@ -237,7 +238,7 @@ func TestGitRepositoryNoteOfADeletedOne(t *testing.T) {
 		for _, c := range []struct {
 			after time.Duration
 			gone  bool
-		}{{0, now}, {window, now}, {window + time.Millisecond, true}} {
+		}{{after: 0, gone: now}, {after: window, gone: now}, {after: window + time.Millisecond, gone: true}} {
 			test.sidecar.clock = &testUnshownClock{Clock: RealClock{}, now: time.UnixMilli(deletedMs).Add(c.after)}
 			if gone := test.sidecar.repoGoneForGood(test.repoId); gone != c.gone {
 				t.Errorf("at once %t, %s after its deletion: gone %t", now, c.after, gone)

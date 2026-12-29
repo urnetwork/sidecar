@@ -13,6 +13,7 @@ import (
 
 func TestACopyThatIsAheadIsPickedAsAnExport(t *testing.T) {
 	take := newStorageTakeTestCopy(t, true)
+	take.device.keepsItsKeys()
 	sidecar, ctx := take.device.sidecar, t.Context()
 	picks := func() bool {
 		page, err := sidecar.StorageBringBackPage(ctx)
@@ -97,6 +98,7 @@ func TestACopyThatIsAheadIsPickedAsAnExport(t *testing.T) {
 // all the same, and an export of such a log is refused as before.
 func TestACopyWhoseLogTheStorageLostComesBack(t *testing.T) {
 	take := newStorageTakeTestCopy(t, true)
+	take.device.keepsItsKeys()
 	sidecar, ctx := take.device.sidecar, t.Context()
 	ahead := *take.answer
 	ahead.State = StorageCopyAhead

@@ -58,7 +58,7 @@ type FakeReleaseProgram struct {
 
 // How a stub behaves. The zero value of each flag is a good `ur`.
 type FakeReleaseStubArgs struct {
-	// The release it is, 0.4.2-1; `ur --version` prints it as a release's binary does, 0.4.2+1. Required.
+	// The release it is, 2026.4.2-1; `ur --version` prints it as a release's binary does, 2026.4.2+1. Required.
 	Version string
 	// It exits 1 at start whatever it is asked, as a binary that cannot run does.
 	ExitsAtStart bool
@@ -66,7 +66,7 @@ type FakeReleaseStubArgs struct {
 	FailsSelfTest bool
 }
 
-// A release's version as its binary carries it: build writes 0.4.2+1 into the source, and names every file 0.4.2-1.
+// A release's version as its binary carries it: build writes 2026.4.2+1 into the source, and names every file 2026.4.2-1.
 func FakeReleaseBinaryVersion(version string) string {
 	return strings.Replace(version, "-", "+", 1)
 }
@@ -90,7 +90,7 @@ func FakeReleaseStub(args *FakeReleaseStubArgs) *FakeReleaseProgram {
 // What NewFakeReleasePackage makes.
 type FakeReleasePackageArgs struct {
 	Form FakeReleaseForm
-	// The release, 0.4.2-1. Required.
+	// The release, 2026.4.2-1. Required.
 	Version string
 	// linux where empty; darwin and windows for their archives.
 	Goos string

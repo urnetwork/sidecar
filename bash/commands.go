@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 )
 
@@ -28,4 +29,9 @@ func (self *Call) print(format string, values ...any) int {
 // Commands that take no notice of their words.
 func answers(status int) Command {
 	return func(context.Context, *Call) int { return status }
+}
+
+// The names of this package's own commands, sorted, but for the shell's builtins that have no program.
+func CommandNames() []string {
+	return slices.Sorted(maps.Keys(coreCommands()))
 }

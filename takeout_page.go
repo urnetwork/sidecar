@@ -12,12 +12,13 @@ import (
 	"fmt"
 )
 
+// What a browser asks the person's yes for: a new copy, or one that goes on.
 type TakeoutConfirmArgs struct {
 	// It goes on with the stopped copy.
 	GoesOn bool
 }
 
-// ConfirmTakeout asks for the yes to one copy. ErrSidecarActPresence for every answer but that.
+// Asks for the yes to one copy. ErrSidecarActPresence for every answer but that.
 func (self *Sidecar) ConfirmTakeout(ctx context.Context, args *TakeoutConfirmArgs) (TakeoutConsent, error) {
 	if !self.asksInBrowser() {
 		return "", fmt.Errorf("%w: the app asks for a copy itself", ErrSidecarActPresence)

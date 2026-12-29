@@ -93,35 +93,70 @@ func TestProgramImportProviderEnrollment(t *testing.T) {
 	}
 }
 
+// Where nobody chose a model, an import and a template start on the first that they may use: past a recommended pair, a plan and a
+// model of the device's own, and in the picker's order where the release recommends none.
+func TestProgramGatewayModelWithoutAChoice(t *testing.T) {
+	entry := func(name string, kind InferCatalogKind) *InferModelsEntry {
+		return &InferModelsEntry{Name: name, Names: []string{name}, Signed: true, Tools: true, Kind: kind}
+	}
+	own, plan, noTools := entry("own", InferCatalogKindLocal), entry("plan", InferCatalogKindPlan), entry("words", InferCatalogKindTee)
+	first, second := entry("first", InferCatalogKindTee), entry("second", InferCatalogKindDirect)
+	noTools.Tools = false
+	listing := &InferModelsListing{Entries: []*InferModelsEntry{own, plan, noTools, first, second}, Picker: &InferPicker{Rows: []*InferPickerRow{
+		{Id: "own", Worker: own}, {Id: "plan", Worker: plan}, {Id: "words", Worker: noTools}, {Id: "first", Worker: first, Disabled: "No access"},
+		{Id: "second", Worker: second}, {Id: "first+mentor:second", Worker: first, Mentor: second}}}}
+	settings := &InferModelsSettings{}
+	if name, err := programImportGatewayModel(settings, listing, "build", ""); err != nil || name != "second" {
+		t.Fatalf("no recommendation: %q %v", name, err)
+	}
+	listing.Picker.Rows[3].Disabled = ""
+	if name, err := programImportGatewayModel(settings, listing, "build", ""); err != nil || name != "first" {
+		t.Fatalf("the picker's order: %q %v", name, err)
+	}
+	listing.Picker.Recommendations = []string{"first+mentor:second", "own", "second"}
+	if name, err := programImportGatewayModel(settings, listing, "build", ""); err != nil || name != "second" {
+		t.Fatalf("a recommended pair and the device's own first: %q %v", name, err)
+	}
+	// what the person chose is never exchanged for another
+	for _, chosen := range []*InferModelsSettings{{Default: "own"}, {Picks: map[string]string{"build": "plan"}}, {Picks: map[string]string{"build": "gone"}}} {
+		if name, err := programImportGatewayModel(chosen, listing, "build", ""); err == nil {
+			t.Fatalf("%+v became %q", chosen, name)
+		}
+	}
+	if name, err := programImportGatewayModel(&InferModelsSettings{Picks: map[string]string{"write": "own"}}, listing, "build", ""); err != nil || name != "second" {
+		t.Fatalf("another task's pick: %q %v", name, err)
+	}
+}
+
 // Check gateway selection against the same model rules for explicit and default names.
 func TestProgramImportProviderGateway(t *testing.T) {
 	row := &InferModelsEntry{Name: "gateway", Names: []string{"gateway"}, Signed: true, Tools: true, Kind: InferCatalogKindTee}
 	listing := &InferModelsListing{Entries: []*InferModelsEntry{row}, Picker: &InferPicker{Rows: []*InferPickerRow{{Id: row.Name, Worker: row}}, Recommendations: []string{row.Name}}}
 	settings := &InferModelsSettings{Allow: []string{row.Name}}
 	for _, model := range []string{"", row.Name} {
-		if got, err := programImportGatewayModel(settings, listing, model); err != nil || got != row.Name {
+		if got, err := programImportGatewayModel(settings, listing, "build", model); err != nil || got != row.Name {
 			t.Fatal(got, err)
 		}
 	}
 	deny := func(reason string) {
 		t.Helper()
-		if _, err := programImportGatewayModel(settings, listing, ""); err == nil {
+		if _, err := programImportGatewayModel(settings, listing, "build", ""); err == nil {
 			t.Fatal(reason)
 		}
 	}
 	settings.Allow = []string{"other", "gat*ay"}
-	if got, err := programImportGatewayModel(settings, listing, ""); err != nil || got != row.Name {
+	if got, err := programImportGatewayModel(settings, listing, "build", ""); err != nil || got != row.Name {
 		t.Fatal("matching allow glob", got, err)
 	}
 	settings.Allow = []string{"gate*z"}
 	deny("nonmatching allow glob")
-	if _, err := programImportGatewayModel(settings, listing, row.Name); err == nil {
+	if _, err := programImportGatewayModel(settings, listing, "build", row.Name); err == nil {
 		t.Fatal("an explicit name bypassed the allow list")
 	}
 	settings.Allow = []string{}
 	deny("explicit zero allowed")
 	settings.Allow = nil
-	if got, err := programImportGatewayModel(settings, listing, row.Name); err != nil || got != row.Name {
+	if got, err := programImportGatewayModel(settings, listing, "build", row.Name); err != nil || got != row.Name {
 		t.Fatal("no allow restriction", got, err)
 	}
 	settings.Picks = map[string]string{"build": "gateway+mentor:second"}

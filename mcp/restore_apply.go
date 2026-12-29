@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's apply (R-MCP-4, D-MCP-8, D-MCP-15, RV1-RV4, FI-8): Apply takes a dry run's preview_id and, holding the
 // worktree's apply lock, restores each path of the preview in its order, journaling each step in the point before it

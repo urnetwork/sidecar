@@ -49,6 +49,22 @@ func (self *testMemberVaultWorld) takeUp(name string) *sidecar.Sidecar {
 	return running
 }
 
+// Makes a device's client the child of its app's sign-in, as every app's is, before its replica opens: in a network of
+// apps its Owner's app folds the log (MemberReplica.ConfirmedAclConfigRef), and a device that is no app's doesn't.
+func (self *testMemberVaultWorld) asApp(name string) {
+	self.t.Helper()
+	instance := self.instances[name].Instance()
+	records := instance.Networks()
+	if len(records) != 1 {
+		self.t.Fatalf("%s is of %d networks", name, len(records))
+	}
+	record := records[0]
+	record.Child, record.ParentClientId = true, sidecar.NewId()
+	if err := instance.RecordNetwork(record); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
 // Waits until running's vault is on a key newer than after; its number.
 func (self *testMemberVaultWorld) awaitGeneration(running *sidecar.Sidecar, vaultId sidecar.Id, after uint64) uint64 {
 	self.t.Helper()
@@ -94,7 +110,9 @@ func TestALonePhoneBackAfterAMonthOpensEverything(t *testing.T) {
 // no longer hold what the phone read last. The phone comes back while that device is off: it opens what it had, and once
 // the other device is on again it opens what was written meanwhile too.
 func TestAPhoneBackAfterAMonthOpensWhatTheLaptopWroteMeanwhile(t *testing.T) {
-	world, laptop := newTestMemberVaultWorld(t)
+	world, laptop := newTestMemberVaultNetwork(t)
+	world.asApp("first")
+	world.open(laptop)
 	vaultId := world.awaitVault(laptop)
 	phone := world.join("phone", laptop, 0)
 	world.awaitVault(laptop, phone)

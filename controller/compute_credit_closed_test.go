@@ -35,7 +35,8 @@ func TestComputeSpendableNowKeepsNoFromUnknown(t *testing.T) {
 		{label: "no broker answers", services: map[string]*testSpendableService{"inference": {err: nowhere}, "enclaves": {err: nowhere}}, want: ComputeSpendableNo},
 		{label: "no broker for one, another unread", services: map[string]*testSpendableService{"inference": {err: nowhere}, "enclaves": {err: unread}}, want: ComputeSpendableUnknown},
 	} {
-		t.Run(test.label, func(t *testing.T) {
+		t.Log(test.label)
+		{
 			testComputeSalesRegistry(t)
 			for name, service := range test.services {
 				RegisterComputeSpendableService(name, service)
@@ -49,7 +50,7 @@ func TestComputeSpendableNowKeepsNoFromUnknown(t *testing.T) {
 			if got := ComputeSpendableNow(env, ctx, operator.Id{}); got != ComputeSpendableUnknown {
 				t.Errorf("no network: %d", got)
 			}
-		})
+		}
 	}
 }
 

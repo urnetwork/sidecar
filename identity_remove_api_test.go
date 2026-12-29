@@ -36,9 +36,13 @@ type removeTestApi struct {
 	removes   [][]byte
 	// the devices each post named as admitted
 	admitted [][]Id
+	// and the device that goes on with the removed one's storage, nil for none
+	storageTo []*Id
+	// the first one that went on, for "storage_taken"
+	successorId Id
 	// "remove" or "delta", each post in turn
 	order []string
-	// "ok", "lost", "refused" (in the 200), "auth_key", "no_subject" and "not_let_in" (refused with that code), "unauthorized" (a 401)
+	// "ok", "lost", "refused" (in the 200), "auth_key", "no_subject", "not_let_in" and "storage_taken" (refused with that code), "unauthorized" (a 401)
 	// or "unavailable" (a 503); ok when it runs out
 	answers []string
 }
@@ -62,6 +66,7 @@ func (self *removeTestApi) RoundTrip(request *http.Request) (*http.Response, err
 	self.stateLock.Lock()
 	self.removes = append(self.removes, wire.Signed)
 	self.admitted = append(self.admitted, wire.Admitted)
+	self.storageTo = append(self.storageTo, wire.StorageTo)
 	self.order = append(self.order, "remove")
 	answer := "ok"
 	if 0 < len(self.answers) {
@@ -82,6 +87,8 @@ func (self *removeTestApi) RoundTrip(request *http.Request) (*http.Response, err
 			code = "caller_auth_key"
 		}
 		reply["error"] = map[string]string{"message": "Refused.", "code": code}
+	case "storage_taken":
+		reply["error"] = map[string]string{"message": "Refused.", "code": answer, "successor_id": self.successorId.String()}
 	case "unauthorized":
 		status = http.StatusUnauthorized
 	case "unavailable":
@@ -484,11 +491,11 @@ func TestConfigRowSignsOut(t *testing.T) {
 		row      *bridge.SidecarRow
 		signsOut bool
 	}{
-		"a person's device":           {&bridge.SidecarRow{MemberId: memberId}, true},
-		"a server":                    {&bridge.SidecarRow{TagIds: [][]byte{{1}}}, false},
-		"a quick burner":              {&bridge.SidecarRow{MemberId: memberId, Ephemeral: true}, false},
-		"one that an auth key let in": {&bridge.SidecarRow{MemberId: memberId, DelegationId: []byte{1}}, false},
-		"no row":                      {nil, false},
+		"a person's device":           {row: &bridge.SidecarRow{MemberId: memberId}, signsOut: true},
+		"a server":                    {row: &bridge.SidecarRow{TagIds: [][]byte{{1}}}, signsOut: false},
+		"a quick burner":              {row: &bridge.SidecarRow{MemberId: memberId, Ephemeral: true}, signsOut: false},
+		"one that an auth key let in": {row: &bridge.SidecarRow{MemberId: memberId, DelegationId: []byte{1}}, signsOut: false},
+		"no row":                      {row: nil, signsOut: false},
 	} {
 		if signsOut := configRowSignsOut(one.row); signsOut != one.signsOut {
 			t.Errorf("%s: %v", name, signsOut)

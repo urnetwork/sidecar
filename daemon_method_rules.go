@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // What each daemon method gives, and what stands between it and an agent's shell (§5.8, §16.6; I-7, I-9; owner decision
 // 47): one row a method, which the dispatch reads before the handler runs and TestDaemonMethodsHaveTheirRules (cli)
@@ -303,6 +303,9 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"approvals.browser_confirm":    methodConfirm,
 	"approvals.browser_preview":    methodPlain,
 	"approvals.cancel":             methodConfirm,
+	"approvals.check":              methodPlain,
+	"approvals.check_cancel":       methodPersonOnly, // whether the check is there is the person's choice, as the mode it serves
+	"approvals.check_get":          methodPersonOnly,
 	"approvals.cleanup_list":       methodPlain,
 	"approvals.cleanup_revoke":     methodConfirm,
 	"approvals.decide":             methodConfirm,
@@ -311,6 +314,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"approvals.file":               methodContent | methodPersonOnly | methodAsksAncestry,
 	"approvals.history":            methodPlain,
 	"approvals.list":               methodPlain,
+	"approvals.mark":               methodAsksAncestry | methodConfirm,
 	"approvals.mode":               methodAsksAncestry | methodConfirm,
 	"approvals.open":               methodConfirm,
 	"approvals.request":            methodConfirm,
@@ -554,6 +558,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"files.external":                    methodContent | methodAsksAncestry | methodConfirm,
 	"files.find":                        methodContent | methodTaints,
 	"files.leave":                       methodContent | methodAsksAncestry | methodConfirm,
+	"files.mentions":                    methodContent | methodAsksAncestry | methodConfirm,
 	"files.open":                        methodContent | methodAsksAncestry | methodConfirm,
 	"files.rg":                          methodContent | methodTaints,
 	"files.script.copy":                 methodContent | methodGuarded,
@@ -862,16 +867,13 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"old_versions.places":                     methodContent | methodPersonOnly,
 	"old_versions.stop":                       methodPersonOnly | methodConfirm,
 	"pair":                                    methodConfirm,
+	"plan.background":                         methodAsksAncestry | methodConfirm,
 	"plan.confirm":                            methodAsksAncestry | methodConfirm,
 	"plan.connect":                            methodAsksAncestry | methodConfirm,
 	"plan.disconnect":                         methodAsksAncestry | methodConfirm,
-	"plan.enclave":                            methodAsksAncestry | methodConfirm,
 	"plan.gateway":                            methodAsksAncestry | methodConfirm,
-	"plan.google.machines":                    methodAsksAncestry | methodConfirm,
-	"plan.google.sandbox":                     methodAsksAncestry | methodConfirm,
-	"plan.google.setup":                       methodAsksAncestry | methodConfirm,
 	"plan.ls":                                 methodPlain,
-	"plan.replace":                            methodAsksAncestry | methodConfirm,
+	"plan.retry":                              methodAsksAncestry | methodConfirm,
 	"plan.wait":                               methodAsksAncestry | methodConfirm,
 	"program.export":                          methodContent | methodAsksAncestry,
 	"program.export.decide":                   methodContent | methodAsksAncestry,

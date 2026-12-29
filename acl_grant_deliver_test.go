@@ -92,7 +92,7 @@ func TestApproverActivatesTheGrantOfARequesterThatReadsNoVault(t *testing.T) {
 		}
 		request := world.put(world.requesterId, action, "")
 
-		err = world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: c.decision}, SidecarActConfirmed, nil)
+		err = world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: c.decision, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil)
 		if !errors.Is(err, c.err) || (c.err == nil && err != nil) {
 			t.Errorf("%s: %v, want %v", c.name, err, c.err)
 		}
@@ -290,7 +290,7 @@ func TestApprovedGrantIsActivatedAfterARestart(t *testing.T) {
 		} else {
 			// a log that says nothing of its approvals files the decision alone, as a device that stopped there did
 			stopped := NewApprovalApprover(world.sidecar, world.log)
-			if err := stopped.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err != nil {
+			if err := stopped.Decide(t.Context(), request.ApprovalId(), testShownApproval(request), SidecarActConfirmed, nil); err != nil {
 				t.Fatal(err)
 			}
 		}

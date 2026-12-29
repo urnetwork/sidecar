@@ -874,7 +874,7 @@ func stricterTiers(a json.RawMessage, b json.RawMessage) (json.RawMessage, bool,
 
 // A field of the models key that reads as one, empty for one left out.
 func harnessModelsFieldOf(field string, raw json.RawMessage) (*HarnessModelsKey, error) {
-	if raw == nil {
+	if len(raw) == 0 {
 		return &HarnessModelsKey{}, nil
 	}
 	key, _, err := ParseHarnessModelsKey(harnessModelsJson(map[string]json.RawMessage{field: raw}), true, DefaultModelsKeySettings(), DefaultInferSettings())

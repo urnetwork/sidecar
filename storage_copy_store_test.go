@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -33,6 +34,9 @@ type storageCopyTestSource struct {
 	opened []string
 	// what a key's bytes come as in place of its own
 	broken map[string]string
+	// the keys whose header, and those whose bytes, the holder's disk doesn't give
+	headerless map[string]bool
+	unread     map[string]bool
 }
 
 func newStorageCopyTestSource(contents map[string]string) *storageCopyTestSource {
@@ -67,13 +71,24 @@ func (self *storageCopyTestSource) List(ctx context.Context, keyPrefix string, a
 		if len(objects) == min(limit, 2) {
 			return objects, after, true, nil
 		}
+		if self.headerless[key] {
+			return objects, key, true, &storageUnreadableError{key: key, err: ErrStorageDamaged}
+		}
 		objects, after = append(objects, self.object(key)), key
 	}
 	return objects, after, false, nil
 }
 
 func (self *storageCopyTestSource) Stat(ctx context.Context, key string) (*StorageObject, error) {
+	if self.headerless[key] {
+		return nil, &storageUnreadableError{key: key, err: ErrStorageDamaged}
+	}
 	return self.object(key), nil
+}
+
+// What the holder says once it read the object by itself: bytes that came as others only broke on their way.
+func (self *storageCopyTestSource) Reads(ctx context.Context, key string) (bool, error) {
+	return !self.headerless[key] && !self.unread[key], nil
 }
 
 func (self *storageCopyTestSource) Open(ctx context.Context, object *StorageObject) (io.ReadCloser, error) {
@@ -84,6 +99,10 @@ func (self *storageCopyTestSource) Open(ctx context.Context, object *StorageObje
 	}
 	if broken, isBroken := self.broken[object.Key]; isBroken {
 		content = broken
+	}
+	if self.unread[object.Key] {
+		// as over a connection: it breaks off, and doesn't say why
+		return io.NopCloser(io.MultiReader(strings.NewReader(content[:len(content)/2]), iotest.ErrReader(io.ErrUnexpectedEOF))), nil
 	}
 	return io.NopCloser(strings.NewReader(content)), nil
 }
@@ -105,6 +124,8 @@ type storageCopyTestDisk struct {
 	t         *testing.T
 	directory string
 	settings  *StorageCopySettings
+	// real time where none is given
+	clock Clock
 }
 
 func newStorageCopyTestDisk(t *testing.T) *storageCopyTestDisk {
@@ -121,7 +142,7 @@ func (self *storageCopyTestDisk) open() *storageCopy {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	copied, err := openStorageCopy(self.t.Context(), storageFs, "copy", clockOrReal(nil), self.settings)
+	copied, err := openStorageCopy(self.t.Context(), storageFs, "copy", clockOrReal(self.clock), self.settings)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -266,7 +287,7 @@ func TestStorageCopyLaterPassIsWholeOrNotThere(t *testing.T) {
 		count int
 		isNew bool
 	}{
-		{"object", 1, false}, {"object", 3, false}, {"journal", 1, false}, {"commit", 1, true}, {"apply", 1, true}, {"apply", 3, true}, {"state", 1, true},
+		{at: "object", count: 1, isNew: false}, {at: "object", count: 3, isNew: false}, {at: "journal", count: 1, isNew: false}, {at: "commit", count: 1, isNew: true}, {at: "apply", count: 1, isNew: true}, {at: "apply", count: 3, isNew: true}, {at: "state", count: 1, isNew: true},
 	} {
 		name := fmt.Sprintf("%s %d", kill.at, kill.count)
 		disk, source := newStorageCopyTestDisk(t), newStorageCopyTestSource(storageCopyTestContents())
@@ -331,13 +352,13 @@ func TestStorageCopyRefusesWhatIsNotItsStore(t *testing.T) {
 		free   int64
 		err    error
 	}{
-		"another log":         {func(next *storageCopyTestSource) { next.genesis = otherGenesis[:] }, 0, errStorageCopyOther},
-		"another network":     {func(next *storageCopyTestSource) { next.networkId = testConfigId("another network") }, 0, errStorageCopyOther},
-		"an earlier day":      {func(next *storageCopyTestSource) { next.tip = &bridge.AuthPin{Version: 6, Chain: otherChain[:]} }, 0, ErrStorageExportInvalid},
-		"a fork of the log":   {func(next *storageCopyTestSource) { next.tip = &bridge.AuthPin{Version: 7, Chain: otherChain[:]} }, 0, ErrStorageExportInvalid},
-		"other bytes":         {func(next *storageCopyTestSource) { next.broken = map[string]string{"log/entry-3": "eerht"} }, 0, ErrStorageDamaged},
-		"too few bytes":       {func(next *storageCopyTestSource) { next.broken = map[string]string{"log/entry-3": "thr"} }, 0, ErrStorageDamaged},
-		"a disk that is full": {func(next *storageCopyTestSource) {}, 1 << 62, ErrStorageCopyRoom},
+		"another log":         {change: func(next *storageCopyTestSource) { next.genesis = otherGenesis[:] }, free: 0, err: errStorageCopyOther},
+		"another network":     {change: func(next *storageCopyTestSource) { next.networkId = testConfigId("another network") }, free: 0, err: errStorageCopyOther},
+		"an earlier day":      {change: func(next *storageCopyTestSource) { next.tip = &bridge.AuthPin{Version: 6, Chain: otherChain[:]} }, free: 0, err: ErrStorageExportInvalid},
+		"a fork of the log":   {change: func(next *storageCopyTestSource) { next.tip = &bridge.AuthPin{Version: 7, Chain: otherChain[:]} }, free: 0, err: ErrStorageExportInvalid},
+		"other bytes":         {change: func(next *storageCopyTestSource) { next.broken = map[string]string{"log/entry-3": "eerht"} }, free: 0, err: ErrStorageDamaged},
+		"too few bytes":       {change: func(next *storageCopyTestSource) { next.broken = map[string]string{"log/entry-3": "thr"} }, free: 0, err: ErrStorageDamaged},
+		"a disk that is full": {change: func(next *storageCopyTestSource) {}, free: 1 << 62, err: ErrStorageCopyRoom},
 	} {
 		next := storageCopyTestNextDay(source)
 		test.change(next)

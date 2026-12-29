@@ -42,6 +42,7 @@ func newTestWebSearchAdmission(t *testing.T) (*WebSearchClient, *testWebSearchAd
 	clock, broker := &testWebSearchAdmissionClock{now: RealClock{}.Now()}, &testWebSearchAdmissionBroker{}
 	client, err := NewWebSearchClient(&WebSearchClientArgs{
 		Policy: &testWebSearchToolPolicy{offered: true},
+		Terms:  testWebSearchOpenTerms{},
 		Broker: broker,
 		Dialer: &testWebSearchEnclaveDialer{},
 		Budget: &testWebSearchEnclaveBudget{},

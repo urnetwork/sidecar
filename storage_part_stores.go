@@ -49,6 +49,7 @@ const (
 	storagePartGone
 )
 
+// Where a repo stands at one store during a part's move: present, arriving, closed, gone or absent.
 func storagePartStandingAt(ctx context.Context, client *EvsClient, repoId Id) (storagePartStanding, *protocol.EvsRepoObject, error) {
 	object, err := client.Repo(repoId).object(ctx)
 	switch {
@@ -147,6 +148,7 @@ func (self *StorageMigrationEngine) SettlePart(ctx context.Context, mirrors Side
 	return self.forget(migrationId)
 }
 
+// Puts right one repo of an abandoned part that the source store still holds closed for this move.
 func settlePartRepo(ctx context.Context, part *SidecarMigration, repo *SidecarMigrationRepo, stores *StoragePartStores, stands bool) error {
 	here, object, err := storagePartStandingAt(ctx, stores.From, repo.RepoId)
 	if err != nil {

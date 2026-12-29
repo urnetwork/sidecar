@@ -256,7 +256,12 @@ func (self *Sidecar) setAsideFor(ctx context.Context, authority SidecarAuthority
 	if err := self.CloseAndWait(ctx); err != nil {
 		return err
 	}
-	if err := self.requireTakeBackAllowed(authority, leaving, kept.record.SidecarId); err != nil {
+	if authority == nil {
+		// it writes no log, whose word was heard before it closed
+		if err := self.requireNoCloudComputers(leaving.NetworkId); err != nil {
+			return err
+		}
+	} else if err := self.requireTakeBackAllowed(authority, leaving, kept.record.SidecarId); err != nil {
 		return err
 	}
 	// what the device still had to write goes into its own files
@@ -290,10 +295,15 @@ func (self *Sidecar) unadmittedReplacement(ctx context.Context, networkId Id) (*
 	}
 	if !self.logWentWithKeptDevice(networkId) {
 		authority := self.authority()
-		if authority == nil || authority.Pin() == nil {
+		if authority == nil {
+			// a device that nobody let in has no key to verify the log with, and reads it to its end all the same
+			if err := self.ReadNetworkLog(ctx); err != nil {
+				self.log.Infof("[identity]the network's log was not read before a start over was taken back: %s", err)
+				return nil, ErrSidecarStartOverUnchecked
+			}
+		} else if authority.Pin() == nil {
 			return nil, ErrSidecarStartOverUnchecked
-		}
-		if refresher, ok := authority.(SidecarAuthorityRefresher); ok {
+		} else if refresher, ok := authority.(SidecarAuthorityRefresher); ok {
 			if err := refresher.Refresh(ctx); err != nil {
 				self.log.Infof("[identity]the config did not refresh before a start over was taken back: %s", err)
 				return nil, ErrSidecarStartOverUnchecked
@@ -309,7 +319,8 @@ func (self *Sidecar) unadmittedReplacement(ctx context.Context, networkId Id) (*
 // nil if the device of replacement may leave its place: authority, the network's log, names it admitted by no other device,
 // now or before a revocation, and nobody else who uses a storage of its own, nor oldSidecarId revoked, or there is no log
 // left to name them; and the device has no machine that would be left alone. Where nobody can say whether there is any the
-// act stops too. oldSidecarId is zero while it is not known yet.
+// act stops too. A device that waits to be let in has no authority, and the log that it read to its end says it (Waiting).
+// oldSidecarId is zero while it is not known yet.
 func (self *Sidecar) requireTakeBackAllowed(authority SidecarAuthority, replacement SidecarNetworkRecord, oldSidecarId Id) error {
 	networkId, newSidecarId := replacement.NetworkId, replacement.SidecarId
 	if self.lifecycleState() == SidecarStateRevoked {
@@ -317,7 +328,20 @@ func (self *Sidecar) requireTakeBackAllowed(authority SidecarAuthority, replacem
 	}
 	if authority == nil {
 		if !self.logWentWithKeptDevice(networkId) {
-			return ErrSidecarStartOverUnchecked
+			switch self.logStanding().State {
+			case SidecarWaitAdmitted:
+				return ErrSidecarStartOverAdmitted
+			case SidecarWaitRevoked:
+				return ErrSidecarRevoked
+			case SidecarWaitWaiting:
+			default:
+				return ErrSidecarStartOverUnchecked
+			}
+			if state := self.readLogState(); state == nil {
+				return ErrSidecarStartOverUnchecked
+			} else if state.SidecarRow(oldSidecarId).GetRevokedAt() != 0 {
+				return ErrSidecarStartOverRevoked
+			}
 		}
 		return self.requireNoCloudComputers(networkId)
 	}

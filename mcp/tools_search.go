@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.10's MCP tools (SEARCH-M10-29; R-MCP-12, D-MCP-13, D-MCP-17, D-MCP-20, D-MCP-25, I-7, I-9, I-13, FS-80): search,
 // search_agents and search_status at R, over the call's network's engine through sidecar.SearchTools, which runs the

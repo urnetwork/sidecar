@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's dns tools (MCP-M5-01; §12.8, R-MCP-9, D-MCP-11, D-MCP-12, D-MCP-17, AD4, I-7, I-8, I-9;
 // plan-DNS-sidecar-zone-read): dns_records at R, and dns_set and dns_delete at O, each over the network's DnsClient
@@ -218,19 +218,27 @@ func mcpDnsWrite(ctx context.Context, call *McpCall, kind sidecar.SidecarActionK
 		}
 		return &mcpDnsWriteOut{Status: mcpDnsStatusWritten, Version: answer.Version}, nil
 	case outcome.State == sidecar.ApprovalOutcomeNotDone:
-		return nil, mcpDnsRefusal(outcome.Err)
+		return nil, mcpDnsRefusal(outcome.Err, mcpDnsNow(call))
 	}
 	return nil, errMcpDnsUncertain
 }
 
+// The time on the server's clock, which a refusal's words are said from.
+func mcpDnsNow(call *McpCall) time.Time {
+	if call != nil && call.Session != nil && call.Session.server != nil && call.Session.server.clock != nil {
+		return call.Session.server.clock.Now()
+	}
+	return sidecar.RealClock{}.Now()
+}
+
 // A write that wrote nothing, by the class the zone named; a recorded refusal a retry found names none.
-func mcpDnsRefusal(err error) error {
+func mcpDnsRefusal(err error, now time.Time) error {
 	var apiError *sidecar.DnsApiError
 	if !errors.As(err, &apiError) {
 		return errMcpDnsRefused
 	}
 	if apiError.Refusal != nil {
-		return NewMcpError(McpCodeRefused, "nothing was written: "+sidecar.QuotaRefusalTextOf(apiError.Refusal, time.Now()).English(time.Local), false)
+		return NewMcpError(McpCodeRefused, "nothing was written: "+sidecar.QuotaRefusalTextOf(apiError.Refusal, now).English(time.Local), false)
 	}
 	switch apiError.Code {
 	case sidecar.DnsApiCodeInvalid:

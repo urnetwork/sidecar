@@ -44,6 +44,9 @@ type fileSessionHost struct {
 	caller FileSessionCaller
 	device Id
 	label  string
+	// the admission to the same host before this one, which lasts still: a person's app and their terminal may each have a
+	// session there
+	under *fileSessionHost
 }
 
 // Attach a person-only link from the host controller. A late detach
@@ -62,6 +65,7 @@ func (self *Sidecar) AttachFileSession(host string, caller FileSessionCaller) (f
 	if registry.hosts == nil {
 		registry.hosts = map[string]*fileSessionHost{}
 	}
+	entry.under = registry.hosts[host]
 	registry.hosts[host] = entry
 	if registry.hostDevices == nil {
 		registry.hostDevices = map[string]Id{}
@@ -76,7 +80,18 @@ func (self *Sidecar) AttachFileSession(host string, caller FileSessionCaller) (f
 		registry.stateLock.Lock()
 		defer registry.stateLock.Unlock()
 		if registry.hosts[host] == entry {
-			delete(registry.hosts, host)
+			if entry.under == nil {
+				delete(registry.hosts, host)
+			} else {
+				registry.hosts[host] = entry.under
+			}
+			return
+		}
+		for at := registry.hosts[host]; at != nil; at = at.under {
+			if at.under == entry {
+				at.under = entry.under
+				return
+			}
 		}
 	}, nil
 }
@@ -295,7 +310,7 @@ func (self *fileRemoteTarget) cards(ctx context.Context, args FileOpenArgs) (*Fi
 	if len(result.Cards) > limit {
 		return nil, ErrHarnessRpcMalformed
 	}
-	result.Deleted, result.DeletedCount = nil, 0
+	result.Deleted, result.DeletedCount, result.Away = nil, 0, ""
 	if args.Typing && self.settings.CardCount < len(result.Cards) {
 		result.More += len(result.Cards) - self.settings.CardCount
 		result.Cards = result.Cards[:self.settings.CardCount]

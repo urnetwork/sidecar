@@ -439,6 +439,8 @@ func TestRgEvsReadsAFileOnceAHead(t *testing.T) {
 	}
 	check("the second search after the push", false)
 	client.searchTexts.forget(world.repo.repoId)
+	// what this device's reads share goes with an erasure too, by its own rules (evs_read_shared.go)
+	client.sharing.(*evsReadShares).forget()
 	check("the search after an erasure", true)
 }
 

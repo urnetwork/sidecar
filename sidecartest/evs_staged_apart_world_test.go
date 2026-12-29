@@ -121,7 +121,7 @@ func TestStorageMigrateMovesStagedContentOfAStoreThatTookIt(t *testing.T) {
 		world.openReseed(world.destination.host)
 		engine := world.engine(nil)
 		world.propose(engine)
-		migration, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+		migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
 		if err != nil {
 			t.Fatalf("the move of a store that took the repo from another, %t: %v", taken, err)
 		}

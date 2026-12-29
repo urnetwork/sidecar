@@ -196,6 +196,35 @@ func TestStorageMigrateGoesOnAfterAnError(t *testing.T) {
 	}
 }
 
+// A move that stops at a damaged file says of the repo's own row which one it is, for as long as that is so.
+func TestAMoveNamesTheRepoWithTheDamagedFile(t *testing.T) {
+	test := newStorageClashTest(t)
+	photos := test.sourceRepo("photos", protocol.RepoKind_REPO_KIND_GENERAL, "photos", 10)
+	films := test.sourceRepo("films", protocol.RepoKind_REPO_KIND_GENERAL, "films", 100)
+	groups := map[Id]error{photos.RepoId: fmt.Errorf("%w: a synthetic one", ErrStorageDamaged)}
+	test.groups = func(repoId Id) error { return groups[repoId] }
+	engine := test.engine()
+	test.propose(engine)
+	requireSays := func(migration *SidecarMigration, want string) {
+		t.Helper()
+		for _, repo := range migration.Repos {
+			if says := map[bool]string{true: want}[repo.RepoId == photos.RepoId]; repo.Error != says {
+				t.Fatalf("%s says %q, want %q", repo.Name, repo.Error, says)
+			}
+		}
+	}
+	migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if !errors.Is(err, ErrStorageDamaged) || migration.State != SidecarMigrationFailed {
+		t.Fatalf("a damaged file left the move as %+v, %v", migration, err)
+	}
+	requireSays(migration, StorageRepoDamagedWords)
+	groups[photos.RepoId], groups[films.RepoId] = nil, errors.New("the disk takes no more")
+	if migration, err = engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed); !errors.Is(err, groups[films.RepoId]) {
+		t.Fatalf("the resumed move is %+v: %v", migration, err)
+	}
+	requireSays(migration, "")
+}
+
 // Nothing takes an answer for a repo no question stands on, one already moved among them.
 func TestStorageMigrateTakesNoAnswerWithoutAQuestion(t *testing.T) {
 	test := newStorageClashTest(t)

@@ -118,6 +118,7 @@ type EnclaveDeviceLimitError struct {
 	Used  int64
 }
 
+// Says that a cloud computer counts as a device and that the plan's devices are all in use, with the number where it is known.
 func (self *EnclaveDeviceLimitError) Error() string {
 	if self.Limit <= 0 {
 		return "a cloud computer counts as a device, and as many as your plan allows at once are in use: disconnect one, or change your plan"

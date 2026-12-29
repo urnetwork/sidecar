@@ -70,6 +70,9 @@ const (
 	// The GPUs: one missing, a count other than the profile's, a token that does not verify, a claim that fails,
 	// a revoked serial, or no GPU verifier on this build.
 	AttestCheckGpu = "gpu"
+	// The GPU's place, over every pass that is still current: one GPU behind two machines' chips. Each machine's own
+	// evidence holds, and an admission takes neither.
+	AttestCheckGpuHost = "gpu_host"
 	// An enclave in the person's own cloud: no check of its release beside its evidence, a release (§11.3) whose signed
 	// files are absent or refused, or one that does not hold what the evidence measured (cloud_enclave_release.go).
 	AttestCheckRelease = "release"
@@ -232,8 +235,9 @@ type AttestGpuClaims struct {
 	// Its driver's and VBIOS's versions, as the verifier read them.
 	DriverVersion string
 	VbiosVersion  string
-	// A topology measured independently of the provider. No current
-	// NRAS claim can establish a multi-GPU topology on its own.
+	// A topology shown independently of the provider. One report is all a
+	// single GPU needs (QD-2142, verifyGpus). No current NRAS claim can
+	// establish a multi-GPU topology on its own.
 	topology string
 }
 
@@ -381,6 +385,9 @@ type attestBinding struct {
 	// Only a scheme whose CPU report data commits to every SPDM report can
 	// supply these digests. Chutes v1 has no such field.
 	gpuReports [][sha256.Size]byte
+	// The scheme has no place for those digests (AttestScheme.gpuPlacementByProvider),
+	// set by its binding here alone.
+	gpuPlacementByProvider bool
 	// The provider model id the policy pins for the model, empty for an enclave.
 	providerModelId string
 }
@@ -547,7 +554,7 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 	}
 
 	// the GPUs, where the profile names any
-	gpuModels := []string{}
+	gpuModels, gpuTopology := []string{}, ""
 	verifierName := self.name
 	if 0 < profile.GpuCount || (evidence.Gpus != nil && 0 < len(evidence.Gpus.Items)) {
 		gpus, gpuVerifierName, err := self.verifyGpus(ctx, evidence.Gpus, binding.gpuNonce, policy, profile, now)
@@ -561,7 +568,7 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 		}
 		pass.Gpus = gpus
 		for _, gpu := range gpus {
-			gpuModels = append(gpuModels, gpu.Model)
+			gpuModels, gpuTopology = append(gpuModels, gpu.Model), gpu.topology
 		}
 		verifierName = verifierName + " / " + gpuVerifierName
 	}
@@ -588,6 +595,9 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 		VerifiedMillis:  now.UnixMilli(),
 		Verifier:        verifierName,
 		ProviderModelId: binding.providerModelId,
+		GpuTopology:     gpuTopology,
+
+		GpuPlacementUnproven: 0 < len(gpuModels) && binding.gpuPlacementUnproven(),
 	}
 	custody := self.custody
 	if evidence.cloud != nil {
@@ -680,6 +690,8 @@ func attestChutesBinding(provider *ComputePolicyProvider, expected *AttestExpect
 		keySha256:       sha256.Sum256(expected.E2ePublicKey),
 		gpuNonce:        gpuNonce[:],
 		providerModelId: provider.ProviderModelId(expected.Model),
+
+		gpuPlacementByProvider: AttestSchemeChutesE2e.gpuPlacementByProvider(),
 	}, nil
 }
 
@@ -756,7 +768,12 @@ func (self *AttestVerifier) verifyGpus(ctx context.Context, evidence *AttestGpuE
 	if self.gpus == nil {
 		return nil, "", errors.New("this build has no GPU verifier")
 	}
-	return self.gpus.verifyGpus(ctx, &attestGpuArgs{Evidence: evidence, Nonce: nonce, Policy: policy, Profile: profile, Now: now})
+	gpus, name, err := self.gpus.verifyGpus(ctx, &attestGpuArgs{Evidence: evidence, Nonce: nonce, Policy: policy, Profile: profile, Now: now})
+	if err == nil && profile.GpuCount == 1 && len(evidence.Items) == 1 && len(gpus) == 1 && gpus[0] != nil && gpus[0].topology == "" {
+		// the CPU's measurements tell a machine launched with one GPU from one with more, and its one report is here
+		gpus[0].topology = attestGpuTopologySingle
+	}
+	return gpus, name, err
 }
 
 // chutes-e2e-v1's wrapper (ATTEST-M15-01): the instance's entry, the SHA-256 of its signed body as received, and its

@@ -170,6 +170,7 @@ type mailTakenBackSeen struct {
 	record *mailSendWatchRecord
 }
 
+// Opens the newest saved run of taken-back messages at its first record.
 func (self *MailClient) openTakenBackSeen() *mailTakenBackSeen {
 	seen := &mailTakenBackSeen{}
 	if name := self.sendWatchState().lastReadName(); name != "" {
@@ -181,6 +182,7 @@ func (self *MailClient) openTakenBackSeen() *mailTakenBackSeen {
 	return seen
 }
 
+// Moves to the next taken-back message, closing the run when there is none or it can't be read.
 func (self *mailTakenBackSeen) advance() {
 	self.key, self.record = "", nil
 	if self.run == nil {
@@ -205,6 +207,7 @@ func (self *mailTakenBackSeen) at(key string) *mailSendWatchRecord {
 	return self.record
 }
 
+// Closes the saved run.
 func (self *mailTakenBackSeen) close() {
 	self.run.close()
 	self.run = nil

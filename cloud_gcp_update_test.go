@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
 
 // An enclave's later boots on Google Cloud against sidecartest's FakeGcp (DESIGN-COMPUTE.md §11.7's fresh boot, §11.10's
 // image update; ENC-6, SCOPE-4): its VM started again on the next incarnation's boot values, and the stack moved to a
@@ -105,6 +105,8 @@ func TestCloudGcpUpdateMovesTheStackToItsNextVm(t *testing.T) {
 	nextInstance := stack.Instance + "-2"
 	wantNames := maps.Clone(resources.Names)
 	wantNames["instance"] = nextInstance
+	// the mark of the first start is no name of the stack's
+	delete(wantNames, sidecar.CloudNameMadeDisk)
 	if !maps.Equal(next.Names, wantNames) || len(nextInstance) > 63 {
 		t.Fatalf("the next VM's names: %q", next.Names)
 	}

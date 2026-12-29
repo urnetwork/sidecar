@@ -205,6 +205,8 @@ func TestAThiefWithoutThePresenceKeyGetsNothingCovered(t *testing.T) {
 // person's confirmation, and a forwarding Delegation and a Go app's, which let in no device of another's, take none.
 func TestAKeyThatLetsDevicesInNeedsItsSignersPresenceCountersignature(t *testing.T) {
 	net, ci, _ := newTestConfigTagNet(t)
+	// let in while the owner's device has no key yet, whose countersignature that takes too
+	member, laptop := net.consentedMember("m")
 	day := int64(24 * testConfigHourMs)
 	before := net.delegate(net.owner, "before the owner's device has a key", []Id{ci}, 1, net.timeMs+day)
 	key, unregistered := newTestPresenceKey(t, "the owner's key", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256), newTestPresenceKey(t, "never registered", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
@@ -237,7 +239,6 @@ func TestAKeyThatLetsDevicesInNeedsItsSignersPresenceCountersignature(t *testing
 	forwarding, _ := net.forwardingStatement(net.owner, "owner")
 	goApp, _ := net.goAppStatement("shop", net.ownerMemberId, 2)
 	letsIn, _ := net.delegationStatement("asked", []Id{ci}, 1, net.timeMs+day)
-	member, laptop := net.consentedMember("m")
 	for _, c := range []struct {
 		name     string
 		signerId Id

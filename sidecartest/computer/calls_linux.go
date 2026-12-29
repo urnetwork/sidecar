@@ -1,3 +1,5 @@
+//go:build linux && (arm64 || amd64)
+
 package computer
 
 import (
@@ -13,13 +15,12 @@ import (
 
 // Changes a call that names files: finds each path in the computer, asks whether the program may change what it names,
 // and gives the kernel the machine's path.
-func (self *supervisor) path(at *follower, registers *syscall.PtraceRegs) {
-	argument := registers.Regs
-	number := registers.Regs[8]
+func (self *supervisor) path(at *follower, asked *asked) {
+	number, argument := asked.number, asked.argument
 	flags := func(i int) int { return int(int32(argument[i])) }
-	// the paths of the call, by the register each is in, and what the kernel gets
+	// the paths of the call, by the argument each is, and what the kernel gets
 	paths := map[int]*place{}
-	// registers of folder descriptors, which a whole path makes unneeded
+	// the arguments that are folders' descriptors, which a whole path makes unneeded
 	folders := []int{}
 	set := map[int]uint64{}
 	var end func(result int64) int64
@@ -74,7 +75,7 @@ func (self *supervisor) path(at *follower, registers *syscall.PtraceRegs) {
 	switch number {
 	case unix.SYS_OPENAT:
 		found, errno = self.open(at, find, flags(2))
-	case unix.SYS_FSTATAT, unix.SYS_STATX:
+	case callFstatat, unix.SYS_STATX:
 		flag, buffer, offset := flags(3), argument[2], uint64(statOwnerOffset)
 		if number == unix.SYS_STATX {
 			flag, buffer, offset = flags(2), argument[4], statxOwnerOffset
@@ -83,7 +84,7 @@ func (self *supervisor) path(at *follower, registers *syscall.PtraceRegs) {
 			if guest, errno := self.opened(at, int32(argument[0])); errno == 0 && self.mine(guest) {
 				end = self.own(at, buffer+offset, guest)
 			}
-			self.pass(at, registers, end)
+			self.pass(at, asked, end)
 			return
 		}
 		if found, errno = present(0, 1, flag&unix.AT_SYMLINK_NOFOLLOW == 0); errno == 0 {
@@ -95,7 +96,7 @@ func (self *supervisor) path(at *follower, registers *syscall.PtraceRegs) {
 			flag = flags(3)
 		}
 		if bare(1, flag) {
-			self.pass(at, registers, nil)
+			self.pass(at, asked, nil)
 			return
 		}
 		if found, errno = present(0, 1, flag&unix.AT_SYMLINK_NOFOLLOW == 0); errno == 0 && !device(found.guest) {
@@ -105,7 +106,7 @@ func (self *supervisor) path(at *follower, registers *syscall.PtraceRegs) {
 				if mode&unix.X_OK != 0 && !found.info.IsDir() && found.info.Mode()&0o111 == 0 {
 					errno = syscall.EACCES
 				}
-				self.refuse(at, registers, errno)
+				self.refuse(at, asked, errno)
 				return
 			}
 			if mode&unix.W_OK != 0 && !self.computer.view.personal(found.guest, at.program.account) {
@@ -169,7 +170,7 @@ func (self *supervisor) path(at *follower, registers *syscall.PtraceRegs) {
 			flag = flags(3)
 		}
 		if bare(1, flag) {
-			self.pass(at, registers, nil)
+			self.pass(at, asked, nil)
 			return
 		}
 		if found, errno = present(0, 1, flag&unix.AT_SYMLINK_NOFOLLOW == 0); errno == 0 {
@@ -178,23 +179,23 @@ func (self *supervisor) path(at *follower, registers *syscall.PtraceRegs) {
 	case unix.SYS_FCHOWNAT:
 		if bare(1, flags(4)) {
 			if at.program.root {
-				self.answer(at, registers, 0)
+				self.answer(at, asked, 0)
 				return
 			}
-			self.pass(at, registers, nil)
+			self.pass(at, asked, nil)
 			return
 		}
 		if found, errno = present(0, 1, flags(4)&unix.AT_SYMLINK_NOFOLLOW == 0); errno == 0 {
 			errno = self.mayChange(at, "chown", found, false, syscall.EPERM)
 			if errno == 0 && at.program.root {
 				// every file is the test's on the machine: an owner goes by its place (owner)
-				self.answer(at, registers, 0)
+				self.answer(at, asked, 0)
 				return
 			}
 		}
 	case unix.SYS_UTIMENSAT:
 		if bare(1, flags(3)) {
-			self.pass(at, registers, nil)
+			self.pass(at, asked, nil)
 			return
 		}
 		if found, errno = present(0, 1, flags(3)&unix.AT_SYMLINK_NOFOLLOW == 0); errno == 0 {
@@ -202,14 +203,14 @@ func (self *supervisor) path(at *follower, registers *syscall.PtraceRegs) {
 		}
 	default:
 		self.computer.problem(fmt.Errorf("%w: the call %d of %s", ErrUnfollowed, number, at.program.path))
-		self.pass(at, registers, nil)
+		self.pass(at, asked, nil)
 		return
 	}
 	if errno != 0 {
-		self.refuse(at, registers, errno)
+		self.refuse(at, asked, errno)
 		return
 	}
-	change, errno := self.change(at, registers)
+	change, errno := self.change(at, asked)
 	if errno == 0 {
 		change.call.end = end
 		for i, found := range paths {
@@ -219,14 +220,14 @@ func (self *supervisor) path(at *follower, registers *syscall.PtraceRegs) {
 		}
 	}
 	if errno != 0 {
-		self.refuse(at, registers, errno)
+		self.refuse(at, asked, errno)
 		return
 	}
 	for i, value := range set {
-		change.registers.Regs[i] = value
+		change.set(i, value)
 	}
 	for _, i := range folders {
-		change.registers.Regs[i] = unix.AT_FDCWD & 0xffffffff
+		change.set(i, unix.AT_FDCWD&0xffffffff)
 	}
 	self.forward(change)
 }
@@ -259,7 +260,7 @@ func (self *supervisor) open(at *follower, find func(descriptor int, address int
 
 // Starts a program: the machine's file of it, or for a script its interpreter with the script's own name in the
 // computer; and as root where the computer's sudo asks for it.
-func (self *supervisor) exec(at *follower, registers *syscall.PtraceRegs, descriptor uint64, name uint64, arguments uint64, environment uint64, flag uint64) {
+func (self *supervisor) exec(at *follower, asked *asked, descriptor uint64, name uint64, arguments uint64, environment uint64, flag uint64) {
 	path, errno := self.text(at, name, 4096)
 	if errno == 0 && path == "" && flag&unix.AT_EMPTY_PATH != 0 {
 		path, errno = self.opened(at, int32(descriptor))
@@ -269,7 +270,7 @@ func (self *supervisor) exec(at *follower, registers *syscall.PtraceRegs, descri
 		addresses, argv, errno = self.strings(at, arguments)
 	}
 	if errno != 0 {
-		self.refuse(at, registers, errno)
+		self.refuse(at, asked, errno)
 		return
 	}
 	root := at.program.root
@@ -280,7 +281,7 @@ func (self *supervisor) exec(at *follower, registers *syscall.PtraceRegs, descri
 	dir := "/"
 	if !strings.HasPrefix(path, "/") {
 		if dir, errno = self.opened(at, int32(descriptor)); errno != 0 {
-			self.refuse(at, registers, errno)
+			self.refuse(at, asked, errno)
 			return
 		}
 	}
@@ -302,7 +303,7 @@ func (self *supervisor) exec(at *follower, registers *syscall.PtraceRegs, descri
 			errno = syscall.ELOOP
 		}
 		if errno != 0 {
-			self.refuse(at, registers, errno)
+			self.refuse(at, asked, errno)
 			return
 		}
 		if program == "" {
@@ -311,7 +312,7 @@ func (self *supervisor) exec(at *follower, registers *syscall.PtraceRegs, descri
 		host = found.host
 		interpreter, option, err := scriptLine(host)
 		if err != nil {
-			self.refuse(at, registers, errnoOf(err))
+			self.refuse(at, asked, errnoOf(err))
 			return
 		}
 		if interpreter == "" {
@@ -337,9 +338,9 @@ func (self *supervisor) exec(at *follower, registers *syscall.PtraceRegs, descri
 		self.computer.killAll()
 		return
 	}
-	change, errno := self.change(at, registers)
+	change, errno := self.change(at, asked)
 	if errno != 0 {
-		self.refuse(at, registers, errno)
+		self.refuse(at, asked, errno)
 		return
 	}
 	pointers := []byte{}
@@ -355,21 +356,23 @@ func (self *supervisor) exec(at *follower, registers *syscall.PtraceRegs, descri
 		pointers = binary.LittleEndian.AppendUint64(pointers, address)
 	}
 	pointers = binary.LittleEndian.AppendUint64(pointers, 0)
+	var hostAddress, pointersAddress uint64
 	if errno == 0 {
-		change.registers.Regs[0], errno = self.put(change, append([]byte(host), 0))
+		hostAddress, errno = self.put(change, append([]byte(host), 0))
 	}
 	if errno == 0 {
-		change.registers.Regs[1], errno = self.put(change, pointers)
+		pointersAddress, errno = self.put(change, pointers)
 	}
 	if errno != 0 {
-		self.refuse(at, registers, errno)
+		self.refuse(at, asked, errno)
 		return
 	}
-	change.registers.Regs[2] = environment
+	for i, value := range []uint64{hostAddress, pointersAddress, environment} {
+		change.registers.setArgument(i, value)
+	}
 	change.call.exec = started
 	change.call.root = root
-	syscall.PtraceSetRegs(at.thread, &change.registers)
-	self.setCall(at, unix.SYS_EXECVE)
+	self.setCall(at, &change.registers, unix.SYS_EXECVE)
 	self.resume(at, unix.PTRACE_SYSCALL, 0)
 }
 

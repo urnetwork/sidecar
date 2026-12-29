@@ -355,9 +355,16 @@ func TestARefusedMachineLeavesTheStorageOnItsDisk(t *testing.T) {
 	world := newTestReopenCloud(t)
 	world.cloudRestarts("second")
 	world.otherNonce = bytes.Repeat([]byte{9}, 32)
-	_, err := world.currentWizard().unlockStore(t.Context(), world.first.StackId, nil)
-	if CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "kept") {
-		t.Fatalf("a machine with another's evidence: %v", err)
+	// in the background, as every app and the daemon have it: the wizard keeps what became of it
+	if _, err := world.currentWizard().unlockStore(t.Context(), world.first.StackId, func(run func(context.Context)) bool {
+		run(t.Context())
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := world.currentWizard().EnclaveStore(t.Context()); err != nil || !status.Locked || status.Running ||
+		status.Code != CloudCodeEvidence || !strings.Contains(status.Message, "kept") {
+		t.Fatalf("a machine with another's evidence: %+v, %v", status, err)
 	}
 	if state, disk := world.adapter.vmState(world.first.Resources); state != "stopped" || !disk {
 		t.Fatalf("the refused VM is %q, its disk %t", state, disk)
@@ -565,6 +572,8 @@ func TestAClosedEnclaveIsDeletedWithItsStorageByThoseWordsAlone(t *testing.T) {
 	if err := wizard.Delete(t.Context(), world.first.StackId, false); CloudErrorCode(err) != CloudCodeHoldsStore || world.adapter.count("delete") != 0 {
 		t.Fatalf("the storage was deleted with nobody's word on it: %v", err)
 	}
+	// the log is on the closed disk, so nobody takes the removal of its device
+	world.admit.delta.answersNext("away", "away", "away")
 	if err := wizard.Delete(t.Context(), world.first.StackId, true); err != nil || len(world.adapter.stacks) != 0 {
 		t.Fatalf("the delete with the storage: %v", err)
 	}
@@ -586,6 +595,8 @@ func TestAClosedEnclaveIsDeletedWithItsStorageByThoseWordsAlone(t *testing.T) {
 		t.Fatalf("a delete where nothing says who has the storage: %v", err)
 	}
 	waitsErr = nil
+	// the old holder keeps its log as it is while the move waits
+	world.admit.delta.answersNext("away", "away", "away")
 	if err := wizard.Delete(t.Context(), world.first.StackId, false); err != nil || len(world.adapter.stacks) != 0 || !slices.Equal(goneIds, []Id{*world.first.EnclaveId}) {
 		t.Fatalf("a delete while the old holder has everything: %v, told of %v", err, goneIds)
 	}

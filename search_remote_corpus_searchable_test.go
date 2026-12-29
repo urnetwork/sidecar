@@ -28,7 +28,7 @@ func testRemoteCorpusLocators(t *testing.T, world *testEngineWorld, query *searc
 	}
 	locators := []string{}
 	for range 100 {
-		hits, done, err := view.Tail(t.Context(), 50)
+		hits, done, err := view.Tail(t.Context(), 50, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

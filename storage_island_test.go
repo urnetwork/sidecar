@@ -49,43 +49,46 @@ func TestIslandFirstUseFollowsTheTier(t *testing.T) {
 // the store and in a store another device holds, only a device on its own client does: a child waits for its person's ask
 // (StartNetwork).
 func TestIslandFirstUseOfAnAppsChild(t *testing.T) {
+	indexerId := NewId()
 	for _, child := range []bool{false, true} {
-		instance, _, _ := enrolledInstance(t)
-		thisId, indexerId := NewId(), NewId()
-		sidecar := newTestStorageSidecar(t, instance, thisId)
-		record, ok := sidecar.networkRecordOf(testNetworkId)
-		if !ok {
-			t.Fatal("the device has no network record")
-		}
-		record.Child = child
-		if err := instance.RecordNetwork(record); err != nil {
-			t.Fatal(err)
-		}
-		if sidecar.Paired() != child {
-			t.Fatalf("a recorded child %t reads paired %t", child, sidecar.Paired())
-		}
-		follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: sidecar, settings: DefaultSidecarConfigFollowerSettings(),
-			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: true}}
-		starts := func() bool { return follower.bootstraps(sidecar.CurrentStore().Ref().Mode) }
-		if starts() == child {
-			t.Fatalf("child %t before any limits read", child)
-		}
-		sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
-		if starts() == child {
-			t.Fatalf("child %t at api's log, unasked", child)
-		}
-		sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
-		if !starts() {
-			t.Fatalf("child %t makes no Genesis for its own island", child)
-		}
-		follower.args.PairedWaits = true
-		if starts() == child {
-			t.Fatalf("child %t of an app starts its island unasked", child)
-		}
-		follower.args.PairedWaits = false
-		sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
-		if starts() == child {
-			t.Fatalf("child %t in a store another device holds", child)
+		// each store is a device's first: the store in use follows no later answer of api's by itself
+		for _, c := range []struct {
+			name        string
+			tier        string
+			indexer     bool
+			pairedWaits bool
+			want        bool
+		}{
+			{name: "before any limits read", want: !child},
+			{name: "at api's log, unasked", tier: "pro", want: !child},
+			{name: "on its own island", tier: storageTierCommunity, want: true},
+			{name: "of an app on its own island, unasked", tier: storageTierCommunity, pairedWaits: true, want: !child},
+			{name: "in a store another device holds", tier: storageTierCommunity, indexer: true, want: !child},
+		} {
+			instance, _, _ := enrolledInstance(t)
+			sidecar := newTestStorageSidecar(t, instance, NewId())
+			record, ok := sidecar.networkRecordOf(testNetworkId)
+			if !ok {
+				t.Fatal("the device has no network record")
+			}
+			record.Child = child
+			if err := instance.RecordNetwork(record); err != nil {
+				t.Fatal(err)
+			}
+			if sidecar.Paired() != child {
+				t.Fatalf("a recorded child %t reads paired %t", child, sidecar.Paired())
+			}
+			if c.indexer {
+				sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
+			}
+			if c.tier != "" {
+				sidecar.setStorageLimits(&QuotaLimits{Tier: c.tier})
+			}
+			follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: sidecar, settings: DefaultSidecarConfigFollowerSettings(),
+				log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: true, PairedWaits: c.pairedWaits}}
+			if starts := follower.bootstraps(sidecar.CurrentStore().Ref().Mode); starts != c.want {
+				t.Errorf("child %t %s starts the log: %t", child, c.name, starts)
+			}
 		}
 	}
 }
@@ -539,6 +542,30 @@ func TestIslandFirstUseOfAPageWaitsForItsPerson(t *testing.T) {
 	}
 	if _, err := secrets.Get(sidecarFirstConfigDraftName); err != nil {
 		t.Fatalf("asked, the Genesis's draft: %v", err)
+	}
+}
+
+// An ask made while the network's log belonged at api starts no store of the browser's own once the plan changed: the
+// person never read what that loses, so the set-up page comes again.
+func TestAnAskForTheHostedLogStartsNoIsland(t *testing.T) {
+	instance, device, follower := newTestIslandPage(t, NewId(), testIslandLog{})
+	secrets := instance.secrets(testNetworkId, sidecarCoreSecretsNamespace)
+	if err := secrets.Put(sidecarNetworkStartName, []byte{sidecarNetworkStartStays}); err != nil {
+		t.Fatal(err)
+	}
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierTeam})
+	if !follower.bootstraps(StorageModeHosted) {
+		t.Fatal("the ask starts no log at api")
+	}
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	if err := follower.trustFirstUse(testNetworkId); err == nil || errors.Is(err, ErrGkmUnavailable) {
+		t.Fatalf("after the plan changed: %v", err)
+	}
+	if start := device.NetworkStart(); start != SidecarNetworkStartAbsent {
+		t.Fatalf("after the plan changed, the page is told %q", start)
+	}
+	if _, err := secrets.Get(sidecarFirstConfigDraftName); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Fatalf("after the plan changed, the Genesis's draft: %v", err)
 	}
 }
 

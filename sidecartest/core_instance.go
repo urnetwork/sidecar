@@ -316,8 +316,7 @@ func (self *TestInstance) stop() error {
 	}()
 	var errs []error
 	for _, each := range running {
-		closeCtx, closeCancel := self.net.clientCloseContext()
-		if err := each.CloseAndWait(closeCtx); err != nil {
+		if err := self.net.closeSidecar(each); err != nil {
 			network := "no network"
 			if networkId := each.NetworkId(); networkId != nil {
 				network = fmt.Sprintf("network %s", *networkId)
@@ -329,7 +328,6 @@ func (self *TestInstance) stop() error {
 				self.running = append(self.running, each)
 			}()
 		}
-		closeCancel()
 	}
 	if instance != nil {
 		instance.Close()

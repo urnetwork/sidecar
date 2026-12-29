@@ -1557,6 +1557,7 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 		if !programShare.held(self.clock.Now()) {
 			return nil, &SocketCodeError{Err: ErrSocketDenied}
 		}
+		args.ProgramShare = programShare.origin
 	}
 	if err := self.ownPolicyListenError(namespace, name, generation, policy); err != nil {
 		return nil, err
@@ -1755,7 +1756,7 @@ func (self *Sidecar) ListenSystemPublish(ctx context.Context, settings *SocketLi
 // programs.share that is not off; each stream's admission asks held again (socket_admission.go). settings must leave
 // app mode http and ask no Expires. Listen refuses every programs- host, so only the share server reaches one. Errors
 // are as Listen's.
-func (self *Sidecar) ListenProgramSharePublish(ctx context.Context, host string, settings *SocketListenSettings, held func(now time.Time) bool) (*SocketListener, error) {
+func (self *Sidecar) ListenProgramSharePublish(ctx context.Context, host string, origin *ProgramShareHostOrigin, settings *SocketListenSettings, held func(now time.Time) bool) (*SocketListener, error) {
 	opError := func(err error) error {
 		return &net.OpError{Op: "listen", Net: "ur", Err: err}
 	}
@@ -1766,7 +1767,7 @@ func (self *Sidecar) ListenProgramSharePublish(ctx context.Context, host string,
 	if self.socketListenRevoked() {
 		return nil, opError(&SocketCodeError{Err: ErrSocketDenied})
 	}
-	listener, err := component.listenProgramSharePublish(ctx, host, settings, &socketProgramShareListen{held: held})
+	listener, err := component.listenProgramSharePublish(ctx, host, settings, &socketProgramShareListen{held: held, origin: origin})
 	if err != nil {
 		return nil, opError(err)
 	}

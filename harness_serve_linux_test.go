@@ -59,7 +59,7 @@ func TestEnclaveSshBindingReopensPastAFailedTakeover(t *testing.T) {
 	if err := binding.TakeOverCards(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	// the reopening ends before the stop, after which none looks for anything
+	// stop puts the service away before it joins the reopening, which would then look for nothing
 	service.reopening.Wait()
 	stop()
 	if reopened != 1 {

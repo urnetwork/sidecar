@@ -166,9 +166,13 @@ func newInferTeeAdmissionVerifier(call *InferCall, sharedVerifier *AttestVerifie
 	if err != nil {
 		return nil, nil, err
 	}
-	// Keep verification passes in the constructor's private cache for this
-	// admission. The trusted dependencies and live policy source are shared.
+	// Keep verification passes in a private cache for this admission. The
+	// trusted dependencies, the live policy source and the device's record of
+	// where it saw each GPU are shared.
+	passes := NewAttestPassCache(sharedVerifier.settings, sharedVerifier.clock)
+	passes.gpus = sharedVerifier.passes.gpus
 	verifier, err := NewAttestVerifier(&AttestVerifierArgs{
+		Passes:     passes,
 		Policy:     sharedVerifier.policy,
 		Collateral: sharedVerifier.collateral,
 		Gpus:       sharedVerifier.gpus,
@@ -459,6 +463,16 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
 	}
+	// A GPU that current evidence shows behind two machines is in one of them at most, and no check says which: none of
+	// them gets the prompt.
+	seenAt := state.verifier.clock.Now()
+	passing = slices.DeleteFunc(passing, func(candidate inferTeeVerifiedCandidate) bool {
+		if !state.verifier.passes.gpus.onAnotherChip(candidate.pass, seenAt) {
+			return false
+		}
+		addFailedChecks(AttestCheckGpuHost)
+		return true
+	})
 	required := len(listed)/2 + len(listed)%2
 	passing = inferTeeCurrentCandidates(passing, state.verifier.clock.Now())
 	if len(passing) < required {

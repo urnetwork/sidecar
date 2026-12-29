@@ -152,6 +152,10 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		{name: "kept.send", confirm: true},
 		{name: "approvals.standing"},
 		{name: "approvals.take_back", confirm: true},
+		{name: "assistants.status"},
+		{name: "assistants.turn_on", confirm: true},
+		{name: "assistants.turn_off", confirm: true},
+		{name: "assistants.connect", confirm: true},
 	}
 	methods := HarnessDaemonMethods()
 	if len(methods) != len(want) {
@@ -170,7 +174,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		refusal := ErrComputeComponentUnavailable
 		if want[i].name == HarnessDaemonMethodReviewer {
 			refusal = ErrHarnessReviewPersonOnly
-		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") || strings.HasPrefix(want[i].name, "kept.") || strings.HasPrefix(want[i].name, "approvals.") || slices.Contains([]string{
+		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") || strings.HasPrefix(want[i].name, "kept.") || strings.HasPrefix(want[i].name, "approvals.") || strings.HasPrefix(want[i].name, "assistants.") || slices.Contains([]string{
 			HarnessDaemonMethodAgents, HarnessDaemonMethodWorkState, HarnessDaemonMethodWorkItems}, want[i].name) {
 			refusal = ErrHarnessPersonOnly
 		}
@@ -244,6 +248,24 @@ func TestHarnessDaemonEventsNameTheRunsModel(t *testing.T) {
 		if reply.Model != want {
 			t.Errorf("the view of process %d reads the model %q, want %q", pid, reply.Model, want)
 		}
+	}
+}
+
+// Who started a program knows its run alone: the events of the agent that is at it, and a refusal once none is.
+func TestHarnessDaemonEventsOfARun(t *testing.T) {
+	world := newHarnessTestWorld(t, newHarnessScriptedRouter(t), nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{})
+	method := newTestHarnessDaemonMethods(world, nil)[HarnessDaemonMethodEvents]
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	reply := &HarnessEventsReply{}
+	if err := person.call(method, &HarnessEventsParams{Run: agent.Run().Id().String(), Thread: true}, reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Thread == nil || reply.Thread.AgentId != agent.Id() || reply.Thread.RunId != agent.Run().Id() {
+		t.Fatalf("the thread of the run is %+v", reply.Thread)
+	}
+	if err := person.call(method, &HarnessEventsParams{Run: NewId().String(), Thread: true}, &HarnessEventsReply{}); !errors.Is(err, ErrHarnessAgentUnknown) {
+		t.Fatalf("a run that no agent is at: %v", err)
 	}
 }
 

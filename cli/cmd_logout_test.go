@@ -233,6 +233,7 @@ func TestLogoutReviewNamesEachInboxForAnApp(t *testing.T) {
 // What the terminal tells and asks for each review, and which review the device then signs out by.
 func TestLogoutAsksAboutWhatOnlyThisDeviceHolds(t *testing.T) {
 	home, notes, vault, inbox := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	running := newTestUrHosted(t)(home)
 	nothing := &sidecar.SidecarLogoutReview{ReviewSha256: "nothing"}
 	waiting := &sidecar.SidecarLogoutReview{ReviewSha256: "waiting", Queued: 2}
 	only := &sidecar.SidecarLogoutReview{
@@ -284,7 +285,7 @@ func TestLogoutAsksAboutWhatOnlyThisDeviceHolds(t *testing.T) {
 	} {
 		target := &testUrLogoutTarget{reviews: row.reviews, names: names, failure: row.failure}
 		daemon := startTestControlDaemon(t, target, nil)
-		if err := daemon.daemon.AddSidecar(home, &sidecar.Sidecar{}); err != nil {
+		if err := daemon.daemon.AddSidecar(home, running); err != nil {
 			t.Fatal(err)
 		}
 		cli, stdout, stderr := newTestUrCli(daemon.socketPath)

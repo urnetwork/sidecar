@@ -202,19 +202,19 @@ func (self *CloudWizard) endForStop(ctx context.Context, record *CloudStackRecor
 		// its own log would lie on the stopped disk; the reopening removes what stood
 		return err
 	}
-	_, err := self.end(ctx, record)
+	_, _, err := self.end(ctx, record)
 	return err
 }
 
 // Ends the enclave's standing incarnations under the person's confirmed act. It answers whether a revocation is signed and
-// still on its way.
-func (self *CloudWizard) end(ctx context.Context, record *CloudStackRecord) (bool, error) {
+// still on its way, and the log's entries of those that landed.
+func (self *CloudWizard) end(ctx context.Context, record *CloudStackRecord) (bool, []*bridge.AuthPin, error) {
 	self.recordEnclaveStop(ctx, record)
-	err := self.retire(ctx, record, Id{})
+	pins, err := self.retire(ctx, record, Id{})
 	if errors.Is(err, ErrSidecarActPending) {
-		return true, nil
+		return true, pins, nil
 	}
-	return false, err
+	return false, pins, err
 }
 
 // The record of record's next incarnation, which boots on bootstrap and nonce: nothing of it asked or made yet, and the
@@ -363,7 +363,7 @@ func (self *cloudCreateRun) restartVm(ctx context.Context, record *CloudStackRec
 	}
 	if !wizard.reopensStore(record) {
 		wizard.recordEnclaveStop(ctx, record)
-		if err := wizard.retire(ctx, record, Id{}); err != nil {
+		if _, err := wizard.retire(ctx, record, Id{}); err != nil {
 			return err
 		}
 	}
@@ -377,12 +377,12 @@ func (self *cloudCreateRun) restartVm(ctx context.Context, record *CloudStackRec
 
 // Revokes the enclave's standing incarnations but keep under the person's confirmed act; CLOUD_REVOKE_FIRST where the
 // log wants more than that act for it.
-func (self *CloudWizard) retire(ctx context.Context, record *CloudStackRecord, keep Id) error {
-	err := self.args.Enclaves.Retire(ctx, record.Bootstrap, keep, SidecarActConfirmed, nil)
+func (self *CloudWizard) retire(ctx context.Context, record *CloudStackRecord, keep Id) ([]*bridge.AuthPin, error) {
+	pins, err := self.args.Enclaves.Retire(ctx, record.Bootstrap, keep, SidecarActConfirmed, nil)
 	if errors.Is(err, ErrSidecarActPresence) || errors.Is(err, ErrSidecarActRefused) {
-		return cloudRefusal(CloudCodeRevokeFirst, "this device cannot end the enclave's earlier incarnation by itself: revoke that device, then go on")
+		return nil, cloudRefusal(CloudCodeRevokeFirst, "this device cannot end the enclave's earlier incarnation by itself: revoke that device, then go on")
 	}
-	return err
+	return pins, err
 }
 
 // The VM's console as record's incarnation wrote it: without what the boots before a restart wrote.
@@ -395,46 +395,49 @@ func cloudRecordConsole(record *CloudStackRecord, output []byte) []byte {
 
 // Revokes every standing incarnation of the enclave B names but keep, the zero id keeping none. The revocation is the
 // confirmed act's; one the log wants a presence check or another's authority for is refused. ErrSidecarActPending says
-// that all are signed and the post of one or more goes again.
-func (self *CloudEnclaveProvider) Retire(ctx context.Context, bootstrapBytes []byte, keep Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
+// that all are signed and the post of one or more goes again. The answer names the log's entries of those that landed,
+// which this device's own state may still have to read.
+func (self *CloudEnclaveProvider) Retire(ctx context.Context, bootstrapBytes []byte, keep Id, origin SidecarActOrigin, check SidecarPresenceCheck) ([]*bridge.AuthPin, error) {
 	bootstrap, err := ParseEnclaveBootstrap(bootstrapBytes, self.settings.Formats)
 	if err != nil || bootstrap.GetCloud() == "" {
-		return fmt.Errorf("%w: B", ErrCloudEnclaveInvalid)
+		return nil, fmt.Errorf("%w: B", ErrCloudEnclaveInvalid)
 	}
 	enclaveId, err := IdFromBytes(bootstrap.GetEnclaveId())
 	if err != nil {
-		return fmt.Errorf("%w: enclave_id", ErrCloudEnclaveInvalid)
+		return nil, fmt.Errorf("%w: enclave_id", ErrCloudEnclaveInvalid)
 	}
 	standing, err := self.standing(enclaveId)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var pending error
+	landed := []*bridge.AuthPin{}
 	for _, sidecarId := range standing {
 		if sidecarId == keep {
 			continue
 		}
 		act, err := self.args.Sidecar.newAct(origin)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := act.Add(bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
 			SidecarId: sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
 		}); err != nil {
-			return err
+			return nil, err
 		}
 		testHookBarrier("cloud.enclave.retire.before", sidecarId.String())
-		_, err = act.Run(ctx, check)
+		pins, err := act.Run(ctx, check)
 		testHookBarrier("cloud.enclave.retire.after", sidecarId.String())
 		if errors.Is(err, ErrSidecarActPending) {
 			pending = err
 			continue
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
+		landed = append(landed, pins...)
 	}
-	return pending
+	return landed, pending
 }
 
 // The enclave's incarnations the newest verified state admits and nothing has revoked.

@@ -10,6 +10,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -127,10 +128,20 @@ func testAttestFirstChanges() *ComputePolicyChangeSet {
 	}
 }
 
+// The synthetic line with Brave before Parallel, as a line may name both.
+func testAttestSearchEngines(t *testing.T) *WebSearchPolicyLine {
+	t.Helper()
+	line, brave := testWebSearchLine(t), testWebSearchBraveEntry()
+	payee := sha256.Sum256([]byte("test payee of brave"))
+	brave.Payees = []WebSearchAddress{WebSearchAddress(payee[:len(WebSearchAddress{})])}
+	line.Engines = append([]*WebSearchPolicyEngine{brave}, line.Engines...)
+	return line
+}
+
 // A search line and a services line as their readers take them, synthetic.
 func testAttestSearchLine(t *testing.T) json.RawMessage {
 	t.Helper()
-	line, err := WebSearchPolicyLineJson(testWebSearchLine(t))
+	line, err := WebSearchPolicyLineJson(testAttestSearchEngines(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +152,7 @@ func testAttestSearchLine(t *testing.T) json.RawMessage {
 func testAttestSearchDisclosures(t *testing.T) []*ComputePolicyDisclosureChange {
 	t.Helper()
 	changes := []*ComputePolicyDisclosureChange{}
-	for _, entry := range testWebSearchLine(t).Engines {
+	for _, entry := range testAttestSearchEngines(t).Engines {
 		changes = append(changes, &ComputePolicyDisclosureChange{
 			Change:     ComputePolicyDisclosureFact,
 			Disclosure: testAttestBuildDisclosure(WebSearchDisclosureId(entry.Engine), 1, 0, 14, entry.Engine+" one"),

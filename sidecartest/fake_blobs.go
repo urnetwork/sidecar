@@ -95,6 +95,7 @@ type FakeBlobs struct {
 
 	stateLock        sync.Mutex
 	newRepoClusterId string
+	rawUntil         time.Time
 	violations       []string
 
 	// the local backends while Backend is local, nil in memory (local_store.go)
@@ -176,6 +177,20 @@ func (self *FakeBlobs) SetNewRepoClusterId(clusterId string) {
 	self.newRepoClusterId = clusterId
 }
 
+// The date up to which the store's objects came in raw: BlobRawStore's, zero until SetRawUntil.
+func (self *FakeBlobs) RawUntil(ctx context.Context) (time.Time, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.rawUntil, nil
+}
+
+// Marks the objects dated at or before rawUntil as copies of another store's, as an import and a full copy leave them.
+func (self *FakeBlobs) SetRawUntil(rawUntil time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.rawUntil = rawUntil
+}
+
 // What SettlePassed answers for one cluster (FS-114's gate).
 func (self *FakeBlobs) SetSettlePassed(clusterId string, settlePassed bool) {
 	cluster := self.clusters[clusterId]
@@ -208,6 +223,10 @@ func (self *fakeBlobsView) FirstCluster() (sidecar.BlobCluster, error) {
 
 func (self *fakeBlobsView) SegmentCluster() (sidecar.BlobCluster, error) {
 	return self.Cluster(self.store.settings.SegmentClusterId)
+}
+
+func (self *fakeBlobsView) RawUntil(ctx context.Context) (time.Time, error) {
+	return self.store.RawUntil(ctx)
 }
 
 func (self *fakeBlobsView) MetadataClusterIds() []string {

@@ -97,6 +97,9 @@ func (self *urHarnessAttach) listModels(ctx context.Context, tty urTty) error {
 				suggested = "  suggested"
 			}
 			fmt.Fprintf(tty, "Model %+q  %+q  %+q%s\n", row.Id, row.Privacy, row.Price, suggested)
+			if notes := urPickerGpuNotes(row); notes != "" {
+				fmt.Fprintln(tty, "  "+notes)
+			}
 			count++
 		}
 	}

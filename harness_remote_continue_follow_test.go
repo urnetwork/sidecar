@@ -22,9 +22,12 @@ import (
 
 // The person's device with the settings of their running agents' enclave "studio", whose admission, evidence and host key
 // are testSshIncarnation's.
-func newTestHarnessContinueLink(t *testing.T) (*harnessContinueLink, *testSshDevices, *testEnclaveDirectory, *sshEnclaveInstance) {
+//
+// follow reads the network's compute policy at the log's newest statement, as the device does a moment after each.
+func newTestHarnessContinueLink(t *testing.T) (link *harnessContinueLink, devices *testSshDevices, directory *testEnclaveDirectory, host *sshEnclaveInstance, follow func()) {
 	t.Helper()
-	devices, world, host := testSshIncarnation(t)
+	var world *testEnclaveVerifyWorld
+	devices, world, host = testSshIncarnation(t)
 	net, phone := devices.net, devices.net.sponsorDevice.sidecarId
 	keys, err := proto.Marshal(host.keys)
 	if err != nil {
@@ -49,7 +52,8 @@ func newTestHarnessContinueLink(t *testing.T) (*harnessContinueLink, *testSshDev
 	stored := newTestEnclaveStoreWorld()
 	stored.authority.members[phone], stored.authority.consented[phone] = net.member, true
 	stored.authority.vaults[net.member] = stored.vaultId
-	store, directory := testEnclaveDirectoryStore(t, stored, phone)
+	var store *EnclaveSettingsStore
+	store, directory = testEnclaveDirectoryStore(t, stored, phone)
 	path := EnclaveSettingsPath(host.id)
 	directory.put(path, phone, data)
 	directory.listing.Entries = []*EvsListEntry{{
@@ -57,18 +61,16 @@ func newTestHarnessContinueLink(t *testing.T) (*harnessContinueLink, *testSshDev
 	}}
 
 	core := newTestRemoteHarnessCore(t, net, net.sponsorDevice)
-	previous := core.compute.Swap(&sidecarComputeComponents{entries: []*sidecarComputeEntry{
-		testAreasEntry(sidecarModelsComponentName, &sidecarModels{enclaves: store}),
-		testAreasEntry(enclaveVerifierComponentName, world.verifier),
-	}})
+	entries, setTiers := testHarnessRemoteEnclaveTiers(t, core, net, host.result.GetProvider(), store)
+	previous := core.compute.Swap(&sidecarComputeComponents{entries: append(entries, testAreasEntry(enclaveVerifierComponentName, world.verifier))})
 	t.Cleanup(func() { core.compute.Store(previous) })
-	return &harnessContinueLink{owner: core}, devices, directory, host
+	return &harnessContinueLink{owner: core}, devices, directory, host, func() { setTiers(nil) }
 }
 
 // ENC-3. The device's own agent holds what the member's scope reads for a moment, as the keys of its new repo are kept.
 // Looking for the enclave waits for that, but not for ever.
 func TestHarnessContinueWaitsForABusyScope(t *testing.T) {
-	link, devices, _, host := newTestHarnessContinueLink(t)
+	link, devices, _, host, _ := newTestHarnessContinueLink(t)
 	core, net := link.owner, devices.net
 	want, err := link.resolveAs(t.Context(), devices.local, "studio", nil)
 	if err != nil || want.EnclaveId != host.id || want.SidecarId != host.device || want.SponsorId != net.member ||
@@ -117,8 +119,10 @@ func TestHarnessContinueWaitsForABusyScope(t *testing.T) {
 // ENC-3. The agent's new repo moves the configuration while the enclave is looked for, and takes nobody's right to reach
 // it away. Another device of the member may, so that look refuses and the next is judged by it. An ended enclave is none.
 func TestHarnessContinueStandsThroughANewRepo(t *testing.T) {
-	link, devices, directory, host := newTestHarnessContinueLink(t)
+	link, devices, directory, host, follow := newTestHarnessContinueLink(t)
 	net := devices.net
+	// the policy of a new statement is read while the look waits for it
+	link.owner.clock = &testWaitClock{fixedClock: fixedClock{at: link.owner.clock.Now()}, until: follow}
 	during := func(change func()) (*harnessCrossingView, error) {
 		moved := false
 		directory.pushed = func() {

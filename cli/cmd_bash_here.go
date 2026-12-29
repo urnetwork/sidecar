@@ -44,7 +44,7 @@ const urStandInMark = "⟦ask:"
 var urScriptLeftOut = []string{"app-daemon", "bash", "daemon", "git-credential", "git-hook", "hook", "lfs-agent", "mcp", "native-host"}
 
 // Commands of ur whose plain name is a Unix command's in a script. ur <name> is ours.
-var urScriptUnixNames = []string{"find", "grep", "history", "id", "install", "logout", "mount"}
+var urScriptUnixNames = []string{"cat", "find", "grep", "history", "id", "install", "logout", "ls", "mount"}
 
 // Where a script is told to look for what isn't here.
 var urScriptHints = map[string]string{

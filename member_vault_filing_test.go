@@ -32,7 +32,7 @@ func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
 	running.leg = &sidecarConnectLeg{sidecar: running, components: []SidecarComponent{&EvsComponent{client: evs}}}
 	testEnclaveDaemonFollow(t, running, net)
 	follower := running.ConfigFollower()
-	follower.sidecar = running
+	follower.sidecar, follower.args = running, &SidecarConfigFollowerArgs{}
 	running.authorities.authority = &ConfigAuthority{client: follower.Client()}
 	running.compute.Store(newSidecarComputeComponents(running, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(sidecarModelsComponentName, newSidecarModels, nil),
@@ -45,6 +45,8 @@ func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// as the follower binds it, the record knows its member by the log
+	record.Bind(nil, func() RecordAuthView { return newConfigRecordAuth(net.log.State(), local.clock.Now()) })
 	remove, err := attach()
 	if err != nil {
 		t.Fatal(err)

@@ -27,9 +27,10 @@ import (
 )
 
 // The formats a network's first head turns on, as DESIGN-COMPUTE.md 16.6 names them (QD-1672), whatever else the release
-// implements: a later one, such as implicit_tag_owners or address_moves, is off until it is turned on by its own act.
+// implements: implicit_tag_owners and address_moves are off until each is turned on by its own act.
 const testFirstHeadAuthFeatures = sidecar.AuthFeatureAgentRepos | sidecar.AuthFeatureComputePolicy |
-	sidecar.AuthFeatureListeners | sidecar.AuthFeatureEnclaves
+	sidecar.AuthFeatureListeners | sidecar.AuthFeatureEnclaves | sidecar.AuthFeatureTeamRoles | sidecar.AuthFeatureAgentRequests |
+	sidecar.AuthFeatureEnclaveMail | sidecar.AuthFeaturePublishUntilEnded | sidecar.AuthFeatureMailRules
 
 // A publisher whose every base is lost before api takes it: a bootstrap cut short before base 1.
 type testBootstrapLostPublisher struct{}

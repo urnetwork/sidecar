@@ -84,7 +84,7 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 	var shared []*fileNameSet
 	var coverage []string
 	if !alone {
-		if shared, coverage, err = fileRepoSets(ctx, FileFindArgs{}, harnessFindRepos(ctx, network, self.clock)); err != nil {
+		if shared, coverage, err = fileRepoSets(ctx, FileFindArgs{More: query.More}, harnessFindRepos(ctx, network, self.clock)); err != nil {
 			return nil, err
 		}
 		folders, partial, err := self.folderSets(ctx, FileFindArgs{})

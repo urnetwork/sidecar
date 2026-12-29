@@ -46,6 +46,7 @@ type storageCopyFrozen struct {
 	time time.Time
 }
 
+// The moment at which the copy was frozen.
 func (self *storageCopyFrozen) Time() time.Time {
 	return self.time
 }
@@ -59,6 +60,8 @@ type storageCopyFolder struct {
 	// the export's directory and the files of its own in it, by name
 	directory string
 	files     map[string][]byte
+	// the keys of what the copy's disk didn't give: the export doesn't have them (storage_unreadable.go)
+	leftOut map[string]bool
 }
 
 // A file of the export's own, in memory until it is whole.
@@ -68,6 +71,7 @@ type storageCopyFolderWriter struct {
 	name   string
 }
 
+// Keeps the written file in the folder's memory, under the export's directory that its name begins with.
 func (self *storageCopyFolderWriter) Commit() error {
 	directory, _, _ := strings.Cut(self.name, "/")
 	self.folder.stateLock.Lock()
@@ -76,6 +80,7 @@ func (self *storageCopyFolderWriter) Commit() error {
 	return nil
 }
 
+// Does nothing: an unfinished file is never kept.
 func (self *storageCopyFolderWriter) Abort() {}
 
 // Only for the list and the manifest: every object is there already.
@@ -87,6 +92,7 @@ func (self *storageCopyFolder) CreateFile(name string) (StorageFolderWriter, err
 	return &storageCopyFolderWriter{folder: self, name: name}, nil
 }
 
+// Opens a file of the export from what was written in memory, or else from the copy's objects.
 func (self *storageCopyFolder) OpenFile(name string) (io.ReadCloser, int64, error) {
 	self.stateLock.Lock()
 	content, held := self.files[name]
@@ -99,7 +105,7 @@ func (self *storageCopyFolder) OpenFile(name string) (io.ReadCloser, int64, erro
 		return nil, 0, fs.ErrNotExist
 	}
 	key, ok := storageExportObjectKey(directory, name)
-	if !ok || !EvsStoreObjectExportable(key) {
+	if !ok || !EvsStoreObjectExportable(key) || self.isLeftOut(key) {
 		return nil, 0, fs.ErrNotExist
 	}
 	object, err := self.source.Stat(self.ctx, key)
@@ -116,6 +122,14 @@ func (self *storageCopyFolder) OpenFile(name string) (io.ReadCloser, int64, erro
 	return body, object.ByteCount, nil
 }
 
+// Whether the export was made without the object at key.
+func (self *storageCopyFolder) isLeftOut(key string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.leftOut[key]
+}
+
+// Visits the export's files under a prefix, from memory and from the copy.
 func (self *storageCopyFolder) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
 	self.stateLock.Lock()
 	directory, own := self.directory, map[string]int64{}
@@ -135,14 +149,14 @@ func (self *storageCopyFolder) ListFiles(prefix string, visit func(name string, 
 		return nil
 	}
 	objects := newStorageObjectPager(self.ctx, func(ctx context.Context, after string) ([]*StorageObject, string, bool, error) {
-		return self.source.List(ctx, "", after, DefaultStorageCopySettings().PageCount)
+		return storageListWithUnreadable(ctx, self.source, "", after, DefaultStorageCopySettings().PageCount)
 	})
 	for {
 		object, err := objects.next()
 		if err != nil || object == nil {
 			return err
 		}
-		if !EvsStoreObjectExportable(object.Key) {
+		if object.Damaged || !EvsStoreObjectExportable(object.Key) || self.isLeftOut(object.Key) {
 			continue
 		}
 		name, err := storageExportObjectName(directory, object.Key)
@@ -215,13 +229,20 @@ func (self *Sidecar) openStorageCopyFolder(ctx context.Context) (_ *storageCopyF
 	}
 	closes = append(closes, snapshot.Release)
 	folder := &storageCopyFolder{ctx: ctx, source: snapshot, files: map[string][]byte{}}
-	if _, err := ExportStorage(ctx, &StorageExportArgs{
+	exported, err := ExportStorage(ctx, &StorageExportArgs{
 		Source: snapshot, Folder: folder,
 		Sign: func(body []byte) (*bridge.Signed, error) {
 			return self.Sign(StorageExportManifestPurpose, bridge.SignedType_SIGNED_EVS_STORE_MANIFEST, body, nil)
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, nil, err
+	}
+	folder.stateLock.Lock()
+	defer folder.stateLock.Unlock()
+	folder.leftOut = map[string]bool{}
+	for _, key := range exported.leftOutKeys {
+		folder.leftOut[key] = true
 	}
 	return folder, letGo, nil
 }

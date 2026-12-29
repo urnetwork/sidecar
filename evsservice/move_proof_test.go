@@ -132,8 +132,17 @@ func TestMoveIsCompleteOnlyOnceItsMoverHasProvenEveryRow(t *testing.T) {
 	fixture.create(first, "a")
 	fixture.requireCommitted(fixture.push(first), 1)
 	repoId, migrationId := fixture.check.repoId, fixture.migrationId
+	segmentCluster, err := fixture.host.Blobs.SegmentCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, cluster := range map[string]sidecar.BlobCluster{SlotKey(repoId, testId("a slot")): fixture.cluster, SegmentKey(repoId, [32]byte{1}): segmentCluster} {
+		if _, err := cluster.PutIfNoneMatch(fixture.ctx, key, []byte("ciphertext"), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rows := fixture.proofRows()
-	if len(rows) < 2 || !strings.HasPrefix(rows[0].key, sidecar.EvsMoveProofHeadPrefix) {
+	if len(rows) != 3 || !strings.HasPrefix(rows[0].key, sidecar.EvsMoveProofHeadPrefix) {
 		t.Fatalf("the repo has the rows %v", rows)
 	}
 	// nothing is proven of a repo in use

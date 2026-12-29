@@ -44,7 +44,7 @@ func TestUrSkillhub(t *testing.T) {
 				if json.Unmarshal(call.Params, &given) != nil || json.Unmarshal([]byte(one.params), &want) != nil {
 					t.Errorf("params %s", call.Params)
 				}
-				if got, _ := json.Marshal(given); string(got) != string(mustJson(want)) || call.Confirmed != one.confirmed {
+				if got, _ := json.Marshal(given); string(got) != string(mustJson(t, want)) || call.Confirmed != one.confirmed {
 					t.Errorf("%v: params %s, want %s, confirmed %t", one.args, got, one.params, call.Confirmed)
 				}
 				return one.reply, nil
@@ -57,9 +57,4 @@ func TestUrSkillhub(t *testing.T) {
 			t.Errorf("%v: exit %d, %d calls, %q, said %q", one.args, code, called, stdout, stderr)
 		}
 	}
-}
-
-func mustJson(value any) []byte {
-	encoded, _ := json.Marshal(value)
-	return encoded
 }

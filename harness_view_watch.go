@@ -63,6 +63,16 @@ func (self *Harness) OpenThread(agentId Id) (start *HarnessViewStart, close func
 	return harnessViewStartOf(agent, opened), sync.OnceFunc(func() { view.closeThread(agentId) }), nil
 }
 
+// The open agent that is at the run runId, whose thread is live. False where none here is: the run is its record.
+func (self *Harness) AgentOfRun(runId Id) (agentId Id, ok bool) {
+	for _, agent := range self.Agents() {
+		if agent.Run().Id() == runId {
+			return agent.Id(), true
+		}
+	}
+	return Id{}, false
+}
+
 // The agent of this Harness with id.
 func (self *Harness) openAgent(agentId Id) (*harnessAgent, bool) {
 	self.stateLock.Lock()

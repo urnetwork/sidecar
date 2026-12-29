@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // Reading and rewriting one of an attached harness's files (DESIGN-COMPUTE §37.13's there row; D-SCRUB-8). Reading and
 // rewriting are one pass, so what a person is told and what is then masked come from the same rules:

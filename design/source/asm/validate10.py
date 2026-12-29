@@ -53,9 +53,9 @@ wrong_sec = [(k, v) for k, v in defs.items() if k[0] in 'DQR' and owning_section
 inv = sorted(int(k.split('-')[1]) for k in defs if k.startswith('I-'))
 # references to undefined ids anywhere in the doc (outside code)
 # Only actual definitions in the two companion documents resolve their own identifiers.
-companion_ids = set(re.findall(r'^\| (Q-UI-\d+) \|', (design.parent.parent / 'DESIGN-UI.md').read_text(), re.M))
+companion_ids = set(re.findall(r'^\| (Q-UI-\d+(?= \|)|D-UI-\d+)\b', (design.parent.parent / 'DESIGN-UI.md').read_text(), re.M))
 compute_doc = (design.parent.parent / 'DESIGN-COMPUTE.md').read_text()
-companion_ids.update(re.findall(r'^\*\*(D-ENC-\d+|Q-PROG-\d+)[ .]', compute_doc, re.M))
+companion_ids.update(re.findall(r'^\*\*(D-[A-Z]+-\d+|Q-PROG-\d+)[ .]', compute_doc, re.M))
 program_refs = set(re.findall(r'^#{2,4} (29(?:\.\d+)*)[. ]', compute_doc, re.M))
 undefined = collections.Counter()
 for k, l in enumerate(lines):
@@ -365,6 +365,9 @@ for source in ('DESIGN-COMPUTE.md', 'DESIGN-UI.md', 'design/reports/Cathedral en
         match = re.match(r'^(?:- )?\*\*(Q-[A-Z]+-\d+)\b.*\*(?:Answer|Decided)', line)
         if not match:
             match = re.match(r'^\| (Q-UI-\d+) \|.*\*\*(?:Decided|Answered)', line)
+        if not match and source == 'DESIGN-COMPUTE.md':
+            # its Appendix B keeps the answer of a question whose section was taken out
+            match = re.match(r'^\| (Q-[A-Z]+-\d+) \| §\d+ \|.*\| \([a-z]\), decided by the owner \(CO-\d+\)', line)
         if not match:
             match = re.match(r'^\s*- \*\*(Q-CATH-\d+)[,:]', line)
         if match:

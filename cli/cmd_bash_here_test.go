@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/bash"
 )
 
 // A daemon with two repos in memory, and what a script saved.
@@ -381,6 +382,15 @@ func TestUrBashAsksBeforeManyChanges(t *testing.T) {
 		}
 		if left != one.left {
 			t.Errorf("%s: %d files left, want %d, said %q", one.answer, left, one.left, stderr)
+		}
+	}
+}
+
+// A command of ur never takes the place of a Unix command in a script: ur in front of it reaches it.
+func TestNoUrCommandHidesAUnixOne(t *testing.T) {
+	for name := range (&urScript{}).commands() {
+		if name != "rg" && slices.Contains(bash.CommandNames(), name) {
+			t.Errorf("%s in a script is ur's: add it to urScriptUnixNames", name)
 		}
 	}
 }

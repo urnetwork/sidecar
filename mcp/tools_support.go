@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The support skill's tools over MCP (DESIGN-COMPUTE §28.4, §15.2, D-SUP-1, D-SUP-5): support_send, support_list and
 // support_read, each answered by the network's support client (the root's support_client.go), which alone holds the

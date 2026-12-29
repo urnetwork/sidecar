@@ -118,7 +118,7 @@ func (self *AclState) ownsAssistantHost(sidecarId Id, host string) bool {
 // The grant under which a person's cloud computer serves assistants at host now, nil for none: its sponsor stands, and so
 // does the yes.
 func (self *AclState) assistantGrant(sidecarId Id, host string, now time.Time) []byte {
-	if self == nil || self.harnessEnclaveMember(AclSidecarSubject(sidecarId), now) == (Id{}) {
+	if self == nil || self.enclaveServesFor(AclSidecarSubject(sidecarId), now) == (Id{}) {
 		return nil
 	}
 	sidecar := self.sidecarState(sidecarId)

@@ -123,6 +123,14 @@ func (self *urProPlan) print(cli *urCli) {
 	}
 }
 
+// A plan that is charged again while the network has no Pro, as after the last payment came back.
+func (self *urProPlan) printWithoutPro(cli *urCli) {
+	cli.printf("This network doesn't have Pro now, but its plan goes on, %s: it renews on %s and is charged then.\n", self.billed(), self.until())
+	if self.Store == urProStoreCard {
+		cli.printf("To stop that, run ur pro end.\n")
+	}
+}
+
 func urProDate(at time.Time) string {
 	return at.UTC().Format("2006-01-02")
 }
@@ -142,6 +150,28 @@ func readUrProPlans(ctx context.Context, person *urPersonSignIn) ([]*urProPlan, 
 		}
 	}
 	return plans, nil
+}
+
+// Prints plans, and says whether the network has Pro. The plan's own payments don't tell: one that came back takes Pro away,
+// and the plan is charged again a month later.
+func showUrProPlans(ctx context.Context, cli *urCli, person *urPersonSignIn, plans []*urProPlan) (bool, error) {
+	answer := &struct {
+		Current *struct {
+			Plan string `json:"plan"`
+		} `json:"current_subscription"`
+	}{}
+	if err := person.send(ctx, http.MethodGet, "/subscription/balance", nil, answer); err != nil {
+		return false, err
+	}
+	has := answer.Current != nil && answer.Current.Plan != ""
+	for _, plan := range plans {
+		if !has && !plan.PastDue && plan.renews() {
+			plan.printWithoutPro(cli)
+		} else {
+			plan.print(cli)
+		}
+	}
+	return has, nil
 }
 
 func urProCardPlan(plans []*urProPlan) *urProPlan {
@@ -242,9 +272,11 @@ func runUrProShow(ctx context.Context, cli *urCli, person *urPersonSignIn) error
 	if err != nil {
 		return err
 	}
-	for _, plan := range plans {
-		plan.print(cli)
-		if plan.Store == urProStoreCard {
+	if len(plans) != 0 {
+		if _, err := showUrProPlans(ctx, cli, person, plans); err != nil {
+			return err
+		}
+		if urProCardPlan(plans) != nil {
 			cli.printf("Its invoices and its card: ur compute billing\n")
 		}
 	}
@@ -316,7 +348,13 @@ func runUrProBuy(ctx context.Context, cli *urCli, person *urPersonSignIn, yearly
 		case plan.Store == urProStoreCard && !plan.PastDue && plan.CancelAtPeriodEnd:
 			return fmt.Errorf("You have Pro until %s already, and it doesn't renew. To keep it after that, run ur pro resume. Nothing was charged", plan.until())
 		case plan.renews():
-			plan.print(cli)
+			has, err := showUrProPlans(ctx, cli, person, []*urProPlan{plan})
+			if err != nil {
+				return err
+			}
+			if !has && !plan.PastDue {
+				return errors.New("A second plan isn't sold beside it. Nothing was charged")
+			}
 			return errors.New("You already have Pro, so nothing was charged")
 		}
 	}

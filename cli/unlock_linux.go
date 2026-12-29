@@ -96,6 +96,8 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 		name, detail = "", ""
 	case sidecar.PersonUnlockRecoveryCode, sidecar.PersonUnlockNetworkStart, sidecar.PersonUnlockStorageMove, sidecar.PersonUnlockStorageHome, sidecar.PersonUnlockKeyAdd:
 		name, detail = prompt.Network, ""
+	case sidecar.PersonUnlockEnclaveRoot:
+		name, detail = prompt.Device, strings.ReplaceAll(prompt.Network, "|", "?")+"|"+prompt.CommandWords()
 	case sidecar.PersonUnlockAuthKey:
 		name, detail = prompt.Network, strconv.Itoa(prompt.DeviceCount)
 	case sidecar.PersonUnlockDeviceAdmit:
@@ -105,6 +107,8 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 	case sidecar.PersonUnlockFillPassword, sidecar.PersonUnlockFillCode, sidecar.PersonUnlockFillPasskey,
 		sidecar.PersonUnlockFillPasskeyNew, sidecar.PersonUnlockFillAddress:
 		name, detail = prompt.Site, strings.ReplaceAll(prompt.Browser, "|", "?")+"|"+prompt.Account
+	case sidecar.PersonUnlockPrivateValue, sidecar.PersonUnlockPrivateValueOutside:
+		name, detail = prompt.Destination, strings.ReplaceAll(prompt.Value, "|", "?")+"|"+prompt.Agent
 	case sidecar.PersonUnlockBrowserPair:
 		name, detail = prompt.Network, prompt.Code+" "+prompt.Browser
 	case sidecar.PersonUnlockStorageMoveWithout, sidecar.PersonUnlockRemovedDelete:

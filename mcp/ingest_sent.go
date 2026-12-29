@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Where a session's text had already gone when the capture saw it (DESIGN-COMPUTE §37.10, §37.13; D-SCRUB-7), noted on
 // the person's redaction list, whose question and caveats name it:
@@ -27,6 +27,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -170,17 +171,17 @@ func (self *Ingest) notePushWithLock(ctx context.Context, run *ingestRun, redact
 
 var (
 	// a command that runs git push, with whatever options stand between
-	ingestPushCommand = regexp.MustCompile(`\bgit\b[^\n;|&]*\bpush\b`)
+	ingestPushCommand = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\bgit\b[^\n;|&]*\bpush\b`) })
 	// git's line for a ref it moved or made: a rejected, deleted or unchanged one starts with !, - or =
-	ingestPushedRef = regexp.MustCompile(`^ [ *+] \S.* -> \S`)
+	ingestPushedRef = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^ [ *+] \S.* -> \S`) })
 	// ssh's short form of a remote: user@host:path
-	ingestSshRemote = regexp.MustCompile(`^[^/@:]+@([^/:]+):(.+)$`)
+	ingestSshRemote = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[^/@:]+@([^/:]+):(.+)$`) })
 )
 
 // The remotes outside EVS a shell call pushed a ref to, each as a person names it, github.com/acme/app: from the lines git
 // prints, "To <remote>" and then one a ref. None for a call that names no git push.
 func ingestPushedRemotes(input []byte, output []byte) []string {
-	if !slices.ContainsFunc(ingestStrings(input), ingestPushCommand.MatchString) {
+	if !slices.ContainsFunc(ingestStrings(input), ingestPushCommand().MatchString) {
 		return nil
 	}
 	remotes := []string{}
@@ -190,7 +191,7 @@ func ingestPushedRemotes(input []byte, output []byte) []string {
 			line = strings.TrimRight(line, "\r\n")
 			if to, found := strings.CutPrefix(line, "To "); found {
 				remote = ingestRemoteName(strings.TrimSpace(to))
-			} else if remote != "" && ingestPushedRef.MatchString(line) && !slices.Contains(remotes, remote) {
+			} else if remote != "" && ingestPushedRef().MatchString(line) && !slices.Contains(remotes, remote) {
 				remotes = append(remotes, remote)
 			}
 		}
@@ -201,7 +202,7 @@ func ingestPushedRemotes(input []byte, output []byte) []string {
 // A remote by its host and path, without its scheme, its login or .git; empty for a remote of EVS or a folder.
 func ingestRemoteName(remote string) string {
 	host, path := "", ""
-	if match := ingestSshRemote.FindStringSubmatch(remote); match != nil {
+	if match := ingestSshRemote().FindStringSubmatch(remote); match != nil {
 		host, path = match[1], match[2]
 	} else if parsed, err := url.Parse(remote); err == nil && slices.Contains([]string{"http", "https", "ssh", "git"}, parsed.Scheme) {
 		host, path = parsed.Hostname(), parsed.Path

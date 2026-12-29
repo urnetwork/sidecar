@@ -12,9 +12,24 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// A computer's address for outside assistants, in the form that a server takes.
+const testAssistantHost = "assistant-testtesttesttest.net.example"
+
 func newTestAssistantUse() *AssistantUse {
-	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "claude.ai", SidecarId: NewId(), Address: "https://assistant-x.net.example/mcp",
+	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "claude.ai", SidecarId: NewId(), Address: "https://" + testAssistantHost + "/mcp",
 		Areas: []AssistantArea{AssistantAreaFiles}, Days: 30, Code: "123456"}
+}
+
+// The action that asks for it, which also changes things where changes is set.
+func testAssistantUseAction(t *testing.T, changes bool) *StoredCanonicalAction {
+	t.Helper()
+	use := newTestAssistantUse()
+	use.Change = changes
+	stored, err := NewAssistantUseAction(use)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored
 }
 
 // What is asked is what is stored, and the card says all of it: who, where it goes, what it may do, until when and the code.

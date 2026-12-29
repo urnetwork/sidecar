@@ -24,6 +24,7 @@ const testBridgeShareStorageName = "attic"
 type testBridgeShareStorage struct {
 	testBridgeFileConfig
 	holder  *storageCurrentRemoteTestHolder
+	sidecar *Sidecar
 	offline bool
 }
 
@@ -34,12 +35,20 @@ func (self *testBridgeShareStorage) CatchUp(ctx context.Context) error {
 	return nil
 }
 
-func (self *testBridgeShareStorage) goes(offline bool) {
+// The device goes offline, or is back and answers, as the config's own look finds it by the same link.
+func (self *testBridgeShareStorage) goes(t *testing.T, offline bool) {
+	t.Helper()
 	self.offline = offline
 	self.holder.stateLock.Lock()
 	self.holder.away = offline
 	self.holder.stateLock.Unlock()
 	self.holder.restart()
+	if offline {
+		return
+	}
+	if err := self.sidecar.RetryStoreHolder(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Puts the world's storage on a device of its network, as its limits and its holder say it: what the world's own device
@@ -70,7 +79,7 @@ func (self *testBridgeShareWorld) ownStorage() *testBridgeShareStorage {
 	if ref, err := self.sidecar.CompleteStoreJoin(holder.genesis); err != nil || ref.Mode != StorageModeNetwork {
 		self.t.Fatalf("the storage at home: %+v, %v", ref, err)
 	}
-	storage := &testBridgeShareStorage{testBridgeFileConfig: testBridgeFileConfig{net: self.net}, holder: holder}
+	storage := &testBridgeShareStorage{testBridgeFileConfig: testBridgeFileConfig{net: self.net}, holder: holder, sidecar: self.sidecar}
 	self.filer.args.Config = storage
 	return storage
 }
@@ -94,7 +103,8 @@ func TestAShareGoesBetweenNetworksWhereverTheirStorageIs(t *testing.T) {
 	for name, own := range map[string][2]bool{
 		"both with URnetwork": {}, "the giver at home": {true, false}, "the taker at home": {false, true}, "both at home": {true, true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			sharing := newTestBridgeShareWorldOf(t, true, "the sharing network")
 			accepting := newTestBridgeShareWorldOf(t, true, "the accepting network")
 			sharing.other, accepting.other = accepting.net.networkId, sharing.net.networkId
@@ -172,7 +182,7 @@ func TestAShareGoesBetweenNetworksWhereverTheirStorageIs(t *testing.T) {
 			if share := accepting.listed(accepting.filer, invite.ShareId); share == nil || share.State != BridgeShareStateEnded || share.Reason != BridgeShareReasonEndedThere {
 				t.Errorf("the accepting network's list after the end: %+v", share)
 			}
-		})
+		}
 	}
 }
 
@@ -193,7 +203,7 @@ func TestAShareEndsWhileTheStorageIsOffline(t *testing.T) {
 		}
 		code, _, _ := world.invited(testBridgeShareTargets(32))
 
-		storage.goes(true)
+		storage.goes(t, true)
 		refused := func(what string, err error) {
 			t.Helper()
 			if !errors.Is(err, ErrBridgeFileRefused) || BridgeShareRefusalReason(err) != BridgeShareRefusedStorageAway {
@@ -237,7 +247,7 @@ func TestAShareEndsWhileTheStorageIsOffline(t *testing.T) {
 			t.Errorf("given %t: a pass while the storage is offline: %t, %v", given, waiting, err)
 		}
 
-		storage.goes(false)
+		storage.goes(t, false)
 		if waiting, err := again.finishShareEnds(ctx); err != nil || waiting {
 			t.Fatalf("given %t: the pass once the storage is back: %t, %v", given, waiting, err)
 		}
@@ -330,7 +340,7 @@ func TestAServedShareIsDroppedOnceItIsListedNoMore(t *testing.T) {
 		t.Fatal("a server out of reach ended a share")
 	}
 	world.server.unreachable = false
-	if view.dropEnded(ctx, testBridgeShareCutList{world.server}) || view.Row(invite.ShareId) == nil {
+	if view.dropEnded(ctx, testBridgeShareCutList{testBridgeShareServer: world.server}) || view.Row(invite.ShareId) == nil {
 		t.Fatal("a list cut short ended a share")
 	}
 	if !view.dropEnded(ctx, world.server) || view.Row(invite.ShareId) != nil {

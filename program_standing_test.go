@@ -307,6 +307,8 @@ type testStandingWorld struct {
 	program  *sidecar.Program
 	// the program's newest version
 	ref *sidecar.RecordEntryRef
+	// the network's devices beside this one, as a schedules sheet lists them
+	otherDevices []*bridge.SidecarRow
 }
 
 // A world whose program has two agents, one on a none-labeled provider, observed as a Prompt's first version.

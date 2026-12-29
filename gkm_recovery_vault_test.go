@@ -240,6 +240,10 @@ func TestARecoveryCodesOlderCopyOpensWhatItCan(t *testing.T) {
 	for _, path := range world.store.recoveryWrapPaths(world.groupId, 3) {
 		delete(world.store.pathRecoveryWraps, path)
 	}
+	// nor does a delivery of it reach the phone
+	for _, path := range world.store.wrapPaths(world.groupId, 3) {
+		delete(world.store.pathWraps, path)
+	}
 	if err := world.phone.client.OpenVaultByRecovery(world.ctx, world.binding, world.repoId); !errors.Is(err, sidecar.ErrSidecarVaultCodeNoKey) {
 		t.Fatalf("the older copy: %v", err)
 	}

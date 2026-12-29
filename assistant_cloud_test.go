@@ -178,7 +178,8 @@ func TestAssistantCloudTurnsOff(t *testing.T) {
 			return "", nil
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			world := newTestAssistantCloud(t)
 			world.turnOn()
 			world.sayYes()
@@ -209,7 +210,7 @@ func TestAssistantCloudTurnsOff(t *testing.T) {
 			if world.computer.call(tokens.AccessToken) == 200 {
 				t.Error("on again, the old assistant is in")
 			}
-		})
+		}
 	}
 
 	world := newTestAssistantCloud(t)

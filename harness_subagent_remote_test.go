@@ -51,6 +51,10 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 		cards.consented[id] = true
 	}
 	core := testRemoteHarnessControllerOn(t, devices.net)
+	// the agent here that stands for the subagent reads the person's instructions as it starts
+	compute := core.compute.Load().(*sidecarComputeComponents)
+	compute.entries = append(compute.entries, newSidecarComputeComponents(core,
+		[]*sidecarComputeRegistration{testHarnessModelsRegistration(t, caller, devices.net.member)}).entries...)
 	engine := NewAclEngine(caller, nil, nil, nil)
 	engine.installed.Store(&aclEngineInstall{state: testConsentReplayAcl(t, devices.net.log.State()), local: &AclLocalPolicy{}})
 	core.ConfigFollower().aclEngine = engine
@@ -75,6 +79,9 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 	self.asker = &RunAsker{Agent: "builder", AgentId: &self.agentId, Harness: "claude", RunId: &runId, Depth: 1}
 	self.host = RemoteHarnessHost{
 		answers: func(context.Context, RemoteHarnessTarget) error { return self.offlineErr },
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+			return &RemoteHarnessObservation{Allowed: true, Answered: true}, nil
+		},
 		launch: func(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget) (*HarnessRemoteSession, error) {
 			self.launches += 1
 			ctx = context.WithValue(ctx, sshLaunchAgent{}, parent)
@@ -169,6 +176,8 @@ func (self *testRemoteSubagents) agentBudget() *ComputeBudget {
 // From the question to the answer: nothing leaves while the person decides, and the same call asks for the same action.
 func TestHarnessRemoteSubagentRunsOnceItIsApproved(t *testing.T) {
 	world := newTestRemoteSubagents(t)
+	// the connected harness calls a daemon, which has no member replica
+	requireTestDaemonMemberScope(t, world.core, world.devices.net.member)
 	before := world.budgets.ledger.Room(world.agentBudget())
 	approvalId := NewId()
 	world.refusal = &ApprovalPendingError{ApprovalId: approvalId}
@@ -331,7 +340,8 @@ func TestHarnessRemoteSubagentEndsWithItsLink(t *testing.T) {
 			return nil
 		}},
 	} {
-		t.Run(c.reason, func(t *testing.T) {
+		t.Log(c.reason)
+		{
 			world := newTestRemoteSubagents(t)
 			before := world.budgets.ledger.Room(world.agentBudget())
 			world.right.router.script(&harnessScriptedCall{events: harnessTextCall("never read").events, release: make(chan struct{})})
@@ -360,7 +370,7 @@ func TestHarnessRemoteSubagentEndsWithItsLink(t *testing.T) {
 					t.Fatal("the run there goes on")
 				}
 			}
-		})
+		}
 	}
 }
 

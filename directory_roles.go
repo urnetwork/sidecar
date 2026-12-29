@@ -188,6 +188,7 @@ func (self *Sidecar) DirectoryGroups(ctx context.Context) (*DirectoryGroups, err
 	return self.sidecarApi.DirectoryGroups(ctx)
 }
 
+// Reads every role beside the group it is paired with and what the log says about it, at one verified state.
 func (self *Sidecar) readDirectoryRoles(groups *DirectoryGroups) (*directoryRolesRead, error) {
 	view, err := self.teamAccessView()
 	if err != nil {
@@ -222,6 +223,7 @@ func (self *Sidecar) readDirectoryRoles(groups *DirectoryGroups) (*directoryRole
 	return read, nil
 }
 
+// The role that was read under this key, or nil.
 func (self *directoryRolesRead) role(key string) *DirectoryRole {
 	for _, role := range self.roles {
 		if role.Key == key {
@@ -357,6 +359,8 @@ func (self *Sidecar) DirectoryRoles(ctx context.Context) (*DirectoryRoles, error
 	return read.answer(self.mayGiveRights(read.state)), nil
 }
 
+// What the page shows: each role with its group, the people whose group has a role they lack, and those who left a group and keep
+// its role.
 func (self *directoryRolesRead) answer(mayChange bool) *DirectoryRoles {
 	answer := &DirectoryRoles{AtMillis: self.nowMs, Connected: self.groups.Connected, SyncOn: self.groups.SyncOn, More: self.groups.More, MayChange: mayChange,
 		Groups: []*DirectoryRoleGroup{}, Roles: self.roles, Waiting: []*DirectoryRolePerson{}, Leaving: []*DirectoryRolePerson{}}

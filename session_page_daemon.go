@@ -35,7 +35,7 @@ func HarnessSessionPageDaemonMethods(underHarness func(context.Context, *DaemonC
 					return nil, err
 				}
 				page, err := sidecarSessionRead(ctx, call.Sidecar, &call.NetworkId, func(ctx context.Context, reader *SessionReader) (*SessionPage, error) {
-					return reader.Page(ctx, &params.SessionPageArgs)
+					return call.Sidecar.shownSessionPage(ctx, reader, &params.SessionPageArgs)
 				})
 				if err != nil {
 					return nil, err
@@ -53,7 +53,7 @@ func HarnessSessionPageDaemonMethods(underHarness func(context.Context, *DaemonC
 					return nil, err
 				}
 				part, err := sidecarSessionRead(ctx, call.Sidecar, &call.NetworkId, func(ctx context.Context, reader *SessionReader) (*SessionPartRange, error) {
-					return reader.Part(ctx, &params.SessionPartArgs)
+					return call.Sidecar.shownSessionPart(ctx, reader, &params.SessionPartArgs)
 				})
 				if err != nil {
 					return nil, err

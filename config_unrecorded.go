@@ -91,7 +91,8 @@ func (self *ConfigState) aclOf(signers []ConfigSigner) (*AclState, error) {
 
 // The access state that a repo statement's rule reads: this state's own, and in a replay one over the people of its
 // signer and of the device it names, and over the repo it names. A RepoCreate also reads the repos that a network has
-// one of.
+// one of, and an agents' enclave's its sponsor's vault, whose consents say that the enclave may create
+// (AclState.repoCreateSigner).
 func (self *ConfigState) aclOfStatement(statement *configStatement) (*AclState, error) {
 	named, ofRepo := statement.body.(interface{ GetRepoId() []byte })
 	if self.unrecorded == nil || !ofRepo {
@@ -102,9 +103,15 @@ func (self *ConfigState) aclOfStatement(statement *configStatement) (*AclState, 
 		sidecarIds = append(sidecarIds, signer.SidecarId)
 	}
 	creates := false
+	sponsorIds := [][]byte{}
 	switch body := statement.body.(type) {
 	case *protocol.RepoCreate:
 		creates = true
+		for _, sidecarId := range sidecarIds {
+			if row := self.sidecars[sidecarId]; configRowEnclave(row) {
+				sponsorIds = append(sponsorIds, row.GetMemberId())
+			}
+		}
 	case *protocol.RepoAdmin:
 		sidecarIds = append(sidecarIds, configIdOrZero(body.GetSidecarId()))
 	case *protocol.RepoRevoke:
@@ -116,7 +123,10 @@ func (self *ConfigState) aclOfStatement(statement *configStatement) (*AclState, 
 		single := kind == protocol.RepoKind_REPO_KIND_DIRECTORY || aclRepoKindListeners(kind) ||
 			repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_NONE ||
 			kind == protocol.RepoKind_REPO_KIND_MAILCFG && len(repo.GetOwnerMemberId()) == 0
-		if creates && single || bytes.Equal(repo.GetRepoId(), named.GetRepoId()) {
+		sponsors := kind == protocol.RepoKind_REPO_KIND_VAULT && slices.ContainsFunc(sponsorIds, func(sponsorId []byte) bool {
+			return len(sponsorId) != 0 && bytes.Equal(repo.GetOwnerMemberId(), sponsorId)
+		})
+		if creates && (single || sponsors) || bytes.Equal(repo.GetRepoId(), named.GetRepoId()) {
 			repos = append(repos, repo)
 		}
 	}

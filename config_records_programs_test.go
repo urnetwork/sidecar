@@ -31,7 +31,8 @@ func TestEachProgramHoldsTheFirstBaseItIsGivenToTheLog(t *testing.T) {
 		{name: "the phones and the page", firstTrust: true},
 		{name: "a device that was given the genesis"},
 	} {
-		t.Run(program.name, func(t *testing.T) {
+		t.Log(program.name)
+		{
 			world := newConfigFollowWorld(t, 4, func() *sidecar.SidecarConfigFollowerSettings {
 				settings := sidecar.DefaultSidecarConfigFollowerSettings()
 				settings.TrustFirstUse = program.firstTrust
@@ -40,6 +41,10 @@ func TestEachProgramHoldsTheFirstBaseItIsGivenToTheLog(t *testing.T) {
 				return settings
 			})
 			cluster, err := world.net.Host().Blobs.FirstCluster()
+			if err != nil {
+				t.Fatal(err)
+			}
+			api, err := world.net.Api()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,6 +84,12 @@ func TestEachProgramHoldsTheFirstBaseItIsGivenToTheLog(t *testing.T) {
 				network.AdmitDevice(owner, removed, 0)
 				second := network.Device("laptop", owner.MemberId)
 				network.AdmitDevice(owner, second, 0)
+				// the api that the device asks keeps the keys of the devices that were let in, as the one that took the log does
+				for _, device := range []*sidecartest.AdmissionDevice{removed, second} {
+					if err := api.KeepSigningKey(device.PublicKey()); err != nil {
+						t.Fatal(err)
+					}
+				}
 				network.MustLand(network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
 					network.Revocation(removed, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, 0)))
 				network.Fold(true)
@@ -133,6 +144,6 @@ func TestEachProgramHoldsTheFirstBaseItIsGivenToTheLog(t *testing.T) {
 					}
 				}
 			}
-		})
+		}
 	}
 }

@@ -25,6 +25,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A mail repo's files in memory, as both ends of the merge read them.
@@ -36,6 +37,8 @@ type fs133MailRepo struct {
 	flags    [][]byte
 	// the paths that stood and were removed
 	removed map[string]bool
+	// the devices that the repo's network knows
+	signerIds []sidecar.Id
 }
 
 func newFs133MailRepo() *fs133MailRepo {
@@ -170,9 +173,9 @@ func (self *fs133MailRepo) UnfiledCount(ctx context.Context, isErased func(messa
 	return 0, nil
 }
 
-// No message waits to be sent here, so no signer is anybody's.
+// Whether the repo's network knows the device that signed a waiting send.
 func (self *fs133MailRepo) SendsFor(signerId sidecar.Id) bool {
-	return false
+	return slices.Contains(self.signerIds, signerId)
 }
 
 // Removes path, which then stood once.
@@ -270,8 +273,9 @@ func TestFs133MailMergeUnitesEachMessageOnce(t *testing.T) {
 }
 
 // The mail that waits to be sent moves with its mailbox: each entry of the source's outbox stands in the destination with
-// its send's outcomes, and the forwarding and approvals beside them, the destination's own kept; and one a host of the
-// member's sent there is not brought back by a rerun, which would send it twice.
+// its send's outcomes, and the forwarding and the spam model beside them, the destination's own kept, while an approved
+// recipient stays with the source, since it lets mail go unasked; and one a host of the member's sent there is not
+// brought back by a rerun, which would send it twice.
 func TestFs133MailMergeCarriesTheMailThatWaits(t *testing.T) {
 	ctx := context.Background()
 	key := bytes.Repeat([]byte{7}, 32)
@@ -284,8 +288,15 @@ func TestFs133MailMergeCarriesTheMailThatWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	approvalPath := sidecar.MailRecipientApprovalPath("ada", "someone@outside.example")
+	// an entry as the outbox writes it: its signed part's length, that part and the message
+	signerId := sidecar.NewId()
+	signed, err := proto.Marshal(&bridge.Signed{SignerId: signerId.Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := slices.Concat(binary.BigEndian.AppendUint32(nil, uint32(len(signed))), signed, []byte("its message"))
 	source := newFs133MailRepo()
-	source.put(outboxPath, []byte("a signed entry and its message"))
+	source.put(outboxPath, entry)
 	source.put(outcomePath, []byte("its outcomes so far"))
 	source.put(approvalPath, []byte("the source's approval"))
 	source.put(sidecar.MailForwardPath, []byte("the source's forwarding"))
@@ -294,13 +305,18 @@ func TestFs133MailMergeCarriesTheMailThatWaits(t *testing.T) {
 	destination.put(sidecar.MailForwardPath, []byte("the destination's forwarding"))
 
 	merge := &sidecar.MailMergeArgs{Source: source, Destination: destination}
+	// a send of a device that the destination doesn't know is not left out in silence
+	if _, err := sidecar.MailMerge(ctx, merge); !errors.Is(err, sidecar.ErrStorageMergeRefused) || len(destination.files) != 1 {
+		t.Fatalf("a send of an unknown device: %v, %d files", err, len(destination.files))
+	}
+	destination.signerIds = []sidecar.Id{signerId}
 	result, err := sidecar.MailMerge(ctx, merge)
 	if err != nil || result.Written != 3 || result.Kept != 1 {
 		t.Fatalf("the merge: %+v, %v", result, err)
 	}
 	for path, want := range map[string]string{
-		outboxPath: "a signed entry and its message", outcomePath: "its outcomes so far", approvalPath: "the source's approval",
-		sidecar.MailForwardPath: "the destination's forwarding", sidecar.MailSpamModelPath: "",
+		outboxPath: string(entry), outcomePath: "its outcomes so far", approvalPath: "",
+		sidecar.MailForwardPath: "the destination's forwarding", sidecar.MailSpamModelPath: "the source's model",
 	} {
 		if got := string(destination.files[path]); got != want {
 			t.Errorf("%s: %q, want %q", path, got, want)

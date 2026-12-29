@@ -3,8 +3,10 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto"
+	"crypto/ecdsa"
 	"errors"
 	"net/http"
 	"testing"
@@ -14,6 +16,7 @@ import (
 type tlsOwnAccountTestCa struct {
 	tlsCustomUnreachedCa
 	makes       int
+	account     []byte
 	deactivated []string
 	fail        bool
 }
@@ -23,7 +26,15 @@ func (self *tlsOwnAccountTestCa) NewAccount(ctx context.Context, key crypto.Sign
 		return "", errors.New("no answer")
 	}
 	self.makes += 1
+	self.account = TlsCustomKeyThumbprint(key.Public().(*ecdsa.PublicKey))
 	return "https://ca.example/acct/1", nil
+}
+
+func (self *tlsOwnAccountTestCa) Account(ctx context.Context, key crypto.Signer, accountUri string) error {
+	if accountUri != "https://ca.example/acct/1" || !bytes.Equal(self.account, TlsCustomKeyThumbprint(key.Public().(*ecdsa.PublicKey))) {
+		return &TlsAcmeProblem{Type: TlsAcmeProblemUnauthorized, Status: http.StatusForbidden}
+	}
+	return nil
 }
 
 func (self *tlsOwnAccountTestCa) Deactivate(ctx context.Context, key crypto.Signer, accountUri string) error {
@@ -72,6 +83,7 @@ func TestTlsCustomOrdererPreparesAnAccount(t *testing.T) {
 		t.Fatalf("%+v, %v, %d made, told of %d", account, err, ca.makes, len(api.accounts))
 	}
 	// another admin's was first: this one ends at the certificate authority too
+	api.works, api.errs = []*TlsCertsResult{{Accounts: []*TlsCustomAccount{{Domain: domain, AccountUri: "https://ca.example/acct/theirs", KeySeq: 1, KeyRepoId: NewId()}}}}, []error{nil}
 	api.err = &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalExists}}
 	if _, err := orderer.CreateAccount(ctx, domain, repoId, 1); !errors.Is(err, ErrTlsCustomAccountExists) || len(ca.deactivated) != 1 {
 		t.Fatalf("%v, %v", err, ca.deactivated)

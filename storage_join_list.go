@@ -45,7 +45,10 @@ func (self storageJoinListHolder) listener() (*SocketListenerInfo, error) {
 	if _, err := self.key.ReadAt(key, 0); err != nil {
 		return nil, err
 	}
-	return &SocketListenerInfo{SidecarId: self.sidecarId, StoreGenesis: self.genesis[:], IdentityPublicKey: key}, nil
+	// offer keeps the live rows of network holders alone
+	return &SocketListenerInfo{
+		SidecarId: self.sidecarId, AppMode: SocketStoreAppModeNetwork, StoreGenesis: self.genesis[:], Serving: true, IdentityPublicKey: key,
+	}, nil
 }
 
 // Expands the fields that the legacy in-process listing seam and the signed page both use.
@@ -80,8 +83,8 @@ func (self *storageJoinListing) offer(localId Id, row storageJoinListRow, key Bl
 	}
 }
 
-// Finds authenticated evs/store candidates on the attached sockets generation.
-func (self *Sidecar) storageJoinDiscover(ctx context.Context, networkId, localId Id) (*storageJoinListing, error) {
+// Finds authenticated evs/store candidates on the attached sockets generation, with the identities that cache has checked.
+func (self *Sidecar) storageJoinDiscover(ctx context.Context, networkId, localId Id, cache *storageJoinListCache) (*storageJoinListing, error) {
 	component := self.socketComponent()
 	if component == nil || component.networkId != networkId {
 		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
@@ -105,7 +108,6 @@ func (self *Sidecar) storageJoinDiscover(ctx context.Context, networkId, localId
 	if component.settings != nil {
 		settings = component.settings.Listeners
 	}
-	cache := &self.storageJoin().listIdentities
 	if current := weak.Make(component); current != cache.component {
 		cache.close()
 		cache.component = current

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The container socket (DESIGN-COMPUTE §11.10, §8.7, §20.4; D-ENC-6, IC-14, I-9; ENC-M14-14): the one socket bound
 // into the agents' container, served by the daemon outside it, for the harnesses that run there. It serves MCP's
@@ -290,6 +290,9 @@ func enclaveContainerSocketMethodAllowed(mode string, method string) bool {
 
 // Lets the hook's method through in hook mode.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	registerEnclaveContainerSocketMethod(DaemonModeHook, enclaveContainerHookMethod)
 }
 

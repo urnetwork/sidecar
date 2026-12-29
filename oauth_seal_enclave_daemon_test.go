@@ -16,8 +16,13 @@ import (
 // The member's secret repos as an enclave's keeper reads them, each with one record, and the repos whose record was read.
 type testEnclaveKeeperStore struct {
 	repoIds       []Id
-	repoIdRecords map[Id][]byte
+	repoIdRecords map[Id]testEnclaveKeeperRecord
 	readIds       []Id
+}
+
+type testEnclaveKeeperRecord struct {
+	name    string
+	content []byte
 }
 
 func (self *testEnclaveKeeperStore) secretRepos(memberId Id) ([]Id, error) {
@@ -25,11 +30,12 @@ func (self *testEnclaveKeeperStore) secretRepos(memberId Id) ([]Id, error) {
 }
 
 func (self *testEnclaveKeeperStore) readFile(ctx context.Context, repoId Id, name string, maxByteCount int) (*deviceSealFile, error) {
-	if name != connectionFileName {
+	record := self.repoIdRecords[repoId]
+	if name != record.name {
 		return nil, nil
 	}
 	self.readIds = append(self.readIds, repoId)
-	return &deviceSealFile{Content: self.repoIdRecords[repoId], Version: 1}, nil
+	return &deviceSealFile{Content: record.content, Version: 1}, nil
 }
 
 func (self *testEnclaveKeeperStore) listFiles(ctx context.Context, repoId Id, directory string) ([]string, error) {
@@ -67,13 +73,14 @@ func TestEnclaveDaemonHoldsTheMembersConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plans, _, _, planDesktop := newTestPlanWorld(t)
-	plan, err := planDesktop.plans.Save(t.Context(), testPlanChatGptSave("synthetic-plan-refresh", "synthetic-plan-access", testPlanHostIdDesktop))
-	if err != nil {
-		t.Fatal(err)
-	}
-	keeperStore := &testEnclaveKeeperStore{repoIdRecords: map[Id][]byte{}}
-	for _, record := range [][]byte{plans.file(plan.RepoId, connectionFileName), connections.file(saved.RepoId, connectionFileName)} {
+	// a plan's login stays on the device that signed in, so what stands beside a connection is a provider's key
+	keys, _, keyDesktop, _ := newTestProviderKeyWorld(t, nil)
+	key := keyDesktop.save(t, testProviderKeySave(testProviderKeyCanary))
+	keeperStore := &testEnclaveKeeperStore{repoIdRecords: map[Id]testEnclaveKeeperRecord{}}
+	for _, record := range []testEnclaveKeeperRecord{
+		{name: providerKeyFileName, content: keys.file(key.RepoId, providerKeyFileName)},
+		{name: connectionFileName, content: connections.file(saved.RepoId, connectionFileName)},
+	} {
 		repoId := NewId()
 		net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 			Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_SECRET})
@@ -85,7 +92,7 @@ func TestEnclaveDaemonHoldsTheMembersConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	keeper, err := newDeviceSealKeeper(&deviceSealKeeperArgs{
-		Sealer: sealer, Store: keeperStore, Kinds: []*DeviceSealRecordKind{testConnectionKind(t)}, Clock: core.clock,
+		Sealer: sealer, Store: keeperStore, Kinds: []*DeviceSealRecordKind{testConnectionKind(t), testProviderKeyKind(t)}, Clock: core.clock,
 	})
 	if err != nil {
 		t.Fatal(err)

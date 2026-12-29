@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Which daemon calls start an act that lasts (person_start.go; owner decision 1472). The dispatch asks before the handler
 // runs whether the person made the call (daemon_person_call.go), for each call anew. One that isn't theirs, or that nobody

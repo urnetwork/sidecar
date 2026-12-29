@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The record of an install that is being written (§16.7). HarnessInstallPlan.Write puts it under
 // <state>/harness/installs, synced, before the first of the install's files, and takes it away once the seal is on

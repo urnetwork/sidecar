@@ -2195,17 +2195,17 @@ FS-62  §11    {evsq_}, {evsl_} and {evsh_} lost together: the next hint version
               a push with a stale cached ETag fails step 7 and costs one cluster read; FS-1
               with {evsh_} a version behind and the gate closing before the retry: 200,
               nothing deleted; {acl_}e lost, then stale (an older {acl_}v): api, evs and gkm
-              read proj/ instead, and none accepts a lower n; exact versions (§6.8, §11.10): with the master's TIME fixed
-              at 1793836800 s and 123456 µs, the sequence script seeds 1793836800123456000,
-              and its next 1,024 raises, each read through the real publisher and decoded by
-              the core on every build leg, are 1793836800123456001 to 1793836800123457024,
-              each the exact successor of the one before; a twin script returning INCR's
-              reply as a Lua number fails at the first, reading 1793836800123456000; lost
-              again, a TIME of 1793836801 s seeds 1793836801000000000; the per-client script
-              keeps 1793836800123457024 against 1793836800123457023 and against an equal
-              value, raises it to 1793836800123457025, ranks a 19-digit value below a
-              20-digit one, and raises a gkm clock version that is not above the stored
-              one to the stored value plus one
+              read proj/ instead, and none accepts a lower n; exact versions (§6.8, §11.10):
+              with the master's TIME fixed at 1793836800 s and 123456 µs, the sequence script
+              seeds 1793836800123456000, and its next 1,024 raises, each read through the real
+              publisher and decoded by the core on every build leg, are 1793836800123456001 to
+              1793836800123457024, each the exact successor of the one before; a twin script
+              returning INCR's reply as a Lua number fails at the first, reading
+              1793836800123456000; lost again, a TIME of 1793836801 s seeds
+              1793836801000000000; the per-client script keeps 1793836800123457024 against
+              1793836800123457023 and against an equal value, raises it to
+              1793836800123457025, ranks a 19-digit value below a 20-digit one, and raises a
+              gkm clock version that is not above the stored one to the stored value plus one
 FS-63  §11,19 placement and pools (owner decision 145): two creators race at place/<repo_id>'s FI-1,2,4    T2+T3  M2-out;
               If-None-Match: one places the repo, the other gets 409, and the winner's retry                      each next
               after a lost response continues on the cluster place/ names; with place_new                         cluster
@@ -2329,8 +2329,8 @@ FS-72  §11,7  format-1 code (M2) given each signed, well-formed format-2 constr
               verifies it, folds its lock and enforces nothing, its rows equal to a format-2
               device's; an EvsShare past its expires grants nothing, the directory kind is
               known and, given a team network's projection, its kind-default readers and
-              writers equal an M6 build's, deliveries to agents in the directory accepted without
-              alarm, an autogroup:dst-owner approver evaluates as §8.4 states, and
+              writers equal an M6 build's, deliveries to agents in the directory accepted
+              without alarm, an autogroup:dst-owner approver evaluates as §8.4 states, and
               ServiceSettings.directory is ignored; the descriptor lint finds format 1's
               reserved numbers equal the decided list, none for keep-last-n; at M10, a repo
               migrated by §11's step while a format-1 client pushes and reads: its versioned
@@ -2626,7 +2626,7 @@ FS-84  §16,11 directory writers: a card signed or pushed by another sidecar, by
               version + 1 hides its item at once, never as stale (§16.11's M6 carrier)
 FS-85  §8,16  request lifecycle: a repo request that any repo admin approves yields one        FI-26       T2+T3  M6-out;
               RepoGrant with the asked subject and expiry, and a decision entry naming its log                    M8-out
-              position, after which KF3 delivers to it, a request to a private repo by its                     (wakes)
+              position, after which KF3 delivers to it, a request to a private repo by its                        (wakes)
               id included (owner decision 181); an owner-bound request is decided only by a
               consented device of the owner, every reader refusing an admin's EvsShare, and
               the share's expires ends it with no device online; a worker request under the
@@ -2662,8 +2662,8 @@ FS-86  §16,11 scale (D-TEST-17), against §16.11's cost table: 500 members' dae
               announce entries against the M6 rows, streams read 64 to a request; a miss at
               the Team limit blocks the gate, and the owner hears then
 FS-87  §7,10, removal and retention: a MemberRevoke masks the member's cards, notices and      FI-19,25    T2+T3  M6-out;
-       16     pending requests at its position in every reader; the directory group's rotation                   later of
-              leaves them out (owner decision 182), and the removed                                              M6-out and
+       16     pending requests at its position in every reader; the directory group's rotation                    later of
+              leaves them out (owner decision 182), and the removed                                               M6-out and
               devices get no later generation; with no indexer designated                                         M10-out
               (owner decision 177), a member device's cleanup 24 h later removes their cards                      (index)
               and notices; a departing member's tagged agents announce under autogroup:admin
@@ -2767,16 +2767,16 @@ FS-95  §11,8  refusals: config and mailcfg (409 DROP_KIND); git-mode and create
               deleted); a cancel after not_before less 60 s (409 DROP_STATE); a cancel
               accepted at the storage limit and after the network has spent its
               evs_drops_per_day, while its next drop gets 429; no MCP tool can drop; at the
-              storage limit an inline-head drop accepted, one needing an upload accepted within the day's
-              allowance and refused past it, and an ordinary push refused all the same;
-              format-1 code given flag 256 or field 33 refusing them as FORMAT_UNSUPPORTED,
-              and ignoring window bit 5; from M2, format-1 evs refusing a version naming a
-              slot that neither its push introduced nor a version step 4 read names (§11.8's
-              5h), and a new-slot PUT meeting an equal object over 23 h old with 409
-              SLOT_STALE (step 6); a DROP whose body passes 256 KiB (400 INVALID) or whose
-              lists pass 1,048,576 values (409 DROP_LIST); a DROP in parts whose body is not
-              whole in part 1; a head-mode device's drop of a path with 5,000 versions refused
-              locally (owner decision 396)
+              storage limit an inline-head drop accepted, one needing an upload accepted
+              within the day's allowance and refused past it, and an ordinary push refused all
+              the same; format-1 code given flag 256 or field 33 refusing them as
+              FORMAT_UNSUPPORTED, and ignoring window bit 5; from M2, format-1 evs refusing a
+              version naming a slot that neither its push introduced nor a version step 4 read
+              names (§11.8's 5h), and a new-slot PUT meeting an equal object over 23 h old
+              with 409 SLOT_STALE (step 6); a DROP whose body passes 256 KiB (400 INVALID) or
+              whose lists pass 1,048,576 values (409 DROP_LIST); a DROP in parts whose body is
+              not whole in part 1; a head-mode device's drop of a path with 5,000 versions
+              refused locally (owner decision 396)
 FS-96  §11,19 interactions: a versionless era inside the range stays collected, a              FI-5,13,16, T2+T3  M10-out
               kind-5-headed segment adopted as kind 1 and listed goes, one a live versionless  19,27
               head names stays; an ERASE meeting a slot the drop deleted counts done; the
@@ -2962,17 +2962,19 @@ FS-105 §10,2  copied keychains (§2.10's row) on a fake clock, the auth and Hea
               days, K0 by K1 on day 6; on day 29 gkm serves the authentic K0 advertisement
               to a rotator, which refuses it as expired (its not_after by day 7) and
               delivers to A only once A's current key is served; no copied key opens content
-              sealed after day 37, nor for member device D, copied the same way; an advertisement valid over 7 days is
-              refused; then an active clone of D signs a fresh ReaderKey on day 10:
-              rotators seal to it and it reads, D's key replacement ending nothing, until a SidecarRevoke{reason: compromise} from a
-              since_n before the copy: gkm refuses the clone's uploads and tokens, every later rotation excludes D, the device the clone admitted is
-              parked, and D's member enrolls a new device
+              sealed after day 37, nor for member device D, copied the same way; an
+              advertisement valid over 7 days is refused; then an active clone of D signs a
+              fresh ReaderKey on day 10: rotators seal to it and it reads, D's key replacement
+              ending nothing, until a SidecarRevoke{reason: compromise} from a since_n before
+              the copy: gkm refuses the clone's uploads and tokens, every later rotation
+              excludes D, the device the clone admitted is parked, and D's member enrolls a
+              new device
 FS-106 §10,7  key upkeep under r (§7.9's read_only row, §10.6's scopes) on a fake clock for    I-4,FI-2    T2+T3  M2-out;
               35 days: a read_only fixture device (the page Worker at M4) and a reader-only                       page
               member device, each holding only r scopes, upload ReaderKeys every 6 days, which                    Worker at
-              gkm takes and rotators seal to; the read_only one's wraps and claims are refused;                   M4-out
-              the reader-only one's LATE deliveries land and its claims are refused; a parked
-              device's ReaderKey waits for its lift
+              gkm takes and rotators seal to; the read_only one's wraps and claims are                            M4-out
+              refused; the reader-only one's LATE deliveries land and its claims are refused;
+              a parked device's ReaderKey waits for its lift
 FS-107 §11    full entries (11.14's dependency, merges and reads rows; owner decision 584),    FI-18,22    T2+T3  M10-out
               every cache discarded before each search, the purge and evacuation run between:
               D created and edited twice in one unsealed head (each full entry replacing the
@@ -3154,10 +3156,10 @@ FS-116 §11,19 the governor alone on the fake clock with exact prices (k = 1) an
 FS-117 §10,11 P0 alone past the refill for 24 h of fake counters on one metadata set, every    FI-3,14     T2     M2-out
               uploader, group and network under its own rate in each process: 100 Teams of
               5,000 admissions, each revoking a sidecar every 5 min, each revocation asking a
-              config and a directory rotation of ~6,000 deliveries, with REMOVE rotations to 1,000
-              holders, 16-slot ERASEs at each network's 60 a minute, 10,000-slot ERASEs and
-              --now shreds of 1M-object repos, a Pro network's pushes and 2x year one's mix
-              beside them, and, in other groups, a SCHEDULE and a REQUEST rotation whose
+              config and a directory rotation of ~6,000 deliveries, with REMOVE rotations to
+              1,000 holders, 16-slot ERASEs at each network's 60 a minute, 10,000-slot ERASEs
+              and --now shreds of 1M-object repos, a Pro network's pushes and 2x year one's
+              mix beside them, and, in other groups, a SCHEDULE and a REQUEST rotation whose
               claims state cause REMOVE though no shrink, authorization expiry or compromise
               retirement lies past gen/<g>'s auth pin; then the storm stops and the run goes
               on 24 h; then again with the governor killed for 10 min, its processes on
@@ -3291,7 +3293,7 @@ FS-125 §4,6   held with PROTO-M10-05 (owner decision 609): C19's window account
               remote-search pair's contracts being accounted like any peer's, as FS-83 checks;                    at M8-out
               the row keeps its number, and its sweep runs only if the windows return
 FS-126 §6     D-PROTO-10's P2P schedule (owner decision 296), with C3 on and                   I-3,FI-10,  T2+T3  M6-out
-              SidecarProtocolSettings.EnablePeerP2p on: a forged ControlId frame over P2P is  13a,
+              SidecarProtocolSettings.EnablePeerP2p on: a forged ControlId frame over P2P is   13a,
               dropped; a same-network pair moves from relay to P2P and back under a live RPC   D-PROTO-8
               and a live stream, its session key unchanged, Hello and HeadCheck holding
               across each move; and bytes on P2P debit nothing (§20.6)
@@ -3385,14 +3387,15 @@ FS-130 §11    working away from the holder (owner decision 816): store indexer 
               v+1 and v+2; on a git-mode ref the second, answered ok when it queued, gets 412
               TIP and settle moves its commits to a conflict branch that EvsConflict names
               (§11.11's queue and settle rows); a queued push whose repo I's config dropped
-              meanwhile is refused with its code and kept; with ApplyThenDrop on each delivery, D
-              killed between queuing and each delivery, and I killed after a commit and before
-              its answer, each push commits once and no statement is sent twice; P's cache at
-              2 GiB: new reads evict least-recently-used clean content first, never a pinned
-              file or a queued write, and 3 GiB of queued writes stay whole past the cap with
-              every clean unpinned object evicted and the status showing the excess; on D a 1
-              GiB cache set by ur storage cache and by SetCacheCap, then lifted by ur storage
-              cache none; a week offline with 10,000 changes queued delivers them all
+              meanwhile is refused with its code and kept; with ApplyThenDrop on each
+              delivery, D killed between queuing and each delivery, and I killed after a
+              commit and before its answer, each push commits once and no statement is sent
+              twice; P's cache at 2 GiB: new reads evict least-recently-used clean content
+              first, never a pinned file or a queued write, and 3 GiB of queued writes stay
+              whole past the cap with every clean unpinned object evicted and the status
+              showing the excess; on D a 1 GiB cache set by ur storage cache and by
+              SetCacheCap, then lifted by ur storage cache none; a week offline with 10,000
+              changes queued delivers them all
 FS-131 §11,20 caps (owner decision 816): a holder's store capped at its exact size, by ur      FI-2,31     T2+T3  M2-out
               storage cap and by SetCap: each maintenance push kind (DELETE, CONSUME, ERASE,
               BASE, PATH_EPOCH), an erasure's CLOSURE push with its uploads, and config and

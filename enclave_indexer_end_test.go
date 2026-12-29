@@ -241,6 +241,7 @@ func TestOnlyTheFirstMailComputerLetInIsNamed(t *testing.T) {
 		attempt := &enclaveAttempt{
 			host: &EnclaveProvisioner{device: device}, review: EnclaveLaunchReview{EnclaveId: enclaveId, Role: "indexer", NetworkId: net.networkId, DeviceId: net.owner.sidecarId},
 			target: EnclaveLifecycleTarget{EnclaveId: enclaveId, SidecarId: incarnation.sidecarId, Incarnation: number},
+			file:   &EnclaveSettingsFile{EnclaveId: enclaveId, Role: "indexer"},
 		}
 		return attempt.designate(t.Context())
 	}
@@ -268,7 +269,8 @@ func TestOnlyTheFirstMailComputerLetInIsNamed(t *testing.T) {
 			net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.designation(otherId, true))
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			net := newTestMailEnclaveNet(t)
 			net.turnEnclaveMailOn()
 			if each.before != nil {
@@ -277,7 +279,7 @@ func TestOnlyTheFirstMailComputerLetInIsNamed(t *testing.T) {
 			if err := designate(net, net.letIn("this one", enclaveId), each.number); !errors.Is(err, each.want) {
 				t.Fatalf("got %v, want %v", err, each.want)
 			}
-		})
+		}
 	}
 }
 

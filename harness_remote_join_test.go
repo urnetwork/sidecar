@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"runtime"
 	"slices"
 	"testing"
@@ -99,10 +100,13 @@ func TestHarnessJoinOnlyHeldSession(t *testing.T) {
 	for _, mode := range []string{HarnessRpcAbort, HarnessRpcFollowUp, HarnessRpcSteer, HarnessRpcContinue, HarnessRpcUiResponse, "edit"} {
 		refuse("command", &HarnessRemoteCommand{Agent: agent, Mode: mode, Text: "denied"})
 	}
-	refuse("watch", &HarnessWatchOptions{Agents: []string{agent}, From: map[string]uint64{agent: 0}})
-	if _, err := call("watch", &HarnessWatchOptions{Agents: []string{agent}}); err != nil {
-		t.Fatal("watch", err)
+	// an event nobody was told of yet is no place to begin at, and 0 is the oldest event kept
+	refuse("watch", &HarnessWatchOptions{Agents: []string{agent}, From: map[string]uint64{agent: math.MaxUint64}})
+	if _, err := call("watch", &HarnessWatchOptions{Agents: []string{agent}, From: map[string]uint64{agent: 0}}); err != nil {
+		t.Fatal("watch from the oldest event", err)
 	}
+	// one watch holds the connection, and a second doesn't take its place
+	refuse("watch", &HarnessWatchOptions{Agents: []string{agent}})
 	prompt := &HarnessRemoteCommand{Agent: agent, Mode: HarnessRpcPrompt, Text: "review when ready"}
 	id, _ := ParseId(view)
 	live := control.views[id]

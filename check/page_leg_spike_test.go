@@ -499,7 +499,7 @@ func unrelated() { alias.Keep() }
 }
 
 // The C17 stand-in for connect's tun.go: the file's settings, up to the first line that needs gVisor's header package,
-// and its address pools, with gVisor's NIC id as a plain integer, then a Tun that carries nothing and every method of
+// and its address pools, with gVisor's NIC id as a plain integer and no clock of gVisor's, then a Tun that carries nothing and every method of
 // the real one that another of connect's files calls, each refusing. Imports are what the result names.
 func pageLegC17TunSource(source string) (string, error) {
 	lines := strings.Split(source, "\n")
@@ -522,7 +522,8 @@ func pageLegC17TunSource(source string) (string, error) {
 		}
 	}
 	pools := strings.ReplaceAll(strings.Join(lines[poolsStart:tunStart], "\n"), "tcpip.NICID", "uint32")
-	standIn := strings.Join(head, "\n") + `
+	settings := strings.ReplaceAll(strings.Join(head, "\n"), "tcpip.Clock", "any")
+	standIn := settings + `
 // IPv6's minimum link mtu (RFC 8200 §5), header.IPv6MinimumMTU.
 const tunIpv6MinimumMtu = 1280
 
@@ -549,6 +550,8 @@ func (self *Tun) Ipv6Enabled() bool { return false }
 func (self *Tun) DohCache() *DohCache { return nil }
 
 func (self *Tun) buildDohCache(*DnsResolverSettings, time.Duration) *DohCache { return nil }
+
+func (self *Tun) dohCacheSettings(*DnsResolverSettings, time.Duration) *DohSettings { return DefaultDohSettings() }
 
 func (self *Tun) SetDnsResolverSettings(dnsResolverSettings *DnsResolverSettings, requestTimeout time.Duration) {}
 
@@ -583,6 +586,22 @@ type TunLinkStatsSnapshot struct {
 func (self *Tun) LinkStats() TunLinkStatsSnapshot { return TunLinkStatsSnapshot{} }
 
 func (self *Tun) OutboundDropCount() uint64 { return 0 }
+
+// As tun.go's: a conn that isn't a Tun's holds nothing here once it closed, and one that can end with a reset does.
+func afterConnRelease(conn net.Conn, f func()) {
+	if released, ok := conn.(interface{ AfterRelease(f func()) }); ok {
+		released.AfterRelease(f)
+		return
+	}
+	f()
+}
+
+func closeConnWithReset(conn net.Conn) error {
+	if reset, ok := conn.(interface{ CloseWithReset() error }); ok {
+		return reset.CloseWithReset()
+	}
+	return conn.Close()
+}
 `
 	return pageLegFixImports(standIn)
 }

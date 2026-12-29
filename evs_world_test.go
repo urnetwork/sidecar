@@ -815,6 +815,9 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 		case change.content != nil && change.slotId != nil:
 			p.entry, p.slotBody = self.slotFileEntry(change.content, entryVersion, pushId, baseVersion, prev, *change.slotId)
 			p.slotId = change.slotId
+			if change.introduced {
+				plan.NewObjects = append(plan.NewObjects, self.introducedSegment(p.entry))
+			}
 			plan.NewObjects = append(plan.NewObjects, &EvsNewObject{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT, Id: change.slotId.Bytes()})
 			plan.SlotBodies = append(plan.SlotBodies, p.slotBody)
 		case change.locator != nil:
@@ -1360,6 +1363,10 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 			reply.NextVersion = since + pageSize
 		}
 		body, _ := proto.Marshal(reply)
+		writer.WriteHeader(http.StatusOK)
+		writer.Write(body)
+	case request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/drops") && self.nothingErased:
+		body, _ := proto.Marshal(&protocol.EvsDropsReply{})
 		writer.WriteHeader(http.StatusOK)
 		writer.Write(body)
 	default:

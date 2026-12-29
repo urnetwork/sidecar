@@ -44,11 +44,42 @@ func (self *testDirectoryWorld) announcedRepo(title string) (*testDirectoryDevic
 	self.publish()
 	repoId := self.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, writer)
 	owner := self.device(writer)
-	if _, err := owner.client.AnnounceRepo(self.t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: title, Confirmed: true}); err != nil {
-		self.t.Fatal(err)
-	}
-	owner.flush(self.t)
+	owner.announceRepo(self.t, repoId, title)
 	return owner, repoId
+}
+
+// The device writing its items as announce entries until onFiles, whose copies a directory may hold.
+func (self *testDirectoryDevice) onEntries(t *testing.T) *testDirectoryDevice {
+	t.Helper()
+	client := self.client
+	sidecar.DirectoryWriteEntries(client, true)
+	t.Cleanup(func() { sidecar.DirectoryWriteEntries(client, false) })
+	return self
+}
+
+// The device writing its card and its repos' files, as every daemon does.
+func (self *testDirectoryDevice) onFiles() {
+	sidecar.DirectoryWriteEntries(self.client, false)
+}
+
+// announcedRepo by an announce entry, its owner writing entries still.
+func (self *testDirectoryWorld) announcedRepoOnEntry(title string) (*testDirectoryDevice, sidecar.Id) {
+	self.t.Helper()
+	writer := self.memberWriter(sidecar.NewId())
+	self.publish()
+	repoId := self.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, writer)
+	owner := self.device(writer).onEntries(self.t)
+	owner.announceRepo(self.t, repoId, title)
+	return owner, repoId
+}
+
+// repoId announced as title by the device, and pushed.
+func (self *testDirectoryDevice) announceRepo(t *testing.T, repoId sidecar.Id, title string) {
+	t.Helper()
+	if _, err := self.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: title, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	self.flush(t)
 }
 
 // The directory's entries of kind as a device's own record reads them at evs now.
@@ -114,19 +145,22 @@ func TestDirectoryRevokeHidesAtOnceAndWaitsForARunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if revocation.State != sidecar.DirectoryRevocationPending || revocation.MarkerVersion != 2 || revocation.MarkerEntryId == nil || revocation.RequestEntryId == nil ||
+	if revocation.State != sidecar.DirectoryRevocationPending || revocation.MarkerVersion != 2 || revocation.MarkerEntryId != nil || revocation.RequestEntryId == nil ||
 		!slices.Equal(revocation.Warnings, []string{sidecar.DirectoryRepoLabelWarning}) {
 		t.Fatalf("the revocation: %+v", revocation)
 	}
 	owner.flush(t)
 
-	// the marker and the request left in one push
+	// the marker is the repo's file, written over the item, and the request the one entry of its own push
+	if version := world.cardFileVersion(sidecar.DirectoryRepoPath(repoId)); version != 2 {
+		t.Fatalf("the repo's file stands at version %d", version)
+	}
 	versions, err := world.streams.For(world.readerId).ReadStream(t.Context(), world.directoryId, owner.writer.sidecarId, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(versions) != 2 || len(versions[1].Entries) != 2 {
-		t.Fatalf("the owner's stream: %d pushes, the last of %d entries", len(versions), len(versions[len(versions)-1].Entries))
+	if len(versions) != 1 || len(versions[0].Entries) != 1 {
+		t.Fatalf("the owner's stream: %d pushes", len(versions))
 	}
 	requests := owner.entriesAtEvs(t, sidecar.RecordKindErasureRequest)
 	if len(requests) != 1 {
@@ -172,9 +206,9 @@ func TestDirectoryRevokeResumedFilesOneRequest(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
 	owner, repoId := world.announcedRepo("design notes")
 	owner.mustSync(t)
-	// a client of the same device whose writer stops after the marker
-	failing := &testFailingWriter{next: owner.record.Writer(), failAfter: 1}
-	client := world.clientFor(owner.writer.sidecarId, failing, false)
+	// a client of the same device that stops after the marker, which is the repo's file, at its first entry
+	failing := &testFailingWriter{next: owner.record.Writer(), failAfter: 0}
+	client := world.clientWith(owner.writer.sidecarId, failing, false, &testDirectoryClientOptions{sign: owner.writer.sign})
 	client.mustSync(t)
 	if _, err := client.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true}); err == nil {
 		t.Fatal("a revoke whose request was not appended answered")
@@ -198,29 +232,16 @@ func TestDirectoryRevokeResumedFilesOneRequest(t *testing.T) {
 	if len(requests) != 1 {
 		t.Fatalf("%d erasure_request entries", len(requests))
 	}
-	// the marker written twice is one version of the item
-	markers := 0
-	for _, entry := range owner.entriesAtEvs(t, sidecar.RecordKindAnnounce) {
-		item, err := sidecar.DirectoryDecodeAnnouncement(entry.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if item.GetWhere().GetPrivate() {
-			markers += 1
-			if item.GetVersion() != 2 {
-				t.Errorf("a marker at version %d", item.GetVersion())
-			}
-		}
-	}
-	if markers != 2 {
-		t.Errorf("%d markers", markers)
+	// the marker written twice, over the item, is one version of it
+	if version := world.cardFileVersion(sidecar.DirectoryRepoPath(repoId)); version != 3 {
+		t.Errorf("the repo's file stands at version %d", version)
 	}
 	reader := world.reader(nil)
 	reader.mustSync(t)
 	if views := reader.client.ErasureRequests(); len(views) != 1 || views[0].RequestId != requestId {
 		t.Errorf("the request as a reader holds it: %+v", views)
 	}
-	if marker := testRepoItemShown(t, reader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate {
+	if marker := testRepoItemShown(t, reader, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate || marker.Announcement.GetVersion() != 2 {
 		t.Errorf("the marker: %v", marker)
 	}
 }
@@ -258,7 +279,7 @@ func TestDirectoryRevokeLapsesWhenTheRepoIsAnnouncedAgain(t *testing.T) {
 // the lapsed one; and a runner works the new request alone.
 func TestDirectoryRevokeLapsedStaysLapsedUnderALaterMarker(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
 	owner.mustSync(t)
 	first, err := owner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil || first.MarkerVersion != 2 {
@@ -309,7 +330,7 @@ func TestDirectoryRevokeLapsedStaysLapsedUnderALaterMarker(t *testing.T) {
 
 func TestDirectoryReaderRefusesAnEraseFromANonAdmin(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
-	owner, repoId := world.announcedRepo("design notes")
+	owner, repoId := world.announcedRepoOnEntry("design notes")
 	reader := world.reader(nil)
 	reader.mustSync(t)
 	// a sidecar the state names no admin, which a server breaching the scope rule lets erase

@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"io"
 	"net/http"
+	"runtime"
 	"testing"
 	"time"
 
@@ -95,7 +96,8 @@ func TestTlsFrontOpenSocketEndsWithItsVisitorsWayIn(t *testing.T) {
 				fixture.policy.setRules([]AclTlsRoute{{Prefix: "/", Mode: required}, {Prefix: "/elsewhere", Mode: public}}, invites)
 			}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Log(test.name)
+		{
 			fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
 				grant := fixture.policy.setGrant(test.audience, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
 				grant.OpenRoutes = true
@@ -122,7 +124,7 @@ func TestTlsFrontOpenSocketEndsWithItsVisitorsWayIn(t *testing.T) {
 			if echoes := tlsRecheckTestEchoes(conn, reader); echoes == test.ends {
 				t.Errorf("goes on: %t", echoes)
 			}
-		})
+		}
 	}
 }
 
@@ -170,6 +172,6 @@ func TestTlsFrontRecheckEndsWithItsRequest(t *testing.T) {
 		if guard.Before(time.Now()) {
 			t.Fatalf("%d checks after its end", count)
 		}
-		time.Sleep(time.Millisecond)
+		runtime.Gosched()
 	}
 }

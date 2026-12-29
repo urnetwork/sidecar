@@ -2,13 +2,17 @@
 
 // Which callers may take the member scope over ur daemon's own follower, by name, and no other: its team.read.* and
 // member.review.* methods, its listing of the member's other devices, its search of the member's sessions, and its
-// program.export and program.share methods, each once it checked the person's control session. Everything else an app
-// calls keeps the refusal it has where no member replica is registered.
+// program.export and program.share methods, each once it checked the person's control session, an agent's start on another
+// device, which the person approves, commands in the member's own enclaves (ssh_root_login_test.go), a person's links to
+// their sessions there (harness_enclave_link_test.go), and a run that goes on there
+// (harness_remote_continue_daemon_test.go). Everything else an app calls keeps the refusal it has where no member
+// replica is registered.
 
 package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"maps"
@@ -17,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The enrollment as a daemon holds it, once the daemon's own form gives its scope there: a caller refused on core is
@@ -75,8 +80,9 @@ func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 	}
 }
 
-// An enclave's tools stop at the scope without a member replica: what follows it asks whether the run is live again.
-func TestMemberTeamScopeRefusesEnclaveToolsWithoutAReplica(t *testing.T) {
+// An enclave's tools go past the scope on a computer that runs ur as they do in an app (owner decision 1664): what follows
+// it asks whether the run is live again. They stop there for a device that was removed.
+func TestMemberTeamScopeOfEnclaveToolsWithoutAReplica(t *testing.T) {
 	core, _, net, _ := newTestMemberTeamScope(t)
 	testConsentRowsRepo(net, net.owner, "enclave tools vault", protocol.RepoKind_REPO_KIND_VAULT)
 	core.settings = testDefaultSettings()
@@ -109,9 +115,48 @@ func TestMemberTeamScopeRefusesEnclaveToolsWithoutAReplica(t *testing.T) {
 		t.Fatalf("with a member replica the run was asked %d times", count)
 	}
 	requireTestDaemonMemberScope(t, core, net.ownerMemberId)
-	if count := asked(); count != 1 {
+	if count := asked(); count < 2 {
 		t.Fatalf("without one the run was asked %d times", count)
 	}
+	tablet := net.device("owner's tablet", net.ownerMemberId)
+	net.admitDevice(net.owner, tablet, 0)
+	net.mustPost(tablet, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.owner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	if count := asked(); count != 1 {
+		t.Fatalf("on a removed device the run was asked %d times", count)
+	}
+}
+
+// The scope of a command in an enclave is the member's own, on a consented device that carries no tag: another member, a
+// device that nobody took as theirs, an enclave's own sidecar, a removed device and one that was never enrolled have none.
+func TestEnclaveCommandScopeIsTheMembersOwn(t *testing.T) {
+	refused := func(what string, core *Sidecar, memberId Id) {
+		t.Helper()
+		if scope, err := core.captureEnclaveCommandScope(t.Context(), memberId); scope != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+			t.Errorf("%s has the scope of a command: %v", what, err)
+		}
+	}
+	hosted := func(net *testEnclaveNet, device testConfigDevice) *Sidecar {
+		t.Helper()
+		core := newTestRemoteHarnessCore(t, net, device)
+		testHostAsDaemon(t, core)
+		return core
+	}
+	net := newTestEnclaveNet(t)
+	own, minted, enclave := hosted(net, net.sponsorDevice), net.admitUnconsented("minted"), net.incarnation("agents")
+	if scope, err := own.captureEnclaveCommandScope(t.Context(), net.member); err != nil || !scope.Current() {
+		t.Fatalf("the member's own computer: %v", err)
+	}
+	refused("another member", own, net.ownerMemberId)
+	refused("an enclave's own sidecar", hosted(net, enclave), net.member)
+	refused("a device that was never enrolled", newTestSidecar(t), net.member)
+	unconsented := hosted(net, minted)
+	refused("a device that its member did not consent to", unconsented, net.member)
+	net.consent(minted)
+	if scope, err := unconsented.captureEnclaveCommandScope(t.Context(), net.member); err != nil || !scope.Current() {
+		t.Fatalf("CONTROL FAILED: the device once its member consented: %v", err)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.sponsorDevice, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	refused("a removed device", own, net.member)
 }
 
 // A program's export stops at the scope without a member replica: what follows it reads the vault's rights again. The
@@ -149,6 +194,30 @@ func TestMemberTeamScopeRefusesProgramExportWithoutAReplica(t *testing.T) {
 	}
 	if count := readUnder(withDaemonMemberTeamScope(t.Context())); count < 2 {
 		t.Fatalf("for the daemon's own export the vault's rights were read %d times", count)
+	}
+}
+
+// A share of a program with its history reads that history again as the approved share is written, so program.share has
+// the scope that program.share.review had: without it the share a person approved is refused on a computer that runs ur.
+// Taking a share back and narrowing one read no history and have none.
+func TestProgramShareIsWrittenUnderItsReviewsScope(t *testing.T) {
+	stop, called := errors.New("the scope is known"), ""
+	scoped := map[string]bool{}
+	for _, method := range programShareDaemonMethods(func(ctx context.Context, call *DaemonCall, network string) (*ProgramShares, error) {
+		scoped[called], _ = ctx.Value(daemonMemberTeamScopeKey{}).(bool)
+		return nil, stop
+	}, func(context.Context, *DaemonCall) bool { return false }) {
+		called = method.Name
+		for _, params := range []string{`{"program":"` + NewId().String() + `"}`, `{"review":"held"}`, `{"share":"made"}`} {
+			call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 100}, Params: json.RawMessage(params), Confirmed: true}
+			if _, err := method.Handler(t.Context(), call); errors.Is(err, stop) {
+				break
+			}
+		}
+	}
+	if want := map[string]bool{DaemonMethodProgramShareReview: true, DaemonMethodProgramShare: true, DaemonMethodProgramUnshare: false,
+		DaemonMethodProgramShareNarrow: false}; !maps.Equal(scoped, want) {
+		t.Errorf("the scope of each method: %v, want %v", scoped, want)
 	}
 }
 
@@ -191,8 +260,10 @@ func TestMemberTeamScopeRefusesInProcessReviewsWithoutAReplica(t *testing.T) {
 // Only the daemon's own reads name the forms that work without a member replica.
 func TestDaemonMemberScopeIsNamedByTheDaemonAlone(t *testing.T) {
 	want := map[string][]string{
-		"captureDaemonMemberTeamScope": {"daemon_team_read.go", "harness_device_continue.go", "harness_remote_daemon.go", "member_review_daemon.go", "member_team_scope.go", "session_search_member_daemon.go"},
+		"captureDaemonMemberTeamScope": {"daemon_team_read.go", "harness_device_continue.go", "harness_remote_daemon.go", "harness_subagent_remote.go", "member_review_daemon.go", "member_team_scope.go", "session_search_member_daemon.go"},
+		"captureEnclaveCommandScope":   {"enclave_tools.go", "harness_enclave_link.go", "harness_remote_continue.go", "harness_remote_control.go", "harness_remote_roster.go", "member_team_scope.go", "ssh_command_route.go"},
 		"withDaemonMemberTeamScope":    {"member_team_scope.go", "program_export_daemon.go", "program_share_daemon.go"},
+		"withMemberTeamScopeOf":        {"member_team_scope.go", "program_editor_review.go"},
 		"memberTeamScopeCaptureOf":     {"member_team_scope.go", "program_export_sheet.go"},
 		"memberTeamFollower":           {"member_team_scope.go"},
 		"safetyApprovalSourceHere":     {"member_review_daemon.go", "safety_modes_native.go"},

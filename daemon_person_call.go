@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Whether the person made a daemon call, for what is theirs alone and passes without another proof of them: an act that
 // lasts and that they start (person_start_daemon.go), and the first recovery code on a computer that can't ask

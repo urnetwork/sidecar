@@ -260,7 +260,7 @@ func TestHarnessRunHandsATaskToSidecarsHarness(t *testing.T) {
 	if waited.State != sidecar.HarnessSubagentStopped {
 		t.Fatalf("the stopped run: %+v", waited.HarnessSubagentProgress)
 	}
-	if response := env.refusal("harness_run_steer", map[string]any{"run": second.Run, "text": "go on"}); !strings.Contains(response.Error.Message, "stopped") {
+	if response := env.refusal("harness_run_steer", map[string]any{"run": second.Run, "text": "go on"}); !strings.Contains(response.Error.Message, "the run is over") {
 		t.Fatalf("a steer after the stop: %s", response.Error.Message)
 	}
 	// a run that failed says why, as untrusted as its other words, in the field a connected harness's run uses
@@ -325,7 +325,7 @@ func TestHarnessRunNamesWhyAModelIsRefused(t *testing.T) {
 	}{
 		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleFloor)}, leads: "model_refused: ", names: "assurance floor"},
 		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleProvider)}, leads: "model_refused: ", names: "provider"},
-		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleTeeOnly)}, leads: "model_refused: ", names: "TEE only"},
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleTeeOnly)}, leads: "model_refused: ", names: "privacy tier"},
 		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleAllow)}, leads: "model_refused: ", names: "allowed models"},
 		{cause: &sidecar.InferError{Code: sidecar.InferErrorTeeUnverified}, leads: "model_refused: ", names: "verified"},
 		{cause: &sidecar.InferError{Code: sidecar.InferErrorServiceModel}, leads: "service_model: ", names: "limited use"},

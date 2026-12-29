@@ -286,34 +286,29 @@ func TestSshExecRunMoves(t *testing.T) {
 // The same over the whole check a command that runs is held to: its person's submitted value is half used by then, so what
 // the run reads beside it doesn't end it.
 func TestSshExecSubmittedCommandOutlivesWhatItsRunReads(t *testing.T) {
-	core, _, _ := newTestSshCommandCore(t)
+	core, _, host := newTestSshCommandCore(t)
 	route, err := core.sshCommandRouteNow(t.Context(), "studio", "agent")
 	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the person acknowledged what the enclave's provider is told, without which no command goes there; its tier is on
+	id := "enclave:" + host.provider()
+	registry, err := core.ComputeDisclosureRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	disclosure, err := registry.Disclosure(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.AckComputeDisclosure(t.Context(), testDisclosureConfirmed(id, disclosure.Version())); err != nil {
 		t.Fatal(err)
 	}
 	view, err := route.reach(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	// the person acknowledged what the enclave's provider is told
-	disclosures, id := newTestDisclosureAckWorld(t), "enclave:"+view.enclave.Provider
-	policy := disclosures.source.policy
-	told := *policy.Disclosure("enclave:hippius")
-	told.Id = id
-	policy.Providers = append(policy.Providers, &ComputePolicyProvider{Id: view.enclave.Provider, Label: ComputeLabelAp})
-	policy.Disclosures = append(policy.Disclosures, &told)
-	disclosure, err := disclosures.registry.Disclosure(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := disclosures.acks.Ack(t.Context(), testDisclosureConfirmed(id, disclosure.Version())); err != nil {
-		t.Fatal(err)
-	}
-	components := core.compute.Load().(*sidecarComputeComponents)
-	components.entries = append(components.entries, testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{
-		registry: disclosures.registry, acks: disclosures.acks, check: disclosures.check,
-	}))
 
 	runs, err := core.Runs()
 	if err != nil {

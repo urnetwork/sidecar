@@ -86,6 +86,10 @@ type sidecarGenerationArgs struct {
 	secrets SidecarSecrets
 	// the client is a child of a device client (sidecar.json's record)
 	child bool
+	// The keychain has just opened, and the enrollment it holds was checked. The status then goes from Locked straight to
+	// Offline: an app that read the device as not enrolled in between would set it up a second time, and the server would
+	// end the client that starts here.
+	fromLocked bool
 }
 
 // One running client generation.
@@ -219,7 +223,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		return self.lifecycle == storeFailed
 	}()
 	if !retrying {
-		moved := self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generationNumber})
+		moved := self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generationNumber, verifiedPausedEnrollment: args.fromLocked})
 		if !moved && self.lifecycleState() != SidecarStateOffline {
 			if signerErr == nil {
 				self.sidecarApi.SetByJwt("")

@@ -1,4 +1,4 @@
-//go:build windows && !sdk_mobile_bind
+//go:build windows && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's install and back on Windows: MoveFileExW without MOVEFILE_REPLACE_EXISTING, which renames only while no file
 // has the new name, so a write that lands at p meanwhile is never replaced (D-MCP-8). It takes paths, not a

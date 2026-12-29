@@ -60,6 +60,7 @@ func (self *MailClient) takeSpareBurner(ctx context.Context, label string) error
 	return config.takeSpareBurner(ctx, label)
 }
 
+// Takes a label that was made ahead into use, so that it is no longer listed as spare.
 func (self *MailConfig) takeSpareBurner(ctx context.Context, label string) error {
 	name, ok := mailConfigBurnerName(label)
 	if !ok {

@@ -291,6 +291,7 @@ type cloudAwsTestDevice struct {
 // A device whose adapter calls aws, on clock, with the role's conditions as attributeConditioned says.
 func newCloudAwsTestDevice(t *testing.T, aws *sidecartest.FakeAws, clock *cloudAwsTestClock, attributeConditioned bool) *cloudAwsTestDevice {
 	t.Helper()
+	sidecar.StandInsOnlyForTest(t)
 	secrets := &cloudAwsTestSecrets{values: map[string][]byte{}}
 	settings := sidecar.DefaultCloudSettings()
 	settings.Clouds[sidecar.CloudAws].EndpointUrls = aws.EndpointUrls()

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The gateway's listener and its local security (DESIGN-COMPUTE §8.4's listener row, §8.7; R-GW-4, I-17, D-GW-3,
 // GW-M12-01).

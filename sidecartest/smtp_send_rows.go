@@ -141,7 +141,7 @@ func RunS6NoUnauthenticatedMx(t testing.TB, newWorld SmtpSendWorldMaker) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outcome := result.Domains[0]; outcome.Outcome != sidecar.SmtpOutcomeTlsRefused || outcome.TlsLevel != sidecar.SmtpTlsLevelUnreached {
+	if outcome := result.Domains[0]; outcome.Outcome != sidecar.SmtpOutcomeTlsRefused || outcome.TlsLevel != sidecar.SmtpTlsLevelUnauthenticated {
 		t.Errorf("outcome %+v", outcome)
 	}
 	if err := CheckS6StoppedMx(mx, false); err != nil {

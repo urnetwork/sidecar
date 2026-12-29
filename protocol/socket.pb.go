@@ -137,13 +137,15 @@ func (x *SocketHint) GetListenId() []byte {
 type SocketRegistrationClaim struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// identity key, purpose socket-registration; Find returns it with tickets
-	NetworkId     []byte `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
-	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                            // tls/, smtp/ and ur/ names, and evs/store
-	NameToken     []byte `protobuf:"bytes,3,opt,name=name_token,json=nameToken,proto3" json:"name_token,omitempty"` // other names: the token path (9.4)
-	ListenId      []byte `protobuf:"bytes,4,opt,name=listen_id,json=listenId,proto3" json:"listen_id,omitempty"`    // 16 B
-	Protocol      string `protobuf:"bytes,5,opt,name=protocol,proto3" json:"protocol,omitempty"`
-	AppMode       string `protobuf:"bytes,6,opt,name=app_mode,json=appMode,proto3" json:"app_mode,omitempty"`
-	StoreGenesis  []byte `protobuf:"bytes,7,opt,name=store_genesis,json=storeGenesis,proto3" json:"store_genesis,omitempty"` // evs/store: SHA-256 of its store's Signed Genesis, 32 B, beside its mark in app_mode
+	NetworkId    []byte `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
+	Name         string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                            // tls/, smtp/ and ur/ names, and evs/store
+	NameToken    []byte `protobuf:"bytes,3,opt,name=name_token,json=nameToken,proto3" json:"name_token,omitempty"` // other names: the token path (9.4)
+	ListenId     []byte `protobuf:"bytes,4,opt,name=listen_id,json=listenId,proto3" json:"listen_id,omitempty"`    // 16 B
+	Protocol     string `protobuf:"bytes,5,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	AppMode      string `protobuf:"bytes,6,opt,name=app_mode,json=appMode,proto3" json:"app_mode,omitempty"`
+	StoreGenesis []byte `protobuf:"bytes,7,opt,name=store_genesis,json=storeGenesis,proto3" json:"store_genesis,omitempty"` // evs/store: SHA-256 of its store's Signed Genesis, 32 B, beside its mark in app_mode
+	// (9.9; owner decision 816's answer 23); other names: empty
+	ProgramShare  *SocketProgramShareClaim `protobuf:"bytes,8,opt,name=program_share,json=programShare,proto3" json:"program_share,omitempty"` // tls/443/programs- hosts that no log at our servers proves: whose host the
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -227,6 +229,82 @@ func (x *SocketRegistrationClaim) GetStoreGenesis() []byte {
 	return nil
 }
 
+func (x *SocketRegistrationClaim) GetProgramShare() *SocketProgramShareClaim {
+	if x != nil {
+		return x.ProgramShare
+	}
+	return nil
+}
+
+type SocketProgramShareClaim struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	MemberId     []byte                 `protobuf:"bytes,1,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`             // 16 B: whose shares the host answers for
+	StoreGenesis []byte                 `protobuf:"bytes,2,opt,name=store_genesis,json=storeGenesis,proto3" json:"store_genesis,omitempty"` // the island the host was made on: SHA-256 of its Signed Genesis, 32 B; empty: a host
+	// of the member alone
+	IssueTimeMillis  uint64 `protobuf:"varint,3,opt,name=issue_time_millis,json=issueTimeMillis,proto3" json:"issue_time_millis,omitempty"`
+	ExpireTimeMillis uint64 `protobuf:"varint,4,opt,name=expire_time_millis,json=expireTimeMillis,proto3" json:"expire_time_millis,omitempty"` // at most an hour after issue; the device signs again at half of it
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *SocketProgramShareClaim) Reset() {
+	*x = SocketProgramShareClaim{}
+	mi := &file_protocol_socket_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SocketProgramShareClaim) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SocketProgramShareClaim) ProtoMessage() {}
+
+func (x *SocketProgramShareClaim) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_socket_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SocketProgramShareClaim.ProtoReflect.Descriptor instead.
+func (*SocketProgramShareClaim) Descriptor() ([]byte, []int) {
+	return file_protocol_socket_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SocketProgramShareClaim) GetMemberId() []byte {
+	if x != nil {
+		return x.MemberId
+	}
+	return nil
+}
+
+func (x *SocketProgramShareClaim) GetStoreGenesis() []byte {
+	if x != nil {
+		return x.StoreGenesis
+	}
+	return nil
+}
+
+func (x *SocketProgramShareClaim) GetIssueTimeMillis() uint64 {
+	if x != nil {
+		return x.IssueTimeMillis
+	}
+	return 0
+}
+
+func (x *SocketProgramShareClaim) GetExpireTimeMillis() uint64 {
+	if x != nil {
+		return x.ExpireTimeMillis
+	}
+	return 0
+}
+
 type SocketTicket struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	TicketId         []byte                 `protobuf:"bytes,1,opt,name=ticket_id,json=ticketId,proto3" json:"ticket_id,omitempty"` // 16 random bytes, single use
@@ -252,7 +330,7 @@ type SocketTicket struct {
 
 func (x *SocketTicket) Reset() {
 	*x = SocketTicket{}
-	mi := &file_protocol_socket_proto_msgTypes[2]
+	mi := &file_protocol_socket_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -264,7 +342,7 @@ func (x *SocketTicket) String() string {
 func (*SocketTicket) ProtoMessage() {}
 
 func (x *SocketTicket) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_socket_proto_msgTypes[2]
+	mi := &file_protocol_socket_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -277,7 +355,7 @@ func (x *SocketTicket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SocketTicket.ProtoReflect.Descriptor instead.
 func (*SocketTicket) Descriptor() ([]byte, []int) {
-	return file_protocol_socket_proto_rawDescGZIP(), []int{2}
+	return file_protocol_socket_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *SocketTicket) GetTicketId() []byte {
@@ -404,7 +482,7 @@ type SignedSocketTicket struct {
 
 func (x *SignedSocketTicket) Reset() {
 	*x = SignedSocketTicket{}
-	mi := &file_protocol_socket_proto_msgTypes[3]
+	mi := &file_protocol_socket_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -416,7 +494,7 @@ func (x *SignedSocketTicket) String() string {
 func (*SignedSocketTicket) ProtoMessage() {}
 
 func (x *SignedSocketTicket) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_socket_proto_msgTypes[3]
+	mi := &file_protocol_socket_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -429,7 +507,7 @@ func (x *SignedSocketTicket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedSocketTicket.ProtoReflect.Descriptor instead.
 func (*SignedSocketTicket) Descriptor() ([]byte, []int) {
-	return file_protocol_socket_proto_rawDescGZIP(), []int{3}
+	return file_protocol_socket_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *SignedSocketTicket) GetKeyId() string {
@@ -468,7 +546,7 @@ const file_protocol_socket_proto_rawDesc = "" +
 	"\n" +
 	"SocketHint\x125\n" +
 	"\x04kind\x18\x01 \x01(\x0e2!.urnetwork.sidecar.SocketHintKindR\x04kind\x12\x1b\n" +
-	"\tlisten_id\x18\x02 \x01(\fR\blistenId\"\xe4\x01\n" +
+	"\tlisten_id\x18\x02 \x01(\fR\blistenId\"\xb5\x02\n" +
 	"\x17SocketRegistrationClaim\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x12\n" +
@@ -478,7 +556,13 @@ const file_protocol_socket_proto_rawDesc = "" +
 	"\tlisten_id\x18\x04 \x01(\fR\blistenId\x12\x1a\n" +
 	"\bprotocol\x18\x05 \x01(\tR\bprotocol\x12\x19\n" +
 	"\bapp_mode\x18\x06 \x01(\tR\aappMode\x12#\n" +
-	"\rstore_genesis\x18\a \x01(\fR\fstoreGenesis\"\xde\x04\n" +
+	"\rstore_genesis\x18\a \x01(\fR\fstoreGenesis\x12O\n" +
+	"\rprogram_share\x18\b \x01(\v2*.urnetwork.sidecar.SocketProgramShareClaimR\fprogramShare\"\xb5\x01\n" +
+	"\x17SocketProgramShareClaim\x12\x1b\n" +
+	"\tmember_id\x18\x01 \x01(\fR\bmemberId\x12#\n" +
+	"\rstore_genesis\x18\x02 \x01(\fR\fstoreGenesis\x12*\n" +
+	"\x11issue_time_millis\x18\x03 \x01(\x04R\x0fissueTimeMillis\x12,\n" +
+	"\x12expire_time_millis\x18\x04 \x01(\x04R\x10expireTimeMillis\"\xde\x04\n" +
 	"\fSocketTicket\x12\x1b\n" +
 	"\tticket_id\x18\x01 \x01(\fR\bticketId\x12\x1d\n" +
 	"\n" +
@@ -523,21 +607,23 @@ func file_protocol_socket_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_socket_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_protocol_socket_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_protocol_socket_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_protocol_socket_proto_goTypes = []any{
 	(SocketHintKind)(0),             // 0: urnetwork.sidecar.SocketHintKind
 	(*SocketHint)(nil),              // 1: urnetwork.sidecar.SocketHint
 	(*SocketRegistrationClaim)(nil), // 2: urnetwork.sidecar.SocketRegistrationClaim
-	(*SocketTicket)(nil),            // 3: urnetwork.sidecar.SocketTicket
-	(*SignedSocketTicket)(nil),      // 4: urnetwork.sidecar.SignedSocketTicket
+	(*SocketProgramShareClaim)(nil), // 3: urnetwork.sidecar.SocketProgramShareClaim
+	(*SocketTicket)(nil),            // 4: urnetwork.sidecar.SocketTicket
+	(*SignedSocketTicket)(nil),      // 5: urnetwork.sidecar.SignedSocketTicket
 }
 var file_protocol_socket_proto_depIdxs = []int32{
 	0, // 0: urnetwork.sidecar.SocketHint.kind:type_name -> urnetwork.sidecar.SocketHintKind
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	3, // 1: urnetwork.sidecar.SocketRegistrationClaim.program_share:type_name -> urnetwork.sidecar.SocketProgramShareClaim
+	2, // [2:2] is the sub-list for method output_type
+	2, // [2:2] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_protocol_socket_proto_init() }
@@ -551,7 +637,7 @@ func file_protocol_socket_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_socket_proto_rawDesc), len(file_protocol_socket_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

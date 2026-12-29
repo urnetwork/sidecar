@@ -40,7 +40,8 @@ func TestLoginShowsWhatAnInviteIsFor(t *testing.T) {
 		{name: "an outage", status: 503, answer: `{}`, line: "y", fails: "(503)"},
 		{name: "no team", status: 200, answer: `{}`, line: "y", fails: "names no team"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			link := newTestUrInviteLink(t)
 			bearer, _, _ := strings.Cut(link, "#")
 			parsed, err := sidecar.ParseMemberInvite(link, nil)
@@ -90,6 +91,6 @@ func TestLoginShowsWhatAnInviteIsFor(t *testing.T) {
 					t.Error("it shows a secret of the invite, or a control of its team's name")
 				}
 			}
-		})
+		}()
 	}
 }

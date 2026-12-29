@@ -63,6 +63,7 @@ func (self *providerKeySaving) content() ([]byte, error) {
 	})
 }
 
+// The lines a person reads on their presence key about this change to their own provider keys.
 func (self *providerKeySaving) facts() []*ApprovalLine {
 	return harnessSaveFact(func(facts *harnessSaveFacts) {
 		facts.part(self.word, map[string]string{

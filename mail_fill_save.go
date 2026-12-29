@@ -60,6 +60,8 @@ func (self *MailClient) SaveFilled(ctx context.Context, saved *fill.Saved) error
 	return vault.saveFilled(ctx, saved, entryId)
 }
 
+// Writes a login that AutoFill saved into the vault, onto the entry it belongs to, trying again while another writer gets there
+// first.
 func (self *MailVault) saveFilled(ctx context.Context, saved *fill.Saved, entryId Id) error {
 	for attempt := 0; ; attempt += 1 {
 		if err := ctx.Err(); err != nil {

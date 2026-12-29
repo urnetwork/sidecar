@@ -74,6 +74,8 @@ func (self *testUrDevices) methods() []*sidecar.DaemonMethod {
 		method(sidecar.DaemonMethodDevicesRefuse, true, func() any { return &self.refuse }),
 		method(sidecar.DaemonMethodDevicesProposal, false, func() any { return self.proposal }),
 		method(sidecar.DaemonMethodDevicesCosign, true, func() any { return self.cosign }),
+		// what ur approve asks of an id that is no revocation's
+		method(sidecar.DaemonMethodTeamAccess, false, func() any { return &sidecar.TeamAccess{} }),
 	}
 }
 
@@ -876,7 +878,7 @@ func TestApproveProposalCosignsOnTheTerminal(t *testing.T) {
 	devices.proposal = &sidecar.DaemonDevicesProposalReply{Unknown: true}
 	devices.stateLock.Unlock()
 	stderr.Reset()
-	if code := cli.main(context.Background(), []string{"ur", "approve", proposalId}); code != urExitFailed || !strings.Contains(stderr.String(), "no open revocation proposal") {
+	if code := cli.main(context.Background(), []string{"ur", "approve", proposalId}); code != urExitFailed || !strings.Contains(stderr.String(), "no open proposal has that id") {
 		t.Errorf("an unknown proposal: exit %d: %q", code, stderr.String())
 	}
 }

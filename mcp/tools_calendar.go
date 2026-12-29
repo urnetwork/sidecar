@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The calendar tools over MCP (DESIGN-COMPUTE §15.2, §23.8, §23.9, §25.12; R-MAILCAL-2, R-MAILCAL-5, R-MAILCAL-6,
 // D-MAILCAL-6, IC-18, I-7, I-8, I-9; Q-MAILCAL-11, Q-CONN-14; MAILCAL-M13-11): calendar_list, calendar_add,

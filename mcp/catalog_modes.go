@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // One catalog in two modes (DESIGN-MCP.md §51.4; D-AG-1, R-AG-2; CO-146, CO-147): the local `ur mcp` under a connected
 // harness and the hosted `mcp.bringyour.com` serve the same tool names and schemas, both generated from this package's

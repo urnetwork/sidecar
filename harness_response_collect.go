@@ -432,7 +432,7 @@ func harnessResponseAttestationFits(attestation *protocol.AttestationResult, max
 	}
 	remaining = harnessResponseStringBytesLeft(remaining, attestation.Provider, attestation.Label, attestation.Scheme,
 		attestation.Cpu, attestation.ProfileId, attestation.ProfileReview, attestation.Tcb,
-		attestation.InstanceId, attestation.Verifier, attestation.ProviderModelId)
+		attestation.InstanceId, attestation.Verifier, attestation.ProviderModelId, attestation.GpuTopology)
 	remaining = harnessResponseStringBytesLeft(remaining, attestation.Gpus...)
 	return 0 <= remaining && proto.Size(attestation) <= maxEventByteCount
 }

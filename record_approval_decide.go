@@ -726,7 +726,7 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 		return ErrApprovalRetired
 	}
 	channel, decisions := self.channel(waiting, identity, own)
-	if decision.Decision == SidecarDecisionDeny && decision.Selected == nil && slices.Contains(decisions, SidecarDecisionDeny) &&
+	if decision.Decision == SidecarDecisionDeny && decision.Selected == nil && len(decision.FilesShown) == 0 && slices.Contains(decisions, SidecarDecisionDeny) &&
 		recordIdOf(request.Request.GetRequesterSidecarId()) == identity.SidecarId {
 		return self.refuseOwn(ctx, waiting)
 	}

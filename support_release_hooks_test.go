@@ -39,18 +39,20 @@ func TestSetInferReleaseManifestForTestTakesOnlyAReleasesOwn(t *testing.T) {
 		}
 		return manifest.Support
 	}
-	data, err := json.Marshal(&InferManifest{Version: inferManifestVersion, Support: true, Engines: []*InferManifestEngine{}, Models: []*InferManifestModel{}})
+	// the release's own switch, whose opposite the case's manifest carries
+	built := supported()
+	data, err := json.Marshal(&InferManifest{Version: inferManifestVersion, Support: !built, Engines: []*InferManifestEngine{}, Models: []*InferManifestModel{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := SetInferReleaseManifestForTest([]byte(`{"version":0}`)); !errors.Is(err, ErrInferManifestInvalid) || supported() {
+	if err := SetInferReleaseManifestForTest([]byte(`{"version":0}`)); !errors.Is(err, ErrInferManifestInvalid) || supported() != built {
 		t.Fatalf("a manifest no release carries: %v", err)
 	}
-	if err := SetInferReleaseManifestForTest(data); err != nil || !supported() {
+	if err := SetInferReleaseManifestForTest(data); err != nil || supported() == built {
 		t.Fatalf("the case's manifest: %v", err)
 	}
 	clear(data)
-	if err := SetInferReleaseManifestForTest([]byte(`{}`)); err == nil || !supported() {
+	if err := SetInferReleaseManifestForTest([]byte(`{}`)); err == nil || supported() == built {
 		t.Fatalf("a refused manifest replaced the case's: %v", err)
 	}
 }

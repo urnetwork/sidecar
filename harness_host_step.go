@@ -79,7 +79,7 @@ func (self *harnessAgent) stepTargets(ctx context.Context, step AgentWorkStep) [
 			local = append(local, harnessHostTarget{id: source.SidecarId})
 			continue
 		}
-		if source.launch == nil || source.Enclave != (self.profile == HarnessProfileEnclave) || !source.Allowed(ctx) {
+		if !source.takesStepsOf(self) || source.Enclave != (self.profile == HarnessProfileEnclave) || !source.Allowed(ctx) {
 			continue
 		}
 		pool.stateLock.Lock()
@@ -216,7 +216,7 @@ func (self *harnessAgent) startOnHost(ctx context.Context, place *harnessStepPla
 		release()
 		return false, nil
 	}
-	if source.launch == nil || ctx.Err() != nil || !limit.available() || !source.Allowed(lease.ctx) {
+	if !source.takesStepsOf(self) || ctx.Err() != nil || !limit.available() || !source.Allowed(lease.ctx) {
 		release()
 		return true, errors.New("child placement authorization expired")
 	}

@@ -7,7 +7,7 @@
 //	ur storage copies remove [<device>]     it keeps none any more, and its copy is deleted there. One that has changes your
 //	                                        network's storage doesn't have stays, until this is asked for on that device once more
 //	ur storage copies use [<device>]        once the device that has the storage is lost: a copy takes its place. What the copy
-//	                                        doesn't have is said by name before the question, since it's gone then
+//	                                        doesn't have is said by name before the question: it stays with the lost device
 //
 // A copy is never said to have everything: a line says until when it copied, and no more.
 
@@ -147,6 +147,9 @@ func (self *urStorageCopies) list(ctx context.Context) error {
 	}
 	for _, row := range kept {
 		self.cli.printf("  %s  %s  %s\n", row.SidecarId, urStorageCopyName(row), urStorageCopyStateText(row))
+		for _, line := range urStorageCopyUnreadLines(page, row) {
+			self.cli.printf("    %s\n", line)
+		}
 	}
 	if 0 < len(others) {
 		self.cli.printf("These could keep one: ur storage copies add <device>\n")
@@ -165,7 +168,7 @@ func urStorageCopyStateText(row *sidecar.StorageCopy) string {
 		text = "starts when it is online"
 	case sidecar.StorageCopyCopying:
 		text = fmt.Sprintf("copying, %s of %s", urStorageSizeText(row.DoneByteCount), urStorageSizeText(row.ByteCount))
-	case sidecar.StorageCopyCurrent:
+	case sidecar.StorageCopyCurrent, sidecar.StorageCopyPartial:
 		text = "copied until " + urStorageRestoreTime(row.CurrentAtMs)
 	case sidecar.StorageCopyBehind:
 		text = "catching up. Copied until " + urStorageRestoreTime(row.CurrentAtMs)
@@ -184,6 +187,12 @@ func urStorageCopyStateText(row *sidecar.StorageCopy) string {
 		text += fmt.Sprintf(". %s copied, since it can't read them", urStorageReposText(row.UnreadCount, "isn't", "aren't"))
 	}
 	return text
+}
+
+// What the copy of row may lack, since the disk that has the storage didn't give it when the copy was made; none for nothing.
+func urStorageCopyUnreadLines(page *sidecar.StorageCopies, row *sidecar.StorageCopy) []string {
+	said := "the disk of " + strings.ReplaceAll(urStorageCopiesHolder(page), "%", "%%") + " doesn't give %s any more, so this copy may not have them:"
+	return urStorageLeftOutLines(said, row.HolderUnreadCount, row.HolderUnread)
 }
 
 // That the storage's enclave may only be locked, and what helps.
@@ -370,15 +379,18 @@ func (self *urStorageCopies) use(ctx context.Context, device string) error {
 	self.cli.printf("%s keeps your network's storage from now on, and %s loses its access to your network.\n", urStorageCopyName(row), old)
 	self.signsOut(page)
 	if 0 < row.CurrentAtMs {
-		self.cli.printf("The copy is from %s. What was saved only on %s after that is gone.\n", urStorageRestoreTime(row.CurrentAtMs), old)
+		self.cli.printf("The copy is from %s. What was saved only on %s after that isn't in it and stays on that device.\n", urStorageRestoreTime(row.CurrentAtMs), old)
 	} else {
-		self.cli.printf("This copy was never finished. What it doesn't have is gone.\n")
+		self.cli.printf("This copy was never finished. What it doesn't have stays on %s.\n", old)
+	}
+	for _, line := range urStorageCopyUnreadLines(page, row) {
+		self.cli.printf("%s\n", line)
 	}
 	if 0 < row.MissingCount {
 		if row.MissingCount == 1 {
-			self.cli.printf("1 repository isn't in this copy. If you use the copy, it's gone:\n")
+			self.cli.printf("1 repository isn't whole in this copy. What is missing stays on %s:\n", old)
 		} else {
-			self.cli.printf("%d repositories aren't in this copy. If you use the copy, they're gone:\n", row.MissingCount)
+			self.cli.printf("%d repositories aren't whole in this copy. What is missing stays on %s:\n", row.MissingCount, old)
 		}
 		for _, name := range row.MissingNames {
 			self.cli.printf("  %s\n", urSearchSafe(name))
@@ -396,10 +408,12 @@ func (self *urStorageCopies) use(ctx context.Context, device string) error {
 		return nil
 	}
 	// the mark names what was shown: with anything else missing by now, nothing is taken over
-	if err := self.act(ctx, sidecar.StorageCopiesAct{Act: sidecar.StorageCopiesActTakeOver, SidecarId: &row.SidecarId, MissingMark: row.MissingMark}); err != nil {
-		return err
-	}
-	return self.follow(ctx)
+	return self.cli.withUrStorageOtherHolder(ctx, self.network, func() error {
+		if err := self.act(ctx, sidecar.StorageCopiesAct{Act: sidecar.StorageCopiesActTakeOver, SidecarId: &row.SidecarId, MissingMark: row.MissingMark}); err != nil {
+			return err
+		}
+		return self.follow(ctx)
+	})
 }
 
 // Says what the lost device's removal does to its app, where it does something.
@@ -449,6 +463,10 @@ func (self *urStorageCopies) follow(ctx context.Context) error {
 			self.cli.printf("Your network's storage is on %s now.\n", urStorageCopiesHolder(page))
 			return nil
 		default:
+			if page.OtherHolderId != nil {
+				// our servers answered later
+				return errUrStorageOtherHolder
+			}
 			return errors.New("the copy didn't take its place, and nothing changed: ur storage copies says how it stands")
 		}
 		if err := urStorageSleep(ctx, self.cli.settings.StorageExportPollInterval); err != nil {

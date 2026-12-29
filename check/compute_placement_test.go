@@ -119,6 +119,13 @@ func TestComputePlacementHoldsPlanFiles(t *testing.T) {
 	wantFindings(t, fixture.open().computePlacementFindings(t), "plan_planted.go:3: the compute file plan_planted.go imports @server@/model")
 }
 
+// What plan sources may name besides: this computer, which a sign-in comes back to, and in plan_views.go the one page that the
+// person opens themselves to see what they used of their ChatGPT plan. Nothing is sent to either company's host.
+var planNamedUrls = map[string][]string{
+	"plan_signin_test.go": {"http://127.0.0.1"},
+	"plan_views.go":       {"https://chatgpt.com"},
+}
+
 // Until the live check, literal host URLs in plan sources and fixtures use the reserved example domain.
 func TestPlanFilesNameNoVendorHost(t *testing.T) {
 	root := os.DirFS("..")
@@ -146,7 +153,12 @@ func TestPlanFilesNameNoVendorHost(t *testing.T) {
 		}
 		for _, match := range hosts.FindAllSubmatch(source, -1) {
 			host := strings.TrimSuffix(strings.ToLower(string(match[1])), ".")
-			if !strings.HasSuffix(host, ".example") {
+			isNamed := slices.Contains(planNamedUrls[file], string(match[0]))
+			if file == "plan_views.go" {
+				// the usage page alone: another path at that host is no page that a person only opens
+				isNamed = isNamed && strings.Count(string(source), string(match[0])) == strings.Count(string(source), "https://chatgpt.com/settings/usage\"")
+			}
+			if !isNamed && !strings.HasSuffix(host, ".example") {
 				t.Errorf("%s names a host outside .example: %s", file, host)
 			}
 		}

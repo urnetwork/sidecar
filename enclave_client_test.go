@@ -37,6 +37,7 @@ func (self testEnclaveClientRoundTrip) RoundTrip(request *http.Request) (*http.R
 // A client of the broker at brokerUrl over credentials and transport.
 func newTestEnclaveClient(t *testing.T, brokerUrl string, credentials *testComputeCredentials, transport testEnclaveClientRoundTrip) *EnclaveClient {
 	t.Helper()
+	testStandInsOnly(t)
 	compute, err := newComputeServiceClient(&computeServiceClientArgs{
 		BaseUrl:     brokerUrl,
 		Credentials: credentials,

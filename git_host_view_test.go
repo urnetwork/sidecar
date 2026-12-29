@@ -61,7 +61,7 @@ func TestGitHostViewJoins(t *testing.T) {
 	if view.Person == nil || *view.Person != (GitPerson{Name: "Ada", Email: "ada@mail.example"}) || view.UnreadCount != 0 {
 		t.Errorf("%+v", view)
 	}
-	if len(view.Keys) != 2 || view.Keys[0].Here || view.Keys[0].KeyId != work.KeyId || view.Keys[0].Name != "work" || view.Keys[0].Type != ssh.KeyAlgoED25519 ||
+	if len(view.Keys) != 2 || !view.Keys[0].Here || view.Keys[0].KeyId != work.KeyId || view.Keys[0].Name != "work" || view.Keys[0].Type != ssh.KeyAlgoED25519 ||
 		!strings.HasPrefix(view.Keys[0].Fingerprint, "SHA256:") || !strings.HasPrefix(view.Keys[0].Public, "ssh-ed25519 ") ||
 		!slices.Equal(view.Keys[0].Repositories, []string{"code.example/acme/app"}) ||
 		!slices.Equal(view.Keys[1].Repositories, []string{"git.own.example:2222/srv/tools"}) {
@@ -80,7 +80,7 @@ func TestGitHostViewJoins(t *testing.T) {
 	for _, step := range []struct {
 		says   *bool
 		wanted bool
-	}{{&yes, true}, {nil, true}, {&no, false}, {nil, false}} {
+	}{{says: &yes, wanted: true}, {says: nil, wanted: true}, {says: &no, wanted: false}, {says: nil, wanted: false}} {
 		if err := phone.setup.AllowAddress(ctx, true, "git@code.example:acme/app.git", Id{}, step.says); err != nil {
 			t.Fatal(err)
 		}

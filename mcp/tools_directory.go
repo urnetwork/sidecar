@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's directory tools (RECORD-M6-22; §16.11's surfaces table, D-MCP-29, D-MCP-30, FS-88):
 //

@@ -1777,6 +1777,9 @@ func harnessReopenReadNode(runId Id, read *SessionReadNode, held *SessionReadNod
 	if err != nil {
 		return nil, err
 	}
+	if item, err = harnessTextPartsMarked(item, held); err != nil {
+		return nil, err
+	}
 	entry, untrusted, sender, err := harnessRecordedEntry(item)
 	if err != nil {
 		return nil, err
@@ -1784,6 +1787,30 @@ func harnessReopenReadNode(runId Id, read *SessionReadNode, held *SessionReadNod
 	// a flagged run keeps its flag on every node, and each entry keeps its own payload provenance
 	return &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
 		Untrusted: untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())}, nil
+}
+
+// item with a marker for each text part that the record holds no longer, or never did, as a continued run has it
+// (session_continue.go). Its reference is no text, and a context that holds one doesn't render.
+func harnessTextPartsMarked(item []byte, held *SessionReadNode) ([]byte, error) {
+	var value any
+	for _, part := range held.Body.GetParts() {
+		if _, ok := held.PartBytes[part.GetPointer()]; ok || part.GetMediaType() == sessionWorkPartMediaType {
+			continue
+		}
+		if value == nil {
+			var err error
+			if value, err = sessionItemDecode(item); err != nil {
+				return nil, err
+			}
+		}
+		if err := SessionPointerSet(value, part.GetPointer(), SessionPartMarker(part)); err != nil {
+			return nil, err
+		}
+	}
+	if value == nil {
+		return item, nil
+	}
+	return json.Marshal(value)
 }
 
 // The live entry of a recorded item with its parts back, and whose text it holds, which the entry itself does not say.

@@ -45,7 +45,8 @@ func (self *Sidecar) proposeTierMove(ctx context.Context, engine *StorageMigrati
 		return nil, nil
 	}
 	current := self.currentStoreRef()
-	if storageRefHosted(current) {
+	if storageRefHosted(current) || storageRefHosted(inUse) && self.storageLogAwaited() {
+		// the plan keeps the storage with the hosted store, which this device still uses, though its log is not back yet
 		return nil, engine.withdrawPending(SidecarMigrationDowngrade, SidecarMigrationLapse)
 	}
 	if err := engine.withdrawUpgrades(inUse); err != nil {
@@ -349,6 +350,27 @@ func (self *StorageMigrationEngine) withdrawPending(reasons ...SidecarMigrationR
 		}
 	}
 	return nil
+}
+
+// Takes back the move of the storage to this device, which begins on the log's word alone, where arriving says that no run
+// of it has opened the store that it arrives in. One that has may hold the config repo closed at the source: its next run
+// reads what the log says now, opens that again and leaves the move pending, to be taken back then.
+func (self *StorageMigrationEngine) withdrawTake(migrationId Id, arriving func() (bool, error)) error {
+	release, err := self.claimRun(migrationId)
+	if err != nil {
+		return nil
+	}
+	defer release()
+	migration, err := self.Get(migrationId)
+	if err != nil || migration.State == SidecarMigrationDone || migration.LogHandedOver {
+		return nil
+	}
+	if migration.State != SidecarMigrationPending {
+		if began, err := arriving(); err != nil || began {
+			return err
+		}
+	}
+	return self.forget(migrationId)
 }
 
 // Takes back migration where no one started it.

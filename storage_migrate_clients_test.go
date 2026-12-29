@@ -173,6 +173,7 @@ func TestStorageMigrationStoreRefreshesWhereNothingIsNew(t *testing.T) {
 	}
 	tip := network.log.Pin().GetVersion()
 	served := newTestConfigProjection(network)
+	served.tipUnnamed = true
 	projection := &storageMigrationProjection{reader: served, genesis: bridge.GenesisChain(network.signedGenesis)}
 	read := func() *ConfigProjection {
 		t.Helper()
@@ -244,6 +245,19 @@ func TestStorageMigrationStorePreservesSelectedSigningKeyLookup(t *testing.T) {
 	}
 }
 
+// The state of a log that has none of this device's own network's pins.
+type storageOtherLogTestView struct {
+	GkmAuthView
+}
+
+func (self *storageOtherLogTestView) OnChain(pin *bridge.AuthPin) bool {
+	return false
+}
+
+func (self *storageOtherLogTestView) At(pin *bridge.AuthPin) (GkmAuthView, error) {
+	return nil, ErrGkmAuthOffChain
+}
+
 // A commitment is public to a store, so a log with another Genesis can state this device's own for the same repo and
 // generation, under its own members. The store a merge writes into takes nothing from this device's keychain, the very
 // statement the key was kept with included; a store of this device's own log takes it for that statement alone; and a
@@ -301,7 +315,7 @@ func TestAMergesDestinationOpensNothingByThisDevicesOwnKeys(t *testing.T) {
 		{name: "the destination with the statement copied whole", client: destination, generation: generations[0]},
 	} {
 		groupId := Id(c.generation.Rotate.GetGroupId())
-		key, _, err := c.client.manager(repoId).openGenerationKey(nil, groupId, c.generation, nil, gkmTestTime)
+		key, _, err := c.client.manager(repoId).openGenerationKey(&storageOtherLogTestView{}, groupId, c.generation, nil, gkmTestTime)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}

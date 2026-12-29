@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // What the capture tells the network of an attached session's own files (DESIGN-COMPUTE §37.13; D-SCRUB-8): where its
 // harness keeps them, by the transcript a hook names, and whether the session is open, by its hooks and its process, so

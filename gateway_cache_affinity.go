@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // Where a gateway call's prefix is warm (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-8; §6.6.1's gateway row as
 // entry 25's item 12 changes it; CACHE-8): the affinity a front's call names, which the TEE path keeps an instance by

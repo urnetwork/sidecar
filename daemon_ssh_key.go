@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // A member's SSH signing keys in the daemon, ur keys add-ssh's half (§16.6's register and remove rows; owner decision
 // 821; §2.6's Algorithms): keys of purpose sshsig, which sign an SSHSIG and nothing the log or any gate reads as a

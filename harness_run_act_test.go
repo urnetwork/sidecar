@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -72,7 +73,7 @@ func TestHarnessRunActStopsOneJob(t *testing.T) {
 		if err := ctx.Err(); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(time.Millisecond)
+		runtime.Gosched()
 	}
 	close(finish)
 	agent.jobs.workers.Wait()

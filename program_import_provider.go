@@ -123,48 +123,68 @@ func (self *programImportProvider) current(member *Sidecar) error {
 	return nil
 }
 
+// The models that an import or a template may start on where nobody names one, the first that fits taken (DESIGN-COMPUTE 43.10):
+// the person's pick for task, else their default, else the picker's rows for it, the recommended ones first. A release
+// without a table recommends none, and its rows then stand in the picker's own order. What is taken shows with its price
+// before the person's yes, so none is used unasked. Each is one worker alone: a pair or a whole harness can't take the work.
+func programGatewayChoices(settings *InferModelsSettings, picker *InferPicker, task string) []string {
+	alone := func(id string) []string {
+		row := picker.Entry(id)
+		if row == nil || row.Disabled != "" || row.WholeTask || row.Role != "" || row.Mentor != nil || row.Worker == nil {
+			return nil
+		}
+		return []string{row.Worker.Name}
+	}
+	if choice := settings.Picks[task]; choice != "" {
+		if pair, ok := ParsePickerCombination(choice); !ok || pair.Role != "" || pair.Mentor != "" || picker == nil {
+			return nil
+		}
+		return alone(choice)
+	}
+	if settings.Default != "" {
+		return []string{settings.Default}
+	}
+	if picker == nil {
+		return nil
+	}
+	names := []string{}
+	for _, id := range picker.Recommendations {
+		names = append(names, alone(id)...)
+	}
+	for _, row := range picker.Rows {
+		names = append(names, alone(row.Id)...)
+	}
+	return names
+}
+
 // The first version permits only an exact, signed, priced gateway model
-// capable of using tools. A personal plan or a picker pair cannot fill it.
-func programImportGatewayModel(settings *InferModelsSettings, listing *InferModelsListing, model string) (string, error) {
+// capable of using tools. A personal plan or a picker pair cannot fill it. Without model it is the first of task's
+// programGatewayChoices that does.
+func programImportGatewayModel(settings *InferModelsSettings, listing *InferModelsListing, task string, model string) (string, error) {
 	if settings == nil || settings.Unreadable || settings.Allow != nil && len(settings.Allow) == 0 || listing == nil {
 		return "", ErrProgramImportUnavailable
 	}
+	names := []string{model}
 	if model == "" {
-		if choice := settings.Picks["build"]; choice != "" {
-			pair, ok := ParsePickerCombination(choice)
-			if !ok || pair.Role != "" || pair.Mentor != "" || listing.Picker == nil {
-				return "", ErrProgramImportChanged
-			}
-			row := listing.Picker.Entry(choice)
-			if row == nil || row.Disabled != "" || row.WholeTask {
-				return "", ErrProgramImportChanged
-			}
-			model = pair.Worker
-		} else {
-			model = settings.Default
-			if model == "" {
-				if listing.Picker == nil || len(listing.Picker.Recommendations) == 0 {
-					return "", ErrProgramImportChanged
-				}
-				row := listing.Picker.Entry(listing.Picker.Recommendations[0])
-				if row == nil || row.WholeTask || row.Role != "" || row.Mentor != nil || row.Disabled != "" || row.Worker == nil {
-					return "", ErrProgramImportChanged
-				}
-				model = row.Worker.Name
+		names = programGatewayChoices(settings, listing.Picker, task)
+	}
+	for _, name := range names {
+		// Apply the device's model globs without importing the desktop gateway's grant store.
+		if name == "" || settings.Allow != nil && !slices.ContainsFunc(settings.Allow, func(glob string) bool {
+			return harnessModelsGlobMatch(glob, name)
+		}) {
+			continue
+		}
+		for _, entry := range listing.Entries {
+			if entry != nil && entry.Signed && entry.Tools && entry.Unavailable == "" && entry.RefusedBy == "" && slices.Contains(entry.Names, name) &&
+				(entry.Kind == InferCatalogKindTee || entry.Kind == InferCatalogKindDirect) && (settings.Tiers == nil || slices.Contains(settings.Tiers, entry.Tier)) {
+				return name, nil
 			}
 		}
 	}
-	// Apply the device's model globs without importing the desktop gateway's grant store.
-	if model == "" || settings.Allow != nil && !slices.ContainsFunc(settings.Allow, func(glob string) bool {
-		return harnessModelsGlobMatch(glob, model)
-	}) {
-		return "", ErrProgramImportChanged
-	}
-	for _, entry := range listing.Entries {
-		if entry != nil && entry.Signed && entry.Tools && entry.Unavailable == "" && entry.RefusedBy == "" && slices.Contains(entry.Names, model) &&
-			(entry.Kind == InferCatalogKindTee || entry.Kind == InferCatalogKindDirect) && (settings.Tiers == nil || slices.Contains(settings.Tiers, entry.Tier)) {
-			return model, nil
-		}
+	if model == "" {
+		// nothing was reviewed that could have changed
+		return "", ErrProgramImportUnavailable
 	}
 	return "", ErrProgramImportChanged
 }
@@ -203,7 +223,7 @@ func (self *programImportOwner) GatewayModel(ctx context.Context, harness, task,
 			return "", err
 		}
 	}
-	name, err := programImportGatewayModel(settings, listing, model)
+	name, err := programImportGatewayModel(settings, listing, task, model)
 	if err != nil {
 		return "", err
 	}

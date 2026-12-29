@@ -29,14 +29,16 @@ func TestAFullPagesReplicaRunsTheEvsComponent(t *testing.T) {
 		}},
 		{name: "an app, whose composition adds it", open: func(ctx context.Context, local *Sidecar) (*MemberReplica, error) { return local.OpenMemberReplica(ctx) }},
 	} {
-		t.Run(row.name, func(t *testing.T) {
+		t.Log(row.name)
+		{
 			synctest.Test(t, func(t *testing.T) {
 				instance, enrollment := newTestEnrolledInstance(t)
 				anchor := [32]byte{1}
 				if err := persistSidecarAnchor(enrollment.secrets, &SidecarAnchor{GenesisSha256: anchor[:], Source: SidecarAnchorInvite}); err != nil {
 					t.Fatal(err)
 				}
-				local, _, _ := openForegroundTestInstance(t, instance, &enrollment.networkId, SidecarForegroundSettings{})
+				local, _, _ := openForegroundTestInstance(t, instance, &enrollment.networkId, SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true})
+				awaitSidecarStatus(t, local, atStatus(SidecarStateOffline, 1))
 				local.sidecarApi.setTransport(evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 					return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 				}))
@@ -64,7 +66,7 @@ func TestAFullPagesReplicaRunsTheEvsComponent(t *testing.T) {
 					t.Errorf("%d evs components after the replica closed", len(found))
 				}
 			})
-		})
+		}
 	}
 }
 

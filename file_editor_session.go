@@ -57,8 +57,13 @@ type fileEditorVersion struct {
 }
 
 // Who changed the version, as the person is told: what the config and their record say, else the agent that the version's
-// own provenance names. Of a version with neither only its writer is known, and an id is never said.
+// own provenance names. The record gets an agent's write a little after the repo has it, and until then it reads as if
+// the person had made it themselves, so there the provenance goes first. Of a version with neither only its writer is
+// known, and an id is never said.
 func (self *fileEditorVersion) changedBy() fileChange {
+	if self.byAgent && self.writer != "" && self.change.by == FileChangedByYou {
+		return fileChange{by: FileChangedByAgent, writer: self.writer, device: self.change.device}
+	}
 	if self.change.by != "" || self.writer == "" || self.writer == fileWriterPerson {
 		return self.change
 	}
@@ -222,6 +227,7 @@ func (self *fileEditorSession) draft(ctx context.Context, text string) error {
 	return self.draftChange(ctx, &fileEditorChange{text: text})
 }
 
+// Keeps the person's unsaved change as a draft against the version they opened, without saving the file.
 func (self *fileEditorSession) draftChange(ctx context.Context, change *fileEditorChange) error {
 	if err := self.begin(); err != nil {
 		return err
@@ -335,6 +341,7 @@ func (self *fileEditorSession) save(ctx context.Context, text, choice string) (*
 	return self.saveChange(ctx, &fileEditorChange{text: text}, choice)
 }
 
+// Saves the person's change, or settles a conflict with another version in the way they chose.
 func (self *fileEditorSession) saveChange(ctx context.Context, change *fileEditorChange, choice string) (*FileEditorResult, error) {
 	if err := self.begin(); err != nil {
 		return nil, err

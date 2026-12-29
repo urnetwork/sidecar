@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -147,7 +148,8 @@ type RemoteHarnessTarget struct {
 	EnclaveId   Id
 	Incarnation uint64
 	// Opened by a person's permission for one control connection (harnessLinkPermit): the link serves that connection's
-	// views alone, and neither the files of its session nor a place for an agent's child is there for any other caller.
+	// views alone, and the files of another device's session are there for no other caller. This computer's own agents may
+	// place steps of their plans where the person has a session open by it, while the permission lasts (attachRemoteHost).
 	personOnly bool
 }
 
@@ -172,9 +174,9 @@ type remoteHarnessComponent struct {
 	askTurn chan struct{}
 }
 
-// Why no link to another device was opened, as an id a page has words for: a RemoteHarnessDeniedBy id where a setting of
-// the network keeps the member's devices apart, or HarnessLinkUnlockPrefix with the reason a computer's unlock was not
-// given.
+// Why no link to another device was opened, or no login as root in an enclave, as an id a page has words for: a
+// RemoteHarnessDeniedBy id where a setting of the network keeps the member's devices apart, or HarnessLinkUnlockPrefix
+// with the reason a computer's unlock was not given.
 type HarnessLinkRefusal struct {
 	Reason string
 }
@@ -182,8 +184,9 @@ type HarnessLinkRefusal struct {
 // Before the reason of the computer's unlock (person_unlock.go) in a HarnessLinkRefusal.
 const HarnessLinkUnlockPrefix = "unlock_"
 
-// The reasons of an unlock that a link itself finds: this computer has none to ask with, what the person was asked for
-// changed while they were asked, and a network on this computer has lost its keys, for which a listing is refused too.
+// The reasons of an unlock that a link itself finds, or a login as root in an enclave: this computer has none to ask
+// with, what the person was asked for changed while they were asked, and a network on this computer has lost its keys,
+// for which a listing is refused too.
 const (
 	HarnessLinkUnlockUnsupported = HarnessLinkUnlockPrefix + "unsupported"
 	HarnessLinkUnlockChanged     = HarnessLinkUnlockPrefix + "changed"
@@ -373,10 +376,24 @@ func (self *Sidecar) RemoteHarnessListForMember(ctx context.Context, expectedMem
 }
 
 // Internal calls, an agent's tools among them, use the current signed
-// enrollment of an app's member replica. Over ur daemon's own follower only
-// the person's control session lists (harness_remote_daemon.go).
+// enrollment (internalHarnessScope).
 func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
-	return self.remoteHarnessListFor(ctx, self.CaptureMemberTeamScope, selected, Id{})
+	capture, selected := self.internalHarnessScope(selected)
+	return self.remoteHarnessListFor(ctx, capture, selected, Id{})
+}
+
+// Selects the member's own agents' enclaves: no device is read, named or probed.
+const remoteHarnessEnclavesAlone = "enclaves"
+
+// The scope an internal call, which is no control session of the person's, reads the member's harnesses over, and what
+// it selects. An app has its member replica's, for all of them. A computer that runs ur has none: such a call finds the
+// member's own agents' enclaves there and works in them as an app's does (owner decision 1682), and a device by its name
+// is refused, since nobody unlocked the computer for it. All of them are then the enclaves alone.
+func (self *Sidecar) internalHarnessScope(selected string) (memberTeamScopeCapture, string) {
+	if self.registeredMemberReplica() != nil || strings.HasPrefix(selected, "device:") {
+		return self.CaptureMemberTeamScope, selected
+	}
+	return self.captureEnclaveCommandScope, cmp.Or(selected, remoteHarnessEnclavesAlone)
 }
 
 // The list for the member an app's account names, or for whoever is enrolled
@@ -467,9 +484,11 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 	if scope.state != state || scope.owner.identity.SidecarId != identity.SidecarId {
 		return nil, nil, nil, ErrMemberTeamScopeRefused
 	}
-	rows, err := self.remoteHarnessViews(ctx, capture, member)
-	if err != nil {
-		return nil, nil, nil, err
+	var rows []*RemoteHarnessView
+	if selected != remoteHarnessEnclavesAlone {
+		if rows, err = self.remoteHarnessViews(ctx, capture, member); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
 	if err != nil {
@@ -480,6 +499,9 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 	if acl, err := state.Acl(); err == nil {
 		now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
 		list.DevicesDeniedBy = acl.deviceHarnessDeniedBy(AclSidecarSubject(identity.SidecarId), now)
+	}
+	if selected == remoteHarnessEnclavesAlone {
+		list.NotBuilt = append(list.NotBuilt, "devices")
 	}
 	targets := map[string]RemoteHarnessTarget{}
 	// All copies from this discovery check the same pinned enrollment.
@@ -554,7 +576,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 		list.NotBuilt = append(list.NotBuilt, "probe", "reach", "agents")
 	} else {
 		for _, row := range list.Harnesses {
-			if selected != "" && selected != row.Id {
+			if selected != "" && selected != remoteHarnessEnclavesAlone && selected != row.Id {
 				continue
 			}
 			target := targets[row.Id]
@@ -688,18 +710,18 @@ func sshJoinHarnessName(selected string, targets map[string]RemoteHarnessTarget)
 	return found, nil
 }
 
-// The member's scope for one request of this device's person. The device's own
-// work may hold what the capture reads for a moment, as following a new repo
-// does. That says nothing of the host that was asked for, so it is waited out,
-// but not for ever.
-func (self *Sidecar) settledMemberScope(ctx context.Context, memberId Id) (*MemberTeamScope, error) {
+// The member's scope for one request of this device's person, as capture gives
+// it within Ssh.ScopeBusyTimeout. The device's own work may hold what the
+// capture reads for a moment, as following a new repo does. That says nothing
+// of the host that was asked for, so it is waited out, but not for ever.
+func (self *Sidecar) memberScopeWithin(ctx context.Context, capture memberTeamScopeCapture, memberId Id) (*MemberTeamScope, error) {
 	settings := DefaultSshSettings()
 	if held := self.settings; held != nil && held.Ssh != nil {
 		settings = held.Ssh
 	}
 	ctx, cancel := context.WithTimeout(ctx, settings.ScopeBusyTimeout)
 	defer cancel()
-	return self.captureSettledMemberTeamScope(ctx, memberId)
+	return capture(ctx, memberId)
 }
 
 // Serialize checks on one live target. Its scope uses a nonblocking

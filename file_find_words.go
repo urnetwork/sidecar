@@ -14,6 +14,9 @@ import (
 // What the line about repos that answered from this device alone begins with.
 const fileOfflinePrefix = "Offline: "
 
+// What the line about repos whose names this device put away ends with: the act that reads them (FileFindArgs.More).
+const fileAwayAct = ": Search more"
+
 // How many matches the caller did not get because an untrusted writer or a
 // tainted run made them. Empty where none was.
 func (self *FileFindResult) WithheldLine() string {
@@ -30,9 +33,18 @@ func (self *FileFindResult) WithheldLine() string {
 // where is the device in words, "on this phone".
 func fileReposAway(count int, where string) string {
 	if count == 1 {
-		return "1 repo not searched " + where + ": Search more"
+		return "1 repo not searched " + where + fileAwayAct
 	}
-	return fmt.Sprintf("%d repos not searched %s: Search more", count, where)
+	return fmt.Sprintf("%d repos not searched %s%s", count, where, fileAwayAct)
+}
+
+// The one line of a find's coverage that Search more answers, "" where nothing is left to search so.
+func fileAwayLine(coverage []string) string {
+	at := slices.IndexFunc(coverage, func(line string) bool { return strings.HasSuffix(line, fileAwayAct) })
+	if at < 0 {
+		return ""
+	}
+	return coverage[at]
 }
 
 // The moment a device last knew a ref's names were current, as its person

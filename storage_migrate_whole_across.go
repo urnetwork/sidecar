@@ -37,6 +37,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -213,6 +215,18 @@ func (self *storageWholeAcross) stopRun(ctx context.Context, migrationId Id, con
 	return nil
 }
 
+// Has our servers write this device as the one with the storage, and then its holder stop the log at the end of run, which names
+// this device and was read from the holder (storage_holder_tell.go).
+func (self *storageWholeAcross) askRelease(ctx context.Context, run *ConfigAdoptedRun) (*bridge.AuthPin, error) {
+	tell := &storageHolderTell{HolderId: storageMigrateHolder(self.destination)}
+	if err := self.sidecar.passStorageHolder(ctx, tell, storageMigrateHolder(self.source)); errors.Is(err, errStorageHolderUntold) {
+		return nil, err
+	} else if err != nil {
+		return nil, errors.Join(errStorageWholeNotReleased, err)
+	}
+	return self.storageWholeDown.askRelease(ctx, run)
+}
+
 // Records the move of the network store into this device, which its verified log names the store indexer while its
 // clients use another device's, and takes a proposal back that the log no longer calls for (the file header's who
 // row). Nil with no error for neither.
@@ -243,7 +257,7 @@ func (self *Sidecar) proposeStoreTake(ctx context.Context, engine *StorageMigrat
 		if migration.LogHandedOver || proposal != nil && storageMoveSameProposal(migration, proposal, true) {
 			return migration, nil
 		}
-		if err := engine.withdrawMigration(migration); err != nil {
+		if err := engine.withdrawTake(migration.MigrationId, func() (bool, error) { return self.storageArriving(migration.Destinations[0]) }); err != nil {
 			return nil, err
 		}
 	}

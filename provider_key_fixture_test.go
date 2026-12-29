@@ -94,6 +94,7 @@ type testProviderKeyNet struct {
 
 func newTestProviderKeyNet(t testing.TB) *testProviderKeyNet {
 	t.Helper()
+	testStandInsOnly(t)
 	ca, caKey := testProviderKeyAuthority(t)
 	roots := x509.NewCertPool()
 	roots.AddCert(ca)
@@ -359,6 +360,7 @@ func testProviderKeyDeviceSealer(sealer *DeviceSealer, page bool) *DeviceSealer 
 
 func newTestProviderKeyDevice(t testing.TB, world *testDeviceSealWorld, args *testProviderKeyDeviceArgs) *testProviderKeyDevice {
 	t.Helper()
+	testStandInsOnly(t)
 	device := &testProviderKeyDevice{testDeviceSealDevice: world.device(args.device)}
 	if args.enclave {
 		func() {
@@ -431,6 +433,13 @@ func newTestProviderKeyWorld(t testing.TB, args *testProviderKeyDeviceArgs) (*te
 		}
 	})
 	return world, member, desktop, laptop
+}
+
+// Another device of member's. One that joins after a key was saved holds no copy: a save seals the key for the devices of
+// that moment (DESIGN-COMPUTE §25.6).
+func testProviderKeyAnotherDevice(t testing.TB, world *testDeviceSealWorld, member Id) *testProviderKeyDevice {
+	t.Helper()
+	return newTestProviderKeyDevice(t, world, &testProviderKeyDeviceArgs{device: &testDeviceSealDeviceArgs{member: &member, consented: true}})
 }
 
 // A listed provider's key typed and confirmed.

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -30,6 +31,12 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 	}
 	if decision != SidecarDecisionApprove {
 		return nil
+	}
+	if item.SidecarId != nil && item.MemberId != nil {
+		// it may have been said whose the device is only after its item was opened
+		if err := self.anothersDeviceRefusal(*item.SidecarId, *item.MemberId); err != nil {
+			return err
+		}
 	}
 	request, err := item.admissionRequest()
 	if err != nil {
@@ -111,6 +118,8 @@ var (
 	ErrSidecarAdmissionSettled = errors.New("the device is admitted or revoked already")
 	// What api answers about the device does not prove it a device of this network waiting to be admitted.
 	ErrSidecarAdmissionIdentity = errors.New("the device's identity could not be verified")
+	// The device was to be let in as this device's own person's, and it is somebody else's.
+	ErrSidecarAdmissionMember = errors.New("the device is another person's: it is let in under their name, from the list of what waits")
 )
 
 // Opens the admission item of a device that enrolled in this network and that no SidecarAdmit names, under the member
@@ -119,7 +128,8 @@ var (
 // person compares with the one the device shows, and the member it names is theirs to know. Refused before it is read
 // where this device's signature would not count, and where no one could consent the device for its member, saying which
 // (identity_first_device.go). A browser of this device's own member is refused where api doesn't name it as one that
-// stays. Answers the item's id, or the open proposal's of the same device.
+// stays, and any other device of theirs where api doesn't name it as one that this person set up (ownDeviceRefusal).
+// Answers the item's id, or the open proposal's of the same device.
 func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memberId Id) (Id, error) {
 	ready := func() (*SidecarIdentity, SidecarAuthority, error) {
 		identity, authority := self.currentIdentity(), self.authority()
@@ -132,6 +142,9 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 		}
 		if !self.admissionWorth(authority, item).Counts {
 			return nil, nil, ErrSidecarApprovalNotEligible
+		}
+		if err := self.anothersDeviceRefusal(sidecarId, memberId); err != nil {
+			return nil, nil, err
 		}
 		if err := self.firstDeviceRefusal(authority, item); err != nil {
 			return nil, nil, err
@@ -146,7 +159,11 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 	if err != nil {
 		return Id{}, err
 	}
-	if own, ok := self.OwnMemberId(); binding.Browser && (!ok || own == memberId) {
+	if !binding.Browser {
+		if err := self.ownDeviceRefusal(ctx, sidecarId, memberId); err != nil {
+			return Id{}, err
+		}
+	} else if own, ok := self.OwnMemberId(); !ok || own == memberId {
 		// a quick burner is a browser too, and asks for one mailbox for a while: only ur approve burner gives it that, and
 		// a yes here is for a browser that stays. api answers this of the caller's own devices alone
 		page, err := self.sidecarApi.browserAdmissionBinding(ctx, identity.NetworkId, sidecarId, BrowserAdmissionPage)
@@ -176,6 +193,60 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 		}
 	}
 	return self.OpenAdmission(request)
+}
+
+// Refuses sidecarId as one of memberId's devices, where memberId is this device's own person and an invitation that this
+// device verified, or api, names another one: let in so, somebody else's device would have all that this person's have. Api's
+// word lets nothing in here, it only keeps out.
+func (self *Sidecar) anothersDeviceRefusal(sidecarId Id, memberId Id) error {
+	identity, authority := self.currentIdentity(), self.authority()
+	if identity == nil || authority == nil {
+		return nil
+	}
+	if own := authority.Admission(identity.SidecarId); own == nil || own.MemberId != memberId {
+		return nil
+	}
+	record, err := self.readAlarmRecord()
+	if err != nil {
+		return err
+	}
+	joins := slices.ContainsFunc(record.Items, func(item *sidecarApprovalRecord) bool {
+		return item.Join != nil && item.SidecarId != nil && *item.SidecarId == sidecarId && item.MemberId != nil && *item.MemberId != memberId
+	})
+	if joins || slices.ContainsFunc(self.waitingDevices.get(), func(device SidecarSyncCoreDevice) bool {
+		return device.SidecarId == sidecarId && device.MemberId != memberId
+	}) {
+		return ErrSidecarAdmissionMember
+	}
+	return nil
+}
+
+// Refuses sidecarId as one of memberId's devices, where memberId is this device's own person and nobody says that they set
+// it up: neither the log, which has a device paired for reach alone under its member already, nor api, whose list of the
+// devices that wait is of the caller's own person's. anothersDeviceRefusal knows only the devices that something named
+// as another's, and nothing names a colleague's later device while each member lets in their own. No answer is a refusal.
+// Api's word lets nothing in here either: the person still compares the device's number.
+func (self *Sidecar) ownDeviceRefusal(ctx context.Context, sidecarId Id, memberId Id) error {
+	identity, authority := self.currentIdentity(), self.authority()
+	if identity == nil || authority == nil {
+		return ErrSidecarActNoAuthority
+	}
+	if own := authority.Admission(identity.SidecarId); own == nil {
+		return ErrSidecarActNoAuthority
+	} else if own.MemberId != memberId {
+		return nil
+	}
+	if admitted := authority.Admission(sidecarId); admitted != nil && admitted.MemberId == memberId {
+		return nil
+	}
+	devices, err := self.sidecarApi.Waiting(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(devices, func(device *SidecarWaitingDevice) bool { return device.SidecarId == sidecarId }) {
+		return ErrSidecarAdmissionMember
+	}
+	return nil
 }
 
 // The binding of a device that enrolled in identity's network, with the identity key that signed it and whether the

@@ -156,8 +156,8 @@ func gateM2InItems(catalog *Catalog) []*GateItem {
 			Tests: []*GateTest{
 				{Repo: "sidecar", Package: "./protocol", Names: []string{"TestEvsReservesOnlyTheListedNumbers", "TestEvsDeclaresTheListedFields", "TestEvsDeclaresTheListedValues", "TestEvsListHoldsTheDecidedReservations", "TestPhaseReservations"}},
 				{Repo: "sidecar", Package: "./sidecartest", Names: []string{
-					"TestEvsFormat2ConstructsRefusedAtAFormat1Evs", "TestEvsFormat2ConstructsAtAFormat1Reader", "TestEvsFormat1EvsServesAFormat2RepoAndTakesNoPush",
-					"TestEvsFormat2WritesRefusedAtAFormat1Writer", "TestEvsFormat2BatchLeftByAFormat1Evacuator", "TestEvsSlotRuleRefusedAtAFormat1Evs",
+					"TestEvsFormat2ConstructsRefusedAtAFormat1Evs", "TestEvsFormat2ConstructsAtAMaxFormat1Reader", "TestEvsFormat1EvsServesAFormat2RepoAndTakesNoPush",
+					"TestEvsFormat2WritesRefusedAtAMaxFormat1Writer", "TestEvsFormat2BatchLeftByAFormat1Evacuator", "TestEvsSlotRuleRefusedAtAFormat1Evs",
 					"TestEvsFormat2RefusalVectorsCoverTheReservations",
 				}},
 			},

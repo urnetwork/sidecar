@@ -102,6 +102,8 @@ type testSigninWorld struct {
 	deviceA  *sidecar.PlanDeviceForTest
 	signin   *sidecar.PlanSignin
 	end      *sidecar.PlanEnd
+	// the policy's plans line
+	line []byte
 }
 
 // Build the fixture line from the synthetic device-code definition plus a browser plan.
@@ -145,7 +147,7 @@ func newTestSigninWorld(t *testing.T) *testSigninWorld {
 	settings := sidecar.DefaultPlanSettings()
 	device := base.device(nil)
 	signin, end := device.TestSignin(settings, clock, false)
-	return &testSigninWorld{testPlanFixture: base, browser: browser, route: route, clock: clock, settings: settings, deviceA: device, signin: signin, end: end}
+	return &testSigninWorld{testPlanFixture: base, browser: browser, route: route, clock: clock, settings: settings, deviceA: device, signin: signin, end: end, line: line}
 }
 
 // The person's browser confirmation.
@@ -315,6 +317,36 @@ func TestPlanConnectDisclosureFirst(t *testing.T) {
 	}
 	fixture.world.Disclosures().Acknowledge("plan:chatgpt", 1)
 	fixture.begin(fixture.signin)
+}
+
+// A device that never worked remotely fetches a newer policy while the person signs in. One that defines the plan as before
+// changes nothing for them, and the login names it. Another definition ends the sign-in before the code is sent.
+func TestPlanSigninGoesOnUnderANewerPolicyThatKeptThePlan(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	flow := fixture.begin(fixture.signin)
+	redirect := fixture.authorize(flow, nil)
+	if err := fixture.definitions.Set(fixture.line, testPlanPolicyVersion+1); err != nil {
+		t.Fatal(err)
+	}
+	result, err := flow.Complete(t.Context(), redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version := result.Entry.Connection.Service.PolicyVersion; version != testPlanPolicyVersion+1 {
+		t.Errorf("the login names policy %d", version)
+	}
+
+	fixture = newTestSigninWorld(t)
+	flow = fixture.begin(fixture.signin)
+	redirect = fixture.authorize(flow, nil)
+	sent := len(fixture.browser.Requests())
+	changed := bytes.Replace(fixture.line, []byte(`"context_window":8192`), []byte(`"context_window":4096`), 1)
+	if err := fixture.definitions.Set(changed, testPlanPolicyVersion+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := flow.Complete(t.Context(), redirect); !errors.Is(err, sidecar.ErrPlanOff) || len(fixture.browser.Requests()) != sent {
+		t.Fatalf("another definition of the plan: %v", err)
+	}
 }
 
 // A policy change after authorization stops the exchange on every device.
@@ -593,9 +625,9 @@ func TestPlanCloseDuringRevocation(t *testing.T) {
 	}
 }
 
-// The first refusal removed the login from active use. Confirmation may
-// retry the same revocation without handing its tokens to another account.
-func TestPlanSecondAccountRetriesFailedRevocation(t *testing.T) {
+// The person takes the other account though the company can't be told that the first one's login ended: that one goes from
+// this device as well, the result says that the company wasn't told, and the new one stands. A confirmation is spent then.
+func TestPlanSecondAccountGoesOnWithoutTheCompany(t *testing.T) {
 	fixture := newTestSigninWorld(t)
 	first := fixture.connect()
 	fixture.route.person = testPlanSecondPerson
@@ -605,13 +637,15 @@ func TestPlanSecondAccountRetriesFailedRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.route.refuseRevocation = true
-	if _, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrPlanNotRevoked) || fixture.deviceA.Login(first.Entry.RepoId) == nil {
-		t.Fatal(err)
-	}
-	fixture.route.refuseRevocation = false
 	result, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed)
-	if err != nil || !result.Ended.Revoked || fixture.deviceA.Login(first.Entry.RepoId) != nil {
-		t.Fatal(err)
+	if err != nil || result.Ended == nil || result.Ended.Revoked || !result.Ended.Deleted || result.Ended.RepoId != first.Entry.RepoId || fixture.deviceA.Login(first.Entry.RepoId) != nil {
+		t.Fatalf("a login that the company wasn't told of: %+v, %v", result, err)
+	}
+	if login := fixture.deviceA.Login(result.Entry.RepoId); login == nil || login.State != sidecar.ConnectionStateActive {
+		t.Fatalf("the new account's login: %+v", login)
+	}
+	if _, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrPlanSigninSpent) {
+		t.Fatalf("a second confirmation: %v", err)
 	}
 }
 

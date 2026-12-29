@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
 // The run a ur agents command's ancestry binds (DESIGN-COMPUTE §16.3's 24 row: "ur agents send, broadcast and reply when
 // their process ancestry binds a tainted run"; §20.7's person in a thread; SKILL-M13-01): the network's runs whose

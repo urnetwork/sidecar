@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // What the copy of another maker's session needs of its hooks and of its MCP session (the root's session_shared.go): which
 // run the agent's session has, the folder it works in, and what was said, from the harness's own record of it.

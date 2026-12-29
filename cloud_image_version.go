@@ -9,12 +9,11 @@ package sidecar
 
 import (
 	"encoding/base64"
-	"regexp"
 	"strings"
 )
 
 // A release's version as its images and templates are named by: yyyy.m.d-code.
-var cloudImageVersionPattern = regexp.MustCompile(`^[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}-[0-9]{1,12}$`)
+var cloudImageVersionPattern = &lazyRegexp{expression: `^[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}-[0-9]{1,12}$`}
 
 // The version of the image that bootstrapBytes names, "" where they name no release's.
 func cloudBootstrapImageVersion(bootstrapBytes []byte) string {

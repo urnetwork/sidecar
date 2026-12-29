@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -53,15 +54,27 @@ func storageOwnStoreHandle(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreH
 	if service == nil || networkId == nil || identity == nil || openFor == nil || *openFor != *networkId {
 		return unreachableStoreHandle(ref, nil)
 	}
-	return NewStorageInProcessStoreHandle(ref, service, &StoragePeer{
-		NetworkId: *networkId, ClientId: identity.ClientId, SidecarId: identity.SidecarId, InProcess: true,
+	peer := &StoragePeer{NetworkId: *networkId, ClientId: identity.ClientId, SidecarId: identity.SidecarId, InProcess: true}
+	return newStorageInProcessStoreHandle(ref, service, peer, func() Id {
+		// what this device signs names the client that it has now
+		now := sidecar.currentIdentity()
+		if now == nil || now.NetworkId != peer.NetworkId || now.SidecarId != peer.SidecarId {
+			return Id{}
+		}
+		return now.ClientId
 	})
 }
 
 // A handle whose every endpoint is service's, in process as peer: no token, peer-authenticated. The island's own
 // Sidecar's handle, and a test's.
 func NewStorageInProcessStoreHandle(ref StorageStoreRef, service StorageHeld, peer *StoragePeer) *StorageStoreHandle {
-	transport := &storageOwnTransport{transport: service.Transport(peer), service: service, peer: peer.clone()}
+	return newStorageInProcessStoreHandle(ref, service, peer, nil)
+}
+
+// NewStorageInProcessStoreHandle, for a peer whose client can be another one later: currentClientId says which it is now,
+// the zero id for no answer, which keeps the last one.
+func newStorageInProcessStoreHandle(ref StorageStoreRef, service StorageHeld, peer *StoragePeer, currentClientId func() Id) *StorageStoreHandle {
+	transport := &storageOwnTransport{service: service, currentClientId: currentClientId, transport: service.Transport(peer), peer: peer.clone()}
 	endpoint := StorageEndpoint{Url: StorageServiceUrl, Transport: transport, PeerAuthenticated: true}
 	return &StorageStoreHandle{
 		ref:       ref.clone(),
@@ -72,11 +85,16 @@ func NewStorageInProcessStoreHandle(ref StorageStoreRef, service StorageHeld, pe
 	}
 }
 
-// The transport to a service in process as one peer, and that service's hints beside its routes.
+// The transport to a service in process as one sidecar, and that service's hints beside its routes. A sidecar keeps its id
+// when its client is replaced, as after api refused the one before, and the service takes no push whose statement names
+// another client than its caller's (evsservice's CheckSignature): so the peer follows the client.
 type storageOwnTransport struct {
-	transport http.RoundTripper
-	service   StorageHeld
-	peer      *StoragePeer
+	service StorageHeld
+	// see newStorageInProcessStoreHandle; nil for a peer that stays
+	currentClientId func() Id
+	stateLock       sync.Mutex
+	transport       http.RoundTripper
+	peer            *StoragePeer
 	// the Genesis of the service's log once it was read: a service serves one log for as long as it is open
 	genesis atomic.Pointer[[sha256.Size]byte]
 }
@@ -85,22 +103,47 @@ var _ StorageHintSource = (*storageOwnTransport)(nil)
 
 // See http.RoundTripper: one request over a kind 1 stream in process.
 func (self *storageOwnTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	transport, _ := self.current()
 	if owner := storageReadOwner(request.Context()); owner != nil {
-		return owner.roundTrip(self.transport, request, false)
+		return owner.roundTrip(transport, request, false)
 	}
-	return self.transport.RoundTrip(request)
+	return transport.RoundTrip(request)
+}
+
+// The transport and the peer for the client that the caller has now. The one before keeps the requests it carries.
+func (self *storageOwnTransport) current() (http.RoundTripper, *StoragePeer) {
+	clientId := Id{}
+	if self.currentClientId != nil {
+		clientId = self.currentClientId()
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if clientId != (Id{}) && clientId != self.peer.ClientId {
+		storageCloseIdleStreams(self.transport)
+		self.peer = self.peer.clone()
+		self.peer.ClientId = clientId
+		self.transport = self.service.Transport(self.peer)
+	}
+	return self.transport, self.peer
 }
 
 // Closes the idle streams.
 func (self *storageOwnTransport) CloseIdleConnections() {
-	if closer, ok := self.transport.(interface{ CloseIdleConnections() }); ok {
+	transport, _ := self.current()
+	storageCloseIdleStreams(transport)
+}
+
+// Closes the idle streams of a transport that keeps any.
+func storageCloseIdleStreams(transport http.RoundTripper) {
+	if closer, ok := transport.(interface{ CloseIdleConnections() }); ok {
 		closer.CloseIdleConnections()
 	}
 }
 
 // The holder is the peer's own sidecar: the service runs in its process.
 func (self *storageOwnTransport) HintHolderId() Id {
-	return self.peer.SidecarId
+	_, peer := self.current()
+	return peer.SidecarId
 }
 
 // The Genesis of the log the service holds, by which this device's clients tell that what they made for the store while
@@ -125,7 +168,8 @@ func (self *storageOwnTransport) StorageGenesisSha256() [sha256.Size]byte {
 func (self *storageOwnTransport) FeedHints(ctx context.Context, lane *PushHolderLane, opened func()) (func(), error) {
 	dialer, err := NewStorageHintDialer(ctx, &StorageHintDialerArgs{
 		Dial: func(ctx context.Context) (net.Conn, error) {
-			return self.service.DialStream(ctx, self.peer, protocol.StoreOpenKind_STORE_OPEN_HINTS)
+			_, peer := self.current()
+			return self.service.DialStream(ctx, peer, protocol.StoreOpenKind_STORE_OPEN_HINTS)
 		},
 		Lane:     lane,
 		Opened:   opened,

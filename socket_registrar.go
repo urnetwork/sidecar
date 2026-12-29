@@ -109,6 +109,9 @@ type socketRegistrationArgs struct {
 	AppMode string
 	// evs/store alone: the SHA-256 of its store's Signed Genesis, which the claim covers (§9.9). Other names: nil.
 	StoreGenesis []byte
+	// A program share's host alone: what it was made from, which the claim says and the registrar signs again while the
+	// listen stands (program_share_claim.go). Other names: nil.
+	ProgramShare *ProgramShareHostOrigin
 	// 1 to 1000.
 	Weight int
 	// At least 1.
@@ -142,6 +145,10 @@ type socketRegistrarEntry struct {
 	appMode   string
 	// evs/store: its store's Genesis digest, under the claim
 	storeGenesis []byte
+	// a program share's host: what its claim says of it, when that is signed again, and that this is due
+	programShare *ProgramShareHostOrigin
+	claimRenewAt time.Time
+	claimStale   bool
 	weight       int
 	maxStreams   int
 	exclusive    bool
@@ -264,9 +271,12 @@ func newSocketRegistrarEntry(args *socketRegistrationArgs) (*socketRegistrarEntr
 	}
 	appModeValid := args.AppMode == ""
 	storeValid := len(args.StoreGenesis) == 0
+	programShareValid := args.ProgramShare == nil
 	switch namespace {
 	case SocketNamespaceTls:
 		appModeValid = args.AppMode == "http" || args.AppMode == "raw"
+		// only the host that the member's program links name, and only the front's own app mode
+		programShareValid = args.ProgramShare == nil || args.AppMode == "http" && args.ProgramShare.made(socketTlsHost(name))
 	case SocketNamespaceStore:
 		// a mark, the store's Genesis digest and evs-store's protocol and version, all under the claim (§9.9)
 		appModeValid = SocketStoreAppModeValid(args.AppMode)
@@ -288,6 +298,8 @@ func newSocketRegistrarEntry(args *socketRegistrationArgs) (*socketRegistrarEntr
 		return nil, fmt.Errorf("%w: an app_mode the namespace does not take", errSocketRegistrationInvalid)
 	case !storeValid:
 		return nil, fmt.Errorf("%w: a store_genesis, protocol or version evs/store does not take", errSocketRegistrationInvalid)
+	case !programShareValid:
+		return nil, fmt.Errorf("%w: another program share's host", errSocketRegistrationInvalid)
 	case args.GrantExpireMillis < 0 || (args.GrantExpireMillis != 0 && namespace != SocketNamespaceTls):
 		return nil, fmt.Errorf("%w: only a tls/ registration states an expiry", errSocketRegistrationInvalid)
 	}
@@ -300,6 +312,7 @@ func newSocketRegistrarEntry(args *socketRegistrationArgs) (*socketRegistrarEntr
 		alpns:        slices.Clone(args.Alpns),
 		appMode:      args.AppMode,
 		storeGenesis: slices.Clone(args.StoreGenesis),
+		programShare: args.ProgramShare,
 		weight:       args.Weight,
 		maxStreams:   args.MaxStreams,
 		exclusive:    args.Exclusive,
@@ -315,9 +328,14 @@ func (self *socketRegistrarEntry) blinded() bool {
 	return self.namespace.blinded()
 }
 
-// Puts rows made under ring at ringEpoch and identityEpoch on the entry.
-func (self *socketRegistrarEntry) setRows(rows []*socketRegistrarRow, ring *SocketKeyRing, ringEpoch uint64, identityEpoch uint64) {
+// Puts rows made at now under ring at ringEpoch and identityEpoch on the entry.
+func (self *socketRegistrarEntry) setRows(rows []*socketRegistrarRow, ring *SocketKeyRing, ringEpoch uint64, identityEpoch uint64, now time.Time) {
 	self.rows = rows
+	self.claimStale = false
+	if self.programShare != nil {
+		// at half of its life, so that an hour of trouble with signing has half an hour to pass
+		self.claimRenewAt = now.Add(ProgramShareClaimLifetime / 2)
+	}
 	self.rowsRing = nil
 	if self.blinded() {
 		self.rowsRing = ring
@@ -381,9 +399,13 @@ func (self *socketRegistrarEntry) registration(row *socketRegistrarRow) *SocketR
 
 // The rows of entry, each sealed and claimed: an edge name's one, or a blinded name's one under each key ring registers
 // at nowMs, newest first. A row of reuse with the same key, claimed at identityEpoch, is kept as it is, so a new ring
-// signs only its new paths. It signs, so it runs outside every lock.
-func makeSocketRegistrarRows(networkId Id, sign socketSignFunction, entry *socketRegistrarEntry, ring *SocketKeyRing, nowMs int64, reuse []*socketRegistrarRow, identityEpoch uint64) ([]*socketRegistrarRow, error) {
+// signs only its new paths; a program share's claim is always signed again, from serviceNow on, the service's clock. It
+// signs, so it runs outside every lock.
+func makeSocketRegistrarRows(networkId Id, sign socketSignFunction, entry *socketRegistrarEntry, ring *SocketKeyRing, nowMs int64, serviceNow time.Time, reuse []*socketRegistrarRow, identityEpoch uint64) ([]*socketRegistrarRow, error) {
 	reused := func(nameKey []byte) *socketRegistrarRow {
+		if entry.programShare != nil {
+			return nil
+		}
 		for _, row := range reuse {
 			if row.identityEpoch == identityEpoch && bytes.Equal(row.nameKey, nameKey) {
 				return row
@@ -399,7 +421,7 @@ func makeSocketRegistrarRows(networkId Id, sign socketSignFunction, entry *socke
 		if entry.namespace == SocketNamespacePlatform {
 			return []*socketRegistrarRow{{nameKey: []byte(entry.name), identityEpoch: identityEpoch}}, nil
 		}
-		claim, err := signSocketRegistrationClaim(networkId, sign, entry, nil)
+		claim, err := signSocketRegistrationClaim(networkId, sign, entry, nil, serviceNow)
 		if err != nil {
 			return nil, err
 		}
@@ -422,7 +444,7 @@ func makeSocketRegistrarRows(networkId Id, sign socketSignFunction, entry *socke
 		if err != nil {
 			return nil, err
 		}
-		claim, err := signSocketRegistrationClaim(networkId, sign, entry, tokenPath)
+		claim, err := signSocketRegistrationClaim(networkId, sign, entry, tokenPath, serviceNow)
 		if err != nil {
 			return nil, err
 		}
@@ -439,8 +461,8 @@ func makeSocketRegistrarRows(networkId Id, sign socketSignFunction, entry *socke
 
 // §9.5's claim over entry's name, or over tokenPath for a blinded one: a marshaled §6 Signed by the identity key,
 // purpose socket-registration, which Find hands a dialer with each ticket to check against this sidecar's Hello
-// binding (§9.6).
-func signSocketRegistrationClaim(networkId Id, sign socketSignFunction, entry *socketRegistrarEntry, tokenPath []byte) ([]byte, error) {
+// binding (§9.6). A program share's says at now whose host the name is (program_share_claim.go).
+func signSocketRegistrationClaim(networkId Id, sign socketSignFunction, entry *socketRegistrarEntry, tokenPath []byte, now time.Time) ([]byte, error) {
 	claim := &protocol.SocketRegistrationClaim{
 		NetworkId: networkId.Bytes(),
 		ListenId:  entry.listenId.Bytes(),
@@ -448,6 +470,9 @@ func signSocketRegistrationClaim(networkId Id, sign socketSignFunction, entry *s
 		AppMode:   entry.appMode,
 		// evs/store: the claim covers its store, so a dialer opens only to the holder of the Genesis it expects
 		StoreGenesis: entry.storeGenesis,
+	}
+	if entry.programShare != nil {
+		claim.ProgramShare = entry.programShare.claimAt(now)
 	}
 	if tokenPath == nil {
 		claim.Name = entry.name
@@ -764,18 +789,29 @@ func (self *socketRegistrarState) newIdentity() {
 	self.remakeAt = time.Time{}
 }
 
-// Whether the entry's rows were made under the newest identity key and, for a blinded name, the newest ring.
+// Whether the entry's rows were made under the newest identity key and, for a blinded name, the newest ring, and no
+// program share's claim is due to be signed again.
 func (self *socketRegistrarState) rowsCurrent(entry *socketRegistrarEntry) bool {
-	return entry.identityEpoch == self.identityEpoch && (!entry.blinded() || entry.ringEpoch == self.ringEpoch)
+	return entry.identityEpoch == self.identityEpoch && (!entry.blinded() || entry.ringEpoch == self.ringEpoch) && !entry.claimStale
 }
 
-// Puts rows made at ringEpoch and identityEpoch on entry and asks for the set, unless the entry has gone or a newer
+// Marks the claims to sign again at now. The registrar asks at each turn, so at every heartbeat.
+func (self *socketRegistrarState) renewClaims(now time.Time) {
+	for _, entry := range self.entries {
+		if entry.programShare != nil && !entry.claimStale && !now.Before(entry.claimRenewAt) {
+			entry.claimStale = true
+			self.rowsStale = true
+		}
+	}
+}
+
+// Puts rows made at now, ringEpoch and identityEpoch on entry and asks for the set, unless the entry has gone or a newer
 // ring or key has come meanwhile, whose own remake follows.
-func (self *socketRegistrarState) installRows(entry *socketRegistrarEntry, rows []*socketRegistrarRow, ring *SocketKeyRing, ringEpoch uint64, identityEpoch uint64) {
+func (self *socketRegistrarState) installRows(entry *socketRegistrarEntry, rows []*socketRegistrarRow, ring *SocketKeyRing, ringEpoch uint64, identityEpoch uint64, now time.Time) {
 	if self.entries[entry.listenId] != entry || ringEpoch != self.ringEpoch || identityEpoch != self.identityEpoch {
 		return
 	}
-	entry.setRows(rows, ring, ringEpoch, identityEpoch)
+	entry.setRows(rows, ring, ringEpoch, identityEpoch, now)
 	self.roundPending = true
 }
 
@@ -1463,11 +1499,14 @@ func (self *socketRegistrar) add(args *socketRegistrationArgs) (*socketRegistrat
 		verdictDone: make(chan struct{}),
 	}
 	entry.owner = owner
+	now := self.clock.Now()
+	var serviceNow time.Time
 	var ring *SocketKeyRing
 	var ringEpoch, identityEpoch uint64
 	closed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		serviceNow = time.UnixMilli(int64(self.state.admission.serverNowMillis(now)))
 		ring = self.state.ring
 		ringEpoch = self.state.ringEpoch
 		identityEpoch = self.state.identityEpoch
@@ -1476,11 +1515,11 @@ func (self *socketRegistrar) add(args *socketRegistrationArgs) (*socketRegistrat
 	if closed {
 		return nil, errSocketRegistrarClosed
 	}
-	rows, err := makeSocketRegistrarRows(self.networkId, self.sign, entry, ring, self.clock.Now().UnixMilli(), nil, identityEpoch)
+	rows, err := makeSocketRegistrarRows(self.networkId, self.sign, entry, ring, now.UnixMilli(), serviceNow, nil, identityEpoch)
 	if err != nil {
 		return nil, err
 	}
-	entry.setRows(rows, ring, ringEpoch, identityEpoch)
+	entry.setRows(rows, ring, ringEpoch, identityEpoch, now)
 	err = func() error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1741,8 +1780,8 @@ func (self *socketRegistrar) send(attachment *socketRegistrarAttachment, call *s
 	return result, sentAt, self.clock.Now(), err
 }
 
-// Makes again, outside the lock, the rows of each entry a new ring or identity key left stale, and installs them. A
-// failure, as a Locked sidecar's signing, leaves the old rows going and tries again after RetryMaxInterval.
+// Makes again, outside the lock, the rows of each entry a new ring or identity key left stale or whose claim is due again,
+// and installs them. A failure, as a Locked sidecar's signing, leaves the old rows going and tries again after RetryMaxInterval.
 func (self *socketRegistrar) remake(now time.Time) {
 	type remakeJob struct {
 		entry *socketRegistrarEntry
@@ -1751,14 +1790,17 @@ func (self *socketRegistrar) remake(now time.Time) {
 		err   error
 	}
 	jobs := []*remakeJob{}
+	var serviceNow time.Time
 	var ring *SocketKeyRing
 	var ringEpoch, identityEpoch uint64
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.state.renewClaims(now)
 		if !self.state.rowsStale || now.Before(self.state.remakeAt) {
 			return
 		}
+		serviceNow = time.UnixMilli(int64(self.state.admission.serverNowMillis(now)))
 		ring = self.state.ring
 		ringEpoch = self.state.ringEpoch
 		identityEpoch = self.state.identityEpoch
@@ -1781,7 +1823,7 @@ func (self *socketRegistrar) remake(now time.Time) {
 			continue
 		}
 		// an entry's name, namespace and claim fields are fixed at add, so they are read here without the lock
-		job.rows, job.err = makeSocketRegistrarRows(self.networkId, self.sign, job.entry, ring, now.UnixMilli(), job.reuse, identityEpoch)
+		job.rows, job.err = makeSocketRegistrarRows(self.networkId, self.sign, job.entry, ring, now.UnixMilli(), serviceNow, job.reuse, identityEpoch)
 		if job.err != nil {
 			failed = true
 		}
@@ -1791,7 +1833,7 @@ func (self *socketRegistrar) remake(now time.Time) {
 		defer self.stateLock.Unlock()
 		for _, job := range jobs {
 			if job.err == nil {
-				self.state.installRows(job.entry, job.rows, ring, ringEpoch, identityEpoch)
+				self.state.installRows(job.entry, job.rows, ring, ringEpoch, identityEpoch, now)
 			}
 		}
 		self.state.settleRows(now, failed)

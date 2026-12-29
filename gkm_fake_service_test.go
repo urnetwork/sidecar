@@ -544,9 +544,18 @@ func (self *gkmFakeApi) Wraps(ctx context.Context, repoId sidecar.Id, groupId si
 			paths = append(paths, path)
 		}
 		slices.Sort(paths)
+		// as gkm, only those staged or sent under the claimed generation's commitment, none of a claim that was refused
+		claimedSegment := ""
+		if claimed := store.groupGenerations[groupId]; 0 < generation && generation <= uint64(len(claimed)) {
+			rotate := &protocol.GenRotate{}
+			if err := proto.Unmarshal(claimed[generation-1].GetBody(), rotate); err != nil || len(rotate.GetCommitment()) < 8 {
+				return fmt.Errorf("gen/%d at the fake gkm: %w", generation, err)
+			}
+			claimedSegment = "/" + hex.EncodeToString(rotate.GetCommitment()[:8]) + "/"
+		}
 		for _, path := range paths {
 			body, _, recipient, err := gkmFakeDeliveryBody(store.pathWraps[path])
-			if err != nil || !bytes.Equal(body.GetGroupId(), groupId.Bytes()) || body.GetGeneration() != generation {
+			if err != nil || !bytes.Equal(body.GetGroupId(), groupId.Bytes()) || body.GetGeneration() != generation || !strings.Contains(path, claimedSegment) {
 				continue
 			}
 			if query != nil && query.Recipient != "" && query.Recipient != recipient {

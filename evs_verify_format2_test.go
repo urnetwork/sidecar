@@ -85,13 +85,16 @@ func evsTestFormat2Reader(t *testing.T, world *evsTestWorld) *evsTestClient {
 	return reader
 }
 
-// The readers of format 1 alone: one made with no format-2 reader, and one whose settings hold it to format 1.
+// The readers of format 1 alone: one made with no format-2 reader, as the iPhone extension's is, and one whose settings hold
+// it to format 1.
 func evsTestFormat1Readers(t *testing.T, world *evsTestWorld) map[string]*evsTestClient {
 	t.Helper()
 	held := world.reader(t, evsTestId("format 1 reader"))
 	held.client.settings.MaxFormat = 1
+	plain := world.reader(t, evsTestId("plain reader"))
+	plain.client.format2Reads = nil
 	return map[string]*evsTestClient{
-		"no format-2 reader": world.reader(t, evsTestId("plain reader")),
+		"no format-2 reader": plain,
 		"MaxFormat 1":        held,
 	}
 }

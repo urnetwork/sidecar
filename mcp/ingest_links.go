@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The attached session's folder is the restore point's proved worktree.
 // Reuse its snapshots and event scans. Never trust a reported path alone,

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // WriteAtTip (§16.2's evs_write and evs_delete on a git-mode ref; owner decisions 81, 141; D-EVS-22; EVS1-M3-01): a
 // git-mode ref takes no file write from head mode (EVS_GIT_REF), so the daemon commits the change through its local

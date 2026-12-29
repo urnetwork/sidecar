@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Codex's hook payloads (§16.7's table; https://learn.chatgpt.com/docs/hooks.md, read 2026-11-03 and 2026-11-05):
 // ~/.codex/hooks.json's command hooks get one JSON object of Claude Code's shape, session_id, cwd, transcript_path and

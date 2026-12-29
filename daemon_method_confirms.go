@@ -54,7 +54,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"admin.settings.show",
 		"admin.versioning.get", "agents.graph", "agents.inbox", "agents.list", "agents.watch",
 		"agents.working",
-		"approvals.app.requests", "approvals.browser_preview", "approvals.cleanup_list", "approvals.history",
+		"approvals.app.requests", "approvals.browser_preview", "approvals.check", "approvals.cleanup_list", "approvals.history",
 		"approvals.list", "approvals.requests", "approvals.revoke_plan", "approvals.settings",
 		"approvals.unlock.policy", "areas",
 		"bash.missing.show", "bridge.devices", "bridge.forwarding.witness", "bridge.status", "burner.ls",
@@ -121,7 +121,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"runs.stop", "ssh.run_command", "support.agent_report", "support.agent_send", "threads.ack", "web_search",
 	},
 	daemonNeedsNoYesPersonAlone: {
-		"acl.show", "admin.settings.tags", "bash.missing.set", "skills.keep", "approvals.file", "bridge.forwarding.community", "daemon.end",
+		"acl.show", "admin.settings.tags", "bash.missing.set", "skills.keep", "approvals.check_cancel", "approvals.check_get", "approvals.file", "bridge.forwarding.community", "daemon.end",
 		"evs.erase.preview", "evs.erasures", "harness.runs_prune_plan", "human.pending", "logout.review",
 		"mail.sends", "program.instructions", "redactions.display", "redactions.stores", "storage.left", "support.auto",
 		"support.auto_preview",

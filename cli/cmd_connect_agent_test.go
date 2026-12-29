@@ -91,7 +91,8 @@ func newTestConnectMachine(t *testing.T, starters ...string) *testConnectMachine
 		t.Fatal(err)
 	}
 	network := &urDaemonNetwork{instance: machine.instance, daemon: machine.daemon, start: vm.StartSidecar}
-	for _, method := range urDaemonCoreMethods("test", network, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }) {
+	methods := urDaemonCoreMethods("test", network, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil })
+	for _, method := range append(methods, urLogoutMethods(network)...) {
 		if err := machine.daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)
 		}

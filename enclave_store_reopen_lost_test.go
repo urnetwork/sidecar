@@ -67,7 +67,8 @@ func TestTheWordThatAComputerIsGoneEndsItsMove(t *testing.T) {
 		{name: "no yes counts", left: -time.Second, told: true, isDropped: true},
 		{name: "the cloud answers", left: 20 * time.Minute, answers: true, isDropped: true},
 	} {
-		t.Run(one.name, func(t *testing.T) {
+		t.Log(one.name)
+		{
 			world, told := newTestReopenCloud(t), newTestReopenLost(t)
 			wizard, stackId, enclaveId := world.currentWizard(), world.first.StackId, *world.first.EnclaveId
 			told.until, told.untilErr, told.lostErr = wizard.args.Now().Add(one.left), one.untilErr, one.lostErr
@@ -92,7 +93,7 @@ func TestTheWordThatAComputerIsGoneEndsItsMove(t *testing.T) {
 			if err != nil || (read.Record == nil) != one.isDropped {
 				t.Fatalf("the record after it: %+v, %v", read, err)
 			}
-		})
+		}
 	}
 }
 
@@ -266,7 +267,10 @@ func TestAProvenEnclaveThatIsLostGivesTheLogBack(t *testing.T) {
 			enclave.ProvenId, migration.Home.Committed = &provenId, true
 		})
 		ended, endErr := []Id{}, errEnclaveClientStands
-		device.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id) error {
+		device.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id, succession *storageSuccession) error {
+			if succession != nil {
+				t.Errorf("a push that is given up names %+v", succession)
+			}
 			ended = append(ended, signInIds...)
 			return endErr
 		}
@@ -299,27 +303,107 @@ func TestAProvenEnclaveThatIsLostGivesTheLogBack(t *testing.T) {
 		push.change(func(migration *SidecarMigration) {
 			migration.Home.Enclave.ProvenId, migration.Home.Enclave.Stopped = &provenId, false
 		})
-		if went, err := pushedLogWentOver(ctx, push.sequencer, push.networkId, migration); err != nil || !went {
+		if went, err := device.pushedLogWentOver(ctx, push.sequencer, push.networkId, migration); err != nil || !went {
 			t.Fatalf("a log that is held for nobody: went over %t, %v", went, err)
 		}
 	}
 }
 
+// A device that is killed while the enclave's entries go into its log can't hold that log back any more, and the enclave may be
+// gone by the next start: the rest of them is in the move's record, and the log goes over with it.
+func TestALogThatWasCutOnItsWayGoesOverWithoutTheEnclave(t *testing.T) {
+	push, ctx := newTestHeldPush(t), t.Context()
+	device, net := push.phone.sidecar, push.phone.own
+	held, err := push.sequencer.HeldFor(ctx, push.networkId)
+	if err != nil || held == nil || held.Tip.GetVersion() != uint64(len(net.entries)) {
+		t.Fatalf("held at %+v with %d entries: %v", held, len(net.entries), err)
+	}
+	start := net.device("the enclave's proven start", net.ownerMemberId)
+	net.admitDevice(net.owner, start, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(start))
+	tail := &storageEnclaveTail{after: held.Tip.GetVersion(), Entries: net.entries[held.Tip.GetVersion():]}
+	push.change(func(migration *SidecarMigration) {
+		migration.Home.Enclave.ProvenId, migration.Home.Enclave.Tail = &start.sidecarId, tail
+	})
+	wentOver := func() (bool, error) {
+		t.Helper()
+		migration, err := push.engine.Get(push.migrationId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kept := migration.pushedInto().Tail; kept == nil || !slices.EqualFunc(kept.Entries, tail.Entries, slices.Equal[[]byte]) {
+			t.Fatalf("the record keeps %+v", kept)
+		}
+		return device.pushedLogWentOver(ctx, push.sequencer, push.networkId, migration)
+	}
+	if went, err := wentOver(); err != nil || went {
+		t.Fatalf("with none of them in the log: went over %t, %v", went, err)
+	}
+
+	state, err := push.sequencer.State(ctx, push.networkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := device.enclaveTailRun(ctx, push.sequencer, push.networkId, state, &storageEnclaveTail{after: tail.after, Entries: tail.Entries[:1]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := push.sequencer.WriteRun(ctx, push.networkId, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := push.sequencer.ContinueHeld(ctx, push.networkId, push.migrationId); !errors.Is(err, ErrConfigHeldPast) {
+		t.Fatalf("holding it back after the first: %v", err)
+	}
+	if went, err := wentOver(); err != nil || !went {
+		t.Fatalf("with the first in the log: went over %t, %v", went, err)
+	}
+	moved, err := push.sequencer.HandedOff(ctx, push.networkId)
+	if err != nil || moved == nil || moved.HolderId != start.sidecarId || moved.Tip.GetVersion() != uint64(len(net.entries)) {
+		t.Fatalf("the log went to %+v: %v", moved, err)
+	}
+}
+
 // Every start that a yes was signed for loses its sign-in at our servers by a signed removal that the network's log never
-// sees, and only their answer lets the move end.
+// sees, and only their answer lets the move end. Where another device went on with the storage of one of them, those after that
+// one stay signed in, and nothing of them is left to be sent.
 func TestTheStartsOfALostEnclaveLoseTheirSignIn(t *testing.T) {
 	for _, one := range []struct {
 		answers []string
 		isEnded bool
+		// the second of them had the storage, and another device went on with it before
+		isTaken bool
+		// the first of them had it
+		isFirst bool
 	}{
-		{nil, true}, {[]string{"ok", "lost"}, false}, {[]string{"unavailable"}, false}, {[]string{"ok", "refused"}, false},
+		{answers: nil, isEnded: true}, {answers: []string{"ok", "lost"}, isEnded: false}, {answers: []string{"unavailable"}, isEnded: false}, {answers: []string{"ok", "refused"}, isEnded: false},
+		{answers: []string{"ok", "storage_taken"}, isEnded: false, isTaken: true},
+		{answers: nil, isEnded: true, isFirst: true}, {answers: []string{"storage_taken"}, isEnded: false, isTaken: true, isFirst: true},
+		{answers: []string{"unavailable"}, isEnded: false, isFirst: true}, {answers: []string{"ok", "refused"}, isEnded: false, isFirst: true},
 	} {
 		world, api := newRemoveTestWorld(t, true)
 		api.answers = one.answers
-		starts := []Id{NewId(), NewId()}
-		err := world.sidecar.endEnclaveStarts(t.Context(), starts)
-		if (err == nil) != one.isEnded || err != nil && !errors.Is(err, errEnclaveClientStands) {
+		starts, successorId := []Id{NewId(), NewId()}, NewId()
+		api.successorId = NewId()
+		holderIndex := 1
+		if one.isFirst {
+			holderIndex = 0
+		}
+		err := world.sidecar.endEnclaveStarts(t.Context(), starts, &storageSuccession{HolderId: starts[holderIndex], SuccessorId: successorId})
+		taken := (*storageSuccessorError)(nil)
+		if (err == nil) != one.isEnded || errors.As(err, &taken) != one.isTaken || err != nil && !one.isTaken && !errors.Is(err, errEnclaveClientStands) {
 			t.Fatalf("%v: %v", one.answers, err)
+		}
+		if one.isTaken && taken.SuccessorId != api.successorId {
+			t.Errorf("the device that went on: %s, not %s", taken.SuccessorId, api.successorId)
+		}
+		for i, storageTo := range api.storageTo {
+			// only the removal of the one that had the storage says where it goes on
+			if (storageTo != nil) != (i == holderIndex) || storageTo != nil && *storageTo != successorId {
+				t.Errorf("%v: removal %d says that the storage goes on at %v", one.answers, i, storageTo)
+			}
+		}
+		if removes, err := world.sidecar.pendingRemoves(); err != nil || one.isFirst && one.isTaken && (len(removes) != 0 || len(api.removesSoFar()) != 1) {
+			t.Fatalf("%v: %d sent, %d left to send, %v", one.answers, len(api.removesSoFar()), len(removes), err)
 		}
 		if pending, err := world.sidecar.pendingStatements(); err != nil || len(pending) != 0 || len(world.deltaApi.postsSoFar()) != 0 {
 			t.Fatalf("%v: %d statements for the network's log, %v", one.answers, len(pending), err)
@@ -356,7 +440,7 @@ func TestTheStoragesLastDayIsItsImagesEnd(t *testing.T) {
 		t.Fatalf("the enclave's admission ends at %d", admittedMs)
 	}
 	for _, one := range []struct{ imageMs, atMs int64 }{
-		{admittedMs, admittedMs}, {admittedMs - day, admittedMs - day}, {admittedMs + day, admittedMs},
+		{imageMs: admittedMs, atMs: admittedMs}, {imageMs: admittedMs - day, atMs: admittedMs - day}, {imageMs: admittedMs + day, atMs: admittedMs},
 	} {
 		profile.ExpiresMs = one.imageMs
 		if end := wizard.storeEnd(row, world.first); end.AtMs != one.atMs || !end.Renews || end.imageEndsMs != one.imageMs {
@@ -366,7 +450,7 @@ func TestTheStoragesLastDayIsItsImagesEnd(t *testing.T) {
 	for _, one := range []struct {
 		left time.Duration
 		soon bool
-	}{{8 * 24 * time.Hour, false}, {6 * 24 * time.Hour, true}} {
+	}{{left: 8 * 24 * time.Hour, soon: false}, {left: 6 * 24 * time.Hour, soon: true}} {
 		profile.ExpiresMs = now.Add(one.left).UnixMilli()
 		if status, err := wizard.EnclaveStore(t.Context()); err != nil || status.EndsSoon != one.soon || status.EndsMs != profile.ExpiresMs || !status.Renews || status.Ended {
 			t.Fatalf("%s before its end: %+v, %v", one.left, status, err)
@@ -405,8 +489,8 @@ func TestTheLastDayIsSaidInTime(t *testing.T) {
 		renews bool
 		soon   bool
 	}{
-		{31 * day, false, false}, {30 * day, false, true}, {-day, false, true},
-		{30 * day, true, false}, {8 * day, true, false}, {7 * day, true, true}, {-day, true, true},
+		{left: 31 * day, renews: false, soon: false}, {left: 30 * day, renews: false, soon: true}, {left: -day, renews: false, soon: true},
+		{left: 30 * day, renews: true, soon: false}, {left: 8 * day, renews: true, soon: false}, {left: 7 * day, renews: true, soon: true}, {left: -day, renews: true, soon: true},
 	} {
 		end := &EnclaveStoreEnd{AtMs: now.Add(one.left).UnixMilli(), Renews: one.renews}
 		if end.soon(now) != one.soon {

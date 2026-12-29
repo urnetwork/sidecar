@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // A run in a session of its own, beside a busy one of the same harness
 // (§34.11's new; CO-68, Q-PAR-1). The harness's verified process owner starts
@@ -209,17 +209,17 @@ func (self *attachedHostSession) admission(ctx context.Context, vault *attachedV
 	}
 	apart := self.apart(task)
 	ability := AttachedSessionAbility{}
-	if (apart || !ready) && self.starts(vault) {
+	if self.starts(vault) {
 		ability = self.hook.Starter.Ability(ctx)
 	}
 	facts := HarnessSessionFacts{Session: self.key(), Busy: !ready, Directory: self.hook.Directory,
 		CanStart: ability.Start, CanPrompt: ability.Prompt, CanReadOnly: ability.ReadOnly || self.hook.ReadOnly}
-	if apart && (!facts.CanStart || !facts.CanPrompt || task.ReadOnly && !facts.CanReadOnly) {
-		return HarnessSessionFacts{}, HarnessSessionRequest{}, errAttachedApart
-	}
 	program := vault.workProgram(ctx, card.opening)
 	request := HarnessSessionRequest{Id: Id(msg.Thread), Thread: Id(msg.Thread), Program: program, Directory: folder,
 		WhenBusy: HarnessWhenBusy(task.WhenBusy), ReadOnly: task.ReadOnly, Apart: apart}
+	if apart && !facts.starts(request) {
+		return HarnessSessionFacts{}, HarnessSessionRequest{}, errAttachedApart
+	}
 	for _, held := range self.tasks {
 		// the work of a program goes on in one session at a time, whichever has it
 		request.FollowUp = request.FollowUp || program != (Id{}) && held.program == program

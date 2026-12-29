@@ -23,6 +23,7 @@ var harnessThreadLeftNames = []harnessThreadLeftName{
 	{whats: []string{"unpushed"}, one: "branch not pushed", more: "branches not pushed"},
 	{whats: []string{"child branch", "workspace"}, one: "agent's branch not merged", more: "agents' branches not merged"},
 	{whats: []string{"uncommitted"}, one: "change not committed", more: "changes not committed"},
+	{whats: []string{"change"}, one: "jj change not pushed", more: "jj changes not pushed"},
 	{whats: []string{"worktree"}, one: "worktree with work", more: "worktrees with work"},
 	{whats: []string{"stash"}, one: "stash", more: "stashes"},
 	{whats: []string{"pull request"}, one: "pull request open", more: "pull requests open"},

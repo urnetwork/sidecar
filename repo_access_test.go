@@ -48,7 +48,16 @@ func newTestRepoAccess(t *testing.T) *testRepoAccess {
 	}
 	test.sidecar, test.authority, test.deltaApi, _ = newTestMemberRemoveSidecar(t, net)
 	t.Cleanup(test.sidecar.InstallAuthority(&testRepoAccessAuthority{testMemberRemoveAuthority: test.authority}))
+	// the device is the owner's: its own record says so too, since a signature names the record's id
 	test.sidecar.identity.SidecarId = net.owner.sidecarId
+	record, err := loadSidecarIdentity(test.sidecar.coreSecrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.identity.SidecarId = net.owner.sidecarId
+	if err := test.sidecar.coreSecrets.Put(sidecarIdentityRecordName, record.encode()); err != nil {
+		t.Fatal(err)
+	}
 	return test
 }
 

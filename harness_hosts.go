@@ -217,7 +217,9 @@ func (self HarnessHostSample) target(settings HarnessHostSettings) float64 {
 // Only the native transport supplies eligibility, profile and the current
 // sponsor check. Neither a command's arguments nor a status file can set them.
 type HarnessHostSource struct {
-	launch     harnessStepLauncher
+	launch harnessStepLauncher
+	// Whose agents' steps launch takes, nil for every agent of the Harness.
+	admits     func(*harnessAgent) bool
 	attachment *harnessHostAttachment
 	// The run whose own child keeps this link, zero for a person's session.
 	run Id
@@ -231,6 +233,11 @@ type HarnessHostSource struct {
 	Sample       func(context.Context) (*HarnessHostSample, error)
 	Allowed      func(context.Context) bool
 	Save         func(context.Context, HarnessHostSample) error
+}
+
+// Whether a step of agent's plan may be launched on the host.
+func (self HarnessHostSource) takesStepsOf(agent *harnessAgent) bool {
+	return self.launch != nil && (self.admits == nil || self.admits(agent))
 }
 
 // One machine's own measurements. The platform's counters supply them

@@ -54,7 +54,8 @@ func (self *gkmFlowWorld) afterShed(waitCount int, flow func() error) error {
 	return <-ended
 }
 
-// A group's creation shed whole, and its first delivery shed after it, each go again, and the repo's key stands.
+// A group's creation shed whole, and its first delivery shed after it, each go again, and the repo's key stands with every
+// reader but the one that made it.
 func TestGkmCreateGroupSendsAgainWhatGkmShed(t *testing.T) {
 	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	world.store.refuseOnce("CreateGroup", http.StatusTooManyRequests)
@@ -66,7 +67,7 @@ func TestGkmCreateGroupSendsAgainWhatGkmShed(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if key.Generation() != 1 || world.store.callCount("CreateGroup") != 2 || world.store.callCount("UploadWraps") != 2 || len(world.store.wrapPaths(key.GroupId(), 1)) != 1 {
+	if key.Generation() != 1 || world.store.callCount("CreateGroup") != 2 || world.store.callCount("UploadWraps") != 2 || len(world.store.wrapPaths(key.GroupId(), 1)) != len(world.readers)-1 {
 		t.Errorf("generation %d after %d creations and %d uploads, with the wraps %v", key.Generation(),
 			world.store.callCount("CreateGroup"), world.store.callCount("UploadWraps"), world.store.wrapPaths(key.GroupId(), 1))
 	}
@@ -104,7 +105,7 @@ func TestGkmCreateGroupWaitsOutAProcessWithoutAShareForItsDelivery(t *testing.T)
 	}); err != nil {
 		t.Fatalf("a creation whose delivery gkm shed for 15 s: %v", err)
 	}
-	if world.store.callCount("CreateGroup") != 1 || world.store.callCount("UploadWraps") != 4 || len(world.store.wrapPaths(key.GroupId(), 1)) != 1 {
+	if world.store.callCount("CreateGroup") != 1 || world.store.callCount("UploadWraps") != 4 || len(world.store.wrapPaths(key.GroupId(), 1)) != len(world.readers)-1 {
 		t.Errorf("%d creations and %d uploads, with the wraps %v", world.store.callCount("CreateGroup"),
 			world.store.callCount("UploadWraps"), world.store.wrapPaths(key.GroupId(), 1))
 	}

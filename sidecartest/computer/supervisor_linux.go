@@ -1,3 +1,5 @@
+//go:build linux && (arm64 || amd64)
+
 package computer
 
 import (
@@ -62,7 +64,7 @@ type memory struct {
 
 type call struct {
 	// As the program made it.
-	registers syscall.PtraceRegs
+	registers registers
 	slot      int
 	// Whether the call is the supervisor's own, for the memory above; the program's then starts again.
 	lending bool
@@ -201,13 +203,15 @@ func (self *supervisor) made(at *follower) {
 		self.resume(at, unix.PTRACE_CONT, 0)
 		return
 	}
-	registers := syscall.PtraceRegs{}
 	flags := uint64(0)
-	if err := syscall.PtraceGetRegs(at.thread, &registers); err == nil {
-		flags = registers.Regs[0]
-		if registers.Regs[8] == unix.SYS_CLONE3 {
+	if registers, err := self.registers(at); err == nil {
+		flags = registers.argument(0)
+		if fork, ok := oldForks[registers.number()]; ok {
+			flags = fork
+		}
+		if registers.number() == unix.SYS_CLONE3 {
 			data := [8]byte{}
-			if self.read(at, registers.Regs[0], data[:]) == nil {
+			if self.read(at, registers.argument(0), data[:]) == nil {
 				flags = binary.LittleEndian.Uint64(data[:])
 			}
 		}
@@ -268,12 +272,12 @@ func (self *supervisor) became(at *follower) {
 
 // Takes the kernel's own clock page away from a program, so that it asks for the time with a call.
 func (self *supervisor) hideClock(at *follower) error {
-	registers := syscall.PtraceRegs{}
-	if err := syscall.PtraceGetRegs(at.thread, &registers); err != nil {
+	registers, err := self.registers(at)
+	if err != nil {
 		return err
 	}
 	// the stack holds the arguments' count and pointers, a zero, the environment's, a zero, and then pairs
-	address := registers.Sp + 8
+	address := registers.stack() + 8
 	word := [16]byte{}
 	for zeros := 0; zeros < 2; address += 8 {
 		if err := self.read(at, address, word[:8]); err != nil {
@@ -313,12 +317,12 @@ func (self *supervisor) exit(at *follower) {
 		self.resume(at, unix.PTRACE_CONT, 0)
 		return
 	}
-	registers := syscall.PtraceRegs{}
-	if err := syscall.PtraceGetRegs(at.thread, &registers); err != nil {
+	registers, err := self.registers(at)
+	if err != nil {
 		return
 	}
-	result := int64(registers.Regs[0])
-	registers.Regs = call.registers.Regs
+	result := registers.result()
+	registers.restore(&call.registers)
 	if call.lending {
 		if result < 0 && -4096 < result {
 			self.computer.problem(fmt.Errorf("%w: %s lent no memory: %w", ErrUnfollowed, at.program.path, syscall.Errno(-result)))
@@ -326,16 +330,25 @@ func (self *supervisor) exit(at *follower) {
 		}
 		at.memory.address = uint64(result)
 		// the program's own call starts again
-		registers.Pc = call.registers.Pc - 4
+		registers.again(&call.registers)
 	} else {
 		if call.end != nil {
 			result = call.end(result)
 		}
-		registers.Regs[0] = uint64(result)
+		registers.setResult(result)
 	}
 	self.leave(at)
-	syscall.PtraceSetRegs(at.thread, &registers)
+	self.setRegisters(at, registers)
 	self.resume(at, unix.PTRACE_CONT, 0)
+}
+
+func (self *supervisor) registers(at *follower) (*registers, error) {
+	held := &registers{}
+	return held, syscall.PtraceGetRegs(at.thread, (*syscall.PtraceRegs)(held))
+}
+
+func (self *supervisor) setRegisters(at *follower, registers *registers) {
+	syscall.PtraceSetRegs(at.thread, (*syscall.PtraceRegs)(registers))
 }
 
 func (self *supervisor) read(at *follower, address uint64, data []byte) error {
@@ -382,27 +395,87 @@ func (self *supervisor) text(at *follower, address uint64, limit int) (string, s
 	return "", syscall.ENAMETOOLONG
 }
 
+// How many arguments a call takes at most.
+const callArgumentCount = 6
+
+// A call a program asked for, read in one form: an older table's calls in the -at form that does the same.
+type asked struct {
+	// As the program made it.
+	registers registers
+	number    uint64
+	argument  [callArgumentCount]uint64
+	// The program's own argument each of these is, so that what stands for it goes to the kernel in its place.
+	places [callArgumentCount]int
+}
+
+// An old call as a newer one: the newer one's number, and its arguments, the rest zero.
+type oldCall struct {
+	number    uint64
+	arguments []oldArgument
+}
+
+// An argument of the newer call: the old call's own at place, or value where it has none.
+type oldArgument struct {
+	place int
+	value uint64
+}
+
+// The place of an argument the program's call does not have.
+const noPlace = -1
+
+// Reads a call its thread is stopped at.
+func askedOf(registers *registers) *asked {
+	read := &asked{registers: *registers, number: registers.number()}
+	old := oldCalls[read.number]
+	if old != nil {
+		read.number = old.number
+	}
+	for i := range read.argument {
+		argument := oldArgument{place: i}
+		if old != nil {
+			argument = oldArgument{place: noPlace}
+			if i < len(old.arguments) {
+				argument = old.arguments[i]
+			}
+		}
+		read.places[i] = argument.place
+		read.argument[i] = argument.value
+		if argument.place != noPlace {
+			read.argument[i] = registers.argument(argument.place)
+		}
+	}
+	return read
+}
+
 // One call being changed: its registers as they will be, and what of the program's lent slot is written.
 type change struct {
 	at        *follower
-	registers syscall.PtraceRegs
+	asked     *asked
+	registers registers
 	call      *call
 	written   uint64
 }
 
-func (self *supervisor) change(at *follower, registers *syscall.PtraceRegs) (*change, syscall.Errno) {
+func (self *supervisor) change(at *follower, asked *asked) (*change, syscall.Errno) {
 	if at.memory.used == nil {
 		at.memory.used = map[int]bool{}
 	}
 	for slot := range self.computer.settings.SlotCount {
 		if !at.memory.used[slot] {
 			at.memory.used[slot] = true
-			at.call = &call{registers: *registers, slot: slot}
-			return &change{at: at, registers: *registers, call: at.call}, 0
+			at.call = &call{registers: asked.registers, slot: slot}
+			return &change{at: at, asked: asked, registers: asked.registers, call: at.call}, 0
 		}
 	}
 	self.computer.problem(fmt.Errorf("%w: %s has %d threads in calls at once", ErrUnfollowed, at.program.path, self.computer.settings.SlotCount))
 	return nil, syscall.EAGAIN
+}
+
+// Changes an argument of the call, of the form it was read in; one the program's own does not have needs no change.
+func (self *change) set(i int, value uint64) {
+	if place := self.asked.places[i]; place != noPlace {
+		self.registers.setArgument(place, value)
+	}
 }
 
 // Puts bytes in the call's slot and answers their address.
@@ -423,53 +496,43 @@ func (self *supervisor) put(change *change, data []byte) (uint64, syscall.Errno)
 
 // Lets a changed call go to the kernel, and stops at its end.
 func (self *supervisor) forward(change *change) {
-	syscall.PtraceSetRegs(change.at.thread, &change.registers)
+	self.setRegisters(change.at, &change.registers)
 	self.resume(change.at, unix.PTRACE_SYSCALL, 0)
 }
 
 // Lets the call go as the program made it, and stops at its end where end is set.
-func (self *supervisor) pass(at *follower, registers *syscall.PtraceRegs, end func(result int64) int64) {
+func (self *supervisor) pass(at *follower, asked *asked, end func(result int64) int64) {
 	if end == nil {
 		self.leave(at)
 		self.resume(at, unix.PTRACE_CONT, 0)
 		return
 	}
-	at.call = &call{registers: *registers, slot: -1, end: end}
+	at.call = &call{registers: asked.registers, slot: -1, end: end}
 	self.resume(at, unix.PTRACE_SYSCALL, 0)
 }
 
 // Answers a call without the kernel.
-func (self *supervisor) answer(at *follower, registers *syscall.PtraceRegs, result int64) {
+func (self *supervisor) answer(at *follower, asked *asked, result int64) {
 	self.leave(at)
-	answered := *registers
-	answered.Regs[0] = uint64(result)
-	syscall.PtraceSetRegs(at.thread, &answered)
-	self.setCall(at, -1)
+	answered := asked.registers
+	answered.setResult(result)
+	self.setCall(at, &answered, -1)
 	self.resume(at, unix.PTRACE_CONT, 0)
 }
 
-func (self *supervisor) refuse(at *follower, registers *syscall.PtraceRegs, errno syscall.Errno) {
-	self.answer(at, registers, -int64(errno))
-}
-
-func (self *supervisor) setCall(at *follower, number int32) {
-	piece := unix.Iovec{Base: (*byte)(unsafe.Pointer(&number))}
-	piece.SetLen(4)
-	syscall.Syscall6(unix.SYS_PTRACE, unix.PTRACE_SETREGSET, uintptr(at.thread), unix.NT_ARM_SYSTEM_CALL, uintptr(unsafe.Pointer(&piece)), 0, 0)
+func (self *supervisor) refuse(at *follower, asked *asked, errno syscall.Errno) {
+	self.answer(at, asked, -int64(errno))
 }
 
 // Has the program map the memory its changed paths go in, in place of the call it was about to make.
-func (self *supervisor) lend(at *follower, registers *syscall.PtraceRegs) {
-	at.call = &call{registers: *registers, slot: -1, lending: true}
-	mapping := *registers
-	mapping.Regs[0] = 0
-	mapping.Regs[1] = uint64(self.computer.settings.SlotByteCount) * uint64(self.computer.settings.SlotCount)
-	mapping.Regs[2] = unix.PROT_READ | unix.PROT_WRITE
-	mapping.Regs[3] = unix.MAP_PRIVATE | unix.MAP_ANONYMOUS | unix.MAP_NORESERVE
-	mapping.Regs[4] = ^uint64(0)
-	mapping.Regs[5] = 0
-	syscall.PtraceSetRegs(at.thread, &mapping)
-	self.setCall(at, unix.SYS_MMAP)
+func (self *supervisor) lend(at *follower, asked *asked) {
+	at.call = &call{registers: asked.registers, slot: -1, lending: true}
+	mapping := asked.registers
+	byteCount := uint64(self.computer.settings.SlotByteCount) * uint64(self.computer.settings.SlotCount)
+	for i, value := range [callArgumentCount]uint64{0, byteCount, unix.PROT_READ | unix.PROT_WRITE, unix.MAP_PRIVATE | unix.MAP_ANONYMOUS | unix.MAP_NORESERVE, ^uint64(0), 0} {
+		mapping.setArgument(i, value)
+	}
+	self.setCall(at, &mapping, unix.SYS_MMAP)
 	self.resume(at, unix.PTRACE_SYSCALL, 0)
 }
 
@@ -572,9 +635,10 @@ const (
 	// The kernel's names for an entry of a program's auxiliary vector: its clock page's address, and none.
 	clockPageEntry = 33
 	ignoredEntry   = 1
-	// Where struct stat and struct statx hold the owner.
-	statOwnerOffset  = 24
+	// Where struct statx holds the owner.
 	statxOwnerOffset = 20
+	// Where an entry of getdents64's list holds its kind.
+	entryKind = 18
 )
 
 // The calls that need no lent memory.
@@ -590,46 +654,49 @@ const peerCredentialByteCount = 12
 
 // The start of a call the filter handed over.
 func (self *supervisor) enter(at *follower) {
-	registers := &syscall.PtraceRegs{}
-	if err := syscall.PtraceGetRegs(at.thread, registers); err != nil {
+	registers, err := self.registers(at)
+	if err != nil {
 		return
 	}
-	number := registers.Regs[8]
+	asked := askedOf(registers)
+	if self.oldClock(at, asked) {
+		return
+	}
+	number, argument := asked.number, asked.argument
 	if at.memory.address == 0 && !slices.Contains(unlent, number) {
-		self.lend(at, registers)
+		self.lend(at, asked)
 		return
 	}
-	argument := registers.Regs
 	root := at.program.root
 	switch number {
 	case unix.SYS_GETUID, unix.SYS_GETEUID, unix.SYS_GETGID, unix.SYS_GETEGID, unix.SYS_GETGROUPS, unix.SYS_SETUID, unix.SYS_SETGID, unix.SYS_SETREUID, unix.SYS_SETREGID,
 		unix.SYS_SETRESUID, unix.SYS_SETRESGID, unix.SYS_SETFSUID, unix.SYS_SETFSGID, unix.SYS_SETGROUPS:
 		if root {
-			self.answer(at, registers, 0)
+			self.answer(at, asked, 0)
 			return
 		}
 		id := uint64(at.program.id())
 		switch {
 		case id == personId:
-			self.pass(at, registers, nil)
+			self.pass(at, asked, nil)
 		case number == unix.SYS_GETUID || number == unix.SYS_GETEUID || number == unix.SYS_GETGID || number == unix.SYS_GETEGID:
-			self.answer(at, registers, int64(id))
+			self.answer(at, asked, int64(id))
 		case number == unix.SYS_GETGROUPS || uint64(uint32(argument[0])) == id:
-			self.answer(at, registers, 0)
+			self.answer(at, asked, 0)
 		default:
-			self.refuse(at, registers, syscall.EPERM)
+			self.refuse(at, asked, syscall.EPERM)
 		}
 	case unix.SYS_GETRESUID, unix.SYS_GETRESGID:
 		for _, address := range argument[:3] {
 			self.write(at, address, binary.LittleEndian.AppendUint32(nil, at.program.id()))
 		}
-		self.answer(at, registers, 0)
+		self.answer(at, asked, 0)
 	case unix.SYS_GETSOCKOPT:
 		if argument[1] != unix.SOL_SOCKET || argument[2] != unix.SO_PEERCRED {
-			self.pass(at, registers, nil)
+			self.pass(at, asked, nil)
 			return
 		}
-		self.pass(at, registers, func(result int64) int64 {
+		self.pass(at, asked, func(result int64) int64 {
 			peer := make([]byte, peerCredentialByteCount)
 			if result != 0 || self.read(at, argument[3], peer) != nil {
 				return result
@@ -645,15 +712,15 @@ func (self *supervisor) enter(at *follower) {
 	case unix.SYS_PRCTL:
 		// a program that hides its memory would hide it from the supervisor too
 		if argument[0] == unix.PR_SET_DUMPABLE {
-			self.answer(at, registers, 0)
+			self.answer(at, asked, 0)
 			return
 		}
-		self.pass(at, registers, nil)
+		self.pass(at, asked, nil)
 	case unix.SYS_OPENAT2, unix.SYS_IO_URING_SETUP:
 		// every caller has a way without them
-		self.refuse(at, registers, syscall.ENOSYS)
+		self.refuse(at, asked, syscall.ENOSYS)
 	case unix.SYS_CLOCK_GETTIME, unix.SYS_GETTIMEOFDAY:
-		self.time(at, registers)
+		self.time(at, asked)
 	case unix.SYS_GETCWD:
 		folder, errno := self.opened(at, unix.AT_FDCWD)
 		if errno == 0 && argument[1] < uint64(len(folder)+1) {
@@ -663,46 +730,46 @@ func (self *supervisor) enter(at *follower) {
 			errno = syscall.EFAULT
 		}
 		if errno != 0 {
-			self.refuse(at, registers, errno)
+			self.refuse(at, asked, errno)
 			return
 		}
-		self.answer(at, registers, int64(len(folder)+1))
+		self.answer(at, asked, int64(len(folder)+1))
 	case unix.SYS_CHROOT:
 		found, errno := self.locate(at, 0, argument[0], true)
 		if errno == 0 && (!root || found.guest != "/") {
 			errno = syscall.EPERM
 		}
-		self.refuse(at, registers, errno)
+		self.refuse(at, asked, errno)
 	case unix.SYS_FSTAT:
 		guest, errno := self.opened(at, int32(argument[0]))
 		if errno != 0 || !self.mine(guest) {
-			self.pass(at, registers, nil)
+			self.pass(at, asked, nil)
 			return
 		}
-		self.pass(at, registers, self.own(at, argument[1]+statOwnerOffset, guest))
+		self.pass(at, asked, self.own(at, argument[1]+statOwnerOffset, guest))
 	case unix.SYS_GETDENTS64:
 		guest, errno := self.opened(at, int32(argument[0]))
 		if errno != 0 || !self.mine(guest) || self.computer.view.owner(guest, at.program.account) != 0 {
-			self.pass(at, registers, nil)
+			self.pass(at, asked, nil)
 			return
 		}
-		self.pass(at, registers, func(result int64) int64 { return self.hideMarks(at, argument[1], result) })
+		self.pass(at, asked, func(result int64) int64 { return self.hideMarks(at, asked, result) })
 	case unix.SYS_READLINKAT:
-		self.readlink(at, registers)
+		self.readlink(at, asked)
 	case unix.SYS_FCHOWN:
 		if root {
-			self.answer(at, registers, 0)
+			self.answer(at, asked, 0)
 			return
 		}
-		self.pass(at, registers, nil)
+		self.pass(at, asked, nil)
 	case unix.SYS_BIND, unix.SYS_CONNECT:
-		self.socket(at, registers)
+		self.socket(at, asked)
 	case unix.SYS_EXECVE:
-		self.exec(at, registers, unix.AT_FDCWD&0xffffffff, argument[0], argument[1], argument[2], 0)
+		self.exec(at, asked, unix.AT_FDCWD&0xffffffff, argument[0], argument[1], argument[2], 0)
 	case unix.SYS_EXECVEAT:
-		self.exec(at, registers, argument[0], argument[1], argument[2], argument[3], argument[4])
+		self.exec(at, asked, argument[0], argument[1], argument[2], argument[3], argument[4])
 	default:
-		self.path(at, registers)
+		self.path(at, asked)
 	}
 }
 
@@ -729,17 +796,17 @@ func (self *Process) interrupt() {
 }
 
 // Moves the clock a program read: the wall clock, or one that counts the time that passes.
-func (self *supervisor) time(at *follower, registers *syscall.PtraceRegs) {
-	address := registers.Regs[1]
+func (self *supervisor) time(at *follower, asked *asked) {
+	address := asked.argument[1]
 	unit := int64(1)
 	self.computer.stateLock.Lock()
 	offset, elapsed := self.computer.offset, self.computer.elapsed
 	self.computer.stateLock.Unlock()
-	if registers.Regs[8] == unix.SYS_GETTIMEOFDAY {
-		address = registers.Regs[0]
+	if asked.number == unix.SYS_GETTIMEOFDAY {
+		address = asked.argument[0]
 		unit = 1000
 	} else {
-		switch registers.Regs[0] {
+		switch asked.argument[0] {
 		case unix.CLOCK_REALTIME, unix.CLOCK_REALTIME_COARSE:
 		case unix.CLOCK_MONOTONIC, unix.CLOCK_MONOTONIC_COARSE, unix.CLOCK_MONOTONIC_RAW, unix.CLOCK_BOOTTIME:
 			offset = elapsed
@@ -748,10 +815,10 @@ func (self *supervisor) time(at *follower, registers *syscall.PtraceRegs) {
 		}
 	}
 	if offset == 0 {
-		self.pass(at, registers, nil)
+		self.pass(at, asked, nil)
 		return
 	}
-	self.pass(at, registers, func(result int64) int64 {
+	self.pass(at, asked, func(result int64) int64 {
 		data := [16]byte{}
 		if result != 0 || address == 0 || self.read(at, address, data[:]) != nil {
 			return result
@@ -765,22 +832,23 @@ func (self *supervisor) time(at *follower, registers *syscall.PtraceRegs) {
 }
 
 // Hides which entries of a folder are links to the machine's: a program that needs an entry's kind asks for it.
-func (self *supervisor) hideMarks(at *follower, address uint64, result int64) int64 {
+func (self *supervisor) hideMarks(at *follower, asked *asked, result int64) int64 {
 	if result <= 0 {
 		return result
 	}
+	address := asked.argument[1]
 	entries := make([]byte, result)
 	if self.read(at, address, entries) != nil {
 		return result
 	}
 	// an entry is its inode and offset, 8 bytes each, its length, 2, its kind, 1, and its name
-	for start := 0; start+19 <= len(entries); {
+	for start := 0; start+entryKind < len(entries); {
 		length := int(binary.LittleEndian.Uint16(entries[start+16:]))
-		if entries[start+18] == unix.DT_LNK {
-			entries[start+18] = unix.DT_UNKNOWN
-		}
 		if length == 0 {
 			break
+		}
+		if kind := start + entryKindOffset(asked.registers.number(), length); kind < len(entries) && entries[kind] == unix.DT_LNK {
+			entries[kind] = unix.DT_UNKNOWN
 		}
 		start += length
 	}
@@ -788,11 +856,11 @@ func (self *supervisor) hideMarks(at *follower, address uint64, result int64) in
 	return result
 }
 
-func (self *supervisor) readlink(at *follower, registers *syscall.PtraceRegs) {
-	argument := registers.Regs
+func (self *supervisor) readlink(at *follower, asked *asked) {
+	argument := asked.argument
 	if name, errno := self.text(at, argument[1], 4096); errno == 0 && name == "" {
 		// the link a descriptor holds
-		self.pass(at, registers, nil)
+		self.pass(at, asked, nil)
 		return
 	}
 	found, errno := self.locate(at, argument[0], argument[1], false)
@@ -806,33 +874,33 @@ func (self *supervisor) readlink(at *follower, registers *syscall.PtraceRegs) {
 		errno = syscall.EINVAL
 	}
 	if errno != 0 {
-		self.refuse(at, registers, errno)
+		self.refuse(at, asked, errno)
 		return
 	}
 	target, _, err := self.computer.view.target(found, &asker{process: at.process, thread: at.thread})
 	if err != nil {
-		self.refuse(at, registers, errnoOf(err))
+		self.refuse(at, asked, errnoOf(err))
 		return
 	}
 	target = target[:min(len(target), int(int32(argument[3])))]
 	if self.write(at, argument[2], []byte(target)) != nil {
-		self.refuse(at, registers, syscall.EFAULT)
+		self.refuse(at, asked, syscall.EFAULT)
 		return
 	}
-	self.answer(at, registers, int64(len(target)))
+	self.answer(at, asked, int64(len(target)))
 }
 
 // Gives a socket's name its place on the machine.
-func (self *supervisor) socket(at *follower, registers *syscall.PtraceRegs) {
-	argument := registers.Regs
+func (self *supervisor) socket(at *follower, asked *asked) {
+	argument := asked.argument
 	length := argument[2]
 	if length <= 3 || 110 < length {
-		self.pass(at, registers, nil)
+		self.pass(at, asked, nil)
 		return
 	}
 	address := make([]byte, length)
 	if self.read(at, argument[1], address) != nil || binary.LittleEndian.Uint16(address) != unix.AF_UNIX || address[2] == 0 {
-		self.pass(at, registers, nil)
+		self.pass(at, asked, nil)
 		return
 	}
 	name, _, _ := strings.Cut(string(address[2:]), "\x00")
@@ -850,7 +918,7 @@ func (self *supervisor) socket(at *follower, registers *syscall.PtraceRegs) {
 			errno = syscall.EACCES
 		}
 	}
-	if errno == 0 && registers.Regs[8] == unix.SYS_BIND {
+	if errno == 0 && asked.number == unix.SYS_BIND {
 		if found.info != nil {
 			errno = syscall.EADDRINUSE
 		} else {
@@ -865,16 +933,18 @@ func (self *supervisor) socket(at *follower, registers *syscall.PtraceRegs) {
 		}
 	}
 	if errno != 0 {
-		self.refuse(at, registers, errno)
+		self.refuse(at, asked, errno)
 		return
 	}
-	change, errno := self.change(at, registers)
+	change, errno := self.change(at, asked)
 	if errno == 0 {
-		change.registers.Regs[2] = uint64(2 + len(host) + 1)
-		change.registers.Regs[1], errno = self.put(change, append(append([]byte{unix.AF_UNIX, 0}, host...), 0))
+		var name uint64
+		name, errno = self.put(change, append(append([]byte{unix.AF_UNIX, 0}, host...), 0))
+		change.set(1, name)
+		change.set(2, uint64(2+len(host)+1))
 	}
 	if errno != 0 {
-		self.refuse(at, registers, errno)
+		self.refuse(at, asked, errno)
 		return
 	}
 	self.forward(change)

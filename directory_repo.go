@@ -541,7 +541,8 @@ func (self *DirectoryClient) appendRepoItem(item *protocol.Announcement, confirm
 // back, and one that cannot be written holds up no other. Answers what it wrote, with the errors of what it could not;
 // a read_only client, or one with no writer, writes nothing, and one that holds what nobody asked for (HoldUnasked)
 // leaves a predating repo unannounced. A repo with no item that the person noted as not shown to the team gets its
-// private marker, and none is announced while the notes don't read (the file's noted row).
+// private marker, and none is announced while the notes don't read (the file's noted row). A repo whose newest r/ file
+// this state cannot judge yet waits, whatever else is due for it.
 func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRepoWrite, error) {
 	writes := []*DirectoryRepoWrite{}
 	if self.readOnly || self.writer == nil {
@@ -576,6 +577,10 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 			continue
 		}
 		if !repo.Live || directoryRepoFileIgnored(repo.Kind) || self.holdsRepoRight(auth, repo.RepoId) != nil {
+			continue
+		}
+		if directoryRepoFileWaits != nil && directoryRepoFileWaits(self, repo.RepoId) {
+			// its newest file may be a person's private marker, which a write here would replace
 			continue
 		}
 		key := DirectoryItemKey{Kind: DirectoryAnnouncementKindRepo, AnnouncementId: DirectoryRepoAnnouncementId(repo.RepoId)}

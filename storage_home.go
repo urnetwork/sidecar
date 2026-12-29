@@ -101,6 +101,7 @@ type SidecarMigrationHomeRepo struct {
 	CopyAgainCount int `json:"copy_again_count,omitempty"`
 }
 
+// A copy of a move's progress that shares nothing that can change with the original.
 func (self *SidecarMigrationHome) clone() *SidecarMigrationHome {
 	if self == nil {
 		return nil
@@ -214,6 +215,7 @@ type StorageHomeLook struct {
 	BlockedName string
 }
 
+// The place among those offered that has this client id, or nil.
 func (self *StorageHomeLook) place(clientId Id) *StorageHomePlace {
 	for _, place := range self.Places {
 		if place.ClientId == clientId {

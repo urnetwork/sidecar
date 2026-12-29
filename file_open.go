@@ -30,6 +30,8 @@ type FileOpenArgs struct {
 	Link   int    `json:"link,omitempty"`
 	// Opens a file the editor can't take, for Share and Export from its card (§39.14): no text, draft or save.
 	HandOver bool `json:"hand_over,omitempty"`
+	// Search more: the names that this device put away are read too (FileFindArgs.More). The person's act, for one search.
+	More bool `json:"more,omitempty"`
 }
 
 // What the person's UI can show before opening the editor.
@@ -77,6 +79,8 @@ type FileCardResult struct {
 
 	More     int      `json:"more,omitempty"`
 	Coverage []string `json:"coverage,omitempty"`
+	// The line of Coverage about the repos that this device put away, which FileOpenArgs.More answers. Empty for none.
+	Away string `json:"away,omitempty"`
 }
 
 // Re-read one candidate and re-check its target before displaying it.
@@ -158,7 +162,7 @@ func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone boo
 	if args.Typing && args.Query != "" && args.AgentId == "" {
 		return self.fileTypedCards(ctx, args.Query, settings)
 	}
-	query := FileFindArgs{Query: args.Query, Limit: settings.CardCount, Mail: FileFindMailPerson}
+	query := FileFindArgs{Query: args.Query, Limit: settings.CardCount, Mail: FileFindMailPerson, More: args.More}
 	if args.Typing {
 		query.Mail = FileFindMailNone
 	}
@@ -186,7 +190,7 @@ func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone boo
 	if err != nil {
 		return nil, err
 	}
-	result.More, result.Coverage = matches.Remaining, matches.Coverage
+	result.More, result.Coverage, result.Away = matches.Remaining, matches.Coverage, fileAwayLine(matches.Coverage)
 	// Words typed in a session show the one strong match's card alone. A shell asks which of the matches to open.
 	strong := args.AgentId != "" && args.Query != "" && !args.NamesOnly && settings.CardLeadTierCount <= matches.lead
 	for index, match := range matches.Files {
@@ -524,6 +528,7 @@ func (self *Sidecar) FileSave(ctx context.Context, id, text, choice string) (*Fi
 	return self.fileSaveChange(ctx, id, &fileEditorChange{text: text}, choice)
 }
 
+// Saves a change in an open editing session and tells what follows the session about the file as it now is.
 func (self *Sidecar) fileSaveChange(ctx context.Context, id string, change *fileEditorChange, choice string) (*FileEditorResult, error) {
 	editor, err := self.editor(id)
 	if err != nil {
@@ -544,6 +549,7 @@ func (self *Sidecar) FileDraft(ctx context.Context, id, text string) error {
 	return self.fileDraftChange(ctx, id, &fileEditorChange{text: text})
 }
 
+// Keeps an unsaved change of an open editing session as its draft.
 func (self *Sidecar) fileDraftChange(ctx context.Context, id string, change *fileEditorChange) error {
 	editor, err := self.editor(id)
 	if err != nil {

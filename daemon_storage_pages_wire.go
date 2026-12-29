@@ -32,16 +32,19 @@ type DaemonStoragePageParams struct {
 	Network string `json:"network,omitempty"`
 }
 
+// A step on the page that brings files into the storage, and the network it is for.
 type DaemonStorageJoinActParams struct {
 	Network string `json:"network,omitempty"`
 	StorageJoinAct
 }
 
+// A step on the page that brings files back, and the network it is for.
 type DaemonStorageBringBackActParams struct {
 	Network string `json:"network,omitempty"`
 	StorageBringBackAct
 }
 
+// A step on the page of the storage's full copies, and the network it is for.
 type DaemonStorageCopiesActParams struct {
 	Network string `json:"network,omitempty"`
 	StorageCopiesAct

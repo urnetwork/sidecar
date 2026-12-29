@@ -41,7 +41,8 @@ Never merge, push or delete work just to clear the list: the person decides with
 
 // Compare the exact local release text, including rewritten weak skill commands
 // and strong limit guidance. The fixture has no thread store. The local daemon
-// does, so its strong worker receives one more fixed paragraph.
+// does, so its strong worker receives one more fixed paragraph, and it offers
+// support, so both strengths list that skill.
 func testHarnessStrengthSystem(t *testing.T, strength sidecar.HarnessStrength) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "testdata", "harness_heads", "local-"+string(strength)+".txt"))
@@ -60,11 +61,20 @@ func testHarnessStrengthSystem(t *testing.T, strength sidecar.HarnessStrength) s
 	if message.Role != "system" || salt == "" || text == "" {
 		t.Fatalf("missing system text for %s", strength)
 	}
+	// support is open in a release and closed in the fixture, whose list of skills names the enclaves' next
+	const next = "\n- sidecar-enclaves: "
+	if strings.Count(text, next) != 1 {
+		t.Fatalf("the %s fixture's list of skills:\n%s", strength, text)
+	}
+	text = strings.Replace(text, next, "\n"+testHarnessStrengthSupport+next, 1)
 	if strength == sidecar.HarnessStrengthStrong {
 		return testHarnessStrengthThreads + "\n\n" + text
 	}
 	return text
 }
+
+// The support skill's line in the list of a release, whose service is open.
+const testHarnessStrengthSupport = `- sidecar-support: Read before you start when sidecar, ur, the Harness or a URnetwork app crashes or misbehaves and you can't fix it, or when the person wants its makers told of a problem or asked something, or wants to know if they replied. Not for faults in the person's own project, or for helping their customers.`
 
 // The plan reminder a strong agent takes after five worked turns with no plan, at most twice a run (DESIGN-UI
 // Q-UI-101).

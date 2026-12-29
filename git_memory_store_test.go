@@ -49,7 +49,7 @@ func (self *testGitPageAgent) git(name string, argv ...string) (int, string) {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	call := &gitHostCall{gitHostAgentRun: self.run, source: &testGitHostPage{self.person}, place: gitOwnHostStore(tree), directory: tree.directory(),
+	call := &gitHostCall{gitHostAgentRun: self.run, source: &testGitHostPage{testGitHostPerson: self.person}, place: gitOwnHostStore(tree), directory: tree.directory(),
 		mark: func() error { return gitMarkUntrusted(tree) }}
 	person, _ := testGitPerson(self.t.Context())
 	result := GitRun(self.t.Context(), &GitRunArgs{FileSystem: tree, Dir: name, Settings: self.settings, Args: argv, connectHost: call.connect, pushHost: call.push,
@@ -154,7 +154,7 @@ func TestGitPageOutsideHostStore(t *testing.T) {
 		slices.Sort(held)
 		return held
 	}
-	if held := stores(); !slices.Equal(held, []string{"app/.git/ur/store"}) {
+	if held := stores(); !slices.Equal(held, []string{"app/.git/ur/own-store"}) {
 		t.Fatalf("%q", held)
 	}
 	if _, _, err := agent.workspace.ReadFile("app/"+gitMemoryStoreName+"/HEAD", 100); !errors.Is(err, ErrHarnessWorkspacePath) {

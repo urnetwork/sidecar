@@ -89,6 +89,9 @@ message ProgramShareBody {
   // network's members. Missing or any other value reads as 2. A share is as wide as 1 only while every version in its
   // line says 1 and the first was written under an approval, so nothing widens a share once it is written.
   uint32 audience = 13;
+  // The SHA-256 of the Signed Genesis of the island the share was made on, 32 B, from which and the member its host
+  // comes (QD-1984); empty for a host of the member alone. The share keeps it through every migration, as its host.
+  bytes store_genesis = 14;
 }
 
 // QD-1675: a device-only action's complete review text and the exact bytes its effect sends.

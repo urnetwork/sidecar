@@ -52,6 +52,22 @@ func (self *featuredBuild) candidate(pack string, name string, at int) *sidecar.
 	return candidate
 }
 
+// The reader's judgment again, of what the scanner finds under the candidate's new name.
+func (self *featuredBuild) judge(candidate *sidecar.ProgramFeaturedCandidate) {
+	self.t.Helper()
+	found, err := sidecar.ScanProgramFeatured(candidate.Skill, self.archives[candidate.Skill.Repo+"@"+candidate.Skill.Commit])
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	digest, err := found.Sha256()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	for i := range candidate.Scans {
+		candidate.Scans[i].FindingsSha256 = digest
+	}
+}
+
 // Reserves each candidate's name for the repository named for it, a look-alike's excepted, until the test ends.
 func (self *featuredBuild) reserve(candidates ...*sidecar.ProgramFeaturedCandidate) {
 	self.t.Helper()
@@ -153,7 +169,7 @@ func TestProgramFeaturedBuildNamesTheGate(t *testing.T) {
 		{sidecar.ProgramFeaturedGateIdentity, world.candidate(computetest.FakePackLookAlike, computetest.FakePackStack, 0)},
 		{sidecar.ProgramFeaturedGateIdentity, docs(func(candidate *sidecar.ProgramFeaturedCandidate) { candidate.Owner = nil })},
 		{sidecar.ProgramFeaturedGateLicence, world.candidate(computetest.FakePackDocs, "", 2)},
-		{sidecar.ProgramFeaturedGateLicence, docs(func(candidate *sidecar.ProgramFeaturedCandidate) { candidate.PermissionSha256 = "" })},
+		{sidecar.ProgramFeaturedGateLicence, docs(func(candidate *sidecar.ProgramFeaturedCandidate) { candidate.PermissionSha256 = "not a digest" })},
 		{sidecar.ProgramFeaturedGateMaintained, docs(func(candidate *sidecar.ProgramFeaturedCandidate) {
 			candidate.Skill.Date = featuredDay.AddDate(0, 0, -200).Format(time.DateOnly)
 		})},
@@ -176,6 +192,10 @@ func TestProgramFeaturedBuildNamesTheGate(t *testing.T) {
 		})},
 		{sidecar.ProgramFeaturedGatePinned, docs(func(candidate *sidecar.ProgramFeaturedCandidate) { candidate.Scans = candidate.Scans[:1] })},
 		{sidecar.ProgramFeaturedGatePinned, docs(func(candidate *sidecar.ProgramFeaturedCandidate) { candidate.Scans[0].Security = true })},
+		{sidecar.ProgramFeaturedGatePinned, docs(func(candidate *sidecar.ProgramFeaturedCandidate) { candidate.Scans[0].By = "" })},
+		{sidecar.ProgramFeaturedGatePinned, docs(func(candidate *sidecar.ProgramFeaturedCandidate) {
+			candidate.Scans[1].FindingsSha256 = strings.Repeat("ab", 32)
+		})},
 		{sidecar.ProgramFeaturedGateValues, docs(func(candidate *sidecar.ProgramFeaturedCandidate) {
 			candidate.Skill.Env = map[string]string{"FIXTURE_API_KEY": "x"}
 		})},
@@ -301,6 +321,7 @@ func TestProgramFeaturedBuildRanksByStars(t *testing.T) {
 		candidate.Skill.Repo = fmt.Sprintf("docs-%d/docskills", i)
 		candidate.Skill.Stars, candidate.Skill.Installs = readings[0], readings[1]
 		world.archives[candidate.Skill.Repo+"@"+candidate.Skill.Commit] = world.archives["docskills/docskills@"+candidate.Skill.Commit]
+		world.judge(candidate)
 		candidates = append(candidates, candidate)
 	}
 	world.reserve(candidates...)

@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// Featured skills are part of the signed release. The empty list is deliberate
-// until maintainer permissions, dated review and scanner evidence are supplied.
+// Featured skills are part of the signed release. An entry is listed only with
+// its dated review and a reader's judgment of the scanner's findings; an empty list is valid.
 package sidecar
 
 import (
@@ -39,7 +39,7 @@ type featuredIdentity struct {
 	category string
 }
 
-// These names continue to block look-alike imports during the K-128 hold.
+// These names block look-alike imports whether or not the release offers them.
 var featuredIdentities = map[string]featuredIdentity{
 	"superpowers":        {repo: "obra/superpowers", category: "Engineering"},
 	"mattpocock-skills":  {repo: "mattpocock/skills", category: "Engineering"},
@@ -218,9 +218,11 @@ type featuredReview struct {
 	ReviewedDiff         bool                 `json:"reviewed_diff"`
 	ReviewedInstructions bool                 `json:"reviewed_instructions"`
 	ReviewedScripts      bool                 `json:"reviewed_scripts"`
-	ScannedSkills        bool                 `json:"scanned_skills"`
-	ScannedMcp           bool                 `json:"scanned_mcp"`
-	PermissionSha256     string               `json:"permission_sha256"`
+	// The digest of the release scanner's findings that a named reader judged: never a plain yes.
+	ScannedSkills string `json:"scanned_skills"`
+	ScannedMcp    string `json:"scanned_mcp"`
+	// The maintainer's word in writing, by its SHA-256, where a folder that is on states no licence (K-128).
+	PermissionSha256 string `json:"permission_sha256"`
 }
 
 // Require the full lowercase commit, tree or digest. No shorthand, branch or
@@ -289,7 +291,8 @@ func (self *featuredReview) failedGates() []string {
 	}
 	identity, known := featuredIdentities[entry.Name]
 	hold(ProgramFeaturedGateIdentity, known && entry.Repo == identity.repo && self.IdentityVerified)
-	hold(ProgramFeaturedGateLicence, featuredDigest(self.PermissionSha256, 32) && len(entry.Folders) != 0)
+	unstated := slices.ContainsFunc(entry.Folders, func(folder ProgramFeaturedFolder) bool { return folder.Licence == "" || folder.Licence == "none" })
+	hold(ProgramFeaturedGateLicence, len(entry.Folders) != 0 && (!unstated && self.PermissionSha256 == "" || featuredDigest(self.PermissionSha256, 32)))
 	seen := map[string]bool{}
 	for _, folder := range entry.Folders {
 		path := strings.ToLower(folder.Path)
@@ -314,7 +317,7 @@ func (self *featuredReview) failedGates() []string {
 		items[item.Path] = true
 	}
 	hold(ProgramFeaturedGatePinned, featuredDigest(entry.Commit, 20) && featuredDigest(entry.TreeSha256, 32) &&
-		self.ReviewedDiff && self.ScannedSkills && self.ScannedMcp)
+		self.ReviewedDiff && featuredDigest(self.ScannedSkills, 32) && featuredDigest(self.ScannedMcp, 32))
 	hold(ProgramFeaturedGateValues, featuredPlain(self.Release) && (!known || entry.Category == identity.category) && entry.validValues())
 	return slices.DeleteFunc(slices.Clone(programFeaturedGates), func(gate string) bool { return !failed[gate] })
 }

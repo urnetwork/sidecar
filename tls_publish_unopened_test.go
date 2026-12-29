@@ -78,7 +78,8 @@ func (self *tlsPublishUnopenedWorld) wantGrant(t *testing.T, ended bool) {
 // ended, and the person can end it though nothing is open. So it is for a month and for a name with no end.
 func TestTlsPublishThatDidNotOpenCoversItsOwnPortAlone(t *testing.T) {
 	for _, expires := range []time.Duration{0, 30 * 24 * time.Hour, AclMaxExpiryNone} {
-		t.Run(fmt.Sprintf("the same port, %s", expires), func(t *testing.T) {
+		t.Log(fmt.Sprintf("the same port, %s", expires))
+		{
 			world := newTlsPublishUnopenedWorld(t, expires)
 			result, err := world.publisher.publish(t.Context(), world.settings)
 			if err != nil || !bytes.Equal(result.GrantId, world.grantId) || world.approvals.filedCount() != 1 {
@@ -92,8 +93,9 @@ func TestTlsPublishThatDidNotOpenCoversItsOwnPortAlone(t *testing.T) {
 			if err := world.publisher.unpublish(t.Context(), "blog", 443, SidecarActConfirmed); !errors.Is(err, ErrTlsPublishAbsent) {
 				t.Errorf("ended twice: %v", err)
 			}
-		})
-		t.Run(fmt.Sprintf("another port, %s", expires), func(t *testing.T) {
+		}
+		t.Log(fmt.Sprintf("another port, %s", expires))
+		{
 			world := newTlsPublishUnopenedWorld(t, expires)
 			world.advance(time.Minute)
 			settings := *world.settings
@@ -107,8 +109,9 @@ func TestTlsPublishThatDidNotOpenCoversItsOwnPortAlone(t *testing.T) {
 			if serves := world.backend.serves(); len(serves) != 0 {
 				t.Errorf("%d listens ran", len(serves))
 			}
-		})
-		t.Run(fmt.Sprintf("stopped, %s", expires), func(t *testing.T) {
+		}
+		t.Log(fmt.Sprintf("stopped, %s", expires))
+		{
 			world := newTlsPublishUnopenedWorld(t, expires)
 			if err := world.publisher.unpublish(t.Context(), "blog", 0, SidecarActConfirmed); err != nil {
 				t.Fatalf("the end of a name that isn't open: %v", err)
@@ -122,7 +125,7 @@ func TestTlsPublishThatDidNotOpenCoversItsOwnPortAlone(t *testing.T) {
 			if again := world.pendingRequest(err); again.ApprovalId() == world.request.ApprovalId() {
 				t.Error("the ended yes counts again")
 			}
-		})
+		}
 	}
 }
 

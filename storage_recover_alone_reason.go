@@ -19,8 +19,15 @@ const (
 	StorageRestoreAloneReasonNoWords = "no_words"
 	// other members are in the network: one of their devices lets this one in
 	StorageRestoreAloneReasonMembers = "members"
-	// the store of the export was held by an indexer
+	// the store of the export was held by an enclave
 	StorageRestoreAloneReasonIndexer = "indexer"
+	// another device has the storage online: that one lets this one in, or is signed out first
+	StorageRestoreAloneReasonElsewhere = "elsewhere"
+	// our servers have another device as the one with the storage than the export (SidecarStorageState.OtherHolderId):
+	// the person is asked whether it is lost too
+	StorageRestoreAloneReasonOtherHolder = "other_holder"
+	// our servers haven't said that the export's devices are signed out: again, or the person signs them out at ur.io
+	StorageRestoreAloneReasonSignedIn = "signed_in"
 	// this device is in the export already
 	StorageRestoreAloneReasonKnown = "known"
 	// the store holds something, or another program has it open
@@ -58,6 +65,8 @@ func storageRestoreAloneRefusedOf(reason string) error {
 // The StorageRestoreAloneReason of err. Which files were damaged is not said.
 func StorageRestoreAloneReasonOf(err error) string {
 	var refused *StorageRestoreAloneRefused
+	// the daemon's answer to a yes about the device with the newer storage has this code alone
+	var stands *StorageRefusalError
 	switch {
 	case err == nil:
 		return StorageRestoreAloneReasonNone
@@ -73,6 +82,12 @@ func StorageRestoreAloneReasonOf(err error) string {
 		return StorageRestoreAloneReasonMembers
 	case errors.Is(err, ErrStorageRecoverIndexer):
 		return StorageRestoreAloneReasonIndexer
+	case errors.Is(err, ErrStorageRecoverOtherHolder):
+		return StorageRestoreAloneReasonOtherHolder
+	case errors.Is(err, ErrStorageRecoverElsewhere):
+		return StorageRestoreAloneReasonElsewhere
+	case errors.Is(err, ErrStorageRecoverSignedIn), errors.As(err, &stands) && stands.Code == StorageRefusalOtherHolderStands:
+		return StorageRestoreAloneReasonSignedIn
 	case errors.Is(err, ErrStorageRecoverKnown):
 		return StorageRestoreAloneReasonKnown
 	case errors.Is(err, ErrStorageRecoveryOther):

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's storage methods (§5.8's storage.*; D-CORE-22; owner decision 816), what `ur storage` sends and what a
 // remote-mode app's Storage() reaches:
@@ -105,16 +105,22 @@ type DaemonStorageState struct {
 	PlanEnd        *QuotaPlanEnd `json:"plan_end,omitempty"`
 	MoveVersion    int64         `json:"move_version,omitempty"`
 	Apart          string        `json:"apart,omitempty"`
-	Restored       string        `json:"restored,omitempty"`
-	RestoredMs     int64         `json:"restored_export_ms,omitempty"`
-	JoinStage      string        `json:"join_stage,omitempty"`
-	JoinHolder     string        `json:"join_holder,omitempty"`
-	JoinHolderKind string        `json:"join_holder_kind,omitempty"`
-	JoinOpens      bool          `json:"join_opens,omitempty"`
-	JoinStays      bool          `json:"join_stays,omitempty"`
-	CopiesOffered  bool          `json:"copies_offered,omitempty"`
-	Copies         int           `json:"copies,omitempty"`
-	CopyStays      bool          `json:"copy_stays,omitempty"`
+	ApartRepos     string        `json:"apart_repos,omitempty"`
+	ApartMoreCount int64         `json:"apart_more_count,omitempty"`
+	// SidecarStorageState.OtherHolderId, nil for none, and what is known of that device
+	OtherHolderId      *Id    `json:"other_holder_id,omitempty"`
+	OtherHolderName    string `json:"other_holder_name,omitempty"`
+	OtherHolderSinceMs int64  `json:"other_holder_since_ms,omitempty"`
+	Restored           string `json:"restored,omitempty"`
+	RestoredMs         int64  `json:"restored_export_ms,omitempty"`
+	JoinStage          string `json:"join_stage,omitempty"`
+	JoinHolder         string `json:"join_holder,omitempty"`
+	JoinHolderKind     string `json:"join_holder_kind,omitempty"`
+	JoinOpens          bool   `json:"join_opens,omitempty"`
+	JoinStays          bool   `json:"join_stays,omitempty"`
+	CopiesOffered      bool   `json:"copies_offered,omitempty"`
+	Copies             int    `json:"copies,omitempty"`
+	CopyStays          bool   `json:"copy_stays,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -123,6 +129,14 @@ func daemonStorageMs(at time.Time) int64 {
 		return 0
 	}
 	return at.UnixMilli()
+}
+
+// id, nil for the zero one.
+func daemonStorageId(id Id) *Id {
+	if id == (Id{}) {
+		return nil
+	}
+	return &id
 }
 
 // state as the methods and events carry it; nil for nil.
@@ -185,16 +199,19 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		PlanEnd:         state.PlanEnd,
 		MoveVersion:     state.MoveVersion,
 		Apart:           state.Apart,
-		Restored:        state.Restored,
-		RestoredMs:      daemonStorageMs(state.RestoredExport),
-		JoinStage:       string(state.JoinStage),
-		JoinHolder:      state.JoinHolder,
-		JoinHolderKind:  state.JoinHolderKind,
-		JoinOpens:       state.JoinOpens,
-		JoinStays:       state.JoinStays,
-		CopiesOffered:   state.CopiesOffered,
-		Copies:          state.Copies,
-		CopyStays:       state.CopyStays,
+		ApartRepos:      state.ApartRepos,
+		ApartMoreCount:  state.ApartMoreCount,
+		OtherHolderId:   daemonStorageId(state.OtherHolderId), OtherHolderName: state.OtherHolderName, OtherHolderSinceMs: state.OtherHolderSinceMs,
+		Restored:       state.Restored,
+		RestoredMs:     daemonStorageMs(state.RestoredExport),
+		JoinStage:      string(state.JoinStage),
+		JoinHolder:     state.JoinHolder,
+		JoinHolderKind: state.JoinHolderKind,
+		JoinOpens:      state.JoinOpens,
+		JoinStays:      state.JoinStays,
+		CopiesOffered:  state.CopiesOffered,
+		Copies:         state.Copies,
+		CopyStays:      state.CopyStays,
 	}
 	if state.HolderId != nil {
 		holderId := *state.HolderId
@@ -312,6 +329,7 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, &DaemonStorageStatusParams{}); err != nil {
 					return nil, err
 				}
+				call.Sidecar.StorageViewed()
 				// a cache that doesn't read is the cache's own to say: the status stands without its list
 				keptOffline, _ := call.Sidecar.StorageKeptOffline()
 				return &DaemonStorageReply{

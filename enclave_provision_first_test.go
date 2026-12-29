@@ -364,8 +364,8 @@ func (self *testFirstSource) RoomImage(ctx context.Context, review EnclaveLaunch
 	return EnclaveRoomImage{Version: "1.0.0", PayloadRootSha256: [32]byte{1}, ProfileExpiresMs: self.expiresMs}, nil
 }
 
-func (self *testFirstSource) latestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
-	return (&enclaveBrokerSource{view: self.client.Get}).latestIncarnation(ctx, enclaveId)
+func (self *testFirstSource) LatestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
+	return (&enclaveBrokerSource{view: self.client.Get}).LatestIncarnation(ctx, enclaveId)
 }
 
 // The broker's word on a card.
@@ -435,7 +435,8 @@ func TestEnclaveFirstStartStopsAtEachStep(t *testing.T) {
 		{stopsAt: testFirstStopTakenBack, does: testFirstRefuses, asked: 1},
 	} {
 		for _, then := range []string{"start", "remove"} {
-			t.Run(step.stopsAt+" "+step.does+", then "+then, func(t *testing.T) {
+			t.Log(step.stopsAt + " " + step.does + ", then " + then)
+			func() {
 				test := newTestFirstStart(t)
 				if step.does != "" {
 					test.does = step.does
@@ -486,7 +487,7 @@ func TestEnclaveFirstStartStopsAtEachStep(t *testing.T) {
 				if again := test.listed(); again == nil || again.EnclaveId != card.EnclaveId || again.Incarnation != step.next {
 					t.Fatalf("listed after the second start: %+v", again)
 				}
-			})
+			}()
 		}
 	}
 }
@@ -501,7 +502,8 @@ func TestEnclaveFirstStartRefused(t *testing.T) {
 		{does: testFirstRefuses}, {does: testFirstForbids}, {does: testFirstShowsFailed},
 		{does: testFirstGateway, stays: true}, {does: testFirstLost, stays: true},
 	} {
-		t.Run(test.does, func(t *testing.T) {
+		t.Log(test.does)
+		{
 			first := newTestFirstStart(t)
 			first.does = test.does
 			stopped, err := first.start(testFirstSpec)
@@ -521,7 +523,7 @@ func TestEnclaveFirstStartRefused(t *testing.T) {
 					t.Fatal("the name isn't free again")
 				}
 			}
-		})
+		}
 	}
 }
 

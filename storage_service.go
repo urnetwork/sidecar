@@ -959,12 +959,22 @@ func (self *StorageService) BeginInbound(migrationId Id) (end func()) {
 }
 
 // Holds the re-seed gate on for a full copy's taking over (storage_take_over.go) in place of the one before, or ends it for
-// zero. It goes with the store as that closes.
-func (self *StorageService) setTakeOver(takeOverId Id) {
+// zero. It goes with the store as that closes. The store is raw with no end from before the gate goes on until just before it
+// goes off (storage_backend_raw.go): on an error the gate stays as it was, and the next call tries again.
+func (self *StorageService) setTakeOver(ctx context.Context, takeOverId Id) error {
 	self.takeOverLock.Lock()
 	defer self.takeOverLock.Unlock()
 	if self.takeOverId == takeOverId {
-		return
+		if takeOverId != (Id{}) {
+			return nil
+		}
+		// a store that opened after the time to bring anything has the gate off, and the mark as it was
+		if until, err := self.backend.RawUntil(ctx); err != nil || until.UnixMilli() != storageRawGoing {
+			return err
+		}
+	}
+	if err := self.backend.MarkRaw(ctx, takeOverId != (Id{})); err != nil {
+		return err
 	}
 	endBefore := self.endTakeOver
 	self.takeOverId, self.endTakeOver = takeOverId, nil
@@ -974,6 +984,7 @@ func (self *StorageService) setTakeOver(takeOverId Id) {
 	if endBefore != nil {
 		endBefore()
 	}
+	return nil
 }
 
 // Records what a running migration moves, for the store's status.

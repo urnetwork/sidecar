@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // git's ssh front (§11.11's Binding; I-17, X19; owner decisions 84, 130): git-upload-pack and git-receive-pack behind
 // x/crypto/ssh, on the listener DaemonLocalListen binds for git's ssh, which carries its own encryption everywhere.

@@ -16,8 +16,8 @@ func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
 		change func(own *storageCopyOwn, copied *storageCopy)
 		stays  bool
 	}{
-		"of the storage that moved": {func(own *storageCopyOwn, copied *storageCopy) {}, false},
-		"ahead of it": {func(own *storageCopyOwn, copied *storageCopy) {
+		"of the storage that moved": {change: func(own *storageCopyOwn, copied *storageCopy) {}, stays: false},
+		"ahead of it": {change: func(own *storageCopyOwn, copied *storageCopy) {
 			state, err := copied.state(t.Context())
 			if err != nil {
 				t.Fatal(err)
@@ -26,11 +26,12 @@ func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
 			if err := copied.writeState(t.Context(), state); err != nil {
 				t.Fatal(err)
 			}
-		}, true},
-		"of a device that nobody knows":       {func(own *storageCopyOwn, copied *storageCopy) { own.HolderId = nil }, true},
-		"of another device than the last one": {func(own *storageCopyOwn, copied *storageCopy) { other := NewId(); own.HolderId = &other }, true},
+		}, stays: true},
+		"of a device that nobody knows":       {change: func(own *storageCopyOwn, copied *storageCopy) { own.HolderId = nil }, stays: true},
+		"of another device than the last one": {change: func(own *storageCopyOwn, copied *storageCopy) { other := NewId(); own.HolderId = &other }, stays: true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			take := newStorageTakeTestCopy(t, true)
 			sidecar, holderId := take.device.sidecar, take.world.holder.sidecarId
 			own := *take.record().Own
@@ -61,7 +62,7 @@ func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
 			if state, err := copied.state(t.Context()); err != nil || state != nil {
 				t.Errorf("the deleted copy: %+v %v", state, err)
 			}
-		})
+		}()
 	}
 }
 
@@ -83,5 +84,38 @@ func TestEntriesThatNameAnotherHolder(t *testing.T) {
 	}
 	if !storageEntryNamesAnother([]byte("no entry"), world.holder.sidecarId) {
 		t.Error("what doesn't parse was taken for an entry of nobody's")
+	}
+}
+
+// Who had the storage at a copy's end: whoever was named last until then, else the source of the storage's own move to our
+// servers, and nobody where neither is kept here.
+func TestTheHolderAtACopysEnd(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	log, holderId := world.net, world.holder.sidecarId
+	other := log.device("another holder", log.ownerMemberId)
+	log.admitDevice(log.owner, other, 0)
+	first := uint64(len(log.entries))
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(other))
+	second := uint64(len(log.entries))
+	before := log.log.State()
+	for _, device := range []testConfigDevice{other, world.holder} {
+		log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.hostedIndexerSet(device, false))
+	}
+	for name, test := range map[string]struct {
+		state   *ConfigState
+		entries [][]byte
+		through uint64
+		want    *Id
+	}{
+		"before another was named":       {state: before, entries: log.entries, through: first, want: &holderId},
+		"after another was named":        {state: before, entries: log.entries, through: second, want: &other.sidecarId},
+		"by the move's entry alone":      {state: before, entries: log.entries[second:], through: second, want: &other.sidecarId},
+		"by the move as it stands alone": {state: log.log.State(), through: second, want: &other.sidecarId},
+		"by nothing that is kept":        {state: before, through: second},
+	} {
+		got, err := storageEntriesHolder(test.state, test.entries, test.through)
+		if err != nil || (got == nil) != (test.want == nil) || got != nil && *got != *test.want {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
 	}
 }

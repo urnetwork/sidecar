@@ -41,7 +41,7 @@ func TestPlanLoginHasTheDeviceFetchPolicies(t *testing.T) {
 		t.Fatal("policy.json has no deadline to rewrite")
 	}
 	document = bytes.Replace(document, held, fmt.Appendf(nil, `"not_after_ms": %d`, now.Add(90*24*time.Hour).UnixMilli()), 1)
-	signature := testAttestSign(t, attest.keys.release, attest.verifier.Namespace(), document)
+	signature := testAttestSignAt(t, attest.keys.release, attest.verifier.Namespace(), document, now)
 	asked := &testPlanAskedSource{testAttestMemorySource: &testAttestMemorySource{policies: map[uint64][2][]byte{4: {document, signature}}}, asked: make(chan uint64, 4)}
 	fetcher := attest.fetcher(t, asked)
 	fetching, stop := context.WithCancel(ctx)
@@ -59,7 +59,7 @@ func TestPlanLoginHasTheDeviceFetchPolicies(t *testing.T) {
 	member := NewId()
 	desktop := newTestPlanDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, newTestPlanDefinitions(t), nil, false)
 	// the same logins on a device whose policy ran out, which has no definition of any plan
-	expired, err := newPlanStore(&planStoreArgs{Connections: desktop.store, Definitions: source})
+	expired, err := newPlanStore(&planStoreArgs{Connections: desktop.plans.connections, Definitions: source})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestPlanSigninHasTheDeviceFetchPolicies(t *testing.T) {
 	attest.clock.Set(testAttestSitting.Add(90 * 24 * time.Hour))
 	member := NewId()
 	desktop := newTestPlanDevice(t, newTestDeviceSealWorld(t), &testDeviceSealDeviceArgs{member: &member, consented: true}, newTestPlanDefinitions(t), nil, false)
-	plans, err := newPlanStore(&planStoreArgs{Connections: desktop.store, Definitions: NewPlanPolicyDefinitionSource(attest.gate, nil)})
+	plans, err := newPlanStore(&planStoreArgs{Connections: desktop.plans.connections, Definitions: NewPlanPolicyDefinitionSource(attest.gate, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}

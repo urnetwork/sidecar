@@ -368,6 +368,17 @@ func enclaveStoreCloudError(err error) error {
 		EnclaveStoreRefusedLate:   "the yes has ended: confirm it again",
 	}
 	refusal := EnclaveStoreRefusalOf(err)
+	if told := StorageActRefusal(err); refusal == "" && told != nil {
+		// what our servers say of the storage's place (storage_holder_tell.go)
+		switch {
+		case errors.Is(err, errStorageHolderUntold):
+			return cloudRefusal(CloudCodeUnavailable, told.Message)
+		case errors.Is(err, errStorageOtherHolder):
+			return cloudRefusal(CloudCodeOtherHolder, told.Message)
+		case errors.Is(err, errStorageHolderRefused):
+			return cloudRefusal(EnclaveStoreRefusedMoved, told.Message)
+		}
+	}
 	if refusal == "" {
 		return err
 	}
@@ -631,6 +642,10 @@ func (self *Sidecar) signEnclaveStoreOpen(ctx context.Context, args *enclaveStor
 	}
 	if enclaveStoreOpenMaxByteCount < len(opening.body) {
 		return nil, fmt.Errorf("an opening of %d bytes", len(opening.body))
+	}
+	// the last step before the disk can open: from here on nobody else goes on with the storage
+	if err := self.tellEnclaveStart(ctx, incarnation.enclaveId, incarnation.sidecarId, prior); err != nil {
+		return nil, err
 	}
 	// the earlier starts' sign-ins at our servers end too; kept first, so a device that dies here still ends them
 	if opening.removes, err = held.act.keepRemovesAtApi(held.signedStatements); err != nil {

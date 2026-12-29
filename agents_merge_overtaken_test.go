@@ -28,7 +28,7 @@ func TestAgentsMergeCopyOutlastsADirectorysConflict(t *testing.T) {
 			}})
 		}
 	}
-	run := &agentsMergeRun{destination: writer.repo}
+	run := &agentsMergeRun{merge: &StorageMergeArgs{}, destination: writer.repo}
 	for count, path := range []string{"kept/none.txt", "kept/once.txt", "kept/twice.txt", "kept/often.txt"} {
 		writer.server.know(path)
 		refuse(count)

@@ -34,7 +34,8 @@ func TestEveryStoreTakesFormat2FromItsFirstWrite(t *testing.T) {
 			gates:    func(networkId sidecar.Id) sidecar.ServiceGates { return sidecar.NewStorageGates(networkId, nil) },
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_GENERAL)
 			world.returnGroups(world.loseSiteUnplacedTo(&depositAuthState{networkId: world.networkId, kind: world.kind}, store.settings, store.gates(world.networkId)))
 			placeEpochRepo(t, world)
@@ -54,7 +55,7 @@ func TestEveryStoreTakesFormat2FromItsFirstWrite(t *testing.T) {
 			if versioning := writer.newestVersioning("settings/key"); versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
 				t.Fatalf("the file was written with versioning %d", versioning)
 			}
-		})
+		}
 	}
 }
 

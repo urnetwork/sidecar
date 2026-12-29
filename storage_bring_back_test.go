@@ -142,6 +142,10 @@ func (self *storageBackTestPhone) ownExport() *storageRestoreTestLoss {
 	self.t.Helper()
 	self.own.createRepo("own notes")
 	self.ownIsland(self.own)
+	// it recorded its log's genesis when it joined, by which it tells its own export from another log's
+	if err := self.sidecar.TrustFirstUse(storageJoinTestGenesis(self.own)); err != nil {
+		self.t.Fatal(err)
+	}
 	service := self.component.Service()
 	if service == nil {
 		self.t.Fatal("the phone's island is not open")
@@ -160,6 +164,8 @@ func (self *storageBackTestPhone) ownExport() *storageRestoreTestLoss {
 	}
 	own := &storageRestoreTestLoss{net: self.own}
 	own.export = own.exportOf(self.t, service, self.t.TempDir())
+	// the store learned its log with the run, and its follower stands on that log again
+	self.ownIsland(self.own)
 	return own
 }
 
@@ -393,9 +399,9 @@ func TestWhatIsNoExportOfThisNetworkIsRefused(t *testing.T) {
 		folder  StorageFolder
 		problem string
 	}{
-		{"no export", storageBackTestFolder(t, empty), StorageBringBackErrorFiles},
-		{"another network's", storageBackTestFolder(t, other), StorageBringBackErrorNetwork},
-		{"damaged", phone.loss.folder, StorageBringBackErrorFiles},
+		{label: "no export", folder: storageBackTestFolder(t, empty), problem: StorageBringBackErrorFiles},
+		{label: "another network's", folder: storageBackTestFolder(t, other), problem: StorageBringBackErrorNetwork},
+		{label: "damaged", folder: phone.loss.folder, problem: StorageBringBackErrorFiles},
 	} {
 		phone.check(picked.folder)
 		refused += 1

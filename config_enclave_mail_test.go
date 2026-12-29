@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The yes to the network's mail in one enclave (config_enclave_mail.go), through the log: who holds it and what it gives,
 // repo by repo and name by name, before and after; when it ends, and that mailcfg's keys then move on; the forms that are
 // refused, and that every reader judges alike.
@@ -206,7 +208,7 @@ func TestEnclaveMailIsTheNamedEnclavesAlone(t *testing.T) {
 }
 
 // It ends at the entry that takes it back, by a retirement or a designation without the field, and mailcfg's keys move on
-// there; a suspension and the admission's own end stop it too.
+// there, as they do at a suspension; the admission's own end stops it too.
 func TestEnclaveMailEnds(t *testing.T) {
 	enclaveId := testConfigId("the mail enclave")
 	for name, end := range map[string]struct {
@@ -223,7 +225,8 @@ func TestEnclaveMailEnds(t *testing.T) {
 		"the enclave removed": {shrinks: true, end: func(net *testMailEnclaveNet, incarnation testConfigDevice) {
 			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(incarnation, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 		}},
-		"suspended": {end: func(net *testMailEnclaveNet, incarnation testConfigDevice) {
+		// it reads mailcfg as an agent does, whose suspension closes the next generation to it
+		"suspended": {shrinks: true, end: func(net *testMailEnclaveNet, incarnation testConfigDevice) {
 			net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
 				Header: net.header(), Subject: incarnation.sidecarId.Bytes(), SuspendId: aclTestSuspendId("the mail enclave"),
 			})
@@ -232,7 +235,8 @@ func TestEnclaveMailEnds(t *testing.T) {
 			net.timeMs += (8 * 24 * time.Hour).Milliseconds()
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			net := newTestMailEnclaveNet(t)
 			net.turnEnclaveMailOn()
 			incarnation := net.letIn("mail incarnation", enclaveId)
@@ -256,7 +260,7 @@ func TestEnclaveMailEnds(t *testing.T) {
 				}
 			}
 			net.everyReaderAgrees()
-		})
+		}
 	}
 }
 
@@ -344,7 +348,8 @@ func TestEnclaveMailToAReaderFromBeforeIt(t *testing.T) {
 			return designation
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			net := newTestMailEnclaveNet(t)
 			net.letIn("mail incarnation", enclaveId)
 			statement := c.statement(net)
@@ -369,7 +374,7 @@ func TestEnclaveMailToAReaderFromBeforeIt(t *testing.T) {
 				}
 			}
 			net.everyReaderAgrees()
-		})
+		}()
 	}
 	// a retirement with the field retires, at both
 	net := newTestMailEnclaveNet(t)

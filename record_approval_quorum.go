@@ -125,6 +125,13 @@ func approvalTallyOf(state SpendState, request *StoredApprovalRequest, decisions
 	}
 	tally := &approvalTally{rule: rule}
 	evidence := rule.Evidence()
+	takes := func(channel protocol.ApprovalChannel) bool {
+		if channel == ApprovalChannelUnlock {
+			// as the spend check takes it (spendUnlockEvidence, spendUnlockAlone): the format's own list never names it
+			return rule.ApproverCount() <= 1 && spendUnlockEvidence(state, request.Action, rule)
+		}
+		return slices.Contains(evidence, channel)
+	}
 	for _, storedSigned := range decisions {
 		decision, err := ParseStoredApprovalDecision(storedSigned)
 		if err != nil || protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
@@ -139,7 +146,7 @@ func approvalTallyOf(state SpendState, request *StoredApprovalRequest, decisions
 		if slices.Contains(tally.approverIds, approverId) || !decision.Binds(request) || approvalVerifyDecision(decision, state, requesterId) != nil {
 			continue
 		}
-		if slices.Contains(evidence, protocol.ApprovalChannel(decision.Decision.GetChannel())) && (rule.Names(approverId) || rule.ClauseAdmin(approverId)) {
+		if takes(protocol.ApprovalChannel(decision.Decision.GetChannel())) && (rule.Names(approverId) || rule.ClauseAdmin(approverId)) {
 			signerId, _ := IdFromBytes(decision.Signed.GetSignerId())
 			tally.counted = append(tally.counted, storedSigned)
 			tally.approverIds = append(tally.approverIds, approverId)

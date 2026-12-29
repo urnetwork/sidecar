@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.11's instructions texts (RECORD-M6-22, RECORD-M10-04; D-MCP-29, owner decisions 169 and 170): the text a
 // session's `initialize` and `server/discover` answer, picked once by the claims value the session starts under and the

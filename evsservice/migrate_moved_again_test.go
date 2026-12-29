@@ -143,7 +143,7 @@ func TestMovedIsSignedAgainByAnotherAdminAlone(t *testing.T) {
 	}
 	world.requireServed("a third time", third)
 	requireRefusal(t, world.call(world.otherToken, http.MethodPost, "/migrate", &protocol.EvsMigrateRequest{Moved: again}),
-		http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 	world.requireServed("an admin that was", third)
 	world.requireActivated()
 }

@@ -435,6 +435,8 @@ type evacuateRun struct {
 	repos   map[sidecar.Id]*evacuateRepo
 	// each ref's head as the run last read or fenced it
 	refHeads map[string]*EvsStoredHead
+	// whether the store takes back what it lacks (rawPastHead), nil until a dead record asks
+	takesBack *bool
 	// a committed seal's parts, by the seal's place
 	sealParts map[string]map[string]bool
 	// repos already alarmed this run, so a repo's thousand records alarm once

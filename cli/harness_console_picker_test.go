@@ -149,9 +149,9 @@ func TestUrHarnessSaysWhyThereIsNoModel(t *testing.T) {
 			if err != c.err {
 				t.Errorf("the refusal became %v", err)
 			}
-			return
+			continue
 		}
-		if err == nil || !strings.HasPrefix(err.Error(), "there is no model to start with\nURnetwork has no models") || !strings.Contains(err.Error(), "ur plan connect") {
+		if err == nil || !strings.HasPrefix(err.Error(), "there is no model to start with\nURnetwork offers no models") || !strings.Contains(err.Error(), "ur plan connect") {
 			t.Errorf("no model says %v", err)
 		}
 	}

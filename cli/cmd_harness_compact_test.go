@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -96,7 +97,8 @@ func TestUrHarnessCompactWaitsForItsEndWhileThePersonTypesOn(t *testing.T) {
 		select {
 		case <-deadline:
 			t.Fatalf("the view shows %q", shown.String())
-		case <-time.After(time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 	tty.lines <- "/quit"

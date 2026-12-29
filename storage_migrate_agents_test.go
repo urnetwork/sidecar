@@ -82,8 +82,9 @@ func TestStorageMigrateAgentLabels(t *testing.T) {
 	}
 	card(test.source, testConfigId("fix"), repoId)
 	configRepoId := testConfigId("the destination's config")
+	configKey := bytes.Repeat([]byte{7}, gkmRepoKeyByteCount)
 	key, err := NewAgentRepoLabelKey(testConfigId("network"), configRepoId, &EvsRepoKey{
-		repoId: configRepoId, generation: 1, repoKey: bytes.Repeat([]byte{7}, gkmRepoKeyByteCount),
+		repoId: configRepoId, generation: 1, repoKey: configKey, firstRepoKey: configKey,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +106,7 @@ func TestStorageMigrateAgentLabels(t *testing.T) {
 		name        string
 		destination *EvsRepo
 		want        AgentName
-	}{{"the cards move as they are", nil, "fix"}, {"no agent of that name there", test.args.Destination, "fix"}} {
+	}{{name: "the cards move as they are", destination: nil, want: "fix"}, {name: "no agent of that name there", destination: test.args.Destination, want: "fix"}} {
 		if label, err := storageMigrateAgentLabelOf(t.Context(), args(c.destination), seams, repoId); err != nil || !bytes.Equal(label, key.Mac(c.want)) {
 			t.Errorf("%s: %x, %v", c.name, label, err)
 		}

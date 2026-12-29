@@ -77,6 +77,7 @@ type HarnessRunActParams struct {
 	Id      string `json:"id,omitempty"`
 }
 
+// The answer to an act on a running job or waiting message: what became of it, and the text of a message taken back.
 type HarnessRunActReply struct {
 	State string `json:"state"`
 	// of a message taken back

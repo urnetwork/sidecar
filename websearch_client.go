@@ -492,6 +492,8 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 	}
 	accepted, left := false, false
 	for i, entry := range entries {
+		// one that rested is asked after all, and what comes of it is told instead
+		passed = slices.DeleteFunc(passed, func(one *WebSearchPassedOver) bool { return one.Engine == entry.Engine })
 		run, err := (*webSearchRun)(nil), query.tierRefusal(ctx, entry)
 		if err == nil {
 			run, err = self.prepare(ctx, query, mode, line, entry, &accepted)
@@ -520,7 +522,6 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 			}
 			return nil, err
 		}
-		passed = slices.DeleteFunc(passed, func(one *WebSearchPassedOver) bool { return one.Engine == entry.Engine })
 		passed = append(passed, &WebSearchPassedOver{Engine: entry.Engine, Reason: reason})
 	}
 	return nil, webSearchRefusal(WebSearchCodeSearchOff, nil, "no search engine")
@@ -1027,12 +1028,6 @@ func (self *webSearchRun) authorize(ctx context.Context, requestId []byte, attem
 			break
 		}
 		if refusal, ok := webSearchBrokerRefusal(err); ok {
-			switch refusal.Code {
-			case WebSearchCodeSearchOff, WebSearchCodePayeeRefused, WebSearchCodePaused:
-				// the broker takes this device's searches no longer, so the next asks again before its query leaves
-				client.dropAdmission()
-				return nil, nil, 0, refusal
-			}
 			var serviceError *ComputeServiceError
 			if errors.As(err, &serviceError) && refusal.Code == WebSearchCodeSearchOff && serviceError.Reason == WebSearchReasonEngine {
 				// this engine alone is closed at the broker or the signer
@@ -1040,6 +1035,12 @@ func (self *webSearchRun) authorize(ctx context.Context, requestId []byte, attem
 				if attempt == 1 {
 					refusal.over(WebSearchPassedClosed)
 				}
+				return nil, nil, 0, refusal
+			}
+			switch refusal.Code {
+			case WebSearchCodeSearchOff, WebSearchCodePayeeRefused, WebSearchCodePaused:
+				// the broker takes this device's searches no longer, so the next asks again before its query leaves
+				client.dropAdmission()
 				return nil, nil, 0, refusal
 			}
 			if client.computeNeeded != nil && ctx.Err() == nil && refusal.Code == WebSearchCodeInsufficientQuota &&

@@ -697,6 +697,7 @@ var (
 
 // History's and List's states of a version a checked DROP covers (§18.5's History): kept and collected are the others.
 const (
+	EvsVersionStateKept        = "kept"
 	EvsVersionStateDropPending = "drop_pending"
 	EvsVersionStateDropped     = "dropped"
 )

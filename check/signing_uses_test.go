@@ -86,10 +86,6 @@ func defaultCurveUses() map[string]curveUse {
 			row: "wallet-sign-in",
 			why: "makes and keeps that wallet key, whose seed the double key beside it comes from",
 		},
-		"cli/presence_fido.go p-256": {
-			row: "presence",
-			why: "a FIDO authenticator's presence key, a P-256 point",
-		},
 		"client_key_listing.go ed25519": {
 			row: "session",
 			why: "this device's own ClientKey, compared with the platform's listing of it and published again: connect's own ClientKey proof, on which nothing rests alone",
@@ -174,6 +170,18 @@ func defaultCurveUses() map[string]curveUse {
 			row: "ssh-host",
 			why: "git's ssh front's per-network ssh-ed25519 host key: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
+		"fill/copy.go p-256": {
+			question: "the sealed copy for Apple's AutoFill (fill/copy.go): no row in 2.6 yet",
+			why:      "HPKE's P-256 public key that the app seals the logins' copy to, whose private half a helper's Secure Enclave holds: encryption, not a signature",
+		},
+		"fill/passkey.go p-256": {
+			row: "passkey",
+			why: "§15.8's passkeys for outside sites, ES256 (COSE -7), the one algorithm every relying party accepts",
+		},
+		"fill/saved.go p-256": {
+			question: "the sealed copy for Apple's AutoFill (fill/copy.go): no row in 2.6 yet",
+			why:      "HPKE's P-256 key that a helper seals what it saved to, the app's alone to open: encryption, not a signature",
+		},
 		"git_host_person_key.go ed25519": {
 			row: "ssh-host",
 			why: "the person's own ssh-ed25519 key for a git host outside URnetwork, which signs in there and nowhere else: for which §2.6's SSH row (a member's sshsig key) is no row",
@@ -222,13 +230,25 @@ func defaultCurveUses() map[string]curveUse {
 			row: "outside",
 			why: "an inbound message's ed25519-sha256 DKIM signature (RFC 8463), the sender's choice",
 		},
-		"mail_passkey.go p-256": {
-			row: "passkey",
-			why: "§15.8's passkeys for outside sites, ES256 (COSE -7), the one algorithm every relying party accepts",
+		"mail_passkey_windows_request.go p-256": {
+			row: "outside",
+			why: "Windows 11's own signature on a passkey request, under the key it gave when the app signed up: Windows' choice",
+		},
+		"mail_passkey_windows_request.go rsa-2048": {
+			row: "outside",
+			why: "the least RSA taken of the key Windows signs its passkey requests with: Windows' choice",
 		},
 		"page_member_presence_browser.go p-256": {
 			row: "presence",
 			why: "the browser authenticator's presence key, a P-256 point, beside the deciding device's double signature",
+		},
+		"plan_jwks.go p-256": {
+			row: "outside",
+			why: "xAI's ES256 signature on its ID token, under a key at its own metadata's address",
+		},
+		"plan_jwks.go rsa-2048": {
+			row: "outside",
+			why: "the least RSA taken of OpenAI's RS256 key for its ID token",
 		},
 		"presence_auth_data.go p-256": {
 			row: "presence",

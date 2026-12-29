@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The run tools' half that reaches a connected harness's session (§15.2, §7.12; entry 29 items 6 and 7), which
 // tools_harness_run.go registers with sidecar's own Harness's half. The MCP client can request a task but cannot
@@ -14,6 +14,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -156,12 +157,12 @@ func mcpAttachedModels(choices []*sidecar.AttachedModelChoice) []*McpHarnessMode
 }
 
 // A model id, an effort or a tool's name as harnesses write them.
-var mcpHarnessWordPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,127}$`)
+var mcpHarnessWordPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,127}$`) })
 
 // A session's word as the answer carries it: as it is where it is one identifier, which harness_run takes back, else
 // fenced as any other text of a session's.
 func mcpHarnessWord(result *McpResult, word string) string {
-	if word == "" || mcpHarnessWordPattern.MatchString(word) {
+	if word == "" || mcpHarnessWordPattern().MatchString(word) {
 		return word
 	}
 	return result.Fence(word)

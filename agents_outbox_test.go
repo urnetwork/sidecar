@@ -405,21 +405,9 @@ func TestOutboxWaitsForAStoreThatDropsNothing(t *testing.T) {
 
 // A Sidecar runs its agents' outbox for its lifetime, and has it flush once its network's authority is installed.
 func TestSidecarRunsItsAgentsOutbox(t *testing.T) {
-	agentsOf := func(ctx context.Context) (*Sidecar, *AgentsClient) {
-		t.Helper()
-		core := testComputeSidecar()
-		core.ctx = ctx
-		core.compute.Store(newSidecarComputeComponents(core, slices.DeleteFunc(slices.Clone(sidecarComputeRegistrations),
-			func(registration *sidecarComputeRegistration) bool { return registration.name != agentsComponentName })))
-		client, err := core.AgentsClient()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return core, client
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
 	defer cancel()
-	_, running := agentsOf(ctx)
+	_, running := newTestAgentsUpkept(t, ctx)
 	for range 3 {
 		// the second wake has room only once the outbox's loop took the first
 		select {
@@ -430,7 +418,7 @@ func TestSidecarRunsItsAgentsOutbox(t *testing.T) {
 	}
 	ended, end := context.WithCancel(context.Background())
 	end()
-	core, client := agentsOf(ended)
+	core, client := newTestAgentsUpkept(t, ended)
 	defer core.InstallAuthority(newTestActAuthority())()
 	select {
 	case <-client.outboxWake:

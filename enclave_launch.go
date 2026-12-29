@@ -834,6 +834,9 @@ func (self *EnclaveLimitError) Error() string {
 
 // The broker's own refusal.
 func (self *EnclaveLimitError) Unwrap() error {
+	if self.refused == nil {
+		return nil
+	}
 	return self.refused
 }
 
@@ -850,6 +853,9 @@ func (self *EnclaveCapacityError) Error() string {
 
 // The broker's own refusal.
 func (self *EnclaveCapacityError) Unwrap() error {
+	if self.refused == nil {
+		return nil
+	}
 	return self.refused
 }
 
@@ -920,7 +926,10 @@ func (self *enclaveLaunchEffect) Run(ctx context.Context, effectKey []byte) ([]b
 	}
 	if self.person {
 		ctx = context.WithValue(ctx, enclaveAcceptedContextKey{}, true)
-		self.launch.starts.update(self.review.EnclaveId, func(start *enclaveStart) { start.state = EnclaveStartCreating })
+		if self.spec.StartId == (Id{}) {
+			// a later start of an enclave has its settings file and is no launch of starts, which nothing would end
+			self.launch.starts.update(self.review.EnclaveId, func(start *enclaveStart) { start.state = EnclaveStartCreating })
+		}
 	}
 	ref, err := self.launch.host.Run(ctx, self.review, bytes.Clone(self.canonical), bytes.Clone(effectKey))
 	if enclaveBalanceRefused(err) {

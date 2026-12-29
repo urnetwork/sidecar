@@ -111,6 +111,13 @@ func TestAttachedRunMessageGrammar(t *testing.T) {
 	if _, err := parse(`{"op":"queued","device":"laptop","label":"project","place":1,"reason":" "}`); !errors.Is(err, ErrAgentMessageInvalid) {
 		t.Fatal("a queued receipt took a blank reason")
 	}
+	// a queued receipt alone says whether the harness can start another session
+	if run, err := parse(`{"op":"queued","device":"laptop","label":"project","place":1,"can_start":true}`); err != nil || !run.Run.CanStart {
+		t.Fatalf("a queued receipt lost that another session can start: %v", err)
+	}
+	if _, err := parse(`{"op":"started","path":"hook","can_start":true}`); !errors.Is(err, ErrAgentMessageInvalid) {
+		t.Fatal("a started receipt took a queued one's member")
+	}
 	watch := &AgentInboxWatch{}
 	if watch.addressed(nil, nil, Id{}, &AgentMessageRead{Message: baseMessage}) {
 		t.Fatal("a run woke a Harness agent")

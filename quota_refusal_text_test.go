@@ -14,7 +14,7 @@ func TestEveryLimitHasItsWords(t *testing.T) {
 	placeholder := regexp.MustCompile(`\{[a-z]+\}`)
 	keys := append([]QuotaRefusalKey{{Key: "a_limit_of_later", Help: QuotaRefusalHelpFree}, {Key: "", Help: QuotaRefusalHelpFree}}, QuotaRefusalKeys...)
 	for _, key := range keys {
-		if _, ok := quotaTextRows[key.Key]; !ok && key.Key != "a_limit_of_later" && key.Key != "" {
+		if _, ok := quotaTextRows()[key.Key]; !ok && key.Key != "a_limit_of_later" && key.Key != "" {
 			t.Errorf("%s has no words", key.Key)
 		}
 		for _, upgrade := range []bool{false, true} {

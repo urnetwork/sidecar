@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The gateway's run handles over the daemon's run bindings (DESIGN-COMPUTE §8.9, D-GW-7, owner decision 448; GW-M12-02):
 // sidecar.GatewayRunBinder's implementation, over RunBinder's index of harness processes and their runs (hook_bind.go),

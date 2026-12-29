@@ -149,6 +149,8 @@ func newTestGivenFolderWorld(t *testing.T) *testGivenFolderWorld {
 	t.Helper()
 	world := &testGivenFolderWorld{t: t, sidecar: newTestSidecar(t), phone: &testGivenFolderPhone{files: map[string]string{}},
 		gate: &testGivenFolderGate{t: t, says: true, ended: map[string]*SidecarOutcome{}}}
+	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	world.sidecar.instance, world.sidecar.networkId = instance, &testNetworkId
 	t.Cleanup(world.sidecar.SetGivenFolderAccess(world.phone))
 	var err error
 	if world.folder, err = world.sidecar.GiveFolder(Id{}, "Taxes", "iCloud Drive", []byte("bookmark")); err != nil {

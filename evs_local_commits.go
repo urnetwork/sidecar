@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // What a git ref update carries (DESIGN-DETAILS 8.2.3), read from a mount's bare repository: the local tier's half of
 // gitPublishSource's carried and reachedBy, by the system git's rev-list:

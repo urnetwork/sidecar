@@ -3,10 +3,13 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Ends the designation that the test set, or answers the error it was given once.
@@ -21,6 +24,11 @@ func (self *testCloudNetwork) cloudEndIndexer(ctx context.Context, record *Cloud
 		self.ended = append(self.ended, *record.EnclaveId)
 	}
 	return nil
+}
+
+// See cloudWizardNetwork: what the test's network ends, it has read.
+func (self *testCloudNetwork) cloudAwaitEnded(ctx context.Context, ended []*bridge.AuthPin) error {
+	return self.fail("await_ended")
 }
 
 // A cloud whose delete has its two halves.
@@ -41,6 +49,12 @@ func (self *testCloudErasingAdapter) EraseRest(ctx context.Context, stack *Cloud
 	return self.left, nil
 }
 
+// Has record name an indexer enclave, with the B and the nonce that its VM was made with.
+func testCloudIndexerEnclave(record *CloudStackRecord, enclaveId Id) {
+	record.Kind, record.EnclaveId = CloudKindIndexerEnclave, &enclaveId
+	record.Bootstrap, record.Nonce = []byte("a synthetic B"), bytes.Repeat([]byte{0x07}, 32)
+}
+
 // A world with this device's own indexer enclave, its record, and the network naming it as its mail computer.
 func newTestCloudEraseWorld(t *testing.T) (*testCloudClaimWorld, *testCloudErasingAdapter, Id, Id) {
 	t.Helper()
@@ -49,7 +63,7 @@ func newTestCloudEraseWorld(t *testing.T) (*testCloudClaimWorld, *testCloudErasi
 	world.rebuild(t, adapter)
 	stackId, enclaveId := testConfigId("the phone's stack"), testConfigId("the phone's enclave")
 	world.write(t, stackId, world.store.phone, func(record *CloudStackRecord) {
-		record.Kind, record.EnclaveId = CloudKindIndexerEnclave, &enclaveId
+		testCloudIndexerEnclave(record, enclaveId)
 	})
 	world.network.indexers = map[Id]bool{enclaveId: true}
 	return world, adapter, stackId, enclaveId
@@ -98,7 +112,7 @@ func TestCloudClaimedDeleteEndsTheIndexersDesignation(t *testing.T) {
 		enclaveId := testConfigId("the laptop's enclave")
 		world.network.indexers = map[Id]bool{enclaveId: true}
 		world.write(t, world.stackId, world.store.laptop, func(record *CloudStackRecord) {
-			record.Kind, record.EnclaveId = CloudKindIndexerEnclave, &enclaveId
+			testCloudIndexerEnclave(record, enclaveId)
 		})
 		var err error
 		if way == "deleted" {

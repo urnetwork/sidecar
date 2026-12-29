@@ -563,6 +563,14 @@ type mailConfigCreateBurnerEffect struct {
 	burner *protocol.MailBurner
 }
 
+var _ SidecarEndedEffect = (*mailConfigCreateBurnerEffect)(nil)
+
+// Whether the use speaks for no later call: one that made an address ahead doesn't, since every such address is asked for
+// by the same action, and the one made before is no answer to the next.
+func (self *mailConfigCreateBurnerEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	return len(self.burner.GetSpare()) != 0
+}
+
 // Takes the first of the key's labels whose path never stood, or the one an earlier run under the key took.
 func (self *mailConfigCreateBurnerEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
 	config := self.config

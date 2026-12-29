@@ -52,7 +52,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/urnetwork/connect/releasesig"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What the wizard reads of its network and does there: a Sidecar, or a test's fake.
@@ -75,6 +77,8 @@ type cloudWizardNetwork interface {
 	cloudKeepsStore(sidecarId Id) (bool, error)
 	// Ends the designation of a deleted indexer enclave (cloud_indexer_end.go).
 	cloudEndIndexer(ctx context.Context, record *CloudStackRecord) error
+	// Waits until this device's own state holds the log's entries that ended an enclave's device.
+	cloudAwaitEnded(ctx context.Context, ended []*bridge.AuthPin) error
 	// Whether a computer in the person's own cloud may become the network's store (owner decision 1481).
 	cloudTakesStore() bool
 	// Whether this device asks the person itself before an act in their cloud, as a browser does, and the question: nil
@@ -1057,6 +1061,12 @@ func (self *cloudCreateRun) admit(ctx context.Context, record *CloudStackRecord)
 	}
 	approvalId, err := network.OpenCloudIndexerAdmission(ctx, *record.SidecarId, record.SafetyNumber)
 	switch {
+	case errors.Is(err, ErrSidecarApprovalAuthority) && network.cloudAdmitted(*record.SidecarId):
+		// the person's approval landed since the look above, while api was asked for the VM's identity
+		return "", nil
+	case record.ApprovalId != nil && errors.Is(err, errCloudIdentityUnread) && !errors.Is(ctx.Err(), context.Canceled):
+		// the approval is open already, and a phone that changes networks misses an answer: the next look asks again
+		return "admission", nil
 	case errors.Is(err, ErrCloudIndexerAdmissionDenied):
 		return "", cloudRefusal(CloudCodeDenied, "the VM's admission was denied")
 	case errors.Is(err, ErrCloudIndexerAdmissionDecided):
@@ -1376,8 +1386,21 @@ func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStor
 		if !self.endsWithDelete(record, store.holds) {
 			return nil, cloudRefusal(CloudCodeRevokeFirst, "revoke the VM's device before its VM and disk are deleted")
 		}
-		if isOnItsWay, err = self.end(ctx, record); err != nil {
+		ended := []*bridge.AuthPin{}
+		if isOnItsWay, ended, err = self.end(ctx, record); err != nil {
 			return nil, err
+		}
+		if !isOnItsWay && record.Kind == CloudKindIndexerEnclave {
+			// its designation ends after its device, and this device's own state says whether the device is out
+			isRead, err := self.awaitEnded(ctx, ended)
+			if err != nil {
+				return nil, err
+			}
+			if !isRead && !store.loses {
+				return nil, cloudRefusal(CloudCodeConflict, cloudSigningOutText)
+			}
+			// a log on the disk that goes closes with its device, and this device may never read that end
+			isOnItsWay = !isRead
 		}
 	}
 	indexerStands, err := self.endIndexer(ctx, record, false)
@@ -1385,9 +1408,13 @@ func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStor
 		// the log that would take the revocation is on the disk that goes, by the person's word, with everything it let in
 		indexerStands, err = true, nil
 	}
+	if store.loses && errors.Is(err, ErrSidecarActPending) {
+		// as above: a log that closed with its device takes the designation's end no more
+		indexerStands, err = true, nil
+	}
 	if stands && CloudErrorCode(err) == CloudCodeRevokeFirst {
 		// the revocation is signed and on its way: the designation ends after it, and nothing goes before both
-		return nil, cloudRefusal(CloudCodeConflict, "the server's device is being signed out: delete it again in a moment")
+		return nil, cloudRefusal(CloudCodeConflict, cloudSigningOutText)
 	}
 	if err != nil {
 		return nil, err
@@ -1423,6 +1450,21 @@ func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStor
 	}
 	erased.IndexerStands = indexerStands
 	return erased, self.dropStack(ctx, read)
+}
+
+// What a delete answers while the log's word that the enclave's device is out is still to come.
+const cloudSigningOutText = "the server's device is being signed out: delete it again in a moment"
+
+// Waits until this device has read the log's entries that ended an enclave's device, for EndReadTimeout at most. The
+// answer is false where they weren't read by then.
+func (self *CloudWizard) awaitEnded(ctx context.Context, ended []*bridge.AuthPin) (bool, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, self.settings.EndReadTimeout)
+	defer cancel()
+	err := self.network.cloudAwaitEnded(waitCtx, ended)
+	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Whether a delete ends the record's enclave itself, holds saying that it has the network's store: Stop refuses such a one
@@ -1844,7 +1886,12 @@ func (self *Sidecar) cloudDesignate(ctx context.Context, record *CloudStackRecor
 	designation := &IndexerDesignation{
 		SidecarId: *record.SidecarId, Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Services: services, Store: record.Store,
 	}
-	return self.DesignateIndexerSidecar(ctx, designation, SidecarActConfirmed, nil)
+	err := self.DesignateIndexerSidecar(ctx, designation, SidecarActConfirmed, nil)
+	if err != nil {
+		// the wizard answers in general words, and nothing of the cloud's is in this error
+		self.log.Infof("[cloud]the designation of a new machine did not file: %s", err)
+	}
+	return err
 }
 
 // What a host gives NewCloudWizardOn. Without an explicit minter the wizard uses the enrolled device's
@@ -1988,11 +2035,19 @@ func (self *Sidecar) newCloudEnclaveProvider(settings *CloudSettings) (*CloudEnc
 	if err != nil {
 		return nil, err
 	}
+	// nil for the keys built in
+	var releaseKeys *releasesig.Keys
+	if settings != nil && settings.enclaveRelease != nil {
+		release, releaseKeys = settings.enclaveRelease, settings.enclaveReleaseKeys
+	}
 	collateral, err := NewCloudAttestCollateralClient(&AttestCollateralClientArgs{
 		Settings: self.settings.Attest, Egress: egress, Clock: self.clock, Log: self.log,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if settings != nil && settings.enclaveCollateral != nil {
+		collateral = settings.enclaveCollateral()
 	}
 	offers := settings
 	if offers == nil {
@@ -2000,7 +2055,7 @@ func (self *Sidecar) newCloudEnclaveProvider(settings *CloudSettings) (*CloudEnc
 	}
 	var provider *CloudEnclaveProvider
 	provider, err = NewCloudEnclaveProvider(&CloudEnclaveProviderArgs{
-		Sidecar: self, Verifier: verifier, Admitter: admitter, Policy: policy, Release: release, Collateral: collateral,
+		Sidecar: self, Verifier: verifier, Admitter: admitter, Policy: policy, Release: release, ReleaseKeys: releaseKeys, Collateral: collateral,
 		Settings: enclaveSettings, Clock: self.clock,
 		ReleaseMissing: func(cloud string) string {
 			offer := offers.Clouds[cloud]

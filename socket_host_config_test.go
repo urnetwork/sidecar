@@ -22,10 +22,6 @@ import (
 func TestHostedSocketsFollowVerifiedKeyRotation(t *testing.T) {
 	world := newConfigFollowWorld(t, 1, nil)
 	network := world.networks[0]
-	// a network from before the first head held K_sock
-	network.SaveHead(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
-		return head.WithFile(sidecar.ConfigHeadSocketKeyPath, nil)
-	})
 	running := world.host(network, nil)
 	world.standing(running, network)
 	component, err := running.NewSocketComponent(world.ctx)

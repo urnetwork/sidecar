@@ -242,8 +242,8 @@ type HarnessSettings struct {
 	// skill_read, so an agent on it reads the area skills its system message lists (DESIGN-COMPUTE §20.9; QD-1869).
 	SmallToolNames []string
 	// The most bytes of tool declarations one system message carries, each declaration counted as its JSON: 8 KiB,
-	// half the session record's item (RecordBodySettings.SessionItemByteCount), so a message journals within it
-	// beside its sections. A run's start or a historical strength change that declares more journals the rest in system messages that
+	// half the session record's item (RecordBodySettings.SessionItemByteCount), and in a message with sections no more
+	// than they leave of the item, so a message journals within it (harnessPiSystemToolRuns). A run's start or a historical strength change that declares more journals the rest in system messages that
 	// follow it, each adding the next declarations within this; a declaration past it goes alone. Non-positive puts
 	// every declaration in one message.
 	SystemToolByteCount int

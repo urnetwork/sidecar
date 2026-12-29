@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Imports (DESIGN-DETAILS 8.2.6; QD-603, QD-604): `ur evs import <dir> [<ref>]` brings history whose committers are
 // not this sidecar's into a ref of a mounted repo. A repo admin's device runs it, by the daemon itself and not through

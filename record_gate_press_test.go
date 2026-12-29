@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // Owner decision 1482: the person's no to what they pressed themselves ends that request alone. The press that waited on it
 // hears the no, and the next press files a new request, which needs a yes of its own. An agent's act, one in a run or with
@@ -40,7 +40,8 @@ func TestAPersonsNoEndsTheirOwnRequestAlone(t *testing.T) {
 	for _, here := range []bool{false, true} {
 		for _, says := range []bool{false, true} {
 			name := map[bool]string{false: "a phone's no", true: "a no here"}[here] + map[bool]string{false: ", the caller doesn't say", true: ", the caller says"}[says]
-			t.Run(name, func(t *testing.T) {
+			t.Log(name)
+			{
 				var world *testApprovalWorld
 				deny := func(request *StoredApprovalRequest) { world.phoneDenies(request) }
 				if here {
@@ -99,7 +100,7 @@ func TestAPersonsNoEndsTheirOwnRequestAlone(t *testing.T) {
 				if runs, _ := world.effect.counts(); runs != 1 || world.status(first.ApprovalId()) != ApprovalStatusDenied {
 					t.Fatalf("it ran %d times, and the first is %s", runs, world.status(first.ApprovalId()))
 				}
-			})
+			}
 		}
 	}
 }
@@ -123,7 +124,8 @@ func TestANoStandsForWhatThePersonDidNotPress(t *testing.T) {
 		"what a page's text chose":    {ctx: press, edit: func(action *SidecarAction, runId Id, agentId Id) { action.readerTarget = true }},
 		"what may have been done yet": {ctx: press, edit: unchanged, later: func(action *SidecarAction) { action.earlier = &ApprovalEarlierAct{} }},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			world := newTestApprovalWorld(t)
 			act := func() *SidecarAction {
 				action := world.pressed("someone@example.com")
@@ -148,7 +150,7 @@ func TestANoStandsForWhatThePersonDidNotPress(t *testing.T) {
 			if world.log.filedCount() != filed {
 				t.Fatal("it asked again")
 			}
-		})
+		}
 	}
 	// the person's answer in a run is that run's
 	runId := NewId()

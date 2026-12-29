@@ -52,6 +52,11 @@ func urPickerRowLine(row *sidecar.InferPickerRow) string {
 	return sidecar.HarnessSanitizeLine(strings.Join(parts, " · "))
 }
 
+// What the check of the row's machines leaves unproven or open (AttestGpuNote), printable; empty for nothing.
+func urPickerGpuNotes(row *sidecar.InferPickerRow) string {
+	return sidecar.HarnessSanitizeLine(sidecar.AttestGpuNotesText(row.GpuNotes()))
+}
+
 // The line view and console share the picker rows and their order.
 func urPickerLines(view *sidecar.InferPicker) []string {
 	lines := []string{view.Title}
@@ -83,6 +88,9 @@ func urPickerLines(view *sidecar.InferPicker) []string {
 			mark = "✓ "
 		}
 		lines = append(lines, mark+urPickerRowLine(row))
+		if notes := urPickerGpuNotes(row); notes != "" {
+			lines = append(lines, "    "+notes)
+		}
 	}
 	return lines
 }

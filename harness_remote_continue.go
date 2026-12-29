@@ -73,7 +73,7 @@ func (self *harnessContinueLink) resolveAs(ctx context.Context, local *sshDevice
 	if err != nil || place == nil || place.sidecarId != local.device {
 		return none, core.noContinuation("no vault to read the enclaves' settings in")
 	}
-	scope, err := core.settledMemberScope(ctx, place.memberId)
+	scope, err := core.memberScopeWithin(ctx, core.captureEnclaveCommandScope, place.memberId)
 	if err != nil || scope == nil {
 		return none, core.noContinuation("the member's scope does not stand")
 	}
@@ -340,6 +340,23 @@ func (self *harnessContinueLink) SendContinuation(ctx context.Context, plan Sess
 	return self.sendConfirmed(ctx, plan, nil, nil)
 }
 
+// The link to the enclave of name for one continuation, until end. An app opens it over its member replica, as it does its
+// person's own views of that enclave. ur daemon has no replica: there the link stands on the scope that the enclave was
+// found by, through a permission made here for this one sending. Nobody else holds it, so nothing but the continuation goes
+// over that link (owner decision 1671).
+func (self *harnessContinueLink) openManagement(ctx context.Context, name string) (lease *HarnessManagement, end func(), err error) {
+	life, stop := context.WithCancel(ctx)
+	lease, err = self.owner.openHarnessManagementAs(life, self.owner.ownEnclavePermit(life), "enclave:"+name)
+	if err != nil {
+		stop()
+		return nil, nil, err
+	}
+	return lease, func() {
+		lease.Close()
+		stop()
+	}, nil
+}
+
 // Only a successful gate can supply the effect key. The optional guard
 // revalidates a tool's exact decision immediately before the signed send.
 func (self *harnessContinueLink) sendConfirmed(ctx context.Context, plan SessionContinuePlan, key []byte, currentCall func() bool) (*SessionContinued, error) {
@@ -356,11 +373,11 @@ func (self *harnessContinueLink) sendConfirmed(ctx context.Context, plan Session
 	if err != nil || current != target {
 		return nil, ErrSessionContinueEnclave
 	}
-	lease, err := self.owner.OpenHarnessManagement(ctx, "enclave:"+target.Name)
+	lease, end, err := self.openManagement(ctx, target.Name)
 	if err != nil {
 		return nil, err
 	}
-	defer lease.Close()
+	defer end()
 	isCurrent := false
 	var reply *HarnessRpcResponse
 	err = lease.ask(ctx, lease.startTimeout(), func(ctx context.Context, session *HarnessRemoteSession) (err error) {

@@ -16,7 +16,8 @@ package sidecar
 // What a registration, a Find and a ticket hold at most, and what a registration's zero fields take.
 type SocketFormatSettings struct {
 	// The most bytes a registration's claim holds: 4,334, room for a §6 Signed over a SocketRegistrationClaim of
-	// at most a name, a listen id, a protocol, an app_mode and an evs/store registration's store_genesis (§9.5):
+	// at most a name, a listen id, a protocol, an app_mode and an evs/store registration's store_genesis or a program page's
+	// program_share (§9.5):
 	// the 1,024 bytes an Ed25519 signature left, and the 3,310 bytes more the identity key's double signature takes,
 	// 3,373 bytes and a 2-byte length for 64 and a 1-byte one (owner decision 821).
 	ClaimMaxByteCount int

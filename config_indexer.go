@@ -204,13 +204,12 @@ func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subje
 		return self.checkHostedMerge(statement, subjectId)
 	} else {
 		subject := self.sidecars[subjectId]
-		_, isEnclave := ConfigRowEnclaveAdmission(subject)
 		switch {
 		case moving:
 			return fmt.Errorf("%w: a hosted designation of that device stands", ErrConfigRule)
 		case subject == nil || subject.GetRevokedAt() != 0:
 			return fmt.Errorf("%w: a designation of no admitted sidecar", ErrConfigRule)
-		case subject.GetEphemeral() || configRowReadOnly(subject) || configRowPaired(subject) || configRowEnclave(subject) || isEnclave:
+		case !configRowKeepsStore(subject):
 			return fmt.Errorf("%w: storage comes from a lasting device of the network's own", ErrConfigRule)
 		case !self.ownersOwnDevice(subjectId, statement.timeMs):
 			return fmt.Errorf("%w: storage comes from a device that its Owner agreed to", ErrConfigRule)
@@ -438,6 +437,21 @@ func (self *ConfigState) StoreIndexer() (ConfigIndexer, bool) {
 	return earliest, found
 }
 
+// The device that this state named last for the network's storage: the store indexer's or, where none serves, the newest of the
+// designations that were never retired, whatever became of its device since. False where it never named one.
+func (self *ConfigState) lastStoreIndexer() (ConfigIndexer, bool) {
+	if indexer, ok := self.StoreIndexer(); ok {
+		return indexer, true
+	}
+	last, found := ConfigIndexer{}, false
+	for _, key := range self.indexerKeys() {
+		if row := self.indexers[key]; row.GetStore() && (!found || last.At < row.GetAt()) {
+			last, found = self.configIndexer(key, row), true
+		}
+	}
+	return last, found
+}
+
 // Whether a store designation of the device stands behind the store indexer's, the earliest: the end of that one, which a
 // naming signs beside it, never landed.
 func (self *ConfigState) namedBehindStore(sidecarId Id) bool {
@@ -479,6 +493,16 @@ func (self *ConfigState) keepsStore(sidecarId Id) bool {
 	}
 	for _, key := range self.indexerKeys() {
 		if key.sidecarId == sidecarId && self.indexers[key].GetStore() {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether a store designation names the device, whatever became of the device since.
+func (self *ConfigState) storeWasNamed(sidecarId Id) bool {
+	for key, row := range self.indexers {
+		if key.sidecarId == sidecarId && row.GetStore() {
 			return true
 		}
 	}
@@ -872,6 +896,14 @@ func (self *IndexerStoreElsewhereError) Unwrap() error {
 // Which other devices are known to have a store whose files can't come along (storage_elsewhere.go); nil on the legs that list none.
 var storesElsewhere func(self *Sidecar, ctx context.Context) []*StoreElsewhere
 
+// Has our servers know which device has the storage before the log names subjectId in its place (storage_holder_tell.go), nil
+// on a build that moves none.
+var storeHolderBefore func(self *Sidecar, ctx context.Context, subjectId Id) error
+
+// Has our servers know which device has the storage after they took this device's removal of removedId (storage_holder_other.go),
+// nil on a build that moves none.
+var storeHolderAfterRemoval func(self *Sidecar, ctx context.Context, removedId Id)
+
 // The verified state of an authority that is the config follower's (ConfigAuthority), or embeds it.
 type configStateAuthority interface {
 	configVerifiedState() *ConfigState
@@ -1207,6 +1239,11 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		// named once more, the holder's designation is the newest, and another that still stood would hold the store
 		indexer, stands := state.StoreIndexer()
 		endsFirst = stands && indexer.SidecarId == subjectId
+		if storeHolderBefore != nil && designation.hands == nil && designation.signs == nil {
+			if err := storeHolderBefore(self, ctx, subjectId); err != nil {
+				return err
+			}
+		}
 	case len(services) == 0:
 		return errors.New("a designation names at least one service")
 	case designation.EnclaveId != nil:

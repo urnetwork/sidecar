@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -144,6 +146,55 @@ func TestHarnessUnrecordableToolDoesNotWritePartialSystem(t *testing.T) {
 	}
 	if state.hourByteCount != 0 {
 		t.Errorf("a failed system start charged %d bytes", state.hourByteCount)
+	}
+}
+
+// The system messages that a run starts with journal whole, with no text set apart, in both strengths and with every skill
+// of the release listed: a run of a few words then needs no blob, and past a full history share it waits whole on its
+// device. Every tool is declared once, in order.
+func TestHarnessSystemMessagesNeedNoBlob(t *testing.T) {
+	skillText, err := SkillText(SkillProfileLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := []*SidecarSkill{}
+	for _, skill := range sidecarSkills() {
+		set = append(set, &skill)
+	}
+	list, err := harnessSkillReadSkill(set)
+	if err != nil || list == nil {
+		t.Fatalf("the list of the release's skills: %v", err)
+	}
+	settings := DefaultHarnessSettings()
+	limit := DefaultRecordBodySettings().SessionItemByteCount
+	for _, strength := range []HarnessStrength{HarnessStrengthStrong, HarnessStrengthWeak} {
+		for _, descriptionByteCount := range []int{100, 700, 3000, 9000} {
+			tools := []*HarnessPiTool{}
+			for i := range 30 {
+				tools = append(tools, &HarnessPiTool{Name: fmt.Sprintf("rehearsal_check_%02d", i), Description: strings.Repeat("d", descriptionByteCount),
+					Parameters: json.RawMessage(`{"type":"object"}`)})
+			}
+			sections := harnessStrengthSections(strength, "", harnessThreadsTaught+"\n\n"+skillText, &harnessToolSet{skills: []*HarnessToolSkill{list}}, "", false)
+			entries := harnessPiSystemEntries("", sections, harnessPiSystemToolRuns(sections, tools, settings.SystemToolByteCount), time.UnixMilli(1_700_000_000_000))
+			names := []string{}
+			for i, entry := range entries {
+				item, err := entry.Json()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if limit < len(item) {
+					t.Errorf("%s, tools of %d bytes: system message %d is an item of %d bytes, past %d", strength, descriptionByteCount, i, len(item), limit)
+				}
+				added := []*HarnessPiTool{}
+				entry.Message().object.decode("toolsAdded", &added)
+				for _, tool := range added {
+					names = append(names, tool.Name)
+				}
+			}
+			if len(names) != len(tools) || !slices.IsSorted(names) {
+				t.Errorf("%s, tools of %d bytes: the messages declare %q", strength, descriptionByteCount, names)
+			}
+		}
 	}
 }
 

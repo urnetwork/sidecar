@@ -301,6 +301,17 @@ func TestHarnessCompactTakesTheSummaryTheRecordHolds(t *testing.T) {
 	testHarnessStrongParts(t, "a summary not put in")
 }
 
+// The recorder's log, whose warnings say why a call isn't recorded.
+type testReceiptPartsLog struct {
+	Logger
+
+	t *testing.T
+}
+
+func (self testReceiptPartsLog) Warningf(format string, args ...any) {
+	self.t.Logf(format, args...)
+}
+
 // Runs the scenario's prompts through a native Harness on the signed record and checks its model_call entries.
 func testHarnessStrongParts(t *testing.T, scenario string) {
 	t.Helper()
@@ -351,6 +362,7 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		Runs:    runs,
 		Clock:   clock,
 		Catalog: infer.router.Catalog,
+		Log:     testReceiptPartsLog{Logger: NewNoopLogger(), t: t},
 	}, journal)
 	receipts := []*harnessTurnReceipt{}
 	observe := func(id Id, event *HarnessEvent) {

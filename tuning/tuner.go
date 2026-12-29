@@ -757,7 +757,7 @@ func haltOf(ctx context.Context, err error) *halt {
 
 // The pause a model's failure asks for at once, nil for one that may pass by itself.
 func haltOfModel(failure *sidecar.InferError) *halt {
-	if failure == nil {
+	if !sidecar.HarnessTrialFailureStays(failure) {
 		return nil
 	}
 	switch failure.Code {

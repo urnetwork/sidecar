@@ -24,6 +24,7 @@ import (
 	"slices"
 )
 
+// The key under which a call's context names the kinds of act that the person's call starts.
 type personStartKey struct{}
 
 // One call's mark: the kinds the person's call starts, and the run it answers in, the zero Id for none.
@@ -49,6 +50,7 @@ func carryPersonStart(from context.Context, to context.Context) context.Context 
 	return context.WithValue(context.WithValue(to, personStartKey{}, from.Value(personStartKey{})), personWaitsKey{}, from.Value(personWaitsKey{}))
 }
 
+// The key under which a call's context says that the person waits for the act.
 type personWaitsKey struct{}
 
 // ctx of a press that has waited on the requests approvalIds since the person pressed, and on none as they press. A no to

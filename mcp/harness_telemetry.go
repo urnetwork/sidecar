@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The telemetry pair (§16.18's harness OpenTelemetry; I-17; QD-822, which reads I-7's credential as one that
 // administers, reads or signs): the bearer token and loopback port `ur install` draws once for the instance

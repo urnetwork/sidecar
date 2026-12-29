@@ -53,13 +53,15 @@ func testSshIncarnationIn(t *testing.T, cloud string) (*testSshDevices, *testEnc
 	}
 	world := newTestEnclaveVerifyWorldOf(t, ComputePolicyCpuTdx, bootstrap)
 	world.keys.SshHostPublicKey = public
-	if cloud != "" {
-		world.provider.Id = cloud
-	}
 	world.provider.Schemes = append(world.provider.Schemes, ComputePolicySchemeEnclaveSession)
 	verified, err := world.verifier.Verify(t.Context(), world.args(world.evidence(world.nonce, bootstrap, world.keys, nil)))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cloud != "" {
+		// what an own cloud's evidence proves beside this, its signed release first, is that verifier's and tested there:
+		// here the record alone names the cloud
+		world.provider.Id, verified.Result.Provider = cloud, cloud
 	}
 	host := &sshEnclaveInstance{
 		id: provision.EnclaveId, network: provision.NetworkId, device: device.sidecarId,

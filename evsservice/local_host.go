@@ -49,9 +49,13 @@ func LocalEvsSettings(memoryByteCount int64) *LocalEvsHostSettings {
 	}
 	quota := DefaultQuotaGateSettings()
 	quota.OverLimitEveryCheck = true
+	purger := DefaultPurgerSettings()
+	// the person who quits an app that holds the store doesn't wait for the readers' allowance: what the queue loses, the
+	// pass at the store's next open deletes (local_jobs.go)
+	purger.DrainTimeout = 0
 	return &LocalEvsHostSettings{
 		Engine: settings, Gate: gate, Quota: quota,
-		Usage: sidecar.DefaultQuotaUsageBatcherSettings(), Purger: DefaultPurgerSettings(),
+		Usage: sidecar.DefaultQuotaUsageBatcherSettings(), Purger: purger,
 		Jobs: DefaultLocalEvsJobSettings(), Receipts: DefaultUploadReceiptSettings(), ReceiptRotationMonths: 1,
 	}
 }
@@ -143,6 +147,8 @@ func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *Local
 		Uploads:   &EvsUploadDeps{Keys: receipts, Quota: self.quota, Usage: self.usage, Settings: settings.Receipts},
 		GateViews: NewAclGateViews(self.gate),
 		StoreHold: deps.StoreHold,
+
+		HeldByDevice: true,
 	}
 	if deps.NetworkId != (sidecar.Id{}) {
 		engineDeps.StoreReader = NewStoreReader(self.gate, deps.NetworkId, clock)

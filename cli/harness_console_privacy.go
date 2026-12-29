@@ -135,6 +135,9 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 		switch {
 		case field.Saved:
 			title += fmt.Sprintf("\nUse your saved %q in this run?", field.Label)
+			if request.Once {
+				title += " Once, with this computer's unlock."
+			}
 		case field.Kind == "code":
 			title += "\nThis code can be used only once."
 		default:

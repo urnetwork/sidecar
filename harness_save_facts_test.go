@@ -351,21 +351,21 @@ func TestEveryStatementOfTheKeysIsSaid(t *testing.T) {
 		message    proto.Message
 		want       []string
 	}{
-		{bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{SidecarId: deviceId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST}, []string{"act: device_revoked", device}},
-		{bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Subject: deviceId.Bytes()}, []string{"act: device_suspended", device}},
-		{bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Subject: memberId.Bytes()}, []string{"act: member_suspended", none, person}},
-		{bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{Subject: memberId.Bytes()}, []string{"act: member_restored", none, person}},
-		{bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{KeyId: []byte{1}}, []string{"act: key_revoked", device, "registered_key: 01"}},
-		{bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{KeyId: sshKey}, []string{"act: ssh_key_revoked", "registered_key: 02"}},
-		{bridge.SignedType_SIGNED_KEY_REGISTER, &protocol.KeyRegister{MemberId: memberId.Bytes(), KeyId: []byte{4}, Purpose: bridge.KeyPurpose_KEY_PURPOSE_PRESENCE, NotAfter: 1000},
-			[]string{"act: key_registered", none, person, "registered_key: 04", "until: 1000"}},
-		{bridge.SignedType_SIGNED_RECOVERY_BIND, &protocol.RecoveryBind{MemberId: memberId.Bytes()}, []string{"act: recovery_code_set", none, person}},
-		{bridge.SignedType_SIGNED_RECOVERY_REBIND, &protocol.RecoveryRebind{MemberId: memberId.Bytes()}, []string{"act: recovery_code_set", none, person}},
-		{bridge.SignedType_SIGNED_RECOVERY_VETO, &protocol.RecoveryVeto{ProposalId: proposalId[:]}, []string{"act: recovery_stopped", none, person}},
-		{bridge.SignedType_SIGNED_ADMISSION_CONFIRM, &protocol.AdmissionConfirm{SidecarId: deviceId.Bytes()}, []string{"act: device_confirmed", device, none, person}},
-		{bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{SidecarId: deviceId.Bytes()}, []string{"act: owner_confirmed", device, none, person}},
-		{bridge.SignedType_SIGNED_DELEGATION_REVOKE, &protocol.DelegationRevoke{DelegationId: []byte{5}, SinceN: 7},
-			[]string{"act: delegation_revoked", "delegation: 05", "details: undone", "undone_from: not_read"}},
+		{signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE, message: &bridge.SidecarRevoke{SidecarId: deviceId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST}, want: []string{"act: device_revoked", device}},
+		{signedType: bridge.SignedType_SIGNED_SUSPEND, message: &bridge.Suspend{Subject: deviceId.Bytes()}, want: []string{"act: device_suspended", device}},
+		{signedType: bridge.SignedType_SIGNED_SUSPEND, message: &bridge.Suspend{Subject: memberId.Bytes()}, want: []string{"act: member_suspended", none, person}},
+		{signedType: bridge.SignedType_SIGNED_UNSUSPEND, message: &bridge.Unsuspend{Subject: memberId.Bytes()}, want: []string{"act: member_restored", none, person}},
+		{signedType: bridge.SignedType_SIGNED_KEY_REVOKE, message: &protocol.KeyRevoke{KeyId: []byte{1}}, want: []string{"act: key_revoked", device, "registered_key: 01"}},
+		{signedType: bridge.SignedType_SIGNED_KEY_REVOKE, message: &protocol.KeyRevoke{KeyId: sshKey}, want: []string{"act: ssh_key_revoked", "registered_key: 02"}},
+		{signedType: bridge.SignedType_SIGNED_KEY_REGISTER, message: &protocol.KeyRegister{MemberId: memberId.Bytes(), KeyId: []byte{4}, Purpose: bridge.KeyPurpose_KEY_PURPOSE_PRESENCE, NotAfter: 1000},
+			want: []string{"act: key_registered", none, person, "registered_key: 04", "until: 1000"}},
+		{signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, message: &protocol.RecoveryBind{MemberId: memberId.Bytes()}, want: []string{"act: recovery_code_set", none, person}},
+		{signedType: bridge.SignedType_SIGNED_RECOVERY_REBIND, message: &protocol.RecoveryRebind{MemberId: memberId.Bytes()}, want: []string{"act: recovery_code_set", none, person}},
+		{signedType: bridge.SignedType_SIGNED_RECOVERY_VETO, message: &protocol.RecoveryVeto{ProposalId: proposalId[:]}, want: []string{"act: recovery_stopped", none, person}},
+		{signedType: bridge.SignedType_SIGNED_ADMISSION_CONFIRM, message: &protocol.AdmissionConfirm{SidecarId: deviceId.Bytes()}, want: []string{"act: device_confirmed", device, none, person}},
+		{signedType: bridge.SignedType_SIGNED_OWNER_CONFIRM, message: &protocol.OwnerConfirm{SidecarId: deviceId.Bytes()}, want: []string{"act: owner_confirmed", device, none, person}},
+		{signedType: bridge.SignedType_SIGNED_DELEGATION_REVOKE, message: &protocol.DelegationRevoke{DelegationId: []byte{5}, SinceN: 7},
+			want: []string{"act: delegation_revoked", "delegation: 05", "details: undone", "undone_from: not_read"}},
 	} {
 		said[statement.signedType] = true
 		facts := &harnessSaveFacts{state: state}
@@ -442,7 +442,7 @@ func TestAnOwnRequestIsSaidBeforeTheKeyApprovesIt(t *testing.T) {
 	if err := world.approver.ForHost(ApprovalHostAppLocal).Decide(t.Context(), own.ApprovalId(), decision, SidecarActConfirmed, refused); !errors.Is(err, ErrSidecarActPresence) {
 		t.Errorf("on a refused check: %v", err)
 	}
-	if len(said) < 2 || said[0] != "act: "+harnessSaveWordKind+approvalKindName(SidecarActionDnsSet) || !strings.Contains(strings.Join(said, "\n"), "198.51.100.7") {
+	if len(said) < 2 || said[0] != "1 act: "+harnessSaveWordKind+approvalKindName(SidecarActionDnsSet) || !strings.Contains(strings.Join(said, "\n"), "198.51.100.7") {
 		t.Errorf("the sheet says %q", said)
 	}
 }

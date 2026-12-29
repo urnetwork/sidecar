@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"maps"
 	"slices"
 	"strings"
@@ -163,22 +164,40 @@ var recordApartReaders = map[string]string{
 	"session_search.go sessionSearchCandidates":        "shows",
 	"session_search.go readRun":                        "shows",
 	"search_member_scan.go recordIndexRows":            "shows",
-	"search_member_scan.go recordScan":                 "shows",
+	"search_member_scan.go recordScanOf":               "shows",
+	"search_member_scan.go entryAt":                    "shows",
+	"search_member_record.go past":                     "shows",
+	"search_member_record.go holdWithLock":             "shows",
 	"search_member_scan.go collectCardsWithLock":       "shows",
 	"search_member_scan.go card":                       "shows",
-	"search_member_scan.go SearchScan":                 "shows",
 	"record_export.go Export":                          "counts what it leaves out",
 	"safety_history.go safetyHistoryUncheckedCount":    "counts what it leaves out",
-	"program_schedule.go programScheduleVersionsAway":  "waits for their bodies",
+	"program_schedule.go programScheduleVersionsOnce":  "waits for their bodies",
 	"program_schedule.go programUncheckedApprovals":    "stops the schedule",
-	"program_store.go readProgramHistory":              "stops the program",
+	"program_store.go programHistoryIn":                "stops the program",
 	"program_share.go programShareVersions":            "stops the share",
 	"program_community.go CommunityShares":             "stops the share",
 	"record_approval_log.go answers":                   "closes the request",
+	"record_approval_log.go answersIn":                 "closes the request; a spend counts judged entries alone (approvals)",
+	"record_erase_session.go sessionPruneRuns":         "erases",
 	"record_approval_notice.go approvalNoticeRequests": "closes the request",
 	"record_retention.go recordRetentionResidentRows":  "holds back an expiry",
-	"session_enclave_authority.go enclaveObservations": "refuses the loss",
+	"session_enclave_authority.go enclaveEntriesWhole": "shows why an enclave stopped, and refuses the loss",
 	"thread_store.go readForReport":                    "refuses the report",
+}
+
+// Functions that have an `apart` of their own, which is no record's: each by the one expression that is skipped in it.
+var recordOtherAparts = map[string]string{
+	"harness_attached_dispatch.go checkTask":    "session.apart",
+	"harness_attached_new_session.go admission": "self.apart",
+	"harness_busy.go Offer":                     "folder.apart",
+	"harness_busy.go beside":                    "folder.apart",
+	"harness_tool_rg.go result":                 "self.apart",
+	"harness_tool_rg.go searchInput":            "self.apart",
+	"storage_back_compare.go readers":           "self.apart",
+	"storage_back_compare.go setSource":         "self.apart",
+	"storage_join_keep.go storageApart":         "component.merge.apart",
+	"storage_upgrade_second.go tellApart":       "component.merge.apart",
 }
 
 func TestRecordEntriesApartHaveNoOtherReader(t *testing.T) {
@@ -200,7 +219,8 @@ func TestRecordEntriesApartHaveNoOtherReader(t *testing.T) {
 				continue
 			}
 			ast.Inspect(function.Body, func(node ast.Node) bool {
-				if selector, ok := node.(*ast.SelectorExpr); ok && names[selector.Sel.Name] && !(isJj && selector.Sel.Name == "apart") {
+				if selector, ok := node.(*ast.SelectorExpr); ok && names[selector.Sel.Name] && !(isJj && selector.Sel.Name == "apart") &&
+					recordOtherAparts[fileName+" "+function.Name.Name] != types.ExprString(selector) {
 					found[fileName+" "+function.Name.Name] = true
 				}
 				return true

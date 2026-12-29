@@ -1119,6 +1119,18 @@ func TestSocketRegistrationClaimRoundTrips(t *testing.T) {
 			AppMode:      SocketStoreAppModeNetwork,
 			StoreGenesis: bytes.Repeat([]byte{0x04}, 32),
 		},
+		// a program page's, whose host the claim says (DESIGN-COMPUTE §29.11)
+		{
+			NetworkId: bytes.Repeat([]byte{0x01}, socketTicketIdByteCount),
+			Name:      "tls/443/programs-xzc4wjqf",
+			ListenId:  bytes.Repeat([]byte{0x02}, socketTicketIdByteCount),
+			Protocol:  "tcp",
+			AppMode:   "http",
+			ProgramShare: &protocol.SocketProgramShareClaim{
+				MemberId: bytes.Repeat([]byte{0x05}, 16), StoreGenesis: bytes.Repeat([]byte{0x06}, 32),
+				IssueTimeMillis: 1, ExpireTimeMillis: 2,
+			},
+		},
 	}
 	seenNumbers := map[protoreflect.FieldNumber]bool{}
 	// a claim is signed by the sidecar's identity key, through the signing seam

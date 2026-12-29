@@ -15,7 +15,8 @@
 //	          session tree to the agent, its leaf the last node the run journaled on its path and its system node the
 //	          system message in force there, and the run's taint and marks from its run file, which never lose a bit;
 //	          the time the daemon was down is the run's downtime gap, never silence (D-HARN-3). A run whose nodes do
-//	          not read back stays registered and is refused, so a later reopen can take it, and nothing of it is sent
+//	          not read back stays registered and is refused, so a later reopen can take it, and nothing of it is sent. One
+//	          that only can't be read yet is tried again, as a claim is
 //	          an older run with unsalted system text records a salt in a new system message patch before it can call
 //	claim     a daemon that crashed, or an app its system ended, finds its own session claim still standing, on which nobody
 //	          relies any more, and takes the run up at once (owner decision 1275). A run whose claim another device has, or
@@ -542,12 +543,17 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 	for _, run := range runs {
 		agent, err := self.reopenOnce(ctx, run)
 		if err != nil {
-			if errors.Is(err, ErrSessionClaimHeld) || errors.Is(err, ErrSessionClaimUnavailable) {
+			switch {
+			case harnessClaimWaits(err):
 				// it opens once the claim can be had, as after a start behind a sign-in page
 				self.log.Infof("[harness]a run is reopened once its session's claim can be had")
-				self.followLost(run.RunId)
-			} else {
+			case harnessReopensLater(err):
+				self.log.Infof("[harness]a run is reopened once it can be read")
+			default:
 				self.log.Warningf("[harness]a run was not reopened")
+			}
+			if harnessReopensLater(err) {
+				self.followLost(run.RunId)
 			}
 			if firstErr == nil {
 				firstErr = err
@@ -713,7 +719,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	model := harnessRecordedModel(path, open.Model)
 	resolution, err := self.modelEntry(ctx, model)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)
 	}
 	strength := harnessRecordedStrength(path)
 	controls, err := harnessRecordedSettings(path)

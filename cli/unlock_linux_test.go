@@ -77,6 +77,13 @@ func TestLinuxHelperUnlockTakesRootsYesAlone(t *testing.T) {
 			t.Errorf("%s: asked %q, closed %v", name, bus.asked, bus.closed)
 		}
 	}
+	// a login as root names the cloud computer, the network and what runs there, whose bar is no part of a network's name
+	root := &testLinuxUnlockBus{answer: "yes"}
+	err := (&linuxHelperUnlock{dial: func(ctx context.Context) (linuxUnlockBus, error) { return root, nil }}).Unlock(t.Context(),
+		&sidecar.PersonUnlockPrompt{Purpose: sidecar.PersonUnlockEnclaveRoot, Device: "studio", Network: "ac|me", Command: "reset"})
+	if want := `:1.7 enclave_root studio ac?me|run "reset" there`; err != nil || len(root.asked) != 1 || root.asked[0] != want {
+		t.Errorf("a login as root: asked %q, %v, want %q", root.asked, err, want)
+	}
 	// a yes that comes once the asking ended is nobody's
 	ctx, cancel := context.WithCancel(t.Context())
 	bus := &testLinuxUnlockBus{answer: "yes", whileOpen: cancel}

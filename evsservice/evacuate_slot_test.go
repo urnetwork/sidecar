@@ -248,7 +248,8 @@ func TestEvacuationKeepsEveryDeadRecordsSlotWithoutTheProofOrTheBrakeOpen(t *tes
 		"the build hasn't passed": func(fixture *evacuateFixture) { fixture.host.Blobs.SetSettlePassed("meta-1", false) },
 		"the brake is closed":     func(fixture *evacuateFixture) { fixture.format2 = &testFormat2Gate{purge: sidecar.Format2Observe} },
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			fixture := newSlotEvacuateFixture(t)
 			rows := fixture.putSlotRows(t)
 			closed(fixture)
@@ -263,7 +264,7 @@ func TestEvacuationKeepsEveryDeadRecordsSlotWithoutTheProofOrTheBrakeOpen(t *tes
 			if slices.Contains(fixture.steps, BarrierEvacuateSlotHeadBefore) {
 				t.Fatal("a slot was HEADed")
 			}
-		})
+		}
 	}
 }
 
@@ -280,7 +281,8 @@ func TestEvacuationKeepsASlotOnceTheBrakeClosesInTheRun(t *testing.T) {
 			fixture.host.Blobs.SetSettlePassed("meta-1", false)
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			fixture := newSlotEvacuateFixture(t)
 			gate := &testFormat2Gate{purge: sidecar.Format2On}
 			fixture.format2 = gate
@@ -302,7 +304,7 @@ func TestEvacuationKeepsASlotOnceTheBrakeClosesInTheRun(t *testing.T) {
 				t.Fatalf("result %+v %v", result, err)
 			}
 			fixture.requireSlotOrigin(slotId, body, own)
-		})
+		}
 	}
 }
 

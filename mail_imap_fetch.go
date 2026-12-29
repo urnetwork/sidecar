@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !ios_extension
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension
 
 // FETCH's answers from a message in a blob (R-EVS-14, owner decision 815): what go-imap's imapserver.ExtractEnvelope,
 // ExtractBodyStructure and ExtractBodySection make of a message's bytes, made from a blob read at offsets, so a FETCH

@@ -127,7 +127,13 @@ func TestEvsLocalStartSettlesPastARefThatFails(t *testing.T) {
 			t.Fatal(err)
 		}
 		stopped := errors.New("stopped")
-		evsLocalApplyKillHook = func(point string) error { return stopped }
+		// once the ref's record has the new tip, and before the settle that would take it
+		evsLocalApplyKillHook = func(point string) error {
+			if point == "state" {
+				return stopped
+			}
+			return nil
+		}
 		if err := device.engine.Replay(context.Background(), publisher.ref(name).refId); !errors.Is(err, stopped) {
 			t.Fatalf("%s: the replay a stop cut off: %v", name, err)
 		}

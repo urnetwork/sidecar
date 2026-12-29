@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The gateway's recorder (DESIGN-COMPUTE §8.9, §24.8, §6.8, IC-19; R-GW-6, D-GW-2; Q-CTXH-6; GW-M12-06):
 // GatewayCallRecorder, the GatewayRecorder the fronts call at IC-19's two points (gateway_record_seam.go), over each

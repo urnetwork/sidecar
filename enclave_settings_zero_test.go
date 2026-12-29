@@ -14,7 +14,8 @@ package sidecar
 // agent asks once for a repo whose group is not formed yet at a zero wait count
 // (skill_settings.go), as a list of a person's calendar links or connections does for a secret repo that another of
 // their devices is making (calendar_settings.go, oauth_settings.go). Settings from before the skill limits leave both at zero, and the support scope may try a held
-// lock again at once (support_settings.go).
+// lock again at once (support_settings.go). The cloud wizard's release-file limits are the same AttestSettings, whose
+// fetch interval it runs no schedule by.
 var testComputeZeroSettingNames = []string{
 	"settings.Harness.Deadline.IdleWait",
 	"settings.Harness.Deadline.IdleTestCount",
@@ -44,4 +45,5 @@ var testComputeZeroSettingNames = []string{
 	"settings.Calendar.LinkListRepoWaitCount",
 	"settings.Oauth.ListRepoWaitCount",
 	"settings.Support.ScopeRetryInterval",
+	"settings.Cloud.Enclave.Attest.FetchInterval",
 }

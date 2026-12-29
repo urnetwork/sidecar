@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -196,5 +197,67 @@ func TestAttachedCheckThatEndsWithItsHookKeepsTheSession(t *testing.T) {
 	}
 	if d.next(t, true) == nil {
 		t.Fatalf("the task that waited reads %+v", d.card(t))
+	}
+}
+
+// The first agent that a person has anywhere is the session of a harness of theirs: their device makes the agents repo for it,
+// once, and offers the session.
+func TestAttachedSessionMakesTheFirstAgentsRepo(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	writer, reader := testAttachedVault(t, env.laptop), testAttachedVault(t, env.phone)
+	networkId, process := testConfigId("network"), ProcessIdentity{Pid: 13, StartMillis: 5}
+	relay := &AttachedHarnessRelay{NetworkId: networkId, Binary: "claude", Agent: "base", Client: "claude-code", Version: "2.1.334", Process: process}
+	hook := &AttachedHarnessHook{NetworkId: networkId, Binary: relay.Binary, Session: "thread", Version: relay.Version, Process: process,
+		Project: "project", Model: "opus", Effort: "max", Permission: "ask", Paths: []string{"hook"}, Start: true, Idle: true}
+	opened := 0
+	host := &AttachedHarnessHost{sessions: map[string]*attachedHostSession{}, clock: newHarnessTestClock(),
+		vault: func() (*attachedVault, error) {
+			if opened == 0 {
+				return nil, ErrAgentsRepoAbsent
+			}
+			return writer, nil
+		},
+		open: func(context.Context) error {
+			opened++
+			return nil
+		},
+		register: func(context.Context, *attachedVault, *AttachedHarnessRelay, *AttachedHarnessHook) (AgentName, error) {
+			return env.fix.Name, nil
+		},
+		eligible: func(context.Context, *attachedVault, *AttachedHarnessRelay) error { return nil },
+	}
+	later := *hook
+	later.Start = false
+	if host.Observe(t.Context(), relay, &later) == nil || opened != 0 {
+		t.Fatalf("a session that never started here made %d repos", opened)
+	}
+	for range 2 {
+		if err := host.Observe(t.Context(), relay, hook); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if opened != 1 {
+		t.Errorf("the agents repo was made %d times", opened)
+	}
+	if offers, err := reader.offers(t.Context()); err != nil || len(offers) != 1 {
+		t.Errorf("%d offers: %v", len(offers), err)
+	}
+}
+
+// Before a person has any agent, what they sent to a harness and the open sessions read as none, and nothing else is answered.
+func TestAttachedReadsBeforeTheFirstAgent(t *testing.T) {
+	for _, each := range []struct {
+		method, input, shown string
+		err                  error
+	}{
+		{method: "runs.list", shown: "[]"},
+		{method: "runs.offers", shown: "[]"},
+		{method: "runs.offers", input: `{"model":"opus"}`, err: errAttachedSession},
+		{method: "runs.list", input: `{}`, err: errAttachedInput},
+		{method: "runs.start", input: `{}`, err: ErrAgentsRepoAbsent},
+	} {
+		if shown, err := attachedReadBeforeAgents(each.method, json.RawMessage(each.input), ErrAgentsRepoAbsent); string(shown) != each.shown || err != each.err {
+			t.Errorf("%s of %q answers %s, %v", each.method, each.input, shown, err)
+		}
 	}
 }

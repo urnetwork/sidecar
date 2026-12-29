@@ -931,26 +931,23 @@ func Fs84DirectoryWritersOf(state *authorState) *Schedule {
 		authorStep(state, "daemonD", func(ctx context.Context, world *authorWorld) error {
 			// the twin: a directory admin's moderation is accepted, alarming the member's devices and no other's
 			memberId := sidecar.NewId()
-			device, err := world.member(ctx, "member M", memberId)
+			writer, err := world.forger("member M", memberId)
 			if err != nil {
 				return err
 			}
+			device := writer.dirDevice
 			sibling, err := world.member(ctx, "member M's second device", memberId)
 			if err != nil {
 				return err
 			}
+			// its run stands in an entry: a card's moderation is the card case's
+			if err := world.announce(ctx, writer, dirRunItem(device, sidecar.NewId(), 1, world.clock.Now().UnixMilli(), "a run to moderate")); err != nil {
+				return err
+			}
+			if err := world.open(ctx, device); err != nil {
+				return err
+			}
 			if err := device.client.Sync(ctx); err != nil {
-				return err
-			}
-			runId := sidecar.NewId()
-			if err := device.client.Runs().Started(&sidecar.DirectoryRunStart{
-				RunId: runId, Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "notes", AgentLabel: "scribe", Harness: "codex",
-				Title: "a run to moderate", Project: "example.org/team/notes", Branch: "main",
-			}); err != nil {
-				return err
-			}
-			world.clock.Advance(10 * time.Second)
-			if err := device.record.Flush(ctx); err != nil {
 				return err
 			}
 			shown, err := world.syncShown(ctx, world.admin, "a run to moderate")

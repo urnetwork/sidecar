@@ -81,7 +81,8 @@ func newTestUrMailSpamTarget() *testUrMailSpamTarget {
 		testUrMailInboxClient: &client.inbox, result: sidecar.MailSpamResult{
 			DeviceNotHere: sidecar.MailSpamNoModel, Models: []*sidecar.InferModelsEntry{
 				{Alias: "acme-reader", Provider: "acme", Kind: sidecar.InferCatalogKindDirect},
-				{Alias: "sealed-reader", Provider: "vault", Kind: sidecar.InferCatalogKindTee},
+				{Alias: "sealed-reader", Provider: "vault", Kind: sidecar.InferCatalogKindTee, Tier: sidecar.ModelTierEnterprise},
+				{Alias: "miner-reader", Provider: "chutes", Kind: sidecar.InferCatalogKindTee, Tier: sidecar.ModelTierLight},
 			},
 		},
 		testUrMailSpamReportClient: testUrMailSpamReportClient{preference: &sidecar.MailSpamReportPreference{ToNetwork: true, Notice: sidecar.MailSpamReportNotice}},
@@ -103,10 +104,11 @@ func TestUrMailSpamSaysWhoReads(t *testing.T) {
 		taken   int
 		notice  bool
 	}{
-		{name: "status", says: []string{"spam model: off", "this device can't run a model", "acme-reader  acme can read it", "sealed-reader  sealed: nobody else", "waits for you to read", "never by itself"}},
+		{name: "status", says: []string{"spam model: off", "this device can't run a model", "acme-reader  acme can read it", "sealed-reader  sealed: nobody else", "miner-reader  chutes can read it", "waits for you to read", "never by itself"}},
 		{name: "off", args: "model off", action: "choose", taken: 1, says: []string{"spam model: off"}},
 		{name: "the device's", args: "model device", action: "choose", taken: 1, says: []string{"spam model: device"}},
 		{name: "a company's", args: "model acme-reader", yes: "y", action: "choose", taken: 1, says: []string{"spam model: acme-reader"}, asks: []string{"the start of new mail (acme can read it)"}},
+		{name: "a protected one's whose provider is trusted", args: "model miner-reader", yes: "y", action: "choose", taken: 1, says: []string{"spam model: miner-reader"}, asks: []string{"the start of new mail (chutes can read it)"}},
 		{name: "a company's, no", args: "model acme-reader", yes: "n", action: "choose", says: []string{"nothing changed"}},
 		{name: "one that isn't offered", args: "model other-reader", yes: "y", action: "choose", exit: urExitFailed, says: []string{"no model that can read mail"}},
 		{name: "refused", args: "model sealed-reader", yes: "y", refused: sidecar.MailSpamNoBalance, action: "choose", taken: 1, exit: urExitFailed, says: []string{"not chosen: the balance"}},

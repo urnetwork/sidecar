@@ -305,7 +305,8 @@ func TestProgramImportRoomRefusesAnotherPackage(t *testing.T) {
 			publisher.addresses = append(publisher.addresses, netip.MustParseAddr("169.254.169.254"))
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			world := newImportRoomsTestWorld(t)
 			change(world.publisher)
 			world.start(1)
@@ -329,7 +330,7 @@ func TestProgramImportRoomRefusesAnotherPackage(t *testing.T) {
 			if err := world.install(guest); !errors.Is(err, ErrProgramImportChanged) || world.agents != 0 {
 				t.Error("it was installed", err)
 			}
-		})
+		}
 	}
 }
 
@@ -340,7 +341,8 @@ func TestProgramImportRoomRefusesAPackageOfLinks(t *testing.T) {
 		"no program": {{Name: "package/package.json", Mode: 0o644}},
 		"a way out":  {{Name: "package/claude", Mode: 0o755}, {Name: "package/../../../bin/claude", Mode: 0o755}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		{
 			world := newImportRoomsTestWorld(t)
 			world.publisher.publish(entries)
 			guest := world.guest()
@@ -353,7 +355,7 @@ func TestProgramImportRoomRefusesAPackageOfLinks(t *testing.T) {
 			if slices.ContainsFunc(world.ran, func(ran string) bool { return strings.Contains(ran, "ur install") }) || len(world.scratchFiles()) != 0 {
 				t.Error("it went on", world.ran, world.scratchFiles())
 			}
-		})
+		}
 	}
 }
 

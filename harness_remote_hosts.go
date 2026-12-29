@@ -36,7 +36,12 @@ func (self *HarnessRemoteSession) Hosts(ctx context.Context) (*HarnessHostSample
 // restricted transport never establishes a capacity source. A paired
 // device is none either: its Harness keeps a child's records in its own
 // island, where the parent reads nothing (D-ACL-29).
-func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarnessTarget, session *HarnessRemoteSession) func() {
+//
+// A session that a person's permission opened through ur daemon (permit, nil for
+// an app's own) is a source while both last, for the agents of this computer's
+// own Harness alone (owner, 2026-12-28): the daemon answers other programs too,
+// and works for connected harnesses.
+func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarnessTarget, permit *harnessLinkPermit, session *HarnessRemoteSession) func() {
 	if host == nil || host.scheduler == nil || target.writer == (Id{}) || target.CallerId == target.writer || target.scope == nil ||
 		session == nil || session.target != target.writer || session.codec == nil || sshJoinedRun(session.codec.link) != (Id{}) || session.peer != target.CallerId || session.codec.Mode() != HarnessRpcModeSession ||
 		session.codec.Header().Origin.Kind != HarnessOriginPerson || session.runList || configRowPaired(target.scope.state.SidecarRow(target.writer)) {
@@ -48,7 +53,10 @@ func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarn
 	}
 	source := HarnessHostSource{SidecarId: target.writer, Enclave: target.EnclaveId != (Id{}), Phone: target.EnclaveId == (Id{})}
 	source.Allowed = func(ctx context.Context) bool {
-		return target.standing() && session.allowed(ctx)
+		return (permit == nil || permit.current()) && target.standing() && session.allowed(ctx)
+	}
+	if permit != nil {
+		source.admits = (*harnessAgent).ofThisComputer
 	}
 	source.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
 		if !source.Allowed(ctx) {
@@ -66,7 +74,7 @@ func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarn
 	// The placement may reuse the verified identity. It must open a new
 	// child-only transport and cannot issue a launch on the sampler link.
 	source.launch = func(ctx context.Context, parent *harnessAgent, spec *HarnessLaunchSpec) (harnessPlacedChild, error) {
-		if !source.Allowed(ctx) || parent.harness != component.harness {
+		if !source.Allowed(ctx) || parent.harness != component.harness || !source.takesStepsOf(parent) {
 			return nil, ErrHarnessRpcRefused
 		}
 		child, err := component.harness.launchRemote(ctx, parent, target, spec)
@@ -84,6 +92,13 @@ func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarn
 		return func() {}
 	}
 	return release
+}
+
+// Whether the agent works in a session of this Harness, for its person alone.
+// The helper of a connected harness or of another device's agent doesn't, nor
+// does an agent whose loop is another harness's or who works for a guest.
+func (self *harnessAgent) ofThisComputer() bool {
+	return self != nil && !self.sessionElsewhere && self.driver == nil && !self.worksForGuest()
 }
 
 // A scheduler call is single-purpose on both sides. The host responds

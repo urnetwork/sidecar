@@ -191,6 +191,11 @@ func (self *RecoveryCode) Keys() (*RecoveryKeys, error) {
 	return deriveRecoveryKeys(self.entropy[:])
 }
 
+// A copy, which is erased by itself.
+func (self *RecoveryCode) Clone() *RecoveryCode {
+	return &RecoveryCode{entropy: self.entropy, erased: self.erased}
+}
+
 // Zeroes the code.
 func (self *RecoveryCode) Erase() {
 	clear(self.entropy[:])

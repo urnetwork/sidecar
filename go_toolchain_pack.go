@@ -137,6 +137,7 @@ type GoToolchain struct {
 	doneByteCount int64
 }
 
+// Gives every Sidecar the download of the Go compiler this release names, which is unavailable without api or a state directory.
 func init() {
 	registerComputeComponent(goToolchainComponentName, func(sidecar *Sidecar) (*GoToolchain, error) {
 		state, err := sidecar.inferStateDirectory()
@@ -159,6 +160,7 @@ func (self *Sidecar) GoToolchain() (*GoToolchain, error) {
 	return sidecarComputeComponent[GoToolchain](self, goToolchainComponentName)
 }
 
+// The download of one pinned compiler into a directory, refused where the pin or the directory won't do.
 func newGoToolchain(pin *GoToolchainPin, args *InferModelDownloadArgs) (*GoToolchain, error) {
 	if pin == nil {
 		return nil, fmt.Errorf("%w: this app names none", ErrGoToolchainUnavailable)
@@ -174,12 +176,14 @@ func newGoToolchain(pin *GoToolchainPin, args *InferModelDownloadArgs) (*GoToolc
 	return self, nil
 }
 
+// The pinned compiler as the model download describes a file.
 func (self *GoToolchain) modelFile() *InferManifestModelFile {
 	return &InferManifestModelFile{
 		InferManifestFile: InferManifestFile{Sha256: self.pin.Sha256, ByteCount: self.pin.ByteCount}, IndexSha256: self.pin.IndexSha256,
 	}
 }
 
+// The downloaded compiler's file, checked against the pin.
 func (self *GoToolchain) file() (*InferModelFile, error) {
 	return self.download.File(self.modelFile())
 }
@@ -197,7 +201,11 @@ func (self *GoToolchain) PackPath() string {
 	if !self.isWhole {
 		return ""
 	}
-	return filepath.Join(self.directory, self.pin.Sha256)
+	file, err := self.file()
+	if err != nil {
+		return ""
+	}
+	return file.Path()
 }
 
 // What is still to be downloaded, 0 once it is here.

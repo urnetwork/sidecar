@@ -185,6 +185,7 @@ type mailBrowserPaired struct {
 	UsedMs    int64  `json:"used_ms,omitempty"`
 }
 
+// The browsers that the person has connected on this computer, as they are saved.
 type mailBrowsersPaired struct {
 	Browsers []*mailBrowserPaired `json:"browsers"`
 }
@@ -229,10 +230,12 @@ type mailBrowserRefusal struct {
 	text    string
 }
 
+// Says why a web page was given nothing, under the refusal's code.
 func (self *mailBrowserRefusal) Error() string {
 	return "a web page got nothing: " + self.refused
 }
 
+// A refusal of a web page's request: the code the extension acts on and the text a person reads.
 func refuseMailBrowser(refused string, text string) error {
 	return &mailBrowserRefusal{refused: refused, text: text}
 }
@@ -346,6 +349,7 @@ func (self *MailBrowserDesk) noNetwork() string {
 	return mailBrowserTextNoNetwork
 }
 
+// The network that this computer holds under this id, or nil.
 func (self *MailBrowserDesk) network(networkId Id) *MailBrowserNetwork {
 	for _, network := range self.networks() {
 		if network.Id == networkId {
@@ -562,6 +566,8 @@ type mailBrowserPage struct {
 	host    string
 }
 
+// Checks who asks and for which page before anything is given out: a connected browser, an allowed origin and a vault that is
+// ready.
 func (self *MailBrowserDesk) page(request *MailBrowserRequest, caller *MailBrowserCaller) (*mailBrowserPage, error) {
 	network, browser := self.pairedAs(request, caller)
 	if network == nil {
