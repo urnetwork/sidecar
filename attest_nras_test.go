@@ -561,8 +561,11 @@ func TestNrasClientThroughTunnel(t *testing.T) {
 }
 
 // The wrapper, quote and NRAS verifier each run, using the nonce from
-// the device and the key. Even a good NRAS token cannot add the missing
-// GPU report binding to an existing Chutes v1 CPU report.
+// the device and the key. A good NRAS token cannot add the missing GPU
+// report binding to an existing Chutes v1 CPU report: that alone passes,
+// and the pass says so (owner decision 1684). A GPU that NRAS refuses,
+// one that answered another session, a machine whose GPU count is not
+// the profile's and one without GPU evidence stay refused.
 func TestChutesGpuInstanceVerifiesThroughNras(t *testing.T) {
 	world := newTestChutesWorld(t)
 	world.tdx.profile.GpuModel, world.tdx.profile.GpuCount = "b200", 1
@@ -584,9 +587,13 @@ func TestChutesGpuInstanceVerifiesThroughNras(t *testing.T) {
 	profile.GpuDriverMin = "570.86.15"
 	profile.GpuVbiosReleases = []*ComputePolicyGpuVbiosRelease{{Version: "97.00.88.00.0f", Release: "1.2.1"}}
 	pass, err := verify()
-	requireAttestChecks(t, err, AttestCheckGpu)
-	if pass != nil || !strings.Contains(err.Error(), "CPU report") {
-		t.Fatalf("missing binding: %+v %v", pass, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := AttestGpuNotesText(AttestGpuNotes(pass.Result))
+	if !pass.Result.GetGpuPlacementUnproven() || pass.Result.GetGpuTopology() != "single" ||
+		said != "We can’t prove that the GPU is in the same machine as the processor we checked. For that we rely on Chutes." {
+		t.Fatalf("the pass says %q of its GPU: %+v", said, pass.Result)
 	}
 	gpuNonce := attestChutesGpuNonce(world.nonce, world.e2eKey)
 	requested, _ := server.seen()
@@ -598,13 +605,26 @@ func TestChutesGpuInstanceVerifiesThroughNras(t *testing.T) {
 		t.Fatalf("NRAS was asked with nonce %v", request["nonce"])
 	}
 
+	refused := func(what string) {
+		t.Helper()
+		pass, err := verify()
+		if pass != nil {
+			t.Errorf("%s passed", what)
+		}
+		requireAttestChecks(t, err, AttestCheckGpu)
+	}
 	// NRAS refuses the GPU: the instance is refused, naming the GPU
 	server.edit(func(server *testNrasServer) { server.world.gpus[0][attestNrasClaimDebug] = "enabled" })
-	_, err = verify()
-	requireAttestChecks(t, err, AttestCheckGpu)
+	refused("a GPU in debug mode")
+	server.edit(func(server *testNrasServer) {
+		server.world.gpus[0][attestNrasClaimDebug] = attestNrasDebugDisabled
+		server.signNonce = func(asked []byte) []byte { return append([]byte{asked[0] ^ 1}, asked[1:]...) }
+	})
+	refused("another session's GPU report")
+	server.edit(func(server *testNrasServer) { server.signNonce = nil })
+	world.gpus = append(world.gpus, &AttestGpuEvidenceItem{Evidence: "b25lIG1vcmU=", Certificate: "Z3B1IGNlcnRpZmljYXRl"})
+	refused("a second GPU beside the profile's one")
 	// the body carries no GPU evidence for a profile that names one
-	server.edit(func(server *testNrasServer) { server.world.gpus[0][attestNrasClaimDebug] = attestNrasDebugDisabled })
 	world.gpus = nil
-	_, err = verify()
-	requireAttestChecks(t, err, AttestCheckGpu)
+	refused("a machine without GPU evidence")
 }
