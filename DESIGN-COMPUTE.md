@@ -2314,7 +2314,7 @@ The catalog shows only what this device may use: a local entry the device lacks 
 
 ### 6.4 The router
 
-Keep attached runs on §7.12’s task path, separate from the inference gateway and the managed Antigravity plan. Apply the sender and recipient model floors before forwarding a task.
+Keep attached runs on §7.12’s task path, separate from the inference gateway. Apply the sender and recipient model floors before forwarding a task.
 
 For a goal export, route the program editor through the person’s default model with the ordinary disclosure and budget checks (§29.7).
 
@@ -24673,8 +24673,7 @@ INTEGRATION.md's [SKO-1](INTEGRATION.md#sko-1), [SKO-4](INTEGRATION.md#sko-4) an
 | ChatGPT plan, Grok plan | Yes: their models run in our loop (`plan_models.go`) | Nothing in the path. The signed policy must list the plan |
 | Compute balance (TEE and direct models) | Yes, within the network's budgets | The signed policy must list the model |
 | Local models | Yes, free and slow | Nothing |
-| Google plan, through Antigravity | **No.** Antigravity runs the whole task in its own loop (§7.12), so our settings never reach the model | Nothing we may build: Google's terms bar using it as a model |
-| Models in attached harnesses (§7.12) | **No**, for the same reason | |
+| Models in attached harnesses (§7.12) | **No.** The harness runs the whole task in its own loop, so our settings never reach the model | |
 | A person's own API key (§56) | Yes, by the key's slug as a stable name, such as `anthropickey` | Nothing in the path. Its price, or one the person enters, counts against the limit, and the key's own limit holds too |
 
 **Before a signed policy exists.** Plans and the compute balance need one that is current, so a build without one tunes only a local model or a person's own key.
@@ -25048,7 +25047,7 @@ ur tune forget <id>                     removes a tuning and its ledger from thi
 | D-TUNE-7 | A claim is repeated on `bench/check` and on tasks written after it, held to the bench's own rule over all of our runs, and ships only signed |
 | D-TUNE-8 | "Held out" means the tasks are newer than the settings; every report names the tasks' date |
 | D-TUNE-10 | Settings that solve fewer careful tasks than the release's are never better. A person's tuning counts `planted` and `unknown` together, a claim's repeat counts each by itself, and every verdict shows the counts |
-| D-TUNE-9 | A Google plan and attached harnesses can't be tuned, and the app says so |
+| D-TUNE-9 | Attached harnesses can't be tuned, and the app says so |
 | D-TUNE-11 | A person can tune on another computer of theirs from ur.io and every app, over the management link. That computer keeps its keys and holds its own limit, and starts nothing that could cost more than the person was shown (55.16) |
 
 ### 55.13 Questions
@@ -26897,7 +26896,7 @@ Every D- item, 770 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-TUNE-6 | §55 | What is sent is one JSON file of numbers and our own names, shown whole, in the person's own support message. *(proposed; in the core)* |
 | D-TUNE-7 | §55 | A claim is repeated on `bench/check` and on tasks written after it, held to the bench's own rule over all of our runs, and ships only signed. *(proposed; in the core)* |
 | D-TUNE-8 | §55 | "Held out" means the tasks are newer than the settings; every report names the tasks' date. *(proposed; in the core)* |
-| D-TUNE-9 | §55 | A Google plan and attached harnesses can't be tuned, and the app says so. *(proposed; in the core)* |
+| D-TUNE-9 | §55 | Attached harnesses can't be tuned, and the app says so. *(proposed; in the core)* |
 | D-TUNE-10 | §55 | Settings that solve fewer careful tasks than the release's are never better. A person's tuning counts `planted` and `unknown` together, a claim's repeat counts each by itself, and every verdict shows the counts. *(proposed; in the core)* |
 | D-TUNE-11 | §55 | A person can tune on another computer of theirs from ur.io and every app, over the management link. That computer keeps its keys and holds its own limit, and starts nothing that could cost more than the person was shown (55.16). *([owner decision 1291](DESIGN.md#od-1291); written, not compiled yet)* |
 | D-OWN-1 | §56 | A person may connect their own API key for Anthropic, OpenAI, Google, xAI and OpenRouter, and for any OpenAI-compatible address, and use it for agents, tuning and, by a switch that is off at first, other harnesses ([owner decision 1136](DESIGN.md#od-1136)). Replaces Q-GW-4's answer. *(proposed; in the core)* |
