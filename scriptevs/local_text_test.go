@@ -17,7 +17,7 @@ func TestLocalTextNamesOnlyCommandsOfTheShell(t *testing.T) {
 	text := sidecar.SkillStandingLocalText()
 	has := func(name string) bool {
 		t.Helper()
-		end, err := shell{}.RunScript(t.Context(), &sidecar.HarnessScript{Text: "type " + name, CommandNames: []string{"git", "mail"}, Now: time.Now,
+		end, err := shell{}.RunScript(t.Context(), &sidecar.HarnessScript{Text: "command -v " + name, CommandNames: []string{"git", "mail"}, Now: time.Now,
 			Timeout: time.Minute, OutputByteCount: 1024,
 			Files: func(context.Context, string, any, any) error { return nil },
 			Command: func(context.Context, []string, *string) (*sidecar.HarnessScriptAnswer, error) {
