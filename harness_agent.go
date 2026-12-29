@@ -1564,6 +1564,13 @@ func (self *harnessAgent) leavesWithLock() bool {
 	return self.running && self.leaving && !self.scheduleFailedWithLock()
 }
 
+// Whether a prompt from anywhere is taken now: at once, or once the settled run is gone that is only leaving (takePrompt).
+func (self *harnessAgent) takesPrompt() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return !self.running || self.leavesWithLock()
+}
+
 // Waits until a settled run that is only leaving is gone, or for ctx. The views read the agent idle from its
 // agent_settled on, while the run's last record may still be leaving for a slow store.
 func (self *harnessAgent) awaitLeft(ctx context.Context) error {

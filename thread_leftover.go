@@ -154,7 +154,8 @@ func (self *threadDecision) continueRun(h *Harness) {
 	agent, open := h.Agent(*source.AgentId)
 	if open && agent.Run() != nil && agent.Run().Id() == *source.RunId {
 		self.preview.note(ThreadNote{Id: ThreadNoteContinue, Text: self.message}, "Continue the original run with", self.message)
-		if agent.Running() {
+		native, ok := agent.(*harnessAgent)
+		if ok && !native.takesPrompt() || !ok && agent.Running() {
 			self.preview.block(ThreadBlockedRunBusy, "", "Open the original run when it is idle")
 			return
 		}
@@ -179,6 +180,17 @@ func (self *threadDecision) closesAtTheEnd() bool {
 // Claims this exact version, then has the run go on. No vault lock spans the prompt, and a prompt that did not start
 // opens the thread again.
 func (self *threadDecision) applyContinue(ctx context.Context, h *Harness) error {
+	if native, ok := self.agent.(*harnessAgent); ok {
+		// Every view reads the agent idle from its agent_settled on, while the run's last record may still be leaving.
+		// Waited for before the claim, so that a caller who leaves meanwhile has changed nothing.
+		if err := native.awaitLeft(ctx); err != nil {
+			return err
+		}
+		if !native.takesPrompt() {
+			// another prompt came first
+			return ErrThreadReviewChanged
+		}
+	}
 	claimed, err := self.mark(ctx, ThreadStateFinishing, 0, "")
 	if err != nil {
 		return err
