@@ -4059,9 +4059,9 @@ order     a git-mode ref's version names what stood in other refs when it was wr
           read from the mirror once and sealed beside each ref's cursor, with the newest entry version at each path of
           a cited ref; held in memory are a few words for each version that names another ref and for each git-mode
           ref, and once a ring was met, the paths that a ref is held back for, each until the version that cites it is
-          sent, up to ReplayOrderMaxPathCount (1,048,576; under 64 MiB). A copy that an earlier program left half way
-          goes on from its cursors. Where it is past what a version was written on, the destination refuses that
-          version with PATH_EPOCH or SEGMENT_GONE: the way home, a second device's hidden copy and an upgrade begin
+          sent or its ref stops, up to ReplayOrderMaxPathCount (1,048,576; under 64 MiB). A copy that an earlier program
+          left half way goes on from its cursors. Where it is past what a version was written on, the destination refuses
+          that version with PATH_EPOCH or SEGMENT_GONE: the way home, a second device's hidden copy and an upgrade begin
           again with a new copy, and any other move stays failed, with everything at its source. An ordinary re-seed
           (11.13) sends its git-mode refs in the same order in one walk. It keeps the entry versions in memory up to
           ReplayOrderMaxEntryCount (262,144; under 48 MiB), and past that in sealed scratch files that go with the walk
