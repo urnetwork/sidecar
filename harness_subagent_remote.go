@@ -92,7 +92,7 @@ type HarnessRemoteSubagent struct {
 	waiting   []*harnessRemoteSay
 	sending   []*harnessRemoteSay
 	over      bool
-	// what the other device said last, and the most a call may have cost since
+	// what the other device said last, with what the calls open then held, and the most a call may have cost since
 	spentNanoUsd uint64
 	callNanoUsd  uint64
 	stop         string
@@ -645,7 +645,8 @@ func (self *HarnessRemoteSubagent) heard(result *harnessChildCompletion, offer *
 	}
 	self.stateLock.Lock()
 	self.stop = asked.Stop
-	self.spentNanoUsd = max(self.spentNanoUsd, min(asked.SpentNanoUsd, offer.Budget.RunNanoUsd))
+	// its last word stands: what an open call held is given back once the call's charge is known
+	self.spentNanoUsd = min(asked.SpentNanoUsd, offer.Budget.RunNanoUsd)
 	self.callNanoUsd = min(asked.CallNanoUsd, offer.Budget.RunNanoUsd)
 	sent := self.sending
 	self.sending = nil
