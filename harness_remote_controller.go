@@ -126,12 +126,18 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 // which is waited for. Without a member replica, as on ur daemon, a list for no
 // one target has the member's agents' enclaves alone.
 func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
-	capture := self.remoteHarnessScope(name)
-	if name == "" && self.MemberReplica() == nil {
-		capture = self.captureEnclaveMemberTeamScope
-		ctx = context.WithValue(ctx, remoteHarnessEnclavesOnly{}, true)
-	}
+	ctx, capture := self.remoteHarnessListForm(ctx, name)
 	return self.remoteHarnessTargetsFor(ctx, capture, name, Id{})
+}
+
+// How the list for the target named name is read, "" for none: under the scope
+// behind that name, and for none on a device without a member replica under an
+// enclave's, with a ctx whose list leaves the member's other devices out.
+func (self *Sidecar) remoteHarnessListForm(ctx context.Context, name string) (context.Context, memberTeamScopeCapture) {
+	if name == "" && self.MemberReplica() == nil {
+		return context.WithValue(ctx, remoteHarnessEnclavesOnly{}, true), self.captureEnclaveMemberTeamScope
+	}
+	return ctx, self.remoteHarnessScope(name)
 }
 
 // Open only an authorized and answering target.
@@ -307,7 +313,8 @@ func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, 
 	if enclave != "" {
 		selected = self.namedRemoteHarness(ctx, "enclave:"+enclave)
 	}
-	return self.remoteHarnessSnapshot(ctx, self.remoteHarnessScope(selected), selected, live)
+	ctx, capture := self.remoteHarnessListForm(ctx, selected)
+	return self.remoteHarnessSnapshot(ctx, capture, selected, live)
 }
 
 // Apply a verified filter before any observation or live read.

@@ -153,6 +153,10 @@ func TestRemoteHarnessScopeWithoutAReplica(t *testing.T) {
 	if err != nil || len(list.Harnesses) != 0 || len(targets) != 0 || !slices.Contains(list.NotBuilt, "devices") {
 		t.Errorf("an agent's list without one: %v, %v", list, err)
 	}
+	// and so is the person's own at a terminal, which names what it leaves out
+	if list, err := core.RemoteHarnessSnapshot(t.Context(), "", false); err != nil || len(list.Harnesses) != 0 || !slices.Contains(list.NotBuilt, "devices") {
+		t.Errorf("ur harness ls without one: %v, %v", list, err)
+	}
 	if session, err := core.openRemoteHarness(t.Context(), name, Id{}); session != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Errorf("another device opened: %v", err)
 	}
