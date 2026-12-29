@@ -1,0 +1,20 @@
+ur memory: what your agents remember from one run to the next
+
+Agents keep short notes on what worked and on how you like things done, and the
+next runs read them. The notes are private to you and the same on all your
+devices. ur asks you in the terminal before it changes anything.
+
+Options:
+  on   let agents write new notes
+  off  stop them writing new ones; those there stay until you delete them
+  <note>  the id that ur memory ls shows first on each line
+
+Examples:
+  ur memory ls
+      what they remember
+  ur memory off
+      no new notes from now on, after your yes
+
+See also:
+  ur harness instructions
+  ur record

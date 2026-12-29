@@ -1,0 +1,19 @@
+ur run answer: allow or deny what a session asks for
+
+A session that needs your permission for a step waits for you. This answers that
+one question and nothing after it, and asks you to confirm in the terminal. It
+works for a session on this computer; others are answered where they run.
+
+Options:
+  <prompt>  the question's id, which ur run show prints
+  allow     let it do that step
+  deny      don't
+
+Examples:
+  ur run answer $RUN $PROMPT allow
+      lets that one step go ahead, with the two ids that ur run show prints
+  ur run answer $RUN $PROMPT deny
+      doesn't
+
+See also:
+  ur run show

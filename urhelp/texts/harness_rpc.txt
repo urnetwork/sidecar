@@ -1,0 +1,19 @@
+ur harness rpc: a session in JSON, one message a line, as Pi's RPC has it
+
+For a program that drives ur's Harness. The first line is ur_hello, and each
+answer is one line on standard output. ur takes what a person types at the
+terminal, and refuses a session whose lines come through a pipe.
+
+Options:
+  --session=<id>  an open session, by its id
+  --new     a new session, which it also is if left out
+  --manage  list the open sessions, and talk to none
+
+Examples:
+  ur harness rpc --new
+      a new session
+  ur harness rpc --manage
+      which sessions are open
+
+See also:
+  ur harness

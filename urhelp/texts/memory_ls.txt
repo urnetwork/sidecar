@@ -1,0 +1,16 @@
+ur memory ls: your agents' notes, newest first
+
+Each line has the note's id, when it was written, its kind and its text.
+
+Options:
+  --older  the notes from before those in use, which agents don't read any more
+      and which can't be changed
+
+Examples:
+  ur memory ls
+      the notes in use
+  ur memory ls --json
+      the same, for a program
+
+See also:
+  ur memory delete

@@ -1,0 +1,21 @@
+ur harness jobs: what a session's agent has running, and stop one job
+
+Lists the commands and other jobs that haven't ended, each with its id, its tool
+and how long it has run.
+
+Commands:
+  stop <job>  stop that job alone. The run goes on, and its agent is told that
+      you stopped it
+
+Options:
+  <job>  the id that the list shows
+
+Examples:
+  ur harness jobs garden
+      what is running now
+  ur harness jobs garden stop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      stops that one
+
+See also:
+  ur harness queued
+  ur harness deadline

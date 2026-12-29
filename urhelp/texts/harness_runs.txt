@@ -1,0 +1,28 @@
+ur harness runs: your runs, and the room their history takes
+
+Lists the runs of all your devices, newest first, with the id, agent and size of
+each, then sums by agent and device, and how near they are to your storage's
+limit. Freeing room erases only the oldest large parts: every run can still be
+read and continued. ur asks you first.
+
+Options:
+  --agent=<a>  only the runs of this agent, by its name or id
+  --size    the largest first
+  --expire  erase the oldest large parts until your history is under 70% of the
+      limit
+  --cap=<cap>  which limit --expire is about: network, or member for your share;
+      the one that ur warns about if left out
+  --auto-expire=<on>  on does the same by itself at each limit, off no longer
+
+Examples:
+  ur harness runs --agent=garden
+      the runs of the agent garden
+  ur harness runs --size
+      which runs take the most room
+  ur harness runs --expire
+      frees room, after your yes
+
+See also:
+  ur harness show
+  ur harness continue
+  ur storage

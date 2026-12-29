@@ -1,0 +1,36 @@
+ur run: give a task to your Codex, Claude Code or other session
+
+Sends a task to a session that is open in a harness you connected with ur
+install, and shows what it does until it ends. ur shows you the task and asks
+before it goes out. If the session has to ask something, you answer allow or
+deny here. Ctrl-C ends the watching, not the task.
+
+Options:
+  --model=<model>
+      the model of the session, by its family and version, such as "opus 5.5", or
+      by its whole name; with several that fit, ur lets you choose
+  --effort=<effort>
+      how long the model thinks, such as high, or min or max for the least and
+      the most it offers; max if left out
+  --on=<target>  only a session on this device or in this project, by name
+  --when-busy=<choice>
+      if the session is at work: new starts another session, queue waits, auto
+      starts another where the two can't get in each other's way; as ur harness
+      settings has it if left out
+  --dir=<path>  the folder to work in, as that session's computer names it
+  --read-only  the task may read, and change nothing
+  <task>  what to do, in quotes; the options go before it
+  <run>   the id that ur run ls shows first
+
+Examples:
+  ur run --model="opus 5.5" "Find out why the porch light test fails"
+      a task for an open session on that model, after your yes
+  ur run --model="opus 5.5" --on=dana-laptop --read-only "Review my commit"
+      a task that changes nothing, for a session on dana-laptop
+  ur run ls
+      the tasks you gave, and how far they are
+
+See also:
+  ur harness
+  ur install
+  ur agents

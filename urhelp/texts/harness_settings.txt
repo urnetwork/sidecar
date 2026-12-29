@@ -1,0 +1,30 @@
+ur harness settings: how your agents run, on all your devices
+
+By itself it shows the settings. A change is shown and asked in the terminal,
+and holds for new runs.
+
+Options:
+  --when-busy=<choice>
+      what a task for a session at work does: new starts another session, queue
+      waits, and auto starts another where the two can't get in each other's
+      way; auto at first
+  --hedge=<choice>
+      on asks a second copy of the model where the first is slow to answer, and
+      you pay for both; auto does so only while you watch, off never; auto at
+      first
+  --deadline-minutes=<n>  how long a run with no deadline may take; 60 at first
+  --proposal-minutes=<n>  the longest deadline an agent may propose; 240 at first
+  --first-pass=<on_or_off>  tell you when a run's first pass is ready; on at first
+  --digest=<day_and_time>
+      when to get the weekly list of what is left open, such as "monday 09:00"
+      in this computer's time, or off
+
+Examples:
+  ur harness settings
+      the settings as they are
+  ur harness settings --deadline-minutes=90 --digest="friday 16:00"
+      changes both, after your yes
+
+See also:
+  ur harness instructions
+  ur harness mentor

@@ -1,0 +1,13 @@
+ur run stop: stop a task, or take it back before it starts
+
+Asks the session to stop what it does for the task. A task that still waits is
+taken back. ur asks you first.
+
+Examples:
+  ur run stop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      stops that task, after your yes
+  ur run stop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur run ls

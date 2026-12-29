@@ -1,0 +1,41 @@
+ur harness: talk to an agent, and watch it work
+
+Opens the Harness, ur's own agent, full screen, with the last session you left.
+Type what you want done; it asks you before it sends, pays or deletes. A session
+stays open when you leave, and /help lists what you can type. Without a terminal
+it reads lines from standard input, treats them as text it can't trust, and ends
+with status 4 where something waits for a person.
+
+Options:
+  --agent=<name>  the open session with this name, or a new one so named; ur
+      picks a name if left out
+  --model=<name>  the model of a new session, such as local-gemma-4-e4b-off; the
+      one ur recommends for the task if left out. ur models lists them
+  --task=<type>
+      the kind of work, which decides the model: chat, quick_fix, hard_bug,
+      build, files, ops or research
+  --plan  first show a plan, and start on it once you agree
+  --run-budget=<usd>  the most that a new session may spend, in dollars such as
+      2.50; it opens as with --plain
+  --plain  one line after another, not full screen
+  --json   the events as JSON, one a line; what you type is read all the same
+  --enclave=<name>  a session in this enclave of yours, or a new one there
+  --device=<device>  a session on another device of yours, by the device's name
+      or id; your computer asks for your unlock first
+  <agent>  the session's name, or its id
+  <run>    the run's id, as ur harness runs shows it
+
+Examples:
+  ur harness
+      the last session, or a new one
+  ur harness --agent=garden --task=research
+      the session garden, on the model you picked for research
+  ur harness --plan --model=chutes-qwen3.8-27b-tee-high
+      a new session on that model, which plans first
+  ur harness --device=dana-laptop
+      a session that runs on dana-laptop
+
+See also:
+  ur agents
+  ur models
+  ur run

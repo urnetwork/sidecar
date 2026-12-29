@@ -1,0 +1,19 @@
+ur harness show: what happened in a run, step by step
+
+Shows the run's messages, tool calls and results from your record, each with the
+id that ur harness continue takes. The text shows only in a terminal; elsewhere
+you get the kind and size of each step.
+
+Options:
+  --call=<n>  what the model saw at its nth call, counted from 1, and whether
+      that can be proven
+
+Examples:
+  ur harness show 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the whole run
+  ur harness show 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --call=3
+      what its third call sent to the model
+
+See also:
+  ur harness runs
+  ur harness continue

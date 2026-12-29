@@ -1,0 +1,27 @@
+ur harness mentor: let a stronger model help the one that works
+
+A mentor reads the run and gives advice on the hard parts, so that a cheaper
+model does more of the work. It costs what the stronger model costs. Without
+--agent or --program it is for all new runs whose model costs less and has the
+same privacy tier. ur asks you in the terminal first.
+
+Options:
+  <mentor_model>  the model, as ur models lists it, or none for no mentor
+  --agent=<name>  only for new runs of this agent
+  --program=<name>  only for new runs of this program
+  --default  for all new runs, as without --agent and --program
+  --acknowledge-label
+      accept a mentor whose privacy differs from that of the model that works,
+      with --agent or --program alone
+
+Examples:
+  ur harness mentor chutes-kimi-k3-tee-high
+      a mentor for new runs on cheaper models, after your yes
+  ur harness mentor chutes-kimi-k3-tee-high --agent=lantern-fix
+      one for the agent lantern-fix
+  ur harness mentor none
+      no mentor any more
+
+See also:
+  ur harness reviewer
+  ur models

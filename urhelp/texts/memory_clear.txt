@@ -1,0 +1,12 @@
+ur memory clear: delete every note
+
+Agents start with nothing remembered, on all your devices, and go on writing new
+notes unless memory is off. ur asks you first.
+
+Examples:
+  ur memory clear
+      deletes all notes, after your yes
+
+See also:
+  ur memory
+  ur memory delete
