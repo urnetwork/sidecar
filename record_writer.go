@@ -518,16 +518,22 @@ func (self *SidecarRecord) Flush(ctx context.Context) error {
 
 // Sends what refs' logs hold now and answers nil only once every ref's entry committed in evs: a stream push, or a
 // deposit holding evs's 200. What a write-ahead act waits on before its effect, a disclosure's file or an export's
-// first line (RECORD.md sections 9 and 11's record rows). A ref that spooled, or that evs did not take now, is an
-// error, and the entry still goes later, since a journaled entry is never withdrawn.
+// first line (RECORD.md sections 9 and 11's record rows). A push refused for its paths alone goes again at once in a new
+// plan (LandReplanCount). A ref that spooled, or that evs did not take now, is an error, and the entry still goes later,
+// since a journaled entry is never withdrawn.
 func (self *SidecarRecord) Land(ctx context.Context, refs []*RecordEntryRef) error {
+	logIds := []Id{}
 	for _, ref := range refs {
 		if ref == nil || ref.Spooled {
 			return fmt.Errorf("%w: an entry waits unsealed in the spool", ErrRecordNotLanded)
 		}
+		logIds = append(logIds, ref.LogId)
+	}
+	landed := func() bool {
+		return !slices.ContainsFunc(refs, func(ref *RecordEntryRef) bool { return !self.writer.landed(ref.LogId, ref.Seq) })
 	}
 	// another log's failure is not this act's: only these refs are judged
-	flushErr := self.writer.Flush(ctx)
+	flushErr := self.writer.flushReplanned(ctx, logIds, landed, func() error { return self.writer.Flush(ctx) })
 	for _, ref := range refs {
 		if !self.writer.landed(ref.LogId, ref.Seq) {
 			if flushErr != nil {
