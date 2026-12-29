@@ -561,18 +561,18 @@ func sessionContinueJudged(path []*sessionContinueNode) error {
 			return nil
 		}
 	}
-	refused := path[refusedIndex].read
-	refusedId, _ := refused.NodeId()
-	last := "no node before it was"
-	for i := refusedIndex - 1; 0 <= i; i -= 1 {
-		if judged(path[i]) {
-			lastId, _ := path[i].read.NodeId()
-			last = fmt.Sprintf("the last one checked before it is node %s of run %s, where a fork can start", lastId, path[i].runId)
+	node := path[refusedIndex]
+	refused := &SessionUncheckedError{RunId: node.runId, WriterSidecarId: node.read.WriterSidecarId, TimeMillis: node.read.TimeMillis,
+		Vouched: node.read.Right != RecordEntryRightUnchecked && node.itemNode.Right != RecordEntryRightUnchecked}
+	refused.NodeId, _ = node.read.NodeId()
+	for _, before := range slices.Backward(path[:refusedIndex]) {
+		if judged(before) {
+			refused.Last = &SessionCheckedNode{RunId: before.runId, TimeMillis: before.read.TimeMillis}
+			refused.Last.NodeId, _ = before.read.NodeId()
 			break
 		}
 	}
-	return fmt.Errorf("%w: %w: node %s is from %s, which was removed before this device had checked it; %s",
-		ErrSessionContinueRefused, ErrSessionRunUnchecked, refusedId, refused.WriterSidecarId, last)
+	return refused
 }
 
 // Each path node's entry: its item with its parts put back, a part not held as its marker; its trust read and taken
