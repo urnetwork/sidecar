@@ -103,6 +103,7 @@ func TestUrMailAddressAddAsksForItsApprovalHere(t *testing.T) {
 		{name: "no terminal", channel: sidecar.ApprovalChannelUnlock, noTerminal: true, stdout: command + " on this computer"},
 		{name: "json", channel: sidecar.ApprovalChannelUnlock, json: true, stdout: approvalId.String()},
 		{name: "another device approves", stdout: command + " on another approval-capable device"},
+		{name: "no presence key", channel: protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, stdout: command + " on another approval-capable device"},
 		{name: "not among the requests", channel: sidecar.ApprovalChannelUnlock, other: true, stdout: command + " on this computer or another device that can approve it"},
 	} {
 		client := newTestUrMailTerminalClient()
@@ -116,6 +117,8 @@ func TestUrMailAddressAddAsksForItsApprovalHere(t *testing.T) {
 			testUrMailTerminalTarget: testUrMailTerminalTarget{client: client},
 			requests:                 []*sidecar.SidecarRequestItem{testUrOwnRequestItem(t, listed, test.channel)},
 		}
+		// the terminal would show a question and wait for its answer
+		target.requests[0].KeyMissing = test.channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE
 		unlocks := 0
 		cli, terminal := startTestUrMailTerminalOn(t, target, []*sidecar.DaemonMethod{testUrUnlockMethod(test.refused, &unlocks, func() {
 			client.stateLock.Lock()
@@ -138,7 +141,7 @@ func TestUrMailAddressAddAsksForItsApprovalHere(t *testing.T) {
 		if (made || test.stdout == "") && stdout != test.stdout || !strings.Contains(stdout, test.stdout) || !strings.Contains(stderr, test.stderr) || !made && strings.Contains(stdout, "@") {
 			t.Errorf("%s: printed %q and %q", test.name, stdout, stderr)
 		}
-		if shown := terminal.tty.written.String(); (0 < test.unlocks) != strings.Contains(shown, "code 7F3KQM") {
+		if shown := terminal.tty.written.String(); (0 < test.unlocks) != strings.Contains(shown, "code 7F3KQM") || test.unlocks == 0 && shown != "" {
 			t.Errorf("%s: the terminal showed %q", test.name, shown)
 		}
 	}
