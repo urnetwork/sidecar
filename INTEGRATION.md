@@ -7182,15 +7182,16 @@ A person's bot starts and steers agents inside their enclave, and the reports co
 
 **Who:** dana (phone, desktop), an enclave `build1` with two agents.
 
-1. Dana asks the bot. The prompt reaches the enclave's agent, which runs the tests as root in its container and
-   reports. Dana reads it on the phone.
-2. The bot, having read the report, prompts again and runs one command there over SSH. A forged prompt arrives over a
-   plain SSH session.
+1. Dana asks the bot. The prompt reaches the inbox of the enclave's agent and waits there, since in this release only
+   her own message starts a turn (owner decision 1477). She writes to that agent by its name, and one turn reads both.
+   It runs the tests as root in its container and reports in the prompt's thread. Dana reads it on the phone.
+2. The bot, having read the report, starts a helper there that prompts the agent again, and runs one command there over
+   SSH. A forged prompt arrives over a plain SSH session.
 
 **Holds**
 
-- The prompt is delivered once, with its origin checked outside the container. The report reaches Dana's thread on
-  every device without waking the bot.
+- The prompt is delivered once, as the bot's words and not as Dana's, with its origin checked outside the container.
+  It starts no turn and spends nothing. The report reaches Dana's thread on every device without waking the bot.
 - After reading a remote report the bot's next prompt or command into an enclave that reaches the internet waits for
   one approval.
 - A forged or another member's prompt arrives untrusted and taints its receiver. Nothing on the link approves
