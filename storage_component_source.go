@@ -34,7 +34,8 @@ import (
 
 // The island open as a source, and what serializes its opening and closing.
 type storageSourceStore struct {
-	// held over each opening and closing, never while a caller's code runs
+	// held over each opening and closing, and while a sign-out reads the store at the source's place by an opening of its
+	// own (storage_logout.go), never while a caller's code runs
 	openLock sync.Mutex
 
 	// the fields below are the component's stateLock's
@@ -289,6 +290,16 @@ func (self *storageComponent) heldSource(sidecar *Sidecar, source StorageStoreRe
 		return nil
 	}
 	return self.Service()
+}
+
+// The service open as a source in the directory of this name, nil for none.
+func (self *storageComponent) openSourceAt(directory string) StorageHeld {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.source.service == nil || self.source.service.Directory() != directory {
+		return nil
+	}
+	return self.source.service
 }
 
 // The service open as ref's source, nil where ref names another store or none is open. An imported store is one from

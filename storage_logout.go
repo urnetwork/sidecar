@@ -10,9 +10,14 @@
 //	         other: nobody else has its keys, and a sign-out takes them too
 //	shared   another does, however long it has been offline
 //	unknown  the stores here can't be listed, or one is open that isn't listed, the store doesn't open, as on a host with
-//	         no engines, its log doesn't read, or a move's second store stands beside it
+//	         no engines, its log doesn't read, a move's second store stands beside it, or a move out of the store this
+//	         device left isn't finished
 //	none     no directory, a log not begun, or a store whose every repo a finished move freed: what is left there is
-//	         nobody's any more, and it goes unasked
+//	         nobody's any more, and it goes unasked. A move leaves out a vault that nothing was saved in, which an app
+//	         makes by itself, so such a vault is nothing here either
+//
+// The store this device left stays open here as its move's source, after the move too (storage_component_source.go), and
+// is read through that opening: another one would meet this device's own lock.
 //
 // An enclave's store is on a volume that outlives the enclave's sign-out, so it is no part of this. Any other host that
 // keeps its stores on a file system of its own, as a browser's, lets a sign-out list and remove them there
@@ -140,6 +145,9 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 			self.sidecar.log.Warningf("[storage]a sign-out can't read who uses the store: %s", err)
 			return unknown, nil
 		}
+		if one.State == SidecarLogoutStorageUnknown {
+			return one, nil
+		}
 		if 0 < i && one.State != SidecarLogoutStorageNone {
 			one.OlderCount = 1
 		}
@@ -264,8 +272,15 @@ func (self *storageComponent) readHeldStore(ctx context.Context, networkId Id) (
 	return self.readStoreAt(ctx, networkId, self.storePlaceId(networkId))
 }
 
-// Reads the store at placeId's place, which no component has open, by its own log.
+// Reads the store at placeId's place, which isn't the one in use, by its own log: through the opening of a move that has it
+// as its source, or opened for the read alone, while no move opens it.
 func (self *storageComponent) readStoreAt(ctx context.Context, networkId Id, placeId Id) (*SidecarLogoutStorage, error) {
+	self.source.openLock.Lock()
+	if source := self.openSourceAt(storePlaceName(networkId, placeId)); source != nil {
+		self.source.openLock.Unlock()
+		return self.readStoreOf(ctx, networkId, source)
+	}
+	defer self.source.openLock.Unlock()
 	service, err := self.openStoreToRead(ctx, networkId, placeId)
 	if err != nil {
 		return nil, err
@@ -301,8 +316,11 @@ func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, ser
 	if err != nil {
 		return nil, err
 	}
-	freed, err := self.freedRepos(state)
+	freed, moving, err := self.freedRepos(state)
 	if err != nil {
+		return nil, err
+	}
+	if err := addUnusedVaults(ctx, service, acl, freed); err != nil {
 		return nil, err
 	}
 	if storageLogoutMoved(acl, freed) {
@@ -329,6 +347,9 @@ func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, ser
 	if waitsFor != nil {
 		// it serves nobody whom the export brought, and the person said at the restore that none of them is left
 		held.State, held.Others = SidecarLogoutStorageOwn, nil
+	}
+	if moving && held.State == SidecarLogoutStorageOwn && service != self.held() {
+		return &SidecarLogoutStorage{State: SidecarLogoutStorageUnknown, Moving: true}, nil
 	}
 	self.nameLogoutOthers(held.Others)
 	return held, nil
@@ -357,19 +378,25 @@ func storageLogoutOf(state *ConfigState, acl *AclState, ownIds []Id) *SidecarLog
 	return held
 }
 
-// The repos that finished moves of this device freed from the store whose log stands at state.
-func (self *storageComponent) freedRepos(state *ConfigState) (map[Id]bool, error) {
+// The repos that finished moves of this device freed from the store whose log stands at state, and whether a move out of it
+// isn't finished.
+func (self *storageComponent) freedRepos(state *ConfigState) (freed map[Id]bool, moving bool, err error) {
 	engine := self.sidecar.StorageMigrations()
 	if engine == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	migrations, err := engine.List()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	freed := map[Id]bool{}
+	freed = map[Id]bool{}
 	for _, migration := range migrations {
-		if migration.State != SidecarMigrationDone || !slices.Equal(migration.Source.GenesisSha256, state.genesisChain[:]) {
+		if !slices.Equal(migration.Source.GenesisSha256, state.genesisChain[:]) {
+			continue
+		}
+		if migration.State != SidecarMigrationDone {
+			// what a person sees as done has moved, though its run still cleans up here
+			moving = moving || migration.shownState() != SidecarMigrationDone
 			continue
 		}
 		for _, repo := range migration.Repos {
@@ -378,7 +405,28 @@ func (self *storageComponent) freedRepos(state *ConfigState) (map[Id]bool, error
 			}
 		}
 	}
-	return freed, nil
+	return freed, moving, nil
+}
+
+// Adds to freed, where a move freed any repo of the store, each vault that nothing was ever saved in: a move leaves it out
+// (StorageMigrationProposal.LeaveEmptyVaults).
+func addUnusedVaults(ctx context.Context, service StorageHeld, acl *AclState, freed map[Id]bool) error {
+	if len(freed) == 0 {
+		return nil
+	}
+	for _, repoId := range acl.RepoIds() {
+		if repo := acl.Repo(repoId); freed[repoId] || repo.GetKind() != protocol.RepoKind_REPO_KIND_VAULT || repo.GetDeletion() != nil {
+			continue
+		}
+		used, err := service.RepoHasRefs(ctx, repoId)
+		if err != nil {
+			return err
+		}
+		if !used {
+			freed[repoId] = true
+		}
+	}
+	return nil
 }
 
 // Whether every repo the store's log names is freed, but for its config, which each store keeps of its own. A repo the
