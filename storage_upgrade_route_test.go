@@ -154,25 +154,28 @@ func TestStorageHostedReposTellWhatCame(t *testing.T) {
 	}
 }
 
-// The device hears once that the log came to the hosted store, from the store at home or as the settings are found there, and
-// once that it went back or that the move is over.
-func TestStorageHostedReposTellWhereTheLogIs(t *testing.T) {
+// The device hears once each time that the log came to the hosted store, from the store at home or as the settings are found
+// there, and nothing as it goes back or as the move is over.
+func TestStorageHostedReposTellThatTheLogCame(t *testing.T) {
 	configRepoId := NewId()
 	view := &storageHostedView{configRepoId: configRepoId, repoIds: []Id{configRepoId}, sources: []Id{NewId()}}
 	stand := &testHostedStand{view: view, there: map[Id]bool{configRepoId: true}}
 	repos := newTestHostedRepos(t, newEvsTestStore(t), newEvsTestClock(), stand)
-	told := []bool{}
-	repos.args.LogMoved = func(there bool) { told = append(told, there) }
+	told := 0
+	repos.args.LogCame = func() { told += 1 }
 	for range 2 {
 		if !repos.heard(&StorageLogMovedError{}) {
 			t.Fatal("the store at home wasn't heard")
 		}
 	}
 	repos.setLog(false)
+	if told != 1 {
+		t.Fatalf("told %d times that the log came, not once", told)
+	}
 	repos.wakeForTest()
 	repos.clear()
-	if want := []bool{true, false, true, false}; !slices.Equal(told, want) || len(stand.asked) != 1 {
-		t.Fatalf("told %v after %d questions, not %v", told, len(stand.asked), want)
+	if told != 2 || len(stand.asked) != 1 {
+		t.Fatalf("told %d times after %d questions, not twice after one", told, len(stand.asked))
 	}
 }
 

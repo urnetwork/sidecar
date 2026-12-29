@@ -309,8 +309,8 @@ func TestStorageComponentOpensTheIslandOnAnothersAnswer(t *testing.T) {
 
 // A person's storage moves to our servers, and its log goes first (DESIGN 20.5, 11.12). The device asks for the limits as the
 // store at home says that the log went, and shows the storage as hosted on their answer, with no start and no wait for the
-// next interval. An answer that is a few seconds behind the log is asked for again a minute later. The store here stays open
-// for what still moves.
+// next interval. An answer that is a few seconds behind the log is asked for again soon. The store here stays open for what
+// still moves.
 func TestStorageReadsHostedAsTheLogGoesToOurServers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		instance, _, _ := enrolledInstance(t)
@@ -355,7 +355,7 @@ func TestStorageReadsHostedAsTheLogGoesToOurServers(t *testing.T) {
 			}
 		}
 		requireMode("on an answer from before the log went", StorageModeIsland, 2)
-		time.Sleep(sidecar.settings.Storage.Device.LimitsRetryInterval)
+		time.Sleep(sidecar.settings.Storage.Device.LimitsFollowInterval)
 		requireMode("on the next answer", StorageModeHosted, 3)
 		time.Sleep(sidecar.settings.Storage.Device.LimitsRefreshInterval - time.Second)
 		requireMode("within the usual interval", StorageModeHosted, 3)

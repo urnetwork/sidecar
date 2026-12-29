@@ -646,16 +646,15 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		return ng(evsLfsTipCheckRefusal)
 	}
 	checked, err := self.lfsTipCheck(ctx, checkOld, command.new)
-	if _, offline := EvsHolderOfflineOf(err); offline && update.Queue != nil {
+	if _, offline := EvsHolderOfflineOf(err); offline && self.client.queueApplies() {
 		// the check runs again before the queue's push
 		return self.receiveAway(ctx, refId, update, command)
 	}
-	if self.leftStore(ctx, command, err) {
-		self.dropReceived(ctx, refId, update)
-		return ng(evsGitStorageMovingRefusal)
-	}
 	if err != nil {
 		self.dropReceived(ctx, refId, update)
+		if self.leftStore(ctx, command, err) {
+			return ng(evsGitStorageMovingRefusal)
+		}
 		return ng("lfs objects unchecked: " + evsOneLine(err.Error()))
 	}
 	if checked != nil && 0 < len(checked.Missing) {
@@ -706,7 +705,7 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 	if killErr := evsLocalKilled(evsLocalReceiveKillHook, "publish.answer"); killErr != nil {
 		return ng("killed")
 	}
-	if _, offline := EvsHolderOfflineOf(err); offline && !sent && update.Queue != nil {
+	if _, offline := EvsHolderOfflineOf(err); offline && !sent && self.client.queueApplies() {
 		// nothing of it reached the holder: accepted as an owned ref's update is (the file header's away row)
 		return self.receiveAway(ctx, refId, update, command)
 	}

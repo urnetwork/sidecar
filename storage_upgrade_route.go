@@ -58,8 +58,8 @@ type storageHostedReposArgs struct {
 	Settled func() error
 	// Told that repos came to the list, nil for nobody: hints about them come from the hosted store from now on.
 	Added func()
-	// Told as the log came to the hosted store, and once it left it or the move is over, nil for nobody.
-	LogMoved func(there bool)
+	// Told that the hosted store has the network's log from now on, nil for nobody.
+	LogCame func()
 	// Asks the store in use about one repo.
 	AskHome func(ctx context.Context, repoId Id) error
 	// The hosted store's endpoints.
@@ -273,7 +273,7 @@ func (self *storageHostedRepos) hasLog() bool {
 
 // Keeps whether the hosted service has the network's log.
 func (self *storageHostedRepos) setLog(there bool) {
-	moved := func() bool {
+	came := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.loadWithLock()
@@ -282,26 +282,20 @@ func (self *storageHostedRepos) setLog(there bool) {
 		}
 		self.logThere = there
 		self.keepWithLock()
-		return true
+		return there
 	}()
-	if moved && self.args.LogMoved != nil {
-		self.args.LogMoved(there)
+	if came && self.args.LogCame != nil {
+		self.args.LogCame()
 	}
 }
 
 // Drops the list: the device uses the hosted store for everything.
 func (self *storageHostedRepos) clear() {
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.loaded = true
-		self.repoIds, self.logThere = map[Id]bool{}, false
-		self.keepWithLock()
-	}()
-	if self.args.LogMoved != nil {
-		// nothing is on its way any more
-		self.args.LogMoved(false)
-	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.loaded = true
+	self.repoIds, self.logThere = map[Id]bool{}, false
+	self.keepWithLock()
 }
 
 // Whether a move is known of, from the log or from what a store said. Without one the hosted store is never asked.
@@ -632,9 +626,10 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 				sidecarHostedReposCame(sidecar)
 			}
 		},
-		LogMoved: func(there bool) {
+		LogCame: func() {
 			if sidecar := device.Value(); sidecar != nil {
-				sidecar.storageLogHosted(there)
+				// whoever has the log has the storage by api's word (owner decision 1188), and the last answer is from before
+				sidecar.followStorageLimits(true)
 			}
 		},
 		Ctx: func() context.Context {
