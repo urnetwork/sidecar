@@ -39,6 +39,36 @@ func isGenerated(info fs.FileInfo) bool {
 	return ok
 }
 
+// Files that are kept as a disk keeps them are also this: in place, with a mode, and under as many names as they are
+// given. A repository's aren't, and there each of these is ErrUnsupported.
+type DiskFiles interface {
+	Files
+	// Sets a mode's permissions, and its set-user, set-group and sticky bits. Links are followed.
+	SetMode(ctx context.Context, name string, mode fs.FileMode) error
+	// Gives a file one more name. A link is given one itself, unfollowed.
+	Link(ctx context.Context, from string, to string) error
+	// Sets when a link itself changed.
+	SetLinkTime(ctx context.Context, name string, changed time.Time) error
+	// How many bytes the files around a name may hold together, and how many are left.
+	Space(ctx context.Context, name string) (total int64, free int64, err error)
+}
+
+// What Sys answers of a file that is kept as a disk keeps it: how many names it has, and which file it is. Two names are
+// one file's where both Device and Number are the same.
+type FileNames struct {
+	Count  int
+	Device any
+	Number uint64
+}
+
+// A file's names, ok where they are known.
+func fileNames(info fs.FileInfo) (names FileNames, ok bool) {
+	if names, ok := info.Sys().(FileNames); ok {
+		return names, true
+	}
+	return systemFileNames(info.Sys())
+}
+
 // Files that keep what one command changed together, once it has ended, are also this. A removed folder is then one
 // change and not one for each file.
 type CommandFiles interface {

@@ -38,10 +38,18 @@ type Call struct {
 	// The script and its line, as bash says them before a builtin's message.
 	place   string
 	environ expand.Environ
+	// Where the words that begin with a ".." lead by a link's way, by that beginning.
+	startFolders map[string]string
 }
 
 // A file's name as Files takes it.
 func (self *Call) Path(name string) string {
+	if self.startFolders != nil {
+		start := dottedStart(name)
+		if folder, ok := self.startFolders[start]; ok && start != "" {
+			return path.Join(folder, name[len(start):])
+		}
+	}
 	if path.IsAbs(name) {
 		return path.Clean(name)
 	}
@@ -98,6 +106,7 @@ func (self *Call) run(ctx context.Context, args []string, change func(call *Call
 	if change != nil {
 		change(&call)
 	}
+	call.findParents(ctx)
 	command, err := self.shell.command(ctx, &call, args[0])
 	if err != nil {
 		name := quoteName(args[0])

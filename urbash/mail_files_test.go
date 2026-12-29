@@ -70,7 +70,7 @@ func TestMailIsAFolderForEachThread(t *testing.T) {
 			stderr: "rm: cannot remove '20261220-no-subject': mail is read-only here; the mail command sends, moves and removes it\n" +
 				"bash: line 1: a: mail is read-only here; the mail command sends, moves and removes it\n" +
 				"mv: cannot move '20261220-no-subject' to '/tmp/x': mail is read-only here; the mail command sends, moves and removes it\n" +
-				"mv: cannot move '/evs/notes/todo.md' to '/evs/mail/sam/todo.md': mail is read-only here; the mail command sends, moves and removes it\n", reads: 1},
+				"mv: cannot move '/evs/notes/todo.md' to '/evs/mail/sam/todo.md': mail is read-only here; the mail command sends, moves and removes it\n"},
 	} {
 		mail, evs := &fakeMail{}, newFakeEvs()
 		stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}

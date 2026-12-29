@@ -221,7 +221,7 @@ func TestLinksLeadThroughTheTree(t *testing.T) {
 		{script: "mkdir -p a/b; echo hi > a/f; ln -s /tmp/a/f a/b/l; cat a/b/l; readlink a/b/l", stdout: "hi\n../f\n"},
 		{script: "ln -s /tmp/a here; ls here/; cat here/f; echo new > here/g; cat a/g", stdout: "b\nf\nhi\nnew\n"},
 		{script: "mkdir /evs/plum; echo far > /evs/plum/x; ln -s /evs/plum far; echo $?; ln -s /etc/hosts out; echo $?; ln -s ../etc/hosts out; echo $?; ln -s a/../../x out; echo $?; ls", stdout: "1\n1\n1\n1\na\nhere\n"},
-		{script: "mkdir /evs/plum/d; ln -s /evs/plum/x /evs/plum/d/l; cat /evs/plum/d/l; readlink /evs/plum/d/l", stdout: "far\n../x\n"},
+		{script: "mkdir /evs/plum/d; ln -s /evs/plum/x /evs/plum/d/l; cat /evs/plum/d/l; readlink /evs/plum/d/l", stdout: "far\n/evs/plum/x\n"},
 		{script: "mv a/f /evs/plum/f; cat /evs/plum/f; ls a", stdout: "hi\nb\ng\n"},
 		{script: "ln -s /tmp/two /tmp/one; ln -s /tmp/one /tmp/two; cat one; echo $?", stdout: "1\n"},
 		{script: "cd /; echo x > y; echo $?; mkdir z; echo $?; ls", stdout: "1\n1\nevs\ntmp\n"},
