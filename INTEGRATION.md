@@ -19163,7 +19163,7 @@ harnesses.
   them.
 
 **Also:** A new policy whose `harness:codex` text changes its default's fact raises the version with grace 0, and
-Dana's next task to Codex asks again. In the second pass, with entry 18, `plan:google`'s text is checked the same way.
+Dana's next task to Codex asks again.
 
 *Uses* sdk: `Disclosures`, `AckDisclosure`; CLI: `ur install`, `ur disclosures`, `ur run`; services: api, evs;
 outside: recorded harnesses, fakes of the labs' pages.
