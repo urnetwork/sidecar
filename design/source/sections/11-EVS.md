@@ -4475,12 +4475,13 @@ order     a repo's history is read to the mover's mirror while the store still t
 switch    the mover's clients take the hosted store once every repo is freed or left behind. Another device takes it
           at the held store's moved answer, or once api serves the log of the Genesis that device already trusts,
           never on the holder's silence alone: api's log reaches what that device verified, and evs serves it the
-          config repo. After a renewal api and evs still have the start of a log a device's store keeps, the config
-          repo there a tombstone. It asks at a start, as a person opens the app, when the holder falls silent, then
-          at the waits of a redial, when the holder is back, and every ListenersListInterval (10 min) while the
-          holder answers: a holder that came back from a copy of its store older than the move answers as before
-          and names no move, and what is written there reaches no device that went over. So a device uses such a
-          copy until its next look at most, or for as long as it cannot ask api
+          config repo. What it had waiting for the held store goes first, each change to where its repo is by then,
+          and until then it keeps the held store in use. After a renewal api and evs still have the start of a log a
+          device's store keeps, the config repo there a tombstone. It asks at a start, as a person opens the app,
+          when the holder falls silent, then at the waits of a redial, when the holder is back, and every
+          ListenersListInterval (10 min) while the holder answers: a holder that came back from a copy of its store
+          older than the move answers as before and names no move, and what is written there reaches no device that
+          went over. So a device uses such a copy until its next look at most, or for as long as it cannot ask api
 between   a device takes the hosted store with the first repo that moved, and the rest can wait for days, for a paused
           move, an answer or room. Until the move is over that device keeps the old store named in its storage.state,
           and a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to
