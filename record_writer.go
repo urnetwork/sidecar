@@ -516,6 +516,22 @@ func (self *SidecarRecord) Flush(ctx context.Context) error {
 	return self.writer.Flush(ctx)
 }
 
+// Files draft and answers nil only once its entries committed in evs (Land), for an act whose record stands before its
+// effect. A capture never waits for the network, so in the first moments of a start, before the writer read its own
+// stream, one waits in the spool, with no number that could land. This caller waits for evs in any case, so what is
+// spooled seals first, and the draft behind it. Where that can't be now, Append and Land say so.
+func (self *SidecarRecord) appendLanded(ctx context.Context, draft *RecordDraft) error {
+	if self.writer.backlogged() {
+		// the draft meets what stopped this
+		_ = self.DrainSpool(ctx)
+	}
+	refs, err := self.writer.Append(draft)
+	if err != nil {
+		return err
+	}
+	return self.Land(ctx, refs)
+}
+
 // Sends what refs' logs hold now and answers nil only once every ref's entry committed in evs: a stream push, or a
 // deposit holding evs's 200. What a write-ahead act waits on before its effect, a disclosure's file or an export's
 // first line (RECORD.md sections 9 and 11's record rows). A push refused for its paths alone goes again at once in a new
