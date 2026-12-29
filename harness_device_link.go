@@ -10,8 +10,9 @@
 //	              and no view of one connection uses a link of another's
 //	its end       with the connection, a lock, a sign-out, a change of member or the device's removal, and after
 //	              harnessLinkMaxDuration at the most. Its links end with it
-//	no prompt     for a device that is neither the member's nor granted, that is away or that a setting of the network
-//	              keeps apart: those are refused before the person is asked
+//	no prompt     for a device that is neither the member's nor granted, or for one of the member's that is away or that a
+//	              setting of the network keeps apart: those are refused before the person is asked. Whether another
+//	              member's device is away, only its link tells
 //	no unlock     no link, with a reason a page has words for. There is no weaker way in its place
 //	the record    a link that opens is written into this device's record, as it is at the other end
 
