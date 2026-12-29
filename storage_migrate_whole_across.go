@@ -95,6 +95,7 @@ func openStorageWholeAcross(ctx context.Context, sidecar *Sidecar, source Storag
 	}
 	access.Source, access.Destination = whole.from, whole.to
 	access.Repos, access.HandOver, access.Arrive = sidecar.storageWholeRepos, whole.handOver, whole.arrive
+	access.StillFrees = whole.stillFrees
 	access.Administer = sidecar.administerWholeRepo
 	return access, nil
 }

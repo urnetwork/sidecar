@@ -1451,11 +1451,20 @@ func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationE
 		return StorageMoveWaitPayment, 0, nil
 	case errors.Is(err, ErrStorageDiskFull), errors.Is(err, syscall.ENOSPC):
 		return StorageMoveWaitRoom, 0, nil
+	case migration.home() && migration.Home.Direction != StorageHomeFromServers && storageMoveDeviceAway(err):
+		// both stores are the person's own devices', and our servers have no part in it
+		return StorageMoveWaitDevice, 0, nil
 	}
 	if wait := storageMoveAwayWait(err); wait != StorageMoveWaitNone {
 		return wait, 0, nil
 	}
 	return StorageMoveWaitNone, 0, err
+}
+
+// Whether err says that the device that holds the other store is away. One that refuses is there (StorageHolderLink).
+func storageMoveDeviceAway(err error) bool {
+	offline, away := EvsHolderOfflineOf(err)
+	return errors.Is(err, ErrStorageHolderOffline) || away && !offline.Moving && !errors.Is(err, ErrSocketDenied) && !errors.Is(err, ErrSocketBusy)
 }
 
 // What a move waits for after a call to our servers failed: their answer, or a connection to them; "" where err is

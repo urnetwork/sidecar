@@ -276,6 +276,13 @@ func TestAStorageHomeWaitsForWhatIsMissing(t *testing.T) {
 			{direction: StorageHomeFromServers, err: ErrStorageStoreUnreachable, wait: StorageMoveWaitServer},
 			{direction: StorageHomeToDevice, err: ErrStorageStoreUnreachable, wait: StorageMoveWaitDevice},
 			{direction: StorageHomeToDevice, err: errStorageHomeAgain, wait: StorageMoveWaitServer},
+			// the store here still deletes a copy that it gave away earlier
+			{direction: StorageHomeToDevice, err: errors.Join(errStorageHomeAgain, errStorageWholeStillFreeing), wait: StorageMoveWaitNone},
+			// the store of the other device as its client answers for it: known to be away, silent until the call's time was
+			// up, and there but refusing
+			{direction: StorageHomeToDevice, err: errors.Join(errStorageHomeAgain, &EvsHolderOfflineError{Err: ErrStorageHolderOffline}), wait: StorageMoveWaitDevice},
+			{direction: StorageHomeToDevice, committed: true, err: errors.Join(errStorageHomeAgain, &EvsHolderOfflineError{Err: context.DeadlineExceeded}), wait: StorageMoveWaitDevice},
+			{direction: StorageHomeToDevice, err: errors.Join(errStorageHomeAgain, &EvsHolderOfflineError{Err: ErrSocketBusy}), wait: StorageMoveWaitServer},
 		} {
 			ctx, cancel := context.WithCancel(t.Context())
 			moves, mover, _ := newTestStorageHomes(t, ctx)

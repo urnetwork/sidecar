@@ -176,6 +176,9 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 				self.handed += 1
 				return nil
 			}
+			access.StillFrees = func(ctx context.Context, repoId sidecar.Id) (bool, error) {
+				return sidecar.StorageStillFrees(ctx, self.destination.cluster, repoId)
+			}
 			access.Arrive = func(ctx context.Context, migrationId sidecar.Id, arrivalId sidecar.Id, repoId sidecar.Id) error {
 				if state := self.repoState(self.source); state != protocol.EvsRepoState_EVS_REPO_MOVING {
 					return fmt.Errorf("the arrival reads a source that is %s", state)
@@ -641,7 +644,8 @@ func (self *wholeWorld) freeMoved(store *migrateStore, migrationId sidecar.Id) {
 
 // A store that moved away comes back whole into the tombstone it left (§11.13.1's again row), once its frees are done:
 // the history it left with and what the other store took since, at the one that held it first. Started before that, the
-// move says why it waits and stays running, since its runner tries the step again (storage_home_again.go).
+// move says why it waits and stays running, since its runner tries the step again (storage_home_again.go). The other store
+// is in use until then, with the log, and the move can still be taken back.
 func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	world := newWholeWorld(t)
 	engine := world.wholeEngine(nil)
@@ -663,7 +667,7 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	left := world.migrationId
+	left, handed := world.migrationId, world.handed
 	world.source, world.destination, world.down = away, home, true
 	world.migrationId, world.held, world.verified = sidecar.NewId(), nil, map[sidecar.Id]bool{}
 	engine = world.wholeEngine(nil)
@@ -671,6 +675,14 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	migration, err = engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
 	if err == nil || !strings.Contains(err.Error(), "still deletes the copy of this repo") || migration == nil || migration.State != sidecar.SidecarMigrationRunning {
 		t.Fatalf("before the store freed its copy the move is %+v: %v", migration, err)
+	}
+	if world.handed != handed || world.repoState(away) != protocol.EvsRepoState_EVS_REPO_ACTIVE || !migration.HomeCancels() {
+		t.Fatalf("while the move waits the log was handed over %d times, the store in use has the repo %s, and the move can be taken back: %t",
+			world.handed-handed, world.repoState(away), migration.HomeCancels())
+	}
+	paths["ledger/e"] = bytes.Repeat([]byte("written while the move waits; "), 20000)
+	if _, err := writer.write("ledger/e", paths["ledger/e"]); err != nil {
+		t.Fatal(err)
 	}
 	world.freeMoved(home, left)
 	migration, err = engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)

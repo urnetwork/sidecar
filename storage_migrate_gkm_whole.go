@@ -354,6 +354,16 @@ func newStorageWholeGkmGroups(snapshot StorageExportSource, client *GkmApi, arri
 // on once it is started again after that (§11.13.1's again row).
 var errStorageWholeStillFreeing = errors.New("storage: the store still deletes the copy of this repo it gave away earlier, start the move again in a minute")
 
+// Whether the store whose repos cluster holds is still to delete a copy of the repo that it gave away: until the end of that,
+// begun or not, it answers a whole move that brings the repo back 429 BUSY.
+func StorageStillFrees(ctx context.Context, cluster BlobCluster, repoId Id) (bool, error) {
+	object, _, err := ReadEvsRepoObject(ctx, cluster, repoId)
+	if errors.Is(err, ErrEvsRepoNotFound) {
+		return false, nil
+	}
+	return object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && object.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE, err
+}
+
 // Whether a whole move's place is refused only because api's gate does not hold the log it adopted just now: it knows
 // none of the network's state yet, and answers the exchange 503, or an older one that lacks the repo.
 func storageWholePlaceLagging(err error) bool {
