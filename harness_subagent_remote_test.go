@@ -223,8 +223,17 @@ func TestHarnessRemoteSubagentRunsOnceItIsApproved(t *testing.T) {
 	if billing := request.agentForBilling(); billing == nil || *billing != world.agentId {
 		t.Fatalf("the call bills %v", billing)
 	}
-	if last := request.Messages[len(request.Messages)-1].Text(); !strings.HasPrefix(last, HarnessUntrustedBegin) || !strings.Contains(last, "summarize the release notes") {
-		t.Fatalf("the task as the model reads it: %q", last)
+	// the task, fenced, and after it the Harness's own line on the deadline that the asking run gives its child
+	const reminder = "Deliver the first pass on its checks. Later work follows once it passes."
+	end := len(request.Messages)
+	if end < 2 {
+		t.Fatalf("the first call has %d messages", end)
+	}
+	if task := request.Messages[end-2].Text(); !strings.HasPrefix(task, HarnessUntrustedBegin) || !strings.Contains(task, "summarize the release notes") {
+		t.Fatalf("the task as the model reads it: %q", task)
+	}
+	if phase := request.Messages[end-1].Text(); phase != reminder {
+		t.Fatalf("after the task the model reads %q", phase)
 	}
 	file, err := world.right.runs.Get(subagent.RunId())
 	if err != nil {
