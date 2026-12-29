@@ -40,8 +40,12 @@ func TestSaveHumanInputInABrowserTakesPresence(t *testing.T) {
 	saver.answer, saver.facts, saver.seen = nil, nil, nil
 	connect.AssertEqual(t, nil, store.saveChosen(t.Context(), "registry", choices[0], value))
 	want := []string{"act: private_value", "service: personal", "url: " + choices[0].Destination.Origin, "private_name: registry"}
-	if len(saver.facts) != 1 || !slices.Equal(testFactTexts(saver.facts[0]), want) {
-		t.Fatalf("the person was asked %q, not %q", saver.facts, want)
+	asked := [][]string{}
+	for _, facts := range saver.facts {
+		asked = append(asked, testFactTexts(facts))
+	}
+	if len(asked) != 1 || !slices.Equal(asked[0], want) {
+		t.Fatalf("the person was asked %q, not %q", asked, want)
 	}
 	for _, message := range saver.seen {
 		if bytes.Contains(message, value) {
