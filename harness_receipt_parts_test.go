@@ -483,6 +483,10 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	}
 
 	runId := agent.run.Id()
+	// an entry is written behind the call it is of, and the last one's may still wait its turn
+	if err := recorder.wait(ctx, runId); err != nil {
+		t.Fatal(err)
+	}
 	rows := testHarnessReceiptPartsRows(t, recordStore, world, world.auth.logId)
 	nodes := map[Id]*protocol.SessionEntryBody{}
 	var modelCalls []*protocol.ModelCallBody
