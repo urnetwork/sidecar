@@ -142,11 +142,53 @@ func (self *Sidecar) StandingRepoNames() (map[Id]string, bool) {
 	if state == nil {
 		return nil, false
 	}
+	return standingRepoNames(state, names), true
+}
+
+// names less the repos state no longer holds or holds deleted.
+func standingRepoNames(state *ConfigState, names map[Id]string) map[Id]string {
 	maps.DeleteFunc(names, func(repoId Id, _ string) bool {
 		row := state.Repo(repoId)
 		return row == nil || !aclRepoRowStands(row)
 	})
-	return names, true
+	return names
+}
+
+// StandingRepoNames for what cannot go on without them: a device that holds no head yet reads the one its newest base
+// names. After a restart it holds none until something asks for it, and on a quiet device nothing does. A config without a
+// base names nothing.
+func (self *Sidecar) readStandingRepoNames(ctx context.Context) (map[Id]string, error) {
+	if names, ok := self.StandingRepoNames(); ok {
+		return names, nil
+	}
+	authority, ok := self.authority().(*ConfigAuthority)
+	if !ok || authority.client == nil || authority.client.args == nil {
+		return nil, ErrSidecarActNoAuthority
+	}
+	client := authority.client
+	if fork := client.Fork(); fork != nil {
+		return nil, fmt.Errorf("%w: the network's log is forked", ErrConfigHeadUnavailable)
+	}
+	state := client.State()
+	if state == nil {
+		return nil, ErrSidecarActNoAuthority
+	}
+	base := state.Base()
+	if base == nil {
+		return map[Id]string{}, nil
+	}
+	if client.args.Heads == nil {
+		return nil, fmt.Errorf("%w: no config head reader", ErrConfigHeadUnavailable)
+	}
+	head, err := client.args.Heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
+	if err != nil {
+		return nil, err
+	}
+	names, err := head.RepoNames()
+	if err != nil {
+		return nil, err
+	}
+	return standingRepoNames(state, names), nil
 }
 
 // Names repos for everyone who reads the network's config, or removes a repo's name for an empty one: a person's

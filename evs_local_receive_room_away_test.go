@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -92,5 +93,97 @@ func TestEvsLocalReceivePushMadeAwayWaitsForRoom(t *testing.T) {
 	}
 	if statuses, err := git.JournalStatus(); err != nil || len(statuses) != 0 {
 		t.Errorf("the journal %+v, %v", statuses, err)
+	}
+}
+
+// A git push that meets the network's store on its way to another device is taken: git hears ok, never evs's own word for
+// it, and the queue holds the commit for whoever holds the store next (DESIGN 11.13's moving repo). A round that meets
+// the move again leaves no attempt that the history would be asked of, and asks no sooner than the queue's interval; the
+// store at its next holder, the commit lands there once.
+func TestEvsLocalReceivePushWaitsWhileTheStoreMoves(t *testing.T) {
+	ctx := t.Context()
+	for _, code := range []protocol.EvsRefusalCode{protocol.EvsRefusalCode_EVS_REFUSAL_MOVING, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED} {
+		publisher := newEvsTestPublisher(t)
+		receiver := newEvsTestReceiver(t, publisher)
+		writer := &evsQueueTestWriter{evsTestWriter: publisher.writer, holder: &evsQueueTestHolder{
+			next: &evsTestTransport{handler: publisher.writer.server}, holderId: evsTestId("the store's holder"), genesis: [32]byte{1},
+		}}
+		writer.hold(t)
+		client, git := writer.test.client, receiver.mount.receiver
+		client.settings.PushRetryCount = 0
+		refuse := func() {
+			writer.server.stateLock.Lock()
+			defer writer.server.stateLock.Unlock()
+			writer.server.pushRefusals = []*evsTestRefusal{{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: code}}}
+		}
+		refId := publisher.ref("main").refId
+		waits := func(when string) {
+			t.Helper()
+			journal, err := git.engine.state.journal(refId)
+			if err != nil || len(journal.Attempts) != 0 || len(journal.Updates) != 1 || journal.Updates[0].State != EvsJournalLocal {
+				t.Errorf("%s, %s: the journal holds %+v, %v", code, when, journal, err)
+			}
+			if due, next := git.dueQueue(); len(due) != 0 || next.Before(writer.test.clock.Now().Add(client.settings.QueueRetryInterval)) {
+				t.Errorf("%s, %s: %d refs are due now, and the next in %s", code, when, len(due), next.Sub(writer.test.clock.Now()))
+			}
+		}
+		dir := receiver.clone()
+		tip := receiver.commit(dir, map[string]string{"a.txt": "while the store moves\n"})
+		refuse()
+		if out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatalf("%s: the push while the store moves: %s", code, out)
+		}
+		if !evsOidEqual(receiver.local("refs/heads/main"), &tip) || receiver.headVersion("main") != 0 {
+			t.Errorf("%s: the commit is not held here alone", code)
+		}
+		waits("the push taken")
+
+		refuse()
+		writer.test.clock.advance(client.settings.QueueRetryInterval)
+		git.queueRound(ctx)
+		waits("a round that met the move again")
+
+		writer.holder.holderId = evsTestId("the store's next holder")
+		writer.hold(t)
+		writer.test.clock.advance(client.settings.QueueRetryInterval)
+		if err := client.DeliverQueue(ctx); err != nil {
+			t.Fatalf("%s: the round at the next holder: %v", code, err)
+		}
+		if version := receiver.headVersion("main"); version != 1 {
+			t.Errorf("%s: main is at version %d at the next holder", code, version)
+		}
+		if statuses, err := git.JournalStatus(); err != nil || len(statuses) != 0 {
+			t.Errorf("%s: the journal after delivery: %+v, %v", code, statuses, err)
+		}
+	}
+}
+
+// The device that holds the store keeps no queue, so its own git push is refused while the store goes to another device:
+// git tells the person what goes on and when to push again, never evs's own word for it. Nothing of the push stays here,
+// and pushed again it lands.
+func TestEvsLocalReceiveSaysTheStoreMoves(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	receiver := newEvsTestReceiver(t, publisher)
+	writer := &evsQueueTestWriter{evsTestWriter: publisher.writer, holder: &evsQueueTestHolder{
+		next: &evsTestTransport{handler: publisher.writer.server}, genesis: [32]byte{1},
+	}}
+	writer.takeOver(t, writer.holder.genesis)
+	writer.test.client.settings.PushRetryCount = 0
+	func() {
+		writer.server.stateLock.Lock()
+		defer writer.server.stateLock.Unlock()
+		writer.server.pushRefusals = []*evsTestRefusal{{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVING}}}
+	}()
+	dir := receiver.clone()
+	receiver.commit(dir, map[string]string{"a.txt": "at the holder\n"})
+	out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main")
+	if ok || !strings.Contains(out, "("+evsGitStorageMovingRefusal+")") || strings.Contains(out, "MOVING") {
+		t.Fatalf("the holder's push while its store moves: %t, %s", ok, out)
+	}
+	if statuses, err := receiver.mount.receiver.JournalStatus(); err != nil || len(statuses) != 0 || receiver.local("refs/heads/main") != nil {
+		t.Fatalf("the refused push left %+v, %v", statuses, err)
+	}
+	if out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok || receiver.headVersion("main") != 1 {
+		t.Fatalf("the push once the store stands: %s", out)
 	}
 }

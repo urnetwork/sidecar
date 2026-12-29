@@ -93,6 +93,9 @@ type ConfigApprovalStates struct {
 	*ConfigSpendState
 	// nil where no document compiled
 	local *AclLocalPolicy
+	// the policy compiled from the state's own document, where an unlock is looked up; it stands while the engine installs
+	// a later entry of the log, when local is nil
+	unlocks *AclLocalPolicy
 }
 
 // The approval states of config: forked as NewConfigSpendState takes it, local the policy compiled at config's head,
@@ -102,7 +105,7 @@ func NewConfigApprovalStates(config *ConfigState, forked bool, local *AclLocalPo
 	if err != nil {
 		return nil, err
 	}
-	return &ConfigApprovalStates{ConfigSpendState: spendState, local: local}, nil
+	return &ConfigApprovalStates{ConfigSpendState: spendState, local: local, unlocks: local}, nil
 }
 
 // The members of the state the governing rule names, and its admins where the clause needs one, sorted.

@@ -5,6 +5,8 @@ package sidecar
 // The last step of a store's removal against a naming of the same device in the log.
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -174,5 +176,71 @@ func TestStoreRemovalIsGivenUpAtANamingsFirstHalf(t *testing.T) {
 	}
 	if at, err := asked.at(net.log.State(), before.sidecarId); len(asked.Nonce) == 0 || at != 0 || err != nil {
 		t.Errorf("the first half of the removal's own naming: %d, %v", at, err)
+	}
+}
+
+// A removal that brings the store from another device names this one itself, as its first step (DESIGN 11.13.1's start
+// row). Its runner waits for no naming ahead of that: nobody else signs one, so the person's one device would wait for
+// another admin for good. Any other move whose naming the log doesn't hold yet does wait for it, and a removal given up
+// for another device says that one was named.
+func TestARemovalsRunnerLeavesTheNamingToItsRun(t *testing.T) {
+	log := newStoreDesignationLogTest(t)
+	log.bringsFiles(t)
+	engine := log.sidecar.StorageMigrations()
+	if engine == nil {
+		t.Fatal("the device has no engine")
+	}
+	errStop := errors.New("the test ends the run here")
+	namings := 0
+	var namingErr error
+	engine.args.Removal = &StorageMigrationRemoval{
+		Name: func(context.Context, StorageStoreRef, StorageRemovalNaming, func(nonce []byte) error) (uint64, error) {
+			namings += 1
+			return 9, namingErr
+		},
+	}
+	engine.args.WholeAccess = func(context.Context, StorageStoreRef, StorageStoreRef, bool) (*StorageMigrationWholeAccess, error) {
+		return nil, errStop
+	}
+	mover := &storageHomeMover{sidecar: log.sidecar}
+	goesOn := func(name string, change func(migration *SidecarMigration)) (*SidecarMigration, error) {
+		t.Helper()
+		migration := newStorageRemovalTest(log.holder.sidecarId, log.signer.sidecarId)
+		migration.MigrationId, migration.State, migration.StoreNamedAt = testConfigId(name), SidecarMigrationRunning, 0
+		genesis := bytes.Repeat([]byte{3}, 32)
+		migration.Source.GenesisSha256, migration.Destination.GenesisSha256, migration.Destinations[0].GenesisSha256 = genesis, genesis, genesis
+		migration.beginHome()
+		change(migration)
+		if err := engine.save(migration); err != nil {
+			t.Fatal(err)
+		}
+		err := mover.GoOn(t.Context(), migration.MigrationId)
+		after, getErr := engine.Get(migration.MigrationId)
+		if getErr != nil {
+			t.Fatal(getErr)
+		}
+		return after, err
+	}
+
+	removal, err := goesOn("removal", func(*SidecarMigration) {})
+	if errors.Is(err, ErrStorageMoveApproval) || namings != 1 {
+		t.Fatalf("the removal's run was asked for its naming %d times: %v", namings, err)
+	}
+	if removal.StoreNamedAt != 9 || !removal.Home.Named {
+		t.Errorf("the removal keeps its naming as %d, %v", removal.StoreNamedAt, removal.Home.Named)
+	}
+
+	_, err = goesOn("move", func(migration *SidecarMigration) { migration.Reason = SidecarMigrationStoreMoved })
+	if !errors.Is(err, ErrStorageMoveApproval) || namings != 1 {
+		t.Errorf("a move whose naming is on its way ended %v, after %d namings of its own", err, namings-1)
+	}
+
+	namingErr = errStorageRemovalGivenUp
+	given, _ := goesOn("given up", func(*SidecarMigration) {})
+	if given.removesStore() || !given.Home.Named {
+		t.Fatalf("a removal given up is %+v", given)
+	}
+	if err := mover.GoOn(t.Context(), given.MigrationId); !errors.Is(err, ErrStorageMoveUnnamed) {
+		t.Errorf("a removal given up for another device goes on as %v", err)
 	}
 }
