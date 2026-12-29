@@ -231,6 +231,9 @@ func (self *Harness) remoteSubagentTarget(ctx context.Context, on string) (Remot
 	if code != "" {
 		if identity := network.sidecar.currentIdentity(); identity != nil && strings.TrimPrefix(strings.TrimSpace(on), "device:") == identity.SidecarId.String() {
 			code = HarnessRemoteSubagentHere
+		} else if code == HarnessRemoteSubagentUnknown && slices.Contains(list.NotBuilt, "devices") {
+			// ur daemon has no list of the devices to look for the name in
+			code = HarnessRemoteSubagentUnavailable
 		}
 		return refuse(code, "")
 	}

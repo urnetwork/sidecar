@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The enrollment as a daemon holds it, once the daemon's own form gives its scope there: a caller refused on core is
@@ -81,6 +82,70 @@ func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 	}
 	if count.Load() != 0 {
 		t.Errorf("%d dials", count.Load())
+	}
+}
+
+// THR-1, THR-16. A thread of the member's own enclave says which one, and the person's choice on it goes there, with no
+// member replica as with one: ur threads and the desktop's app read them over ur daemon. Another device of the member's
+// and another member's enclave have no such name.
+func TestMemberTeamScopeNamesAThreadsEnclaveWithoutAReplica(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	enclave, incarnation := NewEnclaveId(), net.incarnation("studio incarnation 3")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclave))
+	other, otherDevice := net.consentedMember("another sponsor")
+	foreign := net.incarnation("another member's incarnation")
+	net.mustPost(otherDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(foreign, other, NewEnclaveId()))
+	desktop := net.admitRemoteHarnessDevice("desktop")
+	errDialed := errors.New("the fixture was dialed")
+	dialed := []string{}
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Enclaves: func(context.Context, Id) ([]RemoteHarnessEnclave, error) {
+			return []RemoteHarnessEnclave{{Name: "studio", EnclaveId: enclave, SidecarId: incarnation.sidecarId, Incarnation: 3, State: "running"}}, nil
+		},
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) { return nil, nil },
+		Manage: func(_ context.Context, target RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error) {
+			dialed = append(dialed, target.Name)
+			return nil, errDialed
+		},
+		launch: func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error) {
+			return nil, errDialed
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	threads := &harnessSidecarThreads{sidecar: core}
+	for _, replica := range []bool{true, false} {
+		if !replica {
+			requireTestDaemonMemberScope(t, core, net.member)
+		}
+		for device, want := range map[Id]string{incarnation.sidecarId: "studio", foreign.sidecarId: "", desktop.sidecarId: ""} {
+			if name := threads.threadEnclaveName(t.Context(), device); name != want {
+				t.Errorf("with a member replica %t, a thread's enclave is named %q, want %q", replica, name, want)
+			}
+		}
+		dialed = nil
+		if _, err := threads.threadAct(t.Context(), incarnation.sidecarId, NewId(), &HarnessRemoteThread{Run: NewId(), Choice: &ThreadChoice{}}); !errors.Is(err, errDialed) ||
+			!slices.Equal(dialed, []string{"enclave:studio"}) {
+			t.Errorf("with a member replica %t, a choice on the enclave's thread dialed %q: %v", replica, dialed, err)
+		}
+	}
+	// harness_run with on, from a session under ur mcp (DESIGN-MCP §51.11): the enclave is found, and a device is not looked for
+	harness := &Harness{network: &harnessSidecarNetwork{sidecar: core}}
+	if target, _, err := harness.remoteSubagentTarget(t.Context(), "enclave:studio"); err != nil || target.writer != incarnation.sidecarId {
+		t.Errorf("with no member replica, a helper in the enclave: %v", err)
+	}
+	for on, want := range map[string]string{"desktop": HarnessRemoteSubagentUnavailable, "device:" + desktop.sidecarId.String(): HarnessRemoteSubagentUnavailable,
+		net.sponsorDevice.sidecarId.String(): HarnessRemoteSubagentHere} {
+		var refused *HarnessRemoteSubagentError
+		if _, _, err := harness.remoteSubagentTarget(t.Context(), on); !errors.As(err, &refused) || refused.Code != want {
+			t.Errorf("with no member replica, a helper on %s: %v, want %s", on, err, want)
+		}
+	}
+	dialed = nil
+	if _, err := threads.threadAct(t.Context(), desktop.sidecarId, NewId(), &HarnessRemoteThread{Run: NewId(), Choice: &ThreadChoice{}}); err == nil || len(dialed) != 0 {
+		t.Errorf("with no member replica, a choice on another device's thread dialed %q: %v", dialed, err)
 	}
 }
 
@@ -279,7 +344,7 @@ func TestDaemonMemberScopeIsNamedByTheDaemonAlone(t *testing.T) {
 	want := map[string][]string{
 		"captureDaemonMemberTeamScope":         {"daemon_team_read.go", "harness_device_continue.go", "harness_remote_daemon.go", "member_review_daemon.go", "member_team_scope.go", "session_search_member_daemon.go"},
 		"withDaemonMemberTeamScope":            {"member_team_scope.go", "program_export_daemon.go", "program_share_daemon.go"},
-		"captureEnclaveMemberTeamScope":        {"harness_remote_controller.go", "harness_remote_roster.go", "member_team_scope.go"},
+		"captureEnclaveMemberTeamScope":        {"harness_remote_roster.go", "member_team_scope.go"},
 		"captureSettledEnclaveMemberTeamScope": {"enclave_tools.go", "harness_remote_roster.go", "member_team_scope.go"},
 		"withMemberTeamScopeOf":                {"member_team_scope.go", "program_editor_review.go"},
 		"memberTeamScopeCaptureOf":             {"member_team_scope.go", "program_export_sheet.go"},

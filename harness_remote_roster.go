@@ -373,10 +373,19 @@ func (self *Sidecar) RemoteHarnessListForMember(ctx context.Context, expectedMem
 }
 
 // Internal calls, an agent's tools among them, use the current signed
-// enrollment of an app's member replica. Over ur daemon's own follower only
-// the person's control session lists (harness_remote_daemon.go).
+// enrollment of an app's member replica. ur daemon has none: they have the
+// member's agents' enclaves alone there, and only the person's control session
+// lists the devices too (harness_remote_daemon.go). A lock that other work
+// holds for a moment says nothing of the list, and is waited for.
 func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
-	return self.remoteHarnessListFor(ctx, self.CaptureMemberTeamScope, selected, Id{})
+	ctx, capture := self.remoteHarnessListScope(ctx)
+	for {
+		list, targets, host, err := self.remoteHarnessListFor(ctx, capture, selected, Id{})
+		var busy *memberTeamScopeBusy
+		if !errors.As(err, &busy) || busy.wait(ctx) != nil {
+			return list, targets, host, err
+		}
+	}
 }
 
 // The list for the member an app's account names, or for whoever is enrolled
@@ -717,6 +726,15 @@ func (self *Sidecar) remoteHarnessScope(name string) memberTeamScopeCapture {
 		return self.captureEnclaveMemberTeamScope
 	}
 	return self.CaptureMemberTeamScope
+}
+
+// The form of the member's scope behind a list for no one target, and ctx for that list: without a member replica it has
+// the member's agents' enclaves alone.
+func (self *Sidecar) remoteHarnessListScope(ctx context.Context) (context.Context, memberTeamScopeCapture) {
+	if self.MemberReplica() != nil {
+		return ctx, self.CaptureMemberTeamScope
+	}
+	return context.WithValue(ctx, remoteHarnessEnclavesOnly{}, true), self.captureEnclaveMemberTeamScope
 }
 
 // The mark of a ctx whose list names no other device of the member's.
