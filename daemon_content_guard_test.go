@@ -769,7 +769,9 @@ func TestDaemonDispatchKeepsTheRules(t *testing.T) {
 		},
 		"mail.vault.get": nil, "status": nil, "harness.events": nil, "a.method.with.no.row": nil,
 	} {
-		if err := started.daemon.RegisterMethod(&DaemonMethod{Name: name, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		// as ur registers it: an export ends when the disk holds it, which on a busy one takes longer than a call may
+		isLong := name == "evs.export"
+		if err := started.daemon.RegisterMethod(&DaemonMethod{Name: name, Long: isLong, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			ran[name] += 1
 			if name == "harness.events" && runs.under && (runs.taints == 0 || !slices.Equal(runs.marks, []string{"private"})) {
 				t.Errorf("harness.events ran at %d taints and marks %v", runs.taints, runs.marks)
