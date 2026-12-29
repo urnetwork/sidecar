@@ -123,6 +123,8 @@ func init() {
 // A search error as the tool answers it, by constant text.
 func harnessSearchError(err error) error {
 	switch {
+	case IsToolFormError(err):
+		return err
 	case errors.Is(err, ErrSidecarStoreLocked):
 		return errHarnessSearchLocked
 	case errors.Is(err, ErrSidecarSearchUnavailable):
@@ -199,6 +201,11 @@ func harnessSearchCall(ctx context.Context, tool *harnessDesignTool, call *Harne
 	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, errHarnessSearchArguments
 	}
+	places := tool.places(ctx, network)
+	in, err := in.InPlaces(places)
+	if err != nil {
+		return nil, err
+	}
 	pathPrefix := ""
 	if in.Filters != nil {
 		pathPrefix = in.Filters.PathPrefix
@@ -229,6 +236,7 @@ func harnessSearchCall(ctx context.Context, tool *harnessDesignTool, call *Harne
 	}
 	result := newHarnessDesignResult(call)
 	env := harnessSearchEnv(ctx, call, network, result, matches)
+	env.Places = places
 	out, err := tools.Search(ctx, env, in)
 	if err != nil {
 		return nil, harnessSearchError(err)

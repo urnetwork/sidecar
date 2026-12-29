@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -213,6 +214,14 @@ type harnessTestNetwork struct {
 	kept []string
 	// EvsRepoRemotes' answer, nil for a network that can tell none
 	remotes func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote
+	// what the person calls the repos, nil for one that names none
+	names map[Id]string
+}
+
+func (self *harnessTestNetwork) repoNames(ctx context.Context) (map[Id]string, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return maps.Clone(self.names), nil
 }
 
 func newHarnessTestNetwork() *harnessTestNetwork {
@@ -835,8 +844,8 @@ func TestHarnessEvsReposNamesReadableReposOnly(t *testing.T) {
 	}
 	out := &harnessEvsReposOut{}
 	harnessDesignTestEnvelope(t, result, out)
-	if len(out.Repos) != 2 || *out.Repos[0] != (harnessEvsRepoOut{RepoId: readableId.String(), Kind: "general", Url: out.Repos[0].Url, RefMode: out.Repos[0].RefMode}) ||
-		*out.Repos[1] != (harnessEvsRepoOut{RepoId: secretId.String(), Kind: "secret", Locked: true}) {
+	if len(out.Repos) != 2 || *out.Repos[0] != (harnessEvsRepoOut{Repo: "id:" + readableId.String(), Path: "/evs/id:" + readableId.String(), Id: readableId.String(), Kind: "general", Url: out.Repos[0].Url, RefMode: out.Repos[0].RefMode}) ||
+		*out.Repos[1] != (harnessEvsRepoOut{Repo: "id:" + secretId.String(), Id: secretId.String(), Kind: "secret", Locked: true}) {
 		t.Fatalf("evs_repos: %s", result.Text)
 	}
 	unreadable.put("a.txt", "x", NewId(), &EvsPushProvenance{})

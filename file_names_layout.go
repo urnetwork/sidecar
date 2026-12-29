@@ -40,6 +40,8 @@ type fileNameSet struct {
 	scope fileScope
 	// What a result's path starts with, before its name.
 	prefix string
+	// What else the path of a name in the set starts with where it is written otherwise: a repo's addresses.
+	otherRoots []string
 	// Only the names below this folder, named from it. Empty for every name.
 	under string
 	// The folder or repo the search is made from, whose names come first within a tier.

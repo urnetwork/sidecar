@@ -318,9 +318,9 @@ func (self *Sidecar) fileRepoMention(ctx context.Context, key fileIdentity, link
 		return nil, errHarnessDesignNotAllowed
 	}
 	prefix := remote.Url
-	if named, ok := strings.CutPrefix(link.GetWritten(), remote.Url+"@"); ok {
-		if ref, _, slash := strings.Cut(named, "/"); slash {
-			prefix += "@" + ref
+	if written := link.GetWritten(); isEvsPlaceText(written) {
+		if place, err := harnessPlacesOf(ctx, network, self.clock.Now()).Place("", written); err == nil && place.RepoId == key.scope.repoId && place.Ref != "" {
+			prefix += "@" + place.Ref
 		}
 	}
 	opened, err := self.fileTarget("", prefix+"/"+link.GetPath(), settings)

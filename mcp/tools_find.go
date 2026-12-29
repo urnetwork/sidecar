@@ -15,10 +15,10 @@ import (
 // Enumerate authorized remotes before resolving the requested directory.
 func addFileFind(catalog *McpCatalog) {
 	AddTool(catalog, &McpToolSpec[sidecar.FileFindArgs]{
-		Name: "evs_find", Tier: McpTierRead, Description: "Find files by pattern or descriptive query. Use a ur:// path to narrow the search.",
+		Name: "evs_find", Tier: McpTierRead, Description: "Find files by pattern or descriptive query. path narrows it: /evs/<repo>/<folder>.",
 		Targets: func(*McpCall, *sidecar.FileFindArgs) ([]McpTarget, error) { return nil, nil },
 		Access:  func(*McpCall, *sidecar.FileFindArgs) ([]McpAccess, error) { return nil, nil },
-	}, func(ctx context.Context, call *McpCall, in *sidecar.FileFindArgs, result *McpResult) (*sidecar.FileFindResult, error) {
+	}, func(ctx context.Context, call *McpCall, in *sidecar.FileFindArgs, result *McpResult) (*mcpFindOut, error) {
 		network, ok := call.Network.(McpEvsNetwork)
 		if !ok {
 			return nil, errMcpEvsUnavailable
@@ -61,7 +61,10 @@ func addFileFind(catalog *McpCatalog) {
 			if !ok || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
 				continue
 			}
-			repos = append(repos, &sidecar.FileFindRepo{Remote: remote, IdUrl: sidecar.EvsRepoIdUrl(network.Identity(), id), Names: reader.FileNames, Allow: func(name string) bool { return allowed(id, name) }})
+			repos = append(repos, &sidecar.FileFindRepo{RepoId: id, Remote: remote, IdUrl: sidecar.EvsRepoIdUrl(network.Identity(), id), Names: reader.FileNames, Allow: func(name string) bool { return allowed(id, name) }})
+		}
+		if err := sidecar.FileFindInPlaces(call.evsPlaces(), in, repos, true); err != nil {
+			return nil, mcpPlaceError(err)
 		}
 		find := sidecar.FindRepoFiles
 		if holder, ok := call.Network.(interface {
@@ -86,19 +89,10 @@ func addFileFind(catalog *McpCatalog) {
 			// a session that joined no run has no coverage to count it in
 			_ = runs.CountFind(ctx, call.RunId, out)
 		}
+		fence := func(text string) string { return text }
 		if include {
-			for _, file := range out.Files {
-				file.Path = result.Fence(file.Path)
-				if file.Why != "" {
-					file.Why = result.Fence(file.Why)
-				}
-				if file.Mail != nil {
-					mail := *file.Mail
-					mail.From, mail.Words = result.Fence(mail.From), result.Fence(mail.Words)
-					file.Mail = &mail
-				}
-			}
+			fence = result.Fence
 		}
-		return out, nil
+		return mcpFindOutOf(call.evsPlaces(), out, fence), nil
 	})
 }

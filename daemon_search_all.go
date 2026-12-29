@@ -117,7 +117,7 @@ func daemonHostedCursor(ctx context.Context, networkIds []Id, legs []daemonSearc
 		hosted = &daemonHostedSearch{networkIds: networkIds}
 		for i := range legs {
 			leg := &legs[i]
-			stream, token, err := leg.tools.stream(ctx, leg.env.Session, args, leg.tools.reader(), limit)
+			stream, token, err := leg.tools.stream(ctx, leg.env, args, leg.tools.reader(), limit)
 			if err != nil {
 				for _, previous := range legs[:i] {
 					previous.stream.Close()
@@ -242,7 +242,7 @@ func (hosted *daemonHostedSearch) page(ctx context.Context, call *DaemonCall, re
 		result.Status.TooBroad = result.Status.TooBroad || progress.TooBroad
 		result.Status.MeteredBytes += progress.FetchedBytes
 		result.Counts.add(searchToolCountsOf(&progress))
-		for _, row := range searchToolCoverageOf(&progress) {
+		for _, row := range searchToolCoverageOf(&progress, nil) {
 			row.Network = hosted.networkIds[i].String()
 			result.Coverage = append(result.Coverage, row)
 		}

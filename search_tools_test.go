@@ -110,11 +110,11 @@ func testSignInSwitch(mode HarnessSignInMail, reads *int) func(ctx context.Conte
 func testSignInHits(result *SearchToolResult) map[string]*SearchToolHit {
 	hits := map[string]*SearchToolHit{}
 	for _, hit := range result.Hits {
-		hits[hit.Doc.Key] = hit
+		hits[ToolIdDigits(hit.Doc.Key)] = hit
 	}
 	for _, group := range result.Groups {
 		for _, hit := range group.Top {
-			hits[hit.Doc.Key] = hit
+			hits[ToolIdDigits(hit.Doc.Key)] = hit
 		}
 	}
 	return hits

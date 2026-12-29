@@ -29,6 +29,8 @@ type RgRepoReader interface {
 // One authorized repo. The callback checks the selected ref and each
 // current path again, including paths supplied by the stored listing.
 type RgRepo struct {
+	// Which repo it is, for RgAccess.Places.
+	RepoId Id
 	Remote EvsRepoRemote
 	// The same remote by its network's canonical id (EvsRepoIdUrl), which git takes for it too; empty for none.
 	IdUrl  string
@@ -44,8 +46,10 @@ type RgAccess struct {
 	Redactor *Redactor
 	Fence    func(string) string
 	Repos    []*RgRepo
-	Taint    func(context.Context) error
-	Mark     func(context.Context, HarnessMark) error
+	// Reads the paths a caller names and says what the output calls them. Nil takes and shows addresses alone.
+	Places *EvsPlaces
+	Taint  func(context.Context) error
+	Mark   func(context.Context, HarnessMark) error
 	// What refuses the whole result, as it was read.
 	Secret func([]byte) bool
 	// What refuses it as the live check leaves it, nil where Secret already finds every token form. The check marks only
@@ -102,9 +106,11 @@ type rgEvsName struct {
 
 // One ref at one head. A changed head aborts the search before delivery.
 type rgEvsRef struct {
-	frame    *rgEvsFrame
-	repo     *RgRepo
-	access   *RgAccess
+	frame  *rgEvsFrame
+	repo   *RgRepo
+	access *RgAccess
+	// what the output calls it
+	shown    string
 	ref      []byte
 	refId    Id
 	head     uint64
@@ -144,8 +150,66 @@ func rgEvsPathAllowed(name string) bool {
 	return true
 }
 
+// Paths with /evs, which names every repo, as each of them.
+func (self *RgAccess) expand(paths []string) ([]string, error) {
+	if self.Places == nil {
+		return paths, nil
+	}
+	expanded := []string{}
+	for _, text := range paths {
+		if isEvsPlaceText(text) {
+			place, err := self.Places.Place("", text)
+			if err != nil {
+				return nil, err
+			}
+			if place.RepoId == (Id{}) {
+				for _, repo := range self.Repos {
+					if repo != nil && repo.Reader != nil && repo.Allow != nil && repo.Remote.Url != "" && repo.Allow("", "") {
+						expanded = append(expanded, self.Places.Path(repo.RepoId, ""))
+					}
+				}
+				continue
+			}
+		}
+		expanded = append(expanded, text)
+	}
+	return expanded, nil
+}
+
+// The repo's address with the path that text means, and what the output calls the repo and the path.
+func (self *RgAccess) address(text string) (address string, shownRoot string, shown string, err error) {
+	place, err := self.Places.Place("", text)
+	if err != nil {
+		return "", "", "", err
+	}
+	root := EvsPlace{RepoId: place.RepoId, Ref: place.Ref}
+	for _, repo := range self.Repos {
+		if repo == nil || repo.RepoId != place.RepoId {
+			continue
+		}
+		address = repo.Remote.Url
+		if place.Ref != "" {
+			address += "@" + place.Ref
+		}
+		if place.Path != "" {
+			address += "/" + place.Path
+		}
+		if strings.HasSuffix(text, "/") {
+			address += "/"
+		}
+	}
+	return address, self.Places.File(root), self.Places.File(*place), nil
+}
+
 // Resolve only a whole repo authority advertised on the selected network.
 func (self *RgAccess) operand(text string) (*rgEvsRef, rgWalkOperand, error) {
+	shownRoot, shown := "", ""
+	if self.Places != nil {
+		var err error
+		if text, shownRoot, shown, err = self.address(text); err != nil {
+			return nil, rgWalkOperand{}, err
+		}
+	}
 	for _, repo := range self.Repos {
 		if repo == nil || repo.Reader == nil || repo.Allow == nil || repo.Remote.Url == "" {
 			continue
@@ -174,11 +238,15 @@ func (self *RgAccess) operand(text string) (*rgEvsRef, rgWalkOperand, error) {
 		if !rgEvsPathAllowed(relative) || !repo.Allow(ref, "") || relative != "." && !repo.Allow(ref, relative) {
 			return nil, rgWalkOperand{}, errHarnessDesignNotAllowed
 		}
-		held := &rgEvsRef{repo: repo, access: self, listed: map[string][]rgWalkEntry{}, names: map[string]rgEvsName{}}
+		held := &rgEvsRef{repo: repo, access: self, shown: repo.Remote.Url, listed: map[string][]rgWalkEntry{}, names: map[string]rgEvsName{}}
+		display := strings.TrimSuffix(text, "/")
+		if shownRoot != "" {
+			root, display, held.shown = shownRoot, shown, shownRoot
+		}
 		if ref != "" {
 			held.ref = []byte(ref)
 		}
-		return held, rgWalkOperand{path: relative, display: strings.TrimSuffix(text, "/"), displayRoot: root, directoryOnly: strings.HasSuffix(text, "/")}, nil
+		return held, rgWalkOperand{path: relative, display: display, displayRoot: root, directoryOnly: strings.HasSuffix(text, "/")}, nil
 	}
 	return nil, rgWalkOperand{}, errors.New("rg needs a readable file ref. Use mail_list and mail_read for mail, or record_query and search for record streams.")
 }

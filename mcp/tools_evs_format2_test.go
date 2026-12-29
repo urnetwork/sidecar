@@ -13,7 +13,6 @@
 package mcp
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -85,7 +84,7 @@ func TestEvsHistoryNamesEachState(t *testing.T) {
 	}
 	for i, version := range history.Versions {
 		if version.State != want[i].state || version.Versioning != want[i].versioning || version.DropId != want[i].dropId ||
-			version.NotBeforeMillis != want[i].notBefore || (want[i].dropId != "") != (version.DropSignerId == signer.String()) {
+			version.NotBefore != sidecar.ToolMillisText(want[i].notBefore) || (want[i].dropId != "") != (version.DropSignerId == signer.String()) {
 			t.Errorf("version %d: %+v", version.Version, version)
 		}
 	}
@@ -126,7 +125,7 @@ func TestDroppedReadNamesDrop(t *testing.T) {
 		if err := json.Unmarshal(response.Error.Data, data); err != nil || data.Drop == nil {
 			t.Fatalf("%s: the refusal's data %s", name, response.Error.Data)
 		}
-		if data.Drop.DropId != drop.DropId.String() || data.Drop.SignerId != signer.String() || data.Drop.NotBeforeMillis != drop.NotBefore.UnixMilli() ||
+		if data.Drop.DropId != drop.DropId.String() || data.Drop.SignerId != signer.String() || data.Drop.NotBefore != sidecar.ToolTimeText(drop.NotBefore) ||
 			strings.Contains(response.Error.Message, drop.DropId.String()) || strings.Contains(string(response.Error.Data), "words a drop took") {
 			t.Errorf("%s: the drop named %+v in %q", name, data.Drop, response.Error.Message)
 		}
@@ -139,7 +138,7 @@ func TestDroppedReadNamesDrop(t *testing.T) {
 	read := &mcpEvsReadOut{}
 	testViewData(t, env.callTool(conn, "2025-11-25", "evs_read", map[string]any{"repo": env.general.String(), "path": "soon.md"}), read)
 	if read.Content != "words a drop lists" || read.State != "drop_pending" || read.DropId != pending.DropId.String() || read.DropSignerId != signer.String() ||
-		read.NotBeforeMillis != pending.NotBefore.UnixMilli() || read.Warning == "" || read.Versioning != "off" {
+		read.NotBefore != sidecar.ToolTimeText(pending.NotBefore) || read.Warning == "" || read.Versioning != "off" {
 		t.Fatalf("a pending drop's version: %+v", read)
 	}
 
@@ -256,7 +255,7 @@ func TestPreviewNeverDrops(t *testing.T) {
 	env.tools.allow(McpAccess{Action: protocol.AclAction_ACL_ACTION_ADMIN, Resource: sidecar.AclResource{Kind: sidecar.AclResourceRepo, RepoId: env.general}})
 	preview := &mcpEvsDropPreviewOut{}
 	envelope := testViewData(t, env.callTool(conn, "2025-11-25", "evs_drop_preview", arguments), preview)
-	if preview.PreviewId != hex.EncodeToString(previewId.Bytes()) || preview.Versions != 12 || preview.FreesBytes != 4096 || preview.SharedBytes != 512 ||
+	if preview.PreviewId != previewId.String() || preview.Versions != 12 || preview.FreesBytes != 4096 || preview.SharedBytes != 512 ||
 		preview.InlineBytes != 64 || preview.Young != 128 || !preview.ListMatch ||
 		!slices.Equal(preview.Stays, []string{sidecar.EvsDropSmallFiles, sidecar.EvsDropFullCopies, sidecar.EvsDropOfflineDevices, sidecar.EvsDropRestorePoints}) || envelope.Source != "evs:"+env.general.String() {
 		t.Fatalf("the dry run: %+v %+v", preview, envelope)
@@ -287,7 +286,7 @@ func TestPreviewNeverDrops(t *testing.T) {
 	}
 	followed := &mcpEvsDropPreviewOut{}
 	testViewData(t, env.callTool(conn, "2025-11-25", "evs_drop_preview", arguments), followed)
-	if !repo.previews[len(repo.previews)-1].Follow || len(followed.Paths) != 2 || *followed.Paths[1] != (mcpEvsDropPreviewPath{Path: earlier, LaterPath: "notes.md", Versions: 2}) ||
+	if !repo.previews[len(repo.previews)-1].Follow || len(followed.Paths) != 2 || *followed.Paths[1] != (mcpEvsDropPreviewPath{Path: "/evs/id:" + env.general.String() + "/" + earlier, LaterPath: "/evs/id:" + env.general.String() + "/notes.md", Versions: 2}) ||
 		!slices.Contains(followed.Stays, sidecar.EvsDropFollowMoved) {
 		t.Fatalf("a followed dry run: %+v", followed)
 	}
