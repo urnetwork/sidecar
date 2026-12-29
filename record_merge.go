@@ -44,9 +44,10 @@
 //	behind    RecordVaultMergeArgs.LeaveBehind: what the merge can't carry stays in the source, counted and named by
 //	          its writer, where a merge without it refuses: every entry of a writer the destination's state doesn't
 //	          verify and nobody vouches for, or that a compromise revocation there reaches; an entry whose right isn't
-//	          judged, one an erasure hides that nobody can vouch for, one whose body another writer still holds back or
-//	          that this device can't read, and one of another log, a gap in its writer's chain; and a deposit this
-//	          device can't judge. So nothing is closed without its writers, it waits for the log's merge entry of this
+//	          judged, one an erasure hides that nobody can vouch for, a waiting deposit's among them, which stays hidden
+//	          there with both answers (record_hidden_answer.go), one whose body another writer still holds back or that
+//	          this device can't read, and one of another log, a gap in its writer's chain; and a deposit this device
+//	          can't judge. So nothing is closed without its writers, it waits for the log's merge entry of this
 //	          device's source store
 //	compare   RecordVaultMergeArgs.Compare: reads both vaults as their readers do and answers how many entries of the
 //	          source no reader of the destination finds, or finds without the body that the source still opens, except
@@ -58,8 +59,9 @@
 // and repo admin of the destination's vault, or no reader of the source's; a source or destination that is no vault,
 // the team record, the directory or a ledger, an R log keeping both or skipping as RepoKind_REPO_KIND_RECORD's clash
 // offers (no merge is registered for it); a source that does not read whole, or that holds an entry whose right its
-// reader did not judge (record_unchecked.go), which would read as judged once merged, or one that an erasure hides
-// which nobody can vouch for (record_hidden.go); a source deposit its state cannot judge yet; a source entry of
+// reader did not judge (record_unchecked.go), which would read as judged once merged, or an entry or a deposit that an
+// erasure hides which nobody can vouch for (record_hidden.go), until a person has kept it erased or shown it again; a
+// source deposit its state cannot judge yet; a source entry of
 // another log than the source's, as a vault that holds a merge of its own does; an entry the destination's state
 // does not verify, its writer unknown there or a compromise revocation reaching it; and past
 // RecordMergeSettings.EntryCount. Once it has written, each failure goes back as it came, for the engine's rerun.
@@ -313,6 +315,8 @@ type recordVaultMerge struct {
 	writerIdUnmerged map[Id]error
 	// one signed header of each writer of the source's, as its reader verified it
 	writerSigned map[Id][]byte
+	// what the source's erasures hide that nobody can vouch for (record_hidden.go), nil for none
+	sourceHidden *recordHidden
 	// the counters in this device's own source stream of the entries whose bodies it holds back
 	heldCounters map[uint64]bool
 	// the merge's scratch, and the budget its blobs share
@@ -488,7 +492,7 @@ func (self *recordVaultMerge) transfer(ctx context.Context, stream *recordMergeS
 	if err != nil {
 		return err
 	}
-	self.writerSigned = source.writerSigned
+	self.writerSigned, self.sourceHidden = source.writerSigned, source.hidden
 	data, err := newRecordMergeTranscript(self.scratch, self.budget)
 	if err != nil {
 		return err
@@ -506,9 +510,13 @@ func (self *recordVaultMerge) transfer(ctx context.Context, stream *recordMergeS
 		return err
 	}
 	err = self.carryDeposits(ctx, membership, func(header *StoredRecordHeader, entry *RecordDepositedEntry) error {
+		if !self.args.LeaveBehind && self.sourceHidden.hidesDeposited(header) {
+			// its source would hide it once it is taken in, and here nothing would
+			return self.refuse("the source vault holds a deposit an erasure hides that nobody can vouch for")
+		}
 		if self.args.LeaveBehind {
 			writerId := recordIdOf(header.Header.GetWriterSidecarId())
-			if reason := self.writerUnmerged(writerId, entry.Signed); reason != nil {
+			if reason := self.depositUnmerged(header, entry.Signed); reason != nil {
 				self.leaveBehind(writerId, 1, reason)
 				return nil
 			}
@@ -550,6 +558,8 @@ type recordMergeSnapshot struct {
 	unjudgedWriterIds []Id
 	// how many entries an ERASE hides that nobody can vouch for (record_hidden.go)
 	hiddenCount int
+	// what those ERASEs name and what a person answered them, nil for none
+	hidden *recordHidden
 	// one signed header of each writer, by which another log's state judges whether it takes that writer's entries: the
 	// entries above come without theirs
 	writerSigned map[Id][]byte
@@ -652,6 +662,7 @@ func (self *RecordReader) takeMergeSnapshot(logId Id) (*recordMergeSnapshot, err
 		erasedEntryIds:    log.erasedEntryIds,
 		unjudgedWriterIds: slices.SortedFunc(maps.Keys(unjudgedWriterIds), Id.Cmp),
 		hiddenCount:       hiddenCount,
+		hidden:            log.hidden,
 		writerSigned:      log.writerSigned,
 	}, nil
 }

@@ -118,6 +118,7 @@ func TestRecordLogCheckpointAndStatusPrint(t *testing.T) {
 		"40 entries from " + phone.String() + " were not checked on this device", "3 entries from " + phone.String() + " are vouched for by a later entry",
 		"2 entries in the stream of " + checkpointer.String() + " failed a check",
 		"7 entries were erased by " + phone.String() + ", which this device could not check: they are hidden, not deleted",
+		"to show them again or keep them erased: ur record show-again --log=",
 		"2 entries were erased by " + phone.String() + ", which this device could not check: something acts on them, so they stay shown",
 		"4 batches from " + phone.String() + " wait to be added: this device could not check them",
 		"5 entries from " + phone.String() + " were refused and are not in the record: this device keeps them for 30 days"} {

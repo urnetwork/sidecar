@@ -58,6 +58,8 @@ type FakeRecordAuthFixture struct {
 	Vaults map[sidecar.Id]sidecar.Id
 	// The merge entries of stores given over to this log's, each with the writers it vouches for by sidecar_id.
 	Merges []sidecar.ConfigHostedMerge
+	// Untagged devices from which no person approves anything.
+	NotApproving []sidecar.Id
 	// The time_ms of the entry that made this position, which RightEnded answers.
 	TimeMillis int64
 }
@@ -124,6 +126,7 @@ func (self *FakeRecordAuthFixture) clone() *FakeRecordAuthFixture {
 		merge.Writers = slices.Clone(merge.Writers)
 		cloned.Merges = append(cloned.Merges, merge)
 	}
+	cloned.NotApproving = slices.Clone(self.NotApproving)
 	cloned.TimeMillis = self.TimeMillis
 	return cloned
 }
@@ -276,6 +279,20 @@ func (self *fakeRecordAuthView) Reads(repoId sidecar.Id, sidecarId sidecar.Id) b
 
 func (self *fakeRecordAuthView) Writes(repoId sidecar.Id, sidecarId sidecar.Id) bool {
 	return slices.Contains(self.repo(repoId).Writers, sidecarId)
+}
+
+// The record's recordPersonAnswers: a device its person approves from, in a vault its owner's, elsewhere a log admin's.
+func (self *fakeRecordAuthView) PersonAnswers(repoId sidecar.Id, sidecarId sidecar.Id) bool {
+	memberId, ok := self.fixture.Members[sidecarId]
+	if !ok || slices.Contains(self.fixture.NotApproving, sidecarId) {
+		return false
+	}
+	for ownerId, vaultId := range self.fixture.Vaults {
+		if vaultId == repoId {
+			return ownerId == memberId
+		}
+	}
+	return self.Admins(repoId, sidecarId)
 }
 
 // The fixture's writers by their role alone (the record's recordKeepsStream).

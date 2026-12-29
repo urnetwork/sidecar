@@ -101,6 +101,15 @@ func (self *recordHidden) eraserOf(entry *RecordReadEntry) (Id, bool) {
 	return Id{}, false
 }
 
+// Whether such an ERASE hides a deposit's entry once an ingester takes it in: by its id, since its key there is another.
+func (self *recordHidden) hidesDeposited(header *StoredRecordHeader) bool {
+	if self == nil || !header.Kind().hides() {
+		return false
+	}
+	_, hides := self.eraserOf(&RecordReadEntry{EntryId: recordIdOf(header.Header.GetEntryId())})
+	return hides
+}
+
 // Hides entry where such an ERASE names it, and says whether it changed. An entry whose key is gone, or whose place a
 // checkpoint alone holds, stays as it is.
 func (self *recordReadLog) hideWithLock(entry *RecordReadEntry) bool {

@@ -18986,7 +18986,8 @@ erase     at a head at or after its CUT the eraser, which reads the erasure's pr
 unchecked an ERASE or CUT of a removed device that no reader can vouch for (§16.8) must not become real through an
           index: until a person has answered for that device, the buckets holding a document it names are neither
           merged nor rolled up while every other goes on; that document's text is found by no search and handed to
-          no agent; and a run card with such a source waits by itself, the stream's pin going on past it. In
+          no agent; and a run card with such a source waits by itself, the stream's pin going on past it. A text that
+          the person has shown again (RECORD.md section 8) is searched as before, and one kept erased is erased. In
           a mailbox such an ERASE hides nothing (§15), so its index goes on as if there were none. The record's
           index isn't connected yet, and whoever connects it builds this first
 bound     an erasure's cost is the index file versions erase lists, not its document count: one message or entry with

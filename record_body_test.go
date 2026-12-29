@@ -47,6 +47,15 @@ func testRecordByteStrings(count int, length int) [][]byte {
 	return values
 }
 
+// count ids that differ.
+func testRecordDistinctIds(count int) [][]byte {
+	values := [][]byte{}
+	for range count {
+		values = append(values, NewId().Bytes())
+	}
+	return values
+}
+
 // Each cap section 6.4 writes, at the cap and one past it.
 func TestRecordBodyCapsAtAndPastEachLimit(t *testing.T) {
 	cases := []struct {
@@ -76,6 +85,10 @@ func TestRecordBodyCapsAtAndPastEachLimit(t *testing.T) {
 		{name: "read objects", kind: RecordKindRead, at: &protocol.ReadBody{Purpose: 1, ObjectIds: testRecordByteStrings(64, 16)}, past: &protocol.ReadBody{Purpose: 1, ObjectIds: testRecordByteStrings(65, 16)}},
 		{name: "read object length", kind: RecordKindRead, at: &protocol.ReadBody{Purpose: 2, ObjectIds: testRecordByteStrings(1, 32)}, past: &protocol.ReadBody{Purpose: 2, ObjectIds: testRecordByteStrings(1, 20)}},
 		{name: "erased entries", kind: RecordKindErasure, at: &protocol.ErasureBody{ErasureId: NewId().Bytes(), Reason: 1, EntryIds: testRecordByteStrings(1024, 16)}, past: &protocol.ErasureBody{ErasureId: NewId().Bytes(), Reason: 1, EntryIds: testRecordByteStrings(1025, 16)}},
+		{name: "entries shown again", kind: RecordKindShownAgain, at: &protocol.ShownAgainBody{EraserSidecarId: NewId().Bytes(), EntryIds: testRecordDistinctIds(1024)}, past: &protocol.ShownAgainBody{EraserSidecarId: NewId().Bytes(), EntryIds: testRecordDistinctIds(1025)}},
+		{name: "an entry shown again twice", kind: RecordKindShownAgain, at: &protocol.ShownAgainBody{EraserSidecarId: NewId().Bytes(), EntryIds: testRecordByteStrings(1, 16)}, past: &protocol.ShownAgainBody{EraserSidecarId: NewId().Bytes(), EntryIds: testRecordByteStrings(2, 16)}},
+		{name: "no entry shown again", kind: RecordKindShownAgain, at: &protocol.ShownAgainBody{EraserSidecarId: NewId().Bytes(), EntryIds: testRecordByteStrings(1, 16)}, past: &protocol.ShownAgainBody{EraserSidecarId: NewId().Bytes()}},
+		{name: "the device it answers", kind: RecordKindShownAgain, at: &protocol.ShownAgainBody{EraserSidecarId: NewId().Bytes(), EntryIds: testRecordByteStrings(1, 16)}, past: &protocol.ShownAgainBody{EntryIds: testRecordByteStrings(1, 16)}},
 		{name: "inventory agents", kind: RecordKindInventory, at: &protocol.InventoryBody{Agents: make([]*protocol.InventoryAgent, 64)}, past: &protocol.InventoryBody{Agents: make([]*protocol.InventoryAgent, 65)}},
 		{name: "restored paths", kind: RecordKindRestore, at: &protocol.RestoreBody{RestoredRunId: NewId().Bytes(), Paths: make([]*protocol.RestoredPath, 4096)}, past: &protocol.RestoreBody{RestoredRunId: NewId().Bytes(), Paths: make([]*protocol.RestoredPath, 4097)}},
 		{name: "transcript", kind: RecordKindTranscript, at: &protocol.TranscriptBody{Lines: make([]byte, 1024*1024)}, past: &protocol.TranscriptBody{Lines: make([]byte, 1024*1024+1)}},
