@@ -458,7 +458,9 @@ func (self *threadGitFileSystem) openAlternates(root *os.Root, name string, dire
 			line = unquoted
 		}
 		line = filepath.FromSlash(line)
-		if !filepath.IsAbs(line) {
+		if filepath.IsAbs(line) {
+			line = filepath.Join(self.settings.root, line)
+		} else {
 			line = filepath.Join(directory, line)
 		}
 		if self.settings.AlternateCount <= len(self.alternates) {

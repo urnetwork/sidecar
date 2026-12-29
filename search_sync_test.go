@@ -41,6 +41,8 @@ type testSyncSource struct {
 	fetches [][]string
 	// Run before the fetch call of that index answers, outside every lock: a push racing the round.
 	beforeFetch map[int]func()
+	// Run by the next List, outside every lock: what it returns is that List's answer.
+	beforeList func() error
 	// The fetch call of that index fails.
 	failFetch  map[int]error
 	fetchCalls int
@@ -121,6 +123,14 @@ func (self *testSyncSource) Replay(ctx context.Context, pin SearchSyncPin) (*sea
 }
 
 func (self *testSyncSource) List(ctx context.Context) (*indexListing, error) {
+	self.stateLock.Lock()
+	before := self.beforeList
+	self.stateLock.Unlock()
+	if before != nil {
+		if err := before(); err != nil {
+			return nil, err
+		}
+	}
 	return self.ref.store(evsTestId("reader")).List(ctx, 0)
 }
 
@@ -528,6 +538,49 @@ func TestCollectedRestartsTheRound(t *testing.T) {
 		if listing[file.Key.Path] != file.Key.Version {
 			t.Fatalf("the cache keeps a replaced version past the round")
 		}
+	}
+}
+
+// The same for step 1's listing, which a device that starts to follow a ref reads by: a push that moves the ref between
+// two of its reads restarts the round, which would else fail, and a reader that is no writer starts no other for
+// Search.NonWriterSyncInterval (ENC-4). A ref that never rests ends the round after its restarts.
+func TestAListingTheRefMovesUnderRestartsTheRound(t *testing.T) {
+	world := newTestSyncWorld(t, false)
+	writer := evsTestId("writer")
+	world.push(t, writer, "first", 1)
+	world.push(t, writer, "second", 1)
+	world.source.catchUpCount = 1
+	lists := 0
+	world.source.beforeList = func() error {
+		if lists += 1; lists != 1 {
+			return nil
+		}
+		world.push(t, writer, "third", 1)
+		return indexEvsMoved(2, 3)
+	}
+	world.round(t)
+	snapshot := world.snapshot(t)
+	head, err := world.head.ref.store(writer).Head(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lists != 2 || snapshot.Pin().Version != head.version {
+		t.Fatalf("after %d listings the snapshot is at v%d, the head at v%d", lists, snapshot.Pin().Version, head.version)
+	}
+	world.assertOneVersion(t, snapshot)
+
+	world.push(t, writer, "fourth", 1)
+	world.push(t, writer, "fifth", 1)
+	lists = 0
+	world.source.beforeList = func() error {
+		lists += 1
+		return indexEvsMoved(5, 6)
+	}
+	if err := world.sync.RunRound(t.Context(), world.repoId, world.refId, false); !errors.Is(err, errSearchSyncRestarts) {
+		t.Fatalf("a round over a ref that never rests: %v", err)
+	}
+	if restarts := world.sync.args.settings.SyncRestartCount; lists != restarts+1 {
+		t.Fatalf("%d listings for %d restarts", lists, restarts)
 	}
 }
 

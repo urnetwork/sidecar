@@ -129,14 +129,22 @@ type SearchGroup struct {
 	Top []SearchHit
 }
 
+// What begins the key of a group by repo, of one by run, and of one that no hit names. An answer to an agent is read for
+// secrets, and an id alone in a field named "key" reads as one (record_redact_entropy.go), so each key says what it is.
+const (
+	searchGroupRepoPrefix   = "repo:"
+	searchGroupRunPrefix    = "run:"
+	searchGroupHiddenPrefix = "hidden:"
+)
+
 // The key a hit groups under by, and whether it groups at all.
 func searchGroupKey(hit *SearchHit, by SearchGroupBy, networkId Id) (string, bool) {
 	switch by {
 	case SearchGroupByRepo:
-		return hit.Repo.String(), true
+		return searchGroupRepoPrefix + hit.Repo.String(), true
 	case SearchGroupByRun:
 		runId := searchHitField(hit, searchFieldRunId)
-		return runId, runId != ""
+		return searchGroupRunPrefix + runId, runId != ""
 	case SearchGroupByAgent:
 		agent := searchHitField(hit, searchFieldAgentLabel)
 		if agent == "" {
@@ -271,7 +279,7 @@ func searchGroup(hits []SearchHit, shown []SearchHit, by SearchGroupBy, networkI
 		if !named[group] {
 			// no hit shows who the group is: its key is opaque, and it names no agent, run or sidecar
 			sum := sha256.Sum256([]byte(group.Key))
-			group.Key = hex.EncodeToString(sum[:16])
+			group.Key = searchGroupHiddenPrefix + hex.EncodeToString(sum[:16])
 			group.AgentLabel, group.AgentId, group.SidecarId, group.MemberId = "", "", nil, nil
 		}
 		slices.SortStableFunc(group.Top, func(a SearchHit, b SearchHit) int {

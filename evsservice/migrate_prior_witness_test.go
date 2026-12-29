@@ -502,6 +502,10 @@ func TestMigrateWholeWitnessPlacementReservesTheDestinationBeforeIntake(t *testi
 	}
 	requireRefusal(t, fixture.serve(http.MethodPut, base+"?migration="+id, token, nil),
 		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	// it is the repo itself that stands there, so nobody who watches the store hears of another
+	if count := fixture.host.Metrics.Value("urnetwork_evs_alarms_total", "repo_mismatch"); count != 0 {
+		t.Errorf("a place refused for the repo's own arrival raised %v alarms that the store holds another repo", count)
+	}
 	requireRefusal(t, fixture.serve(http.MethodPost, base+"/activate", token, nil),
 		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
 	replay := base + "/migrate?migration=" + id
