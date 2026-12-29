@@ -1,0 +1,12 @@
+ur mail rule off: stop leaving mailing lists by itself
+
+Turns the rule off on all of your devices. The lists that it left already stay
+left.
+
+Examples:
+  ur mail rule off
+      no more lists are left
+
+See also:
+  ur mail rule
+  ur mail blocked

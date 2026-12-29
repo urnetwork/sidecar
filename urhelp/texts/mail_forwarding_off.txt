@@ -1,0 +1,11 @@
+ur mail forwarding off: keep your mail in the network again
+
+Ends forwarding at once, and drops a code that waits. What went out already is
+where it went.
+
+Examples:
+  ur mail forwarding off
+      ends it
+
+See also:
+  ur mail forwarding

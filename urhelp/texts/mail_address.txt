@@ -1,0 +1,17 @@
+ur mail address: make, list and remove your network's mail addresses
+
+An address is a name at your network, such as dana@plum-home.example, and its
+mail comes to your mailbox. To give a site an address that you can throw away,
+use ur burner.
+
+Examples:
+  ur mail address add dana
+      makes the address dana, and turns mail on if it is off
+  ur mail address ls
+      every address of the network
+  ur mail address rm dana
+      removes it, after your yes
+
+See also:
+  ur burner
+  ur id

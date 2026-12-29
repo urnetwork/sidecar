@@ -1,0 +1,14 @@
+ur mail indexer grant: let the network's indexer search your saved mail
+
+The indexer receives new mail by itself. With this it can also read and search
+the mail that you have already, so that a search is answered while your devices
+are off. ur says who else can read mail on that computer and asks you first. It
+is your own mailbox alone, and never an agent's to give.
+
+Examples:
+  ur mail indexer grant
+      shows which indexer it is, and gives it access after your yes
+
+See also:
+  ur mail indexer
+  ur mail indexer revoke

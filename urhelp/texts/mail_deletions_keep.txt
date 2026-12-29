@@ -1,0 +1,14 @@
+ur mail deletions keep: keep what a removed device had deleted
+
+Asks you first. The logins and messages stay as they are, and this computer
+doesn't ask about them again.
+
+Examples:
+  ur mail deletions keep old-phone
+      keeps all that old-phone had deleted, after your yes
+  ur mail deletions keep 01a2c0c8
+      the same for a device named by the start of its id
+
+See also:
+  ur mail deletions
+  ur mail deletions delete

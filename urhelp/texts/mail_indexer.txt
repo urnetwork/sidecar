@@ -1,0 +1,14 @@
+ur mail indexer: whether a cloud computer receives the mail, and who can read it
+
+An indexer in the cloud can receive the network's mail while your devices are
+off. This asks that computer whether it is there, and shows who set it up and
+when, who can read mail on it, and whether it can search the mail that you have
+saved.
+
+Examples:
+  ur mail indexer
+      what there is to know about it, or that there is none
+
+See also:
+  ur indexer
+  ur mail place

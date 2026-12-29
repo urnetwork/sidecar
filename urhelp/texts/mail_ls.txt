@@ -1,0 +1,26 @@
+ur mail ls: the messages of a folder, newest first
+
+Shows each message on one line: its id, when it came, whether it is unread, who
+sent it, its subject and the address it came to. The other commands take that
+id. It ends with the command for older messages where there are more.
+
+Options:
+  <place>  only the mail of one address, such as dana@plum-home.example, or of one
+      burner, by its label, such as meadow-4821; all of it if left out
+  --folder=<folder>  inbox, sent, spam, trash, archive or all; inbox if left out
+  --limit=<n>  how many at once; 50 if left out
+  --cursor=<cursor>  go on with older messages, from the place that the page before
+      named
+
+Examples:
+  ur mail ls
+      the newest messages of the inbox
+  ur mail ls --folder=sent --limit=10
+      the last ten that you sent
+  ur mail ls meadow-4821
+      what came to one burner
+
+See also:
+  ur mail read
+  ur mail search
+  ur mail unread

@@ -1,0 +1,22 @@
+ur mail enable: turn mail on for your network, or here again
+
+Asks you first, then makes the network's mail settings and your mailbox, and
+this computer starts to receive. ur keeps running while mail is on. ur mail
+address add does this as well, and makes an address at once. Where an Owner or
+Admin turned mail off for everybody, ur admin mail enable turns it on again.
+
+Options:
+  --here  receive the network's mail on this device from now on, in a new mailbox:
+      only for a network whose receiving device is gone for good, since mail kept
+      on that device alone does not come along
+
+Examples:
+  ur mail enable
+      turns mail on, after your yes
+  ur mail enable --here
+      receives on this computer in place of a device that is gone
+
+See also:
+  ur mail address add
+  ur mail status
+  ur mail disable

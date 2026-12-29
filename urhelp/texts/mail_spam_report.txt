@@ -1,0 +1,20 @@
+ur mail spam report: whom a report of spam tells
+
+When you report a message as spam in an app, URnetwork can get its headers, so
+as to find who sent it. With --provider the sender's mail provider can get the
+whole message, and you approve each of those. Turning either on says what is
+sent and asks you. Nothing is reported by itself.
+
+Options:
+  on | off  whether such reports go out; to URnetwork they do at first, once you
+      have read what they send
+  --provider  the reports to the sender's provider, and not those to URnetwork
+
+Examples:
+  ur mail spam report off
+      URnetwork gets no reports
+  ur mail spam report on --provider
+      lets you report to the sender's provider too, after your yes
+
+See also:
+  ur mail spam

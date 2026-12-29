@@ -1,0 +1,16 @@
+ur mail cancel: take back a message that has not gone out yet
+
+Asks you first. What hasn't gone out is never sent, and ur says which
+recipients had it already.
+
+Options:
+  <send_id>  the id that ur mail waiting shows first on each line
+
+Examples:
+  ur mail cancel 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      takes that message back, after your yes
+  ur mail cancel 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur mail waiting

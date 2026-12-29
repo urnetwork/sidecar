@@ -1,0 +1,19 @@
+ur mail forwarding to: choose where your mail goes on to, which gets a code
+
+ur asks you, then sends a code of six digits to the address, to show that it is
+yours. Forwarding starts once ur mail forwarding code has it, within an hour.
+Another address than before takes its place then. The code is mail to somebody
+outside, so it can wait for an approval first.
+
+Options:
+  <address>  one address outside the network, and not at your own domain
+
+Examples:
+  ur mail forwarding to dana@post.example --of=dana@plum-home.example
+      the mail of one address
+  ur mail forwarding to dana@post.example --of=meadow-4821 --of=river-1207
+      the mail of two burners
+
+See also:
+  ur mail forwarding code
+  ur mail forwarding change

@@ -1,0 +1,21 @@
+ur mail rule on: leave the lists that you never open, now and later
+
+Looks through your mail with this device's own model, shows each list that it
+would leave today, and asks you once. After your yes it unsubscribes from
+those, and later from others like them without asking again. The model has to
+be downloaded.
+
+Options:
+  --keep=<sender>  a list to stay on, by the name, the address or the key that is
+      shown; again for each
+
+Examples:
+  ur mail rule on
+      shows the lists, and turns it on after your yes
+  ur mail rule on --keep=news@seeds.example
+      the same, but that one stays
+
+See also:
+  ur mail rule off
+  ur mail keep
+  ur models

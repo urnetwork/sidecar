@@ -1,0 +1,18 @@
+ur mail unblock: take mail from a blocked sender again
+
+Asks you first. Mail that was refused meanwhile doesn't come after. Where
+several have the name, ur shows the key of each, and you name one by it.
+
+Options:
+  <sender>  a blocked sender: the name, the address or the key that ur mail blocked
+      shows
+
+Examples:
+  ur mail unblock news@seeds.example
+      takes its mail again, after your yes
+  ur mail unblock "Seeds weekly"
+      the same, by the sender's name
+
+See also:
+  ur mail blocked
+  ur mail block

@@ -1,0 +1,19 @@
+ur mail records fix: repair the network's mail records
+
+Lists what is wrong and can be put right from this device, asks you once, and
+has it repaired. A key of this device that was replaced by another is asked
+about by itself. Records at a DNS host of your own you change there: ur mail
+records shows the values.
+
+Options:
+  --dry-run  show what would be fixed, and change nothing
+  --yes  don't ask. It is for you alone, not for an agent, and doesn't replace a key
+
+Examples:
+  ur mail records fix --dry-run
+      what would be fixed
+  ur mail records fix
+      fixes it, after your yes
+
+See also:
+  ur mail records

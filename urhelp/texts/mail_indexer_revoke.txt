@@ -1,0 +1,13 @@
+ur mail indexer revoke: stop the indexer from searching your saved mail
+
+Takes back what ur mail indexer grant gave, after your yes. No new access is
+given from then on. What the indexer could read already may stay readable to it
+for a while, copies that it made may remain, and it goes on receiving new mail.
+
+Examples:
+  ur mail indexer revoke
+      takes the access back, after your yes
+
+See also:
+  ur mail indexer
+  ur mail indexer grant

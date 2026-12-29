@@ -1,0 +1,14 @@
+ur mail address ls: every mail address of the network
+
+Shows each address with its kind: id for a person's, admin, group, agent or
+burner. A note says where nothing takes an address's mail any more.
+
+Examples:
+  ur mail address ls
+      each address, one line each
+  ur mail address ls --json
+      the same, for a program
+
+See also:
+  ur mail address add
+  ur burner ls

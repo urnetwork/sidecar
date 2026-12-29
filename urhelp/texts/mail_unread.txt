@@ -1,0 +1,14 @@
+ur mail unread: how many messages are unread, by address
+
+Counts what is unread in the inbox, one line for each of your addresses and
+burners that has any. It marks nothing as read.
+
+Examples:
+  ur mail unread
+      the count of each address
+  ur mail unread --json
+      the same, for a program
+
+See also:
+  ur mail ls
+  ur mail read

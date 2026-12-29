@@ -1,0 +1,19 @@
+ur mail spam: what looks for spam, and whom your reports tell
+
+A filter always looks at new mail. A model can read it as well: this device's
+own, or one from the list that is shown, each with who can read what it gets.
+It also shows whether a report that you make in an app goes to URnetwork, and
+to the sender's provider.
+
+Examples:
+  ur mail spam
+      the model in use, those to choose from, and the reports
+  ur mail spam model device
+      has this device's own model read new mail
+  ur mail spam report off
+      tells URnetwork nothing about spam
+
+See also:
+  ur mail mark
+  ur mail cleanup
+  ur models

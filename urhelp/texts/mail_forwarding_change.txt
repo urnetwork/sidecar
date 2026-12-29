@@ -1,0 +1,14 @@
+ur mail forwarding change: choose anew whose mail goes on
+
+Takes the place of what stood: only the addresses that you name are forwarded
+from now on. Where it goes stays, so no code is needed. ur asks you first.
+
+Examples:
+  ur mail forwarding change --of=dana@plum-home.example --of=meadow-4821
+      that address and that burner, and nothing else
+  ur mail forwarding change --of=dana@plum-home.example
+      that address alone
+
+See also:
+  ur mail forwarding
+  ur mail forwarding off

@@ -1,0 +1,16 @@
+ur mail address rm: remove a mail address
+
+Asks you first. New mail to it is refused from then on, and mail that arrived
+stays. A group's address is removed the same way.
+
+Options:
+  <name>  what stands before the @, or the whole address
+
+Examples:
+  ur mail address rm garden
+      removes the address garden, after your yes
+  ur mail address rm garden@plum-home.example
+      the same, by the whole address
+
+See also:
+  ur mail address ls
