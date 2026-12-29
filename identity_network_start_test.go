@@ -940,6 +940,8 @@ func TestTheStartersClientIsRemovedOnceTheChildIsBack(t *testing.T) {
 			} else if err != nil {
 				t.Fatalf("%s: %v", test.name, err)
 			}
+			// the run loop is what reads the new identity from the keychain, and it may do so after Enroll returned
+			awaitSidecarStatus(t, running, func(status SidecarStatus) bool { return status.Generation == 3 })
 			if paired, clientId, asked := running.Paired(), running.Identity().ClientId, testNetworkStartAsked(running); !paired || clientId != childId || asked {
 				t.Fatalf("%s: the child isn't back: paired %t on %s, not on %s, the start asked %t and %q", test.name, paired, clientId, childId, asked, running.NetworkStart())
 			}
