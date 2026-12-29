@@ -150,12 +150,12 @@ func changedMode(old uint32, steps []modeStep, folder bool, mask uint32) uint32 
 	return old
 }
 
-// The variable that a script's umask is kept in, as run.go sets it, since a command isn't told the shell's own.
-const maskVariable = "_ur_umask"
-
 // The bits that a new file doesn't get, and whether the script has said so itself.
 func (self *Call) mask() (mask uint32, isSet bool) {
-	value, err := strconv.ParseUint(self.Env(maskVariable), 8, 32)
+	if self.environ == nil {
+		return 0o022, false
+	}
+	value, err := strconv.ParseUint(self.environ.Get(shellMaskName).String(), 8, 32)
 	if err != nil {
 		return 0o022, false
 	}

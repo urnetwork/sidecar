@@ -18,11 +18,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 	"time"
-
-	"mvdan.cc/sh/v3/interp"
-	"mvdan.cc/sh/v3/syntax"
 )
 
 // The exit statuses a shell gives of its own.
@@ -86,17 +84,6 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 		fmt.Fprintf(stderr, "bash: the script is longer than %d bytes\n", settings.ScriptByteCount)
 		return StatusUsage, nil
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), name)
-	if err != nil {
-		fmt.Fprintln(stderr, syntaxText(name, err))
-		return StatusUsage, nil
-	}
-
-	if text := prepare(file, settings.FieldCount); text != "" {
-		fmt.Fprintf(stderr, "%s: %s\n", name, text)
-		return StatusUsage, nil
-	}
-
 	runCtx, cancel := context.WithTimeoutCause(ctx, settings.RunTimeout, ErrTimeout)
 	defer cancel()
 	stopCtx, stop := context.WithCancelCause(runCtx)
@@ -119,31 +106,26 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	if shell.zone == nil {
 		shell.zone = time.Local
 	}
-	defer shell.dropInputs()
-	script := &script{shell: shell, name: name}
-	runner, err := script.runner(&scriptArgs{
-		environ: environment{nameValues: args.Env}, dir: args.Dir, words: args.Words, stdin: args.Stdin, stdout: budget.writer(stdout), stderr: budget.writer(stderr),
-	})
-	if err != nil {
-		return StatusUsage, err
-	}
-	err = runner.Run(yielding(stopCtx), file)
+	shell.started = shell.now()
+	shell.pid = int(shellPids().Add(100)) - 100
+	shell.pathIgnored = args.Env["PATH"] != "" && !slices.ContainsFunc(strings.Split(args.Env["PATH"], ":"), isCommandFolder)
+	// a script without a name is the words of a command, as after bash -c
+	script := newScript(shell, name, 0, args.Name == "")
+	status, err := script.run(yielding(stopCtx), &scriptArgs{
+		environ: args.Env, dir: args.Dir, words: args.Words, stdin: args.Stdin, stdout: budget.writer(stdout), stderr: budget.writer(stderr),
+	}, &text)
 	if cause := context.Cause(stopCtx); cause != nil {
 		return StatusLimit, cause
-	}
-	unsaved := shell.takeUnsaved()
-	if status := interp.ExitStatus(0); errors.As(err, &status) {
-		return int(status), nil
 	}
 	if err != nil {
 		// functions that call each other without an end
 		fmt.Fprintf(stderr, "bash: %s\n", errorText(err))
 		return 1, nil
 	}
-	if unsaved {
+	if shell.takeUnsaved() && status == 0 {
 		return 1, nil
 	}
-	return 0, nil
+	return status, nil
 }
 
 // The core commands with the caller's over them.

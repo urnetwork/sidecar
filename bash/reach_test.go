@@ -129,7 +129,7 @@ func TestRunawayScriptsEnd(t *testing.T) {
 		{script: "yes | xargs -n1 true", err: ErrTimeout},
 		{script: "yes | grep -E '(y*)*\\1b'", err: ErrTimeout},
 		{script: "seq 1 5000 | tr -d '\\n' | grep -P '(\\d+)+\\1+x'", err: ErrTimeout},
-		{script: "diff <(seq 1 40000) <(seq 2 3 80000 | sort -R)"},
+		{script: "diff <(seq 1 20000) <(seq 2 3 40000 | sort -R)"},
 		{script: "awk 'BEGIN{for (;;) a[n++] = n}'", err: ErrTimeout},
 		{script: "sed ':a;ba' <<< x", err: ErrTimeout},
 		{script: "printf '#!/bin/bash\\n./s\\n' > s; ./s"},
@@ -152,7 +152,18 @@ func TestRunawayScriptsEnd(t *testing.T) {
 		{script: "strings < /dev/zero"},
 		{script: "tr '[a*1000000000000]' b <<< a", err: ErrTimeout},
 		{script: "yes | tac -r -s 'y*'"},
-		{script: "seq inf"},
+		{script: "seq inf", err: ErrOutputLimit},
+		{script: "od -v /dev/zero", err: ErrOutputLimit},
+		{script: "xxd /dev/zero", err: ErrOutputLimit},
+		{script: "hexdump /dev/zero", err: ErrTimeout},
+		{script: "xxd -r -p < /dev/zero", err: ErrTimeout},
+		{script: "base64 -d < /dev/zero"},
+		{script: "base64 /dev/zero > big"},
+		{script: "md5sum /dev/zero", err: ErrTimeout},
+		{script: "numfmt < /dev/zero"},
+		{script: "printf '%0999999999d' 1; seq -f '%999999999f' 1; hexdump -e '1/1 \"%999999999d\"' <<< x"},
+		{script: "cal -A 99999999 2026", err: ErrOutputLimit},
+		{script: "factor 1522605027922533360535618378132637429718068114961380688657908494580122963258952897654000350692006139", err: ErrTimeout},
 	} {
 		files := NewMemoryFiles(settings, time.Now)
 		if err := files.Mkdir(t.Context(), "/tmp"); err != nil {

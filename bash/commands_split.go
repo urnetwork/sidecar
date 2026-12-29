@@ -90,7 +90,7 @@ func (self *splitter) put(part []byte) int {
 		inner.Stdin, inner.environ = bytes.NewReader(part), &changedEnviron{Environ: call.environ, nameValues: map[string]string{"FILE": name}, gone: map[string]bool{}}
 		status := 1
 		if shell := self.shell(); shell != "" {
-			status = inner.script(self.ctx, shell, self.filter, nil)
+			status = inner.runText(self.ctx, shell, self.filter, nil)
 		} else {
 			call.Fail("failed to run command: \"%s -c %s\": No such file or directory", call.Env("SHELL"), self.filter)
 		}

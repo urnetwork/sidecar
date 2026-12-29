@@ -36,10 +36,14 @@ type Call struct {
 	quotesName bool
 
 	shell *shell
+	// The script that calls, nil for a command that another one runs.
+	script *script
 	// How many scripts are around the one that calls.
 	depth int
-	// The script and its line, as bash says them before a builtin's message.
-	place   string
+	// Bash's own command of the name: what stands before its messages, as "bash: line 1: echo: ". "" for the program.
+	builtin string
+	// The last command of a script's words, which takes the script's place.
+	last    bool
 	environ expand.Environ
 	// Where the words that begin with a ".." lead by a link's way, by that beginning.
 	startFolders map[string]string
@@ -86,54 +90,75 @@ func (self *Call) FailFiles(folder string, err error) int {
 
 // Reads the words' options. After a mistake it has said so, and the status is what the command ends with.
 func (self *Call) options(spec optionSpec) (*options, int) {
+	_, isCoreutils := coreutilsUsages[self.Name]
+	if isCoreutils {
+		spec = withAbout(spec)
+	}
 	parsed, err := parseOptions(self.Args, spec)
 	if err != nil {
 		self.Fail("%s", err)
 		return nil, spec.usageStatus()
 	}
+	if kind := parsed.last("help", "version"); isCoreutils && kind != "" {
+		self.aboutCoreutils(kind, spec)
+		return nil, 0
+	}
 	return parsed, 0
 }
 
-// A variable of the script, "" for none.
+// A variable of the script, "" for none. A program is told only of those that are exported.
 func (self *Call) Env(name string) string {
 	if self.environ == nil {
 		return ""
 	}
-	return self.environ.Get(name).String()
+	variable := self.environ.Get(name)
+	if self.builtin == "" && !variable.Exported {
+		return ""
+	}
+	return variable.String()
 }
 
 // Runs another command, as xargs, find -exec, timeout and env do.
 func (self *Call) run(ctx context.Context, args []string, change func(call *Call)) int {
 	call := *self
-	call.Name, call.Args = path.Base(args[0]), args[1:]
+	call.Name, call.Args, call.script, call.builtin, call.last = path.Base(args[0]), args[1:], nil, "", false
 	if change != nil {
 		change(&call)
 	}
 	call.findParents(ctx)
 	command, err := self.shell.command(ctx, &call, args[0])
 	if err != nil {
-		name := quoteName(args[0])
-		if self.Name == "env" || call.quotesName {
+		name, text, status := quoteName(args[0]), errorText(err), StatusCannotRun
+		switch err {
+		case errNoCommand, errNoInterpreter:
+			text, status = "No such file or directory", StatusNotFound
+		case ErrIsDirectory:
+			// a folder can't be run, which the system says so
+			text = errorText(fs.ErrPermission)
+		}
+		if self.Name == "env" || self.Name == "timeout" || call.quotesName {
 			name = quoteOperand(args[0])
 		}
-		if err == errNoCommand {
-			fmt.Fprintf(self.Stderr, "%s: %s: No such file or directory\n", self.Name, name)
-			return StatusNotFound
+		if self.Name == "timeout" {
+			name = "failed to run command " + name
 		}
-		if err == ErrIsDirectory {
-			// which no folder may be
-			err = fs.ErrPermission
+		fmt.Fprintf(self.Stderr, "%s: %s: %s\n", self.Name, name, text)
+		if self.Name == "env" && status == StatusNotFound && strings.ContainsAny(args[0], " \t") {
+			fmt.Fprintf(self.Stderr, "env: use -[v]S to pass options in shebang lines\n")
 		}
-		fmt.Fprintf(self.Stderr, "%s: %s: %s\n", self.Name, name, errorText(err))
-		return StatusCannotRun
+		return status
 	}
-	return command(ctx, &call)
+	status := command(ctx, &call)
+	if call.sayClosed() {
+		return max(status, 1)
+	}
+	return status
 }
 
 // Opens a file to read. "-" is the standard input, which stays open.
 func (self *Call) openInput(ctx context.Context, name string) (io.ReadCloser, error) {
 	if name == "-" {
-		return io.NopCloser(self.Stdin), nil
+		return standardInput{Reader: self.Stdin}, nil
 	}
 	return self.openStream(ctx, name, readOnly)
 }
@@ -163,7 +188,11 @@ func (self *Call) openStream(ctx context.Context, name string, flag int) (File, 
 				return nil, pathError("open", name, ErrNotDirectory)
 			}
 		}
-		return self.Files.Open(ctx, full, flag)
+		file, err := self.Files.Open(ctx, full, flag)
+		if err != nil {
+			return nil, self.shell.madeError(ctx, full, flag, err)
+		}
+		return file, nil
 	}
 }
 

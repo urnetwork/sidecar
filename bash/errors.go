@@ -29,6 +29,8 @@ var (
 	// Bytes that are no characters of the script's locale.
 	errMultibyte = errors.New("Invalid or incomplete multibyte or wide character")
 	errOwnOutput = errors.New("input file is output file")
+	// A script that names a program which isn't there.
+	errNoInterpreter = errors.New("cannot execute: required file not found")
 )
 
 type notPermitted struct{}

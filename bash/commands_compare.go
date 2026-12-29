@@ -54,7 +54,7 @@ func (self *Call) compared(ctx context.Context, name string) (*compared, error) 
 }
 
 // A count of bytes with a unit after it, as cmp takes it: from 0x in base 16, and from 0 in base 8.
-func parseByteCount(text string) (int64, bool) {
+func comparedByteCount(text string) (int64, bool) {
 	digits := text[:len(text)-len(strings.TrimLeft(text, "0123456789"))]
 	if strings.HasPrefix(text, "0x") {
 		digits = text[:2+len(text[2:])-len(strings.TrimLeft(text[2:], "0123456789abcdefABCDEF"))]
@@ -126,7 +126,7 @@ func compareBytes(ctx context.Context, call *Call) int {
 	names := parsed.operands
 	skips, most := [2]int64{}, int64(-1)
 	skip := func(side int, text string) bool {
-		value, ok := parseByteCount(text)
+		value, ok := comparedByteCount(text)
 		skips[side] = max(skips[side], value)
 		return ok
 	}
@@ -143,7 +143,7 @@ func compareBytes(ctx context.Context, call *Call) int {
 				}
 			}
 		case "n":
-			value, ok := parseByteCount(given.value)
+			value, ok := comparedByteCount(given.value)
 			if !ok {
 				return usage("invalid --bytes value '%s'", given.value)
 			}

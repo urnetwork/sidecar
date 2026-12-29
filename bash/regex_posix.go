@@ -41,7 +41,7 @@ type posixParser struct {
 }
 
 func (self *posixParser) extended() bool {
-	return self.args.kind == regexExtended || self.args.kind == regexGrepExtended
+	return self.args.kind == regexExtended || self.args.kind == regexSedExtended || self.args.kind == regexGrepExtended
 }
 
 func (self *posixParser) lacks(part string) bool { return strings.Contains(self.args.without, part) }
@@ -272,7 +272,7 @@ func (self *posixParser) isLast() bool {
 func (self *posixParser) beginning(sign string, size int) (taken bool, err error) {
 	start := self.at
 	switch {
-	case self.args.kind == regexExtended || sign == "{" && self.args.kind == regexSedBasic:
+	case self.args.kind == regexExtended || self.args.kind == regexSedExtended || sign == "{" && self.args.kind == regexSedBasic:
 		return false, errRegexRepeat
 	case self.args.kind == regexGrepExtended:
 		_, _, literal, err := self.count(sign, size)
@@ -412,7 +412,7 @@ func (self *posixParser) bracket() (*regexSet, error) {
 	}
 	inner := strings.TrimPrefix(self.text[start+1:self.at], "^")
 	self.at += 1
-	if plain && 2 < len(inner) && inner[0] == ':' && inner[len(inner)-1] == ':' && (self.isGrep() || self.args.kind == regexSedBasic || self.args.kind == regexExtended) {
+	if plain && 2 < len(inner) && inner[0] == ':' && inner[len(inner)-1] == ':' && (self.isGrep() || self.args.kind == regexSedBasic || self.args.kind == regexSedExtended) {
 		return nil, errRegexClassPlace
 	}
 	if len(sets) == 0 {

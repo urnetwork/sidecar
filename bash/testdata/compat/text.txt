@@ -93,7 +93,6 @@ corner: cat /tmp/work/broken
 corner: cat -n - < b.txt
 corner: yes | cat | head -n 3
 corner: yes a | cat -n | head -n 2; echo ${PIPESTATUS[@]}
-differs: not yet: a script has no PIPESTATUS, and is refused before it begins; the language's part of this work adds it
 corner: head -c 100000 /dev/zero | tr '\0' x | cat -n | wc -c
 corner: seq 1000000 1000002 | cat -n
 corner: cat nums.txt nums.txt nums.txt | cat -n | tail -n 2
@@ -115,7 +114,7 @@ corner: printf 'a\r\r\n\rb\n' | cat -E | od -c
 corner: cat dir/../a.txt dir/./../b.txt
 error: cat a.txt/../b.txt
 normal: cat --version | head -n 1; cat --help | head -n 1
-differs: not yet: these commands have no --help and no --version; the search commands' part brings a way to answer them
+differs: --version says that the command is ur bash's, and which release it does as
 corner: echo a b c | tee x x | cat; cat x; echo -n a b | tee x x; echo -e 'a\tb' c | tee -a x x; echo 'a\tb\\' '%s' | cat; echo; echo -E 'x\n' -n
 corner: cat <(cat <(echo c) <(echo d)); cat <(echo a) <(echo b); echo <(echo a) <(echo b)
 empty: show() { sleep 0.2; cat "$1"; echo "$?"; }; show <(true); show <(printf ''); show <(echo a)
@@ -294,7 +293,6 @@ corner: (head -n 1; tail -n 1) < rows.txt
 corner: { head -n 2 > /dev/null; cat; } < b.txt; { head -n 1; cat; } < nums.txt
 corner: { head -c 3; echo; cat; } < a.txt
 corner: seq 300000 | head -n 1; echo ${PIPESTATUS[@]}
-differs: not yet: a script has no PIPESTATUS, and is refused before it begins; the language's part of this work adds it
 corner: yes | head -n 3 | tail -n 1
 corner: head -2 -3 nums.txt
 corner: head -5q a.txt b.txt
@@ -592,7 +590,6 @@ corner: printf 'a\nabcabc\nb\nabc\nc\n' | nl -d abc -fa; nl -d '' a.txt
 corner: nl -v 9223372036854775807 -bn b.txt
 corner: nl -b 'p\(a\)p\1' words.txt
 error: nl --h a.txt
-differs: not yet: these commands have no --help and no --version; the search commands' part brings a way to answer them
 
 ## pr
 normal: pr a.txt
@@ -1328,7 +1325,6 @@ corner: column -t -c 15 -N A,B,C -W 0 a.txt
 differs: not yet: util-linux shares out the room among columns that are too wide by a rule of its own; ours takes from the widest first
 corner: column -t -c 30 -s: -N A,B,C -W C <<< $'1:2:the quick brown fox jumps over\n3:4:x'; column -t -c 30 -s: -N A,B,C -T C <<< $'1:2:the quick brown fox jumps over\n3:4:x'
 normal: column -V | head -c 6; column --version | head -c 6
-differs: not yet: these commands have no --help and no --version; the search commands' part brings a way to answer them
 corner: column -t -N A,B -O B,B table.txt; column -t -N A,B,C -O B,A,B a.txt
 differs: the real one loses a column where another is named twice, a fault of its own; ours takes each once
 
@@ -1821,7 +1817,6 @@ empty: printf '' | tee -a b.txt; wc -c b.txt
 empty: : | tee /dev/null; echo $?
 error: echo hi | tee dir
 error: echo hi | tee dir out.txt; echo ${PIPESTATUS[1]}; cat out.txt
-differs: not yet: a script has no PIPESTATUS, and is refused before it begins; the language's part of this work adds it
 error: echo hi | tee /evs/out.txt
 error: echo hi | tee no/such/folder/out.txt
 error: echo hi | tee /evs/keys/out.txt
@@ -1839,7 +1834,6 @@ corner: tee b.txt < b.txt; wc -c b.txt
 corner: tee < bin.dat > out.dat; cmp bin.dat out.dat; echo $?
 corner: seq 200000 | tee out.txt | tail -n 1; wc -l out.txt; rm out.txt
 corner: seq 200000 | tee all.txt | head -n 1; echo ${PIPESTATUS[1]}; rm all.txt
-differs: not yet: a script has no PIPESTATUS, and is refused before it begins; the language's part of this work adds it
 corner: seq 200000 | tee -p all.txt | head -n 1; wc -l all.txt; rm all.txt
 corner: echo hi | tee /tmp/work/link; cat /tmp/work/t.txt
 corner: echo hi | tee .new; cat .new

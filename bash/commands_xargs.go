@@ -338,8 +338,12 @@ func (self *argumentRunner) start(args []string) error {
 			// the input is what the words come from
 			call.Stdin = nameDevices["null"]()
 		}
-		if _, isFile := call.Stdout.(*redirectedFile); !isFile {
+		if call.output() == nil {
 			self.output = &watchedWriter{Writer: call.Stdout}
+			if watched, ok := call.Stdout.(*watchedOutput); ok {
+				// it is the command that ends without its reader, and xargs says so
+				self.output.Writer = watched.writer
+			}
 			call.Stdout = self.output
 		}
 	})

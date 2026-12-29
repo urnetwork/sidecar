@@ -101,14 +101,21 @@ func (self *Call) shownBytes(text string) string {
 }
 
 func column(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "C:c:dE:eH:i:Jl:LmN:n:O:o:p:R:r:s:T:tW:x",
+	spec := optionSpec{short: "C:c:dE:eH:hi:Jl:LmN:n:O:o:p:R:r:s:T:tVW:x",
 		order: "table table-columns table-column table-columns-limit table-hide table-name table-maxout table-noextreme table-noheadings table-order table-right table-truncate table-wrap table-empty-lines table-header-repeat",
 		long: map[string]string{"table": "t", "separator=": "s", "output-separator=": "o", "output-width=": "c", "fillrows": "x", "keep-empty-lines": "L", "json": "J",
 			"table-columns=": "N", "table-column=": "C", "table-columns-limit=": "l", "table-hide=": "H", "table-name=": "n", "table-maxout": "m", "table-noextreme=": "E",
 			"table-noheadings": "d", "table-order=": "O", "table-right=": "R", "table-truncate=": "T", "table-wrap=": "W", "table-empty-lines": "L", "table-header-repeat": "e",
-			"tree=": "r", "tree-id=": "i", "tree-parent=": "p"}})
+			"tree=": "r", "tree-id=": "i", "tree-parent=": "p", "help": "h", "version": "V"}}
+	parsed, status := call.options(spec)
 	if parsed == nil {
 		return status
+	}
+	switch parsed.last("h", "V") {
+	case "h":
+		return call.about(&options{given: []option{{name: "help"}}}, spec, "\nUsage:\n column [options] [<file>...]\n\nColumnate lists.", "")
+	case "V":
+		return call.print("column (ur bash), as in util-linux 2.41\n")
 	}
 	for _, pair := range [][4]string{{"C", "N", "--table-column", "--table-columns"}, {"J", "x", "--json", "--fillrows"}, {"t", "x", "--table", "--fillrows"}} {
 		if parsed.has(pair[0]) && parsed.has(pair[1]) {

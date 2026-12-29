@@ -167,9 +167,7 @@ corner: LC_ALL=C.UTF-8 sort <<< $'é\nz\ne\nZ'
 corner: sort crlf.txt b.txt | od -c
 corner: sort -n nums.txt -o nums.txt; tail -n 2 nums.txt
 corner: seq 20000 -1 1 | sort -n | head -n 2; echo ${PIPESTATUS[@]}
-differs: not yet: a script has no PIPESTATUS, and is refused before it begins; the language's part of this work adds it
 corner: seq 100000 | sort | head -n 3; echo ${PIPESTATUS[1]}
-differs: not yet: a script has no PIPESTATUS, and is refused before it begins; the language's part of this work adds it
 corner: seq 20000 | sort -r | tail -n 1
 corner: sort -m words.txt b.txt
 corner: sort +1 table.txt
@@ -206,7 +204,7 @@ corner: sort -d <<< $'a-b\nab\na b\n_a\nA'; sort -df <<< $'B\na_\nA\nb-'; sort -
 corner: sort -R -k2 --random-source=rows.txt table.txt; sort -R -u --random-source=rows.txt words.txt; sort -Rf --random-source=rows.txt words.txt; sort -Rr --random-source=rows.txt words.txt
 corner: sort b.txt > b.txt; cat b.txt; sort -m a.txt a.txt -o a.txt; cat a.txt; sort -c -z <(printf 'b\0a\0') 2>/dev/null; echo $?
 normal: sort --version | head -n 1; sort --help | head -n 1
-differs: not yet: these commands have no --help and no --version; the search commands' part brings a way to answer them
+differs: --version says that the command is ur bash's, and which release it does as
 error: sort -c <(printf 'b\na\n'); echo $?; sort -c <(printf 'a\n') <(printf 'b\n'); echo $?
 corner: LC_ALL=C.UTF-8 sort --debug b.txt
 differs: a script has the messages of the C locale whatever its locale is; the order is the same one in both
@@ -293,7 +291,6 @@ corner: uniq -i <<< $'\303\211\n\303\251'
 corner: uniq bin.dat | od -c
 corner: yes | head -n 12345 | uniq -c
 corner: seq 100000 | uniq | head -n 1; echo ${PIPESTATUS[1]}
-differs: not yet: a script has no PIPESTATUS, and is refused before it begins; the language's part of this work adds it
 normal: uniq -c -d words.txt; uniq --group=append -w1 words.txt; uniq --all-repeated=separate -z <(printf 'a\0a\0b\0b\0') | od -c
 error: uniq -f x a.txt; uniq -f -1 a.txt; uniq -s 1x a.txt; uniq -w '' a.txt; uniq a.txt b c; uniq words.txt no/x; uniq --s
 error: uniq --group= words.txt; uniq --group -u words.txt; uniq --all-repeated -c words.txt; uniq < dir

@@ -17,7 +17,9 @@ const (
 	// Perl's, as grep -P takes it.
 	regexPerl
 	regexFixed
+	// sed's, which refuses [:alpha:] without the brackets around it.
 	regexSedBasic
+	regexSedExtended
 	// grep's, which takes signs that can't be what they are as themselves.
 	regexGrepBasic
 	regexGrepExtended

@@ -650,11 +650,6 @@
   "real": {
    "stdout": "     1\ta\n     2\ta\n141 141 0\n",
    "status": 0
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
-   "status": 2
   }
  },
  {
@@ -821,8 +816,7 @@
    "status": 0
   },
   "ours": {
-   "stdout": "",
-   "stderr": "cat: unrecognized option '--version'\ncat: unrecognized option '--help'\n",
+   "stdout": "cat (ur bash), as in GNU coreutils 9.7\nUsage: cat [OPTION]... [FILE]...\n",
    "status": 0
   }
  },
@@ -2073,11 +2067,6 @@
   "real": {
    "stdout": "1\n141 0\n",
    "status": 0
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
-   "status": 2
   }
  },
  {
@@ -4217,10 +4206,6 @@
    "stdout": "",
    "stderr": "nl: option '--h' is ambiguous; possibilities: '--header-numbering' '--help'\nTry 'nl --help' for more information.\n",
    "status": 1
-  },
-  "ours": {
-   "stdout": "",
-   "status": 0
   }
  },
  {
@@ -9415,11 +9400,6 @@
   "real": {
    "stdout": "columncolumn",
    "status": 0
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "column: invalid option -- 'V'\ncolumn: unrecognized option '--version'\n",
-   "status": 0
   }
  },
  {
@@ -13474,11 +13454,6 @@
    "changes": [
     "file 98ea6e4f216f2fb4 /evs/plum/out.txt"
    ]
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
-   "status": 2
   }
  },
  {
@@ -13627,11 +13602,6 @@
   "real": {
    "stdout": "1\n141\n",
    "status": 0
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
-   "status": 2
   }
  },
  {

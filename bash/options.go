@@ -35,6 +35,8 @@ type optionSpec struct {
 	operand func(parsed *options, words []string) int
 	// The status of a mistake, 1 for none given.
 	usage int
+	// A command that knows letters alone, and takes -- for one too.
+	isShort bool
 }
 
 func (self optionSpec) usageStatus() int {
@@ -92,6 +94,8 @@ func parseOptions(args []string, spec optionSpec) (*options, error) {
 		case word == "--":
 			parsed.operands = append(parsed.operands, args[i+1:]...)
 			return parsed, nil
+		case strings.HasPrefix(word, "--") && spec.isShort:
+			return nil, errors.New("invalid option -- '-'")
 		case strings.HasPrefix(word, "--"):
 			_, value, joined := strings.Cut(word, "=")
 			given, long, err := spec.longOption(word)

@@ -1225,11 +1225,6 @@
   "real": {
    "stdout": "1\n2\n0 141 0\n",
    "status": 0
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
-   "status": 2
   }
  },
  {
@@ -1237,11 +1232,6 @@
   "real": {
    "stdout": "1\n10\n100\n141\n",
    "status": 0
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
-   "status": 2
   }
  },
  {
@@ -1523,8 +1513,7 @@
    "status": 0
   },
   "ours": {
-   "stdout": "",
-   "stderr": "sort: unrecognized option '--version'\nsort: unrecognized option '--help'\n",
+   "stdout": "sort (ur bash), as in GNU coreutils 9.7\nUsage: sort [OPTION]... [FILE]...\n",
    "status": 0
   }
  },
@@ -2142,11 +2131,6 @@
   "real": {
    "stdout": "1\n141\n",
    "status": 0
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
-   "status": 2
   }
  },
  {

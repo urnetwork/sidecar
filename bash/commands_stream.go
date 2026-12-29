@@ -399,7 +399,7 @@ func head(ctx context.Context, call *Call) int {
 		}
 	}
 	return self.each(ctx, parsed.operands, func(name string, reader io.Reader) error {
-		input, _ := reader.(*inputFile)
+		input := sharedOf(reader)
 		switch {
 		case self.turned:
 			return self.copyLast(reader, input)
@@ -713,7 +713,7 @@ func (self *endsOfFiles) follow(ctx context.Context, names []string) int {
 			return status
 		case <-time.After(max(self.interval, leastFollowInterval)):
 		}
-		if output, ok := self.call.Stdout.(*pipeOutput); ok && output.isReaderGone() {
+		if output, ok := self.call.Stdout.(*watchedOutput); ok && output.isReaderGone() {
 			return status
 		}
 		files = slices.DeleteFunc(files, func(file *followedFile) bool { return !self.copyAdded(ctx, file) })
@@ -805,7 +805,7 @@ func (self *endsOfFiles) writeLine(line []byte, ended bool) error {
 }
 
 // The last count, or for head all before them, which leaves them to the next command that reads input.
-func (self *endsOfFiles) copyLast(reader io.Reader, input *inputFile) error {
+func (self *endsOfFiles) copyLast(reader io.Reader, input *sharedInput) error {
 	if self.byBytes {
 		content, err := self.call.hold(reader)
 		if err != nil {
@@ -817,7 +817,7 @@ func (self *endsOfFiles) copyLast(reader io.Reader, input *inputFile) error {
 			return err
 		}
 		if input != nil {
-			input.unread(content[at:])
+			input.giveBack(content[at:])
 		}
 		_, err = self.out.Write(content[:at])
 		return err
@@ -861,7 +861,7 @@ func (self *endsOfFiles) copyLast(reader io.Reader, input *inputFile) error {
 		}
 	}
 	if input != nil {
-		input.unread(left)
+		input.giveBack(left)
 	}
 	return nil
 }
@@ -1409,8 +1409,8 @@ func tee(ctx context.Context, call *Call) int {
 			}
 		}
 	}
-	if output, ok := call.Stdout.(*pipeOutput); ok && how != "" {
-		output.ignore()
+	if output, ok := call.Stdout.(*watchedOutput); ok && how != "" {
+		output.ignored.Store(true)
 	}
 	flag := writeNew
 	if parsed.has("a") {

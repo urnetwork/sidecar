@@ -238,7 +238,6 @@ type dateReader struct {
 	stepNanos               int64
 	dates, times, weekdays  int
 	zones, steps, summers   int
-	isStamp                 bool
 }
 
 func (self *dateReader) peek(ahead int) dateToken {

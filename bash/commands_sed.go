@@ -304,7 +304,7 @@ func (self *sedParser) compile(text string, folds bool, lines bool) (*regex, err
 	}
 	args := regexArgs{kind: regexSedBasic, ignoreCase: folds, lines: lines && !self.zero, posix: self.posix, bytes: !self.call.unicode(), ctx: self.ctx, settings: self.call.Settings}
 	if self.extended {
-		args.kind = regexExtended
+		args.kind = regexSedExtended
 	}
 	pattern, err := args.compile(self.unescape(text, false))
 	switch {
@@ -1352,7 +1352,7 @@ func (self *sedRun) command(ctx context.Context, line string) []byte {
 	held := &heldWriter{left: self.call.Settings.HoldByteCount}
 	inner := *self.call
 	inner.Stdout = held
-	inner.script(ctx, "sh", line, nil)
+	inner.runText(ctx, "sh", line, nil)
 	if held.over {
 		self.err = errHoldLimit
 	}
@@ -1455,6 +1455,13 @@ func (self *sedRun) cycle(ctx context.Context) (status int, done bool, again boo
 			line, _, more := bytes.Cut(self.pattern.text, []byte{self.end})
 			self.out.line(sedLine{text: line, ended: more || self.pattern.ended})
 		case 'q':
+			if self.ahead != nil && self.reader != nil {
+				left := self.ahead.text
+				if self.ahead.ended {
+					left = append(bytes.Clone(left), self.end)
+				}
+				self.reader.giveBack(left)
+			}
 			self.finish(true)
 			return max(0, command.occurrence), true, false
 		case 'Q':
