@@ -31,10 +31,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The wait beside INVALID by which a peer's gate says that it refused an open since the session moved to another epoch than the Hello
-// proved, so that a fresh Hello and the open again may go at once. No listener's INVALID carries a wait (streamState.reject).
-const streamMovedRetryAfterMs = 1
-
 // What OpenStream sends.
 type StreamOpenRequest struct {
 	// A <net>:<name> socket (§9) or a service target (§13, §15).
