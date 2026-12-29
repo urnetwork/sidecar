@@ -397,7 +397,8 @@ func TestReseedFormat2RefusesAStaleMirrorsReplacedContent(t *testing.T) {
 
 // A device walks again over what its first walk brought, as after a lost connection. Content of a versionless version that
 // a later push took over or carried on stands, although the path's newest version doesn't name it: the walk passes, and
-// the purge is handed nothing. What a later push let go of is still refused, by whichever version it went (FS-70).
+// the purge is handed nothing. What a later push let go of is still refused to a mirror that ends before that push, by
+// whichever version it went (FS-70).
 func TestReseedFormat2KeepsContentThatALaterVersionTookOver(t *testing.T) {
 	x, y := checkTestPath("x"), checkTestPath("y")
 	kept := protocol.EvsVersioning_EVS_VERSIONING_KEPT
@@ -465,6 +466,10 @@ func TestReseedFormat2KeepsContentThatALaterVersionTookOver(t *testing.T) {
 				t.Fatalf("the first walk ended at %d, stopped by %v", ref.Version, ref.Stopped)
 			}
 			handed := len(sink.all())
+			if c.isLetGo {
+				// a device that knows of the third push sends nothing that it let go of
+				device = fixture.format2Device(history, 2, segmentId)
+			}
 			_, ref := device.reseedFormat2()
 			lists := sink.all()[handed:]
 			if c.isLetGo {
