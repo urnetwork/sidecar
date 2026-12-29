@@ -1105,6 +1105,8 @@ func (self *StorageMoves) askElsewhere() {
 			!slices.EqualFunc(last.Moves, elsewhere.Moves, func(a *StorageServedMove, b *StorageServedMove) bool { return *a == *b })
 		self.elsewhere = &elsewhere
 	}
+	// what was heard while the question was under way outdates its answer too, and an open page looks only as it is told
+	changed = changed || self.elsewhereOld
 	self.stateLock.Unlock()
 	if changed {
 		self.changed()
