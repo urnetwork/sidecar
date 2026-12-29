@@ -60,13 +60,17 @@ func programScheduleVersions(ctx context.Context, record *SidecarRecord, vaultId
 // programScheduleVersions, and where away is true and the store's holder cannot be reached, what this device last
 // verified of the vault, marked cached (programCommunitySync). Only a runner's read takes the cache: a write's limit
 // check never does. A read whose journal this device wrote past shows that entry as a gap in its own chain, and is
-// taken again: a run reads with no writer lock held while other schedules of its minute write.
+// taken again: a run reads with no writer lock held while other schedules of its minute write. So is one within a check
+// whose one look at the store came before the journal (record_sync_once.go).
 func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vaultId Id, away bool) (*programScheduleCatalog, error) {
 	for {
 		catalog, err := programScheduleVersionsOnce(ctx, record, vaultId, away)
-		if err != nil || catalog.complete || catalog.cached || ctx.Err() != nil || !record.writer.wrotePast(vaultId, catalog.head) {
+		if err != nil || catalog.complete || catalog.cached || ctx.Err() != nil ||
+			recordSyncOnceOf(ctx) == nil && !record.writer.wrotePast(vaultId, catalog.head) {
 			return catalog, err
 		}
+		// a check's one look may be from before an entry that this device's journal holds no more
+		ctx = withoutRecordSyncOnce(ctx)
 	}
 }
 

@@ -49,6 +49,11 @@ func TestLogoutReviewNamesTheOnlyCopies(t *testing.T) {
 		migration.LogHandedOver, migration.Home = true, &SidecarMigrationHome{Direction: StorageHomeFromServers, Stage: StorageHomeStageArrive, Committed: true}
 		return migration
 	}
+	// one to our servers that only cleans up in the store here
+	cleaning := func(migration *SidecarMigration) *SidecarMigration {
+		migration.State, migration.Stage, migration.Upgrade = SidecarMigrationRunning, StorageMoveStageCleaning, &SidecarMigrationToHosted{}
+		return migration
+	}
 	gone, freed := testConfigId("logout review deleted repo"), SidecarMigrationStepFreed
 	for _, c := range []struct {
 		name       string
@@ -89,6 +94,9 @@ func TestLogoutReviewNamesTheOnlyCopies(t *testing.T) {
 			arrival(&thisId, SidecarMigrationDone, &thisId, map[Id]SidecarMigrationStep{notes: freed})}},
 		{name: "a store that moved to another device", migrations: []*SidecarMigration{
 			arrival(&otherId, SidecarMigrationDone, &thisId, map[Id]SidecarMigrationStep{notes: freed})}},
+		// the agent and the saved logins were made since, and are with our servers alone
+		{name: "a store that is cleaned up after its move to our servers", held: true, want: []Id{photos}, migrations: []*SidecarMigration{
+			cleaning(move(StorageModeIsland, &thisId, map[Id]SidecarMigrationStep{notes: freed, photos: SidecarMigrationStepNone}))}},
 	} {
 		got := logoutOnlyCopies(thisId, &SidecarStorageState{HolderThis: c.held}, kinds, c.migrations, func(vaultId Id) bool { return vaultId == unused })
 		slices.SortFunc(c.want, Id.Cmp)

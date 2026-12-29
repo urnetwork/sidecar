@@ -96,6 +96,8 @@ type storageHostedRepos struct {
 	askOwed bool
 	// The questions in a row that got no answer.
 	refusedCount int
+	// How often the list was dropped (clear). An answer to a question from before that is about a store the device has left.
+	droppedCount int
 }
 
 // The list as it is on the disk.
@@ -239,22 +241,27 @@ func (self *storageHostedRepos) add(repoIds ...Id) {
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.loadWithLock()
-		changed := false
-		for _, repoId := range repoIds {
-			if !self.repoIds[repoId] {
-				self.repoIds[repoId] = true
-				changed = true
-			}
-		}
-		if changed {
-			self.keepWithLock()
-		}
-		return changed
+		return self.addWithLock(repoIds)
 	}()
 	if changed && self.args.Added != nil {
 		self.args.Added()
 	}
+}
+
+// Puts repoIds on the list, and whether any is new to it.
+func (self *storageHostedRepos) addWithLock(repoIds []Id) bool {
+	self.loadWithLock()
+	changed := false
+	for _, repoId := range repoIds {
+		if !self.repoIds[repoId] {
+			self.repoIds[repoId] = true
+			changed = true
+		}
+	}
+	if changed {
+		self.keepWithLock()
+	}
+	return changed
 }
 
 // Takes out a repo that the store at home served while the hosted store didn't.
@@ -297,17 +304,22 @@ func (self *storageHostedRepos) setLog(there bool) {
 	came := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.loadWithLock()
-		if self.logThere == there {
-			return false
-		}
-		self.logThere = there
-		self.keepWithLock()
-		return there
+		return self.setLogWithLock(there)
 	}()
 	if came && self.args.LogCame != nil {
 		self.args.LogCame()
 	}
+}
+
+// Notes whether the log is there, and whether it came just now.
+func (self *storageHostedRepos) setLogWithLock(there bool) bool {
+	self.loadWithLock()
+	if self.logThere == there {
+		return false
+	}
+	self.logThere = there
+	self.keepWithLock()
+	return there
 }
 
 // Drops the list: the device uses the hosted store for everything, or its storage came home from there.
@@ -316,6 +328,7 @@ func (self *storageHostedRepos) clear() {
 	defer self.stateLock.Unlock()
 	self.loaded = true
 	self.repoIds, self.logThere = map[Id]bool{}, false
+	self.droppedCount += 1
 	self.keepWithLock()
 }
 
@@ -407,10 +420,11 @@ func (self *storageHostedRepos) ask(ctx context.Context) {
 
 // One question, by the caller that holds asking. The answer adds to the list. Without one the list stays as it was.
 func (self *storageHostedRepos) askHeld(ctx context.Context, view *storageHostedView) error {
-	func() {
+	droppedCount := func() int {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.askedAt, self.askedSources, self.askOwed = self.args.Clock.Now(), slices.Clone(view.sources), false
+		return self.droppedCount
 	}()
 	askCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -425,23 +439,27 @@ func (self *storageHostedRepos) askHeld(ctx context.Context, view *storageHosted
 		self.refusedCount += 1
 		return err
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.refusedCount = 0
-	}()
-	if self.merging() {
-		// begun meanwhile
-		return nil
-	}
+	merging := self.merging()
 	repoIds := make([]Id, 0, len(there))
 	for repoId := range there {
 		repoIds = append(repoIds, repoId)
 	}
-	self.add(repoIds...)
-	if there[view.configRepoId] {
+	added, logCame := func() (added bool, logCame bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.refusedCount = 0
+		if merging || self.droppedCount != droppedCount {
+			// a merge began meanwhile, or this device went over to a store that the answer says nothing of
+			return false, false
+		}
 		// the settings go only after the log
-		self.setLog(true)
+		return self.addWithLock(repoIds), there[view.configRepoId] && self.setLogWithLock(true)
+	}()
+	if added && self.args.Added != nil {
+		self.args.Added()
+	}
+	if logCame && self.args.LogCame != nil {
+		self.args.LogCame()
 	}
 	return nil
 }

@@ -28,6 +28,11 @@ func withRecordSyncOnce(ctx context.Context) (once context.Context, end func()) 
 	}
 }
 
+// ctx for a step of a check that must see what the store holds now: each of its syncs reads the store again.
+func withoutRecordSyncOnce(ctx context.Context) context.Context {
+	return context.WithValue(ctx, recordSyncOnceKey{}, (*recordSyncOnce)(nil))
+}
+
 // ctx's check, nil outside one.
 func recordSyncOnceOf(ctx context.Context) *recordSyncOnce {
 	once, _ := ctx.Value(recordSyncOnceKey{}).(*recordSyncOnce)

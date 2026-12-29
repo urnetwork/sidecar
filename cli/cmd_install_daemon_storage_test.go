@@ -149,6 +149,7 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 		status *sidecar.DaemonStorageReply
 		// what a sign-out reads of the storage, "" for none
 		signOut sidecar.SidecarLogoutStorageState
+		moving  bool
 		// storage of another network that an earlier sign-out left
 		kept   bool
 		lines  []string
@@ -164,6 +165,7 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 			lines: []string{"y"}, purged: true},
 		{name: "others use it", status: island, signOut: sidecar.SidecarLogoutStorageShared, failed: true},
 		{name: "who uses it can't be read", status: island, signOut: sidecar.SidecarLogoutStorageUnknown, failed: true},
+		{name: "it is being moved", status: island, signOut: sidecar.SidecarLogoutStorageUnknown, moving: true, failed: true},
 		{name: "storage an earlier sign-out left", status: island, kept: true, failed: true},
 		{name: "an older store left here", status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "hosted"}},
 			signOut: sidecar.SidecarLogoutStorageOwn, lines: []string{"n"}},
@@ -178,7 +180,7 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 			target.kept = []sidecar.SidecarKeptStorage{{NetworkId: sidecar.NewId(), KeptAtMs: 1}}
 		}
 		if c.signOut != "" {
-			target.storage = &sidecar.SidecarLogoutStorage{State: c.signOut, StoreByteCount: 1 << 20}
+			target.storage = &sidecar.SidecarLogoutStorage{State: c.signOut, StoreByteCount: 1 << 20, Moving: c.moving}
 		}
 		migrations := &testUrMigrations{status: c.status}
 		daemon := startTestStoreUrDaemon(t, target, migrations)
@@ -222,6 +224,9 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 			refusal = "others use the storage on this device"
 		case sidecar.SidecarLogoutStorageUnknown:
 			refusal = "can't read who else uses"
+			if c.moving {
+				refusal = "is being moved"
+			}
 		}
 		if c.failed && (tty.written.Len() != 0 || !strings.Contains(stderr.String(), refusal)) {
 			t.Errorf("%s: asked %q, %q", c.name, tty.written.String(), stderr.String())

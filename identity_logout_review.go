@@ -204,10 +204,11 @@ func (self *Sidecar) logoutVaultEmpty(vaultId Id) bool {
 // The repos whose only copy sidecarId holds: with the current store here, every repo of the network but a vault that
 // holds nothing by vaultEmpty, and whatever the current store is, each repo a store here has not moved out, and each a
 // move under way has brought here. migrations are oldest first, so a later move decides: a repo that moved away and came
-// back is only here again.
+// back is only here again. While the current store is only cleaned up after its move to our servers, it is as one left here:
+// that move's record names all there is in it, and what was made since is with our servers alone.
 func logoutOnlyCopies(sidecarId Id, status *SidecarStorageState, kinds map[Id]protocol.RepoKind, migrations []*SidecarMigration, vaultEmpty func(vaultId Id) bool) []SidecarLogoutRepo {
 	only := map[Id]protocol.RepoKind{}
-	if status.HolderThis {
+	if status.HolderThis && !slices.ContainsFunc(migrations, func(migration *SidecarMigration) bool { return migration.cleansUpAt(sidecarId) }) {
 		for repoId, kind := range kinds {
 			if kind == protocol.RepoKind_REPO_KIND_VAULT && vaultEmpty(repoId) {
 				continue
@@ -249,6 +250,12 @@ func logoutOnlyCopies(sidecarId Id, status *SidecarStorageState, kinds map[Id]pr
 	}
 	slices.SortFunc(repos, func(a SidecarLogoutRepo, b SidecarLogoutRepo) int { return a.RepoId.Cmp(b.RepoId) })
 	return repos
+}
+
+// Whether the migration brought everything out of the store on sidecarId to our servers and only cleans up there.
+func (self *SidecarMigration) cleansUpAt(sidecarId Id) bool {
+	return self != nil && self.Upgrade != nil && self.State == SidecarMigrationRunning && self.Stage == StorageMoveStageCleaning &&
+		logoutHeldStore(sidecarId, self.Source)
 }
 
 // Whether store, a migration's source or destination, is on this device.

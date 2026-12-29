@@ -97,9 +97,12 @@ func TestMemberTeamScopeNamesAThreadsEnclaveWithoutAReplica(t *testing.T) {
 	net.mustPost(otherDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(foreign, other, NewEnclaveId()))
 	desktop := net.admitRemoteHarnessDevice("desktop")
 	errDialed := errors.New("the fixture was dialed")
-	dialed := []string{}
+	dialed, unread := []string{}, false
 	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
 		Enclaves: func(context.Context, Id) ([]RemoteHarnessEnclave, error) {
+			if unread {
+				return nil, errRemoteHarnessUnread
+			}
 			return []RemoteHarnessEnclave{{Name: "studio", EnclaveId: enclave, SidecarId: incarnation.sidecarId, Incarnation: 3, State: "running"}}, nil
 		},
 		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) { return nil, nil },
@@ -137,12 +140,19 @@ func TestMemberTeamScopeNamesAThreadsEnclaveWithoutAReplica(t *testing.T) {
 		t.Errorf("with no member replica, a helper in the enclave: %v", err)
 	}
 	for on, want := range map[string]string{"desktop": HarnessRemoteSubagentUnavailable, "device:" + desktop.sidecarId.String(): HarnessRemoteSubagentUnavailable,
-		net.sponsorDevice.sidecarId.String(): HarnessRemoteSubagentHere} {
+		net.sponsorDevice.sidecarId.String(): HarnessRemoteSubagentHere, "enclave:sudio": HarnessRemoteSubagentUnknown} {
 		var refused *HarnessRemoteSubagentError
 		if _, _, err := harness.remoteSubagentTarget(t.Context(), on); !errors.As(err, &refused) || refused.Code != want {
 			t.Errorf("with no member replica, a helper on %s: %v, want %s", on, err, want)
 		}
 	}
+	// an enclave that can't be looked up now is none that the person doesn't have
+	unread = true
+	var refused *HarnessRemoteSubagentError
+	if _, _, err := harness.remoteSubagentTarget(t.Context(), "enclave:studio"); !errors.As(err, &refused) || refused.Code != HarnessRemoteSubagentUnavailable {
+		t.Errorf("a helper in the enclave while the enclaves can't be read: %v, want %s", err, HarnessRemoteSubagentUnavailable)
+	}
+	unread = false
 	dialed = nil
 	if _, err := threads.threadAct(t.Context(), desktop.sidecarId, NewId(), &HarnessRemoteThread{Run: NewId(), Choice: &ThreadChoice{}}); err == nil || len(dialed) != 0 {
 		t.Errorf("with no member replica, a choice on another device's thread dialed %q: %v", dialed, err)
