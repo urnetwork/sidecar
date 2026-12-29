@@ -1,0 +1,18 @@
+ur compute statement: one month's charges by day, and its credit
+
+Adds up each day of the month by what it paid for, and lists each purchase of
+credit with its id, what is left of it, and until when it can be refunded. Days
+are in UTC. The receipts for your taxes are on the billing page.
+
+Options:
+  --month=<month>  the month, such as 2026-12
+
+Examples:
+  ur compute statement --month=2026-12
+      December 2026
+  ur compute statement --month=2026-12 --json
+      the same, for a program
+
+See also:
+  ur compute refund
+  ur compute billing

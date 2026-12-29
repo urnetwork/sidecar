@@ -1,0 +1,13 @@
+ur cloud forget: take a server that nobody has checked off the list
+
+For a server that a removed device set up. It touches nothing in the cloud: a
+server that still runs goes on costing money there. ur asks you first.
+
+Examples:
+  ur cloud forget 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      takes that server off the list
+  ur cloud forget 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur cloud delete

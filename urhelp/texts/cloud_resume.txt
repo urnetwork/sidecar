@@ -1,0 +1,15 @@
+ur cloud resume: go on with making a server that was cut off
+
+Goes on from the last step that was done. ur cloud says which of your servers
+aren't finished, and whether one can be resumed or has to be deleted and made
+again.
+
+Examples:
+  ur cloud resume 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      goes on with that server
+  ur cloud resume 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur cloud
+  ur cloud delete

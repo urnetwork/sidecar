@@ -1,0 +1,30 @@
+ur cloud new: make a server in your own cloud
+
+Asks for what you leave out, signs you in to the cloud, shows the price, and
+makes the server once you say yes. It prints the id first, and if it is cut off
+ur cloud resume goes on.
+
+Options:
+  --cloud=<cloud>  gcp for Google Cloud, or aws
+  --kind=<kind>
+      what it is for: indexer keeps mail and search going, indexer_enclave
+      keeps search going where the cloud can't read it, agents_enclave runs
+      agents, sealed in the same way
+  --region=<region>  the cloud's region, such as europe-west4
+  --size=<shape>  how big: cpu-2, cpu-4 or cpu-8; ur asks if left out
+  --disk=<gib>  its disk in GiB; the smallest there is if left out
+  --services=<services>
+      what an indexer does, with commas: mail, mirror, search; ur picks what
+      fits your network if left out
+  --store  also keep your network's files on this server, where that can be done
+      from here
+
+Examples:
+  ur cloud new
+      asks for each choice
+  ur cloud new --cloud=gcp --kind=indexer --region=europe-west4 --size=cpu-2
+      a small server that keeps mail and search going
+
+See also:
+  ur cloud resume
+  ur cloud delete

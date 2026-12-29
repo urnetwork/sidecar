@@ -1,0 +1,23 @@
+ur compute buy: add credit to the balance
+
+Opens a payment page in your browser, or with --crypto shows where to send how
+much of a coin. Nothing is paid until you pay there. The Owner or a Billing
+admin of the network can do this, not an agent.
+
+Options:
+  <usd>  5 to 500 dollars, in steps of 5
+  --crypto=<coin>
+      pay 5 to 100 dollars with a coin: usdc_solana, zec, xmr, tao, btc, eth or
+      sol
+  --tier=<tier>  a monthly plan, as ur compute plan <tier> does
+
+Examples:
+  ur compute buy 25
+      a page to pay 25 dollars by card
+  ur compute buy 10 --crypto=btc
+      where to send 10 dollars in bitcoin
+
+See also:
+  ur compute status
+  ur compute plan
+  ur compute paygo

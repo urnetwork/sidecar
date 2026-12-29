@@ -1,0 +1,14 @@
+ur enclave show: everything about one enclave
+
+Its state, its machine and who holds it, who can reach it, what it can reach,
+and what it costs.
+
+Examples:
+  ur enclave show build
+      the enclave build
+  ur enclave show build --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur enclave ls
+  ur enclave egress

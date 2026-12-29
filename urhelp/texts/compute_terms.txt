@@ -1,0 +1,15 @@
+ur compute terms: the terms of compute, and who accepted them
+
+Shows the terms' version, what your network accepted, by whom and when, and
+whether the terms of web search are accepted, which it needs before the first
+search.
+
+Examples:
+  ur compute terms
+      how they stand
+  ur compute terms --json
+      the same, for a program
+
+See also:
+  ur compute terms accept
+  ur web-search

@@ -1,0 +1,24 @@
+ur cloud: servers for your network in your own Google Cloud or AWS
+
+A server of your own can keep mail and search going while your devices are off,
+or run agents. The cloud bills you directly. By itself this lists your servers
+with their ids, and says of any that wasn't finished what to do. ur asks you in
+the terminal before it makes, changes or deletes one.
+
+Options:
+  <stack>  the server's id, as ur cloud lists it
+  --size=<shape>  how big: cpu-2, cpu-4 or cpu-8, by its processors
+  --disk=<gib>  its disk in GiB, a whole number
+
+Examples:
+  ur cloud
+      your servers
+  ur cloud new
+      makes one, and asks what it is for
+  ur cloud stop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      stops one, after your yes
+
+See also:
+  ur enclave
+  ur storage
+  ur indexer

@@ -1,0 +1,12 @@
+ur compute paygo off: stop adding credit by itself
+
+Stops it at once, after your yes. What was added already is still billed.
+
+Examples:
+  ur compute paygo off
+      adds nothing more
+  ur compute paygo off --network=plum-home
+      the same for one of your networks
+
+See also:
+  ur compute paygo on

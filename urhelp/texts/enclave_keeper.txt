@@ -1,0 +1,19 @@
+ur enclave keeper: a device that starts an enclave again by itself
+
+Where the machine under an enclave ends, the keeper starts it on another one
+without asking you. By default no device does. ur shows the cost and asks you
+first. With only one enclave you can leave out its name.
+
+Options:
+  <device>  the device, by its name or id, which should be on all the time; off
+      for none
+
+Examples:
+  ur enclave keeper build dana-server
+      dana-server keeps the enclave build going
+  ur enclave keeper off
+      nobody restarts your only enclave
+
+See also:
+  ur devices
+  ur install-daemon

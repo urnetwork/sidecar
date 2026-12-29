@@ -1,0 +1,14 @@
+ur compute status: the balance, and what it is held for
+
+Shows the credit you have, what was used in the last month, what is set aside
+for running work and enclaves, when it expires, and whether you may buy more.
+
+Examples:
+  ur compute status
+      the balance now
+  ur compute status --json
+      the same, for a program
+
+See also:
+  ur compute spend
+  ur compute buy

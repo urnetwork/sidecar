@@ -1,0 +1,21 @@
+ur compute providers: sellers of models, and whether to go on with one
+
+Lists the sellers that your network calls directly. Where one charged more than
+was set aside for a call, ur asks here whether to go on with it. keep, stop and
+resume ask you in the terminal first, and need an Owner or an Admin.
+
+Options:
+  keep    go on with the seller that ur asks about
+  stop    don't call it any more; ur shows first what its models move to
+  resume  call it again
+  <provider>  the seller, as the list names it, such as engy
+
+Examples:
+  ur compute providers
+      the sellers, and what waits for an answer
+  ur compute providers stop engy
+      no calls to engy any more, after your yes
+
+See also:
+  ur models tiers
+  ur compute charges

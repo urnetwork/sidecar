@@ -1,0 +1,23 @@
+ur compute plan: the monthly plans, and changing yours
+
+By itself it lists the plans with their prices and marks yours. With a plan it
+shows what you pay and when, asks you, and opens the payment page. A larger
+plan starts at once; a smaller one starts when yours renews.
+
+Options:
+  <tier>  mini, pro or ultra: Compute Mini, Compute Pro or Compute Ultra
+  --at-renewal  change when your plan renews, with nothing to pay now
+  --keep  stay with the plan you have, and drop a change that waits for renewal
+  --prices  also what models, enclaves, web search and storage cost
+
+Examples:
+  ur compute plan --prices
+      every plan and every price
+  ur compute plan mini
+      Compute Mini, after your yes
+  ur compute plan --keep
+      takes back a change that hasn't started
+
+See also:
+  ur compute billing
+  ur pro

@@ -1,0 +1,15 @@
+ur compute budget: what each agent may spend here, and what is left
+
+Lists the limits on this computer: for each agent and tool, for the computer and
+for the network, by day, month and run. An agent that reaches one stops spending
+until it is raised or the time is over.
+
+Examples:
+  ur compute budget
+      each limit, and what is left of it
+  ur compute budget raise garden --day=20
+      asks for 20 dollars a day for the agent garden
+
+See also:
+  ur compute spend
+  ur gateway grants

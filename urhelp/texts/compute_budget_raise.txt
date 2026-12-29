@@ -1,0 +1,22 @@
+ur compute budget raise: let an agent or a tool spend more
+
+Asks for a higher limit, and waits up to 10 minutes for a person's yes here or
+on another device. Run the same line again if it takes longer. The new amount
+has to be more than the one that stands.
+
+Options:
+  <agent>          the agent, by its name or id
+  --grant=<grant>  a tool's grant, by the id that ur compute budget shows
+  --day=<usd>      its new limit for a day, in dollars
+  --month=<usd>    its new limit for a month
+  --run=<usd>      its new limit for one run
+
+Examples:
+  ur compute budget raise garden --day=20
+      20 dollars a day for the agent garden
+  ur compute budget raise lantern-fix --run=7.50
+      7.50 for one run of lantern-fix
+
+See also:
+  ur compute budget
+  ur approve

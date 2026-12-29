@@ -1,0 +1,19 @@
+ur enclave attach: talk to an agent in an enclave
+
+Opens a session there in your terminal, as ur harness --enclave does. It lets
+you choose among the open ones, and where none is open it asks what a new agent
+should do. The agent works on when you leave.
+
+Options:
+  --plain  one line after another
+  --json   the events as JSON, one a line
+
+Examples:
+  ur enclave attach build
+      a session in the enclave build
+  ur enclave attach build --json
+      the same, with its events for a program
+
+See also:
+  ur harness
+  ur enclave ssh

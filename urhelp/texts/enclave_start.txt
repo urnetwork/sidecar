@@ -1,0 +1,13 @@
+ur enclave start: start an enclave that was stopped
+
+Starts it on a fresh machine with the settings it had. ur shows the price and
+asks you, and a device of yours approves it.
+
+Examples:
+  ur enclave start build
+      starts the enclave build, after your yes
+  ur enclave start build --reserve-month
+      the same, with 30 days set aside
+
+See also:
+  ur enclave stop

@@ -1,0 +1,13 @@
+ur cloud start: start a server that was stopped
+
+It costs money while it runs. ur asks you first, and signs you in to the cloud
+where that is needed.
+
+Examples:
+  ur cloud start 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      starts that server
+  ur cloud start 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur cloud stop

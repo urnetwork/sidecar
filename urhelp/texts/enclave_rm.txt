@@ -1,0 +1,14 @@
+ur enclave rm: remove an enclave for good
+
+Destroys its machine, takes its access to your network away and erases its
+settings. It can't be undone. ur asks you, and then a device of yours approves
+it.
+
+Examples:
+  ur enclave rm build
+      removes the enclave build
+  ur enclave rm build --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur enclave stop

@@ -1,0 +1,14 @@
+ur enclave ls: your enclaves
+
+Shows each with its size, who runs the machine, its state, its address and its
+price an hour.
+
+Examples:
+  ur enclave ls
+      every enclave of yours
+  ur enclave ls --network=plum-home
+      those of one of your networks
+
+See also:
+  ur enclave show
+  ur harness ls
