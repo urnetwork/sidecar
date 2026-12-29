@@ -760,14 +760,19 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 // nothing.
 func (self *pushAttempt) checkReseedCopied(view *PushView) *EvsCheckRefusal {
 	push := view.Statement.Push
-	if len(view.Head.GetPathEpoch().GetSources()) == 0 {
-		return nil
+	isEpoch := push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0
+	if len(view.Head.GetPathEpoch().GetSources()) != 0 && (isEpoch || len(push.GetSourcePathsSha256()) == 0 && len(view.Payload.Changes) != 0) {
+		return self.waitForCopy(self.refId, EvsHeadCurrentEpoch(view.Head), "a version after a path epoch whose copy here has not ended")
 	}
-	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) == 0 &&
-		(len(push.GetSourcePathsSha256()) != 0 || len(view.Payload.Changes) == 0) {
-		return nil
-	}
-	refusal := newEvsCheckRefusal(EvsCheckReasonCopyRunning, "a version after a path epoch whose copy here has not ended")
+	return nil
+}
+
+// The answer to a version that waits for the copy into a ref's epoch. It asks for that copy again, after a wait that leaves
+// a run under way its time: the request that the PATH_EPOCH's commit made may be lost, and no later call sends that push
+// again.
+func (self *pushAttempt) waitForCopy(refId sidecar.Id, epoch uint64, detail string) *EvsCheckRefusal {
+	self.engine.queueEpochCopy(self.request.Ctx, self.repoId, refId, epoch, self.settings.ReseedCopyQueueWait)
+	refusal := newEvsCheckRefusal(EvsCheckReasonCopyRunning, detail)
 	refusal.RetryAfter = self.settings.ReseedCopyRetryAfter
 	return refusal
 }

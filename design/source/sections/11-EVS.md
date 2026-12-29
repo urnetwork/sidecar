@@ -4023,7 +4023,9 @@ epochs    a version written after a path epoch (11.6), once the source's own cop
           copy of the epoch runs while the repo arrives, queued once the epoch's map stands, and until it has dropped
           the sources the destination answers such a version, and any later PATH_EPOCH, 429 WAIT with retry_after_ms,
           which refuses nothing. A re-seed's versions are answered so too (11.13). A version that names older paths is
-          taken at once, as the source took it. The mover sends the version again after each such wait, as after any
+          taken at once, as the source took it. The commit's request for a copy can be lost, and no later call sends the
+          PATH_EPOCH again, so each such answer asks for the copy too, to run a minute later unless it is queued
+          sooner. The mover sends the version again after each such wait, as after any
           429, a bounded number of times; then the move is paused and not failed, its other repos go on, and the next
           run goes on with that version. An arriving repo takes no subscription, so nothing tells the mover sooner.
           Each write of the copy first reads repo/ again, as each of a replay's folds does, and is refused unless it

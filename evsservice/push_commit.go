@@ -840,21 +840,22 @@ func (self *EvsEngine) afterCommit(committed *EvsCommitted) {
 		self.handPurge(committed.Purge)
 		self.folder.NoteCommit(committed.ClusterId, committed.RepoId, committed.RefId, committed.Head.Head)
 		if push := committed.Statement.Push; push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 {
-			self.queueEpochCopy(ctx, committed.RepoId, committed.RefId, push.GetPathEpoch())
+			self.queueEpochCopy(ctx, committed.RepoId, committed.RefId, push.GetPathEpoch(), 0)
 		}
 		self.appendCommittedDrop(committed)
 	}()
 }
 
-// Queues §11.6's copy of a committed PATH_EPOCH's sources into epoch (epoch_copy.go), once-keyed by repo, ref and
-// epoch. A queue that does not answer is logged: the sources stand until a copy runs, which costs reads, never
-// correctness.
-func (self *EvsEngine) queueEpochCopy(ctx context.Context, repoId sidecar.Id, refId sidecar.Id, epoch uint64) {
+// Queues §11.6's copy of a committed PATH_EPOCH's sources into epoch (epoch_copy.go) to run after wait, once-keyed by
+// repo, ref and epoch: one that is queued already keeps the sooner time. A queue that does not answer is logged: the
+// sources stand until a copy runs, which costs reads, never correctness, and a replayed version that waits for it asks
+// again (reseed.go's waitForCopy).
+func (self *EvsEngine) queueEpochCopy(ctx context.Context, repoId sidecar.Id, refId sidecar.Id, epoch uint64, wait time.Duration) {
 	if self.host.Tasks == nil {
 		self.log.Warningf("[evs] repo %s: no task queue, so its path-epoch copy waits", sidecar.EvsKeyId(repoId))
 		return
 	}
-	if err := self.host.Tasks.Schedule(ctx, EvsEpochCopyTaskRequest(repoId, refId, epoch, self.clock.Now())); err != nil {
+	if err := self.host.Tasks.Schedule(ctx, EvsEpochCopyTaskRequest(repoId, refId, epoch, self.clock.Now().Add(wait))); err != nil {
 		self.log.Warningf("[evs] repo %s: its path-epoch copy was not queued: %v", sidecar.EvsKeyId(repoId), err)
 	}
 }
