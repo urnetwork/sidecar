@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +37,7 @@ type testRemoteSubagents struct {
 	remote        *HarnessRemoteSession
 	launches      int
 	offlineErr    error
+	statusFails   atomic.Bool
 	authorizeLock sync.Mutex
 	actions       [][]byte
 	refusal       error
@@ -63,7 +65,8 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 		instance, _, _ := enrolledInstance(t)
 		return newHarnessTestRunBudgets(t, instance, clock)
 	}
-	self.left = newTestAgentsHarness(t, cards.client(caller), func(args *HarnessArgs) {
+	source := cards.client(caller)
+	self.left = newTestAgentsHarness(t, source, func(args *HarnessArgs) {
 		args.Network = &harnessSidecarNetwork{sidecar: core}
 		self.budgets = budgets(args.Clock)
 		args.RunBudgets = self.budgets
@@ -71,6 +74,15 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 	self.right = newTestAgentsHarness(t, cards.client(target), func(args *HarnessArgs) { args.RunBudgets = budgets(args.Clock) })
 	self.left.harness.reviewSettings = harnessTestSingleWorkerSettings
 	self.right.harness.reviewSettings = harnessTestSingleWorkerSettings
+	// both devices read the asking run in the status that this one writes, a minute apart by the clock that runs on below
+	writer := newAgentStatusWriter(func() (*AgentsClient, error) {
+		if self.statusFails.Load() {
+			return nil, ErrAgentReposOff
+		}
+		return source, nil
+	}, source.settings, self.left.harness.clock, nil, nil)
+	t.Cleanup(writer.Close)
+	self.left.harness.skill.(*AgentsHarnessSkill).statusWriter = func() (*AgentStatusWriter, error) { return writer, nil }
 	devices.server.target = self.right.harness
 	runId := NewId()
 	if err := self.left.runs.Create(t.Context(), &RunFile{RunId: runId, Harness: "claude"}); err != nil {
@@ -307,6 +319,15 @@ func TestHarnessRemoteSubagentRefusesBeforeItStarts(t *testing.T) {
 	}
 	world.wantRefused(HarnessRemoteSubagentModel, "")
 	world.right.router.check = nil
+
+	// a status that can't be written ends the start: it stood for as long as its session waited
+	launches := world.launches
+	world.statusFails.Store(true)
+	world.wantRefused(HarnessRemoteSubagentUnavailable, "")
+	if world.launches != launches {
+		t.Fatal("a run that this device could not write down reached the other device")
+	}
+	world.statusFails.Store(false)
 
 	// the agent's budget is held by what its other runs may spend
 	callId, budget := NewId(), world.agentBudget()
