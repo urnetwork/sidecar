@@ -145,7 +145,11 @@ func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *Side
 	if err != nil {
 		return 0, err
 	}
-	synced, err := mirror.syncMigration(ctx)
+	sync := mirror.syncOpenMigration
+	if final {
+		sync = mirror.syncMigration
+	}
+	synced, err := sync(ctx)
 	if err != nil {
 		return 0, err
 	}

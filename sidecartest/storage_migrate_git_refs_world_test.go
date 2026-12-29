@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -524,6 +525,86 @@ func TestStorageHomeCopiesGitRefsAnewWhereTheCopyIsPastThem(t *testing.T) {
 	}
 	home.checkMoved(migration, migrateWorldPaths())
 	world.requireRefs("moved", home.destination, chains)
+}
+
+// Has act done once, while the source's list of the refs is read for the at-th time since the repo was placed: after first,
+// the ref with the lowest id, and before the others.
+func (self *gitRefsMove) duringList(first sidecar.Id, at int, act func()) (isDone func() bool) {
+	isPlaced, count := false, 0
+	self.destination.before = func(request *http.Request) { isPlaced = isPlaced || request.Method == http.MethodPut }
+	self.source.before = func(request *http.Request) {
+		query := request.URL.Query()
+		if request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/refs") || !query.Has("limit") {
+			return
+		}
+		query.Set("limit", "1")
+		request.URL.RawQuery = query.Encode()
+		if !isPlaced || query.Get("refs_after") != hex.EncodeToString(first.Bytes()) {
+			return
+		}
+		if count += 1; count == at {
+			act()
+		}
+	}
+	return func() bool { return at <= count }
+}
+
+// While a round lists the refs, the source takes pushes whose earlier part the list misses: a push that cites a file, which
+// is then written over until its old entry isn't found any more, and the repo's first branch with its base. The move
+// ends at once with every ref whole, whichever of a round's two looks at the refs it is.
+func TestStorageMigrateTakesPushesWhileItListsGitRefs(t *testing.T) {
+	low, other, branch := sidecar.Id{0, 0, 2}, gitRefsId(0xf0), gitRefsId(0xf1)
+	for _, during := range []struct {
+		name string
+		make func(world *gitRefsWorld)
+		push func(world *gitRefsWorld)
+	}{
+		{
+			name: "a cited file is written over",
+			make: func(world *gitRefsWorld) {
+				world.push(&gitRefsPush{refId: low, paths: []string{"a"}})
+				world.push(&gitRefsPush{refId: other, paths: []string{"x"}})
+			},
+			push: func(world *gitRefsWorld) {
+				world.push(&gitRefsPush{refId: low, paths: []string{"b"}, cites: []gitRefsPath{{refId: other, epoch: 1, path: "x"}}})
+				for range 300 {
+					world.push(&gitRefsPush{refId: other, paths: []string{"x"}})
+				}
+			},
+		},
+		{
+			name: "the first branch",
+			make: func(world *gitRefsWorld) {
+				plan := world.plan(&gitRefsPush{refId: low})
+				plan.RefMode = protocol.EvsRefMode_EVS_REF_FILE
+				world.commit(plan)
+				delete(world.versions, low)
+			},
+			push: func(world *gitRefsWorld) {
+				base := sidecar.Id{0, 0, 1}
+				world.push(&gitRefsPush{refId: base, paths: []string{"a"}})
+				world.push(gitRefsBranch(branch, base, 1, "b"))
+			},
+		},
+	} {
+		for at := 1; at <= 3; at += 1 {
+			t.Run(fmt.Sprintf("%s in look %d", during.name, at), func(t *testing.T) {
+				world := newGitRefsWorld(t)
+				during.make(world)
+				move := world.migrate()
+				isDone := move.duringList(low, at, func() { during.push(world) })
+				migration, err := move.engine.Start(move.ctx, move.migrationId, move.holderId, sidecar.SidecarActConfirmed)
+				if err != nil {
+					t.Fatalf("the move: %v", err)
+				}
+				if !isDone() {
+					t.Fatal("nothing was pushed while the refs were listed")
+				}
+				move.checkMoved(migration, nil)
+				world.requireRefs("moved", move.destination, world.chains())
+			})
+		}
+	}
 }
 
 // After a site loss a mirror returns git refs with every version.

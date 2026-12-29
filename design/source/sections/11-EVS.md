@@ -4045,18 +4045,22 @@ order     a git-mode ref's version names what stood in other refs when it was wr
           anything else too. Where refs wait for each other in a ring, a hold gives way whose ref's next version
           changes no path that the versions behind the hold cite. In the order of the commits every ring has one,
           except where a push cited a file while another wrote it: there the last hold gives way, and the destination
-          judges what comes. In a round before the last one a version that names what the round's list lacks waits for
-          the next round, and so does a path epoch that the round before hadn't listed, since the list is not of one
-          moment; a ref that is held back for a version of one that waits, waits with it. What nothing brings is sent as
-          it is, and the destination judges it. What the versions name is read from the mirror once and sealed beside
-          each ref's cursor, with the newest entry version at each path of a cited ref; held in memory are a few words
-          for each version that names another ref and for each git-mode ref, and once a ring was met, the paths that a
-          ref is held back for, each until the version that cites it is sent, up to ReplayOrderMaxPathCount (1,048,576;
-          under 64 MiB). A copy that an earlier program left half way goes on from its cursors. Where it is past what a
-          version was written on, the destination refuses that version with PATH_EPOCH or SEGMENT_GONE: the way home, a
-          second device's hidden copy and an upgrade begin again with a new copy, and any other move stays failed, with
-          everything at its source. An ordinary re-seed (11.13) sends its git-mode refs in the same order in one walk,
-          the entry versions in memory
+          judges what comes. While the source still takes pushes, the list that a round copies is not of one moment: a
+          push can be missing in it whose ref was read before it, while what was pushed after it is there, a cited
+          file written over among it. So in a round before the last one the mover reads the heads once more just
+          before that list, a page for each 128 refs, and sends a git-mode ref no further than those, one that they
+          lack not at all: what was pushed before a version that they have is in the list. The rest waits for the next
+          round, and with it each version that names some of it and each ref that is held back for a version of one
+          that waits. Nothing is listed again for what comes meanwhile, so a round ends however fast the source is
+          written to. What nothing brings is sent as it is, and the destination judges it. What the versions name is
+          read from the mirror once and sealed beside each ref's cursor, with the newest entry version at each path of
+          a cited ref; held in memory are a few words for each version that names another ref and for each git-mode
+          ref, and once a ring was met, the paths that a ref is held back for, each until the version that cites it is
+          sent, up to ReplayOrderMaxPathCount (1,048,576; under 64 MiB). A copy that an earlier program left half way
+          goes on from its cursors. Where it is past what a version was written on, the destination refuses that
+          version with PATH_EPOCH or SEGMENT_GONE: the way home, a second device's hidden copy and an upgrade begin
+          again with a new copy, and any other move stays failed, with everything at its source. An ordinary re-seed
+          (11.13) sends its git-mode refs in the same order in one walk, the entry versions in memory
 epochs    a version written after a path epoch (11.6), once the source's own copy had ended, names its paths in the new
           epoch alone, and says so signed: its source_paths_sha256 is empty. Where the head it is replayed on still
           lists a source, such a version can't be judged yet: a path it changes may stand under its old token only,
