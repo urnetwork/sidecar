@@ -6,8 +6,9 @@ of its own. It stops by itself when it is idle, and costs nothing then. With no
 pack named it opens a list to choose from. An agent can't install one.
 
 Options:
-  <source>  owner/repo or owner/repo@branch at GitHub, or the https address of a
-      git repository, an archive or a site with skills
+  <source>  owner/repo or owner/repo@branch at GitHub, the https address of a
+      git repository, an archive or a site with skills, or the name of a
+      featured one
   <import>  the name it has here, as ur import list shows it
   --harness=<h>  claude or codex; what the pack is made for if left out
   --model=<model>  the model it works with; one that fits the harness if left out
@@ -20,8 +21,8 @@ Options:
       out
   --on=<item>, --off=<item>  switch a part of the pack on or off, by its path as
       --dry-run lists it; can be given more than once
-  --env=<pair>  a setting for it as NAME=value, which the review shows, so not a
-      secret; can be given more than once
+  --env=<pair>  a setting for it as NAME=value, never a key, a token or a
+      password; can be given more than once
   --idle=<minutes>  stop it after so long without work, 5 to 240; 30 if left out
   --setup-minutes=<minutes>  how long its setup may take, 20 to 60; 20 if left
       out

@@ -16,12 +16,10 @@ Options:
   --for=<whom>  whom you act for, if not for yourself
 
 Examples:
-  ur name right plum --ground=likeness --claimant="Dana Plum" \
-      --email=dana@plum.example
-      claims your own name
-  ur name right plum --ground=registered --claimant="Plum Ltd" \
-      --email=dana@plum.example --mark=PLUM --office=EUIPO --number=018000000
-      claims it for a registered trademark
+  ur name right plum --ground=likeness --claimant=Dana --email=dana@plum.example
+      claims your own name, after your yes
+  ur name right plum --ground=registered --claimant=Plum --email=d@plum.example
+      for a trademark, with --mark, --office and --number to say which
 
 See also:
   ur name claim
