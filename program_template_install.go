@@ -130,6 +130,9 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 	if preview.Teach != nil {
 		selected.Library = preview.Teach.Library
 	}
+	if preview.Practice != nil {
+		selected.Practice = preview.Practice.Skill
+	}
 	versions, err := store.List(ctx)
 	if err != nil {
 		return nil, err

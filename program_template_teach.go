@@ -8,7 +8,8 @@
 //	measure    the skill against none on the other tasks, its openings beside
 //	propose    a pull request with the skill where it helps, which waits for the person's tap, and nothing where not
 //
-// A task comes from a merged change that uses the library, or from the person, with a check. No model makes one up.
+// A task comes from a merged change that uses the library, or from the person, with a check. A model drafts tasks for a
+// skill alone (program_template_practice.go), and none of those counts here.
 package sidecar
 
 import (
@@ -260,30 +261,55 @@ func templateLibrarySkill(library string) string {
 
 // A task the person added: what to do, and the command that ends with 0 when it is done.
 type templateOwnTask struct {
+	// Its file's name without its ending, and that file.
 	Name string `yaml:"-"`
+	File string `yaml:"-"`
 	Task string `yaml:"task"`
 	// Never seen by an agent under test: the file is taken out of every arm's checkout.
 	Check string `yaml:"check"`
-	// The library it is for, "" for a task that counts for any.
-	Library string `yaml:"library"`
+	// The library or the skill it is for, "" for both in a task that counts for any.
+	Library string `yaml:"library,omitempty"`
+	Skill   string `yaml:"skill,omitempty"`
+	// The files it starts from, laid over the repository's before an agent works, and what a right result changes, by
+	// path, nil for a file that goes. The solution, like the check, is never within an agent's reach.
+	Files    map[string]string  `yaml:"files,omitempty"`
+	Solution map[string]*string `yaml:"solution,omitempty"`
+}
+
+// Whether everything in the task's file can be used as it stands.
+func (self *templateOwnTask) valid() bool {
+	if strings.TrimSpace(self.Task) == "" || strings.TrimSpace(self.Check) == "" || !programPlainText(self.Task, true) || !programPlainText(self.Check, true) ||
+		self.Library != "" && !templateLibraryFits(self.Library) || self.Skill != "" && (self.Library != "" || !importSkillName(self.Skill)) {
+		return false
+	}
+	for name, text := range self.Files {
+		if !templatePracticePath(name) || !templatePracticeText(text) {
+			return false
+		}
+	}
+	for name, text := range self.Solution {
+		if !templatePath(name) || text != nil && !templatePracticeText(*text) {
+			return false
+		}
+	}
+	return templateGuestPaths(self.Files)
 }
 
 // The person's tasks in the repository's own tree, each a file under .ur/evals/tasks, and the files that aren't one.
 // Only what is merged is in that tree, so whoever proposed a task, the person has taken its check.
 func templateOwnTasks(files map[string]string) (tasks []templateOwnTask, unread []string) {
 	for _, name := range slices.Sorted(maps.Keys(files)) {
-		if path.Dir(name) != templateOwnTasksPath || path.Ext(name) != ".yaml" && path.Ext(name) != ".yml" {
+		if !templateOwnTaskFile(name) {
 			continue
 		}
 		var task templateOwnTask
 		decoder := yaml.NewDecoder(bytes.NewReader([]byte(files[name])))
 		decoder.KnownFields(true)
-		if decoder.Decode(&task) != nil || decoder.Decode(&yaml.Node{}) != io.EOF || strings.TrimSpace(task.Task) == "" || strings.TrimSpace(task.Check) == "" ||
-			!programPlainText(task.Task, true) || !programPlainText(task.Check, true) || task.Library != "" && !templateLibraryFits(task.Library) {
+		if decoder.Decode(&task) != nil || decoder.Decode(&yaml.Node{}) != io.EOF || !task.valid() {
 			unread = append(unread, name)
 			continue
 		}
-		task.Name = strings.TrimSuffix(path.Base(name), path.Ext(name))
+		task.Name, task.File = strings.TrimSuffix(path.Base(name), path.Ext(name)), name
 		tasks = append(tasks, task)
 	}
 	return tasks, unread

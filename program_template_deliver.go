@@ -126,6 +126,7 @@ func (self *ProgramScheduler) templateDelivery(ctx context.Context, start *Progr
 		start.changes.prior = proposed.clone()
 	}
 	start.reports = view.history.templateReports(view.history.heads[start.Approval.Schedule.ScheduleId], settings)
+	start.practice = view.history.templatePractice(view.history.heads[start.Approval.Schedule.ScheduleId], settings)
 	host := func() templatePublishHost {
 		return newTemplatePublishHost(templatePullHostArgs{member: self.runner,
 			owner:   ProgramTemplateOwner{MemberId: scope.memberId, VaultId: scope.vaultId, DeviceId: self.RunnerId},
