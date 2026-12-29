@@ -6,22 +6,23 @@
 package sidecar
 
 // Whether this device's log is held by something this version doesn't know. It is there again after a restart, once the
-// kept log is read, and ends with a version that knows it. False while it isn't known: the line is never a guess. Safe
-// for concurrent use.
+// kept log is read, and ends with a version that knows it, from that version's start. False while it isn't known: the
+// line is never a guess. Safe for concurrent use.
 func (self *Sidecar) UpdateRequired() bool {
 	follower := self.ConfigFollower()
 	return follower != nil && follower.upgradeHold() != nil
 }
 
 // The hold of the follower's log, whether or not it stands: a new device's start may meet one. Nil for none, for a fork
-// and for a re-derivation's wait, which an update doesn't end.
+// and for a re-derivation's wait, which an update doesn't end, and for the hold that the version before this one kept at
+// a feature which this one has: the update is done, and this version's own reading ends that hold.
 func (self *SidecarConfigFollower) upgradeHold() *ConfigForkError {
 	client := self.followingClient()
 	if client == nil {
 		return nil
 	}
 	hold := client.Fork()
-	if !hold.Held() || hold.Rederiving {
+	if !hold.Held() || hold.Rederiving || !hold.UnknownWord && hold.UpgradeRequired&^AuthFeaturesImplemented() == 0 {
 		return nil
 	}
 	return hold
