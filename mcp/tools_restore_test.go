@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -136,6 +137,8 @@ type testRestoreToolEnv struct {
 	writer  *fakeRestoreRecordWriter
 	claude  *sidecartest.FakeHarness
 	runId   sidecar.Id
+	// called as a call begins to wait for the run's captures, nil for nothing
+	waits func()
 	// the worktree, its registry and the run's point
 	work  *restoreTestEnv
 	point *RestorePoint
@@ -158,6 +161,11 @@ func newTestRestoreToolEnv(t *testing.T) *testRestoreToolEnv {
 	env.catalog = NewMcpCatalog(env.server.settings.Mcp, env.clock, env.sink)
 	addRestoreTool(env.catalog, func() *RestorePoints { return env.work.points }, func(network McpNetwork) (sidecar.RecordWriter, error) {
 		return env.writer, nil
+	}, func(ctx context.Context, networkId sidecar.Id, runId sidecar.Id) error {
+		if env.waits != nil {
+			env.waits()
+		}
+		return env.server.awaitCaptures(ctx, networkId, runId)
 	})
 	env.catalog.Install(env.server)
 	env.claude = env.harness(sidecartest.FakeHarnessClaudeCode)
@@ -199,6 +207,40 @@ func (self *testRestoreToolEnv) data(response *testMcpResponse) *mcpRunRestoreOu
 		self.t.Fatalf("data %s: %v", envelope.Data, err)
 	}
 	return out
+}
+
+// The harness hears of a tool's end before the tool's scan, and the next call, another session's say, asks for the run's
+// restore at once: the preview waits for the scan and names what the tool changed.
+func TestRestoreWaitsForTheRunsCaptures(t *testing.T) {
+	env := newTestRestoreToolEnv(t)
+	waiting, answered := make(chan struct{}), make(chan struct{})
+	env.waits = sync.OnceFunc(func() { close(waiting) })
+	input := map[string]any{"file_path": filepath.Join(env.work.dir, "committed.txt"), "content": "edited\n"}
+	env.work.preToolUse("Write", "toolu_1", input)
+	env.work.write("committed.txt", "edited\n")
+	payload := env.work.claudePayload("PostToolUse", "Write", "toolu_1", input)
+	event := env.work.parse("claude", payload)
+	followers, key := &env.server.hooks.followers, restorePointKey{networkId: env.networkId, runId: env.runId}
+	followers.noteOpen(key)
+	var captureErr error
+	if !followers.follow(key, int64(len(payload)), env.server.hookFollowLimit(), func() {
+		// the scan is made once the call waits for it, or was answered without it
+		select {
+		case <-waiting:
+		case <-answered:
+		}
+		_, captureErr = env.work.points.NoteEvent(context.Background(), env.hookTestEnv.network, env.networkId, env.runId, event, payload)
+	}) {
+		t.Fatal("the capture does not follow the hook's answer")
+	}
+	preview := env.data(env.call(env.conn("2025-06-18"), "2025-06-18", map[string]any{"run_id": env.runId.String(), "dry_run": true}))
+	close(answered)
+	if err := followers.wait(t.Context(), key); err != nil || captureErr != nil {
+		t.Fatal(err, captureErr)
+	}
+	if len(preview.Diff) != 1 || preview.Diff[0].Path != "committed.txt" || len(preview.Conflicts) != 0 {
+		t.Fatalf("the preview leaves out what the run's last tool changed: %d changes, %d conflicts", len(preview.Diff), len(preview.Conflicts))
+	}
 }
 
 // A dry run, then an apply of its preview_id: the edits restored byte-exact, the call W and sunk, a restore entry

@@ -857,7 +857,8 @@ func (self *Sidecar) fillMigrationStatus(state *SidecarStorageState) {
 	engine.fillLoadedMigrationStatus(state)
 }
 
-// An EvsClient for ref: this Sidecar's evs client's args with ref's handle's evs endpoint.
+// An EvsClient for ref: this Sidecar's evs client's args with ref's handle's evs endpoint. It keeps none of its reads in
+// memory (evs_read_shared.go), so nobody has to close it.
 func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStoreRef) (*EvsClient, error) {
 	current := self.EvsClient()
 	if current == nil {
@@ -876,6 +877,9 @@ func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStor
 	args.PeerAuthenticated = endpoint.PeerAuthenticated
 	// This client is pinned to one side of the run. The driver handles the authorized store switch at cut-over.
 	args.observeStoreMove, args.observeStoreStop, args.repoRoute = nil, nil, nil
+	settings := *args.Settings
+	settings.ReadShareByteCount = 0
+	args.Settings = &settings
 	return NewEvsClient(&args)
 }
 

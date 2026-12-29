@@ -121,6 +121,9 @@ type recordLogQueue struct {
 	// the stream's newest counter, once read
 	counter       uint64
 	counterLoaded bool
+	// whether evs refused the log's last plan for its paths alone, so its entries go as soon as a new plan is made from a
+	// fresh read of the stream
+	pathsRefused bool
 }
 
 // The queue of logId, made on first use.
@@ -1293,9 +1296,33 @@ func (self *recordWriter) refused(plan *recordPushPlan, err error) {
 		queue.plan = nil
 		if code == protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE || code == protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT {
 			queue.counterLoaded = false
+			queue.pathsRefused = true
 		}
 	}()
 	self.backoff(plan.LogId)
+}
+
+// What flush, a pass over the queues, answers, run again where evs refused a plan of one of logIds for its paths alone
+// (LandReplanCount): the push was built on a head that another push of this device had moved by the time it came, as the
+// one that opens a new path epoch does, and nothing else stands in its way. It ends once landed holds, and at any other
+// failure, which the writer's loop goes on from.
+func (self *recordWriter) flushReplanned(ctx context.Context, logIds []Id, landed func() bool, flush func() error) error {
+	for try := 0; ; try += 1 {
+		err := flush()
+		if err == nil || landed() || ctx.Err() != nil || self.settings.LandReplanCount <= try || !self.pathsRefused(logIds) {
+			return err
+		}
+	}
+}
+
+// Whether one of logIds waits for a new plan because of its last one's paths alone.
+func (self *recordWriter) pathsRefused(logIds []Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(logIds, func(logId Id) bool {
+		queue, ok := self.logQueues[logId]
+		return ok && queue.pathsRefused
+	})
 }
 
 // A plan committed: the chain's records acknowledged, the counter written, the plan dropped, then the hooks.

@@ -428,6 +428,11 @@ type SidecarRecordSettings struct {
 	// for it: no device shows the request before it lands, and the one that answered shows it until then
 	// (plan-RECORD-small-readings#1).
 	AnswerRetryInterval time.Duration
+	// How often an act that waits until its entry is in evs, as a run's end and the removal of an import do, has the entry
+	// planned again at once after evs refused its push for the paths alone: 2. evs so refuses a push built before another
+	// push of this device moved the stream, a new path epoch's among them. Zero never: the act fails, and the writer's loop
+	// sends the entry later.
+	LandReplanCount int
 	// What keeps entries from evs is said in the log, and shown by ur status, once it has for this long: 15 s, past a
 	// push's first four attempts and as long as AnswerRetryInterval, so a push that goes at its second or third is no
 	// news. Zero says nothing (record_hold.go; plan-RECORD-small-readings#1).
@@ -650,6 +655,7 @@ func defaultSidecarRecordSettings() *SidecarRecordSettings {
 		TeamRecordSearchableDays:   90,
 		DepositInterval:            5 * time.Minute,
 		AnswerRetryInterval:        15 * time.Second,
+		LandReplanCount:            2,
 		HoldNoticeAfter:            15 * time.Second,
 		HoldNoticeInterval:         1 * time.Hour,
 		HoldReasonByteCount:        240,

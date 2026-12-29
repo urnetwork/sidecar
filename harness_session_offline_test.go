@@ -554,6 +554,52 @@ func newTestOfflineAgent(t *testing.T, approval *harnessApprovalWorld, tools map
 	return session, world, agent
 }
 
+// A skill whose registration of an agent fails with err.
+type testUnregisteredSkill struct {
+	HarnessSkill
+	err error
+}
+
+// Registers nobody.
+func (self *testUnregisteredSkill) Register(ctx context.Context, registration *HarnessAgentRegistration) (string, error) {
+	return "", self.err
+}
+
+// The first claim of the person's own session may wait for the store, its agent's card may not: the start says that the store is
+// silent and names no request. A holder that is away and a refusal keep their own words.
+func TestAgentStartsOnlyOnceTheStoreAnswers(t *testing.T) {
+	silent := fmt.Errorf("evs %s: %w", "POST /evs/v1/repos/{repo_id}/read", storeTransportFailure{error: errTestNoRoute})
+	away := &EvsHolderOfflineError{}
+	refused := &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}
+	for _, test := range []struct {
+		name string
+		err  error
+		// what the person reads, empty for err's own words
+		want string
+	}{
+		{name: "silent", err: silent, want: errSessionStartUnanswered.Error()},
+		{name: "the holder is away", err: away},
+		{name: "refused", err: refused},
+	} {
+		world := newHarnessTestWorld(t, nil, nil, nil)
+		world.harness.skill = &testUnregisteredSkill{HarnessSkill: world.skill, err: test.err}
+		agent, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "sam", Model: harnessTestModel})
+		if agent != nil || !errors.Is(err, test.err) {
+			t.Fatalf("%s: the start ended with %v, %v", test.name, agent, err)
+		}
+		want := test.want
+		if want == "" {
+			want = test.err.Error()
+		}
+		if err.Error() != want || errors.Is(err, ErrSessionClaimUnavailable) != (test.want != "") {
+			t.Fatalf("%s: the start says %q, want %q", test.name, err, want)
+		}
+		if len(world.harness.Agents()) != 0 {
+			t.Fatalf("%s: an agent stands that did not start", test.name)
+		}
+	}
+}
+
 // Turns of an open agent: silence lets them run, an answer that isn't the claim stops them with its reason and leaves the agent open.
 func TestSessionTurnsWithoutTheStore(t *testing.T) {
 	session, world, agent := newTestOfflineAgent(t, nil, nil)

@@ -144,7 +144,7 @@ func (self *McpServer) RestorePoints() *RestorePoints {
 
 func init() {
 	registerMcpTools(func(catalog *McpCatalog, server *McpServer) {
-		addRestoreTool(catalog, server.RestorePoints, nil)
+		addRestoreTool(catalog, server.RestorePoints, nil, server.awaitCaptures)
 	})
 }
 
@@ -152,18 +152,21 @@ func init() {
 type mcpRestoreTool struct {
 	points  func() *RestorePoints
 	writers func(network McpNetwork) (sidecar.RecordWriter, error)
+	// returns once every hook of the run that was answered is in its ledger, or with the context's error
+	captured func(ctx context.Context, networkId sidecar.Id, runId sidecar.Id) error
 
 	stateLock            sync.Mutex
 	registeredNetworkIds map[sidecar.Id]bool
 }
 
-// Registers run_restore on catalog over what points answers per call, each apply's entry going to writers' writer, nil
-// reading McpRecordNetwork off the network.
-func addRestoreTool(catalog *McpCatalog, points func() *RestorePoints, writers func(network McpNetwork) (sidecar.RecordWriter, error)) {
+// Registers run_restore on catalog over what points answers per call, once captured returns for the run, each apply's entry
+// going to writers' writer, nil reading McpRecordNetwork off the network.
+func addRestoreTool(catalog *McpCatalog, points func() *RestorePoints, writers func(network McpNetwork) (sidecar.RecordWriter, error),
+	captured func(ctx context.Context, networkId sidecar.Id, runId sidecar.Id) error) {
 	if writers == nil {
 		writers = mcpNetworkRecordWriter
 	}
-	tool := &mcpRestoreTool{points: points, writers: writers, registeredNetworkIds: map[sidecar.Id]bool{}}
+	tool := &mcpRestoreTool{points: points, writers: writers, captured: captured, registeredNetworkIds: map[sidecar.Id]bool{}}
 	AddTool(catalog, &McpToolSpec[mcpRunRestoreIn]{
 		Name:   "run_restore",
 		Tier:   McpTierWrite,
@@ -214,6 +217,11 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 		if err := result.UnderReadFloor(ctx, ran); err != nil {
 			return nil, err
 		}
+	}
+	// a tool's end is answered before its scan (hook_follow.go), and a run restored by another session, or by a program with
+	// no hook before its call, has no PreToolUse that waits for it: a plan made ahead of it would leave out what the tool changed
+	if err := self.captured(ctx, call.NetworkId, runId); err != nil {
+		return nil, err
 	}
 	point, err := points.OpenExisting(ctx, call.Network, call.NetworkId, runId)
 	if errors.Is(err, ErrRestorePointUnknown) {

@@ -165,6 +165,11 @@ func (self *hookFollowers) wait(ctx context.Context, key restorePointKey) error 
 	return waitFollower(ctx, done)
 }
 
+// Returns once every hook of the run that was answered so far is captured, or with ctx's error.
+func (self *McpServer) awaitCaptures(ctx context.Context, networkId sidecar.Id, runId sidecar.Id) error {
+	return self.hooks.followers.wait(ctx, restorePointKey{networkId: networkId, runId: runId})
+}
+
 // Returns once every capture so far is done, or with ctx's error.
 func (self *hookFollowers) waitAll(ctx context.Context) error {
 	keys := func() []restorePointKey {
