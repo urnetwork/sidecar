@@ -2,8 +2,8 @@
 // (register_clause.go; QD-1084), so a gate counts each with its case and names its tests by convention. Each builder
 // stays where its owner wrote it, an exported Builder in a non-test file here, and each name is the one its owner's
 // tests ran it under, which names its traces: a registration renames no schedule. A clause that runs on T3 names the
-// server package its T3 test is in. FS-99's evs scope registers in clauses_directory.go, beside the build its builder
-// is in.
+// server package its T3 test is in. Two register beside the build their builder is in: FS-99's evs scope in
+// clauses_directory.go, and FS-85's acl wakes in fs_acl_m8_wakes.go.
 //
 // Not here: FS-91's within-the-window clause, whose test file another track holds, runs through RunClause unregistered
 // until it registers (TestEveryRunClauseCallIsRegistered names it).
@@ -112,8 +112,6 @@ var registeredClauses = []*ClauseRegistration{
 	RegisterClause("FS-85", "", "acl owner-bound request", Fs85AclOwnerBoundRequest, ClauseOnT3("./api")),
 	RegisterClause("FS-85", "", "acl worker request", Fs85AclWorkerRequest, ClauseOnT3("./api")),
 	RegisterClause("FS-85", "", "acl copied decision", Fs85AclCopiedDecision, ClauseOnT3("./api")),
-	// ACL-M8-01's, beside RECORD-M8-01's registered wakes case
-	RegisterClause("FS-85", "wakes", "acl wakes", Fs85AclWakes),
 
 	RegisterClause("FS-89", "", "now", Fs89Now, ClauseOnT3("./evshost")),
 
