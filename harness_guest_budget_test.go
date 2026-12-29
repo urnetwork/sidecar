@@ -134,14 +134,21 @@ func TestHarnessGuestBudgetFollowsHelpers(t *testing.T) {
 	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
 	limit := harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge/2
 	guest := testGuestOrigin(limit)
-	router.script(harnessRunBudgetTextCall("done", harnessRunBudgetTestCharge))
+	router.script(harnessRunBudgetTextCall("done", harnessRunBudgetTestCharge), harnessRunBudgetTextCall("noted", harnessRunBudgetTestCharge))
 	launched, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel, Instructions: "go"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	child := launched.(*harnessAgent)
-	if err := child.WaitForIdle(t.Context()); err != nil {
-		t.Fatal(err)
+	// The helper's answer wakes its launcher before the helper is idle, for the person's own work. The guest's comes after
+	// that turn, as a prompt of theirs would.
+	for _, agent := range []*harnessAgent{child, parent} {
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.ContainsFunc(router.made(), func(request *InferRequest) bool { return request.AgentId != nil && *request.AgentId == parent.Id() }) {
+		t.Fatal("the helper's answer did not wake its launcher")
 	}
 	parent.takeWork(guest, true)
 	if _, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "theirs", Model: harnessTestModel, Instructions: "go"}); !errors.Is(err, ErrHarnessGuestTool) {
