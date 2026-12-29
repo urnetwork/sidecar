@@ -30,7 +30,10 @@ type ProgramTemplateRequest struct {
 	ReviewerQuote string `json:"reviewer_quote,omitempty"`
 	DraftModel    string `json:"draft_model,omitempty"`
 	// Has the eval suite write a first skill for this library, with the model that drafts. An update keeps the one it has.
-	Library    string `json:"library,omitempty"`
+	Library string `json:"library,omitempty"`
+	// Has the eval suite draft practice tasks for this skill of the repository's, with the model that drafts, and measure
+	// it once they are merged. An update keeps the one it has.
+	Practice   string `json:"practice,omitempty"`
 	EntryId    *Id    `json:"entry_id,omitempty"`
 	Network    string `json:"network,omitempty"`
 	Template   string `json:"template"`
@@ -60,6 +63,8 @@ type ProgramTemplateRepository struct {
 	// Resolves what the enclave's reader found of a library, at this
 	// commit. Nil where nobody can look for it.
 	TeachOffer func(library, model string) (ProgramTemplateTeachOffer, error)
+	// The same for the practice of one of the repository's skills.
+	PracticeOffer func(skill, model string) (ProgramTemplatePracticeOffer, error)
 	// Looks up the verified release's platform-specific artifact. Never reads the repository.
 	ReleaseTool        func(tool, version string) (ProgramSha256, bool)
 	Base               string
@@ -113,6 +118,7 @@ type ProgramTemplatePreview struct {
 	Reviewers       map[string]ProgramStandingReviewer `json:"reviewers,omitempty"`
 	Drafts          *ProgramTemplateDraftQuote         `json:"drafts,omitempty"`
 	Teach           *ProgramTemplateTeachPreview       `json:"teach,omitempty"`
+	Practice        *ProgramTemplatePracticePreview    `json:"practice,omitempty"`
 	PreviousEntryId *Id                                `json:"previous_entry_id,omitempty"`
 	Template        string                             `json:"template"`
 	Name            string                             `json:"name"`
@@ -800,19 +806,19 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 			locks[name] = text
 		}
 	}
-	draftModel, library := request.DraftModel, request.Library
-	if previous != nil && previous.Program.Template.Selection.Library != "" {
-		// it goes on teaching the same library, with the same model where none is named
+	draftModel, library, skill := request.DraftModel, request.Library, request.Practice
+	if previous != nil && (previous.Program.Template.Selection.Library != "" || previous.Program.Template.Selection.Practice != "") {
+		// it goes on with the same library or skill, with the same model where none is named
 		prior := previous.Program.Template.Selection
-		if library != "" && library != prior.Library {
+		if library != "" && library != prior.Library || skill != "" && skill != prior.Practice {
 			return nil, ErrProgramInvalid
 		}
-		draftModel, library = cmp.Or(draftModel, prior.DraftModel), prior.Library
+		draftModel, library, skill = cmp.Or(draftModel, prior.DraftModel), prior.Library, prior.Practice
 	}
-	if !templateLibraryChoiceFits(template.Id, library, draftModel) {
+	if !templateLibraryChoiceFits(template.Id, library, draftModel) || !templatePracticeChoiceFits(template.Id, skill, library, draftModel) {
 		return nil, ErrProgramInvalid
 	}
-	quote, err := self.quoteDrafts(snapshot, template.Id, draftModel, library)
+	quote, err := self.quoteDrafts(snapshot, template.Id, draftModel, library, skill)
 	if err != nil {
 		return nil, err
 	}
@@ -823,8 +829,12 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 	if err != nil {
 		return nil, err
 	}
+	preview.Practice, err = self.previewPractice(snapshot, skill, draftModel, preview.RunNanoUsd)
+	if err != nil {
+		return nil, err
+	}
 	// a program that is there goes on: where the repository has the skill by now, it measures that one
-	preview.CanInstall = (previous != nil || preview.Teach == nil || preview.Teach.Reason == "") && preview.RunnerId != (Id{}) && preview.Runner != "" && preview.Model != "" && len(preview.Checks) > 0 && len(preview.MissingPins) == 0 && !preview.Proposal
+	preview.CanInstall = (previous != nil || (preview.Teach == nil || preview.Teach.Reason == "") && (preview.Practice == nil || preview.Practice.Reason == "")) && preview.RunnerId != (Id{}) && preview.Runner != "" && preview.Model != "" && len(preview.Checks) > 0 && len(preview.MissingPins) == 0 && !preview.Proposal
 	preview.baseLocks = locks
 	return preview, nil
 }

@@ -154,28 +154,43 @@ func (self *templateTeachWork) Admit(ctx context.Context, task ProgramEvalTask) 
 // Takes the checks and every other copy out of the room, lays the arm's skill where the harness looks for one, and
 // answers what the room then has.
 func (self *templateTeachWork) Place(ctx context.Context, snapshot ProgramEvalSnapshot, placement *templateEvalPlacement) (*templateEvalReach, error) {
-	room := func() *programTemplateRoom {
+	room, task := func() (*programTemplateRoom, *templateEvalTask) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.placements[snapshot.Guest] = placement
-		return self.rooms[snapshot.Guest]
+		return self.rooms[snapshot.Guest], self.tasks[snapshot.Guest]
 	}()
 	base := self.bases[snapshot.BaseCommit]
-	if room == nil || base == nil || placement.Skill == "" || placement.Skill != self.plan.eval.preview.Skill {
+	if room == nil || base == nil || task == nil || placement.Skill == "" || placement.Skill != self.plan.eval.preview.Skill {
 		return nil, ErrProgramEvalEvidence
 	}
+	if err := self.lay(ctx, room, base, placement); err != nil {
+		return nil, err
+	}
+	scripts, err := self.evaluation.change(ctx, room, task.files, nil)
+	if err == nil && scripts != "" {
+		_, err = self.ask(ctx, room, scripts)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return self.reach(ctx, room, base, placement)
+}
+
+// Takes the person's tasks and every copy of the skill out of the room, and lays the arm's.
+func (self *templateTeachWork) lay(ctx context.Context, room *programTemplateRoom, base *templateTeachBase, placement *templateEvalPlacement) error {
 	for _, file := range base.hidden {
 		if err := self.evaluation.rooms.EvalWrite(ctx, room, file, "", false); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(placement.Files)) {
 		file := path.Join(skillFolderOf(placement.Form), placement.Skill, name)
 		if err := self.evaluation.rooms.EvalWrite(ctx, room, file, placement.Files[name], true); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return self.reach(ctx, room, base, placement)
+	return nil
 }
 
 // Lists the files an agent could find a skill in, each with its digest, from the checkout and the home, and then those of
@@ -332,7 +347,7 @@ func (self *templateTeachWork) Grade(ctx context.Context, snapshot ProgramEvalSn
 			return PickerCounts{}, err
 		}
 		// where nothing changed, the task's tests or its check fail as they did
-		if tree := self.graded(left.tree, base); !maps.Equal(tree, base) {
+		if tree := self.graded(left.tree, base); !maps.Equal(tree, templateOverlay(base, task.files)) {
 			if counts.Passed, err = self.passes(ctx, task, tree, base); err != nil {
 				return PickerCounts{}, err
 			}
@@ -358,42 +373,48 @@ func (self *templateTeachWork) passes(ctx context.Context, task *templateEvalTas
 	return self.evaluation.checked(ctx, task, tree, base)
 }
 
-// Runs a person's own check over tree in a room of its own, which no agent had. The tests the base commit has stand as
-// they were, so nobody passes by changing one.
+// Runs a person's own check over tree in a room of its own, which no agent had. The tests that stood before the work, the
+// base commit's and those the task starts from, stand as they were, so nobody passes by changing one.
 func (self *templateEvaluation) checked(ctx context.Context, task *templateEvalTask, tree, base map[string]string) (bool, error) {
-	kept := func(file string) bool {
-		_, stood := base[file]
-		return stood && templateTestFile(file)
-	}
+	tests := templateOverlay(base, task.files)
+	maps.DeleteFunc(tests, func(file, _ string) bool { return !templateTestFile(file) })
 	result, err := self.alone(ctx, task.task.BaseCommit, func(room *programTemplateRoom) error {
-		scripts := []string{}
-		for _, file := range slices.Sorted(maps.Keys(tree)) {
-			if before, stood := base[file]; kept(file) || stood && before == tree[file] {
-				continue
-			}
-			if err := self.rooms.EvalWrite(ctx, room, file, tree[file], true); err != nil {
-				return err
-			}
-			if strings.HasPrefix(tree[file], "#!") {
-				scripts = append(scripts, importShellQuote("./"+file))
-			}
+		scripts, err := self.change(ctx, room, templateOverlay(tree, tests), base)
+		if err == nil && scripts != "" {
+			_, _, _, err = self.rooms.EvalCommand(ctx, room, scripts)
 		}
-		for _, file := range slices.Sorted(maps.Keys(base)) {
-			if _, stands := tree[file]; stands || kept(file) {
-				continue
-			}
-			if err := self.rooms.EvalWrite(ctx, room, file, "", false); err != nil {
-				return err
-			}
-		}
-		if len(scripts) == 0 {
-			return nil
-		}
-		// a script stays one that runs
-		_, _, _, err := self.rooms.EvalCommand(ctx, room, "chmod +x "+strings.Join(scripts, " "))
 		return err
 	}, task.check)
 	return err == nil && result.ExitCode == 0 && !result.TimedOut, err
+}
+
+// Turns a room's files from base into tree, and answers the command that keeps the scripts among them ones that run, ""
+// where there is none.
+func (self *templateEvaluation) change(ctx context.Context, room *programTemplateRoom, tree, base map[string]string) (string, error) {
+	scripts := []string{}
+	for _, file := range slices.Sorted(maps.Keys(tree)) {
+		if before, stood := base[file]; stood && before == tree[file] {
+			continue
+		}
+		if err := self.rooms.EvalWrite(ctx, room, file, tree[file], true); err != nil {
+			return "", err
+		}
+		if strings.HasPrefix(tree[file], "#!") {
+			scripts = append(scripts, importShellQuote("./"+file))
+		}
+	}
+	for _, file := range slices.Sorted(maps.Keys(base)) {
+		if _, stands := tree[file]; stands {
+			continue
+		}
+		if err := self.rooms.EvalWrite(ctx, room, file, "", false); err != nil {
+			return "", err
+		}
+	}
+	if len(scripts) == 0 {
+		return "", nil
+	}
+	return "chmod +x " + strings.Join(scripts, " "), nil
 }
 
 // Runs one command in a room of its own on a commit, once lay has put there what it needs, and ends the room. No other
@@ -472,7 +493,8 @@ func (self *templateEvaluation) librarySource(ctx context.Context, library *temp
 	return templateEvalExcerpt(source, limit), nil
 }
 
-// The person's own tasks for the library, each with a check that fails before any work, and what is wrong with the others.
+// The person's own tasks for the library that is taught or the skill that is practiced, each with a check that fails
+// before any work and passes its solution, and what is wrong with the others.
 func (self *templateEvaluation) ownTasks(ctx context.Context) ([]*templateEvalTask, []string, error) {
 	written, unread := templateOwnTasks(self.files)
 	left := []string{}
@@ -481,11 +503,16 @@ func (self *templateEvaluation) ownTasks(ctx context.Context) ([]*templateEvalTa
 	}
 	tasks := []*templateEvalTask{}
 	seen := map[string]bool{}
-	for _, own := range written {
-		if own.Library != "" && own.Library != self.library {
+	for i := range written {
+		own := &written[i]
+		if !own.countsFor(self.library, self.skill) {
 			continue
 		}
 		name := templateDeliveryLine(own.Name, 100) + " (your own)"
+		if self.practiced.changed(own.File, own) {
+			left = append(left, name+": its check isn't the one it was tried with, so it doesn't count; without its skill line it counts as a task of your own")
+			continue
+		}
 		if seen[name] {
 			left = append(left, name+": two of your tasks have this name, so one counts")
 			continue
@@ -493,7 +520,7 @@ func (self *templateEvaluation) ownTasks(ctx context.Context) ([]*templateEvalTa
 		seen[name] = true
 		text := []rune(own.Task)
 		tasks = append(tasks, &templateEvalTask{task: ProgramEvalTask{Name: name, Module: path.Join(templateOwnTasksPath, own.Name), BaseCommit: self.base},
-			text: string(text[:min(len(text), self.settings.templateEval().TaskMaxCharCount)]), commit: self.base, check: own.Check, manual: true})
+			text: string(text[:min(len(text), self.settings.templateEval().TaskMaxCharCount)]), commit: self.base, check: own.Check, files: own.Files, solution: own.Solution, manual: true})
 	}
 	if len(tasks) == 0 {
 		return nil, left, nil
@@ -504,13 +531,30 @@ func (self *templateEvaluation) ownTasks(ctx context.Context) ([]*templateEvalTa
 	}
 	proven := []*templateEvalTask{}
 	for _, task := range tasks {
-		passes, err := self.checked(ctx, task, self.files, self.files)
+		start := templateOverlay(self.files, task.files)
+		if !templateGuestPaths(start) {
+			left = append(left, task.task.Name+": its files can't stand beside the repository's")
+			continue
+		}
+		passes, err := self.checked(ctx, task, start, self.files)
 		if err != nil {
 			return nil, left, err
 		}
 		if passes {
 			left = append(left, task.task.Name+": its check passes before any work, so it can't show a skill's help")
 			continue
+		}
+		if len(task.solution) != 0 {
+			solved := templateSolved(start, task.solution)
+			if passes = templateGuestPaths(solved); passes {
+				if passes, err = self.checked(ctx, task, solved, self.files); err != nil {
+					return nil, left, err
+				}
+			}
+			if !passes {
+				left = append(left, task.task.Name+": its check refuses its own solution")
+				continue
+			}
 		}
 		proven = append(proven, task)
 	}
@@ -641,18 +685,9 @@ func (self *templateEvaluation) teach(ctx context.Context, paths []string) (*Pro
 	if _, _, err := self.run.meter(ctx); err != nil {
 		return outcome, nil, err
 	}
-	work := &templateTeachWork{templateEvalWork: &templateEvalWork{evaluation: self, rule: rule, rooms: map[Id]*programTemplateRoom{}, attempts: map[Id]*templateEvalAttempt{}, left: map[Id]*templateEvalLeft{}},
-		plan: plan, agents: agents, bases: map[string]*templateTeachBase{}, tasks: map[Id]*templateEvalTask{}, placements: map[Id]*templateEvalPlacement{}, practiced: map[string][]templateTeachRun{}}
-	for _, example := range examples {
-		commit := example.task.BaseCommit
-		if work.bases[commit] != nil {
-			continue
-		}
-		files, err := self.EvalTree(ctx, commit)
-		if err != nil {
-			return outcome, nil, err
-		}
-		work.bases[commit] = newTemplateTeachBase(files, plan.eval.preview.Skill, plan.eval.form)
+	work, err := self.teachWork(ctx, rule, plan, agents, slices.Concat(plan.source, plan.eval.tasks))
+	if err != nil {
+		return outcome, nil, err
 	}
 	// the one request for the whole evaluation came before
 	report, result, err := plan.teach(ctx, work, &ProgramEvalDraftSources{AsWritten: work.practice, Draft: self.agents.Draft, Check: work.command,
