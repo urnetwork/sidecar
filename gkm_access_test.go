@@ -244,7 +244,12 @@ func TestKeyAccessRefusesAParentThatIsNotItsChilds(t *testing.T) {
 	other := world.generation(view, world.a, world.gen1, sidecar.GkmCauseRequest, nil)
 	world.store.groupGenerations[world.groupId][1] = other.signed
 
-	key, err := agent.client.CurrentRepoKey(world.ctx, world.repoId)
+	// a generation this device refused is no current one, or a removed reader that it was made for would count as one that
+	// still reaches the repo; what others sealed to it is read by its number
+	if key, err := agent.client.CurrentRepoKey(world.ctx, world.repoId); key != nil || !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("the current key of a device that refused the one generation it opened: %v", err)
+	}
+	key, err := agent.client.RepoKey(world.ctx, world.repoId, 3)
 	if err != nil || key.Generation() != 3 || key.HoldsFirst() {
 		t.Fatalf("the generation the delivery opened, with no RK_1 reached: %v", err)
 	}
