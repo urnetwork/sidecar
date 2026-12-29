@@ -286,6 +286,33 @@ func TestUrAdminChangesSignsTheOneShown(t *testing.T) {
 	}
 }
 
+// The admission that gives a member another role says which role they have and get, never that it lets them in, and looks
+// nobody up as gaining by a lesser one (TEAM-4).
+func TestUrAdminChangesSayAMembersOtherRole(t *testing.T) {
+	member := sidecar.NewId()
+	names := newUrTeamNames(&sidecar.TeamAccess{Devices: []*sidecar.TeamAccessDevice{{SidecarId: sidecar.NewId(), MemberId: &member, Name: "phone"}}}, nil)
+	for _, c := range []struct {
+		before, after string
+		want          string
+		gains         int
+	}{
+		{before: "admin", after: "member", want: "member " + member.String() + ": Admin now, Member then"},
+		{before: "member", after: "admin", want: "member " + member.String() + ": Member now, Admin then", gains: 1},
+		{after: "member", want: "lets in member " + member.String() + ", as Member", gains: 1},
+	} {
+		proposal := &sidecar.TeamAccessProposal{Change: sidecar.TeamAccessChangeMemberAdmit, MemberId: &member, RoleBefore: c.before, Role: c.after}
+		for _, asked := range []bool{false, true} {
+			lines, said := names.proposalLines(proposal, nil, asked)
+			if lines[0] != c.want || !said || slices.Contains(lines, "    devices: phone") != (asked && c.before != "") {
+				t.Errorf("%q to %q, asked %t: %q, not %q", c.before, c.after, asked, lines, c.want)
+			}
+		}
+		if ids := urTeamProposalGains(proposal); len(ids) != c.gains {
+			t.Errorf("%q to %q: %v gain", c.before, c.after, ids)
+		}
+	}
+}
+
 // Each kind of waiting change says what it does and to whom, and one that this ur doesn't know says so.
 func TestUrAdminChangesSayWhatTheyDo(t *testing.T) {
 	member, device := sidecar.NewId(), sidecar.NewId()
