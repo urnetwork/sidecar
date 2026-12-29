@@ -382,19 +382,19 @@ func mcpCalendarListFit(listed *sidecar.CalendarListResult, result *McpResult, b
 	for {
 		data, err := json.Marshal(listed)
 		if err != nil {
-			return nil, errMcpFailed
+			return nil, errMcpAnswerFailed
 		}
 		out := &mcpCalendarListOut{Text: measured(data), Calendars: len(listed.Calendars), Events: len(listed.Events),
 			Truncated: listed.Truncated}
 		outData, err := json.Marshal(out)
 		if err != nil {
-			return nil, errMcpFailed
+			return nil, errMcpAnswerFailed
 		}
 		// the envelope as the framework writes it, a broken marker's flag and all
 		sized, err := json.Marshal(&mcpResultEnvelope{Trust: McpTrustUntrusted, Source: mcpCalendarSourceName, MarkerBroken: true,
 			Data: outData})
 		if err != nil {
-			return nil, errMcpFailed
+			return nil, errMcpAnswerFailed
 		}
 		if len(sized) <= byteLimit {
 			out.Text = result.Fence(string(data))
@@ -434,7 +434,7 @@ func mcpCalendarWrite(ctx context.Context, call *McpCall, result *McpResult, too
 	}
 	written := &sidecar.CalendarWriteResult{}
 	if err := json.Unmarshal(answer.Details, written); err != nil {
-		return nil, errMcpFailed
+		return nil, errMcpAnswerFailed
 	}
 	out := &mcpCalendarWriteOut{Status: mcpCalendarStatusAnswered, Calendar: written.Calendar, Events: written.Events,
 		Proposals: written.Proposals}
@@ -484,7 +484,7 @@ func addCalendarTools(catalog *McpCatalog) {
 		}
 		listed := &sidecar.CalendarListResult{}
 		if err := json.Unmarshal(answer.Details, listed); err != nil {
-			return nil, errMcpFailed
+			return nil, errMcpAnswerFailed
 		}
 		return mcpCalendarListFit(listed, result, catalog.settings.ResultByteCount)
 	})

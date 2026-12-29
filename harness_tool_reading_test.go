@@ -235,13 +235,11 @@ func TestToolReadingOfRecordedCalls(t *testing.T) {
 				refused: `Arguments member "questions" item member "options" item 1 member "description" must have at most 200 characters. It has 231.`},
 		}},
 		{name: "evs_find", schema: find, reads: true, readings: []testToolReading{
-			{args: `{"repo":"` + repoId + `","pattern":"todo.md","limit":20}`, want: `{"path":"/evs/id:` + repoId + `","pattern":"todo.md","limit":20}`, note: `"repo" as "path"`},
-			{args: `{"repo":"club","query":"payment"}`, want: `{"path":"/evs/club","query":"payment"}`, note: `"repo" as "path"`},
-			{args: `{"repo":"club","path":"2026/","query":"payment"}`, want: `{"path":"/evs/club/2026","query":"payment"}`, note: `"repo" as "path"`},
-			{args: `{"repo":"club","path":"/evs/club/2026","query":"payment"}`, want: `{"path":"/evs/club/2026","query":"payment"}`, note: `"repo" as "path"`},
-			{args: `{"repo":"club","path":"/evs/family","query":"payment"}`, refused: `"repo" and "path" name two places.`},
+			// the repository is taken as it is named, and evs_find reads it as every tool does
+			{args: `{"repo":"` + repoId + `","pattern":"todo.md","limit":20}`},
+			{args: `{"repo":["club"],"path":"2026/","query":"payment"}`, want: `{"repo":"club","path":"2026/","query":"payment"}`, note: `"repo" as the one thing in its list`},
+			{args: `{"repo":{"id":1},"query":"payment"}`, refused: `Arguments member "repo" must have type string.`},
 			{args: `{"repo":"","query":"payment"}`, want: `{"query":"payment"}`},
-			{args: `{"repo":"plum/club","query":"payment"}`, refused: `accepts only "limit", "path", "pattern", "query"`},
 		}},
 		{name: "search", schema: string(harnessSearchSchema), reads: true, readings: []testToolReading{
 			{args: `{"query":"plum","kind":["approval"]}`, want: `{"query":"plum","filters":{"kind":["approval"]}}`, note: `"kind" as "filters.kind"`},

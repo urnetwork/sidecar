@@ -8,7 +8,6 @@ package sidecar
 import (
 	"context"
 	"slices"
-	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -288,14 +287,14 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 	}
 	var sets []*fileNameSet
 	var coverage []string
-	if !local || args.Path == "" || strings.HasPrefix(args.Path, "ur://") {
+	if !local || args.Path == "" || args.onNetwork() {
 		var err error
 		sets, coverage, err = fileRepoSets(ctx, args, repos)
 		if err != nil {
 			return nil, err
 		}
 	}
-	if local && !strings.HasPrefix(args.Path, "ur://") {
+	if local && !args.onNetwork() {
 		folders, partial, err := self.folderSets(ctx, args)
 		if err != nil {
 			return nil, err
@@ -333,7 +332,7 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 			}
 		}
 	}
-	if local && args.Path == "" {
+	if local && args.Path == "" && !args.onNetwork() {
 		coverage = fileHostsCoverage(coverage, self.fileHosts())
 	}
 	out.Coverage = coverage

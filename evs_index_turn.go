@@ -64,6 +64,14 @@ func indexLineLinks(words []fileWords, held []*protocol.FileLink) ([]*protocol.F
 			name := strings.TrimRight(part.text[at[0]:at[1]], ".:")
 			available[occurrence{written: name, start: offset + uint64(at[0]), length: uint32(len(name)), kind: 1, who: who}]++
 		}
+		for _, link := range held {
+			// a name of the network may hold a space, which ends no name there
+			written, start := link.GetWritten(), link.GetStart()
+			if strings.Contains(written, " ") && isEvsPlaceText(written) && link.GetKind() == 1 && offset <= start && start-offset < uint64(len(part.text)) &&
+				strings.HasPrefix(part.text[start-offset:], written) {
+				available[occurrence{written: written, start: start, length: link.GetLength(), kind: 1, who: who}]++
+			}
+		}
 		offset += uint64(len(part.text))
 	}
 	matched := []*protocol.FileLink{}

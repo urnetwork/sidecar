@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -22,7 +23,7 @@ func TestHarnessRemoteLaunchScope(t *testing.T) {
 				t.Fatalf("accepted %s at %s", field, where)
 			}
 			// No transport or agent is installed. Refusal must precede either lookup.
-			if got, err := harnessAgentLaunchCall(t.Context(), nil, nil, nil, data); got != nil || err != errHarnessAgentArguments {
+			if got, err := harnessAgentLaunchCall(t.Context(), nil, nil, nil, data); got != nil || !errors.Is(err, errHarnessAgentArguments) {
 				t.Fatalf("launch %s at %s: %v %v", field, where, got, err)
 			}
 		}

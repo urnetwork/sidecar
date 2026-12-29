@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -18,13 +17,14 @@ import (
 var harnessToolTaken = map[string]map[string]string{
 	// a repository's name, or a part of it, where evs_repos would list them all
 	"evs_repos": {"query": "string"},
+	// where to look, beside a path or in its place, as the evs tools have it
+	"evs_find": {"repo": "string"},
+	"find":     {"repo": "string"},
 }
 
 // Each tool's own forms, which read the call in place before its declaration does.
 var harnessToolForms = map[string]func(reader *harnessToolReader, object map[string]any){
 	HarnessToolAskPerson:  harnessAskPersonForms,
-	"evs_find":            harnessFindForms,
-	"find":                harnessFindForms,
 	"evs_repos":           harnessEvsReposForms,
 	"search":              harnessSearchForms,
 	CalendarToolAdd:       harnessCalendarForms("events"),
@@ -93,43 +93,6 @@ func harnessAskPersonForms(reader *harnessToolReader, object map[string]any) {
 		delete(object, "why")
 		reader.note(`without "why", which your person doesn't see: a question says itself why it matters`)
 	}
-}
-
-// find and evs_find: a repository beside what is looked for is where to look.
-func harnessFindForms(reader *harnessToolReader, object map[string]any) {
-	repo, ok := object["repo"].(string)
-	if !ok || reader.tool.schema.properties["repo"] != nil {
-		return
-	}
-	repo = strings.TrimRight(strings.TrimSpace(repo), "/")
-	if repo == "" {
-		return
-	}
-	place := repo
-	if !strings.HasPrefix(repo, "ur://") && !strings.HasPrefix(repo, "/evs/") {
-		if strings.Contains(repo, "/") {
-			// a name with a slash, or a folder in the repository: nobody can say which
-			return
-		}
-		if id, err := ParseId(strings.TrimPrefix(repo, "id:")); err == nil && id != (Id{}) {
-			repo = "id:" + id.String()
-		}
-		place = "/evs/" + repo
-	}
-	path, _ := object["path"].(string)
-	path = strings.TrimSpace(path)
-	switch within := strings.Trim(path, "/"); {
-	case path == place || strings.HasPrefix(path, place+"/"):
-		place = path
-	case strings.HasPrefix(path, "ur://") || path == "/evs" || strings.HasPrefix(path, "/evs/"):
-		reader.refuse(`"repo" and "path" name two places. Give "path" alone.`)
-		return
-	case within != "" && within != ".":
-		place += "/" + strings.TrimPrefix(within, "./")
-	}
-	delete(object, "repo")
-	object["path"] = place
-	reader.note(`"repo" as "path"`)
 }
 
 // evs_repos: a word picks repositories by their names.

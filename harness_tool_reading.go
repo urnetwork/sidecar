@@ -210,6 +210,42 @@ func (self *ToolArguments) Read(raw []byte) *ToolReading {
 	return reading
 }
 
+// The texts that a call's members of these names are read as, by the reading that every tool's call has, whatever else the
+// call holds: for a check that judges a call before the server reads it, which has to see what the server will. False where
+// the call can't be read one way alone.
+func harnessToolTexts(raw []byte, names ...string) (map[string]string, bool) {
+	schema := &harnessToolSchema{properties: map[string]*harnessToolSchema{}, propertyNames: names}
+	for _, name := range names {
+		schema.properties[name] = &harnessToolSchema{types: []string{"string"}}
+	}
+	value, ok := readHarnessToolSchemaJSON(raw)
+	if text, isText := value.(string); isText {
+		value, ok = harnessToolJsonText(text)
+	}
+	object, isObject := value.(map[string]any)
+	if !ok || !isObject {
+		return nil, false
+	}
+	reader := &harnessToolReader{tool: &ToolArguments{schema: schema, own: true, reads: func() bool { return false }}}
+	reader.object(schema, object, "", "")
+	texts := map[string]string{}
+	for name, value := range object {
+		if schema.properties[name] == nil {
+			if schema.memberOf(name) != "" {
+				// it is given twice, and not alike
+				return nil, false
+			}
+			continue
+		}
+		text, isText := value.(string)
+		if !isText {
+			return nil, false
+		}
+		texts[name] = text
+	}
+	return texts, reader.refusal == ""
+}
+
 // The value as JSON, its texts written as they are.
 func harnessToolReadingJson(value any) ([]byte, error) {
 	encoded := &bytes.Buffer{}

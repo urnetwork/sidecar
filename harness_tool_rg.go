@@ -93,7 +93,7 @@ func (self *harnessRgTool) Name() string { return HarnessToolRg }
 // The workspace capability as offered to the model.
 func (self *harnessRgTool) Description() string {
 	if self.harness != nil && self.harness.network != nil {
-		return "Search readable ur://network/repo@ref/path files or the workspace. Pass the words after rg as args. Ignore files apply by default. Use --no-ignore to include ignored files."
+		return "Search the network's files, at /evs/<repo>/<path>, or the workspace. Pass the words after rg as args. Ignore files apply by default. Use --no-ignore to include ignored files."
 	}
 	return harnessRgDescription
 }
@@ -209,6 +209,21 @@ func harnessRgRefusedFlag(argv []string, remote bool) string {
 		}
 	}
 	return ""
+}
+
+// What a refused option is answered with: the one it is nearest to, or all that the workspace's rg takes where it is near
+// none, as a letter is.
+func harnessRgFlagAdvice(refused string) string {
+	names := []string{}
+	for _, flag := range rgArgsFlags {
+		if harnessRgHasFlag(flag) {
+			names = append(names, flag.long)
+		}
+	}
+	if nearest := harnessNearestNames(refused, names); strings.HasPrefix(refused, "--") && 0 < len(nearest) {
+		return ". The nearest it takes is " + nearest[0] + ", and --help lists them all."
+	}
+	return ". It takes " + harnessReadbackNames(names) + "."
 }
 
 // Lists only options admitted by this tool.
@@ -691,11 +706,11 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 	remote := self.access != nil
 	if err == nil && args != nil {
 		for _, name := range args.Paths {
-			remote = remote || strings.HasPrefix(name, "ur://")
+			remote = remote || isEvsPlaceText(name)
 		}
 	} else if err != nil {
 		// refused before any operand was read apart from the options
-		remote = remote || slices.ContainsFunc(argv, func(word string) bool { return strings.HasPrefix(word, "ur://") })
+		remote = remote || slices.ContainsFunc(argv, isEvsPlaceText)
 	}
 	if err == nil {
 		refused = harnessRgRefusedFlag(argv, remote)
@@ -704,7 +719,7 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 			if display != rgArgsDisplayVersion {
 				text = harnessRgHelp()
 				if self.access != nil || self.local != nil || self.harness != nil && self.harness.network != nil {
-					text += "\nSearch ur://network/repo[@ref][/path] with --ur-max-read=<size>. Use --ur-untrusted=include to taint this run and show untrusted matches.\n\nOptions of a search over ur:// paths alone\n" + rgEvsHelp()
+					text += "\nSearch /evs/<repo>[@<ref>][/<path>] with --ur-max-read=<size>. Use --ur-untrusted=include to taint this run and show untrusted matches.\n\nOptions of a search over /evs alone\n" + rgEvsHelp()
 				}
 			}
 			if len(text) > self.settings.OutputByteCount {
@@ -730,13 +745,13 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 			output.diagnostic(true, rgEvsRefusal(refused), "\n")
 			return output.result(self.settings.OutputByteCount)
 		}
-		output.diagnostic(true, "not supported by ur rg workspace: ", strconv.Quote(refused), ". Use --help for workspace options.\n")
+		output.diagnostic(true, "not supported by ur rg workspace: ", strconv.Quote(refused), harnessRgFlagAdvice(refused), "\n")
 		return output.result(self.settings.OutputByteCount)
 	}
 
 	// Preflight the complete argv before any workspace authority or path is opened.
 	for _, name := range args.Paths {
-		if strings.HasPrefix(name, "ur://") && self.access == nil && (self.harness == nil || self.harness.network == nil) {
+		if isEvsPlaceText(name) && self.access == nil && (self.harness == nil || self.harness.network == nil) {
 			output.diagnostic(true, "rg: EVS paths require EVS search. This tool serves the local workspace.\n")
 			return output.result(self.settings.OutputByteCount)
 		}
@@ -751,7 +766,7 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 			output.diagnostic(true, "rg: an empty path does not name a workspace entry\n")
 			return output.result(self.settings.OutputByteCount)
 		}
-		if strings.HasPrefix(name, "ur://") {
+		if isEvsPlaceText(name) {
 			continue
 		}
 		operand := rgWalkWorkspaceOperand(name)
@@ -2246,6 +2261,21 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 	if compiled != nil && implicitWorkspace && result.Stop == rgWalkComplete && result.FileCount == 0 && output.stop == "" {
 		output.diagnostic(true, "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\n"+
 			"Running with --debug will show why files are being skipped.\n")
+		self.emptyNotice(ctx, output)
 	}
 	return output.result(self.settings.OutputByteCount)
+}
+
+// Says that the agent's own workspace holds nothing to search, after what rg says of it, which speaks of filters. A
+// terminal's search has rg's words alone.
+func (self *harnessRgTool) emptyNotice(ctx context.Context, output *harnessRgOutput) {
+	call, ok := HarnessCallFromContext(ctx)
+	if self.harness == nil || !ok || output.stop != "" || !harnessWorkspaceEmpty(call.Workspace()) {
+		return
+	}
+	nothing := &harnessEmptySearch{harness: self.harness, workspace: call.Workspace(), folder: "."}
+	notice := "[sidecar] " + strings.Join(nothing.lines(ctx), " ") + "\n"
+	if len(notice) < output.remaining {
+		output.diagnostic(true, notice)
+	}
 }

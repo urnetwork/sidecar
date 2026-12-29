@@ -54,13 +54,13 @@ func TestEvsFindCatalogTrust(t *testing.T) {
 	conn := env.conn(version)
 	args := map[string]any{"pattern": "*.md", "path": target}
 	call := func() *testMcpResponse { return env.callTool(conn, version, "evs_find", args) }
-	trusted := &sidecar.FileFindResult{}
+	trusted := &mcpFindOut{}
 	first := testViewData(t, call(), trusted)
-	if first.Trust != McpTrustMember || len(trusted.Files) != 1 || trusted.Files[0].Path != target+"/notes.md" || trusted.Withheld != 1 || len(trusted.Coverage) != 1 || env.taintedOnDisk(env.runId) {
+	if first.Trust != McpTrustMember || len(trusted.Files) != 1 || trusted.Files[0].Path != "/evs/id:"+env.general.String()+"/notes.md" || trusted.Withheld != 1 || len(trusted.Coverage) != 1 || env.taintedOnDisk(env.runId) {
 		t.Fatalf("trusted listing %s", first.Data)
 	}
 	args["untrusted"] = "include"
-	included := &sidecar.FileFindResult{}
+	included := &mcpFindOut{}
 	second := testViewData(t, call(), included)
 	if second.Trust != McpTrustUntrusted || len(included.Files) != 2 || !env.taintedOnDisk(env.runId) {
 		t.Fatalf("tainted listing %s", second.Data)

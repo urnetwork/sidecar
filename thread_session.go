@@ -10,6 +10,9 @@ import (
 	"strings"
 )
 
+// What the tools take for a place of a thread.
+const threadTakesFolder = "a folder of this session's own, or is left out"
+
 // A location within the authenticated session's folder. Validate it without following a caller-provided link.
 func threadSessionLocation(source ThreadSource, where string) (string, error) {
 	if source.Kind != ThreadSourceSession || source.Session == "" || source.Harness == "" {
@@ -41,9 +44,12 @@ func (self *Harness) SessionThreads(ctx context.Context, source ThreadSource, wh
 	if self.threads == nil {
 		return nil, ErrHarnessThreadsUnavailable
 	}
+	if _, err := threadSessionLocation(source, ""); err != nil {
+		return nil, err
+	}
 	root, err := threadSessionLocation(source, where)
 	if err != nil {
-		return nil, err
+		return nil, refusalNaming(ErrThreadFolderRefused, err, "where", threadTakesFolder)
 	}
 	store := self.threads.store
 	versions, err := store.List(ctx)
@@ -98,7 +104,7 @@ func (self *Harness) FileSessionThreads(ctx context.Context, source ThreadSource
 		if filing.Where != nil && filing.Where.Repository != "" {
 			repo, err := threadSessionLocation(source, filing.Where.Repository)
 			if err != nil {
-				return nil, err
+				return nil, refusalNaming(ErrThreadFolderRefused, err, "nothing was filed: where.repository", threadTakesFolder)
 			}
 			filing.Where.Repository = repo
 		}
@@ -108,7 +114,8 @@ func (self *Harness) FileSessionThreads(ctx context.Context, source ThreadSource
 		}
 		t.Id = NewId()
 		if err := t.validate(settings); err != nil {
-			return nil, err
+			// its texts are constant
+			return nil, refusalSaying(ErrThreadInvalid, "nothing was filed: "+err.Error())
 		}
 		built = append(built, t)
 	}
@@ -118,7 +125,7 @@ func (self *Harness) FileSessionThreads(ctx context.Context, source ThreadSource
 		if err != nil {
 			return nil, err
 		}
-		ids = append(ids, threadReviewId(filing.Version.Thread.Id))
+		ids = append(ids, ToolIdText(filing.Version.Thread.Id))
 	}
 	return ids, nil
 }

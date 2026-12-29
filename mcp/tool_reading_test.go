@@ -4,7 +4,6 @@ package mcp
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -95,26 +94,10 @@ func TestCatalogToolsAreRead(t *testing.T) {
 	}
 }
 
-// A network whose person knows its repositories by name.
-type testNamedMcpNetwork struct {
-	*fakeMcpEvsNetwork
-	names map[sidecar.Id]string
-}
-
-// The names the test gave.
-func (self *testNamedMcpNetwork) PersonRepoNames(context.Context) (map[sidecar.Id]string, error) {
-	return self.names, nil
-}
-
-// An id alone, as the calls of this file give none.
-func (self *testNamedMcpNetwork) RepoIdNamed(_ context.Context, text string) (sidecar.Id, error) {
-	return sidecar.ParseId(text)
-}
-
 // A part of a repository's name picks it, and where none has it the answer says so and shows them all.
 func TestEvsReposPicksByName(t *testing.T) {
 	env := newTestEvsRepoEnv(t)
-	env.daemon.hostNetwork(env.networkId, &testNamedMcpNetwork{fakeMcpEvsNetwork: env.evs, names: map[sidecar.Id]string{env.general: "lantern"}})
+	env.evs.names = map[sidecar.Id]string{env.general: "lantern"}
 	catalog := NewDaemonMcpCatalog(env.server, nil)
 	catalog.Install(env.server)
 	const version = "2025-11-25"
@@ -128,9 +111,11 @@ func TestEvsReposPicksByName(t *testing.T) {
 	if len(all.Repos) < 2 || all.Note != "" {
 		t.Fatalf("%+v", all)
 	}
-	picked := list(map[string]any{"query": "plum-studio/lantern"})
-	if len(picked.Repos) != 1 || picked.Repos[0].RepoId != env.general.String() || !strings.HasPrefix(picked.Note, "query picked 1 of ") {
-		t.Errorf("%+v", picked)
+	for _, query := range []string{"plum-studio/lantern", "Lantern", "/evs/lantern", "id:" + env.general.String(), strings.ReplaceAll(env.general.String(), "-", "")} {
+		picked := list(map[string]any{"query": query})
+		if len(picked.Repos) != 1 || picked.Repos[0].Id != env.general.String() || !strings.HasPrefix(picked.Note, "query picked 1 of ") {
+			t.Errorf("%s: %+v", query, picked)
+		}
 	}
 	if none := list(map[string]any{"query": "garden"}); len(none.Repos) != len(all.Repos) || !strings.Contains(none.Note, "all of them") {
 		t.Errorf("%+v", none)

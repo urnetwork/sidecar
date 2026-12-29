@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -89,7 +88,7 @@ func (self *harnessListTool) Execute(ctx context.Context, callId string, raw []b
 			return nil, harnessArgumentsRefused(errHarnessAgentArguments, err, &harnessListArgs{})
 		}
 		if args == nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
-			return nil, fmt.Errorf("%w: %s", errHarnessAgentArguments, harnessToolNotOneObject)
+			return nil, refusalSaying(errHarnessAgentArguments, harnessToolNotOneObject)
 		}
 	}
 	include, err := agentToolInclude(args.Untrusted)
@@ -331,7 +330,7 @@ func harnessListStub(agent HarnessManageAgent, host string, writer Id, settings 
 		stub.State = string(agent.Status)
 	}
 	if agent.Run != (Id{}) {
-		stub.Run = agentCardIdText(agent.Run)
+		stub.Run = ToolIdText(agent.Run)
 	}
 	if agent.Parent != nil {
 		stub.Parent = AgentStubWithheld

@@ -130,7 +130,7 @@ func (self *testScanDelivery) delivers(t *testing.T, view *SearchHit, matcher *S
 	views := []SearchHit{*view}
 	cursors.noteHits(session, token, views, self.tools.settings.OpenHitCount)
 	result := &SearchToolResult{
-		Hits:     []*SearchToolHit{self.tools.toolHitOf(session, view, nil, nil)},
+		Hits:     []*SearchToolHit{self.tools.toolHitOf(&SearchToolEnv{Session: session}, view, nil)},
 		Coverage: []*SearchToolCoverage{{RepoId: self.repo.String(), RefId: self.ref.String(), State: self.scan.reason}},
 	}
 	for _, edit := range edits {

@@ -24,6 +24,8 @@
 package sidecar
 
 import (
+	"context"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -44,4 +46,14 @@ func (self *Sidecar) AgentsInboxRepo(repoId Id) bool {
 	}
 	repo := state.Repo(repoId)
 	return repo == nil || EvsRepoInboxMessagesOnly(repo)
+}
+
+// Whether a write or a delete at the place that a call's repo and path name is one under an inbox/ that takes messages
+// only. The place is read as the evs tools read it (EvsPlaces), and one that doesn't read is refused.
+func (self *Sidecar) InboxWriteRefused(ctx context.Context, repo string, path string) bool {
+	place, err := harnessPlacesOf(ctx, &harnessSidecarNetwork{sidecar: self}, self.clock.Now()).Place(repo, path)
+	if err != nil || ctx.Err() != nil || place.RepoId == (Id{}) {
+		return true
+	}
+	return evsInboxPath(place.Path) && self.AgentsInboxRepo(place.RepoId)
 }

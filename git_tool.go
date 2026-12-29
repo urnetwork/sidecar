@@ -58,9 +58,30 @@ var (
 	errGitToolRepoUnlisted = errors.New("the remote's repo is not one evs_repos lists for this sidecar")
 	// A call with no workspace to hold its worktree.
 	errGitToolNoWorkspace = errors.New("the git tool runs in the agent's workspace, and this call has none")
-	// A command naming no worktree where the workspace holds several or none.
+	// A command naming no worktree where the workspace holds several or none. What an agent reads names them, or what it can
+	// clone (gitWhichWorktreeError).
 	errGitToolWhichWorktree = errors.New("fatal: not a git repository: name the worktree with -C <dir>, or clone one first")
 )
+
+// errGitToolWhichWorktree with the worktrees of the workspace.
+type gitWhichWorktreeError struct {
+	worktrees []string
+	// The repositories that the call could clone, where there is no worktree.
+	repos []string
+}
+
+func (self *gitWhichWorktreeError) Error() string {
+	switch {
+	case 0 < len(self.worktrees):
+		return "fatal: not a git repository: name the worktree with -C, which is one of " + harnessPlainNames(self.worktrees)
+	case 0 < len(self.repos):
+		return "fatal: not a git repository, and the workspace holds none: git clone <repository> comes first. Your person's are " +
+			harnessPlainNames(self.repos)
+	}
+	return errGitToolWhichWorktree.Error()
+}
+
+func (self *gitWhichWorktreeError) Is(target error) bool { return target == errGitToolWhichWorktree }
 
 // The measured Linux profile supplies its private per-call transport.
 var gitGuestTool func(*GitTool) HarnessTool
@@ -184,7 +205,7 @@ func (self *GitTool) Tier() string {
 
 // R for a command that writes nothing, W for the rest and for arguments that do not read (see the file header).
 func (self *GitTool) RunTier(call *HarnessCall, args []byte) string {
-	argv, err := gitToolArgv(args)
+	argv, err := self.argv(call, args)
 	if err != nil {
 		return HarnessToolTierWrite
 	}
@@ -202,6 +223,10 @@ func (self *GitTool) fetches(args []byte) bool {
 		return false
 	}
 	parsed, err := gitParseFront(self.jj, argv)
+	if unsupported := (*GitUnsupportedError)(nil); errors.As(err, &unsupported) {
+		// it opens nothing, and its answer is the commands or flags there are
+		return true
+	}
 	return err == nil && (parsed.Command == "clone" || parsed.Command == "fetch")
 }
 
@@ -275,15 +300,7 @@ func gitCapOutput(stdout string, stderr string, limit int, check func(text strin
 // The directory clone makes from its arguments: the one named after the remote, else the repo's id.
 func gitCloneDirectory(args []string) string {
 	positionals := []string{}
-	for at := 1; at < len(args); at += 1 {
-		switch args[at] {
-		case "--branch", "-b", "--sparse":
-			at += 1
-			continue
-		}
-		if strings.HasPrefix(args[at], "-") {
-			continue
-		}
+	for _, at := range gitPositionals(args) {
 		positionals = append(positionals, args[at])
 	}
 	if 2 <= len(positionals) {
@@ -330,7 +347,7 @@ func (self *GitTool) worktreeOf(workspace *harnessWorkspace, parsed *GitParsedAr
 		}
 	}
 	if len(worktrees) != 1 {
-		return "", errGitToolWhichWorktree
+		return "", &gitWhichWorktreeError{worktrees: worktrees}
 	}
 	return worktrees[0], nil
 }
@@ -418,7 +435,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if !ok || call.Run() == nil {
 		return nil, errHarnessDesignNoRun
 	}
-	argv, err := gitToolArgv(args)
+	argv, err := self.argv(call, args)
 	if err != nil {
 		return nil, err
 	}
@@ -443,6 +460,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		return nil, errGitToolNoWorkspace
 	}
 	worktree, err := self.worktreeOf(workspace, parsed)
+	if which := (*gitWhichWorktreeError)(nil); self.harness != nil && errors.As(err, &which) && len(which.worktrees) == 0 {
+		which.repos = harnessClonableRepoNames(ctx, self.harness.network, self.harness.clock.Now())
+	}
 	if err != nil {
 		return nil, err
 	}

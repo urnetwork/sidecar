@@ -187,7 +187,7 @@ func mcpCatalogResult(out any, err error) (*gomcp.CallToolResult, error) {
 	}
 	encoded, err := json.Marshal(out)
 	if err != nil {
-		return nil, errMcpFailed
+		return nil, errMcpAnswerFailed
 	}
 	return &gomcp.CallToolResult{Content: []gomcp.Content{&gomcp.TextContent{Text: string(encoded)}}, StructuredContent: json.RawMessage(encoded)}, nil
 }

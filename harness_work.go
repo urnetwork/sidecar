@@ -140,6 +140,9 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 				behind = self.deadlineFit(self.harness.clock.Now()).BehindMinutes
 				staged.work.markCuts(behind)
 			}
+			if !result.isError {
+				result.text += self.firstPlanNote(&staged.work)
+			}
 		}
 		var clocks []HarnessItemDeadline
 		if !result.isError && items != nil && staged.work.revision != work.revision {

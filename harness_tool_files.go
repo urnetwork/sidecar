@@ -189,6 +189,9 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	if err := harnessToolArgs(args, read); err != nil {
 		return nil, err
 	}
+	if isEvsPlaceText(read.Path) {
+		return harnessReadPlace(ctx, read, self.documents)
+	}
 	workspace, err := harnessCallWorkspace(ctx)
 	if err != nil {
 		return nil, err
@@ -211,21 +214,36 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	if err == nil && info.IsDir() {
 		return nil, fmt.Errorf("%s is a directory", held)
 	}
-	startLine := 0
-	if read.Offset != nil && 1 < *read.Offset {
-		startLine = int(*read.Offset) - 1
-	}
-	limitLines := -1
-	if read.Limit != nil {
-		limitLines = max(0, int(*read.Limit))
-	}
-	// stream the file: count every line as Pi's split does, keep what read returns and no more
-	maxLines, maxBytes := self.settings.ReadLineCount, self.settings.OutputByteCount
 	digest := sha256.New()
 	content, note, err := harnessReadableFile(self.documents, held, io.TeeReader(file, digest))
 	if err != nil {
 		return nil, err
 	}
+	text, err := read.window(content, self.settings)
+	if err != nil {
+		return nil, err
+	}
+	if note != "" {
+		text += "\n\n" + note
+	}
+	// every line was counted, so the whole file has passed
+	workspace.names.noteDigest(held, info, digest.Sum(nil))
+	workspace.names.localActivity(ctx, callId, held, 2)
+	return &HarnessToolResult{Text: text, Trust: HarnessToolTrusted}, nil
+}
+
+// The lines of content that the call asks for, as Pi's read returns them. It reads content to its end.
+func (self *harnessReadArgs) window(content io.Reader, settings *HarnessSettings) (string, error) {
+	startLine := 0
+	if self.Offset != nil && 1 < *self.Offset {
+		startLine = int(*self.Offset) - 1
+	}
+	limitLines := -1
+	if self.Limit != nil {
+		limitLines = max(0, int(*self.Limit))
+	}
+	// stream the file: count every line as Pi's split does, keep what read returns and no more
+	maxLines, maxBytes := settings.ReadLineCount, settings.OutputByteCount
 	reader := bufio.NewReader(content)
 	totalLines := 0
 	selectedCount := 0
@@ -235,7 +253,7 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	for {
 		text, eof, err := harnessReadLine(reader, maxBytes+1)
 		if err != nil {
-			return nil, harnessWorkspaceError(err)
+			return "", harnessWorkspaceError(err)
 		}
 		lineIndex := totalLines
 		totalLines += 1
@@ -267,7 +285,7 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 		}
 	}
 	if totalLines <= startLine {
-		return nil, fmt.Errorf("Offset %d is beyond end of file (%d lines total)", startLine+1, totalLines)
+		return "", fmt.Errorf("Offset %d is beyond end of file (%d lines total)", startLine+1, totalLines)
 	}
 	startLineDisplay := startLine + 1
 	text := ""
@@ -291,13 +309,7 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	default:
 		text = strings.Join(kept, "\n")
 	}
-	if note != "" {
-		text += "\n\n" + note
-	}
-	// every line was counted, so the whole file has passed
-	workspace.names.noteDigest(held, info, digest.Sum(nil))
-	workspace.names.localActivity(ctx, callId, held, 2)
-	return &HarnessToolResult{Text: text, Trust: HarnessToolTrusted}, nil
+	return text, nil
 }
 
 // One line of reader, as Pi's split on newline gives it, keeping at most keep bytes of it and reading past the rest,
@@ -365,6 +377,9 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
+	if isEvsPlaceText(write.Path) {
+		return nil, errHarnessNetworkWrite
+	}
 	held, err := harnessWorkspacePath(write.Path)
 	if err != nil {
 		return nil, err
@@ -406,7 +421,7 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: "Successfully wrote to " + write.Path, Trust: HarnessToolTrusted, writtenPath: write.Path}, nil
+	return &HarnessToolResult{Text: "Successfully wrote to " + held, Trust: HarnessToolTrusted, writtenPath: held}, nil
 }
 
 // One replacement.
@@ -598,10 +613,15 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	if err != nil {
 		return nil, err
 	}
+	if isEvsPlaceText(edit.Path) {
+		return nil, errHarnessNetworkWrite
+	}
 	held, err := harnessWorkspacePath(edit.Path)
 	if err != nil {
 		return nil, err
 	}
+	// what each text below calls the file
+	edit.Path = held
 	var details []byte
 	err = workspace.withMutation(held, func() error {
 		data, _, err := workspace.ReadFile(held, workspace.CapByteCount())
@@ -720,6 +740,9 @@ func (self *harnessLsTool) Execute(ctx context.Context, callId string, args []by
 	if err := harnessToolArgs(args, ls); err != nil {
 		return nil, err
 	}
+	if isEvsPlaceText(ls.Path) {
+		return harnessListPlace(ctx, ls)
+	}
 	workspace, err := harnessCallWorkspace(ctx)
 	if err != nil {
 		return nil, err
@@ -772,7 +795,7 @@ func (self *harnessLsTool) Execute(ctx context.Context, callId string, args []by
 		results = append(results, entry.Name()+suffix)
 	}
 	if len(results) == 0 {
-		return &HarnessToolResult{Text: "(empty directory)", Trust: HarnessToolTrusted}, nil
+		return &HarnessToolResult{Text: harnessEmptyFolderText(ctx, held), Trust: HarnessToolTrusted}, nil
 	}
 	truncation := harnessTruncateHead(strings.Split(strings.Join(results, "\n"), "\n"), len(results), self.settings.OutputByteCount)
 	text := strings.Join(truncation.lines, "\n")

@@ -174,7 +174,7 @@ func (self *Harness) addMentorTool(worker *InferCatalogResolution, set *harnessT
 				return nil, err
 			}
 			if strings.TrimSpace(input.Question) == "" {
-				return nil, fmt.Errorf(`%w: "question" needs text`, errHarnessAgentArguments)
+				return nil, refusalSaying(errHarnessAgentArguments, "mentor_ask takes a question")
 			}
 			advice, err := caller.mentorAdvice(ctx, "Question from the worker:\n"+HarnessUntrustedText("worker", input.Question), false)
 			if err != nil {

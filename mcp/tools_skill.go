@@ -87,7 +87,7 @@ func mcpSkillRead(set []*sidecar.SidecarSkill, in *mcpSkillReadIn, result *McpRe
 	case errors.Is(err, sidecar.ErrSkillReadUnknown):
 		return nil, errMcpSkillReadUnknown
 	case err != nil:
-		return nil, errMcpFailed
+		return nil, err
 	}
 	result.SetSource(mcpSkillReadSourceName)
 	return &mcpSkillReadOut{Name: in.Name, Text: body}, nil

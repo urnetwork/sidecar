@@ -45,7 +45,9 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -144,7 +146,7 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 	if spec.MultiUse && spec.Tier != McpTierOutward && !spec.MayAct {
 		panic(fmt.Sprintf("mcp.AddTool %q: only a tool that files an outward action takes uses", spec.Name))
 	}
-	inSchema, err := jsonschema.For[In](nil)
+	inSchema, err := jsonschema.For[In](mcpSchemaOptions)
 	if err != nil {
 		panic(fmt.Sprintf("mcp.AddTool %q: input schema: %v", spec.Name, err))
 	}
@@ -176,10 +178,11 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 				"until it is approved; omitted or 1, this call alone",
 		}
 	}
-	outSchema, err := jsonschema.For[Out](nil)
+	outSchema, err := jsonschema.For[Out](mcpSchemaOptions)
 	if err != nil {
 		panic(fmt.Sprintf("mcp.AddTool %q: output schema: %v", spec.Name, err))
 	}
+	mcpToolSchema(reflect.TypeFor[Out](), outSchema)
 	// Resolve the same disjoint command forms that the catalog exposes.
 	if _, ok := any(new(In)).(*mcpEnclaveCommand); ok {
 		mcpEnclaveCommandSchemas(inSchema, outSchema)
@@ -230,7 +233,7 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 		if err != nil {
 			testHookToolFailed(spec.Name, err)
 			// a skewed clock is named beside an answer that the call couldn't be served (clock_skew.go)
-			return nil, mcpWithClockSkew(mcpWireError(mcpCheckedError(call, err)))
+			return nil, mcpWithClockSkew(mcpTierError(mcpCheckedError(call, err), spec.Tier))
 		}
 		return result, nil
 	}
@@ -238,6 +241,40 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 		tool: tool, tier: spec.Tier, mayAct: spec.MayAct, multiUse: spec.MultiUse, targeted: spec.Targets != nil,
 		release: spec.Release, handler: wrapped,
 	})
+}
+
+// How a schema is made of a Go type: what writes itself as text is text, where its bytes would be a list of numbers.
+var mcpSchemaOptions = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+	reflect.TypeFor[sidecar.Id](): {Type: "string"},
+	reflect.TypeFor[[]byte]():     {Types: []string{"null", "string"}},
+}}
+
+// Takes out of schema, which is of a value of type held, the members that a tool never answers with: those that a struct
+// has for the apps alone, which it marks with tool:"-".
+func mcpToolSchema(held reflect.Type, schema *jsonschema.Schema) {
+	if schema == nil {
+		return
+	}
+	switch held.Kind() {
+	case reflect.Pointer:
+		mcpToolSchema(held.Elem(), schema)
+	case reflect.Slice, reflect.Array:
+		mcpToolSchema(held.Elem(), schema.Items)
+	case reflect.Map:
+		mcpToolSchema(held.Elem(), schema.AdditionalProperties)
+	case reflect.Struct:
+		for _, field := range reflect.VisibleFields(held) {
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			switch {
+			case name == "" || name == "-" || !field.IsExported():
+			case field.Tag.Get("tool") == "-":
+				delete(schema.Properties, name)
+				schema.PropertyOrder = slices.DeleteFunc(schema.PropertyOrder, func(ordered string) bool { return ordered == name })
+			default:
+				mcpToolSchema(field.Type, schema.Properties[name])
+			}
+		}
+	}
 }
 
 // The outputSchema every tool declares: the envelope, its data the handler's output, either form validating
@@ -260,9 +297,9 @@ func mcpEnvelopeSchema(data *jsonschema.Schema, nullableMeter bool, acts bool) *
 			"offline": {
 				Type: "object",
 				Properties: map[string]*jsonschema.Schema{
-					"holder":       {Type: "string"},
-					"holder_id":    {Type: "string"},
-					"since_millis": {Type: "integer", Minimum: jsonschema.Ptr(0.0)},
+					"holder":    {Type: "string"},
+					"holder_id": {Type: "string"},
+					"since":     {Type: "string"},
 				},
 				Required: []string{"holder", "holder_id"},
 			},
@@ -340,7 +377,7 @@ func mcpImportPrivateHits(network McpToolNetwork, value any) bool {
 				return true
 			}
 			if hit.Doc.Type == "file" {
-				id, err := sidecar.ParseId(hit.RepoId)
+				id, _, err := hit.Place()
 				if err != nil || mcpImportPrivateRepo(network.RepoKind(id)) {
 					return true
 				}
@@ -557,7 +594,7 @@ func mcpRunTool[In, Out any](
 	}
 	data, err := json.Marshal(out)
 	if err != nil {
-		return nil, nil, covering.covered, errMcpFailed
+		return nil, nil, covering.covered, errMcpAnswerFailed
 	}
 	envelope, err := result.envelope(json.RawMessage(data), meter.byteCount.Load())
 	if err != nil {
@@ -610,7 +647,7 @@ func mcpRunReleaseTool[In, Out any](
 	}
 	data, err := json.Marshal(out)
 	if err != nil {
-		return nil, nil, false, errMcpFailed
+		return nil, nil, false, errMcpAnswerFailed
 	}
 	envelope, err := result.envelope(json.RawMessage(data), meter.byteCount.Load())
 	if err != nil {
@@ -711,8 +748,8 @@ func mcpDecodeInput[In any](inResolved *jsonschema.Resolved, arguments []byte, m
 
 // err as it may reach the caller: an error whose text holds a credential or a token form becomes "the tool failed",
 // so no error echoes a secret, whoever wrote it (I-7). While the daemon's credentials cannot be read, only the
-// framework's and the server's own errors pass, whose texts are constant; for any other the caller is told of a lock or a
-// sign-out that came during the call, which is why they cannot be read.
+// framework's and the server's own errors pass, whose texts are constant and name nothing of the network's; for any other
+// the caller is told of a lock or a sign-out that came during the call, which is why they cannot be read.
 func mcpCheckedError(call *McpCall, err error) error {
 	// nil matches the redactor's token forms alone
 	var matcher *sidecar.SecretMatcher
@@ -721,21 +758,21 @@ func mcpCheckedError(call *McpCall, err error) error {
 		if buildErr != nil {
 			var mcpError *McpError
 			var wire *jsonrpc.Error
-			if !errors.As(err, &mcpError) && !errors.As(err, &wire) {
+			if (!errors.As(err, &mcpError) || mcpError.named) && !errors.As(err, &wire) {
 				switch {
 				case errors.Is(buildErr, sidecar.ErrSidecarStoreLocked):
 					return errMcpLocked
 				case errors.Is(buildErr, sidecar.ErrSidecarNoIdentity):
 					return errMcpUnenrolled
 				}
-				return errMcpFailed
+				return errMcpReasonUnread
 			}
 		} else {
 			matcher = built
 		}
 	}
 	if matcher.Matches([]byte(err.Error())) {
-		return errMcpFailed
+		return errMcpReasonSecret
 	}
 	return err
 }

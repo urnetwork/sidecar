@@ -83,6 +83,7 @@ func attachedTaskName(name string) bool {
 // The replay's newly prepared thread is not the run that was sent.
 func attachedSent(sent *AgentSendResult) *AgentsToolAnswer {
 	id := attachedSentRun(sent)
+	id = ToolIdTextOf(id)
 	return &AgentsToolAnswer{Text: "run " + id, Data: &attachedStartResult{Run: id}}
 }
 
@@ -141,7 +142,7 @@ func (self *AgentsTools) taskWait(ctx context.Context, vault *attachedVault, fro
 // A read is limited to the original agent's own signed request. A caller
 // can observe that permission is pending but never receives an answer handle.
 func (self *AgentsTools) taskProgress(ctx context.Context, vault *attachedVault, from AgentName, run string, timeout time.Duration) (*attachedCard, error) {
-	id, err := ParseAgentThreadId(run)
+	id, err := ParseAgentThreadId(ToolIdDigits(run))
 	if err != nil {
 		return nil, errAttachedInput
 	}

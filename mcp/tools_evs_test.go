@@ -121,6 +121,8 @@ type fakeMcpEvsRepo struct {
 	cached    map[string]*sidecar.EvsOfflineRead
 	queue     []*fakeEvsQueued
 	writeCall []*sidecar.EvsWriteArgs
+	// What a list of a path is refused with.
+	listErrs map[string]error
 }
 
 // A change the fake's write queue holds: its queue_id, what its Write asked, and its content.
@@ -163,6 +165,9 @@ func (self *fakeMcpEvsRepo) List(ctx context.Context, args *sidecar.EvsReadArgs)
 	if self.away != nil {
 		// no cache answers a listing (evs_read_offline.go's header)
 		return nil, self.away
+	}
+	if err := self.listErrs[args.Path]; err != nil {
+		return nil, err
 	}
 	listing := &sidecar.EvsListing{Path: args.Path, HeadVersion: 9}
 	for _, name := range self.children[args.Path] {
@@ -405,6 +410,21 @@ type fakeMcpEvsNetwork struct {
 	callbacks []sidecar.SidecarEventFunction
 	// EvsRepoRemotes' answer, nil for a network that can tell none
 	remotes func(kinds map[sidecar.Id]protocol.RepoKind) map[sidecar.Id]sidecar.EvsRepoRemote
+	// what its person calls the repos, nil for one that names none
+	names map[sidecar.Id]string
+}
+
+// The labels that the tests' network goes by.
+var testEvsNetworkLabels = []string{"plum-home", "example", "named-network"}
+
+// The names of the network and its repos, as a Sidecar's (mcpNamedNetwork).
+func (self *fakeMcpEvsNetwork) EvsPlaces(ctx context.Context, kinds func() map[sidecar.Id]protocol.RepoKind) *sidecar.EvsPlaces {
+	args := &sidecar.EvsPlacesArgs{Kinds: kinds, IsNetwork: func(text string) bool { return slices.Contains(testEvsNetworkLabels, text) }}
+	if self.identity != nil {
+		args.NetworkId = self.identity.NetworkId
+	}
+	args.Names = func() (map[sidecar.Id]string, error) { return self.names, nil }
+	return sidecar.NewEvsPlaces(args)
 }
 
 // The storage status set, a copy, nil for none (McpStorageNetwork).
@@ -633,7 +653,7 @@ func TestEvsListingsOmitWhatTheGuardRefuses(t *testing.T) {
 	repos := &mcpEvsReposOut{}
 	testViewData(t, env.callTool(conn, "2025-11-25", "evs_repos", map[string]any{}), repos)
 	for _, repo := range repos.Repos {
-		if secret := repo.RepoId == env.secret.String(); secret != repo.Locked || secret && (repo.Url != "" || repo.Write) {
+		if secret := repo.Id == env.secret.String(); secret != repo.Locked || secret && (repo.Url != "" || repo.Write) {
 			t.Errorf("a repo's lock: %+v", repo)
 		}
 	}
@@ -1703,7 +1723,7 @@ func TestEvsReposUrlAndMode(t *testing.T) {
 		return remotes
 	}
 	row := func(repoId sidecar.Id, kind string, write bool, url string, mode string) string {
-		text := `{"repo_id":"` + repoId.String() + `","kind":"` + kind + `","write":` + strconv.FormatBool(write)
+		text := `{"repo":"id:` + repoId.String() + `","path":"/evs/id:` + repoId.String() + `","id":"` + repoId.String() + `","kind":"` + kind + `","write":` + strconv.FormatBool(write)
 		if url != "" {
 			text += `,"url":"` + url + `"`
 		}
@@ -1739,7 +1759,7 @@ func TestEvsReposUrlAndMode(t *testing.T) {
 			row(fileId, "general", false, url(fileId), mode(fileId)),
 			row(env.vault, "vault", true, url(env.vault), ""),
 			row(env.config, "config", true, "", ""),
-			`{"repo_id":"` + env.secret.String() + `","kind":"secret","write":false,"locked":true}`,
+			`{"repo":"id:` + env.secret.String() + `","id":"` + env.secret.String() + `","kind":"secret","write":false,"locked":true}`,
 		}
 		if len(out.Repos) != len(want) {
 			t.Fatalf("evs_repos: %s", out.Repos)

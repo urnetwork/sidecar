@@ -15,10 +15,10 @@ func PickRepos[Row any](rows []Row, query string, named func(row Row) (id string
 	if query == "" {
 		return rows, ""
 	}
-	if id, err := ParseId(strings.TrimPrefix(query, "id:")); err == nil {
-		query = id.String()
-	}
 	for _, part := range []string{query, query[strings.LastIndexByte(query, '/')+1:]} {
+		if id, err := ParseToolId(part); err == nil {
+			part = ToolIdText(id)
+		}
 		picked := []Row{}
 		for _, row := range rows {
 			if id, name := named(row); part != "" && (id == part || strings.Contains(strings.ToLower(name), part)) {

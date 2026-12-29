@@ -388,7 +388,21 @@ func (self *harnessDesignTool) Execute(ctx context.Context, callId string, args 
 	if err != nil {
 		return nil, err
 	}
-	return self.execute(ctx, self, call, network, args)
+	result, err := self.execute(ctx, self, call, network, args)
+	return result, harnessDesignCheckedError(network, err)
+}
+
+// err as the model may read it. One that names files or repositories of the network is checked for secrets as a result is,
+// and says only what kind of refusal it is where one is found or the check can't be made.
+func harnessDesignCheckedError(network harnessDesignNetwork, err error) error {
+	said := (*ToolArgumentError)(nil)
+	if !errors.As(err, &said) {
+		return err
+	}
+	if matches, matcherErr := network.ResultMatcher(); matcherErr != nil || matches([]byte(err.Error())) {
+		return said.refusal
+	}
+	return err
 }
 
 // The Harness's clock's now, for §8's checks.

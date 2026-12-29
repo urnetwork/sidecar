@@ -1052,6 +1052,39 @@ func TestEnclaveContainerSocketInboxRefused(t *testing.T) {
 	if _, code := session.answer(); code != enclaveContainerSocketRefusedCode {
 		t.Errorf("the agents repo's inbox answered %d", code)
 	}
+
+	// the place in one text: the guard is asked with what the call has, and a call that says no place at all is refused
+	asked := [][2]string{}
+	placed := newEnclaveSocketTest(t, nil, func(ctx context.Context, repo string, path string) bool {
+		asked = append(asked, [2]string{repo, path})
+		return strings.Contains(path, "agents")
+	})
+	session, _ = placed.open(enclaveSocketTestPeer(enclaveSocketTestRelay), map[string]any{"mode": DaemonModeMcp})
+	for i, one := range []struct {
+		arguments map[string]any
+		code      int64
+	}{
+		{arguments: map[string]any{"path": "/evs/agents/inbox/a1/m1.json"}, code: enclaveContainerSocketRefusedCode},
+		{arguments: map[string]any{"path": "ur://plum-home/agents/inbox/a1/m1.json"}, code: enclaveContainerSocketRefusedCode},
+		{arguments: map[string]any{"path": "/evs/work/inbox/todo.md"}},
+		{arguments: map[string]any{"path": "/evs/work/todo.md"}},
+		{arguments: map[string]any{"path": "inbox/a1/m1.json"}, code: enclaveContainerSocketRefusedCode},
+		{arguments: map[string]any{"repo": []string{"agents"}, "path": "/evs/agents/inbox/m1.json"}, code: enclaveContainerSocketRefusedCode},
+		// what the server reads another way is judged as the server reads it
+		{arguments: map[string]any{"PATH": "/evs/agents/inbox/a1/m2.json"}, code: enclaveContainerSocketRefusedCode},
+		{arguments: map[string]any{"Repo": "agents", "path": []string{"inbox/a1/agents.json"}}, code: enclaveContainerSocketRefusedCode},
+		{arguments: map[string]any{"path": "/evs/agents/a.md", "PATH": "/evs/agents/inbox/a1/m3.json"}, code: enclaveContainerSocketRefusedCode},
+		{arguments: map[string]any{"repo": []string{"work", "agents"}, "path": "inbox/m1.json"}, code: enclaveContainerSocketRefusedCode},
+		{arguments: map[string]any{"path": []string{"/evs/work/notes.md"}, "Content": "x"}},
+	} {
+		session.send(i+1, "tools/call", enclaveSocketTestTool(enclaveContainerMcpEvsWrite, one.arguments))
+		if _, code := session.answer(); int64(code) != one.code {
+			t.Errorf("%v answered %d, want %d", one.arguments, code, one.code)
+		}
+	}
+	if len(asked) != 6 || asked[0] != [2]string{"", "/evs/agents/inbox/a1/m1.json"} || asked[5] != [2]string{"agents", "inbox/a1/agents.json"} {
+		t.Errorf("the guard was asked of %q", asked)
+	}
 }
 
 func TestEnclaveContainerSocketGatewayToken(t *testing.T) {

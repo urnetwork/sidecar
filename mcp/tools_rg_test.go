@@ -65,7 +65,7 @@ func TestEvsRgPinnedTaint(t *testing.T) {
 	catalog.Install(env.server)
 	const version = "2025-11-25"
 	conn := env.conn(version)
-	target := "ur://example/reader"
+	target := (&sidecar.GitRemoteUrl{Network: "example", RepoId: env.general}).String()
 	env.evs.remotes = func(kinds map[sidecar.Id]protocol.RepoKind) map[sidecar.Id]sidecar.EvsRepoRemote {
 		return map[sidecar.Id]sidecar.EvsRepoRemote{env.general: {Url: target}}
 	}

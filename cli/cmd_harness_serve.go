@@ -71,12 +71,9 @@ func buildUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 		return nil, err
 	}
 	return &urEnclaveHarness{
-		Gateway: gateway,
-		Host:    sidecar.NewEnclaveContainerDaemonHost(daemon, identity.NetworkId),
-		InboxGuard: func(ctx context.Context, repo, path string) bool {
-			id, err := sidecar.ParseId(repo)
-			return err != nil || ctx.Err() != nil || boot.Sidecar.AgentsInboxRepo(id)
-		},
+		Gateway:    gateway,
+		Host:       sidecar.NewEnclaveContainerDaemonHost(daemon, identity.NetworkId),
+		InboxGuard: boot.Sidecar.InboxWriteRefused,
 		Serve: func(ctx context.Context, address netip.Addr) (*sidecar.EnclaveDaemonService, error) {
 			if !address.IsValid() || dispatch.Err() != nil {
 				return nil, sidecar.ErrEnclaveDaemonUnavailable

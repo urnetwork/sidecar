@@ -167,7 +167,7 @@ func (self *ServiceComponent) Connections(ctx context.Context, env *ServiceToolE
 	}
 	arguments := map[string]json.RawMessage{}
 	if err := harnessToolArgs(raw, &arguments); err != nil || 0 < len(arguments) {
-		return nil, ErrServiceToolArgs
+		return nil, refusalSaying(ErrServiceToolArgs, "connections_list takes no arguments")
 	}
 	list, err := self.connections(ctx, env)
 	if err != nil {

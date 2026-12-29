@@ -56,7 +56,7 @@ var ErrEvsGitRepoName = errors.New("evs: a git repo name that names no repo")
 var ErrEvsGitNamesUnknown = errors.New("evs: this device has not read its network's repo names yet; try again, or name the repo id:<repo_id>")
 
 // The id form of <repo>.
-const evsGitRepoIdPrefix = "id:"
+const evsGitRepoIdPrefix = repoIdPrefix
 
 // The repo a git session's <repo> names by its id: id:<repo_id>, dashed or as 32 hex digits. A display name is refused,
 // the message naming the id form: EvsGitRepoNamed resolves one.

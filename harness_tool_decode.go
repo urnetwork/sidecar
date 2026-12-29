@@ -9,7 +9,6 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"reflect"
 	"slices"
@@ -97,7 +96,7 @@ func harnessToolGoKind(kind reflect.Type) string {
 // refusal with why a decoder didn't take a call's arguments into v (ToolArgumentsIssue), itself where that tells nothing.
 func harnessArgumentsRefused(refusal error, err error, v any) error {
 	if issue := ToolArgumentsIssue(err, v); issue != "" {
-		return fmt.Errorf("%w: %s", refusal, issue)
+		return refusalSaying(refusal, refusal.Error()+": "+issue)
 	}
 	return refusal
 }
