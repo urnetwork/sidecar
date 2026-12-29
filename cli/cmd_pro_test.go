@@ -13,7 +13,6 @@ import (
 
 const (
 	testUrProDetails = "GET /subscription/details"
-	testUrProBalance = "GET /subscription/balance"
 	testUrProPrices  = "GET /subscription/stripe/prices"
 	testUrProOpen    = "POST /stripe/create-checkout-session"
 	testUrProReport  = "POST /subscription/verify-stripe-checkout"
@@ -21,12 +20,12 @@ const (
 	testUrProResume  = "POST /subscription/resume"
 
 	testUrProTeam    = `{"team":true,"subscriptions":[{"market":"stripe","term":"month","seats":5,"renews":true,"period_end_time":"2027-01-26T00:00:00Z"}]}`
-	testUrProNone    = `{"subscriptions":[]}`
-	testUrProRunning = `{"subscriptions":[{"store":"stripe","end_time":"2027-01-26T00:00:00Z","auto_renew":true,"can_cancel":true}]}`
-	testUrProEnding  = `{"subscriptions":[{"store":"stripe","end_time":"2027-01-26T00:00:00Z","auto_renew":false,"cancel_at_period_end":true}]}`
-	testUrProPastDue = `{"subscriptions":[{"store":"stripe","end_time":"2026-12-20T00:00:00Z","past_due":true,"payment_url":"https://pay.example/invoice","can_cancel":true}]}`
-	testUrProInStore = `{"subscriptions":[{"store":"apple","end_time":"2027-01-26T00:00:00Z","auto_renew":true,"manage_url":"https://store.example/subscriptions"}]}`
-	testUrProAhead   = `{"subscriptions":[{"store":"bitcoin","end_time":"2027-05-01T00:00:00Z","auto_renew":false}]}`
+	testUrProNone    = `{"pro":false,"subscriptions":[]}`
+	testUrProRunning = `{"pro":true,"subscriptions":[{"store":"stripe","end_time":"2027-01-26T00:00:00Z","auto_renew":true,"can_cancel":true}]}`
+	testUrProEnding  = `{"pro":true,"subscriptions":[{"store":"stripe","end_time":"2027-01-26T00:00:00Z","auto_renew":false,"cancel_at_period_end":true}]}`
+	testUrProPastDue = `{"pro":true,"subscriptions":[{"store":"stripe","end_time":"2026-12-20T00:00:00Z","past_due":true,"payment_url":"https://pay.example/invoice","can_cancel":true}]}`
+	testUrProInStore = `{"pro":true,"subscriptions":[{"store":"apple","end_time":"2027-01-26T00:00:00Z","auto_renew":true,"manage_url":"https://store.example/subscriptions"}]}`
+	testUrProAhead   = `{"pro":true,"subscriptions":[{"store":"bitcoin","end_time":"2027-05-01T00:00:00Z","auto_renew":false}]}`
 )
 
 // The browser and the waits of a test: what was opened, and how long ur would have waited.
@@ -56,10 +55,14 @@ func newTestUrProStand(t *testing.T) *testUrProStand {
 	return stand
 }
 
+// The same plans of a network that has no Pro now, as after a payment that came back.
+func testUrProWithoutPro(plans string) string {
+	return strings.Replace(plans, `"pro":true`, `"pro":false`, 1)
+}
+
 func testUrProAnswers() map[string]string {
 	return map[string]string{
 		testUrProDetails:  testUrProNone,
-		testUrProBalance:  `{"current_subscription":{"store":"stripe","plan":"supporter"}}`,
 		testUrTeamBilling: `{"team":false}`,
 		testUrProPrices:   `{"currency":"usd","monthly_usd":4.99,"yearly_usd":39.99,"yearly_trial_days":14}`,
 		testUrProOpen:     `{"ui_mode":"hosted","checkout_url":"https://checkout.example/c/synthetic","session_id":"cs_synthetic"}`,
@@ -90,7 +93,7 @@ func TestUrProBuys(t *testing.T) {
 		{name: "no price", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProPrices: `{"error":{"message":"Prices are not configured."}}`}, says: []string{"isn't for sale right now"}},
 		{name: "a price in another money", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProPrices: `{"currency":"eur","monthly_usd":4.99,"yearly_usd":39.99}`}, says: []string{"isn't for sale right now"}},
 		{name: "Pro already", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProRunning}, says: []string{"You already have Pro, so nothing was charged", "It renews on 2027-01-26"}},
-		{name: "a plan whose payment came back", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProRunning, testUrProBalance: `{}`},
+		{name: "a plan whose payment came back", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProWithoutPro(testUrProRunning)},
 			says: []string{"doesn't have Pro now", "ur pro end", "A second plan isn't sold beside it. Nothing was charged"}, never: []string{"already have Pro"}},
 		{name: "Pro in a store", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProInStore}, says: []string{"paid in the App Store", "nothing was charged"}},
 		{name: "a plan that ends", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProEnding}, says: []string{"until 2027-01-26 already", "ur pro resume"}},
@@ -153,16 +156,16 @@ func TestUrProShows(t *testing.T) {
 	runTestUrAccess(t, []string{testUrProOpen, testUrProCancel, testUrProResume}, testUrProAnswers(), nil, []*testUrAccessCase{
 		{name: "none", args: []string{"pro"}, says: []string{"No Pro plan is billed to dana-net.", "$4.99 a month", "$39.99 a year", "ur pro buy monthly"}},
 		{name: "renewing", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProRunning}, says: []string{"Pro, paid by card. It renews on 2027-01-26.\nIts invoices and its card: ur compute billing\n"}, never: []string{"$"}},
-		{name: "renewing after its payment came back", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProRunning, testUrProBalance: `{"plan_label":"Free"}`},
+		{name: "renewing after its payment came back", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProWithoutPro(testUrProRunning)},
 			says: []string{"This network doesn't have Pro now, but its plan goes on, paid by card: it renews on 2027-01-26 and is charged then.\nTo stop that, run ur pro end.\n"}, never: []string{"Pro, paid by card. It"}},
-		{name: "not paid, and without Pro", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProPastDue, testUrProBalance: `{}`}, says: []string{"Pay it here to keep Pro"}, never: []string{"doesn't have Pro now"}},
-		{name: "a network whose Pro can't be read", args: []string{"pro"}, exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProRunning, testUrProBalance: `503 {"error":"Synthetic no."}`}, never: []string{"Pro, paid by card"}},
+		{name: "not paid, and without Pro", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProWithoutPro(testUrProPastDue)}, says: []string{"Pay it here to keep Pro"}, never: []string{"doesn't have Pro now"}},
+		{name: "a server that doesn't say whether the network has Pro", args: []string{"pro"}, exit: urExitFailed, answers: map[string]string{testUrProDetails: strings.Replace(testUrProRunning, `"pro":true,`, ``, 1)}, never: []string{"Pro, paid by card"}},
 		{name: "ending", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProEnding}, says: []string{"It ends on 2027-01-26 and doesn't renew."}},
 		{name: "paid ahead", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProAhead}, says: []string{"Pro, paid ahead. It ends on 2027-05-01 and doesn't renew."}},
 		{name: "not paid", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProPastDue}, says: []string{"Your payment didn't go through.\nPay it here to keep Pro: https://pay.example/invoice\n"}},
-		{name: "a trial", args: []string{"pro"}, answers: map[string]string{testUrProDetails: `{"subscriptions":[{"store":"stripe","end_time":"2027-01-09T00:00:00Z","auto_renew":true,"trial":{"end_time":"2027-01-09T00:00:00Z"}}]}`},
+		{name: "a trial", args: []string{"pro"}, answers: map[string]string{testUrProDetails: `{"pro":true,"subscriptions":[{"store":"stripe","end_time":"2027-01-09T00:00:00Z","auto_renew":true,"trial":{"end_time":"2027-01-09T00:00:00Z"}}]}`},
 			says: []string{"It's free until 2027-01-09 and is charged from then on."}},
-		{name: "a store that didn't say", args: []string{"pro"}, answers: map[string]string{testUrProDetails: `{"subscriptions":[{"store":"google","end_time":"2027-01-26T00:00:00Z"}]}`}, says: []string{"Pro, paid in Google Play, until 2027-01-26.\n"}, never: []string{"ur compute billing"}},
+		{name: "a store that didn't say", args: []string{"pro"}, answers: map[string]string{testUrProDetails: `{"pro":true,"subscriptions":[{"store":"google","end_time":"2027-01-26T00:00:00Z"}]}`}, says: []string{"Pro, paid in Google Play, until 2027-01-26.\n"}, never: []string{"ur compute billing"}},
 	})
 }
 
