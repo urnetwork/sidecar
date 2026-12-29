@@ -269,7 +269,7 @@ func ownToolNames() []string {
 	return ownTools().names
 }
 
-// The 13 area skills, in the release's order.
+// The 14 area skills, in the release's order.
 func areaSkillNames() []string {
 	var names []string
 	for _, skill := range releaseSkills() {
@@ -280,8 +280,8 @@ func areaSkillNames() []string {
 	return names
 }
 
-// The settings a release's install would take, with the support skill switched on: it is one of the 14 that ship, and
-// its switch turns when support opens.
+// The settings a release's install takes. The support skill is one of the 15 that ship, so it is switched on
+// whatever this build's own list says.
 func releaseSettings() *sidecar.SidecarSettings {
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Support.ServiceEnabled = true
