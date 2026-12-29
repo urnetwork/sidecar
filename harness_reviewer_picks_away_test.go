@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"testing"
 )
@@ -71,5 +72,37 @@ func TestReviewerSaysWhyThePersonsPicksWereNotRead(t *testing.T) {
 		if !errors.Is(err, ErrHarnessReviewUnavailable) || !c.says(err) {
 			t.Errorf("%s: %v, want the reviewer unavailable with the read's own error", c.label, err)
 		}
+	}
+}
+
+// PAR-13. A run that the person works on goes on while the store is silent (DESIGN-COMPUTE 7.10, owner decision 1142), its
+// reviewer among it: a model on the device is picked by what the device last read of the person's picks, and a remote
+// one never. The check of a program's schedule keeps the store's silence as its error, so the schedule stays due.
+func TestAPersonsRunFindsItsReviewerWhileTheStoreIsSilent(t *testing.T) {
+	ctx := t.Context()
+	router := newTestInferRouterWorld(t, nil)
+	core := newTestSafetyApprovalWorld(t, `{"version":1}`, newSidecarComputeRegistration(computeInferComponentName,
+		func(*Sidecar) (*sidecarInfer, error) { return &sidecarInfer{router: router.router}, nil }, nil)).core
+	harness := &Harness{network: &harnessSidecarNetwork{sidecar: core}, router: router.router}
+	choice := &harnessReviewChoice{Reviewer: HarnessReviewer{Model: "auto", On: true}}
+	pick := func(run *HarnessRun) (*harnessReviewPick, error) {
+		return harness.selectDeliveryReviewer(ctx, &HarnessAgentSpec{}, []string{"local-gemma-4-e4b-off"}, run, choice, nil, run != nil)
+	}
+	check := func(when string) {
+		t.Helper()
+		if picked, err := pick(&HarnessRun{}); err != nil || picked.selection.Entry.Kind != InferCatalogKindLocal {
+			t.Errorf("%s, the person's run picks %+v as its reviewer: %v", when, picked, err)
+		}
+	}
+	check("with the store there")
+	if _, err := pick(nil); err != nil {
+		t.Errorf("with the store there, a program's check finds no reviewer: %v", err)
+	}
+	core.MemberReplica().evs.http.transport = wrapSidecarApiTransport(evsTestRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")}
+	}))
+	check("with a silent store")
+	if picked, err := pick(nil); !errors.Is(err, ErrHarnessReviewUnavailable) || !storeDidNotAnswer(err) {
+		t.Errorf("with a silent store, a program's check picks %+v: %v, want the store's silence", picked, err)
 	}
 }
