@@ -297,7 +297,8 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 		return nil, harnessWorkspaceError(err)
 	}
 	if matchCount == 0 {
-		return &HarnessToolResult{Text: "No matches found", Trust: HarnessToolTrusted}, nil
+		nothing := &harnessEmptySearch{harness: self.harness, workspace: workspace, folder: held}
+		return &HarnessToolResult{Text: strings.Join(append([]string{"No matches found"}, nothing.lines(ctx)...), "\n"), Trust: HarnessToolTrusted}, nil
 	}
 	truncation := harnessTruncateHead(outputLines, len(outputLines), self.settings.OutputByteCount)
 	text := strings.Join(truncation.lines, "\n")
@@ -391,6 +392,8 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 	}
 	var sets []*fileNameSet
 	var turns []*fileTurn
+	// what is searched, for an answer that finds nothing in it
+	searched, everywhere := "", false
 	if !strings.HasPrefix(find.Path, "ur://") {
 		held, err := harnessWorkspacePath(find.Path)
 		if err != nil {
@@ -404,6 +407,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 			return nil, fmt.Errorf("Path not found: %s", find.Path)
 		}
 		set.own = true
+		searched = held
 		sets = append(sets, set)
 		turns = workspace.names.heldTurns()
 	}
@@ -415,6 +419,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		if err != nil {
 			return nil, err
 		}
+		everywhere = true
 		workspace.names.rememberRepos(remote)
 		sets = append(sets, remote...)
 		coverage = missing
@@ -454,7 +459,8 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 	}
 	results := found.Lines()
 	if len(results) == 0 {
-		results = append(results, "No files found matching pattern")
+		nothing := &harnessEmptySearch{harness: self.harness, workspace: workspace, folder: searched, network: everywhere, names: true, query: find.Query}
+		results = append([]string{"No files found matching pattern"}, nothing.lines(ctx)...)
 	}
 	if found.Remaining > 0 {
 		results = append(results, fmt.Sprintf("%d more. Narrow the search.", found.Remaining))

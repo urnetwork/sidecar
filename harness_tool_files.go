@@ -772,7 +772,7 @@ func (self *harnessLsTool) Execute(ctx context.Context, callId string, args []by
 		results = append(results, entry.Name()+suffix)
 	}
 	if len(results) == 0 {
-		return &HarnessToolResult{Text: "(empty directory)", Trust: HarnessToolTrusted}, nil
+		return &HarnessToolResult{Text: harnessEmptyFolderText(ctx, held), Trust: HarnessToolTrusted}, nil
 	}
 	truncation := harnessTruncateHead(strings.Split(strings.Join(results, "\n"), "\n"), len(results), self.settings.OutputByteCount)
 	text := strings.Join(truncation.lines, "\n")

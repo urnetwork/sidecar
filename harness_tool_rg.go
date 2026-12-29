@@ -211,6 +211,21 @@ func harnessRgRefusedFlag(argv []string, remote bool) string {
 	return ""
 }
 
+// What a refused option is answered with: the one it is nearest to, or all that the workspace's rg takes where it is near
+// none, as a letter is.
+func harnessRgFlagAdvice(refused string) string {
+	names := []string{}
+	for _, flag := range rgArgsFlags {
+		if harnessRgHasFlag(flag) {
+			names = append(names, flag.long)
+		}
+	}
+	if nearest := harnessNearestNames(refused, names); strings.HasPrefix(refused, "--") && 0 < len(nearest) {
+		return ". The nearest it takes is " + nearest[0] + ", and --help lists them all."
+	}
+	return ". It takes " + harnessReadbackNames(names) + "."
+}
+
 // Lists only options admitted by this tool.
 func harnessRgHelp() string {
 	var help strings.Builder
@@ -730,7 +745,7 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 			output.diagnostic(true, rgEvsRefusal(refused), "\n")
 			return output.result(self.settings.OutputByteCount)
 		}
-		output.diagnostic(true, "not supported by ur rg workspace: ", strconv.Quote(refused), ". Use --help for workspace options.\n")
+		output.diagnostic(true, "not supported by ur rg workspace: ", strconv.Quote(refused), harnessRgFlagAdvice(refused), "\n")
 		return output.result(self.settings.OutputByteCount)
 	}
 
@@ -2246,6 +2261,21 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 	if compiled != nil && implicitWorkspace && result.Stop == rgWalkComplete && result.FileCount == 0 && output.stop == "" {
 		output.diagnostic(true, "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\n"+
 			"Running with --debug will show why files are being skipped.\n")
+		self.emptyNotice(ctx, output)
 	}
 	return output.result(self.settings.OutputByteCount)
+}
+
+// Says that the agent's own workspace holds nothing to search, after what rg says of it, which speaks of filters. A
+// terminal's search has rg's words alone.
+func (self *harnessRgTool) emptyNotice(ctx context.Context, output *harnessRgOutput) {
+	call, ok := HarnessCallFromContext(ctx)
+	if self.harness == nil || !ok || output.stop != "" || !harnessWorkspaceEmpty(call.Workspace()) {
+		return
+	}
+	nothing := &harnessEmptySearch{harness: self.harness, workspace: call.Workspace(), folder: "."}
+	notice := "[sidecar] " + strings.Join(nothing.lines(ctx), " ") + "\n"
+	if len(notice) < output.remaining {
+		output.diagnostic(true, notice)
+	}
 }

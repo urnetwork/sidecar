@@ -121,8 +121,26 @@ func TestToolDetailsForDiffAndStatus(t *testing.T) {
 	}
 	// a second worktree: a command naming none is asked for -C
 	world.git("-C", "other", "init")
-	if _, err := world.tool.worktreeOf(world.workspace, &GitParsedArgs{Command: "status", Args: []string{"status"}}); !errors.Is(err, errGitToolWhichWorktree) {
+	if _, err := world.tool.worktreeOf(world.workspace, &GitParsedArgs{Command: "status", Args: []string{"status"}}); !errors.Is(err, errGitToolWhichWorktree) ||
+		err.Error() != "fatal: not a git repository: name the worktree with -C, which is one of other and repo" {
 		t.Fatalf("a command naming no worktree among two: %v", err)
+	}
+}
+
+// SKL-19. In a workspace without a worktree, git names the repositories that it could clone, and a flag that it lacks is
+// answered with the ones there are.
+func TestGitToolSaysWhatThereIs(t *testing.T) {
+	world := newGitTestToolWorld(t, nil)
+	network := newTestHarnessNamedNetwork("lantern", "house")
+	world.tool.harness = &Harness{network: network, clock: RealClock{}}
+	call := NewHarnessCall(&HarnessCallArgs{Run: world.run, AgentName: "agent one", Profile: HarnessProfileLocal, ToolCallId: "c", ToolName: HarnessToolGit, Workspace: world.workspace})
+	_, err := harnessRunToolCall(context.Background(), call, harnessToolSpecs[HarnessToolGit], world.tool, []byte(`{"args":["status"]}`), nil)
+	if want := "fatal: not a git repository, and the workspace holds none: git clone <repository> comes first. Your person's are lantern"; !errors.Is(err, errGitToolWhichWorktree) || err.Error() != want {
+		t.Errorf("git status answered %v, not %q", err, want)
+	}
+	text, details := world.git("clone", "--depth=1", "ur://01a2c25b-e5d8-6a9e-330b-148d9150db96/id:0e5a2d8a-70de-e0a5-3d6c-5082ed45d8cc")
+	if details.ExitCode != 129 || !strings.HasPrefix(text, "git clone: '--depth' is not supported by ur git; supported: clone ") || !strings.Contains(text, "--branch <branch>") {
+		t.Errorf("git clone --depth=1 answered %d: %s", details.ExitCode, text)
 	}
 }
 
@@ -262,7 +280,9 @@ func TestGitToolTierInAHarness(t *testing.T) {
 		}
 	}
 	for args, want := range map[string]bool{`{"args":["clone","ur://orchard/lantern"]}`: true, `{"args":["fetch"]}`: true, `{"args":["pull"]}`: false,
-		`{"args":["commit","-m","clone"]}`: false, `{"args":["worktree","add","clone"]}`: false, `{}`: false} {
+		`{"args":["commit","-m","clone"]}`: false, `{"args":["worktree","add","clone"]}`: false, `{}`: false,
+		// what git doesn't take opens nothing: the agent reads what there is, and no word of a plan (SKL-19)
+		`{"args":["clone","--depth=1","ur://orchard/lantern"]}`: true, `{"args":["rebase","main"]}`: true} {
 		if tool.(harnessFetchingTool).fetches([]byte(args)) != want {
 			t.Errorf("%s only fetches: want %v", args, want)
 		}
