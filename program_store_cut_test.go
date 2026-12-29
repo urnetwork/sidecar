@@ -144,3 +144,23 @@ func TestProgramExportReadsPastAReadCutOff(t *testing.T) {
 		t.Errorf("beside a read cut off (%t) the program was made at %s, want %s: %v", cut, created, made, err)
 	}
 }
+
+// Nor does one refuse a program's history, whose runs are of what their own read of the vault read (§29.8).
+func TestProgramHistoryRunsReadPastAReadCutOff(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	store := testOpenProgramStore(t, record)
+	program := testVaultProgram()
+	testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceApprover)
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	found, err := 0, error(nil)
+	cut := sidecar.CutProgramReadFixture(t, store, testReadCutOff(t, device, record, world.vaultId), func() {
+		found, err = sidecar.ProgramHistoryRunsForTest(t, store, program.Id)
+	})
+	if !cut || err != nil || found != 0 {
+		t.Errorf("beside a read cut off (%t) the program's history finds %d runs, want none: %v", cut, found, err)
+	}
+}
