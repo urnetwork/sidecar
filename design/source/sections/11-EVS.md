@@ -4051,11 +4051,12 @@ order     a git-mode ref's version names what stood in other refs when it was wr
           it is, and the destination judges it. What the versions name is read from the mirror once and sealed beside
           each ref's cursor, with the newest entry version at each path of a cited ref; held in memory are a few words
           for each version that names another ref and for each git-mode ref, and once a ring was met, the paths that a
-          ref is held back for, up to ReplayOrderMaxPathCount (1,048,576; under 64 MiB). A copy that an earlier program
-          left half way goes on from its cursors. Where it is past what a version was written on, the destination
-          refuses that version with PATH_EPOCH or SEGMENT_GONE: the way home, a second device's hidden copy and an
-          upgrade begin again with a new copy, and any other move stays failed, with everything at its source. An
-          ordinary re-seed (11.13) sends its git-mode refs in the same order in one walk, the entry versions in memory
+          ref is held back for, each until the version that cites it is sent, up to ReplayOrderMaxPathCount (1,048,576;
+          under 64 MiB). A copy that an earlier program left half way goes on from its cursors. Where it is past what a
+          version was written on, the destination refuses that version with PATH_EPOCH or SEGMENT_GONE: the way home, a
+          second device's hidden copy and an upgrade begin again with a new copy, and any other move stays failed, with
+          everything at its source. An ordinary re-seed (11.13) sends its git-mode refs in the same order in one walk,
+          the entry versions in memory
 epochs    a version written after a path epoch (11.6), once the source's own copy had ended, names its paths in the new
           epoch alone, and says so signed: its source_paths_sha256 is empty. Where the head it is replayed on still
           lists a source, such a version can't be judged yet: a path it changes may stand under its old token only,

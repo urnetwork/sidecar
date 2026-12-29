@@ -21,8 +21,8 @@
 //
 // What a ref's versions name is read once, before the first of them is sent. Held in memory are a few words for each
 // version that names another ref and for each git-mode ref, and once a ring was met, the paths that a held ref is held
-// back for, up to ReplayOrderMaxPathCount. The entry versions that stand at a cited ref's paths are sealed rows in a
-// move, whose rounds go on from them, and numbers in memory in a re-seed.
+// back for, up to ReplayOrderMaxPathCount, each until the version that cites it is sent. The entry versions that stand
+// at a cited ref's paths are sealed rows in a move, whose rounds go on from them, and numbers in memory in a re-seed.
 //
 // Not safe for concurrent use.
 
@@ -111,9 +111,17 @@ type evsReplayOrderPair struct {
 	isGivenUp bool
 	// the named ref's version that isn't held back for the next version
 	unheldVersion uint64
-	// once the pair was in a ring: the last of the versions before aheadNext that cites a path of the named ref
-	ahead     map[uint64]int
-	aheadNext int
+	// once the pair was in a ring: the last of the versions before aheadNext that cites a path of the named ref, and what
+	// each of them from next on cites, in their order
+	ahead      map[uint64]int
+	aheadCites []evsReplayOrderCite
+	aheadNext  int
+}
+
+// A path of the named ref that a pair's version cites, the version by its place among the pair's.
+type evsReplayOrderCite struct {
+	at      int
+	pathKey uint64
 }
 
 // The refs of one walk. isFinal says that nothing is added to them any more.
@@ -122,7 +130,7 @@ type evsReplayOrder struct {
 	isFinal bool
 	refs    []*evsReplayOrderRef
 	byId    map[Id]*evsReplayOrderRef
-	// the paths in all pairs' ahead, and the most of them
+	// how many cites all pairs' aheadCites have, and the most of them
 	aheadCount    int
 	maxAheadCount int
 }
@@ -331,7 +339,7 @@ func (self *evsReplayOrder) weakestHold(ring []*evsReplayOrderAsk) (*evsReplayOr
 // as far as the named ref holds what they name: one after that is written on a later state of it. A history whose cited
 // paths would take too much memory counts as one that does.
 func (self *evsReplayOrder) isNeeded(pair *evsReplayOrderPair) (bool, error) {
-	if err := self.readAhead(pair); err != nil || self.maxAheadCount <= self.aheadCount {
+	if isRead, err := self.readAhead(pair); err != nil || !isRead {
 		return true, err
 	}
 	_, content, err := self.walk.orderPush(pair.named, pair.named.sent+1)
@@ -354,20 +362,35 @@ func evsReplayOrderPathKey(path EvsTokenPath) uint64 {
 	return binary.BigEndian.Uint64(digest[:])
 }
 
-// Adds to a pair's ahead what the versions cite that were not read yet.
-func (self *evsReplayOrder) readAhead(pair *evsReplayOrderPair) error {
+// Adds to a pair's ahead what the versions cite that were not read yet. isRead is false where that is too much.
+func (self *evsReplayOrder) readAhead(pair *evsReplayOrderPair) (isRead bool, err error) {
 	if pair.ahead == nil {
 		pair.ahead = map[uint64]int{}
 	}
 	pair.aheadNext = max(pair.aheadNext, pair.next)
-	for pair.aheadNext < len(pair.versions) && self.aheadCount < self.maxAheadCount {
+	for pair.aheadNext < len(pair.versions) {
+		if self.maxAheadCount <= self.aheadCount {
+			return false, nil
+		}
 		isMet, err := self.readAheadVersion(pair)
 		if err != nil || !isMet {
-			return err
+			return true, err
 		}
 		pair.aheadNext += 1
 	}
-	return nil
+	return true, nil
+}
+
+// Takes what the pair's sent versions cite out of its ahead.
+func (self *evsReplayOrder) forgetSent(pair *evsReplayOrderPair) {
+	for 0 < len(pair.aheadCites) && pair.aheadCites[0].at < pair.next {
+		cite := pair.aheadCites[0]
+		if pair.ahead[cite.pathKey] == cite.at {
+			delete(pair.ahead, cite.pathKey)
+		}
+		pair.aheadCites = pair.aheadCites[1:]
+		self.aheadCount -= 1
+	}
 }
 
 // Adds what one more version cites, or says that the named ref doesn't hold it yet.
@@ -377,6 +400,7 @@ func (self *evsReplayOrder) readAheadVersion(pair *evsReplayOrderPair) (bool, er
 		return false, err
 	}
 	defer content.Close()
+	cites := []evsReplayOrderCite{}
 	for _, reuse := range content.Payload.ReuseList {
 		if reuse.RefId != pair.named.refId {
 			continue
@@ -385,12 +409,13 @@ func (self *evsReplayOrder) readAheadVersion(pair *evsReplayOrderPair) (bool, er
 		if err != nil || entryVersion < reuse.EntryVersion {
 			return false, err
 		}
-		pathKey := evsReplayOrderPathKey(reuse.TokenPath)
-		if _, isRead := pair.ahead[pathKey]; !isRead {
-			self.aheadCount += 1
-		}
-		pair.ahead[pathKey] = pair.aheadNext
+		cites = append(cites, evsReplayOrderCite{at: pair.aheadNext, pathKey: evsReplayOrderPathKey(reuse.TokenPath)})
 	}
+	for _, cite := range cites {
+		pair.ahead[cite.pathKey] = cite.at
+	}
+	pair.aheadCites = append(pair.aheadCites, cites...)
+	self.aheadCount += len(cites)
 	return true, nil
 }
 
@@ -545,6 +570,7 @@ func (self *evsReplayOrder) send(ctx context.Context, ref *evsReplayOrderRef) er
 				pair.named.unwatch(pair.needPathSha256, func(watching *evsReplayOrderPair) bool { return watching == pair })
 			}
 			pair.next += 1
+			self.forgetSent(pair)
 			pair.isMet, pair.isGivenUp, pair.needVersion, pair.needEpoch, pair.unheldVersion = false, false, 0, 0, 0
 		}
 	}
