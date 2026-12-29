@@ -109,6 +109,12 @@ func urComputeTermsOf(ctx context.Context, cli *urCli, options docopt.Opts) (ter
 	if refused == nil {
 		return terms, nil, nil
 	}
+	return urComputeTermsSignedIn(ctx, cli, options, refused)
+}
+
+// The terms as api answers the person's own sign-in after it refused their device with refused, which stands where api
+// takes none.
+func urComputeTermsSignedIn(ctx context.Context, cli *urCli, options docopt.Opts, refused error) (terms *sidecar.ComputeTerms, signInNetworkId *sidecar.Id, err error) {
 	if signInNetworkId, err = urComputeSignInNetwork(ctx, cli, options, refused); err != nil {
 		return nil, nil, urComputeTermsError(err)
 	}
@@ -148,6 +154,8 @@ func printUrComputeTerms(cli *urCli, terms *sidecar.ComputeTerms) {
 	if terms.WebSearchClause != nil && !terms.SearchCurrent {
 		if terms.MayAccept {
 			cli.printf("accept      open to this person, an Owner or an Admin\n")
+		} else if terms.OwnerSignIn {
+			cli.printf("accept      with your own sign-in, as this network's owner: ur compute terms accept\n")
 		} else {
 			cli.printf("accept      not this person: %s\n", urComputeTermsRefusalFix(sidecar.ComputeRefusalRoleRequired))
 		}
@@ -198,6 +206,18 @@ func acceptUrComputeTermsOnTty(ctx context.Context, cli *urCli, options docopt.O
 	}
 	if terms.SearchCurrent {
 		return terms, false, nil
+	}
+	if !terms.MayAccept && terms.OwnerSignIn && signInNetworkId == nil {
+		// the device may read them there and not accept them, which is its owner's alone
+		if terms, signInNetworkId, err = urComputeTermsSignedIn(ctx, cli, options, &urComputeRefusalError{code: sidecar.ComputeRefusalRoleRequired}); err != nil {
+			return nil, false, err
+		}
+		if clause = terms.WebSearchClause; clause == nil {
+			return nil, false, fmt.Errorf("nothing to accept: %s", urComputeTermsRefusalFix(sidecar.ComputeRefusalTermsUnpublished))
+		}
+		if terms.SearchCurrent {
+			return terms, false, nil
+		}
 	}
 	if !terms.MayAccept {
 		return nil, false, fmt.Errorf("not accepted: %s", urComputeTermsRefusalFix(sidecar.ComputeRefusalRoleRequired))
