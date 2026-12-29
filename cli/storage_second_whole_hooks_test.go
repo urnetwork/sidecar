@@ -272,10 +272,12 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool, joins bool) 
 				}
 			}
 		}
-		if err := engines.Sync(ctx, networkId); err != nil {
+		if err := engines.Sync(ctx, networkId); err != nil && ctx.Err() == nil {
 			t.Fatal(err)
 		}
 		deliver()
+		// the page is open, which hears of the plan
+		_, _ = running.StorageMoves().Look(ctx)
 		last = fmt.Errorf("%+v", running.StoreJoinStatus())
 		pause("the join")
 	}
@@ -341,7 +343,7 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool, joins bool) 
 		default:
 		}
 		// the hosted service and the founder hear of the log's new entries
-		if err := engines.Sync(ctx, networkId); err != nil {
+		if err := engines.Sync(ctx, networkId); err != nil && ctx.Err() == nil {
 			t.Fatal(err)
 		}
 		deliver()
@@ -356,6 +358,9 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool, joins bool) 
 				if listed.Second != nil {
 					migration = listed
 				}
+			}
+			if migration == nil {
+				last = fmt.Errorf("none of the laptop's %d moves is a later device's", len(migrations))
 			}
 		}
 		switch {
