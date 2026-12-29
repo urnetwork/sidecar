@@ -1200,7 +1200,7 @@ func testSessionClaimSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSes
 // testSessionClaimSidecar with the session of a scheduled run in place of the person's own.
 func testSessionClaimScheduledSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSessionClaims) {
 	t.Helper()
-	return testSessionClaimSidecarOver(t, func(runs HarnessRunStore) HarnessRunStore { return testScheduledRuns{runs} })
+	return testSessionClaimSidecarOver(t, func(runs HarnessRunStore) HarnessRunStore { return testScheduledRuns{HarnessRunStore: runs} })
 }
 
 func testSessionClaimSidecarOver(t *testing.T, runsOver func(runs HarnessRunStore) HarnessRunStore) (*Sidecar, *harnessAgent, *harnessSessionClaims) {

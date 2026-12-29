@@ -126,7 +126,7 @@ func TestSessionClaimTurnsNeverWaitForStore(t *testing.T) {
 		}}, false, HarnessProfileLocal)
 	tools := map[string]*HarnessToolSpec{spec.Name: spec}
 	world := newHarnessTestWorld(t, nil, tools, nil)
-	agent, second := testParkedClaimAgentOver(t, world, world.agent(t, nil).(*harnessAgent), tools, testScheduledRuns{world.runs})
+	agent, second := testParkedClaimAgentOver(t, world, world.agent(t, nil).(*harnessAgent), tools, testScheduledRuns{HarnessRunStore: world.runs})
 	client := agent.lease.vault.repo.Client()
 	store := &testHeldStore{next: client.args.Transport, asked: make(chan struct{}, 1), released: make(chan struct{})}
 	client.http.transport = wrapSidecarApiTransport(store)

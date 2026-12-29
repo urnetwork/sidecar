@@ -631,6 +631,9 @@ type Harness struct {
 	// Independent receiving connections share the durable confirmation registry.
 	continuationLock sync.Mutex
 	agents           map[Id]*harnessAgent
+	// the labels of the agents that stand for subagents on other devices, each held until its run is over
+	// (harness_subagent_remote.go)
+	carriedLabels map[AgentName]bool
 	// the runs that were open as the last process ended, until each is open again or is over
 	waitingRuns map[Id]*HarnessWaitingRun
 	closed      bool
