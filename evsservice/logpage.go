@@ -681,15 +681,22 @@ func (self *Folder) recheckFoldRepo(ctx context.Context, cluster sidecar.BlobClu
 	if arrival == nil {
 		return self.recheckRepo(ctx, cluster, repoId)
 	}
-	read, err := self.repos.ReadFresh(ctx, cluster, repoId)
+	return checkArrivalWritable(ctx, self.repos, cluster, repoId, arrival, self.settings.InstanceFormat)
+}
+
+// checkRepoWritable's rule for a replay's own writes, its folds' and its path-epoch copy's (epoch_copy.go): repo/, read
+// from the cluster, still shows the open arrival that they write for, its replay not closing, of a format this instance
+// writes.
+func checkArrivalWritable(ctx context.Context, repos *RepoCache, cluster sidecar.BlobCluster, repoId sidecar.Id, arrival *protocol.EvsRepoObject, instanceFormat uint32) error {
+	read, err := repos.ReadFresh(ctx, cluster, repoId)
 	if err != nil {
 		return err
 	}
 	if !bytes.Equal(arrival.GetRepoId(), repoId.Bytes()) || !sameOpenArrival(read.Object, arrival) {
 		return fmt.Errorf("%w: migration arrival has closed or changed", ErrEvsFoldRepoState)
 	}
-	if !read.FormatWithin(self.settings.InstanceFormat) {
-		return fmt.Errorf("%w: repo/ format %d at an instance of format %d", ErrEvsFoldRepoFormat, read.Object.GetFormat(), self.settings.InstanceFormat)
+	if !read.FormatWithin(instanceFormat) {
+		return fmt.Errorf("%w: repo/ format %d at an instance of format %d", ErrEvsFoldRepoFormat, read.Object.GetFormat(), instanceFormat)
 	}
 	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING {
 		closed, err := migrationPathMapClosed(ctx, cluster, repoId, arrival)

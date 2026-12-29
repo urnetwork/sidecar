@@ -1796,8 +1796,9 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		case errors.Is(err, errStorageMigrateSourcePending), errors.Is(err, errStorageMigrateActivationChanged):
 			waitingForStore = errors.Join(waitingForStore, err)
 		case self.mergeAccess != nil && StoreUnanswered(err), self.whole != nil && storageMigrateWholeRetryable(err),
-			evsWriteOvertaken(err), evsReadOvertaken(err):
-			// the last two: a store's other writers overtook every try of a merge's write or read, which refused nothing
+			evsWriteOvertaken(err), evsReadOvertaken(err), IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_WAIT):
+			// the overtaken ones: a store's other writers overtook every try of a merge's write or read, which refused
+			// nothing; the last: the destination still copies a path epoch, for which the next version waits (§11.13.1)
 			waitingForStore = errors.Join(waitingForStore, errStorageMigrateRetryPending, err)
 		default:
 			var clash *storageMigrateClashError
