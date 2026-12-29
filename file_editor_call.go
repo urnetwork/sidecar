@@ -3,7 +3,10 @@
 // The terminal and paired desktop clients use the same wire request.
 package sidecar
 
-import "context"
+import (
+	"context"
+	"slices"
+)
 
 // The destination is the platform's result. Ticket names an outstanding
 // export, never authority to open a different version or file.
@@ -92,7 +95,7 @@ func (self *Sidecar) FileEditorCall(ctx context.Context, method string, args *Fi
 			answer.Editor.withoutDocument(self.fileEditorSettings())
 		}
 		if answer.Card != nil {
-			for _, card := range answer.Card.Cards {
+			for _, card := range slices.Concat(answer.Card.Cards, answer.Card.Deleted) {
 				card.withoutDocument()
 			}
 		}
