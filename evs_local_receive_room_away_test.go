@@ -7,10 +7,13 @@ package sidecar
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -273,6 +276,17 @@ func TestEvsLocalReceiveGoesOnAtTheNextStore(t *testing.T) {
 	}
 }
 
+// A read of refId, POST .../read. The body is left to read.
+func evsTestReadsRef(request *http.Request, refId Id) bool {
+	if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/read") {
+		return false
+	}
+	body, err := io.ReadAll(request.Body)
+	request.Body = io.NopCloser(bytes.NewReader(body))
+	read := &protocol.EvsReadRequest{}
+	return err == nil && proto.Unmarshal(body, read) == nil && bytes.Equal(read.GetRefId(), refId.Bytes())
+}
+
 // A git push whose store answers no more as the device goes over to the next one, in the middle of the check of its git-lfs
 // objects or of its bytes, nothing of it sent. The store now in use takes it as any other push, our servers too, which keep
 // no queue to hold it in: git hears ok, the commit is there once, and nothing of it stays in the journal.
@@ -301,7 +315,7 @@ func TestEvsLocalReceiveGoesOnWhereTheStoreItLeftAnswersNoMore(t *testing.T) {
 				}
 				cuts := evsTestSendsSegment
 				if checked {
-					cuts = func(request *http.Request) bool { return strings.Contains(request.URL.String(), evsUrlId(lfs.refId)) }
+					cuts = func(request *http.Request) bool { return evsTestReadsRef(request, lfs.refId) }
 				}
 				use := func(ours bool, holder string, transport http.RoundTripper) {
 					endpoint := StorageEndpoint{
@@ -334,6 +348,9 @@ func TestEvsLocalReceiveGoesOnWhereTheStoreItLeftAnswersNoMore(t *testing.T) {
 				tip := receiver.commit(dir, map[string]string{
 					".gitattributes": "*.psd filter=lfs\n", "big.psd": pointer, "half.bin": string(evsTestRemovedContent(1 << 20)),
 				})
+				if left.Load() {
+					t.Fatal("the store went before the push")
+				}
 				out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main")
 				if !left.Load() {
 					t.Fatalf("the push never came to where the store goes: %s", out)
