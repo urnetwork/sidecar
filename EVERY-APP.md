@@ -72,7 +72,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | mail-records | See the mail's records, and let one be repaired | B21 B22 | MAILDNS-8 MAILDNS-9 | MailRecords |  |  | MailToTheirOwnDomain |
 | mail-domain | Mail at a domain of one's own | TM9 TM10 TM11 | TEAM-7 MAILDNS-13 | TeamDomains MailRecords SidecarNetworkMail |  |  | MailToTheirOwnDomain |
 | own-domain | Add, check and remove a domain of one's own without a Team, on every plan (decision 1527) | TM9 TM10 TM11 | TEAM-7 | TeamDomains SidecarTeamDomains |  | domains | AddsADomainWithoutATeam |
-| page-own-domain | Put a web page at a domain of one's own (decision 1532) | BR2 BR6 |  | PublishName | 1 | bridge | ServesAPageAtTheirOwnDomain |
+| page-own-domain | Put a web page at a domain of one's own | BR2 BR6 |  | PublishName | 1 | bridge | ServesAPageAtTheirOwnDomain |
 | mail-indexer | Have the mail received while every device sleeps: an indexer | B10 B11 | ENC-3 ENC-4 | MailIndexer | 3 19 |  | LetsTheMailIndexerIn StartsAnEnclaveForTheNetworksMail OtherComputerTakesTheMailWhileTheAppIsClosed |
 | mail-indexer-notice | Be told that the network's mail indexer receives the mail, whoever set it up; it gets in by the yes of an Owner or Admin (decisions 1491 and 1499) | B1 B10 B11 | ENC-3 ENC-4 | BurnerHome MailIndexer | 3 19 |  | HearsOfTheMailIndexer LetsTheMailIndexerIn |
 | calendar | Link a calendar, and read it | B18 | TOOL-3 | MailTools Calendars |  | calendars | LinksACalendar |
@@ -96,7 +96,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | bot-left-open | See what is left open; finish it, drop it, bring it back | T35 T36 T37 T85 | THR-9 THR-10 THR-12 | LeftOpen | 32 |  | FinishesWhatIsLeftOpen FinishesABranchThatWasLeft |
 | bot-page | Let the bot read a page, and open an address of its own making with a yes | T12 | TOOL-2 | BotRun Approvals | 23 |  | ReadsAPageAndOpensAnAddress RefusesAnAddress ARefusedAddressStaysRefused |
 | bot-search | Let the bot search the web | T12 | TOOL-1 | BotRun |  |  | SearchesTheWeb SearchesWhereBraveRefuses SearchesWhereBraveIsGone PaysNoStrangerForASearch SearchesWithBraveAloneWithNotPrivateOff |
-| search-engine | Choose who searches the web, Brave or Parallel, once a person has read and taken its terms (decisions 1484 and 1498) | T49 T12 | TOOL-1 | ModelSettings Compute SidecarCompute |  | models | ChoosesASearchEngine TakesTheTermsOfASearch SearchesNothingWhereTheChosenCompanysTierIsOff |
+| search-engine | Choose who searches the web, Brave or Parallel, once a person has read and taken its terms (decision 1498) | T49 T12 | TOOL-1 | ModelSettings Compute SidecarCompute |  | models | ChoosesASearchEngine TakesTheTermsOfASearch SearchesNothingWhereTheChosenCompanysTierIsOff |
 | bot-secret | Give a value that no agent sees | T42 | HUMAN-1 | HumanInput SidecarHumanInput |  |  | GivesAValueNoAgentSees |
 | bot-redact | Take a secret out of all history, or keep it as it is | T38 T39 T40 | SCRUB-3 SCRUB-4 | Privacy SidecarPrivacy |  | privacy | RedactsAToken KeepsAToken RedactsWords |
 | record-erase | Erase a session from the record for good, after seeing what goes and what stays (decision 1614) | T9 T38 |  | RecordErase |  |  | ErasesASession |
@@ -176,7 +176,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | limit-address | Be told how many public addresses the plan has, where one more is refused, and add one after ending another | BR2 BR6 |  | PublishName | 1 | bridge | IsToldTheLimitOfPublicAddresses |
 | share-outside | Share a device or service with another network, each side's storage at home or with us (decision 1593) |  | NET-4 | Bridge NetworkShares | 6 7 | bridge | GivesAShare TakesAShare WithdrawsAShare GivesAShareFromHome TakesAShareAtHome SharesFromHomeToHome EndsAShareWithTheStorageAway |
 | share-repo | Share a repository in the Team, and keep one to oneself |  | TEAM-5 | TeamProjects |  |  | SharesARepository KeepsARepositoryInATeam |
-| repo-for-team | Show a repository of one's own to the Team, and keep one "not for the team" (decisions 1487, 1522 and 1535) |  | TEAM-5 | TeamProjects Git Storage |  | team | ShowsARepositoryToTheTeam KeepsARepositoryNotForTheTeam |
+| repo-for-team | Show a repository of one's own to the Team, and keep one "not for the team" (decisions 1487 and 1535) |  | TEAM-5 | TeamProjects Git Storage |  | team | ShowsARepositoryToTheTeam KeepsARepositoryNotForTheTeam |
 | repo-folders | Say who may change files in which folders of a repository, see it for a person, be refused outside them, and take the rule away; the page says that whoever has access reads all of it (decisions 1593 and 1595) |  |  | RepositoryFolders |  | team | HoldsAColleagueToAFolder IsHeldToAFolder |
 | share-link | Share a file by a link in one's own network, open one, end it (decision 1433) | BR1 |  | FileLinks |  |  | SharesAFileByLink |
 | storage-see | See what is stored and where; delete some of it | ST3 ST1 ST2 ST17 ST14 ST19 | STORE-4 HOME-8 | Storage OldVersions StorageEnclave |  | storage | SeesWhatIsStored DeletesOldVersions StopsADeletionFromAnotherDevice |
@@ -201,7 +201,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | team-own-role | Make a role of the Team's own, and hold one | TM5 TM6 | TEAM-4 | TeamRoles TeamRoleEdit |  | team | MakesAnOwnRole HoldsAnOwnRole |
 | team-rules | Change who reaches what | TM7 | TEAM-4 | TeamRules |  | team | ChangesTheRules |
 | team-ask | Ask for access to a teammate's repository, answer, and end it |  | TEAM-6 | TeamProjects Approvals | 15 | team | AsksForARepository SharesARepository |
-| team-ask-agent | Ask to use a teammate's session, answer with a spending limit and an end, give it a task, read the answer once they sent it, and end it; or be told no (decisions 1490, 1513 and 1521) |  |  | TeamAgents Approvals | 15 | team | AsksATeammatesSession GivesATeammateASession IsRefusedATeammatesSession EndsTheUseOfASession |
+| team-ask-agent | Ask to use a teammate's session, answer with a spending limit and an end, give it a task, read the answer once they sent it, and end it; or be told no (decision 1490) |  |  | TeamAgents Approvals | 15 | team | AsksATeammatesSession GivesATeammateASession IsRefusedATeammatesSession EndsTheUseOfASession |
 | team-ask-harness | Let a teammate use a session that is open in a harness of one's own (Claude Code, Codex and others): what they ask for is worked on in a copy, with a spending limit and an end, and the harness hears nothing of it |  |  | TeamAgents Approvals | 15 | team | AsksForATeammatesClaudeCode GivesATeammateTheirClaudeCode |
 | team-remove | Remove a person | TM1 | TEAM-5 | TeamPeople TeamMembership TeamSheet |  | team | RemovesAPerson InvitesAndRemovesAPerson |
 | team-leave | Leave a Team oneself (decision 1431) | A3 | TEAM-9 | Team SidecarTeamLeave TeamLeave |  | team | LeavesATeam CantLeaveAsTheLastOwner |
