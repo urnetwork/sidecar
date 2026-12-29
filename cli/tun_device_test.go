@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/connect/protocol"
 
@@ -47,18 +49,18 @@ type testTunInterface struct {
 	closeOnce sync.Once
 	events    chan string
 
-	stateLock     sync.Mutex
-	writes        [][]byte
-	writeOffsets  []int
-	addresses     []netip.Addr
-	addressSets   int
-	routes        []netip.Prefix
-	routeSets     int
-	resolver      netip.Addr
-	zones         []string
-	resolverSets  int
-	conflictCount int
-	closeCount    int
+	stateLock    sync.Mutex
+	writes       [][]byte
+	writeOffsets []int
+	addresses    []netip.Addr
+	addressSets  int
+	routes       []netip.Prefix
+	routeSets    int
+	resolver     netip.Addr
+	zones        []string
+	resolverSets int
+	conflicts    []netip.Prefix
+	closeCount   int
 	// whether the default route rides the device, and each SetExits asked
 	exits     bool
 	exitsSets []bool
@@ -127,14 +129,14 @@ func (self *testTunInterface) SetAddresses(addresses []netip.Addr) error {
 	return addressErr
 }
 
-func (self *testTunInterface) SetRoutes(routes []netip.Prefix) (int, error) {
+func (self *testTunInterface) SetRoutes(routes []netip.Prefix) ([]netip.Prefix, error) {
 	self.stateLock.Lock()
-	self.routes = slices.Clone(routes)
+	conflicts := slices.DeleteFunc(slices.Clone(routes), func(route netip.Prefix) bool { return !slices.Contains(self.conflicts, route) })
+	self.routes = slices.DeleteFunc(slices.Clone(routes), func(route netip.Prefix) bool { return slices.Contains(conflicts, route) })
 	self.routeSets += 1
-	conflictCount := self.conflictCount
 	self.stateLock.Unlock()
 	self.announce("routes")
-	return conflictCount, nil
+	return conflicts, nil
 }
 
 func (self *testTunInterface) SetResolver(resolver netip.Addr, zones []string) (string, error) {
@@ -252,10 +254,13 @@ func (self *testTunSystem) setLocal(local []netip.Addr) {
 type testTunBridge struct {
 	events chan string
 
-	stateLock      sync.Mutex
-	routes         []netip.Prefix
-	status         device.BridgeStatus
-	zones          []string
+	stateLock sync.Mutex
+	routes    []netip.Prefix
+	status    device.BridgeStatus
+	zones     []string
+	// what Decision gives beside the zones, nil for no more, and what LinkStatuses does
+	state          *bridge.BridgeState
+	links          []device.BridgeLinkStatus
 	route          func(packet []byte) connect.UserNatClient
 	localSets      [][]netip.Addr
 	receive        connect.ReceivePacketFunction
@@ -364,7 +369,18 @@ func (self *testTunBridge) Status() device.BridgeStatus {
 func (self *testTunBridge) Decision() device.PostureDecision {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return device.PostureDecision{State: self.status.State, BridgeState: &bridge.BridgeState{NameZones: slices.Clone(self.zones)}}
+	state := &bridge.BridgeState{}
+	if self.state != nil {
+		state = proto.Clone(self.state).(*bridge.BridgeState)
+	}
+	state.NameZones = slices.Clone(self.zones)
+	return device.PostureDecision{State: self.status.State, BridgeState: state}
+}
+
+func (self *testTunBridge) LinkStatuses() []device.BridgeLinkStatus {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.links)
 }
 
 // Calls every change callback, as an adoption does.

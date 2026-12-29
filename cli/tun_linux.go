@@ -928,11 +928,11 @@ func (self *urTunLinuxInterface) SetAddresses(addresses []netip.Addr) error {
 
 // Adds each IPv4 route not through the device yet, exclusively, and removes each it added that routes no longer holds.
 // A route another holds at the same prefix and metric is counted and left to it, and tried again at the next set.
-func (self *urTunLinuxInterface) SetRoutes(routes []netip.Prefix) (int, error) {
+func (self *urTunLinuxInterface) SetRoutes(routes []netip.Prefix) ([]netip.Prefix, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closed {
-		return 0, errUrTunClosed
+		return nil, errUrTunClosed
 	}
 	metric := self.system.settings.RouteMetric
 	var setErr error
@@ -948,7 +948,7 @@ func (self *urTunLinuxInterface) SetRoutes(routes []netip.Prefix) (int, error) {
 			kept = append(kept, held)
 		}
 	}
-	conflictCount := 0
+	conflicts := []netip.Prefix{}
 	for _, route := range routes {
 		if !route.Addr().Is4() || slices.Contains(kept, route) {
 			continue
@@ -957,7 +957,7 @@ func (self *urTunLinuxInterface) SetRoutes(routes []netip.Prefix) (int, error) {
 		err := self.system.request(unix.RTM_NEWROUTE, unix.NLM_F_CREATE|unix.NLM_F_EXCL, urTunLinuxRouteBody(self.index, route, unix.RT_TABLE_MAIN, metric, true))
 		switch {
 		case errors.Is(err, unix.EEXIST):
-			conflictCount += 1
+			conflicts = append(conflicts, route)
 		case err != nil:
 			setErr = errors.Join(setErr, urTunLinuxError(err))
 		default:
@@ -965,7 +965,7 @@ func (self *urTunLinuxInterface) SetRoutes(routes []netip.Prefix) (int, error) {
 		}
 	}
 	self.routes = kept
-	return conflictCount, setErr
+	return conflicts, setErr
 }
 
 // bridge_dns_linux.go's resolver for this device's link.

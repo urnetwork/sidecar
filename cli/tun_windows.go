@@ -863,11 +863,11 @@ func (self *urTunWindowsInterface) SetAddresses(addresses []netip.Addr) error {
 
 // Adds each IPv4 route not on the adapter yet and removes each it added that routes no longer holds. A prefix another
 // interface's route holds is counted and left to it, and tried again at the next set.
-func (self *urTunWindowsInterface) SetRoutes(routes []netip.Prefix) (int, error) {
+func (self *urTunWindowsInterface) SetRoutes(routes []netip.Prefix) ([]netip.Prefix, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closed {
-		return 0, errUrTunClosed
+		return nil, errUrTunClosed
 	}
 	ipHelper := self.system.ipHelper
 	var setErr error
@@ -883,7 +883,7 @@ func (self *urTunWindowsInterface) SetRoutes(routes []netip.Prefix) (int, error)
 		}
 	}
 	var table []urTunWindowsRoute
-	conflictCount := 0
+	conflicts := []netip.Prefix{}
 	for _, wanted := range routes {
 		if !wanted.Addr().Is4() || slices.Contains(kept, wanted.Masked()) {
 			continue
@@ -899,7 +899,7 @@ func (self *urTunWindowsInterface) SetRoutes(routes []netip.Prefix) (int, error)
 		if slices.ContainsFunc(table, func(held urTunWindowsRoute) bool {
 			return held.dst == wanted && held.luid != self.luid
 		}) {
-			conflictCount += 1
+			conflicts = append(conflicts, wanted)
 			continue
 		}
 		err := ipHelper.AddRoute(self.luid, wanted, self.system.settings.RouteMetric)
@@ -910,7 +910,7 @@ func (self *urTunWindowsInterface) SetRoutes(routes []netip.Prefix) (int, error)
 		kept = append(kept, wanted)
 	}
 	self.routes = kept
-	return conflictCount, setErr
+	return conflicts, setErr
 }
 
 // bridge_dns_windows.go's rule for the zones.

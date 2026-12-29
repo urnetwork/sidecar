@@ -968,6 +968,7 @@ func (self *urBridgeDaemon) tunUpWithLock(networkId sidecar.Id, running *sidecar
 		Links:     network.links,
 		Settings:  self.settings,
 		Log:       self.log,
+		Clock:     self.clock,
 		Withheld: func() []urSharedBlock {
 			return self.sharedBlocksFor(networkId)
 		},
