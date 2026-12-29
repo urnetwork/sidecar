@@ -840,7 +840,7 @@ them, and what they say of section 11 and of 10.8, are of that day.*
 CTEST's entries cover §18's rows. These concurrency cases, in the style of `sidecare2e`, are the build's suggestions
 on top of them:
 
-- **The gateway under many harness sessions.** Codex and Claude Code attach at once, with grants issued and revoked
+- **The gateway under many sessions.** Codex and Claude Code attach at once, with grants issued and revoked
   mid-stream and hour-long tokens expiring. Check retries under one Idempotency-Key, and that each call is recorded
   exactly once in context history.
 - **The broker's admissions under bursts.** Many networks' devices buy, spend and refund at once while Redis is lost
@@ -1905,7 +1905,7 @@ parentheses.
 
 | Test | What happens | Pri. | Milestone | Legs |
 |---|---|---|---|---|
-| [FL-1](#fl-1) | TEE only keeps tasks off my own harness sessions, and the picker agrees | P0 | second pass, on M11 | stack (hosted) |
+| [FL-1](#fl-1) | TEE only keeps tasks off my own sessions, and the picker agrees | P0 | second pass, on M11 | stack (hosted) |
 | [FL-2](#fl-2) | A Team's floor and provider list bind its members' tasks to their own harnesses | P0 | second pass, on M11 | stack (hosted) |
 | [FL-3](#fl-3) | A task waiting on a busy session is checked again when it starts | P1 | second pass, on M11 | stack (hosted) |
 | [FL-4](#fl-4) | With TEE only on, ur's tools give a harness on its own plan nothing, and one on ur's gateway everything | P0 | second pass, on M12a | stack (hosted, store) |
@@ -4285,7 +4285,7 @@ A person on the free plan keeps files, git and records on their own laptop, and 
 
 **Who:** sam, a Community network, one laptop and no other device.
 
-1. Sam creates the network, writes files, pushes a repo, runs a recorded harness session and receives mail.
+1. Sam creates the network, writes files, pushes a repo, runs a recorded session and receives mail.
 2. The network cable is unplugged: everything Sam made still opens.
 3. The test inspects api's database, Redis and the object stores.
 
@@ -6368,7 +6368,7 @@ api, evs, searchsigner; outside: FakeInferenceProvider, FakeParallel, FakeBase.
 
 *P1 · M12a; Claude Code at M13b · stack · from CO-4, CF-3*
 
-Several harness sessions and tools share one gateway without mixing calls, budgets or records.
+Several sessions and tools share one gateway without mixing calls, budgets or records.
 
 **Who:** dana, two Codex and two Claude Code sessions, OpenCode under `ur gateway run`, a person with a pasted token.
 
@@ -6802,7 +6802,7 @@ row.
 
 *P0 · M11 · stack (recorded harnesses); live (each vendor's release) · from CO-52, CF-23, D819*
 
-A person names a model in their own open harness session, from any device, and the task runs there, under their own
+A person names a model in their own open session, from any device, and the task runs there, under their own
 plan.
 
 **Who:** dana (laptop with Claude Code open in a project, phone), sessions of the other five harnesses, a second
@@ -10613,7 +10613,7 @@ with no merges and a host that takes no pull requests.
 **Holds**
 
 - Finish is Dana's act: no agent finishes a thread on its own, and every outward step asks as usual.
-- With no harness session open on the laptop, Finish says to open one there, and the thread stays open, nothing
+- With no session open on the laptop, Finish says to open one there, and the thread stays open, nothing
   waiting on it.
 
 **Also:** Finish on the Harness's own branch in EVS runs a Harness run on the device Dana finishes from.
@@ -18871,7 +18871,7 @@ evs; outside: ScriptedModel.
 
 <a id="fl-1"></a>
 
-##### FL-1. TEE only keeps tasks off my own harness sessions, and the picker agrees
+##### FL-1. TEE only keeps tasks off my own sessions, and the picker agrees
 
 *P0 · second pass, on M11 · stack (hosted) · from CO-112, CO-18, CO-52*
 

@@ -123,7 +123,7 @@ The projection rule keeps R-RECORD-2 and I-20: a projection holds no title, prom
 ### 4.3 Runs
 
 ```text
-run         one harness session's work, or a person's declared task (harness none, §16.11)
+run         one session's work, or a person's declared task (harness none, §16.11)
 run_id      16 random bytes, drawn when the daemon first binds a (harness, session_id) (§16.7)
 sessions    a harness's resume of a session this daemon holds joins its run; the run file keeps every session id
             (§16.6), and ContextBody.session_ids and field 11 carry the newest 4 (§16.10)
