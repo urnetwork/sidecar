@@ -4031,7 +4031,9 @@ copy      per repo, the source's committed history in version order through the 
           the quota gate kept: its group's GroupForm, ladder and RecoveryWraps first, through gkm's re-seed routes,
           a whole move carrying the store's gkm objects byte for byte by POST /gkm/repos/<id>/migrate, one object
           a call, create-once while the repo is arriving, the per-sidecar rk objects re-published
-          by each device's upkeep (QD-1547),
+          by each device's upkeep (QD-1547). While both stores are in use a device that seals something of a repo to
+          another device reads that one's key where the repo is, and then at the other store: a device let in
+          during the move has published its key at one of them alone;
           then its ERASEs, then statements, payloads, parts, segments and pack contents as reseed records, slots
           last; a version the source serves as zeros, or whose segments and slots it freed, moves as it is with the
           DROPs that took it (the re-seed row), a round that finds content gone under no DROP it listed listing the
@@ -4288,7 +4290,10 @@ vouch     where the log has a merge entry of the source store, that entry judges
                     change of role or of the policy among them, or any device ended. What is owed it signs: the devices
                     that may in id order, MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled
                     to 10 min, until it stands, which delays no turn in another repo and no device that ends meanwhile.
-                    A signer who goes in turn is signed for the same way
+                    A signer who goes in turn is signed for the same way. A repo that the store has yet to open, as
+                    one a merge is still bringing, is looked at again after 10 s, doubled to 10 min, until it opens:
+                    nothing in the log says when it does, and once its mover is gone a device that never looked can
+                    prove nothing of it
           keys      the moved GroupForm's signer goes the same way: in the same turns a device that may form the group
                     turns the repo's key once on the ladder the form carried (§10.5's merge row). It asks who vouches
                     for them apart from the history, again once whoever does may form the group no more, and turns the

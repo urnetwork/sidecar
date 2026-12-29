@@ -27,7 +27,8 @@
 //
 // One pass does each of these that is due, at start, every UpkeepInterval and at every resync of the hint intake. A
 // step that fails waits for the next pass, and no step blocks another, but for the ReaderKey's upload, which is tried
-// again between passes: no holder seals a delivery to a sidecar gkm serves no ReaderKey for, so until it stands
+// again between passes, as its upload to the hosted store is while the network's storage moves there, whose first repo to
+// arrive brings a pass: no holder seals a delivery to a sidecar gkm serves no ReaderKey for, so until it stands
 // rotations stage nothing to this device and an admission's first wrap passes it by. A network's first device makes its
 // first upload before its state gives it a scope to present, or while the token exchange and gkm are still loading its
 // network's state, and its next pass is an hour off. So an upload that failed is tried again ReaderKeyRetryWait later,
@@ -134,6 +135,9 @@ type GkmUpkeepArgs struct {
 	Log   Logger
 	// Whether Clock shows api's time by now, false until an answer of api's has set it. nil is a clock that is right.
 	clockRead func() bool
+	// How often repos came to the hosted store while the network's storage moves there, and a channel that closes at the
+	// next time. nil hears of none.
+	reposCame func() (count int, changed <-chan struct{})
 	// A foreground-only member parks between passes and ReaderKey retries.
 	beforeWork sidecarWorkWait
 }
@@ -354,6 +358,10 @@ func (self *GkmUpkeep) run() {
 	for self.ctx.Err() == nil {
 		_, asked := self.passAsked.Get()
 		passStoreMoves, _ := self.storeMoves()
+		var reposCame <-chan struct{}
+		if self.args.reposCame != nil {
+			_, reposCame = self.args.reposCame()
+		}
 		if !self.runItem(self.pass) || self.ctx.Err() != nil {
 			// an upkeep that ended as the pass ran asks the clock for nothing
 			return
@@ -374,6 +382,9 @@ func (self *GkmUpkeep) run() {
 			case <-passDue:
 				waiting = false
 			case <-storeMoved:
+				waiting = false
+			case <-reposCame:
+				// the pass sends the key to the hosted store, once
 				waiting = false
 			case <-retryDue:
 				retry = true
@@ -483,6 +494,9 @@ func (self *GkmUpkeep) retryReaderKey(ctx context.Context) {
 			unread = true
 			_, err = self.checkReaderKeyStep(ctx, now)
 		}
+		if err == nil {
+			err = self.hostedReaderKeyStep(ctx, now)
+		}
 		self.noteReaderKeyUpload(ctx, err)
 		self.releaseAsks()
 		if err != nil && self.log.V(1).Enabled() {
@@ -584,15 +598,26 @@ func (self *GkmUpkeep) pass(ctx context.Context) {
 	if err == nil && retries {
 		err = checkErr
 	}
+	hostedErr := self.hostedReaderKeyStep(ctx, now)
+	if hostedErr != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[gkm] upkeep at the hosted store: %v", hostedErr)
+	}
+	if err == nil {
+		err = hostedErr
+	}
 	self.noteReaderKeyUpload(ctx, err)
 	self.releaseAsks()
-	if hosted, ok := self.args.Api.(gkmUpkeepHosted); ok && hosted.hostedBeside() {
-		hostedCtx := context.WithValue(ctx, gkmHostedKey{}, true)
-		err := self.keepHostedReaderKey(hostedCtx, now)
-		if err != nil && self.log.V(1).Enabled() {
-			self.log.Infof("[gkm] upkeep at the hosted store: %v", err)
-		}
+}
+
+// The ReaderKey at the hosted store while that holds a part of the network's repos beside the store in use. A failure is
+// tried again between passes as an upload is: a device that was let in during the move uses that store alone, and seals
+// nothing to this one before its key is there.
+func (self *GkmUpkeep) hostedReaderKeyStep(ctx context.Context, now time.Time) error {
+	hosted, ok := self.args.Api.(gkmUpkeepHosted)
+	if !ok || !hosted.hostedBeside() {
+		return nil
 	}
+	return self.keepHostedReaderKey(context.WithValue(ctx, gkmHostedKey{}, true), now)
 }
 
 // Every ReaderKey record, oldest signing first. A record that does not decode is erased: it can open nothing.
@@ -979,6 +1004,7 @@ func (self *Sidecar) GkmUpkeepArgs(api GkmUpkeepApi, hints *GkmHints) (*GkmUpkee
 		Clock:      self.statementClock(),
 		Log:        self.log,
 		clockRead:  self.statementClockRead,
+		reposCame:  self.hostedReposCame.get,
 		beforeWork: self.awaitWorkItem,
 	}, nil
 }

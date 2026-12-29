@@ -50,6 +50,8 @@ type evsMovedAgainState struct {
 	known     map[Id]*evsMovedKnown
 	// apart from known, since a base's look asks for the history alone
 	knownKeys map[Id]*evsMovedKeysKnown
+	// since when this device has found each repo that its store has yet to open so, none once a look found it open
+	unopenedTimes map[Id]time.Time
 	// when this device first saw a history owed in the repo, none once nothing is. A base is held from then
 	seen map[Id]*evsMovedSeen
 	// the same of the keys, which wait for a turn alone, so that they shorten no base's hold
@@ -146,6 +148,23 @@ func (self *evsMovedAgainState) keep(repoId Id, look *evsMovedLook, lookedAt uin
 		self.known = map[Id]*evsMovedKnown{}
 	}
 	self.known[repoId] = &evsMovedKnown{merged: look.merged, vault: look.vault, unbound: look.unbound, signerIds: look.signerIds, lookedAt: lookedAt}
+	delete(self.unopenedTimes, repoId)
+}
+
+// How long from now until the next look at a repo that a look at now found not open yet: as long as this device has found
+// it so already, MovedAgainRetryWait at least and MovedAgainMaxRetryWait at most. That doubles the time between two looks
+// however many more the log's moves bring, of which a merge makes many while it brings its repos.
+func (self *evsMovedAgainState) unopenedWait(settings *EvsSettings, repoId Id, now time.Time) time.Duration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	since, ok := self.unopenedTimes[repoId]
+	if !ok {
+		if self.unopenedTimes == nil {
+			self.unopenedTimes = map[Id]time.Time{}
+		}
+		self.unopenedTimes[repoId], since = now, now
+	}
+	return min(max(now.Sub(since), settings.MovedAgainRetryWait), settings.MovedAgainMaxRetryWait)
 }
 
 // Whether ownId, which may form the repo's group, has to ask who vouches for the keys a merge carried in: it never did, a

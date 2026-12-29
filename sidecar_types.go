@@ -40,9 +40,11 @@ type Sidecar struct {
 	// The Sidecars of the other networks that the same daemon hosts, whose runs may stand above a caller of this one
 	// (record_run_beside.go). The daemon alone writes it.
 	hostedBeside atomic.Pointer[[]*Sidecar]
-	host         SidecarHost
-	settings     *SidecarSettings
-	log          Logger
+	// Repos of the network's came to the hosted store, which the key upkeep waits on.
+	hostedReposCame storageReposCame
+	host            SidecarHost
+	settings        *SidecarSettings
+	log             Logger
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi
