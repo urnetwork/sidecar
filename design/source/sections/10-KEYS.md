@@ -168,6 +168,9 @@ retry      the GenRotate bytes, named by their commitment, a restart resuming fr
            holder but a read_only one (10.6's late wraps, 10.9)
 remove X   any writer rotates, the revoking device first (10.9): X gets no delivery, so it opens nothing of
            g+1, and no repo stays gated while every member device is offline (owner decisions 114, 1598)
+at a fork  a device whose log is stopped at a fork (§7.9) still rotates, since a removal has to take effect, but
+           hands the new key only to whom the parent's claim reached and to the members' recovery keys. It records
+           whom it left out and hands them the key once it follows the log again (gkm_rotate_fork.go)
 ```
 
 **Key holders (D-KEYS-16).** For repo R at state S and time t:

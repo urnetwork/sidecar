@@ -18,7 +18,7 @@ Earlier statements this design keeps, word for word:
 
 > The approval rule (2026-10-27; factury/support/RUN-MAIN.md:348): "any refund or payment that is not backed by a durable purchase record that gets updated must be approved. Handling a tracked and verified record can be done automatically."
 
-> Copy (2026-11-26; mmm/outbound/PLAN.md:226): "I want you to adopt the messaging advice from Elon Musk in ~/Desktop/Elon{1,2}.jpeg . We need to have product forward messaging that speaks simply about why the products are great."
+> Copy (2026-11-26; mmm/outbound/PLAN.md:226): "I want you to adopt the messaging advice from Elon Musk … We need to have product forward messaging that speaks simply about why the products are great."
 
 ## Requirements
 
@@ -363,7 +363,7 @@ This table preserves the original options. Apply the [owner decisions](#owner-de
 
 ## As built (2026-12-27)
 
-In the server, the core, the apps and ur.io, and in no release. Where a line says more than a section above, the line holds.
+Where a line says more than a section above, the line holds.
 
 - **The claim with X** (section 2). The request is held on the server for 10 minutes and bound to the network, the person, the request and a secret that never leaves the device; the X token is used once and dropped. An X account is read again daily, when somebody else claims the same name, and on the day the name moves. If X doesn't answer, the name stays; after 3 days without an answer the claim ends.
 - **Moved addresses** (S6, S9). The alias row carries `no-mail` as its second value, and every name under it answers a null MX. `GET /names/addresses-moved` is public and lists every address that came to another network and since when. A vault takes the whole list, so it never tells the server which logins it holds.
