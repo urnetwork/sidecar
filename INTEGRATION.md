@@ -1065,7 +1065,7 @@ updating itself: UPD-1 to UPD-13. UPD-1 to UPD-11 and UPD-13 gate version 0, sin
 addendum is built before the merge with DESIGN's M6, as the owner decided (CO-107); UPD-12, `ur doctor`'s and the
 uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them.
 The ten cases of CO-108, Google AI plans, joined on 2026-12-10 and were taken out on 2026-12-27 (DESIGN.md owner decision 1599).
-SITE-7 changed a hold and its sources with them, for Antigravity in "Works with".
+SITE-7 changed a hold and its sources with them both times, for Antigravity in "Works with", which has its mark "API plans only" again.
 Sixteen joined on 2026-12-10 for CO-110, Block Wizard, Burner's cleanup flow: BW-1 to BW-16, which gate the second
 pass, after UPD-12. They follow the owner's answer on blocking a person, a bounce for every block (CO-111). No test
 already in INTEGRATION.md changed with them. Ten joined on 2026-12-11 for CO-112, frontier labs: every route that
@@ -8068,7 +8068,7 @@ results (none, then one).
   hardware, and the privacy point names file storage, email and private models. The page never calls sidecar audited.
 - Every box links to its docs page, and the install box copies `install.sh` and `ur setup`, its line linking the
   install guide.
-- "Works with" has three groups: models (OpenAI, Grok, Antigravity, and Claude marked "API plans only"), enclaves
+- "Works with" has three groups: models (OpenAI, Grok, and Antigravity and Claude, both marked "API plans only"), enclaves
   (AWS, GCP) and private decentralized infrastructure (Cathedral, engy), each name saying what it is.
 
 **Also:** The page in each of the 30 locales.
