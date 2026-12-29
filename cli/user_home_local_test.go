@@ -154,15 +154,22 @@ func TestE2eUserHome1LocalGit(t *testing.T) {
 	t.Log("stock Git reopened the exact acknowledged commit and file in a fresh checkout, and ur git read the saved file in the writer checkout, with EVS and GKM cut and zero fixture EVS heads")
 }
 
+// Requires a namespace whose one interface that is up is its loopback. A kernel with tunnel support lists its fallback
+// tunnel devices in every new namespace, down, and those carry nothing.
 func requireHome1Loopback(t *testing.T) {
 	t.Helper()
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		t.Fatal(err)
 	}
-	const loopback = net.FlagLoopback | net.FlagUp
-	if len(interfaces) != 1 || interfaces[0].Flags&loopback != loopback {
-		t.Skip("run HOME-1 in a private network namespace with only loopback up")
+	up := []net.Interface{}
+	for _, one := range interfaces {
+		if one.Flags&net.FlagUp != 0 {
+			up = append(up, one)
+		}
 	}
-	t.Logf("kernel reports only the %s loopback interface", interfaces[0].Name)
+	if len(up) != 1 || up[0].Flags&net.FlagLoopback == 0 {
+		t.Skipf("run HOME-1 in a private network namespace with only loopback up: %v", up)
+	}
+	t.Logf("of the kernel's %d interfaces only the loopback %s is up", len(interfaces), up[0].Name)
 }
