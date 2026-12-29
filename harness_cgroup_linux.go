@@ -14,12 +14,14 @@ import (
 )
 
 // Pin the unified hierarchy. The subtree must be owned by this unprivileged
-// service account, and marked by the service manager as delegated to it.
+// account, and delegated to it by the service manager: it has the manager's
+// mark, or the daemon runs in the subgroup that the manager made in it.
 func harnessEngineSubtree() *os.Root {
 	if os.Geteuid() == 0 {
 		return nil
 	}
-	name := harnessEngineParent(harnessLinuxMetric("/proc/self/cgroup"))
+	line := harnessLinuxMetric("/proc/self/cgroup")
+	name := harnessEngineParent(line)
 	if name == "" {
 		return nil
 	}
@@ -46,7 +48,7 @@ func harnessEngineSubtree() *os.Root {
 		return nil
 	}
 	delegated := make([]byte, 2)
-	if n, err := unix.Fgetxattr(fd, "user.delegate", delegated); err != nil || string(delegated[:n]) != "1" {
+	if n, err := unix.Fgetxattr(fd, "user.delegate", delegated); (err != nil || string(delegated[:n]) != "1") && !harnessEngineUnit(line) {
 		parent.Close()
 		return nil
 	}

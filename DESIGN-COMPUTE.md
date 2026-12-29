@@ -15104,7 +15104,7 @@ phones    a phone runs the Harness only in the foreground app (§20.7), under th
           taking one call at a time (§6.5)
 ```
 
-**The engine's cgroup** (D-DUE-20, DUE-22). The kernel lets no cgroup with processes of its own hand out CPU or memory, so the daemon's systemd user unit delegates both (`Delegate=cpu memory`) and runs the daemon in a subgroup (`DelegateSubgroup=daemon`, systemd 254). The daemon makes one group for each `ur-engine` beside that subgroup, with the least cpu.weight and a memory.high that keeps the headroom, moves the engine there as it starts, and removes the group with it. It changes only a cgroup marked as delegated to it. Without one, as under an older systemd or outside the unit, the engine runs at its lowered CPU and I/O priority alone.
+**The engine's cgroup** (D-DUE-20, DUE-22). The kernel lets no cgroup with processes of its own hand out CPU or memory, so the daemon's systemd user unit delegates both (`Delegate=cpu memory`) and runs the daemon in a subgroup (`DelegateSubgroup=daemon`, systemd 254). The daemon makes one group for each `ur-engine` beside that subgroup, with the least cpu.weight and a memory.high that keeps the headroom, moves the engine there as it starts, and removes the group with it. It changes only a cgroup of its own account that the service manager delegated to it: one with the system manager's mark (`user.delegate`), or the unit whose subgroup `daemon` it runs in, since a person's own manager leaves no mark. Without one, as under an older systemd or outside the unit, the engine runs at its lowered CPU and I/O priority alone.
 
 ### 35.20 Budgets beside deadlines
 
