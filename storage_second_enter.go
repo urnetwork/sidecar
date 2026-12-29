@@ -319,6 +319,11 @@ func (self *storageSecondRun) open(ctx context.Context) error {
 		FreezeSource: func(ctx context.Context, _ StorageStoreRef, _ Id, _ Id) (func(), error) {
 			return self.service.writes.close(ctx)
 		},
+		// the entry filed each repo's RepoCreate, after the person's yes to whoever reads it there: the hidden copy files none
+		CreateRepo: func(context.Context, *StorageMigrationStoreClients, *StorageMigrationStoreClients, Id, Id) error {
+			return nil
+		},
+		CheckReaders: self.mover.sidecar.storageBringCheckReaders,
 		RefileGrants: self.mover.refileGrants,
 		opened: func(source *StorageMigrationStoreClients, destination *StorageMigrationStoreClients) {
 			self.home, self.hosted = source, destination
