@@ -16537,7 +16537,9 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           record's pin and the ref's path-epoch floors to the head and its epochs, so exactly the incident's lost
           paths show as a loss (11.9's reader row; owner decision 403); a versionless path re-seeds content only for
           versions its devices hold, staged content as
-          ordinary segment uploads, and its replaced versions as statements and entry versions reading `collected`;
+          ordinary segment uploads, and its replaced versions as statements and entry versions reading `collected`,
+          also where a mirror still holds their content; content that a later version took over (11.7's on row) or that
+          a push carried to another path isn't replaced, whatever the path's newest version names;
           a re-seeded replacement purges as a commit does, and re-seeds take only versions past the current head, so
           no stale mirror returns purged content; DROP pushes replay with the rest of history, and listed content a
           stale mirror still holds returns only until the re-seeded repo's drops, run again from their signed state
@@ -16979,8 +16981,15 @@ epochs    a version written after a path epoch (11.6), once the source's own cop
           and a directory it writes may still hold the old row of a child that it removes. So the destination's own
           copy of the epoch runs while the repo arrives, queued once the epoch's map stands, and until it has dropped
           the sources the destination answers such a version, and any later PATH_EPOCH, 429 WAIT with retry_after_ms,
-          which refuses nothing. A re-seed's versions are answered so too (11.13). A version that names older paths is
-          taken at once, as the source took it. The mover sends the version again after each such wait, as after any
+          which refuses nothing. A re-seed's versions are answered so too (11.13). The source's copy moves its
+          paths one after another, so a version written meanwhile may name one path in both epochs and another, already
+          moved, in the new one alone: it waits too. A version that names each path it changes in the source that the
+          head here lists, but for those that it creates, is taken at once, as the source took it. A version that
+          reuses a path of another ref (11.8's reuse list) names it in that ref's epoch alone, so where the path isn't
+          found there and that ref's head lists a source, the version waits for that ref's copy. The commit's request
+          for a copy can be lost, and no later call sends the PATH_EPOCH again, so each such answer asks for the copy
+          too, to run a minute later unless it is queued sooner. The mover sends the version again after each such
+          wait, as after any
           429, a bounded number of times; then the move is paused and not failed, its other repos go on, and the next
           run goes on with that version. An arriving repo takes no subscription, so nothing tells the mover sooner.
           Each write of the copy first reads repo/ again, as each of a replay's folds does, and is refused unless it

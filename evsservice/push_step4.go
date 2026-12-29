@@ -365,6 +365,7 @@ func (self *pushAttempt) readReuse(reuse *sidecar.EvsReuse, cached bool, format2
 		return read, fence, met, nil
 	}
 	read.Epoch = EvsHeadCurrentEpoch(refHead.Head)
+	read.SourcesStand = len(refHead.Head.GetPathEpoch().GetSources()) != 0
 	entryRead, err := ReadEntry(self.ctx, self.cluster, self.repoId, reuse.RefId, read.Epoch, reuse.TokenPath, refHead.Head.GetFoldedThrough())
 	if err != nil {
 		return nil, nil, nil, err

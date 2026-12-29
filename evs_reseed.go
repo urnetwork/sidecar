@@ -38,9 +38,11 @@
 //
 // A format-2 repo, on a client whose format-2 reader is installed (§11.13's re-seed row; EVS2-M10-13): a versionless
 // path re-seeds content only for versions this device holds. A version whose path a later version the mirror holds
-// writes or removes, or one that removes a directory above it (evs_path_changes.go), is replaced: its kind-5 content the
-// mirror no longer holds is not sent, and the version goes as its statement and entry versions, which read `collected`,
-// as do its staged segments, which no later version cites. A segment that later versions go on with is replaced only with
+// writes or removes, or one that removes a directory above it (evs_path_changes.go), is replaced: its kind-5 content is
+// not sent, though the mirror may still hold it, and the version goes as its statement and entry versions, which read
+// `collected`, as do its staged segments, which no later version cites. Sent, it would be refused at the next walk, which
+// starts at version 1 again, as a stale mirror's below. A move, which goes on where it stopped, sends what its mirror
+// holds. A segment that later versions go on with is replaced only with
 // the last of them, and never once a versioned one took it over: until then the version goes without it, as the next row
 // says. A
 // version no held version replaces sends its kind-5 content, and goes without a kind-5 segment the mirror lacks for it,
@@ -577,6 +579,17 @@ func (self *evsReseedRun) reseedVersion(ctx context.Context, ref *EvsReseedRef, 
 	for _, object := range checked.NewObjects {
 		switch object.Kind {
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT:
+			if self.migrationId == (Id{}) {
+				// a mirror still holds what a removal let go of: sent again, it would stop every walk after the first
+				collected, err := isCollected(object.Id)
+				if err != nil {
+					return err
+				}
+				if collected {
+					self.result.CollectedCount++
+					continue
+				}
+			}
 			err := error(ErrEvsReseedMirrorPartial)
 			if !self.withheld[string(object.Id)] {
 				err = self.sendSegment(ctx, object, pushId)

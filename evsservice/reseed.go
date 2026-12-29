@@ -48,8 +48,8 @@
 // and slots come last, stripped.
 //
 // What it adds (§11.13.1's epochs row): while the ref's head here lists a path epoch's sources, a version that changes
-// paths and names none in an older epoch, and any PATH_EPOCH, is answered 429 WAIT until this store's own copy of the
-// epoch has ended (checkReseedCopied).
+// a path and doesn't name it in the older epoch, and any PATH_EPOCH, is answered 429 WAIT until this store's own copy of the
+// epoch has ended, and so is one that reuses a path of another ref whose copy is to come (checkReseedCopied).
 //
 // A statement whose auth pin lies before what evs's state retains is taken unjudged, as a reader takes one (QD-1178,
 // QD-1182; evs_verify.go's VerifyStatement): bases land with every confirmed ACL save and each fold, and a new site's
@@ -753,21 +753,63 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 	return checkRepoState(repo, view.InstanceFormat)
 }
 
-// §11.13.1's epochs row: while the head lists a source, a version whose writer's head listed none waits for this store's
-// copy, and so does a PATH_EPOCH. Its signed source_paths_sha256 tells: empty only where the writer named no older path
-// (sidecar.EvsPushPlan.SourcesStand). Judged sooner, a path that stands under its old token alone would read as absent,
-// and a directory's old row for a child that the version removes would stay. A version that changes no path waits for
-// nothing.
+// §11.13.1's epochs row: while the head lists a source, a PATH_EPOCH waits for this store's copy, and so does a version
+// that changes a path which stood before without naming it in that source. The writer named none where its head listed
+// none, as its signed source_paths_sha256 says (sidecar.EvsPushPlan.SourcesStand), or where the source's own copy, under
+// way, had moved that path already. Judged sooner, a path that stands under its old token alone would read as absent, and
+// a directory's old row for a child that the version removes would stay. A version that changes no path waits for nothing.
+// A reuse item names its source in that ref's epoch alone, so one that step 4 found none of waits while that ref's copy is
+// to come.
 func (self *pushAttempt) checkReseedCopied(view *PushView) *EvsCheckRefusal {
 	push := view.Statement.Push
-	if len(view.Head.GetPathEpoch().GetSources()) == 0 {
-		return nil
+	if sources := view.Head.GetPathEpoch().GetSources(); len(sources) != 0 {
+		isWaiting := push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 ||
+			len(push.GetSourcePathsSha256()) == 0 && len(view.Payload.Changes) != 0
+		for _, change := range view.Payload.Changes {
+			if isWaiting {
+				break
+			}
+			isNamed, err := evsNamedInSources(change, sources)
+			if err != nil {
+				return newEvsCheckRefusal(EvsCheckReasonInvalid, err.Error())
+			}
+			isWaiting = !isNamed
+		}
+		if isWaiting {
+			return self.waitForCopy(self.refId, EvsHeadCurrentEpoch(view.Head), "a version after a path epoch whose copy here has not ended")
+		}
 	}
-	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) == 0 &&
-		(len(push.GetSourcePathsSha256()) != 0 || len(view.Payload.Changes) == 0) {
-		return nil
+	for _, reuse := range view.Reuses {
+		if reuse != nil && reuse.Reuse != nil && reuse.EntryVersion == nil && reuse.SourcesStand {
+			return self.waitForCopy(reuse.Reuse.RefId, reuse.Epoch, "a reuse source in a ref whose path-epoch copy here has not ended")
+		}
 	}
-	refusal := newEvsCheckRefusal(EvsCheckReasonCopyRunning, "a version after a path epoch whose copy here has not ended")
+	return nil
+}
+
+// Whether a change names its path in each source, where it has to: a creation has no older path, and the root has no token.
+func evsNamedInSources(change *sidecar.EvsCheckedChange, sources []*protocol.EvsEpochSource) (bool, error) {
+	if len(change.TokenPath) == 0 || change.WritesEntry() && change.Change.GetBaseEntryVersion() == 0 {
+		return true, nil
+	}
+	tokens, err := evsPathTokensOf(change)
+	if err != nil {
+		return false, err
+	}
+	for _, source := range sources {
+		if !slices.ContainsFunc(tokens.Sources, func(named *EvsSourceTokenPath) bool { return named.Epoch == source.GetEpoch() }) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// The answer to a version that waits for the copy into a ref's epoch. It asks for that copy again, after a wait that leaves
+// a run under way its time: the request that the PATH_EPOCH's commit made may be lost, and no later call sends that push
+// again.
+func (self *pushAttempt) waitForCopy(refId sidecar.Id, epoch uint64, detail string) *EvsCheckRefusal {
+	self.engine.queueEpochCopy(self.request.Ctx, self.repoId, refId, epoch, self.settings.ReseedCopyQueueWait)
+	refusal := newEvsCheckRefusal(EvsCheckReasonCopyRunning, detail)
 	refusal.RetryAfter = self.settings.ReseedCopyRetryAfter
 	return refusal
 }
