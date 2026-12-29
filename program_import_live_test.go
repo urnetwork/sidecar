@@ -20,6 +20,8 @@ type importLiveFixture struct {
 	reject  bool
 	// How many reads of a stopped import find its machine still stopping, before it has stopped.
 	stopping int
+	// How many reads find that the import moved under them.
+	moving int
 }
 
 type importLiveClock struct{ RealClock }
@@ -30,6 +32,10 @@ func (self *importLiveFixture) ImportCharges(ctx context.Context, id Id, d Progr
 	return &self.bill, ctx.Err()
 }
 func (self *importLiveFixture) importState(ctx context.Context, entry Id) (*programImportState, error) {
+	if 0 < self.moving {
+		self.moving--
+		return nil, importMoved("its enclave's state", nil)
+	}
 	state := self.active
 	if self.applied != 0 && 0 < self.stopping {
 		state.binding.Phase = "stopping"

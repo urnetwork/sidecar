@@ -355,7 +355,13 @@ func (self *programImportOwner) oldestIdleImport(ctx context.Context) string {
 		if item.installedEntryId == (Id{}) {
 			continue
 		}
-		state, facts, err := self.keptState(ctx, item)
+		var state *programImportState
+		var facts *programImportFacts
+		// one that only moved while it was read is read again, or the person gets no offer to stop it
+		err := self.settings.readImport(ctx, self.importClock(), func() (err error) {
+			state, facts, err = self.keptState(ctx, item)
+			return err
+		})
 		if err != nil || state.binding.Phase != "ready" || !state.canStop || facts.observation.idle == nil {
 			continue
 		}
