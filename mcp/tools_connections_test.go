@@ -244,6 +244,41 @@ func TestMcpServiceCallNoPrivateDialog(t *testing.T) {
 	}
 }
 
+// The service component itself on a device with no private dialog, asked over MCP for a call that holds a stand-in: the
+// same answer, which its refusal once hid under the code of a call that the network's rules refuse (HUMAN-7).
+func TestMcpServiceCallOnADeviceThatCannotAsk(t *testing.T) {
+	component, err := sidecar.NewServiceComponent(&sidecar.ServiceComponentArgs{
+		Store:   func() (*sidecar.ConnectionStore, error) { return nil, errors.New("no store in this test") },
+		Client:  func() (*sidecar.ConnectionClient, error) { return nil, errors.New("no client in this test") },
+		Policy:  func() (*sidecar.ComputePolicyView, error) { return nil, errors.New("no policy in this test") },
+		Secrets: func() (*sidecar.SecretMatcher, error) { return nil, errors.New("no secrets in this test") },
+		Entries: &testMcpServiceEntries{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nothing := func(context.Context) error { return nil }
+	_, err = component.Call(t.Context(), &sidecar.ServiceToolEnv{
+		Tainted: func() bool { return false }, Taint: nothing, MarkPrivate: nothing,
+		MarkRead: func(context.Context, *sidecar.ServiceDefinition) error { return nil },
+	}, []byte(`{"connection": "registry", "method": "POST", "path": "/v1/login", "body": {"password": "⟦ask:password:Registry⟧"}}`))
+	if !errors.Is(err, sidecar.ErrHumanInputNotHere) {
+		t.Fatalf("the component answered %v", err)
+	}
+	var told *McpError
+	if err := mcpServiceError(err); !errors.As(err, &told) {
+		t.Fatalf("the refusal is no tool error: %v", err)
+	}
+	if told.Code != McpCodeUnavailable || told.Retryable || !strings.Contains(told.Message, sidecar.ErrHumanInputNotHere.Error()) {
+		t.Fatalf("the refusal answers %+v", told)
+	}
+}
+
+// A call that is refused keeps no use of it: none of these is ever asked.
+type testMcpServiceEntries struct {
+	sidecar.ServiceEffectEntries
+}
+
 // A read under a limited_use definition is refused service_model to a session whose harness holds no run handle at
 // the gateway: nothing read, nothing marked; under an any definition the answer comes back fenced, the run tainted.
 func TestMcpServiceCallLimitedUseNeedsTheGateway(t *testing.T) {

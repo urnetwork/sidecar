@@ -23,7 +23,8 @@ type SidecarMcpSettings struct {
 	// resource: 256 KiB (D-MCP-13).
 	ResultByteCount int
 	// When a call times out: 30 s, under Codex's 60 s tool_timeout_sec default. A call awaiting a
-	// person returns pending at once, but for an import's, which waits outside this time (mcp/limits.go).
+	// person returns pending at once, but for an import's and one for a private input, which wait outside this time
+	// (mcp/limits.go).
 	CallTimeout time.Duration
 	// The most of one file a read through MCP holds in memory, evs_read's and ur://evs's: 16 MiB, a reading, since
 	// §16.4 bounds a result, not a resource, and an over-limit result links to its resource. A larger file is refused,
