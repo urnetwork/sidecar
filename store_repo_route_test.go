@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -476,10 +477,65 @@ func TestGkmUpkeepGoesToTheHostedStoreWithTheFirstRepo(t *testing.T) {
 	})
 }
 
+// A store at home that is off while the storage moves keeps no device from the repos that are at the hosted one: a pair signed
+// meanwhile goes there though home has not taken it, before the one that stands there lapses. Home gets the same pair once
+// it is back.
+func TestGkmUpkeepRenewsTheHostedKeyWhileHomeIsSilent(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t)
+	settings := DefaultGkmSettings()
+	api := &gkmTestTwoStoresApi{gkmTestUpkeepApi: fixture.api, hosted: &gkmTestUpkeepApi{}}
+	fixture.upkeep.args.Api = api
+	requireTaken := func(when string, home int, hosted int, hostedTries int) {
+		t.Helper()
+		atHome, _ := api.gkmTestUpkeepApi.readerKeyCounts()
+		if atHosted, tried := api.hosted.readerKeyCounts(); atHome != home || atHosted != hosted || tried != hostedTries {
+			t.Fatalf("%s: home took %d keys and the hosted store %d of %d sent, not %d and %d of %d", when, atHome, atHosted, tried, home, hosted, hostedTries)
+		}
+	}
+	fixture.upkeep.pass(t.Context())
+	requireTaken("before the move", 1, 0, 0)
+
+	// home is off, and what it holds of this device is asked about just then
+	api.homeSilent.Store(true)
+	fixture.upkeep.CheckReaderKey()
+	api.beside.Store(true)
+	fixture.upkeep.pass(t.Context())
+	requireTaken("with the first repo", 1, 1, 1)
+
+	// the retries between passes go to home alone, until the key is due to be replaced
+	fixture.clock.Advance(settings.ReaderKeyRetryWait)
+	fixture.upkeep.retryReaderKey(t.Context())
+	requireTaken("tried again", 1, 1, 1)
+	api.homeSilent.Store(false)
+	fixture.upkeep.pass(t.Context())
+	api.homeSilent.Store(true)
+	fixture.clock.Advance(settings.ReaderKeyReplaceAge)
+	fixture.upkeep.retryReaderKey(t.Context())
+	requireTaken("once the key is due", 1, 2, 2)
+	renewed := &protocol.ReaderKey{}
+	if err := proto.Unmarshal(api.hosted.readerKeys[1].GetBody(), renewed); err != nil {
+		t.Fatal(err)
+	}
+	if lapses := time.UnixMilli(renewed.GetNotAfter()); lapses.Before(fixture.clock.Now().Add(settings.ReaderKeyReplaceAge)) {
+		t.Fatalf("the hosted store's key lapses at %v, now %v", lapses, fixture.clock.Now())
+	}
+	fixture.upkeep.pass(t.Context())
+	requireTaken("the next pass", 1, 2, 2)
+
+	api.homeSilent.Store(false)
+	fixture.upkeep.pass(t.Context())
+	requireTaken("home is back", 2, 2, 2)
+	if !proto.Equal(api.readerKeys[1], api.hosted.readerKeys[1]) {
+		t.Fatal("the two stores have different keys of this device")
+	}
+}
+
 type gkmTestTwoStoresApi struct {
 	*gkmTestUpkeepApi
 	hosted *gkmTestUpkeepApi
 	beside atomic.Bool
+	// the store at home answers nothing
+	homeSilent atomic.Bool
 }
 
 func (self *gkmTestTwoStoresApi) hostedBeside() bool { return self.beside.Load() }
@@ -491,10 +547,23 @@ func (self *gkmTestTwoStoresApi) at(ctx context.Context) *gkmTestUpkeepApi {
 	return self.gkmTestUpkeepApi
 }
 
+func (self *gkmTestTwoStoresApi) silent(ctx context.Context) error {
+	if ctx.Value(gkmHostedKey{}) == nil && self.homeSilent.Load() {
+		return errors.New("no route to the store")
+	}
+	return nil
+}
+
 func (self *gkmTestTwoStoresApi) UploadReaderKey(ctx context.Context, readerKey *bridge.Signed) error {
+	if err := self.silent(ctx); err != nil {
+		return err
+	}
 	return self.at(ctx).UploadReaderKey(ctx, readerKey)
 }
 
 func (self *gkmTestTwoStoresApi) ReaderKey(ctx context.Context, sidecarId Id) (*bridge.Signed, error) {
+	if err := self.silent(ctx); err != nil {
+		return nil, err
+	}
 	return self.at(ctx).ReaderKey(ctx, sidecarId)
 }

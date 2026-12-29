@@ -224,8 +224,10 @@ type GkmUpkeep struct {
 	passAsked *MonitorValue[int]
 	// when the self-check last read gkm's copy
 	selfCheckedAt time.Time
-	// when the hosted store's copy of the ReaderKey was read, while it holds a part of the repos
+	// when the hosted store's copy of the ReaderKey was read, while it holds a part of the repos, and the digest of the key
+	// that it was found to hold or took then
 	hostedCheckedAt time.Time
+	hostedKeySha256 []byte
 	// the api's storeMoves when the self-check last read gkm's copy, or when the upkeep began
 	checkedStoreMoves int
 	// whether the store the upkeep began at has said what it holds of this device, or took its key (readerKeyUnread)
@@ -494,8 +496,8 @@ func (self *GkmUpkeep) retryReaderKey(ctx context.Context) {
 			unread = true
 			_, err = self.checkReaderKeyStep(ctx, now)
 		}
-		if err == nil {
-			err = self.hostedReaderKeyStep(ctx, now)
+		if hostedErr := self.tryHostedReaderKey(ctx, now); err == nil {
+			err = hostedErr
 		}
 		self.noteReaderKeyUpload(ctx, err)
 		self.releaseAsks()
@@ -588,6 +590,7 @@ func (self *GkmUpkeep) pass(ctx context.Context) {
 	}
 	if self.readerKeyUnconfirmed() || self.storeMoved() {
 		// the store did not answer: nothing goes there until a try between passes reads it
+		self.tryHostedReaderKey(ctx, now)
 		self.noteReaderKeyUpload(ctx, err)
 		return
 	}
@@ -598,15 +601,21 @@ func (self *GkmUpkeep) pass(ctx context.Context) {
 	if err == nil && retries {
 		err = checkErr
 	}
-	hostedErr := self.hostedReaderKeyStep(ctx, now)
-	if hostedErr != nil && self.log.V(1).Enabled() {
-		self.log.Infof("[gkm] upkeep at the hosted store: %v", hostedErr)
-	}
-	if err == nil {
+	if hostedErr := self.tryHostedReaderKey(ctx, now); err == nil {
 		err = hostedErr
 	}
 	self.noteReaderKeyUpload(ctx, err)
 	self.releaseAsks()
+}
+
+// hostedReaderKeyStep, its failure logged. It waits for no answer of the store in use: that one, a device at home, may be
+// off for longer than a ReaderKey lasts, and the repos that moved already need this device's key all the same.
+func (self *GkmUpkeep) tryHostedReaderKey(ctx context.Context, now time.Time) error {
+	err := self.hostedReaderKeyStep(ctx, now)
+	if err != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[gkm] upkeep at the hosted store: %v", err)
+	}
+	return err
 }
 
 // The ReaderKey at the hosted store while that holds a part of the network's repos beside the store in use. A failure is
@@ -934,26 +943,29 @@ func (self *GkmUpkeep) selfCheck(ctx context.Context, now time.Time) (uploadDue 
 	return self.markNotUploaded(current)
 }
 
-// Once a SelfCheckInterval: sends the current ReaderKey to the hosted store, where that has another or none.
+// Once a SelfCheckInterval, and with each new pair: sends the current ReaderKey to the hosted store, where that has another
+// or none, whether or not the store in use has taken it yet.
 func (self *GkmUpkeep) keepHostedReaderKey(ctx context.Context, now time.Time) error {
-	due := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return gkmDueAgain(self.hostedCheckedAt, self.settings.ReaderKeySelfCheckInterval, now)
-	}()
-	if !due {
-		return nil
-	}
 	records, err := self.readerKeyRecords()
 	if err != nil {
 		return err
 	}
 	defer clearGkmReaderKeySeeds(records)
-	if len(records) == 0 || !records[len(records)-1].uploaded {
+	current := self.currentReaderKey(records, now)
+	if current == nil {
+		return nil
+	}
+	due := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return !bytes.Equal(self.hostedKeySha256, current.keySha256) ||
+			gkmDueAgain(self.hostedCheckedAt, self.settings.ReaderKeySelfCheckInterval, now)
+	}()
+	if !due {
 		return nil
 	}
 	signed := &bridge.Signed{}
-	if err := proto.Unmarshal(records[len(records)-1].signed, signed); err != nil {
+	if err := proto.Unmarshal(current.signed, signed); err != nil {
 		return err
 	}
 	served, err := self.args.Api.ReaderKey(ctx, self.args.SidecarId)
@@ -967,7 +979,7 @@ func (self *GkmUpkeep) keepHostedReaderKey(ctx context.Context, now time.Time) e
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.hostedCheckedAt = now
+	self.hostedCheckedAt, self.hostedKeySha256 = now, bytes.Clone(current.keySha256)
 	return nil
 }
 
