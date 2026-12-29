@@ -262,6 +262,8 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-245 | "Fully implement the new sections added here in DESIGN-THIRD-PASS.md" (2026-12-28) | §60, §61 |
 | CO-246 | Answered one at a time (2026-12-29), after "please prompt open questions one at a time": Q-SKL-2 again "Off (Recommended)"; Q-SKL-10 "Only once it's wanted (Recommended)"; Q-SHL-6 "Yes, include it (Recommended)"; whether the builder gets a switch for a pack alone, "Yes, add it (Recommended)" | §60.4, §60.9, §61.9; SKL-14, SKL-16 |
 | CO-249 | "agree with teh general direction of moving work into the tools rather than asking the model to do it" (2026-12-29, on `ask_person` refusing a question for a title of more than 12 characters) | §31.5, §33.5, §60.7a; SKL-19 |
+| CO-250 | "we should let the model know the ur commands are way cheaper and faster than any other way"; "we must assume the ur commands are the cheapest option" (2026-12-29) | §60.7a; SKL-18 |
+| CO-251 | "the user time is much more valuable" (2026-12-29, next to the cost of `ur` commands) | §33.5, §60.7a; SKL-18 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -13587,7 +13589,8 @@ call      ask_person(questions): 1 to 4 questions, each {question, at most 300 c
           options: 2 to 4 of {label, at most 60; description, at most 200; preview, plain text, at most 2 KiB,
           optional}; multi_select, optional; recommended: an option's index, or none}; the Harness adds
           "Other", an answer the person types, to every question
-when      the tool's description says: read first, and ask only what the repository, the record and the person's
+when      the tool's description says: the person's time is worth far more than any command (CO-251), so search
+          their files and read first, and ask only what those, the repository, the record and the person's
           instructions can't tell you, about the outcome they want rather than the code; ask before you act on
           what the answer would change; ask only when blocked on a choice that is the person's to make and whose
           answer changes what happens next, and otherwise take the sensible default, say which, and go on; put
@@ -26426,6 +26429,8 @@ A model has to choose to open a skill, and often doesn't: with our skills instal
   > - **To bring in a project that isn't here yet:** making one is the person's, with `ur repo create plum`. Then `ur evs import <id> <dir>` brings a project in with its history, or `git push` to its `ur://` address. It is at `/evs/plum` from then on.
   > - **A folder that isn't a Git repository** saves each change as you make it: `echo done >> /evs/notes/today.md`. There is nothing to commit, and `git log` shows the history.
 
+- **`ur` is assumed to be the cheapest option** (CO-250). The text tells every model to assume that `ur` is the cheapest and fastest way to do anything it can do, and to use it before any other way and before a question to the person. It says why: `ur` is signed in already, and one call does what a clone, a download or another service takes many steps for. `ur_bash`'s own description says it too, where a model chooses its tool. The line came after the measurement below.
+- **The person's time is worth far more than any command** (CO-251). So a model looks things up, and asks only what it can't find. The text says it, and so does `ask_person`'s description, which a model reads as it is about to ask. In its first three runs the shipped local model went to the person each time before it had looked at a single file.
 - **The tool comes first** (CO-249). Where a tool can take what a model gives it, that beats a line of text (§31.5). Found by watching models: the `evs_*` tools refused a repository's name, and take it now; `ask_person` refused a long title, and fits it now; `tls_publish` didn't say which audiences it knows, and its schema does now.
 - **It is measured** on tasks its writer hasn't seen, for passes, calls, tokens and time, and on ordinary work that doesn't need `ur`, where it must do no harm. It ships for a model only where it helps (§42.9).
 - **Where it goes:** Claude Code and Codex get it from sidecar's hook as a session starts, before the folder's open threads (`skill_standing.md`). It is the release's own text and taints nothing. Our own Harness doesn't have it yet, since only Codex was measured.
@@ -29272,6 +29277,8 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-245 | both sections built | §60, §61 | being built, 2026-12-28 |
 | CO-246 | the library starts off, and comes to a device once somebody wants it; e.g. Dana types `ur skillhub search tax form`, waits once for 50 MB, and has the answer | §60.4; SKL-14, SKL-16 | supported once a pack is published |
 | CO-249 | a tool does what it can for the model; e.g. an agent titles a question "Warranty Information", and Dana's card says "Warranty" | §31.5, §33.5; SKL-19 | supported |
+| CO-250 | every model assumes that `ur` is the cheapest way; e.g. asked when the guarantee ends, an agent searches Dana's files before it asks Dana for the receipt | §60.7a; SKL-18 | supported |
+| CO-251 | an agent spends commands rather than the person's time; e.g. it reads ten of Dana's files before it asks Dana one question | §33.5, §60.7a; SKL-18 | supported |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |

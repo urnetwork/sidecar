@@ -54,7 +54,7 @@ The other answers are the recommended ones.
 
 **Entry 6 is folded.** It is git on hosts outside URnetwork, with the person's own SSH key. The design is DESIGN-COMPUTE.md §57. Its core is in, and no app has it yet (2026-12-24).
 
-**Numbers taken outside this file.** CO-192 is `ur`'s releases. Entry 9 takes §60, CO-214 to CO-227, CO-237, CO-247 (the local model's text) and CO-249. Entry 10 takes §61, CO-228 to CO-236, CO-238 to CO-246 and CO-248 (its commands against the real ones). The next free numbers are §62 and CO-250.
+**Numbers taken outside this file.** CO-192 is `ur`'s releases. Entry 9 takes §60, CO-214 to CO-227, CO-237, CO-247 (the local model's text), CO-249, CO-250 and CO-251. Entry 10 takes §61, CO-228 to CO-236, CO-238 to CO-246 and CO-248 (its commands against the real ones). The next free numbers are §62 and CO-252.
 
 **Where a number went.** §52.1 to §52.9 and §53.1 to §53.11 kept their numbers in DESIGN-COMPUTE.md, so a code comment that names this file and a section, such as "DESIGN-THIRD-PASS §53.4", means DESIGN-COMPUTE.md's section of that number. Two numbers moved: the orders of work (once 52.10 and 53.12) are done or are in the lists of what waits, and the wait first numbered K-141 is K-143, since DESIGN-MCP.md on the main branch had already taken K-141 and K-142. Two owner statements moved as well, since entry 3's were published first: CO-187 (long sessions) was CO-184, and CO-188 (the standing answer) was CO-185, so a commit from before 2026-12-23's merge may name them by the old number.
 
@@ -628,6 +628,10 @@ DESIGN-COMPUTE.md §59 holds it, each part under the number it had here: 56.3 is
 
 > CO-249: "agree with teh general direction of moving work into the tools rather than asking the model to do it" (2026-12-29)
 
+> CO-250: "we should let the model know the ur commands are way cheaper and faster than any other way"; "we must assume the ur commands are the cheapest option" (2026-12-29)
+
+> CO-251: "the user time is much more valuable" (2026-12-29)
+
 **Status.** Drafted 2026-12-28. No code is changed and nothing paid has run. The owner has decided every question (CO-220), six of them against the recommendation: Q-SKL-1, 2, 3, 5, 7 and 8. All three parts are in sidecar's first release.
 
 ### Summary
@@ -919,6 +923,8 @@ A model has to choose to open a skill, and often doesn't: with our skills instal
   > - **To bring in a project that isn't here yet:** making one is the person's, with `ur repo create plum`. Then `ur evs import <id> <dir>` brings a project in with its history, or `git push` to its `ur://` address. It is at `/evs/plum` from then on.
   > - **A folder that isn't a Git repository** saves each change as you make it: `echo done >> /evs/notes/today.md`. There is nothing to commit, and `git log` shows the history.
 
+- **`ur` is assumed to be the cheapest option** (CO-250). The text tells every model to assume that `ur` is the cheapest and fastest way to do anything it can do, and to use it before any other way and before a question to the person. It says why: `ur` is signed in already, and one call does what a clone, a download or another service takes many steps for. `ur_bash`'s own description says it too, where a model chooses its tool. The line came after the measurement below.
+- **The person's time is worth far more than any command** (CO-251). So a model looks things up, and asks only what it can't find. The text says it, and so does `ask_person`'s description, which a model reads as it is about to ask. In its first three runs the shipped local model went to the person each time before it had looked at a single file.
 - **The tool comes first** (CO-249). Where a tool can take what a model gives it, that beats a line of text. Found by watching models: the `evs_*` tools refused a repository's name, and take it now; `ask_person` refused a long title, and fits it now; `tls_publish` didn't say which audiences it knows, and its schema does now.
 - **It is measured** on tasks its writer hasn't seen, for passes, calls, tokens and time, and on ordinary work that doesn't need `ur`, where it must do no harm. It ships for a model only where it helps (§42.9).
 - **Where it goes:** Claude Code and Codex get it from sidecar's hook as a session starts, before the folder's open threads (`skill_standing.md`). It is the release's own text and taints nothing. Our own Harness doesn't have it yet, since only Codex was measured.

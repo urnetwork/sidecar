@@ -2597,6 +2597,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-245 | Both sections built | [SKL-1](#skl-1), [SHL-1](#shl-1) |
 | CO-246 | The library starts off, and comes once somebody wants it | [SKL-14](#skl-14), [SKL-16](#skl-16) |
 | CO-249 | A tool does what it can, before the model is asked to | [SKL-19](#skl-19) |
+| CO-250 | Every model assumes that `ur` is the cheapest way | [SKL-18](#skl-18) |
+| CO-251 | The person's time is worth more than any command | [SKL-18](#skl-18) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -23714,7 +23716,7 @@ model that caches by itself.
 
 ##### SKL-18. The text in every session
 
-*P1 · third pass, on M13a · package tests · from CO-224 to CO-226, CO-237; §60.7a*
+*P1 · third pass, on M13a · package tests · from CO-224 to CO-226, CO-237, CO-250, CO-251; §60.7a*
 
 **It holds when** — Every command and tool that the text names exists. Claude Code and Codex get it once, as a session starts, before the folder's open threads, and it taints nothing. With it off nothing is added
 
