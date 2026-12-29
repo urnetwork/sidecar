@@ -2005,7 +2005,7 @@ func (self *Sidecar) newCloudEnclaveProvider(settings *CloudSettings) (*CloudEnc
 		offers = DefaultCloudSettings()
 	}
 	var provider *CloudEnclaveProvider
-	provider, err = NewCloudEnclaveProvider(&CloudEnclaveProviderArgs{
+	args := &CloudEnclaveProviderArgs{
 		Sidecar: self, Verifier: verifier, Admitter: admitter, Policy: policy, Release: release, Collateral: collateral,
 		Settings: enclaveSettings, Clock: self.clock,
 		ReleaseMissing: func(cloud string) string {
@@ -2015,6 +2015,8 @@ func (self *Sidecar) newCloudEnclaveProvider(settings *CloudSettings) (*CloudEnc
 			}
 			return provider.releaseMissing(cloud, offer.ShapeMachineTypes)
 		},
-	})
+	}
+	cloudEnclaveTestProviderArgs(settings, args)
+	provider, err = NewCloudEnclaveProvider(args)
 	return provider, err
 }

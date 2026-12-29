@@ -329,6 +329,66 @@ func TestGkmTwoLateDeliverersOneWins(t *testing.T) {
 	}
 }
 
+// A Team's member lets their own next device in, and no writer of the config is needed for its first wrap (KF2): the device
+// that let it in may have found no ReaderKey yet as it did, so the late ask names the recipient to that device too, a reader
+// that writes nothing. One that reads the repo no longer, or never did, is told nothing.
+func TestGkmLateAskReachesTheDeviceThatLetTheAskerIn(t *testing.T) {
+	world := newGkmActiveWorld(t)
+	fixture := world.fixture
+	reader := world.newReader("sc-reader")
+	laptop := world.newReader("sc-laptop")
+	stranger := fixture.newSidecar("sc-stranger", memberDeviceFacts(world.memberId))
+	for _, one := range []sidecar.Id{world.admin.sidecarId, laptop.sidecarId, stranger.sidecarId} {
+		fixture.clientOf(one)
+	}
+	fixture.auth.setLateHolders(world.repoId, []sidecar.Id{reader.sidecarId, laptop.sidecarId})
+	fixture.auth.update(reader.sidecarId, func(facts *GkmSidecarFacts) {
+		facts.AdmissionSignerIds = []sidecar.Id{laptop.sidecarId, stranger.sidecarId, world.admin.sidecarId}
+	})
+	since := fixture.clock.Now()
+	ask := func() {
+		t.Helper()
+		path := "/gkm/groups/" + sidecar.EvsKeyId(world.groupId) + "/wraps/1?want=0011223344556677&since=" + strconv.FormatInt(since.UnixMilli(), 10)
+		if recorder := fixture.serve(http.MethodGet, path, fixture.token(reader.sidecarId, repoScope(world.repoId, "r")), nil); recorder.Code != http.StatusOK {
+			t.Fatalf("the late ask: %d", recorder.Code)
+		}
+	}
+	requireTold := func(when string, adminCount int, laptopCount int) {
+		t.Helper()
+		for _, one := range []struct {
+			name      string
+			sidecarId sidecar.Id
+			want      int
+		}{
+			{name: "the writer", sidecarId: world.admin.sidecarId, want: adminCount},
+			{name: "the device that let it in", sidecarId: laptop.sidecarId, want: laptopCount},
+			{name: "a signer that doesn't read the repo", sidecarId: stranger.sidecarId, want: 0},
+		} {
+			count := 0
+			for _, hint := range fixture.hints(one.sidecarId) {
+				if hint.GetKind() == protocol.GkmHintKind_GKM_HINT_WRAP_PENDING && string(hint.GetRecipient()) == "s:"+sidecar.EvsKeyId(reader.sidecarId) {
+					count += 1
+				}
+			}
+			if count != one.want {
+				t.Errorf("%s: %s was told %d times, not %d", when, one.name, count, one.want)
+			}
+		}
+	}
+	ask()
+	requireTold("at the first ask", 1, 1)
+	ask()
+	requireTold("within the minute", 1, 1)
+	fixture.clock.Advance(fixture.settings.LateAskWidenAge)
+	ask()
+	requireTold("once the ask is widened", 2, 2)
+	fixture.auth.holdExactly(laptop.sidecarId, world.repoId, 0)
+	fixture.auth.setLateHolders(world.repoId, []sidecar.Id{reader.sidecarId})
+	fixture.clock.Advance(sidecar.DefaultGkmSettings().LateAskInterval)
+	ask()
+	requireTold("once that device reads the repo no longer", 3, 2)
+}
+
 // Reads return only the caller's own deliveries: the wanted key's first; a miss is a late delivery's ask, which hints
 // wrap-pending naming the recipient to the writers, and once since is 15 minutes old to other holders too.
 func TestGkmWrapsReadServesTheCallersOwnAndAMissHints(t *testing.T) {

@@ -439,8 +439,9 @@ type FileFindRepo struct {
 }
 
 // Select a path only under a supplied canonical remote. A missing or refused
-// remote never reveals which component of the address was recognized.
-func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo) ([]*fileNameSet, []string, error) {
+// remote never reveals which component of the address was recognized. What was
+// not searched is said in the lines, and of names put away in the last value too.
+func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo) ([]*fileNameSet, []string, *FileReposAway, error) {
 	sets := []*fileNameSet{}
 	coverage := []string{}
 	offline := []string{}
@@ -458,11 +459,11 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 			notHeld[repo] = where
 		}
 	}
-	away, awayWhere := 0, ""
+	awayCount, awayWhere := 0, ""
 	selected := false
 	for _, repo := range repos {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		remote := repo.Remote.Url
 		var ref []byte
@@ -476,7 +477,7 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 			if named, ok := strings.CutPrefix(rest, "@"); ok {
 				branch, inside, _ := strings.Cut(named, "/")
 				if branch == "" || !indexNameAllowed(branch) {
-					return nil, nil, errHarnessEvsPath
+					return nil, nil, nil, errHarnessEvsPath
 				}
 				ref = []byte(branch)
 				remote += "@" + branch
@@ -487,12 +488,12 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 			}
 			prefix = strings.Trim(strings.TrimPrefix(rest, "/"), "/")
 			if prefix != "" && !indexNameAllowed(prefix) {
-				return nil, nil, errHarnessEvsPath
+				return nil, nil, nil, errHarnessEvsPath
 			}
 		}
 		selected = true
 		if where := notHeld[repo]; where != "" && !args.More {
-			away, awayWhere = away+1, where
+			awayCount, awayWhere = awayCount+1, where
 			continue
 		} else if (where != "" || args.Path != "" || repo.Away == nil) && repo.Searched != nil {
 			repo.Searched(ctx, ref)
@@ -507,10 +508,10 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, nil, ctx.Err()
+				return nil, nil, nil, ctx.Err()
 			}
 			if args.Path != "" {
-				return nil, nil, harnessEvsError(err)
+				return nil, nil, nil, harnessEvsError(err)
 			}
 			coverage = append(coverage, "A repo was unavailable")
 			continue
@@ -544,16 +545,17 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 		sets = append(sets, set)
 	}
 	if !selected && args.Path != "" {
-		return nil, nil, errHarnessDesignNotAllowed
+		return nil, nil, nil, errHarnessDesignNotAllowed
 	}
-	if 0 < away {
-		coverage = append(coverage, fileReposAway(away, awayWhere))
+	away := newFileReposAway(awayCount, awayWhere)
+	if away != nil {
+		coverage = append(coverage, away.Line)
 	}
 	if 0 < len(offline) {
 		slices.Sort(offline)
 		coverage = append([]string{fileOfflinePrefix + strings.Join(offline, ", ")}, coverage...)
 	}
-	return sets, coverage, nil
+	return sets, coverage, away, nil
 }
 
 // Shared terminal, device and external-harness entry point.
@@ -561,7 +563,7 @@ func FindRepoFiles(ctx context.Context, args FileFindArgs, repos []*FileFindRepo
 	if args.Untrusted == "include" && !tainted {
 		return nil, errHarnessDesignNotAllowed
 	}
-	sets, coverage, err := fileRepoSets(ctx, args, repos)
+	sets, coverage, away, err := fileRepoSets(ctx, args, repos)
 	if err != nil {
 		return nil, err
 	}
@@ -569,7 +571,7 @@ func FindRepoFiles(ctx context.Context, args FileFindArgs, repos []*FileFindRepo
 	if err != nil {
 		return nil, err
 	}
-	out.Coverage = coverage
+	out.Coverage, out.Away = coverage, away
 	return out, nil
 }
 
@@ -617,7 +619,8 @@ func (self *harnessFindTool) repoNames(ctx context.Context, args FileFindArgs) (
 	if err != nil {
 		return nil, nil, err
 	}
-	return fileRepoSets(ctx, args, harnessFindRepos(ctx, network, self.harness.clock))
+	sets, coverage, _, err := fileRepoSets(ctx, args, harnessFindRepos(ctx, network, self.harness.clock))
+	return sets, coverage, err
 }
 
 // A person's search uses the same standing policy and credential filter as

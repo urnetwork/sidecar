@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sync"
@@ -257,14 +258,37 @@ func TestAClosedMoveIsOfferedNowhere(t *testing.T) {
 			t.Fatalf("open %t: this device was asked for its part: %t", open, !open)
 		}
 		state := &SidecarStorageState{}
-		if state.readHosted(limits); state.CanMoveToHosted != open {
+		if state.readHosted(limits, true); state.CanMoveToHosted != open {
 			t.Fatalf("open %t: the storage's page offers it: %t", open, state.CanMoveToHosted)
+		}
+		// Pro without a compute plan keeps its storage on its devices (DESIGN-UI ST13)
+		if state.readHosted(limits, false); state.CanMoveToHosted {
+			t.Fatalf("open %t: the storage's page offers the move to a plan that keeps no storage with our servers", open)
 		}
 	}
 	// closed since the limits were read
 	mover.set(func() { mover.lookErr = errStorageMoveClosed })
 	if look, err := moves.Look(t.Context()); err != nil || look != nil {
 		t.Fatalf("the look %+v, %v", look, err)
+	}
+}
+
+// The storage's page offers the move once api says that the plan has storage with our servers (DESIGN-UI ST13). On Pro
+// alone a Team's move could begin, and nothing is offered.
+func TestThePlansStorageIsOfferedOnceApiSaysSo(t *testing.T) {
+	moves, _, _ := newTestStorageMoves(t, t.Context())
+	limits := ""
+	moves.sidecar.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, requestBody []byte) (*http.Response, error) {
+		return syntheticResponse(request, http.StatusOK, limits, nil), nil
+	}})
+	for _, offered := range []bool{false, true, false} {
+		limits = fmt.Sprintf("{\"tier\":\"pro\",\"limits\":{},\"storage_hosted\":false,\"storage_move_open\":true,\"storage_offered\":%t}", offered)
+		if err := moves.sidecar.refreshStorageLimits(t.Context(), moves.sidecar.sidecarApi); err != nil {
+			t.Fatal(err)
+		}
+		if state := moves.sidecar.StorageStatus(); state.CanMoveToHosted != offered {
+			t.Errorf("api says %t, and the storage's page offers the move: %t", offered, state.CanMoveToHosted)
+		}
 	}
 }
 

@@ -711,6 +711,12 @@ func (self *evsHttp) withQueueEndpoint(ctx context.Context) (context.Context, *e
 	return context.WithValue(ctx, evsHttpQueueEndpointKey{}, selected), endpoint
 }
 
+// Whether the client went over to another store since ctx was bound to one (withQueueEndpoint).
+func (self *evsHttp) queueEndpointLeft(ctx context.Context) bool {
+	selected, ok := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint)
+	return ok && selected.owner == self && selected.configured != self.endpoint.Load()
+}
+
 // A successful response and the endpoint that sent its request, including after a retry.
 type evsHttpResponse struct {
 	*http.Response

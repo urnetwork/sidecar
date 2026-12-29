@@ -475,6 +475,7 @@ type storageProgramStoreCall struct {
 	Tip         *bridge.AuthPin          `json:"tip,omitempty"`
 	SidecarId   Id                       `json:"sidecar_id,omitzero"`
 	PeerId      Id                       `json:"peer_id,omitzero"`
+	RepoId      Id                       `json:"repo_id,omitzero"`
 	Signed      []byte                   `json:"signed,omitempty"`
 	Folder      *storageProgramFolderRef `json:"folder,omitempty"`
 	Ids         []Id                     `json:"ids,omitempty"`
@@ -817,6 +818,13 @@ func (self *storageProgramHeldStore) WakeHosted() {
 // See StorageHeld.
 func (self *storageProgramHeldStore) FilePairingRevoke(ctx context.Context, holderId Id, peerId Id, signed []byte) error {
 	return self.call(ctx, "file_pairing_revoke", &storageProgramStoreCall{SidecarId: holderId, PeerId: peerId, Signed: signed}, nil)
+}
+
+// See StorageHeld.
+func (self *storageProgramHeldStore) RepoHasRefs(ctx context.Context, repoId Id) (bool, error) {
+	has := false
+	err := self.call(ctx, "repo_has_refs", &storageProgramStoreCall{RepoId: repoId}, &has)
+	return has, err
 }
 
 // See StorageHeld.

@@ -419,6 +419,15 @@ func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, 
 	return cli.printTeamActReply(reply, proposal.Needed)
 }
 
+// The role that a member's admission changes, which a member gets another one by, maybe a lesser one; nil for any other
+// change, and for the admission of somebody who is no member yet.
+func urTeamMemberRoleChange(proposal *sidecar.TeamAccessProposal) *sidecar.TeamAccessRoleChange {
+	if proposal.Change != sidecar.TeamAccessChangeMemberAdmit || proposal.MemberId == nil || proposal.RoleBefore == "" {
+		return nil
+	}
+	return &sidecar.TeamAccessRoleChange{MemberId: *proposal.MemberId, Before: proposal.RoleBefore, After: proposal.Role}
+}
+
 // Whom a waiting change lets in or gives a role.
 func urTeamProposalGains(proposal *sidecar.TeamAccessProposal) []sidecar.Id {
 	// the core's own, whose addresses the signature has to carry, and whoever this ur sees gain
@@ -433,7 +442,11 @@ func urTeamProposalGains(proposal *sidecar.TeamAccessProposal) []sidecar.Id {
 			ids = append(ids, change.MemberId)
 		}
 	}
-	if proposal.MemberId != nil && (proposal.Change == sidecar.TeamAccessChangeMemberAdmit || proposal.Change == sidecar.TeamAccessChangeDeviceAdmit ||
+	if change := urTeamMemberRoleChange(proposal); change != nil {
+		if urTeamRoleGains(change) {
+			ids = append(ids, change.MemberId)
+		}
+	} else if proposal.MemberId != nil && (proposal.Change == sidecar.TeamAccessChangeMemberAdmit || proposal.Change == sidecar.TeamAccessChangeDeviceAdmit ||
 		proposal.Change == sidecar.TeamAccessChangeEnclaveAdmit) {
 		ids = append(ids, *proposal.MemberId)
 	}
@@ -480,20 +493,26 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 		}
 	}
 	lines, said := []string{}, true
+	addRole := func(change *sidecar.TeamAccessRoleChange) {
+		if asked {
+			lines = append(lines, self.roleChangeLines(change, addresses)...)
+		} else {
+			lines = append(lines, fmt.Sprintf("%s: %s now, %s then", self.asked(change.MemberId, nil), urTeamRoleText(change.Before), urTeamRoleText(change.After)))
+		}
+	}
 	switch proposal.Change {
 	case sidecar.TeamAccessChangeRoles:
 		for _, change := range proposal.Roles {
-			if change == nil {
-				continue
-			}
-			if asked {
-				lines = append(lines, self.roleChangeLines(change, addresses)...)
-			} else {
-				lines = append(lines, fmt.Sprintf("%s: %s now, %s then", self.asked(change.MemberId, nil), urTeamRoleText(change.Before), urTeamRoleText(change.After)))
+			if change != nil {
+				addRole(change)
 			}
 		}
 	case sidecar.TeamAccessChangeMemberAdmit:
-		lines = append(lines, fmt.Sprintf("lets in %s, as %s", who, urTeamRoleText(proposal.Role)))
+		if change := urTeamMemberRoleChange(proposal); change != nil {
+			addRole(change)
+		} else {
+			lines = append(lines, fmt.Sprintf("lets in %s, as %s", who, urTeamRoleText(proposal.Role)))
+		}
 	case sidecar.TeamAccessChangeRoleRights:
 		role := "one of the team's roles"
 		if proposal.RoleId != nil {

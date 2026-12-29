@@ -29,6 +29,7 @@ func TestGkmSidecarStandingFollowsTheRow(t *testing.T) {
 	net.fixture.admission(revoked).Row.RevokedAt = net.fixture.next()
 	parked := net.fixture.device(net.member)
 	net.fixture.admission(parked).Row.ParkedAt = net.fixture.next()
+	letIn := net.fixture.device(net.member, recoveryKey, net.memberDevice.Bytes(), NewId().Bytes())
 	view := net.view(t, 1)
 
 	if standing := GkmSidecarStandingAt(view, NewId(), aclTestNow); standing != nil {
@@ -53,6 +54,14 @@ func TestGkmSidecarStandingFollowsTheRow(t *testing.T) {
 	}
 	if standing := GkmSidecarStandingAt(view, parked, aclTestNow); standing == nil || !standing.Parked || standing.Revoked {
 		t.Errorf("a parked device: %+v", standing)
+	}
+
+	// who let it in: the sidecars among its admission's signers that the state holds, and no recovery key
+	if standing := GkmSidecarStandingAt(view, letIn, aclTestNow); standing == nil || !slices.Equal(standing.AdmissionSignerIds, []Id{net.memberDevice}) {
+		t.Errorf("a device that its member's other device let in: %+v", standing)
+	}
+	if standing := GkmSidecarStandingAt(view, recovered, aclTestNow); standing == nil || len(standing.AdmissionSignerIds) != 0 {
+		t.Errorf("a device that a recovery binding alone let in: %+v", standing)
 	}
 
 	agent := GkmSidecarStandingAt(view, net.coveredAgent, aclTestNow)

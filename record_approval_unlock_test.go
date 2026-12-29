@@ -553,6 +553,42 @@ func TestUnlockFollowsTheNetworksPolicy(t *testing.T) {
 	}
 }
 
+// On a computer whose person has no presence key there, ur's terminal takes the unlock wherever the policy counts one: by
+// name, and where it names no list, whose rows hold the format's three alone. A list that names other channels leaves a
+// denial to give here, and says so.
+func TestTheTerminalTakesAnUnlockThatThePolicyCounts(t *testing.T) {
+	const device, presence = protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE
+	world := newTestUnlockWorld(t)
+	governed := &testWhereStates{}
+	// this device filed nothing through its gate, whose inbox so has no request that a decision made here would wake
+	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{
+		args:  &ApprovalArgs{States: func() (ApprovalStates, error) { return governed, nil }},
+		inbox: &ApprovalInbox{},
+	}))
+	own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "")
+	for _, tc := range []struct {
+		name     string
+		evidence []protocol.ApprovalChannel
+		channel  protocol.ApprovalChannel
+		counts   bool
+	}{
+		{name: "no list", evidence: spendAllChannels, channel: ApprovalChannelUnlock, counts: true},
+		{name: "a list with it", evidence: []protocol.ApprovalChannel{device, presence, ApprovalChannelUnlock}, channel: ApprovalChannelUnlock, counts: true},
+		{name: "a key's list", evidence: []protocol.ApprovalChannel{presence}, channel: presence, counts: true},
+		{name: "another device's list", evidence: []protocol.ApprovalChannel{device}, channel: presence},
+	} {
+		world.states.rule.evidence, governed.evidence = tc.evidence, tc.evidence
+		decisions := []string{SidecarDecisionApprove, SidecarDecisionDeny}
+		if !tc.counts {
+			decisions = []string{SidecarDecisionDeny}
+		}
+		if item := world.listed(world.approver, own.ApprovalId()); item.Channel != tc.channel || item.Uncounted == tc.counts || !slices.Equal(item.Decisions, decisions) {
+			t.Errorf("%s: the terminal lists channel %s, uncounted %v, decisions %q; want channel %s, uncounted %v, decisions %q",
+				tc.name, item.Channel, item.Uncounted, item.Decisions, tc.channel, !tc.counts, decisions)
+		}
+	}
+}
+
 // Where the person registered a presence key, ur's terminal keeps asking for that, which counts for more.
 func TestAPresenceKeyKeepsItsPlaceInTheTerminal(t *testing.T) {
 	world := newTestUnlockWorld(t)

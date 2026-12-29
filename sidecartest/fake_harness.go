@@ -109,6 +109,25 @@ func (self *FakeProcessTable) SpawnPid(pid int, parentPid int, name string) *sid
 	return &copied
 }
 
+// The process that runs at pid, under parentPid, with the start that the system gives of it: a program that the test
+// started itself and that calls over a real socket (sidecar.DaemonPeerStands). For a table around the test's own process
+// (NewFakeProcessTableOfThisProcess), whose every other process is older. An error where the system tells no start of it.
+func (self *FakeProcessTable) SpawnStarted(pid int, parentPid int, name string) (*sidecar.ProcessInfo, error) {
+	started, err := sidecar.SystemProcessTable().Process(pid)
+	if err != nil {
+		return nil, err
+	}
+	if !started.Identity.Known() {
+		return nil, sidecar.ErrProcessUnknown
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	process := &sidecar.ProcessInfo{Identity: started.Identity, ParentPid: parentPid, Name: name}
+	self.pidProcesses[pid] = process
+	copied := *process
+	return &copied, nil
+}
+
 // The start of a process spawned now at pid, with stateLock held.
 func (self *FakeProcessTable) startMillis(pid int) int64 {
 	if self.own.Known() {
