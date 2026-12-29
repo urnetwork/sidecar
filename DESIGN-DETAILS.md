@@ -5038,6 +5038,9 @@ page(cursor, budget):
           kept only if it is its document's current entry (the version table), not erased, inside since
           and until, and after W; pushed into a heap of K; the pass ends at a file whose time_max_ms is
           older than the heap's K-th member
+      an all shard is one step of the budget: where PageCpu leaves no room for a step as long as the page's
+      longest, K ends at the last candidate newer than that shard's time_max_ms, which is the time where the
+      order goes on (status PARTIAL); a page's first step always runs
       too broad: the engine's verdict of §16.10, a partition with more than TooBroadCandidateCount
       candidates, is taken by one count of the partition: for each repo's buckets at page 0, and for its
       all at the first page whose pass reads an all shard; the cursor keeps the verdict
@@ -5059,7 +5062,7 @@ page(cursor, budget):
   the cursor keeps W', the counts and this reply
 ```
 
-`checked_through_ms` therefore claims one thing: every candidate of the cursor's text-served repos whose time is above it has been examined, and is in a page already sent exactly when it matched. Ties at that time are not claimed. A hit verified but held back for size is not claimed, because W' stops before it (7.1's D). After the candidates, the tail: the hits of repos served from the index, confirmed then possible, ranked as a phone ranks them (§11.14's rank row), then near hits, when a term has fewer than 3 exact hits or `fuzzy` is set. The tail claims no span. TOO_BROAD ends the cursor's work on the page that finds it: the reply holds what display fields confirm, the counts, complete true, and it moves no span; the spans of earlier pages stand.
+`checked_through_ms` therefore claims one thing: every candidate of the cursor's text-served repos whose time is above it has been examined, and is in a page already sent exactly when it matched. Ties at that time are not claimed. A hit verified but held back for size is not claimed, because W' stops before it (7.1's D). After the candidates, the tail: the hits of repos served from the index, confirmed then possible, ranked as a phone ranks them (§11.14's rank row), then near hits, when a term has fewer than 3 exact hits or `fuzzy` is set. All's shards are read before all is ranked, each a step of the page's budget as above: a page without room for the next one ends, with no hit where it has none, and the next page goes on there, so no page's cost grows with how far down the search is. The tail claims no span. TOO_BROAD ends the cursor's work on the page that finds it: the reply holds what display fields confirm, the counts, complete true, and it moves no span; the spans of earlier pages stand.
 
 **Resuming.** A request whose `until_ms` is below its search's real upper bound is how a reopened or failed-over leg resumes: the new cursor's candidates are those at or below it, so it starts at the first candidate the old one had not accounted for, ties included. `since_ms` and `until_ms` are inclusive bounds on a row's time, 0 for none.
 

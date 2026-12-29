@@ -903,11 +903,13 @@ func (self *testInstructionsUnplugged) RoundTrip(request *http.Request) (*http.R
 	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")}
 }
 
-// A run opens while the member's store is away: it takes the instructions, the cache mode and the models key of a model on this device
-// as the store gave them last, and goes on without a memory this device has never read (D-PAR-10). Each is the Sidecar's own read.
+// A run opens while the member's store is away: it takes the instructions, the cache mode, the models key of a model on this device and
+// who reviews its work as the store gave them last, and goes on without a memory this device has never read (D-PAR-10). Each is the
+// Sidecar's own read.
 func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 	ctx := t.Context()
-	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Dana's standing text","harness":{"cache_longer":"auto"},"models":{"default":"kept-model"}}`)
+	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Dana's standing text","harness":{"cache_longer":"auto"},"models":{"default":"kept-model"},`+
+		`"agent_reviewers":{"lead":{"reviewer":{"model":"auto","on":true}}}}`)
 	core := world.core
 	checkRun := func(when string) {
 		t.Helper()
@@ -924,6 +926,9 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 		if read, err := core.ModelsKeyOnDevice(ctx); err != nil || read.Key.Default != "kept-model" {
 			t.Errorf("%s, the models key reads %+v: %v", when, read, err)
 		}
+		if reviews, err := core.deliveryReviewSettings(ctx); err != nil || !reviews.agents["lead"].Reviewer.On {
+			t.Errorf("%s, the reviewers read %+v: %v", when, reviews, err)
+		}
 	}
 	check("with the store there")
 
@@ -936,6 +941,9 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 	checkRun("with the store down")
 	if read, err := core.ModelsKeyOnDevice(ctx); read != nil || !harnessStoreAway(err) {
 		t.Errorf("with the store down, the models key reads %+v: %v", read, err)
+	}
+	if reviews, err := core.deliveryReviewSettings(ctx); reviews != nil || !errors.Is(err, ErrHarnessReviewUnavailable) {
+		t.Errorf("with the store down, the reviewers read %+v: %v", reviews, err)
 	}
 
 	unplugged := &testInstructionsUnplugged{}

@@ -141,6 +141,9 @@ type CloudSettings struct {
 	// in every build but a test's, for the release's own page and the release keys built in.
 	enclaveRelease     CloudEnclaveReleaseSource
 	enclaveReleaseKeys *releasesig.Keys
+	// A test's client of the chip makers' and Google's certificates for the evidence of the person's own cloud
+	// (SetEnclaveCollateralForTest); nil for the one over the Sidecar's own egress.
+	enclaveCollateral *AttestCollateralClient
 }
 
 // The client that reaches a cloud on transport, nil for a nil transport, which leaves the adapter its own.

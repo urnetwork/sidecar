@@ -27,9 +27,11 @@ type harnessReviewStart struct {
 	workers  []string
 }
 
-// Both switches come from the same verified read of the current member's config.
+// Both switches come from the same verified read of the current member's config. Every prompt asks for them, so where the store doesn't
+// answer they are the ones that this device last read, as a model on it goes by (models_member_held.go): the turn goes on. A reviewer
+// that is on stays on, and one that runs elsewhere is refused at its own check, which reads the vault.
 func (self *Sidecar) deliveryReviewSettings(ctx context.Context) (*harnessReviewSettings, error) {
-	read, err := self.ModelsKey(ctx)
+	read, err := self.ModelsKeyOnDevice(ctx)
 	if err != nil || read == nil || read.Unreadable {
 		return nil, ErrHarnessReviewUnavailable
 	}

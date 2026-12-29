@@ -3707,7 +3707,7 @@ refused  the reason in words: not one of the person's own devices, no such offer
 | Operation | Members and meaning |
 |---|---|
 | `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. A person's own request may name the `program` it is work of, a 32-hex id, which decides only whether the run queues behind that program's work (§34.11). An agent's request leaves it out: its card says it. |
-| `queued` | `device`, `label`, `place`, optional `reason`. Show why the run queued under §34.11. Omit `reason` where its sender chose Queue. |
+| `queued` | `device`, `label`, `place`, optional `reason` and `can_start`. Show why the run queued under §34.11. Omit `reason` where its sender chose Queue. `can_start` is true where the harness can start another session for this run: only then does the card offer to start it now instead. |
 | `started` | `path`, and with the path `new-session` alone the required `reason`. Show why that delivery was chosen under §34.11. |
 | `progress` | `state` (working or waiting), optional `tool`, `text` and `notice` (cannot stop, after the turn, starts after the next turn). Keep tool output out of progress. |
 | `prompt` | `tool`, `text` and `at` (relay or session). |

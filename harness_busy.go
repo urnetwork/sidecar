@@ -85,6 +85,11 @@ type HarnessSessionRequest struct {
 	Apart bool
 }
 
+// Whether the harness can start another session for what request needs.
+func (self *HarnessSessionFacts) starts(request HarnessSessionRequest) bool {
+	return self.CanStart && self.CanPrompt && (!request.ReadOnly || self.CanReadOnly)
+}
+
 // A card's disposition. A reservation counts toward the device limit until
 // it starts and finishes, is withdrawn or is returned to the queue.
 type HarnessSessionDecision struct {
@@ -257,7 +262,7 @@ func (self *HarnessSessionQueue) decide(facts HarnessSessionFacts, request Harne
 	}
 	// Auto's own reason to queue stands whatever the harness can do; only a
 	// session this run would start asks for the harness to start one (K-35).
-	if !facts.CanStart || !facts.CanPrompt || request.ReadOnly && !facts.CanReadOnly {
+	if !facts.starts(request) {
 		return queue(harnessQueuedNoStart, false)
 	}
 	if beside != "" {
