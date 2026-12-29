@@ -78,6 +78,41 @@ func mcpSearchDocumentKeys(ctx context.Context, call *McpCall, name string, out 
 	return false
 }
 
+// The context key of when a call's first search began.
+type mcpSearchBeganKey struct{}
+
+// answer's result, its JSON and whether that holds a secret. A search whose proof of its document ids ended on the way
+// here, as when an entry of the record came in, reads those ids as secrets. It has shown nothing yet, so it begins anew,
+// as one that ends before its tool answers does (SearchToolSettings.RestartCount), inside the same wait. A page of a
+// cursor can't be read again, and answers that its search ended.
+func mcpAnswerAnew[In, Out any](ctx context.Context, call *McpCall, in *In, answer func(ctx context.Context) (*Out, []byte, bool, error)) (*Out, []byte, bool, error) {
+	began := time.Time{}
+	if call.Session != nil {
+		began = call.Session.server.clock.Now()
+	}
+	for restart := 0; ; restart += 1 {
+		out, data, isSecret, err := answer(ctx)
+		if search, ok := any(out).(interface{ ProofEnded() bool }); err != nil || !isSecret || !ok || !search.ProofEnded() {
+			return out, data, isSecret, err
+		}
+		page, isSearch := any(in).(*sidecar.SearchToolArgs)
+		if ctx.Err() != nil || isSearch && page.Cursor != "" || mcpSearchSettings(call).RestartCount <= restart {
+			return out, nil, false, errMcpSearchExpired
+		}
+		if restart == 0 {
+			ctx = context.WithValue(ctx, mcpSearchBeganKey{}, began)
+		}
+	}
+}
+
+// The bounds of a call's searches.
+func mcpSearchSettings(call *McpCall) *sidecar.SearchToolSettings {
+	if call.Session != nil && call.Session.server.settings.SearchTools != nil {
+		return call.Session.server.settings.SearchTools
+	}
+	return sidecar.DefaultSearchToolSettings()
+}
+
 // The production search of a call: its network's SearchTools, the hosted Sidecar's.
 func mcpSearchOfNetwork(call *McpCall) (McpSearch, error) {
 	holder, ok := call.Network.(interface {
@@ -149,10 +184,7 @@ func mcpSearchError(err error) error {
 // the call returns by wait_ms whatever it waited for its admission. A wait_ms outside its range is refused here as
 // the search would refuse it.
 func mcpSearchAdmit(ctx context.Context, call *McpCall, waitMs *int, newSearch bool) (func(), *int, error) {
-	settings := call.Session.server.settings.SearchTools
-	if settings == nil {
-		settings = sidecar.DefaultSearchToolSettings()
-	}
+	settings := mcpSearchSettings(call)
 	wait := settings.Wait
 	if waitMs != nil {
 		wait = time.Duration(*waitMs) * time.Millisecond
@@ -161,7 +193,10 @@ func mcpSearchAdmit(ctx context.Context, call *McpCall, waitMs *int, newSearch b
 		}
 	}
 	clock := call.Session.server.clock
-	start := clock.Now()
+	start, isAnew := ctx.Value(mcpSearchBeganKey{}).(time.Time)
+	if !isAnew {
+		start = clock.Now()
+	}
 	release, err := call.Session.AdmitSearch(ctx, wait, newSearch)
 	if err != nil {
 		return nil, nil, err
