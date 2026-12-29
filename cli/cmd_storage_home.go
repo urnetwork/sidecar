@@ -382,6 +382,9 @@ func urStorageHomeProgressLine(migration *sidecar.DaemonStorageMigration) string
 		if text := urStorageEnclaveStoppedText(migration.StoppedCode); text != "" {
 			line = strings.TrimSuffix(text, ".")
 		}
+	case waits == sidecar.StorageMoveWaitDevice && here:
+		// it is the device that the storage comes from
+		line = fmt.Sprintf("%s isn't online. Open URnetwork there, and the move goes on", urStorageMoveNamed(migration.Source.Name))
 	case waits == sidecar.StorageMoveWaitDevice, waits == sidecar.StorageMoveWaitConnection && !here:
 		line = fmt.Sprintf("%s isn't online. Open URnetwork there, and the move goes on", place)
 	case waits == sidecar.StorageMoveWaitRoom && !here:

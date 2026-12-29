@@ -88,6 +88,9 @@ type StorageMigrationWholeAccess struct {
 	// Places a repo the source has cut at the destination and copies its key objects there, idempotently.
 	// arrivalId is the id that the destination keeps the arrival under, migrationId's own but for a copy made anew.
 	Arrive func(ctx context.Context, migrationId Id, arrivalId Id, repoId Id) error
+	// Whether the destination still deletes a copy of the repo that it gave away earlier, so that Arrive would wait
+	// (StorageStillFrees); nil where the destination is no store of this device's.
+	StillFrees func(ctx context.Context, repoId Id) (bool, error)
 	// Has this device's clients use the destination, idempotently.
 	Switch func(ctx context.Context) error
 	// Whether the source has nothing left to say before the switch: this device's clients use the destination already,
