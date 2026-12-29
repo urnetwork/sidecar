@@ -1,0 +1,21 @@
+ur plan: use your own ChatGPT or Grok plan for your agents
+
+Signs this device in to a plan that you pay OpenAI or xAI for, so that agents of
+ur harness can use its models. The sign-in is for this device alone. Only you
+can connect, change or end a plan, on a terminal, and never an agent.
+
+Options:
+  <id>  the plan: chatgpt or grok
+
+Examples:
+  ur plan ls
+      the plans, and how each stands
+  ur plan connect chatgpt
+      signs in with your ChatGPT plan
+  ur plan background chatgpt off
+      only you use the plan, and no scheduled run
+
+See also:
+  ur provider-key
+  ur models
+  ur harness

@@ -1,0 +1,23 @@
+ur account: your account's name, sign-ins, API keys and apps
+
+By itself it lists what you can do here and where. The other commands work on
+your URnetwork account, which only you can change: each asks you to sign in on
+the terminal, uses that sign-in for this one command and then signs out again.
+An agent can't run them.
+
+Options:
+  --network=<net>  one of your account's networks, by its name or id; the one
+      that you sign in to if left out
+
+Examples:
+  ur account
+      what there is, and the command or page for each
+  ur account sessions
+      every place where you are signed in
+  ur account api-keys
+      the keys that your own programs use
+
+See also:
+  ur login
+  ur pro
+  ur logout

@@ -1,0 +1,21 @@
+ur status: whether ur works here, and what keeps it from working
+
+Shows the version that runs, each network with its state and what it waits for,
+what isn't saved yet, which local services other computers can reach, where the
+keys are kept, whether a newer ur is out, and whether the servers answer. Where
+something needs you, it names the command for it. It changes nothing.
+
+Options:
+  --stats  also count what ur has done since it started: messages taken, dropped
+      and refused
+
+Examples:
+  ur status
+      the whole picture
+  ur status --stats
+      the same, with the counts
+
+See also:
+  ur doctor
+  ur devices
+  ur approvals

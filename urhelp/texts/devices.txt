@@ -1,0 +1,22 @@
+ur devices: your devices in the network, and those that want in
+
+By itself it lists your own devices, this one marked, each with its id, name,
+state and when it was let in, and below them those that wait to be let in. ur
+approve device lets one in. ur devices list has every device of the network,
+those of other members too.
+
+Options:
+  <device>  a device, by its name or its id, as ur devices shows them
+
+Examples:
+  ur devices
+      your devices, and those that wait
+  ur devices name dana-laptop kitchen
+      gives the device dana-laptop the name kitchen
+  ur devices revoke dana-phone
+      takes a device out of the network, after your yes
+
+See also:
+  ur approve device
+  ur pair
+  ur account sessions

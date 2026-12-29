@@ -1,0 +1,22 @@
+ur uninstall-daemon: stop running ur by itself, or remove all of it
+
+Undoes ur install-daemon: the background program no longer starts by itself, and
+other commands start it when they need it. If this computer is an indexer of
+your network, it gives that up first, after your yes. While the network's
+storage is on it, the storage has to move first: ur storage migrate.
+
+Options:
+  --purge  also sign out of every network here and delete everything that ur
+      keeps on this computer, its keys too. It names what has no other copy and
+      asks you first. If a network can't be reached, nothing is deleted
+
+Examples:
+  ur uninstall-daemon
+      ur no longer starts by itself, and you stay signed in
+  ur uninstall-daemon --purge
+      signs out and deletes what ur keeps here, after your yes
+
+See also:
+  ur install-daemon
+  ur logout
+  ur storage export

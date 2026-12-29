@@ -1,0 +1,15 @@
+ur keys ls: your presence keys and SSH keys
+
+One line for each key: its id, its kind, which device added it, and until when
+it counts. A presence key that is on this computer is marked. Keys that were
+added or removed a moment ago say that they still wait for the network.
+
+Examples:
+  ur keys ls
+      your keys
+  ur keys ls --network=plum-home
+      those in one of several networks
+
+See also:
+  ur keys rm
+  ur devices

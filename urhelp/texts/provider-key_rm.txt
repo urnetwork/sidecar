@@ -1,0 +1,14 @@
+ur provider-key rm: remove a key from all your devices
+
+Asks for your yes. The key itself still works until you delete it with the
+provider: ur gives you the page for that.
+
+Examples:
+  ur provider-key rm anthropickey
+      no device of yours uses it any more
+  ur provider-key rm plumkey --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur provider-key
+  ur provider-key add

@@ -1,0 +1,20 @@
+ur provider-key enclave: let a cloud computer's agents use your keys
+
+A cloud computer of yours then keeps a copy of your keys, out of its agents'
+reach, and they use them up to each key's limit. With neither on nor off it says
+how it stands. ur asks for your yes before a change.
+
+Options:
+  <enclave-id>  the cloud computer's id, as ur enclave ls shows it
+  on            its agents may use your keys
+  off           they may not
+
+Examples:
+  ur provider-key enclave 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      whether its agents may
+  ur provider-key enclave 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 on
+      lets them
+
+See also:
+  ur enclave ls
+  ur provider-key

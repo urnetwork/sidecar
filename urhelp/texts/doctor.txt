@@ -1,0 +1,23 @@
+ur doctor: check ur on this computer, and repair what it can
+
+Looks at ur itself, updates, the clock, the servers, your sign-in and keys, the
+agents that ur is set up in, mail's domain records and who may read ur's files.
+It lists what is wrong, shows the repairs and asks once. It never uses sudo:
+such a command it prints for you to run. It looks at every ur instance here;
+ur --instance=<name> doctor looks at one. Run it as yourself, not as root.
+Status 0 means that all is well, 1 that something still needs you.
+
+Options:
+  --dry-run  show what is wrong and the repairs, and change nothing
+  --yes      repair without asking. An agent can't use it
+
+Examples:
+  ur doctor
+      checks everything, and repairs after your yes
+  ur doctor --dry-run
+      only looks
+
+See also:
+  ur status
+  ur install
+  ur update

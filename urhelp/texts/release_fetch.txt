@@ -1,0 +1,21 @@
+ur release fetch: download the newest release of ur, checked
+
+Writes the release's statement, its sums and both signatures to a new folder,
+with the files you name, checks all of it as ur update does and prints the
+version. It installs nothing. If anything is wrong no folder is left. Status 3
+says that no release is published yet, 1 that something failed.
+
+Options:
+  <dir>   the folder to make, which must not be there yet
+  <file>  a file of the release to download too, by the name in SHA256SUMS; may
+      be given more than once
+
+Examples:
+  ur release fetch ./ur-release
+      the signed statement and sums alone
+  ur release fetch ./ur-release ur-2026.12.29-linux-amd64.tar.gz
+      these and the archive for Linux
+
+See also:
+  ur release verify
+  ur update

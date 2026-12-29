@@ -1,0 +1,15 @@
+ur plan ls: the plans you can connect, and how each stands
+
+One line for each: the plan, your account there, whether it works or why not,
+until when its limit holds, which way its calls leave, and which other programs
+may use it.
+
+Examples:
+  ur plan ls
+      both plans
+  ur plan ls --json
+      the same for a program
+
+See also:
+  ur plan connect
+  ur compute spend

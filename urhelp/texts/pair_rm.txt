@@ -1,0 +1,14 @@
+ur pair rm: end the pairing with a device
+
+Neither device reaches the other's services any more. Both stay in your network.
+ur asks for your yes, and the other device hears of it once it is online.
+
+Examples:
+  ur pair rm kitchen
+      ends the pairing with kitchen, after your yes
+  ur pair rm 01a2c0c8
+      names the device by the start of its id
+
+See also:
+  ur pair ls
+  ur devices revoke

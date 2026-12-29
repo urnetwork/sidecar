@@ -1,0 +1,32 @@
+ur devices revoke: take one of your devices out of the network
+
+The device gets nothing new and can't act for you any more. It keeps what it
+already downloaded, and is signed out of URnetwork too. ur asks whether you
+still have the device, shows all that ends with it, and asks for your yes, and
+for your fingerprint, face or key if you have set one up. In a Team, a second
+admin may have to approve it. This computer itself leaves with ur logout.
+
+Options:
+  --still-have   you still have the device: what it did so far stays valid
+  --compromise   it is lost or stolen: what it did since you last had it doesn't
+      count any more either
+  --since=<since>
+      with --compromise: when you last had it, as a time such as
+      2026-12-24T18:00:00Z or a position in the network's log. ur asks if it is
+      left out
+  --keep-key=<key_id>
+      keep this key, which the device added and which would go with it; may be
+      given more than once
+
+Examples:
+  ur devices revoke dana-phone
+      asks whether you still have it, then for your yes
+  ur devices revoke dana-phone --still-have
+      an old phone that you give away
+  ur devices revoke dana-phone --compromise --since=2026-12-24T18:00:00Z
+      a phone that was stolen that evening
+
+See also:
+  ur devices
+  ur logout
+  ur settings

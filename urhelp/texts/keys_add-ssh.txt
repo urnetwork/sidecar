@@ -1,0 +1,19 @@
+ur keys add-ssh: add your SSH key, to sign statements with
+
+Reads one public key file, shows the key's fingerprint and adds it to your
+membership after your yes. ur record attest then takes your signature by it. The
+private key never gets to ur, and a private key file is refused. It takes RSA of
+3072 bits or more and Ed25519. The key signs no approval.
+
+Options:
+  <path>  the public key file, the one that ends in .pub
+
+Examples:
+  ur keys add-ssh ~/.ssh/id_rsa.pub
+      adds your RSA key, after your yes
+  ur keys add-ssh ~/.ssh/id_ed25519.pub --network=plum-home
+      adds another one, in one of several networks
+
+See also:
+  ur keys ls
+  ur record attest

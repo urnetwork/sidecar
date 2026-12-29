@@ -1,0 +1,20 @@
+ur settings: settings that a device you removed left open
+
+When you remove a device, the settings it changed last aren't used any more. A
+limit that it set still holds until you say what you want, and may keep models
+from running. This lists those devices and each setting that waits for you, with
+the value that counts until then.
+
+Options:
+  <name>  a setting that waits for you, as ur settings lists it
+
+Examples:
+  ur settings
+      what waits for you, if anything
+  ur settings confirm
+      keeps the values shown, after your yes
+
+See also:
+  ur settings confirm
+  ur devices
+  ur models set

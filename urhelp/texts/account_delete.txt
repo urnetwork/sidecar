@@ -1,0 +1,19 @@
+ur account delete: delete your account and all that is in it, for good
+
+Deletes your network with its data and earnings, your sign-in and your place in
+every Team. It can't be undone. You sign in, ur says what goes, where it is
+stored and which subscriptions still charge you, and you type the account's name
+to confirm. Enter alone keeps the account. What this computer keeps of the
+network is erased too, and other networks here stay.
+
+Cancel an App Store subscription first: deleting the account doesn't end it. The
+last Owner of a Team has to make somebody else an Owner first.
+
+Examples:
+  ur account delete
+      shows what would go, and deletes it once you typed the name
+
+See also:
+  ur takeout
+  ur erase
+  ur logout

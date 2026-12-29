@@ -1,0 +1,14 @@
+ur plan retry: try a plan again now, before its limit should end
+
+After a limit ur waits until the plan should work again. Run this when you know
+that it works sooner, as after you changed your plan. ur asks for your yes.
+
+Examples:
+  ur plan retry chatgpt
+      uses the plan again from now on
+  ur plan retry grok --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur plan ls
+  ur plan wait

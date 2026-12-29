@@ -1,0 +1,31 @@
+ur uninstall: take ur out of Codex, Claude Code, Grok and others
+
+Takes ur's own entries out of an agent's settings and leaves yours. With no name
+it lists where ur is set up, for you to pick. You see each change before it is
+written, and say yes once. A skill that you edited stays. Your files, your sign
+in and ur itself stay too: ur uninstall-daemon and ur logout end those.
+
+Options:
+  <harness>  codex, claude or grok; several without --gateway. All are listed if
+      left out
+  --project  take it out of the folder you are in, and not out of your home
+  --all      every one that ur is set up in, without the list
+  --yes      write without asking. An agent can't use it
+  --dry-run  show the changes and write none
+  --gateway  only stop sending the agent's model calls through ur: it gets back
+      the models that it had, and everything else of ur stays. ur always asks
+
+Examples:
+  ur uninstall
+      lists where ur is set up, and takes it out of what you pick
+  ur uninstall codex
+      takes it out of Codex, after your yes
+  ur uninstall claude --gateway
+      Claude Code uses its own models again, and keeps ur
+  cd ~/code/lantern && ur uninstall --project
+      takes it out of one project
+
+See also:
+  ur install
+  ur logout
+  ur uninstall-daemon

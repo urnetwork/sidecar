@@ -1,0 +1,29 @@
+ur provider-key add: save a key of yours, or replace it
+
+Shows what the provider reads of yours, where you type "I understand" the first
+time, then asks for the key, hidden, and for a limit. ur tries the key before it
+saves it for all your devices. If you have a key of that provider already, the
+new one takes its place and keeps the limit and the models.
+
+Options:
+  <provider>         anthropic, openai, gemini, xai, openrouter, or custom for an
+      address of your own
+  --name=<name>      with custom: what to call it
+  --address=<url>    with custom: where it answers, such as
+      https://ai.plum.example/v1
+  --workspace=<id>   with anthropic: the workspace that the key is for
+  --limit=<usd>      the most it may cost in a calendar month (UTC), in dollars.
+      ur asks if it is left out, and suggests 20
+  --no-limit         no limit
+
+Examples:
+  ur provider-key add anthropic
+      asks for the key and the limit
+  ur provider-key add openai --limit=50
+      a key that may cost 50 dollars a month
+  ur provider-key add custom --name=plum --address=https://ai.plum.example/v1
+      a key for a server of your own
+
+See also:
+  ur provider-key models
+  ur provider-key limit

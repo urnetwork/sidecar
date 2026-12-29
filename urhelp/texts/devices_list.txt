@@ -1,0 +1,25 @@
+ur devices list: every device of the network, yours and others'
+
+Asks the server, so it also has devices that never ran ur, such as a phone with
+the URnetwork app. The connected ones come first, then the ones signed in last,
+100 at most. You sign in on the terminal for this command alone.
+
+Options:
+  --search=<text>  only those with this in the name, description, system or
+      model, or with this whole id; up to 100 characters
+  --connected      only those that are connected now
+  --all            the whole list, and not only the first 100
+  --network=<name>  one of your account's networks, by its name or id; the one
+      that you sign in to if left out
+
+Examples:
+  ur devices list
+      the first 100, and how many there are
+  ur devices list --search=phone --connected
+      the phones that are connected now
+  ur devices list --all --network=plum-home
+      every device of one network
+
+See also:
+  ur devices
+  ur devices revoke

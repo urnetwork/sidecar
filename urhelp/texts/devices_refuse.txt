@@ -1,0 +1,18 @@
+ur devices refuse: say no to a device that waits to be let in
+
+For a device in the list of those that wait which you don't know. After your yes
+it leaves the list and gets nothing. Whoever it belongs to can ask again. In a
+Team, an Owner or an admin may have to do this.
+
+Options:
+  <sidecar_id>  the id of the device that waits, as ur devices shows it
+
+Examples:
+  ur devices refuse 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      takes it off the list
+  ur devices refuse 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur devices
+  ur approve device

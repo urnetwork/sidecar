@@ -1,0 +1,18 @@
+ur account name: show your account's name, or change it
+
+The name is that of your own network. With no name it prints the one you have.
+With one it asks for your yes and then changes it. Nobody can take the old name
+for a while. You sign in on the terminal for this command alone.
+
+Options:
+  <name>  the new name; the one you have is shown if left out
+
+Examples:
+  ur account name
+      the name you have now
+  ur account name plum-home
+      changes it to plum-home, after your yes
+
+See also:
+  ur account
+  ur name

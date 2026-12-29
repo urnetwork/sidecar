@@ -1,0 +1,16 @@
+ur keychain recovery-bind: use the 12 words you have on this device too
+
+On Community each device keeps storage of its own. This makes the recovery code
+that you already have for the network count on this device as well, so that one
+code serves all of them. You type the 12 words hidden; they are neither shown
+nor sent anywhere. ur has you unlock this computer for it.
+
+Examples:
+  ur keychain recovery-bind
+      asks for the 12 words, and makes them count here
+  ur keychain recovery-bind --network=plum-home
+      the same for one of several networks
+
+See also:
+  ur keychain recovery-rotate
+  ur login

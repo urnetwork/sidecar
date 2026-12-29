@@ -1,0 +1,13 @@
+ur keychain pass: set or change the pass that opens ur's keys here
+
+Asks for the pass you have, where Enter alone means none, then twice for the new
+one. The new pass opens all of ur's keys on this device, so keep it to yourself.
+For a first pass ur also has you unlock this computer.
+
+Examples:
+  ur keychain pass
+      asks for the old pass, then for the new one
+
+See also:
+  ur unlock
+  ur keychain rotate

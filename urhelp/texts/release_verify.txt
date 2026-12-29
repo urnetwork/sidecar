@@ -1,0 +1,20 @@
+ur release verify: check that downloaded files are URnetwork's own
+
+Checks both signatures of SHA256SUMS in the folder, then each file beside it
+that the sums list. Files that aren't there are named and are no failure. If all
+is right it also prints the commit that ur was built from, so that anybody can
+build it again. Status 0 means that all is right; a missing or wrong signature
+or sum is status 1.
+
+Options:
+  <dir>  the folder with SHA256SUMS, its two signatures and what you downloaded
+
+Examples:
+  ur release verify ~/Downloads/ur
+      a line for each check
+  ur release verify . && echo "good"
+      the folder you are in, in a script
+
+See also:
+  ur release fetch
+  ur update

@@ -1,0 +1,15 @@
+ur provider-key keep: go on with a key that a removed device had
+
+A device you removed may still know a key it had. The safe way is a new key from
+the provider, saved with ur provider-key add. This says that you go on with the
+old one, and ur doesn't remind you again. ur asks for your yes.
+
+Examples:
+  ur provider-key keep anthropickey
+      goes on with this key
+  ur provider-key keep anthropickey --json
+      the same, and prints the key's state for a program
+
+See also:
+  ur provider-key add
+  ur devices revoke

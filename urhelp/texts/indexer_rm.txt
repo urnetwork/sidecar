@@ -1,0 +1,23 @@
+ur indexer rm: stop being an indexer, or stop holding storage or a copy
+
+Works on this computer and asks for your yes. It tells you if a cloud machine is
+kept running only because this computer is an indexer. A computer that holds the
+network's storage gives that up with --store first.
+
+Options:
+  --store  stop sharing the storage that is here, and keep it for this device
+      alone. Nothing moves until you start it with ur storage migrate
+  --copy   delete the full copy that this computer keeps. What only it has stays
+      until you ask again
+
+Examples:
+  ur indexer rm
+      this computer works for the network no more
+  ur indexer rm --scope=member
+      it works for you no more
+  ur indexer rm --copy
+      deletes the copy here
+
+See also:
+  ur indexer ls
+  ur storage migrate

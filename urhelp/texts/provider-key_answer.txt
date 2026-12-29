@@ -1,0 +1,19 @@
+ur provider-key answer: settings of a key that a removed device wrote
+
+After you remove a device, a limit or models that it set for a key wait for your
+word, and until then the stricter of its settings and yours counts. ur
+provider-key says when something waits. ur asks for your yes.
+
+Options:
+  keep  its settings are yours from now on
+  drop  yours from before count again
+
+Examples:
+  ur provider-key answer anthropickey keep
+      keeps what that device set
+  ur provider-key answer anthropickey drop
+      goes back to your own
+
+See also:
+  ur provider-key
+  ur settings

@@ -1,0 +1,18 @@
+ur provider-key choose: which models of a key your agents get
+
+The models you name are the ones they get from then on, and no other: name all
+of them each time. With none, they get none of this key. ur asks for your yes.
+
+Options:
+  <model>  a model's id, as ur provider-key models shows it; more than one may be
+      given
+
+Examples:
+  ur provider-key choose anthropickey claude-opus-5-6 claude-haiku-4-5
+      your agents get these two
+  ur provider-key choose anthropickey
+      they get none of this key
+
+See also:
+  ur provider-key models
+  ur models set

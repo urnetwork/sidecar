@@ -1,0 +1,18 @@
+ur account api-keys: the keys your own programs use your account with
+
+Lists each key's id, name, the day it was made and the day it ends, where it
+does. A key itself is shown only once, when it is made. You sign in on the
+terminal for this command alone.
+
+Options:
+  <key_id>  the id that ur account api-keys shows first on each line
+
+Examples:
+  ur account api-keys
+      your keys, each with its id
+  ur account api-keys create backup-script --expires=90d
+      makes a key that ends after 90 days
+
+See also:
+  ur account sessions
+  ur account apps

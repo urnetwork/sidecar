@@ -1,0 +1,22 @@
+ur keychain recovery-rotate: get your 12 words, or new ones
+
+Makes your recovery code, 12 words that let you back into the network when you
+have no device left, and shows them once, on the terminal. Write them down and
+keep them apart from this device. If you had a code before, the old one lets no
+new device in any more. ur asks for your yes and has you unlock this computer.
+In a Team an admin may have to approve it: keep the old words until then.
+
+Options:
+  --compromise  somebody else may have the old words: every repository you read
+      also gets new keys, and ur lists your devices to look through
+
+Examples:
+  ur keychain recovery-rotate
+      shows 12 new words, after your yes
+  ur keychain recovery-rotate --compromise
+      the same, after the old words got into other hands
+
+See also:
+  ur keychain recovery-bind
+  ur login
+  ur devices revoke

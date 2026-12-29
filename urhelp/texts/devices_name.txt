@@ -1,0 +1,21 @@
+ur devices name: give a device a name, for everybody in the network
+
+The name is what others see, and what you can write where a command takes a
+device. It works on a device of an Owner or Admin, and asks for your yes. Where
+an older device has the same name, the new one gets a number after it.
+
+Options:
+  <new_name>  small letters, digits and dashes, such as dana-laptop
+  --clear     take the name back; the device goes by its id then
+
+Examples:
+  ur devices name 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 dana-laptop
+      gives this device its first name
+  ur devices name dana-laptop kitchen
+      gives it another
+  ur devices name kitchen --clear
+      takes the name back
+
+See also:
+  ur devices
+  ur name

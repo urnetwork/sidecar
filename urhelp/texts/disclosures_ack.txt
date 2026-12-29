@@ -1,0 +1,19 @@
+ur disclosures ack: read one in full, and say that you understand it
+
+Shows the whole text on the terminal. Type "I understand" and what it covers can
+be used; anything else changes nothing. ur asks for the same by itself before
+the first use. Only a person can do this, never an agent.
+
+Options:
+  --network  say yes for the network's servers and cloud machines, which have no
+      person to ask. For an Owner or Admin
+
+Examples:
+  ur disclosures ack models:tiers
+      the page on how private each kind of model is
+  ur disclosures ack enclave:cathedral --network
+      lets the network's servers use what this covers
+
+See also:
+  ur disclosures
+  ur disclosures remove

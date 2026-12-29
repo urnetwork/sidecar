@@ -1,0 +1,23 @@
+ur provider-key: your own API keys at model providers, for your agents
+
+By itself, or with ls, it lists your keys: whether each works, its limit, what
+it cost this month and what waits for you. A key is typed hidden on the
+terminal, and all your devices then use it. Only you can add, change or remove
+one, never an agent.
+
+Options:
+  <key>  the key's name in ur, which ur provider-key shows first on each line,
+      such as anthropickey
+
+Examples:
+  ur provider-key
+      your keys, and what each cost this month
+  ur provider-key add anthropic --limit=20
+      saves a key that may cost 20 dollars a month
+  ur provider-key usage
+      what they were used for, by model
+
+See also:
+  ur plan
+  ur models
+  ur compute spend

@@ -1,0 +1,13 @@
+ur keychain rotate: put new keys under everything that ur keeps here
+
+Makes new keys for what ur keeps on this computer, and locks it under them.
+Nothing else changes: your pass, your 12 words and your networks stay as they
+are. It asks for your pass, where Enter alone means that none is set.
+
+Examples:
+  ur keychain rotate
+      asks for the pass, and makes the new keys
+
+See also:
+  ur keychain pass
+  ur keys rotate

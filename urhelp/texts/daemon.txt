@@ -1,0 +1,36 @@
+ur daemon: run ur's background program here, in the foreground
+
+The daemon holds your keys, keeps this computer connected and does the work of
+the other commands. You hardly need this: each command starts the daemon when
+there is none, and ur install-daemon keeps one running. Started by hand it runs
+until Ctrl-C and writes its log to standard error. An instance has one daemon.
+
+Options:
+  --port=<port>        the first port of its local services: git, then SSH for
+      git, mail sending and mail reading, one after the other; 17000 if left out
+  --listen=<ip>        an address that these take connections on, such as
+      127.0.0.1; may be given more than once, and is every address if left out
+  --ephemeral          keep everything in memory, so that nothing is left at its
+      end; for a machine that is thrown away
+  --allow-older        run although a newer release of ur ran here last
+  --auto-spawned       end once nothing uses it. Other commands start it so
+  --unit               ur install-daemon's: never end by itself
+  --app-started        the URnetwork app's, which started it
+  --app-ur=<path>      the app's: the ur that this one is a copy of
+  --mcp-evs-read-extension=<name>
+      offer agents this added form of reading files, which ur mcp asks for
+  --cloud-boot=<cloud>
+      gcp or aws, on a machine that the cloud wizard made: join with the invite
+      that the cloud holds. It needs --listen with a loopback address
+
+Examples:
+  ur daemon
+      runs it here until Ctrl-C
+  ur daemon --listen=127.0.0.1 --port=18000
+      only for programs on this computer, from port 18000 on
+  ur daemon --ephemeral
+      leaves nothing on the disk once it ends
+
+See also:
+  ur install-daemon
+  ur status

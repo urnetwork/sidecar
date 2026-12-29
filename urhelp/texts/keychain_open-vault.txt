@@ -1,0 +1,16 @@
+ur keychain open-vault: open your private storage here with your 12 words
+
+For a device of yours that is let in but can't open your private storage, since
+none of your other devices has given it the key. You type your recovery code
+hidden, and the storage opens here. If the device isn't approved yet, approve it
+on another one of yours first.
+
+Examples:
+  ur keychain open-vault
+      asks for the 12 words, and opens your storage here
+  ur keychain open-vault --network=plum-home
+      the same for one of several networks
+
+See also:
+  ur approve device
+  ur login

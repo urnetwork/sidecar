@@ -1,0 +1,18 @@
+ur settings confirm: keep the settings that wait, as your own
+
+Shows each setting that waits for you with the value that counts now, asks once
+and keeps those values. To have another value, set it where you always do, such
+as with ur models set or ur approvals mode. Only you can do this, on a terminal.
+
+Options:
+  <name>  only this setting, such as models.egress; all that wait if left out
+
+Examples:
+  ur settings confirm
+      keeps every value that waits
+  ur settings confirm models.egress
+      keeps only how model calls leave this device
+
+See also:
+  ur settings
+  ur models set

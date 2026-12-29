@@ -1,0 +1,13 @@
+ur account api-keys delete: end a key at once
+
+Shows the key and asks for your yes. It stops working right away, and so does
+whatever uses it. You sign in on the terminal for this command alone.
+
+Examples:
+  ur account api-keys delete 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends that key, after your yes
+  ur account api-keys delete 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum
+      the same for a key of your network plum
+
+See also:
+  ur account api-keys
