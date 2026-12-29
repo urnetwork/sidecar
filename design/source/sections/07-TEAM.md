@@ -2365,7 +2365,8 @@ let-in   where the log is at home (owner decision 1610). POST /sidecar/let-in, f
 refused  a removal's effects end the subject's clients at the entry that removes it, so its device may be refused
          before it read that entry. api's 401 to GET /network/config/projection then carries the entry's bytes,
          {"error", "code": "sidecar_revoked", "revocation": <AuthEntry>}, where the credential is one api signed,
-         unexpired, of a client bound to a sidecar the network's own log holds revoked by a signed statement. It
+         unexpired, of a client bound to a sidecar the network's own log holds revoked by a signed statement, from
+         the moment the entry lands, whether or not its effects ran. It
          carries nothing else of the log, no earlier or later entry, no rows and no tip, and opens nothing: the
          credential stays refused on every route. The plain 401 answers for a reap, which an ApiTick carries and no
          member signs, for an entry past the retention point, for a client no sidecar binds, and on Community, whose
