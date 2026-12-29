@@ -408,7 +408,10 @@ if counts['open'] == 0:
 else:
     _open_txt = (f"{counts['open']} is open for the owner" if counts['open'] == 1 and n_open_peer == 0 else f"{counts['open']} are open, {_open_who}")
     _b_counts = (f"{counts['decided']} were decided by the owner ({n_dec_04} of them by the 2026-11-04 entries), "
-                 f"{counts['peer-closed']} were closed by peer review on 2026-11-04, {_open_txt}, {counts['closed']} were "
+                 f"{counts['peer-closed']} were closed by peer review on 2026-11-04, "
+                 f"{sum(status[q]=='answered' for q in status if q.startswith('Q-MAILDNS-'))} were answered by entry 11 and "
+                 f"{sum(status[q]=='answered' for q in status if q.startswith('Q-BW-'))} by entry 19, subject to peer review, "
+                 f"{_open_txt}, {counts['closed']} were "
                  f"closed by the 2026-11-03 design-review round, not by human peer review, so reviewers may reopen them "
                  f"(§3.11), and {counts['withdrawn']} were withdrawn.")
     _b_rec = ("The recommendation column, 15 words or fewer, gives the section's recommendation for an open item and the "

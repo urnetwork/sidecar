@@ -9404,3 +9404,8 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1660. **May ur.io take a role from somebody who left the group it follows, without the passkey?**
     - Answer: “Yes, remove it by itself (Recommended)”: while an Owner or Admin has ur.io open, it takes the role as the apps and `ur` do. It only takes, never gives. Every other change of a Team on ur.io still asks for the passkey (owner decision 1316).
     - Statement: the owner's own answer, 2026-12-28.
+
+1700. **Does `ur tun` get a helper, so that `ur` needs no special rights?**
+    - Question: the owner's, 2026-12-29: “I have one question, how does tun ask for root privilieges to install the tun device?” It didn't ask: opening a tunnel takes root on macOS, CAP_NET_ADMIN on Linux and an administrator on Windows, and ur's daemon runs as the person. Offered was “a small helper that asks once”.
+    - Answer: “ok let's go the helper direction. `ur setup` can just preinstall the helper also”. §17.11.1 is its design, and DESIGN-COMPUTE.md §38.7 has it in `ur setup`.
+    - Statement: the owner's own answer, 2026-12-29.

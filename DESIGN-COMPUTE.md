@@ -268,6 +268,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-252 | "we must follow internet enigeering culture and be flexible in what each tool can accept and precise in what they output" (2026-12-29) | §31.5, §60.7a; SKL-19 |
 | CO-253 | "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29) | §31.5; SKL-20 |
 | CO-254 | "I think the `ur bash` tool `ifconfig` should show the ur tunnel configuration" (2026-12-29) | §61.4; SHL-17 |
+| CO-258 | "ok let's go the helper direction. `ur setup` can just preinstall the helper also" (2026-12-29, on a small root helper for `ur tun`) | §38.7, §38.8, §38.12 to §38.16; DESIGN §17.11.1; TUN-9 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -17221,6 +17222,11 @@ under     one line naming the harnesses the gateway serves, each with its comman
 featured  under those, a section, "Featured skills, each in its own enclave": the featured skills by category,
           each with its one line and price per hour, all unchecked; Space checks one, as for a row; picked
           skills join the one preview with their values and price (38.8, §43.17)
+helper    last, a section, "This computer", with one row (CO-258): "ur tun's helper · lets this computer join
+          the network's private addresses · asks for your password" (DESIGN §17.11.1). It is shown, with
+          no harness found as well, where this system takes the helper, it isn't there yet and the daemon has no
+          right of its own; checked, but not where the URnetwork app is installed, whose VPN carries the network, nor for an account that can't
+          administer the computer
 keys      ↑ and ↓ move; Space checks or unchecks the row; Enter goes on with the rows checked; Esc leaves with
           nothing written; Ctrl-C is the terminal's interrupt, which leaves the same way, since nothing has
           started (Q-INST-7)
@@ -17268,6 +17274,11 @@ approval  one question on /dev/tty: "Write these changes to 3 harnesses' files a
           changes to 3 harnesses' files and import 2 featured skills? [y/N]", and y files one kind 19 for each
           import, which that answer approves on an approval-capable device, each elsewhere waiting there
           (K-54), the harnesses' files written at once (§43.17)
+helper    with ur tun's helper picked, the preview names its program, its unit and that sudo asks for a password,
+          or Windows for permission, and the question names it, "Write these changes to 3 harnesses' files, seal
+          them and install ur tun's helper? [y/N]". It comes last, after every harness is written. A password
+          not given leaves the rest as it is, "ur tun's helper: not installed; ur tun asks again", and is no
+          failure (D-INST-20)
 gateway   with `--gateway`, each disclosure of the models the install writes is asked once for all of them,
           before the preview, as D-GW-6 asks it for one harness
 named     `ur install <binary>`, one name, works as today, with its own diff, its readers' line and its question; several names act
@@ -17283,7 +17294,8 @@ no name   `ur install` with no name and no terminal writes nothing: it prints ea
           command that sets it up, and exits 1, "No terminal for the checklist: name the harnesses, or use
           --all --yes."
 --all     takes every harness the checklist would check, those found by their program or app; at a terminal it
-          skips the checklist and still shows the preview and asks the approval
+          skips the checklist and still shows the preview and asks the approval; it takes no helper, which a
+          script installs by `ur tun helper install --yes`
 --yes     answers the approval: the preview is printed to standard output first, so a log keeps what changed;
           without a terminal, `ur install`, `ur uninstall` and `ur doctor` change nothing without it,
           `ur install <binary>` included (Q-INST-6); it is one flag for the three
@@ -17342,7 +17354,8 @@ what      `ur setup` runs `ur login`, then `ur install` with no name: detection,
 says so   its help reads "ur setup is ur login, then ur install. Anything it does, those two do."; as each
           step starts, it prints "Step 1 of 2: ur login", then "Step 2 of 2: ur install"
 its own   none: no setting, file, flag or default of its own; every effect is `ur login`'s or `ur install`'s,
-          and running the two commands leaves the same files, seals and state
+          and running the two commands leaves the same files, seals and state; so ur tun's helper, which the
+          owner wants from `ur setup` too (CO-258), is a row of `ur install`'s checklist (38.7)
 signed in when the instance is already signed in to a network, step 1 says so and goes on: "Step 1 of 2: ur
           login: already signed in to k7q2m9 on dana-laptop; skipped"; to sign in to another network,
           `ur login`
@@ -17390,6 +17403,8 @@ projects  with `--project`, the current project's installs are the rows; install
           under the checklist and never touched, each with its folder and
           `cd <folder> && ur uninstall --project`, since their files are committed and teammates share them; a
           project whose folder is gone is a row of its own, whose removal drops only ur's seal
+helper    ur tun's helper, where this account has it, is the last row, unchecked: it isn't a harness's, and
+          `ur tun helper remove` takes it away alone (DESIGN §17.11.1)
 preview   one preview of every removal for every harness picked, then one approval, as 38.8; the same `--all`,
           `--yes` and `--dry-run`, and the same refusal of an agent's `--yes` (38.9)
 removes   exactly what `ur install` wrote, found by the seal's own inputs, ur's path among them, so entries
@@ -17455,6 +17470,10 @@ sudo      only to remove what root owns, one step at a time: a script install's 
           `/usr/local/lib/ur/` with every release it keeps; a `.pkg`'s files, then its receipt,
           `pkgutil --forget network.ur.cli`; or the package by its own manager, `apt-get remove ur`,
           `dnf remove ur` (`rpm -e ur` without dnf) or `pacman -R ur`; `ur` never runs as root
+helper    ur tun's helper goes for every account, as `ur` does, with sudo and before the binary: each unit
+          unloaded, which ends its tunnel and takes its routes and names off, then its unit, grant, state and
+          log, then the program, all at the paths of DESIGN §17.11.1, so also when `ur` won't run; on Windows
+          `ur-tun-helper.exe remove`, after Windows' own question
 order     ur's own steps first, while `ur` runs, and the binary last; a step that fails is named, and the
           steps that don't depend on it go on
 says      at the end, what it removed, what it kept, and where: each instance's data with its size, project
@@ -17556,6 +17575,7 @@ The owner: "we also need `ur doctor` that fixes the local setup and install issu
 | Hooks waiting for trust | the instance's record: each harness's sessions since its install | sessions that called ur's tools with no hook event since ur's hooks were written, as Codex's are until the person trusts them in its `/hooks` (findings §4) | none applied: "open codex and trust ur's hooks in /hooks", named |
 | A Team's fail-closed form | `ur status`'s settings (`cli/status_settings.go`) | a harness installed fail-open while a Team this instance hosts requires fail-closed hooks | `ur install`'s template again, with the daemon up |
 | Harnesses not set up | 38.6's detection | never: a note | none applied: `ur install`, named (Q-INST-15) |
+| ur tun's helper (DESIGN §17.11.1) | its program, unit and grant, the owner and modes of each and of the folders above them, and its answer to `hello` | something of it is there and it doesn't answer, on macOS also since it's switched off in System Settings; somebody other than the system may write to it; it is older than the oldest this `ur` takes without a remark | none applied: `ur tun helper install`, or the switch, named. Not installed, or older and working, is a note |
 | The gateway | while a grant stands: the unit's socket, the port's listener, and each harness's token command | the port is held by another process; a token command names another `ur` | the unit written again; `ur install`'s template again for that harness |
 | The extension's host | the native host's manifests for the default instance (`cli/native_host_manifest.go`) | one is missing or names another launcher | written again from `install-daemon`'s plan |
 | `<state>` | each instance's folder and its files' owner and modes | not the person's, or open to group or others | narrowed to 0700 and 0600, never widened |
@@ -17596,6 +17616,7 @@ $ ur doctor
 This computer
   ✓ ur 0.4.2 at /usr/local/bin/ur, a link to /usr/local/lib/ur/ur.app, signed by URnetwork
   ✗ git-credential-ur is missing beside ur                run: sudo ln -sfn …/MacOS/ur /usr/local/bin/git-credential-ur
+  · ur tun's helper isn't installed                       ur tun helper install
   ✓ the clock is within 2 s of the api's
 Instance default
   ✓ signed in to k7q2m9 on dana-laptop, unlocked, admitted
@@ -17672,6 +17693,7 @@ The owner asked for the uninstall script to be "linked from in the docs" (CO-77;
 | `ur doctor` that only reports | safest | the owner asked for one that fixes | rejected: it fixes after one preview and one approval (CO-81) |
 | `ur doctor` runs `sudo` for a fix root owns | one step fewer | a doctor that raises its own rights; `ur` never runs as root | rejected: the command printed for the person (Q-INST-19) |
 | `ur doctor` that repairs data too | one command for everything | data can't be got back, and each data command keeps its own rules | rejected: named, with its command (R-INST-13) |
+| ur tun's helper as a third step of `ur setup` | nobody misses it | `ur setup` would be more than login then install (CO-79) | rejected: a row of `ur install`'s checklist (D-INST-20) |
 
 ### 38.22 Decisions proposed
 
@@ -17712,6 +17734,8 @@ The owner asked for the uninstall script to be "linked from in the docs" (CO-77;
 **D-INST-18 (proposed).** The INST tests count two commands from a fresh computer to the first recorded run, and break each of `ur doctor`'s checks; §18's conformance run times detection per harness release and checks the table of places; nothing is counted on people's computers (38.19). *Why:* R-INST-14; §2.8.
 
 **D-INST-19 (proposed).** `ur install grok` also writes Grok Build's TUI's own entries, `[mcp_servers.ur]` in `~/.grok/config.toml` and `~/.grok/hooks/ur.json`, or under `GROK_HOME`, sealed with the rest and behind the TUI's conformance switch, §18's run checking that a TUI session is recorded once, as `grok`'s, beside Claude Code set up (38.6). *Why:* the TUI reads `~/.grok/`, not `~/.cursor/` (findings §1); owner decision 818's "by writing the files they read".
+
+**D-INST-20 (proposed).** `ur install`'s checklist ends with one row for ur tun's helper, checked where a person who can administer the computer sits at the terminal, unchecked where the URnetwork app carries the network; it joins the one preview and the one approval, is installed last, and a password not given leaves the rest standing and isn't a failure. No script or agent gets it by `--all` or `--yes`. `ur doctor` checks it and never installs it, and the uninstall script removes it (38.7 to 38.9, 38.13, 38.14, 38.16). *Why:* CO-258: "`ur setup` can just preinstall the helper also"; asked for here, the password comes once, at a moment when the person is setting up anyway, and the first `ur tun` just works; what it costs is that password, and nothing of the helper runs until a tunnel is up.
 
 ### 38.23 Questions
 
@@ -17772,6 +17796,7 @@ The owner asked for the uninstall script to be "linked from in the docs" (CO-77;
 | A harness's variable moves its folder after the install | medium | ur's entries where the harness no longer reads | the seal names the folder; `ur doctor` names the move and writes ur's entries where the harness now reads |
 | A harness reloads a file while ur writes it | low | it reads half a file | each write is a whole file renamed into place, synced first, never an edit in place |
 | The daemon restarted by `ur doctor` was serving a run | medium | a run's calls wait for the daemon | the preview says which runs the daemon holds open; nothing restarts without the approval |
+| The password for ur tun's helper stops a new person at the end of `ur setup` | medium | they leave with everything else set up | it comes last; no answer or a wrong one leaves the rest standing; the row says it asks (38.7) |
 
 ### 38.25 Phasing
 
@@ -22042,6 +22067,8 @@ between   until that restart a harness's next hook is already the new ur's: the 
           record misses no event and a --required hook doesn't stop the harness. It hands that hook no
           task: one offered to the session waits for the restart, and a turn that ends still ends its own.
           The daemon of an enclave's container takes its own image's hooks alone (45.5)
+helper    sudo: where ur tun's helper is installed (DESIGN §17.11.1), its program from the new release, by one
+          more copy, check and rename; one that holds a tunnel goes on until its daemons have restarted
 clean     sudo: the release before the previous one, and .incoming's archive
 cut off   a step that fails before the switch changes nothing in use, and its folder is removed; an update
           cut off between steps is cleaned up first by the next `ur update`, which names it in the preview. A
@@ -22064,6 +22091,7 @@ debian    dpkg -S names URnetwork's `ur` as /usr/bin/ur's owner: ur_<version>_<a
 fedora    rpm -qf names it: ur-<version>.<rpmarch>.rpm the same way, then `sudo dnf install …`, or
           `sudo rpm -U …` with no dnf
 arch      pacman -Qo names it: ur-<version>-<pkgarch>.pkg.tar.zst the same way, then `sudo pacman -U …`
+helper    ur tun's helper is one of the package's files, so it comes along (DESIGN §17.11.1)
 never     ur writes no file a package owns: the package manager replaces its own files, keeps its database
           right and runs the package's scripts (D-UPD-10)
 after     the copy in /var/cache/ur/ is removed, and the daemons restart as in 45.8
@@ -27245,6 +27273,7 @@ Every D- item, 786 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-INST-17 | §38 | The docs' install guide links the scripts; the Install page stays as it is; the CLI page's install box shows install.sh, then `ur setup`. |
 | D-INST-18 | §38 | The tests count two commands to the first recorded run and break each of `ur doctor`'s checks; the conformance run times detection; nothing is counted on people's computers. |
 | D-INST-19 | §38 | `ur install grok` also writes Grok Build's TUI's own entries in `~/.grok/`, behind its conformance switch, which checks a TUI session is recorded once, as `grok`'s. |
+| D-INST-20 | §38 | ur tun's helper is the last row of `ur install`'s checklist, checked, installed last after one approval; a password not given is no failure; never by `--all`, a script's `--yes` or an agent. |
 | D-FILE-1 | §39 | A names index of what sidecar touches: a names partition beside each EVS ref's index, binaries and folders included, with file ids, written by every committer; the daemon's own for workspaces, attached sessions' folders and added folders; never the home folder itself. |
 | D-FILE-2 | §39 | No find walks a tree: the Harness's writes indexed before their results return, events within 2 s, the watch begun before the first scan with a stored cursor, a rescan after every overflow, and a find reading each ref's head and the changes since. |
 | D-FILE-3 | §39 | Names rank exact path, exact name, prefix, segment words, substring, then fuzzy as fzf's path scheme scores, the file's own name first; then recency as a power law and link strength; hidden and ignored last; frequency only once measured. |
@@ -29344,6 +29373,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-252 | every tool takes what has one meaning and answers exactly; e.g. an agent names Dana's repository as `plum`, `/evs/plum`, its id or its address, each works in every tool, and the address that one tool answers is one that the next takes | §31.5; SKL-19 | being built, 2026-12-29 |
 | CO-253 | one written form for each thing; e.g. a file that `find` answers with, `/evs/house/appliances/washer-receipt.md`, is written the same by `evs_list`, `evs_read`, `rg`, `ur bash` and the command line, and each of them takes it | §31.5; SKL-20 | being built, 2026-12-29 |
 | CO-254 | `ifconfig` shows ur's tunnel, and nothing of the computer's own network; e.g. Dana can't reach her other laptop, runs `ur bash ifconfig`, and reads that the tunnel is down and that `ur tun` brings it up | §61.4; SHL-17 | supported |
+| CO-258 | `ur tun` works for a person whose `ur` has no special rights, and `ur setup` installs what it needs; e.g. Dana runs `ur setup` on her Mac, types her password once at the end, and `ur tun` never asks for it | §38.7, §38.8; DESIGN §17.11.1; TUN-9 | designed, 2026-12-29 |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |

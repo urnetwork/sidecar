@@ -209,6 +209,7 @@ This document refers to it rather than repeating it.
   JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
   SKL-1 to SKL-20 and SHL-1 to SHL-17 gate the library of skills and `ur bash`, which are in this release (CO-220, CO-228).
+  TUN-1 to TUN-13 gate the first build that carries `ur tun`'s root helper, on each system by itself ([owner decision 1700](DESIGN.md#od-1700)).
   WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
   PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
   SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
@@ -1128,6 +1129,9 @@ A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All a
 
 The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) SHL-1 to SHL-17. All are the
 repository's own Go tests too.
+
+`ur tun`'s root helper (DESIGN.md §17.11.1) adds TUN-1 to TUN-13. TUN-1 to TUN-10 are the repository's own Go tests, which need no
+root but in a container. TUN-11 to TUN-13 are lists that a person works through on real computers.
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
 
@@ -2219,6 +2223,19 @@ parentheses.
 | [SHL-15](#shl-15) | Looking makes no clone | P1 | third pass, on M13a | package tests |
 | [SHL-16](#shl-16) | The same as the real commands, over a real network | P1 | third pass, on M13a | package tests |
 | [SHL-17](#shl-17) | `ifconfig` shows ur's tunnel | P1 | third pass, on M13a | package tests |
+| [TUN-1](#tun-1) | Three requests, and nothing else | P0 | the tunnel helper, on M6 | package tests |
+| [TUN-2](#tun-2) | Its own bounds | P0 | the tunnel helper, on M6 | package tests |
+| [TUN-3](#tun-3) | One account, and our `ur` | P0 | the tunnel helper, on M6 | package tests, Linux containers |
+| [TUN-4](#tun-4) | Default traffic after its own yes | P0 | the tunnel helper, on M6 | package tests |
+| [TUN-5](#tun-5) | Either end dies | P0 | the tunnel helper, on M6 | package tests, Linux containers |
+| [TUN-6](#tun-6) | Older and newer | P1 | the tunnel helper, on M6 | package tests |
+| [TUN-7](#tun-7) | The question | P0 | the tunnel helper, on M6 | package tests, a pseudo-terminal |
+| [TUN-8](#tun-8) | A right of its own | P0 | the tunnel helper, on M6 | package tests, Linux containers |
+| [TUN-9](#tun-9) | Setup, doctor and uninstall | P1 | the tunnel helper, on M6 | package tests, a pseudo-terminal, Linux containers |
+| [TUN-10](#tun-10) | Little inside, little said | P0 | the tunnel helper, on M6 | package tests |
+| [TUN-11](#tun-11) | On a real Mac | P0 | the tunnel helper, on M6 | by hand, on arm64 and Intel, the newest macOS and the one before |
+| [TUN-12](#tun-12) | On real Linux | P0 | the tunnel helper, on M6 | by hand, on Ubuntu, Debian, Fedora and Arch, a server under systemd-networkd, and WSL2 with systemd |
+| [TUN-13](#tun-13) | On real Windows | P0 | the tunnel helper, on M6 | by hand, on Windows 11, x64 and arm64 |
 | [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
 | [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
 | [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
@@ -2606,6 +2623,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-252 | Every tool is flexible in what it takes and precise in what it answers | [SKL-19](#skl-19) |
 | CO-253 | Paths, ids and the like have one form in every tool | [SKL-20](#skl-20) |
 | CO-254 | `ifconfig` shows ur's tunnel | [SHL-17](#shl-17) |
+| CO-258 | A root helper opens the tunnel, and `ur setup` installs it | [TUN-1](#tun-1), [TUN-2](#tun-2), [TUN-3](#tun-3), [TUN-4](#tun-4), [TUN-5](#tun-5), [TUN-6](#tun-6), [TUN-7](#tun-7), [TUN-8](#tun-8), [TUN-9](#tun-9), [TUN-10](#tun-10), [TUN-11](#tun-11), [TUN-12](#tun-12), [TUN-13](#tun-13) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -3548,6 +3566,7 @@ itself (10.1).
 | Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
 | The library of skills, and practice for one's own | [SKL-1](#skl-1), [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-8](#skl-8), [SKL-9](#skl-9), [SKL-10](#skl-10), [SKL-11](#skl-11), [SKL-12](#skl-12), [SKL-13](#skl-13), [SKL-14](#skl-14), [SKL-15](#skl-15), [SKL-16](#skl-16), [SKL-17](#skl-17), [SKL-18](#skl-18), [SKL-19](#skl-19), [SKL-20](#skl-20) |
 | `ur bash`, and our agents' shell | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-17](#shl-17) |
+| `ur tun`'s root helper | [TUN-1](#tun-1), [TUN-2](#tun-2), [TUN-3](#tun-3), [TUN-4](#tun-4), [TUN-5](#tun-5), [TUN-6](#tun-6), [TUN-7](#tun-7), [TUN-8](#tun-8), [TUN-9](#tun-9), [TUN-10](#tun-10), [TUN-11](#tun-11), [TUN-12](#tun-12), [TUN-13](#tun-13) |
 | `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 | Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
 | A person's own provider keys | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-5](#own-5), [OWN-9](#own-9), [OWN-10](#own-10), [OWN-12](#own-12), [OWN-13](#own-13), [OWN-17](#own-17) |
@@ -3630,6 +3649,7 @@ version 0's.
 - TUNE-1 to TUNE-18 gate the third pass, and their P0 entries the first build that shows tuning.
 - OWN-1 to OWN-18 gate the third pass, and their P0 entries the first build that shows own keys.
 - GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
+- TUN-1 to TUN-10 gate the first build that carries `ur tun`'s root helper, and TUN-11, TUN-12 and TUN-13 the first on macOS, Linux and Windows, each with its review (DESIGN.md's Q-BRIDGE-15). None is written yet (2026-12-29).
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. They are being written, and none has run (2026-12-25).
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)). They are being written, and none has run (2026-12-25).
 - SITE-8 gates this release. SITE-9 and SITE-10 gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
@@ -23922,6 +23942,114 @@ model that caches by itself.
 **It holds when** — Over a daemon and the bridge of a real network, `ur bash ifconfig` shows the tunnel down, up and down again, in the layout of the real one, with the device's own address, the block, the routes, the resolver, where default traffic goes and the bridge's state, and leaves out what isn't known. No other interface, address or MAC address of the computer is in it. It changes nothing, and names the command that does. An agent's shell gets no routes, resolver, exits or counts, and an agent of ours what `bridge_list` answers. In no network it says so
 
 *In* cli/tun_status_test.go: `TestUrBashShowsTheTunnel`, `TestTunStatusTellsAnAgentLess`, `TestTunExitsHaveNames`, `TestUrBashIfconfigWithoutANetwork`. *In* bash/commands_interface_test.go: `TestIfconfigPrintsATunnel`, `TestIfconfigRefusesWhatItCannotDo`, `TestIfconfigIsNamedForItsLikes`. *In* scriptevs/tunnel_test.go: `TestIfconfigSaysWhatIsKnownOfTheTunnel`, `TestIfconfigSaysWhereDefaultTrafficGoes`. *In* tunnel_view_test.go: `TestAgentTunnelViewIsBridgeLists`, `TestAgentTunnelViewReadsTheLog`, `TestShellShowsTheTunnel`. What the two ifconfigs have in common is in bash/testdata/compat/network.txt (SHL-9, SHL-16).
+
+#### TUN. `ur tun`'s root helper
+
+*From DESIGN.md §17.11.1. TUN-1 to TUN-10 are the repository's own Go tests, on a recorder in the kernel's place. Where they need two accounts or a real device they run in a container as root. The last three are lists for a person at a real computer: a system's own question, its settings and its sleep are in no container.*
+
+<a id="tun-1"></a>
+
+##### TUN-1. Three requests, and nothing else
+
+*P0 · the tunnel helper, on M6 · package tests · from D-BRIDGE-31; DESIGN.md §17.11.1*
+
+**It holds when** — The helper takes `hello`, `open` and `set` in their order and form alone. An unknown field, a longer message, a second one before the answer, a wrong type or a number out of range ends the connection, and the tunnel with it. A fuzzed decoder never stops the helper
+
+<a id="tun-2"></a>
+
+##### TUN-2. Its own bounds
+
+*P0 · the tunnel helper, on M6 · package tests · from D-BRIDGE-31; DESIGN.md §17.11.1*
+
+**It holds when** — Each row of the bounds holds at its edge and one past it, whatever `ur` asks: tunnels, names, sizes, addresses, routes, zones. A route that another interface already covers, or that holds this computer's own address, a gateway or a resolver, is left out and counted. A fuzzed `set` never puts on what the table refuses, held by a recorder in the kernel's place
+
+<a id="tun-3"></a>
+
+##### TUN-3. One account, and our `ur`
+
+*P0 · the tunnel helper, on M6 · package tests, Linux containers · from D-BRIDGE-32; DESIGN.md §17.11.1*
+
+**It holds when** — Another account can't open the socket, and is refused where the socket's mode is loosened by hand. On macOS a program that isn't signed as `ur` is refused, and is heard once the grant says `any`. An agent's `ur tun`, `ur tun helper install` and `remove` are refused, and nothing is asked
+
+<a id="tun-4"></a>
+
+##### TUN-4. Default traffic after its own yes
+
+*P0 · the tunnel helper, on M6 · package tests · from D-BRIDGE-32, Q-BRIDGE-12; DESIGN.md §17.11.1*
+
+**It holds when** — Without the grant the helper puts no default route on, `ur tun` says that it is held and why, and the network's own addresses work. After the yes it goes on with no restart of the tunnel. With `--default-traffic=off` it comes off
+
+<a id="tun-5"></a>
+
+##### TUN-5. Either end dies
+
+*P0 · the tunnel helper, on M6 · package tests, Linux containers · from D-BRIDGE-33; DESIGN.md §17.11.1*
+
+**It holds when** — `ur tun down`, a killed daemon and a killed helper each leave no route, rule, address, name or device of ours. After a killed helper the tunnel comes back by itself, with nobody asked. What a killed helper left is off before the next one opens anything. Two people's tunnels don't touch each other
+
+<a id="tun-6"></a>
+
+##### TUN-6. Older and newer
+
+*P1 · the tunnel helper, on M6 · package tests · from D-BRIDGE-33; DESIGN.md §17.11.1*
+
+**It holds when** — The oldest helper ever released serves today's `ur`, and today's helper the oldest `ur` that knows it. An older `ur` doesn't replace a newer helper. Below the oldest one that `ur` takes without a remark, `ur tun` asks once, and a no goes on with the old helper
+
+<a id="tun-7"></a>
+
+##### TUN-7. The question
+
+*P0 · the tunnel helper, on M6 · package tests, a pseudo-terminal · from D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — In a pseudo-terminal, with a `sudo` of the test's own: the words of DESIGN.md §17.11.1 come before anything else. Only y or yes goes on. A no, a refused password, an account that can't administer the computer and no terminal each say what to do and leave nothing behind. `--dry-run` prints each of root's steps, and the ones that run are the same. A program changed between the check and the copy isn't installed
+
+<a id="tun-8"></a>
+
+##### TUN-8. A right of its own
+
+*P0 · the tunnel helper, on M6 · package tests, Linux containers · from D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — A daemon with the file capability, one in a container with NET_ADMIN, an enclave's, root's own and an elevated one on Windows open the tunnel as before and never look for the helper. Linux without systemd keeps the `setcap` line
+
+<a id="tun-9"></a>
+
+##### TUN-9. Setup, doctor and uninstall
+
+*P1 · the tunnel helper, on M6 · package tests, a pseudo-terminal, Linux containers · from CO-258; DESIGN.md §17.11.1*
+
+**It holds when** — `ur setup` ends with the helper checked, installs it after every harness, and stands without it when the password isn't given. `--all --yes` leaves it out. `ur doctor` tells one that is missing, switched off, writable by somebody else and too old apart, and runs no `sudo`. uninstall.sh removes it for every account, also with a broken `ur`
+
+<a id="tun-10"></a>
+
+##### TUN-10. Little inside, little said
+
+*P0 · the tunnel helper, on M6 · package tests · from D-BRIDGE-31, I-13; DESIGN.md §17.11.1*
+
+**It holds when** — The helper's imports are on the list: nothing that reaches a network or starts a program. After every other test of this area its log holds no address, range, name or interface
+
+<a id="tun-11"></a>
+
+##### TUN-11. On a real Mac
+
+*P0 · the tunnel helper, on M6 · by hand, on arm64 and Intel, the newest macOS and the one before · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — From a release's `.pkg`, install.sh and Homebrew: `ur setup` and a first `ur tun`, with a password and with Touch ID, over ssh, and for an account that isn't an administrator's. Another program, `curl`, reaches another device by name. Default traffic goes through an exit and its yes is asked once. `kill -9` of either end, sleep, another Wi-Fi, a cable pulled, a restart with the power cut, two accounts at once, the URnetwork app beside it. Switched off in System Settings, `ur tun` names the switch; what macOS shows there and in its notice is written down here. An update, and `ur tun helper remove`, leave `netstat -rn`, `scutil --dns` and `/etc/resolver` as they were
+
+<a id="tun-12"></a>
+
+##### TUN-12. On real Linux
+
+*P0 · the tunnel helper, on M6 · by hand, on Ubuntu, Debian, Fedora and Arch, a server under systemd-networkd, and WSL2 with systemd · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — As TUN-11, from the packages and from install.sh, with `ip route`, `ip rule` and `resolvectl` as they were at the end. SELinux lets the descriptor pass. Default traffic goes without a mark, on sockets bound to the interface, and is held on a kernel before 5.7. systemd-networkd, which by default removes rules that aren't its own, is seen to leave ours or the tunnel says so
+
+<a id="tun-13"></a>
+
+##### TUN-13. On real Windows
+
+*P0 · the tunnel helper, on M6 · by hand, on Windows 11, x64 and arm64 · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — As TUN-11, from the zip and winget, with Windows' own question for an administrator, for a standard user and with Administrator protection on, over ssh, and with the URnetwork app's service beside it. The packets a second through the pipe are measured against an elevated daemon's own Wintun
 
 #### TUNE. Tuning in the app
 
