@@ -6,7 +6,8 @@
 package sidecar
 
 import (
-	"slices"
+	"os"
+	"path/filepath"
 )
 
 // Lets `ur git` through the socket of this process's containers, as the image's build does.
@@ -19,10 +20,11 @@ func GitContainerWorkerCommandForTest(argv []string) bool {
 	return 1 < len(argv) && argv[1] == gitContainerWorkerArg
 }
 
-// Is that worker for a process started with argv, until its call ends.
-func ServeGitContainerWorkerForTest(argv []string) error {
-	if !GitContainerWorkerCommandForTest(argv) || len(argv) != 6 {
+// Is that worker for a process started with argv, until its call ends. The container's programs name a folder by its path
+// on this host, and root is the folder that is the container's root: its stores lie there as they do in the image.
+func ServeGitContainerWorkerForTest(argv []string, root string) error {
+	if !GitContainerWorkerCommandForTest(argv) || len(argv) != 6 || !filepath.IsAbs(root) {
 		return errGitPipe
 	}
-	return serveGitContainerWorker(slices.Clone(argv[2:4]))
+	return serveGitContainerFolderWith("/", filepath.Join(root, gitContainerStoreRoot), argv[2], argv[3], os.Stdin, os.Stdout)
 }

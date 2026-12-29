@@ -289,6 +289,15 @@ func withDaemonMemberTeamScope(ctx context.Context) context.Context {
 	return context.WithValue(ctx, daemonMemberTeamScopeKey{}, true)
 }
 
+// ctx with the form of the member's scope that caller has, for a check of caller's own that is asked again in the course of
+// what it started under a context of another's: a run's, which ends with its Harness.
+func withMemberTeamScopeOf(ctx context.Context, caller context.Context) context.Context {
+	if checked, _ := caller.Value(daemonMemberTeamScopeKey{}).(bool); checked {
+		return withDaemonMemberTeamScope(ctx)
+	}
+	return ctx
+}
+
 // The form of the member's scope that ctx's caller may take: the daemon's own under withDaemonMemberTeamScope, else the
 // one an app's member replica gives.
 func (self *Sidecar) memberTeamScopeCaptureOf(ctx context.Context) memberTeamScopeCapture {
