@@ -92,10 +92,12 @@ type Recorder struct {
 	homes []string
 }
 
+// A recorder whose steps are timed from now.
 func NewRecorder() *Recorder {
 	return &Recorder{start: time.Now()}
 }
 
+// Appends step with the time it came at, and returns how many there are.
 func (self *Recorder) add(step *Step) int {
 	step.AtMs = time.Since(self.start).Milliseconds()
 	self.stateLock.Lock()

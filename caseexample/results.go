@@ -4,26 +4,26 @@ import (
 	"bufio"
 	"errors"
 	"io"
-	"regexp"
 )
 
 // How each test of a round ended, from what `go test -v` printed. A record can't say it alone: a check may fail after
 // the record was written, and a program that is stopped at its time limit says nothing.
 type Results map[string]*result
 
+// How often a test was started, came to its end, and passed.
 type result struct {
 	started, ended, passed int
 }
 
 // A test's own lines stand at the start of a line, and its subtests' are indented.
-var resultLine = regexp.MustCompile(`^(?:=== RUN   (Test[^\s/]*)|--- (PASS|FAIL|SKIP): (Test[^\s/]*) \()`)
+var resultLine = atFirstUse(`^(?:=== RUN   (Test[^\s/]*)|--- (PASS|FAIL|SKIP): (Test[^\s/]*) \()`)
 
 // Adds the results that one program printed. A round has several.
 func (self Results) Read(printed io.Reader) error {
 	lines := bufio.NewReaderSize(printed, 64*1024)
 	for {
 		line, cut, err := lines.ReadLine()
-		if found := resultLine.FindSubmatch(line); found != nil {
+		if found := resultLine().FindSubmatch(line); found != nil {
 			if name := string(found[1]); name != "" {
 				self.of(name).started++
 			} else {
@@ -46,6 +46,7 @@ func (self Results) Read(printed io.Reader) error {
 	}
 }
 
+// The results of test, made where it has none yet.
 func (self Results) of(test string) *result {
 	if self[test] == nil {
 		self[test] = &result{}

@@ -42,6 +42,7 @@ type page struct {
 	parts []string
 }
 
+// Adds a part of text, without the space around it.
 func (self *page) add(format string, args ...any) {
 	self.parts = append(self.parts, strings.TrimSpace(fmt.Sprintf(format, args...)))
 }
@@ -51,17 +52,18 @@ func (self *page) addFence(language string, text string) {
 	self.parts = append(self.parts, "```"+language+"\n"+strings.ReplaceAll(text, "```", "'''")+"\n```")
 }
 
+// The page so far, its parts an empty line apart.
 func (self *page) text() string {
 	return strings.Join(self.parts, "\n\n") + "\n"
 }
 
-// Render makes the files of an example, by name. run is nil where the case has no green run yet.
+// Makes the files of an example, by name. run is nil where the case has no green run yet.
 func Render(example *Example, run *Run, rules *Rules) (map[string]string, error) {
 	problems := []error{}
 	problem := func(err error) { problems = append(problems, fmt.Errorf("%s: %w", example.Case, err)) }
 	words := func(text string) string {
-		return wordKeyForm.ReplaceAllStringFunc(strings.TrimSpace(text), func(form string) string {
-			word, err := rules.Word(wordKeyForm.FindStringSubmatch(form)[1])
+		return wordKeyForm().ReplaceAllStringFunc(strings.TrimSpace(text), func(form string) string {
+			word, err := rules.Word(wordKeyForm().FindStringSubmatch(form)[1])
 			if err != nil {
 				problem(err)
 				return form
@@ -170,8 +172,8 @@ func onDevice(step *ExampleStep, screen *RunScreen) string {
 
 // A value that the person who runs a script knows: <your-network>. Any other is in what an earlier command printed.
 var (
-	scriptValue      = regexp.MustCompile(`<your(-[a-z0-9]+)+>`)
-	scriptOtherValue = regexp.MustCompile(`<[a-z0-9]+(-[a-z0-9]+)*>`)
+	scriptValue      = atFirstUse(`<your(-[a-z0-9]+)+>`)
+	scriptOtherValue = atFirstUse(`<[a-z0-9]+(-[a-z0-9]+)*>`)
 )
 
 // The commands of all steps as a script that stops at the first one that fails, and that asks for the values it needs.
@@ -188,7 +190,7 @@ func renderScript(example *Example, run *Run) (string, error) {
 					names = append(names, name)
 				}
 			})
-			if other := scriptOtherValue.FindString(line); other != "" {
+			if other := scriptOtherValue().FindString(line); other != "" {
 				problems = append(problems, fmt.Errorf("script: step %d takes %s, which only an earlier command's output has", index+1, other))
 			}
 			body = append(body, line)
@@ -208,7 +210,7 @@ func renderScript(example *Example, run *Run) (string, error) {
 func scriptLine(command string, uses func(name string)) string {
 	line, quote := &strings.Builder{}, byte(0)
 	for at := 0; at < len(command); {
-		if found := scriptValue.FindStringIndex(command[at:]); found != nil && found[0] == 0 {
+		if found := scriptValue().FindStringIndex(command[at:]); found != nil && found[0] == 0 {
 			name := strings.ToUpper(strings.ReplaceAll(strings.Trim(command[at:at+found[1]], "<>"), "-", "_"))
 			uses(name)
 			switch quote {
@@ -257,7 +259,7 @@ func firstSentence(text string) string {
 	return text
 }
 
-// RenderIndex makes the examples' first page: intro, and a table for each area with the examples that were recorded.
+// Makes the examples' first page: intro, and a table for each area with the examples that were recorded.
 func RenderIndex(intro string, areas []*Area, examples []*Example, recorded func(example *Example) bool, rules *Rules) (string, error) {
 	index, problems, any := &page{}, []error{}, false
 	index.add("%s", intro)
@@ -268,8 +270,8 @@ func RenderIndex(intro string, areas []*Area, examples []*Example, recorded func
 		})
 		slices.SortFunc(inArea, func(a *Example, b *Example) int { return cmp.Compare(a.Title, b.Title) })
 		for _, example := range inArea {
-			gives := wordKeyForm.ReplaceAllStringFunc(firstSentence(example.Gives), func(form string) string {
-				word, err := rules.Word(wordKeyForm.FindStringSubmatch(form)[1])
+			gives := wordKeyForm().ReplaceAllStringFunc(firstSentence(example.Gives), func(form string) string {
+				word, err := rules.Word(wordKeyForm().FindStringSubmatch(form)[1])
 				if err != nil {
 					problems = append(problems, err)
 				}
