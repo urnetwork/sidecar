@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,20 +65,30 @@ func testEnc6CandidateAdmissionRefusesPersistentDisk(t *testing.T, cloud string)
 	owner := network.Owner()
 	genesis := world.genesis(network)
 	enclaveId := network.Id(cloud + " persistent enclave")
-	enclaveTag := "enclave-" + hex.EncodeToString(enclaveId.Bytes())
-	policy := `{"tagOwners":{"tag:enclave":["autogroup:admin"],"tag:` + enclaveTag + `":["autogroup:admin"]}}`
+	// two ordinary tags for the candidate, and the enclave's own two under tagOwners rows
+	storeTag, enclaveTag := "store-"+hex.EncodeToString(enclaveId.Bytes()), "enclave-"+hex.EncodeToString(enclaveId.Bytes())
+	policy := `{"tagOwners":{"tag:store":["autogroup:admin"],"tag:` + storeTag + `":["autogroup:admin"],
+		"tag:enclave":["autogroup:admin"],"tag:` + enclaveTag + `":["autogroup:admin"]}}`
 	plan, _ := network.SaveAclPolicy([]byte(policy), nil)
-	var tags []sidecar.Id
 	acl, err := network.State().Acl()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"enclave", enclaveTag} {
-		tag, ok := sidecartest.AclTagAtom(plan, name)
-		if !ok || !acl.CanApplyTag(owner.SidecarId, tag) {
-			t.Fatalf("signed policy did not authorize the Owner to apply tag:%s", name)
+	policyTags := func(names ...string) []sidecar.Id {
+		t.Helper()
+		tags := []sidecar.Id{}
+		for _, name := range names {
+			tag, ok := sidecartest.AclTagAtom(plan, name)
+			if !ok || !acl.CanApplyTag(owner.SidecarId, tag) {
+				t.Fatalf("signed policy did not authorize the Owner to apply tag:%s", name)
+			}
+			tags = append(tags, tag)
 		}
-		tags = append(tags, tag)
+		return tags
+	}
+	tags, enclaveTags := policyTags("store", storeTag), policyTags("enclave", enclaveTag)
+	if !slices.Equal(enclaveTags, []sidecar.Id{sidecar.EnclaveTagAtom(), sidecar.EnclaveIdTagAtom(enclaveId)}) {
+		t.Fatalf("the policy's enclave tags are not those an enclave's admission names: %v", enclaveTags)
 	}
 
 	// The current, ordinary designated Store is a calibration, not an admitted confidential incarnation.
@@ -113,31 +124,40 @@ func testEnc6CandidateAdmissionRefusesPersistentDisk(t *testing.T, cloud string)
 		t.Fatalf("start fake cloud replacement: %+v, %v", status, err)
 	}
 
-	// A network indexer enclave is tagged and not a member device. Bit 3 applies to an agents' enclave. The policy's own
-	// tags of these names are not the derived atoms an enclave's admission names (QD-1531), so the disk's bit rides on
-	// neither.
+	// A network indexer enclave is tagged and not a member device. Bit 3 applies to an agents' enclave. The disk's bit is
+	// refused under ordinary tags, whoever may apply them. The enclave's own two carry it, but a tagOwners row lets others
+	// apply its own tag, so under one that tag is no enclave's (QD-1531), and the disk comes in neither way.
 	replacement := network.Device(vm.VmId, sidecar.Id{})
 	expires := network.Clock().Now().Add(time.Hour).UnixMilli()
 	const persistentDisk = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK)
-	admit := network.Admission(replacement, tags, false, expires, persistentDisk)
-	signed := network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
-	before := proto.Clone(client.Pin()).(*bridge.AuthPin)
-	network.MustRefuse(signed, sidecar.ErrConfigRule) // API 403, unchanged tip, refusal by independent tail and rows readers.
-	client = world.standing(reader, network)
-	verdict := client.Log().Check(signed, network.Clock().Now().UnixMilli())
-	if verdict.Accepted() || !errors.Is(verdict.Refusal, sidecar.ErrConfigRule) ||
-		!strings.Contains(verdict.Refusal.Error(), "bit 4 on an admission that is neither bit 3's nor under tag:enclave-<id>") {
-		t.Fatalf("independent client's capability verdict: %v", verdict.Refusal)
-	}
-	if !proto.Equal(client.Pin(), before) || client.State().SidecarRow(replacement.SidecarId) != nil {
-		t.Fatal("the refused confidential replacement reached the client's signed admission state")
+	for _, candidate := range []struct {
+		name    string
+		tags    []sidecar.Id
+		refusal string
+	}{
+		{name: "ordinary tags", tags: tags, refusal: "bit 4 on an admission that is neither bit 3's nor under tag:enclave-<id>"},
+		{name: "enclave tags under tagOwners", tags: enclaveTags, refusal: "a tag a tagOwners row governs is no enclave's own tag"},
+	} {
+		admit := network.Admission(replacement, candidate.tags, false, expires, persistentDisk)
+		signed := network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+		before := proto.Clone(client.Pin()).(*bridge.AuthPin)
+		network.MustRefuse(signed, sidecar.ErrConfigRule) // API 403, unchanged tip, refusal by independent tail and rows readers.
+		client = world.standing(reader, network)
+		verdict := client.Log().Check(signed, network.Clock().Now().UnixMilli())
+		if verdict.Accepted() || !errors.Is(verdict.Refusal, sidecar.ErrConfigRule) || !strings.Contains(verdict.Refusal.Error(), candidate.refusal) {
+			t.Fatalf("%s: independent client's capability verdict: %v", candidate.name, verdict.Refusal)
+		}
+		if !proto.Equal(client.Pin(), before) || client.State().SidecarRow(replacement.SidecarId) != nil {
+			t.Fatalf("%s: the refused confidential replacement reached the client's signed admission state", candidate.name)
+		}
+		t.Logf("%s signed replacement under %s at config pin %d: API 403 and independent %v, original Store unchanged, fake cloud calls create/status only",
+			cloud, candidate.name, before.GetVersion(), verdict.Refusal)
 	}
 	requireCommunityStoreFollowerTarget(t, reader, client, network, genesis, holder, designated)
 	calls := fake.Calls()
 	if len(calls) != 2 || calls[0].Operation != computetest.FakeEnclaveCreate || calls[1].Operation != computetest.FakeEnclaveStatus {
 		t.Fatalf("unexpected cloud provider operations in the admission check: %+v", calls)
 	}
-	t.Logf("%s signed replacement at config pin %d: API 403 and independent %v, original Store unchanged, fake cloud calls create/status only", cloud, before.GetVersion(), verdict.Refusal)
 
 	// Control the same identity, tags, Owner and expiry by admitting it only as an ordinary tagged device.
 	// Do not designate this control or use stripping the required bit as a confidential-Store fallback.
