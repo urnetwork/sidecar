@@ -114,3 +114,33 @@ func TestProgramImportInstallationReadsPastAReadCutOff(t *testing.T) {
 		t.Errorf("the installation beside a read cut off (%t): %v", cut, err)
 	}
 }
+
+// Nor does one refuse an export, between the read of the program and the look at when it was made (§29.8): the look goes by
+// what it read itself.
+func TestProgramExportReadsPastAReadCutOff(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	store := testOpenProgramStore(t, record)
+	program := testVaultProgram()
+	testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceApprover)
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	version, err := store.Get(t.Context(), program.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := sidecar.ProgramExportCreatedForTest(t.Context(), store, world.vaultId, version)
+	if err != nil || made.IsZero() {
+		t.Fatalf("the program was made at %s: %v", made, err)
+	}
+	cut := sidecar.CutProgramReadFixture(t, store, testReadCutOff(t, device, record, world.vaultId), func() {
+		if version, err = store.Get(t.Context(), program.Id); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if created, err := sidecar.ProgramExportCreatedForTest(t.Context(), store, world.vaultId, version); !cut || err != nil || !created.Equal(made) {
+		t.Errorf("beside a read cut off (%t) the program was made at %s, want %s: %v", cut, created, made, err)
+	}
+}
