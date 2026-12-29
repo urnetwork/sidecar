@@ -499,8 +499,7 @@ func (self *storageComponent) cleansUp(service StorageHeld, state *ConfigState) 
 		return nil, err
 	}
 	for _, migration := range migrations {
-		if migration.State != SidecarMigrationRunning || migration.Upgrade == nil || migration.Stage != StorageMoveStageCleaning ||
-			!logoutHeldStore(identity.SidecarId, migration.Source) || !slices.Equal(migration.Source.GenesisSha256, state.genesisChain[:]) {
+		if !migration.cleansUpAt(identity.SidecarId) || !slices.Equal(migration.Source.GenesisSha256, state.genesisChain[:]) {
 			continue
 		}
 		if left := migration.Upgrade.LeftStore; left != "" && left != service.Directory() || slices.ContainsFunc(migration.Repos, migration.repoStays) {
