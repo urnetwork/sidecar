@@ -64,7 +64,11 @@ func TestACopyGoesOnAfterTheWordOnADeviceItNeverReadOf(t *testing.T) {
 	for _, one := range []struct {
 		sidecarId Id
 		origin    SidecarActOrigin
-	}{{laterId, SidecarActMcp}, {holderId, SidecarActConfirmed}, {NewId(), SidecarActConfirmed}} {
+	}{
+		{sidecarId: laterId, origin: SidecarActMcp},
+		{sidecarId: holderId, origin: SidecarActConfirmed},
+		{sidecarId: NewId(), origin: SidecarActConfirmed},
+	} {
 		if err := word(one.sidecarId, one.origin); err == nil || len(ended) != 1 {
 			t.Fatalf("a word on %s by %v signed out %v: %v", one.sidecarId, one.origin, ended, err)
 		}

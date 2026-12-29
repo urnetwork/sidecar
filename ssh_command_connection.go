@@ -136,7 +136,7 @@ func newSshCommandConnectionKey(target *RemoteHarnessTarget, grant *sshDeviceGra
 	key.host = sha256.Sum256(ssh.Marshal(struct {
 		Source, Target, Bootstrap, Keys, Result []byte
 		Bound                                   bool
-	}{grant.sourceKey.Marshal(), grant.targetKey.Marshal(), grant.enclave.bootstrap, keys, result, bound}))
+	}{Source: grant.sourceKey.Marshal(), Target: grant.targetKey.Marshal(), Bootstrap: grant.enclave.bootstrap, Keys: keys, Result: result, Bound: bound}))
 	return key, nil
 }
 
