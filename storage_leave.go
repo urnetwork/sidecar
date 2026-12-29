@@ -221,6 +221,7 @@ func (self *Sidecar) finishLeaving(cancelled bool) {
 	join.leaving, join.takenBack = nil, nil
 	self.finishStoreJoinSealing(cancelled)
 	join.rebinding.Store(false)
+	self.hostedRepos().wentOver()
 	self.memberReplicaChanged()
 	if component := self.storageComponent(); component != nil {
 		component.reconcile()
@@ -245,7 +246,7 @@ func (self *Sidecar) selectNewIsland(sidecarId Id, left *ConfigState) error {
 	}
 	// what our servers have is of a move of the store left. Kept, it would have them asked for the log of the island,
 	// which begins with this device alone
-	self.hostedRepos().clear()
+	self.hostedRepos().goOver()
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
 		if record.ownStoreBegun() == nil {
 			record.StoresOwn = append(record.StoresOwn, storageStateOwnStore{

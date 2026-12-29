@@ -203,7 +203,7 @@ func (self *pushAttempt) readDropCancel(head *EvsStoredHead, history *protocol.E
 	if !entry.Drop() {
 		return cancel, nil
 	}
-	target, err := self.engine.dropIndex.Body(self.ctx, self.cluster, self.repoId, self.refId, version, entry)
+	target, err := self.engine.dropBody(self.ctx, self.cluster, self.repoId, self.refId, version, entry)
 	if err != nil {
 		return nil, err
 	}
