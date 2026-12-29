@@ -164,7 +164,8 @@ func TestRecordShowAgainRefusals(t *testing.T) {
 	ctx := t.Context()
 	world := newTestHiddenWorld(t)
 	record := world.laptop.open()
-	entryIds := world.append(record, testRecordNote(nil, "burnt"), testRecordNote(nil, "kept"), testRecordNote(nil, "next"))
+	entryIds := world.append(record, testRecordNote(nil, "burnt"), testRecordNote(nil, "kept"), testRecordNote(nil, "next"),
+		testRecordNote(nil, "burnt later"))
 	world.erase(entryIds[0], entryIds[1])
 	listed := world.hidden(record)
 	if listed == nil {
@@ -184,8 +185,8 @@ func TestRecordShowAgainRefusals(t *testing.T) {
 	refuse(record, sidecar.ErrRecordShowAgainNothing, func(args *sidecar.RecordShowAgainArgs) { args.EraserSidecarId = world.laptop.sidecarId })
 	refuse(record, sidecar.ErrRecordShowAgainNothing, func(args *sidecar.RecordShowAgainArgs) { args.EntryIds = []sidecar.Id{{}} })
 
-	// the phone hid more since the person was shown the list
-	world.erase(entryIds[0], entryIds[2])
+	// the phone hid more since the person was shown the list, by an ERASE of a key that still stood
+	world.erase(entryIds[3], entryIds[2])
 	refuse(record, sidecar.ErrRecordShowAgainChanged, func(args *sidecar.RecordShowAgainArgs) {})
 
 	depositorRecord := world.depositor.open()
@@ -396,21 +397,20 @@ func TestRecordHiddenMessageGoesWithItsParts(t *testing.T) {
 func TestRecordShowAgainInTheTeamRecordIsAnAdmins(t *testing.T) {
 	ctx := t.Context()
 	world := newTestTeamWorld(t)
-	admin, phone := world.adminDevice(), world.adminDevice()
-	repo := world.fixture.Repos[world.teamRecordId]
-	repo.Admins = append(repo.Admins, admin.sidecarId, phone.sidecarId)
-	world.publish()
+	admin, phone := world.teamEraser(), world.teamEraser()
 	member := world.memberDevice(true)
-	record := admin.open()
+	runId := sidecar.NewId()
+	world.runs.StartRun(runId)
+	memberRecord := member.open()
 	entryIds := []sidecar.Id{}
-	for _, text := range []string{"next", "kept"} {
-		draft := testRecordNote(nil, text)
-		draft.LogId, draft.NoSession = &world.teamRecordId, true
-		entryIds = append(entryIds, testRecordAppend(t, record, draft).EntryId)
+	for _, draft := range testEraseTeamRunDrafts(&runId, "c0ffeequokka") {
+		entryIds = append(entryIds, testEraseIndexRefIn(t, testRecordAppendAll(t, memberRecord, draft), world.teamRecordId).EntryId)
 	}
-	if err := record.Flush(ctx); err != nil {
+	if err := memberRecord.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
+	record := admin.open()
+	testEraseIngest(t, record, world.teamRecordId, true)
 	phoneTeam := phone.in(&testRecordWorld{t: t, clock: world.clock, streams: world.streams, auth: world.auth, fixture: world.fixture, vaultId: world.teamRecordId})
 	phoneTeam.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{phoneTeam.handChain().sealErasure(entryIds[1])}, nil)
 	world.fixture.CompromisedSince = map[sidecar.Id]uint64{phone.sidecarId: world.auth.Tip().Pin().GetVersion() + 1}
@@ -421,7 +421,7 @@ func TestRecordShowAgainInTheTeamRecordIsAnAdmins(t *testing.T) {
 		t.Fatalf("listed %+v, %v", list, err)
 	}
 	args := &sidecar.RecordShowAgainArgs{LogId: &world.teamRecordId, EraserSidecarId: phone.sidecarId, Review: list.Devices[0].Review, Confirmed: true}
-	if _, err := member.open().ShowAgain(ctx, args); !errors.Is(err, sidecar.ErrRecordShowAgainDevice) {
+	if _, err := memberRecord.ShowAgain(ctx, args); !errors.Is(err, sidecar.ErrRecordShowAgainDevice) {
 		t.Errorf("a member's device answered in the Team record: %v", err)
 	}
 	if shown, err := record.ShowAgain(ctx, args); err != nil || shown.Waiting {
