@@ -886,6 +886,7 @@ func TestASignOutReadsTheStoreThatCameHomeAsInUse(t *testing.T) {
 		{when: "once it came from our servers", from: hosted, to: here, want: SidecarLogoutStorageOwn},
 		{when: "once it went to another device", from: here, to: there, want: SidecarLogoutStorageNone},
 		{when: "once it came back from there", from: there, to: here, want: SidecarLogoutStorageOwn},
+		{when: "once it went to our servers", from: here, to: hosted, want: SidecarLogoutStorageNone},
 	} {
 		migration := &SidecarMigration{
 			MigrationId: NewId(), Whole: true, State: SidecarMigrationDone, Source: move.from, Destination: &move.to,
@@ -895,5 +896,27 @@ func TestASignOutReadsTheStoreThatCameHomeAsInUse(t *testing.T) {
 			t.Fatal(err)
 		}
 		reads(move.when, move.want)
+	}
+
+	// home once more: from the change-over on our servers are closed to everybody, and the network's log is here alone
+	home := &SidecarMigration{
+		MigrationId: NewId(), Whole: true, State: SidecarMigrationRunning, Source: hosted, Destination: &here,
+		Home:  &SidecarMigrationHome{Direction: StorageHomeFromServers, Stage: StorageHomeStageFetch},
+		Repos: []*SidecarMigrationRepo{{RepoId: notesId, Step: SidecarMigrationStepInventoried}},
+	}
+	for _, step := range []struct {
+		when   string
+		change func()
+	}{
+		{when: "from the change-over on", change: func() { home.Home.Stage, home.Home.Committed = StorageHomeStageArrive, true }},
+		{when: "once its log is here", change: func() { home.LogHandedOver = true }},
+		{when: "while a folder is on its way", change: func() { home.Repos[0].Step = SidecarMigrationStepCopied }},
+		{when: "once the folder is here", change: func() { home.Repos[0].Step = SidecarMigrationStepVerified }},
+	} {
+		step.change()
+		if err := sidecar.StorageMigrations().save(home); err != nil {
+			t.Fatal(err)
+		}
+		reads(step.when, SidecarLogoutStorageOwn)
 	}
 }
