@@ -40,7 +40,7 @@ func (self *memberSearchSource) heldStream(ctx context.Context, repo, ref Id) (*
 	if err != nil || key == nil || !memberSearchRecordKind(row.Kind) {
 		return nil, err
 	}
-	log, revision := self.wholeLog(ctx, repo)
+	log, revision, _ := self.wholeLog(ctx, repo)
 	if log == nil {
 		return nil, nil
 	}
@@ -48,7 +48,7 @@ func (self *memberSearchSource) heldStream(ctx context.Context, repo, ref Id) (*
 	return self.recordScanOf(ctx, repo, ref, row.Kind, key, func(take func(log *recordReadLog)) error {
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		if log.complete && log.searchRevision == revision {
+		if log.complete && log.viewRevision == revision {
 			take(log)
 		}
 		return nil
@@ -89,7 +89,7 @@ func (self *memberRecordSearchScan) past(ctx context.Context, version uint64, vi
 	expired := func() bool {
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		if self.log.searchRevision != self.revision {
+		if self.log.viewRevision != self.revision {
 			return true
 		}
 		for position, entry := range self.log.shownWithLock()[:self.length] {
@@ -198,7 +198,7 @@ func (self *memberRecordText) holdWithLock(stream *memberRecordSearchScan) error
 	reader := stream.record.Reader()
 	reader.stateLock.Lock()
 	defer reader.stateLock.Unlock()
-	if stream.log.searchRevision != stream.revision {
+	if stream.log.viewRevision != stream.revision {
 		return ErrSearchCursorExpired
 	}
 	for position, entry := range stream.log.shownWithLock()[:stream.length] {
