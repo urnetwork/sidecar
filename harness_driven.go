@@ -501,7 +501,7 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 	var taken *harnessQueued
 	defer func() { agent.putBack(ctx, taken) }()
 	for {
-		if ctx.Err() != nil || !agent.lease.live() {
+		if ctx.Err() != nil || !agent.lease.open() {
 			return agent.aborted()
 		}
 		agent.emit(NewHarnessTurnStartEvent())

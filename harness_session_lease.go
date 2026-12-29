@@ -623,9 +623,9 @@ func (self *harnessAgent) ownSession() bool {
 }
 
 // Reads the clock again after this device slept or its clock was set forward: ends the proof of each claim whose term is
-// over by it, and with it each run but the person's own, which asks for its claim again. The lease's timers stop while the
-// device sleeps, so the calls and commands under way would go on after it wakes for what was left of them, while another
-// device may have taken the session (QD-2094). It never blocks.
+// over by it, and with it each run but the person's own, which asks for its claim again at once and ends where another device
+// has it. The lease's timers stop while the device sleeps, so the calls and commands under way would go on after it wakes for
+// what was left of them, while another device may have taken the session (QD-2094). It never blocks.
 func (self *Harness) checkClock() {
 	leases := []*harnessSessionLease{}
 	func() {
@@ -642,13 +642,24 @@ func (self *Harness) checkClock() {
 	}
 }
 
-// Ends the claim's proof where its term is over. A clock that was set back shows none: the next use and the next renewal
-// judge that.
+// Ends the claim's proof where its term is over, and has the person's own session ask for the claim at once (keep). A clock that was set
+// back shows none: the next use and the next renewal judge that.
 func (self *harnessSessionLease) checkTerm() {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if !self.away && !clockBeforeEnd(self.claims.clock.Now(), self.until) {
+	isOver := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.away || clockBeforeEnd(self.claims.clock.Now(), self.until) {
+			return false
+		}
 		self.endProof()
+		return true
+	}()
+	if !isOver || !self.goesOn {
+		return
+	}
+	select {
+	case self.asked <- struct{}{}:
+	default:
 	}
 }
 

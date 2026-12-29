@@ -927,7 +927,7 @@ func (self *harnessAgent) aborted() *harnessRunEnd {
 		return end
 	}
 	end := &harnessRunEnd{stopReason: HarnessStopAborted, aborted: true}
-	if !self.lease.live() {
+	if !self.lease.open() {
 		end.errorMessage = harnessStopUnclaimed
 	}
 	return end

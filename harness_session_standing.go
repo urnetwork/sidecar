@@ -499,8 +499,14 @@ func (self *harnessSessionLease) keep() {
 				next = self.askedAt
 			}
 		}
+		// the term ended while the device slept (checkTerm): another device may have the session, and what is under way here goes on
+		// until the store says so
+		isOver := self.standing == sessionHeld && self.proof.Err() != nil
+		if isOver {
+			next = self.claims.clock.Now()
+		}
 		restAt, mayRest := self.restAtWithLock()
-		if mayRest = mayRest && restAt.Before(next); mayRest {
+		if mayRest = mayRest && !isOver && restAt.Before(next); mayRest {
 			next = restAt
 		}
 		isResting := self.standing == sessionResting
