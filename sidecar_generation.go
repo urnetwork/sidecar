@@ -226,8 +226,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		moved := self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generationNumber, verifiedPausedEnrollment: args.fromLocked})
 		if !moved && self.lifecycleState() != SidecarStateOffline {
 			if signerErr == nil {
-				self.sidecarApi.SetByJwt("")
-				self.sidecarApi.setDpopSigner(nil)
+				self.dropStartToken()
 			}
 			self.log.Warningf("[sidecar]generation %d did not start from %s", generationNumber, self.lifecycleState())
 			return
@@ -260,8 +259,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		testHookBarrier("sidecar.generation.start.after", args.identity.SidecarId.String())
 		if err != nil {
 			cancel()
-			self.sidecarApi.SetByJwt("")
-			self.sidecarApi.setDpopSigner(nil)
+			self.dropStartToken()
 			self.log.Errorf("[sidecar]generation %d did not start: %s", generationNumber, err)
 			if errors.Is(err, errSidecarSubprotocolStoreFailed) {
 				self.subprotocolStoreFailed(generationNumber)
@@ -392,6 +390,20 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	if self.log.V(1).Enabled() {
 		self.log.Infof("[sidecar]generation %d started", generationNumber)
 	}
+}
+
+// Takes what a start that failed installed in SidecarApi out of it again. The token stays where a logout holds one: it
+// began beside this start, posts with that token, and wakes the loop as it ends (holdForSignOut).
+func (self *Sidecar) dropStartToken() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.signingOut {
+			// under the lock, so a logout that begins now finds the token gone, or keeps it
+			self.sidecarApi.SetByJwt("")
+		}
+	}()
+	self.sidecarApi.setDpopSigner(nil)
 }
 
 // §5.9's Failed for generation's start on the subprotocol store (owner decision 616): Offline at generation with the

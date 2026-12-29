@@ -228,37 +228,47 @@ func (self *Sidecar) awaitGenerationStopped(ctx context.Context) error {
 // Has the Sidecar hold what signs and posts its sign-out, the keychain's identity and that client's token. It holds no
 // identity where a pending binding does not finish: the run loop takes it away at each such pass, which can be every one
 // for as long as api takes no bind. It holds no token where no client runs, that one included and one that does not start,
-// as over a damaged subprotocol store. The answer ends the hold with the logout. Where the sign-out does not land, the
-// identity stays until the loop's next pass, and the token until the next generation brings its own. A network restored
-// from another machine's copy signs nothing: the sidecar it names lives there. Called with enrollLock held, under which
-// that pass takes the identity away.
+// as over a damaged subprotocol store. A pass that tries to start that one has the token in for as long as it tries, so
+// only a client that runs is relied on for it. The answer ends the hold with the logout. Where the sign-out does not
+// land, the identity stays until the loop's next pass, and the token until the next generation brings its own. A network
+// restored from another machine's copy signs nothing: the sidecar it names lives there. Called with enrollLock held,
+// under which that pass takes the identity away.
 func (self *Sidecar) holdForSignOut(networkId Id, secrets SidecarSecrets, identity *SidecarIdentity) func() {
 	none := func() {}
 	if self.instance.networkRestored(&networkId) || self.currentIdentity() == nil && !self.setIdentityOf(networkId, secrets, identity) {
 		return none
 	}
-	if self.sidecarApi.currentByJwt() != "" {
-		return none
-	}
-	byJwt, err := loadSidecarByJwt(secrets)
-	if err != nil {
-		self.log.Infof("[identity]no client token to post a sign-out with: %s", err)
-		return none
-	}
-	hold := func(signingOut bool) {
+	held := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.signingOut = signingOut
+		self.signingOut = self.generation == nil || self.sidecarApi.currentByJwt() == ""
+		return self.signingOut
+	}()
+	if !held {
+		return none
 	}
-	hold(true)
-	self.sidecarApi.SetByJwt(byJwt)
-	return func() {
-		hold(false)
+	release := func() {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.signingOut = false
+		}()
 		self.wake()
 	}
+	// from here on no start that fails takes a token away (dropStartToken), so the one that is in stays
+	if self.sidecarApi.currentByJwt() == "" {
+		byJwt, err := loadSidecarByJwt(secrets)
+		if err != nil {
+			self.log.Infof("[identity]no client token to post a sign-out with: %s", err)
+			release()
+			return none
+		}
+		self.sidecarApi.SetByJwt(byJwt)
+	}
+	return release
 }
 
-// Whether a logout posts with a token it installed itself, no client running.
+// Whether a logout holds the token it posts with itself, no client running.
 func (self *Sidecar) isSigningOut() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

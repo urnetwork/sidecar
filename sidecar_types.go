@@ -269,8 +269,8 @@ type Sidecar struct {
 	ephemeralClose string
 	// this device's own client once api removed it on its signed sign-out (identity_remove_api.go)
 	removedClientId *Id
-	// A logout installed the client's token itself, no client running, and the run loop starts none until it ended: one
-	// that fails to start takes the token away again (identity_logout.go).
+	// A logout holds the client's token itself, no client running, and the run loop starts none until it ended. A start
+	// that was under way leaves the token where it fails (identity_logout.go, dropStartToken).
 	signingOut bool
 	// The network this sidecar is enrolled in: the host store's, or the one Enroll recorded. Nil before.
 	networkId *Id
