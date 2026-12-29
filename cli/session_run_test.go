@@ -25,6 +25,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -785,7 +786,20 @@ func TestSessionPagesStayOnTheComputer(t *testing.T) {
 		t.Fatal(err)
 	}
 	world := newTestSessionWorld(t, scenario[0], &testSessionScript{}, "", defaultTestSessionSettings().WorldTimeout)
-	if _, err := world.running.FetchPage(world.ctx, "https://lamp.invalid/"); err == nil || !strings.Contains(err.Error(), "no route to dns.sidecartest.example") {
-		t.Errorf("a page's fetch answers %v", err)
+	for {
+		_, err := world.running.FetchPage(world.ctx, "https://lamp.invalid/")
+		if refused := (*sidecar.FetchError)(nil); errors.As(err, &refused) && refused.Code == sidecar.FetchCodeOff {
+			// the device reads the network's policy a moment after it starts
+			select {
+			case <-world.ctx.Done():
+				t.Fatal(err)
+			case <-time.After(testSessionClockInterval):
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "no route to dns.sidecartest.example") {
+			t.Errorf("a page's fetch answers %v", err)
+		}
+		return
 	}
 }
