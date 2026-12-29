@@ -799,8 +799,8 @@ func (self *MailClient) passRepoAdmin(run *mailComponentRun) {
 	}
 }
 
-// Whether this device explicitly enabled mail, and it is on for the network. Only such a device may fetch proof
-// transcripts.
+// Whether this device itself turned mail on, and it is on for the network. It counts for receiving (chosenToReceive): a
+// device sends its member's mail whichever device turned mail on (D-SMTP-18).
 func (self *MailClient) smtpEnabledLocally() bool {
 	self.loadEnabled()
 	self.stateLock.Lock()
@@ -808,9 +808,11 @@ func (self *MailClient) smtpEnabledLocally() bool {
 	return self.enabledLocally && !self.networkOff
 }
 
-// Starts the sending workers only for a consented member device with a prover and its own mailbox, and keeps why none
-// run where they do not (MailClientSenderStatus): the gate this device does not pass, or the error the composition
-// answered, which the next pass asks again.
+// Starts the sending workers of a consented member device with a prover and its own mailbox, while mail is on for the
+// network and was not turned off here: the device a mail is written on sends it, a phone whose person's computer turned
+// the network's mail on among them (D-SMTP-18; owner decisions 1197, 1214). It keeps why none run where they do not
+// (MailClientSenderStatus): the gate this device does not pass, or the error the composition answered, which the next
+// pass asks again.
 func (self *MailClient) passSmtp(run *mailComponentRun, binding *MailBinding) {
 	if self.sidecar == nil || self.sidecar.settings == nil || self.sidecar.settings.Connect == nil || mailSidecarSenderFactory == nil {
 		self.setSenderStatus(run, MailClientSenderStatus{Problem: "this host composes no sender"})
@@ -832,11 +834,8 @@ func (self *MailClient) passSmtp(run *mailComponentRun, binding *MailBinding) {
 		if state == nil {
 			return Id{}, Id{}, "mail has nothing to work on yet"
 		}
-		if !self.smtpEnabledLocally() {
-			if !self.Enabled() {
-				return Id{}, Id{}, "mail is off"
-			}
-			return Id{}, Id{}, "mail was enabled on another device: ur mail enable on this one sends from it"
+		if !self.Enabled() {
+			return Id{}, Id{}, "mail is off"
 		}
 		memberId, ok := mailMemberOf(state, self.sidecarId)
 		if !ok {

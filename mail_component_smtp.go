@@ -102,7 +102,7 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 		return mailMemberDeviceKey(state, id, memberId)
 	}
 	consented := func() bool {
-		return run.ctx.Err() == nil && client.smtpEnabledLocally() && memberKey(client.sidecarId) != nil
+		return run.ctx.Err() == nil && client.Enabled() && memberKey(client.sidecarId) != nil
 	}
 	// a downgrade's or a lapse's grace holds the hosted mailbox read-only: no p/, or/ or o/ write until the mail repos
 	// move or the network pays (mail_grace.go; D-SMTP-24)
