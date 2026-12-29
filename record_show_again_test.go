@@ -159,7 +159,8 @@ func TestRecordShowAgainBringsTheTextsBack(t *testing.T) {
 }
 
 // Nothing is written without the person's confirmation, for a caller under a harness, for a device that hides nothing,
-// or where the person was shown another set. A device that approves nothing, and one that only deposits, has no word.
+// or where the person was shown another set. A device that approves nothing has no word, and one that only deposits has none
+// and is told nothing of what is hidden.
 func TestRecordShowAgainRefusals(t *testing.T) {
 	ctx := t.Context()
 	world := newTestHiddenWorld(t)
@@ -190,14 +191,16 @@ func TestRecordShowAgainRefusals(t *testing.T) {
 	refuse(record, sidecar.ErrRecordShowAgainChanged, func(args *sidecar.RecordShowAgainArgs) {})
 
 	depositorRecord := world.depositor.open()
-	refuse(depositorRecord, sidecar.ErrRecordShowAgainDevice, func(args *sidecar.RecordShowAgainArgs) {})
+	refuse(depositorRecord, sidecar.ErrRecordNotReader, func(args *sidecar.RecordShowAgainArgs) {})
+	refuse(depositorRecord, sidecar.ErrRecordShowAgainDevice, func(args *sidecar.RecordShowAgainArgs) { args.LogId = &world.vaultId })
 	world.fixture.NotApproving = []sidecar.Id{world.laptop.sidecarId}
 	world.publish()
 	refuse(record, sidecar.ErrRecordShowAgainDevice, func(args *sidecar.RecordShowAgainArgs) {})
-	for _, reading := range []*sidecar.SidecarRecord{record, depositorRecord} {
-		if list, err := reading.HiddenTexts(ctx, nil, nil); err != nil || list.CanShow {
-			t.Errorf("a device whose word doesn't count is offered the act: %+v, %v", list, err)
-		}
+	if list, err := record.HiddenTexts(ctx, nil, nil); err != nil || list.CanShow || len(list.Devices) != 1 {
+		t.Errorf("a device whose word doesn't count is offered the act: %+v, %v", list, err)
+	}
+	if list, err := depositorRecord.HiddenTexts(ctx, nil, nil); !errors.Is(err, sidecar.ErrRecordNotReader) {
+		t.Errorf("a device that doesn't read the vault is told what is hidden there: %+v, %v", list, err)
 	}
 	world.checkState(record, entryIds[1], sidecar.RecordEntryHidden)
 	for _, item := range world.storedEntries(world.laptop.sidecarId) {
