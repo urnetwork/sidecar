@@ -285,7 +285,7 @@ func (self *teamAgents) withLink(ctx context.Context, device Id, call func(ctx c
 		// the link outlives this call, and its opening doesn't
 		opened, closeLink := context.WithCancel(self.ctx)
 		stop := context.AfterFunc(ctx, closeLink)
-		session, requested, err := self.sidecar.requestedDeviceManagement(opened, "device:"+device.String())
+		session, requested, err := self.sidecar.requestedDeviceManagement(opened, nil, "device:"+device.String())
 		if !stop() && err == nil && session != nil {
 			session.Close()
 			err = ctx.Err()
