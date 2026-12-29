@@ -364,6 +364,8 @@ func TestReseedLossesOfARecord(t *testing.T) {
 	absentId, heldId, dropId := sha256.Sum256([]byte("absent")), sha256.Sum256([]byte("held")), testId("lost drop")
 	marshal := func(entry *protocol.EvsEntryVersion) []byte {
 		t.Helper()
+		// every entry names its push, one that stands in for a dropped one too (evsStandInElided)
+		entry.PushId = testId("loss push").Bytes()
 		entryBytes, err := proto.Marshal(entry)
 		if err != nil {
 			t.Fatal(err)

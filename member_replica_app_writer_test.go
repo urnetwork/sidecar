@@ -35,7 +35,7 @@ func TestMemberReplicaAppSignsConfirmedConfig(t *testing.T) {
 	app(core)
 	// the one that starts its network runs on the account's client for that time, and its replica outlasts it
 	record, _ := core.networkRecordOf(net.networkId)
-	record.Child = false
+	record.Child, record.ParentClientId = false, Id{}
 	secrets := core.instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
 	if err := errors.Join(core.instance.RecordNetwork(record), secrets.Put(sidecarNetworkStartName, []byte{sidecarNetworkStartReturns})); err != nil {
 		t.Fatal(err)
