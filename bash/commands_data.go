@@ -3,25 +3,18 @@ package bash
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
-	"math"
 	"path"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/benhoyt/goawk/interp"
 	"github.com/benhoyt/goawk/parser"
-	"github.com/itchyny/gojq"
 )
 
 // Commands with a language of their own: awk, by GoAWK, and jq, by gojq. Both reach files and commands through the call
@@ -42,37 +35,95 @@ func init() {
 }
 
 // Whether a script's text is UTF-8 rather than bytes, by the locale it runs in.
-func (self *Call) unicode() bool {
-	locale := self.Env("LC_ALL")
-	for _, name := range []string{"LC_CTYPE", "LANG"} {
-		if locale == "" {
-			locale = self.Env(name)
-		}
-	}
-	return strings.Contains(strings.ToUpper(strings.ReplaceAll(locale, "-", "")), "UTF8")
-}
+func (self *Call) unicode() bool { return !self.isByteLocale() }
 
 // The call's files as awk opens them.
 type awkFiles struct {
 	ctx  context.Context
 	call *Call
+	// The files that the program reads by itself, as they were given, of which the first are read already.
+	inputs []string
+	// The last of them, and why it couldn't be opened, for a program that asks.
+	mainName, mainError string
+	openCount           int
+	// The program is told where files begin and end, and a line keeps its carriage return.
+	marks, keepsReturns bool
+	// The number of the line that is read.
+	record func() int
+	// The last file that couldn't be written.
+	unwritten *fs.PathError
 	// A file it wrote wasn't saved.
 	unsaved atomic.Bool
 }
 
+func (self *awkFiles) wrap(reader io.Reader, isInput bool) io.Reader {
+	if self.keepsReturns {
+		reader = &returnKeeper{reader: reader}
+	}
+	if isInput && self.marks {
+		reader = markFile(reader)
+	}
+	return reader
+}
+
+// Whether the first of the input ends its lines with a carriage return and a newline, with the input to read then.
+func (self *awkFiles) beginsWithReturns() (io.Reader, bool) {
+	const size = 4096
+	buffer, input := make([]byte, size), self.call.Stdin
+	hasReturn := func(data []byte) bool {
+		at := bytes.IndexByte(data, '\n')
+		return 0 < at && data[at-1] == '\r'
+	}
+	if 0 < len(self.inputs) && self.inputs[0] != "-" {
+		file, err := self.call.openInput(self.ctx, self.inputs[0])
+		if err != nil {
+			return input, false
+		}
+		defer file.Close()
+		if strings.HasPrefix(self.inputs[0], deviceFolder+"/") {
+			return input, false
+		}
+		count, _ := io.ReadFull(file, buffer)
+		return input, hasReturn(buffer[:count])
+	}
+	if !self.call.HasInput() {
+		return input, false
+	}
+	count, _ := input.Read(buffer)
+	return io.MultiReader(bytes.NewReader(buffer[:count]), input), hasReturn(buffer[:count])
+}
+
 func (self *awkFiles) Open(name string) (fs.File, error) {
+	isInput := false
+	for i, input := range self.inputs {
+		if input == name || path.Clean(input) == name {
+			isInput, self.inputs, self.mainName, self.mainError = true, self.inputs[i+1:], input, ""
+			self.openCount += 1
+			break
+		}
+	}
 	info, err := self.call.Files.Stat(self.ctx, self.call.Path(name))
 	if err == nil && info.IsDir() {
-		err = pathError("open", name, ErrIsDirectory)
+		if err = self.call.folderError(self.ctx, name); isInput && err == ErrIsDirectory {
+			self.call.Fail("warning: command line argument `%s' is a directory: skipped", self.mainName)
+			return &awkFile{File: streamFile{Reader: strings.NewReader(""), Writer: io.Discard}, reader: strings.NewReader("")}, nil
+		}
 	}
-	if err != nil && !strings.HasPrefix(name, deviceFolder+"/") {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
+	file := File(nil)
+	if err == nil || strings.HasPrefix(name, deviceFolder+"/") {
+		file, err = self.call.openStream(self.ctx, name, readOnly)
 	}
-	file, err := self.call.openStream(self.ctx, name, readOnly)
 	if err != nil {
+		if isInput && self.marks {
+			self.mainError = errorText(err)
+			return &awkFile{File: streamFile{Reader: strings.NewReader(""), Writer: io.Discard}, reader: markFile(strings.NewReader(""))}, nil
+		}
+		if isInput {
+			name = self.mainName
+		}
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 	}
-	return &awkFile{File: file, info: info}, nil
+	return &awkFile{File: file, info: info, reader: self.wrap(file, isInput)}, nil
 }
 
 func (self *awkFiles) Create(name string) (io.WriteCloser, error) { return self.write(name, writeNew) }
@@ -84,6 +135,7 @@ func (self *awkFiles) Append(name string) (io.WriteCloser, error) {
 func (self *awkFiles) write(name string, flag int) (io.WriteCloser, error) {
 	file, err := self.call.openStream(self.ctx, name, flag)
 	if err != nil {
+		self.unwritten = &fs.PathError{Op: "open", Path: name, Err: err}
 		return nil, err
 	}
 	return &awkWrittenFile{File: file, name: name, files: self}, nil
@@ -106,58 +158,147 @@ func (self *awkWrittenFile) Close() error {
 
 type awkFile struct {
 	File
-	info fs.FileInfo
+	info   fs.FileInfo
+	reader io.Reader
 }
 
 func (self *awkFile) Stat() (fs.FileInfo, error) { return self.info, nil }
 
-var gensubPattern = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`\bgensub\(\s*/((?:[^/\\\n]|\\.)*)/`)
-})
+func (self *awkFile) Read(data []byte) (int, error) { return self.reader.Read(data) }
 
+var awkOptions = optionSpec{inOrder: true, usage: 1, short: "F:v:f:e:E:i:W:l:d::D::L::o::p::bcCghIMnNOPrsStVk", long: map[string]string{"field-separator=": "F", "assign=": "v", "file=": "f",
+	"source=": "e", "exec=": "E", "include=": "i", "load=": "l", "dump-variables?": "d", "debug?": "D", "lint?": "L", "pretty-print?": "o", "profile?": "p", "characters-as-bytes": "b",
+	"traditional": "c", "copyright": "C", "gen-pot": "g", "help": "h", "trace": "I", "bignum": "M", "non-decimal-data": "n", "use-lc-numeric": "N", "optimize": "O", "posix": "P",
+	"re-interval": "r", "no-optimize": "s", "sandbox": "S", "lint-old": "t", "version": "V", "csv": "k"}}
+
+// The options that aren't refused, for --help.
+func awkKnownOptions() optionSpec {
+	known := optionSpec{long: map[string]string{}}
+	for long, short := range awkOptions.long {
+		if !strings.Contains(awkRefused, short) {
+			known.long[long] = short
+			known.short += short
+		}
+	}
+	return known
+}
+
+const awkRefused = "dDgIlMop"
+
+const awkUsage = `Usage: %[1]s [POSIX or GNU style options] -f progfile [--] file ...
+Usage: %[1]s [POSIX or GNU style options] [--] 'program' file ...
+`
+
+// An awk program with all that runs it.
 func awk(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{inOrder: true, usage: 2, short: "F:v:f:e:", long: map[string]string{"field-separator=": "F", "assign=": "v", "file=": "f", "source=": "e",
-		"re-interval": "posix", "posix": "posix", "traditional": "posix", "sandbox": "sandbox", "csv": "csv"}})
-	if parsed == nil {
-		return status
+	isMawk := call.Name == "mawk"
+	usage := func(text string) int {
+		if text != "" {
+			call.Fail("%s", text)
+		}
+		out := &bytes.Buffer{}
+		shown := *call
+		shown.Stdout = out
+		shown.about(&options{given: []option{{name: "help"}}}, awkKnownOptions(), strings.TrimSuffix(fmt.Sprintf(awkUsage, call.Name), "\n"), "")
+		_, _ = call.Stderr.Write(out.Bytes())
+		return 1
+	}
+	parsed, err := parseOptions(call.Args, awkOptions)
+	if err != nil {
+		// GNU's says a letter without its quotes here, and of a wrong one nothing
+		text := err.Error()
+		if letter, ok := strings.CutPrefix(text, "option requires an argument -- "); ok {
+			return usage("option requires an argument -- " + strings.Trim(letter, "'"))
+		}
+		return usage(text)
 	}
 	fail := func(text string) int {
 		call.Fail("%s", text)
 		return 2
 	}
-	program, words, config := "", parsed.operands, &interp.Config{Argv0: call.Name, Stdin: call.Stdin, Output: call.Stdout, Error: call.Stderr, Environ: []string{}, Chars: call.unicode(),
-		NewlineOutput: interp.RawNewlineMode}
+	unopened := func(name string, what string, err error) int {
+		if isMawk {
+			return fail(fmt.Sprintf("cannot open \"%s\" (%s)", name, errorText(err)))
+		}
+		return fail(fmt.Sprintf("fatal: cannot open %s `%s' for reading: %s", what, name, errorText(err)))
+	}
+	output := &awkOutput{out: call.Stdout, most: call.Settings.HoldByteCount}
+	source := &awkSource{call: call, given: map[string]string{}}
+	config := &interp.Config{Argv0: call.Name, Output: output, Error: call.Stderr, Environ: []string{}, Chars: call.unicode(), NewlineOutput: interp.RawNewlineMode}
+	words, inPlace := parsed.operands, false
+	add := func(name string, text string) {
+		source.pieces = append(source.pieces, awkPiece{name: name, line: strings.Count(source.text, "\n") + 1})
+		source.text += strings.TrimSuffix(text, "\n") + "\n"
+	}
+	set := func(name string, value string) {
+		value, _ = awkUnescape(value)
+		config.Vars, source.given[name] = append(config.Vars, name, value), value
+	}
 	for _, given := range parsed.given {
-		switch given.name {
-		case "F":
-			separator := given.value
-			if separator == "t" {
-				separator = `\t`
-			}
-			config.Vars = append(config.Vars, "FS", separator)
-		case "v":
-			name, value, ok := strings.Cut(given.value, "=")
-			if !ok {
-				return fail(fmt.Sprintf("`%s' argument to `-v' not in `var=value' form", given.value))
-			}
-			config.Vars = append(config.Vars, name, value)
-		case "e":
-			program += given.value + "\n"
-		case "f":
-			content, err := call.scriptFile(ctx, given.value)
+		letter, value := given.name, given.value
+		if letter == "W" {
+			name, rest, _ := strings.Cut(value, "=")
+			word, _, err := awkOptions.longOption(name)
 			if err != nil {
-				return fail(fmt.Sprintf("can't open file %s: %s", given.value, errorText(err)))
+				return usage(err.Error())
 			}
-			program += content + "\n"
-		case "csv":
+			letter, value = word, rest
+		}
+		switch letter {
+		case "h":
+			return call.about(&options{given: []option{{name: "help"}}}, awkKnownOptions(), strings.TrimSuffix(fmt.Sprintf(awkUsage, call.Name), "\n"), "")
+		case "V", "C":
+			return call.print("%s (ur bash), as in GNU Awk 5.2.1, by GoAWK\n", call.Name)
+		case "F":
+			set("FS", value)
+		case "v":
+			name, text, ok := strings.Cut(value, "=")
+			if !ok {
+				return usage(fmt.Sprintf("`%s' argument to `-v' not in `var=value' form\n", value))
+			}
+			if name == "" || !isAwkName(name[0], true) || strings.IndexFunc(name, func(c rune) bool { return 0x7f < c || !isAwkName(byte(c), false) }) >= 0 {
+				return fail(fmt.Sprintf("fatal: `%s' is not a legal variable name", name))
+			}
+			set(name, text)
+		case "e":
+			add("cmd. line", value)
+		case "f", "E":
+			content, err := call.scriptFile(ctx, value)
+			if err != nil {
+				return unopened(value, "source file", err)
+			}
+			if strings.HasPrefix(content, "#!") {
+				// what a kernel would read
+				content = "#" + content
+			}
+			add(value, content)
+		case "i":
+			if value == "inplace" {
+				inPlace = true
+				continue
+			}
+			content, err := source.library(ctx, value)
+			if err != nil {
+				return fail(fmt.Sprintf("fatal: cannot open source file `%s' for reading: %s", value, errorText(err)))
+			}
+			add(value, content)
+		case "k":
 			config.InputMode = interp.CSVMode
+		case "b":
+			config.Chars = false
+		case "S":
+			config.NoExec, config.NoFileWrites = true, true
+		}
+		if strings.Contains(awkRefused, letter) {
+			return fail(fmt.Sprintf("-%s isn't supported here", letter))
 		}
 	}
-	if program == "" {
+	if source.pieces == nil {
 		if len(words) == 0 {
-			return fail("usage: awk [-F fs] [-v var=value] [prog | -f progfile] [file ...]")
+			return usage("")
 		}
-		program, words = words[0], words[1:]
+		add("cmd. line", words[0])
+		words = words[1:]
 	}
 	if call.environ != nil {
 		for _, line := range exported(call.environ) {
@@ -166,52 +307,78 @@ func awk(ctx context.Context, call *Call) int {
 		}
 	}
 	config.Args = words
-	files := &awkFiles{ctx: ctx, call: call}
+	files := &awkFiles{ctx: ctx, call: call, record: func() int { return 0 }}
+	state := &awkState{ctx: ctx, call: call, source: source, files: files, arrays: map[int]*awkKeys{}, patterns: map[string]*regex{}, output: output}
+	for _, word := range words {
+		if name, _, ok := strings.Cut(word, "="); !ok || name == "" || !isAwkName(name[0], true) || strings.IndexFunc(name, func(c rune) bool { return 0x7f < c || !isAwkName(byte(c), false) }) >= 0 {
+			files.inputs = append(files.inputs, word)
+		} else {
+			source.given[name] = ""
+		}
+	}
+	say := func(err error) int {
+		if mistake := (*awkMistake)(nil); errors.As(err, &mistake) {
+			call.Fail("%s", mistake.text)
+			return mistake.status
+		}
+		return fail(err.Error())
+	}
+	if _, ok := source.given["FS"]; !ok && config.InputMode == interp.DefaultMode {
+		call.Stdin, source.keepsReturns = files.beginsWithReturns()
+	}
+	source.marks = inPlace
+	if source.text, err = source.include(ctx, source.text, 0); err != nil {
+		return say(err)
+	}
+	if err := errors.Join(source.read()); err != nil {
+		return say(systemCause(err))
+	}
+	if err := source.rewrite(); err != nil {
+		return say(err)
+	}
+	files.marks = source.marks
+	_, setsEnds := source.given["RS"]
+	files.keepsReturns = !setsEnds && config.InputMode == interp.DefaultMode && !slices.ContainsFunc(source.tokens, func(token awkToken) bool { return token.kind == awkName && token.text == "RS" })
+	config.Stdin = files.wrap(call.Stdin, true)
 	config.FileSystem = files
 	config.Exec = func(ctx context.Context, line string, stdin io.Reader, stdout io.Writer, stderr io.Writer) (int, error) {
 		inner := *call
 		inner.Stdin, inner.Stdout, inner.Stderr = stdin, stdout, stderr
 		return inner.script(ctx, "sh", line, nil), nil
 	}
-	// what GNU's has beside POSIX's
-	config.Funcs = map[string]any{
-		"systime": func() float64 { return float64(call.now().Unix()) },
-		"strftime": func(layout string, at ...float64) string {
-			when := call.now()
-			if 0 < len(at) {
-				when = time.Unix(int64(at[0]), 0)
-			}
-			return formatDate(layout, when.In(call.zone()))
-		},
-		"gensub": func(pattern string, replacement string, which string, text ...string) (string, error) {
-			if len(text) == 0 {
-				return "", errors.New("gensub needs its text here, as in gensub(/a/, \"b\", \"g\", $0)")
-			}
-			return awkSubstitute(pattern, replacement, which, text[0])
-		},
-	}
-	// a pattern given to a function is matched against $0 before it is called, so gensub's goes in as a text
-	program = gensubPattern().ReplaceAllStringFunc(program, func(text string) string {
-		pattern := gensubPattern().FindStringSubmatch(text)[1]
-		return "gensub(\"" + strings.NewReplacer(`\/`, `/`, `\`, `\\`, `"`, `\"`).Replace(pattern) + "\""
+	config.Funcs = state.functions()
+	// where a program was is noted for those that can fail on the way
+	fails := slices.ContainsFunc(source.tokens, func(token awkToken) bool {
+		return token.kind == awkSign && slices.Contains([]string{"/", "%", "/=", "%=", "-", "--"}, token.text)
 	})
+	program := source.output(inPlace, fails)
 	compiled, err := parser.ParseProgram([]byte(program), &parser.ParserConfig{Funcs: config.Funcs})
 	if err != nil {
-		return call.Fail("%s", err)
+		return say(source.explain(program, err))
+	}
+	for _, warning := range source.warnings {
+		call.Fail("%s", warning)
 	}
 	runner, err := interp.New(compiled)
 	if err != nil {
 		return fail(err.Error())
 	}
-	status, err = runner.ExecuteContext(ctx, config)
+	files.record = func() int {
+		number, _ := runner.Array("__record")["1"].(float64)
+		return int(number)
+	}
+	status, err := runner.ExecuteContext(ctx, config)
 	if err != nil {
 		if isPipeClosed(err) || ctx.Err() != nil {
 			return 1
 		}
 		if mistake := (*fs.PathError)(nil); errors.As(err, &mistake) {
-			return fail(fmt.Sprintf("fatal: cannot open file `%s' for reading: %s", mistake.Path, errorText(err)))
+			if !isMawk && 1 < files.openCount {
+				return fail(fmt.Sprintf("%sfatal: cannot open file `%s' for reading: %s", state.where(), mistake.Path, errorText(mistake.Err)))
+			}
+			return unopened(mistake.Path, "file", mistake.Err)
 		}
-		return fail(err.Error())
+		return say(state.explain(err))
 	}
 	if files.unsaved.Load() && status == 0 {
 		return 2
@@ -219,12 +386,52 @@ func awk(ctx context.Context, call *Call) int {
 	return status
 }
 
-// gensub, whose \1 are groups and & the whole match.
-func awkSubstitute(pattern string, replacement string, which string, text string) (string, error) {
-	compiled, err := compileRegex(pattern, regexExtended, false, false)
-	if err != nil {
-		return "", err
+// What stopped a program, in GNU's words.
+func (self *awkState) explain(err error) error {
+	if mistake := (*awkMistake)(nil); errors.As(err, &mistake) {
+		return mistake
 	}
+	said, where := err.Error(), self.where()
+	text := ""
+	switch {
+	case said == "division by zero":
+		text = self.at() + "fatal: division by zero attempted"
+	case said == "division by zero in mod":
+		text = self.at() + "fatal: division by zero attempted in `%'"
+	case self.files.unwritten != nil && strings.HasPrefix(said, "output redirection error"):
+		text = fmt.Sprintf("%sfatal: cannot redirect to `%s': %s", where, self.files.unwritten.Path, errorText(self.files.unwritten.Err))
+	case strings.HasPrefix(said, "can't call system() due"):
+		text = where + "fatal: 'system' function not allowed in sandbox mode"
+	case strings.HasPrefix(said, "can't write to file due"), strings.HasPrefix(said, "can't write to pipe due"):
+		text = where + "fatal: redirection not allowed in sandbox mode"
+	case strings.HasPrefix(said, "can't read from pipe due"):
+		text = where + "fatal: redirection not allowed in sandbox mode"
+	case strings.HasPrefix(said, "invalid regex "):
+		pattern := strings.TrimPrefix(said, "invalid regex ")
+		if quoted, quoteErr := strconv.QuotedPrefix(pattern); quoteErr == nil {
+			pattern, _ = strconv.Unquote(quoted)
+		}
+		if _, patternErr := self.compile(pattern); patternErr != nil {
+			mistake := patternErr.(*awkMistake)
+			text = where + mistake.text
+		}
+	case strings.HasPrefix(said, "format error: got "):
+		if format, at, ok := self.source.shortFormat(); ok {
+			text = fmt.Sprintf("%sfatal: not enough arguments to satisfy format string\n\t`%s'\n\t%s^ ran out for this one", where, format, strings.Repeat(" ", at))
+		} else {
+			text = where + "fatal: not enough arguments to satisfy format string"
+		}
+	case strings.HasPrefix(said, "NF set to negative value: "):
+		text = where + "fatal: NF set to negative value"
+	}
+	if text == "" {
+		text = where + "fatal: " + said
+	}
+	return &awkMistake{status: 2, text: text}
+}
+
+// gensub, whose \1 are groups and & the whole match.
+func awkSubstitute(compiled *regex, replacement string, which string, text string) string {
 	number, _ := strconv.Atoi(which)
 	command := &sedCommand{}
 	literal := strings.Builder{}
@@ -249,510 +456,13 @@ func awkSubstitute(pattern string, replacement string, which string, text string
 	}
 	command.replacement = append(command.replacement, sedPart{text: literal.String(), group: -1})
 	out, from := []byte{}, 0
-	for i, place := range compiled.FindAllStringSubmatchIndex(text, -1) {
+	for i, place := range compiled.FindAllSubmatchIndex([]byte(text), -1) {
 		if 0 < number && i+1 != number {
 			continue
 		}
 		out = append(out, text[from:place[0]]...)
-		out = command.put(out, []byte(text), place)
+		out = command.put(out, []byte(text), place, true)
 		from = place[1]
 	}
-	return string(out) + text[from:], nil
+	return string(out) + text[from:]
 }
-
-// The order of an object's names, which gojq doesn't keep. jq prints an object's names as they came, so a program that
-// changes one value of a file must not move the others. Names that came together keep their order, and one that came
-// apart from them goes by where it was first seen, in the input or the program.
-type jsonOrder struct {
-	setNames map[string][]string
-	ranks    map[string]int
-}
-
-func (self *jsonOrder) add(names []string) {
-	for _, name := range names {
-		if _, ok := self.ranks[name]; !ok {
-			self.ranks[name] = len(self.ranks)
-		}
-	}
-	self.setNames[nameSet(names)] = names
-}
-
-func nameSet(names []string) string {
-	return strings.Join(slices.Sorted(slices.Values(names)), "\x00")
-}
-
-func (self *jsonOrder) of(value map[string]any) []string {
-	names := slices.Collect(maps.Keys(value))
-	if kept := self.setNames[nameSet(names)]; kept != nil {
-		return kept
-	}
-	rank := func(name string) int {
-		if rank, ok := self.ranks[name]; ok {
-			return rank
-		}
-		return math.MaxInt
-	}
-	slices.SortFunc(names, func(a string, b string) int {
-		if x, y := rank(a), rank(b); x != y {
-			if x < y {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a, b)
-	})
-	return names
-}
-
-// Reads one value, noting the order of its names.
-func (self *jsonOrder) read(decoder *json.Decoder, depth int) (any, error) {
-	const deepest = 10000
-	token, err := decoder.Token()
-	if err != nil {
-		return nil, err
-	}
-	if deepest < depth {
-		return nil, errors.New("Exceeds depth limit for parsing")
-	}
-	switch token {
-	case json.Delim('{'):
-		value, names := map[string]any{}, []string{}
-		for decoder.More() {
-			name, err := decoder.Token()
-			if err != nil {
-				return nil, err
-			}
-			member, err := self.read(decoder, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			if _, ok := value[name.(string)]; !ok {
-				names = append(names, name.(string))
-			}
-			value[name.(string)] = member
-		}
-		_, err := decoder.Token()
-		self.add(names)
-		return value, err
-	case json.Delim('['):
-		value := []any{}
-		for decoder.More() {
-			member, err := self.read(decoder, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			value = append(value, member)
-		}
-		_, err := decoder.Token()
-		return value, err
-	}
-	return token, nil
-}
-
-// How jq writes a value.
-type jsonWriter struct {
-	order  *jsonOrder
-	sorted bool
-	ascii  bool
-	// One level's step, "" for one line.
-	step string
-}
-
-func (self *jsonWriter) write(out *bytes.Buffer, value any, depth int) error {
-	line := func(depth int) {
-		if self.step != "" {
-			out.WriteByte('\n')
-			out.WriteString(strings.Repeat(self.step, depth))
-		}
-	}
-	switch value := value.(type) {
-	case map[string]any:
-		if len(value) == 0 {
-			out.WriteString("{}")
-			return nil
-		}
-		names := self.order.of(value)
-		if self.sorted {
-			names = slices.Sorted(maps.Keys(value))
-		}
-		out.WriteByte('{')
-		for i, name := range names {
-			if 0 < i {
-				out.WriteByte(',')
-			}
-			line(depth + 1)
-			if err := self.write(out, name, depth); err != nil {
-				return err
-			}
-			out.WriteByte(':')
-			if self.step != "" {
-				out.WriteByte(' ')
-			}
-			if err := self.write(out, value[name], depth+1); err != nil {
-				return err
-			}
-		}
-		line(depth)
-		out.WriteByte('}')
-		return nil
-	case []any:
-		if len(value) == 0 {
-			out.WriteString("[]")
-			return nil
-		}
-		out.WriteByte('[')
-		for i, member := range value {
-			if 0 < i {
-				out.WriteByte(',')
-			}
-			line(depth + 1)
-			if err := self.write(out, member, depth+1); err != nil {
-				return err
-			}
-		}
-		line(depth)
-		out.WriteByte(']')
-		return nil
-	}
-	encoded, err := gojq.Marshal(value)
-	if err != nil {
-		return err
-	}
-	if !self.ascii {
-		out.Write(encoded)
-		return nil
-	}
-	for _, c := range string(encoded) {
-		switch {
-		case c < 0x80:
-			out.WriteRune(c)
-		case c < 0x10000:
-			fmt.Fprintf(out, "\\u%04x", c)
-		default:
-			c -= 0x10000
-			fmt.Fprintf(out, "\\u%04x\\u%04x", 0xd800+c>>10, 0xdc00+c&0x3ff)
-		}
-	}
-	return nil
-}
-
-// jq's inputs one after another, which input and inputs take from too.
-type jsonInputs struct {
-	next func() (any, error)
-}
-
-func (self *jsonInputs) Next() (any, bool) {
-	value, err := self.next()
-	if err == io.EOF {
-		return nil, false
-	}
-	if err != nil {
-		return err, true
-	}
-	return value, true
-}
-
-func jq(ctx context.Context, call *Call) int {
-	// words that belong to an option of two are taken out first
-	variables, values, rest, named := []string{"$ARGS"}, []any{nil}, []string{}, map[string]any{}
-	fail := func(status int, format string, words ...any) int {
-		call.Fail(format, words...)
-		return status
-	}
-	order := &jsonOrder{setNames: map[string][]string{}, ranks: map[string]int{}}
-	decode := func(text string) (any, error) {
-		decoder := json.NewDecoder(strings.NewReader(text))
-		decoder.UseNumber()
-		return order.read(decoder, 0)
-	}
-	positional, mode := []any{}, ""
-	for at := 0; at < len(call.Args); at++ {
-		word := call.Args[at]
-		switch word {
-		case "--arg", "--argjson", "--slurpfile", "--rawfile":
-			if len(call.Args) <= at+2 {
-				return fail(2, "%s takes two parameters (e.g. %s name value)", word, word)
-			}
-			name, text := call.Args[at+1], call.Args[at+2]
-			at += 2
-			var value any = text
-			var err error
-			switch word {
-			case "--argjson":
-				if value, err = decode(text); err != nil {
-					return fail(2, "Invalid JSON text passed to --argjson")
-				}
-			case "--slurpfile", "--rawfile":
-				content, readErr := call.scriptFile(ctx, text)
-				if readErr != nil {
-					return fail(2, "Bad JSON in --%s %s %s: Could not open %s: %s", word[2:], name, text, text, errorText(readErr))
-				}
-				if value = content; word == "--slurpfile" {
-					all := []any{}
-					decoder := json.NewDecoder(strings.NewReader(content))
-					decoder.UseNumber()
-					for {
-						one, err := order.read(decoder, 0)
-						if err == io.EOF {
-							break
-						}
-						if err != nil {
-							return fail(2, "Bad JSON in --slurpfile %s %s: %s", name, text, err)
-						}
-						all = append(all, one)
-					}
-					value = all
-				}
-			}
-			variables, values, named[name] = append(variables, "$"+name), append(values, value), value
-		case "--args", "--jsonargs":
-			mode = word
-			// the program comes first, and words after it are the values
-			rest = append(rest, "")
-			rest = rest[:len(rest)-1]
-		default:
-			if mode != "" && (!strings.HasPrefix(word, "-") || word == "-") && slices.ContainsFunc(rest, func(word string) bool { return !strings.HasPrefix(word, "-") }) {
-				var value any = word
-				if mode == "--jsonargs" {
-					var err error
-					if value, err = decode(word); err != nil {
-						return fail(2, "Invalid JSON text passed to --jsonargs")
-					}
-				}
-				positional = append(positional, value)
-				continue
-			}
-			rest = append(rest, word)
-		}
-	}
-	values[0] = map[string]any{"named": named, "positional": positional}
-	call.Args = rest
-	parsed, status := call.options(optionSpec{usage: 2, short: "aCcef:hjL:MnRrSsV", long: map[string]string{"ascii-output": "a", "color-output": "C", "compact-output": "c", "exit-status": "e",
-		"from-file=": "f", "join-output": "j", "raw-output0": "raw0", "monochrome-output": "M", "null-input": "n", "raw-input": "R", "raw-output": "r", "sort-keys": "S", "slurp": "s",
-		"tab": "tab", "indent=": "indent", "unbuffered": "M", "version": "V", "seq": "", "stream": ""}})
-	if parsed == nil {
-		return status
-	}
-	if parsed.has("L") {
-		return fail(2, "modules aren't supported here")
-	}
-	if parsed.has("V") {
-		return call.print("jq-1.8.1\n")
-	}
-	words, text := parsed.operands, ""
-	if parsed.has("f") {
-		content, err := call.scriptFile(ctx, parsed.value("f", ""))
-		if err != nil {
-			return fail(2, "error: Could not open %s: %s", parsed.value("f", ""), errorText(err))
-		}
-		text = content
-	} else {
-		if len(words) == 0 {
-			return fail(2, "usage: jq [OPTIONS] FILTER [FILES...]")
-		}
-		text, words = words[0], words[1:]
-	}
-	query, err := gojq.Parse(text)
-	if err != nil {
-		fmt.Fprintf(call.Stderr, "jq: error: %s\njq: 1 compile error\n", err)
-		return 3
-	}
-	// names in the program have a place after those of the input, in the order it writes them
-	programNames := []string{}
-	for _, word := range strings.FieldsFunc(text, func(c rune) bool {
-		return !(c == '_' || c == '-' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z')
-	}) {
-		programNames = append(programNames, word)
-	}
-
-	var decoder *json.Decoder
-	var opened io.Closer
-	var lines *lineReader
-	if len(words) == 0 {
-		words = []string{"-"}
-	}
-	failed, place := false, ""
-	defer func() {
-		if opened != nil {
-			opened.Close()
-		}
-	}()
-	open := func() bool {
-		for 0 < len(words) {
-			name := words[0]
-			words = words[1:]
-			reader, err := call.openInput(ctx, name)
-			if err != nil {
-				failed = true
-				call.Fail("error: Could not open file %s: %s", name, errorText(err))
-				continue
-			}
-			opened, place = reader, name
-			if parsed.has("R") {
-				lines = call.lines(reader, '\n')
-			} else {
-				decoder = json.NewDecoder(io.LimitReader(reader, call.Settings.HoldByteCount))
-				decoder.UseNumber()
-			}
-			return true
-		}
-		return false
-	}
-	next := func() (any, error) {
-		for {
-			if opened == nil && !open() {
-				return nil, io.EOF
-			}
-			var value any
-			var err error
-			if lines != nil {
-				line, _, lineErr := lines.next()
-				value, err = string(line), lineErr
-			} else {
-				value, err = order.read(decoder, 0)
-			}
-			if err != io.EOF {
-				return value, err
-			}
-			opened.Close()
-			opened, decoder, lines = nil, nil, nil
-		}
-	}
-	if parsed.has("s") {
-		one := next
-		done := false
-		next = func() (any, error) {
-			if done {
-				return nil, io.EOF
-			}
-			done = true
-			all, joined := []any{}, strings.Builder{}
-			for {
-				value, err := one()
-				if err == io.EOF {
-					break
-				}
-				if err != nil {
-					return nil, err
-				}
-				if parsed.has("R") {
-					joined.WriteString(value.(string) + "\n")
-				}
-				all = append(all, value)
-			}
-			if parsed.has("R") {
-				return joined.String(), nil
-			}
-			return all, nil
-		}
-	}
-	inputs := &jsonInputs{next: next}
-	code, err := gojq.Compile(query, gojq.WithVariables(variables), gojq.WithInputIter(inputs), gojq.WithEnvironLoader(func() []string { return exported(call.environ) }),
-		gojq.WithFunction("input_filename", 0, 0, func(any, []any) any {
-			if place == "" || place == "-" {
-				return nil
-			}
-			return place
-		}))
-	if err != nil {
-		fmt.Fprintf(call.Stderr, "jq: error: %s\njq: 1 compile error\n", err)
-		return 3
-	}
-	writer := &jsonWriter{order: order, sorted: parsed.has("S"), ascii: parsed.has("a"), step: "  "}
-	switch parsed.last("c", "tab", "indent") {
-	case "c":
-		writer.step = ""
-	case "tab":
-		writer.step = "\t"
-	case "indent":
-		count, err := strconv.Atoi(parsed.value("indent", ""))
-		if err != nil || count < 0 || 7 < count {
-			return fail(2, "Cannot indent more than 7 characters")
-		}
-		writer.step = strings.Repeat(" ", count)
-	}
-	result, printed := 0, false
-	var last any
-	each := func(input any) bool {
-		order.add(nil)
-		for _, name := range programNames {
-			if _, ok := order.ranks[name]; !ok {
-				order.ranks[name] = len(order.ranks)
-			}
-		}
-		results := code.RunWithContext(ctx, input, values...)
-		for {
-			value, ok := results.Next()
-			if !ok {
-				return true
-			}
-			if err, ok := value.(error); ok {
-				if halt := (*gojq.HaltError)(nil); errors.As(err, &halt) {
-					result = halt.ExitCode()
-					if said, ok := halt.Value().(string); ok {
-						fmt.Fprint(call.Stderr, said)
-					} else if halt.Value() != nil {
-						out := bytes.Buffer{}
-						writer.write(&out, halt.Value(), 0)
-						fmt.Fprintf(call.Stderr, "%s\n", out.String())
-					}
-					return false
-				}
-				if ctx.Err() != nil {
-					return false
-				}
-				fmt.Fprintf(call.Stderr, "jq: error (at %s): %s\n", map[bool]string{true: "<stdin>", false: place}[place == "" || place == "-"], err)
-				result = 5
-				return true
-			}
-			printed, last = true, value
-			out := bytes.Buffer{}
-			if text, ok := value.(string); ok && parsed.has("r", "j", "raw0") {
-				out.WriteString(text)
-			} else if err := writer.write(&out, value, 0); err != nil {
-				result = 5
-				return false
-			}
-			switch {
-			case parsed.has("raw0"):
-				out.WriteByte(0)
-			case !parsed.has("j"):
-				out.WriteByte('\n')
-			}
-			if _, err := call.Stdout.Write(out.Bytes()); err != nil {
-				return false
-			}
-		}
-	}
-	if parsed.has("n") {
-		each(nil)
-	} else {
-		for ctx.Err() == nil {
-			value, ok := inputs.Next()
-			if !ok {
-				break
-			}
-			if err, ok := value.(error); ok {
-				fmt.Fprintf(call.Stderr, "jq: parse error: %s\n", err)
-				return 5
-			}
-			if !each(value) {
-				return result
-			}
-		}
-	}
-	switch {
-	case result != 0:
-		return result
-	case failed:
-		return 2
-	case parsed.has("e") && !printed:
-		return 4
-	case parsed.has("e") && (last == nil || last == false):
-		return 1
-	}
-	return 0
-}
-
-// The last part of a name, for commands that name what they make after what they read.
-func baseName(name string) string { return path.Base(path.Clean(name)) }

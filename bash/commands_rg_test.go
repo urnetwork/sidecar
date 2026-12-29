@@ -33,9 +33,11 @@ printf 'Trim\n' > src/.hidden/x; printf 'Trim\n' > .env; printf 'Trim\0x\n' > sr
 		{script: `rg -e wick -e lamps docs -c`, stdout: "docs/lamp.md:2\n"},
 		{script: `rg zebra`, status: 1},
 		{script: `rg '(' docs`, status: 2, stderr: "rg: "},
-		{script: `rg --json Trim`, status: 2, stderr: "rg: --json isn't here"},
-		{script: `rg -r x Trim`, status: 2, stderr: "rg: -r isn't here"},
-		{script: `rg`, status: 2, stderr: "rg: the pattern is missing"},
+		{script: `rg --json Trim src | jq -r 'select(.type == "match").data.lines.text'`, stdout: "func Trim() {}\n\n"},
+		{script: `rg -r x Trim src`, stdout: "src/lamp.go:func x() {}\n"},
+		{script: `rg --files | sort; rg --files -g '!docs' -g '!*.bin'`, stdout: "docs/lamp.md\nsrc/lamp.bin\nsrc/lamp.go\nsrc/lamp.go\n"},
+		{script: `rg --debug Trim`, status: 2, stderr: "rg: --debug isn't supported here"},
+		{script: `rg`, status: 2, stderr: "rg: ripgrep requires at least one pattern to execute a search"},
 	} {
 		stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
 		now := func() time.Time { return time.UnixMilli(1800000000000) }
