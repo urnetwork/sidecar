@@ -33,6 +33,12 @@ type Settings struct {
 	DifferenceCost int
 	// The most that one packed file may become, in bytes.
 	UnpackByteCount int64
+	// The most steps that a regular expression may become, its repeats written out.
+	PatternStepCount int
+	// How long a match may search where nothing else ends it, in steps.
+	PatternTryCount int
+	// The most digits of a number that bc reckons with. An operation on a longer one couldn't be stopped in time.
+	DigitCount int
 	// The most lines a command makes up itself, as shuf -i does.
 	LineCount int
 	// How deep a command walks below a folder it is given.
@@ -47,6 +53,9 @@ type Settings struct {
 func DefaultSettings() *Settings {
 	return &Settings{
 		NameAttemptCount:    100,
+		PatternStepCount:    256 * 1024,
+		PatternTryCount:     64 * 1024 * 1024,
+		DigitCount:          1024 * 1024,
 		LineCount:           10 * 1000 * 1000,
 		UnpackByteCount:     1024 * 1024 * 1024,
 		DifferenceCost:      4 * 1024,

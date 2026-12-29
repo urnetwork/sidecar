@@ -47,6 +47,7 @@ type shell struct {
 // is closed. So each such error is said and noted, and the statement's checkSaved, which prepare adds, fails for it.
 type redirectedFile struct {
 	File
+	name   string
 	closed func(err error)
 }
 
@@ -303,7 +304,7 @@ func (self *script) open(ctx context.Context, name string, flag int, _ os.FileMo
 	if flag&(os.O_WRONLY|os.O_RDWR) == 0 {
 		return file, nil
 	}
-	return &redirectedFile{File: file, closed: func(err error) {
+	return &redirectedFile{File: file, name: name, closed: func(err error) {
 		fmt.Fprintf(self.stderr, "%s: %s: %s\n", said, given, errorText(err))
 		self.noteUnsaved(place)
 	}}, nil

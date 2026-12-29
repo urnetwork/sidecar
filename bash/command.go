@@ -31,6 +31,9 @@ type Call struct {
 	// Something was given on standard input: a pipe or a redirection.
 	hasInput bool
 
+	// A command that isn't there is said between quotes, as find says it.
+	quotesName bool
+
 	shell *shell
 	// How many scripts are around the one that calls.
 	depth int
@@ -55,7 +58,7 @@ func (self *Call) Fail(format string, values ...any) int {
 
 // Says that a file can't be used, in GNU's words, and answers 1.
 func (self *Call) FailFile(name string, err error) int {
-	return self.Fail("%s: %s", quoteName(name), errorText(err))
+	return self.Fail("%s: %s", self.quoteName(name), errorText(err))
 }
 
 // Says each of the errors that errors.Join put together, under its file's name below a folder, and answers 1 where there
@@ -100,12 +103,16 @@ func (self *Call) run(ctx context.Context, args []string, change func(call *Call
 	command, err := self.shell.command(ctx, &call, args[0])
 	if err != nil {
 		name := quoteName(args[0])
-		if self.Name == "env" {
+		if self.Name == "env" || call.quotesName {
 			name = quoteOperand(args[0])
 		}
 		if err == errNoCommand {
 			fmt.Fprintf(self.Stderr, "%s: %s: No such file or directory\n", self.Name, name)
 			return StatusNotFound
+		}
+		if err == ErrIsDirectory {
+			// which no folder may be
+			err = fs.ErrPermission
 		}
 		fmt.Fprintf(self.Stderr, "%s: %s: %s\n", self.Name, name, errorText(err))
 		return StatusCannotRun
@@ -171,18 +178,7 @@ func (self *Call) eachInput(ctx context.Context, names []string, visit func(name
 }
 
 // A name in a message as GNU quotes it: plain where the shell would take it so.
-func quoteName(name string) string {
-	plain := name != ""
-	for _, c := range name {
-		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.ContainsRune("%+,-./:=@_^", c) || 0x7f < c) {
-			plain = false
-		}
-	}
-	if plain {
-		return name
-	}
-	return "'" + strings.ReplaceAll(name, "'", `'\''`) + "'"
-}
+func quoteName(name string) string { return shellQuoted(name, false, false) }
 
 // Whether the reader of a pipe has gone, as head's does: a command ends there without a word.
 func isPipeClosed(err error) bool {

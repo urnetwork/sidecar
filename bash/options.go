@@ -1,6 +1,7 @@
 package bash
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -21,6 +22,8 @@ type optionSpec struct {
 	short string
 	// The long ones, each to the short letter or the name it means. "=" at its end takes a value, "?" one it may leave out.
 	long map[string]string
+	// The long names in the order GNU's has them, where a message lists those that a short one may mean. "" is by name.
+	order string
 	// Options end at the first operand, as for env and timeout.
 	inOrder bool
 	// A number for an option, as head -5.
@@ -82,10 +85,12 @@ func parseOptions(args []string, spec optionSpec) (*options, error) {
 			return parsed, nil
 		case strings.HasPrefix(word, "--"):
 			name, value, joined := strings.Cut(word[2:], "=")
-			given, takes, may, err := spec.longOption(name)
+			given, long, err := spec.longOption(word[2:])
 			if err != nil {
 				return nil, err
 			}
+			name = strings.TrimRight(long, "=?")
+			takes, may := strings.HasSuffix(long, "="), strings.HasSuffix(long, "?")
 			switch {
 			case joined && !takes && !may:
 				return nil, fmt.Errorf("option '--%s' doesn't allow an argument", name)
@@ -135,35 +140,44 @@ func parseOptions(args []string, spec optionSpec) (*options, error) {
 	return parsed, nil
 }
 
-// A long option by its name or the start of it.
-func (self optionSpec) longOption(name string) (given string, takes bool, may bool, err error) {
+// A long option by its name or the start of it, with a value or without: what it means, and as the spec has it.
+func (self optionSpec) longOption(word string) (given string, long string, err error) {
+	name, _, _ := strings.Cut(word, "=")
 	matches := []string{}
 	for long := range self.long {
-		plain := strings.TrimRight(long, "=?")
-		if plain == name {
+		whole := strings.TrimRight(long, "=?")
+		if whole == name {
 			matches = []string{long}
 			break
 		}
-		if name != "" && strings.HasPrefix(plain, name) {
+		if name != "" && strings.HasPrefix(whole, name) {
 			matches = append(matches, long)
 		}
 	}
-	means := map[string]bool{}
-	for _, long := range matches {
-		means[self.long[long]] = true
+	if len(matches) == 0 {
+		return "", "", fmt.Errorf("unrecognized option '--%s'", word)
 	}
-	switch {
-	case len(matches) == 0:
-		return "", false, false, fmt.Errorf("unrecognized option '--%s'", name)
-	case 1 < len(means):
-		return "", false, false, fmt.Errorf("option '--%s' is ambiguous", name)
+	names := strings.Fields(self.order)
+	plain := func(long string) string { return strings.TrimRight(long, "=?") }
+	slices.SortFunc(matches, func(a string, b string) int {
+		return cmp.Or(cmp.Compare(slices.Index(names, plain(a)), slices.Index(names, plain(b))), cmp.Compare(a, b))
+	})
+	// one that means the same as the first is no other choice
+	first := matches[0]
+	others := slices.DeleteFunc(slices.Clone(matches[1:]), func(long string) bool {
+		return self.long[long] != "" && self.long[long] == self.long[first] && long[len(plain(long)):] == first[len(plain(first)):]
+	})
+	if 0 < len(others) {
+		text := fmt.Sprintf("option '--%s' is ambiguous; possibilities:", word)
+		for _, long := range append([]string{first}, others...) {
+			text += " '--" + plain(long) + "'"
+		}
+		return "", "", errors.New(text)
 	}
-	long := matches[0]
-	given = self.long[long]
-	if given == "" {
-		return "", false, false, errors.New("option '--" + name + "' isn't supported here")
+	if self.long[first] == "" {
+		return "", "", errors.New("option '--" + name + "' isn't supported here")
 	}
-	return given, strings.HasSuffix(long, "="), strings.HasSuffix(long, "?"), nil
+	return self.long[first], first, nil
 }
 
 func isDigits(text string) bool {
