@@ -81,6 +81,12 @@ var skillEnclavesText string
 // The enclaves' area (DESIGN-COMPUTE §11, owner decision 817): its directory and the exact name a reader takes.
 const SkillEnclavesName = "sidecar-enclaves"
 
+//go:embed skill/sidecar-go/SKILL.md
+var skillGoText string
+
+// The Go apps' area (DESIGN-COMPUTE §58): its directory and the exact name a reader takes.
+const SkillGoName = "sidecar-go"
+
 // The names QuotaLimits.Tier reports for Community, Pro and Team.
 var skillQuotaTiers = []string{"free", "pro", "team"}
 
@@ -138,6 +144,7 @@ func sidecarSkills() []SidecarSkill {
 			},
 		},
 		{Name: SkillEnclavesName, WhenToRead: "to run something away from this computer", source: skillEnclavesText},
+		{Name: SkillGoName, WhenToRead: "to write the person a small app in Go", source: skillGoText},
 	}
 }
 

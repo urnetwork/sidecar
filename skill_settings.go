@@ -296,6 +296,7 @@ func DefaultSkillSettings() *SkillSettings {
 		"sidecar-connections": 400,
 		SupportSkillName:      600,
 		"sidecar-enclaves":    500,
+		SkillGoName:           500,
 	}
 	tiers := make(map[string][]string, len(wordCounts))
 	for name := range wordCounts {
@@ -327,6 +328,7 @@ func DefaultSkillSettings() *SkillSettings {
 		Installed: []string{
 			SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName, SkillPublishName, SkillMailName,
 			SkillSearchName, SkillModelsName, SkillCalendarName, SkillProgramsName, SkillConnectionsName, SupportSkillName, SkillEnclavesName,
+			SkillGoName,
 		},
 		Tiers:                tiers,
 		WordCounts:           wordCounts,

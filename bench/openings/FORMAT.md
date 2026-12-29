@@ -18,14 +18,14 @@ the requests are written by someone who hasn't read our descriptions.
 
 ## How many
 
-Each of the 13 area skills has six requests: four that need it and two near misses. Each half gets half of each:
+Each of the 14 area skills has six requests: four that need it and two near misses. Each half gets half of each:
 
 | For each area skill | `rewrite/` | `judge/` |
 |---|---|---|
 | `need`: a person asks for something, and the skill is needed for it | 2 | 2 |
 | `near_miss`: it sounds close, and the skill isn't needed | 1 | 1 |
 
-78 requests in all, 39 in each half. A real run refuses to start on any other count.
+84 requests in all, 42 in each half. A real run refuses to start on any other count.
 
 ## A file
 
@@ -59,7 +59,7 @@ Each of the 13 area skills has six requests: four that need it and two near miss
 | `v` | yes | `1` |
 | `canary` | no | the id in [bench/README.md](../README.md), which marks the file for whoever trains models. The check refuses any other |
 | `id` | yes | lower-case letters, digits and hyphens, at most 40, and used once over both halves. It says nothing about the request's content: `<area>-<number>` is enough. Ids of the judging half are never printed |
-| `skill` | yes | the area skill the request is about: one of the 13 names below |
+| `skill` | yes | the area skill the request is about: one of the 14 names below |
 | `kind` | yes | `need` or `near_miss` |
 | `also` | no | for a `need` only: other area skills that serve the request just as well. Opening any of them counts. Leave it out unless a careful person would truly accept either |
 | `request` | yes | what the person types: one message, at most 1,000 characters |
@@ -67,9 +67,9 @@ Each of the 13 area skills has six requests: four that need it and two near miss
 
 Any other field is refused, so a misspelled one can't be lost.
 
-The 13 names: `sidecar-git`, `sidecar-approvals`, `sidecar-network`, `sidecar-sharing`, `sidecar-publish`, `sidecar-mail`,
+The 14 names: `sidecar-git`, `sidecar-approvals`, `sidecar-network`, `sidecar-sharing`, `sidecar-publish`, `sidecar-mail`,
 `sidecar-search`, `sidecar-models`, `sidecar-calendar`, `sidecar-programs`, `sidecar-connections`, `sidecar-support`,
-`sidecar-enclaves`. The fourteenth, `sidecar`, has no requests of its own: the check counts how often it is opened in the
+`sidecar-enclaves`, `sidecar-go`. The fifteenth, `sidecar`, has no requests of its own: the check counts how often it is opened in the
 runs that need any area.
 
 ## What a request may say

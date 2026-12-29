@@ -48,3 +48,4 @@ description: >-
 - Read `sidecar-programs` for what agents did or do, and scheduled agent work.
 - Read `sidecar-connections` to use or link the person's other online accounts.
 - Read `sidecar-enclaves` to run something away from this computer.
+- Read `sidecar-go` to write the person a small app in Go.
