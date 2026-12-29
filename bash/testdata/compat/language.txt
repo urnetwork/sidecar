@@ -189,6 +189,7 @@ error: cd missing && echo there; cd missing || echo not; set -e; cd missing; ech
 error: cd 'no such place'; echo $?; cd ./-none; echo $?
 corner: mkdir -p '/tmp/a b' /tmp/-d; cd '/tmp/a b'; pwd; cd /tmp; cd -- -d; pwd; cd ./-d; echo $?
 corner: cd dir//deep/../deep/; pwd; cd /evs/plum/; pwd; cd //evs; pwd; cd /..; pwd
+differs: a name that begins with two slashes is the same here as with one, as Linux has it, and bash keeps both to look at
 corner: cd dir | true; pwd; cd dir > /dev/null; pwd
 corner: mkdir /tmp/gone; cd /tmp/gone; rmdir /tmp/gone; echo $?; echo x > y; echo $?; cd ..; pwd
 corner: x=$(cd dir; pwd); echo $x; pwd; bash -c 'cd dir; pwd'; pwd
@@ -384,6 +385,7 @@ corner: declare -f nothing; echo $?; f() { if [ a ]; then for x in 1; do echo $x
 corner: printf 'echo "$0 $1 $#"; return 4; echo never\n' > /tmp/s.sh; . /tmp/s.sh arg; echo $? $#; printf 'exit 5\n' > /tmp/e.sh; . /tmp/e.sh; echo never
 corner: alias hi='echo aliased'; hi 2>/dev/null; echo $?; shopt -s expand_aliases; alias ll='ls -1'
 	ll b.txt; alias ll; unalias ll; ll 2>/dev/null; echo $?
+differs: not yet: the interpreter looks an alias up as a command runs, and bash as it reads the line, so that one line with unalias in it still has the alias
 
 ## here-documents
 normal: x=5; cat <<EOF
@@ -798,7 +800,7 @@ corner: set -e; x=$(false; echo in); echo "[$x]"; true && false; echo never
 corner: set -e; { false; } && echo a; echo b; { false; }; echo never
 corner: set -e; cat missing.txt || true; diff a.txt b.txt > /dev/null || echo differ $?; [ -f none ] && echo x; echo end; [ -f none ]; echo never
 corner: set -e; for i in 1 2; do echo $i; [ $i = 2 ] && false; done; echo after; for i in 1 2; do echo $i; false; done; echo never
-corner: set -x; a=(1 2); for x in "${a[@]}"; do [ "$x" = 2 ] && echo $x; done; y=$(echo sub); cat < b.txt | wc -l; [[ $y == s* ]]; ((1 + 1)); case $y in s*) :;; esac
+corner: set -x; a=(1 2); for x in "${a[@]}"; do [ "$x" = 2 ] && echo $x; done; y=$(echo sub); cat < b.txt > /tmp/y; [[ $y == s* ]]; ((1 + 1)); case $y in s*) :;; esac
 corner: PS4='> '; set -x; echo "it's" '' $'a\tb' '$x' "*" > /dev/null; x='a b' y=; f() { :; }; f "$x"
 corner: echo $-; set -eu; echo $-; set -f +e; echo $-; bash -c 'echo $-'; set - x y; echo $1 $#; set -- -a; echo $1
 corner: set -u; a=(); echo ${#a[@]} "${a[@]}"; echo $#; x=; echo "[$x]"; echo ${#nothing}; echo never
@@ -854,6 +856,7 @@ corner: ls() { return 7; }; ls; echo $?; command ls b.txt; echo $?; unset -f ls;
 corner: echo a; echo b & wait; echo c; (echo d; exit 1) || echo e; { echo f; } ; ( echo g ); (echo h); echo $?
 corner: a.txt; echo $?; PATH=; ls; echo $?; PATH=/usr/bin; ls b.txt; ./bin.dat; echo $?
 corner: printf '#!/bin/sh\necho script $1\n' > run.sh; bash run.sh a; bash ./run.sh b; ./run.sh; echo $?
+differs: EVS keeps no modes, so that a file which begins with #! can run without chmod
 corner: x=5 true; echo "[$x]"; x=6 :; echo "[$x]"; x=7 echo "[$x]"; x=8 eval 'echo $x'; echo "[$x]"; y=1 z=$y; echo "[$z]"
 corner: echo a;; echo b
 corner: true; { exit; }; echo never

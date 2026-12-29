@@ -8,8 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"mvdan.cc/sh/v3/syntax"
+	"unicode/utf8"
 )
 
 // One conversion of C's printf: %[flags][width][.precision]letter.
@@ -19,6 +18,8 @@ type conversion struct {
 	// -1 for none.
 	precision int
 	letter    byte
+	// A width counts bytes and not characters, as in the C locale.
+	bytes bool
 }
 
 func (self *conversion) flag(c byte) bool {
@@ -41,7 +42,10 @@ func (self *conversion) flag(c byte) bool {
 }
 
 func (self *conversion) pad(text string) string {
-	missing := self.width - len([]rune(text))
+	missing := self.width - utf8.RuneCountInString(text)
+	if self.bytes {
+		missing = self.width - len(text)
+	}
 	if missing <= 0 {
 		return text
 	}
@@ -72,7 +76,9 @@ func (self *conversion) sign(minus bool) string {
 }
 
 func (self *conversion) text(value string) string {
-	if 0 <= self.precision {
+	if self.bytes && 0 <= self.precision {
+		value = value[:min(self.precision, len(value))]
+	} else if 0 <= self.precision {
 		runes := []rune(value)
 		value = string(runes[:min(self.precision, len(runes))])
 	}
@@ -231,21 +237,56 @@ func parseEscape(text string, argument bool) (out string, rest string, ends bool
 	return `\` + text[:1], text[1:], false
 }
 
+// printf: bash's own, and the program, whose words of failure are others.
 func formatWords(ctx context.Context, call *Call) int {
-	words := call.Args
+	words, program := call.Args, call.builtin == ""
+	bytes := isByteEnvironment(call.environ)
+	usage := func() int {
+		if program {
+			return call.Fail("missing operand")
+		}
+		fmt.Fprintf(call.Stderr, "printf: usage: %s\n", builtinUsages["printf"])
+		return StatusUsage
+	}
 	if 0 < len(words) && words[0] == "--" {
 		words = words[1:]
+	} else if !program && 0 < len(words) && 1 < len(words[0]) && words[0][0] == '-' {
+		fmt.Fprintf(call.Stderr, "%s%s: invalid option\n", call.builtin, words[0][:2])
+		return usage()
 	}
 	if len(words) == 0 {
-		fmt.Fprintf(call.Stderr, "%s: usage: printf [-v var] format [arguments]\n", call.Name)
-		return StatusUsage
+		return usage()
 	}
 	format, words := words[0], words[1:]
 	status := 0
 	say := func(format string, values ...any) {
-		// a builtin of bash's, so that its line is known
-		fmt.Fprintf(call.Stderr, "%s: printf: %s\n", call.place, fmt.Sprintf(format, values...))
+		fmt.Fprintf(call.Stderr, "%s%s\n", cmpOr(call.builtin, call.Name+": "), fmt.Sprintf(format, values...))
 		status = 1
+	}
+	// a word that is no number, or not all of it
+	misread := func(word string, part bool) {
+		switch {
+		case program && part:
+			say("%s: value not completely converted", quoteOperand(word))
+		case program:
+			say("%s: expected a numeric value", quoteOperand(word))
+		case 1 < len(word) && word[0] == '0' && isDigits(word[1:2]):
+			say("%s: invalid octal number", word)
+		case strings.HasPrefix(word, "0x"):
+			say("%s: invalid hex number", word)
+		default:
+			say("%s: invalid number", word)
+		}
+	}
+	missingDigits := func(letter byte) {
+		switch {
+		case program:
+			say("missing hexadecimal number in escape")
+		case letter == 'x':
+			fmt.Fprintf(call.Stderr, "%smissing hex digit for \\x\n", call.builtin)
+		default:
+			fmt.Fprintf(call.Stderr, "%smissing unicode digit for \\%c\n", call.builtin, letter)
+		}
 	}
 	next := func() string {
 		if len(words) == 0 {
@@ -255,49 +296,79 @@ func formatWords(ctx context.Context, call *Call) int {
 		words = words[1:]
 		return word
 	}
+	character := func(word string) int64 {
+		if len(word) == 1 {
+			return 0
+		}
+		c, size := utf8.DecodeRuneInString(word[1:])
+		if bytes || c == utf8.RuneError {
+			c, size = rune(word[1]), 1
+		}
+		if program && 1+size < len(word) {
+			call.Fail("warning: %s: character(s) following character constant have been ignored", word[1+size:])
+		}
+		return int64(c)
+	}
 	integer := func(word string) int64 {
+		given := word
 		word = strings.TrimLeft(word, " \t\n")
 		if word == "" {
 			return 0
 		}
 		if word[0] == '"' || word[0] == '\'' {
-			for _, c := range word[1:] {
-				return int64(c)
-			}
-			return 0
+			return character(word)
 		}
 		for end := len(word); 0 < end; end-- {
 			value, err := strconv.ParseInt(word[:end], 0, 64)
+			if strings.ContainsAny(word[:end], "_oO") || len(word[:end]) == 1 && !isDigits(word[:end]) {
+				continue
+			}
 			if number, unsignedErr := strconv.ParseUint(word[:end], 0, 64); errors.Is(err, strconv.ErrRange) && unsignedErr == nil {
 				value, err = int64(number), nil
 			}
-			if err == nil && !strings.Contains(word[:end], "_") {
+			switch {
+			case errors.Is(err, strconv.ErrRange) && program:
+				say("%s: Numerical result out of range", quoteOperand(given))
+				return value
+			case errors.Is(err, strconv.ErrRange):
+				// bash goes on with the nearest number
+				fmt.Fprintf(call.Stderr, "%swarning: %s: Numerical result out of range\n", call.builtin, given)
+				return value
+			case err == nil:
 				if end < len(word) {
-					say("%s: invalid number", word)
+					misread(given, true)
 				}
 				return value
 			}
 		}
-		say("%s: invalid number", word)
+		misread(given, false)
 		return 0
 	}
 	float := func(word string) float64 {
+		given := word
+		word = strings.TrimLeft(word, " \t\n")
 		if word == "" {
 			return 0
 		}
 		if word[0] == '"' || word[0] == '\'' {
-			return float64(integer(word))
+			return float64(character(word))
 		}
 		for end := len(word); 0 < end; end-- {
-			if value, err := strconv.ParseFloat(word[:end], 64); err == nil {
+			if value, err := strconv.ParseFloat(word[:end], 64); (err == nil || errors.Is(err, strconv.ErrRange)) && !strings.Contains(word[:end], "_") {
 				if end < len(word) {
-					say("%s: invalid number", word)
+					misread(given, true)
 				}
 				return value
 			}
 		}
-		say("%s: invalid number", word)
+		misread(given, false)
 		return 0
+	}
+	quote := func(word string) string {
+		if program {
+			return quoteShellEscape(word)
+		}
+		return quoteWord(word, bytes)
 	}
 	out := strings.Builder{}
 	// once, and again for as long as it takes words
@@ -313,6 +384,9 @@ func formatWords(ctx context.Context, call *Call) int {
 			special := text[at]
 			text = text[at+1:]
 			if special == '\\' {
+				if text != "" && (text[0] == 'x' || text[0] == 'u' || text[0] == 'U') && (len(text) == 1 || !isHexadecimal(text[1])) {
+					missingDigits(text[0])
+				}
 				var part string
 				part, text, _ = parseEscape(text, false)
 				out.WriteString(part)
@@ -337,29 +411,45 @@ func formatWords(ctx context.Context, call *Call) int {
 			one, rest, err := parseConversion(text, "diouxXfFeEgGaAcsbqQ", func() int { return int(integer(next())) })
 			if err != nil {
 				call.Stdout.Write([]byte(out.String()))
-				if rest == "" {
+				switch {
+				case program:
+					say("%%%s: invalid conversion specification", text[:min(len(text), len(text)-len(rest)+1)])
+				case rest == "":
 					say("`%%%s': missing format character", text)
-				} else {
+				default:
 					say("`%s': invalid format character", rest[:1])
 				}
 				return 1
 			}
 			text = rest
+			one.bytes = bytes
 			switch one.letter {
 			case 's':
 				out.WriteString(one.text(next()))
 			case 'c':
 				word := next()
-				out.WriteString(one.pad(word[:min(1, len(word))]))
+				if word == "" {
+					word = "\x00"
+				}
+				out.WriteString(one.pad(word[:1]))
 			case 'b':
-				part, ends := unescapeWord(next())
+				word := next()
+				for i := 0; i+1 < len(word); i++ {
+					if word[i] != '\\' {
+						continue
+					}
+					if i += 1; (word[i] == 'x' || word[i] == 'u' || word[i] == 'U') && (i+1 == len(word) || !isHexadecimal(word[i+1])) {
+						missingDigits(word[i])
+					}
+				}
+				part, ends := unescapeWord(word)
 				out.WriteString(one.text(part))
 				if ends {
 					call.print("%s", out.String())
 					return status
 				}
 			case 'q', 'Q':
-				out.WriteString(one.text(quoteForShell(next())))
+				out.WriteString(one.text(quote(next())))
 			case 'd', 'i', 'o', 'u', 'x', 'X':
 				out.WriteString(one.integer(integer(next())))
 			default:
@@ -402,15 +492,16 @@ func unescapeWord(word string) (text string, ends bool) {
 }
 
 // A word as bash's %q writes it: with backslashes, or as $'...' where a character has no other form.
-func quoteForShell(word string) string {
+func quoteForShell(word string) string { return quoteWord(word, false) }
+
+// bytes says that a byte above 0x7f is no character, as in the C locale.
+func quoteWord(word string, bytes bool) string {
 	if word == "" {
 		return "''"
 	}
 	for _, c := range word {
-		if c < 0x20 || c == 0x7f {
-			if quoted, err := syntax.Quote(word, syntax.LangBash); err == nil {
-				return quoted
-			}
+		if c < 0x20 || c == 0x7f || 0x7f < c && (bytes || c == utf8.RuneError) {
+			return quoteAnsi(word, bytes || !utf8.ValidString(word))
 		}
 	}
 	out := strings.Builder{}
@@ -420,5 +511,52 @@ func quoteForShell(word string) string {
 		}
 		out.WriteRune(c)
 	}
+	return out.String()
+}
+
+// A word as the program printf writes it for %q, and ls for names: plain, between quotes, and $'...' where a character
+// can't be shown.
+func quoteShellEscape(word string) string {
+	if word == "" {
+		return "''"
+	}
+	plain, controls := true, false
+	for at, c := range word {
+		switch {
+		case c < 0x20 || c == 0x7f || c == utf8.RuneError:
+			plain, controls = false, true
+		case strings.ContainsRune(" !\"$&'()*;<=>?[\\]^`{|}", c) || at == 0 && (c == '#' || c == '~'):
+			plain = false
+		}
+	}
+	switch {
+	case plain:
+		return word
+	case !controls && strings.Contains(word, "'") && !strings.ContainsAny(word, "\"$`\\!"):
+		return `"` + word + `"`
+	case !controls:
+		return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+	}
+	out, quoted := strings.Builder{}, false
+	out.WriteString("'")
+	for i := 0; i < len(word); {
+		c, size := utf8.DecodeRuneInString(word[i:])
+		special := c < 0x20 || c == 0x7f || c == utf8.RuneError && size == 1
+		if special != quoted {
+			out.WriteString(map[bool]string{true: "'$'", false: "''"}[special])
+			quoted = special
+		}
+		switch {
+		case special:
+			text := quoteAnsi(word[i:i+1], true)
+			out.WriteString(text[2 : len(text)-1])
+		case c == '\'':
+			out.WriteString(`'\''`)
+		default:
+			out.WriteString(word[i : i+size])
+		}
+		i += size
+	}
+	out.WriteString("'")
 	return out.String()
 }

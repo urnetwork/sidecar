@@ -909,6 +909,9 @@ func (self *sedRun) cycle(ctx context.Context) (status int, done bool, again boo
 			line, _, _ := bytes.Cut(self.pattern, []byte{'\n'})
 			self.put(line, true)
 		case 'q':
+			if self.hasAhead && self.reader != nil {
+				self.reader.giveBack(append(bytes.Clone(self.ahead), self.end))
+			}
 			self.finish(true)
 			return max(0, command.occurrence), true, false
 		case 'Q':

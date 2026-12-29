@@ -32,10 +32,14 @@ type Call struct {
 	hasInput bool
 
 	shell *shell
+	// The script that calls, nil for a command that another one runs.
+	script *script
 	// How many scripts are around the one that calls.
 	depth int
-	// The script and its line, as bash says them before a builtin's message.
-	place   string
+	// Bash's own command of the name: what stands before its messages, as "bash: line 1: echo: ". "" for the program.
+	builtin string
+	// The last command of a script's words, which takes the script's place.
+	last    bool
 	environ expand.Environ
 }
 
@@ -93,7 +97,7 @@ func (self *Call) Env(name string) string {
 // Runs another command, as xargs, find -exec, timeout and env do.
 func (self *Call) run(ctx context.Context, args []string, change func(call *Call)) int {
 	call := *self
-	call.Name, call.Args = path.Base(args[0]), args[1:]
+	call.Name, call.Args, call.script, call.builtin, call.last = path.Base(args[0]), args[1:], nil, "", false
 	if change != nil {
 		change(&call)
 	}
@@ -110,13 +114,17 @@ func (self *Call) run(ctx context.Context, args []string, change func(call *Call
 		fmt.Fprintf(self.Stderr, "%s: %s: %s\n", self.Name, name, errorText(err))
 		return StatusCannotRun
 	}
-	return command(ctx, &call)
+	status := command(ctx, &call)
+	if call.sayClosed() {
+		return max(status, 1)
+	}
+	return status
 }
 
 // Opens a file to read. "-" is the standard input, which stays open.
 func (self *Call) openInput(ctx context.Context, name string) (io.ReadCloser, error) {
 	if name == "-" {
-		return io.NopCloser(self.Stdin), nil
+		return standardInput{Reader: self.Stdin}, nil
 	}
 	return self.openStream(ctx, name, readOnly)
 }

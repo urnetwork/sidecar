@@ -262,6 +262,11 @@ func (self *grepper) name(ctx context.Context, name string, recursive bool, impl
 		return nil
 	}
 	if !info.IsDir() {
+		if self.call.outputFile() == self.call.Path(name) && !self.quiet {
+			self.failed = true
+			self.call.Fail("%s: input file is also the output", name)
+			return nil
+		}
 		if err := self.file(ctx, name, name); err != nil {
 			if err == errGrepDone || isPipeClosed(err) || ctx.Err() != nil {
 				return err

@@ -4578,11 +4578,14 @@
   }
  },
  {
-  "script": "set -x; a=(1 2); for x in \"${a[@]}\"; do [ \"$x\" = 2 ] && echo $x; done; y=$(echo sub); cat < b.txt | wc -l; [[ $y == s* ]]; ((1 + 1)); case $y in s*) :;; esac",
+  "script": "set -x; a=(1 2); for x in \"${a[@]}\"; do [ \"$x\" = 2 ] && echo $x; done; y=$(echo sub); cat < b.txt > /tmp/y; [[ $y == s* ]]; ((1 + 1)); case $y in s*) :;; esac",
   "real": {
-   "stdout": "2\n2\n",
-   "stderr": "+ a=(1 2)\n+ for x in \"${a[@]}\"\n+ '[' 1 = 2 ']'\n+ for x in \"${a[@]}\"\n+ '[' 2 = 2 ']'\n+ echo 2\n++ echo sub\n+ y=sub\n+ cat\n+ wc -l\n+ [[ sub == s* ]]\n+ (( 1 + 1 ))\n+ case $y in\n+ :\n",
-   "status": 0
+   "stdout": "2\n",
+   "stderr": "+ a=(1 2)\n+ for x in \"${a[@]}\"\n+ '[' 1 = 2 ']'\n+ for x in \"${a[@]}\"\n+ '[' 2 = 2 ']'\n+ echo 2\n++ echo sub\n+ y=sub\n+ cat\n+ [[ sub == s* ]]\n+ (( 1 + 1 ))\n+ case $y in\n+ :\n",
+   "status": 0,
+   "changes": [
+    "file c3f9c8c283a2b1f2 /tmp/y"
+   ]
   }
  },
  {

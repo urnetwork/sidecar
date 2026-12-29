@@ -36,7 +36,10 @@ func cat(ctx context.Context, call *Call) int {
 	numberFilled, squeeze := parsed.has("b"), parsed.has("s")
 	number := parsed.has("n") || numberFilled
 	if !showEnds && !showTabs && !showControls && !number && !squeeze {
-		return call.eachInput(ctx, parsed.operands, func(_ string, reader io.Reader) error {
+		return call.eachInput(ctx, parsed.operands, func(name string, reader io.Reader) error {
+			if call.isOutput(ctx, name) {
+				return errOutputInput
+			}
 			_, err := io.CopyBuffer(struct{ io.Writer }{call.Stdout}, struct{ io.Reader }{reader}, make([]byte, call.Settings.CopyByteCount))
 			return err
 		})
@@ -45,7 +48,10 @@ func cat(ctx context.Context, call *Call) int {
 	defer out.Flush()
 	// a file's last line without an end goes on in the next file's first
 	count, blank, begun := 0, 0, false
-	return call.eachInput(ctx, parsed.operands, func(_ string, reader io.Reader) error {
+	return call.eachInput(ctx, parsed.operands, func(name string, reader io.Reader) error {
+		if call.isOutput(ctx, name) {
+			return errOutputInput
+		}
 		return call.lines(reader, '\n').each(func(line []byte, ended bool) error {
 			if !begun {
 				if len(line) == 0 && ended {

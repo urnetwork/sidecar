@@ -372,7 +372,7 @@ func exported(environ expand.Environ) []string {
 	pairs := map[string]string{}
 	if environ != nil {
 		environ.Each(func(name string, value expand.Variable) bool {
-			if value.Exported && value.IsSet() {
+			if value.Exported && value.IsSet() && value.Kind == expand.String && !strings.HasPrefix(name, shellPrivateName) {
 				pairs[name] = name + "=" + value.String()
 			} else {
 				delete(pairs, name)

@@ -8,13 +8,27 @@ import (
 
 // Lines of an input, each with its end where it has one, as commands that work by lines take them.
 type lineReader struct {
-	reader    *bufio.Reader
+	reader *bufio.Reader
+	// The script's own input from a file, which gets back what was read of it and not used.
+	shared    *sharedInput
 	end       byte
 	byteCount int
 }
 
 func (self *Call) lines(reader io.Reader, end byte) *lineReader {
-	return &lineReader{reader: bufio.NewReaderSize(reader, self.Settings.CopyByteCount), end: end, byteCount: self.Settings.LineByteCount}
+	made := &lineReader{reader: bufio.NewReaderSize(reader, self.Settings.CopyByteCount), end: end, byteCount: self.Settings.LineByteCount}
+	if input, ok := reader.(standardInput); ok {
+		made.shared, _ = input.Reader.(*sharedInput)
+	}
+	return made
+}
+
+// Gives a file that is standard input back what was read ahead, line first, for the command that reads on.
+func (self *lineReader) giveBack(line []byte) {
+	if self.shared != nil {
+		ahead, _ := self.reader.Peek(self.reader.Buffered())
+		self.shared.giveBack(append(bytes.Clone(line), ahead...))
+	}
 }
 
 // The next line without its end, and whether it had one. io.EOF after the last. The bytes are the caller's to keep.
@@ -51,6 +65,7 @@ func (self *lineReader) each(visit func(line []byte, ended bool) error) error {
 			return err
 		}
 		if err := visit(line, ended); err != nil {
+			self.giveBack(nil)
 			return err
 		}
 	}

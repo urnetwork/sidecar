@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"path"
+	"strings"
 	"testing"
 	"time"
 )
@@ -53,7 +54,7 @@ func TestAFileThatIsNotSavedFailsItsStatement(t *testing.T) {
 		{script: "for i in 1 2; do echo $i; done > refused; echo $?", stdout: "1\n", stderr: said},
 		{script: "{ echo x; false; } > refused; echo $?", stdout: "1\n", stderr: said},
 		{script: "(exit 7) > refused; echo $?", stdout: "7\n", stderr: said},
-		{script: "f() { echo x; } > refused; f; echo $?", stdout: "1\n", stderr: said},
+		{script: "f() { echo x; } > refused; f; echo $?", stdout: "1\n", stderr: strings.Replace(said, "bash", "environment", 1)},
 		{script: "echo a | cat > refused; echo $?", stdout: "1\n", stderr: said},
 		{script: "set -o pipefail; echo a > refused | cat; echo $?", stdout: "1\n", stderr: said},
 		{script: "echo x &> refused; echo $?", stdout: "1\n", stderr: said},

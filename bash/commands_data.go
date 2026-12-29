@@ -171,7 +171,7 @@ func awk(ctx context.Context, call *Call) int {
 	config.Exec = func(ctx context.Context, line string, stdin io.Reader, stdout io.Writer, stderr io.Writer) (int, error) {
 		inner := *call
 		inner.Stdin, inner.Stdout, inner.Stderr = stdin, stdout, stderr
-		return inner.script(ctx, "sh", line, nil), nil
+		return inner.runText(ctx, "sh", line, nil), nil
 	}
 	// what GNU's has beside POSIX's
 	config.Funcs = map[string]any{
