@@ -18,7 +18,7 @@ Earlier statements this design keeps, word for word:
 
 > The approval rule (2026-10-27; factury/support/RUN-MAIN.md:348): "any refund or payment that is not backed by a durable purchase record that gets updated must be approved. Handling a tracked and verified record can be done automatically."
 
-> Copy (2026-11-26; mmm/outbound/PLAN.md:226): "I want you to adopt the messaging advice from Elon Musk in ~/Desktop/Elon{1,2}.jpeg . We need to have product forward messaging that speaks simply about why the products are great."
+> Copy (2026-11-26; mmm/outbound/PLAN.md:226): "I want you to adopt the messaging advice from Elon Musk … We need to have product forward messaging that speaks simply about why the products are great."
 
 ## Requirements
 
