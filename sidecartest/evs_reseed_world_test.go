@@ -101,7 +101,7 @@ func (self *epochWorld) loseSiteUnplacedTo(authState evsservice.EvsAuthState, se
 		serviceHost.Gates = gates
 	}
 	engine, err := evsservice.NewEvsEngine(self.ctx, &serviceHost, settings, &evsservice.EvsEngineDeps{
-		AuthState: authState,
+		AuthState: authState, Purge: self.purge,
 		Uploads:   &evsservice.EvsUploadDeps{Keys: receiptKeys, Quota: quota, Usage: usage},
 		GateViews: self.gate,
 	})
