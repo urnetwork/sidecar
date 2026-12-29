@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -375,7 +376,20 @@ func answerIdentityForTest(t *testing.T, world *testCleanupWorld, target Id, sig
 	if stays {
 		page := reply
 		page.BrowserAdmission = BrowserAdmissionPage
-		lookup = &testBrowserLookup{mode: BrowserAdmissionPage, fallback: lookup, reply: &page}
+		lookup = &testBrowserLookup{mode: BrowserAdmissionPage, fallback: &testWaitingLookup{sidecarId: target, fallback: lookup}, reply: &page}
 	}
 	world.sidecar.sidecarApi.setTransport(lookup)
+}
+
+// Lists one device as waiting for the caller's own person, whose word that it is theirs an admission needs.
+type testWaitingLookup struct {
+	sidecarId Id
+	fallback  http.RoundTripper
+}
+
+func (self *testWaitingLookup) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodGet && request.URL.Path == "/sidecar/waiting" {
+		return testApiAnswer(http.StatusOK, &sidecarWaitingReply{Devices: []*SidecarWaitingDevice{{SidecarId: self.sidecarId}}})
+	}
+	return self.fallback.RoundTrip(request)
 }
