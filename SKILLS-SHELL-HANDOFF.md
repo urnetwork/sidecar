@@ -1,0 +1,48 @@
+# Handoff: the library of skills and `ur bash`
+
+2026-12-28. The design is [DESIGN-COMPUTE.md §60](DESIGN-COMPUTE.md#60-a-private-library-of-skills) and [§61](DESIGN-COMPUTE.md#61-ur-bash-a-shell-over-the-networks-files). Both are part of the first release (CO-220, CO-232). One session built them, on the sidecar branches of five repositories. No released app has any of it, and no pack is published.
+
+## For whoever merges
+
+| # | Repository | What it brings | Waits for |
+|---|---|---|---|
+| 1 | sidecar | `bash/`, `urbash/`, `scriptevs/`, `skillpack/`, `skillhub/`, `knowncommands/`, `cmd/skillpack`, `ur bash`, `ur skillhub`, `skill_find` | nothing |
+| 2 | server | `GET /skills/pack`, the library's files by the model routes, `POST /bash/missing-commands` | 1, whose `skillpack` and `knowncommands` it imports, and whose `api/sidecar.yml` and `metadata_list.yml` its checks read |
+| 3 | sdk | the shell and the search in the apps, and the settings' controller | 1 |
+| 4 | build | the stage `skill-pack` in `all/run.sh` | 1 on sidecar's main, since it runs `cmd/skillpack` |
+| 5 | factury | `go run . skill-pack` in `release/` | 1 |
+| 6 | the apps, mmm | Settings › Skills (DESIGN-UI.md T87) | 3 |
+
+- **The server's table** `missing_command_tally` is in the pending migration group `sidecar_missing_command`, the last of the list. Until it is promoted, the route answers 503 before it reads a body.
+- **xops** has no switch yet for a build of the pack alone. `builder/build.sh` needs a `--skill-pack` beside `--ip-databases`, which sets `BUILD_SKILL_PACK_ONLY=1`.
+
+## For whoever releases
+
+1. **A full build makes the pack** and attaches `urnetwork-skill-pack-<version>.zip` to the release. A failure stops no release, and the message says so.
+2. **The first one is held,** since there is nothing to compare it with. The message names the change. Read the report, then run the stage once more with `SKILL_PACK_ACCEPT=<that id>`.
+3. **On the release Mac,** `go run . skill-pack` shows what would change. `go run . skill-pack run --apply` checks the pack, signs its statement with both release keys, publishes it at `https://apt.ur.io/skills/pack/v1/` and reads it back.
+4. **The api takes it by itself** within 15 minutes, and devices within a day.
+5. **To withdraw a skill,** write its name into `skill-pack/withdrawn.txt` in build, then make a pack alone and sign it.
+
+`skill-pack/verdicts.json` names the skills that the scanners flagged. It is public, as the repository is.
+
+## For whoever tests
+
+- **The plan:** INTEGRATION.md, SKL-1 to SKL-18 and SHL-1 to SHL-15. Each names the functions that hold it. They are Go tests on fakes, with no model and no network.
+- **SKL-8 needs SkillHub on the disk:** set `UR_SKILLHUB` to its `SkillHub` folder and `UR_SKILLHUB_TASKS` to Skill2Env's tasks. It is skipped without them.
+- **On a real network, by hand,** since no test does it yet:
+  - `ur bash 'ls /evs; cd /evs/<name>; git log | head'` on a repository that is Git and on one that isn't
+  - `ur bash 'buffer; echo a > /evs/<name>/a; echo b > /evs/<name>/b; sync'`: one new version, not two
+  - a script of an agent that sends mail: it stops at that command, and a yes sends one message
+  - `ur ls /evs` with a repository of passwords: its name is there and nothing in it opens
+  - the library on a phone without Wi-Fi: it waits, and the page says so
+  - with "Report missing commands" on, `ur bash ffmpeg` a day before: `bringyourctl bash missing-commands` has it once
+- **Measured, and worth repeating with each new model:** whether the text in every session helps it (60.7a). Only two models of Codex were.
+
+## What isn't there
+
+- **Practice tasks** (60.5) wait for an enclave provider that runs templates.
+- **A first look in the library at the start of a run.** The library's own gain was within what chance explains, so nothing is added to a prompt unasked (60.7).
+- **The library in an enclave and on ur.io's page.** Agents there find the person's skills and ours.
+- **`/evs/mail` in our own agents' shell.** They read mail with their mail tools.
+- **`chmod` in a Git folder,** and starting programs of the computer, which is the rule (61.8).
