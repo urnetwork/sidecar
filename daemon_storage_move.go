@@ -359,7 +359,8 @@ func (self *daemonStorageJobs) showMove(running *Sidecar, wire *DaemonStorageMig
 	view := moves.View(wire.MigrationId)
 	wire.WaitsFor, wire.WaitsForName = string(view.WaitsFor), view.WaitsForName
 	wire.WaitsForCount, wire.ClosedName = view.WaitsForCount, view.ClosedName
-	wire.NeedNanoUsd, wire.Running = view.NeedNanoUsd, view.Active
+	// the run stands for as long as something is left to clean here, which may be days after the move has ended for its person
+	wire.NeedNanoUsd, wire.Running = view.NeedNanoUsd, view.Active && wire.State != string(SidecarMigrationDone)
 	wire.LogStep, wire.Plan = view.LogStep(StorageMoveStage(wire.Stage)), moves.Plan()
 	wire.InApp = self.inApp
 	if engine := running.StorageMigrations(); engine != nil {

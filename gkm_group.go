@@ -237,6 +237,9 @@ type GkmGroupClient struct {
 	// the groups commit hints named that this device holds none of, each with the looks it has had for the repo a
 	// re-form gave it, waiting for the next (gkm_sync.go's followHintedGroups)
 	hintedGroupIdLooks map[Id]int
+	// the entry above this device's state that a repo's last sync ended at, by repo, until the state reaches it
+	// (gkm_pin_wait.go's followAheadPin)
+	repoIdAheadPins map[Id]uint64
 	// what HeadCheck reads from memory: each held repo's pins (gkm_pins.go)
 	repoIdHeads map[Id]*gkmRepoPins
 	// the forks alarmed at each pin, each once (gkm_pins.go); its own lock
@@ -301,6 +304,7 @@ func NewGkmGroupClient(args *GkmGroupClientArgs) (*GkmGroupClient, error) {
 		repoIdManagers:     map[Id]*gkmGroupManager{},
 		hintWorkKeys:       map[string]bool{},
 		hintedGroupIdLooks: map[Id]int{},
+		repoIdAheadPins:    map[Id]uint64{},
 		rebindWake:         make(chan struct{}, 1),
 		repoIdHeads:        map[Id]*gkmRepoPins{},
 		forks:              newEvsForkAlarms(),
@@ -322,7 +326,8 @@ func GkmAuthNewer(state GkmAuthView, held GkmAuthView) bool {
 // §7.9's applier, after each entry it applies. It never blocks, and a state that isn't newer than one already given changes
 // nothing (GkmAuthNewer; I-16). The flows a new state makes due, a delivery and a rotation, run when their
 // driver calls RunPending: at a pending hint, at EnsureWritable (KEYS-M2-22) and at the hint intake's resync. Once
-// hints are attached, it also takes the first wrap of each repo the new state lets it read, and
+// hints are attached, it also takes the first wrap of each repo the new state lets it read, syncs each repo whose last
+// sync ended at an entry the new state reaches (followAheadPin), and
 // writes the first wraps of the admissions it signed that the new state holds (deliverAdmittedFirstWraps).
 func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	if state == nil {
@@ -341,10 +346,20 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 		self.unconfirmedState, self.unconfirmedConfigRepoId = nil, Id{}
 	}
 	ctx := self.hintsCtx
+	reachedRepoIds := []Id{}
+	for repoId, pin := range self.repoIdAheadPins {
+		if pin <= state.Pin().GetVersion() {
+			reachedRepoIds = append(reachedRepoIds, repoId)
+			delete(self.repoIdAheadPins, repoId)
+		}
+	}
 	self.stateLock.Unlock()
 	select {
 	case self.rebindWake <- struct{}{}:
 	default:
+	}
+	for _, repoId := range reachedRepoIds {
+		self.syncReached(ctx, repoId)
 	}
 	if ctx != nil && self.args.ReaderRepoIds != nil {
 		go self.runHintItem(ctx, func() { self.syncNewReaderRepos(ctx, before, state) })
