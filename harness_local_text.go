@@ -9,7 +9,14 @@
 
 package sidecar
 
-import "slices"
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
 
 // The text's section in the system message, which comes after the skills' and before the person's own instructions.
 const harnessLocalTextSection = "local_standing"
@@ -20,6 +27,10 @@ func (self *HarnessSettings) localFor(entry *InferCatalogEntry) *HarnessSettings
 		return self
 	}
 	settings := *self
+	if len(self.LocalOnlyToolNames) != 0 {
+		settings.SmallToolNames = slices.Clone(self.LocalOnlyToolNames)
+		return &settings
+	}
 	settings.SmallToolNames = slices.Clone(self.SmallToolNames)
 	for _, name := range self.LocalToolNames {
 		if !slices.Contains(settings.SmallToolNames, name) {
@@ -27,6 +38,74 @@ func (self *HarnessSettings) localFor(entry *InferCatalogEntry) *HarnessSettings
 		}
 	}
 	return &settings
+}
+
+// Whether the settings leave an agent on a model of this device without a plan (LocalOnlyToolNames).
+func (self *harnessAgent) localWithoutPlan() bool {
+	names := self.harness.settings.LocalOnlyToolNames
+	return self.onDevice && len(names) != 0 && !slices.Contains(names, AgentToolWorkPlan)
+}
+
+// Where the person's files are, as ur_bash and every tool names it, for the note that opens an agent's prompts: a small
+// model asked its person where to look in most runs, and found the file by itself once it had seen the repositories. ""
+// where there is no network, or where names can't be told now.
+func (self *harnessAgent) localRepoLine(ctx context.Context, settings *HarnessSituationSettings) string {
+	network := self.harness.network
+	limits := settings.limits()
+	if !self.onDevice || limits.RepoCount <= 0 || network == nil || network.Identity() == nil {
+		return ""
+	}
+	places := harnessPlacesOf(ctx, network, self.harness.clock.Now())
+	words := []string{}
+	repoIds := harnessGuardOmit(network.RepoIds(), func(repoId Id) harnessGuardTarget {
+		return harnessEvsTarget(ctx, network, repoId, harnessRepoName, "")
+	})
+	kinds := map[Id]protocol.RepoKind{}
+	for _, repoId := range repoIds {
+		readable, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, AclResource{Kind: AclResourceRepo, RepoId: repoId}, self.harness.clock.Now())
+		if installed && readable.Allowed && network.RepoKind(repoId) == protocol.RepoKind_REPO_KIND_GENERAL {
+			kinds[repoId] = protocol.RepoKind_REPO_KIND_GENERAL
+		}
+	}
+	remotes := map[Id]EvsRepoRemote{}
+	if len(kinds) != 0 {
+		remotes = network.EvsRepoRemotes(kinds)
+	}
+	for repoId := range kinds {
+		word := places.Path(repoId, "")
+		if remotes[repoId].RefMode == "git" {
+			word += " (Git)"
+		}
+		words = append(words, word)
+	}
+	for _, repoId := range network.RepoIds() {
+		if network.RepoKind(repoId) != protocol.RepoKind_REPO_KIND_SECRET {
+			continue
+		}
+		// one that nobody gave a name is the network's own, and only sends a model to a door that never opens
+		if word := places.Path(repoId, ""); !strings.HasPrefix(word, evsPlaceRoot+"/id:") {
+			words = append(words, word+" (locked)")
+		}
+	}
+	slices.Sort(words)
+	line, shown := "Your person's files are in ", []string{}
+	for _, word := range words {
+		// a name that another member chose is a name, never words of ours
+		if HarnessSanitizeLine(word) == word && len(shown) < limits.RepoCount && len(line)+len(strings.Join(append(shown, word), ", ")) <= limits.RepoByteCount {
+			shown = append(shown, word)
+		}
+	}
+	if len(shown) == 0 {
+		return ""
+	}
+	line += strings.Join(shown, ", ")
+	if more := len(words) - len(shown); more != 0 {
+		line += fmt.Sprintf(", and %d more that ls /evs lists", more)
+	}
+	if _, _, present := self.harness.tools.Tool(HarnessToolUrBash, self.profile); present {
+		line += "\nTheir mail isn't among the files: ur mail list, in " + HarnessToolUrBash
+	}
+	return line
 }
 
 // Adds the text on ur to the set of an agent on entry's model.

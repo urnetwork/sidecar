@@ -244,6 +244,9 @@ type HarnessSettings struct {
 	// What the small set gains where the agent's model runs on this device (harness_local_text.go): ur_bash, the network's
 	// files as bash knows them, and evs_repos, which alone gives the address that git clones. Empty adds nothing.
 	LocalToolNames []string
+	// Where it names any, all the tools of an agent on a model of this device: a small model takes the first tool that
+	// sounds right, so it is given few that don't overlap. Without work_plan among them its changes wait for no plan.
+	LocalOnlyToolNames []string
 	// The text on ur in the system text of an agent on a model of this device that has ur_bash: skill_standing_local.md.
 	// Empty leaves it out.
 	LocalStandingText string
@@ -774,6 +777,10 @@ type HarnessSituationSettings struct {
 	DeviceLabelByteCount int `settings:"zero"`
 	// The commits on the worktree head's first-parent history the note names: 3. Zero leaves history out.
 	CommitCount int `settings:"zero"`
+	// The person's repositories that the note names to an agent on a model of this device: 30, and as many bytes of them as
+	// RepoByteCount. Zero leaves them out.
+	RepoCount     int `settings:"zero"`
+	RepoByteCount int `settings:"zero"`
 }
 
 // The note's defaults, which are also its ceilings.
@@ -784,6 +791,8 @@ func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 		ProgramByteCount:     1200,
 		DeviceLabelByteCount: 63,
 		CommitCount:          3,
+		RepoCount:            30,
+		RepoByteCount:        1200,
 	}
 }
 

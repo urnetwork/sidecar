@@ -58,12 +58,16 @@ type testSessionRepo struct {
 }
 
 // The scenario's network, with everything in it that the person has. text is the text on ur for a local model's agents.
-func newTestSessionWorld(t *testing.T, scenario *session.Scenario, engine sidecar.InferLocalEngine, text string, timeout time.Duration) *testSessionWorld {
+func newTestSessionWorld(t *testing.T, scenario *session.Scenario, engine sidecar.InferLocalEngine, text string, given *testSessionSettings) *testSessionWorld {
 	t.Helper()
 	settings := func() *sidecar.SidecarSettings {
 		settings := testUrHostedDaemonSettings(sidecar.DefaultSidecarSettings())
 		settings.Gkm.LateDeliverJitter = time.Nanosecond
 		settings.Harness.LocalStandingText = text
+		settings.Harness.LocalOnlyToolNames = given.OnlyToolNames
+		if given.HideRepos {
+			settings.Harness.Situation.RepoCount = 0
+		}
 		return settings
 	}
 	day, err := time.Parse(time.DateOnly, scenario.Date)
@@ -72,7 +76,7 @@ func newTestSessionWorld(t *testing.T, scenario *session.Scenario, engine sideca
 	}
 	netSettings := sidecartest.DefaultNetSettings()
 	netSettings.ClockStart = day.Add(testSessionHour)
-	world := newTestUrFollowWorldOn(t, netSettings, 1, settings, false, timeout)
+	world := newTestUrFollowWorldOn(t, netSettings, 1, settings, false, given.WorldTimeout)
 	network := world.networks[0]
 	networkId := network.NetworkId()
 	engines := enginenet.NewEngines(t, world.net, testUrHostedEnginesSettings())

@@ -23,6 +23,8 @@ func (self *HarnessSituationSettings) limits() HarnessSituationSettings {
 		limits.ProgramByteCount = min(limits.ProgramByteCount, self.ProgramByteCount)
 		limits.DeviceLabelByteCount = min(limits.DeviceLabelByteCount, self.DeviceLabelByteCount)
 		limits.CommitCount = min(limits.CommitCount, self.CommitCount)
+		limits.RepoCount = min(limits.RepoCount, self.RepoCount)
+		limits.RepoByteCount = min(limits.RepoByteCount, self.RepoByteCount)
 	}
 	return limits
 }
@@ -38,6 +40,8 @@ type harnessSituationSnapshot struct {
 	work                 *harnessSituationWork
 	waitingQuestionCount int
 	worktreeLines        []string
+	// Where the person's files are, "" but for a model of this device.
+	repoLine string
 	// A template's program, nil for any other agent.
 	template *harnessTemplateTask
 }
@@ -69,6 +73,7 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 		profile:  agent.profile,
 		work:     agent.run.situationWork(),
 		template: agent.template,
+		repoLine: agent.localRepoLine(ctx, self.settings.Situation),
 	}
 	if network, ok := self.network.(*harnessSidecarNetwork); ok && network != nil && network.sidecar != nil {
 		snapshot.deviceLabel, snapshot.deviceScope = network.sidecar.situationDeviceLabel(at, self.clock)
@@ -266,6 +271,12 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, settings *Har
 	for _, line := range self.worktreeLines {
 		if len(note)+1+len(line) <= limits.ByteCount {
 			note += "\n" + line
+		}
+	}
+	if self.repoLine != "" {
+		// whole or not at all: the rest of the note doesn't give way to it
+		if count, err := countTokens(note + "\n" + self.repoLine); err == nil && 0 < count && count <= limits.TokenCount {
+			note += "\n" + self.repoLine
 		}
 	}
 	if count, err := countTokens(note); err != nil || count <= 0 || limits.TokenCount < count {
