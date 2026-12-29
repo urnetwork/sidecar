@@ -69,6 +69,8 @@ const (
 	HarnessSaveReviewer HarnessSave = "reviewer"
 	// A version of a program, also one that somebody else wrote.
 	HarnessSaveProgram HarnessSave = "program"
+	// How each run of a program is refined, or that it is no longer (RefineProgram).
+	HarnessSaveProgramRefine HarnessSave = "program_refine"
 	// Which models agents use, and how.
 	HarnessSaveModels HarnessSave = "models"
 	// The settings that a device left open which was removed, each as the person was shown it (ConfirmMemberSettings).
