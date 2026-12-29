@@ -952,7 +952,7 @@ func TestStatusHoldsNoSecret(t *testing.T) {
 	}
 	for name := range fields {
 		switch name {
-		case "instance", "state", "reason", "generation", "no_sidecar", "key_store", "credential_stores", "credential_store_advice", "stats":
+		case "instance", "state", "reason", "generation", "no_sidecar", "key_store", "credential_stores", "stats":
 		default:
 			t.Errorf("status's reply carries %q", name)
 		}
