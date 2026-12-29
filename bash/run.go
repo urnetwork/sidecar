@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"mvdan.cc/sh/v3/expand"
@@ -41,13 +42,25 @@ type shell struct {
 	substitutionCount int
 	// Redirections whose file couldn't be closed, and so may not be saved, by their place in the script.
 	unsavedPlaces map[uint]bool
+	// The files that redirections gave as standard input, by the stream the interpreter reads each from.
+	streamInputs map[io.Reader]*inputFile
 }
 
 // The interpreter closes what a redirection opened and takes no notice of an error, though a file here is saved as it
 // is closed. So each such error is said and noted, and the statement's checkSaved, which prepare adds, fails for it.
 type redirectedFile struct {
 	File
-	closed func(err error)
+	name    string
+	appends bool
+	written atomic.Bool
+	closed  func(err error)
+}
+
+func (self *redirectedFile) Write(data []byte) (int, error) {
+	if 0 < len(data) {
+		self.written.Store(true)
+	}
+	return self.File.Write(data)
 }
 
 func (self *redirectedFile) Close() error {
@@ -125,6 +138,10 @@ func (self *script) runner(args *scriptArgs) (*interp.Runner, error) {
 	stdin := args.stdin
 	if stdin == nil {
 		stdin = &deviceFile{Reader: nameDevices["null"]()}
+	}
+	if input, ok := stdin.(*inputFile); ok {
+		// a script inside another goes on in the same file
+		stdin = input.given
 	}
 	stdin, err := openOwnInput(stdin)
 	if err != nil {
@@ -235,6 +252,9 @@ func (self *script) exec(ctx context.Context, args []string) error {
 		return err
 	}
 	status = max(status, call.FailFiles("", save(ctx)))
+	if output, ok := call.Stdout.(*pipeOutput); ok && output.isBroken() {
+		status = StatusPipe
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -265,7 +285,12 @@ func (self *script) newCall(ctx context.Context, args []string) *Call {
 	if call.Stdin == nil {
 		call.Stdin = nameDevices["null"]()
 	}
-	call.Stdin = yieldingInput(ctx, call.Stdin)
+	if input := self.inputOf(call.Stdin); input != nil {
+		call.Stdin = input
+	} else {
+		call.Stdin = yieldingInput(ctx, call.Stdin)
+	}
+	call.Stdout = watchedOutput(call.Stdout)
 	return call
 }
 
@@ -301,9 +326,13 @@ func (self *script) open(ctx context.Context, name string, flag int, _ os.FileMo
 		return nil, &fs.PathError{Op: said + ":", Path: given, Err: errors.New(errorText(err))}
 	}
 	if flag&(os.O_WRONLY|os.O_RDWR) == 0 {
-		return file, nil
+		stream, err := self.openInputFile(name, file)
+		if err != nil {
+			_ = file.Close()
+		}
+		return stream, err
 	}
-	return &redirectedFile{File: file, closed: func(err error) {
+	return &redirectedFile{File: file, name: name, appends: flag&os.O_APPEND != 0, closed: func(err error) {
 		fmt.Fprintf(self.stderr, "%s: %s: %s\n", said, given, errorText(err))
 		self.noteUnsaved(place)
 	}}, nil

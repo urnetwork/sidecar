@@ -31,6 +31,8 @@ const (
 	StatusCannotRun = 126
 	StatusNotFound  = 127
 	StatusLimit     = 124
+	// A command whose output has no reader any more, as one that SIGPIPE ends.
+	StatusPipe = 141
 )
 
 var (

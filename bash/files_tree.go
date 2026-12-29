@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
 	"path"
 	"strings"
 	"time"
@@ -125,7 +126,11 @@ func (self *TreeFiles) resolve(ctx context.Context, name string, follow bool) st
 
 func (self *TreeFiles) Open(ctx context.Context, name string, flag int) (File, error) {
 	var file File
-	err := self.on(ctx, "open", name, true, func(files Files, inner string) (err error) {
+	operation := "open"
+	if flag&os.O_CREATE != 0 {
+		operation = "create"
+	}
+	err := self.on(ctx, operation, name, true, func(files Files, inner string) (err error) {
 		file, err = files.Open(ctx, inner, flag)
 		return err
 	})
