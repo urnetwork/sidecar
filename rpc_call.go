@@ -470,7 +470,9 @@ func (self *Subprotocol) callOnce(
 		ack = self.forgetPeerOnAckError(peerId)
 	}
 	barrierKey := peerId.String()
-	err = self.sendEnvelopesUntil(ctx, peerId, envelopes, ack, deadline, requestId, func(before bool) {
+	watch := self.watchContract(peerId)
+	defer watch.end()
+	err = self.sendEnvelopesUntil(ctx, peerId, envelopes, watch.ack(ack), deadline, requestId, func(before bool) {
 		if before {
 			testHookBarrier("rpc.call_send.before", barrierKey)
 		} else {
@@ -484,6 +486,7 @@ func (self *Subprotocol) callOnce(
 		}
 		return nil, err
 	}
+	watch.sent()
 
 	response, err := self.awaitPending(ctx, pending, deadline, requestId)
 	if err != nil {
