@@ -10,18 +10,24 @@ package sidecar
 // for concurrent use.
 func (self *Sidecar) UpdateRequired() bool {
 	follower := self.ConfigFollower()
-	return follower != nil && follower.upgradeHold() != nil
+	return follower != nil && follower.UpgradeHold() != nil
 }
 
 // The hold of the follower's log, whether or not it stands: a new device's start may meet one. Nil for none, for a fork
-// and for a re-derivation's wait, which an update doesn't end.
-func (self *SidecarConfigFollower) upgradeHold() *ConfigForkError {
+// and for a re-derivation's wait, which an update doesn't end, and for a hold that the update ended already: it is kept with
+// the log until this version has read that. Safe for concurrent use.
+func (self *SidecarConfigFollower) UpgradeHold() *ConfigForkError {
 	client := self.followingClient()
 	if client == nil {
 		return nil
 	}
 	hold := client.Fork()
 	if !hold.Held() || hold.Rederiving {
+		return nil
+	}
+	if client.stop() == nil && hold.UpgradeRequired&^AuthFeaturesImplemented() == 0 {
+		// an earlier run kept this hold, maybe of an older version, and this one knows each feature it names: the first read
+		// of the log goes on past it, or stops there itself, as at a word of the policy that this version doesn't know either
 		return nil
 	}
 	return hold
@@ -33,7 +39,7 @@ func (self *SidecarConfigFollower) upgradeHold() *ConfigForkError {
 func (self *SidecarConfigFollower) tellUpgradeHold(client *ConfigClient) {
 	for {
 		_, changed := client.stopped.Get()
-		if hold := self.upgradeHold(); hold != nil {
+		if hold := self.UpgradeHold(); hold != nil {
 			self.sidecar.emitEvent(authFeatureUpgradeEvent(hold))
 			return
 		}
