@@ -86,7 +86,7 @@ func harnessDaemonLinkRecord(core *Sidecar) (RecordWriter, error) {
 }
 
 // The person's permission for links to the device of name, asked for unless it stands. See the file header. Nil with no
-// error for a name that is no device's: that target opens over the member replica alone, as an app's own does.
+// error for a name that is no device's: an agents' enclave needs none (remoteHarnessScope).
 func (self *harnessDeviceLinks) permit(ctx context.Context, name string) (*harnessLinkPermit, error) {
 	device, ok := strings.CutPrefix(name, "device:")
 	if !ok {

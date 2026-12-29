@@ -603,8 +603,8 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 			selected = self.core.namedRemoteHarness(ctx, "enclave:"+filter.Enclave)
 		}
 		if filter.Live {
-			// it opens a link to each device, which is no listing
-			scope = self.core.CaptureMemberTeamScope
+			// it opens a link to each harness it names, which is no listing
+			scope = self.core.remoteHarnessScope(selected)
 		}
 		list, err := self.core.remoteHarnessSnapshot(ctx, scope, selected, filter.Live)
 		if err != nil {

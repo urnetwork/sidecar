@@ -467,9 +467,12 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 	if scope.state != state || scope.owner.identity.SidecarId != identity.SidecarId {
 		return nil, nil, nil, ErrMemberTeamScopeRefused
 	}
-	rows, err := self.remoteHarnessViews(ctx, capture, member)
-	if err != nil {
-		return nil, nil, nil, err
+	var rows []*RemoteHarnessView
+	enclavesOnly, _ := ctx.Value(remoteHarnessEnclavesOnly{}).(bool)
+	if !enclavesOnly {
+		if rows, err = self.remoteHarnessViews(ctx, capture, member); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
 	if err != nil {
@@ -477,6 +480,9 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 	}
 	host := component.current()
 	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}, member: member}
+	if enclavesOnly {
+		list.NotBuilt = append(list.NotBuilt, "devices")
+	}
 	if acl, err := state.Acl(); err == nil {
 		now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
 		list.DevicesDeniedBy = acl.deviceHarnessDeniedBy(AclSidecarSubject(identity.SidecarId), now)
@@ -688,10 +694,10 @@ func sshJoinHarnessName(selected string, targets map[string]RemoteHarnessTarget)
 	return found, nil
 }
 
-// The member's scope for one request of this device's person. The device's own
-// work may hold what the capture reads for a moment, as following a new repo
-// does. That says nothing of the host that was asked for, so it is waited out,
-// but not for ever.
+// The member's scope for one request of this device's person for their agents'
+// enclave. The device's own work may hold what the capture reads for a moment,
+// as following a new repo does. That says nothing of the host that was asked
+// for, so it is waited out, but not for ever.
 func (self *Sidecar) settledMemberScope(ctx context.Context, memberId Id) (*MemberTeamScope, error) {
 	settings := DefaultSshSettings()
 	if held := self.settings; held != nil && held.Ssh != nil {
@@ -699,8 +705,22 @@ func (self *Sidecar) settledMemberScope(ctx context.Context, memberId Id) (*Memb
 	}
 	ctx, cancel := context.WithTimeout(ctx, settings.ScopeBusyTimeout)
 	defer cancel()
-	return self.captureSettledMemberTeamScope(ctx, memberId)
+	return self.captureSettledEnclaveMemberTeamScope(ctx, memberId)
 }
+
+// The form of the member's scope behind the harness named name: the one an
+// agents' enclave is reached under, else the one of an app's member replica.
+// ur daemon has none, and opens another device by its person's permission alone
+// (harness_device_link.go).
+func (self *Sidecar) remoteHarnessScope(name string) memberTeamScopeCapture {
+	if strings.HasPrefix(name, "enclave:") {
+		return self.captureEnclaveMemberTeamScope
+	}
+	return self.CaptureMemberTeamScope
+}
+
+// The mark of a ctx whose list names no other device of the member's.
+type remoteHarnessEnclavesOnly struct{}
 
 // Serialize checks on one live target. Its scope uses a nonblocking
 // snapshot. Concurrent watcher and request checks must not invalidate
