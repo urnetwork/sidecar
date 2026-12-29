@@ -7,9 +7,11 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -239,6 +241,69 @@ func TestARefusalWithNoRemovalStaysARefusal(t *testing.T) {
 	})
 	if count, _ := removed.refusals.Get(); count != 0 {
 		t.Errorf("a refusal with no claim raised %d alarms", count)
+	}
+}
+
+// A clock on which every wait is over at once. It keeps how long each was to be.
+type testRemovalWaitClock struct {
+	*identityTestClock
+	waits chan time.Duration
+}
+
+// Keeps timeout, and ends the wait.
+func (self *testRemovalWaitClock) After(timeout time.Duration) <-chan time.Time {
+	over := make(chan time.Time, 1)
+	self.waits <- timeout
+	over <- self.Now()
+	return over
+}
+
+// An authority that holds no removal and is given none.
+type testNoRemovalAuthority struct {
+	*testActAuthority
+}
+
+// None is signed.
+func (self *testNoRemovalAuthority) Removed(sidecarId Id) bool { return false }
+
+// Takes none: no entry comes with a refusal here.
+func (self *testNoRemovalAuthority) TakeRemoval(ctx context.Context, sidecarId Id, entryBytes []byte) error {
+	return ErrConfigRemovalNoState
+}
+
+// While api refuses the credential and names no removal, each wait before the next question is twice the one before: the
+// questions reach as far as the check's time, and every device refused at once doesn't ask each second of it.
+func TestARefusedDeviceWaitsLongerWhileNoRemovalIsNamed(t *testing.T) {
+	sidecar, _, _ := newIdentityTestSidecar(t)
+	sidecar.ctx = t.Context()
+	clock := &testRemovalWaitClock{identityTestClock: newIdentityTestClock(), waits: make(chan time.Duration, 8)}
+	sidecar.clock = clock
+	asked := atomic.Int64{}
+	api, err := newSidecarApi(sidecar.settings, &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+		if asked.Add(1) <= 4 {
+			return syntheticResponse(request, http.StatusUnauthorized, `{"error":"Not authorized."}`, nil), nil
+		}
+		// nothing is left to ask
+		return syntheticResponse(request, http.StatusNotFound, "", nil), nil
+	}}, clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecar.sidecarApi = api
+	t.Cleanup(sidecar.InstallAuthority(&testNoRemovalAuthority{testActAuthority: newTestActAuthority()}))
+	ended := sidecar.checkRemoval(sidecar.lifecycleGeneration(), testByJwt)
+	if ended == nil {
+		t.Fatal("api was not asked")
+	}
+	<-ended
+	close(clock.waits)
+	waits := []time.Duration{}
+	for wait := range clock.waits {
+		waits = append(waits, wait)
+	}
+	first := sidecar.settings.TokenRefreshSettings.RemovalCheckRetryInterval
+	if want := []time.Duration{first, 2 * first, 4 * first, 8 * first}; !slices.Equal(waits, want) {
+		t.Errorf("%d questions, with the waits %v between them, want %v", asked.Load(), waits, want)
 	}
 }
 
