@@ -414,6 +414,43 @@ func TestSshDeviceLinkClosesWhenItsGrantEnds(t *testing.T) {
 	}
 }
 
+// The network's configuration is on its way to the caller as its link's recheck comes, as while the agent that it just
+// launched over the link gets a repo. The check waits for the configuration, which takes nothing from either end, and the
+// link stays.
+func TestSshDeviceLinkStaysWhileTheConfigMoves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newTestSshDevices(t)
+		client := newTestSshConfigClient(t, world.net)
+		client.position = NewMonitorValue(world.net.n)
+		client.stopped = NewMonitorValue[*ConfigForkError](nil)
+		world.local.registry = NewSshKeyRegistry(client)
+		ctx, conn, done := world.connect(t)
+		args, err := world.local.openSession(ctx, conn, world.desktop.sidecarId, Id{}, world.sign)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stays := func(when string) {
+			t.Helper()
+			synctest.Wait()
+			select {
+			case err := <-done:
+				t.Fatalf("%s: the link ended: %v", when, err)
+			default:
+			}
+		}
+		for _, device := range []string{"tablet", "watch"} {
+			client.noteHint(world.net.n + 1)
+			client.clock.(*testConfigClock).Advance(world.local.settings.CommandRecheckInterval)
+			stays("a configuration on its way")
+			world.net.admitRemoteHarnessDevice(device)
+			client.position.Set(world.net.n)
+			stays("the configuration followed")
+		}
+		args.Link.Close()
+		<-done
+	})
+}
+
 // Even after the caller proves its key and sends a valid origin,
 // the endpoint runs no shell, subsystem, forwarding or arbitrary exec.
 func TestSshDeviceEndpointRefusesShellSftpForwards(t *testing.T) {

@@ -71,7 +71,10 @@ func TestDaemonOwnerStartsAPolicyFromTheOneShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved, said := run(urExitOk, "show", "--file")
-	if saved != start || !strings.Contains(said, "config version") {
-		t.Fatalf("the policy saved is not the one shown: %s\n%s", said, saved)
+	if saved != start {
+		t.Fatalf("the policy saved is not the one shown: %s", saved)
+	}
+	if !strings.Contains(said, "config version") {
+		t.Fatalf("what is said of the saved policy names no version: %q", said)
 	}
 }

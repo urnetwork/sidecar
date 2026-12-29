@@ -688,6 +688,24 @@ func TestDaemonSearchAllReadsSyncedIndexesAcrossHostedNetworks(t *testing.T) {
 		networkIdRepos[network] = fixture
 	}
 
+	// the vaults of the readers' own members, by the newest log that each reader verified
+	readerVaults := func() map[string]bool {
+		vaults := map[string]bool{}
+		for _, pair := range devices {
+			state := pair.reader.ConfigFollower().VerifiedState()
+			acl, err := state.Acl()
+			if err != nil {
+				t.Fatal(err)
+			}
+			memberId := state.Sidecar(pair.reader.Identity().SidecarId).MemberId
+			for _, repoId := range acl.RepoIds() {
+				if repo := acl.Repo(repoId); repo.GetKind() == protocol.RepoKind_REPO_KIND_VAULT && sidecar.Id(repo.GetOwnerMemberId()) == memberId {
+					vaults[repoId.String()] = true
+				}
+			}
+		}
+		return vaults
+	}
 	params := &urSearchParams{SearchToolArgs: sidecar.SearchToolArgs{Scope: "all", Query: term, Verify: "local", Limit: 1}}
 	seenNetworkIds := map[string]bool{}
 	for pageNumber := range 8 {
@@ -710,6 +728,7 @@ func TestDaemonSearchAllReadsSyncedIndexesAcrossHostedNetworks(t *testing.T) {
 			seenNetworkIds[hit.Network] = true
 		}
 		coveredNetworkIds := map[string]bool{}
+		vaults := readerVaults()
 		for _, row := range page.Coverage {
 			if row == nil {
 				t.Fatal("host-wide search returned a null coverage row")
@@ -719,6 +738,10 @@ func TestDaemonSearchAllReadsSyncedIndexesAcrossHostedNetworks(t *testing.T) {
 				t.Fatalf("host-wide page %d included coverage for an unhosted network: %+v", pageNumber, row)
 			}
 			if row.State != "searched" {
+				continue
+			}
+			if vaults[row.RepoId] {
+				// the reader's own vault, which its device makes by itself, is searched too once it is there
 				continue
 			}
 			if coveredNetworkIds[row.Network] || row.RepoId != fixture.repoId.String() ||
