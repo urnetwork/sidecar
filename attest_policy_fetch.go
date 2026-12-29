@@ -283,8 +283,9 @@ func (self *ComputePolicyFetcher) fetchPolicies(ctx context.Context) error {
 }
 
 // The fetcher's own schedule, once the policy is wanted (ComputePolicyGate.Want): a pass at once, then one each
-// FetchInterval, until ctx ends. A device that uses neither remote compute, nor a plan, nor support fetches nothing.
-// Non-positive FetchInterval runs no schedule, leaving fetches to the gate's refreshes.
+// FetchInterval, until ctx ends. A device that uses neither remote compute, nor a plan, nor support, and was asked to
+// approve nothing whose disclosure it lacks, fetches nothing. Non-positive FetchInterval runs no schedule, leaving fetches
+// to the gate's refreshes.
 func (self *ComputePolicyFetcher) run(ctx context.Context, clock Clock) {
 	if self.settings.FetchInterval <= 0 {
 		return

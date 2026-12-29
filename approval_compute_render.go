@@ -79,8 +79,9 @@ func DefaultApprovalComputeRenderSettings() *ApprovalComputeRenderSettings {
 }
 
 // What renders a disclosure's summary line on this device: CTRUST's registry (CTRUST-M11-01's
-// ComputeDisclosureRegistry.Line), in the person's locale. An error, or no source at all, renders none, and a kind-19
-// card, which the line opens (§16.3), then takes no approval. Safe for concurrent use.
+// ComputeDisclosureRegistry.Line), in the person's locale. An error, or no source at all, renders none, and a card that
+// the line opens (§16.3) then takes no approval until the device holds it (ApprovalRender.AwaitsDisclosure). Safe for
+// concurrent use.
 type ApprovalComputeDisclosureLines interface {
 	ApprovalDisclosureLine(id string) (string, error)
 }

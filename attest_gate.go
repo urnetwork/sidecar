@@ -293,16 +293,17 @@ func (self *ComputePolicyGate) Ticket() []byte {
 }
 
 // Starts the fetcher's schedule, once: for remote work, for work that needs a current policy and no ticket, a person's
-// plan (§30.7), which a newer policy turns off (§30.4), and for somebody who turned to support, whose address and readers
-// the policy names (support_component.go).
+// plan (§30.7), which a newer policy turns off (§30.4), for somebody who turned to support, whose address and readers
+// the policy names (support_component.go), and for a request to approve whose disclosure no policy held here has
+// (approval_compute_disclosure.go).
 func (self *ComputePolicyGate) Want() {
 	self.wantedOnce.Do(func() {
 		close(self.wanted)
 	})
 }
 
-// A channel closed once Want was called, which the fetcher's schedule waits on, so a device that uses neither remote
-// compute, nor a plan, nor support fetches nothing.
+// A channel closed once Want was called, which the fetcher's schedule waits on, so a device that has nothing of what Want
+// is for fetches nothing.
 func (self *ComputePolicyGate) Wanted() <-chan struct{} {
 	return self.wanted
 }
