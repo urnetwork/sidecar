@@ -38,32 +38,36 @@ type EvsGitResetResult struct {
 	Tip *EvsGitOid
 }
 
+// The files of a scratch repository, removed by close: a directory of its own within parent, the system's temporary one
+// where parent is "", or a page's memory, where directory is "" and a browser has no other place.
+func gitScratchFiles(parent string, pattern string) (fileSystem GitFileSystem, directory string, close func() error, err error) {
+	if gitScratchInMemory {
+		workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: DefaultHarnessSettings().WorkspaceBrowserByteCount})
+		tree, err := newGitMemoryWorkspace(workspace, "branch")
+		if err != nil {
+			return nil, "", nil, err
+		}
+		return tree, "", func() error { return nil }, nil
+	}
+	directory, err = os.MkdirTemp(parent, pattern)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	fileSystem, closeFileSystem, err := NewGitOsFileSystem(directory, nil)
+	if err != nil {
+		return nil, "", nil, errors.Join(err, os.RemoveAll(directory))
+	}
+	return fileSystem, directory, func() error { return errors.Join(closeFileSystem(), os.RemoveAll(directory)) }, nil
+}
+
 // A repository of the bundled git for one act on one branch, removed by close: in the client's temporary directory, or in
 // a page's memory.
 func (self *EvsRepo) scratchGit(ctx context.Context, branch string) (repository *GitRepository, close func(), err error) {
-	var fileSystem GitFileSystem
-	if gitScratchInMemory {
-		workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: DefaultHarnessSettings().WorkspaceBrowserByteCount})
-		if fileSystem, err = newGitMemoryWorkspace(workspace, "branch"); err != nil {
-			return nil, nil, err
-		}
-		close = func() {}
-	} else {
-		dir, err := os.MkdirTemp(self.client.args.TemporaryDirectory, "ur-branch-")
-		if err != nil {
-			return nil, nil, err
-		}
-		opened, closeFileSystem, err := NewGitOsFileSystem(dir, nil)
-		if err != nil {
-			os.RemoveAll(dir)
-			return nil, nil, err
-		}
-		fileSystem = opened
-		close = func() {
-			closeFileSystem()
-			os.RemoveAll(dir)
-		}
+	fileSystem, _, closeFiles, err := gitScratchFiles(self.client.args.TemporaryDirectory, "ur-branch-")
+	if err != nil {
+		return nil, nil, err
 	}
+	close = func() { closeFiles() }
 	defer func() {
 		if err != nil {
 			close()
