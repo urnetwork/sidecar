@@ -5,7 +5,8 @@
 // mirror holds (evs_mirror_layout.go), through POST .../reseed, never re-signed:
 //
 //	order     the repo's erasure ref first, so evs holds every ERASE this device kept before any slot returns; then
-//	          each other ref's history in version order; and last, after every ref's history, the slots
+//	          each other ref's history in version order, a git-mode ref's versions after those that they name of others
+//	          (evs_replay_order.go); and last, after every ref's history, the slots
 //	version   its new segments from seg/ through PUT .../segments, which takes re-seed uploads while reseed is on, then
 //	          its statement as the mirror's stmt/ holds it with, from rec/, a one-part push's payload in one reseed
 //	          call, or a push in parts' every part, each in its own call in part order, and then its seal naming the
@@ -401,6 +402,8 @@ type evsReseedRun struct {
 	dropsRefId  Id
 	doneDropIds map[string]bool
 	withheld    map[string]bool
+	// the order of the git-mode refs while they are sent (evs_replay_order.go)
+	order *evsReplayOrder
 }
 
 // Re-seeds the repo from this device's mirror. See the file header. An error is the mirror's or the context's; what
@@ -428,13 +431,27 @@ func (self *EvsRepo) Reseed(ctx context.Context, args *EvsReseedArgs) (*EvsResee
 	if err := run.readWithheld(ctx, refs); err != nil {
 		return run.result, err
 	}
+	// those that name each other's versions go in an order of their own (evs_replay_order.go)
+	gitRefs := []*EvsReseedRef{}
 	for _, ref := range refs {
 		refResult := &EvsReseedRef{RefId: ref.RefId, MirrorVersion: ref.Version, Chain: EvsChainStart(self.repoId, ref.RefId)}
 		run.result.Refs = append(run.result.Refs, refResult)
+		if run.holdsGitRef(ref.RefId) {
+			gitRefs = append(gitRefs, refResult)
+			continue
+		}
 		refResult.Stopped = run.reseedRef(ctx, refResult)
 		if err := ctx.Err(); err != nil {
 			return run.result, err
 		}
+	}
+	if len(gitRefs) == 1 {
+		gitRefs[0].Stopped = run.reseedRef(ctx, gitRefs[0])
+	} else if err := run.reseedGitRefs(ctx, gitRefs); err != nil {
+		return run.result, err
+	}
+	if err := ctx.Err(); err != nil {
+		return run.result, err
 	}
 	if err := run.reseedSlots(ctx); err != nil {
 		return run.result, err
@@ -544,17 +561,28 @@ func (self *evsReseedRun) reseedRef(ctx context.Context, ref *EvsReseedRef) erro
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		held, err := self.heldVersion(ref, version)
-		if err != nil {
+		if err := self.reseedNext(ctx, ref, version, history); err != nil {
 			return err
 		}
-		content := newEvsReseedContent(version, held.checked)
-		if err := self.reseedVersion(ctx, ref, version, held, evsChangesWalk(held.checked.Changes), func(segmentId []byte) (bool, error) {
-			return content.collected(segmentId, history), nil
-		}); err != nil {
-			return err
-		}
-		self.noteSlots(held.statementBytes, held.checked)
+	}
+	return nil
+}
+
+// Sends the version after the ref's own, judged by history, and notes what it names.
+func (self *evsReseedRun) reseedNext(ctx context.Context, ref *EvsReseedRef, version uint64, history *evsReseedHistory) error {
+	held, err := self.heldVersion(ref, version)
+	if err != nil {
+		return err
+	}
+	content := newEvsReseedContent(version, held.checked)
+	if err := self.reseedVersion(ctx, ref, version, held, evsChangesWalk(held.checked.Changes), func(segmentId []byte) (bool, error) {
+		return content.collected(segmentId, history), nil
+	}); err != nil {
+		return err
+	}
+	self.noteSlots(held.statementBytes, held.checked)
+	if err := self.noteOrder(ref.RefId, held.statement, &evsPushContent{Payload: held.checked}); err != nil && !evsReseedMapUnread(err) {
+		return err
 	}
 	return nil
 }

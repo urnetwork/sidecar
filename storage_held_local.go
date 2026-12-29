@@ -97,6 +97,7 @@ func (self *storageLocalKeeper) OpenHeld(ctx context.Context, args *StorageHeldA
 		serviceArgs.HostedLog = args.Host.HostedLog
 		serviceArgs.HostedRepos = args.Host.HostedRepos
 		serviceArgs.AloneEnded = args.Host.AloneEnded
+		serviceArgs.released = args.Host.LogReleased
 		if giver, ok := args.Host.(storageHandoffHost); ok {
 			serviceArgs.HandoffTo, serviceArgs.HandoffHolds = giver.HandoffTo, true
 		}

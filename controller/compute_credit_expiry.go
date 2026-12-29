@@ -15,9 +15,11 @@
 //	                      daily run owes each once and a date a new credit moved owes its own;
 //	                    - at or past it, in one transaction under the network's fence, with the date read again under
 //	                      the account's lock (a credit added meanwhile moved it): any overrun drawn from the network's
-//	                      non-promotional lots first, as the next lot credited would pay it (§9.4), then every lot's
-//	                      remainder beyond what the reserves hold lapses into lapsed_nano_usd, the reserves' credit
-//	                      kept in the lots their charges draw first, and settled falls by as much, never as a charge;
+//	                      non-promotional lots first, as the next lot credited would pay it (§9.4), also where its
+//	                      charges are past their retention and no draw can name them; then every lot's remainder
+//	                      beyond what the reserves hold lapses into lapsed_nano_usd, the reserves' credit kept in the
+//	                      lots their charges draw first, and settled falls by as much, never as a charge. So what
+//	                      lapses is the free balance, and no debt that credit covered is owed again after it;
 //	                      then the projection through the drop script's version guard, and §9.9's states at once.
 //	                      What charges not yet booked and open holds still take was used before the date and is kept
 //	                      beside the reserves: lapsed, their booking would leave a debt the person's next purchase
@@ -179,26 +181,29 @@ type computeCreditLapseResult struct {
 }
 
 // The amounts a lapse takes from lots, given in the order ComputeCreditExpiryLotsInTx lists them: the promotions
-// lapse whole, and the rest keep reserved between them, the first in the order first, lapsing what is left past it.
-// The changes to write, and what lapses in all.
-func computeCreditLapseChanges(lots []*model.ComputeLot, reserved int64) ([]*model.ComputeLotChange, int64) {
-	changes := []*model.ComputeLotChange{}
-	lapsed := int64(0)
-	keep := max(reserved, 0)
+// lapse whole, and the rest keep reserved between them, the first in the order first, pay overrun, what no draw paid of
+// the network's debt, with what is left past it, and lapse the remainder.
+// The changes to write, what lapses and what was paid in all.
+func computeCreditLapseChanges(lots []*model.ComputeLot, reserved int64, overrun int64) (changes []*model.ComputeLotChange, lapsed int64, paid int64) {
+	changes = []*model.ComputeLotChange{}
+	keep, owed := max(reserved, 0), max(overrun, 0)
 	for _, lot := range lots {
-		remaining := max(lot.RemainingNanoUsd, 0)
+		remaining, pays := max(lot.RemainingNanoUsd, 0), int64(0)
 		if lot.Kind != model.ComputeLotKindPromotion {
 			kept := min(keep, remaining)
 			keep -= kept
 			remaining -= kept
+			pays = min(owed, remaining)
+			owed -= pays
 		}
 		if remaining <= 0 {
 			continue
 		}
-		changes = append(changes, &model.ComputeLotChange{LotId: lot.LotId, RemainingDelta: -remaining, LapsedAddNanoUsd: remaining})
-		lapsed += remaining
+		changes = append(changes, &model.ComputeLotChange{LotId: lot.LotId, RemainingDelta: -remaining, LapsedAddNanoUsd: remaining - pays})
+		lapsed += remaining - pays
+		paid += pays
 	}
-	return changes, lapsed
+	return changes, lapsed, paid
 }
 
 // What networkId's credit still pays for at its date, in tx: what its reserves hold, its settled operations not yet
@@ -257,19 +262,22 @@ func computeCreditLapse(env operator.Env, ctx context.Context, settings *model.C
 		if err != nil {
 			return err
 		}
-		changes, lapsed := computeCreditLapseChanges(lots, owed)
-		if lapsed == 0 {
-			result.drawn = drawn
-			return nil
+		// settled counts the whole overrun already: what no charge was found for is paid by the lots, without a draw
+		remaining, err := model.ComputeLotsRemainingInTx(env, ctx, tx, networkId)
+		if err != nil {
+			return err
 		}
+		changes, lapsed, paid := computeCreditLapseChanges(lots, owed, remaining-account.SettledNanoUsd)
 		if err := model.ComputeLotsChangeInTx(env, ctx, tx, changes); err != nil {
 			return err
 		}
-		if _, err := model.ComputeAccountMoveInTx(env, ctx, tx, networkId, -lapsed, nil, now); err != nil {
-			return err
+		if 0 < lapsed {
+			if _, err := model.ComputeAccountMoveInTx(env, ctx, tx, networkId, -lapsed, nil, now); err != nil {
+				return err
+			}
 		}
 		result.lapsed = lapsed
-		result.drawn = drawn
+		result.drawn = drawn + paid
 		return nil
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {

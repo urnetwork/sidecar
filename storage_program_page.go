@@ -133,6 +133,10 @@ func (self *StorageProgramPage) addHostCalls() {
 		store.host.AloneEnded()
 		return nil, nil
 	})
+	self.side.calls["log_released"] = ask(func(ctx context.Context, store *storageProgramHeldStore, args *storageProgramAsk) (any, error) {
+		store.host.LogReleased()
+		return nil, nil
+	})
 	self.side.calls["hint_needed"] = ask(func(ctx context.Context, store *storageProgramHeldStore, args *storageProgramAsk) (any, error) {
 		return store.hintNeeded(args.SidecarId, args.Version), nil
 	})

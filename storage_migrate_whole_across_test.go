@@ -429,8 +429,19 @@ func TestConfigReleaseAnswersTheDeviceTheLogNamesAlone(t *testing.T) {
 	if moved, err := sequencer.MovedTo(ctx, net.networkId); err != nil || moved != nil {
 		t.Fatalf("a refused release stopped the log: %+v, %v", moved, err)
 	}
+	// the old holder's own clients follow the store at the join's next pass, which is minutes away unless the release wakes it
+	join := device.sidecar.storageJoin()
+	select {
+	case <-join.wake:
+	default:
+	}
 	if status, code := release(peer(across.next)); status != http.StatusOK {
 		t.Fatalf("the device the log names: %d %s", status, code)
+	}
+	select {
+	case <-join.wake:
+	default:
+		t.Fatal("the release did not wake the old holder's join, and its own clients stay in the store that it gave")
 	}
 	if moved, err := sequencer.MovedTo(ctx, net.networkId); err != nil || moved == nil || moved.HolderId != across.next.sidecarId {
 		t.Fatalf("the stop: %+v, %v", moved, err)

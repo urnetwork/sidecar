@@ -98,6 +98,9 @@ type EvsSettings struct {
 	MovedVouchChainCount int
 	// Physical heads per migration inventory page, up to the route maximum of 128.
 	MigrationRefPageCount int
+	// The most paths that a replay of git-mode refs keeps in memory while refs wait for each other in a ring, 1,048,576,
+	// under 64 MiB; past it a ring is judged without them (evs_replay_order.go).
+	ReplayOrderMaxPathCount int
 	// The trees a replay's tree builder keeps decoded, least recently used out: 64 MiB (DESIGN-DETAILS 8.2.2's
 	// settings), which with the sink's pending chunk and one commit's changes is all a replay holds in memory.
 	TreeCacheByteCount int64
@@ -660,6 +663,7 @@ func DefaultEvsSettings() *EvsSettings {
 		MovedFoldReplyByteCount:  evsMovedFoldReplyDefaultByteCount,
 		MovedVouchChainCount:     1024,
 		MigrationRefPageCount:    EvsMigrationRefsPageMaxCount,
+		ReplayOrderMaxPathCount:  1024 * 1024,
 		TreeCacheByteCount:       64 * 1024 * 1024,
 		ObjectSinkChunkByteCount: 64 * 1024 * 1024,
 		OverlayBaseSearchCount:   10000,
