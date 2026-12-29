@@ -687,7 +687,8 @@ func (self *hostedStorageTestView) HostedStorageSources() []sidecar.ConfigIndexe
 }
 
 // A repo of another log comes only from a device whose storage moves here by the network's own log; its admin alone
-// brings none, and nothing of a refused one is placed.
+// brings none, and nothing of a refused one is placed. A device's store for its own network has no such designation to go
+// by, and takes the arrival on the admin's word (section 7.9's merge row).
 func TestMigrateMergeArrivalNeedsADesignation(t *testing.T) {
 	repoId, admin, other := testId("undesignated repo"), testId("undesignated admin"), testId("designated other device")
 	genesis := sha256.Sum256([]byte("another log"))
@@ -697,6 +698,7 @@ func TestMigrateMergeArrivalNeedsADesignation(t *testing.T) {
 		name       string
 		networkId  sidecar.Id
 		sidecarIds []sidecar.Id
+		local      bool
 		status     int
 		code       protocol.EvsRefusalCode
 	}{
@@ -704,9 +706,11 @@ func TestMigrateMergeArrivalNeedsADesignation(t *testing.T) {
 		{name: "another device's", networkId: testId("network-a"), sidecarIds: []sidecar.Id{other}, status: http.StatusConflict, code: protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING},
 		{name: "a log that is not loaded", networkId: testId("network-b"), sidecarIds: []sidecar.Id{admin}, status: http.StatusServiceUnavailable, code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE},
 		{name: "its own", networkId: testId("network-a"), sidecarIds: []sidecar.Id{other, admin}, status: http.StatusOK},
+		{name: "a device's own store", networkId: testId("network-a"), local: true, status: http.StatusOK},
 	} {
 		fixture := newEvsFixture(t)
 		fixture.projectRepo(repoId, admin)
+		fixture.engine.settings.LocalStoreRoutes = step.local
 		fixture.engine.deps.GateViews = &hostedStorageTestGateViews{networkId: step.networkId, sidecarIds: step.sidecarIds}
 		recorder := fixture.serve(http.MethodPut, path, fixture.token(admin, repoScope(repoId, "admin")), nil)
 		if recorder.Code != step.status {
@@ -728,24 +732,18 @@ func TestMigrateMergeArrivalNeedsADesignation(t *testing.T) {
 	}
 }
 
-// A device's store for its own network has no hosted designation to go by and no entry that gives a store over to it: an
-// island that joins, and an export that comes back, bring their repos on their admin's word (section 7.9's merge row).
-// The device that brought a copy opens it, as it filed it, and no other admin does.
+// A device's store for its own network has no entry that gives a store over to it: an island that joins, and an export that
+// comes back, bring their repos on their admin's word (section 7.9's merge row). The device that brought a copy opens it,
+// as it filed it, and no other admin does.
 func TestMigrateMergeArrivesInADevicesOwnStore(t *testing.T) {
 	const missing, scope, stale = protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE
 	world := newMergeArrivalFixture(t)
+	world.engine.settings.LocalStoreRoutes = true
 	repoId, refId, otherId := world.check.repoId, world.check.refId, world.check.signerId
 	world.pushFixture.auth.grant(otherId, repoId, sidecar.AclEvsAdmin)
 	other := world.pushFixture.token(otherId, "admin")
 	// the network's log says nothing of our servers
 	world.entry, world.designated, world.owners = nil, nil, []sidecar.Id{otherId}
-	place := "?migration=merge-" + sidecar.EvsKeyId(world.migrationId) + "&source_genesis=" + hex.EncodeToString(world.genesis[:])
-	requireRefusal(t, world.call(world.token, http.MethodPut, place, nil), http.StatusConflict, missing)
-	world.engine.settings.LocalStoreRoutes = true
-	if response := world.call(world.token, http.MethodPut, place, nil); response.Code != http.StatusOK {
-		t.Fatalf("its admin's arrival in a device's own store: %d %s", response.Code, refusalOf(t, response).GetCode())
-	}
-
 	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
 	path := world.activationPath(world.activationDigest())
