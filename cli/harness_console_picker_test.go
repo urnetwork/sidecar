@@ -190,7 +190,8 @@ func TestUrHarnessConsolePickerTiers(t *testing.T) {
 		row("off", "In verified hardware", sidecar.ModelTierLight, sidecar.ComputeModelRuleTier),
 		row("tee", "In verified hardware", sidecar.ModelTierLight, ""),
 	}}
-	input := &urHarnessConsoleInputView{focus: urHarnessFocusTakeover}
+	pill := urHarnessConsoleChoiceId{subject: "run", choice: "Model"}
+	input := &urHarnessConsoleInputView{activePill: pill, pills: []urHarnessConsoleChoice{{id: pill}}, focus: urHarnessFocusTakeover}
 	input.installPicker(view, true)
 	want := []string{
 		"› Recommended · plan · Not private · a price · a holder",
