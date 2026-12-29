@@ -494,6 +494,18 @@ func (self *Sidecar) storageHolderName(holderId Id) string {
 	return name
 }
 
+// The network's name for a device that our servers name by its id: the config's, or while this device holds no head of it
+// the one it last gave the store's holder (storageHolderName). "" where neither has one.
+func (self *Sidecar) storageServedName(sidecarId Id) string {
+	if name := self.storageHolderConfigName(sidecarId); name != "" {
+		return name
+	}
+	if record, err := self.storageStateRecord(); err == nil && record.NamedHolder != nil && record.NamedHolder.SidecarId == sidecarId {
+		return record.NamedHolder.Name
+	}
+	return ""
+}
+
 // Whether this host is a phone, whose island may go into its OS backup.
 func (self *Sidecar) storagePhone() bool {
 	self.storage.stateLock.Lock()
