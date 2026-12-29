@@ -192,7 +192,7 @@ func TestProgramRunProofReadsTheVaultOnce(t *testing.T) {
 	listings := &testScheduleListings{RecordStreams: world.device.tap.RecordStreams, between: func(int) {}}
 	world.device.tap.RecordStreams = listings
 	phone := newTestStandingDevice(t, world.records, world.phone)
-	phone.record.Bind(world.phone.tap, world.signed.Auth)
+	phone.record.Bind(world.phone.tap, world.auth)
 	if err := phone.record.PrepareDirectWrites(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func newTestInstalledTemplate(t *testing.T) (*testStandingWorld, *sidecar.Progra
 	device, phone := records.device(true), records.device(true)
 	signed := sidecar.NewProgramFinishWorldForTest(t, records.memberId, records.vaultId, device.sidecarId, phone.sidecarId, device.key, phone.key, records.clock)
 	world := &testStandingWorld{t: t, records: records, device: device, gate: &testStandingGate{approvalId: sidecar.NewId(), approved: true},
-		settings: sidecar.DefaultProgramStandingSettings(), log: &testStandingSupportLog{}, phone: phone, signed: signed}
+		settings: sidecar.DefaultProgramStandingSettings(), log: &testStandingSupportLog{}, phone: phone, auth: signed.Auth}
 	world.open()
 	world.record.Bind(device.tap, signed.Auth)
 	if err := world.record.PrepareDirectWrites(ctx); err != nil {

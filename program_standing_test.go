@@ -318,8 +318,8 @@ type testStandingWorld struct {
 	// the program's newest version
 	ref *sidecar.RecordEntryRef
 	// the member's second device, and what both devices' rights are judged by; nil for none
-	phone  *testRecordDevice
-	signed *sidecar.ProgramFinishWorldForTest
+	phone *testRecordDevice
+	auth  func() sidecar.RecordAuthView
 }
 
 // A world whose program has two agents, one on a none-labeled provider, observed as a Prompt's first version.
