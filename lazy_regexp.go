@@ -84,6 +84,11 @@ func (self *lazyRegexp) FindStringSubmatchIndex(s string) []int {
 	return self.get().FindStringSubmatchIndex(s)
 }
 
+// As regexp.Regexp.ReplaceAllLiteral.
+func (self *lazyRegexp) ReplaceAllLiteral(src []byte, repl []byte) []byte {
+	return self.get().ReplaceAllLiteral(src, repl)
+}
+
 // As regexp.Regexp.ReplaceAllString.
 func (self *lazyRegexp) ReplaceAllString(src string, repl string) string {
 	return self.get().ReplaceAllString(src, repl)
