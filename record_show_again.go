@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // A person's "Show them again" (RECORD.md section 8; DESIGN-UI.md D-UI-102): what the erasures of removed devices that
 // nobody here can vouch for hide in a log, and the act that brings it back. The other answer, "Keep them erased", is the
