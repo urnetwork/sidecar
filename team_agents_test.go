@@ -472,12 +472,13 @@ func TestTeamAgentEndInABrowserTakesThePersonsKey(t *testing.T) {
 func TestTeamAgentGrantIsTriedWithPauses(t *testing.T) {
 	world := newTestTeamAgents(t)
 	keeper := world.keeper(t)
+	// why it gives no access yet, which is said in the log
+	var said error
 	wakes := func() (posts int, again time.Duration) {
 		t.Helper()
 		before := len(world.api.posts)
 		for range 5 {
-			// that it gives no access yet is said in the log
-			again, _ = keeper.presentGranted(t.Context())
+			again, said = keeper.presentGranted(t.Context())
 			world.install()
 		}
 		return len(world.api.posts) - before, again
@@ -508,7 +509,7 @@ func TestTeamAgentGrantIsTriedWithPauses(t *testing.T) {
 	world.api.answers = nil
 	world.clock.advance(teamAgentTryWait)
 	if _, again := wakes(); again != 0 || world.state(t).given(world.ref) == nil {
-		t.Errorf("once api answers there is no access, the next in %s", again)
+		t.Errorf("once api answers there is no access, the next in %s: %v", again, said)
 	}
 	if wait := teamAgentTryWaitOf(1000); wait != teamAgentTryWaitMax {
 		t.Errorf("the wait grows to %s", wait)
@@ -585,7 +586,8 @@ func TestTeamAgentPageOfAClosedSession(t *testing.T) {
 		t.Errorf("the guest is told %+v", told)
 	}
 	if page, err := world.sidecar.TeamAgentPage(t.Context(), "notes"); err != nil || page.Here {
-		t.Errorf("with no answer left, the page of the other device's session is %+v, %v", page, err)
+		listed, listErr := world.cards.client(world.net.owner.sidecarId).ReadAgents(t.Context(), &AgentsReadArgs{IncludeRetired: true})
+		t.Errorf("with no answer left, the page of the other device's session is %+v, %v, and its card %+v, %v", page, err, listed, listErr)
 	}
 	if _, err := world.sidecar.TeamAgentPage(t.Context(), "drafts"); !errors.Is(err, ErrTeamAgentGone) {
 		t.Errorf("the page of no session: %v", err)
