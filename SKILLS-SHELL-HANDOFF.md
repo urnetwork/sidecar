@@ -11,8 +11,8 @@
 | 3 | sdk | the shell and the search in the apps, and the settings' controller | 1 |
 | 4 | build | the stage `skill-pack` in `all/run.sh` | 1 on sidecar's main, since it runs `cmd/skillpack` |
 | 5 | factury | `go run . skill-pack` in `release/` | 1 |
-| 6 | localizations | 25 sentences in `keys/`, for all five apps | nothing. The apps' next build stops on a missing key without it |
-| 7 | android, apple, windows, linux, mmm | Settings › Skills (DESIGN-UI.md T87), a session's switch (T8) and the library in the skills' search (T54) | 3, whose bindings they are built with, and 6 |
+| 6 | localizations | 25 sentences in `keys/`, for all five apps. Two older sentences no longer stop the generator for every app | nothing. The apps' next build stops on a missing key without it |
+| 7 | android, apple, windows, linux, mmm | Settings › Skills (DESIGN-UI.md T87), a session's switch (T8) and the library in the skills' search (T54). Android's word files are generated anew, with 17 sentences its code already named, and one line of the Apple app's Team page compiles again | 3, whose bindings they are built with, and 6 |
 | 8 | xops | `builder/build.sh --skill-pack` | 4 |
 
 - **The server's table** `missing_command_tally` is in the pending migration group `sidecar_missing_command`, the last of the list. Until it is promoted, the route answers 503 before it reads a body.
@@ -40,7 +40,7 @@
   - the library on a phone without Wi-Fi: it waits, and the page says so
   - with "Report missing commands" on, `ur bash ffmpeg` a day before: `bringyourctl bash missing-commands` has it once
 - **The apps ran against stand-ins alone,** with no real build of the sdk and on no device. Each needs: the switch turned on from "Not on this device", through Downloading or Waiting for Wi-Fi, to the date and size; Delete, which turns it off; a download that fails; Remove, and that the skill goes from a second device; a screen reader over the three switches; an older `ur daemon` on Windows and Linux.
-- **The 25 sentences are in English alone,** as about 1,670 others of the localizations store were on 2026-12-29. They are translated with those. The store's checks stop early on `sign_out_browser_storage_removed` and `sign_out_browser_storage_removed_servers`, which name Apple's table without the app, so run them with those two set right.
+- **The 25 sentences are in English alone,** as about 1,670 others of the localizations store were on 2026-12-29. They are translated with those.
 - **Measured, and worth repeating with each new model:** whether the text in every session helps it (60.7a). Only two models of Codex were.
 
 ## What isn't there
