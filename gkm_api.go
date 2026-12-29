@@ -989,28 +989,34 @@ func (self *GkmApi) ReaderKeys(ctx context.Context, sidecarIds []Id) ([]*bridge.
 	if route.has(repoId) {
 		first, second = second, first
 	}
-	readerKeys, err := self.storeReaderKeys(first, sidecarIds)
+	return gkmReadBoth(first, second, sidecarIds, self.storeReaderKeys, func(readerKey *bridge.Signed) bool { return readerKey == nil })
+}
+
+// What the first store answers for each of ids, in order, and for those that it has nothing of, by none, what the second
+// one does. Where the second gives no answer they stay without, as one that no store knows: a sealer passes them by, and
+// they get their key by a late delivery.
+func gkmReadBoth[I any, O any](first context.Context, second context.Context, ids []I, read func(ctx context.Context, ids []I) ([]O, error), none func(O) bool) ([]O, error) {
+	objects, err := read(first, ids)
 	if err != nil {
 		return nil, err
 	}
-	keylessIds, keyless := []Id{}, []int{}
-	for index, readerKey := range readerKeys {
-		if readerKey == nil {
-			keylessIds, keyless = append(keylessIds, sidecarIds[index]), append(keyless, index)
+	leftIds, left := []I{}, []int{}
+	for index, object := range objects {
+		if none(object) {
+			leftIds, left = append(leftIds, ids[index]), append(left, index)
 		}
 	}
-	if len(keyless) == 0 {
-		return readerKeys, nil
+	if len(left) == 0 {
+		return objects, nil
 	}
-	others, err := self.storeReaderKeys(second, keylessIds)
+	others, err := read(second, leftIds)
 	if err != nil {
-		// they have no key as far as the repo's store knows, and wait for a late delivery
-		return readerKeys, ctx.Err()
+		return objects, second.Err()
 	}
-	for index, readerKey := range others {
-		readerKeys[keyless[index]] = readerKey
+	for index, object := range others {
+		objects[left[index]] = object
 	}
-	return readerKeys, nil
+	return objects, nil
 }
 
 // ReaderKeys from the store in use, or from the hosted one where ctx says so (gkmHostedKey).
@@ -1115,8 +1121,20 @@ func (self *GkmApi) DelegationKey(ctx context.Context, configRepoId Id, delegati
 // config repo, whose readers alone may read them. A request gkm answers 404 names no forwarding Delegation its state
 // holds, so each of its entries is nil. An entry is passed on as gkm sent it, whatever its size: a sealer holds each
 // key to its Delegation's row before it seals to it (GkmForwardingReaderKey), so one bad entry costs one holder its
-// wrap and fails nothing else.
+// wrap and fails nothing else. While the network's storage moves, a device let in meanwhile has put its Delegation's key at
+// the hosted store alone, which is asked for the keys that the store in use has not.
 func (self *GkmApi) DelegationKeys(ctx context.Context, configRepoId Id, delegationIds [][]byte) ([][]byte, error) {
+	read := func(ctx context.Context, delegationIds [][]byte) ([][]byte, error) {
+		return self.storeDelegationKeys(ctx, configRepoId, delegationIds)
+	}
+	if !self.hostedBeside() {
+		return read(ctx, delegationIds)
+	}
+	return gkmReadBoth(ctx, context.WithValue(ctx, gkmHostedKey{}, true), delegationIds, read, func(readerKey []byte) bool { return readerKey == nil })
+}
+
+// DelegationKeys from the store in use, or from the hosted one where ctx says so (gkmHostedKey).
+func (self *GkmApi) storeDelegationKeys(ctx context.Context, configRepoId Id, delegationIds [][]byte) ([][]byte, error) {
 	for _, delegationId := range delegationIds {
 		if len(delegationId) != gkmDelegationIdByteCount {
 			return nil, fmt.Errorf("%w: a delegation id of %d bytes", ErrGkmMalformed, len(delegationId))
