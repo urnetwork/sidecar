@@ -18058,11 +18058,14 @@ A card shows enough to know the file without opening it (R-OPEN-1; D-OPEN-2):
 card      the file's name; its path or `ur://` name; where it lives, this device, a repo, dana-laptop or the
           enclave build1; its size; when it last changed and by whom, you, build-helper, Claude Code on
           dana-laptop or another device; and its first 5 lines, at most 400 characters, as plain text
-can't     a file the editor can't take, binary, past 16 MiB or not UTF-8, shows its kind and size and "Can't
-          be edited here", with Share and Export where they apply, on the card itself, since an
-          image or an archive opens in no editor: its bytes go whole, with no text, draft or save, and are
-          recorded as 39.19 says; past 16 MiB there is neither, since ur reads no more of a file; a file the
-          person can't read shows no card
+can't     a file the editor can't take, past 16 MiB, not UTF-8 or, at a terminal, binary, shows its kind and
+          size and "Can't be edited here", with Share and Export where they apply, on the card itself, since
+          no editor opens for it: its bytes go whole, with no text, draft or save, and are recorded as 39.19
+          says; past 16 MiB there is neither, since ur reads no more of a file; a file the person can't read
+          shows no card
+binary    in the apps and on ur.io a picture, a workbook, a document or a PDF file opens in the editor in its
+          own form, and any other file there with its facts (owner decision 1593; DESIGN-UI.md T44), with
+          Share and Export in the editor's menu
 state     "You have unsaved changes" where a draft waits (39.16); "Open in vim on dana-laptop" while the
           person's own editor has it, as the device the file is opened on knows it: its own cards say it, and
           those another device asks it for (39.18); an EVS file open on another device doesn't, as nothing
