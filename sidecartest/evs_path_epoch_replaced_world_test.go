@@ -8,8 +8,11 @@ package sidecartest
 
 import (
 	"encoding/hex"
+	"fmt"
+	"io"
 	"net/http"
 	"path"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -184,6 +187,79 @@ func TestEvsMirrorPassesALostSegmentThatALaterPathEpochReplacedEndToEnd(t *testi
 	}
 	if synced, err := world.early.Sync(world.ctx); err != nil || synced.MissingCount != 0 {
 		t.Errorf("the next sync: %+v, %v", synced, err)
+	}
+}
+
+// A device's store whose files below a directory rotted on the disk: they are there and don't read.
+type epochRottedStore struct {
+	sidecar.SidecarStore
+	directory string
+	isRotted  *bool
+}
+
+func (self *epochRottedStore) Open(name string) (io.ReadCloser, error) {
+	reader, err := self.SidecarStore.Open(name)
+	if err != nil || !*self.isRotted || !strings.HasPrefix(name, self.directory) {
+		return reader, err
+	}
+	return &epochRottedFile{ReadCloser: reader}, nil
+}
+
+func (self *epochRottedStore) Directory(name string, class string) (sidecar.SidecarStore, error) {
+	store, err := self.SidecarStore.Directory(name, class)
+	if err != nil {
+		return nil, err
+	}
+	return &epochRottedStore{SidecarStore: store, directory: self.directory, isRotted: self.isRotted}, nil
+}
+
+// One file of an epochRottedStore, whose seal fails.
+type epochRottedFile struct {
+	io.ReadCloser
+}
+
+func (self *epochRottedFile) Read(p []byte) (int, error) {
+	return 0, fmt.Errorf("%w: a rotted file", sidecar.ErrSidecarStoreFailed)
+}
+
+// A part of an epoch's path map that rotted on the mirror's disk says nothing of where the paths went, as one that the mirror
+// lacks: the check ends and names it, and a sync brings back what else the mirror lost.
+func TestEvsMirrorGoesOnPastARottedPathMapPartEndToEnd(t *testing.T) {
+	world := newEpochReplacedWorld(t, protocol.RepoKind_REPO_KIND_GENERAL, true)
+	isRotted, maps := false, string(sidecar.EvsMirrorMapParts)+"/"
+	device := world.deviceOn("w", &epochRottedStore{SidecarStore: NewFakeStore().Root(), directory: maps, isRotted: &isRotted}, nil)
+	mirror := newWorldMirror(t, world.epochWorld, device)
+	if synced, err := mirror.Sync(world.ctx); err != nil || synced.MissingCount != 0 {
+		t.Fatalf("the mirror: %+v, %v", synced, err)
+	}
+	stood := mirrorKeys(t, mirror, sidecar.EvsMirrorSegments)
+	for _, key := range stood {
+		if err := mirror.Store().Remove(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	isRotted = true
+	check, err := mirror.Check(world.ctx)
+	if err != nil {
+		t.Fatalf("the check: %v", err)
+	}
+	named := map[string]bool{}
+	for _, failure := range check.Failures {
+		family, _, _ := strings.Cut(failure, "/")
+		named[family+"/"] = true
+	}
+	if !named[maps] || !named[string(sidecar.EvsMirrorSegments)+"/"] {
+		t.Errorf("the check names %q", check.Failures)
+	}
+	if coverage, err := mirror.Coverage(world.ctx); err != nil || coverage.Full {
+		t.Errorf("the coverage: %+v, %v", coverage, err)
+	}
+	if _, err := mirror.Sync(world.ctx); err != nil {
+		t.Errorf("the next sync: %v", err)
+	}
+	if held := mirrorKeys(t, mirror, sidecar.EvsMirrorSegments); len(stood) == 0 || len(held) != len(stood) {
+		t.Errorf("the sync brought back %d of %d segments", len(held), len(stood))
 	}
 }
 

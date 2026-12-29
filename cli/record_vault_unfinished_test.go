@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -538,6 +539,17 @@ func testNothingIsSealedForAVaultNobodyFinished(t *testing.T, plan sidecartest.F
 		Body: &protocol.ThreadBody{}})
 	if reason := sidecar.RecordVaultWaitingReason(err); reason != sidecar.RecordVaultWaitingNotReady {
 		t.Fatalf("a thread while the vault is unfinished: %q, %v", reason, err)
+	}
+	// nor can a message with a part that is kept beside it, as a chat's first one has, and its person reads why
+	journal, err := first.SessionJournal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := fmt.Sprintf(`{"type":"message","id":"0000000c","parentId":"0000000b","timestamp":"2026-11-06T00:00:00.000Z",`+
+		`"message":{"role":"user","content":[{"type":"text","text":%q}],"timestamp":1762387200000}}`, strings.Repeat("a synthetic line. ", 16*1024))
+	_, err = journal.Journal(world.ctx, run, &sidecar.SessionNode{Key: "0000000c", ParentKey: "0000000b", Type: sidecar.SessionNodeMessage, Item: []byte(long)})
+	if reason := sidecar.RecordVaultWaitingReason(err); reason != sidecar.RecordVaultWaitingNotReady || !errors.Is(err, sidecar.ErrSessionJournalSpooled) {
+		t.Fatalf("a long message while the vault is unfinished: %q, %v", reason, err)
 	}
 	world.net.Faults().Clear()
 	if vaultId := world.awaitVault(first); vaultId != begun {

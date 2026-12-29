@@ -132,7 +132,7 @@ func (self *FakeApi) logMoveDevices(networkId sidecar.Id) []*sidecar.ConfigLogMo
 			identity.newest != binding.generation || self.removedClientIds[clientId] {
 			continue
 		}
-		digest := sha256.Sum256(identity.identityPublicKey)
+		digest := bridge.SigningKeyHash(identity.identityPublicKey)
 		devices = append(devices, &sidecar.ConfigLogMoveDevice{ClientId: clientId, SidecarId: binding.sidecarId, IdentityKeySha256: digest[:]})
 	}
 	return devices

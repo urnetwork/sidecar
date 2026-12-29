@@ -222,6 +222,10 @@ func (self *Sidecar) StorageJoinPage(ctx context.Context) (*StorageJoinPage, err
 				if err != nil {
 					return nil, err
 				}
+				for _, repo := range repos {
+					// a merge's record names each kind only once its log is read
+					repo.Kind = own.Repo(repo.RepoId).GetKind()
+				}
 				// the join leaves a vault that holds nothing behind (proposeIslandMerge), so nobody is told of it, nor waits for it
 				repos = slices.DeleteFunc(repos, func(repo *SidecarMigrationRepo) bool {
 					return repo.Vault && self.logoutVaultEmpty(repo.RepoId) && !self.recordWroteTo([]*SidecarMigrationRepo{repo})

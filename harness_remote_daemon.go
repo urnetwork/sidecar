@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -153,6 +154,29 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 // daemon has none of.
 func harnessDaemonScope(core *Sidecar) memberTeamScopeCapture {
 	return core.captureDaemonMemberTeamScope
+}
+
+// RemoteHarnessSnapshot for ur harness ls, whose daemon method checked that a person calls it from a control session of
+// their own. The member's other devices are listed beside the enclaves, which asks nothing and opens no link, so a live
+// read has the enclaves' agents alone, and of another device's it has names, ids and states.
+func (self *Sidecar) DaemonRemoteHarnessSnapshot(ctx context.Context, enclave string, live bool) (*RemoteHarnessList, error) {
+	selected := ""
+	if enclave != "" {
+		selected = self.namedRemoteHarness(ctx, "enclave:"+enclave)
+	}
+	list, err := self.remoteHarnessSnapshot(ctx, harnessDaemonScope(self), selected, live, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range list.Harnesses {
+		if strings.HasPrefix(row.Id, "enclave:") {
+			continue
+		}
+		for i := range row.Agents {
+			row.Agents[i].Summary = nil
+		}
+	}
+	return list, nil
 }
 
 // Leaves names, ids and states in a listing that no link was opened for. What an agent wrote of its own work is for
