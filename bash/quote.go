@@ -44,6 +44,21 @@ func (self *Call) quoteWord(word string) string {
 	return "'" + out.String() + "'"
 }
 
+// How many columns a text takes: a byte each in a locale of bytes, and none for what controls a terminal.
+func (self *Call) textWidth(text string) int {
+	width := 0
+	eachLetter(text, self.isByteLocale(), func(letter string, printable bool) {
+		c, _ := utf8.DecodeRuneInString(letter)
+		switch {
+		case printable:
+			width += int(letterWidth(c))
+		case utf8.RuneSelf <= letter[0]:
+			width += 1
+		}
+	})
+	return width
+}
+
 // Calls visit with each character of text, a byte each in a locale of bytes and where they aren't UTF-8.
 func eachLetter(text string, byteLocale bool, visit func(letter string, printable bool)) {
 	for at := 0; at < len(text); {

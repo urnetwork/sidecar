@@ -278,6 +278,15 @@ func (self *Call) number(what string, text string, least int64, most int64, smal
 	return 0, false
 }
 
+// A whole number from least to most, as number takes one, for an option that takes no minus.
+func (self *Call) unsigned(what string, text string, least int64, most int64, small string, large string) (int64, bool) {
+	if strings.HasPrefix(strings.TrimLeft(text, " \t\n\v\f\r"), "-") {
+		self.Fail("%s: %s", what, self.quoteWord(text))
+		return 0, false
+	}
+	return self.number(what, text, least, most, small, large)
+}
+
 // The one of an option's words that a value names, whole or by its beginning. Each choice is the words that mean the
 // same, with ", " between them. After a mistake it has said so and answers "".
 func (self *Call) choice(option string, value string, choices ...string) string {
@@ -367,7 +376,7 @@ func head(ctx context.Context, call *Call) int {
 		}
 		self.count, call.Args = count, call.Args[1:]
 	}
-	parsed, status := call.options(optionSpec{short: "c:n:qvz0123456789", order: "bytes lines quiet silent verbose zero-terminated",
+	parsed, status := call.options(optionSpec{short: "c:n:qvz", noDigits: true, order: "bytes lines quiet silent verbose zero-terminated",
 		long: map[string]string{"bytes=": "c", "lines=": "n", "quiet": "q", "silent": "q", "verbose": "v", "zero-terminated": "z"}})
 	if parsed == nil {
 		return status
@@ -515,12 +524,10 @@ func (self *endsOfFiles) copyFirst(ctx context.Context, reader io.Reader, exact 
 func tail(ctx context.Context, call *Call) int {
 	self := &endsOfFiles{call: call, out: bufio.NewWriterSize(call.Stdout, call.Settings.CopyByteCount), last: true, end: '\n', count: defaultLineCount, interval: call.Settings.FollowInterval}
 	defer self.out.Flush()
-	if ok, status := self.oldForm(); !ok {
-		return status
-	}
-	parsed, status := call.options(optionSpec{short: "c:n:fFqs:vz0123456789", order: "bytes follow lines max-unchanged-stats pid quiet retry silent sleep-interval verbose zero-terminated",
+	self.takeOldForm()
+	parsed, status := call.options(optionSpec{short: "c:n:fFqs:vz", noDigits: true, order: "bytes follow lines max-unchanged-stats pid quiet retry silent sleep-interval verbose zero-terminated",
 		long: map[string]string{"bytes=": "c", "lines=": "n", "quiet": "q", "silent": "q", "verbose": "v", "zero-terminated": "z", "follow?": "follow", "retry": "retry",
-			"pid=": "", "sleep-interval=": "s", "max-unchanged-stats=": "unchanged"}})
+			"pid=": "pid", "sleep-interval=": "s", "max-unchanged-stats=": "unchanged"}})
 	if parsed == nil {
 		return status
 	}
@@ -541,7 +548,7 @@ func tail(ctx context.Context, call *Call) int {
 			self.follows, self.byName, self.retries = true, true, true
 		case "follow":
 			how := "descriptor"
-			if given.value != "" {
+			if given.joined {
 				if how = call.choice("follow", given.value, "descriptor", "name"); how == "" {
 					return 1
 				}
@@ -559,6 +566,10 @@ func tail(ctx context.Context, call *Call) int {
 				return call.Fail("invalid number of seconds: %s", call.quoteWord(given.value))
 			}
 			self.interval = time.Duration(min(seconds, call.Settings.SleepTimeout.Seconds()) * float64(time.Second))
+		case "pid":
+			if _, _, err := parseUnits(given.value, ""); err != nil {
+				return call.Fail("invalid PID: %s", call.quoteWord(given.value))
+			}
 		case "unchanged":
 			if _, _, err := parseUnits(given.value, ""); err != nil {
 				return call.Fail("invalid maximum number of unchanged stats between opens: %s", call.quoteWord(given.value))
@@ -569,6 +580,16 @@ func tail(ctx context.Context, call *Call) int {
 	}
 	if self.retries && !self.follows {
 		call.Fail("warning: --retry ignored; --retry is useful only when following")
+	}
+	if self.retries && self.follows && !self.byName {
+		call.Fail("warning: --retry only effective for the initial open")
+	}
+	if parsed.has("pid") {
+		if !self.follows {
+			call.Fail("warning: PID ignored; --pid=PID is useful only when following")
+		}
+		// no process has that number here, so that it is over already
+		self.follows = false
 	}
 	names := parsed.operands
 	if len(names) == 0 {
@@ -581,41 +602,40 @@ func tail(ctx context.Context, call *Call) int {
 }
 
 // Takes the form that POSIX had once, a number with letters after it as the one option: tail -5, tail -2c, tail +3f.
-func (self *endsOfFiles) oldForm() (ok bool, status int) {
+func (self *endsOfFiles) takeOldForm() {
 	args := self.call.Args
-	if !(len(args) == 1 || len(args) == 2 && !(1 < len(args[1]) && args[1][0] == '-') || 2 <= len(args) && len(args) <= 3 && args[1] == "--") {
-		return true, 0
+	isOption := func(word string) bool { return 1 < len(word) && word[0] == '-' }
+	if !(len(args) == 1 || len(args) == 2 && !isOption(args[1]) || 2 <= len(args) && len(args) <= 3 && args[1] == "--") {
+		return
 	}
 	word := args[0]
 	if word == "" || word[0] != '+' && word[0] != '-' || word == "-" || word == "-c" {
-		return true, 0
+		return
 	}
 	letters := strings.TrimLeft(word[1:], "0123456789")
 	digits := word[1 : len(word)-len(letters)]
-	count, byBytes := int64(defaultLineCount), false
+	unit, follows := "l", strings.HasSuffix(letters, "f")
+	if letters = strings.TrimSuffix(letters, "f"); letters != "" {
+		unit = letters
+	}
+	if unit != "b" && unit != "c" && unit != "l" {
+		return
+	}
+	count := int64(defaultLineCount)
 	if digits != "" {
 		count, _, _ = parseUnits(digits, "")
 	}
-	switch {
-	case strings.HasPrefix(letters, "b"):
-		if count, byBytes = math.MaxInt64, true; digits != "" {
-			count, _, _ = parseUnits(digits+"b", "b")
-		} else {
-			count = defaultLineCount * 512
-		}
-	case strings.HasPrefix(letters, "c"):
-		byBytes = true
-	case strings.HasPrefix(letters, "l"):
-	default:
-		letters = "l" + letters
+	if unit == "b" {
+		// blocks, which are as many bytes
+		const blockByteCount = 512
+		count = min(count, math.MaxInt64/blockByteCount) * blockByteCount
 	}
-	if letters[1:] != "" && letters[1:] != "f" {
-		return true, 0
-	}
-	self.count, self.byBytes, self.turned, self.follows = count, byBytes, word[0] == '+', letters[1:] == "f"
+	self.count, self.byBytes, self.turned, self.follows = count, unit != "l", word[0] == '+', follows
 	self.call.Args = args[1:]
-	return true, 0
 }
+
+// How long tail -f waits at least between two looks, whatever -s says.
+const leastFollowInterval = 10 * time.Millisecond
 
 // A file that tail goes on with.
 type followedFile struct {
@@ -688,7 +708,7 @@ func (self *endsOfFiles) follow(ctx context.Context, names []string) int {
 		select {
 		case <-ctx.Done():
 			return status
-		case <-time.After(self.interval):
+		case <-time.After(max(self.interval, leastFollowInterval)):
 		}
 		if output, ok := self.call.Stdout.(*pipeOutput); ok && output.isReaderGone() {
 			return status
@@ -860,7 +880,7 @@ func tac(ctx context.Context, call *Call) int {
 		}
 		pattern, err := compileRegex(emacsRegex(separator), regexBasic, false, true)
 		if err != nil {
-			return call.Fail("%s", regexText(err))
+			return call.Fail("%s", regexText(emacsRegex(separator), err))
 		}
 		find = lastMatch(ctx, pattern)
 	} else if separator == "" {
@@ -957,13 +977,25 @@ func emacsRegex(pattern string) string {
 		case '+', '?':
 			out.WriteString(`\` + string(c))
 		case '[':
-			_, end, err := translateClass(pattern, at)
-			if err != nil {
+			begin := at + 1
+			if strings.HasPrefix(pattern[begin:], "^") {
+				begin += 1
+			}
+			size := -1
+			if begin < len(pattern) {
+				size = strings.IndexByte(pattern[begin+1:], ']')
+			}
+			if size < 0 {
 				out.WriteString(pattern[at:])
 				return out.String()
 			}
-			out.WriteString(pattern[at:end])
-			at = end - 1
+			// [:alpha:] is no class here, but its characters
+			set := pattern[begin : begin+1+size]
+			if strings.Contains(set, "[:") {
+				set = strings.ReplaceAll(set, "[:", ":") + "["
+			}
+			out.WriteString(pattern[at:begin] + set + "]")
+			at = begin + 1 + size
 		default:
 			out.WriteByte(c)
 		}
@@ -971,13 +1003,76 @@ func emacsRegex(pattern string) string {
 	return out.String()
 }
 
-// What is wrong with a pattern, as the C library says it where it doesn't say what.
-func regexText(err error) string {
+// What is wrong with a pattern, as the C library says it. pattern is as compileRegex had it.
+func regexText(pattern string, err error) string {
+	depth, closedCount := 0, 0
+	for at := 0; at < len(pattern); at++ {
+		switch {
+		case pattern[at] == '[':
+			if at+1 == len(pattern) {
+				return "Invalid regular expression"
+			}
+			_, end, err := translateClass(pattern, at)
+			if err != nil {
+				return "Unmatched [, [^, [:, [., or [="
+			}
+			for class := pattern[at:end]; ; {
+				_, rest, ok := strings.Cut(class, "[:")
+				if !ok {
+					break
+				}
+				name, _, _ := strings.Cut(rest, ":]")
+				if classCharacters[name] == nil {
+					return "Invalid character class name"
+				}
+				class = rest
+			}
+			at = end - 1
+		case pattern[at] != '\\':
+		case at+1 == len(pattern):
+			return "Trailing backslash"
+		default:
+			at += 1
+			switch c := pattern[at]; {
+			case c == '(':
+				depth += 1
+			case c == ')':
+				if depth -= 1; depth < 0 {
+					return "Unmatched ) or \\)"
+				}
+				closedCount += 1
+			case c == '{':
+				bounds, _, closed := strings.Cut(pattern[at+1:], `\}`)
+				if !closed {
+					return `Unmatched \{`
+				}
+				low, high, ranged := strings.Cut(bounds, ",")
+				least, leastErr := strconv.Atoi(cmp.Or(low, "0"))
+				most, mostErr := strconv.Atoi(cmp.Or(high, low, "0"))
+				if errors.Join(leastErr, mostErr) != nil || ranged && high != "" && most < least {
+					return `Invalid content of \{\}`
+				}
+				if repeatLimit < most {
+					return "Regular expression too big"
+				}
+			case '1' <= c && c <= '9':
+				if closedCount < int(c-'0') {
+					return "Invalid back reference"
+				}
+			}
+		}
+	}
+	if 0 < depth {
+		return "Unmatched ( or \\("
+	}
 	if errors.Is(err, errBackreference) {
 		return err.Error()
 	}
 	return "Invalid regular expression"
 }
+
+// The most repeats the C library takes for \{ \}.
+const repeatLimit = 32767
 
 func rev(ctx context.Context, call *Call) int {
 	parsed, status := call.options(optionSpec{short: "0", long: map[string]string{"zero": "0"}})
@@ -1055,7 +1150,7 @@ func nl(ctx context.Context, call *Call) int {
 			case strings.HasPrefix(given.value, "p"):
 				pattern, err := compileRegex(given.value[1:], regexBasic, false, false)
 				if err != nil {
-					return call.Fail("%s", regexText(err))
+					return call.Fail("%s", regexText(given.value[1:], err))
 				}
 				styles[given.name] = &lineStyle{kind: 'p', pattern: pattern}
 			case given.value != "" && strings.IndexByte("atn", given.value[0]) >= 0:
@@ -1403,7 +1498,7 @@ func tee(ctx context.Context, call *Call) int {
 	how := ""
 	for _, given := range parsed.given {
 		switch {
-		case given.name == "p", given.name == "output" && given.value == "":
+		case given.name == "p", given.name == "output" && !given.joined:
 			how = "warn-nopipe"
 		case given.name == "output":
 			if how = call.choice("output-error", given.value, "warn", "warn-nopipe", "exit", "exit-nopipe"); how == "" {

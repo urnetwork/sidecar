@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,431 +28,10 @@ var textCommands = map[string]Command{
 	"unexpand": unexpandTabs,
 }
 
-// How sort compares by one key.
-type sortKey struct {
-	// Fields and characters from 1; the end's 0 for a field's end, and field 0 for the line's.
-	fromField, fromChar, toField, toChar int
-	flags                                string
-}
-
-// A key as -k gives it: F[.C][flags][,F[.C][flags]].
-func parseSortKey(text string) (*sortKey, error) {
-	key := &sortKey{}
-	from, to, ranged := strings.Cut(text, ",")
-	read := func(part string) (field int, char int, err error) {
-		at := strings.IndexFunc(part, func(c rune) bool { return c != '.' && (c < '0' || '9' < c) })
-		if at < 0 {
-			at = len(part)
-		}
-		for _, flag := range part[at:] {
-			if !strings.ContainsRune("bdfgihMnRrV", flag) {
-				return 0, 0, errNumber
-			}
-		}
-		key.flags += part[at:]
-		first, second, dotted := strings.Cut(part[:at], ".")
-		if field, err = strconv.Atoi(first); err != nil {
-			return 0, 0, errNumber
-		}
-		if dotted {
-			if char, err = strconv.Atoi(second); err != nil {
-				return 0, 0, errNumber
-			}
-		}
-		return field, char, nil
-	}
-	var err error
-	if key.fromField, key.fromChar, err = read(from); err != nil || key.fromField < 1 {
-		return nil, fmt.Errorf("-: invalid field specification '%s'", text)
-	}
-	if ranged {
-		if key.toField, key.toChar, err = read(to); err != nil || key.toField < 1 {
-			return nil, fmt.Errorf("-: invalid field specification '%s'", text)
-		}
-	}
-	return key, nil
-}
-
-func isBlank(c byte) bool { return c == ' ' || c == '\t' }
-
-// The part of a line a key names.
-func (self *sortKey) part(line []byte, separator string) []byte {
-	// where the field that begins at 1 is, blanks before it its own where no separator is given
-	begin := func(field int) int {
-		at := 0
-		for range field - 1 {
-			if separator != "" {
-				next := bytes.IndexByte(line[at:], separator[0])
-				if next < 0 {
-					return len(line)
-				}
-				at += next + 1
-				continue
-			}
-			for at < len(line) && isBlank(line[at]) {
-				at += 1
-			}
-			for at < len(line) && !isBlank(line[at]) {
-				at += 1
-			}
-		}
-		return at
-	}
-	skip := func(at int) int {
-		for strings.Contains(self.flags, "b") && at < len(line) && isBlank(line[at]) {
-			at += 1
-		}
-		return at
-	}
-	from := begin(self.fromField)
-	if 0 < self.fromChar {
-		from = min(len(line), skip(from)+self.fromChar-1)
-	} else {
-		from = skip(from)
-	}
-	to := len(line)
-	if 0 < self.toField {
-		if 0 < self.toChar {
-			to = min(len(line), skip(begin(self.toField))+self.toChar)
-		} else if to = begin(self.toField + 1); to < len(line) && separator != "" || to == len(line) && separator != "" && 0 < to && line[to-1] == separator[0] && bytes.Count(line, []byte(separator)) >= self.toField {
-			to -= 1
-		}
-	}
-	if to < from {
-		return nil
-	}
-	return line[from:to]
-}
-
-// The number a text begins with, as sort -n reads it: blanks, a minus, digits and a decimal part. Compared digit by
-// digit, so that no size is lost.
-func compareNumbers(a []byte, b []byte) int {
-	type number struct {
-		minus           bool
-		whole, fraction []byte
-	}
-	read := func(text []byte) number {
-		text = bytes.TrimLeft(text, " \t")
-		one := number{}
-		if one.minus = bytes.HasPrefix(text, []byte("-")); one.minus {
-			text = text[1:]
-		}
-		digits := func() []byte {
-			end := 0
-			for end < len(text) && '0' <= text[end] && text[end] <= '9' {
-				end += 1
-			}
-			part := text[:end]
-			text = text[end:]
-			return part
-		}
-		one.whole = bytes.TrimLeft(digits(), "0")
-		if bytes.HasPrefix(text, []byte(".")) {
-			text = text[1:]
-			one.fraction = bytes.TrimRight(digits(), "0")
-		}
-		if len(one.whole) == 0 && len(one.fraction) == 0 {
-			one.minus = false
-		}
-		return one
-	}
-	x, y := read(a), read(b)
-	if x.minus != y.minus {
-		if x.minus {
-			return -1
-		}
-		return 1
-	}
-	order := cmp.Or(cmp.Compare(len(x.whole), len(y.whole)), bytes.Compare(x.whole, y.whole), bytes.Compare(x.fraction, y.fraction))
-	if x.minus {
-		return -order
-	}
-	return order
-}
-
-// A size as sort -h reads it: by its unit first, then its number.
-func compareSizes(a []byte, b []byte) int {
-	rank := func(text []byte) int {
-		text = bytes.TrimLeft(text, " \t")
-		minus := bytes.HasPrefix(text, []byte("-"))
-		at := bytes.IndexFunc(bytes.TrimPrefix(text, []byte("-")), func(c rune) bool { return c != '.' && (c < '0' || '9' < c) })
-		if minus {
-			at += 1
-		}
-		if at < 0 || len(text) <= at || compareNumbers(text, nil) == 0 {
-			return 0
-		}
-		unit := strings.IndexByte("KMGTPEZYRQ", text[at]&^0x20) + 1
-		if text[at] == 'k' || 'A' <= text[at] && text[at] <= 'Z' {
-			if minus {
-				return -unit
-			}
-			return unit
-		}
-		return 0
-	}
-	sign := cmp.Compare(compareNumbers(a, nil), compareNumbers(b, nil))
-	return cmp.Or(sign, cmp.Compare(rank(a), rank(b)), compareNumbers(a, b))
-}
-
-// Names with version numbers in them, as sort -V and ls -v order them.
-func compareVersions(a string, b string) int {
-	order := func(c byte) int {
-		switch {
-		case c == '~':
-			return -1
-		case 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z':
-			return int(c)
-		}
-		return int(c) + 256
-	}
-	digit := func(text string) bool { return text != "" && '0' <= text[0] && text[0] <= '9' }
-	x, y := a, b
-	for x != "" || y != "" {
-		for x != "" && !digit(x) || y != "" && !digit(y) {
-			one, two := 0, 0
-			if x != "" && !digit(x) {
-				one = order(x[0])
-			}
-			if y != "" && !digit(y) {
-				two = order(y[0])
-			}
-			if one != two {
-				return cmp.Compare(one, two)
-			}
-			x, y = x[min(1, len(x)):], y[min(1, len(y)):]
-		}
-		x, y = strings.TrimLeft(x, "0"), strings.TrimLeft(y, "0")
-		first, length := 0, 0
-		for digit(x[min(length, len(x)):]) && digit(y[min(length, len(y)):]) {
-			first = cmp.Or(first, cmp.Compare(x[length], y[length]))
-			length += 1
-		}
-		if digit(x[length:]) {
-			return 1
-		}
-		if digit(y[length:]) {
-			return -1
-		}
-		if first != 0 {
-			return first
-		}
-		x, y = x[length:], y[length:]
-	}
-	return cmp.Compare(a, b)
-}
-
-var monthNames = []string{"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"}
-
-// One comparison by a key's flags, without r.
-func compareBy(flags string, a []byte, b []byte) int {
-	has := func(flag string) bool { return strings.Contains(flags, flag) }
-	switch {
-	case has("n"):
-		return compareNumbers(a, b)
-	case has("h"):
-		return compareSizes(a, b)
-	case has("g"):
-		read := func(text []byte) (float64, bool) {
-			text = bytes.TrimLeft(text, " \t")
-			for end := len(text); 0 < end; end-- {
-				if value, err := strconv.ParseFloat(string(text[:end]), 64); err == nil {
-					return value, true
-				}
-			}
-			return 0, false
-		}
-		x, okX := read(a)
-		y, okY := read(b)
-		if okX != okY {
-			if okX {
-				return 1
-			}
-			return -1
-		}
-		return cmp.Compare(x, y)
-	case has("M"):
-		month := func(text []byte) int {
-			text = bytes.ToUpper(bytes.TrimLeft(text, " \t"))
-			return slices.Index(monthNames, string(text[:min(3, len(text))]))
-		}
-		return cmp.Compare(month(a), month(b))
-	case has("V"):
-		return compareVersions(string(a), string(b))
-	}
-	if has("d") || has("i") {
-		keep := func(c rune) rune {
-			letter := 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == ' ' || c == '\t'
-			if has("d") && !letter || has("i") && (c < 0x20 || 0x7f <= c) {
-				return -1
-			}
-			return c
-		}
-		a, b = bytes.Map(keep, a), bytes.Map(keep, b)
-	}
-	if has("f") {
-		a, b = bytes.ToUpper(a), bytes.ToUpper(b)
-	}
-	return bytes.Compare(a, b)
-}
-
-func sortLines(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{usage: 2, short: "bdfgihMnRrVcCk:mo:sS:t:T:uz", long: map[string]string{
-		"ignore-leading-blanks": "b", "dictionary-order": "d", "ignore-case": "f", "general-numeric-sort": "g", "ignore-nonprinting": "i",
-		"month-sort": "M", "human-numeric-sort": "h", "numeric-sort": "n", "random-sort": "R", "reverse": "r", "version-sort": "V", "check?": "c",
-		"key=": "k", "merge": "m", "output=": "o", "stable": "s", "buffer-size=": "S", "field-separator=": "t", "temporary-directory=": "T",
-		"unique": "u", "zero-terminated": "z", "parallel=": "S", "sort=": "sort", "debug": "", "files0-from=": "", "batch-size=": "S"}})
-	if parsed == nil {
-		return status
-	}
-	fail := func(format string, values ...any) int {
-		call.Fail(format, values...)
-		return 2
-	}
-	separator := parsed.value("t", "")
-	if separator == `\0` {
-		separator = "\x00"
-	}
-	if parsed.has("t") && len(separator) != 1 {
-		if separator == "" {
-			return fail("empty tab")
-		}
-		return fail("multi-character tab '%s'", separator)
-	}
-	flags := ""
-	for _, given := range parsed.given {
-		switch {
-		case given.name == "sort":
-			letter := map[string]string{"general-numeric": "g", "human-numeric": "h", "month": "M", "numeric": "n", "random": "R", "version": "V"}[given.value]
-			if letter == "" {
-				return fail("invalid argument '%s' for '--sort'", given.value)
-			}
-			flags += letter
-		case strings.Contains("bdfgihMnRrV", given.name):
-			flags += given.name
-		}
-	}
-	if strings.Contains(flags, "R") {
-		return fail("a random order isn't supported here; use shuf")
-	}
-	keys := []*sortKey{}
-	for _, given := range parsed.given {
-		if given.name == "k" {
-			key, err := parseSortKey(given.value)
-			if err != nil {
-				return fail("%s", err)
-			}
-			if key.flags == "" {
-				key.flags = flags
-			}
-			keys = append(keys, key)
-		}
-	}
-	reverse := strings.Contains(flags, "r")
-	byKeys := func(a []byte, b []byte) int {
-		if len(keys) == 0 {
-			if order := compareBy(flags, a, b); order != 0 && reverse {
-				return -order
-			} else {
-				return order
-			}
-		}
-		for _, key := range keys {
-			if order := compareBy(key.flags, key.part(a, separator), key.part(b, separator)); order != 0 {
-				if strings.Contains(key.flags, "r") {
-					return -order
-				}
-				return order
-			}
-		}
-		return 0
-	}
-	plain := parsed.has("s", "u")
-	compare := func(a []byte, b []byte) int {
-		order := byKeys(a, b)
-		if order != 0 || plain {
-			return order
-		}
-		// the whole line decides between equal keys
-		if order = bytes.Compare(a, b); reverse {
-			return -order
-		}
-		return order
-	}
-	end := byte('\n')
-	if parsed.has("z") {
-		end = 0
-	}
-	lines, heldByteCount := [][]byte{}, int64(0)
-	for _, name := range parsed.operands {
-		if _, err := call.Files.Stat(ctx, call.Path(name)); name != "-" && err != nil {
-			return fail("cannot read: %s: %s", quoteName(name), errorText(err))
-		}
-	}
-	read := call.eachInput(ctx, parsed.operands, func(_ string, reader io.Reader) error {
-		return call.lines(reader, end).each(func(line []byte, _ bool) error {
-			if heldByteCount += int64(len(line)) + 1; call.Settings.HoldByteCount < heldByteCount {
-				return errHoldLimit
-			}
-			lines = append(lines, line)
-			return nil
-		})
-	})
-	if read != 0 {
-		return 2
-	}
-	if parsed.has("c", "C") {
-		for i := 1; i < len(lines); i++ {
-			if order := compare(lines[i-1], lines[i]); 0 < order || order == 0 && parsed.has("u") {
-				if parsed.last("c", "C") == "c" && parsed.value("c", "") == "" {
-					name := "-"
-					if 0 < len(parsed.operands) {
-						name = parsed.operands[0]
-					}
-					fmt.Fprintf(call.Stderr, "%s: %s:%d: disorder: %s\n", call.Name, name, i+1, lines[i])
-				}
-				return 1
-			}
-		}
-		return 0
-	}
-	slices.SortStableFunc(lines, compare)
-	if parsed.has("u") {
-		lines = slices.CompactFunc(lines, func(a []byte, b []byte) bool { return byKeys(a, b) == 0 })
-	}
-	target, saved := io.Writer(call.Stdout), func() int { return 0 }
-	if name := parsed.value("o", ""); name != "" {
-		// after everything is read, since it may be one of the inputs
-		file, err := call.openStream(ctx, name, writeNew)
-		if err != nil {
-			call.Fail("open failed: %s: %s", quoteName(name), errorText(err))
-			return 2
-		}
-		saved = func() int {
-			if err := file.Close(); err != nil {
-				call.FailFile(name, err)
-				return 2
-			}
-			return 0
-		}
-		target = file
-	}
-	out := bufio.NewWriterSize(target, call.Settings.CopyByteCount)
-	for _, line := range lines {
-		out.Write(line)
-		out.WriteByte(end)
-	}
-	if err := out.Flush(); err != nil && !isPipeClosed(err) {
-		saved()
-		return fail("write failed: %s", errorText(err))
-	}
-	return saved()
-}
-
 // Opens the words of a command that takes an input and an output, as uniq does.
 func (self *Call) inputAndOutput(ctx context.Context, operands []string) (reader io.ReadCloser, writer io.WriteCloser, status int) {
 	if 2 < len(operands) {
-		return nil, nil, self.Fail("extra operand %s", quoteOperand(operands[2]))
+		return nil, nil, self.Fail("extra operand %s", self.quoteFile(operands[2]))
 	}
 	input := "-"
 	if 0 < len(operands) {
@@ -480,24 +60,70 @@ func (nopWriteCloser) Close() error { return nil }
 func quoteOperand(name string) string { return "'" + strings.ReplaceAll(name, "'", `'\''`) + "'" }
 
 func uniq(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "cdDf:is:uw:z", long: map[string]string{"count": "c", "repeated": "d", "all-repeated?": "D",
-		"skip-fields=": "f", "ignore-case": "i", "skip-chars=": "s", "unique": "u", "check-chars=": "w", "zero-terminated": "z", "group?": ""}})
+	skipsOld, old := false, int64(0)
+	parsed, status := call.options(optionSpec{short: "0123456789cdDf:is:uw:z", order: "count repeated all-repeated group ignore-case unique skip-fields skip-chars check-chars zero-terminated",
+		long: map[string]string{"count": "c", "repeated": "d", "all-repeated?": "D", "skip-fields=": "f", "ignore-case": "i", "skip-chars=": "s", "unique": "u", "check-chars=": "w",
+			"zero-terminated": "z", "group?": "group"},
+		operand: func(parsed *options, words []string) int {
+			// characters to pass, as they were said once
+			if _, over, err := parseUnits(words[0], ""); words[0] != "" && words[0][0] == '+' && err == nil && !over {
+				parsed.given = append(parsed.given, option{name: "s", value: words[0]})
+				return 1
+			}
+			return 0
+		}})
 	if parsed == nil {
 		return status
 	}
-	numbers := map[string]int{"f": 0, "s": 0, "w": -1}
-	for name := range numbers {
-		if parsed.has(name) {
-			value, err := strconv.Atoi(parsed.value(name, ""))
-			if err != nil || value < 0 {
-				what := map[string]string{"f": "fields to skip", "s": "bytes to skip", "w": "bytes to compare"}[name]
-				return call.Fail("%s: invalid number of %s", parsed.value(name, ""), what)
+	// fields and characters to pass, and the characters to compare, -1 for all
+	numbers := map[string]int64{"f": 0, "s": 0, "w": -1}
+	showsLone, showsFirst, showsLater, groups := true, true, false, ""
+	for _, given := range parsed.given {
+		switch given.name {
+		case "f", "s", "w":
+			value, _, err := parseUnits(given.value, "")
+			if err != nil {
+				return call.Fail("%s: invalid number of %s", given.value, map[string]string{"f": "fields to skip", "s": "bytes to skip", "w": "bytes to compare"}[given.name])
 			}
-			numbers[name] = value
+			numbers[given.name], skipsOld = value, false
+		case "d":
+			showsLone = false
+		case "D":
+			showsLone, showsLater = false, true
+			if given.joined {
+				if groups = call.choice("all-repeated", given.value, "none", "prepend", "separate"); groups == "" {
+					return 1
+				}
+			}
+		case "u":
+			showsFirst = false
+		case "group":
+			if groups = "separate"; given.joined {
+				if groups = call.choice("group", given.value, "prepend", "append", "separate", "both"); groups == "" {
+					return 1
+				}
+			}
+		case "c", "i", "z":
+		default:
+			// the digits of a number of fields, as uniq -12 has them
+			if !skipsOld {
+				old = 0
+			}
+			skipsOld, old = true, min(old*10+int64(given.name[0]-'0'), math.MaxInt32)
+			numbers["f"] = old
 		}
+	}
+	if parsed.has("group") && parsed.has("c", "d", "D", "u") {
+		return call.Fail("--group is mutually exclusive with -c/-d/-D/-u")
+	}
+	if parsed.has("c") && showsLater {
+		return call.Fail("printing all duplicated lines and repeat counts is meaningless")
 	}
 	key := func(line []byte) []byte {
 		for range numbers["f"] {
+			if len(line) == 0 {
+				break
+			}
 			line = bytes.TrimLeft(line, " \t")
 			at := bytes.IndexAny(line, " \t")
 			if at < 0 {
@@ -505,12 +131,12 @@ func uniq(ctx context.Context, call *Call) int {
 			}
 			line = line[at:]
 		}
-		line = line[min(numbers["s"], len(line)):]
+		line = line[min(numbers["s"], int64(len(line))):]
 		if 0 <= numbers["w"] {
-			line = line[:min(numbers["w"], len(line))]
+			line = line[:min(numbers["w"], int64(len(line)))]
 		}
 		if parsed.has("i") {
-			line = bytes.ToUpper(line)
+			line = upperLetters(line)
 		}
 		return line
 	}
@@ -524,81 +150,150 @@ func uniq(ctx context.Context, call *Call) int {
 		end = 0
 	}
 	out := bufio.NewWriter(writer)
-	var group [][]byte
-	count := 0
-	flush := func() {
-		if count == 0 {
-			return
-		}
-		repeated := 1 < count
-		if parsed.has("D") {
-			if repeated {
-				for _, line := range group {
-					out.Write(line)
-					out.WriteByte(end)
-				}
-			}
-			return
-		}
-		if parsed.has("d") && !repeated || parsed.has("u") && repeated {
+	var before []byte
+	// how many lines there are, how many equal ones came before the last, and whether a group has been shown
+	number, equalCount, grouped := 0, 0, false
+	show := func(line []byte, isEqual bool) {
+		if equalCount == 0 && !showsLone || 0 < equalCount && !isEqual && !showsFirst || isEqual && !showsLater {
 			return
 		}
 		if parsed.has("c") {
-			fmt.Fprintf(out, "%7d ", count)
+			fmt.Fprintf(out, "%7d ", equalCount+1)
 		}
-		out.Write(group[0])
+		out.Write(line)
 		out.WriteByte(end)
 	}
 	err := call.lines(reader, end).each(func(line []byte, _ bool) error {
-		if 0 < count && bytes.Equal(key(group[0]), key(line)) {
-			count += 1
-			if parsed.has("D") {
-				group = append(group, line)
+		number += 1
+		isEqual := 1 < number && bytes.Equal(key(before), key(line))
+		if parsed.has("group") {
+			if !isEqual && (groups == "prepend" || groups == "both" || 1 < number) {
+				out.WriteByte(end)
 			}
-			return nil
+			out.Write(line)
+			before = line
+			return out.WriteByte(end)
 		}
-		flush()
-		group, count = [][]byte{line}, 1
+		switch {
+		case number == 1:
+			before = line
+			return nil
+		case isEqual:
+			if equalCount += 1; equalCount == 1 && (groups == "prepend" || groups == "separate" && grouped) {
+				out.WriteByte(end)
+			}
+		case 0 < equalCount:
+			grouped = true
+		}
+		if !isEqual || showsLater {
+			show(before, isEqual)
+			before = line
+		}
+		if !isEqual {
+			equalCount = 0
+		}
 		return nil
 	})
-	if err == nil {
-		flush()
+	if err != nil {
+		status = call.Fail("error reading %s: %s", call.quoteFile(cmp.Or(strings.Join(parsed.operands[:min(1, len(parsed.operands))], ""), "-")), errorText(err))
+	} else if parsed.has("group") {
+		if 0 < number && (groups == "append" || groups == "both") {
+			out.WriteByte(end)
+		}
+	} else if 0 < number {
+		show(before, false)
 	}
-	if err = errors.Join(err, out.Flush(), writer.Close()); err != nil && !isPipeClosed(err) {
-		return call.Fail("%s", errorText(err))
+	if err := errors.Join(out.Flush(), writer.Close()); err != nil && !isPipeClosed(err) {
+		return call.Fail("write error: %s", errorText(err))
 	}
-	return 0
+	return status
 }
 
-// Ranges as cut takes them: N, N-, N-M and -M, joined where they meet.
-func parseRanges(text string) ([][2]int, error) {
+// A list of fields or characters as cut and numfmt take it, N, N-, N-M and -M with commas or blanks between them. They
+// are in their order, and those that share a number are one.
+func parseRanges(text string) ([][2]int, error) { return parseList(text, false) }
+
+func parseList(text string, characters bool) ([][2]int, error) {
+	say := func(ofFields string, ofCharacters string) error {
+		if characters {
+			return errors.New(ofCharacters)
+		}
+		return errors.New(ofFields)
+	}
+	first := say("fields are numbered from 1", "byte/character positions are numbered from 1")
 	ranges := [][2]int{}
-	for _, part := range strings.FieldsFunc(text, func(c rune) bool { return c == ',' || c == ' ' }) {
-		first, last, ranged := strings.Cut(part, "-")
-		from, to := 1, 1<<62
-		var err error
-		if first != "" {
-			if from, err = strconv.Atoi(first); err != nil {
-				return nil, errNumber
+	// a number that is on its way, and the sides of a - that have one
+	from, value, hasLeft, hasRight, dashed := 1, 0, false, false, false
+	for at := 0; at <= len(text); at++ {
+		switch {
+		case at < len(text) && text[at] == '-':
+			if dashed {
+				return nil, say("invalid field range", "invalid byte or character range")
 			}
-		}
-		if last != "" {
-			if to, err = strconv.Atoi(last); err != nil {
-				return nil, errNumber
+			if hasLeft && value == 0 {
+				return nil, first
 			}
+			if from = 1; hasLeft {
+				from = value
+			}
+			dashed, value = true, 0
+		case at == len(text) || text[at] == ',' || isBlank(text[at]):
+			switch {
+			case dashed && !hasLeft && !hasRight:
+				return nil, errors.New("invalid range with no endpoint: -")
+			case dashed && !hasRight:
+				ranges = append(ranges, [2]int{from, math.MaxInt})
+			case dashed && value < from:
+				return nil, errors.New("invalid decreasing range")
+			case !dashed && value == 0:
+				return nil, first
+			case dashed:
+				ranges = append(ranges, [2]int{from, value})
+			default:
+				ranges = append(ranges, [2]int{value, value})
+			}
+			value, hasLeft, hasRight, dashed = 0, false, false, false
+		case '0' <= text[at] && text[at] <= '9':
+			digit := int(text[at] - '0')
+			if (math.MaxInt-digit)/10 < value {
+				begin := at
+				for 0 < begin && '0' <= text[begin-1] && text[begin-1] <= '9' {
+					begin -= 1
+				}
+				number := text[begin : len(text)-len(strings.TrimLeft(text[begin:], "0123456789"))]
+				return nil, say(fmt.Sprintf("field number '%s' is too large", number), fmt.Sprintf("byte/character offset '%s' is too large", number))
+			}
+			value = value*10 + digit
+			hasLeft, hasRight = hasLeft || !dashed, hasRight || dashed
+		default:
+			return nil, say(fmt.Sprintf("invalid field value '%s'", text[at:]), fmt.Sprintf("invalid byte/character position '%s'", text[at:]))
 		}
-		if !ranged {
-			to = from
-		}
-		if part == "-" || from < 1 || to < from {
-			return nil, errNumber
-		}
-		ranges = append(ranges, [2]int{from, to})
 	}
-	if len(ranges) == 0 {
-		return nil, errNumber
+	slices.SortStableFunc(ranges, func(a [2]int, b [2]int) int { return cmp.Compare(a[0], b[0]) })
+	joined := ranges[:1]
+	for _, one := range ranges[1:] {
+		if last := &joined[len(joined)-1]; one[0] <= last[1] {
+			last[1] = max(last[1], one[1])
+		} else {
+			joined = append(joined, one)
+		}
 	}
-	return ranges, nil
+	return joined, nil
+}
+
+// What ranges that are in their order leave out.
+func otherRanges(ranges [][2]int) [][2]int {
+	others, from := [][2]int{}, 1
+	for _, one := range ranges {
+		if from < one[0] {
+			others = append(others, [2]int{from, one[0] - 1})
+		}
+		if one[1] == math.MaxInt {
+			return others
+		}
+		from = one[1] + 1
+	}
+	return append(others, [2]int{from, math.MaxInt})
 }
 
 func inRanges(ranges [][2]int, at int) bool {
@@ -606,108 +301,124 @@ func inRanges(ranges [][2]int, at int) bool {
 }
 
 func cut(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "b:c:d:f:nsz", long: map[string]string{"bytes=": "b", "characters=": "c", "delimiter=": "d", "fields=": "f",
-		"complement": "complement", "only-delimited": "s", "output-delimiter=": "output", "zero-terminated": "z"}})
+	parsed, status := call.options(optionSpec{short: "b:c:d:f:nsz", order: "bytes characters fields delimiter only-delimited output-delimiter complement zero-terminated",
+		long: map[string]string{"bytes=": "b", "characters=": "c", "delimiter=": "d", "fields=": "f", "complement": "complement", "only-delimited": "s",
+			"output-delimiter=": "output", "zero-terminated": "z"}})
 	if parsed == nil {
 		return status
 	}
-	unit := parsed.last("b", "c", "f")
-	if unit == "" {
+	unit, list, delimiter, end := "", "", "\t", byte('\n')
+	for _, given := range parsed.given {
+		switch given.name {
+		case "b", "c", "f":
+			if unit != "" {
+				return call.Fail("only one list may be specified")
+			}
+			unit, list = given.name, given.value
+		case "d":
+			if 1 < len(given.value) {
+				return call.Fail("the delimiter must be a single character")
+			}
+			delimiter = cmp.Or(given.value, "\x00")
+		case "z":
+			end = 0
+		}
+	}
+	switch {
+	case unit == "":
 		return call.Fail("you must specify a list of bytes, characters, or fields")
-	}
-	if parsed.has("d") && unit != "f" {
+	case unit != "f" && parsed.has("d"):
 		return call.Fail("an input delimiter may be specified only when operating on fields")
+	case unit != "f" && parsed.has("s"):
+		return call.Fail("suppressing non-delimited lines makes sense\n\tonly when operating on fields")
 	}
-	delimiter := parsed.value("d", "\t")
-	if len(delimiter) != 1 {
-		if delimiter != "" {
-			return call.Fail("the delimiter must be a single character")
-		}
-		delimiter = "\x00"
-	}
-	ranges, err := parseRanges(parsed.value(unit, ""))
+	ranges, err := parseList(list, unit != "f")
 	if err != nil {
-		what := "byte/character position"
-		if unit == "f" {
-			what = "field value"
-		}
-		return call.Fail("invalid %s '%s'", what, parsed.value(unit, ""))
+		return call.Fail("%s", err)
 	}
-	wanted := func(at int) bool { return inRanges(ranges, at) != parsed.has("complement") }
-	joined := delimiter
+	if parsed.has("complement") {
+		ranges = otherRanges(ranges)
+	}
+	joined := ""
+	if unit == "f" {
+		joined = delimiter
+	}
 	if parsed.has("output") {
-		joined = parsed.value("output", "")
-	} else if unit != "f" {
-		joined = ""
-	}
-	end := byte('\n')
-	if parsed.has("z") {
-		end = 0
+		joined = cmp.Or(parsed.value("output", ""), "\x00")
 	}
 	out := bufio.NewWriterSize(call.Stdout, call.Settings.CopyByteCount)
 	defer out.Flush()
-	return call.eachInput(ctx, parsed.operands, func(_ string, reader io.Reader) error {
-		return errors.Join(call.lines(reader, end).each(func(line []byte, _ bool) error {
-			if unit != "f" {
-				previous := false
-				begun := false
-				for i, c := range line {
-					if !wanted(i + 1) {
-						previous = false
-						continue
-					}
-					if !previous && begun {
-						out.WriteString(joined)
-					}
-					previous, begun = true, true
-					out.WriteByte(c)
-				}
+	cutFields := func(line []byte, fields [][]byte) error {
+		if len(fields) < 2 {
+			if !parsed.has("s") {
+				out.Write(line)
 				return out.WriteByte(end)
 			}
-			fields := bytes.Split(line, []byte(delimiter))
-			if len(fields) == 1 {
-				if !parsed.has("s") {
-					out.Write(line)
-					out.WriteByte(end)
+			return nil
+		}
+		begun := false
+		for _, one := range ranges {
+			for at := one[0]; at <= min(one[1], len(fields)); at++ {
+				if begun {
+					out.WriteString(joined)
 				}
-				return nil
+				begun = true
+				out.Write(fields[at-1])
 			}
-			kept := [][]byte{}
-			for i, field := range fields {
-				if wanted(i + 1) {
-					kept = append(kept, field)
+		}
+		return out.WriteByte(end)
+	}
+	return call.eachInput(ctx, parsed.operands, func(_ string, reader io.Reader) error {
+		if unit == "f" && delimiter[0] == end {
+			// the lines themselves are the fields
+			content, err := call.hold(reader)
+			if err != nil || len(content) == 0 {
+				return err
+			}
+			lines, _ := splitLines(content, end)
+			return errors.Join(cutFields(lines[0], lines), out.Flush())
+		}
+		return errors.Join(call.lines(reader, end).each(func(line []byte, _ bool) error {
+			if unit == "f" {
+				return cutFields(line, bytes.Split(line, []byte(delimiter)))
+			}
+			for i, one := range ranges {
+				if len(line) < one[0] {
+					break
 				}
+				if 0 < i {
+					out.WriteString(joined)
+				}
+				out.Write(line[one[0]-1 : min(one[1], len(line))])
 			}
-			out.Write(bytes.Join(kept, []byte(joined)))
 			return out.WriteByte(end)
 		}), out.Flush())
 	})
 }
 
-// Delimiters of paste -d, with its escapes.
-func parseDelimiters(text string) []string {
-	delimiters := []string{}
+// Delimiters of paste -d, with its escapes. ok is false where the last is a backslash alone.
+func parseDelimiters(text string) (delimiters []string, ok bool) {
 	for i := 0; i < len(text); i++ {
-		if text[i] == '\\' && i+1 < len(text) {
-			i++
-			switch text[i] {
-			case '0':
-				delimiters = append(delimiters, "")
-			case 'n':
-				delimiters = append(delimiters, "\n")
-			case 't':
-				delimiters = append(delimiters, "\t")
-			default:
-				delimiters = append(delimiters, text[i:i+1])
-			}
+		if text[i] != '\\' {
+			delimiters = append(delimiters, text[i:i+1])
 			continue
 		}
-		delimiters = append(delimiters, text[i:i+1])
+		if i += 1; i == len(text) {
+			return nil, false
+		}
+		switch escaped := strings.IndexByte("bfnrtv", text[i]); {
+		case text[i] == '0':
+			delimiters = append(delimiters, "")
+		case 0 <= escaped:
+			delimiters = append(delimiters, "\b\f\n\r\t\v"[escaped:escaped+1])
+		default:
+			delimiters = append(delimiters, text[i:i+1])
+		}
 	}
 	if len(delimiters) == 0 {
-		return []string{""}
+		return []string{""}, true
 	}
-	return delimiters
+	return delimiters, true
 }
 
 func paste(ctx context.Context, call *Call) int {
@@ -715,7 +426,11 @@ func paste(ctx context.Context, call *Call) int {
 	if parsed == nil {
 		return status
 	}
-	delimiters, end := parseDelimiters(parsed.value("d", `\t`)), byte('\n')
+	delimiters, ok := parseDelimiters(parsed.value("d", `\t`))
+	if !ok {
+		return call.Fail("delimiter list ends with an unescaped backslash: %s", parsed.value("d", ""))
+	}
+	end := byte('\n')
 	if parsed.has("z") {
 		end = 0
 	}
@@ -763,13 +478,14 @@ func paste(ctx context.Context, call *Call) int {
 		for i, input := range inputs {
 			if input != nil {
 				line, _, err := input.next()
-				if err == io.EOF {
-					inputs[i] = nil
-				} else if err != nil {
-					return call.FailFile(names[i], err)
-				} else {
+				if err == nil {
 					open = true
 					row = append(row, line...)
+				} else {
+					if err != io.EOF {
+						status = call.FailFile(names[i], err)
+					}
+					inputs[i] = nil
 				}
 			}
 			if i+1 < len(inputs) {
@@ -792,20 +508,60 @@ func comm(ctx context.Context, call *Call) int {
 	if parsed == nil {
 		return status
 	}
-	if len(parsed.operands) < 2 {
-		if len(parsed.operands) == 0 {
-			return call.Fail("missing operand")
+	delimiter, hasDelimiter := "\t", false
+	for _, given := range parsed.given {
+		if given.name == "output" {
+			if hasDelimiter && delimiter != cmp.Or(given.value, "\x00") {
+				return call.Fail("multiple output delimiters specified")
+			}
+			delimiter, hasDelimiter = cmp.Or(given.value, "\x00"), true
 		}
-		return call.Fail("missing operand after %s", quoteOperand(parsed.operands[0]))
 	}
-	if 2 < len(parsed.operands) {
-		return call.Fail("extra operand %s", quoteOperand(parsed.operands[2]))
+	if status := call.twoOperands(parsed.operands); status != 0 {
+		return status
 	}
 	end := byte('\n')
 	if parsed.has("z") {
 		end = 0
 	}
+	checks := parsed.last("check", "nocheck")
 	inputs := [2]*lineReader{}
+	// each file's line to compare, and the two that were read before the one that comes next
+	var lines, last, before [2][]byte
+	unpaired, unordered := false, [2]bool{}
+	errStop := errors.New("ends here")
+	// whether a file's two lines are in order, once a line without its pair makes that matter
+	check := func(i int, first []byte, second []byte) error {
+		if checks == "nocheck" || checks != "check" && !unpaired || unordered[i] || first == nil || bytes.Compare(first, second) <= 0 {
+			return nil
+		}
+		unordered[i] = true
+		call.Fail("file %d is not in sorted order", i+1)
+		if checks == "check" {
+			return errStop
+		}
+		return nil
+	}
+	advance := func(i int) error {
+		line, _, err := inputs[i].next()
+		if err == io.EOF {
+			lines[i] = nil
+			if before[i] != nil {
+				return check(i, before[i], last[i])
+			}
+			return nil
+		}
+		if err != nil {
+			call.FailFile(parsed.operands[i], err)
+			return errStop
+		}
+		line = slices.Concat([]byte{}, line)
+		if line == nil {
+			line = []byte{}
+		}
+		before[i], last[i], lines[i] = last[i], line, line
+		return check(i, before[i], line)
+	}
 	for i, name := range parsed.operands {
 		reader, err := call.openInput(ctx, name)
 		if err != nil {
@@ -813,30 +569,13 @@ func comm(ctx context.Context, call *Call) int {
 		}
 		defer reader.Close()
 		inputs[i] = call.lines(reader, end)
+		if advance(i) != nil {
+			return 1
+		}
 	}
 	out := bufio.NewWriter(call.Stdout)
 	defer out.Flush()
-	delimiter := parsed.value("output", "\t")
-	counts, unordered := [3]int{}, [2]bool{}
-	var lines, previous [2][]byte
-	advance := func(i int) error {
-		line, _, err := inputs[i].next()
-		if err == io.EOF {
-			lines[i] = nil
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if previous[i] != nil && 0 < bytes.Compare(previous[i], line) {
-			unordered[i] = true
-		}
-		if line == nil {
-			line = []byte{}
-		}
-		lines[i], previous[i] = line, line
-		return nil
-	}
+	counts := [3]int{}
 	put := func(column int, line []byte) {
 		counts[column] += 1
 		if parsed.has(strconv.Itoa(column + 1)) {
@@ -850,8 +589,7 @@ func comm(ctx context.Context, call *Call) int {
 		out.Write(line)
 		out.WriteByte(end)
 	}
-	err := errors.Join(advance(0), advance(1))
-	for err == nil && (lines[0] != nil || lines[1] != nil) {
+	for lines[0] != nil || lines[1] != nil {
 		order := 0
 		switch {
 		case lines[0] == nil:
@@ -864,196 +602,491 @@ func comm(ctx context.Context, call *Call) int {
 		switch {
 		case order < 0:
 			put(0, lines[0])
-			err = advance(0)
 		case 0 < order:
 			put(1, lines[1])
-			err = advance(1)
 		default:
 			put(2, lines[0])
-			err = errors.Join(advance(0), advance(1))
 		}
-	}
-	if err != nil {
-		return call.Fail("%s", errorText(err))
+		unpaired = unpaired || order != 0
+		for i, goes := range [2]bool{order <= 0, 0 <= order} {
+			if goes && advance(i) != nil {
+				return 1
+			}
+		}
+		if ctx.Err() != nil {
+			return 1
+		}
 	}
 	if parsed.has("total") {
 		fmt.Fprintf(out, "%d%s%d%s%d%stotal%c", counts[0], delimiter, counts[1], delimiter, counts[2], delimiter, end)
 	}
-	if !parsed.has("nocheck") {
-		for i, bad := range unordered {
-			if bad {
-				out.Flush()
-				status = call.Fail("file %d is not in sorted order", i+1)
-			}
-		}
-		if status != 0 {
-			call.Fail("input is not in sorted order")
-		}
-	}
-	return status
-}
-
-func join(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "a:e:i1:2:j:o:t:v:z", long: map[string]string{"ignore-case": "i", "check-order": "check", "nocheck-order": "nocheck",
-		"header": "header", "zero-terminated": "z"}})
-	if parsed == nil {
-		return status
-	}
-	if len(parsed.operands) != 2 {
-		if len(parsed.operands) == 0 {
-			return call.Fail("missing operand")
-		}
-		return call.Fail("missing operand after %s", quoteOperand(parsed.operands[0]))
-	}
-	fields := [2]int{1, 1}
-	for i, name := range []string{"1", "2"} {
-		value, err := strconv.Atoi(parsed.value(name, parsed.value("j", "1")))
-		if err != nil || value < 1 {
-			return call.Fail("invalid field number: '%s'", parsed.value(name, parsed.value("j", "")))
-		}
-		fields[i] = value - 1
-	}
-	separator, end := parsed.value("t", ""), byte('\n')
-	if parsed.has("z") {
-		end = 0
-	}
-	type row struct {
-		key    string
-		fields []string
-	}
-	rows := [2][]row{}
-	for i, name := range parsed.operands {
-		reader, err := call.openInput(ctx, name)
-		if err != nil {
-			return call.FailFile(name, err)
-		}
-		content, err := call.hold(reader)
-		reader.Close()
-		if err != nil {
-			return call.FailFile(name, err)
-		}
-		lines, _ := splitLines(content, end)
-		for _, line := range lines {
-			one := row{}
-			if separator == "" {
-				one.fields = strings.FieldsFunc(string(line), func(c rune) bool { return c == ' ' || c == '\t' })
-			} else {
-				one.fields = strings.Split(string(line), separator)
-			}
-			if fields[i] < len(one.fields) {
-				one.key = one.fields[fields[i]]
-			}
-			if parsed.has("i") {
-				one.key = strings.ToUpper(one.key)
-			}
-			rows[i] = append(rows[i], one)
-		}
-	}
-	joined := separator
-	if joined == "" {
-		joined = " "
-	}
-	empty := parsed.value("e", "")
-	out := bufio.NewWriter(call.Stdout)
-	defer out.Flush()
-	put := func(sides [2]*row) {
-		words := []string{}
-		field := func(side int, at int) string {
-			if sides[side] == nil || len(sides[side].fields) <= at || sides[side].fields[at] == "" {
-				return empty
-			}
-			return sides[side].fields[at]
-		}
-		key := func() string {
-			if sides[0] != nil {
-				return field(0, fields[0])
-			}
-			return field(1, fields[1])
-		}
-		if layout := parsed.value("o", ""); layout != "" && layout != "auto" {
-			for _, part := range strings.FieldsFunc(layout, func(c rune) bool { return c == ',' || c == ' ' }) {
-				if part == "0" {
-					words = append(words, key())
-					continue
-				}
-				side, number, _ := strings.Cut(part, ".")
-				at, _ := strconv.Atoi(number)
-				words = append(words, field(int(side[0]-'1')&1, at-1))
-			}
-		} else {
-			words = append(words, key())
-			for side, one := range sides {
-				if one == nil {
-					continue
-				}
-				for at := range one.fields {
-					if at != fields[side] {
-						words = append(words, field(side, at))
-					}
-				}
-			}
-		}
-		out.WriteString(strings.Join(words, joined))
-		out.WriteByte(end)
-	}
-	lone := func(side int) bool {
-		number := strconv.Itoa(side + 1)
-		return slices.ContainsFunc(parsed.given, func(given option) bool { return (given.name == "a" || given.name == "v") && given.value == number })
-	}
-	i, j := 0, 0
-	if parsed.has("header") && 0 < len(rows[0]) && 0 < len(rows[1]) {
-		put([2]*row{&rows[0][0], &rows[1][0]})
-		i, j = 1, 1
-	}
-	for i < len(rows[0]) || j < len(rows[1]) {
-		order := 0
-		switch {
-		case len(rows[0]) <= i:
-			order = 1
-		case len(rows[1]) <= j:
-			order = -1
-		default:
-			order = strings.Compare(rows[0][i].key, rows[1][j].key)
-		}
-		switch {
-		case order < 0:
-			if lone(0) {
-				put([2]*row{&rows[0][i], nil})
-			}
-			i += 1
-		case 0 < order:
-			if lone(1) {
-				put([2]*row{nil, &rows[1][j]})
-			}
-			j += 1
-		default:
-			key, first := rows[0][i].key, j
-			for ; i < len(rows[0]) && rows[0][i].key == key; i++ {
-				for j = first; j < len(rows[1]) && rows[1][j].key == key; j++ {
-					if !parsed.has("v") {
-						put([2]*row{&rows[0][i], &rows[1][j]})
-					}
-				}
-			}
-		}
+	if unordered[0] || unordered[1] {
+		return call.Fail("input is not in sorted order")
 	}
 	return 0
 }
 
-func fold(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "bsw:", number: "w", long: map[string]string{"bytes": "b", "spaces": "s", "width=": "w"}})
+// Whether a command that takes two files has them. It says what is missing or too much.
+func (self *Call) twoOperands(operands []string) int {
+	switch {
+	case len(operands) == 0:
+		return self.Fail("missing operand")
+	case len(operands) == 1:
+		return self.Fail("missing operand after %s", self.quoteFile(operands[0]))
+	case 2 < len(operands):
+		return self.Fail("extra operand %s", self.quoteFile(operands[2]))
+	}
+	return 0
+}
+
+// A line of join, in fields.
+type joinLine struct {
+	text   []byte
+	key    string
+	fields []string
+}
+
+// One of join's two files. rows are the lines that have the same key, and may have one more that hasn't.
+type joinFile struct {
+	name       string
+	lines      *lineReader
+	field      int
+	number     int
+	before     *joinLine
+	rows       []*joinLine
+	unordered  bool
+	showsLones bool
+	// How many fields every row has with -o auto.
+	fieldCount int
+}
+
+type joiner struct {
+	call      *Call
+	out       *bufio.Writer
+	files     [2]*joinFile
+	separator int
+	end       byte
+	folds     bool
+	checks    string
+	unpaired  bool
+	hidesPair bool
+	// What an empty field is shown as, and the fields of a row, each a file from 1 and its field from 0, or 0 for the key.
+	empty  string
+	layout [][2]int
+	auto   bool
+}
+
+var errJoinStop = errors.New("ends here")
+
+func (self *joiner) fields(line []byte) []string {
+	if self.separator < 0 {
+		return strings.FieldsFunc(string(line), func(c rune) bool { return c == ' ' || c == '\t' })
+	}
+	if len(line) == 0 {
+		return nil
+	}
+	return strings.Split(string(line), string([]byte{byte(self.separator)}))
+}
+
+// The next line of a file, nil after the last. A file out of order is said once a line without its pair makes it matter.
+func (self *joiner) next(side int) (*joinLine, error) {
+	file := self.files[side]
+	text, _, err := file.lines.next()
+	if err == io.EOF {
+		return nil, nil
+	}
+	if err != nil {
+		self.call.Fail("read error: %s", errorText(err))
+		return nil, errJoinStop
+	}
+	file.number += 1
+	line := &joinLine{text: text, fields: self.fields(text)}
+	if file.field < len(line.fields) {
+		line.key = line.fields[file.field]
+	}
+	if self.folds {
+		line.key = string(upperLetters([]byte(line.key)))
+	}
+	if self.checks != "nocheck" && (self.checks == "check" || self.unpaired) && !file.unordered && file.before != nil && line.key < file.before.key {
+		file.unordered = true
+		self.call.Fail("%s:%d: is not sorted: %s", self.call.quoteName(file.name), file.number, text)
+		if self.checks == "check" {
+			return nil, errJoinStop
+		}
+	}
+	file.before = line
+	return line, nil
+}
+
+// Reads a file's next line as its only row.
+func (self *joiner) advance(side int) error {
+	line, err := self.next(side)
+	if self.files[side].rows = nil; line != nil {
+		self.files[side].rows = []*joinLine{line}
+	}
+	return err
+}
+
+// Reads on while a file's lines have the key of its first row. The first with another one is left for the next time.
+func (self *joiner) gather(side int, heldByteCount *int64) (left *joinLine, err error) {
+	file := self.files[side]
+	for {
+		line, err := self.next(side)
+		if err != nil || line == nil || line.key != file.rows[0].key {
+			return line, err
+		}
+		if *heldByteCount += int64(len(line.text)) + 1; self.call.Settings.HoldByteCount < *heldByteCount {
+			return nil, self.stop(errHoldLimit)
+		}
+		file.rows = append(file.rows, line)
+	}
+}
+
+func (self *joiner) stop(err error) error {
+	self.call.Fail("%s", errorText(err))
+	return errJoinStop
+}
+
+// Writes a row of a line from each file, nil for the one that has none.
+func (self *joiner) put(sides [2]*joinLine) error {
+	joined := " "
+	if 0 <= self.separator {
+		joined = string([]byte{byte(self.separator)})
+	}
+	field := func(side int, at int) string {
+		if sides[side] == nil || len(sides[side].fields) <= at {
+			return self.empty
+		}
+		return cmp.Or(sides[side].fields[at], self.empty)
+	}
+	key := func() string {
+		if sides[0] != nil {
+			return field(0, self.files[0].field)
+		}
+		return field(1, self.files[1].field)
+	}
+	if 0 < len(self.layout) {
+		for i, one := range self.layout {
+			if 0 < i {
+				self.out.WriteString(joined)
+			}
+			if one[0] == 0 {
+				self.out.WriteString(key())
+			} else {
+				self.out.WriteString(field(one[0]-1, one[1]))
+			}
+		}
+		return self.out.WriteByte(self.end)
+	}
+	self.out.WriteString(key())
+	for side, file := range self.files {
+		count := file.fieldCount
+		if !self.auto {
+			if count = 0; sides[side] != nil {
+				count = len(sides[side].fields)
+			}
+		}
+		for at := range count {
+			if at != file.field {
+				self.out.WriteString(joined)
+				self.out.WriteString(field(side, at))
+			}
+		}
+	}
+	return self.out.WriteByte(self.end)
+}
+
+// The fields of -o: a list with commas or blanks between them.
+func (self *joiner) addLayout(list string) bool {
+	for {
+		at := strings.IndexAny(list, ", \t")
+		word := list
+		if 0 <= at {
+			word = list[:at]
+		}
+		switch {
+		case word == "0":
+			self.layout = append(self.layout, [2]int{})
+		case word != "" && word[0] == '0', word != "" && (word[0] == '1' || word[0] == '2') && !strings.HasPrefix(word[1:], "."):
+			self.call.Fail("invalid field specifier: %s", self.call.quoteWord(word))
+			return false
+		case word == "" || word[0] != '1' && word[0] != '2':
+			self.call.Fail("invalid file number in field spec: %s", self.call.quoteWord(word))
+			return false
+		default:
+			field, ok := self.call.joinField(word[2:])
+			if !ok {
+				return false
+			}
+			self.layout = append(self.layout, [2]int{int(word[0] - '0'), field})
+		}
+		if at < 0 {
+			return true
+		}
+		list = list[at+1:]
+	}
+}
+
+// A field's number, from 0 on.
+func (self *Call) joinField(text string) (int, bool) {
+	value, _, err := parseUnits(text, "")
+	if err != nil || value == 0 {
+		self.Fail("invalid field number: %s", self.quoteWord(text))
+		return 0, false
+	}
+	return int(min(value-1, math.MaxInt32)), true
+}
+
+func join(ctx context.Context, call *Call) int {
+	// words after -o are fields too, as long as two are left for the files
+	afterLayout := false
+	parsed, status := call.options(optionSpec{short: "a:e:i1:2:j:o:t:v:z", long: map[string]string{"ignore-case": "i", "check-order": "check", "nocheck-order": "nocheck",
+		"header": "header", "zero-terminated": "z"}, operand: func(parsed *options, _ []string) int {
+		if count := len(parsed.given); 0 < count && parsed.given[count-1].name == "o" && len(parsed.operands) == 0 {
+			afterLayout = true
+		}
+		return 0
+	}})
 	if parsed == nil {
 		return status
 	}
-	width, err := strconv.Atoi(parsed.value("w", "80"))
-	if err != nil || width < 1 {
-		return call.Fail("invalid number of columns: '%s'", parsed.value("w", ""))
+	self := &joiner{call: call, separator: -1, end: '\n', folds: parsed.has("i"), checks: parsed.last("check", "nocheck")}
+	defer func() {
+		if self.out != nil {
+			self.out.Flush()
+		}
+	}()
+	fields, hasEmpty := [2]int{-1, -1}, false
+	setField := func(side int, value int) bool {
+		if 0 <= fields[side] && fields[side] != value {
+			call.Fail("incompatible join fields %d, %d", fields[side], value)
+			return false
+		}
+		fields[side] = value
+		return true
+	}
+	lones := [2]bool{}
+	for _, given := range parsed.given {
+		switch given.name {
+		case "v", "a":
+			self.hidesPair = self.hidesPair || given.name == "v"
+			value, _, err := parseUnits(given.value, "")
+			if err != nil || value != 1 && value != 2 {
+				return call.Fail("invalid file number: %s", call.quoteWord(given.value))
+			}
+			lones[value-1] = true
+		case "e":
+			if hasEmpty && self.empty != given.value {
+				return call.Fail("conflicting empty-field replacement strings")
+			}
+			self.empty, hasEmpty = given.value, true
+		case "1", "2", "j":
+			value, ok := call.joinField(given.value)
+			if !ok {
+				return 1
+			}
+			if given.name != "2" && !setField(0, value) || given.name != "1" && !setField(1, value) {
+				return 1
+			}
+		case "o":
+			if given.value == "auto" {
+				self.auto = true
+			} else if !self.addLayout(given.value) {
+				return 1
+			}
+		case "t":
+			separator := int('\n')
+			if given.value != "" {
+				separator = int(given.value[0])
+			}
+			if 1 < len(given.value) {
+				if separator = 0; given.value != `\0` {
+					return call.Fail("multi-character tab %s", call.quoteWord(given.value))
+				}
+			}
+			if 0 <= self.separator && self.separator != separator {
+				return call.Fail("incompatible tabs")
+			}
+			self.separator = separator
+		case "z":
+			self.end = 0
+		}
+	}
+	names := parsed.operands
+	for afterLayout && 2 < len(names) {
+		if !self.addLayout(names[0]) {
+			return 1
+		}
+		names = names[1:]
+	}
+	if status := call.twoOperands(names); status != 0 {
+		return status
+	}
+	if names[0] == "-" && names[1] == "-" {
+		return call.Fail("both files cannot be standard input")
+	}
+	self.out = bufio.NewWriter(call.Stdout)
+	for i, name := range names {
+		reader, err := call.openInput(ctx, name)
+		if err != nil {
+			return call.FailFile(name, err)
+		}
+		defer reader.Close()
+		self.files[i] = &joinFile{name: name, lines: call.lines(reader, self.end), field: max(0, fields[i]), showsLones: lones[i]}
+	}
+	if err := self.run(ctx, parsed.has("header")); err != nil {
+		return 1
+	}
+	if self.files[0].unordered || self.files[1].unordered {
+		return call.Fail("input is not in sorted order")
+	}
+	return 0
+}
+
+func (self *joiner) run(ctx context.Context, hasHeader bool) error {
+	x, y := self.files[0], self.files[1]
+	for side, file := range self.files {
+		if err := self.advance(side); err != nil {
+			return err
+		}
+		if 0 < len(file.rows) {
+			file.fieldCount = len(file.rows[0].fields)
+		}
+	}
+	if hasHeader && 0 < len(x.rows)+len(y.rows) {
+		heads := [2]*joinLine{}
+		for side, file := range self.files {
+			if 0 < len(file.rows) {
+				heads[side] = file.rows[0]
+			}
+			file.before = nil
+		}
+		if err := self.put(heads); err != nil {
+			return err
+		}
+		for side, file := range self.files {
+			if 0 < len(file.rows) {
+				if err := self.advance(side); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	// a line without its pair
+	lone := func(side int, line *joinLine) error {
+		if !self.files[side].showsLones {
+			return nil
+		}
+		sides := [2]*joinLine{}
+		sides[side] = line
+		return self.put(sides)
+	}
+	for 0 < len(x.rows) && 0 < len(y.rows) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if order := strings.Compare(x.rows[0].key, y.rows[0].key); order != 0 {
+			side := 0
+			if 0 < order {
+				side = 1
+			}
+			err := lone(side, self.files[side].rows[0])
+			if err == nil {
+				err = self.advance(side)
+			}
+			if err != nil {
+				return err
+			}
+			self.unpaired = true
+			continue
+		}
+		heldByteCount := int64(0)
+		nextX, err := self.gather(0, &heldByteCount)
+		if err != nil {
+			return err
+		}
+		nextY, err := self.gather(1, &heldByteCount)
+		if err != nil {
+			return err
+		}
+		if !self.hidesPair {
+			for _, one := range x.rows {
+				for _, two := range y.rows {
+					if err := self.put([2]*joinLine{one, two}); err != nil {
+						return err
+					}
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+			}
+		}
+		x.rows, y.rows = nil, nil
+		if nextX != nil {
+			x.rows = []*joinLine{nextX}
+		}
+		if nextY != nil {
+			y.rows = []*joinLine{nextY}
+		}
+	}
+	// the rest of either file has no pairs, and is read to see that it is in order
+	checksRest := self.checks != "nocheck" && !(x.unordered && y.unordered)
+	for side, file := range self.files {
+		if len(file.rows) == 0 || !file.showsLones && !checksRest {
+			continue
+		}
+		if err := lone(side, file.rows[0]); err != nil {
+			return err
+		}
+		if 0 < len(self.files[1-side].rows) {
+			self.unpaired = true
+		}
+		for !file.unordered || file.showsLones {
+			line, err := self.next(side)
+			if err != nil {
+				return err
+			}
+			if line == nil {
+				break
+			}
+			if err := lone(side, line); err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// The digits as options that take what is joined to them, as fold -80 has them.
+const joinedDigits = "0::1::2::3::4::5::6::7::8::9::"
+
+func fold(ctx context.Context, call *Call) int {
+	parsed, status := call.options(optionSpec{short: "bsw:" + joinedDigits, long: map[string]string{"bytes": "b", "spaces": "s", "width=": "w"}})
+	if parsed == nil {
+		return status
+	}
+	width := int64(80)
+	for _, given := range parsed.given {
+		text := given.value
+		switch {
+		case given.name == "b", given.name == "s":
+			continue
+		case given.name != "w":
+			text = given.name + text
+		}
+		var ok bool
+		if width, ok = call.unsigned("invalid number of columns", text, 1, math.MaxInt64, outOfRange, outOfRange); !ok {
+			return 1
+		}
 	}
 	out := bufio.NewWriter(call.Stdout)
 	defer out.Flush()
 	return call.eachInput(ctx, parsed.operands, func(_ string, reader io.Reader) error {
 		return errors.Join(call.lines(reader, '\n').each(func(line []byte, ended bool) error {
-			step := func(column int, c byte) int {
+			step := func(column int64, c byte) int64 {
 				switch {
 				case parsed.has("b"):
 					return column + 1
@@ -1066,7 +1099,7 @@ func fold(ctx context.Context, call *Call) int {
 				}
 				return column + 1
 			}
-			begin, column := 0, 0
+			begin, column := 0, int64(0)
 			for i := 0; i < len(line); {
 				next := step(column, line[i])
 				if next <= width || i == begin {
@@ -1093,219 +1126,636 @@ func fold(ctx context.Context, call *Call) int {
 	})
 }
 
-// Tab stops of expand -t: one width, or a list of columns.
-func parseTabs(text string) (func(column int) int, error) {
-	stops := []int{}
-	for _, part := range strings.FieldsFunc(text, func(c rune) bool { return c == ',' || c == ' ' }) {
-		stop, err := strconv.Atoi(part)
-		if err != nil || stop < 1 || 0 < len(stops) && stop <= stops[len(stops)-1] {
-			return nil, errNumber
+// Where tabs lead to: a list of columns, and after them every size columns, counted from the line's begin or from the
+// last of the list.
+type tabStops struct {
+	columns []int64
+	// 0 for none, so that a tab after the list is one blank.
+	size     int64
+	fromLast bool
+	// A number that begins with a / or a + ends the list.
+	hasEvery, hasMore bool
+}
+
+// Adds a list of -t. It says what is wrong with it.
+func (self *tabStops) add(call *Call, text string) bool {
+	ok, value, has, every, more, begin := true, int64(0), false, false, false, 0
+	put := func() bool {
+		switch {
+		case !has:
+		case every:
+			if self.hasEvery {
+				call.Fail("'/' specifier only allowed with the last value")
+				ok = false
+			}
+			self.size, self.hasEvery = value, true
+		case more:
+			if self.hasMore {
+				call.Fail("'+' specifier only allowed with the last value")
+				ok = false
+			}
+			self.size, self.hasMore = value, true
+		default:
+			self.columns = append(self.columns, value)
 		}
-		stops = append(stops, stop)
+		has = false
+		return ok
 	}
-	if len(stops) == 0 {
-		return nil, errNumber
-	}
-	return func(column int) int {
-		if len(stops) == 1 {
-			return column + stops[0] - column%stops[0]
+	for at := 0; at < len(text); at++ {
+		switch c := text[at]; {
+		case c == ',' || isBlank(c):
+			if !put() {
+				return false
+			}
+		case c == '/' || c == '+':
+			if has {
+				call.Fail("'%c' specifier not at start of number: %s", c, call.quoteWord(text[at:]))
+				ok = false
+			}
+			every, more = c == '/', c == '+'
+		case '0' <= c && c <= '9':
+			if !has {
+				value, has, begin = 0, true, at
+			}
+			if value = value*10 + int64(c-'0'); math.MaxInt64/20 < value {
+				end := len(text) - len(strings.TrimLeft(text[begin:], "0123456789"))
+				call.Fail("tab stop is too large %s", call.quoteWord(text[begin:end]))
+				ok, at = false, end-1
+			}
+		default:
+			call.Fail("tab size contains invalid character(s): %s", call.quoteWord(text[at:]))
+			return false
 		}
-		for _, stop := range stops {
-			if column < stop {
-				return stop
+	}
+	return ok && put()
+}
+
+// Says whether the list can be used, once it is whole.
+func (self *tabStops) finish(call *Call) bool {
+	before := int64(0)
+	for _, column := range self.columns {
+		if column == 0 {
+			call.Fail("tab size cannot be 0")
+			return false
+		}
+		if column <= before {
+			call.Fail("tab sizes must be ascending")
+			return false
+		}
+		before = column
+	}
+	if self.hasEvery && self.hasMore {
+		call.Fail("'/' specifier is mutually exclusive with '+'")
+		return false
+	}
+	switch {
+	case self.size == 0 && len(self.columns) == 0:
+		self.size = 8
+	case self.size == 0 && len(self.columns) == 1:
+		self.columns, self.size = nil, self.columns[0]
+	case self.hasMore && 0 < len(self.columns):
+		self.fromLast = true
+	}
+	return true
+}
+
+// The next stop after a column, 0 where there is none.
+func (self *tabStops) next(column int64) int64 {
+	for _, stop := range self.columns {
+		if column < stop {
+			return stop
+		}
+	}
+	from := int64(0)
+	if self.fromLast {
+		from = self.columns[len(self.columns)-1]
+	}
+	if self.size == 0 {
+		return 0
+	}
+	return column + self.size - (column-from)%self.size
+}
+
+// The bytes of all inputs as one, since a file's last line without an end goes on in the next one. visit gets each line
+// in one piece or more.
+func (self *Call) eachPiece(ctx context.Context, names []string, out *bufio.Writer, visit func(piece []byte) error) int {
+	buffer := make([]byte, self.Settings.CopyByteCount)
+	return self.eachInput(ctx, names, func(_ string, reader io.Reader) error {
+		for {
+			count, err := reader.Read(buffer)
+			for piece := range bytes.SplitAfterSeq(buffer[:count], []byte{'\n'}) {
+				if err := visit(piece); err != nil {
+					return err
+				}
+			}
+			if err := cmp.Or(out.Flush(), ctx.Err()); err != nil {
+				return err
+			}
+			if err == io.EOF {
+				return nil
+			}
+			if err != nil {
+				return err
 			}
 		}
-		return column + 1
-	}, nil
+	})
 }
 
 func expandTabs(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "it:", number: "t", long: map[string]string{"initial": "i", "tabs=": "t"}})
+	parsed, status := call.options(optionSpec{short: "it:" + joinedDigits, long: map[string]string{"initial": "i", "tabs=": "t"}})
 	if parsed == nil {
 		return status
 	}
-	next, err := parseTabs(parsed.value("t", "8"))
-	if err != nil {
-		return call.Fail("tab size contains invalid character(s): '%s'", parsed.value("t", ""))
+	stops := &tabStops{}
+	for _, given := range parsed.given {
+		text := given.value
+		if given.name == "i" {
+			continue
+		}
+		if given.name != "t" {
+			text = given.name + text
+		}
+		if !stops.add(call, text) {
+			return 1
+		}
+	}
+	if !stops.finish(call) {
+		return 1
 	}
 	out := bufio.NewWriter(call.Stdout)
 	defer out.Flush()
-	return call.eachInput(ctx, parsed.operands, func(_ string, reader io.Reader) error {
-		return errors.Join(call.lines(reader, '\n').each(func(line []byte, ended bool) error {
-			column, leading := 0, true
-			for _, c := range line {
-				switch {
-				case c == '\t' && (leading || !parsed.has("i")):
-					stop := next(column)
-					out.WriteString(strings.Repeat(" ", stop-column))
-					column = stop
-				case c == '\b':
-					out.WriteByte(c)
-					column = max(0, column-1)
-				default:
-					leading = leading && c == ' '
-					out.WriteByte(c)
-					column += 1
+	column, leading := int64(0), true
+	return call.eachPiece(ctx, parsed.operands, out, func(piece []byte) error {
+		for _, c := range piece {
+			switch {
+			case c == '\n':
+				out.WriteByte(c)
+				column, leading = 0, true
+			case c == '\t' && (leading || !parsed.has("i")):
+				next := cmp.Or(stops.next(column), column+1)
+				for ; column < next; column++ {
+					if err := out.WriteByte(' '); err != nil {
+						return err
+					}
 				}
+			case c == '\b':
+				out.WriteByte(c)
+				column, leading = max(0, column-1), false
+			default:
+				leading = leading && c == ' '
+				out.WriteByte(c)
+				column += 1
 			}
-			if ended {
-				out.WriteByte('\n')
-			}
-			return nil
-		}), out.Flush())
+		}
+		return nil
 	})
 }
 
 func unexpandTabs(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "at:", number: "t", long: map[string]string{"all": "a", "first-only": "first", "tabs=": "t"}})
+	parsed, status := call.options(optionSpec{short: "at:,0123456789", long: map[string]string{"all": "a", "first-only": "first", "tabs=": "t"}})
 	if parsed == nil {
 		return status
 	}
-	next, err := parseTabs(parsed.value("t", "8"))
-	if err != nil {
-		return call.Fail("tab size contains invalid character(s): '%s'", parsed.value("t", ""))
+	stops, all, old := &tabStops{}, false, ""
+	for _, given := range parsed.given {
+		switch given.name {
+		case "a":
+			all = true
+		case "t":
+			if all = true; !stops.add(call, given.value) {
+				return 1
+			}
+		case "first":
+		default:
+			// the letters of a list, as unexpand -2,4 has them
+			old += given.name
+		}
 	}
-	all := parsed.has("a", "t") && !parsed.has("first")
+	if parsed.has("first") {
+		all = false
+	}
+	if old != "" && !stops.add(call, old) || !stops.finish(call) {
+		return 1
+	}
 	out := bufio.NewWriter(call.Stdout)
 	defer out.Flush()
-	return call.eachInput(ctx, parsed.operands, func(_ string, reader io.Reader) error {
-		return errors.Join(call.lines(reader, '\n').each(func(line []byte, ended bool) error {
-			column, blankFrom, blanks, leading := 0, 0, []byte{}, true
-			flush := func() {
-				// a lone blank before a stop stays as it is
-				if len(blanks) < 2 && !(leading && 0 < len(blanks) && blanks[0] == '\t') || !leading && !all {
-					out.Write(blanks)
-				} else {
-					at := blankFrom
-					for next(at) <= column {
-						out.WriteByte('\t')
-						at = next(at)
-					}
-					out.WriteString(strings.Repeat(" ", column-at))
-				}
-				blanks = blanks[:0]
-			}
-			for _, c := range line {
-				if isBlank(c) {
-					if len(blanks) == 0 {
-						blankFrom = column
-					}
-					blanks = append(blanks, c)
-					if c == '\t' {
-						column = next(column)
-					} else {
-						column += 1
-					}
-					continue
-				}
+	column, turns, afterBlank := int64(0), true, true
+	// the blanks that may become a tab, and whether the first of them came just before a stop
+	pending, oneBefore := []byte{}, false
+	flush := func() {
+		if 1 < len(pending) && oneBefore {
+			pending[0] = '\t'
+		}
+		out.Write(pending)
+		pending, oneBefore = pending[:0], false
+	}
+	status = call.eachPiece(ctx, parsed.operands, out, func(piece []byte) error {
+		for _, c := range piece {
+			if c == '\n' {
 				flush()
-				leading = false
 				out.WriteByte(c)
+				column, turns, afterBlank = 0, true, true
+				continue
+			}
+			if !turns {
+				out.WriteByte(c)
+				continue
+			}
+			switch {
+			case isBlank(c):
+				next := stops.next(column)
+				if next == 0 {
+					turns = false
+					break
+				}
+				if c == '\t' {
+					if column = next; 0 < len(pending) {
+						pending[0] = '\t'
+					}
+				} else {
+					if column += 1; !(afterBlank && column == next) {
+						// nobody knows yet whether these become a tab
+						oneBefore = oneBefore || column == next
+						if pending, afterBlank = append(pending, c), true; call.Settings.LineByteCount < len(pending) {
+							return errLineLimit
+						}
+						continue
+					}
+					c = '\t'
+					if len(pending) == 0 {
+						pending = append(pending, c)
+					}
+					pending[0] = c
+				}
+				// a lone blank just before the last stop stays
+				if oneBefore {
+					pending = pending[:1]
+				} else {
+					pending = pending[:0]
+				}
+			case c == '\b':
+				column = max(0, column-1)
+			default:
 				column += 1
 			}
+			blank := isBlank(c)
 			flush()
-			if ended {
-				out.WriteByte('\n')
-			}
-			return nil
-		}), out.Flush())
+			afterBlank = blank
+			turns = turns && (all || blank)
+			out.WriteByte(c)
+		}
+		return nil
 	})
+	flush()
+	return status
 }
 
-// The characters of a tr set, with its ranges, classes, repeats and escapes. fill is where [c*] was, -1 for none.
-func parseSet(text string, second bool) (set []byte, fill int, err error) {
-	fill = -1
-	classes := map[string]func(c byte) bool{
-		"alnum": func(c byte) bool {
-			return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
-		},
-		"alpha": func(c byte) bool { return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' },
-		"blank": isBlank,
-		"cntrl": func(c byte) bool { return c < 0x20 || c == 0x7f },
-		"digit": func(c byte) bool { return '0' <= c && c <= '9' },
-		"graph": func(c byte) bool { return 0x20 < c && c < 0x7f },
-		"lower": func(c byte) bool { return 'a' <= c && c <= 'z' },
-		"print": func(c byte) bool { return 0x20 <= c && c < 0x7f },
-		"punct": func(c byte) bool {
-			return 0x20 < c && c < 0x7f && !('a' <= c|0x20 && c|0x20 <= 'z') && !('0' <= c && c <= '9')
-		},
-		"space":  func(c byte) bool { return c == ' ' || '\t' <= c && c <= '\r' },
-		"upper":  func(c byte) bool { return 'A' <= c && c <= 'Z' },
-		"xdigit": func(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c|0x20 && c|0x20 <= 'f' },
+// One part of a tr set: characters, a class or [c*n].
+type setPart struct {
+	characters []byte
+	// How often the one character stands there, for [c*n]. 0 for as often as there is room.
+	repeats bool
+	count   int64
+	// The class's name, and = for [=c=].
+	class string
+	// A range or a character, which a longer first set goes on with.
+	extends bool
+}
+
+func (self *setPart) length() int64 {
+	if self.repeats {
+		return self.count
 	}
-	one := func(at int) (c byte, next int) {
-		if text[at] != '\\' || at+1 == len(text) {
-			return text[at], at + 1
+	return int64(len(self.characters))
+}
+
+func (self *setPart) at(i int64) byte {
+	if self.repeats {
+		return self.characters[0]
+	}
+	return self.characters[i]
+}
+
+// Whether it is [:upper:] or [:lower:], which stand for each other.
+func (self *setPart) isCase() bool { return self.class == "upper" || self.class == "lower" }
+
+var classCharacters = map[string]func(c byte) bool{
+	"alnum": func(c byte) bool { return 'a' <= c|0x20 && c|0x20 <= 'z' || '0' <= c && c <= '9' },
+	"alpha": func(c byte) bool { return 'a' <= c|0x20 && c|0x20 <= 'z' },
+	"blank": isBlank,
+	"cntrl": func(c byte) bool { return c < 0x20 || c == 0x7f },
+	"digit": func(c byte) bool { return '0' <= c && c <= '9' },
+	"graph": func(c byte) bool { return 0x20 < c && c < 0x7f },
+	"lower": func(c byte) bool { return 'a' <= c && c <= 'z' },
+	"print": func(c byte) bool { return 0x20 <= c && c < 0x7f },
+	"punct": func(c byte) bool {
+		return 0x20 < c && c < 0x7f && !('a' <= c|0x20 && c|0x20 <= 'z') && !('0' <= c && c <= '9')
+	},
+	"space":  func(c byte) bool { return c == ' ' || '\t' <= c && c <= '\r' },
+	"upper":  func(c byte) bool { return 'A' <= c && c <= 'Z' },
+	"xdigit": func(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c|0x20 && c|0x20 <= 'f' },
+}
+
+// A set's characters without their backslashes, and which of them had one, so that they mean themselves.
+func (self *Call) unescapeSet(text string) (characters []byte, plain []bool) {
+	add := func(c byte, isPlain bool) { characters, plain = append(characters, c), append(plain, isPlain) }
+	octal := func(at int) bool { return at < len(text) && '0' <= text[at] && text[at] <= '7' }
+	for at := 0; at < len(text); at++ {
+		if text[at] != '\\' {
+			add(text[at], false)
+			continue
 		}
-		at += 1
+		if at += 1; at == len(text) {
+			self.Fail("warning: an unescaped backslash at end of string is not portable")
+			add('\\', false)
+			break
+		}
 		if escaped := strings.IndexByte(`abfnrtv\`, text[at]); 0 <= escaped {
-			return "\a\b\f\n\r\t\v\\"[escaped], at + 1
+			add("\a\b\f\n\r\t\v\\"[escaped], true)
+			continue
 		}
-		value, count := 0, 0
-		for count < 3 && at+count < len(text) && '0' <= text[at+count] && text[at+count] <= '7' && value*8+int(text[at+count]-'0') < 256 {
-			value = value*8 + int(text[at+count]-'0')
-			count += 1
+		if !octal(at) {
+			add(text[at], true)
+			continue
 		}
-		if count == 0 {
-			return text[at], at + 1
-		}
-		return byte(value), at + count
-	}
-	for at := 0; at < len(text); {
-		if strings.HasPrefix(text[at:], "[:") {
-			if name, _, ok := strings.Cut(text[at+2:], ":]"); ok {
-				in := classes[name]
-				if in == nil {
-					return nil, 0, fmt.Errorf("invalid character class '%s'", name)
+		value := int(text[at] - '0')
+		if octal(at + 1) {
+			at += 1
+			value = value*8 + int(text[at]-'0')
+			if octal(at + 1) {
+				if last := value*8 + int(text[at+1]-'0'); last < 256 {
+					at += 1
+					value = last
+				} else {
+					self.Fail("warning: the ambiguous octal escape \\%s is being\n\tinterpreted as the 2-byte sequence \\0%s, %s", text[at-1:at+2], text[at-1:at+1], text[at+1:at+2])
 				}
-				for c := range 256 {
-					if in(byte(c)) {
-						set = append(set, byte(c))
+			}
+		}
+		add(byte(value), true)
+	}
+	return characters, plain
+}
+
+// The parts of a tr set, or what is wrong with it.
+func (self *Call) parseSet(text string) ([]*setPart, error) {
+	set, plain := self.unescapeSet(text)
+	is := func(at int, c byte) bool { return at < len(set) && set[at] == c && !plain[at] }
+	shown := func(characters []byte) string {
+		out := strings.Builder{}
+		for _, c := range characters {
+			if 0x20 <= c && c < 0x7f {
+				out.WriteByte(c)
+			} else {
+				fmt.Fprintf(&out, "\\%03o", c)
+			}
+		}
+		return out.String()
+	}
+	// where [c*n] ends whose c is at a place, -1 for something else
+	repeat := func(at int) (count int64, end int, err error) {
+		if !is(at+1, '*') {
+			return 0, -1, nil
+		}
+		for end := at + 2; end < len(set) && !plain[end]; end++ {
+			if set[end] != ']' {
+				continue
+			}
+			digits, base := string(set[at+2:end]), 10
+			if digits == "" {
+				return 0, end, nil
+			}
+			if digits[0] == '0' {
+				base = 8
+			}
+			count, err := strconv.ParseInt(digits, base, 64)
+			if err != nil || count < 0 {
+				return 0, 0, fmt.Errorf("invalid repeat count '%s' in [c*n] construct", shown(set[at+2:end]))
+			}
+			return count, end, nil
+		}
+		return 0, -1, nil
+	}
+	starred := func(at int) bool {
+		if !is(at, '*') {
+			return false
+		}
+		for at += 1; at < len(set); at++ {
+			if set[at] < '0' || '9' < set[at] {
+				return is(at, ']')
+			}
+		}
+		return false
+	}
+	parts, at := []*setPart{}, 0
+	for at+2 < len(set) {
+		if is(at, '[') {
+			if kind := set[at+1]; (kind == ':' || kind == '=') && !plain[at+1] {
+				end := at + 2
+				for end < len(set)-1 && !(is(end, kind) && is(end+1, ']')) {
+					end += 1
+				}
+				if end < len(set)-1 {
+					inner := set[at+2 : end]
+					if len(inner) == 0 {
+						if kind == ':' {
+							return nil, errors.New("missing character class name '[::]'")
+						}
+						return nil, errors.New("missing equivalence class character '[==]'")
+					}
+					part := &setPart{class: string(inner)}
+					switch in := classCharacters[string(inner)]; {
+					case kind == ':' && in != nil:
+						for c := range 256 {
+							if in(byte(c)) {
+								part.characters = append(part.characters, byte(c))
+							}
+						}
+					case kind == '=' && len(inner) == 1:
+						part.class, part.characters = "=", inner
+					case starred(at + 2):
+						part = nil
+					case kind == ':':
+						return nil, fmt.Errorf("invalid character class '%s'", shown(inner))
+					default:
+						return nil, fmt.Errorf("%s: equivalence class operand must be a single character", shown(inner))
+					}
+					if part != nil {
+						parts, at = append(parts, part), end+2
+						continue
 					}
 				}
-				at += len(name) + 4
+			}
+			count, end, err := repeat(at + 1)
+			if err != nil {
+				return nil, err
+			}
+			if 0 <= end {
+				parts, at = append(parts, &setPart{characters: set[at+1 : at+2], repeats: true, count: count}), end+1
 				continue
 			}
 		}
-		if strings.HasPrefix(text[at:], "[=") && at+4 < len(text) && text[at+3:at+5] == "=]" {
-			set = append(set, text[at+2])
-			at += 5
+		if is(at+1, '-') {
+			from, to := set[at], set[at+2]
+			if to < from {
+				return nil, fmt.Errorf("range-endpoints of '%s-%s' are in reverse collating sequence order", shown(set[at:at+1]), shown(set[at+2:at+3]))
+			}
+			part := &setPart{}
+			for c := int(from); c <= int(to); c++ {
+				part.characters = append(part.characters, byte(c))
+			}
+			parts, at = append(parts, part), at+3
 			continue
 		}
-		if text[at] == '[' && at+1 < len(text) {
-			c, next := one(at + 1)
-			if next < len(text) && text[next] == '*' {
-				if number, _, ok := strings.Cut(text[next+1:], "]"); ok && (number == "" || isDigits(number)) {
-					if !second {
-						return nil, 0, errors.New("the [c*] repeat construct may not appear in string1")
-					}
-					count, _ := strconv.ParseInt(number, 0, 32)
-					if count == 0 {
-						fill = len(set)
-						set = append(set, c)
-					}
-					set = append(set, bytes.Repeat([]byte{c}, int(count))...)
-					at = next + 1 + len(number) + 1
-					continue
-				}
-			}
-		}
-		c, next := one(at)
-		if next+1 < len(text) && text[next] == '-' {
-			last, after := one(next + 1)
-			if last < c {
-				return nil, 0, fmt.Errorf("range-endpoints of '%s' are in reverse collating sequence order", text[at:after])
-			}
-			for value := int(c); value <= int(last); value++ {
-				set = append(set, byte(value))
-			}
-			at = after
-			continue
-		}
-		set = append(set, c)
-		at = next
+		parts, at = append(parts, &setPart{characters: set[at : at+1]}), at+1
 	}
-	return set, fill, nil
+	for ; at < len(set); at++ {
+		parts = append(parts, &setPart{characters: set[at : at+1]})
+	}
+	return parts, nil
+}
+
+// How many characters the parts of a set have.
+func setLength(parts []*setPart) int64 {
+	length := int64(0)
+	for _, part := range parts {
+		length += min(part.length(), math.MaxInt64-length)
+	}
+	return length
+}
+
+// A walk through a set, one character after the other.
+type setWalk struct {
+	parts []*setPart
+	at    int64
+}
+
+// The character it is at, and its part. nil after the last.
+func (self *setWalk) here() (c byte, part *setPart) {
+	for 0 < len(self.parts) && self.parts[0].length() <= self.at {
+		self.skip()
+	}
+	if len(self.parts) == 0 {
+		return 0, nil
+	}
+	return self.parts[0].at(self.at), self.parts[0]
+}
+
+func (self *setWalk) skip() { self.parts, self.at = self.parts[min(1, len(self.parts)):], 0 }
+
+// What every character becomes, after the second set for those of the first. first is what the first has, turned over
+// where complement is set. It answers what is wrong with the sets.
+func translation(ctx context.Context, first []*setPart, second []*setPart, chosen [256]bool, complement bool, cuts bool) (mapped [256]byte, err error) {
+	hasClass, isLimited := false, false
+	for _, part := range second {
+		if part.class == "=" {
+			return mapped, errors.New("[=c=] expressions may not appear in string2 when translating")
+		}
+		hasClass, isLimited = hasClass || part.class != "", isLimited || part.class != "" && !part.isCase()
+	}
+	if isLimited {
+		return mapped, errors.New("when translating, the only character classes that may appear in\nstring2 are 'upper' and 'lower'")
+	}
+	firstLength, secondLength := setLength(first), setLength(second)
+	if complement {
+		firstLength = 0
+		for _, is := range chosen {
+			if is {
+				firstLength += 1
+			}
+		}
+	}
+	if !complement && hasClass {
+		// a class of the second set stands where one of the first does
+		x, y := &setWalk{parts: first}, &setWalk{parts: second}
+		for count := 0; ; count++ {
+			if count%compareInterval == 0 && ctx.Err() != nil {
+				return mapped, ctx.Err()
+			}
+			_, one := x.here()
+			_, two := y.here()
+			if two != nil && two.isCase() && y.at == 0 && (one == nil || !one.isCase() || x.at != 0) {
+				return mapped, errors.New("misaligned [:upper:] and/or [:lower:] construct")
+			}
+			if one == nil || two == nil {
+				break
+			}
+			if two.isCase() {
+				firstLength, secondLength = firstLength-one.length()+1, secondLength-two.length()+1
+				x.skip()
+				y.skip()
+				continue
+			}
+			x.at += 1
+			y.at += 1
+		}
+	}
+	if secondLength < firstLength && !cuts {
+		if secondLength == 0 {
+			return mapped, errors.New("when not truncating set1, string2 must be non-empty")
+		}
+		last := second[len(second)-1]
+		if last.class != "" {
+			return mapped, errors.New("when translating with string1 longer than string2,\nthe latter string must not end with a character class")
+		}
+		second = append(slices.Clone(second), &setPart{characters: last.characters[len(last.characters)-1:], repeats: true, count: firstLength - secondLength})
+		secondLength = firstLength
+	}
+	if complement && slices.ContainsFunc(first, func(part *setPart) bool { return part.class != "" && part.class != "=" }) {
+		one, only := byte(0), secondLength == firstLength
+		for i, part := range second {
+			for _, c := range part.characters {
+				if i == 0 {
+					one = part.characters[0]
+				}
+				only = only && c == one
+			}
+		}
+		if !only {
+			return mapped, errors.New("when translating with complemented character classes,\nstring2 must map all characters in the domain to one")
+		}
+	}
+	for c := range mapped {
+		mapped[c] = byte(c)
+	}
+	y := &setWalk{parts: second}
+	if complement {
+		for c, is := range chosen {
+			if !is {
+				continue
+			}
+			to, part := y.here()
+			if part == nil {
+				break
+			}
+			mapped[c] = to
+			y.at += 1
+		}
+		return mapped, nil
+	}
+	x := &setWalk{parts: first}
+	for count := 0; ; count++ {
+		if count%compareInterval == 0 && ctx.Err() != nil {
+			return mapped, ctx.Err()
+		}
+		from, one := x.here()
+		to, two := y.here()
+		if one == nil || two == nil {
+			return mapped, nil
+		}
+		if !two.isCase() {
+			mapped[from] = to
+			x.at += 1
+			y.at += 1
+			continue
+		}
+		for i, c := range one.characters {
+			if mapped[c] = c; one.class != two.class {
+				mapped[c] = two.characters[i]
+			}
+		}
+		x.skip()
+		y.skip()
+	}
 }
 
 func translate(ctx context.Context, call *Call) int {
@@ -1313,72 +1763,87 @@ func translate(ctx context.Context, call *Call) int {
 	if parsed == nil {
 		return status
 	}
-	deletes, squeezes := parsed.has("d"), parsed.has("s")
-	needs := 2
-	if deletes != squeezes {
-		needs = 1
+	deletes, squeezes, complement := parsed.has("d"), parsed.has("s"), parsed.has("c", "C")
+	operands, least, most := parsed.operands, 1, 2
+	if deletes == squeezes {
+		least = 2
 	}
-	if len(parsed.operands) < needs {
-		if len(parsed.operands) == 0 {
-			return call.Fail("missing operand")
+	if deletes && !squeezes {
+		most = 1
+	}
+	switch {
+	case len(operands) == 0:
+		return call.Fail("missing operand")
+	case len(operands) < least:
+		text := "Two strings must be given when translating."
+		if squeezes {
+			text = "Two strings must be given when both deleting and squeezing repeats."
 		}
-		return call.Fail("missing operand after %s", quoteOperand(parsed.operands[0]))
+		return call.Fail("missing operand after %s\n%s", call.quoteWord(operands[0]), text)
+	case most < len(operands):
+		text := ""
+		if len(operands) == 2 {
+			text = "\nOnly one string may be given when deleting without squeezing repeats."
+		}
+		return call.Fail("extra operand %s%s", call.quoteWord(operands[most]), text)
 	}
-	if most := 2; most < len(parsed.operands) || deletes && !squeezes && 1 < len(parsed.operands) {
-		return call.Fail("extra operand %s", quoteOperand(parsed.operands[len(parsed.operands)-1]))
-	}
-	first, _, err := parseSet(parsed.operands[0], false)
+	first, err := call.parseSet(operands[0])
 	if err != nil {
 		return call.Fail("%s", err)
 	}
-	if parsed.has("c", "C") {
-		others := []byte{}
-		for c := range 256 {
-			if !bytes.Contains(first, []byte{byte(c)}) {
-				others = append(others, byte(c))
-			}
-		}
-		first = others
-	}
-	var second []byte
-	if 1 < len(parsed.operands) {
-		fill := -1
-		if second, fill, err = parseSet(parsed.operands[1], true); err != nil {
+	var second []*setPart
+	if len(operands) == 2 {
+		if second, err = call.parseSet(operands[1]); err != nil {
 			return call.Fail("%s", err)
 		}
-		if missing := len(first) - len(second); 0 <= fill && 0 < missing {
-			second = slices.Insert(second, fill, bytes.Repeat([]byte{second[fill]}, missing)...)
+	}
+	// a set as what it has
+	characters := func(parts []*setPart) (has [256]bool) {
+		for _, part := range parts {
+			for _, c := range part.characters {
+				has[c] = true
+			}
+		}
+		return has
+	}
+	open := func(part *setPart) bool { return part.repeats && part.count == 0 }
+	if slices.ContainsFunc(first, open) {
+		return call.Fail("the [c*] repeat construct may not appear in string1")
+	}
+	chosen, chosenLength := characters(first), setLength(first)
+	if complement {
+		chosenLength = 0
+		for c := range chosen {
+			if chosen[c] = !chosen[c]; chosen[c] {
+				chosenLength += 1
+			}
 		}
 	}
-	translates := !deletes && second != nil
-	if translates {
-		if len(second) == 0 && !parsed.has("t") {
-			return call.Fail("when not truncating set1, string2 must be non-empty")
+	if at := slices.IndexFunc(second, open); 0 <= at {
+		if slices.ContainsFunc(second[at+1:], open) {
+			return call.Fail("only one [c*] repeat construct may appear in string2")
 		}
-		if parsed.has("t") {
-			first = first[:min(len(first), len(second))]
-		} else if len(second) < len(first) {
-			second = append(second, bytes.Repeat(second[len(second)-1:], len(first)-len(second))...)
+		if deletes {
+			return call.Fail("the [c*] construct may appear in string2 only when translating")
+		}
+		second[at].count = max(0, chosenLength-setLength(second))
+	}
+	mapped, drop, squeeze := [256]byte{}, [256]bool{}, [256]bool{}
+	if !deletes && len(operands) == 2 {
+		if mapped, err = translation(ctx, first, second, chosen, complement, parsed.has("t")); err != nil {
+			return call.Fail("%s", err)
+		}
+	} else {
+		for c := range mapped {
+			mapped[c] = byte(c)
 		}
 	}
-	var drop, squeeze [256]bool
-	mapped := [256]byte{}
-	for c := range mapped {
-		mapped[c] = byte(c)
-	}
-	for i, c := range first {
-		drop[c] = deletes
-		if translates {
-			mapped[c] = second[i]
-		}
+	if deletes {
+		drop = chosen
 	}
 	if squeezes {
-		last := first
-		if second != nil {
-			last = second
-		}
-		for _, c := range last {
-			squeeze[c] = true
+		if squeeze = chosen; len(operands) == 2 {
+			squeeze = characters(second)
 		}
 	}
 	buffer, previous := make([]byte, call.Settings.CopyByteCount), -1
