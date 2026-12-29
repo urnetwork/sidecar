@@ -2,7 +2,8 @@
 //
 //	StorageLimits   api's last answer to GET /sidecar/limits, cached with no I/O: storage-host's StorageLimitsSource,
 //	                which a held store's quota reads. The storage component asks again each
-//	                Storage.Device.LimitsRefreshInterval while a generation runs (runStorageLimits)
+//	                Storage.Device.LimitsRefreshInterval while a generation runs (runStorageLimits), and at once where
+//	                the network's storage went elsewhere than the last answer says (followStorageLimits)
 //	StorageMode     hosted on a compute plan and Team; on Community and Pro network while the network has a store
 //	                indexer and island while it has none (storageLimitsStoreLocal). With no answer yet, as at an
 //	                offline start, the mode storage.state kept from the last one; with none kept, hosted, since no
@@ -42,6 +43,17 @@ type storageLimitsCache struct {
 	firstAsk chan struct{}
 	// closed and replaced at each answer kept, nil while nobody watches (watchStorageTier)
 	answered chan struct{}
+	// where the network's storage went while the answer doesn't say so yet, nil for nothing known (followStorageLimits)
+	follow *storageLimitsFollow
+	// closed and replaced at each new follow, nil while nobody waits (watchStorageFollow)
+	followed chan struct{}
+}
+
+// What api is asked again for: an answer that puts the network's store with our servers, or on its own devices.
+type storageLimitsFollow struct {
+	hosted bool
+	// the wait before the next ask, doubled at each
+	wait time.Duration
 }
 
 // What a tier reads as (§20.5).
@@ -333,6 +345,71 @@ func (self *Sidecar) storageLimitsRefreshInterval() time.Duration {
 	return DefaultSidecarStorageSettings().Device.LimitsRefreshInterval
 }
 
+// The first wait before api is asked again where its answer doesn't follow the network's storage yet.
+func (self *Sidecar) storageLimitsFollowInterval() time.Duration {
+	if storage := self.settings.Storage; storage != nil && storage.Device != nil && 0 < storage.Device.LimitsFollowInterval {
+		return storage.Device.LimitsFollowInterval
+	}
+	return DefaultSidecarStorageSettings().Device.LimitsFollowInterval
+}
+
+// Has api asked for the limits again, at once and then at waits that double up to the refresh interval, until its answer
+// puts the network's store with our servers, for hosted, or on its own devices. For a move that ended here, and for a
+// store's answer that the storage left it. Where the storage is changes with the move and not with the plan (owner
+// decision 1188), so the last answer names the store it left, for as long as the refresh takes; and an api host may still
+// answer from what it read some seconds before the move. A word of a store chooses nothing here: api's answer does.
+func (self *Sidecar) followStorageLimits(hosted bool) {
+	wait := self.storageLimitsFollowInterval()
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	cache := &self.storage.limits
+	if cache.follows(hosted) || cache.follow != nil && cache.follow.hosted == hosted {
+		return
+	}
+	cache.follow = &storageLimitsFollow{hosted: hosted, wait: wait}
+	if cache.followed != nil {
+		close(cache.followed)
+		cache.followed = nil
+	}
+}
+
+// Whether the last answer puts the network's store with our servers, for hosted, or on its own devices. Under
+// sidecarStorageDevice.stateLock.
+func (self *storageLimitsCache) follows(hosted bool) bool {
+	local, known := storageLimitsStoreLocal(self.limits)
+	return known && local != hosted
+}
+
+// What closes at the next follow.
+func (self *Sidecar) watchStorageFollow() <-chan struct{} {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	cache := &self.storage.limits
+	if cache.followed == nil {
+		cache.followed = make(chan struct{})
+	}
+	return cache.followed
+}
+
+// The wait before api is asked for the limits again: the refresh interval, and less while its answer doesn't follow the
+// storage. A follow whose waits have grown to the refresh interval ends, and the refresh goes on alone.
+func (self *Sidecar) nextStorageLimitsAsk() time.Duration {
+	interval := self.storageLimitsRefreshInterval()
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	cache := &self.storage.limits
+	if cache.follow == nil {
+		return interval
+	}
+	wait := cache.follow.wait
+	if cache.follows(cache.follow.hosted) || interval <= wait {
+		cache.follow = nil
+		return interval
+	}
+	cache.follow.wait = 2 * wait
+	return wait
+}
+
 // The wait before a held store that did not open is tried again.
 func (self *Sidecar) storageOpenRetryInterval() time.Duration {
 	if storage := self.settings.Storage; storage != nil && storage.Device != nil && 0 < storage.Device.OpenRetryInterval {
@@ -344,7 +421,8 @@ func (self *Sidecar) storageOpenRetryInterval() time.Duration {
 // Asks api at once and then each refresh interval, until ctx ends, calling after, if any, once each answer is kept. A
 // failed ask keeps the last answer. The follower's first use, a join and others ask too (learnStorageMode,
 // storageJoinPass): where this ask failed, the next answer that one of them has kept counts as this one's, or a new
-// network's first device would learn that it holds an island and leave its store closed until the next refresh.
+// network's first device would learn that it holds an island and leave its store closed until the next refresh. Storage
+// that went elsewhere has it asked sooner (followStorageLimits).
 func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, after func()) {
 	kept := func() {
 		if after != nil {
@@ -354,6 +432,7 @@ func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, afte
 	for {
 		// watched from before the ask, so an answer kept while it fails is not missed
 		_, answered := self.watchStorageTier()
+		followed := self.watchStorageFollow()
 		err := self.refreshStorageLimits(ctx, api)
 		self.storageLimitsAsked()
 		if err == nil {
@@ -362,12 +441,14 @@ func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, afte
 		} else if ctx.Err() == nil {
 			self.log.Infof("[storage]limits not refreshed: %s", err)
 		}
-		next := self.clock.After(self.storageLimitsRefreshInterval())
+		next := self.clock.After(self.nextStorageLimitsAsk())
 		for waits := true; waits; {
 			select {
 			case <-ctx.Done():
 				return
 			case <-next:
+				waits = false
+			case <-followed:
 				waits = false
 			case <-answered:
 				answered = nil

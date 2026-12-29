@@ -218,6 +218,9 @@ type SidecarStorageDeviceSettings struct {
 	// 15 min: how often the component asks api GET /sidecar/limits again while a generation runs, its last answer
 	// cached for the store's quota and StorageMode with no I/O.
 	LimitsRefreshInterval time.Duration
+	// 1 s: the first wait before api is asked again where the network's storage went elsewhere than its answer says,
+	// doubled each time up to LimitsRefreshInterval, which ends the asking (followStorageLimits).
+	LimitsFollowInterval time.Duration
 	// 24 h: how old an answer of GET /sidecar/limits may be and still say that the network is billed outside the EEA and
 	// the UK. An older one says nothing, so the rule for the EEA and the UK holds (billedOutsideEuAndUk).
 	LimitsBilledMaxAge time.Duration
@@ -308,6 +311,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		Device: &SidecarStorageDeviceSettings{
 			StatusEventInterval:   5 * time.Second,
 			LimitsRefreshInterval: 15 * time.Minute,
+			LimitsFollowInterval:  1 * time.Second,
 			LimitsBilledMaxAge:    24 * time.Hour,
 			OpenRetryInterval:     1 * time.Minute,
 			ListenersListInterval: 10 * time.Minute,
