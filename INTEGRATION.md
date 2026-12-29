@@ -2601,6 +2601,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-249 | A tool does what it can, before the model is asked to | [SKL-19](#skl-19) |
 | CO-250 | Every model assumes that `ur` is the cheapest way | [SKL-18](#skl-18) |
 | CO-251 | The person's time is worth more than any command | [SKL-18](#skl-18) |
+| CO-252 | Every tool is flexible in what it takes and precise in what it answers | [SKL-19](#skl-19) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -23728,7 +23729,7 @@ model that caches by itself.
 
 ##### SKL-19. A tool does what it can
 
-*P1 · third pass, on M13a · package tests · from CO-249; §31.5, §33.5*
+*P1 · third pass, on M13a · package tests · from CO-249, CO-252; §31.5, §33.5*
 
 **It holds when** — A question with a title of any length reaches the person, its card showing the whole words that fit in 12 characters. The question and its choices are never cut: one that is too long is refused. A plan with long texts is taken, each cut to its room. A clone comes before the plan, and a commit after it. A path of `/evs` given to a tool of the workspace is answered with `ur_bash`. A repository's name works where its id does
 
