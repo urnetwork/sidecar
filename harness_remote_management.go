@@ -137,6 +137,14 @@ func (self *Sidecar) openHarnessManagementAs(ctx context.Context, permit *harnes
 				if ctx.Value(sshJoinTarget{}) != nil {
 					return nil, ErrHarnessRpcRefused
 				}
+				if permit.requested {
+					session, requested, err := self.requestedDeviceManagement(ctx, permit, name)
+					if !requested {
+						// taken back, or ended, since the person was asked
+						return nil, ErrRemoteHarnessUnavailable
+					}
+					return session, err
+				}
 				return self.openRemoteHarnessAs(ctx, permit, name, Id{})
 			}
 		}

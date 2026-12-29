@@ -140,6 +140,8 @@ type harnessLinkPermit struct {
 	current func() bool
 	// writes a link that was opened into this device's record, or refuses it
 	opened func(session *HarnessRemoteSession) error
+	// whether the device is another member's, whose owner granted its management (requestedSshDevice)
+	requested bool
 }
 
 // A view's requested session is independent of its shared management
