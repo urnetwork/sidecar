@@ -888,7 +888,7 @@ func (self *programStandingEffect) Run(ctx context.Context, effectKey []byte) ([
 		request.Pending = &spend.ApprovalId
 		fresh, err := self.standing.reviewTemplateDrafts(ctx, &request)
 		if err != nil {
-			return nil, errors.Join(ErrSidecarEffectNotDone, err)
+			return nil, programStandingNotDone(ctx, err)
 		}
 		if !fresh.saved || fresh.selection != change.selection || !bytes.Equal(fresh.canonical, change.canonical) ||
 			fresh.preview.PreviewSha256 != change.preview.PreviewSha256 {
@@ -953,10 +953,12 @@ func (self *programStandingEffect) Stands(ctx context.Context, effectKey []byte,
 }
 
 // err, which kept a use of an approval from writing its schedule. Not done is the approval's end, so it is said only of an
-// err that speaks of the schedule. One that says that the use was stopped, that the vault's other writers overtook a read
-// or that a store gave no answer leaves the approval the person's, to be used again.
+// err that speaks of the schedule. One that says that the use was stopped, that the vault's other writers overtook a read,
+// that this device's view of the vault proves nothing yet or that a store gave no answer leaves the approval the person's,
+// to be used again.
 func programStandingNotDone(ctx context.Context, err error) error {
-	if ctx.Err() != nil || evsReadOvertaken(err) || harnessStoreAway(err) || StoreUnanswered(err) {
+	if ctx.Err() != nil || evsReadOvertaken(err) || harnessStoreAway(err) || StoreUnanswered(err) ||
+		errors.Is(err, ErrProgramStandingHistoryUnproved) {
 		return err
 	}
 	return errors.Join(ErrSidecarEffectNotDone, err)
@@ -1005,6 +1007,10 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 		start, err := self.check(ctx, store, approvalId, approval)
 		if err != nil {
 			return nil, err
+		}
+		if start.partial {
+			// another writer's push came between the two reads and does not read here yet, as for the catalog above
+			return nil, self.logReadFailure(approvalId, start.refused(ErrProgramStandingHistoryUnproved))
 		}
 		if start.Verdict != ProgramStandingProceed {
 			self.supportLog.Event(SupportLogCodeProgramsStandingEffectHeld, SupportLogFieldRequest(approvalId.Bytes()))
