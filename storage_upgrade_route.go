@@ -761,6 +761,20 @@ func storageHostedViewOf(device weak.Pointer[Sidecar]) func() *storageHostedView
 // is by now, and the hosted store has no queue that would take them along.
 var errStorageQueueFirst = errors.New("storage: what waits for the store at home goes first")
 
+// errStorageQueueFirst while a change of this device's waits for the store at home in use, which has it delivered now.
+func (self *Sidecar) queueGoesFirst() error {
+	client := self.EvsClient()
+	if client == nil {
+		return nil
+	}
+	waits, err := client.queueWaitsHere()
+	if err != nil || !waits {
+		return err
+	}
+	client.writeQueue().wakeDelivery()
+	return errStorageQueueFirst
+}
+
 // Goes over to the hosted store for everything, once nothing comes from a device any more and nothing of this device's waits
 // for the store at home. The device whose store it was goes over as it removes that store (storageTeamMover.leaveHome).
 func (self *Sidecar) leaveHomeStore(repos *storageHostedRepos) error {
@@ -773,15 +787,8 @@ func (self *Sidecar) leaveHomeStore(repos *storageHostedRepos) error {
 		return nil
 	}
 	if !storageRefHosted(inUse) {
-		if client := self.EvsClient(); client != nil {
-			waits, err := client.queueWaitsHere()
-			if err != nil {
-				return err
-			}
-			if waits {
-				client.writeQueue().wakeDelivery()
-				return errStorageQueueFirst
-			}
+		if err := self.queueGoesFirst(); err != nil {
+			return err
 		}
 		if _, err := self.followStoreMoved(&selection, StorageMoveClaim{Mode: StorageModeHosted}); err != nil {
 			return err
