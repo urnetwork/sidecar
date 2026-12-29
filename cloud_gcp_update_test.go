@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // An enclave's later boots on Google Cloud against sidecartest's FakeGcp (DESIGN-COMPUTE.md §11.7's fresh boot, §11.10's
 // image update; ENC-6, SCOPE-4): its VM started again on the next incarnation's boot values, and the stack moved to a
