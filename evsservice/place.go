@@ -15,8 +15,9 @@
 //     repo/ unwritten, its create stopped between place/ and repo/ or a restore having brought back place/ alone.
 //     The same goes for the listeners repo, and for a Team's directory and team record, whose ids the network's log
 //     names and no other admin may replace with its own (§8.8): any of their admins continues them.
-//     A whole move's place continues too, whichever device created the repo, for the admin that runs the move: a store
-//     coming back meets the placements it left, and repo/ takes it only into its own tombstone.
+//     A move's place continues too, of a whole store or of one repo after the other, whichever device created the repo,
+//     for the admin that runs the move: a storage coming back meets the placements it left, and repo/ takes it only
+//     into its own tombstone. A store that merges brings repos of another log, which left no placement here.
 //     Any other gets 409 REPO_PLACED and picks another id (owner decision 411), so of two racing creates exactly one
 //     writes place/, and a retry never moves it. An unknown outcome whose read finds no place/ never landed and
 //     never will (§19.6's settle rule), and the same bytes go once more.
@@ -24,7 +25,9 @@
 //     network (plan-EVSB-repo-network). A 412 whose repo/ is this repo, network, kind and owner is a retry, or a
 //     config writer meeting another's create of the config repo, and answers 200 as the first did, so racing config
 //     writers converge on one repo/; any other is a fault that alarms, and answers 409 REPO_PLACED as well, since the
-//     id holds a repo other than the one this create makes and only another id gets the creator on.
+//     id holds a repo other than the one this create makes and only another id gets the creator on. The same repo, which
+//     a migration finds open already or arriving under another one, gets that answer with no alarm: a second device of
+//     the person's that brings it too asks for it as a matter of course (storage_own_part.go).
 //
 // In a recovery (§19.10's groups row, §11.13's re-seed row; QD-1062): while sidecar.yml's reseed is on, a repo whose
 // projection ends in an unrestored, dated RepoDelete without now, inside ReseedRestoreWindow of its entry, is created
@@ -241,8 +244,8 @@ func (self *EvsEngine) placeRepo(request *EvsRequest, facts *EvsRepoFacts, migra
 }
 
 // A placement is resumed by its creator. Any admin can also resume the config, the listeners repo or a Team's directory
-// or record, each the network's one at its signed id, and the admin that brings a store back whole any repo's, which is
-// the one that left under that id.
+// or record, each the network's one at its signed id, and the admin that moves a storage back any repo's, which is the one
+// that left under that id.
 // The saved cluster and creator stay fixed, and If-None-Match leaves racing writers one repo object.
 func (self *EvsEngine) continuePlace(request *EvsRequest, facts *EvsRepoFacts, migration evsMigrationPlacement, held *sidecar.EvsRepoPlace) (*sidecar.EvsRepoPlace, bool) {
 	creator := held.CreatorSidecarId == request.SidecarId
@@ -250,7 +253,8 @@ func (self *EvsEngine) continuePlace(request *EvsRequest, facts *EvsRepoFacts, m
 	singleton := (facts.Kind == protocol.RepoKind_REPO_KIND_CONFIG || facts.Kind == protocol.RepoKind_REPO_KIND_LISTENERS ||
 		sidecar.EvsRepoKindTeams(facts.Kind)) && request.Rights.Has(sidecar.AclEvsAdmin)
 	// what stands there still decides: only the tombstone it left, or its own arrival, takes it (createRepoObject)
-	returns := migration.whole && request.Rights.Has(sidecar.AclEvsAdmin)
+	merges := len(migration.sourceGenesis) != 0
+	returns := (migration.whole || migration.id != (sidecar.Id{}) && !merges) && request.Rights.Has(sidecar.AclEvsAdmin)
 	if !creator && !singleton && !returns {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 		return nil, false
@@ -312,6 +316,14 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 	}
 	defer grant.Close()
 	barrierKey := barrierRepoKey(repoId)
+	// refuses the create for the repo/ that stands, another repo's or one no arrival of this migration
+	anotherRepo := false
+	refusePlaced := func() {
+		if anotherRepo {
+			self.alarm("repo_mismatch", "repo %s: repo/ holds another kind, owner or network than the projection's", sidecar.EvsKeyId(repoId))
+		}
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	}
 	// whether the repo/ that stands is this create's repo, so a retry answers as the first did
 	sameRepo := func() (same bool, found bool, err error) {
 		read, err := self.repos.ReadFresh(request.Ctx, cluster, repoId)
@@ -324,6 +336,7 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		held := read.Object
 		same = held.GetKind() == object.GetKind() && bytes.Equal(held.GetOwnerMemberId(), object.GetOwnerMemberId()) &&
 			(len(held.GetNetworkId()) == 0 || bytes.Equal(held.GetNetworkId(), object.GetNetworkId()))
+		anotherRepo = !same
 		switch {
 		case !same:
 			return false, true, nil
@@ -370,8 +383,7 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		case same:
 			return true
 		case found:
-			self.alarm("repo_mismatch", "repo %s: repo/ holds another kind, owner or network than the projection's", sidecar.EvsKeyId(repoId))
-			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+			refusePlaced()
 			return false
 		}
 		request.Unavailable(nil)
@@ -397,8 +409,7 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 			case readErr == nil && !found && writeCount < self.settings.CreateWriteCount:
 				continue
 			case readErr == nil && found:
-				self.alarm("repo_mismatch", "repo %s: repo/ holds another kind, owner or network than the projection's", sidecar.EvsKeyId(repoId))
-				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+				refusePlaced()
 				return nil, false
 			}
 			request.Unavailable(&protocol.EvsRefusalReply{Outcome: protocol.EvsPushOutcome_EVS_PUSH_OUTCOME_UNKNOWN})

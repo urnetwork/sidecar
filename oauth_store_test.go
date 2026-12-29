@@ -280,6 +280,8 @@ func TestConnectionSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
 		{name: "a repo the key client has not heard of", answers: []error{fmt.Errorf("%w: repo", ErrGkmNoRepo), unformed}, waits: 1},
 		{name: "a group whose key is on its way", answers: []error{unkeyed, unkeyed, nil}, waits: 2},
 		{name: "not activated yet", answers: []error{keying, nil}, waits: 1},
+		{name: "no scope at evs, being deleted", answers: []error{testRepoScopeRefused(errEvsNoServiceToken), deleted}, waits: 1},
+		{name: "no scope at gkm, being deleted", answers: []error{testRepoScopeRefused(errGkmNoServiceToken), deleted}, waits: 1},
 		{name: "a key that never comes", answers: []error{unkeyed}, waits: 3, fails: true},
 	} {
 		world, member, _, desktop := newTestConnectionWorld(t)

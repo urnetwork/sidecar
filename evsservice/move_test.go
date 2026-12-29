@@ -843,6 +843,50 @@ func TestMoveBackUpFindsAllOfTheHistoryOrNone(t *testing.T) {
 	}
 }
 
+// A repo that one of a person's devices made here, and that moved home with the storage, comes back up with the device that
+// moves the storage, which is another one (§11.12's same-id rule, §11.13.1's restore row). That device takes neither the
+// repo while it stands here, nor its place without a move or for a store that merges.
+func TestMoveBackUpTakesARepoThatAnotherDeviceMade(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, maker, mover, away := testId("repo"), testId("the laptop"), testId("the nas"), testId("the move home")
+	fixture.activeRepo(repoId, maker)
+	fixture.auth.grant(mover, repoId, sidecar.AclEvsAdmin)
+	requireRefusal(t, fixture.placeBack(repoId, mover), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	if state := fixture.repoObject(repoId).GetState(); state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		t.Fatalf("a repo that stands here is %s after a move asked for its place", state)
+	}
+	fixture.moveOut(repoId, mover, away, protocol.EvsStoreMode_EVS_STORE_NETWORK)
+	host := fixture.host.ServiceHost()
+	fixture.clock.Advance(evsShredSettleWait)
+	for _, final := range []bool{false, true} {
+		if _, err := RunShred(fixture.ctx, host, removalDeps(host), EvsShredArgs(repoId, away, final)); err != nil {
+			t.Fatalf("the frees, final %t: %v", final, err)
+		}
+		fixture.clock.Advance(evsShredStragglerWait)
+	}
+	requireRefusal(t, fixture.putRepoAnswer(repoId, mover), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	genesis := sha256.Sum256([]byte("another log"))
+	fixture.engine.deps.GateViews = &mergeCopyTestGateViews{
+		hostedStorageTestGateViews: hostedStorageTestGateViews{networkId: testId("network-a"), sidecarIds: []sidecar.Id{mover}}}
+	requireRefusal(t, fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"?migration=merge-"+sidecar.EvsKeyId(testId("a merge"))+
+		"&source_genesis="+hex.EncodeToString(genesis[:]), fixture.token(mover, repoScope(repoId, "admin")), nil),
+		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	if state := fixture.repoObject(repoId).GetState(); state != protocol.EvsRepoState_EVS_REPO_MOVED {
+		t.Fatalf("the repo that moved home is %s", state)
+	}
+	recorder := fixture.placeBack(repoId, mover)
+	if recorder.Code == http.StatusTooManyRequests {
+		// the first call after a removal names a wait, which the next one is past
+		fixture.clock.Advance(evsShredSettleWait)
+		recorder = fixture.placeBack(repoId, mover)
+	}
+	object := fixture.repoObject(repoId)
+	if recorder.Code != http.StatusOK || object.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING ||
+		!bytes.Equal(object.GetMigrationId(), testId("back up").Bytes()) {
+		t.Fatalf("the return: %d %s, repo/ %s", recorder.Code, refusalOf(t, recorder).GetCode(), object.GetState())
+	}
+}
+
 // A hidden copy that never opened is given up under its own migration alone, and as often as it is asked. Its place takes
 // the repo again, as either kind, once nothing of it is left. One whose repo the log deletes is given up by the reconciler.
 func TestMoveGivesUpAHiddenCopy(t *testing.T) {

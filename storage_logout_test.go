@@ -653,6 +653,76 @@ func TestASignOutTakesTheFilesThatWaitForAPage(t *testing.T) {
 	}
 }
 
+// A store that a device deletes takes its directory with it: the copy of an export that the person looked at, a restore given
+// up, or a full copy they no longer want. One that stayed would be a second store that can't be read, and no sign-out and no
+// ur uninstall --purge would take this device out any more.
+func TestASignOutFindsNothingOfADeletedStore(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// the stores are on a file system of the host's own, else under the instance's directory
+		own bool
+	}{
+		{name: "under the instance's directory"},
+		{name: "on the host's own file system", own: true},
+	} {
+		backend, directory := newTestOsBackend(t)
+		instance := newInstanceOn(t, backend, newFakeKeyStore())
+		if err := instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		enrollTestNetwork(t, instance, testNetworkId)
+		component := newTestStorageComponent(t, newTestStorageSidecar(t, instance, NewId()), true)
+		component.fs, directory = nil, filepath.Join(directory, storeTreeName)
+		if c.own {
+			directory = t.TempDir()
+			disk, err := NewStorageOsFs(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			component.fs = disk
+		}
+		storageFs, err := component.storesFs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := StorageStoreDirectoryName(testNetworkId, storageBackCopyMark(NewId()))
+		root, err := storageFs.OpenStorageRoot(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := root.MakeDirectory("objects"); err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range []string{storageFormatName, "objects/one"} {
+			created, err := root.CreateFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := created.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := root.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if held, err := component.logoutStorage(t.Context(), testNetworkId); err != nil || held.State != SidecarLogoutStorageUnknown {
+			t.Errorf("%s: a second store: %+v, %v", c.name, held, err)
+		}
+		// again too, as after a kill between the deletion and its record
+		for i := range 2 {
+			if err := removeStorageStore(t.Context(), storageFs, name); err != nil {
+				t.Fatalf("%s: delete it, time %d: %v", c.name, i+1, err)
+			}
+			if held, err := component.logoutStorage(t.Context(), testNetworkId); err != nil || held.State != SidecarLogoutStorageNone || held.Moving {
+				t.Errorf("%s: deleted %d times, a sign-out reads %+v, %v", c.name, i+1, held, err)
+			}
+			if entries, err := os.ReadDir(directory); err != nil || len(entries) != 0 {
+				t.Errorf("%s: deleted %d times, there is still %v, %v", c.name, i+1, entries, err)
+			}
+		}
+	}
+}
+
 // Stores on a file system of the host's own, as a browser's: a start of the instance can't reach them, and the first
 // Sidecar there removes the ones that were going. It touches none that is kept, none of a network this device is still
 // in or waits to join again, and none that nothing was said of.
@@ -852,13 +922,16 @@ func TestASignOutReadsTheStoreThatAMoveBroughtHere(t *testing.T) {
 	}
 	component.fs = disk
 	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
-	here := storageStateStoreRef(across.store(taker))
-	open := func(change func(record *StorageStateRecord)) *StorageService {
+	from, here := storageStateStoreRef(across.store(across.holder)), storageStateStoreRef(across.store(taker))
+	update := func(change func(record *StorageStateRecord)) {
 		t.Helper()
-		component.Locked()
 		if err := sidecar.updateStorageStateRecord(change); err != nil {
 			t.Fatal(err)
 		}
+	}
+	open := func() *StorageService {
+		t.Helper()
+		component.Locked()
 		component.Opened(&SidecarStoreEnv{NetworkId: net.networkId, Log: sidecar.log})
 		service := component.Service()
 		if service == nil || service.Directory() != StorageStoreDirectoryName(net.networkId, here.GenesisSha256) {
@@ -874,9 +947,15 @@ func TestASignOutReadsTheStoreThatAMoveBroughtHere(t *testing.T) {
 		}
 		return held
 	}
-	service := open(func(record *StorageStateRecord) {
+	// as storageWholeAcross opens the store: the move first, whose end alone ends the arrival
+	update(func(record *StorageStateRecord) { record.StoreInUse = &from })
+	if err := sidecar.BeginStoreMoveDurably(); err != nil {
+		t.Fatal(err)
+	}
+	update(func(record *StorageStateRecord) {
 		record.StoreArriving, record.StoreHere, record.StoresBeside = &here, true, [][]byte{bytes.Clone(here.GenesisSha256)}
 	})
+	service := open()
 	reads("before its log is there", SidecarLogoutStorageUnknown, true)
 	written := map[string][]byte{ConfigEntryKey(net.networkId, 0): net.signedGenesis}
 	for digest, rows := range net.source.rows {
@@ -890,7 +969,10 @@ func TestASignOutReadsTheStoreThatAMoveBroughtHere(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	open(func(record *StorageStateRecord) { record.StoreArriving, record.StoreInUse = nil, &here })
+	if _, err := sidecar.CompleteStoreMoveTo(across.store(taker)); err != nil {
+		t.Fatal(err)
+	}
+	open()
 	held := reads("once it is there", SidecarLogoutStorageShared, false)
 	if !slices.ContainsFunc(held.Others, func(other SidecarLogoutOther) bool { return other.SidecarId == across.holder.sidecarId }) {
 		t.Errorf("a sign-out names %+v, not the device that had the storage before", held.Others)

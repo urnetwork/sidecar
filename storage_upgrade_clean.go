@@ -6,8 +6,9 @@
 //	waits    while the store here holds a repo that its moving hasn't freed whole, or a deleted one, which its person can
 //	         still restore for up to 7 days. One that is restored moves like any other
 //	ends     this device's designation in the log, so that every device leaves this store
-//	leaves   recorded with the store's directory first: this device's own clients change over, the store closes, and the
-//	         directory goes. A cut in there goes on from the record, since nothing opens the store again
+//	leaves   recorded with the store's directory first: this device's own clients change over, the store closes, in use
+//	         or as the move's source, and the directory goes. A cut in there goes on from the record, since nothing opens
+//	         the store again
 //
 // A storage kept from an earlier device lies at another place and isn't touched.
 
@@ -142,6 +143,11 @@ func hostedStorageComesFrom(state *ConfigState, sidecarId Id) bool {
 	return false
 }
 
+// Whether this device is leaving the store that the move took from it, or has left it: nothing opens that one again.
+func (self *SidecarMigration) leavesStore() bool {
+	return self.Upgrade != nil && self.Upgrade.LeftStore != ""
+}
+
 // Leaves the store whose designation ended, and removes it. The record names its directory.
 func (self *storageTeamMover) leaveHome(ctx context.Context, engine *StorageMigrationEngine, migration *SidecarMigration) error {
 	identity, component := self.sidecar.currentIdentity(), self.sidecar.storageComponent()
@@ -164,7 +170,8 @@ func (self *storageTeamMover) leaveHome(ctx context.Context, engine *StorageMigr
 	}
 	self.sidecar.hostedRepos().clear()
 	component.reconcile()
-	if component.Service() != nil {
+	// its jobs would go on over a directory that is going, and take what is missing for damage
+	if component.Service() != nil || component.sourceStandsAt(migration.Upgrade.LeftStore) {
 		return fmt.Errorf("%w: the store that moved is still open", ErrStorageMoveAway)
 	}
 	if err := ctx.Err(); err != nil {

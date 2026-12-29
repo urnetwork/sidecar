@@ -229,6 +229,9 @@ type TeamAgentUse struct {
 	// What can be done now.
 	CanSend bool `json:"can_send,omitempty"`
 	CanStop bool `json:"can_stop,omitempty"`
+	// The person opened the way to its device, for the control connection that asked, also where the device is away. Said by
+	// ur daemon alone.
+	Opened bool `json:"opened,omitempty"`
 	// Of the newest task, nil before the first.
 	Answer *TeamAgentAnswer `json:"answer,omitempty"`
 }

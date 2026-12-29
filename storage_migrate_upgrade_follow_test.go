@@ -125,6 +125,31 @@ func (self *storageUpgradeFollowTest) pass(t *testing.T) (wait time.Duration, as
 	return wait, self.asked - before, inUse.Mode == StorageModeHosted
 }
 
+// A holder that goes off while it moves the storage up falls silent, and a device with the plan asks our servers about the
+// move once more: their answer from before, that nobody moves the storage, is no longer kept for its minute.
+func TestAHolderThatGoesOffOnItsWayUpHasItsMoveShown(t *testing.T) {
+	follow := newStorageUpgradeFollowTest(t, newTestConfigNet(t), false)
+	follow.answers(t)
+	moves := follow.device.StorageMoves()
+	func() {
+		moves.stateLock.Lock()
+		defer moves.stateLock.Unlock()
+		moves.elsewhere, moves.elsewhereAt, moves.elsewhereOld = &StorageServedMoves{}, follow.clock.Now(), false
+	}()
+	old := func() bool {
+		moves.stateLock.Lock()
+		defer moves.stateLock.Unlock()
+		return moves.elsewhereOld
+	}
+	if _, remote := follow.device.remoteStoreBeforeUpgrade(); remote == nil || old() {
+		t.Fatalf("CONTROL FAILED: a device with a plan at another's store %t, its answer is old %t", remote != nil, old())
+	}
+	follow.goesAway(t)
+	if !old() {
+		t.Error("the holder fell silent, and this device goes on for a minute saying that nobody moves the storage")
+	}
+}
+
 // §11.13.1's switch row for another device of a store that moved up: it takes the hosted store once that has the network's
 // log, whether the holder is silent or answers, and for neither a holder's silence alone nor a hosted copy a move down left.
 func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {

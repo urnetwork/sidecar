@@ -1703,6 +1703,25 @@ func TestSettledConnectionReadReadsAgainAfterTheStateMoved(t *testing.T) {
 	}
 }
 
+// TOOL-4. So is one that met another of the person's devices at a secret repo, whose scope ends with its deletion: their
+// act on one connection does not fail for another one.
+func TestSettledConnectionReadPassesARepoBeingDeleted(t *testing.T) {
+	for _, noServiceToken := range []error{errEvsNoServiceToken, errGkmNoServiceToken} {
+		fixture := newTestConnectionServiceWorld(t)
+		fixture.offer(4, testConnectionServiceDefinitions())
+		reads := 0
+		services, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) ([]*ServiceListedService, error) {
+			if reads += 1; reads == 1 {
+				return nil, testRepoScopeRefused(noServiceToken)
+			}
+			return fixture.core.ConnectionServices(ctx)
+		})
+		if err != nil || reads != 2 || len(services) == 0 {
+			t.Errorf("after %d reads, the first of which met %v, the person got %d services, %v", reads, noServiceToken, len(services), err)
+		}
+	}
+}
+
 // A device the network removed is refused at once.
 func TestSettledConnectionReadRefusesARemovedDeviceAtOnce(t *testing.T) {
 	fixture := newTestConnectionServiceWorld(t)

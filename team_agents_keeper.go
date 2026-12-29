@@ -90,6 +90,12 @@ func withTeamAgentPermits(ctx context.Context, permits teamAgentPermits) context
 	return context.WithValue(ctx, teamAgentPermitsKey{}, permits)
 }
 
+// Whether a permission for links to device stands in ctx. Never where links need none.
+func teamAgentPermitted(ctx context.Context, device Id) bool {
+	permits, ok := ctx.Value(teamAgentPermitsKey{}).(teamAgentPermits)
+	return ok && permits(ctx, device) != nil
+}
+
 // The link to one device, held while it is opened.
 type teamAgentLink struct {
 	lock    sync.Mutex

@@ -102,6 +102,9 @@ type ThreadScanSettings struct {
 	// The longest a scan in an enclave's container takes before its folder is filed unverified: 90 seconds, which leaves
 	// ThreadSettings.EndCheckTimeout time to file it and the run's questions.
 	ContainerScanTimeout time.Duration
+	// The container's root as the worker that scans it opens it, "/" for the enclave's own (serveThreadContainer). The
+	// store a repository there borrows its objects from is named by its place in the container. Empty for a device's scan.
+	root string
 }
 
 // The scan's defaults.
