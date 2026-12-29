@@ -25,7 +25,7 @@ func (self *GkmGroupClient) HandOnRepoKey(ctx context.Context, repoId Id) (bool,
 		// a sync that was cut short handed on nothing, and this device may hold the generation all the same
 		syncErr = errors.Join(syncErr, manager.answerLateInFlow(ctx))
 	}
-	late, err := manager.lateDeliveryInFlow()
+	late, err := manager.lateDeliveryInFlow(ctx)
 	if err != nil {
 		return false, errors.Join(syncErr, err)
 	}

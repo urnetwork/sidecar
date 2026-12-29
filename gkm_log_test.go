@@ -168,6 +168,51 @@ func otherLogAlarms(device *gkmFlowDevice) int {
 	return count
 }
 
+// A merge names a repo in its new log before gkm has a group of it there. A device with the old log's keys takes no step
+// with them meanwhile, and raises no alarm of a repo that is only on its way. Once a group is there that didn't take the
+// keys along, it says so, once.
+func TestAComingReposKeysOfAnotherLogRaiseNoAlarm(t *testing.T) {
+	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.holdAll()
+	a := world.flows[world.a]
+	world.stateFor()
+	// the rotation names the log of the records
+	if _, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	world.followOtherLog(6, 5)
+	refused := func(when string) {
+		t.Helper()
+		for range 2 {
+			if err := a.client.SyncRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a sync %s: %v", when, err)
+			}
+			if _, err := a.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a write %s: %v", when, err)
+			}
+			if _, err := a.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a rotation %s: %v", when, err)
+			}
+		}
+	}
+
+	forms := world.store.repoForms[world.repoId]
+	delete(world.store.repoForms, world.repoId)
+	refused("before gkm has a group")
+	if len(a.alarms) != 0 {
+		t.Errorf("a repo on its way raised %+v", a.alarms)
+	}
+
+	world.store.repoForms[world.repoId] = forms
+	refused("at a group without the keys")
+	if len(a.alarms) != 1 || otherLogAlarms(a) != 1 {
+		t.Errorf("the alarms once gkm has a group: %+v", a.alarms)
+	}
+	if count := len(world.store.groupGenerations[world.groupId]); count != 2 {
+		t.Errorf("gkm holds %d generations", count)
+	}
+}
+
 // Moves the world's log so far on that it retains no pin up to now, and gives every client its tip.
 func (self *gkmFlowWorld) retainNoEarlierPin() *sidecartest.FakeGkmAuthView {
 	self.t.Helper()
@@ -485,6 +530,15 @@ func TestACarriedFormTakesTheRecordsOfTheLogItNames(t *testing.T) {
 		if c.log != nil {
 			if err := writer.client.TestNameRecordsLog(world.repoId, c.log); err != nil {
 				t.Fatal(err)
+			}
+		}
+		if c.takes && c.log != nil {
+			// a write that comes before the sync which follows the form is refused, and tells nobody of a refused repo
+			if _, err := writer.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a write before the form is followed: %v", err)
+			}
+			if len(writer.alarms) != 0 {
+				t.Errorf("a repo whose keys are on their way raised %+v", writer.alarms)
 			}
 		}
 

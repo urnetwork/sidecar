@@ -15,17 +15,22 @@
 //	         the word of a device of that log alone (checkCarrier; owner decisions 1259 and 1263)
 //	refused  a repo of the state whose records are of another log isn't followed, and nothing this device does by itself
 //	         ends that: it raises an alarm (alarmOtherLog)
+//	coming   a merge names a repo in its new log before it forms the group there that carries the ladder. Until gkm has
+//	         a group of the repo, and while its form there says that it carries a ladder, which a sync judges, the flows
+//	         are refused all the same, with no alarm (refuseOtherLog)
 
 package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -70,11 +75,11 @@ func (self *GkmGroupClient) putRecordsLog(repoId Id, log []byte) error {
 // Names state's log as the one of the repo's records, before a flow keeps the first generation of them; checkRecordsLog
 // where this device holds one already. The name comes first, so no cut leaves a generation without it. The caller holds
 // the group's flow.
-func (self *gkmGroupManager) startRecordsLog(state GkmAuthView) error {
+func (self *gkmGroupManager) startRecordsLog(ctx context.Context, state GkmAuthView) error {
 	client := self.client
 	switch _, err := client.newestHeldGeneration(self.repoId); {
 	case err == nil:
-		return self.checkRecordsLog(state)
+		return self.checkRecordsLog(ctx, state)
 	case !errors.Is(err, ErrGkmKeyMissing):
 		return err
 	}
@@ -91,7 +96,7 @@ func (self *gkmGroupManager) startRecordsLog(state GkmAuthView) error {
 
 // Nil where the repo's records are of state's log, or this device holds no generation of the repo; errGkmOtherLog,
 // alarmed, where they are of another. The caller holds the group's flow.
-func (self *gkmGroupManager) checkRecordsLog(state GkmAuthView) error {
+func (self *gkmGroupManager) checkRecordsLog(ctx context.Context, state GkmAuthView) error {
 	client := self.client
 	log := gkmStateLog(state)
 	if log == nil {
@@ -109,7 +114,7 @@ func (self *gkmGroupManager) checkRecordsLog(state GkmAuthView) error {
 		return err
 	}
 	if named != nil {
-		return self.alarmOtherLog(state, newest)
+		return self.refuseOtherLog(ctx, state, newest)
 	}
 	floor, err := self.recordsFloor(newest)
 	if err != nil {
@@ -117,7 +122,7 @@ func (self *gkmGroupManager) checkRecordsLog(state GkmAuthView) error {
 	}
 	switch standing := gkmPinStanding(state, floor); {
 	case errors.Is(standing, ErrGkmAuthOffChain):
-		return self.alarmOtherLog(state, newest)
+		return self.refuseOtherLog(ctx, state, newest)
 	case errors.Is(standing, ErrGkmAuthAhead):
 		// the state may lag its own log: each flow waits by the pin's position
 		return nil
@@ -127,7 +132,7 @@ func (self *gkmGroupManager) checkRecordsLog(state GkmAuthView) error {
 			return fmt.Errorf("the log this sidecar enrolled in: %w", err)
 		}
 		if len(enrolled) != 0 && !bytes.Equal(enrolled, log) {
-			return self.alarmOtherLog(state, newest)
+			return self.refuseOtherLog(ctx, state, newest)
 		}
 	}
 	return client.putRecordsLog(self.repoId, log)
@@ -158,6 +163,24 @@ func (self *gkmGroupManager) recordsFloor(newest *gkmHeldGeneration) (*bridge.Au
 	return held.generation.Rotate.GetAuth(), nil
 }
 
+// errGkmOtherLog, alarmed once gkm has a group of the repo whose form carries no ladder: the form of a merge's group takes
+// the records along, and this device refuses nothing of a repo whose keys aren't there yet. Whether a form that carries one
+// may take them adoptReformInFlow judges, with an alarm of its own. Where gkm gives no answer, the next flow asks again.
+func (self *gkmGroupManager) refuseOtherLog(ctx context.Context, state GkmAuthView, newest *gkmHeldGeneration) error {
+	if self.otherLogAlarmed || state.Repo(self.repoId) == nil {
+		return errGkmOtherLog
+	}
+	form, err := self.client.serviceForm(ctx, self.repoId, Id{})
+	if err == nil && form == nil || ctx.Err() != nil || errors.Is(err, ErrGkmUnavailable) {
+		return errGkmOtherLog
+	}
+	body := &protocol.GroupForm{}
+	if err == nil && proto.Unmarshal(form.GetBody(), body) == nil && len(body.GetMoved()) != 0 {
+		return errGkmOtherLog
+	}
+	return self.alarmOtherLog(state, newest)
+}
+
 // errGkmOtherLog, with an alarm the first time this process meets it for a repo that state holds: this device goes on
 // reading what it kept of the repo and follows it no further. A repo of the other log alone is nothing to follow here.
 func (self *gkmGroupManager) alarmOtherLog(state GkmAuthView, newest *gkmHeldGeneration) error {
@@ -176,9 +199,9 @@ func (self *gkmGroupManager) alarmOtherLog(state GkmAuthView, newest *gkmHeldGen
 // the records are of that log, and any other only where they are of state's. carried holds the forms of the walk that
 // carry one, the nearest to this device's group last. Records with no log named go with either, as their ladder still
 // has to match the form's.
-func (self *gkmGroupManager) checkFormLog(state GkmAuthView, carried []*gkmVerifiedForm) error {
+func (self *gkmGroupManager) checkFormLog(ctx context.Context, state GkmAuthView, carried []*gkmVerifiedForm) error {
 	if len(carried) == 0 {
-		return self.checkRecordsLog(state)
+		return self.checkRecordsLog(ctx, state)
 	}
 	named, err := self.client.recordsLog(self.repoId)
 	if err != nil || named == nil || bytes.Equal(named, carried[len(carried)-1].moved.SourceGenesis[:]) {

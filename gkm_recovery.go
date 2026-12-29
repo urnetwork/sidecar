@@ -421,9 +421,9 @@ func (self *GkmGroupClient) checkRecoveryLadderEntry(ctx context.Context, repoId
 }
 
 // Keeps a generation a RecoveryWrap opened at state and moves the generation pin where its checks passed.
-func (self *gkmGroupManager) keepRecoveredInFlow(state GkmAuthView, groupId Id, held *gkmHeldGeneration) error {
+func (self *gkmGroupManager) keepRecoveredInFlow(ctx context.Context, state GkmAuthView, groupId Id, held *gkmHeldGeneration) error {
 	client := self.client
-	if err := self.startRecordsLog(state); err != nil {
+	if err := self.startRecordsLog(ctx, state); err != nil {
 		return err
 	}
 	if err := client.putHeldGeneration(self.repoId, held); err != nil {
@@ -556,7 +556,7 @@ func (self *GkmGroupClient) AnchorRecovery(ctx context.Context, args *GkmRecover
 	if err := func() error {
 		manager.keyReadLock.Lock()
 		defer manager.keyReadLock.Unlock()
-		if err := manager.keepRecoveredInFlow(state, groupId, held); err != nil {
+		if err := manager.keepRecoveredInFlow(ctx, state, groupId, held); err != nil {
 			return err
 		}
 		return self.args.Secrets.Put(gkmRecoveryPhaseRecord, []byte{gkmRecordVersion, gkmRecoveryPhaseAnchored})
@@ -687,7 +687,7 @@ func (self *gkmGroupManager) recoverInFlow(ctx context.Context, args *GkmRecover
 		if err != nil {
 			return finish(err)
 		}
-		if err := self.keepRecoveredInFlow(state, groupId, held); err != nil {
+		if err := self.keepRecoveredInFlow(ctx, state, groupId, held); err != nil {
 			return nil, err
 		}
 		self.walkLadderForLater(ctx, state, groupId)

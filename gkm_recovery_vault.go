@@ -70,7 +70,7 @@ func (self *GkmGroupClient) OpenVaultByRecovery(ctx context.Context, binding *Gk
 	if err := func() error {
 		manager.keyReadLock.Lock()
 		defer manager.keyReadLock.Unlock()
-		return manager.keepRecoveredInFlow(state, groupId, recovered)
+		return manager.keepRecoveredInFlow(ctx, state, groupId, recovered)
 	}(); err != nil {
 		return err
 	}
@@ -158,7 +158,7 @@ func (self *GkmGroupClient) OpenConfigByRecovery(ctx context.Context, args *GkmR
 	if err := func() error {
 		manager.keyReadLock.Lock()
 		defer manager.keyReadLock.Unlock()
-		return manager.keepRecoveredInFlow(state, groupId, recovered)
+		return manager.keepRecoveredInFlow(ctx, state, groupId, recovered)
 	}(); err != nil {
 		return err
 	}
