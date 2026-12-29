@@ -1669,7 +1669,7 @@ func (self *AgentsTools) Call(ctx context.Context, name string, caller *AgentsTo
 		decoder := json.NewDecoder(strings.NewReader(string(args)))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(v); err != nil {
-			return fmt.Errorf("%w: %s's arguments", ErrAgentToolArguments, name)
+			return harnessArgumentsRefused(fmt.Errorf("%w: %s's arguments", ErrAgentToolArguments, name), err, v)
 		}
 		return nil
 	}

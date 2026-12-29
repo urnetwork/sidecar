@@ -172,7 +172,7 @@ func harnessToolsLoadNames(settings *HarnessSettings, args []byte) ([]string, er
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&decoded); err != nil {
-		return nil, fmt.Errorf("%w: %v", errHarnessToolsLoadArgs, err)
+		return nil, harnessArgumentsRefused(errHarnessToolsLoadArgs, err, decoded)
 	}
 	if _, err := decoder.Token(); err != io.EOF {
 		return nil, fmt.Errorf("%w: more after the arguments", errHarnessToolsLoadArgs)

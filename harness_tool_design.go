@@ -263,7 +263,8 @@ func (self *harnessDesignResult) toolResult(network harnessDesignNetwork, data a
 	return result, nil
 }
 
-// args decoded into v as MCP's framework takes them: an object of v's keys and no other, refused with constant text.
+// args decoded into v as MCP's framework takes them: an object of v's keys and no other, refused by v's own names and what
+// each takes, never with a word of the call.
 func harnessDesignArgs(args []byte, v any) error {
 	if len(bytes.TrimSpace(args)) == 0 {
 		args = []byte("{}")
@@ -271,10 +272,10 @@ func harnessDesignArgs(args []byte, v any) error {
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(v); err != nil {
-		return errHarnessDesignArguments
+		return harnessArgumentsRefused(errHarnessDesignArguments, err, v)
 	}
 	if decoder.More() {
-		return errHarnessDesignArguments
+		return fmt.Errorf("%w: %s", errHarnessDesignArguments, harnessToolNotOneObject)
 	}
 	return nil
 }

@@ -337,7 +337,7 @@ func TestHarnessToolsLoadRefusesTheWholeCall(t *testing.T) {
 		"empty":    `Arguments member "names" must have at least 1 item.`,
 		"extra":    `Arguments accepts only "names".`,
 		"trailing": "Provide one JSON object as the tool arguments.",
-		"long": fmt.Sprintf(`Arguments member "names" item must have at most %d characters.`,
+		"long": fmt.Sprintf(`Arguments member "names" item 2 must have at most %d characters. It has`,
 			DefaultHarnessSettings().ToolsLoadNameByteCount),
 	}
 	for id := range refused {

@@ -540,7 +540,10 @@ func gitToolArgv(args []byte) ([]string, error) {
 	}{}
 	decoder := json.NewDecoder(strings.NewReader(string(args)))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(in); err != nil || in.Args == nil {
+	if err := decoder.Decode(in); err != nil {
+		return nil, harnessArgumentsRefused(errGitToolArgs, err, in)
+	}
+	if in.Args == nil {
 		return nil, errGitToolArgs
 	}
 	return in.Args, nil

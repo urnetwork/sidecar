@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -74,8 +75,11 @@ func harnessJobLines(text string, from, lines *int) string {
 // queued, as job_wait's is.
 func harnessJobReadCall(ctx context.Context, tool *harnessAgentTool, call *HarnessCall, caller *harnessAgent, args []byte) (*HarnessToolResult, error) {
 	in := &harnessJobReadArgs{}
-	if harnessDesignArgs(args, in) != nil || in.Id == "" || in.From != nil && *in.From < 1 || in.Lines != nil && *in.Lines < 1 {
-		return nil, errHarnessAgentArguments
+	if err := harnessDesignArgs(args, in); err != nil {
+		return nil, err
+	}
+	if in.Id == "" || in.From != nil && *in.From < 1 || in.Lines != nil && *in.Lines < 1 {
+		return nil, fmt.Errorf(`%w: "id" is a job's, and "from" and "lines" are 1 or more`, errHarnessAgentArguments)
 	}
 	view, untrusted, err := caller.jobs.read(in.Id, false)
 	if err != nil {
@@ -113,8 +117,11 @@ func harnessJobStopCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 	var in struct {
 		Id string `json:"id"`
 	}
-	if harnessDesignArgs(args, &in) != nil || in.Id == "" {
-		return nil, errHarnessAgentArguments
+	if err := harnessDesignArgs(args, &in); err != nil {
+		return nil, err
+	}
+	if in.Id == "" {
+		return nil, fmt.Errorf(`%w: "id" is a job's`, errHarnessAgentArguments)
 	}
 	view, untrusted, err := caller.jobs.read(in.Id, true)
 	if err != nil {
@@ -154,13 +161,16 @@ func (self *harnessJobs) read(id string, stop bool) (*harnessJobView, bool, erro
 // Validate ids and timeout before yielding the parent's slot.
 func harnessJobWaitCall(ctx context.Context, tool *harnessAgentTool, call *HarnessCall, caller *harnessAgent, args []byte) (*HarnessToolResult, error) {
 	in := &harnessJobWaitArgs{}
-	if harnessDesignArgs(args, in) != nil || len(in.Ids) == 0 || in.Mode != "any" && in.Mode != "all" {
-		return nil, errHarnessAgentArguments
+	if err := harnessDesignArgs(args, in); err != nil {
+		return nil, err
+	}
+	if len(in.Ids) == 0 || in.Mode != "any" && in.Mode != "all" {
+		return nil, fmt.Errorf(`%w: "ids" is a list of jobs and "mode" is any or all`, errHarnessAgentArguments)
 	}
 	seen := map[string]bool{}
 	for _, id := range in.Ids {
 		if id == "" || seen[id] {
-			return nil, errHarnessAgentArguments
+			return nil, fmt.Errorf(`%w: "ids" names each job once`, errHarnessAgentArguments)
 		}
 		seen[id] = true
 	}

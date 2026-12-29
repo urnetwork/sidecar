@@ -28,7 +28,7 @@ func TestHarnessToolSchemaWaitStringLists(t *testing.T) {
 			{args: `{"agents":["alpha","beta"],"mode":"any","timeout_ms":0}`},
 			{args: `{"mode":"all","agents":["first","second"]}`},
 			{args: `{"agents":[]}`, want: `member "agents" must have at least 1 item`},
-			{args: `{"agents":["child",false]}`, want: `item must have type string`},
+			{args: `{"agents":["child",false]}`, want: `item 2 must have type string`},
 			{args: `{"agents":[null]}`, want: `item must have type string`},
 			{args: `{"agents":"child"}`, want: `member "agents" must have type array`},
 			{args: `{"agents":["synthetic-private","child","synthetic-private"]}`, want: `member "agents" must have unique items`},

@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -84,8 +85,11 @@ func (self *harnessListTool) Execute(ctx context.Context, callId string, raw []b
 	if len(raw) > 0 {
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.DisallowUnknownFields()
-		if decoder.Decode(&args) != nil || args == nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
-			return nil, errHarnessAgentArguments
+		if err := decoder.Decode(&args); err != nil {
+			return nil, harnessArgumentsRefused(errHarnessAgentArguments, err, &harnessListArgs{})
+		}
+		if args == nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+			return nil, fmt.Errorf("%w: %s", errHarnessAgentArguments, harnessToolNotOneObject)
 		}
 	}
 	include, err := agentToolInclude(args.Untrusted)

@@ -697,6 +697,9 @@ func harnessToolArgs(args []byte, v any) error {
 		args = []byte("{}")
 	}
 	if err := json.Unmarshal(args, v); err != nil {
+		if issue := ToolArgumentsIssue(err, v); issue != "" {
+			return fmt.Errorf("the arguments do not read: %s", issue)
+		}
 		return fmt.Errorf("the arguments do not read: %w", err)
 	}
 	return nil

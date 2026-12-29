@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -271,8 +272,9 @@ func validateHarnessQuestions(questions []HarnessQuestion) error {
 		return fmt.Errorf("%w: give one to four questions", ErrHarnessQuestionInvalid)
 	}
 	for i, question := range questions {
-		if !validHarnessQuestionText(question.Question, 300, false) || !validHarnessQuestionText(question.Header, harnessQuestionHeaderCharCount, false) {
-			return fmt.Errorf("%w: question %d needs a question of up to 300 characters and a header of up to %d", ErrHarnessQuestionInvalid, i+1, harnessQuestionHeaderCharCount)
+		if issue := harnessQuestionTextIssue("question", question.Question, 300, false) +
+			harnessQuestionTextIssue("header", question.Header, harnessQuestionHeaderCharCount, false); issue != "" {
+			return fmt.Errorf("%w: question %d%s", ErrHarnessQuestionInvalid, i+1, issue)
 		}
 		if len(question.Options) < 2 || len(question.Options) > 4 ||
 			question.Recommended != nil && (*question.Recommended < 0 || *question.Recommended >= len(question.Options)) {
@@ -281,9 +283,16 @@ func validateHarnessQuestions(questions []HarnessQuestion) error {
 		labels := []string{"Other", "Approve"}
 		for j, option := range question.Options {
 			label := harnessQuestionLabelKey(option.Label)
-			if !validHarnessQuestionText(option.Label, 60, false) || !validHarnessQuestionText(option.Description, 200, false) ||
-				option.Preview != "" && (len(option.Preview) > harnessQuestionPreviewByteCount || !validHarnessQuestionText(option.Preview, harnessQuestionPreviewByteCount, true)) {
-				return fmt.Errorf("%w: question %d option %d needs a label of up to 60 characters, a description of up to 200, and an optional plain-text preview of up to 2 KiB", ErrHarnessQuestionInvalid, i+1, j+1)
+			issue := harnessQuestionTextIssue("label", option.Label, 60, false) + harnessQuestionTextIssue("description", option.Description, 200, false)
+			switch {
+			case option.Preview == "":
+			case harnessQuestionPreviewByteCount < len(option.Preview):
+				issue += fmt.Sprintf(`: "preview" has %d bytes, and at most %d fit`, len(option.Preview), harnessQuestionPreviewByteCount)
+			default:
+				issue += harnessQuestionTextIssue("preview", option.Preview, harnessQuestionPreviewByteCount, true)
+			}
+			if issue != "" {
+				return fmt.Errorf("%w: question %d option %d%s", ErrHarnessQuestionInvalid, i+1, j+1, issue)
 			}
 			if label == "" || slices.ContainsFunc(labels, func(earlier string) bool { return strings.EqualFold(earlier, label) }) {
 				return fmt.Errorf("%w: question %d needs distinct labels and reserves Other and Approve", ErrHarnessQuestionInvalid, i+1)
@@ -332,6 +341,23 @@ func harnessQuestionLabelKey(label string) string {
 		return strings.TrimSpace(plain)
 	}
 	return label
+}
+
+// Why the member's text can't stand on a card, as the end of a sentence that names the question, or empty. What the person
+// reads is never cut, so it says by how much the text is too long.
+func harnessQuestionTextIssue(member, text string, maxChars int, multiline bool) string {
+	name := ": " + strconv.Quote(member)
+	switch count := utf8.RuneCountInString(text); {
+	case validHarnessQuestionText(text, maxChars, multiline):
+		return ""
+	case strings.TrimSpace(text) == "":
+		return name + " needs text"
+	case maxChars < count:
+		return name + " has " + strconv.Itoa(count) + " characters, and at most " + strconv.Itoa(maxChars) + " fit"
+	case multiline:
+		return name + " holds a character that isn't plain text"
+	}
+	return name + " holds a line break or a character that isn't plain text"
 }
 
 // Checks nonblank UTF-8 text against its character limit and permitted line breaks.

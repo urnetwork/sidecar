@@ -112,7 +112,10 @@ func harnessMemoryNote(ctx context.Context, tool *harnessAgentTool, call *Harnes
 		How    string `json:"how"`
 		Source string `json:"source"`
 	}
-	if harnessDesignArgs(args, &in) != nil || !caller.mayRemember() || caller.memory.vault == (Id{}) {
+	if err := harnessDesignArgs(args, &in); err != nil {
+		return nil, err
+	}
+	if !caller.mayRemember() || caller.memory.vault == (Id{}) {
 		return nil, errHarnessMemorySource
 	}
 	settings := caller.harness.settings

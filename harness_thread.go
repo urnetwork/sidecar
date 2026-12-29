@@ -471,7 +471,7 @@ func harnessDecodeThreadFilings(args []byte, settings *ThreadSettings) ([]*harne
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
-		return nil, errors.Join(ErrThreadInvalid, err)
+		return nil, harnessArgumentsRefused(ErrThreadInvalid, err, request)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil, refused("more than one object")
