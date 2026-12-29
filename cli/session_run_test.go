@@ -577,9 +577,10 @@ func testSessionTrial(t *testing.T, scenario *session.Scenario, model *testSessi
 }
 
 // How far two runs of one scenario differ. The engine gives the same bytes the same answer, conversation after conversation,
-// since the product gives it neither a sampling nor a seed. Two runs differ because the Harness opens each run's system text
-// with a salt of its own, so the runner changes nothing here either. This asks one thing several times both ways, says how
-// many answers came, and fails where the salt makes no difference: twenty runs would then be one.
+// since the product gives it neither a sampling nor a seed. Two runs differ by the line that the engine is sent ahead of a
+// run's first message, made of the run's salt and the agent (infer_engine_opening.go), so the runner changes nothing here
+// either. This asks one thing several times both ways, each from a copy of the start that was read once, says how many
+// answers came, and fails where the salt makes no difference: twenty runs would then be one.
 func TestSessionModelAnswersAnew(t *testing.T) {
 	folder := os.Getenv(testSessionModelVariable)
 	if folder == "" {
@@ -610,15 +611,29 @@ func TestSessionModelAnswersAnew(t *testing.T) {
 	message := func(role sidecar.InferRole, text string) *sidecar.InferMessage {
 		return &sidecar.InferMessage{Role: role, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: text}}}
 	}
+	// as long as a start has to be for the engine to keep it
+	system := strings.Repeat("You help with stories. ", 1+settings.EngineOpeningMinByteCount/len("You help with stories. "))
+	type drawnRun struct {
+		runId   sidecar.Id
+		agentId sidecar.Id
+		salt    string
+	}
+	draw := func() *drawnRun {
+		salt, err := sidecar.NewInferCacheSalt(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &drawnRun{runId: sidecar.NewId(), agentId: sidecar.NewId(), salt: salt}
+	}
 	const count = 6
-	different := func(salt func() string) int {
+	different := func(run func() *drawnRun) int {
 		answers := map[string]int{}
 		for range count {
 			text := ""
-			agentId := sidecar.NewId()
+			drawn := run()
 			if err := model.Generate(t.Context(), &sidecar.InferCall{Entry: resolution.Entry, Effort: resolution.Effort, Name: resolution.Name, Request: &sidecar.InferRequest{
-				Model: resolution.Name, MaxOutput: 32, AgentId: &agentId,
-				Messages: []*sidecar.InferMessage{message(sidecar.InferRoleSystem, salt()+"\nYou help with stories."),
+				Model: resolution.Name, MaxOutput: 32, RunId: &drawn.runId, AgentId: &drawn.agentId,
+				Messages: []*sidecar.InferMessage{message(sidecar.InferRoleSystem, drawn.salt+"\n"+system),
 					message(sidecar.InferRoleUser, "Make up the first sentence of a story about a lamp.")},
 			}}, func(event *sidecar.InferEvent) {
 				if event.Kind == sidecar.InferEventText {
@@ -634,9 +649,8 @@ func TestSessionModelAnswersAnew(t *testing.T) {
 		}
 		return len(answers)
 	}
-	drawn := func() string { return "[ur:" + testSessionSha256([]byte(sidecar.NewId().String())) + "]" }
-	one := drawn()
-	same, salted := different(func() string { return one }), different(drawn)
+	one := draw()
+	same, salted := different(func() *drawnRun { return one }), different(draw)
 	fmt.Printf("%d requests of the same bytes got %d different answers, and %d with a salt each got %d\n", count, same, count, salted)
 	if salted < 2 {
 		t.Error("runs of one scenario would be one run")
