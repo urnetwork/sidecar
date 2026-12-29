@@ -272,6 +272,8 @@ type AgentsToolsArgs struct {
 	// Sidecar.ScanSharedWrite, which a message to another member's agent or into the Team inbox passes as any shared write
 	// does (DESIGN-COMPUTE §37.21's shared row); nil, where no Sidecar stands behind the client, scans none.
 	ScanSharedWrite func(text []byte) ([]RedactMatch, error)
+	// What the network calls its repositories, for the tools' answers; nil leaves the ids that cards and messages have.
+	Places func(ctx context.Context) *EvsPlaces
 }
 
 // The tools over one network's agents client: see the file header.
@@ -290,7 +292,8 @@ func NewAgentsTools(args *AgentsToolsArgs) (*AgentsTools, error) {
 // The tools on this Sidecar: its agents client, and its search index for agent_find.
 func (self *Sidecar) AgentsTools() (*AgentsTools, error) {
 	return NewAgentsTools(&AgentsToolsArgs{attached: self, Client: self.AgentsClient, Index: agentsSidecarIndex(self), SearchTeam: self.agentsSearchTeam,
-		EnclaveReach: self.agentsEnclaveReach, Secrets: self.safetySecrets, ScanSharedWrite: self.ScanSharedWrite})
+		EnclaveReach: self.agentsEnclaveReach, Secrets: self.safetySecrets, ScanSharedWrite: self.ScanSharedWrite,
+		Places: self.ReadablePlaces})
 }
 
 // This Sidecar's credentials as §27.7's secret rule reads them. An error comes with no matcher, never with a typed nil.
@@ -507,7 +510,7 @@ func (self *AgentsTools) Register(ctx context.Context, caller *AgentsToolCaller,
 		return nil, err
 	}
 	result := &AgentRegisterToolResult{Name: string(name), AgentRepo: agentCardIdText(view.Card.AgentRepo), AgentsRepo: agentCardIdText(place.agentsRepoId)}
-	return &AgentsToolAnswer{Text: "You are registered as " + string(name) + ".", Data: result}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: "You are registered as " + string(name) + ".", Data: result}), nil
 }
 
 // agent_summary's arguments.
@@ -608,7 +611,7 @@ func (self *AgentsTools) List(ctx context.Context, caller *AgentsToolCaller, arg
 	if err != nil {
 		return nil, err
 	}
-	return &AgentsToolAnswer{Text: list.ModelText(fence), Data: list, Untrusted: list.Untrusted}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: list.ModelText(fence), Data: list, Untrusted: list.Untrusted}), nil
 }
 
 // agent_find's arguments.
@@ -657,7 +660,7 @@ func (self *AgentsTools) Find(ctx context.Context, caller *AgentsToolCaller, arg
 		// several could be meant, or one that a writer nobody trusts describes: a message to it waits for the person
 		noteHeldWaitOf(ctx, &HarnessWait{Row: "K-64", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your pick of an agent"})
 	}
-	return &AgentsToolAnswer{Text: found.ModelText(fence), Data: found, Untrusted: found.Untrusted}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: found.ModelText(fence), Data: found, Untrusted: found.Untrusted}), nil
 }
 
 // One ref a message cites, as a tool takes it.
@@ -717,13 +720,13 @@ func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
 
 // The text a model reads of a send.
 func (self *AgentSendToolResult) text() string {
-	text := fmt.Sprintf("Sent, %s %d of thread %s, to %s.", self.Kind, self.Seq, self.Thread, self.To)
+	text := fmt.Sprintf("Sent, %s %d of thread %s, to %s.", self.Kind, self.Seq, ToolIdTextOf(self.Thread), self.To)
 	if self.Duplicate {
 		at := ""
 		if self.SentTime != "" {
 			at = " at " + self.SentTime
 		}
-		text = fmt.Sprintf("Not sent again: this same message to %s was already sent%s, in thread %s.", self.To, at, self.Thread)
+		text = fmt.Sprintf("Not sent again: this same message to %s was already sent%s, in thread %s.", self.To, at, ToolIdTextOf(self.Thread))
 	}
 	switch {
 	case self.RecipientStopped:
@@ -735,22 +738,6 @@ func (self *AgentSendToolResult) text() string {
 		text += fmt.Sprintf(" The message waits for %s.", self.Waits)
 	}
 	return text
-}
-
-// A ref list as the client takes it.
-func agentToolRefs(refs []*AgentToolRef) ([]*AgentMessageRef, error) {
-	parsed := []*AgentMessageRef{}
-	for _, ref := range refs {
-		if ref == nil {
-			return nil, fmt.Errorf("%w: a ref", ErrAgentToolArguments)
-		}
-		repoId, err := parseAgentCardId(ref.Repo, "refs.repo", false)
-		if err != nil {
-			return nil, fmt.Errorf("%w: a ref's repo", ErrAgentToolArguments)
-		}
-		parsed = append(parsed, &AgentMessageRef{RepoId: repoId, Path: ref.Path, Version: ref.Version})
-	}
-	return parsed, nil
 }
 
 // The repo thread lives in, among the member's: the caller's inbox ("" for the person, who has none to look in first),
@@ -1047,7 +1034,7 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 	if args.To == "" && args.Thread == "" {
 		return nil, fmt.Errorf("%w: agent_send names to, or a thread to continue", ErrAgentToolArguments)
 	}
-	refs, err := agentToolRefs(args.Refs)
+	refs, err := agentToolRefs(args.Refs, self.places(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -1071,9 +1058,9 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 	toAll := args.To == agentMessageToAll
 	inTeamInbox := false
 	if args.Thread != "" {
-		thread, err := ParseAgentThreadId(args.Thread)
+		thread, err := agentToolThread(args.Thread)
 		if err != nil {
-			return nil, fmt.Errorf("%w: the thread", ErrAgentToolArguments)
+			return nil, err
 		}
 		repoId, read, err := agentsThreadRepo(ctx, client, from, thread)
 		if err != nil {
@@ -1234,7 +1221,7 @@ func (self *AgentsTools) Send(ctx context.Context, caller *AgentsToolCaller, arg
 		return nil, err
 	}
 	result := agentSendToolResultOf(sent)
-	return &AgentsToolAnswer{Text: result.text(), Data: result}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: result.text(), Data: result}), nil
 }
 
 // A send's error as a tool answers it: a message out of its bounds is the arguments'.
@@ -1315,7 +1302,7 @@ func (self *AgentsTools) Broadcast(ctx context.Context, caller *AgentsToolCaller
 		// the member's own agents repo, the island's alone; a Team inbox is no island's
 		text += " " + island.Note()
 	}
-	return &AgentsToolAnswer{Text: text, Data: result}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: text, Data: result}), nil
 }
 
 // agent_close's arguments.
@@ -1328,9 +1315,9 @@ func (self *AgentsTools) Close(ctx context.Context, caller *AgentsToolCaller, ar
 	if args == nil {
 		return nil, fmt.Errorf("%w: agent_close takes a thread", ErrAgentToolArguments)
 	}
-	thread, err := ParseAgentThreadId(args.Thread)
+	thread, err := agentToolThread(args.Thread)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the thread", ErrAgentToolArguments)
+		return nil, err
 	}
 	client, err := self.client()
 	if err != nil {
@@ -1363,7 +1350,7 @@ func (self *AgentsTools) Close(ctx context.Context, caller *AgentsToolCaller, ar
 		return nil, err
 	}
 	result := agentSendToolResultOf(sent)
-	return &AgentsToolAnswer{Text: "Closed thread " + result.Thread + ".", Data: result}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: "Closed thread " + ToolIdTextOf(result.Thread) + ".", Data: result}), nil
 }
 
 // agent_inbox's arguments.
@@ -1561,9 +1548,9 @@ func (self *AgentsTools) Inbox(ctx context.Context, caller *AgentsToolCaller, ar
 	result := &AgentInboxResult{Messages: []*AgentInboxMessage{}}
 	var reads []*AgentMessageRead
 	if args.Thread != "" {
-		thread, err := ParseAgentThreadId(args.Thread)
+		thread, err := self.threadRead(ctx, client, name, args.Thread)
 		if err != nil {
-			return nil, fmt.Errorf("%w: the thread", ErrAgentToolArguments)
+			return nil, err
 		}
 		_, read, err := agentsThreadRepo(ctx, client, name, thread)
 		if err != nil {
@@ -1619,7 +1606,7 @@ func (self *AgentsTools) Inbox(ctx context.Context, caller *AgentsToolCaller, ar
 			return nil, err
 		}
 	}
-	return &AgentsToolAnswer{Text: result.ModelText(fence), Data: result, Untrusted: result.Untrusted}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: result.ModelText(fence), Data: result, Untrusted: result.Untrusted}), nil
 }
 
 // The inbox as a model reads it: each message's header, then its subject and body between untrusted-data markers,
@@ -1633,7 +1620,7 @@ func (self *AgentInboxResult) ModelText(fence func(sender string, text string) s
 		if 0 < i {
 			builder.WriteString("\n\n")
 		}
-		builder.WriteString(fmt.Sprintf("thread %s, %s %d, from %s (%s), to %s, %s\n", message.Thread, message.Kind, message.Seq,
+		builder.WriteString(fmt.Sprintf("thread %s, %s %d, from %s (%s), to %s, %s\n", ToolIdTextOf(message.Thread), message.Kind, message.Seq,
 			message.From, message.Trust, message.To, message.Created))
 		if message.Support != nil {
 			support := message.Support

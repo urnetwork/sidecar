@@ -97,7 +97,7 @@ func TestAttachedLaterRunIsLimitedByItsTool(t *testing.T) {
 	before := limits()
 	tool := &harnessAgentsTool{spec: &AgentToolSpec{Name: "harness_run"}}
 	result, err := tool.Execute(context.WithValue(t.Context(), harnessCallContextKey{}, call), "later", nil, nil)
-	if err != nil || result.Text != "run "+thread.String() {
+	if err != nil || result.Text != "run "+ToolIdTextOf(thread.String()) {
 		t.Fatalf("the later run answered %+v, %v", result, err)
 	}
 	if got := limits(); got != before+1 {

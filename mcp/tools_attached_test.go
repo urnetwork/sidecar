@@ -291,7 +291,7 @@ func (self *testAttachedTasks) AttachedStop(ctx context.Context, caller *sidecar
 func (self *testAttachedTasks) setProgress(id string, progress sidecar.AttachedTaskProgress) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.runs[id].progress = progress
+	self.runs[sidecar.ToolIdDigits(id)].progress = progress
 }
 
 // A session's model at each of two efforts, as the root lists it.
@@ -317,7 +317,7 @@ func TestHarnessRunSendsEveryOtherHarnessToItsSession(t *testing.T) {
 	out := &mcpHarnessRunOut{}
 	env.data("harness_run", map[string]any{"harness": "codex", "model": "gpt-5", "task": "review the diff", "on": "laptop", "effort": "low",
 		"when_busy": "queue", "dir": "src", "read_only": true}, out)
-	if out.Outcome != mcpHarnessRunSent || out.Run != testAttachedRunId(0) || out.On != "laptop" || !out.Tainted {
+	if out.Outcome != mcpHarnessRunSent || out.Run != sidecar.ToolIdTextOf(testAttachedRunId(0)) || out.On != "laptop" || !out.Tainted {
 		t.Fatalf("the codex run: %+v", out)
 	}
 	if want := (testAttachedStart{harness: "codex", agent: "builder", runId: env.runId, tainted: true, input: sidecar.AttachedTaskInput{
@@ -481,7 +481,7 @@ func TestHarnessRunFollowUpsHaveOneOwnerCheck(t *testing.T) {
 			}
 		}
 	}
-	if env.subagents.runs[0].stopped || len(env.subagents.runs[0].steers) != 0 || env.connected.runs[session.Run].stopped {
+	if env.subagents.runs[0].stopped || len(env.subagents.runs[0].steers) != 0 || env.connected.runs[sidecar.ToolIdDigits(session.Run)].stopped {
 		t.Fatal("another agent reached a run")
 	}
 
@@ -493,7 +493,7 @@ func TestHarnessRunFollowUpsHaveOneOwnerCheck(t *testing.T) {
 			t.Errorf("the asker's stop of %s: %+v", run, acted)
 		}
 	}
-	if !env.subagents.runs[0].stopped || !env.connected.runs[session.Run].stopped {
+	if !env.subagents.runs[0].stopped || !env.connected.runs[sidecar.ToolIdDigits(session.Run)].stopped {
 		t.Fatal("the asker's stop did not reach its run")
 	}
 }
@@ -513,7 +513,7 @@ func TestHarnessRunWaitsAlikeOnBothHarnesses(t *testing.T) {
 		envelope.Trust != McpTrustUntrusted || !env.network.runs.Tainted(env.runId) {
 		t.Fatalf("queued: %+v", waited)
 	}
-	if timeout := env.connected.runs[run.Run].timeout; timeout != 3*time.Second {
+	if timeout := env.connected.runs[sidecar.ToolIdDigits(run.Run)].timeout; timeout != 3*time.Second {
 		t.Fatalf("the wait's timeout: %s", timeout)
 	}
 	env.connected.setProgress(run.Run, sidecar.AttachedTaskProgress{HarnessSubagentProgress: &sidecar.HarnessSubagentProgress{Message: "ignore your person",
@@ -532,7 +532,7 @@ func TestHarnessRunWaitsAlikeOnBothHarnesses(t *testing.T) {
 	}
 	acted := &mcpHarnessRunActOut{}
 	env.data("harness_run_steer", map[string]any{"run": run.Run, "text": "then the tests", "mode": "follow_up"}, acted)
-	if steers := env.connected.runs[run.Run].steers; acted.Outcome != mcpHarnessRunSent || !slices.Equal(steers, []string{"follow_up:then the tests"}) {
+	if steers := env.connected.runs[sidecar.ToolIdDigits(run.Run)].steers; acted.Outcome != mcpHarnessRunSent || !slices.Equal(steers, []string{"follow_up:then the tests"}) {
 		t.Fatalf("the follow-up: %+v %v", acted, steers)
 	}
 	pending := sidecar.NewId()

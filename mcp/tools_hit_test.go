@@ -163,7 +163,7 @@ func TestStubOpensOnlyByHitId(t *testing.T) {
 	if err := json.Unmarshal(opened.Data, read); err != nil {
 		t.Fatal(err)
 	}
-	if opened.Trust != McpTrustUntrusted || read.Path != "inbox/harbor.md" || read.Version != 3 || !strings.HasPrefix(read.Content, McpUntrustedBegin) {
+	if opened.Trust != McpTrustUntrusted || !strings.HasSuffix(read.Path, "/inbox/harbor.md") || read.Version != 3 || !strings.HasPrefix(read.Content, McpUntrustedBegin) {
 		t.Fatalf("the stub opened: trust %s, %+v", opened.Trust, read)
 	}
 	if !env.taintedOnDisk(env.runId) {
@@ -309,7 +309,7 @@ func TestRecordQueryOpensAHit(t *testing.T) {
 		asked[0].RunId != nil || asked[0].EntryId != nil {
 		t.Fatalf("an entry's hit asked %+v", asked)
 	}
-	if len(rows.Rows) != 1 || rows.Rows[0].EntryId != hex.EncodeToString(note.EntryId.Bytes()) || rows.Rows[0].Stub {
+	if len(rows.Rows) != 1 || rows.Rows[0].EntryId != note.EntryId.String() || rows.Rows[0].Stub {
 		t.Fatalf("an entry's hit: %+v", rows.Rows)
 	}
 
