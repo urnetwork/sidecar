@@ -95,6 +95,7 @@ func openStorageWholeDown(ctx context.Context, sidecar *Sidecar, source StorageS
 	whole.log = sidecar.sidecarApi
 	access.Source, access.Destination = whole.from, whole.to
 	access.Repos, access.HandOver, access.Arrive = sidecar.storageWholeRepos, whole.handOver, whole.arrive
+	access.StillFrees = whole.stillFrees
 	access.Administer = sidecar.administerWholeRepo
 	return access, nil
 }
@@ -363,6 +364,15 @@ func (self *storageWholeDown) giveBack(ctx context.Context, migrationId Id, conf
 		return err
 	}
 	return self.sidecar.abandonStoreMove()
+}
+
+// Whether this device's store still deletes a copy of the repo that it gave away before this move.
+func (self *storageWholeDown) stillFrees(ctx context.Context, repoId Id) (bool, error) {
+	cluster, err := self.service.backend.BlobStore().FirstCluster()
+	if err != nil {
+		return false, err
+	}
+	return StorageStillFrees(ctx, cluster, repoId)
 }
 
 // The repo's arrival after its cut: placed, bound to the stopped source, its key objects copied.

@@ -1,11 +1,13 @@
 //go:build !sidecar_http && !ios_extension
 
 // What the engine does more for a whole move into a device's store, whichever way it was begun (storage_home.go;
-// owner decision 1593). Three rules, over the steps that every whole move has (storage_migrate_whole.go):
+// owner decision 1593). Four rules, over the steps that every whole move has (storage_migrate_whole.go):
 //
 //	fetch   every repo is copied into its mirror here before the source is asked to stop anything (homeFetch), so the time
 //	        in which nobody can write is that of the last changes and of this device's own disk, not of a connection.
 //	        Until then the move can be cancelled
+//	freed   a store that gave a repo away takes it back only once the last of that copy is deleted, ten minutes later at the
+//	        earliest. The source is asked to stop nothing before that (homeFreed), so the storage goes on where it is
 //	hold    no repo opens here and none is freed at the source before every repo of the move is verified and proven
 //	        (homeHolds). A stop before that leaves a source that has everything
 //	proof   the source takes the freeing of a repo only after this device's proof of it (storage_home_proof.go)
@@ -79,9 +81,33 @@ func (self *storageMigrationRun) homeFetch(ctx context.Context) error {
 			}
 		}
 	}
+	if err := self.homeFreed(ctx); err != nil {
+		return err
+	}
 	// from here the source may have stopped, whatever becomes of this process
 	home.Stage, home.Committed = StorageHomeStageArrive, true
 	return self.save()
+}
+
+// Whether the store here can take each repo now: errStorageWholeStillFreeing while it still deletes a copy that it gave away
+// earlier. The runner tries again meanwhile.
+func (self *storageMigrationRun) homeFreed(ctx context.Context) error {
+	if self.whole.StillFrees == nil {
+		return nil
+	}
+	for _, repo := range self.migration.Repos {
+		if repo.Finished() || repo.Unplaced {
+			continue
+		}
+		frees, err := self.whole.StillFrees(ctx, repo.RepoId)
+		if err == nil && frees {
+			err = errStorageWholeStillFreeing
+		}
+		if err != nil {
+			return errors.Join(errStorageMigrateRetryPending, err)
+		}
+	}
+	return nil
 }
 
 // Fetches the repo into this device's mirror, on from what a run that was cut off left there.

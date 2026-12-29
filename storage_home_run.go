@@ -179,6 +179,10 @@ func (self *StorageMoves) stepHome(job *storageMoveJob, engine *StorageMigration
 	wait, needNanoUsd, err = self.runStep(job, engine, migration, files)
 	switch {
 	case err == nil || errors.Is(err, errStorageMoveStopped):
+	case errors.Is(err, errStorageWholeStillFreeing):
+		// the store here isn't ready for it, and neither our servers nor the person have a part in that: the page goes on
+		// saying what is done
+		return StorageMoveWaitNone, 0, nil
 	case errors.Is(err, errStorageHomeAgain):
 		return StorageMoveWaitServer, 0, nil
 	case errors.Is(err, ErrStorageStoreUnreachable):
