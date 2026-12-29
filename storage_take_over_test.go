@@ -21,8 +21,10 @@ import (
 // A network whose storage was at the world's holder, and a device of its Owner's that keeps a full copy of it. The copy ends
 // at copiedThrough, and the device itself read the log through readThrough.
 type storageTakeTestCopy struct {
-	t             *testing.T
-	world         *storageJoinTestWorld
+	t     *testing.T
+	world *storageJoinTestWorld
+	// when the network's log begins, by which another log of the same network begins alike
+	startMs       int64
 	keeper        testConfigDevice
 	device        *storageJoinTestDevice
 	copiedThrough uint64
@@ -47,7 +49,7 @@ func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.Memb
 		memberId = testConfigId("a person who keeps a copy")
 		log.admitMember(log.owner, memberId, role)
 	}
-	take := &storageTakeTestCopy{t: t, world: world, keeper: log.device("keeper of a copy", memberId)}
+	take := &storageTakeTestCopy{t: t, world: world, startMs: startMs, keeper: log.device("keeper of a copy", memberId)}
 	log.admitDevice(log.owner, take.keeper, 0)
 	take.copiedThrough = uint64(len(log.entries))
 	if readsPastCopy {

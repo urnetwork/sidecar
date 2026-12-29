@@ -142,7 +142,7 @@ func TestACopyWhoseLogTheStorageLostComesBack(t *testing.T) {
 	}
 	defer offer.Reader.Close()
 	// the same storage up to its last entries, where other devices came in than the copy has
-	other := newStorageJoinTestWorld(t).net
+	other := newStorageJoinTestWorldOf(t, newStorageJoinTestNetAt(t, "joined network", "designating device", take.startMs)).net
 	for _, label := range []string{"another device", "a second one", "a third one"} {
 		other.admitDevice(other.owner, other.device(label, other.ownerMemberId), 0)
 	}
