@@ -402,6 +402,21 @@ func TestProgramEditorBoundedRetries(t *testing.T) {
 	}
 }
 
+// A model call that fails would ask the person what to do about it, and nobody is shown that question here: it ends the
+// run, after the one call, and the person reads that there is no proposal, not that something was canceled.
+func TestProgramEditorEndsAtAQuestion(t *testing.T) {
+	world := newTestProgramEditor(t)
+	world.args.AllowHistory = false
+	args := world.review(t)
+	world.router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorEngineFailed, Model: harnessTestModel, Message: "a synthetic failure"}})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	preview, err := world.controller.Propose(ctx, &args, true)
+	if !errors.Is(err, errProgramEditor) || errors.Is(err, context.Canceled) || preview != nil || len(world.router.made()) != 1 || world.saved != 0 || ctx.Err() != nil {
+		t.Fatalf("a run that asks its person: %v, %d calls", err, len(world.router.made()))
+	}
+}
+
 // A plan choice is per agent and exact model, separate from any generic acceptance and any edit.
 func TestProgramEditorPersonalPlans(t *testing.T) {
 	world := newTestProgramEditor(t)
