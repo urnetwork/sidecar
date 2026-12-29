@@ -93,6 +93,7 @@ func streamMovedRejectReply(destinationId connect.Id, transferKey connect.Transf
 	})
 }
 
+// The reply of reject to a StreamOpen on streamId, a stream frame.
 func streamRejectReplyOf(destinationId connect.Id, transferKey connect.TransferKey, streamId uint64, reject *protocol.StreamReject) subprotocolReply {
 	body, err := proto.Marshal(reject)
 	if err != nil {
