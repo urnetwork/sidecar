@@ -200,10 +200,10 @@ func TestProgramTemplateEvaluationTeaches(t *testing.T) {
 	if len(agents.evidence) != 1 {
 		t.Fatalf("the drafting model is asked %d times", len(agents.evidence))
 	}
-	// the first module, which needs no skill, may be among the six that are drawn
+	// it is written from what failed: of the six tasks drawn, the first module may be one, whose three runs pass without a skill
 	evidence := agents.evidence[0]
 	passed, failed := strings.Count(evidence, ": passed"), strings.Count(evidence, ": failed")
-	if passed != 0 && passed != 3 || passed+failed != 18 || !strings.Contains(evidence, "A kit is opened, used and closed.") ||
+	if passed != 0 || failed != 18 && failed != 15 || !strings.Contains(evidence, "A kit is opened, used and closed.") ||
 		strings.Contains(evidence, "want ") || strings.Contains(evidence, "_test") {
 		t.Fatalf("the drafting model reads %q", evidence)
 	}
