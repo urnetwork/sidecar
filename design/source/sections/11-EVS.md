@@ -4464,6 +4464,8 @@ repos     every repo the held log names is listed again at the start and once mo
 log       the held log stops first, durably, at its tip, and every later append answers 409 local_store_moved naming
           no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
           lost leaves it stopped, and the same run goes again: two sequencers never append to one log
+          A device whose statement the stopped log answers so learns where the log went, and sends the same bytes there
+          at once, so nobody is told that what they did waits
 back      an adoption api refuses while it holds none of the run gives the log back at the tip it stopped at, and the
           migration waits as it did before its start. Once api holds the run, the move only goes on. A tip handed over
           alone leaves no trace in what api holds, and api refuses it a second time once the plan has fallen again or
