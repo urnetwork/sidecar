@@ -487,6 +487,54 @@ func TestHeadCheckExchangeWitnessesBothWays(t *testing.T) {
 	}
 }
 
+// A side behind the other catches up and repeats the check once, whichever of the two began, so each has a witness of the
+// pin they now share. One that api serves nothing repeats nothing, and neither counts.
+func TestHeadCheckWhoWasBehindRepeatsTheCheck(t *testing.T) {
+	for _, check := range []struct {
+		name                           string
+		aVersion, bVersion             uint64
+		withheld                       bool
+		wantA, wantB                   bool
+		wantAsentCount, wantBsentCount int
+	}{
+		{name: "the initiator was behind", aVersion: 10, bVersion: 12, wantA: true, wantB: true, wantAsentCount: 2},
+		{name: "the responder was behind", aVersion: 12, bVersion: 10, wantA: true, wantB: true, wantAsentCount: 1, wantBsentCount: 1},
+		{name: "both were behind api", aVersion: 10, bVersion: 11, wantA: true, wantB: true, wantAsentCount: 2, wantBsentCount: 1},
+		{name: "the initiator is behind and stays so", aVersion: 10, bVersion: 12, withheld: true, wantAsentCount: 1},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			world := newTestHeadCheckWorldOf(t, 12)
+			a := world.add(testMainChain, check.aVersion, nil)
+			b := world.add(testMainChain, check.bVersion, nil)
+			if check.withheld {
+				world.api.withhold(a.sidecarId, check.aVersion)
+			}
+			if _, err := a.subprotocol.HeadCheckNow(t.Context(), Id(b.clientId)); err != nil {
+				t.Fatal(err)
+			}
+			// b's half ends with the check it repeats, which a has answered by then
+			for _, side := range []*testHeadCheckSide{b, a} {
+				if err := side.subprotocol.AwaitHeadCheckResponders(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, side := range []struct {
+				name          string
+				side          *testHeadCheckSide
+				want          bool
+				wantSentCount int
+			}{{"a", a, check.wantA, check.wantAsentCount}, {"b", b, check.wantB, check.wantBsentCount}} {
+				if at := side.side.stop.WitnessedAt(); !at.IsZero() != side.want {
+					t.Errorf("%s was witnessed at %s", side.name, at)
+				}
+				if count := len(side.side.sentHeadChecks(t)); count != side.wantSentCount {
+					t.Errorf("%s sent %d HeadChecks, want %d", side.name, count, side.wantSentCount)
+				}
+			}
+		})
+	}
+}
+
 // AwaitHeadCheckResponders joins the responder's half with HeadCheck still attached: once it returns, the
 // responder's witness is in at the exchange's time, so a clock move after it moves no witnessed_at, and the
 // next exchange runs and is joined the same way. With no HeadCheck attached it returns at once.
