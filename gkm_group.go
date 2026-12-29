@@ -168,6 +168,8 @@ type GkmGroupClientArgs struct {
 	RecoveryKeyAt          func(state GkmAuthView, memberId Id) (*GkmRecoveryKey, error)
 	OwnRecoveryKey         func(*GkmRecoveryKey) error
 	AwaitingRecoveryAnchor func() bool
+	// Told where RecoveryCodeOpens may answer otherwise than before. It must not call back into a rebind. Nil tells nobody.
+	RecoveryOpensChanged func()
 	// The repos this sidecar reads at its newest state, the list its token scopes come from: what each resync takes
 	// keys of. Nil follows only the repos this device already holds.
 	ReaderRepoIds func() []Id

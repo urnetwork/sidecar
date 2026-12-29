@@ -291,6 +291,17 @@ func TestGkmRecoveryCreationFormChecksItsOwnSignerAndPin(t *testing.T) {
 	}
 }
 
+// The log names a code's binding before its first wrap is written. A device that comes back from a copy of the store taken
+// between the two is admitted by the code, and the code opens nothing for it: the copy holds no wrap of the config group.
+func TestACopyTakenBeforeTheCodesWrapsDoesNotOpenWithTheCode(t *testing.T) {
+	world := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	clear(world.store.pathRecoveryWraps)
+	world.stateFor()
+	if err := world.r.client.AnchorRecovery(world.ctx, world.args()); !errors.Is(err, sidecar.ErrGkmKeyMissing) || len(world.anchored) != 0 {
+		t.Errorf("the anchor over a store with no wrap: %v", err)
+	}
+}
+
 // A device that recovers by code and that another device admitted meanwhile: the anchor runs on its member's own wrap as
 // for one a recovery key admitted, and from there on it is a device as any other. A recovery pass does nothing for it,
 // and the next rotation is wrapped to it as to every reader. Another member's device anchors on no code of this
@@ -520,6 +531,14 @@ func TestARebindSurvivesAKillBetweenItsSteps(t *testing.T) {
 		t.Fatalf("a rebind before its statement landed: %v", err)
 	}
 	bind(newKey, newKeySha256)
+	// whether the new code opens what the member's groups hold in the store
+	opens := func(step string, want bool) {
+		t.Helper()
+		if a.client.RecoveryCodeOpens(newKeySha256) != want || a.client.RecoveryCodeOpens(oldKeySha256) {
+			t.Errorf("%s the new code opens the groups: %t, the retired one %t", step, a.client.RecoveryCodeOpens(newKeySha256), a.client.RecoveryCodeOpens(oldKeySha256))
+		}
+	}
+	opens("before its wraps", false)
 
 	// a kill just after the new wrap's write: both bindings' wraps stand
 	world.store.plant("UploadRecoveryWrap", false)
@@ -535,14 +554,20 @@ func TestARebindSurvivesAKillBetweenItsSteps(t *testing.T) {
 	if resumed, err := a.client.ResumeRecoveryRebind(world.ctx); !resumed || err == nil {
 		t.Fatalf("the rebind killed at its delete: %v", err)
 	}
+	opens("before the rebind saw every wrap stand", false)
 	if len(world.store.recoveryWrapsOf(oldKeySha256)) != 1 || len(world.store.recoveryWrapsOf(newKeySha256)) != 1 {
 		t.Fatalf("after a kill at the delete: %d old, %d new", len(world.store.recoveryWrapsOf(oldKeySha256)), len(world.store.recoveryWrapsOf(newKeySha256)))
 	}
 	// a kill before the rotation's claim: the retired wraps are gone, the new one stands
 	a.restart()
 	world.store.plantCount("ClaimGeneration", true, 3)
+	told := a.recoveryOpensCount
 	if resumed, err := a.client.ResumeRecoveryRebind(world.ctx); !resumed || err == nil {
 		t.Fatalf("the rebind killed at its claim: %v", err)
+	}
+	opens("with its wraps, before the rotation,", true)
+	if a.recoveryOpensCount == told {
+		t.Error("nobody was told that the new code opens the groups now")
 	}
 	if len(world.store.recoveryWrapsOf(oldKeySha256)) != 0 || len(world.store.recoveryWrapsOf(newKeySha256)) < 1 || world.store.newestGeneration(world.groupId) != 2 {
 		t.Fatalf("after a kill at the claim: %d old, %d new, generation %d", len(world.store.recoveryWrapsOf(oldKeySha256)), len(world.store.recoveryWrapsOf(newKeySha256)), world.store.newestGeneration(world.groupId))
@@ -554,6 +579,7 @@ func TestARebindSurvivesAKillBetweenItsSteps(t *testing.T) {
 	if resumed, err := a.client.ResumeRecoveryRebind(world.ctx); resumed || err != nil {
 		t.Errorf("a finished rebind left its record: %v", err)
 	}
+	opens("after the rebind", true)
 	// the delete came after every wrap of the new binding
 	calls := world.store.callsOf("a")
 	if slices.Index(calls, "DeleteRecoveryWraps") < slices.Index(calls, "UploadRecoveryWrap") {

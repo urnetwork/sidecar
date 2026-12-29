@@ -338,6 +338,12 @@ type recoverTestGroups struct {
 	// what each run of the check answered
 	anchorErrs []error
 	repos      []*GkmRecoveryRepo
+	// the binding whose wraps stand in the member's groups, nil for none yet
+	wrapped []byte
+}
+
+func (self *recoverTestGroups) RecoveryCodeOpens(bindingKeySha256 []byte) bool {
+	return self.wrapped != nil && bytes.Equal(self.wrapped, bindingKeySha256)
 }
 
 func (self *recoverTestGroups) FetchRecoveryWraps(ctx context.Context, binding *GkmRecoveryBinding, admitted bool) (int, error) {

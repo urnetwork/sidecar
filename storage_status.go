@@ -80,7 +80,7 @@ type SidecarStorageState struct {
 	Clearable bool
 	// A phone's island rides its iCloud or Google backup, sealed objects only (OsBackup).
 	Backup bool
-	// The member's recovery binding stands, so a restored island opens with the code.
+	// The member's recovery binding and its wraps stand, so an island restored from a backup taken now opens with the code.
 	BackupRecovery bool
 	// The current store's bytes, as its holder last reported them.
 	StoreBytes int64
@@ -453,7 +453,7 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	ownIsland := mode == StorageModeIsland || mode == StorageModeNetwork && state.HolderThis
 	if ownIsland && self.storagePhone() {
 		state.Backup = self.storageBackupOn()
-		state.BackupRecovery = state.HolderThis && self.recoveryCodeBound()
+		state.BackupRecovery = state.HolderThis && self.recoveryCodeOpens()
 	}
 	if ownIsland && sidecarSettingsLeg == sidecarLegWorker {
 		state.Clearable = true

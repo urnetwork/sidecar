@@ -36,6 +36,7 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi) (*GkmGroupClientArgs, e
 		RecoveryKeyAt:          self.gkmRecoveryKeyAt,
 		OwnRecoveryKey:         self.sealOwnRecoveryBinding,
 		AwaitingRecoveryAnchor: self.RecoveryAwaitingAnchor,
+		RecoveryOpensChanged:   self.recoveryOpensChanged,
 		Alarm:                  self.raiseGkmAlarm,
 		SealAllowed:            self.groupSealAllowed(),
 		AwaitStartRead:         self.awaitStartRead,

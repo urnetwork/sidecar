@@ -187,6 +187,7 @@ type SidecarRecoveryGroups interface {
 	FetchRecoveryWraps(ctx context.Context, binding *GkmRecoveryBinding, admitted bool) (int, error)
 	AnchorRecovery(ctx context.Context, args *GkmRecoverArgs) error
 	RunRecovery(ctx context.Context, args *GkmRecoverArgs) ([]*GkmRecoveryRepo, error)
+	RecoveryCodeOpens(bindingKeySha256 []byte) bool
 }
 
 var _ SidecarRecoveryGroups = (*GkmGroupClient)(nil)
@@ -331,6 +332,7 @@ func (self *Sidecar) InstallRecovery(args *SidecarRecoveryArgs) func() {
 		defer self.recoveries.stateLock.Unlock()
 		self.recoveries.args = args
 	}()
+	self.recoveryOpensChanged()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -445,35 +447,53 @@ func sidecarJwtRecoveryMemberId(byJwt string) (Id, bool) {
 	return memberId, true
 }
 
-// Whether the log this device follows binds a recovery code of its member, which then opens what the log's store holds
-// on a new device: by its admission, or before one, as on a phone whose island came back from its OS backup, by the
-// member its client token names. False while no log is read.
-func (self *Sidecar) recoveryCodeBound() bool {
+// Whether this phone's storage came back from its OS backup without the keys that open it: the phone holds an island whose
+// log admits it nowhere, or its recovery there has yet to pass its anchor (§5.6). False while no log is read.
+func (self *Sidecar) StorageKeysMissing() bool {
 	identity := self.currentIdentity()
-	if identity == nil {
+	if identity == nil || !self.storagePhone() {
+		return false
+	}
+	if state := self.StorageStatus(); state.Mode != string(StorageModeIsland) || !state.HolderThis {
 		return false
 	}
 	authority := self.authority()
 	if recovery := self.recoveryArgs(); authority == nil && recovery != nil && recovery.JoiningAuthority != nil {
 		authority = recovery.JoiningAuthority()
 	}
+	return authority != nil && (authority.Admission(identity.SidecarId) == nil || self.RecoveryAwaitingAnchor())
+}
+
+// Whether the recovery code that the followed log binds for this device's member opens what the log's store holds on a new
+// device: once the binding's wraps stand in it, which this device writes a moment after the log took the binding, or
+// after a try that failed goes again. Before its admission, as on a phone whose island came back from its OS backup, the
+// member is the one its client token names, and its binding alone counts: nobody knows of the wraps before the words are
+// typed. False while no log is read.
+func (self *Sidecar) recoveryCodeOpens() bool {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return false
+	}
+	authority, recovery := self.authority(), self.recoveryArgs()
+	if authority == nil && recovery != nil && recovery.JoiningAuthority != nil {
+		authority = recovery.JoiningAuthority()
+	}
 	if authority == nil {
 		return false
 	}
-	var memberId Id
 	if admission := authority.Admission(identity.SidecarId); admission != nil {
-		memberId = admission.MemberId
-	} else {
-		secrets := self.currentCoreSecrets()
-		if secrets == nil {
-			return false
-		}
-		byJwt, err := loadSidecarByJwt(secrets)
-		if err != nil {
-			return false
-		}
-		memberId, _ = sidecarJwtRecoveryMemberId(byJwt)
+		binding := authority.CurrentBinding(admission.MemberId)
+		return binding != nil && recovery != nil && recovery.Groups != nil && recovery.Groups.RecoveryCodeOpens(binding.GetKeySha256())
 	}
+	secrets := self.currentCoreSecrets()
+	if secrets == nil {
+		return false
+	}
+	byJwt, err := loadSidecarByJwt(secrets)
+	if err != nil {
+		return false
+	}
+	memberId, _ := sidecarJwtRecoveryMemberId(byJwt)
 	return memberId != (Id{}) && authority.CurrentBinding(memberId) != nil
 }
 

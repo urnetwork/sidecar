@@ -255,7 +255,10 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	                       // before a lapse's; else zero
 	Clearable       bool   // a browser holds this island, which the browser may clear (§18.8)
 	Backup          bool   // a phone's island rides its iCloud or Google backup, sealed objects only (OsBackup)
-	BackupRecovery  bool   // the member's recovery binding stands, so a restored island opens with the code
+	BackupRecovery  bool   // the member's recovery binding stands in the log and its wraps in the store (§10.5), so an
+	                       // island restored from a backup taken now opens with the code. The log takes a binding
+	                       // first, and a backup taken before its wraps stand opens with no code. A phone that only
+	                       // came back with its island goes by the binding alone
 	StoreBytes      int64  // the current store's bytes, as its holder last reported them
 	CapBytes        int64  // the holder's cap; 0: none, the store unbounded
 	DiskBytes       int64  // the holder's disk, or an enclave's volume, as the holder last reported it
