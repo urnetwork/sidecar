@@ -523,7 +523,9 @@ verify      per entry, in stream order, on every reader:
             and a vault that holds one is not merged. A redaction at such a pin is ignored and alarmed. Three things
             leave no row, and a position inside one reads as the rows around it do: a Suspend since lifted, a deletion
             of the vault that a later one replaced, and a sponsor set away and back. Nothing vouches in a chain cut
-            from below, whose head does not reach from seq 1
+            from below, whose head does not reach from seq 1. A reader judges what a sync brings by the state it has
+            once that is here, not by the one it had when it asked evs, and an ingester so judges each deposit as it
+            opens it: a removal heard while evs did not answer counts for all that comes after it
   word      once a device of member M is removed, each other consented device of M's writes one membership entry of
             that removal, event 2, with judged_heads: for each writer with no right in the vault any more and an entry
             the removed device wrote or took in, the {seq, leaf} up to which this device judged the writer's whole

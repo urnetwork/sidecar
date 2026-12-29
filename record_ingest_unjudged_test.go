@@ -462,3 +462,38 @@ func TestRecordIngestTakesADepositItsRowsVouchFor(t *testing.T) {
 	}
 	world.check("a new device", world.start(world.fresh), []string{"helper 1", "helper 2"}, nil)
 }
+
+// A device that takes deposits in hears, while evs hasn't answered it yet, that their depositor's key was stolen before it
+// filed them. It judges them by what it knows as it opens them: they are refused, as in a pass that starts after that.
+func TestRecordIngestRefusesADepositOfADeviceItHearsIsStolen(t *testing.T) {
+	world := newTestRecordPastWorld(t)
+	since := world.network.SaveConfig()
+	world.write(world.helper, 1, "helper")
+	if waiting := world.waitingIds(world.laptop, world.helper); len(waiting) != 1 {
+		t.Fatalf("%d deposits wait", len(waiting))
+	}
+	record := world.laptop.open()
+	heard := false
+	world.laptop.tap.setListing(func(repoId sidecar.Id) {
+		if repoId != world.vaultId || heard {
+			return
+		}
+		heard = true
+		world.network.Revoke(world.laptop.sidecarId, world.helper.sidecarId, since)
+	})
+	defer world.laptop.tap.setListing(nil)
+	testRecordIngest(t, record, world.testRecordWorld)
+	if !heard {
+		t.Fatal("the pass never asked evs for the vault's streams")
+	}
+	if waiting := world.waitingIds(world.laptop, world.helper); len(waiting) != 0 {
+		t.Errorf("%d deposits still wait", len(waiting))
+	}
+	if reasons := world.laptop.alarmReasons(); !slices.Equal(reasons, []sidecar.SidecarRecordAlarm{sidecar.SidecarRecordAlarmBadEntry}) {
+		t.Errorf("it raised %v", reasons)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.check("a new device", world.start(world.fresh), []string{}, nil)
+}

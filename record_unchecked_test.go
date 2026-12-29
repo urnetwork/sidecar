@@ -273,6 +273,43 @@ func TestRecordApprovalsTakeNoVouchedDecision(t *testing.T) {
 		&sidecar.RecordUnshownCount{SidecarId: world.phone.sidecarId, VouchedCount: 1})
 }
 
+// A device that was off at the removal starts to read while evs doesn't answer yet, and hears of the removal and of two
+// saved settings after it before evs does. It judges what then comes by what it knows by then, so what the removed phone
+// wrote last is unchecked, in the read that waited, in the next, and after a restart. What it read before stays judged.
+func TestRecordReaderJudgesWhatComesByWhatItKnowsThen(t *testing.T) {
+	world := newTestRecordPastWorld(t)
+	world.write(world.phone, 2, "read before")
+	reader := world.synced(world.laptop)
+	world.write(world.phone, 2, "last")
+	heard := false
+	world.laptop.tap.setListing(func(repoId sidecar.Id) {
+		if repoId != world.vaultId || heard {
+			return
+		}
+		heard = true
+		world.network.Revoke(world.laptop.sidecarId, world.phone.sidecarId, 0)
+		world.network.SaveConfig()
+		world.network.SaveConfig()
+	})
+	defer world.laptop.tap.setListing(nil)
+	judged := []string{"read before 1", "read before 2"}
+	apart := testRecordRightTexts(sidecar.RecordEntryRightUnchecked, "last 1", "last 2")
+	unshown := &sidecar.RecordUnshownCount{SidecarId: world.phone.sidecarId, UncheckedCount: 2}
+	for _, label := range []string{"the read that waited", "the next read"} {
+		if err := reader.Sync(t.Context(), world.vaultId); err != nil {
+			t.Fatal(err)
+		}
+		world.check(label, reader, judged, apart, unshown)
+	}
+	if !heard {
+		t.Fatal("no read of the vault asked evs")
+	}
+	world.check("after a restart", world.start(world.laptop), judged, apart, unshown)
+	if reasons := world.laptop.alarmReasons(); len(reasons) != 0 {
+		t.Errorf("the device raised %v", reasons)
+	}
+}
+
 // A compromise revocation reaches a writer's entries from its position on, whatever the rows say of its right, and they
 // are refused and counted. What the writer signed before stands as any ended device's.
 func TestRecordReaderRefusesPastACompromise(t *testing.T) {
