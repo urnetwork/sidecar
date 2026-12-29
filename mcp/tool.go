@@ -218,7 +218,7 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 		if err != nil {
 			testHookToolFailed(spec.Name, err)
 			// a skewed clock is named beside an answer that the call couldn't be served (clock_skew.go)
-			return nil, mcpWithClockSkew(mcpWireError(mcpCheckedError(call, err)))
+			return nil, mcpWithClockSkew(mcpTierError(mcpCheckedError(call, err), spec.Tier))
 		}
 		return result, nil
 	}
@@ -519,7 +519,7 @@ func mcpRunTool[In, Out any](
 	}
 	data, err := json.Marshal(out)
 	if err != nil {
-		return nil, nil, covering.covered, errMcpFailed
+		return nil, nil, covering.covered, errMcpAnswerFailed
 	}
 	envelope, err := result.envelope(json.RawMessage(data), meter.byteCount.Load())
 	if err != nil {
@@ -568,7 +568,7 @@ func mcpRunReleaseTool[In, Out any](
 	}
 	data, err := json.Marshal(out)
 	if err != nil {
-		return nil, nil, false, errMcpFailed
+		return nil, nil, false, errMcpAnswerFailed
 	}
 	envelope, err := result.envelope(json.RawMessage(data), meter.byteCount.Load())
 	if err != nil {
@@ -683,14 +683,14 @@ func mcpCheckedError(call *McpCall, err error) error {
 				case errors.Is(buildErr, sidecar.ErrSidecarNoIdentity):
 					return errMcpUnenrolled
 				}
-				return errMcpFailed
+				return errMcpReasonUnread
 			}
 		} else {
 			matcher = built
 		}
 	}
 	if matcher.Matches([]byte(err.Error())) {
-		return errMcpFailed
+		return errMcpReasonSecret
 	}
 	return err
 }

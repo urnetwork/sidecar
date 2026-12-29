@@ -451,7 +451,7 @@ func addTeamTools(catalog *McpCatalog) {
 	}, func(ctx context.Context, call *McpCall, in *mcpTeamMembersIn, result *McpResult) (*mcpTeamMembersOut, error) {
 		memberFilter, err := mcpIdFilter(in.Member)
 		if err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpTeamFilter, "member", sidecar.ToolTakesId)
 		}
 		_, state, err := mcpTeamNetworkOf(call)
 		if err != nil {
@@ -471,7 +471,7 @@ func addTeamTools(catalog *McpCatalog) {
 	}, func(ctx context.Context, call *McpCall, in *mcpTeamAgentsIn, result *McpResult) (*mcpTeamAgentsOut, error) {
 		sponsorFilter, err := mcpIdFilter(in.Sponsor)
 		if err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpTeamFilter, "sponsor", sidecar.ToolTakesId)
 		}
 		_, state, err := mcpTeamNetworkOf(call)
 		if err != nil {

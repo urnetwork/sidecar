@@ -204,8 +204,8 @@ func TestDirectoryListAnswersStubsUntainted(t *testing.T) {
 		t.Errorf("the filter %+v", filter)
 	}
 	conn := env.conn("2025-11-25")
-	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_list", map[string]any{"kind": "person"}), McpCodeInvalidArguments, "kind is run")
-	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_list", map[string]any{"untrusted": "yes"}), McpCodeInvalidArguments, "untrusted is include")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_list", map[string]any{"kind": "person"}), McpCodeInvalidArguments, "kind takes run, worker or repo")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_list", map[string]any{"untrusted": "yes"}), McpCodeInvalidArguments, "untrusted takes include")
 	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_list", map[string]any{"cursor": "9"}), McpCodeInvalidArguments, "cursor")
 }
 
@@ -338,8 +338,8 @@ func TestDirectoryRequestsViews(t *testing.T) {
 	if len(out.Requests) != 0 {
 		t.Errorf("a state filter lists %+v", out.Requests)
 	}
-	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_requests", map[string]any{"view": "all"}), McpCodeInvalidArguments, "view is mine or incoming")
-	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_requests", map[string]any{"view": "mine", "state": "open"}), McpCodeInvalidArguments, "view is mine or incoming")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_requests", map[string]any{"view": "all"}), McpCodeInvalidArguments, "view takes mine or incoming")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_requests", map[string]any{"view": "mine", "state": "open"}), McpCodeInvalidArguments, "state takes pending, approved, denied")
 	if env.taintedOnDisk(env.runId) {
 		t.Fatal("request stubs tainted the run")
 	}

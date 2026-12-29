@@ -602,7 +602,9 @@ func TestBridgeToolsAnswerConstantErrors(t *testing.T) {
 			}
 			data := &McpErrorData{}
 			json.Unmarshal(response.Error.Data, data)
-			if data.Retryable != c.retryable {
+			// a failure of no known kind changed nothing in a tool that only reads, so that one may be asked again
+			unknown := c.code == McpCodeFailed && c.part == ""
+			if data.Retryable != (c.retryable || unknown && tool == "bridge_list") {
 				t.Errorf("%s after %v: retryable %t", tool, c.err, data.Retryable)
 			}
 		}

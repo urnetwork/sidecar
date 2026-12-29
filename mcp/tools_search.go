@@ -120,13 +120,15 @@ func mcpSearchError(err error) error {
 	switch {
 	case errors.As(err, &mcpError):
 		return err
+	case errors.Is(err, sidecar.ErrSearchToolArguments):
+		return mcpRefusalSaid(err, errMcpSearchArguments)
 	case errors.Is(err, sidecar.ErrSidecarStoreLocked):
 		return errMcpLocked
 	case errors.Is(err, sidecar.ErrSidecarSearchUnavailable):
 		return errMcpSearchUnavailable
 	case errors.Is(err, sidecar.ErrSearchToolUnbuilt):
 		return errMcpSearchUnbuilt
-	case errors.Is(err, sidecar.ErrSearchToolArguments), errors.Is(err, sidecar.ErrSearchRequest), errors.Is(err, sidecar.ErrSearchToolInclude):
+	case errors.Is(err, sidecar.ErrSearchRequest), errors.Is(err, sidecar.ErrSearchToolInclude):
 		return errMcpSearchArguments
 	case errors.Is(err, sidecar.ErrSearchQueryTooLong):
 		return errMcpSearchTooLong
@@ -157,7 +159,7 @@ func mcpSearchAdmit(ctx context.Context, call *McpCall, waitMs *int, newSearch b
 	if waitMs != nil {
 		wait = time.Duration(*waitMs) * time.Millisecond
 		if *waitMs < 0 || settings.WaitMax < wait {
-			return nil, nil, errMcpSearchArguments
+			return nil, nil, mcpRefusalOfMember(errMcpSearchArguments, "wait_ms", fmt.Sprintf("0 to %d", settings.WaitMax.Milliseconds()))
 		}
 	}
 	clock := call.Session.server.clock
@@ -231,7 +233,7 @@ func mcpSearchTargets(call *McpCall, repos []string, pathPrefix string) ([]McpTa
 	for _, repo := range repos {
 		repoId, err := sidecar.ParseId(repo)
 		if err != nil {
-			return nil, errMcpSearchArguments
+			return nil, mcpRefusalOfMember(errMcpSearchArguments, "repos", "repositories that evs_repos lists")
 		}
 		targets = append(targets, mcpEvsTarget(call, repoId, McpRepoSearch, pathPrefix))
 	}
@@ -244,7 +246,7 @@ func mcpSearchAccess(repos []string) ([]McpAccess, error) {
 	for _, repo := range repos {
 		repoId, err := sidecar.ParseId(repo)
 		if err != nil {
-			return nil, errMcpSearchArguments
+			return nil, mcpRefusalOfMember(errMcpSearchArguments, "repos", "repositories that evs_repos lists")
 		}
 		accesses = append(accesses, McpAccess{Action: protocol.AclAction_ACL_ACTION_READ, Resource: sidecar.AclResource{Kind: sidecar.AclResourceRepo, RepoId: repoId}})
 	}
@@ -386,7 +388,7 @@ func addSearchTools(catalog *McpCatalog, searchOf mcpSearchOfFunction) {
 			for _, repo := range in.Repos {
 				repoId, err := sidecar.ParseId(repo)
 				if err != nil {
-					return nil, errMcpSearchArguments
+					return nil, mcpRefusalOfMember(errMcpSearchArguments, "repos", "repositories that evs_repos lists")
 				}
 				targets = append(targets, McpTarget{Kind: McpTargetRepo, RepoKind: network.RepoKind(repoId), Operation: McpRepoName})
 			}

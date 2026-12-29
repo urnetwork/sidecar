@@ -7,6 +7,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -36,7 +37,32 @@ type mcpThreadResult struct {
 	Threads []string `json:"threads"`
 }
 
-var errMcpThreads = NewMcpError(McpCodeRefused, "a reviewed session folder and its open thread store are required", false)
+// Why no thread is listed or filed: what of the session or the device is missing, and what to do.
+var (
+	errMcpThreadsSession = NewMcpError(McpCodeFailedPrecondition,
+		"open threads are kept for a harness's session that ur follows, and this connection is none", false)
+	errMcpThreadsFolder = NewMcpError(McpCodeFailedPrecondition,
+		"this session's folder is not recorded, and threads are kept by it: send the same call again after your person's next prompt", true)
+	errMcpThreadsFolderRefused = NewMcpError(McpCodeFailedPrecondition,
+		"this session's folder keeps no threads: it is a home folder or a disk's root, or it is gone", false)
+	errMcpThreadsStore = NewMcpError(McpCodeUnavailable, "this device keeps no open threads now: send the same call again later", true)
+)
+
+// A thread tool's error in constant words. One that is not the tools' own is told as any tool's is (mcpWireError).
+func mcpThreadError(err error) error {
+	switch {
+	case errors.Is(err, sidecar.ErrHarnessThreadsUnavailable):
+		return errMcpThreadsStore
+	case errors.Is(err, sidecar.ErrThreadInvalid):
+		return mcpRefusalSaid(err, errMcpInvalidArguments)
+	case errors.Is(err, sidecar.ErrThreadFolderRefused):
+		if refusal := mcpRefusalSaid(err, errMcpInvalidArguments); refusal != errMcpInvalidArguments {
+			return refusal
+		}
+		return errMcpThreadsFolderRefused
+	}
+	return err
+}
 
 // Read only already captured state. Neither a tool's cwd nor the relay hello can replace the recorded folder.
 func (self *Ingest) threadSource(networkId sidecar.Id, runId sidecar.Id) (sidecar.ThreadSource, bool) {
@@ -65,22 +91,25 @@ func (self *Ingest) threadSession(networkId sidecar.Id, runId sidecar.Id) (sidec
 func (self *McpServer) threadHost(call *McpCall) (*sidecar.Harness, sidecar.ThreadSource, int64, error) {
 	empty := sidecar.ThreadSource{}
 	if call == nil || call.Session == nil || call.Session.server != self || call.RunId == (sidecar.Id{}) {
-		return nil, empty, 0, errMcpThreads
+		return nil, empty, 0, errMcpThreadsSession
 	}
 	self.stateLock.Lock()
 	resolve := self.threadSession
 	self.stateLock.Unlock()
 	host, ok := call.Network.(ingestThreadHost)
 	if !ok || resolve == nil {
-		return nil, empty, 0, errMcpThreads
+		return nil, empty, 0, errMcpThreadsStore
 	}
 	source, startedMillis, ok := resolve(call.NetworkId, call.RunId)
 	if !ok {
-		return nil, empty, 0, errMcpThreads
+		return nil, empty, 0, errMcpThreadsFolder
 	}
 	h, err := host.Harness()
-	if err != nil || h == nil {
-		return nil, empty, 0, errMcpThreads
+	if err != nil {
+		return nil, empty, 0, err
+	}
+	if h == nil {
+		return nil, empty, 0, errMcpHarnessUnavailable
 	}
 	return h, source, startedMillis, nil
 }
@@ -102,7 +131,7 @@ func init() {
 			}
 			rows, err := h.SessionThreads(ctx, source, in.Where)
 			if err != nil {
-				return nil, errMcpThreads
+				return nil, mcpThreadError(err)
 			}
 			return &mcpThreadResult{Threads: rows}, nil
 		})
@@ -117,12 +146,12 @@ func init() {
 			}
 			raw, err := json.Marshal(in)
 			if err != nil {
-				return nil, errMcpThreads
+				return nil, errMcpInvalidArguments
 			}
 			result.SetSource("open threads")
 			ids, err := h.FileSessionThreads(ctx, source, startedMillis, raw)
 			if err != nil {
-				return nil, errMcpThreads
+				return nil, mcpThreadError(err)
 			}
 			return &mcpThreadResult{Threads: ids}, nil
 		})

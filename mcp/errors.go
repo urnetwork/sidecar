@@ -4,7 +4,7 @@
 // may be sent again. go-sdk embeds a returned error's text in the tool's result, so the framework (tool.go) turns
 // every error a handler or a check returns into an McpError before go-sdk sees it: one of its own, a JSON-RPC error
 // the server already made (mcp.go's newMcpError), a sidecar sentinel it maps to a constant text, or else a constant
-// "the tool failed". No text here, nor any the framework writes, holds a call's input, so no error echoes an argument,
+// "the tool failed", with where the call stood and whether to send it again (McpError.advised). No text here, nor any the framework writes, holds a call's input, so no error echoes an argument,
 // a secret among them. On Community an *EvsHolderOfflineError, the store's holder away, answers UNAVAILABLE, retryable,
 // EVS_HOLDER_OFFLINE, its data naming the holder (§16.5's offline row, D-MCP-36), and a *MailOnReceiverError, the mail
 // on a receiver this device is not paired with, answers FAILED_PRECONDITION MAIL_ON_RECEIVER, its data naming the
@@ -54,6 +54,8 @@ type McpError struct {
 	// The receiver a MAIL_ON_RECEIVER refusal names in its data beside the constant text (D-MCP-41). Nil for every
 	// other error.
 	Receiver *McpMailReceiver
+	// Why it failed isn't known, or isn't told, so the caller is told what to do next by the tool's tier (advised).
+	unexplained bool
 }
 
 // The text, which is constant.
@@ -98,7 +100,7 @@ var (
 	errMcpResultSecret     = NewMcpError(McpCodeResultRefused, "the result holds a credential or a token, so it is not returned", false)
 	errMcpMatcher          = NewMcpError(McpCodeUnavailable, "the daemon's credentials cannot be read to check the result: run ur status in your own terminal", true)
 	errMcpTooLarge         = NewMcpError(McpCodeFailed, "the result is too large and names no resource to read it from", false)
-	errMcpFailed           = NewMcpError(McpCodeFailed, "the tool failed", false)
+	errMcpFailed           = newMcpFailure("")
 	errMcpLocked           = NewMcpError(McpCodeFailedPrecondition, "the keychain is locked: only the person can open it, in the URnetwork app or with ur unlock in their own terminal", false)
 	errMcpUnenrolled       = NewMcpError(McpCodeFailedPrecondition, "this device is not enrolled in the network: run ur login in your own terminal", false)
 	errMcpCanceled         = NewMcpError(McpCodeFailed, "the call was canceled", true)
@@ -127,6 +129,58 @@ var (
 	errMcpMailRemoteInternet = NewMcpError(McpCodeFailedPrecondition, "this device sends mail through another of "+
 		"your devices, and neither can send internet mail: send it from a desktop paired with that device: nothing was sent", false)
 )
+
+// The failures that say no more than where the call stood, since nothing else is known of them or may be shown. What comes
+// next depends on the tool's tier (McpError.advised).
+var (
+	// The tool was done, and its answer was not made.
+	errMcpAnswerFailed = newMcpFailure(" at writing its answer")
+	errMcpReasonSecret = newMcpFailure(", and its reason holds a credential or a token, so it is not shown")
+	errMcpReasonUnread = newMcpFailure(", and its reason cannot be checked for credentials now, so it is not shown")
+)
+
+// A failure with step after "the tool failed".
+func newMcpFailure(step string) *McpError {
+	return &McpError{Code: McpCodeFailed, Message: "the tool failed" + step, unexplained: true}
+}
+
+// The error with what an agent does next, for a failure whose reason it isn't told: a read changed nothing, so it is sent
+// again, once. Of anything else a part may be done.
+func (self *McpError) advised(tier McpTier) *McpError {
+	if !self.unexplained || tier == 0 {
+		return self
+	}
+	advised := *self
+	if tier == McpTierRead {
+		advised.Message += ". Nothing was changed: send the same call once more, and if it fails again, do without it and tell your person"
+		advised.Retryable = true
+	} else {
+		advised.Message += ". A part of it may be done: read what stands before you send it again"
+	}
+	return &advised
+}
+
+// refusal in the words of err where it names an argument and what that takes, which hold no value of the call
+// (sidecar.ToolArgumentError), else refusal as it is.
+func mcpRefusalSaid(err error, refusal *McpError) *McpError {
+	if text, ok := sidecar.ToolArgumentText(err); ok {
+		return NewMcpError(refusal.Code, text, refusal.Retryable)
+	}
+	return refusal
+}
+
+// refusal naming the member it is about and what that takes.
+func mcpRefusalOfMember(refusal *McpError, member string, takes string) *McpError {
+	return NewMcpError(refusal.Code, member+" takes "+takes, refusal.Retryable)
+}
+
+// err naming the member it is about where it is refusal, which names none.
+func mcpRefusalNaming(err error, refusal *McpError, member string, takes string) error {
+	if mcpError := (*McpError)(nil); !errors.As(err, &mcpError) || mcpError != refusal {
+		return err
+	}
+	return mcpRefusalOfMember(refusal, member, takes)
+}
 
 // errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).
 func mcpHolderOfflineError(offline *sidecar.EvsHolderOfflineError) *McpError {
@@ -162,12 +216,17 @@ type McpMailReceiver struct {
 // What reaches go-sdk for err: an McpError's wire form, a JSON-RPC error the server made, a sidecar sentinel's
 // constant text, or "the tool failed". nil for nil.
 func mcpWireError(err error) error {
+	return mcpTierError(err, 0)
+}
+
+// mcpWireError for a call of a tool of tier, by which a failure that isn't explained says what to do next. 0 for none.
+func mcpTierError(err error, tier McpTier) error {
 	if err == nil {
 		return nil
 	}
 	var mcpError *McpError
 	if errors.As(err, &mcpError) {
-		return mcpError.wire()
+		return mcpError.advised(tier).wire()
 	}
 	var wire *jsonrpc.Error
 	if errors.As(err, &wire) {
@@ -190,6 +249,10 @@ func mcpWireError(err error) error {
 	if errors.Is(err, sidecar.ErrMailRemoteSendInternet) {
 		return errMcpMailRemoteInternet.wire()
 	}
+	if text, ok := sidecar.ToolArgumentText(err); ok {
+		// a refusal that names an argument and what it takes says so from every tool
+		return NewMcpError(McpCodeInvalidArguments, text, false).wire()
+	}
 	switch {
 	case errors.Is(err, sidecar.ErrSidecarStoreLocked):
 		return errMcpLocked.wire()
@@ -207,5 +270,5 @@ func mcpWireError(err error) error {
 	case sidecar.EvsKeyWaits(err):
 		return errMcpKeyWaits.wire()
 	}
-	return errMcpFailed.wire()
+	return errMcpFailed.advised(tier).wire()
 }

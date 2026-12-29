@@ -569,7 +569,7 @@ func mcpProtocolVersion(request *gomcp.CallToolRequest) string {
 func mcpShapeResult(envelope *mcpWireEnvelope, version string, byteLimit int, resource string) (*gomcp.CallToolResult, []byte, error) {
 	encoded, err := json.Marshal(envelope)
 	if err != nil {
-		return nil, nil, errMcpFailed
+		return nil, nil, errMcpAnswerFailed
 	}
 	if len(encoded) <= byteLimit {
 		return &gomcp.CallToolResult{
@@ -586,7 +586,7 @@ func mcpShapeResult(envelope *mcpWireEnvelope, version string, byteLimit int, re
 	truncated.Resource = resource
 	truncatedEncoded, err := json.Marshal(&truncated)
 	if err != nil {
-		return nil, nil, errMcpFailed
+		return nil, nil, errMcpAnswerFailed
 	}
 	result := &gomcp.CallToolResult{StructuredContent: json.RawMessage(truncatedEncoded)}
 	if mcpResourceLinkVersion <= version {

@@ -460,7 +460,7 @@ func (self *harnessThreadFileTool) Execute(ctx context.Context, callId string, a
 // The call's filings, each held to §7.5's bounds: the whole call refused where one breaks them.
 func harnessDecodeThreadFilings(args []byte, settings *ThreadSettings) ([]*harnessThreadFiling, error) {
 	refused := func(what string) error {
-		return fmt.Errorf("%w: %s", ErrThreadInvalid, what)
+		return refusalSaying(ErrThreadInvalid, "nothing was filed: "+what)
 	}
 	if 256*1024 < len(args) || !utf8.Valid(args) {
 		return nil, refused("arguments past 256 KiB or not UTF-8")
@@ -471,7 +471,7 @@ func harnessDecodeThreadFilings(args []byte, settings *ThreadSettings) ([]*harne
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
-		return nil, errors.Join(ErrThreadInvalid, err)
+		return nil, refused("threads is a list, each with kind, title and why, and with next, where or default where it has them")
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil, refused("more than one object")
@@ -481,10 +481,10 @@ func harnessDecodeThreadFilings(args []byte, settings *ThreadSettings) ([]*harne
 	}
 	for _, filing := range request.Threads {
 		if filing == nil || (filing.Kind != "question" && filing.Kind != "work") {
-			return nil, refused("a kind that is neither question nor work")
+			return nil, refused("a thread's kind is question or work")
 		}
 		if strings.TrimSpace(filing.Title) == "" || strings.TrimSpace(filing.Why) == "" {
-			return nil, refused("a thread without its title or why")
+			return nil, refused("a thread needs a title and a why")
 		}
 		if !threadTextValid(filing.Title, settings.TitleMaxCharCount) || !threadTextValid(filing.Why, settings.WhyMaxCharCount) ||
 			!threadTextValid(filing.Next, settings.NextMaxCharCount) || !threadTextValid(filing.Default, settings.DefaultMaxCharCount) {
