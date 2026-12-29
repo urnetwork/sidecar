@@ -5,10 +5,10 @@
 // every error a handler or a check returns into an McpError before go-sdk sees it: one of its own, a JSON-RPC error
 // the server already made (mcp.go's newMcpError), a sidecar sentinel it maps to a constant text, or else a constant
 // "the tool failed". No text here, nor any the framework writes, holds a call's input, so no error echoes an argument,
-// a secret among them. On Community an *EvsHolderOfflineError, the store's holder away, answers UNAVAILABLE, retryable,
-// EVS_HOLDER_OFFLINE, its data naming the holder (§16.5's offline row, D-MCP-36), and a *MailOnReceiverError, the mail
-// on a receiver this device is not paired with, answers FAILED_PRECONDITION MAIL_ON_RECEIVER, its data naming the
-// receiver (§16.5, D-MCP-41).
+// a secret among them: arguments that do not fit are refused by the member's name in the schema and what it takes. On
+// Community an *EvsHolderOfflineError, the store's holder away, answers UNAVAILABLE, retryable, EVS_HOLDER_OFFLINE, its
+// data naming the holder (§16.5's offline row, D-MCP-36), and a *MailOnReceiverError, the mail on a receiver this device
+// is not paired with, answers FAILED_PRECONDITION MAIL_ON_RECEIVER, its data naming the receiver (§16.5, D-MCP-41).
 
 package mcp
 
@@ -127,6 +127,14 @@ var (
 	errMcpMailRemoteInternet = NewMcpError(McpCodeFailedPrecondition, "this device sends mail through another of "+
 		"your devices, and neither can send internet mail: send it from a desktop paired with that device: nothing was sent", false)
 )
+
+// errMcpInvalidArguments with why: issue's words are the schema's names and what it takes, never a value of the call.
+func mcpArgumentsRefused(issue string) *McpError {
+	if issue == "" {
+		return errMcpInvalidArguments
+	}
+	return NewMcpError(McpCodeInvalidArguments, errMcpInvalidArguments.Message+": "+issue, false)
+}
 
 // errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).
 func mcpHolderOfflineError(offline *sidecar.EvsHolderOfflineError) *McpError {

@@ -478,8 +478,10 @@ var (
 	}
 )
 
-// evs_repos takes nothing but the network.
-type mcpEvsReposIn struct{}
+// evs_repos lists nothing but the network, and takes a word of a repository's name too (sidecar.ToolArgumentsUndeclared).
+type mcpEvsReposIn struct {
+	Query string `json:"query,omitempty"`
+}
 
 // One repo this sidecar may read.
 type mcpEvsRepoOut struct {
@@ -499,6 +501,8 @@ type mcpEvsRepoOut struct {
 // evs_repos' data.
 type mcpEvsReposOut struct {
 	Repos []*mcpEvsRepoOut `json:"repos"`
+	// What a query picked of them.
+	Note string `json:"note,omitempty"`
 	// Where the network's store lives, read-only (D-MCP-37); absent where the network reports none.
 	Store *mcpEvsStoreOut `json:"store,omitempty"`
 }
@@ -1329,6 +1333,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 				}
 			}
 		}
+		out.Repos, out.Note = sidecar.PickRepos(out.Repos, in.Query, func(row *mcpEvsRepoOut) (string, string) { return row.RepoId, row.Name })
 		if state := mcpStorageStatus(call); state != nil {
 			out.Store = mcpEvsStoreOf(state)
 		}
@@ -1579,7 +1584,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		switch in.Versioning {
 		case sidecar.EvsVersioningKeepSetting, sidecar.EvsVersioningOn, sidecar.EvsVersioningOff:
 		default:
-			return nil, errMcpInvalidArguments
+			return nil, mcpArgumentsRefused(`"versioning" is on or off, or left out.`)
 		}
 		baseQueued, err := mcpEvsQueueBase(in.BaseQueueId, in.BaseVersion)
 		if err != nil {

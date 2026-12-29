@@ -223,11 +223,11 @@ func mcpEnclaveStop(ctx context.Context, call *McpCall, in *mcpEnclaveName, resu
 // or a refused approval can never change the selected path.
 func mcpEnclaveExec(ctx context.Context, call *McpCall, in *mcpEnclaveCommand, result *McpResult) (*mcpEnclaveCommandResult, error) {
 	if in == nil || strings.TrimSpace(in.Command) == "" || strings.ContainsRune(in.Command, 0) {
-		return nil, errMcpInvalidArguments
+		return nil, mcpArgumentsRefused(`"command" is a command's text.`)
 	}
 	if in.Name == "" {
 		if in.Stdin != "" || in.Cwd != "" || in.Timeout != nil {
-			return nil, errMcpInvalidArguments
+			return nil, mcpArgumentsRefused(`"stdin", "cwd" and "timeout" go with "name" alone.`)
 		}
 		// what a command prints is the network's own files and data, so the floor holds as for a read, before it runs
 		if err := result.UnderReadFloor(ctx, errMcpFloorCommandRan); err != nil {
@@ -236,7 +236,7 @@ func mcpEnclaveExec(ctx context.Context, call *McpCall, in *mcpEnclaveCommand, r
 		return mcpHumanBash(ctx, call, in, result)
 	}
 	if in.Enclave != "" || strings.ContainsAny(in.Command, "⟦⟧") {
-		return nil, errMcpInvalidArguments
+		return nil, mcpArgumentsRefused(`"name" goes without "enclave", and its command without stand-ins.`)
 	}
 	if err := result.UnderReadFloor(ctx, errMcpFloorCommandRan); err != nil {
 		return nil, err

@@ -80,7 +80,7 @@ func addSkillReadTool(catalog *McpCatalog, settings *McpServerSettings) {
 // One read of set (the file's comment).
 func mcpSkillRead(set []*sidecar.SidecarSkill, in *mcpSkillReadIn, result *McpResult) (*mcpSkillReadOut, error) {
 	if in == nil || in.Name == "" {
-		return nil, errMcpInvalidArguments
+		return nil, mcpArgumentsRefused(`"name" is a skill's name.`)
 	}
 	body, err := sidecar.SkillRead(set, in.Name, sidecar.SkillProfileInstalled)
 	switch {
