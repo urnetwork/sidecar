@@ -1,0 +1,19 @@
+ur threads unsaved: work of sessions that is on this computer alone
+
+When a session ends, its folder stays as long as something in it is saved
+nowhere else. This shows each such folder, with its commits and changed files,
+and what becomes of them: some save themselves soon, some can be pushed, and
+the rest is yours to decide on. An agent can't do either.
+
+Options:
+  <id>  the folder, by the id that this list shows first
+
+Examples:
+  ur threads unsaved
+      each folder, and what isn't saved in it
+  ur threads unsaved push 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      sends its commits to their git host, after your yes
+
+See also:
+  ur threads
+  ur git-host

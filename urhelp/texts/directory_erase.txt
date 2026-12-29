@@ -1,0 +1,17 @@
+ur directory erase: erase an entry for good, as an admin
+
+Erases an entry with everything that the directory kept of it, also another
+member's. ur asks you first, since it can't be undone.
+
+Options:
+  <id>  the entry, by the id that ur directory ls shows
+
+Examples:
+  ur directory erase 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      erases that entry, after your yes
+  ur directory erase 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-team
+      the same in the network plum-team
+
+See also:
+  ur directory withdraw
+  ur admin directory

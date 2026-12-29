@@ -1,0 +1,19 @@
+ur threads unsaved push: send unsaved commits to their git host
+
+Shows what goes where and asks you, and then sends just that. The folder goes
+too once everything in it is saved. The host has to be one that you allowed
+with ur git-host allow.
+
+Options:
+  --repo=<dir>  which repository in the folder, as ur threads unsaved names it;
+      needed only where there are several to push
+
+Examples:
+  ur threads unsaved push 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the one that can be pushed
+  ur threads unsaved push 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --repo=lantern
+      the repository lantern in that folder
+
+See also:
+  ur threads unsaved
+  ur git-host allow

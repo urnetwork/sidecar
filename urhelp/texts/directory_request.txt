@@ -1,0 +1,26 @@
+ur directory request: ask for access to something in the Team
+
+ur asks you first, and signs the request in your name. Who may decide sees it
+with your words, and it ends by itself after a week without an answer. An agent
+asks by itself, and that needs your yes too.
+
+Options:
+  <target>  a repository or a computer, by its id in the directory, where repo:<id>
+      or worker:<id> says which; or a name of the network, as sock:build/cache
+  --role=<role>  for a repository: reader, writer or deposit
+  --ports=<ports>  for a computer: the ports, with commas between them; all that it
+      lists if left out
+  --for=<duration>  for how long, such as 12h or 30d
+  --reason=<text>  why, in quotes, for who decides
+  --subject=<subject>  whom it is for: member, which is you on all of your devices,
+      or sidecar, which is this device alone; member if left out
+
+Examples:
+  ur directory request 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --role=writer
+      asks to change that repository
+  ur directory request sock:build/cache --for=30d --reason="Faster builds"
+      asks for a service, for a month
+
+See also:
+  ur directory requests
+  ur directory cancel

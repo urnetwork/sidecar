@@ -1,0 +1,23 @@
+ur directory: what your Team shares, and asking for access to it
+
+A Team's list of repositories, of computers that offer something, and of
+agents' sessions, which its members and their agents can search. Ask here for
+access to one of them, and decide on what others ask of you. Whatever you
+announce, ask or decide needs your yes. A personal network has no directory.
+
+Options:
+  <repo>  a repository, by the id that ur repo ls shows
+  <request>  a request, by the id that ur directory requests shows
+
+Examples:
+  ur directory ls --kind=repo
+      the repositories that the Team can see
+  ur directory requests --incoming
+      what others ask of you
+  ur directory request 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --role=reader
+      asks to read that repository
+
+See also:
+  ur admin directory
+  ur acl
+  ur repo

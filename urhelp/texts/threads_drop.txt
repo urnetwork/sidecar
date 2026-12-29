@@ -1,0 +1,18 @@
+ur threads drop: put a thread away unfinished
+
+Shows what goes and what stays, and asks you. Work on a branch is packed away
+before it is removed, and ur threads restore brings it back for 30 days. An
+open pull request is asked about by itself.
+
+Options:
+  --not-a-question  what ur took for a question wasn't one
+
+Examples:
+  ur threads drop 01a2c0c8cf40cc73c0355bf388cf31d4
+      puts it away, after your yes
+  ur threads drop 01a2c0c8cf40cc73c0355bf388cf31d4 --not-a-question
+      and tells ur that it was no question
+
+See also:
+  ur threads restore
+  ur threads finish

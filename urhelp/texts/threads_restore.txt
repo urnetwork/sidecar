@@ -1,0 +1,14 @@
+ur threads restore: bring back a thread that you dropped
+
+Within 30 days. Its work comes back too where it was packed away, and nothing
+that is there now is written over. ur shows what it will do and asks you.
+
+Examples:
+  ur threads restore 01a2c0c8cf40cc73c0355bf388cf31d4
+      opens that thread again, after your yes
+  ur threads restore 01a2c0c8cf40cc73c0355bf388cf31d4 --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur threads drop
+  ur threads

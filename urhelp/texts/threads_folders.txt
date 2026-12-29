@@ -1,0 +1,11 @@
+ur threads folders: the folders that you had ur watch for open work
+
+Shows the folders of this computer that you added with ur threads add. ur
+threads remove takes one away.
+
+Examples:
+  ur threads folders
+      each folder, one line each
+
+See also:
+  ur threads

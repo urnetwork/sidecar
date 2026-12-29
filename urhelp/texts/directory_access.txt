@@ -1,0 +1,18 @@
+ur directory access: who was given access to a repository, and ending it
+
+Shows each member or device that was given access by name, what they may do and
+until when. With --end it takes one's access back, after your yes. A copy that
+they have already stays with them.
+
+Options:
+  --end=<member>  the member or device, by the id that the list shows
+
+Examples:
+  ur directory access 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      who has access to that repository
+  ur directory access 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-team
+      the same in the network plum-team
+
+See also:
+  ur directory approve
+  ur evs rules

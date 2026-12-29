@@ -1,0 +1,22 @@
+ur directory worker: show the Team what this computer offers
+
+Lists this computer with its agents, its named services and the ports that it
+opened, so that the others can ask for access. Without anything else it says
+how it stands. Where the Team has turned this off, nothing shows.
+
+Options:
+  <setting>  on or off
+  --description=<text>  what this computer is for, in quotes
+  --requests=<requests>  open or closed: whether others may ask for access
+
+Examples:
+  ur directory worker
+      whether it shows, and whether others may ask
+  ur directory worker on --description="Builds the garden site"
+      lists it
+  ur directory worker --requests=closed
+      still listed, but nobody can ask
+
+See also:
+  ur directory requests
+  ur admin directory

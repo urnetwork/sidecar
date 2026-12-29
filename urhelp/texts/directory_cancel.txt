@@ -1,0 +1,13 @@
+ur directory cancel: take back a request that you made
+
+Nobody can say yes to it from then on. Access that was given already stays: who
+gave it ends it with ur directory access.
+
+Examples:
+  ur directory cancel 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      takes that request back
+  ur directory cancel 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-team
+      the same in the network plum-team
+
+See also:
+  ur directory requests

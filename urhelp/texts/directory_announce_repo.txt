@@ -1,0 +1,21 @@
+ur directory announce repo: show the Team a repository of yours
+
+Its name and description are then seen by every member and agent, who can ask
+for access. ur asks you first. Announcing it again changes what it says.
+
+Options:
+  --description=<text>  what it is, in quotes
+  --topics=<topics>  words to find it by, with commas between them
+  --roles=<roles>  what can be asked for: reader, writer and deposit, which only
+      adds files, with commas between them
+  --requests=<requests>  open or closed: whether others may ask
+
+Examples:
+  ur directory announce repo 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --roles=reader
+      others can ask to read it
+  ur directory announce repo 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --topics=web
+      found under web
+
+See also:
+  ur directory revoke
+  ur directory access
