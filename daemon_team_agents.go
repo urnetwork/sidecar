@@ -70,7 +70,12 @@ func DaemonTeamAgentsMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 			if params.Ref == nil {
 				return nil, errDaemonTeamAgentParams
 			}
-			return sidecar.TeamAgentUse(ctx, *params.Ref)
+			use, err := sidecar.TeamAgentUse(ctx, *params.Ref)
+			if err != nil {
+				return nil, err
+			}
+			use.Opened = teamAgentPermitted(ctx, params.Ref.DeviceId)
+			return use, nil
 		}),
 		daemonTeamAgentAct(DaemonMethodTeamAgentAsk, person, func(ctx context.Context, call *DaemonCall, params *DaemonTeamAgentAskParams) (any, error) {
 			requestId, err := call.Sidecar.AskTeamAgent(ctx, &TeamAgentAskArgs{
