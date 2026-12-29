@@ -1072,11 +1072,7 @@ func (self *RecordLog) fileSettings(ctx context.Context, logId Id, body *protoco
 	if err := recordLogSettingsValidate(body); err != nil {
 		return fmt.Errorf("%w: %v", ErrRecordLogSettings, err)
 	}
-	refs, err := self.record.writer.Append(&RecordDraft{Kind: RecordKindLogSettings, Source: RecordSourceApprover, NoSession: true, Body: body})
-	if err != nil {
-		return err
-	}
-	if err := self.record.Land(ctx, refs); err != nil {
+	if err := self.record.appendLanded(ctx, &RecordDraft{Kind: RecordKindLogSettings, Source: RecordSourceApprover, NoSession: true, Body: body}); err != nil {
 		return err
 	}
 	return self.record.reader.Sync(ctx, logId)
