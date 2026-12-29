@@ -592,11 +592,7 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 		return nil, err
 	}
 	testHookBarrier("identity.post.before", id)
-	var pin *bridge.AuthPin
-	logClient, err := self.storeLogClient()
-	if err == nil {
-		pin, err = logClient.PostConfigDelta(ctx, pending.signed)
-	}
+	pin, err := self.postConfigDelta(ctx, pending.signed)
 	testHookBarrier("identity.post.after", id)
 	if err != nil {
 		apiErr := &SidecarApiError{}

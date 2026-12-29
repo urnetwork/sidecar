@@ -570,7 +570,9 @@ func TestMigrateWholeWitnessPlacementReturnsToItsTombstone(t *testing.T) {
 		if _, err := RunShred(fixture.ctx, host, removalDeps(host), EvsShredArgs(repoId, away, final)); err != nil {
 			t.Fatalf("the frees, final %t: %v", final, err)
 		}
-		fixture.clock.Advance(evsShredStragglerWait)
+		if !final {
+			fixture.clock.Advance(evsShredStragglerWait)
+		}
 	}
 	if _, err := cluster.Head(t.Context(), left); !errors.Is(err, sidecar.ErrBlobNotFound) {
 		t.Fatalf("the frees left the earlier copy's head: %v", err)
@@ -580,7 +582,7 @@ func TestMigrateWholeWitnessPlacementReturnsToItsTombstone(t *testing.T) {
 	caller = testId("the move back's driver")
 	fixture.auth.grant(caller, repoId, sidecar.AclEvsAdmin)
 	requireRefusal(t, placeAt(""), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
-	// the call that turns the tombstone waits out a delete of the frees still on its way
+	// the frees ended just now: the call that turns the tombstone waits out a delete of theirs still on its way
 	requireRefusal(t, place(back), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
 	fixture.clock.Advance(evsShredSettleWait)
 	for range 2 {

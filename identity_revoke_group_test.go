@@ -52,3 +52,18 @@ func TestGroupRevokeEffectsTryAFailedRunAgain(t *testing.T) {
 		}
 	}
 }
+
+// The Sidecar hands a removal that landed to the §6.4 state itself, whether or not it has the group's effects (the file's
+// table), so the effects that InstallGroupRevokeEffects gives it hand over nothing more.
+func TestGroupRevokeEffectsLeaveTheTrackingToTheSidecar(t *testing.T) {
+	sidecar := &Sidecar{log: NewNoopLogger(), clock: RealClock{}}
+	tracker := &testCleanupTracker{}
+	defer sidecar.InstallHeadCheckStatus(tracker)()
+	effects := &groupRevokeEffects{sidecar: sidecar}
+	// as a removal does it (identity_revoke_device.go)
+	effects.TrackRevocation(7)
+	sidecar.trackRevocation(7)
+	if !slices.Equal(tracker.positions, []uint64{7}) {
+		t.Fatalf("one removal was handed over at %v", tracker.positions)
+	}
+}

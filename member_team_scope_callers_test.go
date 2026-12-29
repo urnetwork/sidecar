@@ -119,10 +119,18 @@ func TestMemberTeamScopeNamesAThreadsEnclaveWithoutAReplica(t *testing.T) {
 	}
 	defer detach()
 	threads := &harnessSidecarThreads{sidecar: core}
+	harness := &Harness{network: &harnessSidecarNetwork{sidecar: core}}
 	for _, replica := range []bool{true, false} {
 		if !replica {
 			requireTestDaemonMemberScope(t, core, net.member)
 		}
+		// an enclave that can't be looked up now is not one that the person doesn't have
+		unread = true
+		var refused *HarnessRemoteSubagentError
+		if _, _, err := harness.remoteSubagentTarget(t.Context(), "enclave:studio"); !errors.As(err, &refused) || refused.Code != HarnessRemoteSubagentUnavailable {
+			t.Errorf("with a member replica %t, a helper in the enclave while the enclaves can't be read: %v, want %s", replica, err, HarnessRemoteSubagentUnavailable)
+		}
+		unread = false
 		for device, want := range map[Id]string{incarnation.sidecarId: "studio", foreign.sidecarId: "", desktop.sidecarId: ""} {
 			if name := threads.threadEnclaveName(t.Context(), device); name != want {
 				t.Errorf("with a member replica %t, a thread's enclave is named %q, want %q", replica, name, want)
@@ -135,7 +143,6 @@ func TestMemberTeamScopeNamesAThreadsEnclaveWithoutAReplica(t *testing.T) {
 		}
 	}
 	// harness_run with on, from a session under ur mcp (DESIGN-MCP §51.11): the enclave is found, and a device is not looked for
-	harness := &Harness{network: &harnessSidecarNetwork{sidecar: core}}
 	if target, _, err := harness.remoteSubagentTarget(t.Context(), "enclave:studio"); err != nil || target.writer != incarnation.sidecarId {
 		t.Errorf("with no member replica, a helper in the enclave: %v", err)
 	}
@@ -146,13 +153,6 @@ func TestMemberTeamScopeNamesAThreadsEnclaveWithoutAReplica(t *testing.T) {
 			t.Errorf("with no member replica, a helper on %s: %v, want %s", on, err, want)
 		}
 	}
-	// an enclave that can't be looked up now is none that the person doesn't have
-	unread = true
-	var refused *HarnessRemoteSubagentError
-	if _, _, err := harness.remoteSubagentTarget(t.Context(), "enclave:studio"); !errors.As(err, &refused) || refused.Code != HarnessRemoteSubagentUnavailable {
-		t.Errorf("a helper in the enclave while the enclaves can't be read: %v, want %s", err, HarnessRemoteSubagentUnavailable)
-	}
-	unread = false
 	dialed = nil
 	if _, err := threads.threadAct(t.Context(), desktop.sidecarId, NewId(), &HarnessRemoteThread{Run: NewId(), Choice: &ThreadChoice{}}); err == nil || len(dialed) != 0 {
 		t.Errorf("with no member replica, a choice on another device's thread dialed %q: %v", dialed, err)
