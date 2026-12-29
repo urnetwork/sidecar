@@ -3,12 +3,16 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"google.golang.org/protobuf/proto"
 
@@ -28,6 +32,10 @@ type testRepoStore struct {
 	// The first answers it gives, before any other.
 	statuses []int
 	asked    []string
+	// The devices whose keys its gkm serves.
+	readerKeys map[Id]*bridge.Signed
+	// The Delegations' keys that its gkm serves.
+	delegationKeys map[string][]byte
 }
 
 func (self *testRepoStore) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -52,6 +60,14 @@ func (self *testRepoStore) RoundTrip(request *http.Request) (*http.Response, err
 			writer.WriteHeader(http.StatusForbidden)
 			return
 		}
+		if request.URL.Path == "/gkm/reader-keys" {
+			self.serveReaderKeys(writer, request)
+			return
+		}
+		if request.URL.Path == "/gkm/delegation-keys" {
+			self.serveDelegationKeys(writer, request)
+			return
+		}
 		if strings.HasPrefix(request.URL.Path, "/gkm/") {
 			return
 		}
@@ -62,6 +78,52 @@ func (self *testRepoStore) RoundTrip(request *http.Request) (*http.Response, err
 		writer.WriteHeader(http.StatusConflict)
 		writer.Write(body)
 	})}).RoundTrip(request)
+}
+
+// The keys it has of the devices asked about, an empty one for each other. The caller holds the lock.
+func (self *testRepoStore) serveReaderKeys(writer http.ResponseWriter, request *http.Request) {
+	asked, reply := &protocol.GkmReaderKeysRequest{}, &protocol.GkmReaderKeysReply{}
+	body, err := io.ReadAll(request.Body)
+	if err == nil {
+		err = proto.Unmarshal(body, asked)
+	}
+	if err != nil {
+		self.t.Error(err)
+	}
+	for _, sidecarId := range asked.GetSidecarIds() {
+		id, err := IdFromBytes(sidecarId)
+		if err != nil {
+			self.t.Error(err)
+		}
+		readerKey := self.readerKeys[id]
+		if readerKey == nil {
+			readerKey = &bridge.Signed{}
+		}
+		reply.ReaderKeys = append(reply.ReaderKeys, readerKey)
+	}
+	if body, err = proto.Marshal(reply); err != nil {
+		self.t.Error(err)
+	}
+	writer.Write(body)
+}
+
+// The keys it has of the Delegations asked about, an empty one for each other. The caller holds the lock.
+func (self *testRepoStore) serveDelegationKeys(writer http.ResponseWriter, request *http.Request) {
+	asked, reply := &protocol.GkmDelegationKeysRequest{}, &protocol.GkmDelegationKeysReply{}
+	body, err := io.ReadAll(request.Body)
+	if err == nil {
+		err = proto.Unmarshal(body, asked)
+	}
+	if err != nil {
+		self.t.Error(err)
+	}
+	for _, delegationId := range asked.GetDelegationIds() {
+		reply.ReaderKeys = append(reply.ReaderKeys, self.delegationKeys[string(delegationId)])
+	}
+	if body, err = proto.Marshal(reply); err != nil {
+		self.t.Error(err)
+	}
+	writer.Write(body)
 }
 
 // What it was asked since the last time.
@@ -253,6 +315,75 @@ func TestStoreRouteForKeys(t *testing.T) {
 	stores.requireAsked(t, 1, 0)
 }
 
+// A device that was let in while the storage moves has its key with the hosted store alone, and one that uses the store at
+// home may have it there alone. What is sealed to either finds it, whichever store has the repo, and where both serve a key
+// it is the one of the repo's store, whose gkm takes no delivery to another.
+func TestStoreRouteReadsADevicesKeyAtBothStores(t *testing.T) {
+	moved, stays, phone, laptop, both, nobody := NewId(), NewId(), NewId(), NewId(), NewId(), NewId()
+	stores := newTestTwoStores(t, []Id{stays}, []Id{moved})
+	stores.gkm.SetRepoScopes([]GkmRepoScope{{RepoId: moved, Role: GkmScopeRoleRead}, {RepoId: stays, Role: GkmScopeRoleRead}})
+	key := func(name string) *bridge.Signed { return &bridge.Signed{Body: []byte(name)} }
+	stores.home.readerKeys = map[Id]*bridge.Signed{laptop: key("laptop"), both: key("at home")}
+	stores.hosted.readerKeys = map[Id]*bridge.Signed{phone: key("phone"), both: key("hosted")}
+	devices := []Id{phone, laptop, both, nobody}
+	requireKeys := func(when string, ctx context.Context, want ...string) {
+		t.Helper()
+		readerKeys, err := stores.gkm.ReaderKeys(ctx, devices)
+		if err != nil || len(readerKeys) != len(devices) {
+			t.Fatalf("%s: %d keys, %v", when, len(readerKeys), err)
+		}
+		for i, readerKey := range readerKeys {
+			if string(readerKey.GetBody()) != want[i] {
+				t.Errorf("%s: device %d is sealed to %q, not %q", when, i, readerKey.GetBody(), want[i])
+			}
+		}
+	}
+	// nothing has moved yet: home alone is asked
+	requireKeys("before the move", withGkmReaderRepo(t.Context(), stays), "", "laptop", "at home", "")
+	stores.requireAsked(t, 1, 0)
+	stores.repos.add(moved)
+	requireKeys("a repo that moved", withGkmReaderRepo(t.Context(), moved), "phone", "laptop", "hosted", "")
+	stores.requireAsked(t, 1, 1)
+	requireKeys("a repo still at home", withGkmReaderRepo(t.Context(), stays), "phone", "laptop", "at home", "")
+	stores.requireAsked(t, 1, 1)
+	// a late delivery reads one device's
+	readerKey, err := stores.gkm.ReaderKey(withGkmReaderRepo(t.Context(), moved), phone)
+	if err != nil || string(readerKey.GetBody()) != "phone" {
+		t.Errorf("a wrap for the new device is sealed to %q, %v", readerKey.GetBody(), err)
+	}
+	stores.requireAsked(t, 0, 1)
+	// the second store's silence leaves what the first one served
+	stores.home.set(func() { stores.home.silent = true })
+	requireKeys("with home silent", withGkmReaderRepo(t.Context(), moved), "phone", "", "hosted", "")
+}
+
+// So has the Delegation by which a new device's app forwards: its key is with the hosted store alone.
+func TestStoreRouteReadsADelegationsKeyAtBothStores(t *testing.T) {
+	configRepoId, moved := NewId(), NewId()
+	stores := newTestTwoStores(t, []Id{configRepoId}, []Id{moved})
+	stores.gkm.SetRepoScopes([]GkmRepoScope{{RepoId: configRepoId, Role: GkmScopeRoleRead}})
+	atHome, atHosted, nowhere := bytes.Repeat([]byte{1}, gkmDelegationIdByteCount), bytes.Repeat([]byte{2}, gkmDelegationIdByteCount), bytes.Repeat([]byte{3}, gkmDelegationIdByteCount)
+	stores.home.delegationKeys = map[string][]byte{string(atHome): []byte("home's")}
+	stores.hosted.delegationKeys = map[string][]byte{string(atHosted): []byte("the phone's")}
+	requireKeys := func(when string, want ...string) {
+		t.Helper()
+		readerKeys, err := stores.gkm.DelegationKeys(t.Context(), configRepoId, [][]byte{atHosted, atHome, nowhere})
+		if err != nil || len(readerKeys) != 3 {
+			t.Fatalf("%s: %d keys, %v", when, len(readerKeys), err)
+		}
+		for i, readerKey := range readerKeys {
+			if string(readerKey) != want[i] {
+				t.Errorf("%s: Delegation %d has the key %q, not %q", when, i, readerKey, want[i])
+			}
+		}
+	}
+	requireKeys("before the move", "", "home's", "")
+	stores.requireAsked(t, 1, 0)
+	stores.repos.add(moved)
+	requireKeys("while the storage moves", "the phone's", "home's", "")
+	stores.requireAsked(t, 1, 1)
+}
+
 // The hosted store's log client while home is in use: only api's word that it has no log sends the device back.
 func TestStoreRouteOfTheLog(t *testing.T) {
 	stores := newTestTwoStores(t, nil, nil)
@@ -297,7 +428,7 @@ func TestGkmUpkeepAtTwoStores(t *testing.T) {
 	if len(api.hosted.readerKeys) != 0 {
 		t.Fatal("something went to the hosted store that holds nothing")
 	}
-	api.beside = true
+	api.beside.Store(true)
 	for range 2 {
 		fixture.upkeep.pass(t.Context())
 	}
@@ -309,13 +440,49 @@ func TestGkmUpkeepAtTwoStores(t *testing.T) {
 	}
 }
 
+// A device let in while the storage moves uses the hosted store alone, so this one's key goes there with the first repo that
+// does, and not with the next hour's pass, and is sent again soon where the hosted gkm refused it.
+func TestGkmUpkeepGoesToTheHostedStoreWithTheFirstRepo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newGkmUpkeepFixture(t)
+		api := &gkmTestTwoStoresApi{gkmTestUpkeepApi: fixture.api, hosted: &gkmTestUpkeepApi{}}
+		came := &storageReposCame{}
+		fixture.upkeep.args.Api, fixture.upkeep.args.reposCame = api, came.get
+		go fixture.upkeep.run()
+		defer fixture.upkeep.Close()
+		synctest.Wait()
+		requireSent := func(when string, taken int, tried int) {
+			t.Helper()
+			if hostedTaken, hostedTried := api.hosted.readerKeyCounts(); hostedTaken != taken || hostedTried != tried {
+				t.Fatalf("%s: the hosted store took %d keys of %d sent, not %d of %d", when, hostedTaken, hostedTried, taken, tried)
+			}
+		}
+		requireSent("before the move", 0, 0)
+		func() {
+			api.hosted.stateLock.Lock()
+			defer api.hosted.stateLock.Unlock()
+			api.hosted.readerKeyRefusals = []error{&GkmError{Status: http.StatusForbidden}}
+		}()
+		api.beside.Store(true)
+		came.add()
+		synctest.Wait()
+		requireSent("with the first repo", 0, 1)
+		fixture.clock.Advance(DefaultGkmSettings().ReaderKeyRetryWait)
+		synctest.Wait()
+		requireSent("a second later", 1, 2)
+		came.add()
+		synctest.Wait()
+		requireSent("with the next repo", 1, 2)
+	})
+}
+
 type gkmTestTwoStoresApi struct {
 	*gkmTestUpkeepApi
 	hosted *gkmTestUpkeepApi
-	beside bool
+	beside atomic.Bool
 }
 
-func (self *gkmTestTwoStoresApi) hostedBeside() bool { return self.beside }
+func (self *gkmTestTwoStoresApi) hostedBeside() bool { return self.beside.Load() }
 
 func (self *gkmTestTwoStoresApi) at(ctx context.Context) *gkmTestUpkeepApi {
 	if ctx.Value(gkmHostedKey{}) != nil {
