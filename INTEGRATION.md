@@ -24368,7 +24368,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | PROG | 3 | 0 | 3 | 0 | 4 | 4 | 3 | 0 | 0 |
 | HELP | 1 | 0 | 1 | 0 | 1 | 1 | 3 | 0 | 1 |
 | SITE | 7 | 1 | 4 | 2 | 9 | 7 | 5 | 1 | 0 |
-| LIFE | 7 | 1 | 5 | 1 | 9 | 9 | 20 | 1 | 0 |
+| LIFE | 7 | 1 | 5 | 1 | 9 | 9 | 19 | 1 | 0 |
 | DAY | 4 | 0 | 2 | 2 | 4 | 4 | 2 | 0 | 0 |
 | TEEP | 11 | 5 | 6 | 0 | 11 | 11 | 7 | 3 | 3 |
 | PAR | 17 | 3 | 13 | 1 | 18 | 18 | 21 | 0 | 0 |
@@ -24399,7 +24399,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 2 | 0 | 0 |
 | WASM | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |
-| **All** | **615** | **290** | **304** | **21** | **705** | **698** | **630** | **30** | **51** |
+| **All** | **615** | **290** | **304** | **21** | **705** | **698** | **629** | **30** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -24732,7 +24732,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [LIFE-3](#life-3) | P1 | hosted, store | `PendingDrop` (hosted) | — |
 | [LIFE-4](#life-4) | P1 | hosted, store | `ConnectionsEnd`, `EnclavesEnd`, `HostedColdReturnAfterDelete`, `HostedDataGone`, `TeamDeletion` (hosted) | — |
 | [LIFE-5](#life-5) | P1 | hosted | `RolledBackLog`, `SiteLoss`, `SiteLossPastAnErasure` (hosted) | — |
-| [LIFE-6](#life-6) | P0 | two-versions | `EveryBlock`, `FormatTurnOn` (two-versions) | `HostedEvsProcessRollback`: TestE2eUserLife6 runs it itself; life6-stock-private.sh runs it alone |
+| [LIFE-6](#life-6) | P0 | two-versions | `EveryBlock` (two-versions) | `HostedEvsProcessRollback`: TestE2eUserLife6 runs it itself; life6-stock-private.sh runs it alone |
 | [LIFE-7](#life-7) | P1 | default | `EachNotice`, `HostedRetiredPhones`, `TwoNetworks`, `WrongClock` (default) | — |
 <!-- /schedule -->
 
