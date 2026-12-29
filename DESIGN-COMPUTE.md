@@ -3292,7 +3292,7 @@ A Harness run is a run in the sidecar product's record, recorded natively rather
 |---|---|---|
 | Held | the claim was read now and is this device's | the next model or tool call runs |
 | Offline | no answer at all: no route, no name found, a connection that can't be opened or breaks off, the store's holder away, or nothing within 3 s | the turn goes on, and the Harness asks again every 10 s |
-| Not confirmed | any answer that isn't the claim: a refusal, a request to wait, an old version, a wrong signature, a file that doesn't read, a certificate error | the turn stops and says why. The agent stays open, and its next prompt asks again. After a certificate error the thread says that the connection isn't safe or needs a sign-in |
+| Not confirmed | any answer that isn't the claim: a refusal, a request to wait, an old version, a wrong signature, a file that doesn't read, a certificate error | the turn stops and says why. The agent stays open, and its next prompt asks again. A store with too many writes at once names a wait, most often 5 s: the start or the turn asks again after it and goes on once the claim is there, and stops as said if it isn't after 10 s in all. After a certificate error the thread says that the connection isn't safe or needs a sign-in |
 | Lost | another device took the claim, or this device may no longer hold it | the agent closes, and its words stay in its run |
 
 - **Only silence is offline.** The causes that count are a list, and a cause that isn't on it stops the turn, so nobody who answers can keep a revoked device going (2.7).
