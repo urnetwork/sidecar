@@ -104,6 +104,8 @@ func newClockSweepLaterAgentsClient(clock Clock, settings *SkillSettings) *Agent
 // messages it reads to the agents they address and records them taken.
 func TestAgentInboxWatchPassesNothingAfterItEnds(t *testing.T) {
 	settings := DefaultSkillSettings()
+	// its first pauses are as long as the longest
+	settings.WatchPassMinInterval = settings.WatchRetryWait
 	for round := range 64 {
 		clock := newClockSelectEndingClock(t, clockSelectTestStart(), false, settings.WatchRetryWait)
 		passCount := &atomic.Int64{}

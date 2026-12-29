@@ -405,14 +405,15 @@ func (self *AgentInboxWatch) Poke() {
 	self.signal()
 }
 
-// The watch's rounds: a pass at each signal, at most once a WatchPassMinInterval, WatchRetryWait after a failure. No
-// pass starts once the watch has ended, a signal or a pause's end taken as it ended included, so nothing is handed to
-// an agent or taken past the end, and an ended watch asks the clock for nothing.
+// The watch's rounds: a pass at each signal, at most once a WatchPassMinInterval, later after failures
+// (agentsWatchPause). No pass starts once the watch has ended, a signal or a pause's end taken as it ended included, so
+// nothing is handed to an agent or taken past the end, and an ended watch asks the clock for nothing.
 func (self *AgentInboxWatch) run() {
 	defer close(self.done)
 	if self.stopTeamChanges != nil {
 		defer self.stopTeamChanges()
 	}
+	pause := &agentsWatchPause{settings: self.settings}
 	// ends the wait for the read after a pass that went on without a card its store would not give
 	stopAgain := func() bool { return false }
 	defer func() { stopAgain() }()
@@ -436,10 +437,9 @@ func (self *AgentInboxWatch) run() {
 			// a watch that ended as the pass ran asks the clock for nothing
 			return
 		}
-		wait := self.settings.WatchPassMinInterval
+		wait := pause.after(err)
 		if err != nil {
-			// the next pass tries again, after the retry wait
-			wait = self.settings.WatchRetryWait
+			// the next pass tries again
 			self.signal()
 		} else if 0 < len(self.client.goneWithout(started)) {
 			stopAgain = self.clock.AfterFunc(self.settings.WatchRetryWait, self.signal)
@@ -464,32 +464,58 @@ type agentWatchTarget struct {
 	person  bool
 }
 
-// Leases repoId's inbox/ once (§11.10), each change signalling the watch.
-func (self *AgentInboxWatch) lease(repoId Id, repo AgentsRepoAccess) {
+// The pause of a watch of the agents' repos before its next pass (AgentInboxWatch, AgentDepositWatch): the least time
+// between two, SkillSettings.WatchPassMinInterval, after a pass that leased and read them all. After one that didn't it is
+// as short at first: the network's log names a new repo a moment before its key stands and evs keeps a lease of it, and
+// no change says when they do. It doubles with each further one, up to WatchRetryWait.
+type agentsWatchPause struct {
+	settings *SkillSettings
+	// the pause after the last pass where that failed, 0 where it did not
+	failed time.Duration
+}
+
+// The pause after a pass that answered err.
+func (self *agentsWatchPause) after(err error) time.Duration {
+	if err == nil {
+		self.failed = 0
+		return self.settings.WatchPassMinInterval
+	}
+	first := self.settings.WatchPassMinInterval
+	if first <= 0 {
+		first = self.settings.WatchRetryWait
+	}
+	self.failed = min(max(2*self.failed, first), self.settings.WatchRetryWait)
+	return self.failed
+}
+
+// Leases repoId's inbox/ once (§11.10), each change signalling the watch. An error where it could not: the watch hears
+// of no change there until a later pass does.
+func (self *AgentInboxWatch) lease(repoId Id, repo AgentsRepoAccess) error {
 	self.stateLock.Lock()
 	_, leased := self.subscriptions[repoId]
 	self.stateLock.Unlock()
 	if leased {
-		return
+		return nil
 	}
 	subscriber, ok := repo.(agentsRepoSubscriber)
 	if !ok {
-		return
+		return nil
 	}
 	subscription, err := subscriber.Subscribe(self.ctx, &EvsSubscribeArgs{
 		Paths:   []string{agentInboxDirectory},
 		Changes: func(change *EvsRepoChange) { self.signal() },
 	})
 	if err != nil {
-		return
+		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.subscriptions[repoId] != nil || self.ctx.Err() != nil {
 		subscription.Close()
-		return
+		return nil
 	}
 	self.subscriptions[repoId] = subscription
+	return nil
 }
 
 // The watched recipients at place: each agent's card and inbox repo, a child's its ancestor's, and the person's me. With
@@ -641,7 +667,9 @@ func (self *AgentInboxWatch) pass() error {
 		if repo == nil {
 			continue
 		}
-		self.lease(repoId, repo)
+		if err := self.lease(repoId, repo); err != nil && firstErr == nil {
+			firstErr = err
+		}
 		threads, err := self.client.threadIds(ctx, place, repoId, repo)
 		if err != nil {
 			if firstErr == nil {
