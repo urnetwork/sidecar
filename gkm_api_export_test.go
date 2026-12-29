@@ -10,7 +10,7 @@ import (
 )
 
 // The repo that a read of devices' keys names, false for none (withGkmReaderRepo).
-func TestGkmReaderRepo(ctx context.Context) (Id, bool) {
+func GkmReaderRepoNamed(ctx context.Context) (Id, bool) {
 	repoId, ok := ctx.Value(gkmReaderRepoKey{}).(Id)
 	return repoId, ok
 }
