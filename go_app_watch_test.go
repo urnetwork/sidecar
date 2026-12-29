@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -387,21 +388,29 @@ func TestGoAppWatchEndsWithItsPermission(t *testing.T) {
 	device.awaitState(GoAppStateFinished)
 }
 
-// WASM-14: an agent's Go app follows a folder where the agent may list one, and nowhere else.
+// WASM-14: an agent's Go app follows a folder while the agent itself may list one, and no longer.
 func TestGoAppOfAnAgentFollowsWhatTheAgentLists(t *testing.T) {
-	for _, tool := range []string{HarnessToolEvsList, HarnessToolEvsRead} {
+	for _, lists := range []bool{true, false} {
 		world := newGoAppTestWorld(t)
 		device := world.addDevice("laptop", world.host())
 		want := GoAppCodeRefused
-		if tool == HarnessToolEvsList {
+		if lists {
 			want = 0
 		}
-		device.build(goAppTestSource, func(program *goAppTestProgram) int {
-			program.call("evs.watch", map[string]any{"folder": "notes"}, "").want(t, "following with "+tool, want)
+		started := atomic.Bool{}
+		sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int {
+			started.Store(true)
+			program.call("evs.watch", map[string]any{"folder": "notes"}, "").want(t, fmt.Sprintf("following where the agent lists: %v", lists), want)
 			return 0
 		})
-		agent := &GoAppAgentRun{Run: newHarnessTestRun(t, device.runs, nil), Name: "researcher", Tools: []string{tool}}
-		if err := device.apps.RunForAgent(t.Context(), world.key, agent); err != nil {
+		agent := newGoAppTestAgent(t, device)
+		agent.Refusal = func(ctx context.Context, tool string) error {
+			if started.Load() && tool == HarnessToolEvsList && !lists {
+				return ErrHarnessGuardRefused
+			}
+			return nil
+		}
+		if err := device.apps.RunForAgent(t.Context(), world.key, sha256, agent); err != nil {
 			t.Fatal(err)
 		}
 		device.awaitState(GoAppStateFinished)

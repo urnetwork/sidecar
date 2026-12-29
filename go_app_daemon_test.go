@@ -243,16 +243,22 @@ func TestGoAppDaemonAgentActsInItsOwnRun(t *testing.T) {
 	device := world.addDevice("laptop", world.host())
 	device.build(goAppTestSource, func(program *goAppTestProgram) int { <-program.ctx.Done(); return 0 })
 	daemon := newGoAppTestDaemon(device)
-	daemon.agent = &GoAppAgentRun{Run: newHarnessTestRun(t, device.runs, nil), Name: "researcher"}
+	daemon.agent = newGoAppTestAgent(t, device)
 	daemon.want(DaemonMethodGoAppsBuild, &DaemonGoAppsBuildParams{Key: world.key})
 	world.await("the build", func() bool { return !device.apps.isBuilding(world.key) })
-	daemon.want(DaemonMethodGoAppsBuildShow, &DaemonGoAppsParams{Key: world.key})
+	built := daemon.want(DaemonMethodGoAppsBuildShow, &DaemonGoAppsParams{Key: world.key}).Build
+	if built == nil || built.Sha256 == "" {
+		t.Fatalf("the agent's build is %+v", built)
+	}
 	for _, params := range []*DaemonGoAppsRunParams{{Key: world.key, Digest: "seen"}, {Key: world.key, PermissionKeys: []string{"all"}}} {
 		if _, err := daemon.call(DaemonMethodGoAppsRun, params); !errors.Is(err, ErrDaemonMethodPersonOnly) {
 			t.Errorf("an agent with the person's review: %v", err)
 		}
 	}
-	daemon.want(DaemonMethodGoAppsRun, &DaemonGoAppsRunParams{Key: world.key})
+	if _, err := daemon.call(DaemonMethodGoAppsRun, &DaemonGoAppsRunParams{Key: world.key}); !isGoAppRefusal(err, GoAppRefusedChanged) {
+		t.Errorf("an agent that names no file: %v", err)
+	}
+	daemon.want(DaemonMethodGoAppsRun, &DaemonGoAppsRunParams{Key: world.key, Sha256: built.Sha256})
 	if view := device.awaitState(GoAppStateRunning); view.RunId != daemon.agent.Run.Id() {
 		t.Errorf("it runs in %s and not in the agent's run", view.RunId)
 	}

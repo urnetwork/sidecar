@@ -21,6 +21,7 @@ import (
 // The compute registrations that have passed the C-29 review.
 var testReviewedComputeMcpNames = []string{
 	mcpToolComputeBalance, mcpToolComputeSpend,
+	sidecar.HarnessToolGoBuild, sidecar.HarnessToolGoRun,
 	sidecar.HarnessToolThreadsList, sidecar.HarnessToolThreadFile,
 	sidecar.AgentToolRegister, sidecar.AgentToolSummary, sidecar.AgentToolList, sidecar.AgentToolFind,
 	sidecar.AgentToolSend, sidecar.AgentToolBroadcast, sidecar.AgentToolInbox, sidecar.AgentToolClose,

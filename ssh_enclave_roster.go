@@ -210,6 +210,9 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	if !target.standing() {
 		return nil, ErrHarnessRpcRefused
 	}
+	if command != nil && command.connections != nil {
+		return nil, self.callSshCommand(ctx, command, target, grant, verifier, origin, dial)
+	}
 	// Carry the already verified admission only to the private
 	// connection, never to the caller or to a public socket. It is
 	// checked at each read and write, for as long as this device runs.

@@ -266,7 +266,7 @@ Folded: DESIGN-COMPUTE.md §54.1 has all six.
 
 #### 54.2 What counts as an opening
 
-Folded on 2026-12-24: [DESIGN-COMPUTE.md §54.2](DESIGN-COMPUTE.md#542-what-counts-as-an-opening), as built. Codex is judged by its own rollout file and not by "a command that completes", and the answer's text decides in every harness. `ur skills read` isn't built.
+Folded on 2026-12-24: [DESIGN-COMPUTE.md §54.2](DESIGN-COMPUTE.md#542-what-counts-as-an-opening), as built. Codex is judged by its own rollout file and not by "a command that completes", and the answer's text decides in every harness. `ur skills read` is built since 2026-12-29.
 
 Rule files such as AGENTS.md and CLAUDE.md are always read and have no rate, which matters for part A.
 

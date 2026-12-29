@@ -182,6 +182,29 @@ func (self *goAppLog) lastWords() (words string, panicked bool) {
 	return last, false
 }
 
+// The newest line's seq, 0 for an empty log.
+func (self *goAppLog) last() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.lastSeq
+}
+
+// The newest lines after afterSeq that maxByteCount has room for, the oldest first, and whether there are more after it.
+func (self *goAppLog) after(afterSeq uint64, maxByteCount int) ([]*GoAppLogLine, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	from, byteCount := len(self.lines), 0
+	for 0 < from && afterSeq < self.lines[from-1].Seq {
+		byteCount += goAppLogLineHeadByteCount + len(self.lines[from-1].Text)
+		if maxByteCount < byteCount {
+			return slices.Clone(self.lines[from:]), true
+		}
+		from -= 1
+	}
+	// the log itself may have dropped some
+	return slices.Clone(self.lines[from:]), from < len(self.lines) && afterSeq+1 < self.lines[from].Seq
+}
+
 // The lines before beforeSeq, 0 for the newest, that hold search, at most limit of them, the oldest first, and whether
 // there are more before them.
 func (self *goAppLog) page(search string, beforeSeq uint64, limit int) ([]*GoAppLogLine, bool) {

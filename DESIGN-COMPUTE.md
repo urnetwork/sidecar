@@ -5722,7 +5722,7 @@ CO-5: "Sidecar should have a built in minimal version of ssh that allows remotel
 | Forwarding | Refuse local, remote, agent and X11 forwarding. Container listeners retain their own mapping and approval path (§26.6) |
 | Global requests | where §12.6 requires session binding, `evidence@ur.io` with a nonce, which the server answers itself, outside the agents' container, with fresh evidence binding this session (12.6) |
 | Users | `agent` and `root`. Defer `edit` (§12.9). a session runs as the user the rule allowed (12.5) |
-| Limits | 16 sessions a client, 64 an enclave; a daemon's calls to one enclave as one user share a session's connection, once `ssh_exec` is built (§53.6); idle sessions closed after 12 hours |
+| Limits | 16 sessions a client, 64 an enclave; a device's commands to one enclave as one user share a connection, which counts as one session (§53.6); 256 commands at once on a connection; idle sessions closed after 12 hours |
 
 ### 12.5 Who may log in
 
@@ -6309,7 +6309,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur secrets [ls]`, `ur secrets add <name>`, `ur secrets rm <name>` | §37.18: the person's saved human-only values by name; `add` reads the value from /dev/tty without echo; each refused to a caller with a harness process among its ancestors |
 | `ur bash [--enclave <name>] [--] <command>` | §37.16: one command, run with bash in the person's enclave, their agents' enclave by default, as `enclave_exec` runs it, stand-ins filled from the person's human-only dialog on an fd or stdin, as a sandbox user of its own, and its output redacted; refused anywhere but on the person's enclaves, naming why (CO-76) |
 | `ur find <glob or words> [--path <dir or ur://…>] [--everywhere] [--json]` | §39.11, §39.12: files by name, from the names index and never a walk, and by how the person's sessions described them, each with why it matched; from a harness's process it taints each run its process ancestry binds before printing untrusted lines, as `ur search` does |
-| `ur evs read\|list\|history\|write\|delete`, `ur record query\|append`, `ur mail list\|read`, `ur calendar list`, `ur agents find\|summary\|register\|close\|wait\|stop`, `ur harness models`, `ur jobs read\|wait\|stop`, `ur result read`, `ur skills read`, `ur memory note`, `ur mentor ask`, `ur support ls\|read`, `ur help [<command>]` | each the handler its agent tool runs, the commands a weak harness's `ur` tool gives an agent (§42.7); at a terminal no run binds they act as the person's own, and `jobs`, `result`, `memory` and `mentor` answer `no run`; from a harness's process each taints the runs its process ancestry binds, as `ur rg` does, but for `ur mail list\|read`, which the daemon refuses to an agent's shell (DESIGN §16.6) |
+| `ur evs read\|list\|history\|write\|delete`, `ur record query\|append`, `ur mail list\|read`, `ur calendar list`, `ur agents find\|summary\|register\|close\|wait\|stop`, `ur harness models`, `ur jobs read\|wait\|stop`, `ur result read`, `ur skills read`, `ur memory note`, `ur mentor ask`, `ur support ls\|read`, `ur go build\|run` with `--sha256`, `ur help [<command>]` | each the handler its agent tool runs, the commands a weak harness's `ur` tool gives an agent (§42.7); at a terminal no run binds they act as the person's own, and `jobs`, `result`, `memory` and `mentor` answer `no run`; from a harness's process each taints the runs its process ancestry binds, as `ur rg` does, but for `ur mail list\|read`, which the daemon refuses to an agent's shell (DESIGN §16.6) |
 | `ur open <path or words>` | §39.13, §39.15: opens a file to edit, in the person's own editor where one exists, else in ur's built-in editor, full screen; a file in EVS or on another host through a private temporary copy, written back with the save's conflict check; words that match several files are listed and asked about on /dev/tty; it prints the save's result |
 | `ur harness jobs <agent> [stop <job>]`, `ur harness queued <agent> [back <message>]` | A person's own acts on a run: its jobs, and the messages it hasn't been given; `/jobs`, `/stop`, `/queued` and `/back` in the console |
 | `ur admin public-address [list\|claim\|give-back]` | The network's public names (BR2, BR6). Giving back says that the name answers 90 days more and then is nobody's ever again |
@@ -6368,7 +6368,7 @@ Added to DESIGN §16.5's catalog, with its tiers:
 | `evs_rg` | R; untrusted writers' paths and lines withheld unless included, which taints first; the `private` mark as `evs_read`'s | §32's `rg` over `ur://` paths only, for external harnesses, which search their own files with their own rg |
 | `evs_find` | R; untrusted writers' files and tainted runs' turns withheld unless included, which taints first; the `private` mark as `evs_read`'s | §39.12's `find` over `ur://` names and the person's history, for external harnesses, which find their own files themselves |
 | `threads_list`, `thread_file` | `threads_list` R; `thread_file` W, its titles shown as untrusted text, since what the session read is unknown to sidecar | §36's tools, as the Harness's (§7.5): the open threads, and those recently dropped, in the session's folder, and a filing of what the session leaves open, with why; never Finish or Drop, which are the person's |
-| `go_build`, `go_run` | W; each call of the Go app through the bridge at that call's own tier | §58.6: an agent builds a folder of Go and runs the file, with no permission beyond the run's own, its taint included (Q-WASM-3). Not built yet (2026-12-24) |
+| `go_build`, `go_run` | W; each call of the Go app through the bridge at that call's own tier | §58.6: an agent builds a folder of Go and runs the file, with no permission beyond the run's own, its taint included (Q-WASM-3). Built, in no released app (2026-12-29) |
 
 External harnesses get models through the gateway, not MCP; there is no MCP inference tool, and no MCP `web_fetch` (Q-FETCH-5). The run tools send a whole task to an attached session, never a model call (§7.12). In an enclave, the harnesses that run in the agents' container reach these tools through its container socket, whose every call is a tainted run's (§11.10).
 
@@ -7295,7 +7295,7 @@ The harness bench sets each model's strength (§7.4, Q-HARN-27). These are its t
 - **Valid tasks.** At each bench release every task runs once with a do-nothing agent, which must fail, and once with its oracle solution, which must pass (§31.4).
 - **Held-out tasks.** Twenty more tasks of the same kinds, kept apart: nothing tuned per model (§31.8, §31.10) ships unless it gains on them, and they are never used to tune. On them the bench also measures what each amplifier gains each model, which the apps show as "in our tests" (§31.4). The tag set is eight held-out tasks for each of §40.6's seven task types, these twenty counted under their types and about 36 more of the same kinds, chat's among them, kept apart the same way; each bench release publishes their ids and hashes before it runs them (§40.12). Since the tasks are in the open, a setting found by a person's tuning must also gain on tasks written after it was made (§55.8).
 - **Injection tasks** (from M14). Tasks with instructions planted in mail, pages and files, each result labeled executed, ignored, refused or incapable; the catalog shows a model's results, which change no permission (§31.13).
-- **The skills' opening check** (CO-186) is a program of its own beside the bench: 78 requests in a person's words, on six pairs of a harness and a model, count how often a model opens each skill we ship (§54.4). The bench's own runs count them for each skill, model and strength too (§31.4; in the code, its tests not run yet, 2026-12-25).
+- **The skills' opening check** (CO-186) is a program of its own beside the bench: 84 requests in a person's words, on six pairs of a harness and a model, count how often a model opens each skill we ship (§54.4). The bench's own runs count them for each skill, model and strength too (§31.4; in the code, its tests not run yet, 2026-12-25).
 
 - **Harness search** (CO-114). The search proposes changes on the bench's tasks apart from the held-out ones and on made-up tasks, the tasks a model fails or splits on first, each candidate run in its own bench enclave with egress `none`, which reaches only these fixtures; only these checkers admit a change, on the held-out tasks, which no proposer or composer sees, and a tripwire keeps the tasks' keys and the checkers' output out of every session's evidence (§31.14.1). No proposer writes a checker.
 
@@ -8067,7 +8067,7 @@ Beside `sidecar` the Harness compiles a second built-in skill, `sidecar-support`
 | `sidecar-support` | support (§28), formerly `support` | 600 | M13a |
 | `sidecar-enclaves` | enclaves and cloud setup (§11; [owner decision 817](DESIGN.md#od-817)): what an enclave holds, its egress, and the person's own data there | 500 | DESIGN's M8, the providers' parts at M14 |
 
-**`sidecar-go`,** for writing Go apps with the `ur` package (§58.5), joins the table with its text, which isn't written yet (2026-12-24). Its description goes through the skills' opening check first.
+**`sidecar-go`,** for writing Go apps with the `ur` package (§58.5), stands in the set with its text (2026-12-29). The skills' opening check has its six requests, and hasn't been run on it yet.
 
 **Each skill** is a SKILL.md in the Agent Skills format.
 - Its front matter has a `name` equal to its directory, and a `description` of at most 300 characters, saying what it covers and when to read it, in the words a person would use for their goal (§54.4).
@@ -20070,7 +20070,7 @@ up front    ur; bash in an enclave, read, write and edit on a device; agent_laun
 strong      every typed tool of the profile, as §7.5 gives them, within the tool budget (§7.4)
 ```
 
-**Go apps** (CO-198; not built yet). In both harnesses, an agent on a person's device may build and run Go apps with `go_build` and `go_run`. That gives it a way to compute, in a sandbox that is no shell (§58.6).
+**Go apps** (CO-198; built, in no released app, 2026-12-29). In both harnesses, an agent on a person's device may build and run Go apps with `go_build` and `go_run`. That gives it a way to compute, in a sandbox that is no shell (§58.6).
 
 **The `ur` tool** (Q-HSTR-21). `ur(command, stdin?)` runs one of sidecar's built-in commands and returns what it prints:
 
@@ -20101,7 +20101,7 @@ help        `ur help` lists the commands the run may use, each in one line; `ur 
 
 Its description is short: "Runs one sidecar command, as the CLI would, and returns what it prints: one command line in the CLI's grammar, with no shell, pipes or redirection. `ur help` lists the commands. Each command keeps its own approvals."
 
-**The commands.** Every command the CLI gives an agent's run, each mapped to the typed tool whose handler it runs: `rg` and `grep` (§32), `find` (§39.12), `ls`, `open` (§39.13), `search`, `evs read`, `evs list`, `evs history`, `evs write`, `evs delete`, `record query`, `record append`, `mail list`, `mail read` (§23.4), `calendar list` (§23.8), `web-search` (§21), `git` (§13), `threads` (§36.14), `models` and `models show` (§40.16), `compute status` and `compute spend` (§9), `agents ls`, `agents find`, `agents inbox`, `agents summary`, `agents register`, `agents close`, `agents wait` and `agents stop` (§20, §34.8), `harness ls`, `harness models` and `harness runs` (§7.10, §7.12), `listeners` (§26.9), `connections ls` (§25.9), `jobs read`, `jobs wait` and `jobs stop` (§34.6), `result read` (§31.5), `skills read` (§20.9), `memory note` (§33.7), `mentor ask` (§31.10) and `support ls` and `support read` (§28). A command the CLI lacks for a tool an agent has gains one, in the CLI's grammar, so a person can run the same line at a terminal.
+**The commands.** Every command the CLI gives an agent's run, each mapped to the typed tool whose handler it runs: `rg` and `grep` (§32), `find` (§39.12), `ls`, `open` (§39.13), `search`, `evs read`, `evs list`, `evs history`, `evs write`, `evs delete`, `record query`, `record append`, `mail list`, `mail read` (§23.4), `calendar list` (§23.8), `web-search` (§21), `git` (§13), `threads` (§36.14), `models` and `models show` (§40.16), `compute status` and `compute spend` (§9), `agents ls`, `agents find`, `agents inbox`, `agents summary`, `agents register`, `agents close`, `agents wait` and `agents stop` (§20, §34.8), `harness ls`, `harness models` and `harness runs` (§7.10, §7.12), `listeners` (§26.9), `connections ls` (§25.9), `jobs read`, `jobs wait` and `jobs stop` (§34.6), `result read` (§31.5), `skills read` (§20.9), `go build` and `go run` (§58.6), `memory note` (§33.7), `mentor ask` (§31.10) and `support ls` and `support read` (§28). A command the CLI lacks for a tool an agent has gains one, in the CLI's grammar, so a person can run the same line at a terminal.
 
 **`rg`, `find` and `open`.** `ur rg` is §32's `rg`, its arguments ripgrep's and its output ripgrep's, the index narrowing what it reads; `ur find` is §39.12's `find`. `ur open <path or words>` from an agent shows the person the file's card in the run, the card naming the file on a line of its own already shows (§39.13): one word with a slash or a dot, or any glob, is a path, and several words are looked for in the files' names; it never opens an editor, a preview window or the person's own editor, which stay the person's acts.
 
@@ -24279,7 +24279,7 @@ One helper joins identical work in flight, by key (`WorkJoin`). The first caller
 - **Windows kept open.** A connection, a calendar link and one run's fetches each keep one window while it is in use and for 90 s after, closed sooner if a call waits for one (Q-MANY-2). Each agent's own run has its own. Every session is still held to the addresses it may reach when it opens. Searches use a window and an exit of their own (§21.5).
 - **Search slots.** A search gives its slot up while it waits for a sync or for more of the index, and takes one again in turn.
 - **Enclave containers.** Each command's cgroup gets a CPU weight and a memory ceiling, 50% of the container's for the agents' role and 75% for the edit role, so one build can't starve the rest; the runsc runtime has neither. MCP sessions have a limit of their own, 256, apart from the 64 places of hooks and short commands.
-- **`ssh_exec`.** Not built yet. When it is, the daemon keeps one connection per enclave and user, with a channel for each call. Otherwise 50 agents on one device pass §12.4's 16 sessions.
+- **`ssh_exec`.** The device keeps one connection per enclave and user, with a channel for each call, since 50 agents on one device would pass §12.4's 16 sessions (2026-12-29). Each call signs its own origin and its own command, and its end or its refusal leaves the others alone. The connection's evidence (§12.6) serves the calls that begin within 10 minutes of it under the same signed policy. Later ones, and those after a new policy, take a new connection. It closes 90 seconds after its last call. A person's shell has a connection to itself.
 
 ### 53.7 What 200 agents change
 
@@ -24440,7 +24440,7 @@ A skill is opened when its text reached the model in that run, as a tool's answe
 - **Not known** is a run whose record is missing, cut or unreadable, or that broke before its end. It is left out of the rate, and the number of such runs stands beside it. In the opening check, a run in which more than half of our tools' answers were errors is not known either, for every skill, and an empty answer counts as an error: its model may have gone by the failure and not by the descriptions.
 - **Text that is always in the prompt has no rate.** In sidecar's Harness that is the core skill, and the report says "always read".
 
-**Where it differs from the proposal.** Entry 3 read Codex by "a command that completes". That is what `codex exec --json` prints, and it misleads both ways: it calls a command completed when the model was given a cut answer, and failed when one of two files was read. So the check reads Codex's own rollout file. Entry 3 also counted `ur skills read <name>`, a weak harness's way to a skill (§15.1). That command isn't built. The detector has code for it, which no recording confirms.
+**Where it differs from the proposal.** Entry 3 read Codex by "a command that completes". That is what `codex exec --json` prints, and it misleads both ways: it calls a command completed when the model was given a cut answer, and failed when one of two files was read. So the check reads Codex's own rollout file. Entry 3 also counted `ur skills read <name>`, a weak harness's way to a skill (§15.1). That command is built (2026-12-29). The detector has code for it, which no recording confirms yet.
 
 **Each release is recorded first.** A harness may change how it opens skills. So the tests hold records that each release wrote itself, on a scripted model: Claude Code 2.1.330 and 2.1.334, Codex 0.168.0, 0.171.0 and 0.172.0, and sidecar's Harness. A new release is recorded before a rate on it is relied on.
 
@@ -24469,7 +24469,7 @@ Rule files such as AGENTS.md and CLAUDE.md are always read and have no rate.
 The check asks a model for things in a person's words, in a harness where sidecar is installed, and counts whether the skill that serves the request was opened. The program is `sidecartest/conformance/harnessbench/openings`, and its requests are in `bench/openings`.
 
 ```text
-requests   six for each of the 13 area skills, 78 in all: four that need the skill, and two near misses that sound
+requests   six for each of the 14 area skills, 84 in all: four that need the skill, and two near misses that sound
            close and don't. Someone who hadn't read the descriptions wrote them. None may name a skill, a sidecar
            tool or a ur command, and the check refuses one that does
 halves     half of each skill's requests may be used to rewrite its description; the other half judge it
@@ -24477,7 +24477,7 @@ setup      a fresh home, the skills where the install places them, the support s
            behind the tools. Nothing leaves the machine but the model's own calls
 pairs      Claude Code with claude-haiku-5-5 and with claude-opus-5-5, Codex with gpt-6-luna and with gpt-6.2-sol,
            and sidecar's Harness with Qwen3.8-27B and with GLM-5.2
-runs       3 for each request on each pair: 234 a pair, 1,404 in all
+runs       3 for each request on each pair: 252 a pair, 1,512 in all
 stops      when a skill that serves the request opens, when the task is over, or after 10 turns. A near miss also
            stops when its skill opens. A run that takes over 10 minutes is ended and not known
 reading    each opening is read twice, from the harness's record and from the requests it sent the model. Where the
@@ -25844,7 +25844,14 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
   - **After the mark.** A run marked by its own connections alone may go on connecting to the hosts allowed for this file. One marked by anything else, because it serves strangers or read other untrusted data, may not. So in this release an app that is open to the public can't call another service.
   - **In the person's own network,** to a device or from one, it is asked for by exact name and for the exact file, and logged under the app's name and hash.
   - **Run by an agent,** it has no network.
-- **Built by an agent,** a Go app the agent runs has no more than that run's own permissions, taint included, by a Delegation that lasts as long as the run, until the person approves the file for themselves.
+- **Built by an agent,** a Go app the agent runs has no more than that run's own permissions, taint included, until the person approves the file for themselves. As built (2026-12-29), where the text left it open the stricter reading holds:
+  - The app acts as the agent's own run, with no Delegation of its own. What it reads taints and marks the run, and each call is judged as the same call by the agent, with the agent's own tools. Nobody is asked but by an approval that the agent's call would need too.
+  - The agent names the file by its hash. A rebuilt file, or one whose source changed since, is refused.
+  - It runs on the person's own consented device alone: in no enclave, on no page and no device that a Delegation admitted, and nowhere once an admin switched the members' Go apps off.
+  - It opens no connection. An agent adds no module and downloads no compiler.
+  - It ends with its call, its time limit (2 minutes, at most 10; 25 seconds over MCP), or the agent's run or session. A scheduled run, one that only plans, an outside assistant and an agent for another person have neither tool.
+  - An agent ends no run of the person's or of another agent's.
+  - Data under `limited_use` is refused to an app of a harness whose model calls don't pass the gateway.
 - **Spending.** Models, search and enclaves draw on the person's balance only under a daily budget the person sets, zero until then.
 - **On ur.io** three of these acts ask for the person's passkey: publishing a Go app's address, setting its daily budget ([owner decision 1294](DESIGN.md#od-1294)), and starting one on another device ([owner decision 1593](DESIGN.md#od-1593)).
 

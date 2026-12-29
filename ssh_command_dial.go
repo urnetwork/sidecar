@@ -20,7 +20,9 @@ type sshCommandDial struct {
 	user    string
 	origin  *HarnessOrigin
 	current func() bool
-	serve   func(*sshDeviceLink, <-chan *ssh.Request, *HarnessAttachOriginArgs, func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) error
+	// those that the command shares with others, nil for a connection of its own
+	connections *sshCommandConnections
+	serve       func(*sshDeviceLink, <-chan *ssh.Request, *HarnessAttachOriginArgs, func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) error
 }
 
 // A context may carry just one native purpose.

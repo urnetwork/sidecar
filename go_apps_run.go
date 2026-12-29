@@ -32,7 +32,9 @@ type goAppLive struct {
 	// started because the person keeps it running here
 	kept          *goAppKeep
 	startedMillis int64
-	done          chan struct{}
+	// the log's last line before it
+	logSeq uint64
+	done   chan struct{}
 
 	// Held from reading or changing what the file may do until the run has it: one that was read before another change and
 	// given to the run after it would look like a permission taken back, which ends the run.
@@ -130,16 +132,8 @@ func goAppSha256(content []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// The agent whose run a Go app is to run in.
-type GoAppAgentRun struct {
-	// its own run, with its taint and its marks
-	Run  *HarnessRun
-	Name string
-	// the tools it has
-	Tools []string
-}
-
-// Starts file here, ending the run before it. kept is nil where the person started it, and agent where no agent did.
+// Starts file here, ending the run before it, but for an agent none that isn't its own. kept is nil where the person
+// started it, and agent where no agent did.
 func (self *GoApps) start(ctx context.Context, record *goAppRecord, file *GoAppFile, kept *goAppKeep, agent *GoAppAgentRun) (*goAppLive, error) {
 	host := self.theHost()
 	if host.Engine == nil {
@@ -168,7 +162,16 @@ func (self *GoApps) start(ctx context.Context, record *goAppRecord, file *GoAppF
 
 	self.startLock.Lock()
 	defer self.startLock.Unlock()
-	if before := self.live(record.Key); before != nil {
+	before := self.live(record.Key)
+	if agent != nil {
+		if err := agent.stands(); err != nil {
+			return nil, err
+		}
+		if before != nil && !before.isOf(agent) {
+			return nil, goAppRefusal(GoAppRefusedNotAllowed, "the person runs this Go app, or another agent does", nil)
+		}
+	}
+	if before != nil {
 		before.run.cancel(errGoAppStopped)
 		if !self.awaitEnd(before) {
 			return nil, goAppRefusal(GoAppRefusedFailed, "the run before this one doesn't end", nil)
@@ -185,13 +188,12 @@ func (self *GoApps) start(ctx context.Context, record *goAppRecord, file *GoAppF
 	}
 	run.changed = func() { self.runChanged(record.Key) }
 	if agent != nil {
-		run.harness = agent.Run
-		run.agent = &goAppAgent{name: agent.Name, tools: agent.Tools}
+		run.harness, run.agent = agent.Run, agent
 	} else if run.harness, err = self.parts.newRun(ctx, goAppAgentId(record.Key)); err != nil {
 		cancel(errGoAppEnded)
 		return nil, fmt.Errorf("the app couldn't note a run: %w", err)
 	}
-	live := &goAppLive{run: run, file: file, kept: kept, startedMillis: self.parts.clock.Now().UnixMilli(), done: make(chan struct{}),
+	live := &goAppLive{run: run, file: file, kept: kept, startedMillis: self.parts.clock.Now().UnixMilli(), logSeq: log.last(), done: make(chan struct{}),
 		state: GoAppStateRunning, orderedAt: map[string]bool{}}
 	func() {
 		self.stateLock.Lock()
@@ -201,6 +203,9 @@ func (self *GoApps) start(ctx context.Context, record *goAppRecord, file *GoAppF
 	log.note("started")
 	run.recordAct("app.start", "", GoAppActDone, "")
 	go self.runFile(host.Engine, live, content)
+	if agent != nil {
+		go self.endWithAgent(agent, live.done, func() { run.cancel(errGoAppStopped) })
+	}
 	self.runChanged(record.Key)
 	return live, nil
 }

@@ -3001,6 +3001,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `evs_write` | 5 | [BOT-1](#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-13](#par-13), [HSTR-17](#hstr-17) |
 | `find` | 8 | [BOT-1](#bot-1), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11) |
 | `git` | 15 | [BOT-1](#bot-1), [ENC-1](#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28), [THR-5](#thr-5), [THR-15](#thr-15), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-5](#file-5), [TMPL-2](#tmpl-2), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-14](#tmpl-14), [IMP-9](#imp-9) |
+| `go_build` | 1 | [WASM-14](#wasm-14) |
+| `go_run` | 1 | [WASM-14](#wasm-14) |
 | `grep` | 2 | [BOT-1](#bot-1), [BOT-9](#bot-9) |
 | `harness_continue` | 1 | [ENC-3](#enc-3) |
 | `harness_list` | 1 | [ENC-2](#enc-2) |
@@ -25418,6 +25420,11 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [NOTICE-12](#notice-12) | P0 | default | — | — |
 | [NOTICE-13](#notice-13) | P0 | default | — | — |
 | [NOTICE-14](#notice-14) | P1 | default | — | — |
+<!-- /schedule -->
+
+#### 11.4.13 WASM: Go apps
+
+<!-- schedule: WASM -->
 <!-- /schedule -->
 
 ## Appendix A: the compute end-to-end tasks handed to you

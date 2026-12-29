@@ -18,7 +18,7 @@ func testSkillReadHarnessTools() map[string]*HarnessToolSpec {
 // The names of the default set with the support switch off, as an unknown name's refusal lists them.
 const testSkillReadDefaultNames = "sidecar, sidecar-git, sidecar-approvals, sidecar-network, sidecar-sharing, " +
 	"sidecar-publish, sidecar-mail, sidecar-search, sidecar-models, sidecar-calendar, sidecar-programs, sidecar-connections, " +
-	"sidecar-enclaves"
+	"sidecar-enclaves, sidecar-go"
 
 func TestSkillReadHarness(t *testing.T) {
 	if !HarnessToolRegistered(HarnessToolSkillRead) || !slices.Contains(DefaultHarnessSettings().SmallToolNames, HarnessToolSkillRead) {

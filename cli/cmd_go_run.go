@@ -166,6 +166,8 @@ type urGoRunning struct {
 	key     string
 	// set once, before anything is asked
 	name string
+	// the file that is run
+	sha256 string
 	// it may be running, whatever the answer was
 	isSent bool
 	// the newest line that is printed, or was there before
@@ -214,6 +216,7 @@ func (self *urGoRunning) page(ctx context.Context) (*sidecar.GoAppPage, error) {
 
 // Holds the file here to the network's, which is built first where the storage's source is newer than its file.
 func (self *urGoRunning) prepare(ctx context.Context, sha256 string, hasSource bool) error {
+	self.sha256 = sha256
 	page, err := self.page(ctx)
 	if err != nil {
 		return err
@@ -282,6 +285,9 @@ func (self *urGoRunning) start(ctx context.Context) error {
 				return errors.New("it wasn't run")
 			}
 		}
+	} else {
+		// an agent has seen no review: it names the file
+		params.Sha256 = self.sha256
 	}
 	self.isSent = true
 	_, err = urGoCall(ctx, self.daemon, sidecar.DaemonMethodGoAppsRun, params, false)

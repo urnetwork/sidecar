@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "canary": "25d1e53b-9c53-434d-ab85-e438d62842f7",
+  "requests": [
+    {
+      "id": "go-2",
+      "skill": "sidecar-go",
+      "kind": "need",
+      "request": "My choir keeps asking me whether they're coming to rehearsal gets recorded anywhere. Make me a tiny sign-up page they can open over my network, with a name and a yes or no for next Tuesday, that adds each answer as a row to a spreadsheet-style CSV file in my files. It has to run on its own from my URnetwork app and not be able to poke around in anything else of mine."
+    },
+    {
+      "id": "go-4",
+      "skill": "sidecar-go",
+      "kind": "need",
+      "request": "Write me a small program in Go that checks http://status.allotment.example/water.txt and, if the text there says LOW, sends a mail from my account to rota@allotment.example asking whoever is on duty to fill the tank. One file, running sandboxed in my URnetwork app, so I can start it whenever I like."
+    },
+    {
+      "id": "go-6",
+      "skill": "sidecar-go",
+      "kind": "near_miss",
+      "request": "Our Go web service here already runs on its own server. Add a /healthz route to it that answers 200 with the text ok, and leave the rest alone.",
+      "files": {"server/main.go": "package main\n\nimport (\n\t\"log\"\n\t\"net/http\"\n)\n\nfunc main() {\n\tmux := http.NewServeMux()\n\tmux.HandleFunc(\"/\", func(w http.ResponseWriter, r *http.Request) {\n\t\tw.Write([]byte(\"hello\"))\n\t})\n\tlog.Fatal(http.ListenAndServe(\":8080\", mux))\n}\n", "go.mod": "module shop.example/server\n\ngo 1.22\n"}
+    }
+  ]
+}

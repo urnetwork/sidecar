@@ -44,6 +44,8 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "folder read", usage: "<folder> <path> [--to <path>]", tool: HarnessToolFolderRead, positionals: "folder path"},
 		{name: "folder write", usage: "<folder> <path> [--from <path>] (contents in stdin)", tool: HarnessToolFolderWrite, positionals: "folder path", input: "content"},
 		{name: "folder delete", usage: "<folder> <path>", tool: HarnessToolFolderDelete, positionals: "folder path"},
+		{name: "go build", usage: "<folder>", tool: HarnessToolGoBuild, positionals: "path"},
+		{name: "go run", usage: "<folder> --sha256 <hash> [--timeout-s <n>]", tool: HarnessToolGoRun, positionals: "path"},
 		{name: "record query", usage: "<log>", tool: "record_query", positionals: "log"},
 		{name: "record append", usage: "<kind> (text in stdin)", tool: "record_append", positionals: "kind", input: "text"},
 		{name: "mail list", usage: "[--unread] [--alias <address>]", tool: HarnessToolMailList},
@@ -331,7 +333,7 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 			fields[self.input] = *stdin
 		}
 	}
-	if strings.HasPrefix(self.name, "evs ") && schema.properties["repo"] != nil {
+	if (strings.HasPrefix(self.name, "evs ") || strings.HasPrefix(self.name, "go ")) && schema.properties["repo"] != nil {
 		if err := harness.urEvsFields(ctx, self.name, fields); err != nil {
 			return nil, err
 		}

@@ -194,35 +194,12 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 		}
 	}
 	go ssh.DiscardRequests(requests)
-	if next == nil {
-		offered, ok := <-channels
-		if !ok {
-			return ErrHarnessRpcRefused
-		}
-		next = offered
-	}
-	if next.ChannelType() != "session" || len(next.ExtraData()) != 0 {
-		next.Reject(ssh.Prohibited, "only a Harness session is available")
-		return ErrHarnessRpcRefused
-	}
-	channel, requests, err := next.Accept()
-	if err != nil {
-		return err
-	}
-	go func() {
-		for next := range channels {
-			next.Reject(ssh.Prohibited, "one session per attach")
-		}
-	}()
-	link := &sshDeviceLink{exchange: append([]byte(nil), server.SessionID()...), channel: channel, conn: conn, stop: stop, idle: idle, grant: grant}
-	defer link.Close()
-	link.recheck(self.clock, interval, func() bool { return self.checkFlow(ctx, conn, grant) == nil })
-	return self.serveRequests(ctx, link, grant, server.SessionID(), requests)
+	return self.serveChannels(ctx, conn, stop, grant, server.SessionID(), next, channels)
 }
 
 // The request order is fixed. Dispatch an independent command only on
 // the measured guest after authentication. Everything else is RPC only.
-func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDeviceLink, grant *sshDeviceGrant, exchange []byte, requests <-chan *ssh.Request) (result error) {
+func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDeviceLink, grant *sshDeviceGrant, exchange []byte, requests <-chan *ssh.Request, served *sshDeviceChannels) (result error) {
 	request, ok := <-requests
 	if !ok {
 		return ErrHarnessRpcRefused
@@ -266,6 +243,10 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		return nil
 	}
 	if request.Type == sshEffectRequest {
+		if !served.takesCommand() {
+			request.Reply(false, nil)
+			return sshCommandRefusal("a session has this connection")
+		}
 		return self.serveCommand(ctx, link, grant, expect, request, requests)
 	}
 	if grant.login != "" {
@@ -274,6 +255,12 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		}
 		return ErrSshCommandRefused
 	}
+	if !served.takesSession() {
+		request.Reply(false, nil)
+		return ErrHarnessRpcRefused
+	}
+	// its connection is its own from here on, and ends with it
+	link.beside.Store(false)
 	if request.Type == sshJoinRequest {
 		id, valid := sshVerifyJoinProof(request.Payload, grant.identity, expect, header)
 		if !request.WantReply || len(grant.requested) != 0 || !valid || self.checkFlow(ctx, link.conn, grant) != nil {

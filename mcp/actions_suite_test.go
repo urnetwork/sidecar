@@ -290,7 +290,12 @@ var actionsToolKinds = map[string]sidecar.SidecarActionKind{
 	// item 6; DESIGN-MCP.md §51.11)
 	"harness_run":       sidecar.SidecarActionTaintedSend,
 	"harness_run_steer": sidecar.SidecarActionTaintedSend,
+	// what its program sends (actionsToolProgramKinds)
+	"go_run": sidecar.SidecarActionMail,
 }
+
+// The tools that file no action of their own: a program that they run asks the gate of another tool, as that tool would.
+var actionsToolProgramKinds = map[string]string{"go_run": "mail_send"}
 
 // What a field's name may not hold: a key, a secret or anything that opens one.
 var actionsKeyWords = []string{"key", "secret", "private", "seed", "token", "password", "pem", "cert"}
@@ -311,7 +316,12 @@ func TestActionsDescriptorLint(t *testing.T) {
 			t.Errorf("%s acts outward and names no kind", design.name)
 			continue
 		}
+		asked, runsProgram := actionsToolProgramKinds[design.name]
 		switch {
+		case runsProgram:
+			if actionsToolKinds[asked] != kind {
+				t.Errorf("%s's program acts as %s and names another kind", design.name, asked)
+			}
 		case slices.Contains(kinds, kind) || !design.compute && slices.Contains(computeKinds, kind):
 			t.Errorf("%s names a kind another tool names", design.name)
 		case design.compute:

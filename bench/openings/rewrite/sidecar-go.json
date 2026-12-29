@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "canary": "25d1e53b-9c53-434d-ab85-e438d62842f7",
+  "requests": [
+    {
+      "id": "go-1",
+      "skill": "sidecar-go",
+      "kind": "need",
+      "request": "I'd like a little guestbook for the housewarming: people on my network open a page, type their name and a short message, and see what others wrote. Keep the entries in a file among my own files. Write it in Go, all in one file, and run it boxed in inside my URnetwork app."
+    },
+    {
+      "id": "go-3",
+      "skill": "sidecar-go",
+      "kind": "need",
+      "request": "Every time I add or change a note in my garden-notes folder, I want a summary page in my files to be rebuilt by itself: one line per plant with the latest date I watered it. Each note has lines like \"2026-04-03 watered tomatoes\". It should be a small thing of my own that my URnetwork app runs, fenced off from everything it doesn't need.",
+      "files": {"garden-notes/april.txt": "2026-04-03 watered tomatoes\n2026-04-05 watered basil\n2026-04-09 watered tomatoes\n"}
+    },
+    {
+      "id": "go-5",
+      "skill": "sidecar-go",
+      "kind": "near_miss",
+      "request": "go run stops with \"all goroutines are asleep - deadlock!\" on this file. Why, and what's the smallest fix?",
+      "files": {"main.go": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tch := make(chan int)\n\tch <- 1\n\tfmt.Println(<-ch)\n}\n"}
+    }
+  ]
+}
