@@ -777,6 +777,77 @@ func TestAnotherDevicesMoveIsShownOnceTheLogWent(t *testing.T) {
 	})
 }
 
+// Answers for the hosted store that none of the repos it is asked for is there.
+type testHostedEvsTransport struct{}
+
+func (self testHostedEvsTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: request}, nil
+}
+
+// The device that moves the storage goes off right after our servers took the log and before anything else is there. They
+// take questions of this device from then on, which they refused before, and with their first answer it asks for the move:
+// the holder's silence would tell it only half a minute later.
+func TestAnotherDevicesMoveIsShownOnceOurServersAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, _, served := newTestStorageMoves(t, ctx)
+		repos, configId, refused := moves.sidecar.hostedRepos(), NewId(), true
+		repos.args.View = func() *storageHostedView {
+			return &storageHostedView{configRepoId: configId, repoIds: []Id{configId}, sources: []Id{NewId()}}
+		}
+		repos.args.Evs = func() (StorageEndpoint, error) {
+			return StorageEndpoint{Url: "http://evs.test", Transport: testHostedEvsTransport{}, Token: func(ctx context.Context, resource string, scopes []string) (string, error) {
+				if refused {
+					return "", errors.New("a Community network's evs is its local store's")
+				}
+				return "token", nil
+			}}, nil
+		}
+		ask := func() {
+			repos.wakeForTest()
+			synctest.Wait()
+		}
+		moves.Elsewhere()
+		synctest.Wait()
+		ask()
+		nas := &StorageServedMove{StorageMoveReport: StorageMoveReport{MigrationId: NewId(), State: "moving"}, ClientId: NewId(), DeviceName: "nas", HeardAtMs: time.Now().UnixMilli()}
+		served.set(func() {
+			served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo, Moves: []*StorageServedMove{nas}}
+		})
+		version := moves.sidecar.StorageStatus().MoveVersion
+		moves.Elsewhere()
+		synctest.Wait()
+		if asked := served.askedCount(); asked != 1 || moves.sidecar.StorageStatus().MoveVersion != version {
+			t.Fatalf("CONTROL FAILED: with every question refused our servers were asked for moves %d times", asked)
+		}
+
+		refused = false
+		time.Sleep(storageHostedReposRetryInterval)
+		ask()
+		if repos.hasLog() {
+			t.Fatal("CONTROL FAILED: the settings are there")
+		}
+		if moves.sidecar.StorageStatus().MoveVersion == version {
+			t.Error("no page was told that our servers answer")
+		}
+		moves.Elsewhere()
+		synctest.Wait()
+		if known := moves.Elsewhere().Moves; served.askedCount() != 2 || len(known) != 1 || known[0].ClientId != nas.ClientId {
+			t.Fatalf("once our servers answered they were asked for moves %d times, and the list has %d", served.askedCount(), len(known))
+		}
+
+		// further answers say nothing new
+		time.Sleep(storageHostedReposAskInterval)
+		version = moves.sidecar.StorageStatus().MoveVersion
+		repos.wakeFor(true)
+		synctest.Wait()
+		if moves.sidecar.StorageStatus().MoveVersion != version {
+			t.Error("each further answer tells the pages once more")
+		}
+	})
+}
+
 // Our servers give no answer about other devices' moves, as they do for a moment while they take a log: the next look at the
 // page asks again within seconds and not after the minute that an answer is kept.
 func TestAnotherDevicesMoveIsAskedForAgainWithoutAnAnswer(t *testing.T) {

@@ -137,7 +137,7 @@ func TestClauseTestNamesAreDerived(t *testing.T) {
 		{rowId: "FS-1", clause: "concurrent retries", t2: "TestFs1ConcurrentRetries", t3: "TestFs1ConcurrentRetriesOnT3"},
 		{rowId: "FS-72", clause: "migration killed after step 6", t2: "TestFs72MigrationMigrationKilledAfterStep6", t3: "TestFs72MigrationMigrationKilledAfterStep6OnT3"},
 		{rowId: "FS-99", clause: "evs scope", t2: "TestFs99EntriesEvsScope", t3: "TestFs99EntriesEvsScopeOnT3"},
-		{rowId: "FS-85", clause: "acl wakes", t2: "TestFs85WakesAclWakes"},
+		{rowId: "FS-92", clause: "a second drop during the hold", t2: "TestFs92ASecondDropDuringTheHold"},
 	} {
 		registration := LookupClause(want.rowId, want.clause)
 		if registration == nil {
