@@ -382,10 +382,10 @@ func urEvsLogLines(history *sidecar.EvsHistory) []string {
 		case version.Removed:
 			what = "removed"
 		case version.State == sidecar.EvsVersionStateDropPending:
-			what = "drop pending until " + version.DropNotBefore.UTC().Format("2006-01-02 15:04:05Z")
+			what = "drop pending until " + sidecar.ToolTimeText(version.DropNotBefore)
 		}
 		line := fmt.Sprintf("version %d at ref version %d by sidecar %s, %s, %s", version.Version,
-			version.CommitVersion, version.SignerSidecarId, version.Time.UTC().Format("2006-01-02 15:04:05Z"), what)
+			version.CommitVersion, version.SignerSidecarId, sidecar.ToolTimeText(version.Time), what)
 		if version.Ignored {
 			line += ", ignored: prefix rule"
 		}

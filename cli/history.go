@@ -32,7 +32,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -164,7 +163,7 @@ func urHistoryDropLines(result *sidecar.EvsDropHistoryResult) []string {
 	lines := []string{}
 	for _, pushed := range result.Pushes {
 		lines = append(lines, fmt.Sprintf("drop %s at ref version %d, pending until %s; ur history cancel cancels it until a minute before",
-			hex.EncodeToString(pushed.DropId.Bytes()), pushed.Version, pushed.NotBefore.UTC().Format("2006-01-02 15:04:05Z")))
+			sidecar.ToolIdText(pushed.DropId), pushed.Version, sidecar.ToolTimeText(pushed.NotBefore)))
 		if !pushed.IndexRewritten {
 			lines = append(lines, "  the search index's rewrite of its versions is left to the backfill")
 		}
@@ -186,12 +185,12 @@ func urHistoryDropsOf(drops []*sidecar.EvsDrop) ([]*urHistoryDrop, []string) {
 			state = "unknown"
 		}
 		listed = append(listed, &urHistoryDrop{
-			DropId: hex.EncodeToString(status.GetDropId()), RefId: hex.EncodeToString(status.GetRefId()), Version: status.GetVersion(),
+			DropId: urHistoryId(status.GetDropId()), RefId: urHistoryId(status.GetRefId()), Version: status.GetVersion(),
 			State: string(state), Wait: drop.WaitText(), NotBeforeMs: status.GetNotBeforeMs(), FreedBytes: status.GetFreedBytes(), Paths: drop.Paths,
 		})
-		line := fmt.Sprintf("drop %s at ref version %d: %s", hex.EncodeToString(status.GetDropId()), status.GetVersion(), state)
+		line := fmt.Sprintf("drop %s at ref version %d: %s", urHistoryId(status.GetDropId()), status.GetVersion(), state)
 		if state == sidecar.SidecarDropPending {
-			line += ", until " + time.UnixMilli(status.GetNotBeforeMs()).UTC().Format("2006-01-02 15:04:05Z")
+			line += ", until " + sidecar.ToolMillisText(status.GetNotBeforeMs())
 		}
 		lines = append(lines, line)
 		if text := drop.WaitText(); text != "" {
@@ -234,7 +233,7 @@ func urHistoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					Detach: params.Detach,
 				}
 				for _, previewId := range params.Resume {
-					previewBytes, err := hex.DecodeString(previewId)
+					previewBytes, err := hex.DecodeString(sidecar.ToolIdDigits(previewId))
 					if err != nil || len(previewBytes) != 16 {
 						return nil, fmt.Errorf("%q is no preview id", previewId)
 					}
@@ -258,7 +257,7 @@ func urHistoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					})
 				}
 				for _, batch := range preview.Batches {
-					reply.PreviewIds = append(reply.PreviewIds, hex.EncodeToString(batch.PreviewId))
+					reply.PreviewIds = append(reply.PreviewIds, urHistoryId(batch.PreviewId))
 				}
 				return reply, nil
 			},
@@ -275,7 +274,7 @@ func urHistoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				previewId, err := hex.DecodeString(params.PreviewId)
+				previewId, err := hex.DecodeString(sidecar.ToolIdDigits(params.PreviewId))
 				if err != nil {
 					return nil, fmt.Errorf("%q is no preview id", params.PreviewId)
 				}
@@ -323,7 +322,7 @@ func urHistoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				dropBytes, err := hex.DecodeString(params.DropId)
+				dropBytes, err := hex.DecodeString(sidecar.ToolIdDigits(params.DropId))
 				dropId, idErr := sidecar.IdFromBytes(dropBytes)
 				if err != nil || idErr != nil {
 					return nil, fmt.Errorf("%q is no drop id", params.DropId)
@@ -333,22 +332,40 @@ func urHistoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				return &urHistoryReply{Lines: []string{fmt.Sprintf("drop %s at ref version %d cancelled at ref version %d",
-					params.DropId, cancelled.DropVersion, cancelled.Version)}}, nil
+					sidecar.ToolIdTextOf(params.DropId), cancelled.DropVersion, cancelled.Version)}}, nil
 			},
 		},
 	}
 }
 
-// A repo_id:path argument split, refused when it names no repo.
-func urHistoryRepoPath(argument string) (string, string, error) {
-	repoId, path, found := strings.Cut(argument, ":")
-	if !found || path == "" {
+// Sixteen bytes that name something, as every tool writes an id.
+func urHistoryId(id []byte) string {
+	return sidecar.ToolIdTextOf(hex.EncodeToString(id))
+}
+
+// A repo_id:path argument split, or /evs/<repo>/<path> as every tool writes a file.
+func (self *urCli) historyRepoPath(ctx context.Context, network string, argument string) (string, string, error) {
+	repo, path, found := strings.Cut(argument, ":")
+	if repo == "id" {
+		repo, path, found = strings.Cut(path, ":")
+	}
+	if strings.HasPrefix(argument, "/evs/") || strings.HasPrefix(argument, urUrlScheme) {
+		repo, path, found = argument, "", true
+	}
+	if !found {
 		return "", "", fmt.Errorf("%q is no <repo_id>:<path>", argument)
 	}
-	if _, err := sidecar.EvsGitRepoOf("id:" + repoId); err != nil {
-		return "", "", fmt.Errorf("%q is no repo id", repoId)
+	places, err := self.evsPlaces(ctx, network, []string{repo})
+	if err != nil {
+		return "", "", err
 	}
-	return repoId, path, nil
+	if path == "" {
+		path = places[0].Path
+	}
+	if path == "" || places[0].Ref != "" {
+		return "", "", fmt.Errorf("%q is no <repo_id>:<path>", argument)
+	}
+	return places[0].RepoId.String(), path, nil
 }
 
 // An option's one value, whether docopt gives it as a string or a list.
@@ -420,7 +437,7 @@ func runUrHistoryDrop(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		Detach: urOptionBool(options, "--detach"),
 	}
 	for _, argument := range arguments {
-		repoId, path, err := urHistoryRepoPath(argument)
+		repoId, path, err := cli.historyRepoPath(ctx, urOptionString(options, "--network"), argument)
 		if err != nil {
 			return err
 		}

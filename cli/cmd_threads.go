@@ -63,7 +63,7 @@ func urThreadsLines(review *sidecar.ThreadReview, left urLeftHere) []string {
 					details = append(details, text)
 				}
 			}
-			lines = append(lines, "  "+row.Id+"  "+label, "    "+strings.Join(details, " · "))
+			lines = append(lines, "  "+sidecar.ToolIdTextOf(row.Id)+"  "+label, "    "+strings.Join(details, " · "))
 		}
 	}
 	return lines
@@ -141,7 +141,7 @@ func runUrThreads(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	case on("finish") || on("drop") || on("restore"):
 		id, _ := options.String("<id>")
-		choice := &sidecar.ThreadChoice{Id: id, All: on("--all"), NotOpen: on("--not-a-question")}
+		choice := &sidecar.ThreadChoice{Id: sidecar.ToolIdDigits(id), All: on("--all"), NotOpen: on("--not-a-question")}
 		for _, verb := range []string{sidecar.ThreadFinish, sidecar.ThreadDrop, sidecar.ThreadRestore} {
 			if on(verb) {
 				choice.Verb = verb

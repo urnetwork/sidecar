@@ -155,7 +155,11 @@ func daemonSearchPolicyOf(text string) (string, bool) {
 func daemonSearchSync(ctx context.Context, sidecar *Sidecar, params *DaemonSearchSyncParams) (*DaemonSearchSyncReply, error) {
 	var repoId *Id
 	if params.Repo != "" {
-		parsed, err := ParseId(strings.TrimPrefix(params.Repo, "id:"))
+		named, err := daemonRepoIds(ctx, sidecar, []string{params.Repo})
+		if err != nil {
+			return nil, ErrSearchSyncArguments
+		}
+		parsed, err := ParseId(strings.TrimPrefix(named[0], "id:"))
 		if err != nil {
 			return nil, ErrSearchSyncArguments
 		}
