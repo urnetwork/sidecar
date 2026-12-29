@@ -76,13 +76,14 @@ func evsTestReadAtOnce(t *testing.T, repo *EvsRepo, callerCount int) []*evsTestT
 	return reads
 }
 
-// Two hundred reads of one file at once, of an evs that takes 1, 3, 5 or 10 s to begin each answer: one request for the
-// head and one for the content, and one more of each for every ReadJoinTimeout that evs is silent, where each caller
-// asked for itself once it had waited that long. Nobody waits longer than with a request of its own.
+// Two hundred reads of one file at once, of an evs that takes 1 to 10 s to begin each answer: one request for the head and
+// one for the content, and one more of each for every ReadJoinTimeout that evs is silent, where each caller asked for
+// itself once it had waited that long. Nobody waits longer than with a request of its own. After 2, 4 and 10 s the answer
+// comes at the very moment that callers leave a request, and none of them asks again for having missed it.
 func TestEvsReadsOfASlowEvsStayShared(t *testing.T) {
 	const callerCount = 200
 	content := evsTestContent("slow evs", 100*1024)
-	for _, delay := range []time.Duration{time.Second, 3 * time.Second, 5 * time.Second, 10 * time.Second} {
+	for _, delay := range []time.Duration{time.Second, 2 * time.Second, 3 * time.Second, 4 * time.Second, 5 * time.Second, 10 * time.Second} {
 		synctest.Test(t, func(t *testing.T) {
 			world, reader, counts, slow := newEvsTestSlowWorld(t, content, func(kind evsTestReadKind, request int64) time.Duration { return delay })
 			longest := time.Duration(0)
