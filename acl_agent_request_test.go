@@ -332,8 +332,8 @@ func TestAgentRequestIsNeverForAWholeDevice(t *testing.T) {
 	at, target := time.UnixMilli(net.timeMs), net.sponsorDevice.sidecarId
 	before, grantId := testHarnessActivated(t, net, target, at)
 	from, to := AclSidecarSubject(net.owner.sidecarId), AclSidecarSubject(target)
-	if acl := testConsentReplayAcl(t, before); !bytes.Equal(acl.requestedManagement(from, to, at, nil), grantId) {
-		t.Fatal("without the feature the grant doesn't stand")
+	if acl := testConsentReplayAcl(t, before); !bytes.Equal(acl.requestedManagement(from, to, at, nil), grantId) || acl.harnessAskedBySession(to, at) {
+		t.Fatal("without the feature the grant doesn't stand, or the device is asked for one session at a time")
 	}
 	testAgentRequestsOn(t, net)
 	after := configCopyState(net.log.State())
@@ -346,6 +346,9 @@ func TestAgentRequestIsNeverForAWholeDevice(t *testing.T) {
 	acl, err := NewAclState(rows, net.log.State())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !acl.harnessAskedBySession(to, at) || acl.harnessAskedBySession(AclSidecarSubject(host.sidecarId), at) {
+		t.Error("a person's device, and it alone, is asked for one session at a time")
 	}
 	endMs := at.Add(time.Minute).UnixMilli()
 	ask := &AclGrantAsk{Subject: net.owner.sidecarId, Dst: request.GetTargets(), Allow: []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH},
