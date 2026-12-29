@@ -50,30 +50,26 @@ func (self *SupportClient) postScope(item *supportOutboxItem) (string, error) {
 	}
 	sources := self.currentSources()
 	disclosure := supportDisclosure(sources.Disclosures)
-	if disclosure.Current != 0 && disclosure.Current != item.Disclosure {
+	line, lineErr := supportLine(sources.Policy)
+	// A list that shrank still covers what was written under the longer one. One that grew needs a new draft, also where its
+	// notice leaves the company out and so doesn't show, and once the earlier list is back (§28.13).
+	grew := lineErr == nil && item.Scope != line.scope() && item.Scope != supportInitialHost && !line.coveredBy(item.Scope)
+	if grew || disclosure.Current != 0 && disclosure.Current != item.Disclosure {
 		return "", &supportConsentHold{hold: SupportHoldNewDraft}
 	}
 	if disclosure.approvedVersion() != item.Disclosure {
 		return "", &supportConsentHold{hold: SupportHoldReviewDisclosure}
 	}
-	line, err := supportLine(sources.Policy)
-	if err != nil {
-		return "", err
+	if lineErr != nil {
+		return "", lineErr
 	}
-	scope := line.scope()
-	switch item.Scope {
-	case scope:
-	case supportInitialHost:
+	if item.Scope == supportInitialHost {
 		// Pin the first destination durably before a later pass can send to it.
+		scope := line.scope()
 		if err := self.changeOutboxItem(item.ClientRef, func(stored *supportOutboxItem) { stored.Scope = scope }); err != nil {
 			return "", err
 		}
 		item.Scope = scope
-	default:
-		// a list that shrank still covers what was written under the longer one
-		if !line.coveredBy(item.Scope) {
-			return "", &supportConsentHold{hold: SupportHoldNewDraft}
-		}
 	}
 	if err := self.checkAgentReaders(self.ctx, item); err != nil {
 		return "", err

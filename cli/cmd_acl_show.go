@@ -25,6 +25,8 @@ type urAclSourceParams struct {
 
 type urAclSourceReply struct {
 	Source string `json:"source"`
+	// The config version Source is of, 0 from a daemon of before it was said.
+	ConfigVersion uint64 `json:"config_version,omitempty"`
 }
 
 var _ = registerUrAclPart(&urAclPart{
@@ -46,6 +48,9 @@ func runUrAclShow(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if err != nil {
 			return urAclEditError(err)
 		}
+		if reply.ConfigVersion != 0 {
+			cli.saidAclSaved(reply.ConfigVersion)
+		}
 		cli.printAclSource(reply.Source)
 		return nil
 	}
@@ -57,6 +62,12 @@ func runUrAclShow(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("%s\n", sidecar.ApprovalPrintable(line))
 	}
 	return nil
+}
+
+// Says beside the file, which goes to stdout alone, that the network saved it, in which config version, and how a person
+// saves the next.
+func (self *urCli) saidAclSaved(configVersion uint64) {
+	fmt.Fprintf(self.stderr, "ur acl show: the network's policy, config version %d; edit it and save it with ur acl push <file>\n", configVersion)
 }
 
 func urAclShowLines(access *sidecar.TeamAccess) []string {
@@ -242,17 +253,17 @@ func urAclPeopleText(people []*sidecar.TeamAccessPerson) string {
 }
 
 // The policy in force, for a device that may save one.
-func (self *urDaemonNetwork) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, error) {
+func (self *urDaemonNetwork) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, uint64, error) {
 	if self.daemon == nil {
-		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
+		return nil, 0, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
 	id, err := self.daemon.ResolveNetwork(hello, network)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	running, ok := self.daemon.SidecarForNetwork(id)
 	if !ok {
-		return nil, errors.New("the selected network is no longer hosted")
+		return nil, 0, errors.New("the selected network is no longer hosted")
 	}
 	return running.AclPolicySource(ctx)
 }

@@ -14887,8 +14887,9 @@ device fits, else the picker opens and nothing runs; nothing switches a run's mo
 3. Sam's first chat on the new phone runs on Gemma 4 E2B, the free model the phone fits, with no paid model and no
    mentor; on a phone too small for any local model the picker opens, "Pick a model to start", and nothing runs until
    Sam picks.
-4. Dana signs out of Grok: her next Hard bugs run stops before its first call and offers another model, local or a
-   paid one with its price; the picker greys her pick, "Sign in to Grok to use it".
+4. Dana signs out of Grok on the desktop, where alone that ends it, and on her phone ([owner decision
+   1594](DESIGN.md#od-1594)): her next Hard bugs run on each stops before its first call and offers another model, local
+   or a paid one with its price; the picker greys her pick, "Sign in to Grok to use it".
 
 **Holds**
 
@@ -19103,7 +19104,8 @@ harnesses.
   them.
 
 **Also:** A new policy whose `harness:codex` text changes its default's fact raises the version with grace 0, and
-Dana's next task to Codex asks again. In the second pass, with entry 18, `plan:google`'s text is checked the same way.
+Dana's next task to Codex asks again. `support:urnetwork`'s text says that no company reads for our support, whose
+models we run ourselves ([owner decision 1420](DESIGN.md#od-1420)).
 
 *Uses* sdk: `Disclosures`, `AckDisclosure`; CLI: `ur install`, `ur disclosures`, `ur run`; services: api, evs;
 outside: recorded harnesses, fakes of the labs' pages.
@@ -22071,8 +22073,8 @@ model that caches by itself.
 **Who** — Two enrolled phones and two networks on one phone.
 
 1. Remove the first network’s wrap and reopen the phone. Show recovery first, explain the loss and require confirmation. A healthy, locked, revoked or harness-originated attempt changes no file.
-2. Stop once after moving the old files and once before the new enrollment commits. Reopen each time. The old data stays sealed, the other network still opens and a pending candidate can neither disclose nor set an anchor.
-3. Enroll a new device in the first network. Only then do its old sealed files disappear. (With owner decision 1175, built and not joined yet, they stay until the network's log shows the new device admitted; this step changes with it.) The old ID is still listed on the second phone, which can revoke it.
+2. Stop once before the old files move, once after they moved and once before the new enrollment commits. Reopen each time. The old data stays sealed, the other network still opens and a pending candidate can neither disclose nor set an anchor.
+3. Enroll a new device in the first network. Its old sealed files stay until the network's log shows the new device admitted, and disappear then (owner decision 1175). The old ID is still listed on the second phone, which can revoke it.
 
 <a id="dec-2"></a>
 

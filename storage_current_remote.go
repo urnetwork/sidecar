@@ -553,6 +553,11 @@ func (self *storageRemoteStore) announce() {
 				} else if _, silentFor := sidecar.silentNetworkStore(); silentFor != nil {
 					// its holder may have taken it back into its own island, which only its list shows
 					sidecar.storageJoin().signal(false)
+					// or it left the store as the last of it went to our servers, which no call may meet: a device that reads
+					// there by now what it uses asks nothing at home, and hears nothing from there any more. Our servers
+					// know of such a move, and may have said a moment ago that there is none
+					sidecar.StorageMoves().elsewhereOutdated()
+					sidecar.hostedRepos().wakeFor(true)
 				}
 			}
 		}

@@ -447,6 +447,113 @@ func TestCommunitySessionCapProposedParts(t *testing.T) {
 	}
 }
 
+// A cap is known only once a check read the store. Before the first check, and while the holder is away and this device
+// has no status of its store, a part waits whole like the nodes' bodies, as far as the spool's budget goes, and leaves once
+// the holder is back with room. At a cap that a check found, a part goes by hash and size.
+func TestCommunitySessionCapPartWaitsForAnUnreadStore(t *testing.T) {
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	ingest.SpoolByteCount = 256 << 10
+	world := newTestSessionJournalWorld(t, nil, ingest)
+	const limit int64 = 1 << 30
+	status := &sidecar.SessionStoreStatus{CapBytes: limit, StoreCounted: true, HolderId: sidecar.NewId(), StoreMode: sidecar.StorageModeIsland}
+	statusErr := errors.New("the holder is away")
+	caps, err := sidecar.NewSessionCaps(&sidecar.SessionCapsArgs{
+		Record: world.record, Journal: world.journal, Ingest: ingest, Clock: world.world.clock,
+		Sources: &sidecar.SessionCapSources{
+			StorageLimit: func(context.Context) (int64, error) {
+				t.Fatal("hosted limit")
+				return 0, nil
+			},
+			StoreStatus: func(context.Context) (*sidecar.SessionStoreStatus, error) {
+				if statusErr != nil {
+					return nil, statusErr
+				}
+				read := *status
+				return &read, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, parent := testSessionRun(), ""
+	// each part is of one letter, its key's first
+	say := func(key string) *sidecar.SessionJournaled {
+		t.Helper()
+		written := world.journalNodes(run, testSessionMessage(key, parent, "user", strings.Repeat(key[:1], 32<<10)))[0]
+		parent = key
+		return written
+	}
+	left := func() string {
+		t.Helper()
+		// what waits has its entry in the log and no body yet
+		if err := world.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		reader := world.world.newReader(nil, nil)
+		reader.sync(t, world.world)
+		if _, err := reader.reader.FetchBodies(t.Context(), world.world.vaultId, nil); err != nil {
+			t.Fatal(err)
+		}
+		letters := []byte{}
+		for _, entry := range reader.reader.Entries(world.world.vaultId) {
+			body := &protocol.SessionBlobBody{}
+			if entry.Kind() != sidecar.RecordKindSessionBlob {
+				continue
+			}
+			if err := proto.Unmarshal(entry.BodyBytes(), body); err != nil {
+				t.Fatalf("a part's body: %v", err)
+			}
+			if content := body.GetContent(); 0 < len(content) {
+				letters = append(letters, content[0])
+			}
+		}
+		slices.Sort(letters)
+		return string(letters)
+	}
+	write := func(key string, omitted bool) {
+		t.Helper()
+		written := say(key)
+		if len(written.Parts) != 1 || written.Parts[0].GetOmitted() != omitted {
+			t.Fatalf("the part of %q, wanted omitted %t: %+v", key, omitted, written.Parts)
+		}
+		oversize := slices.Contains(world.device.takeGaps(), run.RunId.String()+" "+sidecar.RecordCoverageGapOversize)
+		if oversize != omitted {
+			t.Fatalf("the part of %q, wanted omitted %t, counted oversize %t", key, omitted, oversize)
+		}
+	}
+	write("before the first check", false)
+	if !caps.Capped() {
+		t.Fatal("history may leave for a store that nobody has read")
+	}
+	if state, err := caps.Check(t.Context()); err == nil || state == nil || !state.StatusUnavailable {
+		t.Fatalf("a check with the holder away: %+v, %v", state, err)
+	}
+	write("holder away", false)
+	if letters := left(); letters != "" {
+		t.Fatalf("the parts %q left for a store that nobody has read", letters)
+	}
+	for _, key := range []string{"c", "d", "e", "f", "g", "i"} {
+		say(key)
+	}
+	world.device.takeGaps()
+	write("past the spool's budget", true)
+
+	statusErr = nil
+	if state, err := caps.Check(t.Context()); err != nil || state.Capped() {
+		t.Fatalf("a check with the holder back: %+v, %v", state, err)
+	}
+	if letters := left(); !strings.Contains(letters, "b") || !strings.Contains(letters, "h") || strings.Contains(letters, "p") {
+		t.Fatalf("the parts %q left once the holder is back", letters)
+	}
+	write("room", false)
+	status.StoreBytes = limit
+	if state, err := caps.Check(t.Context()); err != nil || !state.AtNetworkCap {
+		t.Fatalf("a check of a full store: %+v, %v", state, err)
+	}
+	write("at the cap", true)
+}
+
 // BOT-4, QD-1240: a hosted network's cap counts what api reports, never less than the vault, and a report that fails
 // leaves the last one standing. Erased bytes stay in that count (owner decision 247), so at that cap no expiry is offered,
 // and neither the tap nor the person's switch takes a blob that would free nothing. The member's share counts what the

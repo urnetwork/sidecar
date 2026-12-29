@@ -542,7 +542,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 				networkStatus.SocketKeyOverdueSinceMs = since.UnixMilli()
 			}
 			if client := follower.Client(); client != nil {
-				networkStatus.setConfigHold(client.Fork())
+				networkStatus.setConfigHold(follower.UpgradeHold())
 				networkStatus.setRefusal(client.Refusal())
 			}
 		}

@@ -367,6 +367,49 @@ func TestCreateGroupResumesAfterItsDeviceWasAwayForHours(t *testing.T) {
 	}
 }
 
+// A creator stopped between the POST and gkm's answer, whose sync comes before its creation goes on, as a daemon's does
+// that starts again: gen/1 stands with nothing delivered of it, so the sync holds it without a key. The key is in the
+// draft, and the creation goes on from there. Else the repo stays keying for good.
+func TestCreateGroupResumesAfterASyncReadItsGroupFirst(t *testing.T) {
+	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoKind_REPO_KIND_CONFIG} {
+		for _, restarted := range []bool{false, true} {
+			label := fmt.Sprintf("%s, restarted %t", kind, restarted)
+			world, _ := newGkmCreateWorld(t, kind)
+			a := world.flows[world.a]
+			world.store.plantCount("CreateGroup", false, 3)
+			if activated, err := world.createThenActivate(a); activated || err == nil {
+				t.Fatalf("%s: the creation cut short activated the repo: %v", label, err)
+			}
+			if restarted {
+				a.restart()
+			}
+			if err := a.client.SyncRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmKeyMissing) {
+				t.Fatalf("%s: the sync before the creation went on: %v", label, err)
+			}
+			if key, _, found, err := a.client.TestHeldGeneration(world.repoId, 1); err != nil || !found || key != nil {
+				t.Fatalf("%s: the sync did not hold generation 1 without its key: found %t, %v", label, found, err)
+			}
+			if activated, err := world.createThenActivate(a); err != nil || !activated {
+				t.Errorf("%s: the resumed creation: %v", label, err)
+				continue
+			}
+			key, _, found, err := a.client.TestHeldGeneration(world.repoId, 1)
+			if err != nil || !found || key == nil || !bytes.Equal(key.TestCommitmentOfKey(), world.storedGeneration(world.log.Tip(), 1).Rotate.GetCommitment()) {
+				t.Errorf("%s: the creator's generation 1: found %t, %v", label, found, err)
+			}
+			if kept, _, err := a.client.TestCreateDraft(world.repoId); err != nil || kept {
+				t.Errorf("%s: the draft outlived the group's deliveries: %v", label, err)
+			}
+			if len(world.store.groupOwnerRepoIds) != 1 || len(world.store.repoForms[world.repoId]) != 1 || world.store.newestGeneration(world.groupId) != 1 {
+				t.Errorf("%s: a second group, form or generation after the resumed creation", label)
+			}
+			if verdict := world.memberAccepts(world.log.Tip(), 1); verdict.Refused {
+				t.Errorf("%s: a member's check of gen/1: %+v", label, verdict)
+			}
+		}
+	}
+}
+
 // After a marker collision the creator draws another group id. Once a form stands,
 // another authorized creator leaves it in place. An unknown repo never reaches gkm.
 func TestCreateGroupDrawsAnotherIdWhenTheMarkerIsTaken(t *testing.T) {

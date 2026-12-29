@@ -14,7 +14,8 @@
 //	         device left isn't finished
 //	none     no directory, a log not begun, or a store whose every repo a finished move freed: what is left there is
 //	         nobody's any more, and it goes unasked. A move leaves out a vault that nothing was saved in, which an app
-//	         makes by itself, so such a vault is nothing here either
+//	         makes by itself, so such a vault is nothing here either. A store that another device fetched whole says
+//	         itself that every folder went (gaveAll)
 //
 // The store this device left stays open here as its move's source, after the move too (storage_component_source.go), and
 // is read through that opening: another one would meet this device's own lock.
@@ -124,7 +125,31 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 			placeIds = known
 		}
 	}
-	held := none
+	held, brought := none, self.broughtStoreName(networkId, placeIds)
+	if brought != "" {
+		one, err := self.readHeldStore(ctx, networkId)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			self.sidecar.log.Warningf("[storage]a sign-out can't read who uses the store that a move brought: %s", err)
+			return unknown, nil
+		}
+		if one.State == SidecarLogoutStorageUnknown {
+			return one, nil
+		}
+		record, err := self.sidecar.storageStateRecord()
+		if err != nil {
+			return unknown, nil
+		}
+		if one.State == SidecarLogoutStorageNone && record.arrivingAt(self.sidecar.currentIdentity()) != nil {
+			// its log isn't here yet
+			unknown.Moving = true
+			return unknown, nil
+		}
+		held = one
+		names = slices.DeleteFunc(names, func(name string) bool { return name == brought })
+	}
 	for i, placeId := range placeIds {
 		named := slices.Index(names, storePlaceName(networkId, placeId))
 		if named < 0 {
@@ -132,7 +157,7 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		}
 		names = slices.Delete(names, named, named+1)
 		read := self.readHeldStore
-		if 0 < i {
+		if 0 < i || brought != "" {
 			read = func(ctx context.Context, networkId Id) (*SidecarLogoutStorage, error) {
 				return self.readStoreAt(ctx, networkId, placeId)
 			}
@@ -159,6 +184,16 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		return unknown, nil
 	}
 	return held, nil
+}
+
+// The directory of the store that this device holds where it is at none of placeIds: a move, or the taking over of a full
+// copy, brought the network's storage there for good. "" for a store at a place, and for none.
+func (self *storageComponent) broughtStoreName(networkId Id, placeIds []Id) string {
+	service := self.held()
+	if service == nil || slices.ContainsFunc(placeIds, func(placeId Id) bool { return service.Directory() == storePlaceName(networkId, placeId) }) {
+		return ""
+	}
+	return service.Directory()
 }
 
 // Reads the store at placeId's place, which is no device's in place here (KeptStorageContents).
@@ -316,7 +351,23 @@ func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, ser
 	if err != nil {
 		return nil, err
 	}
-	freed, moving, err := self.freedRepos(state)
+	identity := self.sidecar.currentIdentity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	ownIds := []Id{}
+	if document := self.sidecar.instance.currentDocument(); document != nil {
+		ownIds = document.retainedDeviceIds(networkId)
+	}
+	ownIds = append(ownIds, identity.SidecarId)
+	if service == self.held() {
+		if gave, err := self.gaveAll(ctx); err != nil {
+			return nil, err
+		} else if gave {
+			return &SidecarLogoutStorage{State: SidecarLogoutStorageNone}, nil
+		}
+	}
+	freed, moving, err := self.freedRepos(state, ownIds)
 	if err != nil {
 		return nil, err
 	}
@@ -326,10 +377,6 @@ func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, ser
 	if storageLogoutMoved(acl, freed) {
 		return &SidecarLogoutStorage{State: SidecarLogoutStorageNone}, nil
 	}
-	identity := self.sidecar.currentIdentity()
-	if identity == nil {
-		return nil, ErrSidecarNoIdentity
-	}
 	status, err := service.Status()
 	if err != nil {
 		return nil, err
@@ -338,11 +385,7 @@ func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, ser
 	if err != nil {
 		return nil, err
 	}
-	ownIds := []Id{}
-	if document := self.sidecar.instance.currentDocument(); document != nil {
-		ownIds = document.retainedDeviceIds(networkId)
-	}
-	held := storageLogoutOf(state, acl, append(ownIds, identity.SidecarId))
+	held := storageLogoutOf(state, acl, ownIds)
 	held.StoreByteCount = status.StoreBytes
 	if held.State == SidecarLogoutStorageOwn && service != self.held() {
 		misses, err := storageLogoutLeavesAny(ctx, service, acl, freed)
@@ -387,9 +430,11 @@ func storageLogoutOf(state *ConfigState, acl *AclState, ownIds []Id) *SidecarLog
 	return held
 }
 
-// The repos that finished moves of this device freed from the store whose log stands at state, and whether a move out of it
-// isn't finished.
-func (self *storageComponent) freedRepos(state *ConfigState) (freed map[Id]bool, moving bool, err error) {
+// The repos that finished moves of this device freed from its store whose log stands at state, and whether a move out of it
+// isn't finished. ownIds are the ids this device has had in the network. A network's storage that moves whole keeps its log,
+// so the stores it was in are told apart by who held them, and the last move decides: what came to this device, or came
+// back to it, is here again, from that move's change-over on.
+func (self *storageComponent) freedRepos(state *ConfigState, ownIds []Id) (freed map[Id]bool, moving bool, err error) {
 	engine := self.sidecar.StorageMigrations()
 	if engine == nil {
 		return nil, false, nil
@@ -398,14 +443,28 @@ func (self *storageComponent) freedRepos(state *ConfigState) (freed map[Id]bool,
 	if err != nil {
 		return nil, false, err
 	}
+	isHere := func(store StorageStoreRef) bool {
+		return slices.Equal(store.GenesisSha256, state.genesisChain[:]) &&
+			slices.ContainsFunc(ownIds, func(ownId Id) bool { return logoutHeldStore(ownId, store) })
+	}
 	freed = map[Id]bool{}
 	for _, migration := range migrations {
+		if migration.Destination != nil && isHere(*migration.Destination) {
+			for _, repo := range migration.Repos {
+				if migration.logoutBrings(repo) {
+					delete(freed, repo.RepoId)
+				}
+			}
+		}
 		if !slices.Equal(migration.Source.GenesisSha256, state.genesisChain[:]) {
 			continue
 		}
 		if migration.State != SidecarMigrationDone {
 			// what a person sees as done has moved, though its run still cleans up here
 			moving = moving || migration.shownState() != SidecarMigrationDone
+			continue
+		}
+		if !isHere(migration.Source) {
 			continue
 		}
 		for _, repo := range migration.Repos {
@@ -415,6 +474,65 @@ func (self *storageComponent) freedRepos(state *ConfigState) (freed map[Id]bool,
 		}
 	}
 	return freed, moving, nil
+}
+
+// Whether nothing is left of the storage that this device gave whole to another one (StoreLeft), by the store's own word:
+// every folder went there, but for a vault that nothing was saved in and a list of what the devices serve. The record of
+// the move can't tell: another device makes it, and it ends here as this device's clients go over, with folders still on
+// their way. False while a move of that storage isn't finished here, and where another program has the store open.
+func (self *storageComponent) gaveAll(ctx context.Context) (bool, error) {
+	record, err := self.sidecar.storageStateRecord()
+	service, identity := self.Service(), self.sidecar.currentIdentity()
+	if err != nil || !record.StoreLeft || service == nil || identity == nil {
+		return false, err
+	}
+	moved, err := service.ConfigSequencer().MovedTo(ctx, service.networkId)
+	if err != nil || moved == nil || moved.HolderId == (Id{}) || moved.HolderId == identity.SidecarId {
+		return false, err
+	}
+	state, err := service.LogState(ctx)
+	if err != nil || state == nil {
+		return false, err
+	}
+	if engine := self.sidecar.StorageMigrations(); engine != nil {
+		migrations, err := engine.List()
+		if err != nil {
+			return false, err
+		}
+		isOf := func(store *StorageStoreRef) bool {
+			return store != nil && slices.Equal(store.GenesisSha256, state.genesisChain[:])
+		}
+		if slices.ContainsFunc(migrations, func(migration *SidecarMigration) bool {
+			return migration.State != SidecarMigrationDone && (isOf(&migration.Source) || isOf(migration.Destination))
+		}) {
+			return false, nil
+		}
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return false, err
+	}
+	cluster, err := service.backend.BlobStore().FirstCluster()
+	if err != nil {
+		return false, err
+	}
+	folders, err := storageFormerFolders(ctx, cluster, nil)
+	if err != nil {
+		return false, err
+	}
+	for _, folder := range folders {
+		kind := acl.Repo(folder.repoId).GetKind()
+		if folder.state != protocol.EvsRepoState_EVS_REPO_ACTIVE || kind != protocol.RepoKind_REPO_KIND_VAULT && kind != protocol.RepoKind_REPO_KIND_LISTENERS {
+			return false, nil
+		}
+		if kind == protocol.RepoKind_REPO_KIND_LISTENERS {
+			continue
+		}
+		if used, err := service.RepoHasRefs(ctx, folder.repoId); err != nil || used {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // Adds to freed, where a move freed any repo of the store, each vault that nothing was ever saved in: a move leaves it out

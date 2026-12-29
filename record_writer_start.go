@@ -73,6 +73,19 @@ func recordDirectLogs(auth RecordAuthView, sidecarId Id) []Id {
 	return logIds
 }
 
+// Whether each log this sidecar writes directly has passed startup, so that a draft for it seals at once.
+func (self *recordWriter) directLogsReady() bool {
+	auth := self.auth()
+	return !slices.ContainsFunc(recordDirectLogs(auth, self.sidecarId), func(logId Id) bool {
+		if deposit, ok := recordLogMode(auth, self.sidecarId, logId); deposit || !ok {
+			return false
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return !self.adoptedLogs[logId]
+	})
+}
+
 // Prepares one log while serialized with its push loop. Only a sidecar with a direct write right may read the stream.
 func (self *recordWriter) prepareLog(ctx context.Context, logId Id) error {
 	if deposit, ok := recordLogMode(self.auth(), self.sidecarId, logId); deposit || !ok {

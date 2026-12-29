@@ -29,6 +29,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,6 +42,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -286,6 +288,11 @@ const (
 	// Between two looks at whether the Team is paid, and at what is left to clean. A page that opens, the app that comes to
 	// the front and each answer of the plan's limits ask at once.
 	storageMoveSlowInterval = 15 * time.Minute
+	// Between two tries where our servers say that the plan is paid and the hosted store still refuses the files for want of
+	// the payment, and for how long that counts as news on its way: the store reads the list of the networks that it takes
+	// nothing from every 5 s (§20.6).
+	storageMovePaidInterval = 5 * time.Second
+	storageMovePaidTimeout  = time.Minute
 	// Between two reports of a move that goes on.
 	storageMoveReportInterval = 15 * time.Second
 	// The most that passes between two reports of a move whose run stands, even without news, and from when on a device
@@ -332,6 +339,8 @@ type StorageMoves struct {
 	elsewhere      *StorageServedMoves
 	elsewhereAt    time.Time
 	elsewhereAsked bool
+	// this device heard since that the network's storage is on the move (elsewhereOutdated)
+	elsewhereOld bool
 	// when our servers' limits were last read again because they took no move
 	closedAskedAt time.Time
 }
@@ -640,8 +649,12 @@ func (self *StorageMoves) Look(ctx context.Context) (*StorageTeamLook, error) {
 	if served.Log != StorageServedLogDevices {
 		return nil, nil
 	}
-	// which one they don't know where the network has three devices or more
-	return &StorageTeamLook{Blocked: StorageMoveBlockedDevice, BlockedName: served.LogDeviceName}, nil
+	// which one they don't know where the network has three devices or more, and this device does where it uses that store
+	name := served.LogDeviceName
+	if mode, holderId, _ := self.sidecar.knownStorageModeAndHolder(); mode == StorageModeNetwork && holderId != nil {
+		name = cmp.Or(self.sidecar.storageServedName(*holderId), name)
+	}
+	return &StorageTeamLook{Blocked: StorageMoveBlockedDevice, BlockedName: name}, nil
 }
 
 // Whether both name the same devices, in any order.
@@ -1023,23 +1036,48 @@ func (self *StorageMoves) Elsewhere() *StorageServedMoves {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	interval := storageMoveElsewhereQuietInterval
-	if self.elsewhere != nil && 0 < len(self.elsewhere.Moves) {
+	if self.elsewhereOld || self.elsewhere != nil && 0 < len(self.elsewhere.Moves) {
 		interval = storageMoveElsewhereInterval
 	}
 	stale := self.elsewhereAt.IsZero() || interval <= now.Sub(self.elsewhereAt)
 	if stale && !self.elsewhereAsked && self.sidecar.ctx != nil && self.sidecar.ctx.Err() == nil {
-		self.elsewhereAsked, self.elsewhereAt = true, now
+		self.elsewhereAsked, self.elsewhereAt, self.elsewhereOld = true, now, false
 		go self.askElsewhere()
 	}
 	if self.elsewhere == nil {
 		return &StorageServedMoves{}
 	}
-	return self.elsewhere
+	return self.elsewhere.named(self.sidecar.storageServedName)
+}
+
+// Hears that the network's log came to our servers, or that the holder of its store fell silent, which a device that moves
+// the storage does as it goes off on the way. An answer that named no move is from before: whoever opens the page next, or has
+// it open, gets one that is at most storageMoveElsewhereInterval old.
+func (self *StorageMoves) elsewhereOutdated() {
+	heard := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.elsewhereOld || self.elsewhereAt.IsZero() {
+			return false
+		}
+		self.elsewhereOld = true
+		return true
+	}()
+	if heard {
+		self.changed()
+	}
+}
+
+// Tells the moves' runner that the log came, where a build has one.
+func init() {
+	sidecarHostedLogCame = func(sidecar *Sidecar) { sidecar.StorageMoves().elsewhereOutdated() }
 }
 
 // Asks our servers for Elsewhere. Without an answer the last one stays.
 func (self *StorageMoves) askElsewhere() {
-	served, err := self.Served(self.sidecar.ctx)
+	servedCtx, cancel := context.WithTimeout(self.sidecar.ctx, storageMoveServedTimeout)
+	defer cancel()
+	served, err := self.served(servedCtx)
 	own := map[Id]bool{}
 	if engine := self.sidecar.StorageMigrations(); err == nil && engine != nil {
 		if migrations, err := engine.List(); err == nil {
@@ -1101,7 +1139,11 @@ func (self *StorageMoves) LostSignOut(ctx context.Context, move *StorageServedMo
 func (self *StorageMoves) Served(ctx context.Context) (*StorageServedMoves, error) {
 	ctx, cancel := context.WithTimeout(ctx, storageMoveServedTimeout)
 	defer cancel()
-	return self.served(ctx)
+	served, err := self.served(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return served.named(self.sidecar.storageServedName), nil
 }
 
 // Runs the open move if it may run, or lets its run look again at what it waits for.
@@ -1194,6 +1236,8 @@ func (self *StorageMoves) run(job *storageMoveJob) {
 	if engine == nil {
 		return
 	}
+	// since when the hosted store hasn't heard of the payment, zero for no such thing
+	var unheardSince time.Time
 	for job.ctx.Err() == nil {
 		migration, err := engine.Get(job.migrationId)
 		if err != nil {
@@ -1212,6 +1256,21 @@ func (self *StorageMoves) run(job *storageMoveJob) {
 		wait, needNanoUsd, err := self.step(job, engine, migration)
 		if job.ctx.Err() != nil {
 			return
+		}
+		if errors.Is(err, errStorageMovePaymentUnheard) {
+			// the person has paid and reads nothing else here, unless the store keeps to it
+			err = nil
+			now := self.sidecar.clock.Now()
+			if unheardSince.IsZero() {
+				unheardSince = now
+			}
+			if now.Sub(unheardSince) < storageMovePaidTimeout {
+				self.show(job, StorageMoveWaitNone, 0)
+				self.await(job, storageMovePaidInterval)
+				continue
+			}
+		} else {
+			unheardSince = time.Time{}
 		}
 		if errors.Is(err, errStorageMoveStopped) {
 			// the loop says at once what it waits for now
@@ -1374,6 +1433,9 @@ func (self *StorageMoves) waitsForUnmetered(migrationId Id) bool {
 // A step that ended because the move may not run here any more: the app is closed, or the connection costs by the byte.
 var errStorageMoveStopped = errors.New("storage: the move may not run here now")
 
+// The hosted store refused a file of a move up for want of the payment that our servers had just answered is there.
+var errStorageMovePaymentUnheard = errors.New("storage: the hosted store hasn't heard of the payment")
+
 // Lets the engine go on for as long as the move may run here, and says what it waits for where it couldn't.
 func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationEngine, migration *SidecarMigration, files bool) (wait StorageMoveWait, needNanoUsd int64, err error) {
 	ctx, cancel := context.WithCancel(job.ctx)
@@ -1447,6 +1509,9 @@ func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationE
 		return StorageMoveWaitApproval, 0, nil
 	case errors.Is(err, errStorageEnclaveRestart):
 		return StorageMoveWaitEnclaveRestart, 0, nil
+	case files && !migration.home() && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT):
+		// the files go only once our servers said that they may (filesWait)
+		return StorageMoveWaitPayment, 0, errStorageMovePaymentUnheard
 	case errors.Is(err, ErrStorageMoveUnpaid):
 		return StorageMoveWaitPayment, 0, nil
 	case errors.Is(err, ErrStorageDiskFull), errors.Is(err, syscall.ENOSPC):

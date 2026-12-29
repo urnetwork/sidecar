@@ -599,7 +599,7 @@ func (self *memberSearchSource) directoryAge(ctx context.Context, repo Id) (time
 		return 0, nil
 	}
 	reader := self.record.Reader()
-	log, revision := self.wholeLog(ctx, repo)
+	log, revision, _ := self.wholeLog(ctx, repo)
 	if log == nil {
 		return 0, nil
 	}
@@ -613,7 +613,7 @@ func (self *memberSearchSource) directoryAge(ctx context.Context, repo Id) (time
 	valid := func() bool {
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		return log.searchRevision == revision
+		return log.viewRevision == revision
 	}
 	if !valid() {
 		return 0, nil

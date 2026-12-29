@@ -74,6 +74,12 @@ func (self *storageHomeMover) standing() (*storageHomeStanding, error) {
 	return &storageHomeStanding{engine: engine, identity: identity, state: state, inUse: inUse}, nil
 }
 
+// Whether the storage that this device uses at home goes to our servers by the log, from this device or from another one,
+// until the store there is cleaned up: it goes to no other device meanwhile, and what is left of it holds nothing.
+func (self *storageHomeStanding) goesUp() bool {
+	return !storageRefHosted(self.inUse) && len(self.state.HostedStorageSources()) != 0
+}
+
 // See StorageHomeMover.
 func (self *storageHomeMover) Look(ctx context.Context, direction StorageHomeDirection) (*StorageHomeLook, error) {
 	standing, err := self.standing()
@@ -81,6 +87,10 @@ func (self *storageHomeMover) Look(ctx context.Context, direction StorageHomeDir
 		return nil, err
 	}
 	look := &StorageHomeLook{Direction: direction}
+	if standing.goesUp() {
+		look.Blocked = StorageMoveBlockedBusy
+		return look, nil
+	}
 	if direction == StorageHomeFromServers {
 		if err := self.sidecar.refreshStorageLimits(ctx, self.sidecar.sidecarApi); err != nil {
 			return nil, errors.Join(ErrStorageMoveAway, err)
@@ -300,8 +310,8 @@ func (self *storageHomeMover) Agree(ctx context.Context, look *StorageHomeLook, 
 	if err != nil {
 		return nil, err
 	}
-	if standing == nil || !storageSameStore(standing.inUse, look.Source) {
-		// it went elsewhere since the person looked
+	if standing == nil || !storageSameStore(standing.inUse, look.Source) || standing.goesUp() {
+		// it went elsewhere since the person looked, or is on its way
 		return nil, ErrStorageMigrationUnknown
 	}
 	if place.Enclave {

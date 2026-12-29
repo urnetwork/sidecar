@@ -77,12 +77,14 @@ func (self *socketFindClient) find(ctx context.Context, args *SocketFindArgs) (*
 	}
 	result, err := self.send(ctx, args)
 	if err != nil {
-		retryAfter := time.Duration(0)
+		unavailable := &SocketCodeError{Err: ErrSocketUnavailable}
 		var apiErr *SidecarApiError
 		if errors.As(err, &apiErr) {
-			retryAfter = time.Duration(apiErr.RetryAfterMs) * time.Millisecond
+			unavailable.RetryAfter = time.Duration(apiErr.RetryAfterMs) * time.Millisecond
+		} else {
+			unavailable.Cause = err
 		}
-		return nil, &SocketCodeError{Err: ErrSocketUnavailable, RetryAfter: retryAfter}
+		return nil, unavailable
 	}
 	if result == nil {
 		return nil, &SocketCodeError{Err: ErrSocketUnavailable}

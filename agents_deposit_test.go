@@ -755,6 +755,92 @@ func TestAWatchThatHasNoLeaseYetTriesAgainSoon(t *testing.T) {
 	}
 }
 
+// evs may refuse a watch the lease of one repo for as long as it runs, past the leases that it keeps for a device or of a
+// repo. The watch tries again ever more seldom, and still takes what comes in the repos that it has a lease of at once: no
+// message to an agent waits for a lease of another repo.
+func TestAWatchWithoutOneLeaseTakesWhatTheOthersHear(t *testing.T) {
+	const pause = 50 * time.Millisecond
+	for _, name := range []string{"the deposits", "the inbox"} {
+		func() {
+			defer NameTestCaseForTest(t, name)()
+			ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(15*time.Second))
+			defer cancel()
+			world := newTestAgentCardsWorld(t)
+			world.timers = newHarnessTestClock()
+			world.settings.WatchPassMinInterval = pause
+			env := newTestAgentsCrossEnvOf(t, world)
+			if _, err := env.b.Register(ctx, &AgentRegisterArgs{Name: "carol", Harness: "ur 1.0"}); err != nil {
+				t.Fatal(err)
+			}
+			place, err := env.b.placeWithRepo()
+			if err != nil {
+				t.Fatal(err)
+			}
+			watcher := world.client(world.otherDevice)
+			access := watcher.args.Repo
+			watcher.args.Repo = func(repoId Id) AgentsRepoAccess {
+				if repoId != place.agentsRepoId {
+					return access(repoId)
+				}
+				return &testAgentsUnleasedRepo{testAgentsRepoAs: access(repoId).(*testAgentsRepoAs), leased: &atomic.Bool{}}
+			}
+			passed := make(chan error, 8)
+			delivery := newTestAgentsDelivery("bob")
+			if name == "the inbox" {
+				watch, err := watcher.Watch(ctx, &AgentWatchArgs{Agents: []AgentName{"bob"}, Delivery: delivery, Passed: func(err error) { passed <- err }})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer watch.Close()
+			} else {
+				watch, err := watcher.WatchDeposits(ctx, &AgentDepositWatchArgs{Ingest: &AgentIngestArgs{Own: true},
+					Passed: func(_ *AgentIngestResult, err error) { passed <- err }})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer watch.Close()
+			}
+			pass := func(step string) {
+				t.Helper()
+				select {
+				case err := <-passed:
+					if err == nil {
+						t.Fatalf("%s, the watch has a lease of each repo", step)
+					}
+				case <-ctx.Done():
+					t.Fatalf("%s, the watch made no pass", step)
+				}
+			}
+			pass("at its start")
+			if err := world.timers.AwaitTimers(ctx, 1); err != nil {
+				t.Fatalf("the watch waits for nothing: %v", err)
+			}
+			world.timers.Advance(pause)
+			pass("a moment later")
+			if err := world.timers.AwaitTimerAt(ctx, world.timers.Now().Add(pause)); err != nil {
+				t.Fatalf("the watch holds up what the other repos hear until it tries the lease again: %v", err)
+			}
+			if name == "the inbox" {
+				// of bob's own member, whose message bob takes at once: another member's waits for a turn that his person drives
+				_, err = env.b.Send(ctx, &AgentSendArgs{From: "carol", To: "bob", Body: "look at the diff"})
+			} else {
+				_, err = env.a.Send(ctx, &AgentSendArgs{From: "alice", ToAddress: env.bobAddress(), Body: "look at the diff"})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.timers.Advance(pause)
+			pass("once a message came")
+			if delivered := len(delivery.drain()); name == "the inbox" && delivered != 1 {
+				t.Errorf("%d messages delivered", delivered)
+			}
+			if standing := world.standingDeposits(env.bob.InboxRepoId); standing != 0 {
+				t.Errorf("%d deposits still stand", standing)
+			}
+		}()
+	}
+}
+
 // A watch's pauses double while its passes fail, up to the longest, and are the shortest again after one that didn't.
 func TestAWatchsPausesDoubleWhileItsPassesFail(t *testing.T) {
 	settings := DefaultSkillSettings()

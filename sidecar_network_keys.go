@@ -45,6 +45,7 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi) (*GkmGroupClientArgs, e
 		AuthFork:               self.configFork,
 		EnrolledLog:            self.enrolledLog,
 		SourceAuth:             self.GkmSourceAuth(),
+		OwnMove:                self.ownStorageMoveNames,
 		IdentityPublicKey:      identity.IdentityPublicKey,
 		Settings:               self.settings.Gkm,
 		Clock:                  self.statementClock(),
@@ -52,6 +53,14 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi) (*GkmGroupClientArgs, e
 		clockRead:              self.statementClockRead,
 		beforeWork:             self.awaitWorkItem,
 	}, nil
+}
+
+// The storage migrations' answer to ownStorageMoveNames, nil in a build without them, as a page's.
+var storageMoveNamesRepo func(sidecar *Sidecar, repoId Id) bool
+
+// GkmGroupClientArgs.OwnMove by this sidecar's own migrations.
+func (self *Sidecar) ownStorageMoveNames(repoId Id) bool {
+	return storageMoveNamesRepo != nil && storageMoveNamesRepo(self, repoId)
 }
 
 // A_0 of the log this sidecar enrolled in, whatever store it joined since; nil where none is recorded.

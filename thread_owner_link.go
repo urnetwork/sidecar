@@ -57,7 +57,8 @@ func (self *harnessSidecarThreads) threadAct(ctx context.Context, device, agent 
 }
 
 // The roster name of the harness that writes as device: a device's own, or the enclave's it is an incarnation of. It
-// probes neither.
+// probes neither. ur daemon, which has no member replica, names the member's enclaves alone, as it opens a link to them
+// alone.
 func (self *Sidecar) remoteHarnessNameOf(ctx context.Context, device Id) (string, error) {
 	selected := "device:" + device.String()
 	list, targets, _, err := self.remoteHarnessList(ctx, remoteHarnessNoProbe)

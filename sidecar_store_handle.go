@@ -842,6 +842,11 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 	changed := initialized && !inUse.Equal(previous)
 	moved := changed && !storageSameStore(previous, inUse)
 	followed, movedUp := storageStoreLeftFor(sidecar, previous, inUse, reason)
+	if moved && !wasProvisional && sidecar != nil && (storageRefHosted(previous) || storageRefHosted(inUse)) {
+		// what this device knew of a move up says nothing of the store it uses from now on: a storage that came home would
+		// read its log and its repos at our servers still. Before the record, so no start has the one without the other
+		self.hostedReposWithLock().clear()
+	}
 	kept := storageStateStoreRef(inUse)
 	keepSelection := !provisional && (changed || !initialized || wasProvisional) && kept.valid()
 	if sidecar != nil && (keepSelection || wasMoving != moving || taken) {

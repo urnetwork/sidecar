@@ -54,6 +54,8 @@ type gkmFlowDevice struct {
 	identityPublicKey []byte
 	// what it verified of the logs it followed before, nil for nothing
 	sourceAuth func(genesisSha256 []byte) sidecar.GkmAuthView
+	// whether a move of its own names the repo and has not ended
+	ownMove bool
 	// checks of gkm's copy of the ReaderKey its client asked for
 	readerKeyCheckCount int
 	// how often the client said that RecoveryCodeOpens may answer otherwise
@@ -189,6 +191,7 @@ func (self *gkmFlowDevice) restart() {
 			}
 			return self.sourceAuth(genesisSha256)
 		},
+		OwnMove:  func(repoId sidecar.Id) bool { return self.ownMove && repoId == world.repoId },
 		Jitter:   func(max time.Duration) time.Duration { return min(world.jitter, max) },
 		Settings: world.settings,
 		Clock:    world.clock,

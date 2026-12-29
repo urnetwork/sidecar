@@ -7,6 +7,7 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -173,6 +174,48 @@ func TestProgramTemplateDraftChange(t *testing.T) {
 	disabled, err := sidecar.ParseProgramScheduleAction(world.gate.presented[len(world.gate.presented)-1], nil)
 	if err != nil || disabled.Template.Drafts != nil || !strings.Contains(strings.Join(disabled.Lines(), " "), "Drafts off") {
 		t.Fatal("off not disclosed", err)
+	}
+}
+
+// A store that gives no answer to one read of an approved change says nothing of the change. Whichever read it is, the
+// approval stays the person's, and the same request makes the change once the store answers. It was used up.
+func TestProgramTemplateDraftChangeOutlivesASilentStore(t *testing.T) {
+	uses := 0
+	for at := 1; ; at++ {
+		world, standing, _, request := templateDraftsInstalled(t)
+		ctx := t.Context()
+		preview, err := standing.PreviewTemplate(ctx, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.PreviewSha256 = preview.PreviewSha256
+		if pending, err := standing.InstallTemplate(ctx, request, true); err != nil || pending.Pending == "" {
+			t.Fatal("no approval asked", err)
+		}
+		id := world.gate.approvalId
+		request.Pending = &id
+		world.gate.approved = true
+		presented := len(world.gate.presented)
+		away := &testScheduleOvertaken{RecordStreams: world.device.tap.RecordStreams, err: &sidecar.EvsError{Status: http.StatusServiceUnavailable}, at: at}
+		world.device.tap.RecordStreams = away
+		_, err = standing.InstallTemplate(ctx, request, true)
+		if away.count < at {
+			if err != nil || uses == 0 {
+				t.Fatalf("a change made %d reads, %d of them in the approval's use: %v", away.count, uses, err)
+			}
+			return
+		}
+		if err != nil {
+			if presented < len(world.gate.presented) {
+				uses++
+			}
+			if result, err := standing.InstallTemplate(ctx, request, true); err != nil || !result.DraftChange || result.Pending != "" {
+				t.Errorf("with its store away at read %d the approved change was not made once it was back: %v", at, err)
+			}
+		}
+		if versions := len(world.schedules(*preview.ScheduleId)); versions != 2 {
+			t.Errorf("with its store away at read %d the schedule has %d versions", at, versions)
+		}
 	}
 }
 

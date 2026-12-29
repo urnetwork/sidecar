@@ -1844,7 +1844,9 @@ reader    checks each returned statement's signature against its config's writer
           record, a directory's by its newest delta's commit, is still refused, gap or not (owner decision 600);
           a head below its pin is refused unless a verified EvsReseed covers it (11.13, §19.10), which it shows
           as a loss
-judged    (owner decisions 706, 707) each statement's authority is judged at its own auth pin: at or below this
+judged    (owner decisions 706, 707) each statement's authority is judged at its own auth pin, the `admin` that
+          a push takes (11.8) as evs honors it there, by the repo's row, its kind or the policy (8.6, 8.12), so a
+          branch that a person's other device deletes under the implicit document is no tampering: at or below this
           device's pin for the ref it stands as verified, judged when it was new, I-16 still refusing a lower
           pin; above the reader's own config state it waits for the log to reach the pin, within
           EvsSettings.AuthPinWaitTimeout (60 s), on every walk, and is judged there, withheld past the bound,
@@ -2333,7 +2335,8 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
           waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
           goes again there as it is; a git push that is on its way as its device goes over to another store, nothing of
-          it taken yet, is taken for that one, and git hears nothing of the change; a device that took the store over itself delivers what it had waiting to its own
+          it taken yet, is taken for that one, and git hears nothing of the change, nor does it of one that comes while it
+          reads a repo; a device that took the store over itself delivers what it had waiting to its own
           store, and the files, git pushes and record pushes it writes meanwhile go behind that until the last of
           it is in, while a new deposit, an entry of its own that needs no change before it, goes in at once; a
           record push that a device made while it held the store itself goes to the next holder too, once that
@@ -4416,7 +4419,8 @@ settings  the two configs meet as a clash too, merge or skip, on the same device
           cut. The writer signs only over the policy the items were planned on: one another writer signed meanwhile,
           or a name another device took, is read and planned again, never written over. A policy the writer
           refuses, one that names people by email included, reopens the clash with that reason. The source's config
-          is never cut or freed, since it still opens what stays there, and settings left behind keep no bar
+          is never cut or freed, since it still opens what stays there, and settings left behind keep no bar, nor
+          does the list of what each device listens on, which each device writes again in the store it uses
 grants    then the driver files again the RepoGrants, and the shares, of subjects the destination admits. Nothing
           else of the source's log is carried: no repo admin, versioning rule, or policy or tag the settings row did
           not have approved, each of which an Owner sets in the destination, and never a grant for a subject the
@@ -4472,12 +4476,13 @@ order     a repo's history is read to the mover's mirror while the store still t
 switch    the mover's clients take the hosted store once every repo is freed or left behind. Another device takes it
           at the held store's moved answer, or once api serves the log of the Genesis that device already trusts,
           never on the holder's silence alone: api's log reaches what that device verified, and evs serves it the
-          config repo. After a renewal api and evs still have the start of a log a device's store keeps, the config
-          repo there a tombstone. It asks at a start, as a person opens the app, when the holder falls silent, then
-          at the waits of a redial, when the holder is back, and every ListenersListInterval (10 min) while the
-          holder answers: a holder that came back from a copy of its store older than the move answers as before
-          and names no move, and what is written there reaches no device that went over. So a device uses such a
-          copy until its next look at most, or for as long as it cannot ask api
+          config repo. What it had waiting for the held store goes first, each change to where its repo is by then,
+          and until then it keeps the held store in use. After a renewal api and evs still have the start of a log a
+          device's store keeps, the config repo there a tombstone. It asks at a start, as a person opens the app,
+          when the holder falls silent, then at the waits of a redial, when the holder is back, and every
+          ListenersListInterval (10 min) while the holder answers: a holder that came back from a copy of its store
+          older than the move answers as before and names no move, and what is written there reaches no device that
+          went over. So a device uses such a copy until its next look at most, or for as long as it cannot ask api
 between   a device takes the hosted store with the first repo that moved, and the rest can wait for days, for a paused
           move, an answer or room. Until the move is over that device keeps the old store named in its storage.state,
           and a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to
@@ -6528,8 +6533,9 @@ never     a query, which documents match it, or which trigrams documents share: 
        GET /evs/v1/repos/<id>/refs[?moved_after=<push sequence>], /log?ref=&since=
   POST /evs/v1/repos/<id>/slots/delete (admin, the team directory's included);  POST|DELETE /evs/v1/subscriptions
        EvsSubscriptionRequest, GET ?repo_id= EvsSubscriptionsReply (11.10's lease row)
-  POST /evs/v1/repos/<id>/drops/preview (admin) {ref_id, paths: each EvsDropPath, its through_version the one a
-       drop now would keep} -> 202 {preview_id}; 429 past evs_drop_previews_per_day; one at a time a repo, P2
+  POST /evs/v1/repos/<id>/drops/preview (admin) {ref_id, paths: each EvsDropPath, its map_parts empty, since the
+       answer gives them, its through_version the one a drop now would keep} -> 202 {preview_id}; 429 past
+       evs_drop_previews_per_day; one at a time a repo, P2
   GET  /evs/v1/repos/<id>/drops/preview/<preview_id> (admin) -> state, progress, list_match per path, versions,
        frees, shared, inline, packed, young, snapshot;  GET /evs/v1/repos/<id>/drops (r) -> each drop's state,
        progress and freed bytes, a held drop reading done and leaving the list when its done twin would (owner

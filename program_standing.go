@@ -879,14 +879,16 @@ func (self *programStandingEffect) Run(ctx context.Context, effectKey []byte) ([
 		return nil, fmt.Errorf("%w: the use spends another action than this schedule's approval", ErrSidecarEffectNotDone)
 	}
 	if self.pending != (Id{}) && spend.ApprovalId != self.pending {
-		return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramVersionConflict)
+		// The request names another approval than the one the person gave. Not done would be the end of theirs, and it
+		// stays there for the request that names it.
+		return nil, ErrProgramVersionConflict
 	}
 	if change := self.draftChange; change != nil {
 		request := change.request
 		request.Pending = &spend.ApprovalId
 		fresh, err := self.standing.reviewTemplateDrafts(ctx, &request)
 		if err != nil {
-			return nil, errors.Join(ErrSidecarEffectNotDone, err)
+			return nil, programStandingNotDone(ctx, err)
 		}
 		if !fresh.saved || fresh.selection != change.selection || !bytes.Equal(fresh.canonical, change.canonical) ||
 			fresh.preview.PreviewSha256 != change.preview.PreviewSha256 {
@@ -950,6 +952,18 @@ func (self *programStandingEffect) Stands(ctx context.Context, effectKey []byte,
 	return bytes.Equal(key[:], effectKey), nil
 }
 
+// err, which kept a use of an approval from writing its schedule. Not done is the approval's end, so it is said only of an
+// err that speaks of the schedule. One that says that the use was stopped, that the vault's other writers overtook a read,
+// that this device's view of the vault proves nothing yet or that a store gave no answer leaves the approval the person's,
+// to be used again.
+func programStandingNotDone(ctx context.Context, err error) error {
+	if ctx.Err() != nil || evsReadOvertaken(err) || harnessStoreAway(err) || StoreUnanswered(err) ||
+		errors.Is(err, ErrProgramStandingHistoryUnproved) {
+		return err
+	}
+	return errors.Join(ErrSidecarEffectNotDone, err)
+}
+
 // Writes the schedule's kind-59 version for the approval approvalId names, once per effect key: the version already
 // written where its header's action_id is the use's, else, where the history still lets the approval stand, a new one.
 // reviewed is what the review held of the schedule.
@@ -967,7 +981,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 		return nil, self.logReadFailure(approvalId, err)
 	}
 	if err := self.openAgentsRepo(ctx, record, approval.Schedule.RunnerSidecarId); err != nil {
-		return nil, errors.Join(ErrSidecarEffectNotDone, err)
+		return nil, programStandingNotDone(ctx, err)
 	}
 	write := func() ([]*RecordEntryRef, error) {
 		record.programWriteLock.Lock()
@@ -994,12 +1008,16 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 		if err != nil {
 			return nil, err
 		}
+		if start.partial {
+			// another writer's push came between the two reads and does not read here yet, as for the catalog above
+			return nil, self.logReadFailure(approvalId, start.refused(ErrProgramStandingHistoryUnproved))
+		}
 		if start.Verdict != ProgramStandingProceed {
 			self.supportLog.Event(SupportLogCodeProgramsStandingEffectHeld, SupportLogFieldRequest(approvalId.Bytes()))
 			return nil, fmt.Errorf("%w: %s", ErrSidecarEffectNotDone, start.Reason)
 		}
 		if _, err := self.resolvedReviewers(ctx, start.Version, approval, programReviewFile, store); err != nil {
-			return nil, errors.Join(ErrSidecarEffectNotDone, err)
+			return nil, programStandingNotDone(ctx, err)
 		}
 		schedule := &approval.Schedule
 		previous, err := catalog.admit(ctx, store, vaultId, schedule)
@@ -1019,7 +1037,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			}
 		}
 		if current, err := self.reviewTiming(ctx, approval); err != nil || current != reviewed.timing {
-			return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramStandingNotCovered)
+			return nil, programStandingNotDone(ctx, ErrProgramStandingNotCovered)
 		}
 		// no narrowing: a new approval starts from the scope the person approved
 		body := &protocol.ProgramScheduleBody{

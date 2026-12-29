@@ -29,14 +29,31 @@ type harnessReviewStart struct {
 
 // Both switches come from the same verified read of the current member's config. While the store doesn't answer they are as
 // this device last read them: every prompt asks first whether its run has a reviewer, and a session that the person works
-// on goes on without a network (DESIGN-COMPUTE 7.10, owner decision 1142). A reviewer that is a remote model is still
+// on goes on without a network (DESIGN-COMPUTE 7.10, owner decision 1142). That counts for a run whose work stays on this
+// device alone; the settings then say how to read the file now (reviewChoice). A reviewer that is a remote model is still
 // checked against the vault as it is picked, and one on this device goes by the same last read (selectDeliveryReviewer).
 func (self *Sidecar) deliveryReviewSettings(ctx context.Context) (*harnessReviewSettings, error) {
-	read, err := self.ModelsKeyOnDevice(ctx)
-	if err != nil || read == nil || read.Unreadable {
-		return nil, ErrHarnessReviewUnavailable
+	settings, onDevice, err := deliveryReviewSettingsOf(self.ModelsKeyOnDevice(ctx))
+	if err != nil || !onDevice {
+		return settings, err
 	}
-	return harnessReviewersFromConfig(read.Config)
+	settings.now = func(ctx context.Context) (*harnessReviewSettings, error) {
+		settings, _, err := deliveryReviewSettingsOf(self.ModelsKey(ctx))
+		return settings, err
+	}
+	return settings, nil
+}
+
+// The switches in a read of the member's config, and whether that read is the copy this device keeps.
+func deliveryReviewSettingsOf(read *HarnessModelsKeyRead, err error) (settings *harnessReviewSettings, onDevice bool, _ error) {
+	if err != nil || read == nil || read.Unreadable {
+		return nil, false, ErrHarnessReviewUnavailable
+	}
+	settings, err = harnessReviewersFromConfig(read.Config)
+	if err != nil {
+		return nil, false, err
+	}
+	return settings, read.Config.OnDevice, nil
 }
 
 // Resolve the personal preference from the current member, never from
@@ -57,19 +74,52 @@ func (self *harnessAgent) reviewChoice(ctx context.Context) (*harnessReviewChoic
 	if self.reviewStart.schedule != "" {
 		return nil, ErrHarnessReviewUnavailable
 	}
+	preferences := self.harness.reviewSettings
+	if preferences == nil {
+		return self.reviewChoiceBy(nil)
+	}
+	config, err := preferences(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if config == nil {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	choice, err := self.reviewChoiceBy(config)
+	if config.now == nil || err == nil && self.reviewStaysOnDevice(ctx, choice) {
+		return choice, err
+	}
+	// The run's work leaves this device, whose last read may lack a reviewer the person turned on since, or name one they
+	// turned off, and the store may answer again by the time that work goes: only the file as it is now says it.
+	if config, err = config.now(ctx); err != nil {
+		return nil, fmt.Errorf("%w: %s", err, inferNeedsConnectionMessage)
+	}
+	return self.reviewChoiceBy(config)
+}
+
+// Whether every model that the run works with, and the reviewer that choice names, runs on this device.
+func (self *harnessAgent) reviewStaysOnDevice(ctx context.Context, choice *harnessReviewChoice) bool {
+	names := append(slices.Clone(self.reviewStart.workers), self.currentModel())
+	if self.spec.Mentor != "" {
+		names = append(names, self.spec.Mentor)
+	}
+	if choice != nil && choice.Reviewer.Model != "auto" {
+		names = append(names, choice.Reviewer.Model)
+	}
+	return !slices.ContainsFunc(names, func(name string) bool {
+		selection, err := self.harness.modelEntry(ctx, name)
+		return err != nil || selection.Entry.remote()
+	})
+}
+
+// The choice by config, the member's switches, nil where the Harness reads none.
+func (self *harnessAgent) reviewChoiceBy(config *harnessReviewSettings) (*harnessReviewChoice, error) {
 	spec := self.spec
 	choice := spec.Reviewer
 	disclosure := spec.ReviewerDisclosure
 	binding := ""
 	setup := harnessReviewSetup{program: self.reviewStart.program, schedule: self.reviewStart.schedule != "", launched: spec.Parent != nil}
-	if preferences := self.harness.reviewSettings; preferences != nil {
-		config, err := preferences(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if config == nil {
-			return nil, ErrHarnessReviewUnavailable
-		}
+	if config != nil {
 		if saved, found := config.agents[spec.Name]; found && choice == nil && !setup.launched && !setup.program {
 			choice = &saved.Reviewer
 			disclosure = saved.Disclosure
@@ -246,8 +296,7 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 			if plan && choice.Reviewer.Model != "auto" {
 				return nil, err
 			}
-			var refusal *InferError
-			if run != nil && errors.As(err, &refusal) && refusal.Code == InferErrorInsufficientQuota && refusal.Reason == InferQuotaReasonBudget {
+			if run != nil && offer.lacksRoom(err) {
 				short = append(short, offer)
 			}
 			continue
@@ -258,12 +307,18 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 }
 
 // Even the single-call eligibility check can encounter too little room.
-// Offer a raise only if the other selection rules allow a blocked model.
-// No blocked model is ever returned to the caller.
+// Offer a raise only if the other selection rules allow a blocked model,
+// and name the budget it lacks with what is left. No blocked model is ever
+// returned to the caller.
 func harnessReviewCheckedOffers(model string, workers []*InferCatalogResolution, mentor *InferCatalogResolution, offers, short []harnessReviewOffer) (*harnessReviewPick, error) {
 	pick, err := harnessPickReviewer(model, workers, mentor, offers)
 	if errors.Is(err, ErrHarnessReviewUnavailable) && len(short) > 0 {
-		if _, wouldUse := harnessPickReviewer(model, workers, mentor, short); wouldUse == nil {
+		if blocked, wouldUse := harnessPickReviewer(model, workers, mentor, short); wouldUse == nil {
+			for _, offer := range short {
+				if offer.selection == blocked.selection && offer.exceeded != nil {
+					return nil, harnessReviewReservationError(offer.exceeded)
+				}
+			}
 			return nil, harnessReviewReservationError(ErrBudgetExceeded)
 		}
 	}

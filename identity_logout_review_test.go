@@ -44,6 +44,11 @@ func TestLogoutReviewNamesTheOnlyCopies(t *testing.T) {
 		migration.State, migration.Destination = state, &StorageStoreRef{Mode: StorageModeIsland, HolderId: holderId}
 		return migration
 	}
+	// that one from its change-over on
+	changingOver := func(migration *SidecarMigration) *SidecarMigration {
+		migration.LogHandedOver, migration.Home = true, &SidecarMigrationHome{Direction: StorageHomeFromServers, Stage: StorageHomeStageArrive, Committed: true}
+		return migration
+	}
 	gone, freed := testConfigId("logout review deleted repo"), SidecarMigrationStepFreed
 	for _, c := range []struct {
 		name       string
@@ -74,6 +79,10 @@ func TestLogoutReviewNamesTheOnlyCopies(t *testing.T) {
 			move(StorageModeIsland, &thisId, map[Id]SidecarMigrationStep{notes: freed})}},
 		{name: "a hosted store half here", want: []Id{notes}, migrations: []*SidecarMigration{
 			arrival(&thisId, SidecarMigrationRunning, nil, map[Id]SidecarMigrationStep{notes: SidecarMigrationStepFreeing, photos: SidecarMigrationStepCopied})}},
+		{name: "a store that moved away and is closed there for its way back", held: true, want: []Id{notes, photos, bot, passwords}, migrations: []*SidecarMigration{
+			move(StorageModeIsland, &thisId, map[Id]SidecarMigrationStep{notes: freed, photos: freed, unused: freed}),
+			changingOver(arrival(&thisId, SidecarMigrationRunning, nil, map[Id]SidecarMigrationStep{
+				notes: SidecarMigrationStepFreeing, photos: SidecarMigrationStepCopied, unused: SidecarMigrationStepNone}))}},
 		{name: "a store that came and that another device holds now", migrations: []*SidecarMigration{
 			arrival(&thisId, SidecarMigrationDone, nil, map[Id]SidecarMigrationStep{notes: freed})}},
 		{name: "an export read into the store here", held: true, want: []Id{notes, photos, bot, passwords}, migrations: []*SidecarMigration{
