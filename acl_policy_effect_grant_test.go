@@ -166,7 +166,7 @@ func TestAPolicysEffectsReadAnApprovedAccesssPorts(t *testing.T) {
 				before := aclEffectTestSide(t, team, team.world.compile(t), details, numbers)
 				grants := ""
 				if each.adds {
-					grants = `, { "src": ["dana@team.example"], "dst": ["sidecar:` + team.amirDevice.String() + `"], "allow": ["dial"]` + each.ports + ` }`
+					grants = `, { "src": ["user:dana@team.example"], "dst": ["sidecar:` + team.amirDevice.String() + `"], "allow": ["dial"]` + each.ports + ` }`
 				}
 				team.world.setPolicy(t, aclEffectTestDocument(grants, each.asks))
 				after := aclEffectTestSide(t, team, team.world.compile(t), details, numbers)
