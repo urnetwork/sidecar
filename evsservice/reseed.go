@@ -47,6 +47,10 @@
 // re-seed uploads while reseed is on). Step 6 writes no slot: the bodies a payload carries are as old as the push,
 // and slots come last, stripped.
 //
+// What it adds (§11.13.1's epochs row): while the ref's head here lists a path epoch's sources, a version that changes
+// paths and names none in an older epoch, and any PATH_EPOCH, is answered 429 WAIT until this store's own copy of the
+// epoch has ended (checkReseedCopied).
+//
 // A statement whose auth pin lies before what evs's state retains is taken unjudged, as a reader takes one (QD-1178,
 // QD-1182; evs_verify.go's VerifyStatement): bases land with every confirmed ACL save and each fold, and a new site's
 // gate cache starts at the newest base, so otherwise every call of a history a day or two old would answer 503 and
@@ -653,6 +657,7 @@ func (self *pushAttempt) checkReseed() *EvsCheckRefusal {
 			prior := self.reseed.priorWitness
 			return checkReseedPins(view, pin.moved || (prior != nil && prior.version == view.Head.GetVersion()))
 		},
+		self.checkReseedCopied,
 		CheckPathEpoch,
 		// the push route's own 5f and 5g, its window included (QD-815)
 		CheckBase,
@@ -746,6 +751,25 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 		return nil
 	}
 	return checkRepoState(repo, view.InstanceFormat)
+}
+
+// §11.13.1's epochs row: while the head lists a source, a version whose writer's head listed none waits for this store's
+// copy, and so does a PATH_EPOCH. Its signed source_paths_sha256 tells: empty only where the writer named no older path
+// (sidecar.EvsPushPlan.SourcesStand). Judged sooner, a path that stands under its old token alone would read as absent,
+// and a directory's old row for a child that the version removes would stay. A version that changes no path waits for
+// nothing.
+func (self *pushAttempt) checkReseedCopied(view *PushView) *EvsCheckRefusal {
+	push := view.Statement.Push
+	if len(view.Head.GetPathEpoch().GetSources()) == 0 {
+		return nil
+	}
+	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) == 0 &&
+		(len(push.GetSourcePathsSha256()) != 0 || len(view.Payload.Changes) == 0) {
+		return nil
+	}
+	refusal := newEvsCheckRefusal(EvsCheckReasonCopyRunning, "a version after a path epoch whose copy here has not ended")
+	refusal.RetryAfter = self.settings.ReseedCopyRetryAfter
+	return refusal
 }
 
 // Whether the fresh repo read still names the arrival that admitted this replay: both open, in one state, under one
